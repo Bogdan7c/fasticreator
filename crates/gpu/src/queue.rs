@@ -115,6 +115,10 @@ pub(crate) struct WindowSignals {
 }
 
 const WAITING: &str = "ожидание видеокарты";
+/// Сколько отправок полосы бывает в пути, пока драйвер принимает новую не задумываясь. Очередь драйвера конечна: у amdgpu
+/// это 32 работы, а следующая отправка молча ждёт внутри вызова, пока не кончится самая старая, хоть целую секунду.
+/// Это свойство драйвера, а не выбор человека. Запас оставлен на отправки соседей по полосе.
+const MOST_IN_FLIGHT: u64 = 24;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Под замками только списки и номера: паника соседа их не портит.
@@ -444,6 +448,28 @@ impl Gpu {
     /// Закончила ли видеокарта эту работу. Не ждёт и ничего не освобождает.
     pub fn is_finished(&self, submission: Submission) -> Result<bool> {
         Ok(submission.number <= self.done(submission.lane)?)
+    }
+
+    /// Примет ли полоса ещё одну работу сразу. Кому нельзя опаздывать, спрашивает об этом перед отправкой: иначе она
+    /// сама простояла бы неизвестно сколько, и никакой срок ожидания этого не ограничил бы.
+    pub fn has_room(&self, lane: Lane) -> Result<bool> {
+        self.in_the_way(lane)
+            .map_or(Ok(true), |oldest| self.is_finished(oldest))
+    }
+
+    /// Ждёт, пока полоса сможет принять работу сразу, но не дольше `timeout`.
+    pub fn wait_for_room(&self, lane: Lane, timeout: Duration) -> Result<Readiness> {
+        self.in_the_way(lane)
+            .map_or(Ok(Readiness::Ready), |oldest| {
+                self.wait_for(oldest, timeout)
+            })
+    }
+
+    /// Отправка, которая должна закончиться, чтобы в полосе нашлось место. `None` — место есть и так.
+    fn in_the_way(&self, lane: Lane) -> Option<Submission> {
+        let last = *lock(&self.0.lane(lane).last);
+        let number = (last + 1).checked_sub(MOST_IN_FLIGHT)?;
+        (number > 0).then_some(Submission { lane, number })
     }
 
     /// Ждёт конца работы не дольше `timeout` и ничего не освобождает: вызывающий тратит только своё время. Замеры

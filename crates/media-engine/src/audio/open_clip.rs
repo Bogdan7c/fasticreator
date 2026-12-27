@@ -3,6 +3,7 @@ use super::{
     effects::{EffectRun, Request},
     handover::{Entry, Heard},
     nested::Desk,
+    on_card::Listener,
 };
 use crate::{
     cleaning::{Entrance, OpenVoice},
@@ -28,7 +29,7 @@ enum OpenMaterial {
 
 impl OpenMaterial {
     /// `before` — чем этот клип читался до сих пор.
-    fn new(clip: &AudioClip, before: Option<&Self>) -> Self {
+    fn new(clip: &AudioClip, listener: &Listener, before: Option<&Self>) -> Self {
         match (&clip.segment.material, &clip.cleaning) {
             (Material::File(path), None) => Self::File(path.clone()),
             (Material::File(path), Some(cleaning)) => {
@@ -40,7 +41,9 @@ impl OpenMaterial {
                 };
                 Self::Voice(OpenVoice::new(cleaning, entrance))
             }
-            (Material::Montage(timeline), _) => Self::Montage(Desk::new(timeline.clone())),
+            (Material::Montage(timeline), _) => {
+                Self::Montage(Desk::new(timeline.clone(), listener.clone()))
+            }
         }
     }
 
@@ -123,6 +126,7 @@ impl VoiceKind {
 
 pub(super) struct OpenClip {
     material: OpenMaterial,
+    listener: Listener,
     kind: VoiceKind,
     /// Место и ход, для которых читатель стоит там, где стоит.
     source_start: MediaTime,
@@ -143,11 +147,12 @@ impl OpenClip {
     pub(super) fn open(
         clip: &AudioClip,
         format: AudioFormat,
+        listener: &Listener,
         before: Option<&Self>,
     ) -> Result<Self> {
         let segment = &clip.segment;
         let kind = VoiceKind::of(segment, format);
-        let material = OpenMaterial::new(clip, before.map(|open| &open.material));
+        let material = OpenMaterial::new(clip, listener, before.map(|open| &open.material));
         let reader = material.reader(kind.shape.clone())?;
         let voice = if kind.stretched {
             Voice::Stretched(StretchedSound::new(reader))
@@ -156,6 +161,7 @@ impl OpenClip {
         };
         Ok(Self {
             material,
+            listener: listener.clone(),
             kind,
             source_start: segment.source_start,
             pace: segment.pace.clone(),
@@ -211,12 +217,13 @@ impl OpenClip {
         self.arrived
     }
 
-    /// Сбои внутри составного клипа, о которых ещё не говорили.
-    pub(super) fn take_inner_errors(&self) -> Vec<EngineError> {
-        match &self.material {
-            OpenMaterial::Montage(desk) => desk.take_errors(),
-            OpenMaterial::File(_) | OpenMaterial::Voice(_) => Vec::new(),
+    /// Сбои, о которых ещё не говорили и из-за которых клип не замолчал: внутри составного клипа и у графов.
+    pub(super) fn take_inner_errors(&mut self) -> Vec<EngineError> {
+        let mut errors = self.effects.take_complaints();
+        if let OpenMaterial::Montage(desk) = &self.material {
+            errors.extend(desk.take_errors());
         }
+        errors
     }
 
     /// Запоминает кусок до отсчёта монтажа `end` и отвечает прежней громкостью, если её сменили
@@ -278,6 +285,7 @@ impl OpenClip {
         let format = self.kind.shape.format;
         let request = Request {
             format,
+            listener: &self.listener,
             effects: &clip.effects,
             origin: clip.range.start,
             start,

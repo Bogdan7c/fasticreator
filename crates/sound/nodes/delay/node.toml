@@ -1,0 +1,49 @@
+# Задержка с памятью по кругу. Память хранит всё, что помещается в предел ручки `time`, и занимается один раз.
+format_version = 1
+id = "delay"
+version = 1
+name = "Delay"
+about = "Repeats the sound after a while, each time quieter"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "channels"
+on_silence = "sleeps"
+warm_up = { repeats = { every = "time", share = "feedback" } }
+tail = { repeats = { every = "time", share = "feedback" } }
+
+[[input]]
+id = "input"
+
+[[memory]]
+id = "line"
+knob = "time"
+
+[[knob]]
+id = "time"
+name = "Time"
+about = "How long to wait before each repeat"
+type = "float"
+unit = "seconds"
+default = 0.25
+slider = [0.01, 1]
+limits = [0.001, 2]
+
+[[knob]]
+id = "feedback"
+name = "Feedback"
+about = "How much of each repeat comes back"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 90]
+limits = [0, 95]
+
+[[knob]]
+id = "mix"
+name = "Mix"
+about = "0% is the sound itself, 100% is repeats only"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]

@@ -410,3 +410,32 @@ fn a_part_of_a_buffer_is_a_buffer_of_its_own() {
     assert!(ring.part(2..BLOCK).is_err());
     assert!(ring.part(0..0).is_err());
 }
+
+/// Очередь драйвера конечна, и отправка в полную стоит, пока не кончится самая старая работа. Полоса говорит об этом
+/// заранее, а место появляется, когда видеокарта догоняет.
+#[test]
+fn a_crowded_lane_says_so_before_the_driver_makes_the_sender_wait() {
+    let gpu = open();
+    let toil = Toil::new(&gpu);
+    assert!(gpu.has_room(Lane::Sound).unwrap());
+    let mut work = gpu.sound_computation().unwrap();
+    toil.record(8_000_000, |pass| work.dispatch(pass));
+    let first = work.submit().unwrap();
+    let mut accepted = 1;
+    while gpu.has_room(Lane::Sound).unwrap() {
+        gpu.sound_computation().unwrap().submit().unwrap();
+        accepted += 1;
+        assert!(accepted < 32, "столько amdgpu без ожидания не примет");
+    }
+    assert!(accepted > 16, "место кончилось слишком рано: {accepted}");
+    assert!(!gpu.is_finished(first).unwrap(), "отправка никого не ждала");
+    let hurried = gpu.wait_for_room(Lane::Sound, Duration::ZERO).unwrap();
+    assert_eq!(hurried, Readiness::Late);
+    assert!(gpu.has_room(Lane::Picture).unwrap(), "у кадра своя очередь");
+    assert_eq!(
+        gpu.wait_for_room(Lane::Sound, WAIT).unwrap(),
+        Readiness::Ready
+    );
+    assert!(gpu.has_room(Lane::Sound).unwrap());
+    gpu.wait_idle(WAIT).unwrap();
+}

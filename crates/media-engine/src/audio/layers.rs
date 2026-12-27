@@ -99,6 +99,7 @@ impl OpenLayer {
     ) -> Result<()> {
         let request = Request {
             format: scene.format,
+            listener: scene.listener,
             effects: &layer.effects,
             origin: MediaTime::ZERO,
             start,
@@ -109,6 +110,9 @@ impl OpenLayer {
             beneath.render(scene, Ceiling::Under(position), at, portion, faults);
             Ok(())
         })?;
+        for complaint in self.effects.take_complaints() {
+            faults.mention(layer.id, complaint);
+        }
         blend(scene, layer, start, &heard, target);
         Ok(())
     }

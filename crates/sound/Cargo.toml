@@ -1,0 +1,20 @@
+# Граф звука: блок, события, точное время, описание узла, проверка графа и процессорный эталон.
+# Крейт не знает про видеокарту, FFmpeg, окно и документ: видеокарта получает от него готовый текст
+# шейдера и числа к каждому блоку.
+[package]
+name = "sound"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Ручки узла — те же, что у эффектов: одно описание для интерфейса, ключей и файла проекта.
+property = { path = "../property" }
+serde = { version = "1", features = ["derive"] }
+# Описание пишет человек или агент: формат настроек у редактора тот же.
+toml = "0.9"
+thiserror.workspace = true
+
+[lints]
+workspace = true

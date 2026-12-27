@@ -1,0 +1,47 @@
+# Образец узла из папки: короткий стук на каждый удар. Ядро о нём ничего не знает, эталона на процессоре у
+# него нет, поэтому при опоздании видеокарты звук стихает.
+format_version = 1
+id = "knock"
+version = 1
+name = "Knock"
+about = "A short wooden knock on every strike. Harder strikes are louder and brighter"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+tail = { knob = "decay" }
+
+[hits]
+reach = { knob = "decay" }
+most = 32
+
+[[knob]]
+id = "pitch"
+name = "Pitch"
+about = "How deep the knock is"
+type = "float"
+unit = "hertz"
+default = 180
+slider = [40, 800]
+limits = [20, 4000]
+
+[[knob]]
+id = "decay"
+name = "Decay"
+about = "How long one knock lasts"
+type = "float"
+unit = "seconds"
+default = 0.12
+slider = [0.02, 0.6]
+limits = [0.005, 2]
+animate = "never"
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of a strike of usual strength"
+type = "float"
+unit = "percent"
+default = 30
+slider = [0, 100]

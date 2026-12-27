@@ -1,7 +1,7 @@
 //! Успевают ли кадры: сколько стоит каждый и сколько пришлось пропустить.
 use super::session::PictureJob;
 use crate::{render::RenderedFrame, time::MediaTime};
-use gpu::{Gpu, Submission, TimingFeed};
+use gpu::{Gpu, Lane, Submission, TimingFeed};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -94,8 +94,12 @@ impl Stopwatch {
     pub(super) fn start(&mut self, job: &PictureJob) {
         let is_playing = job.is_playing();
         if is_playing {
+            // Только полоса кадра: замеры звука заставляли бы его поток читать отметки времени и опаздывать.
             self.feed
-                .get_or_insert_with(|| self.gpu.watch_timings(TimingFeed::USUAL_DEPTH))
+                .get_or_insert_with(|| {
+                    self.gpu
+                        .watch_lanes(&[Lane::Picture], TimingFeed::USUAL_DEPTH)
+                })
                 .resume();
         } else if let Some(feed) = &self.feed {
             // Последние кадры перед паузой ещё не посчитаны: их замеры придут и без новых просьб.
@@ -159,7 +163,6 @@ mod tests {
         test_support::{CANVAS, clip, own_gpu, range, seconds, segment, solid, timeline},
         timeline::{VisualContent, VisualStyle},
     };
-    use gpu::Lane;
     use std::sync::Arc;
 
     /// Цены кадров доходят до приложения, даже когда замеры той же видеокарты всё время читает кто-то ещё, и он тоже

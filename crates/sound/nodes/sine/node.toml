@@ -1,0 +1,52 @@
+# Синус: один голос или хор голосов рядом. Фазу копит программа, поэтому с любого места он звучит так же,
+# как при сплошном проигрывании.
+format_version = 1
+id = "sine"
+version = 1
+name = "Sine"
+about = "A pure tone. Several voices side by side make it wide"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+accumulate = ["frequency", "spread"]
+
+[[knob]]
+id = "frequency"
+name = "Frequency"
+about = "Pitch of the first voice"
+type = "float"
+unit = "hertz"
+default = 440
+slider = [20, 5000]
+limits = [0, 20000]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of all voices together"
+type = "float"
+unit = "percent"
+default = 20
+slider = [0, 100]
+
+[[knob]]
+id = "voices"
+name = "Voices"
+about = "How many voices sound at once"
+type = "integer"
+default = 1
+slider = [1, 16]
+limits = [1, 1024]
+animate = "step"
+
+[[knob]]
+id = "spread"
+name = "Spread"
+about = "How far apart the voices are"
+type = "float"
+unit = "hertz"
+default = 0
+slider = [0, 20]
+limits = [0, 1000]
