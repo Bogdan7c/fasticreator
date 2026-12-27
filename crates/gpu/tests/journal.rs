@@ -8,7 +8,10 @@ use common::{Toil, WAIT, open};
 use gpu::*;
 use std::{
     num::NonZeroUsize,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use table::{Table, Told};
@@ -20,6 +23,8 @@ use trace::{
 /// Работа, которую ни с какой заминкой не спутать, даже если считает процессор.
 const LONG: u32 = 400_000;
 const SHORT: u32 = 2_000;
+/// На сколько наносекунд расходятся соседние отметки одной отправки, если между ними ничего не считали.
+const SLACK: i64 = 1_000_000;
 
 /// Журнал один, а проверок несколько: каждая пишет в него одна.
 fn journal(level: Level) -> (MutexGuard<'static, ()>, &'static Recorder) {
@@ -131,12 +136,11 @@ fn a_frame_is_followed_from_the_submission_to_its_passes() {
     let waited = stretch(&snapshot, &journal::QUEUED, mine);
     let before = stretch(&snapshot, &journal::PASS, stranger);
     let own = stretch(&snapshot, &journal::PASS, mine);
-    let slack = 1_000_000;
     assert!(
-        waited.1 + slack >= before.1,
+        waited.1 + SLACK >= before.1,
         "ждала конца чужой: {waited:?} {before:?}"
     );
-    assert!((waited.1 - own.0).abs() <= slack, "{waited:?} {own:?}");
+    assert!((waited.1 - own.0).abs() <= SLACK, "{waited:?} {own:?}");
 
     // Журнал и подписчик говорят об одном и том же проходе.
     let timings = feed.take().timings;
@@ -156,7 +160,8 @@ fn a_frame_is_followed_from_the_submission_to_its_passes() {
 
     let finished = records_of(&snapshot, &journal::FINISHED, mine);
     let at = snapshot.on_processor(finished[0].at).unwrap();
-    assert_eq!(at.moment.nanoseconds(), own.1);
+    let after = at.moment.nanoseconds() - own.1;
+    assert!((0..SLACK).contains(&after), "кроме прохода, там ничего нет");
     // Процессор ждал эту отправку, и ожидание названо её именем.
     let waits = snapshot
         .records()
@@ -186,6 +191,89 @@ fn work_without_a_name_is_still_named_as_the_one_ahead() {
         2,
         "конец заметил процессор"
     );
+}
+
+/// Одна отправка, в которой подписана только короткая часть. Чужой на время отправки уже отдыхает.
+fn partly_named(gpu: &Gpu, toil: &Toil, order: [(u32, Option<&str>); 2]) -> Submission {
+    gpu.wait_idle(WAIT).unwrap();
+    let mut work = gpu.recorder().unwrap();
+    for (rounds, label) in order {
+        let span = label.map(|label| work.begin_span(label));
+        toil.record(rounds, |pass| work.dispatch(pass));
+        span.into_iter().for_each(|span| work.end_span(span));
+    }
+    work.submit().unwrap()
+}
+
+/// Подписывают не всё, что считает видеокарта. Работа без подписи остаётся работой своей отправки: она не выдаётся за
+/// очередь к занятой видеокарте, не пропадает, а конец отправки — это её конец, а не конец последней подписи.
+#[test]
+fn work_without_a_name_next_to_a_named_pass_is_neither_a_queue_nor_nothing() {
+    let (_alone, recorder) = journal(Level::Telemetry);
+    let card = open();
+    let toil = Toil::new(&card);
+    let feed = card.watch_timings(TimingFeed::USUAL_DEPTH);
+    for order in [
+        [(SHORT, Some("короткий")), (LONG, None)],
+        [(LONG, None), (SHORT, Some("короткий"))],
+    ] {
+        let sent = partly_named(&card, &toil, order);
+        card.wait(sent, WAIT).unwrap();
+        let snapshot = everything(recorder);
+        let mine = card.numbered(sent);
+        let length = |(begin, end): (i64, i64)| end - begin;
+        let named = stretch(&snapshot, &journal::PASS, mine);
+        let unnamed = stretch(&snapshot, &journal::UNNAMED, mine);
+        assert!(
+            length(unnamed) > length(named),
+            "{order:?}: {unnamed:?} и {named:?}"
+        );
+        let is_named_first = order[0].1.is_some();
+        assert_eq!(unnamed.0 >= named.1, is_named_first, "{order:?}");
+
+        let finished = records_of(&snapshot, &journal::FINISHED, mine);
+        assert_eq!(whole(&finished[0], "known_by"), 1);
+        let at = snapshot.on_processor(finished[0].at).unwrap().moment;
+        let after = at.nanoseconds() - named.1.max(unnamed.1);
+        assert!((0..SLACK).contains(&after), "{order:?}: {after}");
+        // Подписчик узнаёт тот же конец: по нему судят, успел ли кадр.
+        let timings = feed.take().timings;
+        let timing = timings.iter().find(|one| one.submission == sent).unwrap();
+        let end = recorder.moment(timing.finished().unwrap().at);
+        assert!((end.nanoseconds() - at.nanoseconds()).abs() < SLACK);
+
+        // Стоять ей было не за кем. Видеокарта вправе взяться за неё не мгновенно, но это не вся её работа.
+        let queued = records_of(&snapshot, &journal::QUEUED, mine);
+        if !queued.is_empty() {
+            assert_eq!(queued[0].causes().count(), 0);
+            let queued = stretch(&snapshot, &journal::QUEUED, mine);
+            assert!(length(queued) < length(unnamed), "{order:?}: {queued:?}");
+        }
+    }
+}
+
+/// Проход, который начали и не закончили, посчитан: молчание о нём выглядело бы как «его не было».
+#[test]
+fn passes_without_an_end_are_counted_as_unmeasured() {
+    let (_alone, recorder) = journal(Level::Telemetry);
+    let card = open();
+    let toil = Toil::new(&card);
+    let mut work = card.recorder().unwrap();
+    let span = work.begin_span("законченный");
+    toil.record(SHORT, |pass| work.dispatch(pass));
+    work.end_span(span);
+    for label in ["брошенный", "и этот"] {
+        let _ = work.begin_span(label);
+    }
+    let sent = work.submit().unwrap();
+    card.wait(sent, WAIT).unwrap();
+    let snapshot = everything(recorder);
+    let mine = card.numbered(sent);
+    let told = records_of(&snapshot, &journal::UNMEASURED, mine);
+    let told: Vec<i64> = told.iter().map(|one| whole(one, "passes")).collect();
+    assert_eq!(told, [2]);
+    let passes = records_of(&snapshot, &journal::PASS, mine);
+    assert_eq!(passes.len(), 2, "начало и конец измеренного");
 }
 
 /// Полосы и видеокарты считают отправки каждая со своей единицы, а в журнале их не спутать.
@@ -296,6 +384,53 @@ fn a_shortage_of_memory_is_an_event() {
     let short = short.next().unwrap();
     assert!(whole(&short, "wanted") >= wanted as i64);
     assert_eq!(whole(&short, "purpose"), Purpose::Simulation as i64 + 1);
+}
+
+/// Запас, который уступает место: сколько у него просили и сколько он отдал, видно и в журнале.
+struct Shelf {
+    has: u64,
+    asked: AtomicU64,
+}
+
+impl Evictable for Shelf {
+    fn release_unused(&self, wanted: u64) -> u64 {
+        self.asked.store(wanted, Ordering::Relaxed);
+        self.has.min(wanted)
+    }
+}
+
+/// Запасы подвинулись, но места всё равно мало: видно, сколько просили и сколько освободилось. Пока двигать нечего,
+/// говорить не о чем.
+#[test]
+fn what_gave_way_and_how_much_was_wanted_are_not_mixed_up() {
+    let (_alone, recorder) = journal(Level::Telemetry);
+    let card = open();
+    if card.memory().allowance.is_none() {
+        // Такой драйвер о бюджете молчит, и заранее никого не вытесняют.
+        return;
+    }
+    let evicted = |snapshot: &Snapshot| -> Vec<Record> {
+        let records = snapshot.records();
+        records.filter(|one| one.is(&journal::EVICTED)).collect()
+    };
+    let already = evicted(&everything(recorder)).len();
+    let absurd = 1 << 50;
+    assert!(card.make_room(absurd).is_err());
+    assert_eq!(evicted(&everything(recorder)).len(), already);
+    let shelf = Arc::new(Shelf {
+        has: 4096,
+        asked: AtomicU64::new(0),
+    });
+    let shared: Arc<dyn Evictable> = shelf.clone();
+    card.add_evictable(Arc::downgrade(&shared));
+    assert!(card.make_room(absurd).is_err());
+    let told = evicted(&everything(recorder));
+    let [told] = &told[already..] else {
+        panic!("{told:?}");
+    };
+    let asked = shelf.asked.load(Ordering::Relaxed);
+    assert_eq!(whole(told, "wanted"), asked as i64);
+    assert_eq!(whole(told, "released"), 4096);
 }
 
 /// Кадр монтажа в окне: отправлен, принят, пройден — разные записи, и ни одна не названа «показан».

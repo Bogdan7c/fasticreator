@@ -7,6 +7,8 @@
 //! перечислены в `docs/core/events.md`.
 mod clock;
 mod names;
+#[cfg(test)]
+pub(crate) mod tests;
 
 pub(crate) use clock::{CardTime, JournalClock, Sight};
 pub(crate) use names::pass_number;
@@ -18,6 +20,7 @@ use crate::{
     lane::Lane,
     memory::Purpose,
     queue::{Gpu, Readiness, Submission},
+    timing::Whole,
     transfers::{Transfer, TransferDirection},
     window::{FrameFate, NoFrame, Presented, WindowFrame},
 };
@@ -36,6 +39,9 @@ pub static PASS: Label =
 /// То же для звука. Чтение отметок времени может задержать его поток, поэтому только по особой просьбе.
 pub static SOUND_PASS: Label =
     Label::new(Subsystem::Card, Level::Trace, "card.sound_pass").with_values(&["place", "pass"]);
+/// Работа, которую никто не подписал: между проходами своей отправки, до первого или после последнего. Чья она, видно
+/// только по самой отправке.
+pub static UNNAMED: Label = Label::new(Subsystem::Card, Level::Telemetry, "card.unnamed");
 /// Проходы, время которых узнать не удалось.
 pub static UNMEASURED: Label =
     Label::new(Subsystem::Card, Level::Telemetry, "card.unmeasured").with_values(&["passes"]);
@@ -86,6 +92,7 @@ pub fn declare() {
         &QUEUED,
         &PASS,
         &SOUND_PASS,
+        &UNNAMED,
         &UNMEASURED,
         &FINISHED,
         &WAIT,
@@ -195,22 +202,44 @@ pub(crate) struct PassMarks {
     pub(crate) end: u64,
 }
 
+/// Во сколько раз работа без подписи может быть короче всей отправки и ещё попадёт в записи. Мельче — барьеры и
+/// заливки между проходами: держать отправку они не могли, а записей прибавили бы больше, чем сами проходы. Человеку
+/// выбирать нечего: это граница между делом и промежутком, а не подробность журнала.
+const SMALLEST_UNNAMED_SHARE: i64 = 20;
+
 /// Проходы законченной отправки: сколько она ждала, что считала и когда закончила.
 pub(crate) struct PassWriter<'a> {
     pub(crate) flight: &'a Flight,
     pub(crate) scale: TickScale,
     pub(crate) time: CardTime,
+    /// Края самой отправки.
+    pub(crate) whole: Whole,
 }
 
 impl PassWriter<'_> {
-    /// `waited_until` — начало первого прохода. `None`: видеокарта взялась за работу сразу.
-    pub(crate) fn queued(&self, waited_until: Option<u64>) {
-        let Some(begin) = waited_until else { return };
+    /// Видеокарта взялась за отправку не сразу.
+    pub(crate) fn queued(&self) {
         trace::event(&QUEUED)
             .about(self.flight.id)
             .caused_by_all(&self.flight.ahead)
             .value(lane_code(self.flight.lane))
-            .span(self.flight.accepted, self.time.stamp(self.scale, begin));
+            .span(
+                self.flight.accepted,
+                self.time.stamp(self.scale, self.whole.begin),
+            );
+    }
+
+    /// Между этими тактами не шёл ни один подписанный проход, а видеокарта была занята.
+    pub(crate) fn unnamed(&self, from: u64, until: u64) {
+        let whole = self.scale.distance(self.whole.begin, self.whole.end);
+        let lasted = self.scale.distance(from, until);
+        if lasted <= 0 || lasted < whole / SMALLEST_UNNAMED_SHARE {
+            return;
+        }
+        trace::event(&UNNAMED).about(self.flight.id).span(
+            self.time.stamp(self.scale, from),
+            self.time.stamp(self.scale, until),
+        );
     }
 
     pub(crate) fn pass(&self, marks: PassMarks) {
@@ -224,10 +253,10 @@ impl PassWriter<'_> {
             );
     }
 
-    pub(crate) fn finished(&self, last_end: u64) {
+    pub(crate) fn finished(&self) {
         trace::event(&FINISHED)
             .about(self.flight.id)
-            .at(self.time.stamp(self.scale, last_end))
+            .at(self.time.stamp(self.scale, self.whole.end))
             .value(Value::code(KNOWN_BY_CARD))
             .send();
     }

@@ -68,8 +68,9 @@
 | `card.queued` | telemetry | отрезок | lane: code | submission | submission | Отправка принята, а видеокарта занята. Причины — кто стоял впереди |
 | `card.pass` | telemetry | отрезок | place: count, pass: code | submission | — | Один проход на часах видеокарты |
 | `card.sound_pass` | trace | отрезок | place: count, pass: code | submission | — | То же для звука: чтение отметок может задержать его поток |
-| `card.finished` | telemetry | событие | known_by: code | submission | — | Отправка закончена |
-| `card.unmeasured` | telemetry | событие | passes: count | submission | — | Проходы, время которых узнать не удалось |
+| `card.unnamed` | telemetry | отрезок | — | submission | — | Работа без подписи: до первого прохода отправки, между ними или после последнего. Короче двадцатой доли отправки не пишется |
+| `card.finished` | telemetry | событие | known_by: code | submission | — | Отправка закончена целиком, вместе с работой без подписи |
+| `card.unmeasured` | telemetry | событие | passes: count | submission | — | Проходы, время которых узнать не удалось: их не закончили или в отправке их больше 256. Само время видно в `card.unnamed` |
 | `card.wait` | telemetry | отрезок | lane: code, answer: code | job | submission | Процессор стоит и ждёт видеокарту |
 | `card.read_marks` | telemetry | отрезок | — | job | submission | Чтение отметок времени. Причина есть, если драйвер заставил в нём ждать |
 | `card.copied` | telemetry | счётчик | to_card: bytes, from_card: bytes, within_card: bytes, copies: count | submission | — | Что перевезла отправка |

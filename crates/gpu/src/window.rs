@@ -15,6 +15,8 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 use trace::FrameTrace;
 
 mod fates;
+#[cfg(test)]
+mod story_tests;
 
 /// Сколько кадров окна готовится одновременно: меньше — отзывчивее интерфейс.
 const FRAMES_AT_ONCE: usize = 2;
@@ -471,8 +473,7 @@ impl WindowOutput {
             .gpu
             // SAFETY: очередь под замком; картинка получена от этого же вывода.
             .with_queue(|queue| unsafe { self.swapchain.queue_present(queue, &info) });
-        let presented = self.note_answer(answer, ticket)?;
-        journal::present_answered(carries, presented);
+        let presented = self.note_answer(answer, ticket, carries)?;
         if carries.frame.is_some() && presented == Presented::Accepted(ticket) {
             self.follow(Followed {
                 ticket,
@@ -486,8 +487,10 @@ impl WindowOutput {
         &mut self,
         answer: std::result::Result<bool, vk::Result>,
         ticket: PresentTicket,
+        carries: FrameTrace,
     ) -> Result<Presented> {
         let presented = accepted(answer, ticket).inspect_err(|error| self.gpu.note_loss(error))?;
+        journal::present_answered(carries, presented);
         self.is_outdated = presented == Presented::Outdated;
         Ok(presented)
     }
@@ -629,7 +632,8 @@ mod tests {
         let Presented::Accepted(before) = show(&mut output) else {
             panic!("вывод не менялся");
         };
-        let refused = output.note_answer(Err(vk::Result::ERROR_OUT_OF_DATE_KHR), before);
+        let outdated = Err(vk::Result::ERROR_OUT_OF_DATE_KHR);
+        let refused = output.note_answer(outdated, before, FrameTrace::UNKNOWN);
         assert_eq!(refused, Ok(Presented::Outdated));
         let Presented::Accepted(after) = show(&mut output) else {
             panic!("новая настройка годится");

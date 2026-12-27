@@ -567,6 +567,9 @@ impl Tape {
 
     pub(crate) fn submit(mut self, window: Option<WindowSignals>) -> Result<Submission> {
         self.show_outputs();
+        if let Some(stopwatch) = &self.stopwatch {
+            stopwatch.close(self.commands());
+        }
         // SAFETY: запись открыта, незаконченных проходов в ней нет: они держат её занятой.
         unsafe { self.gpu.device().raw.end_command_buffer(self.commands()) }
             .stage("запись команд")?;

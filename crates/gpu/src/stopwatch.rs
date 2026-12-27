@@ -10,7 +10,7 @@ use crate::{
     journal::{self, Flight, PassMarks, PassWriter},
     lane::Lane,
     queue::Submission,
-    timing::{Span, Timing},
+    timing::{Span, Timing, Whole},
 };
 use ash::vk;
 use std::{
@@ -21,6 +21,10 @@ use std::{
 /// Больше замеров одна запись не хранит: лишние проходы считаются неизмеренными. Предел размера одного набора, а не
 /// выбор человека.
 const MAX_SPANS: u32 = 256;
+/// Первая пара отметок набора — края всей записи. По одним проходам их не узнать: подписывают не всё, что считается.
+const WHOLE: u32 = 0;
+/// Пары отметок в наборе: края записи и проходы.
+const PAIRS: u32 = MAX_SPANS + 1;
 
 const STAGE: &str = "замер времени";
 
@@ -39,24 +43,24 @@ impl MarkSet {
     fn create(device: &Arc<Device>) -> Result<Self> {
         let info = vk::QueryPoolCreateInfo::default()
             .query_type(vk::QueryType::TIMESTAMP)
-            .query_count(MAX_SPANS * 2);
+            .query_count(PAIRS * 2);
         // SAFETY: устройство живо; освобождает `Drop`.
         let pool = unsafe { device.raw.create_query_pool(&info, None) }.stage(STAGE)?;
         Ok(Self {
             pool,
             spans: Vec::with_capacity(MAX_SPANS as usize),
-            answers: Vec::with_capacity(MAX_SPANS as usize * 2),
+            answers: Vec::with_capacity(PAIRS as usize * 2),
             device: device.clone(),
         })
     }
 
-    /// Читает отметки всех начатых проходов.
+    /// Читает отметки краёв записи и всех начатых проходов. Запись без единого прохода ничего не меряла.
     fn read(&mut self) -> Result<()> {
         self.answers.clear();
-        self.answers.resize(self.spans.len() * 2, [0; 2]);
-        if self.answers.is_empty() {
+        if self.spans.is_empty() {
             return Ok(());
         }
+        self.answers.resize((self.spans.len() + 1) * 2, [0; 2]);
         // SAFETY: видеокарта закончила запись; каждой отметке отведены такт и признак.
         let read = unsafe {
             self.device.raw.get_query_pool_results(
@@ -73,9 +77,19 @@ impl MarkSet {
         }
     }
 
+    /// Вся запись от первой команды до последней, вместе с работой без подписи.
+    fn whole(&self) -> Option<Whole> {
+        let [begin, end] = self.answers.first_chunk::<2>()?;
+        let is_known = begin[1] != 0 && end[1] != 0;
+        is_known.then_some(Whole {
+            begin: begin[0],
+            end: end[0],
+        })
+    }
+
     /// Проходы, у которых известны оба края, по порядку начала.
     fn measured(&self) -> impl Iterator<Item = (&Opened, PassMarks)> {
-        let marks = self.answers.as_chunks::<2>().0;
+        let marks = self.answers.as_chunks::<2>().0.iter().skip(1);
         let spans = self.spans.iter().zip(marks).zip(0..);
         spans.filter_map(|((span, [begin, end]), place)| {
             let is_whole = span.is_closed && begin[1] != 0 && end[1] != 0;
@@ -163,8 +177,9 @@ impl Stopwatch {
             unsafe {
                 device
                     .raw
-                    .cmd_reset_query_pool(buffer, set.pool, 0, MAX_SPANS * 2)
+                    .cmd_reset_query_pool(buffer, set.pool, 0, PAIRS * 2)
             };
+            mark(set, buffer, WHOLE, Edge::Begin);
         }
         Ok(Self {
             marks,
@@ -191,7 +206,7 @@ impl Stopwatch {
             },
             is_closed: false,
         });
-        mark(set, buffer, number * 2);
+        mark(set, buffer, pair_of(number), Edge::Begin);
         Some(number)
     }
 
@@ -201,7 +216,15 @@ impl Stopwatch {
         };
         if let Some(span) = set.spans.get_mut(number as usize) {
             span.is_closed = true;
-            mark(set, buffer, number * 2 + 1);
+            mark(set, buffer, pair_of(number), Edge::End);
+        }
+    }
+
+    /// Запись закончена: дальше команд не будет.
+    pub(crate) fn close(&self, buffer: vk::CommandBuffer) {
+        // Без проходов отметки не читают: чтение не бесплатно, а рассказать можно только о том, что запись была.
+        if let Some((set, _)) = self.marks.as_ref().filter(|(set, _)| !set.spans.is_empty()) {
+            mark(set, buffer, WHOLE, Edge::End);
         }
     }
 
@@ -225,6 +248,7 @@ impl Stopwatch {
             sent,
             spans: Vec::new(),
             unmeasured: self.unmeasured,
+            whole: None,
             scale: None,
             clock: None,
         };
@@ -235,6 +259,7 @@ impl Stopwatch {
             timing.clock = clock.matched(&set.device);
             outcome = set.read();
             if outcome.is_ok() {
+                timing.whole = set.whole();
                 timing.unmeasured += (set.spans.len() - set.measured().count()) as u32;
                 if self.listeners.is_journaled {
                     is_end_known = write_passes(&set, scale, &timing, flight, clock);
@@ -261,7 +286,8 @@ impl Stopwatch {
     }
 }
 
-/// Пишет в журнал ожидание в очереди и каждый проход. Отвечает, стало ли известно, когда запись закончилась.
+/// Пишет в журнал ожидание в очереди, каждый проход и работу без подписи между ними. Отвечает, стало ли известно,
+/// когда запись закончилась.
 fn write_passes(
     set: &MarkSet,
     scale: TickScale,
@@ -269,32 +295,38 @@ fn write_passes(
     flight: &Flight,
     clock: &CardClock,
 ) -> bool {
-    let Some((_, first)) = set.measured().next() else {
+    let Some(whole) = timing.whole else {
         return false;
     };
-    let Some(time) = clock.for_journal(scale, timing.clock, first.begin) else {
+    let Some(time) = clock.for_journal(scale, timing.clock, whole.begin) else {
         return false;
     };
     let writer = PassWriter {
         flight,
         scale,
         time,
+        whole,
     };
     // Свободная видеокарта берётся за работу раньше, чем драйвер возвращается из вызова: тогда она не ждала.
     let began = timing
         .clock
-        .and_then(|clock| clock.moment(scale, first.begin));
+        .and_then(|clock| clock.moment(scale, whole.begin));
     let is_idle = began.is_some_and(|began| began.at <= flight.accepted);
-    writer.queued((!is_idle).then_some(first.begin));
-    let mut last = first;
+    if !is_idle {
+        writer.queued();
+    }
+    // До какого такта уже известно, что считалось.
+    let mut told = whole.begin;
     for (_, marks) in set.measured() {
+        writer.unnamed(told, marks.begin);
         writer.pass(marks);
         // Проход внутри прохода кончается раньше внешнего, хотя начат позже.
-        if scale.distance(last.end, marks.end) > 0 {
-            last = marks;
+        if scale.distance(told, marks.end) > 0 {
+            told = marks.end;
         }
     }
-    writer.finished(last.end);
+    writer.unnamed(told, whole.end);
+    writer.finished();
     true
 }
 
@@ -308,7 +340,19 @@ fn spans_for_readers(set: &MarkSet, scale: TickScale) -> Vec<Span> {
     spans.collect()
 }
 
-fn mark(set: &MarkSet, buffer: vk::CommandBuffer, query: u32) {
+/// Какой край пары отмечают.
+#[derive(Clone, Copy)]
+enum Edge {
+    Begin = 0,
+    End = 1,
+}
+
+/// Пара отметок прохода с таким номером.
+const fn pair_of(pass: u32) -> u32 {
+    WHOLE + 1 + pass
+}
+
+fn mark(set: &MarkSet, buffer: vk::CommandBuffer, pair: u32, edge: Edge) {
     // SAFETY: запись открыта, номер меньше размера набора и используется один раз.
     unsafe {
         set.device.raw.cmd_write_timestamp2(
@@ -316,7 +360,7 @@ fn mark(set: &MarkSet, buffer: vk::CommandBuffer, query: u32) {
             // Прежняя работа закончена целиком: проходы не засчитывают время друг друга.
             vk::PipelineStageFlags2::ALL_COMMANDS,
             set.pool,
-            query,
+            pair * 2 + edge as u32,
         );
     }
 }

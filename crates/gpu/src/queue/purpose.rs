@@ -103,30 +103,21 @@ impl Gpu {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::{GpuError, Validation};
-    use std::{num::NonZeroUsize, time::Duration};
-    use trace::{Level, Limits, Recorder};
+    use crate::{GpuError, Validation, journal::tests::listen};
+    use trace::Level;
 
     /// О потере дальше твердит каждый вызов, а в журнале она одна и с кадром, который на неё наткнулся.
     #[test]
     fn the_card_is_lost_once() {
-        let records_per_thread = NonZeroUsize::new(64).unwrap();
-        let recorder = Recorder::new(Limits {
-            memory_bytes: Limits::memory_for(4, records_per_thread),
-            records_per_thread,
-        });
-        trace::install(recorder.unwrap()).unwrap();
-        let recorder = trace::installed().unwrap();
-        recorder.set_every_level(Level::Events);
+        let journal = listen(Level::Events);
         let card = Gpu::headless(Validation::Off).unwrap();
         let purpose = FrameTrace::ordered(None);
         for _ in 0..3 {
             let loss = GpuError::Lost("проверка".into());
             card.working_for(purpose).note_loss(&loss);
         }
-        let told = recorder.last(Duration::from_secs(60));
-        let losses = told.records().filter(|one| one.is(&journal::LOST));
-        let causes: Vec<_> = losses.map(|one| one.causes().next()).collect();
+        let losses = journal.told(&journal::LOST);
+        let causes: Vec<_> = losses.iter().map(|one| one.causes().next()).collect();
         assert_eq!(causes, [purpose.purpose()]);
     }
 }
