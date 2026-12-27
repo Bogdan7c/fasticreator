@@ -125,9 +125,11 @@ const RULES: &[Rule] = &[
     // Крейты из контрактов: правила действуют с первого дня их появления.
     core("trace", Internal::Only(&[])),
     core("document", Internal::PureAnd(&["trace"])),
+    core("recorder", Internal::Only(&["trace"])),
+    core("sound", Internal::PureAnd(&["trace"])),
     core("protocol", Internal::Only(&["trace"])),
     core(
-        "core",
+        "kernel",
         Internal::PureAnd(&["trace", "document", "protocol"]),
     ),
     core("client", Internal::Only(&["protocol"])),
@@ -160,7 +162,7 @@ const RULES: &[Rule] = &[
 
 /// Крейты, чьё появление ожидается по контрактам.
 const PLANNED: &[&str] = &[
-    "trace", "document", "protocol", "core", "client", "engine", "service",
+    "trace", "document", "protocol", "kernel", "recorder", "sound", "client", "engine", "service",
 ];
 
 /// Чьи зависимости видны проверке.
