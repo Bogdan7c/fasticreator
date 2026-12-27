@@ -152,7 +152,12 @@ pub(crate) enum WhySkipped {
     /// Рисовать было некуда: запас полон, а окно за ним не приходило.
     WindowAway(Option<JobId>),
     /// Место было, но поток картинки занимался не кадрами.
-    ThreadAway { from: Instant, until: Instant },
+    ThreadAway {
+        from: Instant,
+        until: Instant,
+        /// Работа, за которой его видели последней: по ней находят, что держало его на самом деле.
+        after: Option<JobId>,
+    },
     /// Часы ушли вперёд быстрее самого времени: успеть за ними не мог никто.
     ClockLeapt,
 }
@@ -182,7 +187,9 @@ pub(crate) fn skipped(frame: FrameTrace, at: MediaTime, skip: Skip) {
     let (previous, absence) = match skip.why {
         WhySkipped::Drawing(previous) => (previous, None),
         WhySkipped::TakenLate(away) | WhySkipped::WindowAway(away) => (None, away),
-        WhySkipped::ThreadAway { from, until } => (None, absence(&PICTURE_AWAY, from, until)),
+        WhySkipped::ThreadAway { from, until, after } => {
+            (None, absence(&PICTURE_AWAY, from, until, after))
+        }
         WhySkipped::ClockLeapt => (None, None),
     };
     trace::event(&SKIPPED)
@@ -197,7 +204,7 @@ pub(crate) fn skipped(frame: FrameTrace, at: MediaTime, skip: Skip) {
 
 /// Окна не было с `from` до `until`, хотя готовый кадр уже ждал. Ответ — причина для всего, что из-за этого вышло.
 pub(crate) fn window_away(from: Instant, until: Instant) -> Option<JobId> {
-    absence(&WINDOW_AWAY, from, until)
+    absence(&WINDOW_AWAY, from, until, None)
 }
 
 pub(crate) fn unused(frame: FrameTrace) {

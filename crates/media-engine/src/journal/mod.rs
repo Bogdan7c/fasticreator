@@ -100,11 +100,20 @@ pub fn declare() {
 }
 
 /// Отрезок, о котором узнали, когда он уже кончился: кого-то не было на месте. Отвечает номером, и на него ссылаются те,
-/// кому это помешало. `None` — длительностей не пишут.
-fn absence(label: &'static Label, from: Instant, until: Instant) -> Option<JobId> {
+/// кому это помешало. `None` — длительностей не пишут. `after` — работа, за которой его видели последней, если о ней
+/// известно.
+fn absence(
+    label: &'static Label,
+    from: Instant,
+    until: Instant,
+    after: Option<JobId>,
+) -> Option<JobId> {
     trace::is_recorded(label).then(|| {
         let absence = JobId::fresh();
-        trace::event(label).about(absence).span(from, until);
+        trace::event(label)
+            .about(absence)
+            .caused_by(after)
+            .span(from, until);
         absence
     })
 }

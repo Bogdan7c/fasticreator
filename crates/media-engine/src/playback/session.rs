@@ -522,6 +522,7 @@ impl Session {
                     self.last = Some(LastFrame {
                         index,
                         frame: job.trace.frame,
+                        work: job.trace.work,
                         ordered: job.ordered,
                         drawn: self.mark(drawn.finished),
                         room: None,

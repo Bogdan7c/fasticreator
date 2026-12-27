@@ -25,6 +25,8 @@ pub(super) struct Stride {
 pub(super) struct LastFrame {
     pub(super) index: i64,
     pub(super) frame: Option<FrameId>,
+    /// Работа над ним. Уборка за видеокартой после кадра в журнале принадлежит ей же.
+    pub(super) work: Option<JobId>,
     /// Когда за него взялись и когда закончили.
     pub(super) ordered: Mark,
     pub(super) drawn: Mark,
@@ -53,6 +55,7 @@ impl LastFrame {
         let thread_away = WhySkipped::ThreadAway {
             from: room.at,
             until: next.at,
+            after: self.work,
         };
         let stretches = [
             (self.ordered, self.drawn, WhySkipped::Drawing(self.frame)),
@@ -107,6 +110,7 @@ mod tests {
         LastFrame {
             index: 10,
             frame: Some(FrameId::new(7)),
+            work: Some(JobId::new(5)),
             ordered: mark(start, ordered),
             drawn: mark(start, drawn),
             room: None,
@@ -171,6 +175,7 @@ mod tests {
         let why = WhySkipped::ThreadAway {
             from: idle.drawn.at,
             until: next.at,
+            after: Some(JobId::new(5)),
         };
         assert_eq!(skips, [Skip { frames: 9, why }]);
     }

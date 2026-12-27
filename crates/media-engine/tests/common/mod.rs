@@ -28,7 +28,7 @@ use table::{Table, Told};
 use trace::{FrameId, Id, Level, Number, Recorder};
 
 /// Дольше исправный проигрыватель не думает, даже если видеокарту изображает занятый процессор.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub const PATIENCE: Duration = Duration::from_secs(60);
 /// Намного дольше запаса готовых кадров и звука: такую заминку не спутать с работой занятой машины.
 pub const SLOW: Duration = Duration::from_millis(700);
 

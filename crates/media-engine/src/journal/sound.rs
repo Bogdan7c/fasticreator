@@ -193,7 +193,7 @@ impl SoundWatch {
             let missing = news(|report| report.missing_frames);
             let until = block.map(|block| block.began).or(now);
             let away = looked.zip(until);
-            let away = away.and_then(|(from, until)| absence(&SOUND_AWAY, from, until));
+            let away = away.and_then(|(from, until)| absence(&SOUND_AWAY, from, until, None));
             trace::event(&STARVED)
                 .caused_by(away)
                 .caused_by(block.and_then(|block| block.number))
