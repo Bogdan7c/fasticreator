@@ -24,7 +24,7 @@ use crate::model::{
     dispute::{Claim, Claims, Part, Unit},
     ids::NumbersTaken,
     knowledge::{Knowledge, KnowledgeRevision},
-    project::{Place, Project, Reason},
+    project::{Place, Project, Reason, SequenceId},
 };
 use std::collections::BTreeSet;
 
@@ -147,22 +147,12 @@ impl Standpoint {
         if let Some(proposed) = proposed {
             self.check_writes(proposed, &claims, reads)?;
             let now = (prepared.document(), &claims);
-            let is_same = self.check_same_result((&self.expected, proposed), now);
-            if let Err(conflict) = is_same {
-                // Своей дорожки клипу не нашлось бы, а здесь уже есть чужая новая: её программа выбрала сама.
-                let seen = self
-                    .expected
-                    .with_new_rows_of(place.sequence, &self.current);
-                let seen = seen.map(|seen| seen.numbered_like(&current));
-                let is_on_new_row = seen.is_some_and(|seen| {
-                    let again = run(&seen, Basis::AsShown(&self.knowledge));
-                    again.is_ok_and(|again| {
-                        let again = again.document();
-                        proposed.is_laid_like(again, &self.expected, place.sequence)
-                            && self.check_same_result((&seen, again), now).is_ok()
-                    })
-                });
-                if !is_on_new_row {
+            if let Err(conflict) = self.check_same_result((&self.expected, proposed), now) {
+                let again = |seen: &Project| {
+                    let seen = seen.numbered_like(&current);
+                    run(&seen, Basis::AsShown(&self.knowledge)).ok()
+                };
+                if !self.is_same_on_new_rows(place.sequence, proposed, now, again) {
                     return Err(conflict);
                 }
             }
@@ -174,6 +164,26 @@ impl Standpoint {
             revision: self.revision,
             claims,
             knowledge: self.knowledge.revision(),
+        })
+    }
+
+    /// Вышло бы у клиента то же самое, если бы дорожки, которые тем временем завёл другой, у него уже были. Место клипу на
+    /// новой дорожке программа выбрала сама, поэтому правка от этого не другая.
+    fn is_same_on_new_rows(
+        &self,
+        sequence: SequenceId,
+        proposed: &Project,
+        now: (&Project, &Claims),
+        again: impl FnOnce(&Project) -> Option<Prepared>,
+    ) -> bool {
+        let seen = self.expected.with_new_rows_of(sequence, &self.current);
+        seen.is_some_and(|seen| {
+            again(&seen).is_some_and(|again| {
+                proposed.is_laid_like(again.document(), &self.expected, sequence)
+                    && self
+                        .check_same_result((&seen, again.document()), now)
+                        .is_ok()
+            })
         })
     }
 
