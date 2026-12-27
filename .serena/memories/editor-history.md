@@ -9,6 +9,7 @@
 - `action.rs` — `EditorAction::{Command, BeginGesture, FinishTyping, CommitGesture, CancelGesture, Undo, Redo}`: низкоуровневый маршрут editor-команд; шаг 19 добавил над ним application-owned intent router, см. `mem:editor-actions`.
 
 ## Инварианты
+- `OpenGesture` хранит место, шаги, основу и показанное отдельно от подтверждённого; чужая правка ложится под жест, не лёгший шаг снимает жест целиком (`GestureOutcome::Lost`): `mem:document-places`. История ограничена числом и памятью (`[history]`).
 - Ревизия `DocumentRevision` отражает только актуальность чужого расчёта: растёт на каждом настоящем изменении, включая Undo/Redo и смену проекта, и НИКОГДА не уменьшается. Dirty ревизией не считается.
 - Dirty = `document != baseline` (`Project: PartialEq`), кэш обновляется на переходах документа, не каждый кадр. Undo к сохранённому состоянию снова даёт `Saved`, ветвление после Undo — `Dirty`.
 - Пока открыт жест, `apply` не пишет запись истории, а копит изменения жеста (дедуп по равенству `DocumentChange`); `commit_gesture` пишет одну запись, `cancel_gesture` возвращает документ к состоянию на курсоре истории и записей не трогает.

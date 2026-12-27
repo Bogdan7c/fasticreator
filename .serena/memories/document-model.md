@@ -1,7 +1,7 @@
 # Document model (`crates/document/src/model/`)
 
 ## Files
-- `ids.rs` — `ClipId`, `TrackId`, `MediaId`, `MarkerId`, `LinkGroupId` (`document_id!` macro), `IdKind`, `IdAllocator` (`clip()`, `track()`, `media()`, `marker()`, `group()`, `after()`).
+- `ids.rs` — `ClipId`, `TrackId`, `MediaId`, `MarkerId`, `LinkGroupId` (`document_id!` macro), `IdKind`, numbers: `mem:document-places`.
 - `time.rs` — `TICKS_PER_SECOND = 35_280_000`, `Time` (`ZERO`, `from_ticks`, `ticks`, `try_from_secs_f64`, `as_secs_f64`, `is_negative`, saturating arithmetic), `TimeRange::new` / `assume` (half-open, `contains`, `intersects`, `duration`), `TimeSpan`.
 - `rational.rs` — `Rational` (exact fractions for frame rate and speed).
 - `settings.rs` — `FrameSize`, `FrameRate`, `AudioSettings`, `ProjectSettings`.
@@ -30,7 +30,7 @@
 - `Project::restore` validates ids, links, markers, content and track kinds — but **not** overlap: main-track overlap is forbidden for user edits (`insert_clip_checked`), not for documents. Overlay tracks allow overlap by design.
 - A clip's media kind is its chosen stream and must match the track kind; text clips live only on text tracks (`track_accepts_media_kind`). The chosen stream must exist in the source (`MediaStreams::has`) — `StreamNotInSource` otherwise; a source without any stream is rejected (`ModelError::EmptyStreams`). The project file persists the clip stream for media clips only (text claims none); a legacy file without it derives the stream from the source's primary kind, preserving the old `TrackKindMismatch` reason for wrong-kind tracks.
 - `content_duration` is the maximum clip end across **all** tracks; markers do not extend it.
-- Identifier allocation is `IdAllocator` inside `Project`; ids survive save/load (`after`).
+- One number counter per project outside snapshots, stored in the file (`next_number`); a number is never reused: `mem:document-places`.
 - Marker names are normalised (trim; empty = no name; too long refused).
 - `MediaSourceSpec` is the description a command carries; only the owner (`add_source`) turns it into a `MediaSource` and assigns the id. `MediaSource.frame_size: Option<FrameSize>` owns confirmed intrinsic video geometry; `MediaSourceSpec::with_video_frame_size(FrameSize)` expresses presence, while absence means the method was not called.
 - Import transfers `SourceReport::frame_size()` through `MediaSourceSpec` into `MediaSource`; `add_source` and `Project::restore` preserve absence for legacy/audio sources, but reject geometry on a source without video with `ModelError::FrameSizeWithoutVideo`.
@@ -77,5 +77,5 @@
 - `ClipStyle` blend is `model/blend.rs`; masks are `model/mask/*`: `MaskStack` on a clip or on an effect, `MaskSettings` (shape, operation, anchor, invert, contour) + animated parameters; the contour path is one track of its own.
 - `MaskShape::Color` ("Color range") fits only effect owners (`MaskShape::fits`; the project and the file reader both refuse it on a clip). Its numbers are those of the scopes. `MaskTemplate::joining` makes the first meeting of a colour with shapes an `Intersect`.
 - Mask coordinates are project pixels in the plane of its anchor (`mask/plane.rs::MaskPlane`): `Clip` follows position/scale/rotation of the picture, `Frame` stands still. `mask/anchor.rs::AnchorChange` keeps the place on screen when the anchor changes, keys included.
-- All edits go through `EditorCommand::EditClipMask`; mask ids come from the project allocator and are spent only when the document changed. `outcome.rs`: `MaskAdded{clip, mask}`, `ClipMasksChanged`.
+- All edits go through `EditorCommand::EditClipMask`; mask ids come from the project counter and are confirmed only when the document changed. `outcome.rs`: `MaskAdded{clip, mask}`, `ClipMasksChanged`.
 - `editor/mask_edit.rs::commands_for_mask` is the single auto-key rule for knobs and for handles in the player.
