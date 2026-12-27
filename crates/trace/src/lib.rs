@@ -75,16 +75,16 @@ mod value;
 mod writer;
 
 pub use clock::{
-    ClockBook, ClockHistory, ClockId, ClockJumped, ClockSample, DeviceClock, DeviceClockId,
-    DeviceClockSpec, Estimate, Moment, Stamp, When,
+    ClockBook, ClockHistory, ClockId, ClockJumped, ClockSample, Comparisons, DeviceClock,
+    DeviceClockId, DeviceClockSpec, Estimate, Moment, Stamp, When,
 };
 pub use global::{
     AlreadyInstalled, ThisThread, event, install, installed, is_recorded, name_thread,
 };
-pub use graph::CauseGraph;
+pub use graph::{CauseGraph, Linked};
 pub use ids::{
-    EventId, FrameId, Id, JobId, OperationId, PlanId, Reference, RevisionId, SubmissionId,
-    ThreadNumber,
+    EventId, FrameId, Id, JobId, NotAnId, OperationId, PlanId, Reference, RevisionId, SubmissionId,
+    ThreadNumber, VariantId,
 };
 pub use label::{Label, declare, known_labels};
 pub use levels::{Level, Subsystem};

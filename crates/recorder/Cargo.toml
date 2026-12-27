@@ -1,0 +1,24 @@
+# Чёрный ящик: приёмники записи в памяти и на диске, триггеры, квоты и пакет инцидента.
+# Берёт записи у `trace` и ничего не знает о документе, окне и видеокарте: их сведения приносит вызывающий.
+[package]
+name = "recorder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+trace = { path = "../trace" }
+# Настройки хранит вызывающий, ответы на запросы уходят наружу: и то и другое — обычные структуры.
+serde = { version = "1", features = ["derive"] }
+# Опись и причины в пакете инцидента: их читают и человек, и чужая программа без этого крейта.
+serde_json = "1"
+# Сжатие блоков журнала и их контрольные суммы.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+
+[dev-dependencies]
+# Тем же форматом программа хранит настройки: проверяется, что они переживают запись и чтение.
+toml = "0.9"
+
+[lints]
+workspace = true

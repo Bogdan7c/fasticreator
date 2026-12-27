@@ -288,6 +288,13 @@ impl Record {
         self.values.into_iter().flatten()
     }
 
+    /// Числа вместе с местом каждого: по месту им даёт имена [`Label::value_names`]. У конца отрезка первые
+    /// места заняты числами начала, поэтому счёт не с нуля.
+    pub fn placed_values(&self) -> impl Iterator<Item = (usize, Value)> {
+        let placed = |(place, value): (usize, Option<Value>)| Some((place, value?));
+        self.values.into_iter().enumerate().filter_map(placed)
+    }
+
     /// Число по имени из [`Label::with_values`]. У отрезка числа делят начало и конец: каждое лежит там, где
     /// его положили.
     pub fn value(&self, name: &str) -> Option<Value> {

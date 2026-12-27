@@ -1,8 +1,8 @@
 //! Номера, по которым записи разных потоков складываются в одну историю.
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 macro_rules! numbers {
-    ($($(#[$about:meta])* $Number:ident => $Variant:ident = $code:literal,)+) => {
+    ($($(#[$about:meta])* $Number:ident => $Variant:ident = $code:literal $kind:literal,)+) => {
         $(
             $(#[$about])*
             #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -37,14 +37,28 @@ macro_rules! numbers {
         pub enum Id { $($Variant($Number),)+ }
 
         impl Id {
-            /// Вид одним байтом и само число: так номер лежит в кольце.
-            pub(crate) const fn coded(self) -> (u8, u64) {
+            /// Вид одним байтом и само число: так номер лежит в кольце и в журнале на диске. Байт вида навсегда
+            /// остаётся за ним.
+            pub const fn coded(self) -> (u8, u64) {
                 match self { $(Self::$Variant(number) => ($code, number.0),)+ }
             }
 
-            pub(crate) const fn decoded(code: u8, number: u64) -> Option<Self> {
+            /// Обратный ход к [`coded`](Self::coded). `None` — вид незнаком.
+            pub const fn decoded(code: u8, number: u64) -> Option<Self> {
                 match code {
                     $($code => Some(Self::$Variant($Number(number))),)+
+                    _ => None,
+                }
+            }
+
+            /// Постоянное имя вида для выгрузки и запросов.
+            pub const fn kind(self) -> &'static str {
+                match self { $(Self::$Variant(_) => $kind,)+ }
+            }
+
+            fn named(kind: &str, number: u64) -> Option<Self> {
+                match kind {
+                    $($kind => Some(Self::$Variant($Number(number))),)+
                     _ => None,
                 }
             }
@@ -54,19 +68,50 @@ macro_rules! numbers {
 
 numbers! {
     /// Действие человека или клиента: команда, жест, запрос.
-    OperationId => Operation = 1,
+    OperationId => Operation = 1 "operation",
     /// Подтверждённая версия документа.
-    RevisionId => Revision = 2,
+    RevisionId => Revision = 2 "revision",
     /// План воспроизведения, собранный из версии.
-    PlanId => Plan = 3,
+    PlanId => Plan = 3 "plan",
     /// Один кадр картинки от заказа до показа.
-    FrameId => Frame = 4,
+    FrameId => Frame = 4 "frame",
     /// Фоновая работа.
-    JobId => Job = 5,
+    JobId => Job = 5 "job",
     /// Отправка на видеокарту. Если у карты несколько очередей, номер обязан различать и очередь.
-    SubmissionId => Submission = 6,
+    SubmissionId => Submission = 6 "submission",
     /// Сама запись журнала: на неё можно сослаться как на причину.
-    EventId => Event = 7,
+    EventId => Event = 7 "event",
+    /// Ветка документа.
+    VariantId => Variant = 8 "variant",
+}
+
+/// `frame:5`. Обратно читает [`FromStr`].
+impl fmt::Display for Id {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}:{}", self.kind(), self.coded().1)
+    }
+}
+
+/// Текст не похож на номер вида `frame:5`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotAnId;
+
+impl fmt::Display for NotAnId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("номер пишется как «вид:число», например frame:5")
+    }
+}
+
+impl std::error::Error for NotAnId {}
+
+impl FromStr for Id {
+    type Err = NotAnId;
+
+    fn from_str(text: &str) -> Result<Self, NotAnId> {
+        let (kind, number) = text.split_once(':').ok_or(NotAnId)?;
+        let number = number.parse().map_err(|_| NotAnId)?;
+        Self::named(kind, number).ok_or(NotAnId)
+    }
 }
 
 /// Дорожка занимает старшие 16 бит, порядковый номер — остальные 48. При миллионе записей в секунду их

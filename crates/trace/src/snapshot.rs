@@ -73,6 +73,20 @@ impl Snapshot {
             .filter_map(|kept| kept.decoded(&self.directory))
     }
 
+    /// Сколько записей в снимке.
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// Возвращает системе память захвата, которая не понадобилась: для снимка, который хранят долго.
+    pub fn release_spare_memory(&mut self) {
+        self.records.shrink_to_fit();
+    }
+
     /// Дочитан ли интервал до конца. Чего при этом не хватает, говорят [`losses`](Self::losses).
     pub fn is_finished(&self) -> bool {
         self.read_until >= self.interval.to

@@ -6,6 +6,53 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
+/// То, из чего складывается граф: запись журнала или её копия, прочитанная из файла.
+pub trait Linked {
+    fn event(&self) -> EventId;
+    /// О чём запись.
+    fn subjects(&self) -> impl Iterator<Item = Id>;
+    /// Почему она появилась.
+    fn causes(&self) -> impl Iterator<Item = Id>;
+    /// Начало отрезка, который она закрывает.
+    fn opening(&self) -> Option<EventId>;
+}
+
+impl Linked for Record {
+    fn event(&self) -> EventId {
+        self.id
+    }
+
+    fn subjects(&self) -> impl Iterator<Item = Id> {
+        self.subjects()
+    }
+
+    fn causes(&self) -> impl Iterator<Item = Id> {
+        self.causes()
+    }
+
+    fn opening(&self) -> Option<EventId> {
+        self.opening()
+    }
+}
+
+impl<Entry: Linked> Linked for &Entry {
+    fn event(&self) -> EventId {
+        (**self).event()
+    }
+
+    fn subjects(&self) -> impl Iterator<Item = Id> {
+        (**self).subjects()
+    }
+
+    fn causes(&self) -> impl Iterator<Item = Id> {
+        (**self).causes()
+    }
+
+    fn opening(&self) -> Option<EventId> {
+        (**self).opening()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct Node {
     causes: Vec<Id>,
@@ -31,7 +78,7 @@ pub struct CauseGraph {
 impl CauseGraph {
     /// Граф занимает память сверх самих записей, и растёт она с их числом: на бюджет снимка он не
     /// рассчитан, поэтому его строят, когда читают, а не когда снимают.
-    pub fn of(records: impl IntoIterator<Item = Record, IntoIter: Clone>) -> Self {
+    pub fn of(records: impl IntoIterator<Item = impl Linked, IntoIter: Clone>) -> Self {
         let records = records.into_iter();
         let mut graph = Self::default();
         // Сначала — кто о чём: без этого не отличить чужую причину от записи о самом предмете.
@@ -69,19 +116,25 @@ impl CauseGraph {
         self.walk(of.into(), |node| &node.effects)
     }
 
-    fn add_subjects(&mut self, record: &Record) {
-        let event = Id::from(record.id);
-        self.node(event).events.push(record.id);
+    /// Все связи парами «причина, следствие», без порядка.
+    pub fn links(&self) -> impl Iterator<Item = (Id, Id)> {
+        self.links.iter().copied()
+    }
+
+    fn add_subjects(&mut self, record: &impl Linked) {
+        let number = record.event();
+        let event = Id::from(number);
+        self.node(event).events.push(number);
         for subject in record.subjects() {
-            if self.subjects.insert((record.id, subject)) {
+            if self.subjects.insert((number, subject)) {
                 self.connect(subject, event);
-                self.node(subject).events.push(record.id);
+                self.node(subject).events.push(number);
             }
         }
     }
 
-    fn add_causes(&mut self, record: &Record) {
-        let event = Id::from(record.id);
+    fn add_causes(&mut self, record: &impl Linked) {
+        let event = Id::from(record.event());
         for cause in record.causes() {
             self.connect(cause, event);
             for subject in record.subjects() {

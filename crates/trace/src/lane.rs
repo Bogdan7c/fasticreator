@@ -10,7 +10,7 @@ use crate::{
     ids::{EventId, ThreadNumber},
     label::Label,
     loss::Whose,
-    record::{RawRecord, WORDS},
+    record::{RawRecord, WORDS, written_at},
     refusals::{Refusals, Refused},
     ring::{Progress, Ring},
 };
@@ -81,6 +81,18 @@ impl Rings {
         size_of::<Self>()
             .saturating_add(Ring::<WORDS>::slots_bytes(records))
             .saturating_add(Ring::<TENANCY_WORDS>::slots_bytes(TENANTS_REMEMBERED.get()))
+    }
+
+    /// Время самой старой записи кольца. `None` — из него ещё ничего не вытеснено.
+    pub fn oldest_kept(&self) -> Option<Moment> {
+        let displaced = self.records.displaced();
+        if displaced == 0 {
+            return None;
+        }
+        // Пока смотрим, могли вытеснить и её: тогда годится любая следующая.
+        (displaced..self.records.written())
+            .find_map(|position| self.records.read(position))
+            .map(|words| written_at(&words))
     }
 
     fn begin_tenancy(&self, thread: ThreadNumber, role: Option<&'static Label>, now: Moment) {

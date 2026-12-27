@@ -82,14 +82,15 @@ impl DeviceClockId {
 }
 
 impl ClockId {
-    pub(crate) const fn code(self) -> u8 {
+    /// Часы одним байтом: так они лежат в записи и в журнале на диске. Ноль — процессор.
+    pub const fn code(self) -> u8 {
         match self {
             Self::Processor => 0,
             Self::Device(DeviceClockId(number)) => number,
         }
     }
 
-    pub(crate) const fn from_code(code: u8) -> Self {
+    pub const fn from_code(code: u8) -> Self {
         match code {
             0 => Self::Processor,
             number => Self::Device(DeviceClockId(number)),
@@ -320,7 +321,26 @@ pub struct ClockHistory {
 }
 
 impl ClockHistory {
-    fn on_processor(&self, device_nanoseconds: i64) -> Option<Estimate> {
+    /// Перевод времени по этим сверкам.
+    pub fn comparisons(&self) -> Comparisons<'_> {
+        Comparisons {
+            drift_parts_per_million: self.drift_parts_per_million,
+            samples: &self.samples,
+        }
+    }
+}
+
+/// Сверки одних часов, откуда бы их ни взяли: из журнала в памяти или из файла.
+#[derive(Clone, Copy, Debug)]
+pub struct Comparisons<'a> {
+    pub drift_parts_per_million: u32,
+    /// По порядку времени: и часы устройства, и часы процессора растут.
+    pub samples: &'a [ClockSample],
+}
+
+impl Comparisons<'_> {
+    /// Время на часах процессора. `None` — сверок нет, и перевод неизвестен.
+    pub fn on_processor(&self, device_nanoseconds: i64) -> Option<Estimate> {
         let after = self
             .samples
             .partition_point(|sample| sample.device_nanoseconds < device_nanoseconds);
@@ -401,11 +421,20 @@ impl ClockBook {
                 moment: Moment(stamp.nanoseconds),
                 error: Duration::ZERO,
             }),
-            ClockId::Device(id) => self.history(id)?.on_processor(stamp.nanoseconds),
+            ClockId::Device(id) => self
+                .history(id)?
+                .comparisons()
+                .on_processor(stamp.nanoseconds),
         }
     }
 
     pub fn history(&self, id: DeviceClockId) -> Option<&ClockHistory> {
         self.0.get(id.index())
+    }
+
+    /// Сверки всех часов устройств.
+    pub fn histories(&self) -> impl Iterator<Item = (DeviceClockId, &ClockHistory)> {
+        let numbered = |(index, history)| Some((DeviceClockId::from_index(index)?, history));
+        self.0.iter().enumerate().filter_map(numbered)
     }
 }
