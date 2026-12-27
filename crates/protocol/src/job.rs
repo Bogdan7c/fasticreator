@@ -3,6 +3,7 @@ use crate::{ClientId, JobId, OperationId, Refusal, Revision, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -31,6 +32,8 @@ pub enum JobState {
     },
     /// Уступает место показу.
     Paused,
+    /// Велено остановиться, но исполнитель этого ещё не подтвердил: память и видеокарта пока заняты.
+    Stopping,
     Done {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<Value>,
@@ -52,6 +55,27 @@ impl JobState {
     }
 }
 
+/// Версии входов по их именам: «media:7», «catalog». Результат годится, только пока все они прежние.
+pub type InputVersions = BTreeMap<String, u64>;
+
+/// Сколько работе можно занять. `None` — предела нет.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobLimits {
+    /// Время счёта. Ожидание в очереди и пауза в него не входят.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
+}
+
+/// Сколько работа уже заняла.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobCost {
+    pub run_ms: u64,
+    /// Наибольшее из названного исполнителем.
+    pub memory_bytes: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Job {
     pub id: JobId,
@@ -65,6 +89,8 @@ pub struct Job {
     /// Версия, для которой работают. `None` — работа не зависит от документа.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<JobInput>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versions: InputVersions,
     /// Без чего эта работа не начнётся.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<JobId>,
@@ -72,6 +98,10 @@ pub struct Job {
     pub can_cancel: bool,
     /// Доделывается ли она, когда заказчик отключился.
     pub outlives_client: bool,
+    #[serde(default)]
+    pub limits: JobLimits,
+    #[serde(default)]
+    pub cost: JobCost,
     #[serde(flatten)]
     pub state: JobState,
 }

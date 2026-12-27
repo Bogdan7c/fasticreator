@@ -1,7 +1,8 @@
 //! Конверты: что клиент шлёт ядру и что получает.
 use crate::{
-    Capability, ClientId, Edit, Event, EventNumber, GestureId, Grant, Lease, OperationId, Place,
-    ProjectId, Receipt, Refusal, RequestId, ResourceId, Revision, Topic, VariantId,
+    Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber, GestureId, Grant, Lease,
+    OperationId, Place, ProjectId, Receipt, Refusal, RequestId, ResourceId, Revision, SessionId,
+    Topic, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,10 +29,21 @@ impl Version {
 #[serde(deny_unknown_fields)]
 pub struct Greeting {
     pub version: Version,
-    pub name: String,
-    /// Последнее событие, которое клиент видел до обрыва.
+    pub name: ClientName,
+    /// Кем клиент был до обрыва. Пустят ли его обратно, решает подключение, а не эти слова.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resume_after: Option<EventNumber>,
+    pub resume: Option<Resume>,
+    /// Какими путями клиент умеет брать кадры, звук и буферы.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deliveries: Vec<Delivery>,
+}
+
+/// Прежнее место клиента. Продолжить события ему поможет [`Subscribe::after`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Resume {
+    pub session: SessionId,
+    pub client: ClientId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -47,9 +59,15 @@ pub struct Limits {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Welcome {
     pub version: Version,
+    pub session: SessionId,
+    /// Ключи повтора действуют только под этим номером. Номер новый — что стало с операциями, на которые не
+    /// пришёл ответ, неизвестно, и состояние надо перечитать.
     pub client: ClientId,
     pub project: ProjectId,
     pub grants: Vec<Grant>,
+    /// Пути, которые есть и у клиента, и у этого подключения.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deliveries: Vec<Delivery>,
     pub limits: Limits,
     /// Отпечаток списка возможностей: не изменился — перечитывать список незачем.
     pub capabilities: String,
@@ -192,11 +210,25 @@ pub enum ClientMessage {
     },
 }
 
-/// Ядро выбросило события, которых клиент не дождался. Состояние надо перечитать и продолжать с `resume_after`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// Ядро выбросило события, которых клиент не дождался. Названное в `topics` надо перечитать; дальше события
+/// идут после `resume_after`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Gap {
-    pub lost: u64,
+    /// `None` — сколько их было, уже не узнать.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<u64>,
+    pub topics: Vec<Topic>,
     pub resume_after: EventNumber,
+}
+
+/// До этого места клиенту рассказано всё, что ему положено. Приходит вслед за событиями; с этим номером
+/// подписываются заново после обрыва.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Told {
+    pub up_to: EventNumber,
+    /// Сколько мимолётных новостей выброшено с прошлого раза: клиент не успевал их читать.
+    #[serde(default)]
+    pub thinned: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -234,4 +266,5 @@ pub enum ServerMessage {
     },
     Event(Event),
     Gap(Gap),
+    Told(Told),
 }

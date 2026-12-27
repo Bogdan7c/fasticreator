@@ -1,0 +1,350 @@
+//! Права: проверка, вопрос владельцу, отзыв.
+use super::Hub;
+use crate::{
+    clients::{Link, Standing},
+    events::{Cause, News},
+    owner::Answer,
+    reasons, record,
+    rights::{Basis, Because, Closed, Found, Need, Permit, Rights, Verdict, forbidden},
+    time::Now,
+};
+use protocol::{
+    ClientId, ConnectorId, Decision, EventBody, GestureId, JobState, Question, QuestionId, Refusal,
+    RefusalCode,
+};
+use std::time::Duration;
+
+impl Hub {
+    /// Пробует действие на право. Если владелец просил спрашивать, задаёт ему вопрос и отвечает
+    /// `needs_confirmation`: клиент пришлёт ту же просьбу, когда узнает ответ.
+    pub fn authorize(&mut self, link: Link, need: &Need, now: Now) -> Result<Permit, Refusal> {
+        let now = self.advance(now);
+        let client = self.clients.here_mut(link)?;
+        let account = self.accounts.of(&client.standing);
+        let rights = &account.rights;
+        let verdict = rights.judge(need, now.unix_seconds, &account.spending);
+        let basis = match verdict.decision {
+            Decision::Allow => Ok(Basis::Grant),
+            Decision::Deny => Err(verdict.refusal(need)),
+            Decision::Ask => match client.questions.take(need, now.running) {
+                Found::AllowedOnce | Found::AllowedForNow => Ok(Basis::Answer),
+                Found::Refused => Err(forbidden(need, reasons::OWNER_SAID_NO)),
+                Found::Waiting { id, until } => {
+                    return Err(needs_confirmation(need, id, until, now.running));
+                }
+                Found::Nothing => return Err(self.ask_owner(link.client, need)),
+            },
+        };
+        match basis {
+            Ok(basis) => {
+                self.accounts.spend(&client.standing, verdict, need.bytes);
+                Ok(Permit {
+                    client: link.client,
+                    need: need.clone(),
+                    basis,
+                })
+            }
+            Err(refusal) => {
+                self.note_refusal(need.cause(link.client), &refusal);
+                Err(refusal)
+            }
+        }
+    }
+
+    /// Сверяет разрешение ещё раз: при публикации правки и при выдаче готового. Байты второй раз не
+    /// считаются.
+    pub fn confirm(&mut self, permit: &Permit, now: Now) -> Result<(), Refusal> {
+        self.advance(now);
+        match self.clients.get(permit.client) {
+            Some(client) => self.honours(client, permit),
+            None => Err(forbidden(&permit.need, reasons::CONNECTION_CLOSED)),
+        }
+    }
+
+    /// Что ядро ответило бы и почему. Прав не тратит и владельца не спрашивает.
+    pub fn explain(&mut self, link: Link, need: &Need, now: Now) -> Result<Verdict, Refusal> {
+        self.advance(now);
+        let client = self.clients.here(link)?;
+        let account = self.accounts.of(&client.standing);
+        let rights = &account.rights;
+        let verdict = rights.judge(need, self.now.unix_seconds, &account.spending);
+        if verdict.decision != Decision::Ask {
+            return Ok(verdict);
+        }
+        let (decision, because) = match client.questions.look(need, self.now.running) {
+            Found::AllowedOnce | Found::AllowedForNow => (Decision::Allow, Because::OwnerAnswered),
+            Found::Refused => (Decision::Deny, Because::OwnerAnswered),
+            Found::Waiting { .. } | Found::Nothing => (Decision::Ask, Because::MustAsk),
+        };
+        Ok(Verdict {
+            decision,
+            because,
+            ..verdict
+        })
+    }
+
+    /// Владелец меняет права коннектора: всех, кто через него подключён, и тех, кто ещё придёт. Отдельного
+    /// клиента ограничить нельзя: он пришёл бы заново под другим номером. Кому нужны свои права, тому заводят
+    /// свой коннектор.
+    ///
+    /// То, что держалось на отозванном, обрывается сразу: аренды, работы, жесты, поток событий. Прежние ответы на
+    /// вопросы тоже больше не действуют.
+    pub fn set_rights(
+        &mut self,
+        by: Link,
+        connector: &ConnectorId,
+        rights: Rights,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        let now = self.advance(now);
+        self.clients.owner(by)?;
+        self.accounts.issue(connector, rights, now);
+        self.apply_rights(connector, &Cause::client(by.client));
+        Ok(())
+    }
+
+    /// Права, которые владелец записал в прошлый раз. Их передаёт сама сессия, когда открывается; просьбы клиентов
+    /// сюда не ведут. Отказ означает, что права коннектора в этой сессии уже названы: действуют они, а не
+    /// прочитанные раньше.
+    pub fn load_rights(
+        &mut self,
+        connector: &ConnectorId,
+        rights: Rights,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        let now = self.advance(now);
+        self.accounts.load(connector, rights, now)?;
+        self.apply_rights(connector, &Cause::kernel());
+        Ok(())
+    }
+
+    /// У коннектора новые права: они действуют на всех, кто через него пришёл.
+    fn apply_rights(&mut self, connector: &ConnectorId, cause: &Cause) {
+        for id in self.clients.of(&Standing::Guest(connector.clone())) {
+            let client = self.clients.get_mut(id);
+            let closed = client.map(|client| client.questions.clear());
+            for closed in closed.into_iter().flatten() {
+                self.announce_closed(closed, id, cause.clone());
+            }
+            self.announce_rights(id, cause.clone());
+            self.cut_unpermitted(id);
+        }
+        self.settle_up();
+    }
+
+    /// Ответ владельца. Разрешение действует ровно на то, о чём спросили.
+    pub fn answer(
+        &mut self,
+        by: Link,
+        question: QuestionId,
+        answer: Answer,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        let now = self.advance(now);
+        self.clients.owner(by)?;
+        let kept = self.limits.questions.answer_kept;
+        let asked = self.clients.iter_mut().find_map(|client| {
+            let lasts = client
+                .questions
+                .answer(question, answer, now.running, kept)?;
+            Some((client.id, lasts))
+        });
+        let Some((client, lasts)) = asked else {
+            return Err(Refusal::new(RefusalCode::NotFound).with("question", question.0));
+        };
+        let decision = match answer {
+            Answer::Once | Answer::For(_) => Decision::Allow,
+            Answer::No => Decision::Deny,
+        };
+        record::answered(client, question, decision == Decision::Allow);
+        let body = EventBody::Answered {
+            question,
+            to: client,
+            decision,
+            expires_in_ms: Some(milliseconds(lasts)),
+        };
+        self.post(News::new(Cause::client(by.client), body));
+        Ok(())
+    }
+
+    /// Вопросы, на которые ещё ждут ответа: для порта [`OwnerDecisions`](crate::OwnerDecisions).
+    pub fn questions(&mut self, by: Link, now: Now) -> Result<Vec<Question>, Refusal> {
+        self.advance(now);
+        self.clients.owner(by)?;
+        Ok(self.waiting_questions().collect())
+    }
+
+    pub(super) fn waiting_questions(&self) -> impl Iterator<Item = Question> {
+        self.clients.iter().flat_map(|client| {
+            let waiting = client.questions.waiting(self.now.running);
+            waiting.map(|(id, need, until)| describe(id, client.id, need, until, self.now.running))
+        })
+    }
+
+    /// Клиент начал жест. Саму пробу хранит сессия, ядро помнит, чья она и по какому праву.
+    pub fn begin_gesture(
+        &mut self,
+        gesture: GestureId,
+        permit: Permit,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        self.confirm(&permit, now)?;
+        let most = self.limits.clients.gestures;
+        let client = self
+            .clients
+            .get_mut(permit.client)
+            .filter(|client| client.is_here())
+            .ok_or_else(|| forbidden(&permit.need, reasons::CONNECTION_CLOSED))?;
+        if client.gestures.contains_key(&gesture) {
+            return Err(Refusal::new(RefusalCode::NotAllowedHere)
+                .because(reasons::GESTURE_EXISTS)
+                .with("gesture", gesture.0));
+        }
+        if client.gestures.len() >= most {
+            return Err(Refusal::new(RefusalCode::Busy)
+                .because(reasons::TOO_MANY_GESTURES)
+                .with("most", most));
+        }
+        client.gestures.insert(gesture, permit);
+        Ok(())
+    }
+
+    /// Клиент закончил жест: подтвердил или отменил. Разрешение возвращается, чтобы сверить его при публикации.
+    /// `not_found` — жест уже сняли, подтверждать нечего.
+    pub fn end_gesture(&mut self, link: Link, gesture: GestureId) -> Result<Permit, Refusal> {
+        let client = self.clients.here_mut(link)?;
+        client
+            .gestures
+            .remove(&gesture)
+            .ok_or_else(|| Refusal::new(RefusalCode::NotFound).with("gesture", gesture.0))
+    }
+
+    fn ask_owner(&mut self, client: ClientId, need: &Need) -> Refusal {
+        let limits = &self.limits.questions;
+        let now = self.now.running;
+        let Some(asker) = self.clients.get_mut(client) else {
+            return forbidden(need, reasons::CONNECTION_CLOSED);
+        };
+        if asker.questions.waiting(now).count() >= limits.waiting {
+            return Refusal::new(RefusalCode::Busy)
+                .because(reasons::TOO_MANY_QUESTIONS)
+                .with("most", limits.waiting);
+        }
+        self.last_question += 1;
+        let id = QuestionId(self.last_question);
+        let until = now.saturating_add(limits.answer_within);
+        asker.questions.ask(id, need.clone(), until);
+        record::asked(client, id);
+        let question = Box::new(describe(id, client, need, until, now));
+        self.post(News::new(need.cause(client), EventBody::Asked { question }));
+        needs_confirmation(need, id, until, now)
+    }
+
+    /// Вопрос закрыт без ответа, или данное разрешение закончилось.
+    pub(super) fn announce_closed(&mut self, closed: Closed, to: ClientId, cause: Cause) {
+        let body = match closed {
+            Closed::Unanswered(question) => {
+                record::answered(to, question, false);
+                EventBody::Answered {
+                    question,
+                    to,
+                    decision: Decision::Deny,
+                    expires_in_ms: None,
+                }
+            }
+            Closed::Ended(question) => {
+                record::answer_ended(to, question);
+                EventBody::AnswerEnded { question, to }
+            }
+        };
+        self.post(News::new(cause, body));
+    }
+
+    pub(super) fn announce_rights(&mut self, of: ClientId, cause: Cause) {
+        let Some(client) = self.clients.get(of) else {
+            return;
+        };
+        let rights = &self.accounts.of(&client.standing).rights;
+        let grants = rights.grants(self.now.unix_seconds);
+        record::rights_changed(of);
+        self.post(News::new(cause, EventBody::RightsChanged { of, grants }));
+    }
+
+    /// Выдачам вышел срок, или часы поправили и он снова не вышел: рассказывает об этом и обрывает лишнее.
+    pub(super) fn close_changed_rights(&mut self) {
+        for standing in self.accounts.take_changed(self.now) {
+            for client in self.clients.of(&standing) {
+                self.announce_rights(client, Cause::kernel());
+                self.cut_unpermitted(client);
+            }
+        }
+    }
+
+    pub(super) fn close_overdue_questions(&mut self) {
+        let now = self.now.running;
+        let overdue = self.clients.iter_mut().flat_map(|client| {
+            let id = client.id;
+            let closed = client.questions.drop_overdue(now);
+            closed.into_iter().map(move |closed| (closed, id))
+        });
+        let overdue: Vec<(Closed, ClientId)> = overdue.collect();
+        for (closed, client) in overdue {
+            self.announce_closed(closed, client, Cause::kernel());
+        }
+    }
+
+    /// Обрывает всё, на что у клиента больше нет права.
+    pub(super) fn cut_unpermitted(&mut self, id: ClientId) {
+        let now = self.now;
+        let Some(client) = self.clients.get_mut(id) else {
+            return;
+        };
+        let rights = &self.accounts.of(&client.standing).rights;
+        let honours = |permit: &Permit| rights.honours(permit, now.unix_seconds);
+        let dropped = client
+            .gestures
+            .extract_if(.., |_, permit| honours(permit).is_err());
+        self.dropped_gestures
+            .extend(dropped.map(|(gesture, _)| (id, gesture)));
+        self.leases
+            .end_without_right(id, |permit| honours(permit).is_ok());
+        self.jobs.stop_where(now.running, |job| {
+            let permit = job.permit.filter(|_| job.owner == Some(id))?;
+            let refusal = honours(permit).err()?;
+            Some(JobState::Failed { refusal })
+        });
+    }
+}
+
+fn describe(
+    id: QuestionId,
+    client: ClientId,
+    need: &Need,
+    until: Duration,
+    now: Duration,
+) -> Question {
+    let path = need.path.as_ref();
+    Question {
+        id,
+        client,
+        right: need.right,
+        variant: need.variant,
+        path: path.map(|path| path.as_path().display().to_string()),
+        bytes: need.bytes,
+        expires_in_ms: milliseconds(until.saturating_sub(now)),
+    }
+}
+
+fn needs_confirmation(need: &Need, id: QuestionId, until: Duration, now: Duration) -> Refusal {
+    Refusal {
+        missing_right: Some(need.right),
+        ..Refusal::new(RefusalCode::NeedsConfirmation)
+            .because(reasons::OWNER_ASKED)
+            .with("question", id.0)
+            .with("expires_in_ms", milliseconds(until.saturating_sub(now)))
+    }
+}
+
+fn milliseconds(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}

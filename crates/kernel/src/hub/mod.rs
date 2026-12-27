@@ -1,0 +1,182 @@
+//! Ядро без документа: всё, что общее у клиентов одной сессии.
+mod access;
+mod entry;
+mod lending;
+mod news;
+mod repeats;
+mod work;
+
+pub use news::{Snapshot, Subscribed};
+
+use crate::{
+    accounts::Accounts,
+    bell::{Bell, Ear},
+    clients::{Client, Clients},
+    events::Stream,
+    jobs::Jobs,
+    leases::Leases,
+    limits::HubLimits,
+    record,
+    rights::Permit,
+    time::Now,
+};
+use protocol::{ClientId, EventNumber, GestureId, Refusal, ResourceId, SessionId};
+use std::time::Duration;
+
+/// Клиенты, права, события, работы, аренды и память об ответах.
+///
+/// Обычный объект без своих потоков, замков и часов. Сессия держит его под коротким замком рядом с документом,
+/// поэтому правка и рассказ о ней, снимок и номер события всегда вместе. Ни один метод не ждёт, не ходит на
+/// диск и не зовёт чужой код. Всё, что делается вне замка, — это порты: [`Clock`](crate::Clock),
+/// [`Files`](crate::Files), [`OwnerDecisions`](crate::OwnerDecisions).
+///
+/// После каждого обращения сессия забирает [`take_cleanup`](Self::take_cleanup) и смотрит
+/// [`next_deadline`](Self::next_deadline): не позже него она зовёт [`tick`](Self::tick). Между обращениями
+/// исполнитель может пропасть, и срок наступит сразу: пока сессия спит до срока, её будит
+/// [`ear_for_tick`](Self::ear_for_tick).
+pub struct Hub {
+    session: SessionId,
+    limits: HubLimits,
+    now: Now,
+    clients: Clients,
+    accounts: Accounts,
+    stream: Stream,
+    jobs: Jobs,
+    leases: Leases,
+    dropped_gestures: Vec<(ClientId, GestureId)>,
+    last_question: u64,
+    for_executors: Bell,
+    for_tick: Bell,
+}
+
+/// Что сессия освобождает сама, уже вне замка. Каждый номер приходит сюда ровно один раз, чем бы дело ни
+/// кончилось: возвратом, сроком, отзывом права или обрывом.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[must_use = "неосвобождённое так и останется занятым"]
+pub struct Cleanup {
+    pub resources: Vec<ResourceId>,
+    /// Чьи пробы снять с показа.
+    pub gestures: Vec<(ClientId, GestureId)>,
+}
+
+impl Cleanup {
+    pub fn is_empty(&self) -> bool {
+        self.resources.is_empty() && self.gestures.is_empty()
+    }
+}
+
+impl Hub {
+    /// `session` — личность этого запуска: у другого запуска она обязана быть другой.
+    pub fn new(session: SessionId, limits: HubLimits) -> Self {
+        let for_executors = Bell::default();
+        let for_tick = Bell::default();
+        Self {
+            session,
+            limits,
+            now: Now::default(),
+            clients: Clients::default(),
+            accounts: Accounts::new(),
+            stream: Stream::new(),
+            jobs: Jobs::new(for_executors.clone(), for_tick.clone()),
+            leases: Leases::default(),
+            dropped_gestures: Vec::new(),
+            last_question: 0,
+            for_executors,
+            for_tick,
+        }
+    }
+
+    pub fn session(&self) -> &SessionId {
+        &self.session
+    }
+
+    pub fn limits(&self) -> &HubLimits {
+        &self.limits
+    }
+
+    /// Владелец поменял настройки. Уже выданное не отбирается, новое считается по новым пределам.
+    pub fn set_limits(&mut self, limits: HubLimits) {
+        self.limits = limits;
+    }
+
+    /// Номер последнего события: тот, с которым читают снимок документа.
+    pub fn last_event(&self) -> EventNumber {
+        self.stream.last()
+    }
+
+    /// Будит исполнителей, когда есть за чем прийти.
+    pub fn ear_for_executors(&self) -> Ear {
+        self.for_executors.ear()
+    }
+
+    /// Будит сессию, когда звать [`tick`](Self::tick) пора раньше, чем обещал
+    /// [`next_deadline`](Self::next_deadline): пропал исполнитель работы.
+    pub fn ear_for_tick(&self) -> Ear {
+        self.for_tick.ear()
+    }
+
+    pub fn take_cleanup(&mut self) -> Cleanup {
+        Cleanup {
+            resources: self.leases.take_returned(),
+            gestures: std::mem::take(&mut self.dropped_gestures),
+        }
+    }
+
+    /// Закрывает всё, чему вышел срок. Опоздать не страшно: просроченным нельзя пользоваться и до этого.
+    pub fn tick(&mut self, now: Now) {
+        let now = self.advance(now);
+        self.leases.end_overdue(now.running);
+        self.jobs.check_on_executors(now.running);
+        let limits = &self.limits.operations;
+        for client in self.clients.iter_mut() {
+            client.operations.forget_old(now.running, limits);
+        }
+        self.settle_up();
+        self.forget_the_gone();
+    }
+
+    /// Время ядра назад не ходит.
+    fn advance(&mut self, now: Now) -> Now {
+        self.now = now.not_before(self.now);
+        self.now
+    }
+
+    /// Действует ли ещё разрешение, выданное этому клиенту.
+    fn honours(&self, client: &Client, permit: &Permit) -> Result<(), Refusal> {
+        let rights = &self.accounts.of(&client.standing).rights;
+        rights.honours(permit, self.now.unix_seconds)
+    }
+
+    /// Рассказывает о переменах в работах и арендах. Зовётся последним в каждом методе, который их трогал.
+    ///
+    /// Закончившиеся права и ответы закрывает раньше: иначе новость скрылась бы от клиента прежде, чем он узнал,
+    /// что доступа больше нет.
+    fn settle_up(&mut self) {
+        self.close_changed_rights();
+        self.close_overdue_questions();
+        for (resource, why) in self.leases.take_ended() {
+            record::lease_ended(resource, why);
+        }
+        self.announce_jobs();
+    }
+
+    /// Когда выйдет ближайший срок, по счёту [`Now::running`]. `None` — сроков нет.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        let now = self.now;
+        let of_clients = self.clients.iter().flat_map(|client| {
+            [
+                client.questions.next_deadline(),
+                client.operations.next_deadline(),
+                self.forget_at(client),
+            ]
+        });
+        of_clients
+            .chain([
+                self.accounts.next_change(now),
+                self.leases.next_deadline(),
+                self.jobs.next_deadline(now.running),
+            ])
+            .flatten()
+            .min()
+    }
+}

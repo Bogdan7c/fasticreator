@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 pub enum RefusalCode {
     /// Сообщение не разобралось или значение не того вида.
     Malformed,
+    /// Стороны говорят на разных версиях языка.
+    Incompatible,
     /// Такой операции нет.
     UnknownOperation,
     /// Объекта, файла или работы нет.
@@ -59,12 +61,13 @@ pub struct Conflict {
     pub changed_at: Revision,
 }
 
+/// Отказ возвращают из каждой функции ядра, поэтому он держится меньше 128 байт: имена лежат в `Box<str>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Refusal {
     pub code: RefusalCode,
     /// Постоянное имя причины внутри кода: «track.locked», «clip.too_short».
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+    pub reason: Option<Box<str>>,
     /// Которая команда пакета отказала, с нуля.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<usize>,
@@ -72,7 +75,7 @@ pub struct Refusal {
     pub object: Option<ObjectId>,
     /// Поле входа, в котором дело.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<String>,
+    pub field: Option<Box<str>>,
     /// Числа и имена к причине: предел, занятый отрезок, допустимые значения.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub details: BTreeMap<String, Value>,
@@ -97,7 +100,7 @@ impl Refusal {
         }
     }
 
-    pub fn because(mut self, reason: impl Into<String>) -> Self {
+    pub fn because(mut self, reason: impl Into<Box<str>>) -> Self {
         self.reason = Some(reason.into());
         self
     }
@@ -107,7 +110,7 @@ impl Refusal {
         self
     }
 
-    pub fn in_field(mut self, field: impl Into<String>) -> Self {
+    pub fn in_field(mut self, field: impl Into<Box<str>>) -> Self {
         self.field = Some(field.into());
         self
     }

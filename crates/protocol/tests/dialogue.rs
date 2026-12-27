@@ -11,13 +11,31 @@ fn heard(message: Value) -> ClientMessage {
 #[test]
 fn a_client_written_by_hand_is_understood() {
     let hello = heard(json!({
-        "type": "hello", "version": {"major": 0, "minor": 1}, "name": "Caption helper", "resume_after": 41
+        "type": "hello", "version": {"major": 0, "minor": 1}, "name": "Caption helper",
+        "resume": {"session": "run-3", "client": 5}, "deliveries": ["encoded"]
     }));
     let ClientMessage::Hello(greeting) = hello else {
         panic!("это приветствие");
     };
     assert!(VERSION.speaks_with(greeting.version));
-    assert_eq!(greeting.resume_after, Some(EventNumber(41)));
+    assert_eq!(greeting.name.as_str(), "Caption helper");
+    assert_eq!(greeting.deliveries, [Delivery::Encoded]);
+    let resume = greeting.resume.unwrap();
+    assert_eq!(
+        (resume.session.as_str(), resume.client),
+        ("run-3", ClientId(5))
+    );
+
+    let after_a_break = heard(json!({
+        "type": "request", "id": 6, "do": "subscribe", "topics": ["document", "jobs"], "after": 41
+    }));
+    let ClientMessage::Request { request, .. } = after_a_break else {
+        panic!("это просьба");
+    };
+    let Request::Subscribe(subscribe) = *request else {
+        panic!("это подписка");
+    };
+    assert_eq!(subscribe.after, Some(EventNumber(41)));
 
     let edit = heard(json!({
         "type": "request", "id": 7, "do": "edit",
@@ -109,10 +127,19 @@ fn every_answer_survives_the_wire() {
             variant: VariantId(1),
             revision: Revision(14),
         }),
+        versions: InputVersions::from([("media:7".to_owned(), 3)]),
         after: vec![JobId(2)],
         priority: Priority::Background,
         can_cancel: true,
         outlives_client: true,
+        limits: JobLimits {
+            run_ms: Some(60_000),
+            memory_bytes: None,
+        },
+        cost: JobCost {
+            run_ms: 1_200,
+            memory_bytes: 4096,
+        },
         state: JobState::Failed {
             refusal: refusal.clone(),
         },
@@ -177,8 +204,17 @@ fn every_answer_survives_the_wire() {
         },
         ServerMessage::Lease { id, lease },
         ServerMessage::Gap(Gap {
-            lost: 12,
+            lost: Some(12),
+            topics: vec![Topic::Document, Topic::Jobs],
             resume_after: EventNumber(40),
+        }),
+        ServerMessage::Told(Told {
+            up_to: EventNumber(43),
+            thinned: 5,
+        }),
+        event(EventBody::Playback {
+            variant: VariantId(1),
+            state: json!({"playing": false, "frame": 120}),
         }),
         event(EventBody::Job { job: Box::new(job) }),
         event(EventBody::Frame {
@@ -188,6 +224,31 @@ fn every_answer_survives_the_wire() {
             late_by_us: None,
         }),
         event(EventBody::ClientLeft),
+        event(EventBody::ClientJoined {
+            name: ClientName::new("Caption helper").unwrap(),
+            kind: ClientKind::Web,
+        }),
+        event(EventBody::Asked {
+            question: Box::new(Question {
+                id: QuestionId(3),
+                client: ClientId(2),
+                right: Right::WriteFiles,
+                variant: None,
+                path: Some("/films/out.mp4".to_owned()),
+                bytes: 0,
+                expires_in_ms: 30_000,
+            }),
+        }),
+        event(EventBody::Answered {
+            question: QuestionId(3),
+            to: ClientId(2),
+            decision: Decision::Allow,
+            expires_in_ms: Some(10_000),
+        }),
+        event(EventBody::AnswerEnded {
+            question: QuestionId(3),
+            to: ClientId(2),
+        }),
     ];
     for message in messages {
         let text = serde_json::to_string(&message).unwrap();
@@ -206,10 +267,13 @@ fn only_passing_news_can_be_thinned() {
             owner: None,
             operation: None,
             input: None,
+            versions: InputVersions::new(),
             after: Vec::new(),
             priority: Priority::Interactive,
             can_cancel: true,
             outlives_client: false,
+            limits: JobLimits::default(),
+            cost: JobCost::default(),
             state,
         }),
     };
@@ -218,6 +282,10 @@ fn only_passing_news_can_be_thinned() {
             progress: Some(0.5)
         })
         .can_be_thinned()
+    );
+    assert!(
+        job(JobState::Stopping).can_be_thinned(),
+        "велено остановиться — ещё не остановилась"
     );
     for over in [
         JobState::Done { result: None },
@@ -236,8 +304,16 @@ fn only_passing_news_can_be_thinned() {
         touched: Vec::new(),
     };
     assert!(!edited.can_be_thinned());
-    let new_rights = EventBody::RightsChanged { grants: Vec::new() };
+    let new_rights = EventBody::RightsChanged {
+        of: ClientId(1),
+        grants: Vec::new(),
+    };
     assert!(!new_rights.can_be_thinned());
+    let ended = EventBody::AnswerEnded {
+        question: QuestionId(1),
+        to: ClientId(1),
+    };
+    assert!(!ended.can_be_thinned());
 }
 
 /// Не названное право — запрет, а не вопрос и не разрешение.
@@ -275,4 +351,38 @@ fn the_schema_tells_the_limits() {
     );
     let answers = serde_json::to_value(schemars::schema_for!(ServerMessage)).unwrap();
     assert!(answers["$defs"]["RefusalCode"].is_object());
+}
+
+/// Полный набор владельца и окно настроек берут права из списка: забытое в нём право пропало бы у всех.
+#[test]
+fn the_list_of_rights_is_complete() {
+    let schema = serde_json::to_value(schemars::schema_for!(Right)).unwrap();
+    let mut described = Vec::new();
+    collect_names(&schema, &mut described);
+    let mut listed: Vec<String> = Right::ALL
+        .iter()
+        .map(|right| {
+            let name = serde_json::to_value(right).unwrap();
+            name.as_str().unwrap().to_owned()
+        })
+        .collect();
+    described.sort();
+    listed.sort();
+    assert_eq!(listed, described);
+}
+
+/// Имена вариантов в схеме: с пояснением они лежат по одному в `const`, без него — списком в `enum`.
+fn collect_names(schema: &Value, names: &mut Vec<String>) {
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    names.extend(schema.get("const").and_then(text));
+    names.extend(
+        schema["enum"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(text),
+    );
+    for variant in schema["oneOf"].as_array().into_iter().flatten() {
+        collect_names(variant, names);
+    }
 }
