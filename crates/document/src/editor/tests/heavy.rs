@@ -108,15 +108,20 @@ fn held_after_trying(graded: &mut Graded) -> usize {
     held.count()
 }
 
-/// Окно правит одно, и спросить о прежних версиях некому. Таблицу, которую забыла история, не держит больше никто.
+/// Окно правит одно, и спросить о прежних версиях некому. Таблицу примерили и отменили — держит её только повтор последней.
 #[test]
 fn a_lone_window_holds_only_its_history() {
-    const KEPT: usize = 5;
-    let mut graded = Graded::within(KEPT * TABLE + TABLE / 2);
-    // Одна принадлежала началу списка и ушла вместе с ним.
-    assert_eq!(held_after_trying(&mut graded), KEPT);
-    let size = graded.size();
-    assert!((KEPT * TABLE..KEPT * TABLE + TABLE / 2).contains(&size.bytes));
+    let mut graded = Graded::within(HistoryLimits::default().bytes);
+    let before = graded.size().bytes;
+    let tables: Vec<_> = (1..=20).map(table).collect();
+    for table in &tables {
+        graded.wear(table);
+        graded.controller.undo().unwrap();
+    }
+    let held = tables.iter().filter(|table| Arc::strong_count(table) > 1);
+    assert_eq!(held.count(), 1);
+    let bytes = graded.size().bytes - before;
+    assert!((TABLE..TABLE * 3 / 2).contains(&bytes), "{bytes}");
 }
 
 /// Пока к документу подключён кто-то ещё, помнят и версии, но предел памяти один на всё, и показанное число — правда. Он

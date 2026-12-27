@@ -71,8 +71,10 @@ fn a_file_changed_by_another_program_is_left_alone() {
     for choice in [FileMenuChoice::New, FileMenuChoice::Save] {
         for is_removed in [false, true] {
             let (_directory, path, mut app, _issued) = saved_and_undone("numbers-foreign");
-            let mut foreign = app.document().clone();
-            foreign.add_track(crate::model::project::TrackKind::Text, "Theirs");
+            // Счёт в чужом файле такой же, каким был в нашем: дописанный сразу виден.
+            let mut foreign = load_document(&path).unwrap().document;
+            let square = crate::model::settings::FrameSize::new(1080, 1080).unwrap();
+            foreign.set_settings(foreign.settings().with_frame_size(square));
             let foreign = crate::project_file::encode(&foreign).unwrap();
             if is_removed {
                 fs::remove_file(&path).unwrap();
