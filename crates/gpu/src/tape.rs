@@ -6,10 +6,11 @@ use crate::{
     compute::{BufferUse, Dispatch},
     device::Device,
     error::{GpuError, Result, Stage},
+    journal,
     lane::Lane,
     memory::Purpose,
     queue::{Departure, Gpu, Resources, Submission, WindowSignals},
-    stopwatch::Stopwatch,
+    stopwatch::{Listeners, Stopwatch},
     transfers::{Transfer, TransferDirection, TransferReason},
 };
 use ash::vk;
@@ -164,16 +165,18 @@ impl Tape {
                 .begin_command_buffer(commands.buffer, &info)
         }
         .stage("запись команд")?;
-        let stopwatch = gpu
-            .profiler()
-            .audience(commands.lane)
-            .map(|audience| {
+        let listeners = Listeners {
+            audience: gpu.profiler().audience(commands.lane),
+            is_journaled: journal::measures(commands.lane),
+        };
+        let stopwatch = (listeners.audience.is_some() || listeners.is_journaled)
+            .then(|| {
                 Stopwatch::start(
                     gpu.device(),
                     gpu.mark_shelf(),
                     commands.lane,
                     commands.buffer,
-                    audience,
+                    listeners,
                 )
             })
             .transpose()?;

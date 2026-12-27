@@ -273,7 +273,9 @@ impl Inner {
                 .queue_family_indices(&families);
         }
         // SAFETY: устройство живо; буфер освобождает `Drop`.
-        let raw = unsafe { device.raw.create_buffer(&info, None) }.stage("создание буфера")?;
+        let raw = unsafe { device.raw.create_buffer(&info, None) }
+            .stage("создание буфера")
+            .inspect_err(|error| device.note_shortage(error, purpose, size))?;
         let mut inner = Self {
             raw,
             allocation: None,

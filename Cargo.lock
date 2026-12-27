@@ -1650,6 +1650,7 @@ dependencies = [
  "naga",
  "raw-window-handle",
  "thiserror 2.0.20",
+ "trace",
 ]
 
 [[package]]

@@ -1,0 +1,325 @@
+//! Что видеокарта рассказывает общему журналу. Отдельная программа: журнал у процесса один на всех.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod common;
+
+use common::{Toil, WAIT, open};
+use gpu::*;
+use std::{
+    num::NonZeroUsize,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+use trace::{
+    FrameId, FrameTrace, Id, JobId, Label, Level, Limits, Number, Phase, PlanId, Record, Recorder,
+    Snapshot, Subsystem,
+};
+
+/// Работа, которую ни с какой заминкой не спутать, даже если считает процессор.
+const LONG: u32 = 400_000;
+const SHORT: u32 = 2_000;
+
+/// Журнал один, а проверок несколько: каждая пишет в него одна.
+fn journal(level: Level) -> (MutexGuard<'static, ()>, &'static Recorder) {
+    static ALONE: Mutex<()> = Mutex::new(());
+    let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let recorder = trace::installed().unwrap_or_else(|| {
+        let records_per_thread = NonZeroUsize::new(4096).unwrap();
+        let recorder = Recorder::new(Limits {
+            memory_bytes: Limits::memory_for(16, records_per_thread),
+            records_per_thread,
+        });
+        trace::install(recorder.unwrap()).unwrap();
+        trace::installed().unwrap()
+    });
+    recorder.set_every_level(level);
+    (alone, recorder)
+}
+
+fn everything(recorder: &Recorder) -> Snapshot {
+    recorder.last(Duration::from_secs(600))
+}
+
+fn records_of(snapshot: &Snapshot, label: &'static Label, about: impl Into<Id>) -> Vec<Record> {
+    let about = about.into();
+    let records = snapshot.records();
+    records
+        .filter(|record| record.is(label) && record.is_about(about))
+        .collect()
+}
+
+/// Начало и конец отрезка на часах процессора, в наносекундах.
+fn stretch(snapshot: &Snapshot, label: &'static Label, about: impl Into<Id>) -> (i64, i64) {
+    let records = records_of(snapshot, label, about);
+    let [begin, end] = &records[..] else {
+        panic!("{label:?}: {records:?}");
+    };
+    assert_eq!((begin.phase, end.phase), (Phase::Begin, Phase::End));
+    let at = |record: &Record| {
+        let known = snapshot.on_processor(record.at);
+        known.expect("часы сверены").moment.nanoseconds()
+    };
+    (at(begin), at(end))
+}
+
+fn whole(record: &Record, name: &str) -> i64 {
+    match record.value(name).expect("число названо").number {
+        Number::Whole(number) => number,
+        Number::Real(_) => panic!("здесь только целые"),
+    }
+}
+
+/// Один проход в полосе кадра.
+fn pass(gpu: &Gpu, toil: &Toil, rounds: u32, label: Option<&str>) -> Submission {
+    let mut work = gpu.recorder().unwrap();
+    let span = label.map(|label| work.begin_span(label));
+    toil.record(rounds, |pass| work.dispatch(pass));
+    span.into_iter().for_each(|span| work.end_span(span));
+    work.submit().unwrap()
+}
+
+/// От кадра до его проходов: отправка названа вместе с полосой, ожидание в очереди показывает, за кем стояли, проход
+/// длится столько, сколько сказала видеокарта, и всё это на одной шкале с процессором.
+#[test]
+fn a_frame_is_followed_from_the_submission_to_its_passes() {
+    let (_alone, recorder) = journal(Level::Telemetry);
+    let card = open();
+    let toil = Toil::new(&card);
+    let feed = card.watch_timings(TimingFeed::USUAL_DEPTH);
+    let trace = FrameTrace::ordered(Some(PlanId::fresh()));
+    let frame = card.working_for(trace);
+    assert_eq!(frame.purpose(), trace);
+    assert_eq!(
+        card.purpose(),
+        FrameTrace::UNKNOWN,
+        "соседняя копия о кадре не знает"
+    );
+
+    let stranger = pass(&card, &toil, LONG, Some("чужая работа"));
+    let mine = pass(&frame, &toil, LONG, Some("проход кадра"));
+    frame.wait(mine, WAIT).unwrap();
+    let snapshot = everything(recorder);
+    assert_eq!(snapshot.losses, []);
+    let [stranger, mine] = [stranger, mine].map(|one| card.numbered(one));
+
+    let sent = records_of(&snapshot, &journal::SUBMIT, mine);
+    assert_eq!(sent.len(), 2, "начало и конец");
+    assert!(sent[0].is_about(trace.work.unwrap()));
+    let causes: Vec<Id> = sent[0].causes().collect();
+    assert_eq!(causes, [trace.frame.unwrap().into()]);
+    assert_eq!(whole(&sent[0], "lane"), 1, "полоса кадра");
+
+    let queued = records_of(&snapshot, &journal::QUEUED, mine);
+    let ahead: Vec<Id> = queued[0].causes().collect();
+    assert_eq!(ahead, [stranger.into()]);
+    let waited = stretch(&snapshot, &journal::QUEUED, mine);
+    let before = stretch(&snapshot, &journal::PASS, stranger);
+    let own = stretch(&snapshot, &journal::PASS, mine);
+    let slack = 1_000_000;
+    assert!(
+        waited.1 + slack >= before.1,
+        "ждала конца чужой: {waited:?} {before:?}"
+    );
+    assert!((waited.1 - own.0).abs() <= slack, "{waited:?} {own:?}");
+
+    // Журнал и подписчик говорят об одном и том же проходе.
+    let timings = feed.take().timings;
+    let known = timings
+        .iter()
+        .find(|one| card.numbered(one.submission) == mine);
+    let known = &known.unwrap().spans[0];
+    let length = (own.1 - own.0) as f64 / 1e6;
+    assert!(
+        (length - known.milliseconds).abs() < 0.1,
+        "{length} и {known:?}"
+    );
+    let number = whole(&records_of(&snapshot, &journal::PASS, mine)[0], "pass");
+    let names = journal::pass_names();
+    let name = names.iter().find(|name| name.pass == number).unwrap();
+    assert_eq!(name.content, "проход кадра");
+
+    let finished = records_of(&snapshot, &journal::FINISHED, mine);
+    let at = snapshot.on_processor(finished[0].at).unwrap();
+    assert_eq!(at.moment.nanoseconds(), own.1);
+    // Процессор ждал эту отправку, и ожидание названо её именем.
+    let waits = snapshot
+        .records()
+        .filter(|record| record.is(&journal::WAIT));
+    let mut waits = waits.filter(|record| record.causes().eq([Id::from(mine)]));
+    assert!(waits.next().unwrap().is_about(trace.work.unwrap()));
+}
+
+/// Проход без подписи о себе ничего не говорит, но место в очереди за ним видно всё равно.
+#[test]
+fn work_without_a_name_is_still_named_as_the_one_ahead() {
+    let (_alone, recorder) = journal(Level::Telemetry);
+    let card = open();
+    let toil = Toil::new(&card);
+    let silent = pass(&card, &toil, LONG, None);
+    let mine = pass(&card, &toil, SHORT, Some("за ней"));
+    card.wait(mine, WAIT).unwrap();
+    let snapshot = everything(recorder);
+    let queued = records_of(&snapshot, &journal::QUEUED, card.numbered(mine));
+    let ahead: Vec<Id> = queued[0].causes().collect();
+    assert_eq!(ahead, [card.numbered(silent).into()]);
+    let finished = records_of(&snapshot, &journal::FINISHED, card.numbered(silent));
+    assert_eq!(
+        whole(&finished[0], "known_by"),
+        2,
+        "конец заметил процессор"
+    );
+}
+
+/// Полосы и видеокарты считают отправки каждая со своей единицы, а в журнале их не спутать.
+#[test]
+fn submissions_of_different_lanes_and_cards_have_different_numbers() {
+    let (_alone, _) = journal(Level::Off);
+    let cards = [open(), open()];
+    let mut numbers = Vec::new();
+    for card in &cards {
+        let picture = card.recorder().unwrap().submit().unwrap();
+        let background = card.computation().unwrap().submit().unwrap();
+        let sound = card.sound_computation().unwrap().submit().unwrap();
+        numbers.extend([picture, background, sound].map(|one| card.numbered(one)));
+    }
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), 6);
+}
+
+/// Пока подробности не просили, видеокарта ничего не меряет и не пишет ни слова.
+#[test]
+fn nothing_is_measured_until_it_is_asked_for() {
+    let (_alone, recorder) = journal(Level::Events);
+    let card = open();
+    let toil = Toil::new(&card);
+    let written = recorder.status().written;
+    let sent = pass(&card, &toil, SHORT, Some("никому не нужный проход"));
+    card.wait(sent, WAIT).unwrap();
+    assert_eq!(recorder.status().written, written);
+    let names = journal::pass_names();
+    let is_mine = |name: &journal::PassName| name.content == "никому не нужный проход";
+    assert!(!names.iter().any(is_mine));
+
+    // Звук и на уровне телеметрии не меряется: чтение отметок задержало бы его поток.
+    recorder.set_every_level(Level::Telemetry);
+    let mut work = card.sound_computation().unwrap();
+    let span = work.begin_span("звук");
+    toil.record(SHORT, |pass| work.dispatch(pass));
+    work.end_span(span);
+    let sound = work.submit().unwrap();
+    card.wait(sound, WAIT).unwrap();
+    let snapshot = everything(recorder);
+    let sound = card.numbered(sound);
+    assert_eq!(records_of(&snapshot, &journal::SUBMIT, sound).len(), 2);
+    assert!(records_of(&snapshot, &journal::SOUND_PASS, sound).is_empty());
+}
+
+/// Сколько байтов перевезла отправка и сколько собирался шейдер, видно под номером кадра.
+#[test]
+fn copies_and_shaders_are_charged_to_the_work() {
+    let (_alone, recorder) = journal(Level::Telemetry);
+    let card = open();
+    let work = JobId::fresh();
+    let frame = card.working_for(FrameTrace::ordered(None).inside(work));
+    let _toil = Toil::new(&frame);
+    let bytes = [7u8; 64 * 4];
+    frame
+        .upload_texture(Purpose::Source, Size::new(16, 4), Format::Rgba8, &bytes, 64)
+        .unwrap();
+    frame.wait_idle(WAIT).unwrap();
+    let snapshot = everything(recorder);
+    assert_eq!(records_of(&snapshot, &journal::PIPELINE, work).len(), 2);
+    let submitted = records_of(&snapshot, &journal::SUBMIT, work);
+    let mut sent = submitted[0].subjects();
+    let submission = sent.find(|id| matches!(id, Id::Submission(_))).unwrap();
+    let copied = records_of(&snapshot, &journal::COPIED, submission);
+    let moved = ["to_card", "from_card", "within_card"].map(|name| whole(&copied[0], name));
+    assert_eq!(
+        moved,
+        [0, 0, 256],
+        "процессор положил пиксели раньше, чем началась запись"
+    );
+}
+
+/// Не хватило памяти: видно подо что, сколько просили и сколько уже занято.
+#[test]
+fn a_shortage_of_memory_is_an_event() {
+    let (_alone, recorder) = journal(Level::Events);
+    // Строгая проверка сама ругается на такой размер, а речь здесь не о ней.
+    let card = Gpu::headless(Validation::Off).unwrap();
+    // Столько памяти нет ни у кого, даже у процессора, который изображает видеокарту.
+    let wanted = 1 << 62;
+    let refused = card.create_storage(Purpose::Simulation, wanted);
+    assert_eq!(refused.err().unwrap().fault(), GpuFault::OutOfMemory);
+    let snapshot = everything(recorder);
+    let mut short = snapshot.records().filter(|one| one.is(&journal::EXHAUSTED));
+    let short = short.next().unwrap();
+    assert!(whole(&short, "wanted") >= wanted as i64);
+    assert_eq!(whole(&short, "purpose"), Purpose::Simulation as i64 + 1);
+}
+
+/// Кадр монтажа в окне: отправлен, принят, пройден — разные записи, и ни одна не названа «показан».
+#[test]
+fn the_window_tells_what_became_of_the_frame() {
+    let (_alone, recorder) = journal(Level::Events);
+    let (card, mut output) =
+        Gpu::with_headless_output(Size::new(64, 48), Validation::Strict).unwrap();
+    let mut show = |frame: Option<FrameTrace>| {
+        let mut picture = output.acquire().unwrap().unwrap();
+        if let Some(frame) = frame {
+            picture.carry(frame);
+        }
+        let mut recorder = card.recorder().unwrap();
+        recorder.clear(picture.texture(), [0.0; 4]);
+        let presented = output.present(recorder, picture, || {}).unwrap();
+        assert!(matches!(presented, Presented::Accepted(_)));
+        card.wait_idle(WAIT).unwrap();
+    };
+    show(None);
+    let quiet = everything(recorder);
+    let about_window = |record: &Record| record.label.name().starts_with("card.present");
+    assert!(!quiet.records().any(|record| about_window(&record)));
+
+    let frame = FrameTrace::ordered(None);
+    show(Some(frame));
+    // Судьбу узнают, когда окно берётся за следующий кадр.
+    show(None);
+    let number: FrameId = frame.frame.unwrap();
+    let mut last = Vec::new();
+    for _ in 0..200 {
+        let snapshot = everything(recorder);
+        let records = snapshot.records().filter(|record| record.is_about(number));
+        last = records.map(|record| record.label.name()).collect();
+        if last.len() == 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        show(None);
+    }
+    let [sent, accepted, fate] = last[..] else {
+        panic!("{last:?}");
+    };
+    assert_eq!(
+        (sent, accepted),
+        ("card.present.sent", "card.present.accepted")
+    );
+    // Без ответа драйвера судьба неизвестна, и так и сказано.
+    let honest = ["card.present.passed", "card.present.unknown"];
+    assert!(honest.contains(&fate), "{fate}");
+    drop(show);
+    drop(output);
+    assert_eq!(card.complaints(), Vec::<String>::new());
+}
+
+/// Всё рассказанное видеокартой относится к её подсистеме: выключив её, молчание получают целиком.
+#[test]
+fn the_card_is_silenced_by_its_own_subsystem() {
+    let (_alone, recorder) = journal(Level::Telemetry);
+    recorder.set_level(Subsystem::Card, Level::Off);
+    let card = open();
+    let toil = Toil::new(&card);
+    let written = recorder.status().written;
+    let sent = pass(&card, &toil, SHORT, Some("в тишине"));
+    card.wait(sent, WAIT).unwrap();
+    assert_eq!(recorder.status().written, written);
+}

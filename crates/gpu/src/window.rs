@@ -2,14 +2,19 @@
 use crate::{
     device::{SurfaceParts, SurfaceSource},
     error::{GpuError, Result, Stage},
+    journal,
     queue::{Gpu, Readiness, Submission, WindowSignals},
     recorder::Recorder,
     texture::{Format, Memory, Origin, Size, Texture},
     validation::Validation,
 };
 use ash::{khr, vk};
+use fates::{Followed, MOST_FOLLOWED};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use std::{sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
+use trace::FrameTrace;
+
+mod fates;
 
 /// Сколько кадров окна готовится одновременно: меньше — отзывчивее интерфейс.
 const FRAMES_AT_ONCE: usize = 2;
@@ -67,11 +72,19 @@ pub struct WindowFrame {
     texture: Texture,
     image_index: u32,
     signals: WindowSignals,
+    /// Кадр монтажа, который здесь показывают впервые.
+    carries: FrameTrace,
 }
 
 impl WindowFrame {
     pub fn texture(&self) -> &Texture {
         &self.texture
+    }
+
+    /// Говорит, что в этой картинке окна впервые виден такой кадр монтажа. Дальше его судьбу — отправлен, принят,
+    /// пройден, неизвестно — журнал пишет под его номером. Повторять это для того же кадра не надо.
+    pub fn carry(&mut self, frame: FrameTrace) {
+        self.carries = frame;
     }
 }
 
@@ -92,6 +105,8 @@ pub struct WindowOutput {
     presented: u64,
     /// Очередь показа отвергла кадр: нынешняя настройка больше не годится, и брать у неё картинки незачем.
     is_outdated: bool,
+    /// Чья судьба ещё не известна. Пусто, пока никто не говорит, какие кадры показывает окно.
+    followed: VecDeque<Followed>,
     swapchain: khr::swapchain::Device,
     surface: SurfaceParts,
     gpu: Gpu,
@@ -175,6 +190,7 @@ impl WindowOutput {
             chains: 0,
             presented: 0,
             is_outdated: false,
+            followed: VecDeque::with_capacity(MOST_FOLLOWED),
             swapchain: khr::swapchain::Device::new(&device.instance, &device.raw),
             surface,
             gpu,
@@ -351,6 +367,16 @@ impl WindowOutput {
 
     /// Берёт следующую картинку окна. Устаревший вывод настраивает заново один раз.
     pub fn acquire(&mut self) -> Result<std::result::Result<WindowFrame, NoFrame>> {
+        self.settle_fates();
+        let began = journal::began(&journal::WINDOW_WAIT);
+        let answer = self.acquire_image();
+        if let Some(began) = began {
+            journal::window_waited(&answer, began);
+        }
+        answer
+    }
+
+    fn acquire_image(&mut self) -> Result<std::result::Result<WindowFrame, NoFrame>> {
         for attempt in 0..2 {
             if self.chain.is_none() || self.is_outdated {
                 self.rebuild()?;
@@ -387,6 +413,7 @@ impl WindowOutput {
                             acquired: slot.acquired,
                             rendered: image.rendered,
                         },
+                        carries: FrameTrace::UNKNOWN,
                     }));
                 }
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) if attempt == 0 => self.rebuild()?,
@@ -414,10 +441,13 @@ impl WindowOutput {
         before_present: impl FnOnce(),
     ) -> Result<Presented> {
         let submission = recorder.submit_to_window(frame.signals)?;
+        let carries = frame.carries;
+        journal::present_sent(carries, self.gpu.numbered(submission));
         self.slots[self.next_slot].used_by = Some(submission);
         self.next_slot = (self.next_slot + 1) % self.slots.len();
         before_present();
         let Some(chain) = &self.chain else {
+            journal::present_answered(carries, Presented::Outdated);
             return Ok(Presented::Outdated);
         };
         self.presented += 1;
@@ -441,7 +471,15 @@ impl WindowOutput {
             .gpu
             // SAFETY: очередь под замком; картинка получена от этого же вывода.
             .with_queue(|queue| unsafe { self.swapchain.queue_present(queue, &info) });
-        self.note_answer(answer, ticket)
+        let presented = self.note_answer(answer, ticket)?;
+        journal::present_answered(carries, presented);
+        if carries.frame.is_some() && presented == Presented::Accepted(ticket) {
+            self.follow(Followed {
+                ticket,
+                frame: carries,
+            });
+        }
+        Ok(presented)
     }
 
     fn note_answer(
