@@ -14,7 +14,7 @@ use crate::model::{
     time::Time,
 };
 use property::{Choice, ChoiceOption, Id, Knob, KnobValue};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Имя ручки, которой копия выбирает вид. Имена остальных ручек начинаются с того, что они меняют, поэтому
 /// с ним не совпадут.
@@ -296,6 +296,54 @@ impl Project {
                         *own = own.inherited(then, now);
                     }
                 }
+                look.drops_unknown(&base);
+            }
+        }
+    }
+
+    /// Клипы видов, у которых есть что менять, во всех графиках сразу. Остальные даже не отделяются от соседних снимков.
+    pub(in crate::model::project) fn look_clips_where(
+        &mut self,
+        has_work: impl Fn(&Clip) -> bool + Copy,
+    ) -> impl Iterator<Item = &mut Clip> {
+        let has_any = |entry: &Compound| entry.looks.iter().flat_map(Look::clips).any(has_work);
+        let entries = if self.compounds().iter().any(has_any) {
+            self.compounds.list.as_mut_slice()
+        } else {
+            &mut []
+        };
+        let looks = entries.iter_mut().flat_map(|entry| &mut entry.looks);
+        looks
+            .flat_map(|look| look.clips.values_mut())
+            .filter(move |clip| has_work(clip))
+    }
+
+    /// Приводит виды графики в согласие с основой: их клипы стоят там же, где её клипы, а ничем от неё не отличающийся
+    /// клип виду не нужен. Основа меняется и сама, без правки вида: ушла вынесенная ручка, запеклась связь.
+    pub(in crate::model::project) fn settle_looks(&mut self, compound: CompoundId) {
+        let looks = self.looks_of(SequenceId::Compound(compound));
+        let mut others = looks.iter().skip(1).peekable();
+        if others.peek().is_none() {
+            return;
+        }
+        let wanted: BTreeSet<ClipId> = others.flat_map(|look| look.clips.keys().copied()).collect();
+        let montage = self.montage(SequenceId::Compound(compound)).into_iter();
+        let clips = montage.flat_map(|montage| montage.clips());
+        let clips = clips.filter(|clip| wanted.contains(&clip.id));
+        let base: HashMap<ClipId, Clip> = clips.map(|clip| (clip.id, clip.clone())).collect();
+        let is_settled = |(id, own): (&ClipId, &Clip)| {
+            base.get(id)
+                .is_some_and(|now| own.is_placed_like(now) && own != now)
+        };
+        if looks[1..]
+            .iter()
+            .all(|look| look.clips.iter().all(is_settled))
+        {
+            return;
+        }
+        let base: HashMap<ClipId, &Clip> = base.iter().map(|(id, clip)| (*id, clip)).collect();
+        if let Some(entry) = self.compounds.find_mut(compound) {
+            for look in entry.looks.iter_mut().skip(1) {
                 look.drops_unknown(&base);
             }
         }

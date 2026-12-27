@@ -30,16 +30,22 @@ impl Project {
     /// Вызывается после каждой правки. Изменение поднимается по вложенности: выросший клип
     /// удлиняет монтаж, в котором лежит, а тот — следующий.
     pub(crate) fn follow_compounds(&mut self) {
+        let before = self.clone();
         // Вложенность конечна: составной клип не содержит сам себя, поэтому проходов не больше,
         // чем составных клипов.
         for _ in 0..=self.compounds.list.len() {
             let changes = self.content_changes();
             if changes.is_empty() {
-                return;
+                break;
             }
             for change in changes {
                 self.apply_content_change(&change);
             }
+        }
+        // Длину и новые половины получила основа, а виды показывают те же клипы. В копии одного вида этого не делают:
+        // до остальных правку донесёт тот, кто копию завёл.
+        if !self.standing.is_one_look {
+            self.pass_to_looks(&before);
         }
     }
 

@@ -14,15 +14,19 @@ impl Clip {
             (ClipContent::Compound(own), ClipContent::Compound(others)) => own == others,
             (own, others) => std::mem::discriminant(own) == std::mem::discriminant(others),
         };
-        is_same_source
-            && self.id == other.id
-            && self.stream == other.stream
-            && self.timeline == other.timeline
-            && self.source_start == other.source_start
-            && self.speed == other.speed
-            && self.motion == other.motion
-            && self.content_length == other.content_length
-            && self.link == other.link
+        is_same_source && self.is_placed_like(other)
+    }
+
+    /// Нечего ли менять в [`Self::stand_like`].
+    pub(super) fn is_placed_like(&self, base: &Self) -> bool {
+        self.id == base.id
+            && self.stream == base.stream
+            && self.timeline == base.timeline
+            && self.source_start == base.source_start
+            && self.speed == base.speed
+            && self.motion == base.motion
+            && self.content_length == base.content_length
+            && self.link == base.link
     }
 
     /// Ставит клип туда, где стоит `base`.
