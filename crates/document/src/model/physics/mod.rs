@@ -617,7 +617,7 @@ impl Physics {
         self.on_keys
     }
 
-    pub(crate) const fn set_on_keys(&mut self, from: Option<Time>) {
+    pub const fn set_on_keys(&mut self, from: Option<Time>) {
         self.on_keys = from;
     }
 
@@ -625,7 +625,7 @@ impl Physics {
         self.sound
     }
 
-    pub(crate) const fn set_sound(&mut self, sound: Option<MediaId>) {
+    pub const fn set_sound(&mut self, sound: Option<MediaId>) {
         self.sound = sound;
     }
 

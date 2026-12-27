@@ -108,7 +108,7 @@ impl ClipStyle {
     }
 
     /// Этот же вид после правок. Не число — отказ целиком.
-    pub(crate) fn with_edits(&self, edits: &[StyleEdit]) -> Result<Self, KeyframeError> {
+    pub fn with_edits(&self, edits: &[StyleEdit]) -> Result<Self, KeyframeError> {
         let mut style = self.clone();
         let mut numbers = Vec::new();
         for edit in edits {

@@ -1,0 +1,149 @@
+[
+  { "op": "media.add", "as": "media:1", "input": { "file": {
+    "name": "interview.mp4", "path": "/project/interview.mp4", "has_video": true, "has_audio": true,
+    "duration": "60s", "frame_size": { "width": 1920, "height": 1080 }, "frame_rate": "25" } } },
+  { "op": "media.add", "as": "media:2", "input": { "file": {
+    "name": "music.wav", "path": "/project/music.wav", "has_audio": true, "duration": "45s" } } },
+  { "op": "media.add", "as": "media:3", "input": { "file": {
+    "name": "photo.png", "path": "/project/photo.png", "has_video": true, "duration": "5s",
+    "frame_size": { "width": 1600, "height": 1200 }, "is_still": true } } },
+  { "op": "media.add", "as": "media:4", "input": { "file": {
+    "name": "unused.wav", "path": "/project/unused.wav", "has_audio": true, "duration": "4s" } } },
+  { "op": "project.set", "input": { "settings": { "frame_size": { "width": 1920, "height": 1080 }, "frame_rate": "25" } } },
+
+  { "op": "clip.insert", "as": "clip:1", "input": {
+    "new": { "content": { "media": { "media": { "$created": "media:1" }, "stream": "video" } },
+      "timeline": { "start": "0s", "end": "4s" }, "source_start": "2s" },
+    "place": { "new_track": "bottom" } } },
+  { "op": "clip.insert", "as": "clip:2", "input": {
+    "new": { "content": { "media": { "media": { "$created": "media:1" }, "stream": "video" } },
+      "timeline": { "start": "4s", "end": "8s" }, "source_start": "8s" },
+    "place": { "track": { "$created": "clip:1" } } } },
+  { "op": "clip.insert", "as": "clip:3", "input": {
+    "new": { "content": { "media": { "media": { "$created": "media:1" }, "stream": "video" } },
+      "timeline": { "start": "8s", "end": "12s" }, "source_start": "14s" },
+    "place": { "track": { "$created": "clip:1" } } } },
+  { "op": "clip.insert", "as": "clip:20", "input": {
+    "new": { "content": { "media": { "media": { "$created": "media:3" }, "stream": "video" } },
+      "timeline": { "start": "14s", "end": "18s" } },
+    "place": { "track": { "$created": "clip:1" } } } },
+
+  { "op": "clip.connect", "as": "clip:5", "input": { "new": {
+    "content": { "text": { "text": "Hello 100", "design": { "style": { "values": { "size": 80 }, "fill": "#ffffff" } } } },
+    "timeline": { "start": "0s", "end": "5s" },
+    "motions": [ { "move": { "edge": "in", "movement": {
+      "pose": { "x": 0, "y": 30, "scale": 100, "rotation": 0, "blur": 0, "opacity": 0, "drawn": 100 },
+      "unit": "word", "order": "forward", "duration": "0.5s", "overlap": 50 } } } ] } } },
+  { "op": "clip.connect", "as": "clip:6", "input": { "new": {
+    "content": { "shape": { "kind": "rectangle", "values": { "width": 400, "height": 200, "corners": 40 } } },
+    "timeline": { "start": "0s", "end": "5s" }, "look": { "position_x": 200 } } } },
+  { "op": "clip.connect", "as": "clip:7", "input": { "new": {
+    "content": { "shape": { "kind": "arrow" } }, "timeline": { "start": "0s", "end": "5s" } } } },
+  { "op": "clip.connect", "as": "clip:8", "input": { "new": {
+    "content": { "particles": { "preset": "confetti" } }, "timeline": { "start": "0s", "end": "5s" } } } },
+  { "op": "clip.connect", "as": "clip:10", "input": { "new": {
+    "content": "matter", "timeline": { "start": "0s", "end": "5s" },
+    "physics": { "values": { "acts": "water" } } } } },
+  { "op": "clip.connect", "as": "clip:11", "input": { "new": {
+    "content": "force", "timeline": { "start": "0s", "end": "5s" },
+    "physics": { "values": { "acts": "wind" } } } } },
+  { "op": "clip.connect", "as": "clip:15", "input": { "new": {
+    "content": { "shape": { "kind": "ellipse" } }, "timeline": { "start": "0s", "end": "5s" } } } },
+  { "op": "physics.add", "input": { "clip": { "$created": "clip:15" }, "physics": { "values": { "acts": "solid" } } } },
+  { "op": "clip.connect", "as": "clip:16", "input": { "new": {
+    "content": "force", "timeline": { "start": "0s", "end": "5s" },
+    "physics": { "values": { "acts": "hinge" } } } } },
+  { "op": "clip.connect", "as": "clip:24", "input": { "new": {
+    "content": { "shape": { "kind": "line" } }, "timeline": { "start": "0s", "end": "5s" } } } },
+  { "op": "physics.add", "input": { "clip": { "$created": "clip:24" }, "physics": { "values": { "acts": "rope" } } } },
+  { "op": "clip.connect", "as": "clip:17", "input": { "new": {
+    "content": { "shape": { "kind": "star" } }, "timeline": { "start": "0s", "end": "5s" } } } },
+  { "op": "physics.add", "input": { "clip": { "$created": "clip:17" }, "physics": { "values": { "acts": "solid" } } } },
+  { "op": "physics.turn_into_keys", "input": { "clip": { "$created": "clip:17" }, "from": "0s", "takes": [
+    { "knob": "position", "samples": [
+      { "at": "0s", "value": { "vector": [0, 0] } }, { "at": "1s", "value": { "vector": [0, 100] } },
+      { "at": "2s", "value": { "vector": [0, 400] } } ] } ] } },
+  { "op": "clip.connect", "as": "clip:18", "input": { "new": {
+    "content": { "text": { "text": "Табличка" } }, "timeline": { "start": "0s", "end": "4s" } } } },
+  { "op": "clip.connect", "as": "clip:21", "input": { "new": {
+    "content": { "shape": { "kind": "polygon" } }, "timeline": { "start": "20s", "end": "24s" } } } },
+  { "op": "clip.connect", "as": "clip:22", "input": { "new": {
+    "content": { "shape": { "kind": "callout" } }, "timeline": { "start": "20s", "end": "24s" } } } },
+  { "op": "group.make", "as": "clip:12", "input": {
+    "clips": [ { "$created": "clip:21" }, { "$created": "clip:22" } ], "middle": { "x": 0, "y": 0 }, "at": "21s" } },
+  { "op": "captions.place", "as": "clip:14", "input": { "captions": [
+    { "text": "Привет, это речь", "timeline": { "start": "30s", "end": "32s" } } ] } },
+
+  { "op": "effect.add", "as": "effect:1", "input": { "clip": { "$created": "clip:1" },
+    "kind": { "named": { "name": "gaussian_blur", "values": { "radius": 30 } } } } },
+  { "op": "effect.add", "as": "effect:2", "input": { "clip": { "$created": "clip:1" }, "kind": { "lut": {
+    "table": { "numbers": { "name": "warm", "cube": { "side": 2, "low": [0, 0, 0], "high": [1, 1, 1],
+      "colors": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD8AAIA/" } } } } } } },
+  { "op": "effect.add", "as": "effect:3", "input": { "clip": { "$created": "clip:1" }, "kind": { "named": { "name": "vignette" } } } },
+  { "op": "effect_folder.add", "as": "effect_folder:1", "input": {
+    "clip": { "$created": "clip:1" }, "content": { "existing": { "$created": "effect:3" } } } },
+  { "op": "effect.add_shared", "as": "effect:5", "input": {
+    "clips": [ { "$created": "clip:2" }, { "$created": "clip:3" } ], "kind": { "named": { "name": "vignette" } } } },
+  { "op": "track.add_effect", "as": "effect:4", "input": {
+    "track": { "$created": "clip:1", "which": 1 }, "kind": { "named": { "name": "compressor" } } } },
+  { "op": "mask.add", "as": "mask:1", "input": { "clip": { "$created": "clip:1" }, "owner": "clip",
+    "mask": { "shape": "contour", "contour": [
+      { "at": { "x": -100, "y": -100 } }, { "at": { "x": 100, "y": -100 } }, { "at": { "x": 0, "y": 100 } } ] } } },
+  { "op": "mask.add", "as": "mask:2", "input": { "clip": { "$created": "clip:1" }, "owner": "clip",
+    "mask": { "shape": "object", "object": { "shown_at": "1s", "clues": [ { "at": [0.5, 0.5], "side": "object" } ] } } } },
+  { "op": "transition.add", "as": "transition:1", "input": {
+    "joint": { "cut": { "outgoing": { "$created": "clip:1" }, "incoming": { "$created": "clip:2" } } },
+    "duration": "0.8s", "kind": { "named": { "name": "cross_dissolve" } } } },
+  { "op": "effect.add", "as": "effect:6", "input": { "clip": { "$created": "clip:20" }, "kind": { "own": { "code": {
+    "description": "format_version = 1\nid = \"flat_red\"\nname = \"Flat red\"\nabout = \"One color\"\ncategory = \"Light\"\ntags = []\n\n[[pass]]\nshader = \"main.wgsl\"\n",
+    "shaders": { "main.wgsl": "fn effect(at: vec2f) -> vec4f {\n    return vec4f(0.5, 0.0, 0.0, 1.0);\n}\n" } } } } } },
+  { "op": "title.set_part_color", "input": { "clip": { "$created": "clip:5" }, "range": { "start": 6, "end": 9 }, "color": "#ff0000" } },
+  { "op": "marker.add", "as": "marker:1", "input": { "at": "2s" } },
+
+  { "op": "key.set", "input": { "clip": { "$created": "clip:1" }, "knob": "opacity", "at": "0s", "value": 100 } },
+  { "op": "key.set", "input": { "clip": { "$created": "clip:1" }, "knob": "opacity", "at": "1s", "value": 50 } },
+  { "op": "path.set_point", "input": { "clip": { "$created": "clip:7" }, "at": "0s", "place": { "x": 0, "y": 0 } } },
+  { "op": "path.set_point", "input": { "clip": { "$created": "clip:7" }, "at": "1s", "place": { "x": 200, "y": 100 } } },
+  { "op": "path.set_point", "input": { "clip": { "$created": "clip:7" }, "at": "4s", "place": { "x": 400, "y": 0 } } },
+  { "op": "knob.lead", "input": { "clip": { "$created": "clip:6" }, "knob": "rotation",
+    "lead": { "from": { "formula": { "text": "time * 10" } } } } },
+  { "op": "copies.add", "input": { "clip": { "$created": "clip:6" }, "copies": { "values": { "count": 4 } } } },
+  { "op": "copies.add_zone", "as": "zone:6/1", "input": {
+    "clip": { "$created": "clip:6" }, "place": { "x": 0, "y": 0 }, "radius": 300 } },
+  { "op": "pin.add", "as": "pin:6/1", "input": { "clip": { "$created": "clip:6" }, "place": { "x": 0, "y": 0 }, "at": "1s" } },
+  { "op": "particles.add_force", "as": "force:8/1", "input": {
+    "clip": { "$created": "clip:8" }, "push": "attract", "place": { "x": 0, "y": 0 }, "radius": 200 } },
+
+  { "op": "clip.connect", "as": "clip:19", "input": { "new": {
+    "content": { "text": { "text": "Имя" } }, "timeline": { "start": "0s", "end": "5s" } } } },
+  { "op": "clip.connect", "as": "plate", "input": { "new": {
+    "content": { "shape": { "kind": "rectangle" } }, "timeline": { "start": "0s", "end": "5s" } } } },
+  { "op": "graphic.fold", "as": "clip:9", "input": { "clips": [ { "$created": "clip:19" }, { "$created": "plate" } ] } },
+  { "op": "graphic.repaint", "input": { "clip": { "$created": "clip:9" }, "colors": {
+    "paint-ffffff": { "color": [0.0, 1.0, 0.0, 1.0] } } } },
+  { "op": "clip.paste", "as": "clip:23", "input": { "fragment": { "copy_of": [ { "$created": "clip:9" } ] }, "at": "25s" } },
+  { "op": "outside_list.show", "input": { "graphic": { "$created": "clip:9" },
+    "socket": { "clip": { "$created": "clip:19" }, "what": { "knob": "opacity" } } } },
+  { "op": "look.add", "as": "look:1/look-2", "input": { "graphic": { "$created": "clip:9" } } },
+  { "op": "format.add", "as": "format:format-1", "input": { "size": { "width": 1080, "height": 1920 }, "name": "Вертикальный" } },
+  { "op": "table.add", "as": "table:1", "input": { "table": { "name": "Продажи", "sheet": {
+    "columns": ["Месяц", "Продажи"], "rows": [["Январь", "10"], ["Февраль", "20"]] } } } },
+  { "op": "graphic.add_drawing", "as": "compound:2", "input": { "length": "5s", "drawing": {
+    "name": "Логотип", "file": { "path": "/project/logo.svg", "print": "00000000000000a1", "is_followed": true,
+      "scale_millionths": 1000000, "names": ["круг"] },
+    "parts": [ { "name": "круг", "place": { "x": 0, "y": 0 },
+      "shape": { "kind": "ellipse", "values": { "width": 200, "height": 200 } } } ] } } },
+  { "op": "chart.add", "as": "compound:3", "input": { "name": "Продажи", "length": "5s", "chart": {
+    "kind": "columns", "table": { "$created": "table:1" }, "names": "Месяц", "values": "Продажи", "most": 10,
+    "width": 1200, "height": 600, "thickness": 80, "gap": 20, "text_size": 40,
+    "ink": { "axis": "#ffffff", "series": ["#3388ff"] } } } },
+  { "op": "tracking.add", "as": "tracked_object:1", "input": { "at": "1s", "attach": { "clip": { "$created": "clip:18" } },
+    "lay": { "center": { "x": 0, "y": 0 }, "size": { "x": 300, "y": 100 } },
+    "object": { "name": "Вывеска", "source": { "$created": "media:1" }, "drawn_at": "3s",
+      "outline": { "center": { "x": 0, "y": 0 }, "size": { "x": 0.2, "y": 0.1 }, "rotation": 0 },
+      "surface": { "main": "3s", "keys": [ { "at": "3s", "corners": [
+        { "x": -0.1, "y": -0.05 }, { "x": 0.1, "y": -0.05 }, { "x": 0.1, "y": 0.05 }, { "x": -0.1, "y": 0.05 } ] } ] },
+      "path": [ { "from": "3s", "pose": { "place": { "x": 0, "y": 0 }, "scale": 1, "rotation": 0 },
+        "surface": [ { "x": -0.1, "y": -0.05 }, { "x": 0.1, "y": -0.05 }, { "x": 0.1, "y": 0.05 }, { "x": -0.1, "y": 0.05 } ],
+        "is_surface_sure": true, "trust": "sure" } ] } } }
+]

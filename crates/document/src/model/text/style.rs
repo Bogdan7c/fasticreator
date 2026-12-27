@@ -334,7 +334,7 @@ impl TextLook {
         }
     }
 
-    pub(crate) const fn set_ink(&mut self, ink: TextInk, color: TextColor) {
+    pub const fn set_ink(&mut self, ink: TextInk, color: TextColor) {
         match ink {
             TextInk::Fill => self.color = color,
             TextInk::Layer(TextLayer::Gradient) => self.gradient.color = color,

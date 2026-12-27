@@ -240,6 +240,14 @@ pub struct TransitionRestore {
     pub kind: EffectKind,
 }
 
+/// Скопированный кусок монтажа: у каждого клипа названа его дорожка и была ли она главной.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FragmentRestore {
+    pub anchor: Time,
+    pub clips: Vec<(TrackId, bool, ClipRestore)>,
+    pub transitions: Vec<TransitionRestore>,
+}
+
 // Причины отказа при сборке документа из описания.
 // Отказы модели, монтажа и маркеров переносятся сюда целиком: у документа один словарь причин.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,7 +409,7 @@ impl Project {
     }
 
     /// Собирает клип из описания. `link` — связь, которую ему оставили.
-    fn build_clip(
+    pub(super) fn build_clip(
         &self,
         clip: ClipRestore,
         link: Option<LinkGroupId>,

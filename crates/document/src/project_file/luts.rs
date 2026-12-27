@@ -5,7 +5,7 @@ use super::{
     error::LoadError,
     knobs::{KnobValuesFile, knob_values_of},
 };
-use crate::model::creative::EffectKind;
+use crate::model::creative::{EffectInstance, EffectKind};
 use crate::model::lut::LutSettings;
 use crate::model::project::Project;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -25,11 +25,14 @@ pub(super) fn lut_id(lut: &Lut) -> String {
 
 /// Все таблицы проекта, включая составные клипы.
 pub(super) fn lut_files(project: &Project) -> Vec<LutFile> {
-    let effects = project
-        .clips_everywhere()
-        .flat_map(|clip| clip.effects().instances());
-    let used: LutShelf = effects
-        .filter_map(|effect| match effect.kind() {
+    let clips = project.clips_everywhere();
+    let effects = clips.flat_map(|clip| clip.effects().instances());
+    lut_files_of(effects.map(EffectInstance::kind))
+}
+
+pub(super) fn lut_files_of<'a>(kinds: impl Iterator<Item = &'a EffectKind>) -> Vec<LutFile> {
+    let used: LutShelf = kinds
+        .filter_map(|kind| match kind {
             EffectKind::Lut(settings) => Some((lut_id(settings.table()), settings.table().clone())),
             EffectKind::Catalog(_) | EffectKind::Unknown(_) => None,
         })

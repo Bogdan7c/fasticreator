@@ -122,6 +122,13 @@ impl<V: KeyValue> KeyframeTrack<V> {
     }
 
     /// Без ключей повторять нечего: иначе повтор ожил бы у первого же нового ключа.
+    /// Та же дорожка с таким повтором: им собирают её из описания.
+    #[must_use]
+    pub fn repeating(mut self, repeat: Option<Repeat>) -> Self {
+        self.set_repeat(repeat);
+        self
+    }
+
     pub(crate) fn set_repeat(&mut self, repeat: Option<Repeat>) {
         self.repeat = repeat.filter(|_| self.is_animated());
     }

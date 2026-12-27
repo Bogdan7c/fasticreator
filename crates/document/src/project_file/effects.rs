@@ -70,8 +70,13 @@ fn copy_id(kind: &EffectKind) -> Option<String> {
 
 /// Копии всех эффектов и переходов проекта, включая составные клипы.
 pub(super) fn copy_files(project: &Project) -> Vec<EffectCopyFile> {
-    let used: BTreeMap<String, EffectFiles> = project
-        .effect_kinds_everywhere()
+    copy_files_of(project.effect_kinds_everywhere())
+}
+
+pub(super) fn copy_files_of<'a>(
+    kinds: impl Iterator<Item = &'a EffectKind>,
+) -> Vec<EffectCopyFile> {
+    let used: BTreeMap<String, EffectFiles> = kinds
         .filter_map(files_of)
         .map(|files| (files.fingerprint().to_string(), files))
         .collect();

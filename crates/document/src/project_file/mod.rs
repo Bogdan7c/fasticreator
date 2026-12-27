@@ -22,6 +22,8 @@ mod effects;
 mod error;
 mod formats;
 mod formulas;
+/// Скопированный кусок монтажа.
+mod fragment;
 mod keyframes;
 /// Значения ручек эффектов.
 pub(crate) mod knobs;
@@ -63,6 +65,7 @@ pub use read::{load_document, unresolved_sources};
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
 // Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.
+pub use fragment::{decode_fragment, encode_fragment};
 pub use write::{ProjectRecord, encode};
 pub use {numbers::Renumbering, read::decode, read::decode_renumbered};
 

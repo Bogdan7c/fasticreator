@@ -5,10 +5,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::creative::Transition;
+use crate::model::creative::{EffectKind, Transition};
 use crate::model::ids::{ClipId, LinkGroupId, TrackId};
+use crate::model::settings::ProjectSettings;
 use crate::model::time::{Time, TimeRange};
 
+use super::restore::{FragmentRestore, RestoreError, TransitionRestore};
 use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, MediaPlace, Project};
 use crate::model::effects::EffectTarget;
 
@@ -34,6 +36,68 @@ struct CopiedClip {
     from_main: bool,
     /// Полный снимок клипа без права UI менять его поля.
     clip: Clip,
+}
+
+/// Клип куска, каким его видно снаружи.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Copied<'a> {
+    pub track: TrackId,
+    pub from_main: bool,
+    pub clip: &'a Clip,
+}
+
+impl ClipClipboard {
+    /// Собирает кусок из записи. Каждый клип проходит те же проверки, что и при открытии проекта, а место ему ищет
+    /// уже вставка.
+    pub fn restored(parts: FragmentRestore) -> Result<Self, RestoreError> {
+        // Клипу нужен проект, только чтобы узнать поток файла, а в куске поток записан всегда.
+        let project = Project::new(ProjectSettings::default());
+        let clips = parts.clips.into_iter().map(|(track, from_main, clip)| {
+            let link = clip.link;
+            Ok(CopiedClip {
+                track,
+                from_main,
+                clip: project.build_clip(clip, link)?,
+            })
+        });
+        let transitions = parts.transitions.into_iter().map(|transition| {
+            let TransitionRestore {
+                id,
+                joint,
+                duration,
+                kind,
+            } = transition;
+            Transition::new(id, joint, duration, kind)
+        });
+        Ok(Self {
+            anchor: parts.anchor,
+            clips: clips.collect::<Result<_, RestoreError>>()?,
+            transitions: transitions.collect(),
+        })
+    }
+
+    pub(crate) const fn anchor(&self) -> Time {
+        self.anchor
+    }
+
+    pub(crate) fn copied(&self) -> impl Iterator<Item = Copied<'_>> {
+        self.clips.iter().map(|copied| Copied {
+            track: copied.track,
+            from_main: copied.from_main,
+            clip: &copied.clip,
+        })
+    }
+
+    pub(crate) fn transitions(&self) -> &[Transition] {
+        &self.transitions
+    }
+
+    /// Эффекты и переходы всех клипов куска.
+    pub(crate) fn effect_kinds(&self) -> impl Iterator<Item = &EffectKind> {
+        let clips = self.clips.iter().map(|copied| &copied.clip);
+        let transitions = self.transitions.iter().map(Transition::kind);
+        clips.flat_map(Clip::effect_kinds).chain(transitions)
+    }
 }
 
 impl Project {
