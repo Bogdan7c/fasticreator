@@ -40,7 +40,9 @@ impl Session {
                     let leftovers = inside.editor.accept(done);
                     inside.spent.push(Box::new(leftovers));
                 }
-                let chore = inside.editor.next_chore();
+                // Дело, на котором ядро упало, осталось бы первым навсегда.
+                let is_sound = !inside.is_damaged;
+                let chore = is_sound.then(|| inside.editor.next_chore()).flatten();
                 if chore.is_some() && is_over {
                     // Остальное доделает сторож.
                     inside.hub.ring_for_tick();

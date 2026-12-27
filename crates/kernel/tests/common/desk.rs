@@ -274,6 +274,25 @@ impl Client {
         receipt(self.ask(Request::Edit(edit)))
     }
 
+    /// Связь оборвалась, и клиент вернулся под своим номером.
+    #[must_use]
+    pub fn comes_back(&self, name: &str) -> Self {
+        self.session.disconnect(self.link);
+        self.returns(name)
+    }
+
+    /// То же, когда связь уже оборвана.
+    #[must_use]
+    pub fn returns(&self, name: &str) -> Self {
+        let arrival = super::arrival(name, guest(name));
+        let session = SessionId::new("run-1").unwrap();
+        let arrival = super::comes_back(arrival, &session, self.id());
+        let joined = self.session.connect(arrival).unwrap();
+        assert_eq!(joined.welcomed, Welcomed::Back);
+        assert_eq!(joined.link.client(), self.id());
+        Self::new(self.session.clone(), joined.link)
+    }
+
     /// Правит от нынешней версии.
     pub fn send(&self, key: &str, commands: Vec<Command>) -> Result<Receipt, Refusal> {
         self.edit(package(key, self.revision(), commands))
@@ -402,6 +421,21 @@ impl Client {
     pub fn opacity(&self, clip: &str) -> f64 {
         let clip = self.read("object.get", json!({ "object": clip })).unwrap();
         clip.items["look"]["opacity"].as_f64().unwrap()
+    }
+}
+
+/// Описание действия для подставной программы.
+pub fn capability(id: &str, kind: CapabilityKind, rights: Vec<Right>) -> Capability {
+    Capability {
+        id: id.to_owned(),
+        kind,
+        summary: "Проверка.".to_owned(),
+        input: json!({}),
+        output: json!({}),
+        rights,
+        history: HistoryEffect::None,
+        can_cancel: kind == CapabilityKind::Job,
+        refusals: Vec::new(),
     }
 }
 

@@ -89,6 +89,8 @@ impl Batch {
         let heard = knowledge.hear(snapshot);
         let mut standing = heard.clone();
         standing.stand_at(place).map_err(CommandError::PlaceGone)?;
+        // Отсюда и до конца пакета номера его: чужая правка рядом первого из них уже не сдвинет.
+        standing.begin_numbering();
         Ok(Self {
             place,
             knowledge,

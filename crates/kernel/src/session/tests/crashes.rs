@@ -128,7 +128,10 @@ fn a_crash_under_the_lock_keeps_the_document() {
     table.edit(guest, "before", vec![fade(&clips[0], 40.0)]);
     let before = table.document();
     let crash = catch_unwind(AssertUnwindSafe(|| {
-        table.session.within(|_, _| panic!("упало само ядро"));
+        table.session.within(|inside, _| {
+            inside.is_tidying = true;
+            panic!("упало само ядро");
+        });
     }));
     assert!(crash.is_err());
 
@@ -156,6 +159,9 @@ fn a_crash_under_the_lock_keeps_the_document() {
         matches!(answer, ServerMessage::Receipt { .. }),
         "{answer:?}"
     );
+    table.host.tick();
+    let rest = table.session.within(|inside, _| inside.editor.next_chore());
+    assert!(rest.is_none(), "общие дела снова делают: {rest:?}");
 }
 
 /// Список действий не собрать: программа падает. Язык правок от этого никуда не делся.

@@ -36,6 +36,7 @@ pub struct Standpoint {
     pub(super) author: Author,
     pub(super) expected: Project,
     pub(super) expected_revision: DocumentRevision,
+    /// Нынешний документ. Нумерация правки в нём уже начата.
     pub(super) current: Project,
     pub(super) revision: DocumentRevision,
     pub(super) records: Records,
@@ -144,8 +145,7 @@ impl Standpoint {
     ) -> Result<(Ready, T), Unprepared<E>> {
         let is_fresh = self.expected_revision == self.revision;
         // Обе пробы нумеруют созданное одинаково: иначе их не сравнить, а зерно случайной формулы зависит и от номера.
-        let mut current = self.current.clone();
-        current.begin_numbering();
+        let current = &self.current;
         let run = |document: &Project, basis: Basis<'_>| {
             Prepared::numbered(document, place, basis, &commands)
         };
@@ -153,7 +153,7 @@ impl Standpoint {
         let expected = if is_fresh {
             None
         } else {
-            let expected = self.expected.numbered_like(&current);
+            let expected = self.expected.numbered_like(current);
             let run = run(&expected, Basis::AsShown(&self.knowledge));
             Some(run.map_err(|halt| Unprepared::Refused(halt.into_cause()))?)
         };
@@ -163,7 +163,7 @@ impl Standpoint {
             self.check_writes(proposed, &claims, reads)
                 .map_err(Unprepared::Conflict)?;
         }
-        let ready = run(&current, self.basis());
+        let ready = run(current, self.basis());
         let (prepared, told) = match (ready, proposed) {
             (Ok(prepared), _) => prepared,
             // Ответа ещё нет: спор тут ни при чём, и повторить можно той же правкой.
@@ -184,7 +184,7 @@ impl Standpoint {
             let now = (prepared.document(), &claims);
             if let Err(conflict) = self.check_same_result((&self.expected, proposed), now) {
                 let again = |seen: &Project| {
-                    let seen = seen.numbered_like(&current);
+                    let seen = seen.numbered_like(current);
                     let run = run(&seen, Basis::AsShown(&self.knowledge)).ok();
                     run.map(|(prepared, _)| prepared)
                 };

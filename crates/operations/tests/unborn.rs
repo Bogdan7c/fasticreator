@@ -3,9 +3,13 @@
 mod common;
 
 use common::{Demo, VARIANT, command, run};
-use document::model::{
-    knowledge::Knowledge,
-    project::{Place, SequenceId},
+use document::{
+    editor::{Basis, Batch, DocumentChange, EditorCommand, EditorController},
+    model::{
+        knowledge::Knowledge,
+        project::{Place, SequenceId},
+        time::Time,
+    },
 };
 use operations::{Operation, Shelf, Unborn, answer, place_name};
 use protocol::{Command, ObjectId, Sequence};
@@ -36,7 +40,7 @@ fn a_probe_never_names_a_number() {
             ..demo.example(operation)
         };
         let done = run(&demo.project, &[command]).unwrap();
-        let unborn = Unborn::between(&demo.project, &done.document);
+        let unborn = Unborn::in_trial(&done.document);
         let report = unborn.report(done.report.clone());
         let told = json!({
             "created": report.created, "touched": report.touched, "consequences": report.consequences,
@@ -71,13 +75,54 @@ fn a_probe_never_names_a_number() {
     assert!(read > 20, "{read}");
 }
 
+/// Пока шла проба, другой создавал своё, и свободный номер у живого документа ушёл далеко вперёд. Отчёт пробы от этого не
+/// меняется: в нём всё созданное, и названо оно по-прежнему.
+#[test]
+fn others_working_nearby_do_not_disturb_a_trial() {
+    let demo = Demo::new();
+    let clip = &demo.roles["clip:6"];
+    let named = |label: &str, own: Command| Command {
+        created_as: Some(label.to_owned()),
+        ..own
+    };
+    let pulse =
+        json!({ "cycle": { "kind": "pulse", "period": "1s", "strength": 50.0, "unit": "whole" } });
+    let commands = [
+        named(
+            "motion",
+            command("motion.add", json!({ "clip": clip, "motion": pulse })),
+        ),
+        named("marker", command("marker.add", json!({ "at": "0.5s" }))),
+    ];
+    let mut neighbour = EditorController::new(demo.project.clone());
+    let mut busy_nearby = |second: f64| {
+        let at = Time::try_from_secs_f64(second).unwrap();
+        neighbour
+            .apply(Place::MAIN, EditorCommand::AddMarker { at })
+            .unwrap();
+    };
+    let knowledge = Knowledge::default();
+    let mut batch = Batch::over(&demo.project, Place::MAIN, Basis::Final(&knowledge)).unwrap();
+    busy_nearby(10.0);
+    let account = operations::run(&mut batch, &commands).unwrap();
+    busy_nearby(11.0);
+    let trial = batch.whole();
+    let report = account.report((&demo.project, &trial), &DocumentChange::Unchanged, VARIANT);
+    let report = Unborn::in_trial(&trial).report(report);
+    let created = report.created.iter().map(|one| one.object.to_string());
+    assert_eq!(
+        created.collect::<Vec<_>>(),
+        ["motion:new-1", "marker:new-2"]
+    );
+}
+
 /// Монтаж новой графики зовётся её именем из пробы и находится по нему. Чужой счёт остаётся неизвестным.
 #[test]
 fn a_new_montage_has_a_place() {
     let demo = Demo::new();
     let fold = command("graphic.fold", json!({ "clips": [demo.roles["clip:5"]] }));
     let done = run(&demo.project, &[fold]).unwrap();
-    let unborn = Unborn::between(&demo.project, &done.document);
+    let unborn = Unborn::in_trial(&done.document);
     let report = unborn.report(done.report.clone());
     let mut places = report.touched.iter().map(|touched| touched.place.sequence);
     assert!(places.any(|sequence| matches!(sequence, Sequence::New(_))));

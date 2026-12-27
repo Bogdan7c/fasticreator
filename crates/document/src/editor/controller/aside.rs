@@ -18,11 +18,15 @@ impl EditorController {
     /// документ надо перечитать.
     pub fn standpoint(&self, author: Author, expected: DocumentRevision) -> Option<Standpoint> {
         let recalled = self.versions.recall(expected)?;
+        // Дальше чужие правки идут своим чередом, а эта нумерует созданное отсюда: по этому же месту потом отличают её
+        // объекты от прежних.
+        let mut current = self.confirmed.clone();
+        current.begin_numbering();
         Some(Standpoint {
             author,
             expected: recalled.document,
             expected_revision: expected,
-            current: self.confirmed.clone(),
+            current,
             revision: self.revision,
             records: recalled.records,
             knowledge: self.knowledge.clone(),

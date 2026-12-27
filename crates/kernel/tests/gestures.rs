@@ -164,6 +164,43 @@ fn things_made_in_hand_have_no_numbers_yet() {
     }
 }
 
+/// Движение и связь — части клипов, и среди изменённых объектов их не видно. Но клиент их назвал, поэтому и проба, и квитанция
+/// обязаны сказать, что они появились. А отказ не выдаёт номеров ничьего.
+#[test]
+fn parts_made_in_hand_are_reported_too() {
+    let (_desk, ann, _, clips) = two();
+    let named = |label: &str, own: Command| Command {
+        created_as: Some(label.to_owned()),
+        ..own
+    };
+    let pulse =
+        json!({ "cycle": { "kind": "pulse", "period": "1s", "strength": 50.0, "unit": "whole" } });
+    let motion = json!({ "clip": clips[0], "motion": pulse });
+    let made = vec![
+        named("pulse", common::desk::command("motion.add", motion)),
+        named("mark", mark(1.25)),
+    ];
+    let labels = |created: &[Named]| -> Vec<String> {
+        let mut labels: Vec<_> = created.iter().filter_map(|one| one.name.clone()).collect();
+        labels.sort();
+        labels
+    };
+    ann.begin(1).unwrap();
+    for number in 1..=2 {
+        let preview = ann.show(1, number, made.clone()).unwrap();
+        assert_eq!(labels(&preview.created), ["mark", "pulse"]);
+        let twice = [made.clone(), vec![mark(1.25)]].concat();
+        let refusal = ann.show(1, number + 10, twice).unwrap_err();
+        assert_eq!(refusal.command, Some(2));
+        assert_eq!(refusal.details["by"], json!("marker:new-2"), "{refusal:?}");
+    }
+    let receipt = ann.commit(1, 2, "made").unwrap();
+    assert_eq!(labels(&receipt.created), ["mark", "pulse"]);
+    for one in &receipt.created {
+        assert!(!matches!(one.object, ObjectId::New { .. }), "{one:?}");
+    }
+}
+
 /// Проба, которую документ не принял, прежнюю не портит. Отказ называет команду.
 #[test]
 fn a_refused_preview_leaves_the_last_one() {

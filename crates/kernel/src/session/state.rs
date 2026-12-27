@@ -2,6 +2,7 @@
 use super::{
     OWN_OPERATIONS,
     lock::{LockCost, Spent},
+    waiting::Awaited,
 };
 use crate::{
     clients::{Link, Standing},
@@ -12,12 +13,9 @@ use crate::{
     rights::Need,
     time::Now,
 };
-use document::{
-    editor::{
-        Author, DocumentRevision, EditorController, GestureDraft, GestureStamp, SaveState,
-        SaveTicket, Standpoint,
-    },
-    model::project::Place,
+use document::editor::{
+    Author, DocumentRevision, EditorController, GestureDraft, GestureStamp, SaveState, SaveTicket,
+    Standpoint,
 };
 use operations::Content;
 use protocol::{
@@ -122,25 +120,6 @@ pub(super) struct Hand {
     pub told: GestureStamp,
     /// Имена, которыми клиент назвал созданное в последней пробе.
     pub names: operations::Account,
-}
-
-/// Просьба, которой не хватило ответов служб.
-#[derive(Clone, Debug)]
-pub(super) struct Awaited {
-    pub client: ClientId,
-    pub operation: OperationId,
-    pub wanted: Wanted,
-    pub questions: Vec<document::model::knowledge::Question>,
-}
-
-#[derive(Clone, Debug)]
-pub(super) enum Wanted {
-    Edit {
-        place: Place,
-        commands: Vec<protocol::Command>,
-    },
-    /// Подтверждение своего жеста.
-    Gesture(GestureId),
 }
 
 pub(super) const fn told(revision: DocumentRevision) -> Revision {
@@ -337,6 +316,7 @@ impl Inside {
         }
         let hub = &self.hub;
         self.people.authors.retain(|client, _| hub.knows(*client));
+        self.forget_who_waits_no_more();
         let has_guests = self.hub.remembers_guests();
         if self.editor.is_shared() && !has_guests {
             self.editor.end_sharing();
@@ -402,6 +382,8 @@ impl Inside {
         self.writing.clear();
         self.told_unsaved = None;
         self.is_damaged = false;
+        // Упавший посреди общих дел отметку за собой не снял. Живой её снимет сам, а двоим там не тесно.
+        self.is_tidying = false;
         self.hub.replace_project(&self.world.project, now);
     }
 }

@@ -5,9 +5,10 @@
 use super::{
     Session,
     lock::shielded,
-    package::{Halt, Name, awaiting, edit_right},
+    package::{Halt, Name, edit_right},
     sent::run_sent,
-    state::{Hand, Inside, Wanted, told},
+    state::{Hand, Inside, told},
+    waiting::{Awaited, Wanted},
 };
 use crate::{
     clients::Link,
@@ -360,11 +361,12 @@ impl Session {
                 let (author, _) = inside.hand_of(link, show.gesture)?;
                 inside.draft_of(author)
             })?;
+            // Отказ может назвать и то, что жест уже держит, и то, что эта проба только собиралась создать.
+            let unborn = Unborn::numbered(draft.numbers()).and_beyond(draft.confirmed());
             let shown = shielded(|| {
                 let done = draft.show(|batch| run_sent(batch, show.commands));
                 let (_, names) = done.map_err(|faulty| {
                     let refusal = Refusal::from(faulty.fault.of(show.commands));
-                    let unborn = Unborn::beyond(draft.confirmed());
                     refusal_of_lost(&draft).unwrap_or_else(|| unborn.refusal(refusal))
                 })?;
                 let preview = preview_of(show.gesture, show.number, &draft, &names);
@@ -509,7 +511,7 @@ impl Session {
         };
         let refusal = Refusal::from(fault_of_waiting(&questions));
         let wanted = Wanted::Gesture(commit.gesture);
-        let awaited = awaiting(commit.link, operation, wanted, questions);
+        let awaited = Awaited::new(commit.link, operation, wanted, questions);
         let told = self.close_refused(commit.link, commit.name, None, refusal, awaited);
         Err(Halt::Told(told))
     }

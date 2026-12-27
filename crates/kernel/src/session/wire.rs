@@ -5,9 +5,9 @@ use super::{
     gestures::{Commit, Show, lost},
     history::{Disputed, Turn},
     lock::shielded,
-    package::{Carried, Entry, Halt, Means, Name, Order, Unready, awaiting},
+    package::{Carried, Entry, Halt, Means, Name, Order, Unready},
     sent::{Faulty, run_sent},
-    state::Wanted,
+    waiting::{Awaited, Wanted},
 };
 use crate::{
     bell::Ear,
@@ -265,9 +265,7 @@ impl Session {
                 let report = account.report(snapshots, ready.change(), super::MAIN);
                 match edit.mode {
                     EditMode::Apply => report,
-                    EditMode::DryRun => {
-                        Unborn::between(stand.current(), ready.document()).report(report)
-                    }
+                    EditMode::DryRun => Unborn::in_trial(ready.document()).report(report),
                 }
             },
         );
@@ -315,7 +313,8 @@ impl Session {
                 } = *faulty;
                 let refusal = fault(own);
                 let waits = refusal.code == RefusalCode::NotReady;
-                let awaited = waits.then(|| awaiting(order.link, &operation, wanted, questions));
+                let awaited =
+                    waits.then(|| Awaited::new(order.link, &operation, wanted, questions));
                 self.close_edit(order, refusal, awaited.flatten())
             }
             Unprepared::Conflict(conflict) => {
@@ -329,12 +328,7 @@ impl Session {
     }
 
     /// Отказ пробному прогону ключа не занимает: под ним ещё придёт сама правка.
-    fn close_edit(
-        &self,
-        order: &Order,
-        refusal: Refusal,
-        awaited: Option<super::state::Awaited>,
-    ) -> Refusal {
+    fn close_edit(&self, order: &Order, refusal: Refusal, awaited: Option<Awaited>) -> Refusal {
         match order.mode {
             EditMode::Apply => {
                 self.close_refused(order.link, &order.name, order.expected, refusal, awaited)

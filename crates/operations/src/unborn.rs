@@ -21,14 +21,22 @@ impl Unborn {
         Self(numbers)
     }
 
-    /// Всё, что появилось в копии `after`.
-    pub fn between(before: &Project, after: &Project) -> Self {
-        Self::run(before.free_number()..after.free_number())
+    /// Всё, что создала проба. `trial` — её документ, которого ещё никто не подтвердил.
+    pub fn in_trial(trial: &Project) -> Self {
+        Self::run(trial.unconfirmed_numbers())
     }
 
-    /// Всё, чего нет в `project`: так читают отказ пакету, который ничего не создал.
+    /// Всё, чего нет в `project`: так читают отказ пакету, который ничего не создал. Снимок берут до пробы: у живого
+    /// документа свободный номер уже мог уйти дальше.
     pub fn beyond(project: &Project) -> Self {
         Self::run(project.free_number()..u64::MAX)
+    }
+
+    /// То же вместе со всем, чего в `project` ещё нет.
+    #[must_use]
+    pub fn and_beyond(mut self, project: &Project) -> Self {
+        self.0.push(project.free_number()..u64::MAX);
+        self
     }
 
     fn run(numbers: Range<u64>) -> Self {

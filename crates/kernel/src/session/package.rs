@@ -11,7 +11,8 @@ use super::{
     Session,
     disputes::Sight,
     lock::shielded,
-    state::{Awaited, Inside, Wanted, told},
+    state::{Inside, told},
+    waiting::Awaited,
 };
 use crate::{
     clients::Link,
@@ -28,7 +29,6 @@ use document::{
     },
     model::{
         dispute::Unit,
-        knowledge::Question,
         project::{Place, Project},
     },
 };
@@ -187,8 +187,8 @@ impl Inside {
 
     fn admit<F>(&mut self, order: &Order, now: Now) -> Result<Admitted, Halt<F>> {
         let link = order.link;
-        let author = self.author_of(link)?;
         self.recall(link, &edit_right(), order.memo(self).as_ref(), now)?;
+        let author = self.author_of(link)?;
         self.check_sound()?;
         let operation = match &order.name {
             Name::Given(id, _) => id.clone(),
@@ -283,8 +283,7 @@ impl Inside {
             let reply = Reply::Receipt(Box::new(at(kept)));
             self.hub.remember(link, &memo, reply, now);
         }
-        self.awaited
-            .retain(|one| one.client != link.client() || one.operation != *operation);
+        self.no_longer_waits(link.client(), operation);
         Ok(Step::Released(Box::new(outcome), at(receipt)))
     }
 
@@ -303,21 +302,6 @@ impl Inside {
             let reply = Reply::Refused(Box::new(refusal.clone()));
             self.hub.remember(link, memo, reply, now);
         }
-    }
-
-    /// Просьба ждёт ответов служб: когда они придут, клиент об этом услышит.
-    pub fn await_answers(&mut self, link: Link, awaited: Awaited) {
-        let client = link.client();
-        self.awaited
-            .retain(|one| one.client != client || one.operation != awaited.operation);
-        let own = self.awaited.iter().filter(|one| one.client == client);
-        if own.count() >= self.limits.awaited_per_client {
-            // Свою самую давнюю просьбу клиент, скорее всего, уже бросил.
-            if let Some(oldest) = self.awaited.iter().position(|one| one.client == client) {
-                self.awaited.remove(oldest);
-            }
-        }
-        self.awaited.push(awaited);
     }
 }
 
@@ -464,10 +448,14 @@ impl Session {
             if let Ok(operation) = cause {
                 inside.refuse(link, &operation, memo.as_ref(), &refusal, now);
             }
-            if let Some(awaited) = awaited {
-                inside.await_answers(link, awaited);
+            if let Some(awaited) = &awaited {
+                inside.await_answers(awaited.clone());
             }
         });
+        if let Some(awaited) = awaited {
+            // Ответы могли прийти, пока отказ составляли: тогда о них рассказали бы без этой просьбы.
+            self.tell_those(vec![awaited]);
+        }
         refusal
     }
 }
@@ -505,19 +493,4 @@ pub(super) fn report_by_snapshots(before: &Project, after: &Project) -> Report {
         touched,
         consequences: Vec::new(),
     }
-}
-
-/// Просьба клиента, которой не хватило ответов.
-pub(super) fn awaiting(
-    link: Link,
-    operation: &OperationId,
-    wanted: Wanted,
-    questions: Vec<Question>,
-) -> Option<Awaited> {
-    (!questions.is_empty()).then(|| Awaited {
-        client: link.client(),
-        operation: operation.clone(),
-        wanted,
-        questions,
-    })
 }

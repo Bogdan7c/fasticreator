@@ -4,8 +4,9 @@ mod common;
 
 use common::{
     allow, code,
-    desk::{Client, Desk, MAIN, everything, film, moment, opened, settings},
+    desk::{Client, Desk, MAIN, capability, film, moment, opened, settings},
     grant,
+    program::{Frames, Held, frame},
 };
 use kernel::*;
 use operations::Access;
@@ -13,10 +14,7 @@ use protocol::*;
 use serde_json::json;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
 };
 
 /// Программа в миниатюре: сохраняет, выводит фильм, открывает другой проект.
@@ -26,29 +24,13 @@ struct Studio {
     done: Mutex<Vec<String>>,
 }
 
-impl Studio {
-    fn capability(id: &str, kind: CapabilityKind, rights: Vec<Right>) -> Capability {
-        Capability {
-            id: id.to_owned(),
-            kind,
-            summary: "Проверка.".to_owned(),
-            input: json!({"type": "object"}),
-            output: json!({}),
-            rights,
-            history: HistoryEffect::None,
-            can_cancel: kind == CapabilityKind::Job,
-            refusals: Vec::new(),
-        }
-    }
-}
-
 impl Actions for Studio {
     fn list(&self) -> Vec<Capability> {
         use CapabilityKind::{Action, Job};
         vec![
-            Self::capability("project.save", Action, vec![Right::SaveProject]),
-            Self::capability("project.open", Action, vec![Right::SaveProject]),
-            Self::capability("export.start", Job, vec![Right::Export, Right::WriteFiles]),
+            capability("project.save", Action, vec![Right::SaveProject]),
+            capability("project.open", Action, vec![Right::SaveProject]),
+            capability("export.start", Job, vec![Right::Export, Right::WriteFiles]),
         ]
     }
 
@@ -282,50 +264,25 @@ fn what_is_not_here_is_said_so() {
     );
 }
 
-/// Кадры, которые помнят, сколько их ещё держат.
-struct Frames(Arc<AtomicU64>);
-
-struct Held(Arc<AtomicU64>);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-impl Resources for Frames {
-    fn supply(&self, _: ClientId, _: &str, input: &Value, _: &Place) -> Result<Supply, Refusal> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(Supply {
-            offer: common::picture(input["bytes"].as_u64().unwrap(), moment(5)),
-            resource: Arc::new(Held(self.0.clone())),
-        })
-    }
+/// Стол, у которого программа отдаёт кадры.
+fn lending(frames: &Frames) -> Desk {
+    let resources = Arc::new(frames.clone());
+    Desk::on(film(), settings(), |ports| Ports { resources, ..ports })
 }
 
 /// Кадр живёт, пока жива аренда, чем бы та ни кончилась: возвратом, сроком, обрывом, отказом в самой аренде или другим
 /// проектом.
 #[test]
 fn a_frame_lives_exactly_as_long_as_its_lease() {
-    let held = Arc::new(AtomicU64::new(0));
-    let frames = Arc::new(Frames(held.clone()));
-    let desk = Desk::on(film(), settings(), |ports| Ports {
-        resources: frames,
-        ..ports
-    });
-    let ann = desk.join("ann", everything());
-    let take = |client: &Client, bytes: u64| {
-        client.ask(Request::Acquire {
-            resource: "frame".to_owned(),
-            input: json!({ "bytes": bytes }),
-            place: Place::root(MAIN),
-        })
-    };
+    let frames = Frames::default();
+    let desk = lending(&frames);
+    let ann = desk.editor("ann");
+    let take = |client: &Client, bytes: u64| client.ask(frame(bytes, moment(5)));
     let lease = |client: &Client| match take(client, 16) {
         ServerMessage::Lease { lease, .. } => lease.id,
         other => panic!("{other:?}"),
     };
-    let count = || held.load(Ordering::SeqCst);
+    let count = || frames.held();
 
     let first = lease(&ann);
     assert!(desk.session.resource(ann.link, first).unwrap().is::<Held>());
@@ -357,21 +314,12 @@ fn a_frame_lives_exactly_as_long_as_its_lease() {
 /// Сторож спит до ближайшего срока. Появился срок ближе — его будят, а не оставляют проспать.
 #[test]
 fn the_keeper_is_woken_for_a_nearer_deadline() {
-    let frames = Arc::new(Frames(Arc::default()));
-    let desk = Desk::on(film(), settings(), |ports| Ports {
-        resources: frames,
-        ..ports
-    });
+    let desk = lending(&Frames::default());
     let ann = desk.editor("ann");
     let mut ear = desk.host.ear_for_tick();
     desk.host.tick();
     ear.has_news();
-    let take = Request::Acquire {
-        resource: "frame".to_owned(),
-        input: json!({ "bytes": 16 }),
-        place: Place::root(MAIN),
-    };
-    ann.ask(take);
+    ann.ask(frame(16, moment(5)));
     assert!(ear.has_news(), "у аренды срок пять секунд");
     assert!(desk.host.tick().unwrap() <= moment(5));
 }

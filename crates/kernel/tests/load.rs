@@ -4,7 +4,10 @@
 mod common;
 
 use common::{
-    session::{Mirror, Session, Set},
+    allow,
+    desk::{Client, Desk, clips, fade, film, package, settings},
+    mirror::Mirror,
+    program::{Frames, ORDER, Orders, PROBE, frame, order},
     *,
 };
 use kernel::*;
@@ -13,7 +16,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
     sync::{
-        Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -23,24 +26,13 @@ use std::{
 const EDITS: u64 = 200;
 const JOBS: u64 = 400;
 const LEASES: u64 = 300;
-const PROBE: &str = "media.probe";
 
 struct Stage {
-    session: Session,
-    clock: SystemClock,
+    desk: Desk,
+    clips: Vec<String>,
+    frames: Frames,
     /// Все, кто меняет что-нибудь, закончили.
     is_quiet: AtomicBool,
-    returned: Mutex<Vec<ResourceId>>,
-}
-
-impl Stage {
-    fn now(&self) -> Now {
-        self.clock.now()
-    }
-
-    fn join(&self, name: &str, grants: Vec<Grant>) -> Link {
-        join_guest(&mut self.session.lock().hub, name, grants, self.now())
-    }
 }
 
 /// Упавший поток не должен оставить остальных ждать вечно: проверка обязана упасть, а не зависнуть.
@@ -61,32 +53,25 @@ fn full_access() -> Vec<Grant> {
     ]
 }
 
-/// Правит свои и чужие числа, часто теряет связь и тогда повторяет последнюю правку. Отвечает, сколько правок
+/// Правит свои и чужие клипы, часто теряет связь и тогда повторяет последнюю правку. Отвечает, сколько правок
 /// принято.
 fn edit_with_breaks(stage: &Stage, name: &str, seed: u64) -> u64 {
     let mut dice = Dice::new(seed);
-    let mut link = stage.join(name, full_access());
+    let mut client = stage.desk.join(name, full_access());
     let mut accepted = 0;
     for step in 0..EDITS {
-        let expected = stage.session.lock().document.revision;
-        let set = Set {
-            key: format!("{name}-{step}"),
-            object: dice.below(12),
-            value: i64::try_from(dice.below(1000)).unwrap(),
-            expected,
-        };
-        let first = stage.session.edit(link, &set, stage.now());
+        let seen = client.revision();
+        let clip = dice.pick(&stage.clips).unwrap();
+        // Значение своё у каждой правки: пустых не бывает.
+        let value = 1.0 + (seed * EDITS + step) as f64 / 100.0;
+        let edit = package(&format!("{name}-{step}"), seen, vec![fade(clip, value)]);
+        let mut first = client.edit(edit.clone());
+        while first.as_ref().is_err_and(Refusal::may_retry) {
+            first = client.edit(edit.clone());
+        }
         if dice.below(4) == 0 {
-            let mut inside = stage.session.lock();
-            inside.hub.disconnect(link, stage.now());
-            let arrival = arrival(name, guest(name));
-            let id = inside.hub.session().clone();
-            let back = comes_back(arrival, &id, link.client());
-            let back = inside.hub.connect(back, stage.now()).unwrap();
-            assert_eq!(back.welcomed, Welcomed::Back);
-            link = back.link;
-            drop(inside);
-            let again = stage.session.edit(link, &set, stage.now());
+            client = client.comes_back(name);
+            let again = client.edit(edit);
             match (&first, again) {
                 (Ok(first), Ok(again)) => {
                     assert!(again.repeated);
@@ -106,64 +91,41 @@ fn edit_with_breaks(stage: &Stage, name: &str, seed: u64) -> u64 {
 
 /// Держит копию документа по событиям, а после разрыва перечитывает снимок. Отвечает, сколько было разрывов.
 fn mirror(stage: &Stage, name: &str, pause: Duration) -> u64 {
-    let mut connected = {
-        let hub = &mut stage.session.lock().hub;
-        let reads = rights(vec![allow(Right::ReadProject)]);
-        hub.load_rights(&connector(name), reads, stage.now())
-            .unwrap();
-        hub.connect(arrival(name, guest(name)), stage.now())
-            .unwrap()
-    };
-    let link = connected.link;
-    let read = || {
-        let (document, snapshot) = stage.session.read(link, stage.now());
-        Mirror::from(document, &snapshot)
-    };
-    let mut copy = read();
-    let subscribe = |after| {
-        let hub = &mut stage.session.lock().hub;
-        listen_after(hub, link, &[Topic::Document], after, stage.now());
-    };
-    subscribe(copy.up_to);
+    let client = stage.desk.join(name, vec![allow(Right::ReadProject)]);
+    let mut ear = stage.desk.session.ear(client.link).unwrap();
+    let mut copy = Mirror::read(&client);
+    client.listen_after(&[Topic::Document], Some(copy.up_to));
     let mut gaps = 0;
     loop {
         let was_quiet = stage.is_quiet.load(Ordering::Acquire);
-        let batch = stage
-            .session
-            .lock()
-            .hub
-            .read_events(link, 7, stage.now())
-            .unwrap();
+        let batch = stage.desk.session.read_events(client.link, 7).unwrap();
         let is_drained = !batch.has_more;
-        if !copy.follow(&batch) {
-            gaps += 1;
-            copy = read();
-            subscribe(copy.up_to);
+        gaps += u64::from(batch.gap.is_some());
+        if copy.follow(&client, &batch).is_err() {
+            copy = Mirror::read(&client);
+            client.listen_after(&[Topic::Document], Some(copy.up_to));
             continue;
         }
         if is_drained && was_quiet {
             break;
         }
         if is_drained {
-            connected.ear.wait_for_news(Duration::from_millis(5));
+            ear.wait_for_news(Duration::from_millis(5));
         }
         thread::sleep(pause);
     }
-    assert_eq!(copy.document, stage.session.lock().document, "{name}");
+    assert_eq!(copy.objects, Mirror::read(&client).objects, "{name}");
     gaps
 }
 
 /// Одни работы считает, другие бросает, третьи останавливает по сигналу.
 fn execute(stage: &Stage, seed: u64) {
+    let host = &stage.desk.host;
     let mut dice = Dice::new(seed);
-    let mut ear = stage.session.lock().hub.ear_for_executors();
+    let mut ear = host.ear_for_executors();
     loop {
         let was_quiet = stage.is_quiet.load(Ordering::Acquire);
-        let run = {
-            let hub = &mut stage.session.lock().hub;
-            hub.start_next_job(&[PROBE], stage.now())
-        };
-        let Some(run) = run else {
+        let Some(run) = host.start_next_job(&[PROBE]) else {
             if was_quiet {
                 return;
             }
@@ -178,8 +140,7 @@ fn execute(stage: &Stage, seed: u64) {
                 progress: Some(f32::from(u8::try_from(step).unwrap()) / 4.0),
                 memory_bytes: step,
             };
-            let hub = &mut stage.session.lock().hub;
-            hub.report_job(&run, report, stage.now());
+            host.report_job(&run, report);
         }
         if dice.below(10) == 0 {
             drop(run);
@@ -187,30 +148,29 @@ fn execute(stage: &Stage, seed: u64) {
         }
         let was_told_to_stop = run.should_stop();
         let current = InputVersions::from([("media".to_owned(), dice.below(2))]);
-        let mut inside = stage.session.lock();
-        let settled = inside
-            .hub
-            .finish_job(run, Outcome::Done(None), &current, stage.now());
+        let settled = host.finish_job(run, Outcome::Done(None), &current);
         assert!(!was_told_to_stop || settled == Settled::Stopped);
     }
 }
 
 fn order_and_cancel(stage: &Stage, name: &str, seed: u64) {
     let mut dice = Dice::new(seed);
-    let link = stage.join(name, full_access());
-    let need = Need::new(Right::Export);
-    let mut ordered = Vec::new();
+    let client = stage.desk.join(name, full_access());
+    let mut ordered: Vec<JobId> = Vec::new();
+    let mut asked = 0;
     while (ordered.len() as u64) < JOBS {
         let priorities = [Priority::Idle, Priority::Background, Priority::Interactive];
-        let mut order = JobOrder::new(PROBE, *dice.pick(&priorities).unwrap());
-        order.versions = InputVersions::from([("media".to_owned(), 1)]);
+        let priority = *dice.pick(&priorities).unwrap();
         let recent = &ordered[ordered.len().saturating_sub(3)..];
-        if dice.below(2) == 0 {
-            order.after = dice.pick(recent).copied().into_iter().collect();
-        }
-        let hub = &mut stage.session.lock().hub;
-        match hub.order_job(link, &need, order, stage.now()) {
-            Ok(id) => ordered.push(id),
+        let after = if dice.below(2) == 0 {
+            dice.pick(recent).copied().into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        asked += 1;
+        let key = format!("{name}-{asked}");
+        match client.act(&key, ORDER, order(priority, &after)) {
+            Ok(answer) => ordered.push(serde_json::from_value(answer["job"].clone()).unwrap()),
             // Очередь полна или основа уже сорвалась: заказать ещё раз.
             Err(refusal) => assert!(matches!(
                 refusal.code,
@@ -221,88 +181,91 @@ fn order_and_cancel(stage: &Stage, name: &str, seed: u64) {
             && let Some(job) = dice.pick(&ordered)
         {
             // Работа могла закончиться раньше: тогда отказ — верный ответ.
-            let _ = hub.cancel_job(link, *job, stage.now());
+            let _ = stage.desk.session.cancel_job(client.link, *job);
         }
     }
 }
 
 /// Берёт кадры, часть возвращает сам, часть бросает. Владелец тем временем то отзывает право, то выдаёт.
-fn borrow(stage: &Stage, link: Link, seed: u64) -> Vec<ResourceId> {
+fn borrow(client: &Client, seed: u64) -> Vec<ResourceId> {
     let mut dice = Dice::new(seed);
-    let need = Need::new(Right::ReadFrames);
     let mut taken = Vec::new();
     for _ in 0..LEASES {
         let keep_for = Duration::from_micros(dice.below(300));
-        let hub = &mut stage.session.lock().hub;
-        match hub.lend(link, &need, picture(8, keep_for), stage.now()) {
-            Ok(lease) => {
+        match client.ask(frame(8, keep_for)) {
+            ServerMessage::Lease { lease, .. } => {
                 taken.push(lease.id);
                 if dice.below(2) == 0 {
-                    let _ = hub.release(link, lease.id, stage.now());
+                    client.ask(Request::Release { resource: lease.id });
                 }
             }
-            Err(refusal) => assert!(matches!(
+            ServerMessage::Refused { refusal, .. } => assert!(matches!(
                 refusal.code,
                 RefusalCode::Busy | RefusalCode::Forbidden
             )),
+            other => panic!("ждали кадра: {other:?}"),
         }
     }
     taken
 }
 
-fn change_their_mind(stage: &Stage, owner: Link, subject: &str) {
+fn change_their_mind(desk: &Desk, subject: &str) {
     for step in 0..100 {
         let grants = if step % 2 == 0 {
             Vec::new()
         } else {
             full_access()
         };
-        let rights = rights(grants);
-        let hub = &mut stage.session.lock().hub;
-        hub.set_rights(owner, &connector(subject), rights, stage.now())
+        desk.session
+            .set_rights(desk.window, &connector(subject), rights(grants))
             .unwrap();
     }
 }
 
-/// Служба: закрывает просроченное и освобождает возвращённое.
-fn clean_up(stage: &Stage) {
+/// Сторож: закрывает просроченное и доделывает отложенное.
+fn keep(stage: &Stage) {
+    let mut ear = stage.desk.host.ear_for_tick();
     loop {
         let was_quiet = stage.is_quiet.load(Ordering::Acquire);
-        let cleanup = {
-            let hub = &mut stage.session.lock().hub;
-            hub.tick(stage.now());
-            hub.take_cleanup()
-        };
-        stage.returned.lock().unwrap().extend(cleanup.resources);
+        let sleep = stage.desk.host.tick();
         if was_quiet {
             return;
         }
-        thread::yield_now();
+        let sleep = sleep.unwrap_or(Duration::from_millis(5));
+        ear.wait_for_news(sleep.min(Duration::from_millis(5)));
     }
 }
 
 #[test]
 fn everything_adds_up_after_a_storm() {
-    let mut tight = limits();
-    tight.clients.guests = 100;
-    tight.events.waiting = NonZeroUsize::new(16).unwrap();
-    tight.events.kept = 10_000;
-    tight.jobs.finished_kept = 10_000;
-    tight.operations.answers = 10_000;
+    let mut tight = settings();
+    tight.hub.clients.guests = 100;
+    tight.hub.events.waiting = NonZeroUsize::new(16).unwrap();
+    tight.hub.events.kept = 10_000;
+    tight.hub.jobs.finished_kept = 10_000;
+    let frames = Frames::default();
+    let resources = Arc::new(frames.clone());
+    let desk = Desk::on(film(), tight.clone(), |ports| Ports {
+        clock: Arc::new(SystemClock::started_now()),
+        actions: Arc::new(Orders),
+        resources,
+        ..ports
+    });
     let stage = Stage {
-        session: Session::new(hub_with(tight)),
-        clock: SystemClock::started_now(),
+        clips: clips(&desk.document()),
+        desk,
+        frames,
         is_quiet: AtomicBool::new(false),
-        returned: Mutex::new(Vec::new()),
     };
-    let owner = join_owner(&mut stage.session.lock().hub, stage.now());
-    let borrower = stage.join("borrower", full_access());
+    let desk = &stage.desk;
+    let start = desk.revision();
+    let borrower = desk.join("borrower", full_access());
 
     let (accepted, slow_gaps, borrowed) = thread::scope(|threads| {
         let active = QuietAtTheEnd(&stage);
         let quick = threads.spawn(|| mirror(&stage, "quick", Duration::ZERO));
-        let slow = threads.spawn(|| mirror(&stage, "slow", Duration::from_millis(3)));
-        let cleaner = threads.spawn(|| clean_up(&stage));
+        let slow = threads.spawn(|| mirror(&stage, "slow", Duration::from_millis(60)));
+        let keeper = threads.spawn(|| keep(&stage));
         let executors: Vec<_> = (0..3)
             .map(|seed| {
                 let stage = &stage;
@@ -317,8 +280,8 @@ fn everything_adds_up_after_a_storm() {
             let stage = &stage;
             threads.spawn(move || order_and_cancel(stage, name, seed))
         });
-        let borrowing = threads.spawn(|| borrow(&stage, borrower, 6));
-        change_their_mind(&stage, owner, "borrower");
+        let borrowing = threads.spawn(|| borrow(&borrower, 6));
+        change_their_mind(desk, "borrower");
         let accepted: u64 = editors.map(|editor| editor.join().unwrap()).iter().sum();
         for customer in customers {
             customer.join().unwrap();
@@ -329,33 +292,28 @@ fn everything_adds_up_after_a_storm() {
             executor.join().unwrap();
         }
         quick.join().unwrap();
-        cleaner.join().unwrap();
+        keeper.join().unwrap();
         (accepted, slow.join().unwrap(), borrowed)
     });
 
-    let mut inside = stage.session.lock();
     // Каждая принятая правка применена один раз, сколько бы её ни повторяли.
-    let keys: BTreeSet<&String> = inside.applied.iter().map(|(_, key)| key).collect();
-    assert_eq!(keys.len(), inside.applied.len());
-    assert_eq!(keys.len() as u64, accepted);
-    assert_eq!(inside.document.revision, accepted);
+    assert_eq!(desk.revision().0 - start.0, accepted);
     assert!(
         slow_gaps > 0,
         "очередь ни разу не переполнилась: проверка пуста"
     );
 
     // Каждая работа кончилась, и рассказано об этом ровно один раз.
-    let now = stage.now();
-    let hub = &mut inside.hub;
-    let jobs = hub.snapshot(owner, now).unwrap().jobs;
+    let owner = desk.owner();
+    let jobs = owner.situation().jobs;
     assert_eq!(jobs.len() as u64, 2 * JOBS);
     let unfinished = jobs.iter().filter(|job| !job.state.is_over());
     assert_eq!(unfinished.count(), 0);
-    let mut roomy = hub.limits().clone();
-    roomy.events.waiting = NonZeroUsize::new(100_000).unwrap();
-    hub.set_limits(roomy);
-    listen_after(hub, owner, &[Topic::Jobs], EventNumber(0), now);
-    let heard = hear(hub, owner, now);
+    let mut roomy = tight;
+    roomy.hub.events.waiting = NonZeroUsize::new(100_000).unwrap();
+    desk.host.set_limits(roomy.hub, roomy.session);
+    owner.listen_after(&[Topic::Jobs], Some(EventNumber(0)));
+    let heard = owner.hear();
     assert_eq!(heard.gap, None);
     let mut endings: BTreeMap<JobId, u32> = BTreeMap::new();
     for body in bodies(&heard) {
@@ -366,11 +324,10 @@ fn everything_adds_up_after_a_storm() {
     assert_eq!(endings.len(), jobs.len());
     assert!(endings.values().all(|times| *times == 1));
 
-    // Каждый отданный кадр вернулся ровно один раз.
-    hub.disconnect(borrower, now);
-    let mut returned = stage.returned.lock().unwrap();
-    returned.extend(hub.take_cleanup().resources);
-    assert_eq!(returned.len(), borrowed.len());
-    let unique: BTreeSet<ResourceId> = returned.iter().copied().collect();
-    assert_eq!(unique, borrowed.into_iter().collect());
+    // Каждый отданный кадр вернулся ровно один раз, даже если отдать его так и не вышло.
+    desk.session.disconnect(borrower.link);
+    let unique: BTreeSet<ResourceId> = borrowed.iter().copied().collect();
+    assert_eq!(unique.len(), borrowed.len());
+    assert!(stage.frames.given() >= borrowed.len() as u64);
+    assert_eq!(stage.frames.held(), 0);
 }

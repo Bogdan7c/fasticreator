@@ -1,23 +1,17 @@
 //! Рабочий день целиком: человек правит в окне, рядом два клиента и наблюдатель.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 mod common;
 
 use common::{
-    session::{Begun, MAIN, Mirror, Session, Set},
-    *,
+    allow, code,
+    desk::{Desk, clips, fade, film, moment, package, settings, turn},
+    mirror::Mirror,
+    program::{Frames, ORDER, Orders, PROBE, frame, order},
 };
 use kernel::*;
 use protocol::*;
-use std::time::Duration;
-
-fn set(key: &str, object: u64, value: i64, expected: u64) -> Set {
-    Set {
-        key: key.to_owned(),
-        object,
-        value,
-        expected,
-    }
-}
+use serde_json::json;
+use std::sync::Arc;
 
 fn editor() -> Vec<Grant> {
     vec![
@@ -30,91 +24,68 @@ fn editor() -> Vec<Grant> {
 /// Связь рвётся в тот миг, когда правка подтверждена, а ответ ещё не дошёл. Клиент возвращается и повторяет.
 #[test]
 fn an_edit_whose_answer_was_lost_is_applied_once() {
-    let session = Session::new(hub());
-    let (window, painter, builder, watcher) = {
-        let mut inside = session.lock();
-        let window = join_owner(&mut inside.hub, at(0));
-        let painter = join_guest(&mut inside.hub, "painter", editor(), at(0));
-        let builder = join_guest(&mut inside.hub, "builder", editor(), at(0));
-        let sees = vec![allow(Right::ReadProject), allow(Right::ReadTelemetry)];
-        let watcher = join_guest(&mut inside.hub, "watcher", sees, at(0));
-        for link in [painter, watcher] {
-            listen(&mut inside.hub, link, &EVERY_TOPIC, at(0));
-        }
-        (window, painter, builder, watcher)
-    };
-    let (document, snapshot) = session.read(painter, at(0));
-    let mut mirror = Mirror::from(document, &snapshot);
-    session.edit(window, &set("cut", 1, 10, 0), at(1)).unwrap();
-    session
-        .edit(builder, &set("title", 2, 20, 0), at(1))
-        .unwrap();
-    let heard = hear(&mut session.lock().hub, painter, at(1));
-    assert!(mirror.follow(&heard));
+    let desk = Desk::new();
+    let window = desk.owner();
+    let painter = desk.join("painter", editor());
+    let builder = desk.join("builder", editor());
+    let sees = vec![allow(Right::ReadProject), allow(Right::ReadTelemetry)];
+    let watcher = desk.join("watcher", sees);
+    for client in [&painter, &watcher] {
+        client.listen(&common::EVERY_TOPIC);
+    }
+    let clips = clips(&desk.document());
+    let start = desk.revision();
+    let mut mirror = Mirror::read(&painter);
+    window.send("cut", vec![turn(&clips[0], 10.0)]).unwrap();
+    builder.send("title", vec![turn(&clips[1], 20.0)]).unwrap();
+    mirror.follow(&painter, &painter.hear()).unwrap();
 
     // Клиент красит клип, и связь рвётся: правка уже применена, а ответ пропал по дороге.
-    let paint = set("paint", 3, 30, 2);
-    let lost = session.edit(painter, &paint, at(2)).unwrap();
-    session.lock().hub.disconnect(painter, at(2));
+    let paint = package("paint", desk.revision(), vec![fade(&clips[2], 30.0)]);
+    let lost = painter.edit(paint.clone()).unwrap();
+    desk.session.disconnect(painter.link);
     // Пока его нет, человек правит дальше, в том числе тот же клип.
-    session.edit(window, &set("trim", 3, 31, 3), at(3)).unwrap();
-
-    let stale = session.edit(painter, &paint, at(4));
+    window.send("trim", vec![fade(&clips[2], 31.0)]).unwrap();
+    // Прежнее подключение уже закрыто. Ответ на сделанное оно всё равно узнаёт, а нового не сделает.
+    let stale = painter.edit(paint.clone()).unwrap();
     assert_eq!(
-        stale.unwrap(),
+        stale,
         Receipt {
             repeated: true,
             ..lost.clone()
         }
     );
-    let back = {
-        let mut inside = session.lock();
-        let arrival = arrival("painter", guest("painter"));
-        let id = inside.hub.session().clone();
-        let arrival = comes_back(arrival, &id, painter.client());
-        let back = inside.hub.connect(arrival, at(5)).unwrap();
-        assert_eq!(back.welcomed, Welcomed::Back);
-        assert_eq!(back.link.client(), painter.client());
-        listen_after(
-            &mut inside.hub,
-            back.link,
-            &EVERY_TOPIC,
-            mirror.up_to,
-            at(5),
-        );
-        back.link
-    };
-    let again = session.edit(back, &paint, at(5)).unwrap();
+    let back = painter.returns("painter");
+    back.listen_after(&common::EVERY_TOPIC, Some(mirror.up_to));
+    let again = back.edit(paint).unwrap();
     assert!(again.repeated);
     assert_eq!(again.revision, lost.revision);
 
     // Применено один раз, ручная правка цела, а пропущенное досказано без разрыва.
-    let inside = session.lock();
-    let paints = inside.applied.iter().filter(|(_, key)| key == "paint");
-    assert_eq!(paints.count(), 1);
-    assert_eq!(inside.document.values[&3], 31);
-    drop(inside);
-    let heard = hear(&mut session.lock().hub, back, at(5));
+    assert_eq!(desk.revision(), Revision(start.0 + 4));
+    assert_eq!(back.opacity(&clips[2]), 31.0);
+    let heard = back.hear();
     assert_eq!(heard.gap, None);
-    assert!(mirror.follow(&heard));
-    assert_eq!(mirror.document, session.lock().document);
+    mirror.follow(&back, &heard).unwrap();
+    assert_eq!(mirror.objects, Mirror::read(&back).objects);
 
     // Намеренный конфликт объясним: видно, что лежит сейчас и кто был раньше.
-    let refusal = session
-        .edit(back, &set("repaint", 3, 32, 3), at(6))
-        .unwrap_err();
+    let repaint = package("repaint", lost.revision, vec![fade(&clips[2], 32.0)]);
+    let refusal = back.edit(repaint).unwrap_err();
     assert_eq!(refusal.code, RefusalCode::Conflict);
-    assert_eq!(refusal.conflicts[0].current, Some(31.into()));
-    assert_eq!(session.lock().document.values[&3], 31);
+    let dispute = &refusal.conflicts[0];
+    assert_eq!(dispute.current, Some(json!({ "look.opacity": 31.0 })));
+    let changed = dispute.changed.clone().unwrap();
+    assert_eq!(changed.by, Some(window.id()));
+    assert_eq!(back.opacity(&clips[2]), 31.0);
 
     // Наблюдатель видел всё и ничего не мог изменить.
-    let edits = hear(&mut session.lock().hub, watcher, at(6));
-    let edits = bodies(&edits)
-        .into_iter()
-        .filter(|body| matches!(body, EventBody::Edited { .. }))
-        .count();
-    assert_eq!(edits, 4);
-    let forbidden = session.edit(watcher, &set("sneak", 1, 0, 9), at(6));
+    let edits = watcher.news();
+    let edits = edits
+        .iter()
+        .filter(|body| matches!(body, EventBody::Edited { .. }));
+    assert_eq!(edits.count(), 4);
+    let forbidden = watcher.send("sneak", vec![fade(&clips[0], 1.0)]);
     assert_eq!(
         code(forbidden),
         (RefusalCode::Forbidden, reasons::NOT_GRANTED.to_owned())
@@ -124,97 +95,98 @@ fn an_edit_whose_answer_was_lost_is_applied_once() {
 /// Обрыв приходится между подготовкой правки и её публикацией: исход один из двух, но не половина.
 #[test]
 fn a_break_while_publishing_leaves_a_clear_outcome() {
-    let session = Session::new(hub());
-    let painter = join_guest(&mut session.lock().hub, "painter", editor(), at(0));
-    let paint = set("paint", 1, 5, 0);
-    let Begun::Ready(prepared) = session.begin(painter, &paint, at(1)).unwrap() else {
-        panic!("такой операции ещё не было");
-    };
-    session.lock().hub.disconnect(painter, at(1));
-    session.publish(*prepared, at(1)).unwrap();
-    let mut inside = session.lock();
-    let again = arrival("painter", guest("painter"));
-    let id = inside.hub.session().clone();
-    let back = inside
-        .hub
-        .connect(comes_back(again, &id, painter.client()), at(2))
-        .unwrap();
-    drop(inside);
-    assert!(session.edit(back.link, &paint, at(2)).unwrap().repeated);
-    assert_eq!(session.lock().applied.len(), 1);
+    let desk = Desk::new();
+    let painter = desk.join("painter", editor());
+    let clips = clips(&desk.document());
+    let start = desk.revision();
+    let paint = package("paint", start, vec![fade(&clips[0], 5.0)]);
+    let first = std::thread::scope(|threads| {
+        let (clock, client, paint) = (desk.clock.clone(), painter.clone(), paint.clone());
+        let running = threads.spawn(move || {
+            clock.stop_me_before_entry(3);
+            client.edit(paint)
+        });
+        desk.clock.wait_until_stopped();
+        desk.session.disconnect(painter.link);
+        desk.clock.let_go();
+        running.join().unwrap()
+    });
+    let back = painter.returns("painter");
+    let again = back.edit(paint).unwrap();
+    assert!(again.repeated);
+    assert_eq!(first.unwrap().revision, again.revision);
+    assert_eq!(desk.revision(), Revision(start.0 + 1));
 }
 
 /// Право отзывают, пока идут поток событий, экспорт, аренда и жест: всё это обрывается сразу.
 #[test]
 fn revoking_a_right_cuts_everything_that_stood_on_it() {
-    let session = Session::new(hub());
-    let mut inside = session.lock();
-    let hub = &mut inside.hub;
-    let window = join_owner(hub, at(0));
+    let frames = Frames::default();
+    let resources = Arc::new(frames.clone());
+    let desk = Desk::on(film(), settings(), |ports| Ports {
+        actions: Arc::new(Orders),
+        resources,
+        ..ports
+    });
+    let window = desk.owner();
+    let clips = clips(&desk.document());
     let mut grants = editor();
     grants.push(allow(Right::ReadFrames));
-    let builder = join_guest(hub, "builder", grants, at(0));
-    listen(hub, builder, &EVERY_TOPIC, at(0));
-    hub.publish(from_kernel(edited(1, 1)), at(1));
+    let builder = desk.join("builder", grants);
+    builder.listen(&common::EVERY_TOPIC);
+    window.send("cut", vec![turn(&clips[0], 10.0)]).unwrap();
 
-    let mut order = JobOrder::new("export.video", Priority::Background);
-    order.when_client_leaves = WhenClientLeaves::Finish;
-    let export = Need::new(Right::Export);
-    let job = hub.order_job(builder, &export, order, at(1)).unwrap();
-    let run = hub.start_next_job(&["export.video"], at(1)).unwrap();
-    let frames = Need::new(Right::ReadFrames).in_variant(MAIN);
-    let offer = picture(100, Duration::from_secs(5));
-    let lease = hub.lend(builder, &frames, offer, at(1)).unwrap();
-    let edit = Need::new(Right::EditDirectly).in_variant(MAIN);
-    let permit = hub.authorize(builder, &edit, at(1)).unwrap();
-    hub.begin_gesture(GestureId(7), permit, at(1)).unwrap();
+    let export = order(Priority::Background, &[]);
+    let answer = builder.act("export", ORDER, export.clone()).unwrap();
+    let job: JobId = serde_json::from_value(answer["job"].clone()).unwrap();
+    let run = desk.host.start_next_job(&[PROBE]).unwrap();
+    let lease = match builder.ask(frame(100, moment(5))) {
+        ServerMessage::Lease { lease, .. } => lease,
+        other => panic!("{other:?}"),
+    };
+    builder.begin(7).unwrap();
+    builder.show(7, 1, vec![fade(&clips[0], 40.0)]).unwrap();
     assert!(!run.should_stop());
-    assert!(hub.take_cleanup().is_empty());
+    assert_eq!(frames.held(), 1);
 
     // Владелец оставил только чтение проекта в другом варианте.
     let mut left = allow(Right::ReadProject);
     left.scope.variants = vec![VariantId(2)];
-    let client = builder.client();
-    hub.set_rights(
-        window,
-        &connector("builder"),
-        rights(vec![left.clone()]),
-        at(2),
-    )
-    .unwrap();
+    let rights = common::rights(vec![left.clone()]);
+    desk.session
+        .set_rights(desk.window, &common::connector("builder"), rights)
+        .unwrap();
 
     assert!(run.should_stop(), "исполнитель видит это без замка");
-    let cleanup = hub.take_cleanup();
-    assert_eq!(cleanup.resources, [lease.id]);
-    assert_eq!(cleanup.gestures, [(client, GestureId(7))]);
+    assert_eq!(frames.held(), 0);
     assert_eq!(
-        code(hub.lease(builder, lease.id, at(2))),
+        code(desk.session.resource(builder.link, lease.id)),
         (RefusalCode::NotFound, reasons::LEASE_OVER.to_owned())
     );
-    // Правка, лежавшая в очереди до отзыва, клиенту уже не показана.
-    let heard = hear(hub, builder, at(2));
-    let heard = bodies(&heard);
-    assert!(
-        !heard
-            .iter()
-            .any(|body| matches!(body, EventBody::Edited { .. }))
+    assert_eq!(
+        code(builder.commit(7, 1, "commit")).1,
+        reasons::GESTURE_OVER
     );
+    // Правка, лежавшая в очереди до отзыва, клиенту уже не показана.
+    let heard = builder.news();
+    let is_edit = |body: &EventBody| matches!(body, EventBody::Edited { .. });
+    assert!(!heard.iter().any(is_edit));
     let told = EventBody::RightsChanged {
-        of: client,
+        of: builder.id(),
         grants: vec![left],
     };
-    assert!(heard.contains(&&told));
+    assert!(heard.contains(&told));
 
     // Готовый файл, сданный после отзыва, не принимается, а причина названа.
     let result = Outcome::Done(Some("/films/secret.mp4".into()));
-    let settled = hub.finish_job(run, result, &InputVersions::new(), at(3));
+    let settled = desk.host.finish_job(run, result, &InputVersions::new());
     assert_eq!(settled, Settled::Stopped);
-    let JobState::Failed { refusal } = hub.job(window, job, at(3)).unwrap().state else {
+    let JobState::Failed { refusal } = desk.session.job(desk.window, job).unwrap().state else {
         panic!("работа сорвана отзывом права");
     };
     assert_eq!(refusal.missing_right, Some(Right::Export));
     assert_eq!(
-        code(hub.authorize(builder, &export, at(3))).0,
+        code(builder.act("again", ORDER, export)).0,
         RefusalCode::Forbidden
     );
 }
@@ -222,35 +194,31 @@ fn revoking_a_right_cuts_everything_that_stood_on_it() {
 /// Наблюдатель не успевает читать. Остальные его не ждут, а он узнаёт, что именно перечитать.
 #[test]
 fn a_slow_watcher_recovers_from_a_snapshot() {
-    let mut few = limits();
-    few.events.waiting = std::num::NonZeroUsize::new(4).unwrap();
-    let session = Session::new(hub_with(few));
-    let (window, slow, quick) = {
-        let mut inside = session.lock();
-        let hub = &mut inside.hub;
-        let window = join_owner(hub, at(0));
-        let sees = || vec![allow(Right::ReadProject)];
-        let slow = join_guest(hub, "slow", sees(), at(0));
-        let quick = join_guest(hub, "quick", sees(), at(0));
-        for link in [slow, quick] {
-            listen(hub, link, &[Topic::Document], at(0));
-        }
-        (window, slow, quick)
-    };
-    let start = |link| {
-        let (document, snapshot) = session.read(link, at(0));
-        Mirror::from(document, &snapshot)
-    };
-    let (mut slow_copy, mut quick_copy) = (start(slow), start(quick));
-    for step in 0..20 {
-        let edit = set(&format!("step-{step}"), step % 3, step as i64, step);
-        session.edit(window, &edit, at(1)).unwrap();
-        let heard = hear(&mut session.lock().hub, quick, at(1));
-        assert!(quick_copy.follow(&heard), "быстрый ничего не теряет");
+    let mut few = settings();
+    few.hub.events.waiting = std::num::NonZeroUsize::new(4).unwrap();
+    let desk = Desk::with(film(), few, Arc::new(NothingHere));
+    let window = desk.owner();
+    let clips = clips(&desk.document());
+    let sees = || vec![allow(Right::ReadProject)];
+    let (slow, quick) = (desk.join("slow", sees()), desk.join("quick", sees()));
+    // Первая правка — до подписки: дальше документ всё время «не сохранён», и новостей ровно по одной на правку.
+    window.send("first", vec![turn(&clips[0], 1.0)]).unwrap();
+    for client in [&slow, &quick] {
+        client.listen(&[Topic::Document]);
     }
-    assert_eq!(quick_copy.document, session.lock().document);
+    let (mut slow_copy, mut quick_copy) = (Mirror::read(&slow), Mirror::read(&quick));
+    for step in 0..20_u32 {
+        let clip = &clips[step as usize % 3];
+        let edit = vec![fade(clip, f64::from(step) + 1.0)];
+        window.send(&format!("step-{step}"), edit).unwrap();
+        let heard = quick.hear();
+        quick_copy
+            .follow(&quick, &heard)
+            .expect("быстрый ничего не теряет");
+    }
+    assert_eq!(quick_copy.objects, Mirror::read(&quick).objects);
 
-    let heard = hear(&mut session.lock().hub, slow, at(2));
+    let heard = slow.hear();
     let gap = heard.gap.clone().unwrap();
     assert_eq!(gap.topics, [Topic::Document]);
     assert_eq!(
@@ -258,10 +226,12 @@ fn a_slow_watcher_recovers_from_a_snapshot() {
         20,
         "сосчитано каждое"
     );
-    assert!(!slow_copy.follow(&heard));
-    let (document, snapshot) = session.read(slow, at(2));
-    let mut slow_copy = Mirror::from(document, &snapshot);
-    session.edit(window, &set("last", 9, 9, 20), at(3)).unwrap();
-    assert!(slow_copy.follow(&hear(&mut session.lock().hub, slow, at(3))));
-    assert_eq!(slow_copy.document, session.lock().document);
+    slow_copy
+        .follow(&slow, &heard)
+        .expect_err("нужен новый снимок");
+    let mut slow_copy = Mirror::read(&slow);
+    window.send("last", vec![fade(&clips[0], 99.0)]).unwrap();
+    slow_copy.follow(&slow, &slow.hear()).unwrap();
+    assert_eq!(slow_copy.objects, Mirror::read(&slow).objects);
+    assert_eq!(slow.opacity(&clips[0]), 99.0);
 }

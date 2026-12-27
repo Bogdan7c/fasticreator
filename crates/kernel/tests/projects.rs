@@ -5,7 +5,7 @@ mod common;
 use common::{
     code,
     desk::{Client, Desk, clips, fade, film, mark, opened, package, settings},
-    falling::Falling,
+    falling::{Crashes, Falling},
 };
 use document::{
     editor::{AutosaveBegin, AutosaveScope, DocumentOrigin, SaveState, SaveTarget},
@@ -299,6 +299,59 @@ fn a_client_is_told_when_its_answers_are_ready() {
     assert!(desk.host.learn(view.project, ready));
     assert_eq!(ann.news(), [], "второй раз об одном не говорят");
     ann.edit(edit).unwrap();
+}
+
+/// Ответы пришли ровно тогда, когда отказ уже составили, а запомнить просьбу ещё не успели. Клиент о них всё равно узнаёт.
+#[test]
+fn answers_that_come_with_the_refusal_are_not_missed() {
+    let (desk, ann, scene) = falling();
+    ann.listen(&[Topic::Document]);
+    let edit = package("hold", desk.revision(), vec![scene.hold_on()]);
+    std::thread::scope(|threads| {
+        let (clock, client) = (desk.clock.clone(), ann.clone());
+        let running = threads.spawn(move || {
+            clock.stop_me_before_entry(3);
+            client.edit(edit)
+        });
+        desk.clock.wait_until_stopped();
+        let view = desk.session.view(desk.window).unwrap();
+        let ready = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
+        assert!(desk.host.learn(view.project, ready));
+        desk.clock.let_go();
+        let refusal = running.join().unwrap().unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::NotReady);
+    });
+    assert!(matches!(ann.news()[..], [EventBody::AnswersReady { .. }]));
+}
+
+/// Расчёт упал, пока чужой жест перекладывали на новую версию. Жест снят, и хозяин знает почему, а документ и та правка, из-за
+/// которой его перекладывали, целы.
+#[test]
+fn a_crash_under_a_gesture_costs_only_the_gesture() {
+    let (desk, ann, scene) = falling();
+    let bob = desk.editor("bob");
+    let view = desk.session.view(desk.window).unwrap();
+    let ready = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
+    desk.host.learn(view.project, ready.clone());
+    ann.begin(1).unwrap();
+    ann.show(1, 1, vec![scene.hold_on()]).unwrap();
+    ann.listen(&[Topic::Clients]);
+    desk.host
+        .learn(view.project, Crashes::known(&ready, &view.confirmed));
+    let done = bob.send("fade", vec![fade(&scene.boxed, 40.0)]).unwrap();
+    assert_eq!(desk.revision(), done.revision);
+    assert_eq!(ann.situation().gesture, None);
+    let news = ann.news();
+    let refused = news.iter().find_map(|body| match body {
+        EventBody::Refused { refusal } => Some(refusal),
+        _ => None,
+    });
+    let refusal = refused.unwrap_or_else(|| panic!("хозяину жеста не сказали: {news:?}"));
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::GESTURE_LOST));
+    assert_eq!(refusal.details["why"], json!(reasons::CRASHED));
+    assert!(!desk.host.is_damaged());
+    let answer = ann.send("next", vec![fade(&scene.boxed, 50.0)]).unwrap();
+    assert!(answer.revision > done.revision);
 }
 
 /// Под рукой годится и прошлый ответ, а подтвердить по нему нельзя.

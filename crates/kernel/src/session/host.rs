@@ -2,14 +2,14 @@
 //!
 //! У адаптеров её нет: чужой клиент просит о том же через [`Actions`](super::Actions), и решает за него программа.
 use super::{
-    MAIN, Session, Shared,
+    Session, Shared,
     lock::{Lock, LockCost},
     ports::Ports,
-    state::{Awaited, Inside, Wanted, told},
+    state::{Inside, told},
 };
 use crate::{
     bell::Ear,
-    events::{Cause, News},
+    events::News,
     hub::Hub,
     jobs::{JobOrder, JobRun, Outcome, Report, Settled},
     limits::{HubLimits, SessionLimits},
@@ -19,8 +19,8 @@ use crate::{
 };
 use document::{
     editor::{
-        AutosaveBegin, AutosaveScope, Basis, DocumentOrigin, EditorController, GestureDraft,
-        HistoryLimits, Opening, SaveBegin, SaveTarget, SaveTicket,
+        AutosaveBegin, AutosaveScope, DocumentOrigin, EditorController, HistoryLimits, Opening,
+        SaveBegin, SaveTarget, SaveTicket,
     },
     model::{
         identity::ProjectIdentity,
@@ -28,10 +28,9 @@ use document::{
         project::Project,
     },
 };
-use operations::Stage;
 use protocol::{
-    ConnectorId, EventBody, EventNumber, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
-    Revision, SessionId,
+    ConnectorId, EventNumber, InputVersions, JobId, ProjectId, Refusal, RefusalCode, Revision,
+    SessionId,
 };
 use std::{
     sync::{Arc, OnceLock},
@@ -82,17 +81,6 @@ impl Inside {
         self.spent.push(Box::new(former));
         self.enter_world(project, now);
         record::opened(self.revision());
-    }
-
-    /// Жест, подтверждение которого ждёт ответов.
-    fn awaited_draft(&self, awaited: &Awaited) -> Option<GestureDraft> {
-        let Wanted::Gesture(gesture) = awaited.wanted else {
-            return None;
-        };
-        let mut hands = self.hands.iter();
-        let (author, _) =
-            hands.find(|(_, hand)| hand.client == awaited.client && hand.gesture == gesture)?;
-        self.editor.gesture_draft(*author)
     }
 
     fn learn(&mut self, knowledge: Knowledge) {
@@ -215,7 +203,7 @@ impl Host {
             is_current
         });
         if is_current {
-            self.tell_who_waited();
+            self.0.tell_who_waited();
         }
         is_current
     }
@@ -227,64 +215,7 @@ impl Host {
 
     /// Чего ждут просьбы клиентов: службы считают это в первую очередь.
     pub fn awaited(&self) -> Vec<Question> {
-        self.0.within(|inside, _| {
-            let mut questions: Vec<Question> = Vec::new();
-            for asked in inside.awaited.iter().flat_map(|one| &one.questions) {
-                if !questions.contains(asked) {
-                    questions.push(*asked);
-                }
-            }
-            questions
-        })
-    }
-
-    /// Пробует каждую ждущую просьбу на нынешних ответах. Проба — та же, что решит и судьбу самой правки, поэтому «дождались»
-    /// не бывает преждевременным.
-    fn tell_who_waited(&self) {
-        let (waiting, document, knowledge) = self.0.within(|inside, _| {
-            let waiting = inside.awaited.iter();
-            let waiting = waiting.map(|one| (one.clone(), inside.awaited_draft(one)));
-            let waiting: Vec<_> = waiting.collect();
-            let editor = &inside.editor;
-            let document = editor.confirmed_document().clone();
-            (waiting, document, editor.knowledge().clone())
-        });
-        let is_ready = |wanted: &Wanted, draft: Option<GestureDraft>| match wanted {
-            Wanted::Edit { place, commands } => {
-                let stage = Stage {
-                    snapshot: &document,
-                    place: *place,
-                    variant: MAIN,
-                    basis: Basis::Final(&knowledge),
-                };
-                let done = operations::perform(stage, commands);
-                !done.is_err_and(|refusal| refusal.code == RefusalCode::NotReady)
-            }
-            // Жеста уже нет — ждать больше нечего.
-            Wanted::Gesture(_) => draft.is_none_or(|draft| draft.check_answers().is_ok()),
-        };
-        for (one, draft) in waiting {
-            // Упала проба — упадёт и правка: пусть клиент узнает об этом от неё.
-            let is_ready = super::lock::shielded(|| is_ready(&one.wanted, draft)).unwrap_or(true);
-            if !is_ready {
-                continue;
-            }
-            self.0.within(|inside, now| {
-                let known = inside.awaited.iter();
-                let mut known = known
-                    .enumerate()
-                    .filter(|(_, own)| own.client == one.client && own.operation == one.operation);
-                let Some((at, _)) = known.next() else {
-                    return;
-                };
-                inside.awaited.remove(at);
-                let body = EventBody::AnswersReady {
-                    to: one.client,
-                    waited: one.operation.clone(),
-                };
-                inside.hub.publish(News::new(Cause::kernel(), body), now);
-            });
-        }
+        self.0.within(|inside, _| inside.awaited_questions())
     }
 
     /// Права, которые владелец записал в прошлый раз.
@@ -394,7 +325,7 @@ impl Host {
             settled
         });
         if has_learned && settled == Settled::Accepted {
-            self.tell_who_waited();
+            self.0.tell_who_waited();
         }
         settled
     }

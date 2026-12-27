@@ -394,3 +394,24 @@ fn what_is_in_the_file_is_found_outside() {
     table.finish_chores();
     assert_eq!(table.0.save_state(), SaveState::SaveFailed);
 }
+
+/// Пока правку готовят в стороне, другие создают своё. Откуда она нумерует созданное, решено в начале: всё, что младше,
+/// чужое или прежнее, и по этому месту новое отличают от знакомого.
+#[test]
+fn a_standpoint_counts_new_things_from_one_place() {
+    let mut document = Behind(EditorController::new(
+        Fixture::load(FixtureId::MixedMedia).into_project(),
+    ));
+    let marker = |second| EditorCommand::AddMarker {
+        at: seconds(second),
+    };
+    let stand = document.enter(|editor| editor.standpoint(ANN, editor.revision()).unwrap());
+    let first = stand.current().free_number();
+    document.send(BOB, &marker(1.0));
+    assert_eq!(stand.current().free_number(), first);
+    let ready = stand.prepare(Place::MAIN, &[], |batch| batch.run(marker(2.0)).map(|_| ()));
+    let (ready, ()) = ready.unwrap();
+    assert_eq!(ready.document().unconfirmed_numbers(), first..first + 1);
+    let taken = document.enter(|editor| editor.release(ready, &by(ANN)).is_err());
+    assert!(taken, "номер за это время достался другому");
+}

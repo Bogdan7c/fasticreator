@@ -1,9 +1,10 @@
 //! Коробка, которая падает, и верёвка, которую за неё цепляют: правка, которой не обойтись без ответа физики.
 use document::{
     model::{
+        ids::ClipId,
         knowledge::{Knowledge, Told},
         mask::MaskVector,
-        physics::{LinkKind, Physics, PhysicsRole, Ride},
+        physics::{Bodies, LinkKind, Physics, PhysicsRole, Readiness, Ride, Rings, Strike},
         project::{ClipSpec, Project, TrackKind},
         shape::{Shape, ShapeKind},
         test_support_bodies::TellsRide,
@@ -13,7 +14,7 @@ use document::{
 };
 use protocol::Command;
 use serde_json::json;
-use std::sync::Arc;
+use std::{any::Any, sync::Arc};
 
 pub struct Falling {
     pub project: Project,
@@ -71,5 +72,56 @@ impl Falling {
             turn: 0.0,
         };
         known.with_bodies(document, Some(Arc::new(TellsRide(Told::Rough(ride)))))
+    }
+}
+
+/// Расчёт, который падает на любом вопросе о том, где тело.
+pub struct Crashes;
+
+impl Crashes {
+    pub fn known(known: &Knowledge, document: &Project) -> Knowledge {
+        known.with_bodies(document, Some(Arc::new(Self)))
+    }
+}
+
+impl Bodies for Crashes {
+    fn ride_at(&self, _: ClipId, _: Time) -> Told<Ride> {
+        panic!("расчёт упал");
+    }
+
+    fn rings_at(&self, _: ClipId, _: Time) -> Told<Rings> {
+        panic!("расчёт упал");
+    }
+
+    fn ends_at(&self, _: ClipId, _: Time) -> Told<[Option<MaskVector>; 2]> {
+        panic!("расчёт упал");
+    }
+
+    fn way_of(&self, _: ClipId, _: &[Time]) -> Told<Vec<Vec<MaskVector>>> {
+        panic!("расчёт упал");
+    }
+
+    fn rides_of(&self, _: ClipId, _: &[Time]) -> Told<Vec<Ride>> {
+        panic!("расчёт упал");
+    }
+
+    fn unhurried(&self) -> Arc<dyn Bodies> {
+        Arc::new(Self)
+    }
+
+    fn stage(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        None
+    }
+
+    fn readiness(&self) -> Option<Readiness> {
+        None
+    }
+
+    fn is_ready_until(&self, _: Time) -> bool {
+        true
+    }
+
+    fn strikes_of(&self, _: ClipId, _: TimeRange) -> Vec<Strike> {
+        Vec::new()
     }
 }

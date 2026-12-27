@@ -49,9 +49,9 @@ struct Begun {
 impl Inside {
     fn begin_turn(&mut self, turn: &Turn<'_>, now: Now) -> Result<Begun, Halt<Disputed>> {
         let link = turn.link;
-        let author = self.author_of(link)?;
         let memo = turn.name.memo(self, turn.expected);
         self.recall(link, &edit_right(), memo.as_ref(), now)?;
+        let author = self.author_of(link)?;
         self.check_sound()?;
         let operation = match turn.name {
             Name::Given(id, _) => id.clone(),

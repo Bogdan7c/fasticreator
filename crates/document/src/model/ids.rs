@@ -209,6 +209,13 @@ impl IdAllocator {
         self.draft.as_ref().map_or_else(free, Draft::next)
     }
 
+    /// Новые номера черновика.
+    pub(crate) fn drafted(&self) -> Range<u64> {
+        self.draft
+            .as_ref()
+            .map_or(0..0, |draft| draft.from..draft.next)
+    }
+
     /// Начинает черновик, если его ещё нет. Всё, что посчитают от копий этого документа, начнёт с того же номера.
     pub(crate) fn open_draft(&mut self) {
         self.draft_mut();
