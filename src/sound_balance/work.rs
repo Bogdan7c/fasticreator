@@ -4,14 +4,15 @@
 //! Ничего не применяет: отдаёт обычные команды монтажа. Громкость меряется настоящим
 //! сведением, тем же, что играет плеер и пишет экспорт.
 use super::Watch;
-use crate::editor::EditorCommand;
+use crate::editor::{EditorCommand, Rehearsal};
 use crate::engine::automation::{Hearing, SoundAutomation, VOICE_LUFS, hear_out};
 use crate::engine::build_timeline;
 use crate::engine::effect_permits::EffectPermits;
 use crate::engine::plan::PlaybackPlan;
 use crate::engine::shelves::Shelves;
 use crate::model::ids::{MediaId, TrackId};
-use crate::model::project::{EditOutcome, Project, TrackKind, TrackState};
+use crate::model::knowledge::Knowledge;
+use crate::model::project::{Place, Project, TrackKind, TrackState};
 use crate::model::sound_care::{Ducking, LoudnessTarget, SoundRole};
 use crate::model::sound_mix::Volume;
 use media_engine::audio::AudioMixer;
@@ -36,12 +37,21 @@ const TRACKS_AT_ONCE: usize = 4;
 /// Монтаж, который просили сбалансировать, и всё, что о нём уже известно.
 #[derive(Clone)]
 pub(super) struct Order {
+    /// Хранимый документ: у главного монтажа звук один, в каком бы формате на него ни смотрели.
     pub(super) document: Project,
+    pub(super) knowledge: Knowledge,
     pub(super) hearing: Hearing,
     pub(super) offline: HashSet<MediaId>,
     pub(super) target: LoudnessTarget,
     /// Где лежит очищенный звук: громкость считается по тому, что слышно в плеере.
     pub(super) shelves: Shelves,
+}
+
+impl Order {
+    /// Каким документ стал бы после этих команд.
+    fn after(&self, commands: impl IntoIterator<Item = EditorCommand>) -> Project {
+        Rehearsal::of(&self.document, Place::MAIN, commands, &self.knowledge).into_document()
+    }
 }
 
 /// Каждая фраза звучит с одной громкостью.
@@ -95,14 +105,14 @@ impl Draft {
             .tracks()
             .iter()
             .filter(|track| track.mix().solo);
-        let soloed: Vec<_> = soloed.map(|track| track.id()).collect();
-        for track in soloed {
-            // Это только примерка: у самого документа соло остаётся.
-            let cleared = order
-                .document
-                .set_track_state(track, TrackState::Solo(false));
-            debug_assert!(cleared.is_ok(), "дорожка только что найдена");
-        }
+        let heard_all: Vec<_> = soloed
+            .map(|track| EditorCommand::SetTrackState {
+                track: track.id(),
+                state: TrackState::Solo(false),
+            })
+            .collect();
+        // Это только примерка: у самого документа соло остаётся, и в команды оно не попадает.
+        order.document = order.after(heard_all);
         Self {
             order,
             commands: Vec::new(),
@@ -150,10 +160,7 @@ impl Draft {
             .map(|clip| (clip.id(), clip.voice_care().with_evenness(FULLY_EVEN)))
             .collect();
         for (clip, care) in clips {
-            if self.order.document.set_clip_voice_care(clip, care).is_ok() {
-                let command = EditorCommand::SetClipVoiceCare { clip, care };
-                self.commands.push(command);
-            }
+            self.try_out(EditorCommand::SetClipVoiceCare { clip, care });
         }
         Ok(())
     }
@@ -192,21 +199,21 @@ impl Draft {
             SoundRole::Voice => VOICE_LUFS,
             SoundRole::Music | SoundRole::Effects => MUSIC_LUFS,
         };
-        self.set(
-            track,
-            TrackState::Volume(Volume::from_db(wanted - loudness)),
-        );
+        let state = TrackState::Volume(Volume::from_db(wanted - loudness));
+        self.try_out(EditorCommand::SetTrackState { track, state });
         let mut tracks = self.order.document.tracks().iter();
         let gives_way = tracks.any(|known| known.id() == track && known.mix().ducking.is_on());
         if role == SoundRole::Music && !gives_way {
-            self.set(track, TrackState::Ducking(Ducking::USUAL));
+            let state = TrackState::Ducking(Ducking::USUAL);
+            self.try_out(EditorCommand::SetTrackState { track, state });
         }
     }
 
-    fn set(&mut self, track: TrackId, state: TrackState) {
-        let outcome = self.order.document.set_track_state(track, state);
-        if outcome == Ok(EditOutcome::Changed) {
-            let command = EditorCommand::SetTrackState { track, state };
+    /// Примеряет команду. Запоминается она, если что-то поменяла: отказ и повтор прежнего в баланс не входят.
+    fn try_out(&mut self, command: EditorCommand) {
+        let tried = self.order.after([command.clone()]);
+        if tried != self.order.document {
+            self.order.document = tried;
             self.commands.push(command);
         }
     }

@@ -42,6 +42,10 @@ impl Rehearsal {
         &self.document
     }
 
+    pub fn into_document(self) -> Project {
+        self.document
+    }
+
     pub const fn place(&self) -> Place {
         self.place
     }

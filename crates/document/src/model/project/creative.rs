@@ -50,7 +50,7 @@ impl Clip {
 
 impl Project {
     /// Добавляем effect instance в конец единого ordered stack и выдаём его устойчивый ID.
-    pub fn add_clip_effect(
+    pub(crate) fn add_clip_effect(
         &mut self,
         clip_id: ClipId,
         kind: EffectKind,

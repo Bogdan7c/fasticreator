@@ -112,14 +112,14 @@ pub(super) fn timeline_of(
     montage: &OpenMontage,
     cancel: &AtomicBool,
 ) -> Result<Timeline, Failure> {
-    let mut project = montage.project()?;
+    let project = montage.project()?;
     let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
     let (paths, _) = steady_known(&steady_shelf(u64::MAX), &needs);
     let ready = wanted.into_iter().zip(paths);
     let steadied: ReadyPaths = ready.map(|(order, path)| (order, found(path))).collect();
     let knowledge = Knowledge::default();
     let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
-    let knowledge = hear_for_motions(&mut project, &knowledge, cancel)
+    let (project, knowledge) = hear_for_motions(project, &knowledge, cancel)
         .map_err(|error| format!("The sound cannot be heard: {error}"))?;
     let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
     let shelves = Shelves {

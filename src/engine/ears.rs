@@ -29,14 +29,14 @@ pub(crate) fn spectrum_of(bands: Arc<SoundBands>) -> Arc<dyn SoundSpectrum> {
 }
 
 /// Слушает всё, под что в проекте что-то движется, и раздаёт это клипам. Нужен помощникам: они открывают проект сами и
-/// не знают того, что уже услышал редактор. Нечитаемый файл молчит, как и в редакторе. Отвечает `knowledge` вместе с
-/// услышанным.
+/// не знают того, что уже услышал редактор. Нечитаемый файл молчит, как и в редакторе. Отвечает проектом, который идёт
+/// под звук, и `knowledge` вместе с услышанным.
 pub(crate) fn hear_for_motions(
-    project: &mut Project,
+    project: Project,
     knowledge: &Knowledge,
     cancel: &AtomicBool,
-) -> Result<Knowledge, EngineError> {
-    project.tie_together(knowledge);
+) -> Result<(Project, Knowledge), EngineError> {
+    let project = project.moving_to(knowledge);
     let mut heard = knowledge.heard().clone();
     for file in project.unheard_sounds(knowledge) {
         let path = project
@@ -58,8 +58,7 @@ pub(crate) fn hear_for_motions(
         heard = heard.with(file, sound);
     }
     let knowledge = knowledge.with_heard(heard);
-    project.tie_together(&knowledge);
-    Ok(knowledge)
+    Ok((project.moving_to(&knowledge), knowledge))
 }
 
 #[cfg(test)]
@@ -110,13 +109,14 @@ mod tests {
         project.edit_clip_motion(title, edit).unwrap();
 
         let stopped = hear_for_motions(
-            &mut project.clone(),
+            project.clone(),
             &Knowledge::default(),
             &AtomicBool::new(true),
         );
         assert!(matches!(stopped, Err(EngineError::Cancelled)));
         let nothing = Knowledge::default();
-        hear_for_motions(&mut project, &nothing, &AtomicBool::new(false)).unwrap();
+        let heard = hear_for_motions(project, &nothing, &AtomicBool::new(false));
+        let (project, _) = heard.unwrap();
         let clip = project.clip(title).unwrap();
         let size = |at| {
             let poses = clip

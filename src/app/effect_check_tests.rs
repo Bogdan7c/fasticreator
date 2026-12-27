@@ -1,5 +1,6 @@
 //! Незнакомый эффект в настоящем окне: до итога пробы в кадре его нет, после — появляется,
 //! а отказ виден словами.
+use crate::test_support::DirectEdits;
 use crate::{
     app::editing_tests::Window,
     effect_trial::{Outcome, Refusal},

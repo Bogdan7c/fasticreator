@@ -704,6 +704,7 @@ mod tests {
     use crate::editor::EditorCommand;
     use crate::model::fixtures::{Fixture, FixtureId};
     use crate::state::UiState;
+    use crate::test_support::DirectEdits;
 
     use super::*;
 

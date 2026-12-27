@@ -65,6 +65,7 @@ mod captions;
 mod clipboard;
 mod tables;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
+mod close_up;
 mod creative;
 mod difference;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.

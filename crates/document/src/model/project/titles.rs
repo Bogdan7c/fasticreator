@@ -23,7 +23,7 @@ impl Project {
     }
 
     /// Правит титр. Неудача и повтор того, что уже есть, документ не трогают.
-    pub fn edit_clip_text(
+    pub(crate) fn edit_clip_text(
         &mut self,
         clip: ClipId,
         edit: TextEdit,

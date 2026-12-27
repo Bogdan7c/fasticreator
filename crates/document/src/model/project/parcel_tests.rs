@@ -564,9 +564,9 @@ fn any_graphic_is_shown_in_the_middle_of_its_tile() {
         style.set_scale_axes(70.0, 70.0);
         from.set_clip_style(clip, style, &Knowledge::default())
             .unwrap();
-        let mut parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
-        let tile = frame(1920, 1128);
-        parcel.show_closer(tile, 0.8, &Knowledge::default());
+        let parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
+        let tile = (frame(1920, 1128), 0.8);
+        let parcel = parcel.graphic_close_up(tile, &Knowledge::default());
         let clip = &parcel.tracks()[0].clips()[0];
         let area =
             ruler::content_on_frame(&parcel, clip, seconds(2.0), &Knowledge::default()).unwrap();

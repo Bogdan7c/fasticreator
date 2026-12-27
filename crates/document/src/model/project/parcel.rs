@@ -6,13 +6,10 @@ use super::{
     Clip, ClipContent, ClipOpError, GapPolicy, LinkPolicy, Project, compound::TemplateMark,
 };
 use crate::model::{
-    frame_place::Refit,
     ids::{ClipId, CompoundId, MediaId, TableId},
     knowledge::Knowledge,
     media::MediaRemovalPolicy,
     project::frames::land_in,
-    ruler,
-    settings::FrameSize,
     time::Time,
 };
 
@@ -99,8 +96,15 @@ impl Project {
         self.drop_lost_follows();
     }
 
+    /// Та же посылка без следов чужого компьютера.
+    #[must_use]
+    pub fn without_origins(mut self) -> Self {
+        self.forget_origins();
+        self
+    }
+
     /// Следы чужого компьютера: где лежал рисунок и таблица. Обновлять их из посылки уже не за чем.
-    pub fn forget_origins(&mut self) {
+    fn forget_origins(&mut self) {
         self.forget_drawing_files();
         let tables: Vec<_> = self.tables.iter().map(|table| table.id()).collect();
         for table in tables {
@@ -115,48 +119,22 @@ impl Project {
             .collect()
     }
 
-    /// Ставит графику посылки посередине кадра `frame` так, чтобы она заняла его долю `share`: на плитке
-    /// маленькую плашку иначе не разглядеть.
-    pub fn show_closer(&mut self, frame: FrameSize, share: f32, knowledge: &Knowledge) {
-        self.settings = self
-            .settings
-            .with_frame_size(frame)
-            .with_material_frame(frame);
-        let mut clips = self.tracks().iter().flat_map(|track| track.clips());
-        let Some(clip) = clips.find(|clip| clip.compound().is_some()) else {
-            return;
-        };
-        let at = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
-        let Some(area) = ruler::content_on_frame(self, clip, at, knowledge) else {
-            return;
-        };
-        let room = |side: u32, own: f32| side as f32 * share / own.max(1.0);
-        let growth = room(frame.width(), area.size.x).min(room(frame.height(), area.size.y));
-        let closer = Refit {
-            growth,
-            shift: area.center.times(-growth),
-        };
-        let place = closer.place(&clip.placement());
-        let id = clip.id();
-        if let Some(clip) = self.clip_mut(id) {
-            clip.stand(&place);
-        }
-    }
-
     /// Графика, которую посылка несёт.
     pub fn parcel_subject(&self) -> Option<CompoundId> {
         let mut clips = self.tracks().iter().flat_map(|track| track.clips());
         clips.find_map(Clip::compound)
     }
 
-    /// Меняет пути файлов. `None` — путь остаётся.
-    pub fn relocate_media(&mut self, place_of: impl Fn(&str) -> Option<String>) {
+    /// Та же посылка, файлы которой лежат в другом месте. `None` — путь остаётся.
+    #[must_use]
+    pub fn with_media_at(mut self, place_of: impl Fn(&str) -> Option<String>) -> Self {
         for source in self.media.sources_mut() {
             let place = source.asset_path().and_then(&place_of);
             if let Some(Err(error)) = place.map(|place| source.relink_asset_path(&place)) {
                 eprintln!("Файл шаблона: {error:?}");
             }
         }
+        self
     }
 
     /// Вливает посылку и отдаёт поставленные клипы. Номера её объектов не должны совпадать с номерами

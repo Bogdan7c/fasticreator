@@ -129,9 +129,9 @@ fn read_task() -> Result<(ExportTask, Arc<Control>), Stop> {
 
 fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let cancel = &control.cancel;
-    let mut project = task.montage()?;
+    let project = task.montage()?;
     // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
-    let knowledge = hear_for_motions(&mut project, &Knowledge::default(), cancel)?;
+    let (project, knowledge) = hear_for_motions(project, &Knowledge::default(), cancel)?;
     let range = TimeRange::new(
         Time::from_ticks(task.start_ticks),
         Time::from_ticks(task.end_ticks),

@@ -38,9 +38,16 @@ impl<'a> MontageView<'a> {
 }
 
 impl Project {
+    /// Тот же документ, клипы которого идут под то, что услышано к этому времени.
+    #[must_use]
+    pub fn moving_to(mut self, knowledge: &Knowledge) -> Self {
+        self.tie_together(knowledge);
+        self
+    }
+
     /// Доводит до порядка всё, что клипы берут у других: звук, под который они идут, и ручки, которые
     /// их ведут. Вызывается после любой правки. Это производное: файл и сравнение о нём не знают.
-    pub fn tie_together(&mut self, knowledge: &Knowledge) {
+    pub(crate) fn tie_together(&mut self, knowledge: &Knowledge) {
         self.drop_lost_parents_everywhere();
         self.tie_outside();
         self.tie_ears(knowledge);

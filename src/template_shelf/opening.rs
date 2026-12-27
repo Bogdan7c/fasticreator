@@ -24,7 +24,7 @@ pub(super) fn open(
     let mut file = TemplateFile::open(BufReader::new(file), limits)?;
     let mark = mark_of(file.manifest()).ok_or_else(|| "it is damaged".to_owned())?;
     let bytes = file.project()?;
-    let mut project = decode(&bytes).map_err(TemplateProblem::Montage)?;
+    let project = decode(&bytes).map_err(TemplateProblem::Montage)?;
     if project.parcel_subject().is_none() {
         return Err("there is no graphic in it".to_owned().into());
     }
@@ -36,7 +36,7 @@ pub(super) fn open(
         files.insert(attached.name().to_owned(), place?);
     }
     let missing_fonts = connect_fonts(&mut file, places, fonts)?;
-    settle(&mut project, &files)?;
+    let project = settle(project, &files)?;
     Ok(Template {
         mark,
         project,
@@ -90,9 +90,9 @@ fn connect_fonts(
 /// Файлы монтажа получают настоящие пути. Чужой путь в шаблоне означает, что его собирали не мы: открыть по
 /// нему что-нибудь на этом компьютере нельзя.
 fn settle(
-    project: &mut Project,
+    project: Project,
     files: &HashMap<String, std::path::PathBuf>,
-) -> Result<(), String> {
+) -> Result<Project, String> {
     let mut paths = project.media_sources().iter();
     if let Some(alien) = paths.find_map(|source| {
         let path = source.asset_path().unwrap_or_default();
@@ -100,18 +100,19 @@ fn settle(
     }) {
         return Err(format!("“{alien}” is missing in it"));
     }
-    project.relocate_media(|name| Some(files.get(name)?.to_string_lossy().into_owned()));
-    // За файлами с чужого компьютера следить нечего.
-    project.forget_origins();
-    Ok(())
+    Ok(at_home(project, files))
+}
+
+/// Монтаж шаблона с файлами, которые лежат уже здесь. За оригиналами с чужого компьютера следить нечего.
+fn at_home(project: Project, files: &HashMap<String, std::path::PathBuf>) -> Project {
+    let here = |name: &str| Some(files.get(name)?.to_string_lossy().into_owned());
+    project.with_media_at(here).without_origins()
 }
 
 impl Template {
     /// Тот же монтаж под номерами, которые в проекте ещё свободны.
     pub(crate) fn renumbered(&self, numbers: Renumbering) -> Result<Project, LoadError> {
-        let mut project = decode_renumbered(&self.bytes, numbers)?;
-        project.relocate_media(|name| Some(self.files.get(name)?.to_string_lossy().into_owned()));
-        project.forget_origins();
-        Ok(project)
+        let project = decode_renumbered(&self.bytes, numbers)?;
+        Ok(at_home(project, &self.files))
     }
 }

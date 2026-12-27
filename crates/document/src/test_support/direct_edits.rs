@@ -4,6 +4,7 @@
 //! [`EditorController`](crate::editor::EditorController). Тест, которому они нужны, берёт трейт явно:
 //! `use crate::test_support::DirectEdits;`.
 use crate::model::{
+    clip_style::ClipStyle,
     copies::Copies,
     creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint},
     drawing::Drawing,
@@ -22,15 +23,17 @@ use crate::model::{
     project::{
         Clip, ClipClipboard, ClipEdge, ClipFades, ClipOpError, ClipSpec, CompoundOpError,
         EditOutcome, FoldedClips, GapPolicy, InsertedMedia, KnobTake, LinkPolicy, MaskEdit,
-        Material, MotionEdit, NewTrackPlace, OutsideEdit, OutsideListEdit, Project, SequenceId,
-        SourceEdit, TrackCleanup, TrackKind, TrackingEdit, TrackingOutcome,
+        Material, MediaPlace, MotionEdit, NewTrackPlace, OutsideEdit, OutsideListEdit, Project,
+        SequenceId, SourceEdit, TrackCleanup, TrackKind, TrackState, TrackingEdit, TrackingOutcome,
     },
-    settings::{ProjectSettings, SettingsEdit},
+    settings::{FrameSize, ProjectSettings, SettingsEdit},
     shape::{LineEnd, ShapeEdit},
     simulation::{ForceNumber, ForcePush, MeetingKind},
+    sound_care::VoiceCare,
     source_color::SourceColor,
     speech_fixes::SpeechFix,
     speed_curve::{SpeedCurve, SpeedRendering},
+    text::TextEdit,
     time::{Time, TimeRange},
 };
 use effect_catalog::KnobValues;
@@ -89,6 +92,16 @@ opened_for_tests! {
         fn trim_clip(&mut self, clip_id: ClipId, edge: ClipEdge, at: Time) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_speed(&mut self, clip_id: ClipId, speed: SpeedCurve) -> Result<EditOutcome, ClipOpError>;
         fn set_settings(&mut self, settings: ProjectSettings) -> EditOutcome;
+        fn set_clip_style(&mut self, clip_id: ClipId, style: ClipStyle, knowledge: &Knowledge) -> Result<EditOutcome, ClipOpError>;
+        fn set_track_state(&mut self, track_id: TrackId, state: TrackState) -> Result<EditOutcome, ClipOpError>;
+        fn insert_media(&mut self, spec: ClipSpec, place: MediaPlace) -> Result<InsertedMedia, ClipOpError>;
+        fn insert_effect_layer(&mut self, effect: EffectKind, range: TimeRange, place: MediaPlace) -> Result<InsertedMedia, ClipOpError>;
+        fn set_clip_voice_care(&mut self, clip: ClipId, care: VoiceCare) -> Result<EditOutcome, ClipOpError>;
+        fn remove_ranges(&mut self, ranges: &[TimeRange], gap: GapPolicy, spared: &[TrackId], knowledge: &Knowledge) -> Result<Vec<ClipId>, ClipOpError>;
+        fn edit_clip_text(&mut self, clip: ClipId, edit: TextEdit, knowledge: &Knowledge) -> Result<EditOutcome, ClipOpError>;
+        fn set_frame_inside(&mut self, compound: CompoundId, frame: FrameSize);
+        fn add_clip_effect(&mut self, clip_id: ClipId, kind: EffectKind) -> Result<EffectId, ClipOpError>;
+        fn tie_together(&mut self, knowledge: &Knowledge);
         fn edit_settings(&mut self, edits: &[SettingsEdit]) -> Result<EditOutcome, ModelError>;
         fn add_marker(&mut self, at: Time) -> Result<MarkerId, MarkerOpError>;
         fn link_clips(&mut self, clips: &[ClipId]) -> Result<(LinkGroupId, EditOutcome), ClipOpError>;

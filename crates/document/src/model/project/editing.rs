@@ -693,7 +693,7 @@ impl Project {
     }
 
     // Заменяем внешний вид клипа целиком: так его описывает сцена, собранная из текста.
-    pub fn set_clip_style(
+    pub(crate) fn set_clip_style(
         &mut self,
         clip_id: ClipId,
         style: ClipStyle,
@@ -729,7 +729,7 @@ impl Project {
     }
 
     // Меняем состояние дорожки: видимость, блокировку или звук.
-    pub fn set_track_state(
+    pub(crate) fn set_track_state(
         &mut self,
         track_id: TrackId,
         state: TrackState,

@@ -1,7 +1,10 @@
 //! Связь с помощником. Там, где видеокарта не нужна, вместо него сценарии оболочки.
 use super::super::helper;
 use super::*;
-use crate::{effect_trial::fake::FakeJudge, test_support::sample_effect};
+use crate::{
+    effect_trial::fake::FakeJudge,
+    test_support::{DirectEdits, sample_effect},
+};
 use effect_catalog::{EffectFiles, Fingerprint};
 use media_engine::effect_cost::EffectCost;
 use std::{path::PathBuf, sync::Arc};

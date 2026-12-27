@@ -53,7 +53,7 @@ impl Project {
     }
 
     /// Содержимое остаётся жить в кадре `frame`, каким бы ни стал кадр проекта.
-    pub fn set_frame_inside(&mut self, compound: CompoundId, frame: FrameSize) {
+    pub(crate) fn set_frame_inside(&mut self, compound: CompoundId, frame: FrameSize) {
         if let Some(entry) = self.compounds.find_mut(compound) {
             entry.frame = Some(frame);
         }

@@ -163,8 +163,17 @@ impl Project {
         Ok(room)
     }
 
+    /// Почему правку не сдвинуть на `by`. Документ остаётся прежним.
+    pub fn check_fine_trim(&self, trim: &FineTrim, by: Time) -> Result<(), ClipOpError> {
+        self.clone().fine_trim(trim, by).map(drop)
+    }
+
     /// Двигает правку на `by`: вправо — положительное время.
-    pub fn fine_trim(&mut self, trim: &FineTrim, by: Time) -> Result<EditOutcome, ClipOpError> {
+    pub(crate) fn fine_trim(
+        &mut self,
+        trim: &FineTrim,
+        by: Time,
+    ) -> Result<EditOutcome, ClipOpError> {
         if self.fine_trim_room(trim)?.clamp(by) != by {
             return Err(ClipOpError::NoRoomToTrim);
         }

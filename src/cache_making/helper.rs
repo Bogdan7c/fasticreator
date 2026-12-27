@@ -308,14 +308,14 @@ fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Res
 /// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.
 fn prepare(
     gpu: &Gpu,
-    mut project: Project,
+    project: Project,
     recipe: &CutoutRecipe,
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
     let cancel = &orders.is_cancelled;
     // Маска едет за движением, а движение может идти под звук.
-    hear_for_motions(&mut project, &Knowledge::default(), cancel)
+    let (project, _) = hear_for_motions(project, &Knowledge::default(), cancel)
         .map_err(|error| format!("The sound cannot be heard: {error}"))?;
     let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
     let paths = steady_now(gpu, &steady_shelf(u64::MAX), &needs, cancel, &mut |done| {

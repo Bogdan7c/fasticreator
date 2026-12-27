@@ -43,8 +43,11 @@ fn add_loud_music(project: &mut Project) {
 
 fn montage(project: &Project) -> Montage<'_> {
     static NOTHING_HEARD: std::sync::LazyLock<Hearing> = std::sync::LazyLock::new(Hearing::default);
+    static NOTHING_KNOWN: std::sync::LazyLock<Knowledge> =
+        std::sync::LazyLock::new(Knowledge::default);
     Montage {
         document: project,
+        knowledge: &NOTHING_KNOWN,
         revision: EditorController::new(Project::new(Default::default())).revision(),
         hearing: &NOTHING_HEARD,
         offline: HashSet::new(),

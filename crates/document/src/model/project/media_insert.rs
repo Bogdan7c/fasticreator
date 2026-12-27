@@ -56,7 +56,7 @@ pub struct InsertedMedia {
 impl Project {
     /// Документ меняется только при полном успехе: звук ищет себе место сам,
     /// поэтому после вставки основного клипа отказать уже нечему.
-    pub fn insert_media(
+    pub(crate) fn insert_media(
         &mut self,
         spec: ClipSpec,
         place: MediaPlace,

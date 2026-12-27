@@ -165,7 +165,7 @@ impl Project {
 
     /// Вырезает сразу много отрезков. Они идут по порядку и друг на друга не заходят, а места
     /// указаны на монтаже до правки.
-    pub fn remove_ranges(
+    pub(crate) fn remove_ranges(
         &mut self,
         ranges: &[TimeRange],
         gap: GapPolicy,

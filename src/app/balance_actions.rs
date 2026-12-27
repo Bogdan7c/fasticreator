@@ -7,13 +7,13 @@ use crate::ui::notices;
 
 impl EditorApp {
     pub(super) fn balance_sound(&mut self, target: LoudnessTarget) {
-        let document = self.controller.document();
         // Общий выход принадлежит всему монтажу, а не составному клипу.
-        if document.open_sequence() != SequenceId::Root {
+        if self.controller.place().sequence != SequenceId::Root {
             return;
         }
         let montage = Montage {
-            document,
+            document: self.controller.stored_document(),
+            knowledge: self.controller.knowledge(),
             revision: self.controller.revision(),
             hearing: self.sound.hearing(),
             shelves: self.playback.shelves().clone(),

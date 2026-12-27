@@ -105,7 +105,7 @@ impl Project {
     }
 
     /// Кладёт слой с одним эффектом. Место подбирает [`Self::layer_place`].
-    pub fn insert_effect_layer(
+    pub(crate) fn insert_effect_layer(
         &mut self,
         effect: EffectKind,
         range: TimeRange,

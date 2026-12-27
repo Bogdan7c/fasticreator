@@ -100,7 +100,7 @@ impl Project {
     }
 
     /// Голос есть только у звука из файла: титрам и составным клипам ровнять нечего.
-    pub fn set_clip_voice_care(
+    pub(crate) fn set_clip_voice_care(
         &mut self,
         clip: ClipId,
         care: VoiceCare,
