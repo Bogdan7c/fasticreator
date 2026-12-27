@@ -39,6 +39,23 @@ fn a_reading_is_made_once() {
     assert!(Arc::ptr_eq(&first, &again));
 }
 
+/// Пока рука ведёт клип, показанное меняется каждый кадр, а то, от чего считают перетаскивание, читают один раз.
+#[test]
+fn the_base_of_a_drag_is_read_once() {
+    let (base, vertical) = project_with_a_format();
+    let nothing = Knowledge::default();
+    let mut readings = Readings::default();
+    let known = readings.read(&base, vertical, &nothing).unwrap();
+    for ticks in 1..4 {
+        let mut shown = base.clone();
+        shown.add_marker(Time::from_ticks(ticks)).unwrap();
+        let shown = readings.read(&shown, vertical, &nothing).unwrap();
+        assert_eq!(shown.markers().len(), known.markers().len() + 1);
+        let again = readings.read(&base, vertical, &nothing).unwrap();
+        assert!(Arc::ptr_eq(&known, &again), "кадр {ticks}");
+    }
+}
+
 /// Правка и новый звук делают чтение другим, а тела и пути камеры — нет: их читают вместе с документом.
 #[test]
 fn a_reading_follows_the_document_and_the_sound() {

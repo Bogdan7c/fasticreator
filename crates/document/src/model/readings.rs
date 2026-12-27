@@ -10,9 +10,9 @@ use super::{
 };
 use std::{collections::VecDeque, sync::Arc};
 
-/// Сколько чтений держат готовыми: показанное, основа жеста и ещё одно про запас. На ответы предел не влияет, забытое
-/// прочтут заново, а каждое лишнее — это целая раскладка большого монтажа в памяти.
-const KEPT: usize = 3;
+/// Сколько чтений держат готовыми: показанное и основа жеста. На ответы предел не влияет, забытое прочтут заново, а каждое
+/// лишнее — это целая раскладка большого монтажа в памяти.
+const KEPT: usize = 2;
 
 /// Последние чтения одного клиента, свежие впереди.
 #[derive(Debug, Default)]
@@ -44,15 +44,18 @@ impl Readings {
         });
         let reading = match known.and_then(|known| self.recent.remove(known)) {
             Some(reading) => reading,
-            None => Reading {
-                document: document.clone(),
-                place,
-                heard: knowledge.heard().clone(),
-                seen: Arc::new(document.seen_from(place, knowledge)?),
-            },
+            None => {
+                // Старое уходит до раскладки нового: большой монтаж не лежит в памяти лишний раз.
+                self.recent.truncate(KEPT - 1);
+                Reading {
+                    document: document.clone(),
+                    place,
+                    heard: knowledge.heard().clone(),
+                    seen: Arc::new(document.seen_from(place, knowledge)?),
+                }
+            }
         };
         let seen = Arc::clone(&reading.seen);
-        self.recent.truncate(KEPT - 1);
         self.recent.push_front(reading);
         Ok(seen)
     }
