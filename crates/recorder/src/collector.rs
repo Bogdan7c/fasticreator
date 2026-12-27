@@ -623,3 +623,7 @@ impl Meter {
         };
     }
 }
+
+#[cfg(test)]
+#[path = "collector_tests.rs"]
+mod tests;

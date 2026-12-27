@@ -84,11 +84,7 @@ fasticreator::app::playback_bridge::tests::audio_file_plays_without_a_picture_an
 
 media-engine::playback::tests::playback_shows_frames_in_order_on_time_and_stops_at_the_end | случайность | проверяет кадр из файла, только если тот успел показаться
 
-fasticreator::engine::solids::kept_tests::a_fall_too_long_for_the_memory_is_kept_whole | нагрузка | запись падения в файл не укладывается в минуту
-fasticreator::engine::solids::kept_tests::a_hostile_file_cannot_hurt | нагрузка | запись падения в файл не укладывается в минуту
-fasticreator::engine::solids::kept_tests::a_prepared_fall_waits_in_the_cache | нагрузка | запись падения в файл не укладывается в минуту
-fasticreator::engine::solids::kept_tests::abandoned_files_are_swept_away | нагрузка | запись падения в файл не укладывается в минуту
-fasticreator::engine::solids::kept_tests::an_outdated_fall_is_never_shown | нагрузка | запись падения в файл не укладывается в минуту
+fasticreator::engine::solids::kept_tests::* | нагрузка | запись падения в файл не укладывается в минуту
 fasticreator::engine::speech::tests::a_real_file_becomes_lines_on_the_timeline | нагрузка | распознавание на программной карте не укладывается в минуту
 media-engine::denoise::film_tests::a_noisy_file_is_shown_clean_and_the_knob_returns_the_grain | нагрузка | проверка чистки ждёт фоновый счёт и не успевает
 media-engine::denoise::tests::noise_goes_away_from_things_that_stand_and_things_that_move | нагрузка | чистка на занятой машине не добирает обещанного качества
