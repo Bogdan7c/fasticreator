@@ -99,11 +99,9 @@ impl Grounds {
             .into_iter()
             .filter_map(|(project, place, commands)| {
                 let done = panic::catch_unwind(|| run_at(project, place, &commands));
-                let Ok(done) = done else {
-                    eprintln!("PANIC {commands:?}");
-                    return None;
-                };
-                let refusal = done.err()?;
+                let refusal = done
+                    .unwrap_or_else(|_| panic!("паника вместо отказа: {commands:?}"))
+                    .err()?;
                 let index = refusal.command.expect("у отказа есть номер команды");
                 Some((commands[index].clone(), refusal))
             });
