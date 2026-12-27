@@ -5,6 +5,8 @@ use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LIST: &str = "tests/architecture/ci-unverified.txt";
+/// Окончание строки, которая говорит обо всех тестах пакета.
+const WHOLE_PACKAGE: &str = "::*";
 
 /// Почему тесту позволено не пройти в CI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +78,10 @@ impl Unverified {
             if reason.is_empty() {
                 bail!("{LIST}: пустая причина: {line}");
             }
+            // Простить целый пакет нельзя, можно только перезапустить его тесты в одиночку.
+            if test.ends_with(WHOLE_PACKAGE) && *kind != Kind::Load {
+                bail!("{LIST}: пакет целиком бывает только с видом «нагрузка»: {line}");
+            }
             if entries.insert((*test).to_owned(), *kind).is_some() {
                 bail!("{LIST}: тест записан дважды: {line}");
             }
@@ -88,7 +94,11 @@ impl Unverified {
     }
 
     pub fn kind(&self, test: &str) -> Option<Kind> {
-        self.0.get(test).copied()
+        let whole = || {
+            let (package, _) = test.split_once("::")?;
+            self.0.get(&format!("{package}{WHOLE_PACKAGE}"))
+        };
+        self.0.get(test).or_else(whole).copied()
     }
 
     /// Тесты, чей исход ничего не доказывает: они не проверены, даже когда прошли.
@@ -104,7 +114,11 @@ impl Unverified {
         self.0
             .iter()
             .filter_map(|(test, kind)| {
-                if !known.contains(test) {
+                let is_known = match test.strip_suffix('*') {
+                    Some(package) => known.iter().any(|name| name.starts_with(package)),
+                    None => known.contains(test),
+                };
+                if !is_known {
                     Some(format!("{LIST}: теста {test} нет — удалите строку"))
                 } else if kind.must_fail() && !failed.contains(test) {
                     Some(format!("{LIST}: тест {test} прошёл — удалите строку"))
@@ -133,5 +147,26 @@ mod tests {
         }
         let list = Unverified::parse("# список\n\na::b | нагрузка | долго").unwrap();
         assert_eq!(list.kind("a::b"), Some(Kind::Load));
+    }
+
+    #[test]
+    fn a_whole_package_may_be_tried_again_but_never_forgiven() {
+        let list = "slow::* | нагрузка | долго\nslow::c::d | видеоблок | нет карты";
+        let list = Unverified::parse(list).unwrap();
+        assert_eq!(list.kind("slow::a"), Some(Kind::Load));
+        assert_eq!(
+            list.kind("slow::c::d"),
+            Some(Kind::VideoBlock),
+            "своя строка важнее"
+        );
+        assert_eq!(list.kind("slower::a"), None);
+        assert!(Unverified::parse("slow::* | видеоблок | нет карты").is_err());
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        let failed = names(&["slow::c::d"]);
+        assert!(
+            list.stale(&failed, &names(&["slow::a", "slow::c::d"]))
+                .is_empty()
+        );
+        assert_eq!(list.stale(&failed, &names(&["slower::a"])).len(), 2);
     }
 }
