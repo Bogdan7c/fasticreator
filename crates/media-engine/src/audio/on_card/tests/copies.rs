@@ -4,7 +4,6 @@ use gpu::{Purpose, TransferDirection, TransferReason, TransferReport};
 use sound::{
     Arrangement, Block, Direction, Generation, Layout, PlayedScore, Timing, TimingRequest,
 };
-use std::time::Instant;
 
 const BLOCKS: u64 = 8;
 const FRAMES: u32 = 256;
@@ -29,6 +28,16 @@ fn moved(report: &TransferReport) -> [(u64, u64); 3] {
     })
 }
 
+fn cargo<'a>(block: &'a Block, score: &'a PlayedScore, entry: &'a [f32]) -> line::Cargo<'a> {
+    line::Cargo {
+        block,
+        score,
+        entry,
+        patience: settings().file.patience,
+        haste: convoy::Haste::Sounding,
+    }
+}
+
 /// Прогоняет блоки через конвейер и отвечает, что переехало и сколько памяти звука занято до и после.
 fn play(show: &TrackGraph, gpu: &Gpu, wastes_a_copy: bool) -> (TransferReport, [u64; 2]) {
     let (graph, rate) = (show.graph(), SampleRate::new(48_000).unwrap());
@@ -42,8 +51,9 @@ fn play(show: &TrackGraph, gpu: &Gpu, wastes_a_copy: bool) -> (TransferReport, [
     };
     let timing = Timing::measure(graph.checked(), &request).unwrap();
     let card = graph.card().unwrap();
-    let mut line = line::CardLine::new(graph, card, timing, 2, gpu::Lane::Sound).unwrap();
+    let mut line = line::CardLine::new(graph, card, timing, 2).unwrap();
     line.wastes_a_copy = wastes_a_copy;
+    let convoy = convoy::Convoy::default();
     let taken = gpu.memory().used(Purpose::Sound);
     let before = gpu.transfers();
     let mut told = Vec::new();
@@ -56,12 +66,12 @@ fn play(show: &TrackGraph, gpu: &Gpu, wastes_a_copy: bool) -> (TransferReport, [
             direction: Direction::Forward,
             generation: Generation::default(),
         };
-        let due = Instant::now() + settings().file.patience;
         let entry = vec![0.25; block.samples()];
-        let slot = line.submit(card, &block, &score, &entry, due).unwrap();
-        let answer = line
-            .take(card, slot.unwrap(), settings().file.patience, &mut told)
-            .unwrap();
+        let cargo = cargo(&block, &score, &entry);
+        let slot = line.submit(card, &convoy, cargo).unwrap().unwrap();
+        let patience = settings().file.patience;
+        let answer = line.take(card, &convoy, slot, patience, &mut told);
+        let answer = answer.unwrap();
         assert_eq!(answer, line::Answer::Taken);
         assert!(loudest(&told) > 0.25);
     }
@@ -146,7 +156,7 @@ fn channels_may_be_asked_for_one_after_another() {
     };
     let timing = Timing::measure(graph.checked(), &request).unwrap();
     let card = graph.card().unwrap();
-    let mut line = line::CardLine::new(graph, card, timing, 2, gpu::Lane::Sound).unwrap();
+    let mut line = line::CardLine::new(graph, card, timing, 2).unwrap();
     let block = Block {
         first_frame: 0,
         frames: 3,
@@ -155,12 +165,12 @@ fn channels_may_be_asked_for_one_after_another() {
         direction: Direction::Forward,
         generation: Generation::default(),
     };
-    let due = Instant::now() + settings().file.patience;
     let entry = [0.1, -0.1, 0.2, -0.2, 0.3, -0.3];
-    let slot = line.submit(card, &block, &score, &entry, due).unwrap();
+    let (convoy, cargo) = (convoy::Convoy::default(), cargo(&block, &score, &entry));
+    let slot = line.submit(card, &convoy, cargo).unwrap().unwrap();
     let mut told = Vec::new();
-    line.take(card, slot.unwrap(), settings().file.patience, &mut told)
-        .unwrap();
+    let patience = settings().file.patience;
+    line.take(card, &convoy, slot, patience, &mut told).unwrap();
     assert_eq!(told, [0.1, 0.2, 0.3, -0.1, -0.2, -0.3]);
     assert_lawful(&gpu);
 }

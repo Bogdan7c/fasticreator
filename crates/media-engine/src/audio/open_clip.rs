@@ -1,6 +1,6 @@
 //! Клип, который сейчас звучит: чем он читается, где стоит чтение и каким его слышали.
 use super::{
-    effects::{EffectRun, Request},
+    effects::{EffectRun, Fed, Request},
     handover::{Entry, Heard},
     nested::Desk,
     on_card::Listener,
@@ -283,18 +283,39 @@ impl OpenClip {
     /// Звук клипа после его эффектов.
     pub(super) fn read(&mut self, clip: &AudioClip, start: i64, length: usize) -> Result<Vec<f32>> {
         let format = self.kind.shape.format;
-        let request = Request {
-            format,
-            listener: &self.listener,
-            effects: &clip.effects,
-            origin: clip.range.start,
-            start,
-            length,
-        };
+        let request = request(clip, (format, &self.listener), start, length);
         let (voice, next_sample) = (&mut self.voice, &mut self.next_sample);
         let heard = self.effects.read(&request, |at, portion| {
             Self::read_source(voice, format, next_sample, clip, at, portion)
         })?;
         Ok(heard.processed)
+    }
+
+    /// Подаёт графам клипа вход на кусок, который потом отдаст [`Self::read`].
+    pub(super) fn feed(&mut self, clip: &AudioClip, start: i64, length: usize) -> Result<Fed> {
+        let format = self.kind.shape.format;
+        let request = request(clip, (format, &self.listener), start, length);
+        let (voice, next_sample) = (&mut self.voice, &mut self.next_sample);
+        // Под клипом только его материал: ограничивать чтение, как у дорожки, незачем.
+        self.effects.feed(&request, i64::MAX, |at, portion| {
+            Self::read_source(voice, format, next_sample, clip, at, portion)
+        })
+    }
+}
+
+/// Кусок клипа в `length` значений с отсчёта `start` от его начала.
+fn request<'a>(
+    clip: &'a AudioClip,
+    (format, listener): (AudioFormat, &'a Listener),
+    start: i64,
+    length: usize,
+) -> Request<'a> {
+    Request {
+        format,
+        listener,
+        effects: &clip.effects,
+        origin: clip.range.start,
+        start,
+        length,
     }
 }

@@ -16,20 +16,20 @@ use std::time::Instant;
 
 const RATE: u32 = 48_000;
 /// Столько отсчётов за раз просит проигрыватель.
-const BLOCK_FRAMES: usize = 512;
+pub(super) const BLOCK_FRAMES: usize = 512;
 
 /// Сведение, у которого звук просят кусками, как это делает проигрыватель.
-struct Listening {
-    mixer: AudioMixer,
-    next: i64,
-    told: Vec<f32>,
+pub(super) struct Listening {
+    pub(super) mixer: AudioMixer,
+    pub(super) next: i64,
+    pub(super) told: Vec<f32>,
     /// Самый долгий кусок.
-    slowest: Duration,
-    issues: Vec<LayerIssue>,
+    pub(super) slowest: Duration,
+    pub(super) issues: Vec<LayerIssue>,
 }
 
 impl Listening {
-    fn from(start: f64) -> Self {
+    pub(super) fn from(start: f64) -> Self {
         let mut mixer = AudioMixer::new();
         mixer.set_urgency(Urgency::Live);
         Self {
@@ -41,7 +41,7 @@ impl Listening {
         }
     }
 
-    fn hear_one(&mut self, montage: &Timeline) {
+    pub(super) fn hear_one(&mut self, montage: &Timeline) {
         let mut block = vec![0.0; BLOCK_FRAMES * 2];
         let began = Instant::now();
         let issues = self
@@ -54,7 +54,7 @@ impl Listening {
     }
 
     /// Слушает монтаж до отсчёта, который звучит на секунде `end`.
-    fn hear(&mut self, montage: &Timeline, end: f64) {
+    pub(super) fn hear(&mut self, montage: &Timeline, end: f64) {
         while self.next < place(end) {
             self.hear_one(montage);
         }
@@ -75,7 +75,7 @@ fn place(seconds: f64) -> i64 {
 }
 
 /// Клип, который всё время стоит на одном уровне: любой скачок виден сразу.
-fn steady(id: u64, start: f64, end: f64) -> AudioClip {
+pub(super) fn steady(id: u64, start: f64, end: f64) -> AudioClip {
     let level = media(
         "graph-steady.wav",
         "-f lavfi -i aevalsrc=0.25|0.25:s=48000:d=5 -c:a pcm_f32le",
@@ -83,17 +83,17 @@ fn steady(id: u64, start: f64, end: f64) -> AudioClip {
     audio_clip(id, level, start, end, 0.0)
 }
 
-fn on_track(height: usize, show: &TrackGraph) -> AudioTrack {
+pub(super) fn on_track(height: usize, show: &TrackGraph) -> AudioTrack {
     track(height, vec![AudioEffect::Graph(show.clone())])
 }
 
 /// Обычные сроки, те, с которыми граф играет у человека.
-fn usual() -> GraphSettings {
+pub(super) fn usual() -> GraphSettings {
     GraphSettings::default()
 }
 
 /// Самый долгий кусок, который ещё не опустошит запас проигрывателя: треть секунды звука.
-const STOCK: Duration = Duration::from_millis(300);
+pub(super) const STOCK: Duration = Duration::from_millis(300);
 
 /// Видеокарта всё время опаздывает, а графов несколько. Вместе они отнимают столько же времени, сколько отнял бы один:
 /// звук готовится быстрее, чем играет, сколько бы дорожек ни было. Восемь графов заполнили бы очередь драйвера, и тогда

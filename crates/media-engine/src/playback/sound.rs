@@ -5,7 +5,7 @@ use super::{
     soundtrack::{self, Soundtrack},
 };
 use crate::{
-    audio::{CardReport, PlayedRun, SoftEdge},
+    audio::{CardReport, PlayedRun, SoftEdge, Tidiness},
     error::Result,
     time::MediaTime,
     timeline::Timeline,
@@ -70,6 +70,18 @@ fn run_on(host: &impl CardHost, shared: &Shared, speakers: &Speakers) {
     while let Some(order) = room.next_order() {
         room.fulfil(&order);
     }
+    // Проигрыватель закрывают, может быть, прямо посреди игры. Чего видеокарта не доделала, уберёт следующий звук.
+    room.soundtrack.tidy_up();
+}
+
+/// Убрал ли засыпающий поток звука за последними блоками графов.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rest {
+    /// Ещё не пробовал.
+    Untried,
+    /// Видеокарта ещё считает: поспать немного и заглянуть снова.
+    Restless,
+    Sound,
 }
 
 /// Что играть прямо сейчас.
@@ -135,6 +147,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
 
     /// Ждёт, пока игра не понадобится. `None` — проигрыватель закрывают.
     fn next_order(&self) -> Option<Order> {
+        let mut rest = Rest::Untried;
         let mut session = self.shared.lock();
         loop {
             if session.shutdown {
@@ -157,7 +170,23 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
                     rate,
                 });
             }
-            session = self.shared.wait(session, None);
+            session = match rest {
+                Rest::Untried => {
+                    // Память видеокарты освобождается не мгновенно, а общего замка ждёт и кадр.
+                    drop(session);
+                    rest = match self.soundtrack.tidy_up() {
+                        Tidiness::Done => Rest::Sound,
+                        Tidiness::CardIsBusy => Rest::Restless,
+                    };
+                    // Пока замок был отпущен, игру могли пустить: приказ смотрим заново.
+                    self.shared.lock()
+                }
+                Rest::Restless => {
+                    rest = Rest::Untried;
+                    self.shared.wait(session, Some(REFILL_INTERVAL))
+                }
+                Rest::Sound => self.shared.wait(session, None),
+            };
         }
     }
 

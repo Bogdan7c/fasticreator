@@ -3,6 +3,7 @@
 //! Допуски названы заранее и одинаковы во всех проверках. Громкость тестовых сигналов ограничена: ни один не
 //! выходит за полный размах.
 mod agreement;
+mod convoys;
 mod copies;
 mod crowds;
 mod folders;
@@ -160,10 +161,14 @@ pub(super) struct Bench {
 
 impl Bench {
     pub(super) fn new(show: &TrackGraph, format: AudioFormat, urgency: Urgency) -> Self {
-        let listener = listener(urgency);
+        Self::beside(show, format, &listener(urgency))
+    }
+
+    /// Граф, который делит запас времени и отправку с соседями по сведению.
+    pub(super) fn beside(show: &TrackGraph, format: AudioFormat, listener: &Listener) -> Self {
         Self {
-            run: GraphRun::new(show, format, &listener).unwrap(),
-            listener,
+            run: GraphRun::new(show, format, listener).unwrap(),
+            listener: listener.clone(),
             format,
             fed: 0,
             ready: Vec::new(),
@@ -179,6 +184,7 @@ impl Bench {
         self.ready.clear();
         let unheard = (start - from) as usize;
         self.gather(unheard, 4096, entry);
+        self.listener.convoy.depart();
     }
 
     /// Следующие `frames` отсчётов звука; вход приходит кусками по `portion`. Сыгранное окупает ожидание.
@@ -192,6 +198,7 @@ impl Bench {
         let rate = f64::from(self.format.sample_rate);
         let sounded = Duration::from_secs_f64(frames as f64 / rate);
         self.listener.allowance.earn(sounded);
+        self.listener.convoy.depart();
         sound
     }
 

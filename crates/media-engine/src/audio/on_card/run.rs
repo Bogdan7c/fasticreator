@@ -90,7 +90,7 @@ impl TrackGraph {
         };
         let timing = measure(self, &played(self, format), format)?;
         let channels = format.channels.max(1);
-        let line = CardLine::new(self.graph(), card, timing, channels, gpu::Lane::Sound)?;
+        let line = CardLine::new(self.graph(), card, timing, channels)?;
         Ok(line.route(card))
     }
 }
@@ -272,7 +272,7 @@ impl GraphRun {
             standby.start_over();
         }
         if let Some(card) = &mut self.card {
-            card.start_over();
+            card.start_over(&self.listener.convoy);
         }
         self.plan_next();
     }
@@ -366,17 +366,34 @@ impl GraphRun {
         ready: &mut Vec<f32>,
     ) -> Result<(), GraphFailure> {
         self.entry.extend_from_slice(sound);
-        let ahead = match self.listener.urgency {
-            Urgency::File => self.settings().file.blocks_ahead,
-            Urgency::Live => self.settings().live.blocks_ahead,
-        };
+        let ahead = self.blocks_ahead();
         while self.entry.len() >= self.next_frames as usize * self.channels() {
             self.send()?;
-            while self.pending.len() > ahead as usize {
+            while self.pending.len() > ahead {
                 self.collect(ready)?;
             }
         }
         Ok(())
+    }
+
+    /// Сколько блоков отправлено вперёд ответа, которого ждут.
+    fn blocks_ahead(&self) -> usize {
+        let settings = self.settings();
+        let ahead = match self.listener.urgency {
+            Urgency::File => settings.file.blocks_ahead,
+            Urgency::Live => settings.live.blocks_ahead,
+        };
+        ahead as usize
+    }
+
+    /// Упёрся ли граф в общую отправку: следующему блоку нужен ответ на тот, что ещё не уехал.
+    pub(in crate::audio) fn needs_departure(&self) -> bool {
+        let oldest = self.pending.front();
+        let is_loading = |pending: &Pending| {
+            let card = self.card.as_ref();
+            card.is_some_and(|card| card.is_loading(pending.sending))
+        };
+        self.pending.len() >= self.blocks_ahead() && oldest.is_some_and(is_loading)
     }
 
     /// Выбирает длину следующего блока. Прогрев идёт крупными: их никто не ждёт.
@@ -392,7 +409,7 @@ impl GraphRun {
         self.next_frames = self.score.fitting_block(&self.timing, self.fed, wanted);
     }
 
-    /// Отправляет набравшийся блок.
+    /// Грузит набравшийся блок.
     fn send(&mut self) -> Result<(), GraphFailure> {
         let block = Block {
             first_frame: self.fed,
@@ -458,7 +475,7 @@ impl GraphRun {
         };
         let entry = &self.entry[..block.samples()];
         match self.listener.urgency {
-            Urgency::File => card.send_for_file(block, &self.score, entry),
+            Urgency::File => card.send_for_file(block, &self.score, entry, &self.listener.convoy),
             Urgency::Live => {
                 let is_idle = !self.pending.iter().any(|pending| pending.sending.is_sent());
                 let offer = Offer {
@@ -468,7 +485,7 @@ impl GraphRun {
                     is_warm_up,
                     history: is_idle.then_some(&self.history),
                 };
-                Ok(card.send_live(offer, &self.listener.allowance))
+                Ok(card.send_live(offer, &self.listener))
             }
         }
     }
@@ -538,13 +555,21 @@ impl GraphRun {
         before.resize(channels, 0.0);
         let is_heard = match self.listener.urgency {
             Urgency::File => {
-                card.take_for_file(block, pending.sending, &mut self.told)?;
+                card.take_for_file(
+                    block,
+                    pending.sending,
+                    &self.listener.convoy,
+                    &mut self.told,
+                )?;
                 true
             }
-            Urgency::Live => {
-                let allowance = &self.listener.allowance;
-                card.take_live(block, pending.sending, allowance, &mut self.told, before)
-            }
+            Urgency::Live => card.take_live(
+                block,
+                pending.sending,
+                &self.listener,
+                &mut self.told,
+                before,
+            ),
         };
         if is_heard && self.told.iter().all(|sample| sample.is_finite()) {
             return Ok(true);
@@ -622,6 +647,13 @@ impl GraphRun {
         }
         if clamped > 0 {
             self.show.graph().meter().clamped(block, clamped);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn refuse_next_block(&mut self) {
+        if let Some(card) = &mut self.card {
+            card.refuse_next_block();
         }
     }
 

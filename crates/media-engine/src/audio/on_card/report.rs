@@ -11,6 +11,8 @@ use trace::{Label, Level, Subsystem, Value};
 
 static BLOCK: Label = Label::new(Subsystem::Sound, Level::Telemetry, "sound.graph.block")
     .with_values(&["first_frame", "waited"]);
+static DEPARTED: Label = Label::new(Subsystem::Sound, Level::Telemetry, "sound.graph.departed")
+    .with_values(&["number", "blocks"]);
 static LATE: Label = Label::new(Subsystem::Sound, Level::Events, "sound.graph.late")
     .with_values(&["first_frame", "frames"]);
 static COVERED: Label = Label::new(Subsystem::Sound, Level::Events, "sound.graph.covered")
@@ -27,6 +29,7 @@ static TOO_LOUD: Label = Label::new(Subsystem::Sound, Level::Events, "sound.grap
 pub(super) fn declare_labels() {
     trace::declare(&[
         &BLOCK,
+        &DEPARTED,
         &LATE,
         &COVERED,
         &MISSED,
@@ -87,6 +90,14 @@ fn tell(label: &'static Label, block: &Block) {
     trace::event(label)
         .value(Value::audio_frames(block.first_frame))
         .value(Value::audio_frames(i64::from(block.frames)))
+        .send();
+}
+
+/// Ушла общая отправка: её номер в полосе и сколько блоков в ней едет.
+pub(super) fn departed(mark: gpu::Submission, blocks: usize) {
+    trace::event(&DEPARTED)
+        .value(Value::count(mark.number()))
+        .value(Value::count(blocks as u64))
         .send();
 }
 

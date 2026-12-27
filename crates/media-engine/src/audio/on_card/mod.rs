@@ -4,7 +4,8 @@
 //! | --- | --- |
 //! | `workshop`, `trial`, `failure` | Подготовка графа, проба чужого узла и понятные отказы |
 //! | `settings` | Размеры блоков, сроки и политика опоздания |
-//! | `places`, `slots`, `line` | Видеопамять, кольцо мест и отправка блока |
+//! | `places`, `slots`, `line` | Видеопамять, кольцо мест и запись блока |
+//! | `convoy` | Одна отправка на блоки всех графов |
 //! | `listener`, `allowance` | Кто ждёт звук и общий на всё сведение запас времени |
 //! | `card`, `standby` | Видеокарта в работе и процессорный эталон наготове |
 //! | `run`, `history` | Граф внутри микшера: нарезка на блоки, прогрев, смена плана |
@@ -15,6 +16,7 @@
 //! [`SoundWorkshop`], и на дорожку он попадает собранным: [`TrackGraph`].
 mod allowance;
 mod card;
+mod convoy;
 mod failure;
 mod history;
 mod line;
@@ -33,6 +35,8 @@ mod workshop;
 #[cfg(test)]
 mod tests;
 
+pub(super) use convoy::Departure;
+pub(crate) use convoy::Tidiness;
 pub use failure::{FaultReason, GraphFailure, NodeFault};
 pub use line::{PassRoute, SoundPlace, Store};
 pub(super) use listener::Listener;
