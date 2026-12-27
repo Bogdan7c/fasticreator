@@ -4,11 +4,12 @@
 //! копируется, режется и исчезает.
 use super::{KeyValue, KeyframeError, KeyframeTrack, Retime, settled};
 use crate::model::{
-    inherit::{Inherit, pick_each},
+    difference::{Detail, Property},
+    inherit::{Inherit, Way, pick, pick_each},
     lead::Lead,
     time::Time,
 };
-use property::Knob;
+use property::{Id, Knob};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Пустые дорожки не хранятся.
@@ -20,19 +21,34 @@ pub struct ParameterTracks<K: Ord, V = f32> {
 }
 
 impl<K: Ord + Copy, V: PartialEq> ParameterTracks<K, V> {
-    /// Ручки, у которых другие ключи или другая ведущая.
-    pub(in crate::model) fn changed_since(&self, before: &Self) -> BTreeSet<K> {
-        fn apart<K: Ord + Copy, T: PartialEq>(
-            one: &BTreeMap<K, T>,
-            other: &BTreeMap<K, T>,
-        ) -> Vec<K> {
-            let pairs = one.iter().chain(other);
-            let changed = pairs.filter(|(key, _)| one.get(key) != other.get(key));
-            changed.map(|(key, _)| *key).collect()
+    /// Кривые, у которых другие ключи или другая ведущая. `id` — имя ручки. Подробно названы сами ключи, если строение
+    /// кривой прежнее.
+    pub(in crate::model) fn curves_since(
+        &self,
+        before: &Self,
+        detail: Detail,
+        id: impl Fn(K) -> Id,
+    ) -> Vec<Property> {
+        let sides = [self, before];
+        let tracks = sides.into_iter().flat_map(|side| side.tracks.keys());
+        let leads = sides.into_iter().flat_map(|side| side.leads.keys());
+        let knobs: BTreeSet<K> = tracks.chain(leads).copied().collect();
+        let mut changed = Vec::new();
+        for knob in knobs {
+            let [now, was] = sides.map(|side| side.tracks.get(&knob));
+            let is_led_alike = self.leads.get(&knob) == before.leads.get(&knob);
+            if now == was && is_led_alike {
+                continue;
+            }
+            match (detail, now.zip(was)) {
+                (Detail::Writes, Some((now, was))) if is_led_alike && now.is_built_like(was) => {
+                    let moments = now.moments_since(was).into_iter();
+                    changed.extend(moments.map(|at| Property::Key("", id(knob), at)));
+                }
+                _ => changed.push(Property::Keys(id(knob))),
+            }
         }
-        let tracks = apart(&self.tracks, &before.tracks);
-        let leads = apart(&self.leads, &before.leads);
-        tracks.into_iter().chain(leads).collect()
+        changed
     }
 }
 
@@ -46,12 +62,31 @@ impl<K: Ord, V> Default for ParameterTracks<K, V> {
 }
 
 impl<K: Ord + Clone, V: Clone + PartialEq> Inherit for ParameterTracks<K, V> {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         Self {
-            tracks: pick_each(&self.tracks, &then.tracks, &now.tracks),
+            tracks: match way {
+                Way::Look => pick_each(&self.tracks, &then.tracks, &now.tracks),
+                Way::Edits => merge_tracks([&self.tracks, &then.tracks, &now.tracks]),
+            },
             leads: pick_each(&self.leads, &then.leads, &now.leads),
         }
     }
+}
+
+type Tracks<K, V> = BTreeMap<K, KeyframeTrack<V>>;
+
+/// Кривые двух правок: `[один, было, другой]`.
+fn merge_tracks<K: Ord + Clone, V: Clone + PartialEq>(sides: [&Tracks<K, V>; 3]) -> Tracks<K, V> {
+    let knobs: BTreeSet<&K> = sides.iter().flat_map(|tracks| tracks.keys()).collect();
+    let merged = knobs.into_iter().filter_map(|knob| {
+        let track = match sides.map(|tracks| tracks.get(knob)) {
+            [Some(own), Some(then), Some(now)] => Some(own.inherited(then, now, Way::Edits)),
+            // Кривую завёл или убрал один из двоих.
+            [own, then, now] => pick(&own, &then, &now).cloned(),
+        };
+        Some((knob.clone(), track?))
+    });
+    merged.collect()
 }
 
 impl<K: Ord + Copy, V: KeyValue> ParameterTracks<K, V> {

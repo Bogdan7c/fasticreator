@@ -1,4 +1,5 @@
 //! Смаз движения: сколько времени клип «снимают» на один кадр и кто это решает.
+use crate::model::inherit::inherits;
 use std::ops::RangeInclusive;
 
 /// Угол затвора в градусах: 360 — затвор открыт весь кадр, 180 — половину, как у кинокамеры.
@@ -66,6 +67,8 @@ pub struct MotionBlur {
     pub angle: ShutterAngle,
     pub samples: BlurSamples,
 }
+
+inherits!(MotionBlur { enabled, angle, samples; });
 
 impl Default for MotionBlur {
     fn default() -> Self {

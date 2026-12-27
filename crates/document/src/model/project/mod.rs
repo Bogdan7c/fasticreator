@@ -104,6 +104,7 @@ mod retime;
 mod ripple;
 mod ripple_start;
 // Что верно в документе всегда, кто бы его ни правил.
+mod merge;
 pub(crate) mod rules;
 // Разрез нескольких клипов в одной точке.
 mod bare;
@@ -172,6 +173,8 @@ pub use lay::{LaidArea, Laying};
 pub use magnetic_move::MagneticMove;
 pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
+use merge::merge_montage;
+pub use merge::{Dispute, Reason, Sides};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use occupied::{NewRow, OccupiedSpot, Settled, TakenSpot};
 pub use operations::GapPolicy;

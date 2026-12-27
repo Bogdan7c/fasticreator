@@ -1,7 +1,11 @@
 //! Дорожка ключей одной ручки и набор дорожек, который едет вместе со своим владельцем.
 use super::{KeyframeError, Repeat, curve::Easing};
-use crate::model::time::Time;
+use crate::model::{
+    inherit::{Inherit, Way, pick, pick_each},
+    time::Time,
+};
 use property::{Knob, KnobKind, KnobValue};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Значение, которое бывает у ключа: число или то, что хранит ручка эффекта.
 pub trait KeyValue: Clone + PartialEq {
@@ -156,6 +160,46 @@ pub struct KeyframeTrack<V = f32> {
     keys: Vec<Keyframe<V>>,
     /// Что идёт после последнего ключа. `None` — значение стоит.
     pub(super) repeat: Option<Repeat>,
+}
+
+/// Ключи двух правок одной кривой, по одному на момент: перенесённый ключ занимает и старое своё место, и новое. Кривую, у
+/// которой сменили строение, целиком берут у того, кто его сменил.
+impl<V: Clone + PartialEq> Inherit for KeyframeTrack<V> {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
+        let sides = [self, then, now];
+        let is_kept = sides.iter().all(|track| track.is_built_like(then));
+        if way == Way::Look || !is_kept {
+            return pick(self, then, now);
+        }
+        let [own, was, others] = sides.map(|track| -> BTreeMap<Time, &Keyframe<V>> {
+            track.keys.iter().map(|key| (key.at, key)).collect()
+        });
+        let keys = pick_each(&own, &was, &others);
+        Self {
+            keys: keys.into_values().cloned().collect(),
+            repeat: then.repeat,
+        }
+    }
+}
+
+impl<V: PartialEq> KeyframeTrack<V> {
+    /// Моменты, в которых ключ появился, ушёл или стал другим.
+    pub(super) fn moments_since(&self, before: &Self) -> BTreeSet<Time> {
+        let apart = |one: &Self, other: &Self| -> Vec<Time> {
+            let changed = one.keys.iter().filter(|key| !other.keys.contains(key));
+            changed.map(|key| key.at).collect()
+        };
+        let mut moments = apart(self, before);
+        moments.extend(apart(before, self));
+        moments.into_iter().collect()
+    }
+}
+
+impl<V> KeyframeTrack<V> {
+    /// То же ли у кривых строение: обе есть и дальше последнего ключа идут одинаково.
+    pub(super) fn is_built_like(&self, other: &Self) -> bool {
+        self.repeat == other.repeat && self.keys.is_empty() == other.keys.is_empty()
+    }
 }
 
 impl<V> Default for KeyframeTrack<V> {

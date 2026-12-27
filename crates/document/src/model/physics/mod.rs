@@ -22,7 +22,7 @@ use super::{
     mask::MaskVector,
     time::Time,
 };
-use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::inherit::{Inherit, Way, pick, pick_each};
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
@@ -382,10 +382,12 @@ pub struct Physics {
 }
 
 impl Inherit for Physics {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         Self {
             values: pick_each(&self.values, &then.values, &now.values),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
             named: pick(&self.named, &then.named, &now.named),
             grips: pick(&self.grips, &then.grips, &now.grips),
             sound: pick(&self.sound, &then.sound, &now.sound),
@@ -396,9 +398,9 @@ impl Inherit for Physics {
 
 /// Саму физику вид добавляет или убирает целиком, а ручки меняет по одной.
 impl Inherit for Option<Physics> {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         match (self, then, now) {
-            (Some(own), Some(then), Some(now)) => Some(own.inherited(then, now)),
+            (Some(own), Some(then), Some(now)) => Some(own.inherited(then, now, way)),
             _ => pick(self, then, now),
         }
     }

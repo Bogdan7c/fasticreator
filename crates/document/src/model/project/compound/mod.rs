@@ -44,6 +44,7 @@ mod stacking;
 mod stretch;
 mod swap;
 mod template;
+mod three_way;
 mod together;
 mod twins;
 mod unfold;

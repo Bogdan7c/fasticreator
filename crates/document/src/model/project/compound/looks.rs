@@ -4,16 +4,20 @@
 //! время клипов у всех видов общие.
 //!
 //! Какой вид правят, говорит место (`place.rs`), как и открытый монтаж: в файл он не идёт.
+mod merged;
+
 use super::{Clip, Compound, Project, SequenceId, Track};
 use crate::model::weight::{PartsApart, weighs};
 use crate::model::{
     difference::compares,
     ids::{ClipId, CompoundId, IdAllocator},
+    inherit::Way,
     knowledge::Knowledge,
     outside::{FaceKnob, OutsideValue},
     project::{ClipOpError, EditOutcome},
     time::Time,
 };
+pub(super) use merged::BaseClips;
 use property::{Choice, ChoiceOption, Id, Knob, KnobValue};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -306,7 +310,7 @@ impl Project {
                     if let (Some(then), Some(now)) = (then.get(id), now.get(id))
                         && then != now
                     {
-                        *own = own.inherited(then, now);
+                        *own = own.inherited(then, now, Way::Look);
                     }
                 }
                 look.drops_unknown(&base);

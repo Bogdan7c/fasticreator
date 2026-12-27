@@ -15,6 +15,7 @@ use crate::model::{
     pins::PinNumber,
     project::Place,
     simulation::ForceNumber,
+    time::Time,
 };
 use effect_catalog::KnobValues;
 use property::Id;
@@ -71,6 +72,18 @@ pub enum Property {
     /// То же у части клипа, названной первой: имена ручек у частиц, копий, фигуры и вида клипа повторяются.
     PartKnob(&'static str, Id),
     PartKeys(&'static str, Id),
+    /// Один ключ ручки, когда строение кривой прежнее. Часть клипа названа первой; у своих ручек она пустая. Так подробно
+    /// названы только записи: в отчёте о правке кривая — одно свойство.
+    Key(&'static str, Id, Time),
+}
+
+/// Насколько подробно называют перемены.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Detail {
+    /// Для отчёта о правке: вместе с последствиями, а кривая и титр — по одному свойству.
+    Report,
+    /// Для записей и споров: каждый ключ и каждая часть титра отдельно, а выведенного из остального здесь нет.
+    Writes,
 }
 
 impl Property {
@@ -78,9 +91,11 @@ impl Property {
     pub(crate) const fn knob(self) -> Option<Id> {
         match self {
             Self::Field(_) => None,
-            Self::Knob(id) | Self::Keys(id) | Self::PartKnob(_, id) | Self::PartKeys(_, id) => {
-                Some(id)
-            }
+            Self::Knob(id)
+            | Self::Keys(id)
+            | Self::PartKnob(_, id)
+            | Self::PartKeys(_, id)
+            | Self::Key(_, id, _) => Some(id),
         }
     }
 
@@ -89,7 +104,8 @@ impl Property {
         match self {
             Self::Knob(id) => Self::PartKnob(part, id),
             Self::Keys(id) => Self::PartKeys(part, id),
-            Self::Field(_) | Self::PartKnob(..) | Self::PartKeys(..) => self,
+            Self::Key(own, id, at) if own.is_empty() => Self::Key(part, id, at),
+            Self::Field(_) | Self::PartKnob(..) | Self::PartKeys(..) | Self::Key(..) => self,
         }
     }
 }
@@ -121,13 +137,14 @@ pub(crate) trait Compare {
 pub(crate) fn changed_knobs(
     [was, now]: [&KnobValues; 2],
     [was_keys, now_keys]: [&KnobKeyframes; 2],
+    detail: Detail,
 ) -> Vec<Property> {
     let known = was.keys().filter(|knob| !now.contains_key(knob));
     let turned = now.keys().chain(known);
     let turned = turned.filter(|knob| was.get(knob) != now.get(knob));
-    let keys = now_keys.changed_since(was_keys).into_iter();
+    let keys = now_keys.curves_since(was_keys, detail, |knob| knob);
     let turned = turned.map(|knob| Property::Knob(*knob));
-    turned.chain(keys.map(Property::Keys)).collect()
+    turned.chain(keys).collect()
 }
 
 /// Перечисляет все поля структуры: забытое новое поле не соберётся. После точки с запятой — поля, о которых

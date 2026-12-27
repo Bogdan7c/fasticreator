@@ -3,10 +3,13 @@
 //! Титр и физика клипа пока названы каждый одним полем: правки двух их ручек по списку не различить.
 use super::{Both, Found, Placed, by_number, own_changes};
 use crate::model::{
+    clip_style::{ClipStyle, StyleEdit},
     copies::{Copies, ZoneKnob, ZoneNumber},
     creative::{EffectInstance, EffectStack},
-    difference::{DocumentObject, ObjectChange, Property},
+    difference::{Detail, DocumentObject, ObjectChange, Property},
     ids::ClipId,
+    inherit::Way,
+    keyframe::StyleParameter,
     mask::{Mask, MaskStack},
     pins::{PinKnob, PinNumber, PinRecord, Pins},
     project::{
@@ -16,6 +19,7 @@ use crate::model::{
         place::Place,
     },
     simulation::{ForceKnob, ForceNumber, Simulation},
+    text::LETTERS,
 };
 use property::Id;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +76,28 @@ impl Mark for ForceNumber {
     }
 }
 
+/// Части титра, которые стали другими. Титр появился или пропал вместе с содержимым, и об этом скажет оно.
+fn text_parts([was, now]: Both<&Clip>) -> Vec<Property> {
+    let both = was.text_presentation().zip(now.text_presentation());
+    both.map_or_else(Vec::new, |(was, now)| now.parts_since(was))
+}
+
+/// Ближе этого, в точках проекта, место прежнее: середину титра после каждой правки считают заново, и последний знак у неё
+/// дрожит.
+const SAME_PLACE: f32 = 1e-3;
+
+/// Меняет ли правка одно округление.
+fn is_rounding(edit: &StyleEdit, was: &ClipStyle) -> bool {
+    match edit {
+        StyleEdit::Number(
+            parameter @ (StyleParameter::PositionX | StyleParameter::PositionY),
+            value,
+        ) => (*value as f32 - parameter.read(was)).abs() < SAME_PLACE,
+        StyleEdit::Pivot(pivot) => pivot.minus(was.pivot).length() < SAME_PLACE,
+        _ => false,
+    }
+}
+
 /// Имя части клипа, которую рисует фигура.
 const SHAPE: &str = "shape";
 
@@ -104,10 +130,17 @@ impl Found {
         if let [Some(was), Some(now)] = clips {
             let own: Both<Option<&parts::Clip>> = [Some(was), Some(now)];
             changed.extend(own_changes(own));
-            let look = now.style.edits_since(&was.style);
+            if self.detail == Detail::Writes {
+                changed.retain(|one| *one != Property::Field("text_presentation"));
+                changed.extend(text_parts([was, now]));
+            }
+            let mut look = now.style.edits_since(&was.style);
+            if self.detail == Detail::Writes {
+                look.retain(|edit| !is_rounding(edit, &was.style));
+            }
             changed.extend(look.iter().map(|edit| edit.property()));
-            changed.extend(now.keyframes.changed_since(&was.keyframes));
-            for (format, own) in now.frames.changed_since(&was.frames) {
+            changed.extend(now.keyframes.changed_since(&was.keyframes, self.detail));
+            for (format, own) in now.frames.changed_since(&was.frames, self.detail) {
                 let place = Place {
                     format: Some(format),
                     ..place
@@ -138,7 +171,7 @@ impl Found {
             DocumentObject::Mask,
         );
         let [was, now] = lists.map(|list| list.iter().map(Mask::id));
-        !was.eq(now)
+        self.is_other_list(now, was)
     }
 
     /// Эффекты одного списка вместе с их масками. Папки — часть самого списка.
@@ -156,26 +189,39 @@ impl Found {
                 let masks = [was, now].map(|one| one.map(EffectInstance::masks));
                 let masks = found.masks(place, masks);
                 let own = was.zip(now);
-                let own = own.map_or_else(Vec::new, |(was, now)| now.all_changes_since(was));
+                let own = own.map_or_else(Vec::new, |(was, now)| {
+                    now.all_changes_since(was, found.detail)
+                });
                 let masks = masks.then_some(Property::Field("masks"));
                 own.into_iter().chain(masks).collect()
             },
         );
         let folders = stacks.map(|stack| stack.map(EffectStack::folders).unwrap_or_default());
         let [was, now] = lists.map(|list| list.iter().map(EffectInstance::id));
-        let is_other = !was.eq(now) || folders[0] != folders[1];
+        let is_other = self.is_other_list(now, was) || folders[0] != folders[1];
         is_other.then_some(Property::Field("effects"))
+    }
+
+    /// Подпись вещи для сравнения. Записью она не считается: «Pin 2» программа назвала сама.
+    const fn told_label(&self, label: u64) -> u64 {
+        match self.detail {
+            Detail::Report => label,
+            Detail::Writes => 0,
+        }
     }
 
     fn pins(&mut self, place: Place, clip: ClipId, clips: Both<Option<&Clip>>) -> Vec<Property> {
         let pins = clips.map(|clip| clip.map(|clip| &clip.pins));
         let marks = pins.map(|pins| {
             let records = pins.into_iter().flat_map(Pins::records);
-            let numbered = records.map(|pin: PinRecord| (pin.number, pin));
+            let numbered = records.map(|pin: PinRecord| {
+                let label = self.told_label(pin.label);
+                (pin.number, PinRecord { label, ..pin })
+            });
             numbered.collect()
         });
         let knobs = match pins {
-            [Some(was), Some(now)] => now.changed_knobs_since(was),
+            [Some(was), Some(now)] => now.changed_knobs_since(was, self.detail),
             _ => Vec::new(),
         };
         self.marks::<PinNumber, _>(place, clip, marks, knobs)
@@ -185,10 +231,11 @@ impl Found {
         let copies = clips.map(|clip| clip.and_then(|clip| clip.copies.as_ref()));
         let zones = copies.map(|copies| {
             let zones = copies.into_iter().flat_map(Copies::labelled_zones);
+            let zones = zones.map(|(zone, label)| (zone, self.told_label(label)));
             zones.collect()
         });
         let knobs = match copies {
-            [Some(was), Some(now)] => now.all_changes_since(was),
+            [Some(was), Some(now)] => now.all_changes_since(was, self.detail),
             [None, None] => Vec::new(),
             [None, Some(_)] | [Some(_), None] => vec![Property::Field("copies")],
         };
@@ -202,10 +249,17 @@ impl Found {
             [
                 Some(ClipContent::Simulation(was)),
                 Some(ClipContent::Simulation(now)),
-            ] => now.all_changes_since(was),
+            ] => now.all_changes_since(was, self.detail),
             [Some(ClipContent::Shape(was)), Some(ClipContent::Shape(now))] => {
-                let changed = now.all_changes_since(was).into_iter();
+                let changed = now.all_changes_since(was, self.detail).into_iter();
                 return changed.map(|one| one.of_part(SHAPE)).collect();
+            }
+            [
+                Some(ClipContent::Text { text: was }),
+                Some(ClipContent::Text { text: now }),
+            ] if self.detail == Detail::Writes => {
+                let letters = (was != now).then_some(Property::Field(LETTERS));
+                letters.into_iter().collect()
             }
             [Some(was), Some(now)] if was != now => vec![Property::Field("content")],
             _ => Vec::new(),
@@ -216,6 +270,7 @@ impl Found {
                 _ => None,
             };
             let forces = particles.into_iter().flat_map(Simulation::labelled_forces);
+            let forces = forces.map(|(force, label)| (force, self.told_label(label)));
             forces.collect()
         });
         self.marks::<ForceNumber, _>(place, clip, forces, changed)
@@ -244,11 +299,54 @@ impl Found {
             };
             self.note(place, number.object(clip), change);
         }
-        let list = !marks[0].keys().eq(marks[1].keys());
+        // Каждая такая вещь — объект, и лежат они по номерам: записывать сам список незачем.
+        let is_told = self.detail == Detail::Report;
+        let list = is_told && !marks[0].keys().eq(marks[1].keys());
         let own = changed.iter().filter(|one| owner(one).is_none());
         let own = own.map(|one| one.of_part(N::PART));
         let list = list.then_some(Property::Field(N::LIST));
         own.chain(list).collect()
+    }
+
+    /// Что у вида `place` стало своим или перестало им быть. Чего вид не трогал, то идёт к нему от основы, и перемена основы
+    /// записью в виде не считается: прежний вид сперва ставят на новую основу и сверяют уже с ним.
+    pub(super) fn own_look_clips(
+        &mut self,
+        place: Place,
+        montages: Both<Option<MontageView<'_>>>,
+        looks: Both<Option<&Look>>,
+    ) {
+        let own = looks.map(|look| -> BTreeMap<ClipId, &Clip> {
+            let clips = look.into_iter().flat_map(Look::clips);
+            clips.map(|clip| (clip.id(), clip)).collect()
+        });
+        let ids: BTreeSet<ClipId> = own.iter().flat_map(BTreeMap::keys).copied().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let [then, now] = montages.map(|montage| -> BTreeMap<ClipId, &Clip> {
+            let clips = montage.into_iter().flat_map(|montage| montage.clips());
+            let clips = clips.filter(|clip| ids.contains(&clip.id()));
+            clips.map(|clip| (clip.id(), clip)).collect()
+        });
+        for id in ids {
+            let Some(base) = now.get(&id) else {
+                // Клип ушёл из самой графики, и об этом уже сказано.
+                continue;
+            };
+            let was = own[0].get(&id).zip(then.get(&id));
+            let was = was.map_or_else(
+                || (*base).clone(),
+                |(was, then)| was.inherited(then, base, Way::Look),
+            );
+            let is = own[1].get(&id).unwrap_or(base);
+            let object = DocumentObject::Clip(id);
+            let depth = self.holders.len();
+            self.holders.push(object);
+            let changed = self.clip(place, [Some(&was), Some(is)]);
+            self.holders.truncate(depth);
+            self.note(place, object, ObjectChange::Changed(changed));
+        }
     }
 
     /// Клипы, у которых в виде `place` есть своё. Без своего клип в виде такой же, как в основе, поэтому с ней его и

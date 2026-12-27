@@ -2,13 +2,28 @@
 //!
 //! Чего вид не трогал, то он берёт из новой основы, а своё оставляет. Так правка основной плашки доходит до
 //! светлой, и светлая остаётся светлой.
+mod listed;
+
+pub(crate) use listed::{is_reordered, merge_listed, merged_order};
 use std::collections::BTreeMap;
+
+/// Чьи состояния сходятся.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// Вид графики берёт у основы то, чего не менял сам. Кривая ручки у него или целиком своя, или целиком основы: иначе ключ,
+    /// поставленный в основе, перегнул бы движение, которое виду подобрали отдельно.
+    Look,
+    /// Две правки, начатые от одного документа. Каждая тронула своё, поэтому и ключи одной кривой сходятся по одному. О том,
+    /// что тронули обе, известно до слияния: таких правок сюда не приносят.
+    Edits,
+}
 
 /// Значение, которое умеет сливаться по частям.
 pub(crate) trait Inherit: Sized {
-    /// `self` — каким это было у вида, `then` — у основы в то же время, `now` — у основы сейчас.
+    /// `self` — каким это стало у одного, `then` — каким было у обоих, `now` — каким стало у другого. У вида графики это он
+    /// сам, прежняя основа и новая.
     #[must_use]
-    fn inherited(&self, then: &Self, now: &Self) -> Self;
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self;
 }
 
 /// Значение целиком: своё, если вид его менял.
@@ -67,13 +82,20 @@ where
 macro_rules! inherits {
     ($type:ty { $($field:ident),* $(,)? ; $($deep:ident),* $(,)? }) => {
         impl $crate::model::inherit::Inherit for $type {
-            fn inherited(&self, then: &Self, now: &Self) -> Self {
+            fn inherited(
+                &self,
+                then: &Self,
+                now: &Self,
+                way: $crate::model::inherit::Way,
+            ) -> Self {
+                // Структура может вся состоять из полей, которые берутся целиком.
+                let _ = way;
                 Self {
                     $($field: $crate::model::inherit::pick(
                         &self.$field, &then.$field, &now.$field,
                     ),)*
                     $($deep: $crate::model::inherit::Inherit::inherited(
-                        &self.$deep, &then.$deep, &now.$deep,
+                        &self.$deep, &then.$deep, &now.$deep, way,
                     ),)*
                 }
             }

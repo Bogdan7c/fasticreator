@@ -1,9 +1,11 @@
 //! Правила одного монтажа: места клипов, материал, ключи, связи, переходы и маркеры.
 use super::{Breaches, Rule};
 use crate::model::{
+    copies::MOST_ZONES,
     difference::DocumentObject,
     ids::{ClipId, TrackId},
     media::MediaSource,
+    pins::MOST_PINS,
     project::{
         Clip, ClipContent, Compound, Project, SequenceId, Track,
         compound::{Look, MontageView},
@@ -11,6 +13,7 @@ use crate::model::{
         placement::main_track_of,
         writing::Earlier,
     },
+    simulation::MOST_FORCES,
     time::Time,
 };
 use std::collections::{HashMap, HashSet};
@@ -58,6 +61,9 @@ impl Project {
         for (sequence, track, was) in self.tracks_apart(earlier) {
             let place = Place::of(sequence);
             check_order(place, track, found);
+            let object = DocumentObject::Track(track.id());
+            let is_torn = !track.effects().has_whole_folders();
+            found.note_if(is_torn, Rule::FolderTorn, place, object);
             for clip in Self::clips_apart(track, was) {
                 self.check_clip(place, clip, found);
                 let seating = self.seating_of(clip);
@@ -96,6 +102,8 @@ impl Project {
         note(clip.validate_animation().is_err(), Rule::KeyOutsideClip);
         note(!clip.style().is_finite(), Rule::NotANumber);
         note(!clip.has_suitable_motions(), Rule::MotionUnsuited);
+        note(!clip.effects().has_whole_folders(), Rule::FolderTorn);
+        note(has_too_many_marks(clip), Rule::TooManyMarks);
         if let Some(rule) = self.material_breach(clip) {
             note(true, rule);
         }
@@ -130,6 +138,11 @@ impl Project {
     fn check_changed_sources(&self, earlier: &Self, found: &mut Breaches) {
         if self.media.is_same(&earlier.media) {
             return;
+        }
+        for source in self.media_sources() {
+            let object = DocumentObject::Media(source.id());
+            let is_torn = !source.corrections().has_whole_folders();
+            found.note_if(is_torn, Rule::FolderTorn, Place::MAIN, object);
         }
         let same = |source: &MediaSource| {
             let now = self.media_source(source.id());
@@ -200,6 +213,12 @@ impl Project {
             .flat_map(|montage| montage.clips())
             .map(|clip| (clip.id(), clip))
             .collect();
+        // Один вид — это сама основа, и списка у неё нет, а первый в списке своего не помнит.
+        let is_alone = compound.looks().len() == 1;
+        let mut own = compound.looks().first().into_iter().flat_map(Look::clips);
+        let object = DocumentObject::Compound(compound.id());
+        let is_astray = is_alone || own.next().is_some();
+        found.note_if(is_astray, Rule::LookAstray, place, object);
         for look in compound.looks() {
             let place = Place {
                 look: Some(look.id()),
@@ -241,6 +260,17 @@ impl Project {
             }
         }
     }
+}
+
+/// Больше ли на клипе булавок, зон или сил, чем бывает: из файла лишние не возвращаются.
+fn has_too_many_marks(clip: &Clip) -> bool {
+    let forces = match clip.content() {
+        ClipContent::Simulation(particles) => particles.forces().count(),
+        _ => 0,
+    };
+    let zones = clip.copies().map_or(0, |copies| copies.zones().count());
+    let pins = clip.pins().map_or(0, |pins| pins.numbers().count());
+    pins > MOST_PINS || zones > MOST_ZONES || forces > MOST_FORCES
 }
 
 fn overlap(one: &Clip, other: &Clip) -> bool {

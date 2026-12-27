@@ -5,7 +5,7 @@ use property::{Id, Knob, KnobValue, description, holds};
 use std::sync::LazyLock;
 
 /// Больше зон видеокарта за раз не считает: каждая копия спрашивает каждую. Это предел работы, а не вкуса.
-pub(super) const MOST_ZONES: usize = 16;
+pub const MOST_ZONES: usize = 16;
 
 /// Начало имени ручки в файле проекта. Менять нельзя: старые ключи потеряли бы свою зону.
 const PREFIX: &str = "zone-";

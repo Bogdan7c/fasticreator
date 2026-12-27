@@ -54,6 +54,8 @@ const fn rule_text(rule: Rule) -> &'static str {
         Rule::CompoundInItself => clip_error_text(ClipOpError::CompoundIntoItself),
         Rule::CompoundEmpty => clip_error_text(ClipOpError::CompoundNotFound),
         Rule::LookAstray => clip_error_text(ClipOpError::LookNotFound),
+        Rule::FolderTorn => "A folder of effects would be torn apart.",
+        Rule::TooManyMarks => "A clip would hold more pins, zones or forces than it can.",
         Rule::NotANumber | Rule::ClipsOutOfOrder | Rule::NumberTwice | Rule::NumberNotIssued => {
             "This edit would damage the project, so nothing was changed."
         }

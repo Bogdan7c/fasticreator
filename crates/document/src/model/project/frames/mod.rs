@@ -15,6 +15,7 @@ use crate::model::{
     difference::{Property, compares},
     frame_place::{Fit, PlacePart},
     ids::ClipId,
+    inherit::{merge_listed, pick},
     settings::FrameSize,
 };
 use property::Id;
@@ -135,6 +136,15 @@ impl Formats {
         let zone = (*main_zone != before.main_zone).then_some("main_zone");
         let changed = list.then_some("formats").into_iter().chain(zone);
         changed.map(Property::Field).collect()
+    }
+
+    /// Форматы двух правок: `[один, было, другой]`.
+    pub(in crate::model::project) fn merged([own, was, now]: [&Self; 3]) -> Self {
+        let lists = [own, was, now].map(|formats| formats.list.as_slice());
+        Self {
+            main_zone: pick(&own.main_zone, &was.main_zone, &now.main_zone),
+            list: merge_listed(lists, FrameFormat::id, pick),
+        }
     }
 
     pub(super) fn weight(&self) -> usize {

@@ -5,6 +5,7 @@
 // Импортируем устойчивый идентификатор маркера.
 use crate::model::difference::compares;
 use crate::model::ids::MarkerId;
+use crate::model::inherit::inherits;
 use crate::model::weight::weighs;
 // Импортируем точное время: позиция маркера — время документа, а не координата экрана.
 use crate::model::time::Time;
@@ -38,6 +39,7 @@ pub struct Marker {
 }
 
 compares!(Marker { at, name; id });
+inherits!(Marker { id, at, name; });
 
 // Реализация создания и чтения маркера.
 impl Marker {

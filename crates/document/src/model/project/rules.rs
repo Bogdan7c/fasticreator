@@ -38,6 +38,10 @@ pub enum Rule {
     NotANumber,
     /// Движение клипу не подходит.
     MotionUnsuited,
+    /// Папка эффектов разорвана чужим эффектом или осталась пустой.
+    FolderTorn,
+    /// Булавок, зон или сил на клипе больше, чем бывает: лишние из файла не вернутся.
+    TooManyMarks,
     /// Двое из одной связи лежат на одной дорожке.
     LinkOnOneTrack,
     /// Клип держится за другой, которого рядом нет.
@@ -77,6 +81,8 @@ impl Rule {
             Self::KeyOutsideClip => "clip.key_outside",
             Self::NotANumber => "clip.not_a_number",
             Self::MotionUnsuited => "clip.motion_unsuited",
+            Self::FolderTorn => "effects.folder_torn",
+            Self::TooManyMarks => "clip.too_many_marks",
             Self::LinkOnOneTrack => "link.on_one_track",
             Self::TieLost => "clip.tie_lost",
             Self::TieCircle => "clip.tie_circle",
@@ -238,19 +244,27 @@ impl Project {
                 if kept == clip {
                     continue;
                 }
-                let object = DocumentObject::Clip(clip.id());
+                let held = clip.holds_on_to();
                 let is_untied = kept.leans_on_others() != clip.leans_on_others()
                     || kept.belonging != clip.belonging
                     || kept.beside != clip.beside
                     || kept.matte != clip.matte;
                 let rule = match is_untied {
-                    true if clip.holds_all_of(&montage) => Rule::TieCircle,
+                    // Все на месте, а связь всё равно пришлось бы снять: она идёт по кругу.
+                    true if held.iter().all(|clip| self.has_clip_in(sequence, *clip)) => {
+                        Rule::TieCircle
+                    }
                     true => Rule::TieLost,
                     false => Rule::ObjectLost,
                 };
-                found.note(rule, place, [object]);
+                let clips = std::iter::once(clip.id()).chain(held);
+                found.note(rule, place, clips.map(DocumentObject::Clip));
             }
         }
+    }
+
+    fn has_clip_in(&self, sequence: SequenceId, clip: ClipId) -> bool {
+        self.clip_in(sequence, clip).is_some()
     }
 
     /// Пары клипов одной дорожки, которые теперь стоят друг на друге, а в `before` не стояли. На слоях это законно: там

@@ -7,6 +7,7 @@ pub use edits::SettingsEdit;
 
 // Импортируем причину отказа модели: настройки тоже валидируются.
 use crate::model::error::ModelError;
+use crate::model::inherit::inherits;
 use crate::model::motion_blur::MotionBlur;
 use crate::model::sound_mix::Volume;
 // Импортируем точную дробь для частоты кадров.
@@ -392,6 +393,12 @@ pub struct ProjectSettings {
     keep_ends: KeepEnds,
     motion_blur: MotionBlur,
 }
+
+inherits!(ProjectSettings {
+    frame_size, material_frame, frame_rate, keep_ends;
+    audio, motion_blur
+});
+inherits!(AudioSettings { sample_rate_hz, channels, master, ceiling; });
 
 // Настройки по умолчанию: 1920×1080, 30 кадров в секунду, 48 кГц стерео.
 impl Default for ProjectSettings {

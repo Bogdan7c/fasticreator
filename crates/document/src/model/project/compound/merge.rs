@@ -2,31 +2,38 @@
 use super::{Clip, ClipContent};
 use crate::model::project::parts;
 use crate::model::{
-    inherit::{Inherit, pick},
+    inherit::{Inherit, Way, pick},
     keyframe::KeyframeParameter,
 };
 
 impl Clip {
     /// То же место на таймлайне и тот же отрезок материала: это у всех видов общее.
     pub(super) fn stands_like(&self, other: &Self) -> bool {
-        let is_same_source = match (&self.content, &other.content) {
+        self.has_same_material(other) && self.is_placed_like(other)
+    }
+
+    /// Одно и то же ли оба показывают: тот же файл, та же графика или свой рисунок того же вида.
+    pub(in crate::model::project) fn has_same_material(&self, other: &Self) -> bool {
+        match (&self.content, &other.content) {
             (ClipContent::Media(own), ClipContent::Media(others)) => own == others,
             (ClipContent::Compound(own), ClipContent::Compound(others)) => own == others,
             (own, others) => std::mem::discriminant(own) == std::mem::discriminant(others),
-        };
-        is_same_source && self.is_placed_like(other)
+        }
     }
 
     /// Нечего ли менять в [`Self::stand_like`].
     pub(in crate::model::project) fn is_placed_like(&self, base: &Self) -> bool {
-        self.id == base.id
-            && self.stream == base.stream
+        self.id == base.id && self.link == base.link && self.stands_where(base)
+    }
+
+    /// Тот же ли это отрезок таймлайна с тем же материалом под ним.
+    fn stands_where(&self, base: &Self) -> bool {
+        self.stream == base.stream
             && self.timeline == base.timeline
             && self.source_start == base.source_start
             && self.speed == base.speed
             && self.motion == base.motion
             && self.content_length == base.content_length
-            && self.link == base.link
     }
 
     /// Ставит клип туда, где стоит `base`.
@@ -41,71 +48,87 @@ impl Clip {
         self.link = base.link;
     }
 
-    /// Этот клип вида после правки основы. `then` — основа до неё, `now` — после.
-    pub(super) fn inherited(&self, then: &Self, now: &Self) -> Self {
+    /// Этот клип после чужой правки: `then` — каким он был до неё, `now` — каким стал. У вида графики чужая правка — это
+    /// правка основы, и место на таймлайне всегда берут у неё.
+    pub(in crate::model::project) fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         let words = |clip: &Self| match &clip.content {
             ClipContent::Text { text } => Some(text.clone()),
             _ => None,
         };
         let content = match (&self.content, &then.content, &now.content) {
             (ClipContent::Shape(own), ClipContent::Shape(then), ClipContent::Shape(now)) => {
-                ClipContent::Shape(Box::new(own.inherited(then, now)))
+                ClipContent::Shape(Box::new(own.inherited(then, now, way)))
             }
             (
                 ClipContent::Simulation(own),
                 ClipContent::Simulation(then),
                 ClipContent::Simulation(now),
-            ) => ClipContent::Simulation(Box::new(own.inherited(then, now))),
+            ) => ClipContent::Simulation(Box::new(own.inherited(then, now, way))),
             (own, then, now) => pick(own, then, now),
         };
         let presentations = [self, then, now].map(|clip| clip.text_presentation.as_deref());
         let text_presentation = match presentations {
             [Some(own), Some(before), Some(after)] => {
                 let is_same_text = words(self) == words(then);
-                Some(Box::new(own.inherited(before, after, is_same_text)))
+                Some(Box::new(own.inherited(before, after, is_same_text, way)))
             }
-            _ => now.text_presentation.clone(),
+            _ if way == Way::Look => now.text_presentation.clone(),
+            _ => pick(
+                &self.text_presentation,
+                &then.text_presentation,
+                &now.text_presentation,
+            ),
         };
+        let is_moved = way == Way::Edits && !self.stands_where(then);
+        // Место — одно целое: дорожка, края, начало материала и скорость не сходятся по частям.
+        let placed = if is_moved { self } else { now };
         // Перечислены все поля: забытое новое поле не соберётся.
         parts::Clip {
             id: now.id,
             name: pick(&self.name, &then.name, &now.name),
             content,
             text_presentation,
-            stream: now.stream,
-            timeline: now.timeline,
-            source_start: now.source_start,
-            speed: now.speed.clone(),
+            stream: placed.stream,
+            timeline: placed.timeline,
+            source_start: placed.source_start,
+            speed: placed.speed.clone(),
             speed_rendering: pick(
                 &self.speed_rendering,
                 &then.speed_rendering,
                 &now.speed_rendering,
             ),
-            motion: now.motion,
+            motion: placed.motion,
             enabled: pick(&self.enabled, &then.enabled, &now.enabled),
             fades: pick(&self.fades, &then.fades, &now.fades),
-            motions: self.motions.inherited(&then.motions, &now.motions),
+            motions: self.motions.inherited(&then.motions, &now.motions, way),
             ends: pick(&self.ends, &then.ends, &now.ends),
             blur: pick(&self.blur, &then.blur, &now.blur),
             voice_care: pick(&self.voice_care, &then.voice_care, &now.voice_care),
-            style: self.style.inherited(&then.style, &now.style),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
-            effects: self.effects.inherited(&then.effects, &now.effects),
-            masks: self.masks.inherited(&then.masks, &now.masks),
-            silhouette: self.silhouette.inherited(&then.silhouette, &now.silhouette),
+            style: self.style.inherited(&then.style, &now.style, way),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
+            effects: self.effects.inherited(&then.effects, &now.effects, way),
+            masks: self.masks.inherited(&then.masks, &now.masks, way),
+            silhouette: self
+                .silhouette
+                .inherited(&then.silhouette, &now.silhouette, way),
             follow: pick(&self.follow, &then.follow, &now.follow),
             belonging: pick(&self.belonging, &then.belonging, &now.belonging),
             beside: pick(&self.beside, &then.beside, &now.beside),
             matte: pick(&self.matte, &then.matte, &now.matte),
-            pins: self.pins.inherited(&then.pins, &now.pins),
-            copies: self.copies.inherited(&then.copies, &now.copies),
-            physics: self.physics.inherited(&then.physics, &now.physics),
-            repaint: self.repaint.inherited(&then.repaint, &now.repaint),
-            outside: self.outside.inherited(&then.outside, &now.outside),
-            content_length: now.content_length,
-            frames: pick(&self.frames, &then.frames, &now.frames),
+            pins: self.pins.inherited(&then.pins, &now.pins, way),
+            copies: self.copies.inherited(&then.copies, &now.copies, way),
+            physics: self.physics.inherited(&then.physics, &now.physics, way),
+            repaint: self.repaint.inherited(&then.repaint, &now.repaint, way),
+            outside: self.outside.inherited(&then.outside, &now.outside, way),
+            content_length: placed.content_length,
+            frames: self.frames.inherited(&then.frames, &now.frames, way),
             steadiness: pick(&self.steadiness, &then.steadiness, &now.steadiness),
-            link: now.link,
+            link: match way {
+                Way::Look => now.link,
+                Way::Edits => pick(&self.link, &then.link, &now.link),
+            },
         }
         .into()
     }

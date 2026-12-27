@@ -4,7 +4,9 @@
 
 // Импортируем причину отказа модели: источник тоже валидируется.
 use crate::model::creative::EffectStack;
+use crate::model::difference::{Compare, Property};
 use crate::model::error::ModelError;
+use crate::model::inherit::{Inherit, Way, merge_listed, pick};
 // Импортируем устойчивые идентификаторы: реестр адресует источники, а план удаления — клипы.
 use crate::model::ids::{ClipId, MediaId};
 // Импортируем размер видеокадра: library thumbnail берёт пропорции из источника, не из проекта.
@@ -568,6 +570,32 @@ impl MediaLibrary {
             }
         }
         self.sources.rejoin(&before.sources);
+    }
+
+    /// Файлы двух правок. Имя и общие правки файла меняют порознь, а остальное приходит от разбора вместе с самим файлом.
+    pub(crate) fn merged(&self, then: &Self, now: &Self) -> Self {
+        if self.is_same(then) {
+            return now.clone();
+        }
+        let lists = [self, then, now].map(|library| library.sources.as_slice());
+        let merge = |own: &MediaSource, was: &MediaSource, now: &MediaSource| {
+            let own_part = |property: &Property| matches!(property, Property::Field(field) if *field != "name");
+            let is_relinked = own.changed_since(was).iter().any(own_part);
+            let mut merged = if is_relinked { own } else { now }.clone();
+            let name = pick(&own.name, &was.name, &now.name);
+            let corrections =
+                own.corrections
+                    .inherited(&was.corrections, &now.corrections, Way::Edits);
+            if merged.name != name || merged.corrections != corrections {
+                merged.name = name;
+                merged.corrections = corrections;
+            }
+            merged
+        };
+        Self {
+            sources: merge_listed(lists, MediaSource::id, merge).into(),
+            content_revisions: self.content_revisions.clone(),
+        }
     }
 
     pub(crate) fn sources_mut(&mut self) -> impl Iterator<Item = &mut MediaSource> {

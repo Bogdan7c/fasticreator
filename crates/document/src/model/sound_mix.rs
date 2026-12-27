@@ -2,6 +2,7 @@
 //!
 //! Значения целые, как и время: два одинаковых положения ползунка всегда равны друг другу.
 
+use super::inherit::inherits;
 use super::sound_care::{Ducking, RoleChoice};
 
 /// Сколько делений в одном децибеле.
@@ -119,7 +120,30 @@ pub struct TrackMix {
     pub ducking: Ducking,
 }
 
+inherits!(TrackMix { volume, balance, solo, role, ducking; });
+
 impl TrackMix {
+    /// Поля, которые стали другими. Каждое крутят отдельно, поэтому и названы они порознь.
+    pub(crate) fn fields_since(&self, before: &Self) -> impl Iterator<Item = &'static str> + use<> {
+        // Перечислены все поля: забытое новое поле не соберётся.
+        let Self {
+            volume,
+            balance,
+            solo,
+            role,
+            ducking,
+        } = self;
+        let fields = [
+            (*volume != before.volume, "mix.volume"),
+            (*balance != before.balance, "mix.balance"),
+            (*solo != before.solo, "mix.solo"),
+            (*role != before.role, "mix.role"),
+            (*ducking != before.ducking, "mix.ducking"),
+        ];
+        let changed = fields.into_iter().filter(|(is_other, _)| *is_other);
+        changed.map(|(_, field)| field)
+    }
+
     /// Дорожка, чей звук идёт дальше через дорожку `outer`: каналы умножаются по отдельности,
     /// поэтому сдвиги нельзя просто сложить. Громкость прижимается к краю шкалы.
     pub fn through(self, outer: Self) -> Self {

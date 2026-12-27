@@ -70,6 +70,12 @@ impl TextParameter {
         self.described().key()
     }
 
+    /// Ручка с таким постоянным именем.
+    pub(crate) fn from_id(id: property::Id) -> Option<Self> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|parameter| parameter.described().knob().id() == id)
+    }
+
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL
             .into_iter()

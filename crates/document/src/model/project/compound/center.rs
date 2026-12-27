@@ -7,13 +7,17 @@ use crate::model::{
     ids::{ClipId, CompoundId},
     knowledge::Knowledge,
     mask::MaskVector,
-    project::{EditOutcome, writing::Earlier},
+    project::{EditOutcome, Place, writing::Earlier},
     ruler,
     time::Time,
 };
 
 /// Ближе этого, в точках проекта, точка стоит в середине.
 const IN_THE_MIDDLE: f32 = 0.5;
+
+/// На столько, в точках проекта, середина дрожит от одного округления: буквы меряют заново после каждой правки. Двигать из-за
+/// этого точку вращения — значит записать перемену, которой никто не делал.
+const TREMOR: f32 = 1e-3;
 
 impl Project {
     /// `before` — документ до правки. На экране при этом ничего не сдвигается.
@@ -47,6 +51,35 @@ impl Project {
             outcome = EditOutcome::Changed;
         }
         outcome
+    }
+
+    /// То же для слияния, где правили сразу во многих местах: и основы, и каждый вид, который поменялся с `base`. `side` — одна
+    /// из двух правок: чью середину держали в ней, та и остаётся серединой.
+    pub(in crate::model::project) fn keep_merged_centers(
+        &mut self,
+        side: &Self,
+        base: &Self,
+        knowledge: &Knowledge,
+    ) {
+        self.keep_centered(side, knowledge);
+        let looks = side.compounds().iter().flat_map(|compound| {
+            let was = base.compound(compound.id());
+            let own = compound.looks().iter().skip(1);
+            let changed =
+                own.filter(move |look| was.and_then(|was| was.own_look(look.id())) != Some(look));
+            changed.map(|look| Place {
+                look: Some(look.id()),
+                ..Place::of(SequenceId::Compound(compound.id()))
+            })
+        });
+        for place in looks.collect::<Vec<Place>>() {
+            let mut side = side.clone();
+            // Вид, который другой тем временем убрал, центрировать незачем.
+            if self.stand_at(place).is_ok() && side.stand_at(place).is_ok() {
+                self.keep_look_centered(&side, knowledge);
+            }
+            self.stand_back();
+        }
     }
 
     /// То же в открытом виде графики: середины там свои.
@@ -102,7 +135,7 @@ impl Project {
                 let was = before.middle_of(then.tracks(), old, knowledge)?;
                 let is = self.middle_of(now.tracks(), clip, knowledge)?;
                 let is_centered = pivot.minus(was).length() < IN_THE_MIDDLE;
-                (is_centered && is.minus(was).length() > f32::EPSILON).then_some((clip.id(), is))
+                (is_centered && is.minus(was).length() > TREMOR).then_some((clip.id(), is))
             })
             .collect()
     }

@@ -5,18 +5,24 @@ use super::*;
 use crate::model::{
     belonging::{Belonging, Stance},
     clip_style::ClipStyle,
-    creative::{Joint, Transition},
-    ids::{CompoundId, IdAllocator, LinkGroupId, MarkerId, ObjectId, TransitionId},
-    keyframe::StyleParameter,
+    creative::{EffectFolder, EffectInstance, EffectStack, FolderOrder, Joint, Transition},
+    effect_name::EffectName,
+    ids::{
+        CompoundId, EffectId, FolderId, IdAllocator, LinkGroupId, MarkerId, ObjectId, TransitionId,
+    },
+    inherit::{Inherit, Way},
+    keyframe::{KnobKeyframes, StyleParameter},
     knowledge::Knowledge,
     marker::Marker,
     mask::MaskVector,
     media::MediaKind,
     motion::{Edge, Motion, MotionKind},
+    pins::{MOST_PINS, PinNumber, PinRecord, Pins},
     project::{Clip, ClipSpec, SequenceId, Speed, TrackKind, compound::Look},
     time::{Time, TimeRange},
     tracking::{Corners, Follow, Pose, WhenHidden},
 };
+use effect_catalog::KnobValues;
 use std::collections::BTreeMap;
 
 fn seconds(value: f64) -> Time {
@@ -93,7 +99,7 @@ impl Whole {
 /// По документу на правило: как его сломать.
 type Spoil = fn(&mut Whole);
 
-const SPOILED: [(Rule, Spoil); 21] = [
+const SPOILED: [(Rule, Spoil); 23] = [
     (Rule::SpotTaken, |it| {
         let clip = it.clips[1];
         let main = it.project.main_track().unwrap();
@@ -141,6 +147,41 @@ const SPOILED: [(Rule, Spoil); 21] = [
         };
         let motion = Motion::new(IdAllocator::temporary().motion(), kind);
         it.clip(it.sound).motions = crate::model::motion::ClipMotions::new(vec![motion]);
+    }),
+    // Один собрал два эффекта в папку, а другой тем временем поставил между ними свой.
+    (Rule::FolderTorn, |it| {
+        let effect = |id| {
+            EffectInstance::new(
+                EffectId::from_value(id),
+                crate::test_support::sample_effect(),
+            )
+        };
+        let folder = EffectFolder {
+            id: FolderId::from_value(1),
+            name: EffectName::new("Both").unwrap(),
+            enabled: true,
+            order: FolderOrder::default(),
+        };
+        let stack = |list, folders| EffectStack::restored(list, folders).unwrap();
+        let filed = [2, 4].map(|id| effect(id).inside(Some(folder.id)));
+        let before = stack(vec![effect(2), effect(4)], Vec::new());
+        let one = stack(filed.to_vec(), vec![folder]);
+        let other = stack(vec![effect(2), effect(3), effect(4)], Vec::new());
+        it.clip(it.titles[0]).effects = one.inherited(&before, &other, Way::Edits);
+    }),
+    // Каждый из двоих добавил столько булавок, сколько можно.
+    (Rule::TooManyMarks, |it| {
+        let full = |from: u64| {
+            let numbers = (from..).take(MOST_PINS);
+            let pins = numbers.map(|number| PinRecord {
+                number: PinNumber::issued(number),
+                rest: MaskVector::ZERO,
+                label: number,
+            });
+            Pins::restored(pins, KnobValues::default(), KnobKeyframes::default())
+        };
+        let (one, other) = (full(1), full(1000));
+        it.clip(it.titles[0]).pins = one.inherited(&Pins::default(), &other, Way::Edits);
     }),
     (Rule::LinkOnOneTrack, |it| {
         let group = Some(LinkGroupId::from_value(1));

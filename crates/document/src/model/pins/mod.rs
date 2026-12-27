@@ -3,13 +3,13 @@
 //! Булавка помнит своё место на несогнутой картинке, а ручка хранит, насколько её от него увели.
 //! Поэтому сброс ручки возвращает картинку, какой она была, а ключи не зависят от того, куда приколото.
 use super::{
-    difference::{Property, changed_knobs},
+    difference::{Detail, Property, changed_knobs},
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
     time::Time,
 };
-use crate::model::inherit::{Inherit, pick_each};
-use crate::model::marks::next_label;
+use crate::model::inherit::{Inherit, Way, pick_each};
+use crate::model::marks::{next_label, part_labels};
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
@@ -161,21 +161,32 @@ pub struct Pins {
 }
 
 impl Inherit for Pins {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
+        let mut rests = pick_each(&self.rests, &then.rests, &now.rests);
+        if way == Way::Edits {
+            part_labels(rests.values_mut().map(|home| &mut home.label));
+        }
         Self {
-            rests: pick_each(&self.rests, &then.rests, &now.rests),
+            rests,
             values: pick_each(&self.values, &then.values, &now.values),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
         }
     }
 }
 
 impl Pins {
     /// Какие ручки стали другими: и у самих булавок, и общие.
-    pub(in crate::model) fn changed_knobs_since(&self, before: &Self) -> Vec<Property> {
+    pub(in crate::model) fn changed_knobs_since(
+        &self,
+        before: &Self,
+        detail: Detail,
+    ) -> Vec<Property> {
         changed_knobs(
             [&before.values, &self.values],
             [&before.keyframes, &self.keyframes],
+            detail,
         )
     }
 

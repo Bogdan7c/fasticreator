@@ -4,18 +4,17 @@
 //! несколько крайних для рамки выделения.
 mod zones;
 
-use zones::MOST_ZONES;
-pub use zones::{Zone, ZoneKnob, ZoneNumber, ZoneShape};
+pub use zones::{MOST_ZONES, Zone, ZoneKnob, ZoneNumber, ZoneShape};
 
 use super::{
-    difference::{Compare, Property, changed_knobs, compares},
+    difference::{Compare, Detail, Property, changed_knobs, compares},
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, settled},
     lead::PerCopy,
     mask::MaskVector,
     time::Time,
 };
-use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::inherit::{Inherit, Way, pick, pick_each};
 use crate::model::marks::Marks;
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
@@ -147,21 +146,23 @@ pub struct Copies {
 compares!(Copies { guide; values, keyframes, zones });
 
 impl Inherit for Copies {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         Self {
             values: pick_each(&self.values, &then.values, &now.values),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
             guide: pick(&self.guide, &then.guide, &now.guide),
-            zones: pick(&self.zones, &then.zones, &now.zones),
+            zones: self.zones.inherited(&then.zones, &now.zones, way),
         }
     }
 }
 
 /// Сами копии вид добавляет или убирает целиком, а ручки меняет по одной.
 impl Inherit for Option<Copies> {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         match (self, then, now) {
-            (Some(own), Some(then), Some(now)) => Some(own.inherited(then, now)),
+            (Some(own), Some(then), Some(now)) => Some(own.inherited(then, now, way)),
             _ => pick(self, then, now),
         }
     }
@@ -177,10 +178,15 @@ const FILLED_SHARE: f32 = 0.8;
 
 impl Copies {
     /// Все отличия от `before`, вместе с ручками. Сами зоны сюда не входят.
-    pub(in crate::model) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+    pub(in crate::model) fn all_changes_since(
+        &self,
+        before: &Self,
+        detail: Detail,
+    ) -> Vec<Property> {
         let knobs = changed_knobs(
             [&before.values, &self.values],
             [&before.keyframes, &self.keyframes],
+            detail,
         );
         self.changed_since(before)
             .into_iter()

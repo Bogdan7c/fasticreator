@@ -3,7 +3,7 @@ use super::{
     Actor, Crowd, Edge, MIN_SECONDS, Motion, MotionKind, MotionPlace, MoveOrder, Movement, Pose,
     Subject, TextUnit, during::Clock, movement::Heading, seconds_of,
 };
-use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::inherit::{Inherit, Way, pick, pick_listed};
 use crate::model::weight::weighs;
 use crate::model::{
     creative::EffectKind,
@@ -43,7 +43,7 @@ struct Moment {
 }
 
 impl Inherit for ClipMotions {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, _: Way) -> Self {
         let lists = [self, then, now].map(|motions| motions.list.as_slice());
         Self {
             list: pick_listed(lists, Motion::id, pick),

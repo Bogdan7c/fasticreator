@@ -3,6 +3,7 @@
 //! Неизменённое у снимков общее, и обход пропускает его по указателям: правка одного клипа не заставляет сверять
 //! остальные тысячи.
 mod clips;
+mod leans;
 
 use super::{
     Clip, Compound, Look, Project, SequenceId, Track, compound::MontageView, frames::FrameFormat,
@@ -10,8 +11,10 @@ use super::{
 };
 use crate::model::{
     creative::Transition,
-    difference::{Compare, DocumentObject, ObjectChange, Property, Touched},
+    difference::{Compare, Detail, DocumentObject, ObjectChange, Property, Touched},
+    dispute::{Claims, Written},
     ids::{ClipId, MarkerId, TrackId, TransitionId},
+    inherit::is_reordered,
     marker::Marker,
     media::MediaSource,
     table::Table,
@@ -85,38 +88,113 @@ impl<'a> Apart<'a> {
 }
 
 /// Найденные отличия.
-#[derive(Default)]
-struct Found(Vec<Touched>);
+struct Found {
+    written: Vec<Written>,
+    detail: Detail,
+    /// Внутри чего сейчас идёт обход, от ближнего хозяина к дальнему.
+    holders: Vec<DocumentObject>,
+}
+
+/// Монтаж, вид и формат тоже хозяева: убрать их — убрать и то, что в них лежит.
+fn holders_of(place: Place) -> impl Iterator<Item = DocumentObject> {
+    let compound = match place.sequence {
+        SequenceId::Compound(compound) => Some(compound),
+        SequenceId::Root => None,
+    };
+    let look = compound.zip(place.look);
+    let look = look.map(|(compound, look)| DocumentObject::Look { compound, look });
+    let format = place.format.map(DocumentObject::Format);
+    let compound = compound.map(DocumentObject::Compound);
+    look.into_iter().chain(compound).chain(format)
+}
 
 impl Found {
+    const fn with(detail: Detail) -> Self {
+        Self {
+            written: Vec::new(),
+            detail,
+            holders: Vec::new(),
+        }
+    }
+
     fn note(&mut self, place: Place, object: DocumentObject, change: ObjectChange) {
+        self.note_held(place, object, change, Vec::new());
+    }
+
+    /// То же об объекте, у которого есть и свой хозяин: у клипа это дорожка.
+    fn note_held(
+        &mut self,
+        place: Place,
+        object: DocumentObject,
+        change: ObjectChange,
+        by: Vec<DocumentObject>,
+    ) {
         if change != ObjectChange::Changed(Vec::new()) {
-            self.0.push(Touched {
+            let mut holders = by;
+            holders.extend(self.holders.iter().copied().chain(holders_of(place)));
+            holders.retain(|holder| *holder != object);
+            self.written.push(Written {
                 object,
                 place,
                 change,
+                holders,
+                leans: Vec::new(),
             });
+        }
+    }
+
+    /// Стал ли другим сам список. В отчёте это любая перемена его состава, а записано в нём только то, что переставили:
+    /// о новом и убранном уже сказано под их именами, и двое, добавившие каждый своё, друг другу не мешают.
+    fn is_other_list<K: Ord>(
+        &self,
+        now: impl Iterator<Item = K>,
+        was: impl Iterator<Item = K>,
+    ) -> bool {
+        match self.detail {
+            Detail::Report => !now.eq(was),
+            Detail::Writes => is_reordered(now, was),
         }
     }
 
     /// Сверяет объекты одного вида по номерам. `None` со стороны «было» — объект новый, со стороны «стало» — ушёл.
     fn compare<K: Ord + Copy, T: Copy>(
         &mut self,
+        sides: Both<BTreeMap<K, T>>,
+        address: impl Fn(K, T) -> (Place, DocumentObject),
+        changes: impl FnMut(&mut Self, Both<Option<T>>) -> Vec<Property>,
+    ) {
+        self.compare_held(sides, address, |_| None, changes);
+    }
+
+    fn compare_held<K: Ord + Copy, T: Copy>(
+        &mut self,
         [before, after]: Both<BTreeMap<K, T>>,
         address: impl Fn(K, T) -> (Place, DocumentObject),
+        held_by: impl Fn(T) -> Option<DocumentObject>,
         mut changes: impl FnMut(&mut Self, Both<Option<T>>) -> Vec<Property>,
     ) {
         let gone = before.iter().filter(|(key, _)| !after.contains_key(key));
         for (key, item) in after.iter().chain(gone) {
             let (was, now) = (before.get(key).copied(), after.get(key).copied());
+            let (place, object) = address(*key, *item);
+            // Переехавший клип держали обе дорожки.
+            let mut by: Vec<_> = [now, was]
+                .into_iter()
+                .flatten()
+                .filter_map(&held_by)
+                .collect();
+            by.dedup();
+            let depth = self.holders.len();
+            self.holders.push(object);
+            self.holders.extend(&by);
             let inside = changes(self, [was, now]);
+            self.holders.truncate(depth);
             let change = match (was, now) {
                 (None, _) => ObjectChange::Created,
                 (_, None) => ObjectChange::Removed,
                 (Some(_), Some(_)) => ObjectChange::Changed(inside),
             };
-            let (place, object) = address(*key, *item);
-            self.note(place, object, change);
+            self.note_held(place, object, change, by);
         }
     }
 
@@ -136,7 +214,17 @@ impl Found {
     fn track(&mut self, place: Place, tracks: Both<Option<&Track>>) -> Vec<Property> {
         let effects = self.effects(place, tracks.map(|one| one.map(Track::effects)));
         let own = tracks.map(|one| one.map(|track| -> &parts::Track { track }));
-        own_changes(own).into_iter().chain(effects).collect()
+        let mut changed = own_changes(own);
+        if let (Detail::Writes, [Some(was), Some(now)]) = (self.detail, tracks) {
+            // Имя «V2» придумала программа, и соседние она переименовывает сама.
+            let is_automatic = now.has_automatic_name() && was.has_automatic_name();
+            changed.retain(|one| match one {
+                Property::Field("name") => !is_automatic,
+                other => *other != Property::Field("mix"),
+            });
+            changed.extend(now.mix.fields_since(&was.mix).map(Property::Field));
+        }
+        changed.into_iter().chain(effects).collect()
     }
 
     /// Виды графики. Отвечает, поменялся ли сам их список.
@@ -161,13 +249,18 @@ impl Found {
             |look, _| (place(look), DocumentObject::Look { compound, look }),
             |found, looks| {
                 if let Some(look) = looks.into_iter().flatten().next() {
-                    found.look_clips(place(look.id()), montages, looks);
+                    let place = place(look.id());
+                    match found.detail {
+                        Detail::Report => found.look_clips(place, montages, looks),
+                        Detail::Writes => found.own_look_clips(place, montages, looks),
+                    }
                 }
                 own_changes(looks)
             },
         );
+        let is_first_other = lists[0].first().map(Look::id) != lists[1].first().map(Look::id);
         let [was, now] = lists.map(|list| list.iter().map(Look::id));
-        !was.eq(now)
+        self.is_other_list(now, was) || is_first_other
     }
 }
 
@@ -189,11 +282,34 @@ fn by_number<'a, T: 'a, K: Ord>(
 impl Project {
     /// Чем этот снимок отличается от `before`: по строке на объект и место, без повторов.
     pub fn touched_since(&self, before: &Self) -> Vec<Touched> {
-        let mut found = Found::default();
+        let found = self.differences_from(before, Detail::Report).into_iter();
+        let touched = found.map(|one| Touched {
+            object: one.object,
+            place: one.place,
+            change: one.change,
+        });
+        touched.collect()
+    }
+
+    /// Какие части документа заняла правка, превратившая `before` в этот снимок. Выведенное из остального сюда не входит:
+    /// его посчитают заново, что бы ни сошлось.
+    pub fn claims_since(&self, before: &Self) -> Claims {
+        let mut written = self.differences_from(before, Detail::Writes);
+        self.note_leans(before, &mut written);
+        Claims::of(written)
+    }
+
+    fn differences_from(&self, before: &Self, detail: Detail) -> Vec<Written> {
+        let mut found = Found::with(detail);
+        let mut own = self.own_changes_since(before);
+        if detail == Detail::Writes {
+            // Формат — свой объект, и переставлять их негде.
+            own.retain(|one| *one != Property::Field("formats"));
+        }
         found.note(
             Place::MAIN,
             DocumentObject::Project,
-            ObjectChange::Changed(self.own_changes_since(before)),
+            ObjectChange::Changed(own),
         );
         self.compare_registers(before, &mut found);
         let (was, now) = (Apart::between(before, self), Apart::between(self, before));
@@ -206,9 +322,10 @@ impl Project {
                 found.track(place, both.map(|one| one.map(|(_, track)| track)))
             },
         );
-        found.compare(
+        found.compare_held(
             [was.clips, now.clips],
             |clip, placed| (placed.place, DocumentObject::Clip(clip)),
+            |placed| Some(DocumentObject::Track(placed.track)),
             Found::placed_clip,
         );
         found.compare_plain(
@@ -216,7 +333,7 @@ impl Project {
             DocumentObject::Transition,
         );
         found.compare_plain([was.markers, now.markers], DocumentObject::Marker);
-        found.0
+        found.written
     }
 
     fn own_changes_since(&self, before: &Self) -> Vec<Property> {
@@ -273,7 +390,12 @@ impl Project {
                     let graphics = graphics.map(|one| one.map(|(_, graphic)| graphic));
                     let looks = found.looks(both, graphics);
                     let looks = looks.then_some(Property::Field("looks"));
-                    own_changes(graphics).into_iter().chain(looks).collect()
+                    let mut changed = own_changes(graphics);
+                    if found.detail == Detail::Writes {
+                        // Какие в графике потоки, видно по содержимому. Длина тоже следует из него, но на ней стоят копии.
+                        changed.retain(|one| *one != Property::Field("streams"));
+                    }
+                    changed.into_iter().chain(looks).collect()
                 },
             );
         }

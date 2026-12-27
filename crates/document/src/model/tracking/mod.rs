@@ -17,6 +17,7 @@ mod path;
 mod repair;
 mod surface;
 
+use crate::model::inherit::{Inherit, Way, pick_each};
 pub use fit::{FitEdit, FitKey, SurfaceFit};
 pub use follow::{Carry, Follow, USUAL_SMOOTHING, WatchedSight, WhenHidden};
 pub use path::{MotionPath, PathPoint, Sight, Trust};
@@ -147,6 +148,15 @@ impl TrackedObject {
 /// Все предметы проекта. Копия дешёвая: история правок хранит документ целиком.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackedObjects(Arc<BTreeMap<ObjectId, Arc<TrackedObject>>>);
+
+impl Inherit for TrackedObjects {
+    fn inherited(&self, then: &Self, now: &Self, _: Way) -> Self {
+        if self.is_same(then) {
+            return now.clone();
+        }
+        Self(Arc::new(pick_each(&self.0, &then.0, &now.0)))
+    }
+}
 
 impl TrackedObjects {
     /// Одна ли это память: ответ стоит сравнения указателей.

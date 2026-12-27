@@ -17,7 +17,7 @@ pub use look::{EndShifts, LineEnd, ShapeFill, ShapeForm, ShapeKnob, ShapeLineInk
 pub use pen::PenPath;
 
 use super::{
-    difference::{Compare, Property, changed_knobs, compares},
+    difference::{Compare, Detail, Property, changed_knobs, compares},
     drawing::Origin,
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly},
@@ -26,7 +26,7 @@ use super::{
     time::Time,
     tracking::Follow,
 };
-use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::inherit::{Inherit, Way, pick, pick_each};
 use crate::model::weight::{SharedPart, Weight, weighs};
 use effect_catalog::KnobValues;
 use figures::Outlines;
@@ -57,11 +57,13 @@ pub struct Shape {
 compares!(Shape { kind, outlines, origin, ties, wraps; values, keyframes });
 
 impl Inherit for Shape {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         Self {
             kind: pick(&self.kind, &then.kind, &now.kind),
             values: pick_each(&self.values, &then.values, &now.values),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
             outlines: pick(&self.outlines, &then.outlines, &now.outlines),
             origin: pick(&self.origin, &then.origin, &now.origin),
             ties: pick(&self.ties, &then.ties, &now.ties),
@@ -83,10 +85,15 @@ pub enum ShapeEdit {
 
 impl Shape {
     /// Все отличия от `before`, вместе с ручками.
-    pub(in crate::model) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+    pub(in crate::model) fn all_changes_since(
+        &self,
+        before: &Self,
+        detail: Detail,
+    ) -> Vec<Property> {
         let knobs = changed_knobs(
             [&before.values, &self.values],
             [&before.keyframes, &self.keyframes],
+            detail,
         );
         self.changed_since(before)
             .into_iter()

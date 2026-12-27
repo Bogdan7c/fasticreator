@@ -1,6 +1,6 @@
 //! Список масок одного владельца: клипа или эффекта.
 use super::{Mask, MaskShape, MaskTemplate};
-use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::inherit::{Inherit, Way, merge_listed, pick, pick_listed};
 use crate::model::weight::weighs;
 use crate::model::{
     ids::{IdAllocator, MaskId},
@@ -15,10 +15,13 @@ pub struct MaskStack {
 }
 
 impl Inherit for MaskStack {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         let lists = [self, then, now].map(|stack| stack.masks.as_slice());
         Self {
-            masks: pick_listed(lists, Mask::id, pick),
+            masks: match way {
+                Way::Look => pick_listed(lists, Mask::id, pick),
+                Way::Edits => merge_listed(lists, Mask::id, pick),
+            },
         }
     }
 }

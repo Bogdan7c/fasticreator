@@ -7,7 +7,7 @@ use super::{
     axes::{self, Axes},
     settled,
 };
-use crate::model::difference::Property;
+use crate::model::difference::{Detail, Property};
 use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle, frame_place::Refit, inherit::inherits, knobs, lead::Lead,
@@ -25,16 +25,26 @@ pub struct ClipKeyframes {
     place_lead: Option<Lead>,
 }
 
-inherits!(ClipKeyframes { path, place_lead; numbers });
+inherits!(ClipKeyframes { place_lead; numbers, path });
 
 impl ClipKeyframes {
     /// Чьи ключи отличаются от `before`. Путь — одна ручка на обе оси.
-    pub(in crate::model) fn changed_since(&self, before: &Self) -> Vec<Property> {
-        let place = self.path != before.path || self.place_lead != before.place_lead;
-        let numbers = self.numbers.changed_since(&before.numbers).into_iter();
-        let numbers = numbers.map(|parameter| Property::Keys(parameter.described().knob().id()));
-        let place = place.then_some(Property::Field("path"));
-        numbers.chain(place).collect()
+    pub(in crate::model) fn changed_since(&self, before: &Self, detail: Detail) -> Vec<Property> {
+        let id = |parameter: StyleParameter| parameter.described().knob().id();
+        let mut changed = self.numbers.curves_since(&before.numbers, detail, id);
+        let is_led_alike = self.place_lead == before.place_lead;
+        if self.path == before.path && is_led_alike {
+            return changed;
+        }
+        let (path, was) = (self.path.track(), before.path.track());
+        if detail == Detail::Writes && is_led_alike && path.is_built_like(was) {
+            let place = knobs::POSITION.id();
+            let moments = path.moments_since(was).into_iter();
+            changed.extend(moments.map(|at| Property::Key("", place, at)));
+        } else {
+            changed.push(Property::Field("path"));
+        }
+        changed
     }
 }
 

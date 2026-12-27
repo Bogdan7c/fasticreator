@@ -16,9 +16,10 @@ mod room;
 mod speech;
 mod style;
 mod template;
+mod written;
 
 use super::repaint::Shade;
-use crate::model::inherit::Inherit;
+use crate::model::inherit::{Inherit, Way, pick};
 use crate::model::weight::weighs;
 pub use counter::{TextCounter, can_count, counted};
 pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
@@ -31,6 +32,8 @@ pub use style::{
     PlateShape, SpokenShape, TextAlignment, TextColor, TextFont, TextFormat, TextInk, TextLayer,
     TextLook, TextStyle,
 };
+
+pub(crate) use written::{KIND, LETTERS, PARTS, TEXT, WORDS};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use template::whole_style;
@@ -73,17 +76,22 @@ pub struct TextPresentation {
 impl TextPresentation {
     /// Оформление вида поверх новой основы. `is_same_text` — буквы у вида те же, что были у основы: иначе
     /// части текста и время слов относятся к его собственным буквам.
-    pub(crate) fn inherited(&self, then: &Self, now: &Self, is_same_text: bool) -> Self {
+    pub(crate) fn inherited(&self, then: &Self, now: &Self, is_same_text: bool, way: Way) -> Self {
         let letters = if is_same_text && self.parts == then.parts && self.words == then.words {
             now
         } else {
             self
         };
         Self {
-            kind: now.kind,
-            style: self.style.inherited(&then.style, &now.style),
+            kind: match way {
+                Way::Look => now.kind,
+                Way::Edits => pick(&self.kind, &then.kind, &now.kind),
+            },
+            style: self.style.inherited(&then.style, &now.style, way),
             parts: letters.parts.clone(),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
             words: letters.words.clone(),
         }
     }

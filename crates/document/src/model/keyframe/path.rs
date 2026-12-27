@@ -7,7 +7,12 @@
 use super::{
     Bend, KeyValue, KeyframeError, KeyframeTrack, PathPoint, TrackEdit, Whisker, path_point::Span,
 };
-use crate::model::{frame_place::Refit, mask::MaskVector, time::Time};
+use crate::model::{
+    frame_place::Refit,
+    inherit::{Inherit, Way, pick},
+    mask::MaskVector,
+    time::Time,
+};
 
 /// Насколько линия вправе измениться, чтобы ключ, поставленный на неё, остался плавным, а не
 /// получил усы от разреза. В пикселях проекта.
@@ -29,6 +34,16 @@ pub enum OtherWhisker {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MotionPath(KeyframeTrack<PathPoint>);
+
+impl Inherit for MotionPath {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
+        match way {
+            Way::Look => pick(self, then, now),
+            // Плавные точки держат усы по соседям, а соседи могли прийти от другого.
+            Way::Edits => Self::new(self.0.inherited(&then.0, &now.0, way)),
+        }
+    }
+}
 
 impl MotionPath {
     /// Плавные точки пересчитываются: из файла приходят только места и усы, поставленные рукой.

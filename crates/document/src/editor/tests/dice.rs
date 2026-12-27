@@ -4,16 +4,18 @@
 //! `FASTICREATOR_RANDOM_EDITS=300 cargo test -p document random`.
 use super::*;
 use crate::{
+    editor::{CopiesEdit, PinEdit},
     model::{
         clip_style::StyleEdit,
         creative::{EffectPlacement, Joint},
         effects::BuiltInEffect,
         fixtures::{Fixture, FixtureId},
+        frame_place::Fit,
         keyframe::{KeyframeParameter, StyleParameter},
-        mask::{MaskShape, MaskTemplate},
+        mask::{MaskShape, MaskTemplate, MaskVector},
         project::{
-            Clip, FrameEdit, GapPolicy, LinkPolicy, LookEdit, MaskEdit, NewRow, NewTrackPlace,
-            Place, SequenceId, Track,
+            Clip, ClipPace, FrameEdit, GapPolicy, LinkPolicy, LookEdit, MaskEdit, NewRow,
+            NewTrackPlace, Place, SequenceId, Track, TrackEffectChange,
         },
         sound_mix::{Balance, Volume},
         text::{TextColor, TextEdit, TextParameter, TextRange},
@@ -132,7 +134,7 @@ pub(super) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCo
     let links = LinkPolicy::PreserveLinks;
     let length = known.duration().as_secs_f64();
     let at = dice.moment(length);
-    Some(match dice.roll(40) {
+    Some(match dice.roll(52) {
         0..=3 => EditorCommand::MoveClip {
             clip,
             to_track: track,
@@ -291,6 +293,51 @@ pub(super) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCo
             };
             EditorCommand::EditClipMask { clip, edit }
         }
+        39 => EditorCommand::SetClipsEnabled {
+            clips: vec![clip],
+            enabled: !known.enabled(),
+            links,
+        },
+        40 | 41 => EditorCommand::MoveClipEffect {
+            clip,
+            effect: dice.pick(known.effects().instances())?.id(),
+            placement: dice.pick(&[EffectPlacement::First, EffectPlacement::Last])?,
+        },
+        42 | 43 => random_look_edit(dice, seen)?,
+        44 => EditorCommand::EditProjectSettings {
+            edits: vec![SettingsEdit::Master(Volume::from_db(
+                dice.between(-9.0, 9.0),
+            ))],
+        },
+        45 => EditorCommand::SetClipSpeeds {
+            paces: vec![ClipPace {
+                clip,
+                speed: dice
+                    .pick(&[Speed::from_multiplier(2.0).unwrap(), Speed::NORMAL])?
+                    .into(),
+            }],
+            gap: GapPolicy::Keep,
+            links,
+        },
+        46 => EditorCommand::ChangeTrackEffects {
+            track,
+            change: TrackEffectChange::Add(BuiltInEffect::HighPass.into()),
+        },
+        47 => EditorCommand::EditPins {
+            clip,
+            edit: PinEdit::Add {
+                place: MaskVector::new(dice.between(-50.0, 50.0) as f32, 0.0),
+                at: known.start(),
+            },
+        },
+        48 => random_copies_edit(dice, known),
+        // Внутри графики форматов нет: её содержимое живёт в кадре материала.
+        49 if seen.place().sequence == SequenceId::Root => {
+            let format = seen.formats().iter().next()?.id();
+            let clips = vec![clip];
+            let fit = dice.pick(&[Fit::Auto, Fit::Fill, Fit::Whole])?;
+            EditorCommand::Frames(FrameEdit::Fit { format, clips, fit })
+        }
         _ => {
             let start = dice.moment(20.0);
             let spec = ClipSpec::text("Title", "Fresh words", {
@@ -303,6 +350,46 @@ pub(super) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCo
             EditorCommand::ConnectClip { spec }
         }
     })
+}
+
+fn random_look_edit(dice: &mut Dice, seen: &Project) -> Option<EditorCommand> {
+    let compound = dice.pick(seen.compounds())?;
+    let look = dice.pick(compound.looks()).map(|look| look.id());
+    let name = format!("Look {}", dice.roll(9));
+    let edit = match (dice.roll(5), look) {
+        (0, like) => CompoundEdit::Look {
+            compound: compound.id(),
+            edit: LookEdit::Add { like },
+        },
+        (1, Some(look)) => CompoundEdit::Look {
+            compound: compound.id(),
+            edit: LookEdit::Rename { look, name },
+        },
+        (2, Some(look)) => CompoundEdit::Look {
+            compound: compound.id(),
+            edit: LookEdit::Remove(look),
+        },
+        _ => CompoundEdit::Rename {
+            compound: compound.id(),
+            name,
+        },
+    };
+    Some(EditorCommand::Compound(edit))
+}
+
+fn random_copies_edit(dice: &mut Dice, clip: &Clip) -> EditorCommand {
+    let edit = match (clip.copies(), dice.roll(4)) {
+        (None, _) => CopiesEdit::Add(Box::default()),
+        (Some(_), 0) => CopiesEdit::Remove,
+        (Some(_), _) => CopiesEdit::AddZone {
+            place: MaskVector::new(dice.between(-90.0, 90.0) as f32, 0.0),
+            radius: 40.0,
+        },
+    };
+    EditorCommand::EditCopies {
+        clip: clip.id(),
+        edit,
+    }
 }
 
 fn random_knob(dice: &mut Dice) -> Option<KeyframeParameter> {

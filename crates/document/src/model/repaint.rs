@@ -8,7 +8,7 @@ use super::{
     text::TextColor,
     time::Time,
 };
-use crate::model::inherit::{Inherit, pick_each};
+use crate::model::inherit::{Inherit, Way, pick_each};
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
@@ -98,10 +98,12 @@ pub struct Repaint {
 }
 
 impl Inherit for Repaint {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         Self {
             values: pick_each(&self.values, &then.values, &now.values),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
         }
     }
 }

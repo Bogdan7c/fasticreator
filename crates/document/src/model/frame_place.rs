@@ -5,7 +5,8 @@
 use crate::model::weight::weighs;
 use crate::model::{
     clip_style::{ClipStyle, StyleEdit},
-    difference::Property,
+    difference::{Detail, Property},
+    inherit::{Inherit, Way, pick},
     keyframe::{ClipKeyframes, StyleParameter},
     mask::MaskVector,
     pivot::PivotSpot,
@@ -112,7 +113,10 @@ impl Placement {
             }
             PlacePart::Size => {
                 self.style.uniform_scale = from.style.uniform_scale;
-                self.style.scale_y = from.style.scale_y;
+                // Размер, который дал родитель, бывает и больше предела: обе оси ограничивают вместе, иначе файл вернул бы
+                // другое место.
+                let (across, down) = (from.style.scale_x(), from.style.scale_y());
+                self.style.set_scale_axes(across, down);
             }
             // Края подрезки ставятся вместе: по одному они упирались бы в прежнее место соседа.
             PlacePart::Crop => self.style.crop = from.style.crop,
@@ -163,14 +167,18 @@ pub struct OwnPlace {
 impl OwnPlace {
     /// Что своё стало другим. Часть, которую взяли в руки или вернули на посчитанное место, названа всеми своими
     /// ручками: посчитанного места здесь не знают.
-    fn changed_since(&self, before: &Self) -> BTreeSet<Property> {
+    fn changed_since(&self, before: &Self, detail: Detail) -> BTreeSet<Property> {
         let Self { fit, parts, place } = self;
         let retaken = parts.symmetric_difference(&before.parts);
         let mut changed: BTreeSet<_> = retaken.flat_map(|part| part.properties()).collect();
         changed.extend((*fit != before.fit).then_some(Property::Field("fit")));
         let looks = place.style.edits_since(&before.place.style);
         changed.extend(looks.iter().map(StyleEdit::property));
-        changed.extend(place.keyframes.changed_since(&before.place.keyframes));
+        changed.extend(
+            place
+                .keyframes
+                .changed_since(&before.place.keyframes, detail),
+        );
         let shown = (place.is_shown != before.place.is_shown).then_some(PlacePart::Shown);
         let room = (place.room != before.place.room).then_some(PlacePart::Room);
         let rest = shown.into_iter().chain(room);
@@ -238,14 +246,66 @@ pub struct FramePlaces {
     pub(crate) fitted: Option<Box<Fitted>>,
 }
 
+/// Место, которое поправил один, и место, которое поправил другой: каждая часть и каждая её ручка сходятся порознь.
+impl Inherit for OwnPlace {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
+        let parts = PlacePart::ALL.into_iter().filter(|part| {
+            let [own, then, now] = [self, then, now].map(|place| place.parts.contains(part));
+            if own == then { now } else { own }
+        });
+        let place = Placement {
+            style: self
+                .place
+                .style
+                .inherited(&then.place.style, &now.place.style, way),
+            keyframes: self.place.keyframes.inherited(
+                &then.place.keyframes,
+                &now.place.keyframes,
+                way,
+            ),
+            is_shown: pick(
+                &self.place.is_shown,
+                &then.place.is_shown,
+                &now.place.is_shown,
+            ),
+            room: pick(&self.place.room, &then.place.room, &now.place.room),
+        };
+        Self::restored(
+            pick(&self.fit, &then.fit, &now.fit),
+            parts.collect(),
+            &place,
+        )
+    }
+}
+
+impl Inherit for FramePlaces {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
+        if way == Way::Look {
+            return pick(self, then, now);
+        }
+        let formats: BTreeSet<Id> = [self, then, now]
+            .into_iter()
+            .flat_map(|places| places.own.keys().copied())
+            .collect();
+        let nothing = OwnPlace::default();
+        let own = formats.into_iter().filter_map(|format| {
+            let [own, then, now] =
+                [self, then, now].map(|places| places.own(format).unwrap_or(&nothing));
+            let merged = own.inherited(then, now, way);
+            (!merged.is_empty()).then_some((format, merged))
+        });
+        Self::restored(own.collect())
+    }
+}
+
 impl FramePlaces {
     /// Что у клипа стало другим в каждом из форматов.
-    pub(crate) fn changed_since(&self, before: &Self) -> Vec<(Id, Vec<Property>)> {
+    pub(crate) fn changed_since(&self, before: &Self, detail: Detail) -> Vec<(Id, Vec<Property>)> {
         let formats: BTreeSet<Id> = self.own.keys().chain(before.own.keys()).copied().collect();
         let nothing = OwnPlace::default();
         let changed = formats.into_iter().map(|format| {
             let [now, was] = [self, before].map(|places| places.own(format).unwrap_or(&nothing));
-            (format, now.changed_since(was).into_iter().collect())
+            (format, now.changed_since(was, detail).into_iter().collect())
         });
         changed.collect()
     }

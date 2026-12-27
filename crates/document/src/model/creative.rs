@@ -57,11 +57,11 @@ pub use stack::{
     MissingPlace, StackPart,
 };
 
-use crate::model::difference::{Compare, Property, compares};
+use crate::model::difference::{Compare, Detail, Property, compares};
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
-use crate::model::inherit::{Inherit, inherits, pick, pick_each};
+use crate::model::inherit::{Inherit, Way, inherits, pick, pick_each};
 use crate::model::keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly};
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
@@ -258,7 +258,7 @@ pub struct EffectInstance {
 pub type EffectKeyframes = KnobKeyframes;
 
 impl Inherit for EffectKind {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, _: Way) -> Self {
         match (self, then, now) {
             // Ручки одного и того же эффекта сливаются по одной.
             (Self::Catalog(own), Self::Catalog(then), Self::Catalog(now))
@@ -285,7 +285,7 @@ compares!(EffectInstance {
 
 impl EffectInstance {
     /// Все отличия от `before`, вместе с ручками.
-    pub(crate) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+    pub(crate) fn all_changes_since(&self, before: &Self, detail: Detail) -> Vec<Property> {
         let mut changed = self.changed_since(before);
         match (self.kind.settings(), before.kind.settings()) {
             (Some(now), Some(then)) if self.kind.is_same_effect(&before.kind) => {
@@ -299,8 +299,10 @@ impl EffectInstance {
             }
             _ => changed.extend((self.kind != before.kind).then_some(Property::Field("kind"))),
         }
-        let keys = self.keyframes.changed_since(&before.keyframes);
-        changed.extend(keys.into_iter().map(Property::Keys));
+        let keys = self
+            .keyframes
+            .curves_since(&before.keyframes, detail, |knob| knob);
+        changed.extend(keys);
         changed
     }
 }

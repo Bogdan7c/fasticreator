@@ -51,7 +51,7 @@ impl Project {
 
     /// После V1 и V3 идут V1 и V2. Порядок номеров прежний, а имена, которые придумала
     /// не программа, не трогаются.
-    fn close_number_gaps(&mut self, kind: TrackKind) {
+    pub(super) fn close_number_gaps(&mut self, kind: TrackKind) {
         let mut numbered: Vec<(u32, &mut Track)> = self
             .tracks_mut()
             .iter_mut()
@@ -78,6 +78,13 @@ fn number_prefix(kind: TrackKind) -> &'static str {
 /// Имя, которое программа даёт дорожке сама: «V2», «A3», «T1».
 pub(super) fn automatic_name(kind: TrackKind, number: u32) -> String {
     format!("{}{number}", number_prefix(kind))
+}
+
+impl Track {
+    /// Назвала ли дорожку программа.
+    pub(super) fn has_automatic_name(&self) -> bool {
+        automatic_number(self.kind, &self.name).is_some()
+    }
 }
 
 /// Номер из такого имени; `None` — имя придумала не программа.

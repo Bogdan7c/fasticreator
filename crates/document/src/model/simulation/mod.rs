@@ -21,14 +21,14 @@ pub use past::{PastKeys, PastSpan};
 pub use preset::ParticlePreset;
 
 use super::{
-    difference::{Compare, Property, changed_knobs, compares},
+    difference::{Compare, Detail, Property, changed_knobs, compares},
     ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
     settings::FrameSize,
     time::Time,
 };
-use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::inherit::{Inherit, Way, pick, pick_each};
 use crate::model::marks::Marks;
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
@@ -81,17 +81,19 @@ compares!(Simulation {
 });
 
 impl Inherit for Simulation {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         Self {
             preset: pick(&self.preset, &then.preset, &now.preset),
             values: pick_each(&self.values, &then.values, &now.values),
-            keyframes: self.keyframes.inherited(&then.keyframes, &now.keyframes),
+            keyframes: self
+                .keyframes
+                .inherited(&then.keyframes, &now.keyframes, way),
             past: pick(&self.past, &then.past, &now.past),
             source: pick(&self.source, &then.source, &now.source),
             picture: pick(&self.picture, &then.picture, &now.picture),
             lands_on: pick(&self.lands_on, &then.lands_on, &now.lands_on),
             behind: pick(&self.behind, &then.behind, &now.behind),
-            forces: pick(&self.forces, &then.forces, &now.forces),
+            forces: self.forces.inherited(&then.forces, &now.forces, way),
         }
     }
 }
@@ -111,10 +113,15 @@ pub struct SimulationParts {
 
 impl Simulation {
     /// Все отличия от `before`, вместе с ручками. Сами силы сюда не входят.
-    pub(in crate::model) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+    pub(in crate::model) fn all_changes_since(
+        &self,
+        before: &Self,
+        detail: Detail,
+    ) -> Vec<Property> {
         let knobs = changed_knobs(
             [&before.values, &self.values],
             [&before.keyframes, &self.keyframes],
+            detail,
         );
         self.changed_since(before)
             .into_iter()

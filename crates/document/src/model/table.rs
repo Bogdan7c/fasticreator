@@ -4,6 +4,7 @@
 //! диаграммы останутся.
 use crate::model::difference::{Compare, Property, compares};
 use crate::model::ids::TableId;
+use crate::model::inherit::{Inherit, Way, pick_each};
 use crate::model::weight::{Weight, weighs, whole};
 use sheets::{DecimalMark, NumberReader, Reading, Sheet};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -147,6 +148,15 @@ weighs!(TableFile {
 /// Все таблицы проекта. Копия дешёвая: история правок хранит документ целиком.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tables(Arc<BTreeMap<TableId, Arc<Table>>>);
+
+impl Inherit for Tables {
+    fn inherited(&self, then: &Self, now: &Self, _: Way) -> Self {
+        if self.is_same(then) {
+            return now.clone();
+        }
+        Self(Arc::new(pick_each(&self.0, &then.0, &now.0)))
+    }
+}
 
 impl Tables {
     /// Одна ли это память: ответ стоит сравнения указателей.

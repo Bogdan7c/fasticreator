@@ -3,7 +3,7 @@
 //! Папка — это метка у подряд стоящих правок. Пустых папок не бывает: с последней правкой уходит
 //! и папка. Папки в папках не нужны, и их нет.
 use super::{EffectInstance, EffectKeyframes, EffectKind};
-use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::inherit::{Inherit, Way, merge_listed, pick, pick_listed};
 use crate::model::weight::weighs;
 use crate::model::{
     effect_name::EffectName,
@@ -104,12 +104,19 @@ struct Seat {
 }
 
 impl Inherit for EffectStack {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         let lists = [self, then, now].map(|stack| stack.instances.as_slice());
         let folders = [self, then, now].map(|stack| stack.folders.as_slice());
-        Self {
-            instances: pick_listed(lists, EffectInstance::id, Inherit::inherited),
-            folders: pick_listed(folders, |folder| folder.id, pick),
+        let merge = |own: &EffectInstance, then: &_, now: &_| own.inherited(then, now, way);
+        match way {
+            Way::Look => Self {
+                instances: pick_listed(lists, EffectInstance::id, merge),
+                folders: pick_listed(folders, |folder| folder.id, pick),
+            },
+            Way::Edits => Self {
+                instances: merge_listed(lists, EffectInstance::id, merge),
+                folders: merge_listed(folders, |folder| folder.id, pick),
+            },
         }
     }
 }
@@ -127,22 +134,26 @@ impl EffectStack {
         folders: Vec<EffectFolder>,
     ) -> Option<Self> {
         let stack = Self { instances, folders };
-        let known = |id: FolderId| stack.folder(id).is_some();
-        let has_strays = stack
+        stack.has_whole_folders().then_some(stack)
+    }
+
+    /// Каждая папка не пуста и лежит одним куском, а каждая метка на эффекте ведёт в неё.
+    pub(crate) fn has_whole_folders(&self) -> bool {
+        let known = |id: FolderId| self.folder(id).is_some();
+        let has_strays = self
             .instances
             .iter()
             .any(|it| it.folder.is_some_and(|id| !known(id)));
         let is_whole = |folder: &EffectFolder| {
-            let members = stack.members(folder.id);
-            let count = stack
+            let members = self.members(folder.id);
+            let count = self
                 .instances
                 .iter()
                 .filter(|it| it.folder == Some(folder.id))
                 .count();
             count > 0 && members.len() == count
         };
-        let is_sound = !has_strays && stack.folders.iter().all(is_whole);
-        is_sound.then_some(stack)
+        !has_strays && self.folders.iter().all(is_whole)
     }
 
     /// Эффекты, после которых звук проходит ещё и через `next`.

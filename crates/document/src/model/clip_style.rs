@@ -5,7 +5,7 @@ mod edits;
 
 pub use edits::StyleEdit;
 
-use crate::model::inherit::Inherit;
+use crate::model::inherit::{Inherit, Way};
 use crate::model::project::LaidArea;
 use crate::model::weight::weighs;
 // Импортируем размер проекта: выравнивание обязано считать реальные границы кадра.
@@ -199,7 +199,7 @@ pub struct ClipStyle {
 }
 
 impl Inherit for ClipStyle {
-    fn inherited(&self, then: &Self, now: &Self) -> Self {
+    fn inherited(&self, then: &Self, now: &Self, _: Way) -> Self {
         now.with_changes(then, self)
     }
 }
