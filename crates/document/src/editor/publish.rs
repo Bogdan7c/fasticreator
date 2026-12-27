@@ -2,7 +2,7 @@
 //!
 //! Правку готовят на копии документа. Если её номера тем временем достались правке соседнего снимка, готовят заново:
 //! двух объектов с одним номером в проекте не бывает.
-use super::{CommandError, EditorCommand, controller::apply_one, outcome::DocumentChange};
+use super::{CommandError, EditorCommand, applying::apply_one, outcome::DocumentChange};
 use crate::model::{knowledge::Knowledge, project::Project};
 
 /// Выполняет команду и подтверждает её. Отказ документа не трогает.

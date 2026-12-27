@@ -1,5 +1,5 @@
 //! На чём стоит правка: на окончательных ответах расчётов или на том, что сейчас показано.
-use super::{CommandError, EditorCommand, controller::apply_one, outcome::DocumentChange};
+use super::{CommandError, EditorCommand, applying::apply_one, outcome::DocumentChange};
 use crate::model::{knowledge::Knowledge, project::Project};
 
 /// С какими ответами служб правят документ.
