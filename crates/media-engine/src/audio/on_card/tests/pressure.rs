@@ -53,6 +53,12 @@ impl Listening {
         self.told.extend(block);
     }
 
+    /// Проигрыватель долго играет из запаса и ничего не готовит: всё время, потраченное на ожидания, окупилось.
+    pub(super) fn recover(&self) {
+        let enough_for_any_debt = Duration::from_secs(60);
+        self.mixer.listener.allowance.earn(enough_for_any_debt);
+    }
+
     /// Слушает монтаж до отсчёта, который звучит на секунде `end`.
     pub(super) fn hear(&mut self, montage: &Timeline, end: f64) {
         while self.next < place(end) {
