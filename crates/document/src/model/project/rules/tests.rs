@@ -11,14 +11,14 @@ use crate::model::{
         CompoundId, EffectId, FolderId, IdAllocator, LinkGroupId, MarkerId, ObjectId, TransitionId,
     },
     inherit::{Inherit, Way},
-    keyframe::{KnobKeyframes, StyleParameter},
+    keyframe::{Bend, KnobKeyframes, StyleParameter},
     knowledge::Knowledge,
     marker::Marker,
-    mask::MaskVector,
+    mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
     media::MediaKind,
     motion::{Edge, Motion, MotionKind},
     pins::{MOST_PINS, PinNumber, PinRecord, Pins},
-    project::{Clip, ClipSpec, SequenceId, Speed, TrackKind, compound::Look},
+    project::{Clip, ClipSpec, MaskEdit, SequenceId, Speed, TrackKind, compound::Look},
     time::{Time, TimeRange},
     tracking::{Corners, Follow, Pose, WhenHidden},
 };
@@ -99,7 +99,7 @@ impl Whole {
 /// По документу на правило: как его сломать.
 type Spoil = fn(&mut Whole);
 
-const SPOILED: [(Rule, Spoil); 23] = [
+const SPOILED: [(Rule, Spoil); 24] = [
     (Rule::SpotTaken, |it| {
         let clip = it.clips[1];
         let main = it.project.main_track().unwrap();
@@ -137,6 +137,15 @@ const SPOILED: [(Rule, Spoil); 23] = [
     }),
     (Rule::NotANumber, |it| {
         it.clip(it.titles[0]).style.opacity = f32::NAN;
+    }),
+    // Один поставил точку пути, а другой тем временем развёл оси.
+    (Rule::PathAndAxes, |it| {
+        let clip = it.titles[0];
+        let place = MaskVector::new(40.0, 0.0);
+        it.project
+            .set_clip_path_point(clip, seconds(1.0), place, Bend::default())
+            .unwrap();
+        it.clip(clip).style.separate_axes = true;
     }),
     (Rule::MotionUnsuited, |it| {
         let effect = crate::test_support::transition("cross_dissolve");
@@ -329,6 +338,35 @@ fn every_rule_catches_its_own_document() {
             "{rule:?} было и до этой правки"
         );
     }
+}
+
+/// Копия клипа легла на его же дорожку, а маска на ней — под прежним номером. Файл с двумя такими масками не открывается.
+#[test]
+fn a_number_copied_along_its_own_track_is_caught() {
+    let mut it = whole();
+    let title = it.titles[0];
+    let template = MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0));
+    let owner = MaskOwner::Silhouette;
+    let edit = MaskEdit::Add { owner, template };
+    it.project
+        .edit_clip_mask(title, edit, &Knowledge::default())
+        .unwrap();
+    it.project.adopt_numbers();
+    let before = it.project.clone();
+    let mut copy = it.clip(title).clone();
+    copy.id = ClipId::from_value(it.project.free_number());
+    copy.timeline = range(5.0, 8.0);
+    let mask = copy.silhouette.masks()[0].id();
+    let track = it.project.track_of_clip(title).unwrap().id();
+    it.project.track_mut(track).unwrap().insert_clip(copy);
+    it.project.adopt_numbers();
+    let found = it.project.breaches_since(&before);
+    let twice = found.iter().find(|one| one.rule == Rule::NumberTwice);
+    assert_eq!(
+        twice.unwrap().objects,
+        [DocumentObject::Mask(mask); 2],
+        "{found:?}"
+    );
 }
 
 #[test]

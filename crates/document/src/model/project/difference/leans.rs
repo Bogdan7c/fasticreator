@@ -2,9 +2,13 @@
 use super::{Place, Project, SequenceId};
 use crate::model::{
     difference::{DocumentObject, ObjectChange, Property},
-    dispute::{CLIP_PLACE, COPIES, LENGTH, LINK, LOOKS, Part, TEXT_LETTERS, Unit, Written},
+    dispute::{CLIP_PLACE, CLOCK, COPIES, LENGTH, LINK, LOOKS, Part, TEXT_LETTERS, Unit, Written},
     ids::ClipId,
+    keyframe::KnobKeyframes,
+    outside::OutsideChoices,
+    physics::Physics,
     project::Clip,
+    repaint::Repaint,
     text::{PARTS, WORDS},
 };
 
@@ -17,6 +21,9 @@ const MOVES: [&str; 6] = [
     "motion",
     "content_length",
 ];
+
+/// Части клипа, у которых ключи лежат внутри: в списке перемен названы только сами части.
+const KEYED_INSIDE: [&str; 3] = ["physics", "outside", "repaint"];
 
 impl Written {
     fn has(&self, wanted: impl Fn(&Property) -> bool) -> bool {
@@ -36,10 +43,20 @@ impl Written {
     }
 }
 
+/// Время, отсчитанное от левого края клипа.
+fn is_timed(property: Property) -> bool {
+    match property {
+        Property::Keys(_) | Property::PartKeys(..) | Property::Key(..) => true,
+        Property::Field(field) => field == "path" || field == WORDS,
+        Property::Knob(_) | Property::PartKnob(..) => false,
+    }
+}
+
 impl Project {
     /// Дописывает к переменам, на что они опираются.
     pub(super) fn note_leans(&self, before: &Self, written: &mut [Written]) {
         for one in written {
+            self.lean_on_clock(one);
             match one.object {
                 DocumentObject::Transition(_) => self.lean_on_joint(before, one),
                 DocumentObject::Clip(clip) => self.lean_of_clip(before, clip, one),
@@ -56,6 +73,50 @@ impl Project {
                 }),
                 _ => {}
             }
+        }
+    }
+
+    /// Ключ стоит на своём кадре, пока клип отсчитан по-прежнему.
+    fn lean_on_clock(&self, one: &mut Written) {
+        let owners = std::iter::once(&one.object).chain(&one.holders);
+        let mut clips = owners.filter_map(|object| match object {
+            DocumentObject::Clip(clip) => Some(*clip),
+            _ => None,
+        });
+        // Ключи дорожек и файлов отсчитаны не от клипа.
+        let Some(id) = clips.next() else {
+            return;
+        };
+        let clip = self.clip_in(one.place.sequence, id);
+        let has_keys = |part: &str| {
+            let keys = clip.and_then(|clip| match part {
+                "physics" => clip.physics().map(Physics::keyframes),
+                "outside" => clip.outside().map(OutsideChoices::keyframes),
+                _ => clip.repaint().map(Repaint::keyframes),
+            });
+            // Своё у вида графики лежит не в самом клипе, и спросить там нечего.
+            one.place.look.is_some() || keys.is_some_and(KnobKeyframes::changes_over_time)
+        };
+        let is_timed = match &one.change {
+            ObjectChange::Changed(changed) => changed.iter().any(|property| match property {
+                Property::Field(field) if KEYED_INSIDE.contains(field) => has_keys(field),
+                property => is_timed(*property),
+            }),
+            ObjectChange::Created => match one.object {
+                DocumentObject::Effect(effect) => {
+                    let effect = clip.and_then(|clip| clip.effects().instance(effect));
+                    effect.is_none_or(|effect| effect.keyframes().changes_over_time())
+                }
+                DocumentObject::Mask(mask) => {
+                    let mask = clip.and_then(|clip| clip.mask(mask));
+                    mask.is_none_or(|mask| mask.keyframes().changes_over_time())
+                }
+                _ => false,
+            },
+            ObjectChange::Removed => false,
+        };
+        if is_timed {
+            one.lean(DocumentObject::Clip(id), CLOCK);
         }
     }
 

@@ -45,6 +45,7 @@ const fn rule_text(rule: Rule) -> &'static str {
         Rule::MaterialMissing => clip_error_text(ClipOpError::MediaSourceNotFound),
         Rule::MaterialEnded => clip_error_text(ClipOpError::SourceRangeExceedsMedia),
         Rule::KeyOutsideClip => "A keyframe would end up outside its clip.",
+        Rule::PathAndAxes => "A clip cannot follow a path and move along separate axes at once.",
         Rule::MotionUnsuited => clip_error_text(ClipOpError::MotionRejected),
         Rule::LinkOnOneTrack => clip_error_text(ClipOpError::LinkSameTrack),
         Rule::TieLost => "A clip would hold on to another one that is gone.",

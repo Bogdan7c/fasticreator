@@ -6,7 +6,7 @@ use crate::model::{
     copies::{Copies, ZoneKnob, ZoneNumber},
     creative::{EffectInstance, EffectStack},
     difference::{Detail, DocumentObject, ObjectChange, Property},
-    dispute::{Unit, Written},
+    dispute::{CLOCK, Unit, Written},
     ids::ClipId,
     inherit::Way,
     mask::{Mask, MaskStack},
@@ -116,6 +116,8 @@ impl Found {
             if self.detail == Detail::Writes {
                 changed.retain(|one| *one != Property::Field("text_presentation"));
                 changed.extend(text_parts([was, now]));
+                let has_other_clock = now.counts_keys_otherwise(was);
+                changed.extend(has_other_clock.then_some(Property::Field(CLOCK)));
             }
             let look = match self.detail {
                 Detail::Report => now.style.edits_since(&was.style),
@@ -352,7 +354,16 @@ impl Found {
             side.iter().flat_map(|(_, units)| units).copied().collect()
         });
         let [had, has] = own;
+        // Вещь, которая была у вида своей, а теперь её нет, для него убрана.
+        let gone = |(one, own): (Written, _)| match one.change {
+            ObjectChange::Created => {
+                let change = ObjectChange::Removed;
+                (Written { change, ..one }, own)
+            }
+            _ => (one, own),
+        };
         let lost = had.into_iter().filter(|(_, own)| !own.is_subset(&units[1]));
+        let lost = lost.map(gone);
         let gained = has.into_iter().filter(|(_, own)| !own.is_subset(&units[0]));
         let depth = self.holders.len();
         self.holders.push(DocumentObject::Clip(id));

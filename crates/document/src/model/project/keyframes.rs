@@ -2,7 +2,7 @@
 //!
 //! Ключи вида хранит клип, ключи эффекта — эффект. Снаружи это не видно: ручку называет
 //! [`KeyframeParameter`].
-use super::{Clip, ClipOpError, EditOutcome, Project};
+use super::{Clip, ClipMotion, ClipOpError, EditOutcome, Project};
 use crate::model::physics::PhysicsKnob;
 use crate::model::{
     copies,
@@ -361,6 +361,29 @@ impl Clip {
         };
         if let Some(simulation) = self.simulation_mut() {
             simulation.retime_past(&moved_past);
+        }
+    }
+
+    /// Отсчитаны ли ключи иначе, чем у `was`: начало обрезали или сменили скорость, и поставленный на прежнее число ключ
+    /// пришёлся бы на другой кадр. Перенос клипа, сдвиг материала под ним и правый край отсчёта не меняют.
+    ///
+    /// Титр, у которого отрезали начало и тут же сомкнули пустоту, от обрезанного справа не отличается ничем, кроме своих
+    /// ключей: если их нет, ответ «нет».
+    pub(super) fn counts_keys_otherwise(&self, was: &Self) -> bool {
+        if self.speed != was.speed {
+            return true;
+        }
+        if self.duration() == was.duration() {
+            return false;
+        }
+        let shows_moving_material = self.has_material()
+            && self.motion != ClipMotion::Hold
+            && self.content_length == was.content_length;
+        if shows_moving_material {
+            let first_frame = |clip: &Self| clip.source_time_at(clip.start());
+            first_frame(self) != first_frame(was)
+        } else {
+            self.start() != was.start()
         }
     }
 

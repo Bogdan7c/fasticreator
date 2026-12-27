@@ -390,8 +390,8 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
         voice_evenness: clip.voice_care().evenness(),
         voice_cleaning: clip.voice_care().cleaning(),
         fades: FadesFile {
-            in_ticks: clip.fades().fade_in().ticks(),
-            out_ticks: clip.fades().fade_out().ticks(),
+            in_ticks: clip.asked_fades().fade_in().ticks(),
+            out_ticks: clip.asked_fades().fade_out().ticks(),
         },
         motions: motions_file(clip.motions()),
         // Свойства клипа из инспектора.

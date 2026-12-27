@@ -60,8 +60,16 @@ impl Unit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Hold {
     Writes,
+    /// Завела сам объект. Класть на него после этого можно: спорят с тем, кто его убирает.
+    Creates,
     /// Стоит на ней, но не меняет.
     LeansOn,
+}
+
+impl Hold {
+    pub const fn is_write(self) -> bool {
+        matches!(self, Self::Writes | Self::Creates)
+    }
 }
 
 /// Часть документа, которую заняла правка.
@@ -69,7 +77,8 @@ pub enum Hold {
 pub struct Claim {
     pub unit: Unit,
     pub hold: Hold,
-    /// Кому объект принадлежит: эффект — клипу, клип — дорожке, дорожка — составному клипу. Убрать хозяина — убрать и его.
+    /// Кому объект принадлежит: эффект — клипу, клип — составному клипу. Убрать хозяина — убрать и его. Дорожка хозяйка только
+    /// тому клипу, который на неё положила эта самая правка.
     pub holders: Vec<DocumentObject>,
 }
 
@@ -84,7 +93,7 @@ impl Claim {
     }
 
     pub fn disputes(&self, other: &Self) -> bool {
-        if self.hold == Hold::LeansOn && other.hold == Hold::LeansOn {
+        if !self.hold.is_write() && !other.hold.is_write() {
             return false;
         }
         let (own, others) = (&self.unit, &other.unit);
@@ -94,8 +103,11 @@ impl Claim {
             let is_one_place = own.place == others.place || is_whole(self) || is_whole(other);
             return is_one_place && own.part.meets(others.part);
         }
-        is_whole(self) && other.holders.contains(&own.object)
-            || is_whole(other) && self.holders.contains(&others.object)
+        let takes_away = |holder: &Self, held: &Self| {
+            let is_new = holder.hold == Hold::Creates;
+            is_whole(holder) && !is_new && held.holders.contains(&holder.unit.object)
+        };
+        takes_away(self, other) || takes_away(other, self)
     }
 }
 
@@ -111,7 +123,7 @@ pub(crate) struct Written {
 }
 
 impl Written {
-    /// Та же перемена по одному свойству. Созданное и убранное — одно и то же: объект есть лишь по одну сторону.
+    /// Та же перемена по одному свойству.
     pub(crate) fn one_by_one(self) -> impl Iterator<Item = Self> {
         let changes = match &self.change {
             ObjectChange::Changed(properties) => {
@@ -120,7 +132,7 @@ impl Written {
                     .map(|property| ObjectChange::Changed(vec![*property]))
                     .collect()
             }
-            ObjectChange::Created | ObjectChange::Removed => vec![ObjectChange::Created],
+            whole @ (ObjectChange::Created | ObjectChange::Removed) => vec![whole.clone()],
         };
         changes.into_iter().map(move |change| Self {
             change,
@@ -131,7 +143,7 @@ impl Written {
     /// Части, которые перемена меняет. Кривая названа целиком: каких ключей в ней не хватает, здесь не важно.
     pub(crate) fn written_units(&self) -> BTreeSet<Unit> {
         let claims = self.clone().claims().into_iter();
-        let written = claims.filter(|claim| claim.hold == Hold::Writes);
+        let written = claims.filter(|claim| claim.hold.is_write());
         written.map(|claim| claim.unit.curve()).collect()
     }
 
@@ -150,9 +162,8 @@ impl Written {
         };
         let mut found: Vec<(Unit, Hold)> = Vec::new();
         match change {
-            ObjectChange::Created | ObjectChange::Removed => {
-                found.push((own(Part::Whole), Hold::Writes));
-            }
+            ObjectChange::Created => found.push((own(Part::Whole), Hold::Creates)),
+            ObjectChange::Removed => found.push((own(Part::Whole), Hold::Writes)),
             ObjectChange::Changed(properties) => {
                 for property in properties {
                     let (written, leaned) = parts_of(object, property);
@@ -185,6 +196,9 @@ const EFFECT_SETTINGS: &str = "settings";
 
 /// Строка титра, её отрезки и времена её слов: меняются они вместе.
 pub(crate) const TEXT_LETTERS: &str = "text.letters";
+/// От чего отсчитаны ключи клипа: его левый край и ход по материалу. Обрезка начала и скорость это меняют, а ключ, где бы на
+/// клипе он ни стоял, на это опирается.
+pub(crate) const CLOCK: &str = "clock";
 /// Связь с клипами того же материала.
 pub(crate) const LINK: &str = "link";
 /// Длина содержимого графики: по ней тянутся копии.
@@ -198,7 +212,7 @@ pub(crate) const COPIES: &str = "copies";
 pub(crate) const LOOKS: &str = "looks";
 
 /// Поля клипа, которые меняют порознь. Остальное — спор о клипе целиком.
-const CLIP_PARTS: [&str; 39] = [
+const CLIP_PARTS: [&str; 40] = [
     "name",
     "speed_rendering",
     "enabled",
@@ -225,6 +239,7 @@ const CLIP_PARTS: [&str; 39] = [
     // Точка вращения. Чтобы картинка при этом не сдвинулась, правке бывает нужно и место: тогда названо и оно.
     "pivot",
     LINK,
+    CLOCK,
     "effects",
     "masks",
     "silhouette",

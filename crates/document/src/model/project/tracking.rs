@@ -496,7 +496,7 @@ impl Clip {
     }
 
     /// Держится ли за отслеженные предметы сам клип, концы его линии или его маски.
-    fn watches_objects(&self) -> bool {
+    pub(super) fn watches_objects(&self) -> bool {
         let is_tied = |shape: &Shape| shape.ties().iter().any(Option::is_some);
         self.follow.is_some()
             || self.steadiness.is_some()

@@ -87,6 +87,7 @@ mod matter;
 mod mattes;
 mod media_insert;
 mod motion;
+mod new_rows;
 mod occupied;
 mod operations;
 mod pinning;

@@ -39,7 +39,7 @@ impl ClipKeyframes {
         let (path, was) = (self.path.track(), before.path.track());
         if detail == Detail::Writes && is_led_alike && path.is_built_like(was) {
             let place = knobs::POSITION.id();
-            let moments = path.moments_since(was).into_iter();
+            let moments = self.path.moments_since(&before.path).into_iter();
             changed.extend(moments.map(|at| Property::Key("", place, at)));
         } else {
             changed.push(Property::Field("path"));

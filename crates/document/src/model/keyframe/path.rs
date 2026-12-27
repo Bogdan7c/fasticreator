@@ -13,6 +13,7 @@ use crate::model::{
     mask::MaskVector,
     time::Time,
 };
+use std::collections::BTreeSet;
 
 /// Насколько линия вправе измениться, чтобы ключ, поставленный на неё, остался плавным, а не
 /// получил усы от разреза. В пикселях проекта.
@@ -46,6 +47,18 @@ impl Inherit for MotionPath {
 }
 
 impl MotionPath {
+    /// Моменты, в которых точка появилась, ушла или поставлена иначе. Усы плавной точки следуют из соседей: их пересчитают, что
+    /// бы ни сошлось, и записью они не считаются.
+    pub(super) fn moments_since(&self, before: &Self) -> BTreeSet<Time> {
+        let placed = |path: &Self| {
+            path.0.with_values(|key| match key.value.bend {
+                Bend::Smooth => key.value.without_whiskers(),
+                Bend::Corner | Bend::Free => key.value,
+            })
+        };
+        placed(self).moments_since(&placed(before))
+    }
+
     /// Плавные точки пересчитываются: из файла приходят только места и усы, поставленные рукой.
     pub fn new(track: KeyframeTrack<PathPoint>) -> Self {
         let mut path = Self(track);

@@ -1,106 +1,66 @@
 //! Правила одного монтажа: места клипов, материал, ключи, связи, переходы и маркеры.
-use super::{Breaches, Rule};
+use super::{
+    Breaches, Rule,
+    changes::{Changes, ClipApart, MontageApart, TrackApart},
+};
 use crate::model::{
     copies::MOST_ZONES,
     difference::DocumentObject,
-    ids::{ClipId, TrackId},
+    ids::ClipId,
     media::MediaSource,
     pins::MOST_PINS,
     project::{
-        Clip, ClipContent, Compound, Project, SequenceId, Track,
+        Clip, ClipContent, Compound, Project, Track,
         compound::{Look, MontageView},
         place::Place,
-        placement::main_track_of,
-        writing::Earlier,
     },
     simulation::MOST_FORCES,
-    time::Time,
 };
-use std::collections::{HashMap, HashSet};
-
-/// Дорожка, которой в прежнем документе нет под тем же указателем, и какой она была.
-type TrackApart<'a> = (SequenceId, &'a Track, Option<&'a Track>);
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 impl Project {
-    /// Изменённые дорожки всех монтажей.
-    pub(in crate::model::project) fn tracks_apart<'a>(
-        &'a self,
-        before: &'a Self,
-    ) -> impl Iterator<Item = TrackApart<'a>> {
-        self.sequences().flat_map(|(sequence, montage)| {
-            let twin = before.montage(sequence);
-            let is_same = twin.is_some_and(|twin| twin.is_same(&montage));
-            let earlier = Earlier::new(twin.map_or(&[], |twin| twin.tracks()));
-            let tracks = montage.tracks().iter().enumerate();
-            tracks
-                .filter(move |_| !is_same)
-                .filter_map(move |(row, track)| {
-                    let was = earlier.track(row, track.id());
-                    let is_same = was.is_some_and(|was| was.is_same(track));
-                    (!is_same).then_some((sequence, track, was))
-                })
-        })
-    }
-
-    /// Клипы дорожки, которых в её прежнем виде под тем же указателем нет.
-    pub(in crate::model::project) fn clips_apart<'a>(
-        track: &'a Track,
-        was: Option<&'a Track>,
-    ) -> impl Iterator<Item = &'a Clip> {
-        let earlier = Earlier::new(was.map_or(&[], std::slice::from_ref));
-        let clips = track.clips().iter().enumerate();
-        clips.filter_map(move |(at, clip)| {
-            let known = earlier.clip(0, at, clip);
-            (!known.is_some_and(|known| known.is_same(clip))).then_some(clip)
-        })
-    }
-
-    pub(super) fn check_montages(&self, before: Option<&Self>, found: &mut Breaches) {
-        let nothing = Self::new(self.settings);
-        let earlier = before.unwrap_or(&nothing);
-        for (sequence, track, was) in self.tracks_apart(earlier) {
-            let place = Place::of(sequence);
-            check_order(place, track, found);
-            let object = DocumentObject::Track(track.id());
-            let is_torn = !track.effects().has_whole_folders();
-            found.note_if(is_torn, Rule::FolderTorn, place, object);
-            for clip in Self::clips_apart(track, was) {
-                self.check_clip(place, clip, found);
-                let seating = self.seating_of(clip);
-                let is_seated = seating.is_ok_and(|seating| seating.accepts(track.kind()));
-                let object = DocumentObject::Clip(clip.id());
-                // О пропавшем материале сказано отдельно.
-                let is_misplaced = !is_seated && seating.is_ok();
-                found.note_if(is_misplaced, Rule::WrongTrack, place, object);
+    pub(super) fn check_montages(&self, changes: &Changes<'_>, found: &mut Breaches) {
+        for apart in &changes.montages {
+            let place = apart.place();
+            for track in &apart.tracks {
+                let object = DocumentObject::Track(track.track.id());
+                let is_torn = !track.track.effects().has_whole_folders();
+                found.note_if(is_torn, Rule::FolderTorn, place, object);
+                check_order(place, track.track, found);
+                check_links(place, track, found);
+                for one in &track.clips {
+                    self.check_clip(place, one.clip, found);
+                    self.check_seat(place, (one.clip, track.track), found);
+                }
             }
+            check_main_track(apart, found);
+            check_markers(apart, found);
+            check_transitions(self, apart, found);
         }
-        self.check_changed_sources(earlier, found);
-        self.each_new_overlap(before, |sequence, track, [one, other]| {
-            if self.is_main_of(sequence, track) {
-                let clips = [one, other].map(DocumentObject::Clip);
-                found.note(Rule::SpotTaken, Place::of(sequence), clips);
-            }
-        });
-        for (sequence, montage) in self.sequences() {
-            let twin = earlier.montage(sequence);
-            if !twin.is_some_and(|twin| twin.is_same(&montage)) {
-                self.check_montage(sequence, &montage, found);
-            }
-        }
+        self.check_changed_sources(changes.before, found);
     }
 
-    /// Кадр монтажа `sequence`, в котором лежит дорожка: нижняя видеодорожка — главная.
-    fn is_main_of(&self, sequence: SequenceId, track: TrackId) -> bool {
-        let montage = self.montage(sequence);
-        montage.and_then(|montage| main_track_of(montage.tracks())) == Some(track)
+    fn check_seat(&self, place: Place, (clip, track): (&Clip, &Track), found: &mut Breaches) {
+        // О пропавшем материале сказано отдельно.
+        let Ok(seating) = self.seating_of(clip) else {
+            return;
+        };
+        let object = DocumentObject::Clip(clip.id());
+        let is_misplaced = !seating.accepts(track.kind());
+        found.note_if(is_misplaced, Rule::WrongTrack, place, object);
     }
 
     fn check_clip(&self, place: Place, clip: &Clip, found: &mut Breaches) {
         let object = DocumentObject::Clip(clip.id());
         let mut note = |is_broken, rule| found.note_if(is_broken, rule, place, object);
         note(clip.source_start().is_negative(), Rule::MaterialEnded);
-        note(clip.validate_animation().is_err(), Rule::KeyOutsideClip);
+        let mut places = clip.frames.iter().map(|(_, own)| own.place());
+        let duration = clip.duration();
+        let has_late_key = clip.validate_animation().is_err()
+            || places.any(|place| place.keyframes.validate_duration(duration).is_err());
+        note(has_late_key, Rule::KeyOutsideClip);
         note(!clip.style().is_finite(), Rule::NotANumber);
+        note(!clip.has_one_way_to_move(), Rule::PathAndAxes);
         note(!clip.has_suitable_motions(), Rule::MotionUnsuited);
         note(!clip.effects().has_whole_folders(), Rule::FolderTorn);
         note(has_too_many_marks(clip), Rule::TooManyMarks);
@@ -171,41 +131,6 @@ impl Project {
         }
     }
 
-    /// Связи, переходы и маркеры: их судят по всему монтажу, но в нём таких немного.
-    fn check_montage(&self, sequence: SequenceId, montage: &MontageView<'_>, found: &mut Breaches) {
-        let place = Place::of(sequence);
-        check_links(place, montage, found);
-        for pair in montage.markers().windows(2) {
-            if pair[0].at() >= pair[1].at() {
-                let pair = [pair[0].id(), pair[1].id()].map(DocumentObject::Marker);
-                found.note(Rule::MarkersTogether, place, pair);
-            }
-        }
-        for marker in montage.markers() {
-            let object = DocumentObject::Marker(marker.id());
-            let is_early = marker.at().is_negative();
-            found.note_if(is_early, Rule::MarkerBeforeStart, place, object);
-        }
-        if let Some(main) = main_track_of(montage.tracks()) {
-            let tracks = montage.tracks().iter().filter(|track| track.id() == main);
-            for layer in tracks
-                .flat_map(Track::clips)
-                .filter(|clip| clip.is_adjustment())
-            {
-                let layer = DocumentObject::Clip(layer.id());
-                found.note(Rule::LayerOnMainTrack, place, [layer]);
-            }
-        }
-        let is_apart = montage.transitions().is_empty();
-        let Some(opened) = (!is_apart).then(|| self.opened_at(sequence).ok()).flatten() else {
-            return;
-        };
-        for transition in opened.misplaced_transitions() {
-            let object = DocumentObject::Transition(transition);
-            found.note(Rule::TransitionMisplaced, place, [object]);
-        }
-    }
-
     /// Виды графики: клип вида стоит там же, где клип основы, и ключи у него внутри клипа.
     pub(super) fn check_looks(&self, place: Place, compound: &Compound, found: &mut Breaches) {
         let montage = self.montage(place.sequence).into_iter();
@@ -234,32 +159,29 @@ impl Project {
             }
         }
     }
+}
 
-    /// Обходит пары клипов одной дорожки, которые стали пересекаться. Без `before` новой считается каждая.
-    pub(super) fn each_new_overlap(
-        &self,
-        before: Option<&Self>,
-        mut meet: impl FnMut(SequenceId, TrackId, [ClipId; 2]),
-    ) {
-        let nothing = Self::new(self.settings);
-        for (sequence, track, was) in self.tracks_apart(before.unwrap_or(&nothing)) {
-            for clip in Self::clips_apart(track, was) {
-                for at in track.clip_indices_in_window(clip.start(), clip.end()) {
-                    let other = &track.clips()[at];
-                    let is_pair = other.id() != clip.id();
-                    if !is_pair || !overlap(clip, other) {
-                        continue;
-                    }
-                    let mut pair = [clip.id(), other.id()];
-                    pair.sort_unstable();
-                    let known = before.and_then(|before| before.montage(sequence));
-                    if !known.is_some_and(|known| was_covered(&known, pair)) {
-                        meet(sequence, track.id(), pair);
-                    }
-                }
+/// Пары клипов дорожки, которые стали пересекаться, а в этом монтаже ещё не пересекались.
+pub(super) fn new_overlaps(
+    apart: &MontageApart<'_>,
+    track: &TrackApart<'_>,
+) -> BTreeSet<[ClipId; 2]> {
+    let mut pairs = BTreeSet::new();
+    for ClipApart { clip, .. } in track.clips.iter().filter(|one| one.is_elsewhere()) {
+        for at in track.track.clip_indices_in_window(clip.start(), clip.end()) {
+            let other = &track.track.clips()[at];
+            if other.id() == clip.id() || !overlap(clip, other) {
+                continue;
+            }
+            let mut pair = [clip.id(), other.id()];
+            pair.sort_unstable();
+            let is_known = apart.was.is_some_and(|was| was_covered(&was, pair));
+            if !is_known {
+                pairs.insert(pair);
             }
         }
     }
+    pairs
 }
 
 /// Больше ли на клипе булавок, зон или сил, чем бывает: из файла лишние не возвращаются.
@@ -285,27 +207,111 @@ fn was_covered(montage: &MontageView<'_>, pair: [ClipId; 2]) -> bool {
     })
 }
 
+/// Сколько времени дорожки занято дважды.
+fn covered_twice(track: &Track) -> i64 {
+    let clips = track.clips();
+    let shared = clips.iter().enumerate().flat_map(|(at, clip)| {
+        let next = clips[at + 1..].iter();
+        let next = next.take_while(|next| next.start() < clip.end());
+        next.map(|next| clip.end().min(next.end()).ticks() - next.start().ticks())
+    });
+    shared.sum()
+}
+
+/// На нижней видеодорожке клипы не накладывают, а слою эффектов там менять нечего.
+fn check_main_track(apart: &MontageApart<'_>, found: &mut Breaches) {
+    let Some((main, was_main)) = apart.main_track() else {
+        return;
+    };
+    let mut layers: Vec<&Clip> = Vec::new();
+    if !was_main {
+        let tracks = apart.montage.tracks().iter();
+        let track = tracks.filter(|track| track.id() == main);
+        layers.extend(track.flat_map(Track::clips));
+    }
+    if let Some(track) = apart.tracks.iter().find(|track| track.track.id() == main) {
+        layers.extend(track.clips.iter().map(|one| one.clip));
+        // Старые проекты с наложением открываются такими. Разрезать или сдвинуть его вправе любая правка, и пары клипов у
+        // него тогда другие; нельзя лишь накладывать больше прежнего.
+        let was_covered = || track.was.map_or(0, covered_twice);
+        let has_moved = track.clips.iter().any(ClipApart::is_elsewhere);
+        if has_moved && covered_twice(track.track) > was_covered() {
+            for pair in new_overlaps(apart, track) {
+                let pair = pair.map(DocumentObject::Clip);
+                found.note(Rule::SpotTaken, apart.place(), pair);
+            }
+        }
+    }
+    for layer in layers.into_iter().filter(|clip| clip.is_adjustment()) {
+        let layer = DocumentObject::Clip(layer.id());
+        found.note(Rule::LayerOnMainTrack, apart.place(), [layer]);
+    }
+}
+
 fn check_order(place: Place, track: &Track, found: &mut Breaches) {
     let starts = track.clips().iter().map(Clip::start);
-    if !starts.is_sorted_by(|one: &Time, next: &Time| one <= next) {
+    if !starts.is_sorted() {
         let track = DocumentObject::Track(track.id());
         found.note(Rule::ClipsOutOfOrder, place, [track]);
     }
 }
 
 /// Связь — это клипы разных дорожек: картинка и её звук. При открытии файла второй участник на той же дорожке из связи
-/// выпадает.
-fn check_links(place: Place, montage: &MontageView<'_>, found: &mut Breaches) {
+/// выпадает. Встретиться двое могут, только когда один из них пришёл на дорожку или в связь.
+fn check_links(place: Place, apart: &TrackApart<'_>, found: &mut Breaches) {
+    let has_come = |one: &ClipApart<'_>| {
+        let link = one.clip.link();
+        link.is_some() && one.was.is_none_or(|was| was.link() != link)
+    };
+    if !apart.clips.iter().any(has_come) {
+        return;
+    }
     let mut members = HashMap::new();
-    for track in montage.tracks() {
-        for clip in track.clips() {
-            let Some(group) = clip.link() else {
-                continue;
-            };
-            if let Some(other) = members.insert((group, track.id()), clip.id()) {
-                let pair = [other, clip.id()].map(DocumentObject::Clip);
-                found.note(Rule::LinkOnOneTrack, place, pair);
-            }
+    for clip in apart.track.clips() {
+        let Some(group) = clip.link() else {
+            continue;
+        };
+        if let Some(other) = members.insert(group, clip.id()) {
+            let pair = [other, clip.id()].map(DocumentObject::Clip);
+            found.note(Rule::LinkOnOneTrack, place, pair);
         }
+    }
+}
+
+fn check_markers(apart: &MontageApart<'_>, found: &mut Breaches) {
+    if apart
+        .was
+        .is_some_and(|was| was.has_same_markers(&apart.montage))
+    {
+        return;
+    }
+    let markers = apart.montage.markers();
+    for pair in markers.windows(2) {
+        if pair[0].at() >= pair[1].at() {
+            let pair = [pair[0].id(), pair[1].id()].map(DocumentObject::Marker);
+            found.note(Rule::MarkersTogether, apart.place(), pair);
+        }
+    }
+    for marker in markers {
+        let object = DocumentObject::Marker(marker.id());
+        let is_early = marker.at().is_negative();
+        found.note_if(is_early, Rule::MarkerBeforeStart, apart.place(), object);
+    }
+}
+
+/// Переход стоит на краях клипов: пока ни их, ни его не двигали, судить не о чем.
+fn check_transitions(document: &Project, apart: &MontageApart<'_>, found: &mut Breaches) {
+    let is_same = apart
+        .was
+        .is_some_and(|was| was.has_same_transitions(&apart.montage));
+    if apart.montage.transitions().is_empty() || is_same && !apart.is_rearranged() {
+        return;
+    }
+    let Ok(opened) = document.opened_at(apart.sequence) else {
+        return;
+    };
+    for transition in opened.misplaced_transitions() {
+        let object = DocumentObject::Transition(transition);
+        found.note(Rule::TransitionMisplaced, apart.place(), [object]);
     }
 }

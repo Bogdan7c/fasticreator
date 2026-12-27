@@ -5,7 +5,7 @@ use crate::{
     editor::{Basis, Prepared},
     model::{
         difference::DocumentObject,
-        dispute::{Claims, Hold, Part, Unit},
+        dispute::{Claims, Part, Unit},
         knowledge::Knowledge,
         project::{Place, Sides},
     },
@@ -20,7 +20,7 @@ pub(super) fn edited(base: &Project, place: Place, command: EditorCommand) -> Op
 
 /// Что правка записала. Имён дорожек нет: их программа меняет и сама.
 fn written(claims: &Claims) -> BTreeSet<Unit> {
-    let written = claims.iter().filter(|claim| claim.hold == Hold::Writes);
+    let written = claims.iter().filter(|claim| claim.hold.is_write());
     let units = written.map(|claim| claim.unit);
     let is_name = |unit: &Unit| {
         matches!(unit.object, DocumentObject::Track(_)) && unit.part == Part::Named("name")
@@ -47,7 +47,7 @@ fn written(claims: &Claims) -> BTreeSet<Unit> {
 }
 
 /// То, что следует из обеих правок сразу, и ни одна такого не записывала: дорожка, с которой каждый унёс по клипу, новая
-/// длина графики вместе с местом её копий, новая середина титра.
+/// длина графики вместе с местом её копий, ручки графики, которую другой тем временем обернул своей, новая середина титра.
 fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
     let length = |document: &Project, id| document.compound(id).map(|one| one.length());
     let graphics = merged.compounds().iter().map(|one| one.id());
@@ -56,6 +56,20 @@ fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
         length(merged, *id) != if ours == base { theirs } else { ours }
     });
     let mut units = BTreeSet::new();
+    for graphic in merged.compounds().iter() {
+        let outside = |document: &Project| {
+            let known = document.compound(graphic.id());
+            known.map(|one| one.outside().to_vec())
+        };
+        let [base, ours, theirs] = [sides.base, sides.ours, sides.theirs].map(outside);
+        if outside(merged) != if ours == base { theirs } else { ours } {
+            units.insert(Unit {
+                object: DocumentObject::Compound(graphic.id()),
+                place: Place::MAIN,
+                part: Part::Named("outside"),
+            });
+        }
+    }
     let tracks = |document: &Project| -> BTreeSet<_> {
         let montages = document.sequences();
         let tracks = montages.flat_map(|(sequence, montage)| {
@@ -203,4 +217,62 @@ fn random_pairs_of_edits_meet_without_a_loss() {
         merged_count > 50 && disputed > 3,
         "{merged_count} и {disputed}"
     );
+}
+
+/// Правки, которые меняют сам клип и ничего не создают: их итог можно сверить с теми же правками подряд.
+const fn is_about_one_clip(command: &EditorCommand) -> bool {
+    matches!(
+        command,
+        EditorCommand::TrimClip { .. }
+            | EditorCommand::TrimClipsTo { .. }
+            | EditorCommand::SetClipSpeeds { .. }
+            | EditorCommand::SetClipKeyframe { .. }
+            | EditorCommand::DeleteClipKeyframe { .. }
+            | EditorCommand::MoveClipKeyframes { .. }
+            | EditorCommand::SetClipPathPoint { .. }
+            | EditorCommand::SetClipPlaceAxes { .. }
+            | EditorCommand::EditClipStyle { .. }
+            | EditorCommand::SetClipFades { .. }
+    )
+}
+
+/// Сошедшееся — то же, что те же правки одна за другой, хотя бы в одном порядке. Иначе ни одна из них не потеряна, а смысл
+/// уже другой: ключ стоит на прежнем числе, но на чужом кадре.
+#[test]
+fn a_merge_is_the_same_as_one_after_another() {
+    let mut compared = 0;
+    for run in runs() {
+        let mut dice = Dice::new(run + 150_000);
+        let base = random_base(&mut dice);
+        for step in 0..60 {
+            let mut side = || {
+                let place = random_place(&mut dice, &base);
+                let seen = base.seen_from(place, &Knowledge::default()).unwrap();
+                let command = random_command(&mut dice, &seen).filter(is_about_one_clip)?;
+                Some((edited(&base, place, command.clone())?, (place, command)))
+            };
+            let (Some((ours, one)), Some((theirs, other))) = (side(), side()) else {
+                continue;
+            };
+            let sides = Sides {
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+            };
+            let Ok(merged) = sides.merge(&Knowledge::default()) else {
+                continue;
+            };
+            compared += 1;
+            let told = format!("прогон {run}, шаг {step}\n{one:?}\n{other:?}");
+            let differs = |document: Option<Project>| {
+                let units = document.map(|document| written(&merged.claims_since(&document)));
+                units.is_none_or(|units| !units.is_empty())
+            };
+            let [(one_place, one), (other_place, other)] = [one, other];
+            let is_other_order = differs(edited(&ours, other_place, other));
+            let is_other = is_other_order && differs(edited(&theirs, one_place, one));
+            assert!(!is_other, "{told}");
+        }
+    }
+    assert!(compared > 20, "сверили всего {compared}");
 }

@@ -18,6 +18,7 @@ use crate::{
 
 mod gestures;
 mod history;
+mod moved;
 mod random;
 mod stale;
 

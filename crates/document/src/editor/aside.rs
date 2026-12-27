@@ -21,7 +21,7 @@ use super::{
 };
 use crate::model::{
     difference::DocumentObject,
-    dispute::{Claim, Claims, Hold, Part, Unit},
+    dispute::{Claim, Claims, Part, Unit},
     ids::NumbersTaken,
     knowledge::{Knowledge, KnowledgeRevision},
     project::{Place, Project, Reason},
@@ -146,7 +146,26 @@ impl Standpoint {
         let claims = prepared.document().claims_since(&self.current);
         if let Some(proposed) = proposed {
             self.check_writes(proposed, &claims, reads)?;
-            self.check_same_result(proposed, (prepared.document(), &claims))?;
+            let now = (prepared.document(), &claims);
+            let is_same = self.check_same_result((&self.expected, proposed), now);
+            if let Err(conflict) = is_same {
+                // Своей дорожки клипу не нашлось бы, а здесь уже есть чужая новая: её программа выбрала сама.
+                let seen = self
+                    .expected
+                    .with_new_rows_of(place.sequence, &self.current);
+                let seen = seen.map(|seen| seen.numbered_like(&current));
+                let is_on_new_row = seen.is_some_and(|seen| {
+                    let again = run(&seen, Basis::AsShown(&self.knowledge));
+                    again.is_ok_and(|again| {
+                        let again = again.document();
+                        proposed.is_laid_like(again, &self.expected, place.sequence)
+                            && self.check_same_result((&seen, again), now).is_ok()
+                    })
+                });
+                if !is_on_new_row {
+                    return Err(conflict);
+                }
+            }
         }
         Ok(Ready {
             leans_on_answers: prepared.leans_on_answers(),
@@ -179,22 +198,23 @@ impl Standpoint {
         }
     }
 
-    /// Условие 2: на обеих версиях заняты одни и те же части, и значения в них одинаковые.
+    /// Условие 2: на обеих версиях заняты одни и те же части, и значения в них одинаковые. `seen` — версия, которую клиент
+    /// видел, и какой её делает правка.
     fn check_same_result(
         &self,
-        proposed: &Project,
+        (seen, proposed): (&Project, &Project),
         (document, claims): (&Project, &Claims),
     ) -> Result<(), Unprepared> {
         let written = |claims: &Claims| -> BTreeSet<Unit> {
-            let written = claims.iter().filter(|claim| claim.hold == Hold::Writes);
+            let written = claims.iter().filter(|claim| claim.hold.is_write());
             written.map(|claim| claim.unit).collect()
         };
-        let wanted = proposed.claims_since(&self.expected);
+        let wanted = proposed.claims_since(seen);
         let units = [&wanted, claims].map(written);
         let mut differ: BTreeSet<Unit> = &units[0] ^ &units[1];
         // Разница между итогами — это и чужие правки тоже. Важно только, не задевает ли она написанного.
         let apart = document.claims_since(proposed);
-        let is_written = |claim: &&Claim| claim.hold == Hold::Writes;
+        let is_written = |claim: &&Claim| claim.hold.is_write();
         let touched = claims.disputed_by(&apart).into_iter();
         let touched = touched.filter(|(own, other)| is_written(own) && is_written(other));
         differ.extend(touched.map(|(own, _)| own.unit));
@@ -202,7 +222,7 @@ impl Standpoint {
             .into_iter()
             .map(|unit| plain(unit, Cause::Differs))
             .collect();
-        contested.extend(self.newly_crowded(proposed, document));
+        contested.extend(self.newly_crowded((seen, proposed), document));
         if contested.is_empty() {
             Ok(())
         } else {
@@ -212,8 +232,12 @@ impl Standpoint {
 
     /// Клипы, которые правка положила бы на чужие, поставленные туда уже после: своими глазами клиент видел место
     /// свободным.
-    fn newly_crowded(&self, proposed: &Project, document: &Project) -> Vec<Contested> {
-        let known = proposed.crowded_since(&self.expected);
+    fn newly_crowded(
+        &self,
+        (seen, proposed): (&Project, &Project),
+        document: &Project,
+    ) -> Vec<Contested> {
+        let known = proposed.crowded_since(seen);
         let crowded = document.crowded_since(&self.current).into_iter();
         let crowded = crowded.filter(|pair| !known.contains(pair));
         let contested = crowded.map(|pair| {

@@ -18,6 +18,16 @@ impl CopiedLinks {
 }
 
 impl Clip {
+    /// Копия становится отдельным клипом: свой номер получают и она, и всё, что на ней лежит. Общий номер у двух клипов
+    /// испортил бы файл проекта.
+    pub(in crate::model::project) fn become_another(&mut self, ids: &mut IdAllocator) {
+        self.id = ids.clip();
+        self.effects = self.effects.with_fresh_ids(ids);
+        self.masks = self.masks.with_fresh_ids(ids);
+        self.silhouette = self.silhouette.with_fresh_ids(ids);
+        self.motions = self.motions.with_fresh_ids(ids);
+    }
+
     /// Номера всего, что лежит на клипе: эффектов, их папок, масок и движений.
     fn numbers_inside(&self) -> HashSet<u64> {
         let effects = self.effects.instances().iter();
@@ -115,13 +125,8 @@ impl Montage {
             track.effects = track.effects.with_fresh_ids(ids);
             for clip in &mut track.clips {
                 let own = clip.clone();
-                let copy = ids.clip();
-                clips.insert(clip.id, copy);
-                clip.id = copy;
-                clip.effects = clip.effects.with_fresh_ids(ids);
-                clip.masks = clip.masks.with_fresh_ids(ids);
-                clip.silhouette = clip.silhouette.with_fresh_ids(ids);
-                clip.motions = clip.motions.with_fresh_ids(ids);
+                clip.become_another(ids);
+                clips.insert(own.id, clip.id);
                 clip.link = clip.link.map(|link| links.copy_of(link, ids));
                 copies.push((own, clip.clone()));
             }

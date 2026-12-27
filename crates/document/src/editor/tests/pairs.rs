@@ -13,8 +13,8 @@ use crate::{
         knowledge::Knowledge,
         mask::{MaskOwner, MaskShape, MaskTemplate},
         project::{
-            Clip, ClipFades, Dispute, GapPolicy, LinkPolicy, LookEdit, MaskEdit, NewRow,
-            NewTrackPlace, Place, Reason, Rule, SequenceId, Sides,
+            Clip, ClipFades, Dispute, GapPolicy, LinkPolicy, LookEdit, MaskEdit, MediaPlace,
+            NewRow, NewTrackPlace, Place, Reason, Rule, SequenceId, Sides,
         },
         sound_mix::{Balance, Volume},
         text::{FontChange, TextColor, TextInk, TextLayer, TextParameter},
@@ -31,7 +31,7 @@ pub(super) struct Scene {
     pub(super) audio: ClipId,
     pub(super) title: ClipId,
     pub(super) other_title: ClipId,
-    text_track: TrackId,
+    pub(super) text_track: TrackId,
     pub(super) audio_track: TrackId,
     effects: [EffectId; 2],
     pub(super) markers: [MarkerId; 2],
@@ -395,9 +395,7 @@ fn every_pair_of_independent_parts_meets() {
 /// кроме созданного.
 fn carries(merged: &Project, before: &Project, after: &Project) -> bool {
     let written = |claims: crate::model::dispute::Claims| -> std::collections::BTreeSet<Unit> {
-        let written = claims
-            .iter()
-            .filter(|one| one.hold == crate::model::dispute::Hold::Writes);
+        let written = claims.iter().filter(|one| one.hold.is_write());
         let is_new = |unit: &Unit| unit.part == crate::model::dispute::Part::Whole;
         written
             .map(|one| one.unit)
@@ -410,7 +408,7 @@ fn carries(merged: &Project, before: &Project, after: &Project) -> bool {
 }
 
 /// Две правки, каждая верная сама по себе, а вместе — спор.
-const DISPUTED: [(&str, Run, Run); 20] = [
+const DISPUTED: [(&str, Run, Run); 24] = [
     (
         "одна и та же ручка",
         |it| turn(it.title, StyleParameter::Opacity, 40.0),
@@ -593,11 +591,60 @@ const DISPUTED: [(&str, Run, Run); 20] = [
         |it| state(it.audio_track, TrackState::Volume(Volume::from_db(-6.0))),
     ),
     (
+        "дорожка ушла вместе с последним клипом, а на неё положили другой",
+        |it| delete(it.audio),
+        |it| {
+            let track = it.document.track(it.audio_track).unwrap();
+            let sound = track.clips()[0].media_source().unwrap();
+            let spec = ClipSpec::media("late", sound, range(8.0, 9.0), Time::ZERO, Speed::NORMAL);
+            EditorCommand::InsertMedia {
+                spec: spec.with_stream(MediaKind::Audio),
+                place: MediaPlace::Track(it.audio_track),
+            }
+        },
+    ),
+    (
+        "свёрнутый клип и его ручка",
+        |it| fold(it.title),
+        |it| turn(it.title, StyleParameter::Opacity, 40.0),
+    ),
+    (
+        "свёрнутый клип и его строка",
+        |it| fold(it.title),
+        |it| text(it.title, TextEdit::Write("Other name".to_owned())),
+    ),
+    (
+        "свёрнутый клип и новый эффект на нём",
+        |it| fold(it.title),
+        |it| EditorCommand::AddClipEffect {
+            clip: it.title,
+            kind: BuiltInEffect::Vignette.into(),
+            placement: EffectPlacement::Last,
+        },
+    ),
+    (
         "родитель, которого убрали",
         |it| parent(it.title, it.other_title),
         |it| delete(it.other_title),
     ),
 ];
+
+pub(super) fn fold(clip: ClipId) -> EditorCommand {
+    EditorCommand::Compound(CompoundEdit::Fold {
+        clips: vec![clip],
+        links: LinkPolicy::IgnoreLinks,
+        center: None,
+    })
+}
+
+/// Клип переезжает на новую дорожку над `above`, а прежняя, если он был на ней один, уходит.
+pub(super) fn lift(clip: ClipId, above: TrackId, start: f64) -> EditorCommand {
+    EditorCommand::MoveToNewTrack(NewRow {
+        kind: TrackKind::Text,
+        place: NewTrackPlace::Above(above),
+        clips: vec![(clip, seconds(start))],
+    })
+}
 
 fn delete(clip: ClipId) -> EditorCommand {
     EditorCommand::DeleteClips {
@@ -668,12 +715,7 @@ fn a_broken_rule_names_both_sides() {
 /// Титр внутри графики с двумя видами: документ, основа и второй вид.
 pub(super) fn graphic_with_a_look(scene: &Scene) -> (Project, [Place; 2]) {
     let mut controller = Viewer::new(scene.document.clone());
-    let fold = EditorCommand::Compound(CompoundEdit::Fold {
-        clips: vec![scene.title],
-        links: LinkPolicy::IgnoreLinks,
-        center: None,
-    });
-    apply_ok(&mut controller, fold);
+    apply_ok(&mut controller, fold(scene.title));
     let compound = controller.document().compounds()[0].id();
     let edit = LookEdit::Add { like: None };
     apply_ok(
@@ -736,14 +778,7 @@ fn a_track_emptied_by_two_goes_away() {
     };
     apply_ok(&mut controller, beside);
     let document = controller.confirmed_document().clone();
-    let lift = |clip, start| {
-        let row = NewRow {
-            kind: TrackKind::Text,
-            place: NewTrackPlace::Above(scene.text_track),
-            clips: vec![(clip, seconds(start))],
-        };
-        (Place::MAIN, EditorCommand::MoveToNewTrack(row))
-    };
+    let lift = |clip, start| (Place::MAIN, lift(clip, scene.text_track, start));
     let merged = met(
         &document,
         [lift(scene.title, 0.0), lift(scene.other_title, 6.0)],
@@ -751,4 +786,46 @@ fn a_track_emptied_by_two_goes_away() {
     .unwrap();
     assert!(merged.track(scene.text_track).is_none());
     assert_eq!(merged.tracks().len(), document.tracks().len() + 1);
+}
+
+/// Титр был на дорожке один и переехал: прежняя дорожка ушла сама, новая появилась сама. Всё остальное в титре другой вправе
+/// менять, пока он едет.
+#[test]
+fn a_clip_alone_on_its_track_is_edited_while_it_moves() {
+    let scene = scene();
+    assert_eq!(
+        scene
+            .document
+            .track(scene.text_track)
+            .unwrap()
+            .clips()
+            .len(),
+        1
+    );
+    let onto_another = EditorCommand::MoveClip {
+        clip: scene.title,
+        to_track: scene
+            .document
+            .track_of_clip(scene.other_title)
+            .unwrap()
+            .id(),
+        start: seconds(6.0),
+    };
+    let edits = [
+        turn(scene.title, StyleParameter::Opacity, 40.0),
+        key(scene.title, StyleParameter::Rotation, 0.5, 10.0),
+        text(scene.title, TextEdit::Write("Other name".to_owned())),
+        blur(&scene, 17.0),
+    ];
+    for away in [onto_another, lift(scene.title, scene.text_track, 6.0)] {
+        for edit in &edits {
+            let pair = [away.clone(), edit.clone()].map(|command| (Place::MAIN, command));
+            let merged = met(&scene.document, pair);
+            let merged = merged.unwrap_or_else(|disputes| panic!("{edit:?}: {disputes:?}"));
+            assert_eq!(merged.clip(scene.title).unwrap().start(), seconds(6.0));
+            assert!(merged.track(scene.text_track).is_none());
+            let alone = after(&scene.document, Place::MAIN, edit.clone());
+            assert!(carries(&merged, &scene.document, alone.document()));
+        }
+    }
 }

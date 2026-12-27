@@ -16,6 +16,7 @@ use crate::model::{
     knowledge::Knowledge,
     mask::MaskVector,
     media::MediaKind,
+    shape::Shape,
     simulation::Simulation,
     time::{Time, TimeRange},
 };
@@ -50,6 +51,29 @@ impl Clip {
             || self
                 .physics()
                 .is_some_and(crate::model::physics::Physics::leans_on_others)
+    }
+
+    /// Держится ли клип за тех же и так же, как `was`.
+    pub(super) fn is_tied_like(&self, was: &Self) -> bool {
+        let shapes = [self, was].map(Self::shape);
+        let wraps = shapes.map(|shape| shape.map(Shape::wraps));
+        let ends = shapes.map(|shape| shape.map(Shape::ties));
+        let guides = [self, was].map(|clip| clip.copies().map(Copies::guide));
+        let followed = [self, was].map(|clip| -> Vec<_> {
+            let masks = clip.all_masks();
+            masks.map(|(_, mask)| mask.follow()).collect()
+        });
+        self.belonging == was.belonging
+            && self.beside == was.beside
+            && self.matte == was.matte
+            && self.follow == was.follow
+            && self.steadiness == was.steadiness
+            && self.physics == was.physics
+            && self.simulation() == was.simulation()
+            && wraps[0] == wraps[1]
+            && ends[0] == ends[1]
+            && guides[0] == guides[1]
+            && followed[0] == followed[1]
     }
 
     /// Есть ли у клипа место в кадре. Слой эффектов накрывает кадр целиком, а звук не виден.

@@ -2,6 +2,10 @@
 //!
 //! Последовательность задаёт число, поэтому найденная поломка повторяется. Больше прогонов:
 //! `FASTICREATOR_RANDOM_EDITS=300 cargo test -p document random`.
+mod rebuilding;
+
+pub(super) use rebuilding::shown_object;
+
 use super::*;
 use crate::{
     editor::{CopiesEdit, PinEdit},
@@ -34,6 +38,9 @@ pub(super) fn runs() -> std::ops::Range<u64> {
         .and_then(|runs| runs.parse().ok())
         .unwrap_or(USUAL_RUNS)
 }
+
+/// Сколько видов правок бросает сама [`random_command`]; остальные перестраивают монтаж.
+const USUAL_SIDES: usize = 52;
 
 /// Простой повторяемый генератор: качества случайности тесту хватает, а зависимости нет.
 pub(super) struct Dice(u64);
@@ -134,7 +141,8 @@ pub(super) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCo
     let links = LinkPolicy::PreserveLinks;
     let length = known.duration().as_secs_f64();
     let at = dice.moment(length);
-    Some(match dice.roll(52) {
+    Some(match dice.roll(USUAL_SIDES + rebuilding::SIDES) {
+        USUAL_SIDES.. => rebuilding::random_rebuilding(dice, seen, (clip, known))?,
         0..=3 => EditorCommand::MoveClip {
             clip,
             to_track: track,

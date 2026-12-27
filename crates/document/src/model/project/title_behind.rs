@@ -62,10 +62,7 @@ impl Project {
         let title = self.insert_clip_on_new_track(spec, NewTrackPlace::Above(home))?;
         let track = self.add_track_at(TrackKind::Video, NewTrackPlace::Above(title.0))?;
         let mut object = copied;
-        object.id = self.ids.clip();
-        object.effects = object.effects.with_fresh_ids(&mut self.ids);
-        object.masks = object.masks.with_fresh_ids(&mut self.ids);
-        object.motions = object.motions.with_fresh_ids(&mut self.ids);
+        object.become_another(&mut self.ids);
         // Звук остаётся у исходного клипа, и копия с ним не связана.
         object.link = None;
         let object = self.insert_prepared_clip(track, object)?;

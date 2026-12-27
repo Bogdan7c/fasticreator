@@ -118,20 +118,20 @@ impl Found {
     }
 
     fn note(&mut self, place: Place, object: DocumentObject, change: ObjectChange) {
-        self.note_held(place, object, change, Vec::new());
+        self.note_held(place, object, change, None);
     }
 
-    /// То же об объекте, у которого есть и свой хозяин: у клипа это дорожка.
+    /// То же об объекте, который положили на другой: на дорожку.
     fn note_held(
         &mut self,
         place: Place,
         object: DocumentObject,
         change: ObjectChange,
-        by: Vec<DocumentObject>,
+        put_on: Option<DocumentObject>,
     ) {
         if change != ObjectChange::Changed(Vec::new()) {
-            let mut holders = by;
-            holders.extend(self.holders.iter().copied().chain(holders_of(place)));
+            let mut holders: Vec<_> = put_on.into_iter().chain(holders_of(place)).collect();
+            holders.extend(&self.holders);
             holders.retain(|holder| *holder != object);
             // Вид и его графика названы и обходом, и самим местом.
             holders.sort_unstable();
@@ -166,38 +166,38 @@ impl Found {
         address: impl Fn(K, T) -> (Place, DocumentObject),
         changes: impl FnMut(&mut Self, Both<Option<T>>) -> Vec<Property>,
     ) {
-        self.compare_held(sides, address, |_| None, changes);
+        self.compare_put(sides, address, |_| None, changes);
     }
 
-    fn compare_held<K: Ord + Copy, T: Copy>(
+    /// То же, когда объект кладут на другой: клип — на дорожку. `put_on` отвечает, на что его положила эта перемена: убрать
+    /// это — спорить с тем, кто клал. Пока клип просто лежит, дорожка ему не хозяйка: её убирают вместе с ним или увезя его.
+    fn compare_put<K: Ord + Copy, T: Copy>(
         &mut self,
         [before, after]: Both<BTreeMap<K, T>>,
         address: impl Fn(K, T) -> (Place, DocumentObject),
-        held_by: impl Fn(T) -> Option<DocumentObject>,
+        put_on: impl Fn(Both<Option<T>>) -> Option<DocumentObject>,
         mut changes: impl FnMut(&mut Self, Both<Option<T>>) -> Vec<Property>,
     ) {
         let gone = before.iter().filter(|(key, _)| !after.contains_key(key));
         for (key, item) in after.iter().chain(gone) {
             let (was, now) = (before.get(key).copied(), after.get(key).copied());
             let (place, object) = address(*key, *item);
-            // Переехавший клип держали обе дорожки.
-            let mut by: Vec<_> = [now, was]
-                .into_iter()
-                .flatten()
-                .filter_map(&held_by)
-                .collect();
-            by.dedup();
             let depth = self.holders.len();
             self.holders.push(object);
-            self.holders.extend(&by);
-            let inside = changes(self, [was, now]);
+            let mut inside = changes(self, [was, now]);
             self.holders.truncate(depth);
             let change = match (was, now) {
                 (None, _) => ObjectChange::Created,
                 (_, None) => ObjectChange::Removed,
-                (Some(_), Some(_)) => ObjectChange::Changed(inside),
+                (Some(was), Some(_)) => {
+                    // Свёрнутый клип уходит в другой монтаж под прежним номером. Правка, которая застала его в старом, туда
+                    // не дошла бы, поэтому спорят о нём целиком.
+                    let has_left = address(*key, was).0.sequence != place.sequence;
+                    inside.extend(has_left.then_some(Property::Field("montage")));
+                    ObjectChange::Changed(inside)
+                }
             };
-            self.note_held(place, object, change, by);
+            self.note_held(place, object, change, put_on([was, now]));
         }
     }
 
@@ -325,10 +325,14 @@ impl Project {
                 found.track(place, both.map(|one| one.map(|(_, track)| track)))
             },
         );
-        found.compare_held(
+        found.compare_put(
             [was.clips, now.clips],
             |clip, placed| (placed.place, DocumentObject::Clip(clip)),
-            |placed| Some(DocumentObject::Track(placed.track)),
+            |[was, now]| {
+                let was = was.map(|placed| placed.track);
+                let now = now.map(|placed| placed.track);
+                now.filter(|_| now != was).map(DocumentObject::Track)
+            },
             Found::placed_clip,
         );
         found.compare_plain(

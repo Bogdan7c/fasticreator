@@ -83,7 +83,7 @@ impl Clip {
         // Место — одно целое: дорожка, края, начало материала и скорость не сходятся по частям.
         let placed = if is_moved { self } else { now };
         // Перечислены все поля: забытое новое поле не соберётся.
-        parts::Clip {
+        let mut merged: Self = parts::Clip {
             id: now.id,
             name: pick(&self.name, &then.name, &now.name),
             content,
@@ -130,7 +130,11 @@ impl Clip {
                 Way::Edits => pick(&self.link, &then.link, &now.link),
             },
         }
-        .into()
+        .into();
+        if way == Way::Look && !merged.has_one_way_to_move() {
+            merged.move_like(self);
+        }
+        merged
     }
 
     /// Сведённый из двух правок клип, у вещей которого разные подписи. `base` — от кого часть их пришла: у вида графики это

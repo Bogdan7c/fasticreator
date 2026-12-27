@@ -434,13 +434,7 @@ impl Project {
         let local_at = Time::from_ticks(at.ticks().saturating_sub(original.start().ticks()));
         // Правая часть копирует содержимое, скорость и внешний вид исходного клипа.
         let mut right = original.clone();
-        // Идентификатор новой части выдаём заново: это отдельный клип, а не копия.
-        right.id = self.ids.clip();
-        // Эффекты адресуются своими номерами: общий номер у двух клипов испортил бы файл проекта.
-        right.effects = original.effects.with_fresh_ids(&mut self.ids);
-        right.masks = original.masks.with_fresh_ids(&mut self.ids);
-        right.silhouette = original.silhouette.with_fresh_ids(&mut self.ids);
-        right.motions = original.motions.with_fresh_ids(&mut self.ids);
+        right.become_another(&mut self.ids);
         // Связь остаётся у левой части: две части одной дорожки в одной группе недопустимы.
         // Новую связь правым половинам выдаёт `split_clips`.
         right.link = None;

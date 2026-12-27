@@ -250,14 +250,10 @@ impl Project {
                 .map_err(|_| ClipOpError::TimelineOutOfRange)?;
 
             let mut duplicated = copied.clip.clone();
-            duplicated.id = self.ids.clip();
+            duplicated.become_another(&mut self.ids);
             duplicated.timeline = TimeRange::new(start, end).expect(
                 "проверенные неотрицательные границы clipboard обязаны образовать диапазон",
             );
-            duplicated.effects = duplicated.effects.with_fresh_ids(&mut self.ids);
-            duplicated.masks = duplicated.masks.with_fresh_ids(&mut self.ids);
-            duplicated.silhouette = duplicated.silhouette.with_fresh_ids(&mut self.ids);
-            duplicated.motions = duplicated.motions.with_fresh_ids(&mut self.ids);
             duplicated.link = match copied.clip.link() {
                 Some(group) if group_members.get(&group).copied().unwrap_or_default() > 1 => {
                     Some(*group_remap.entry(group).or_insert_with(|| self.ids.group()))

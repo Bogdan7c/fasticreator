@@ -1,8 +1,18 @@
 //! Правила документа после правок: принятое сохраняется и открывается равным, а неверное не принимается.
-use super::{dice::*, *};
+use super::{
+    dice::*,
+    pairs::{graphic_with_a_look, met, scene},
+    *,
+};
 use crate::model::{
-    clip_style::ClipStyle,
-    project::{GapPolicy, LinkPolicy, NewRow, NewTrackPlace, Rule, rules::tests::spoiled},
+    clip_style::{ClipStyle, StyleEdit},
+    keyframe::Bend,
+    knowledge::Knowledge,
+    mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
+    project::{
+        ClipFades, GapPolicy, LinkPolicy, MaskEdit, NewRow, NewTrackPlace, PlaceAxes, Rule,
+        rules::tests::spoiled,
+    },
 };
 
 /// Без проверки каждый такой документ был бы принят, а файл его испортил бы: не открылся бы или открылся другим.
@@ -193,6 +203,182 @@ fn an_old_breach_does_not_block_other_edits() {
         links: LinkPolicy::IgnoreLinks,
     };
     apply_ok(&mut controller, delete);
+}
+
+/// Чтобы избавиться от старого наложения, клипы режут и вырезают из них кусок. Пары у разрезанных уже другие, а
+/// наложенного не прибавилось; прибавить его по-прежнему нельзя.
+#[test]
+fn an_old_overlap_may_be_cut_but_not_made_longer() {
+    let spoiled = spoiled().into_iter();
+    let mut spoiled = spoiled.filter(|(rule, ..)| *rule == Rule::SpotTaken);
+    let mut controller = Viewer::new(spoiled.next().unwrap().2);
+    let main = controller.document().main_track().unwrap();
+    let clips = |document: &Project| -> Vec<ClipId> {
+        let clips = document.track(main).unwrap().clips();
+        clips.iter().map(|clip| clip.id()).collect()
+    };
+    // Первый клип стоит на 0–4 с, второй на 2–6 с.
+    for clip in clips(controller.document()) {
+        let split = EditorCommand::SplitClips {
+            clips: vec![clip],
+            at: seconds(3.0),
+            links: LinkPolicy::IgnoreLinks,
+        };
+        apply_ok(&mut controller, split);
+    }
+    let cut = EditorCommand::RemoveRanges {
+        ranges: vec![range(2.5, 3.0)],
+        gap: GapPolicy::Keep,
+        spared: Vec::new(),
+    };
+    apply_ok(&mut controller, cut);
+    let document = controller.confirmed_document().clone();
+    assert_eq!(reopened(&document).as_ref(), Ok(&document));
+    let last = *clips(&document).last().unwrap();
+    let deeper = EditorCommand::MoveClip {
+        clip: last,
+        to_track: main,
+        start: seconds(1.0),
+    };
+    let refused = controller.apply(deeper).unwrap_err();
+    let CommandError::Broken(breach) = refused else {
+        panic!("наложения стало больше: {refused:?}");
+    };
+    assert_eq!(breach.rule, Rule::SpotTaken);
+}
+
+/// Клип с силуэтом копируют две команды: стоп-кадр и титр за предметом. Номера масок у копии свои, иначе проект больше не
+/// открылся бы.
+#[test]
+fn a_copy_gets_its_own_silhouette() {
+    let add = |test: &mut TestDocument, owner, template| {
+        let edit = MaskEdit::Add { owner, template };
+        let clip = test.video_clip;
+        apply_ok(
+            &mut test.controller,
+            EditorCommand::EditClipMask { clip, edit },
+        );
+    };
+    let ellipse = || MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0));
+    let opens = |test: &TestDocument| {
+        let document = test.controller.confirmed_document();
+        assert_eq!(document.breaches(), []);
+        assert_eq!(reopened(document).as_ref(), Ok(document));
+    };
+
+    let mut test = test_document();
+    add(&mut test, MaskOwner::Silhouette, ellipse());
+    let freeze = EditorCommand::FreezeFrame {
+        clip: test.video_clip,
+        at: seconds(1.0),
+        duration: seconds(1.0),
+        links: LinkPolicy::IgnoreLinks,
+    };
+    apply_ok(&mut test.controller, freeze);
+    opens(&test);
+
+    let mut test = test_document();
+    add(&mut test, MaskOwner::Silhouette, ellipse());
+    let clip = test.controller.document().clip(test.video_clip).unwrap();
+    let object = MaskTemplate::cut_out(shown_object(clip));
+    add(&mut test, MaskOwner::Clip, object);
+    let clip = test.controller.document().clip(test.video_clip).unwrap();
+    let behind = EditorCommand::PutTitleBehind {
+        clip: test.video_clip,
+        mask: clip.masks().masks()[0].id(),
+        text: "Behind".to_owned(),
+    };
+    apply_ok(&mut test.controller, behind);
+    opens(&test);
+}
+
+/// Звук затихал две секунды, а клип укоротили до одной. Растянут обратно — затихание вернётся, и файл этого не забывает.
+#[test]
+fn a_fade_longer_than_its_clip_survives_a_file() {
+    let mut test = test_document();
+    let clip = test.audio_clip;
+    let fades = ClipFades::new(Time::ZERO, seconds(2.0));
+    apply_ok(
+        &mut test.controller,
+        EditorCommand::SetClipFades { clip, fades },
+    );
+    let trim = |at| EditorCommand::TrimClip {
+        clip,
+        edge: ClipEdge::End,
+        at: seconds(at),
+    };
+    apply_ok(&mut test.controller, trim(1.0));
+    let document = test.controller.confirmed_document();
+    let opened = reopened(document).unwrap();
+    assert_eq!(opened, *document);
+    let faded = |document: &Project| document.clip(clip).unwrap().fades().fade_out();
+    assert_eq!(faded(&opened), seconds(1.0));
+    let mut controller = Viewer::new(opened);
+    apply_ok(&mut controller, trim(4.0));
+    assert_eq!(faded(controller.document()), seconds(2.0));
+}
+
+/// В виде графики титр ведут по пути, а в основе его осям дают по своей дорожке. Файл помнит что-то одно, поэтому и у вида
+/// остаётся одно: то, что в нём сделали.
+#[test]
+fn a_look_keeps_one_way_to_move() {
+    let scene = scene();
+    let (document, [base, look]) = graphic_with_a_look(&scene);
+    let clip = scene.title;
+    let point = |at, x| EditorCommand::SetClipPathPoint {
+        clip,
+        at: seconds(at),
+        place: MaskVector::new(x, 0.0),
+        bend: Bend::default(),
+    };
+    let apart = EditorCommand::SetClipPlaceAxes {
+        clip,
+        axes: PlaceAxes::Apart,
+    };
+    let moves = |document: &Project| {
+        let seen = document.seen_from(look, &Knowledge::default()).unwrap();
+        let clip = seen.clip(clip).unwrap();
+        let style = clip.evaluated_style_at(clip.key_on_timeline(seconds(1.0)));
+        (style.pos_x, clip.style().separate_axes)
+    };
+    // Подряд у одного автора: у основы был путь, у вида он стал другим, а потом оси основы развели.
+    let mut editor = EditorController::new(document.clone());
+    let edits = [
+        (base, point(0.0, 0.0)),
+        (base, point(1.0, 100.0)),
+        (look, point(1.0, 300.0)),
+        (base, apart.clone()),
+    ];
+    for (place, edit) in edits {
+        editor.apply(place, edit).unwrap();
+    }
+    let done = editor.confirmed_document();
+    assert_eq!(moves(done), (300.0, false));
+    assert_eq!(done.breaches(), []);
+    assert_eq!(reopened(done).as_ref(), Ok(done));
+    // То же двое порознь.
+    let merged = met(&document, [(look, point(1.0, 300.0)), (base, apart)]).unwrap();
+    assert_eq!(moves(&merged), (300.0, false));
+    assert_eq!(merged.breaches(), []);
+    assert_eq!(reopened(&merged).as_ref(), Ok(&merged));
+}
+
+/// Развести оси, оставив путь, вправе только [`EditorCommand::SetClipPlaceAxes`]: она переносит ключи.
+#[test]
+fn axes_are_not_split_over_a_path() {
+    let mut test = test_document();
+    let clip = test.video_clip;
+    let point = EditorCommand::SetClipPathPoint {
+        clip,
+        at: seconds(1.0),
+        place: MaskVector::new(40.0, 0.0),
+        bend: Bend::default(),
+    };
+    apply_ok(&mut test.controller, point);
+    test.controller = Viewer::new(test.controller.confirmed_document().clone());
+    let edits = vec![StyleEdit::SeparateAxes(true)];
+    let split = EditorCommand::EditClipStyle { clip, edits };
+    assert_eq!(refused(&mut test, split), Rule::PathAndAxes);
 }
 
 /// Что бы ни приняли, файл возвращает это равным, а правила о нём молчат.

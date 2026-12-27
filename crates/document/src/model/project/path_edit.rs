@@ -36,6 +36,26 @@ pub enum PlaceAxes {
 }
 
 impl Clip {
+    /// Ведут ли место клипа чем-то одним: путём, или отдельными осями, или постоянным значением. Файл помнит только одно.
+    pub(super) fn has_one_way_to_move(&self) -> bool {
+        let is_on_path = self.keyframes.path().is_animated();
+        let mut axes = StyleParameter::PLACE.into_iter();
+        let has_axis_keys = axes.any(|axis| self.keyframes.track(axis).is_some());
+        if is_on_path {
+            !self.style.separate_axes && !has_axis_keys
+        } else {
+            self.style.separate_axes || !has_axis_keys
+        }
+    }
+
+    /// Ведёт место тем же, чем `own`. Нужно виду графики, основе которого тем временем развели оси: по частям путь и оси не
+    /// сходятся.
+    pub(super) fn move_like(&mut self, own: &Self) {
+        self.style.separate_axes = own.style.separate_axes;
+        self.keyframes.take_place(&own.keyframes);
+        self.keyframes.take(&StyleParameter::PLACE, &own.keyframes);
+    }
+
     pub(super) fn set_path_point(
         &mut self,
         at: Time,

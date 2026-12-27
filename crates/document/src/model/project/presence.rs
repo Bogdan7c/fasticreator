@@ -62,6 +62,12 @@ impl Clip {
     pub fn fades(&self) -> ClipFades {
         self.fades.fitted(self.duration())
     }
+
+    /// Нарастания, какими их просили. Клип могли и укоротить: они вернутся, когда его снова растянут, поэтому в файл идут
+    /// они, а не то, что помещается сейчас.
+    pub fn asked_fades(&self) -> ClipFades {
+        self.fades
+    }
 }
 
 impl Project {

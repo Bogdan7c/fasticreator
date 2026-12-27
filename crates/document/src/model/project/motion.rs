@@ -230,13 +230,8 @@ impl Project {
         frozen.freeze_animation(local);
         frozen.fades = Default::default();
         frozen.link = None;
-        frozen.id = self.ids.clip();
-        frozen.effects = frozen.effects.with_fresh_ids(&mut self.ids);
-        frozen.masks = frozen.masks.with_fresh_ids(&mut self.ids);
-        frozen.motions = frozen
-            .motions
-            .with_fresh_ids(&mut self.ids)
-            .middle_from(local);
+        frozen.become_another(&mut self.ids);
+        frozen.motions = std::mem::take(&mut frozen.motions).middle_from(local);
 
         let transitions = self.remembered_transitions();
         self.open_space(track, at, duration, links)?;
