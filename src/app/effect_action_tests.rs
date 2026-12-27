@@ -256,10 +256,11 @@ fn a_preset_is_saved_tried_on_put_on_and_deleted() {
     shop.window.settle();
     let preview = shop.window.harness.state().preview.clone();
     let shown = preview.expect("набор виден под мышью");
-    let document = shop.window.harness.state().controller.document().clone();
+    let controller = &shop.window.harness.state().controller;
     let shown = shown.applied_to(
-        &document,
-        shop.window.harness.state().controller.knowledge(),
+        controller.stored_document(),
+        controller.place(),
+        controller.knowledge(),
     );
     let shown = shown.clip(clip).unwrap().effects().instances()[0].clone();
     assert_eq!(shown.kind(), &tuned);

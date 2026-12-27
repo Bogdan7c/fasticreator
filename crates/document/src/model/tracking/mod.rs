@@ -140,6 +140,11 @@ impl TrackedObject {
 pub struct TrackedObjects(Arc<BTreeMap<ObjectId, Arc<TrackedObject>>>);
 
 impl TrackedObjects {
+    /// Одна ли это память: ответ стоит сравнения указателей.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Байты предметов, которых у `other` нет. Путь предмета общий у всех, кто на него ссылается.
     pub(crate) fn weight_apart(&self, other: &Self) -> usize {
         let own = self.0.iter().filter(|(id, object)| {

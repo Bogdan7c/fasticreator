@@ -109,7 +109,7 @@ impl ExportDraft {
         self.end = SecondsField::new(range.map_or(project.content_duration(), TimeRange::end));
         self.frame_rate = settings.frame_rate();
         // Выводят то, что сейчас на экране; остальные форматы добавляют сами.
-        let shown = project.viewpoint().format;
+        let shown = project.place().format;
         let main = std::iter::once((None, None, settings.material_frame()));
         let others = project.formats().iter();
         let others = others.map(|format| (Some(format.id()), Some(format.name()), format.size()));

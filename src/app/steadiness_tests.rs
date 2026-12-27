@@ -8,7 +8,7 @@ use crate::{
     model::{
         ids::ClipId,
         knowledge::Question,
-        project::{Follower, TrackingEdit},
+        project::{Follower, Place, TrackingEdit},
         steadiness::{Steadiness, SteadyMode},
         tracking::scene,
     },
@@ -201,7 +201,7 @@ fn an_earlier_path_is_shown_but_never_confirmed() {
     });
     let mut attempt = known.project().clone();
     let final_basis = Basis::Final(known.knowledge());
-    let refused = apply_to(&mut attempt, command.clone(), final_basis);
+    let refused = apply_to(&mut attempt, Place::MAIN, command.clone(), final_basis);
     let order = known.steady_order_of(clip).unwrap();
     let missing = Question::Camera {
         source: order.source,
@@ -220,5 +220,11 @@ fn an_earlier_path_is_shown_but_never_confirmed() {
     reply(&mut window, ready(1.0, None));
     let known = window.harness.state().controller.known();
     let mut attempt = known.project().clone();
-    apply_to(&mut attempt, command, Basis::Final(known.knowledge())).unwrap();
+    apply_to(
+        &mut attempt,
+        Place::MAIN,
+        command,
+        Basis::Final(known.knowledge()),
+    )
+    .unwrap();
 }

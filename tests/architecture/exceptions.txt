@@ -52,9 +52,6 @@ bypass | src/app/save_flow.rs | controller.begin_save | 1 | CORE-02 | запис
 bypass | src/app/save_flow.rs | controller.complete_save | 1 | CORE-02 | запись проекта ведёт окно: станет работой ядра с единым I/O
 bypass | src/app/save_flow.rs | controller.fail_save | 2 | CORE-02 | запись проекта ведёт окно: станет работой ядра с единым I/O
 bypass | src/app/scope_desk.rs | workspace.apply | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/sequences.rs | controller.enter_sequence | 1 | CORE-04 | открытый монтаж и вид меняет окно: станет состоянием сессии
-bypass | src/app/sequences.rs | controller.wear_format | 1 | CORE-04 | открытый монтаж и вид меняет окно: станет состоянием сессии
-bypass | src/app/sequences.rs | controller.wear_look | 1 | CORE-04 | открытый монтаж и вид меняет окно: станет состоянием сессии
 bypass | src/app/settings_desk.rs | workspace.apply | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/settings_desk.rs | workspace.set_detail | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/settings_desk.rs | workspace.set_key_panel | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
@@ -83,4 +80,3 @@ bypass | src/app/transcript.rs | workspace.remember_speech_model | 1 | CORE-04 |
 bypass | src/app/transcript.rs | workspace.toggle_keep_music | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/voice_actions.rs | controller.apply | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
 bypass | src/scene/build.rs | controller.apply | 1 | CORE-04 | сценарий держит свой контроллер: станет клиентом сессии
-bypass | src/ui/inspector/live_preview.rs | apply_to | 1 | CORE-04 | предпросмотр под мышью правит копию документа: станет пробным прогоном

@@ -19,7 +19,7 @@ use crate::{
         mask::MaskVector,
         matte::{Matte, MatteReading},
         project::{
-            Clip, ClipSpec, DrawnBox, Follower, LinkPolicy, Material, MotionEdit, Project,
+            Clip, ClipSpec, DrawnBox, Follower, LinkPolicy, Material, MotionEdit, Place, Project,
             TrackFor, TrackingEdit,
         },
         settings::{FrameRate, FrameSize, ProjectSettings},
@@ -645,7 +645,7 @@ impl Builder {
     }
 
     fn apply(&mut self, command: EditorCommand) -> Result<DocumentChange, Refusal> {
-        let outcome = self.controller.apply(command);
+        let outcome = self.controller.apply(Place::MAIN, command);
         let outcome = outcome.map_err(|error| command_error_text(&error))?;
         Ok(outcome.change().clone())
     }

@@ -16,7 +16,7 @@ use property::Id;
 /// Отказ — тоже ответ.
 pub(super) fn edit_formats(window: &mut Window, dice: &mut Dice) -> String {
     let Some(edit) = choose(window, dice) else {
-        return format!("format: {:?}", window.app().document().viewpoint().format);
+        return format!("format: {:?}", window.app().document().place().format);
     };
     let told = format!("{edit:?}");
     window.app().apply_command(EditorCommand::Frames(edit));

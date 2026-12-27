@@ -2,6 +2,7 @@
 //! Тесты проверяют поведение команд документа, а не внутреннее устройство контроллера.
 
 use super::*;
+use crate::test_support::Viewer;
 // Импортируем стиль клипа: правка свойств идёт готовым значением.
 use crate::model::clip_style::ClipStyle;
 use crate::model::lut::LutSettings;
@@ -26,6 +27,7 @@ mod formats;
 mod history;
 mod looks;
 mod numbers;
+mod places;
 mod sharing;
 
 // Переводим секунды теста в точное время документа.
@@ -43,7 +45,7 @@ fn range(start: f64, end: f64) -> TimeRange {
 // Документ теста: три дорожки со своими клипами и контроллер над ними.
 struct TestDocument {
     // Владелец документа, которым проверяются команды.
-    controller: EditorController,
+    controller: Viewer,
     // Видеодорожка с клипом.
     video_track: TrackId,
     // Аудиодорожка с клипом.
@@ -113,7 +115,7 @@ fn test_document() -> TestDocument {
     // Возвращаем контроллер и идентификаторы объектов, которыми адресуются команды.
     TestDocument {
         // Владелец документа над собранным проектом.
-        controller: EditorController::new(project),
+        controller: Viewer::new(project),
         // Видеодорожка теста.
         video_track,
         // Аудиодорожка теста.
@@ -130,7 +132,7 @@ fn test_document() -> TestDocument {
 }
 
 // Применяем команду, которая обязана пройти, и возвращаем описание изменения.
-fn apply_ok(controller: &mut EditorController, command: EditorCommand) -> DocumentChange {
+fn apply_ok(controller: &mut Viewer, command: EditorCommand) -> DocumentChange {
     // Отказ означает ошибку теста: подготовка состояния обязана быть успешной.
     controller
         .apply(command)
@@ -140,7 +142,7 @@ fn apply_ok(controller: &mut EditorController, command: EditorCommand) -> Docume
 }
 
 // Готовим стиль клипа с изменённой прозрачностью.
-fn edited_style(document: &EditorController, clip: ClipId) -> ClipStyle {
+fn edited_style(document: &Viewer, clip: ClipId) -> ClipStyle {
     // Читаем текущий стиль выбранного клипа.
     let mut style = document
         .document()
@@ -607,7 +609,7 @@ fn move_to_the_same_place_is_noop() {
 }
 
 // Читаем время маркера из документа по его идентификатору.
-fn marker_time(controller: &EditorController, marker_id: MarkerId) -> Time {
+fn marker_time(controller: &Viewer, marker_id: MarkerId) -> Time {
     // Ищем маркер среди маркеров документа.
     controller
         .document()

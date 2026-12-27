@@ -4,6 +4,7 @@
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
 use super::cutout_work::CutoutWork;
+use super::window_controller::SeenVersion;
 use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
     shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
@@ -11,7 +12,6 @@ use super::{
 use crate::ui::inspector::LivePreview;
 use crate::workspace::SmoothSettings;
 use crate::{
-    editor::DocumentRevision,
     effect_trial::{EffectNews, EffectStanding, EffectTrials, unfamiliar_effects},
     engine::{
         TimelineBuilder,
@@ -69,11 +69,13 @@ use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
 const MAX_SHUTTLE_RATE: f64 = 8.0;
 
-/// Документ и то, что о нём посчитано.
+/// Документ, каким он виден в окне, и то, что о нём посчитано.
 #[derive(Clone, Copy)]
 struct Known<'a> {
-    project: &'a Project,
-    revision: DocumentRevision,
+    seen: &'a Project,
+    version: SeenVersion,
+    /// Тот же документ, каким он хранится: на нём примеряют правки.
+    stored: &'a Project,
     knowledge: &'a Knowledge,
 }
 
@@ -95,14 +97,14 @@ enum Detail {
     Whole,
 }
 
-/// Версия документа, которую проигрыватель уже получил.
+/// Что проигрыватель уже получил.
 struct Loaded {
     /// Что показано вместо документа.
     preview: Option<LivePreview>,
     /// Виды кадра, которые он рисует рядом.
     looks: Vec<WantedLook>,
     detail: Detail,
-    revision: DocumentRevision,
+    version: SeenVersion,
     offline: HashSet<MediaId>,
     permits: EffectPermits,
     /// Сколько накидок было готово.
@@ -173,7 +175,7 @@ pub(super) struct PlaybackBridge {
     /// Пути камеры без тряски.
     steady: Box<dyn SteadyMaking>,
     /// Для какой версии документа и какого ответа о них спрашивали последний раз.
-    steady_seen: Option<(DocumentRevision, u64)>,
+    steady_seen: Option<(SeenVersion, u64)>,
     shelves: Shelves,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
@@ -280,15 +282,15 @@ impl PlaybackBridge {
         self.loaded = None;
     }
 
-    /// Просит пути камеры для этой версии документа. Отдаёт ответы, если с прошлого раза что-то
+    /// Просит пути камеры для этого документа. Отдаёт ответы, если с прошлого раза что-то
     /// могло измениться. Пока новый путь считается, на экране стоит прежний: такой ответ помечен, и подтвердить по нему
     /// правку нельзя.
     fn steady_pictures(
         &mut self,
         project: &Project,
-        revision: DocumentRevision,
+        version: SeenVersion,
     ) -> Option<SteadyPictures> {
-        let seen = Some((revision, self.steady.edition()));
+        let seen = Some((version, self.steady.edition()));
         if self.steady_seen == seen {
             return None;
         }
@@ -387,8 +389,9 @@ impl PlaybackBridge {
         player: &mut PlayerState,
     ) -> Option<Knowledge> {
         let Known {
-            project,
-            revision,
+            seen,
+            version,
+            stored,
             knowledge,
         } = document;
         let Shown {
@@ -397,10 +400,7 @@ impl PlaybackBridge {
             detail,
         } = shown;
         // Документ изменили: пробовали уже не его.
-        if self
-            .trial()
-            .is_some_and(|trial| !trial.is_current(revision))
-        {
+        if self.trial().is_some_and(|trial| !trial.is_current(version)) {
             self.end_trial();
         }
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
@@ -417,7 +417,7 @@ impl PlaybackBridge {
         };
         if is_same_trial
             && let Some(loaded) = &self.loaded
-            && loaded.revision == revision
+            && loaded.version == version
             && loaded.offline == offline
             && loaded.permits == *self.trials.permits()
             && loaded.preview.as_ref() == preview
@@ -441,9 +441,11 @@ impl PlaybackBridge {
         let has_new_hits = self.builder.has_new_hits();
         let device = self.device.as_mut()?;
         let trial = self.trial.clone();
-        let project = trial.as_ref().map_or(project, |trial| trial.project());
-        let previewed = preview.map(|preview| preview.applied_to(project, knowledge));
-        let project = previewed.as_ref().unwrap_or(project);
+        let (stored, seen) = trial.as_ref().map_or((stored, seen), |trial| {
+            (trial.rehearsal().document(), trial.seen())
+        });
+        let previewed = preview.map(|preview| preview.applied_to(stored, seen.place(), knowledge));
+        let project = previewed.as_ref().unwrap_or(seen);
         let stock = || Stock {
             offline: offline.clone(),
             shelves: self.shelves.clone(),
@@ -465,7 +467,7 @@ impl PlaybackBridge {
         let told = knowledge.with_bodies(project, bodies);
         self.trials.want(unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
-            revision,
+            version,
             offline: offline.clone(),
             permits: self.trials.permits().clone(),
             veils: self.veils.ready_count(),
@@ -747,9 +749,9 @@ impl PlaybackBridge {
     }
 
     /// Меняется вместе с монтажом и с тем, что лежит на диске.
-    pub(super) fn physics_edition(&self) -> (Option<DocumentRevision>, u64) {
-        let revision = self.loaded.as_ref().map(|loaded| loaded.revision);
-        (revision, self.kept_physics)
+    pub(super) fn physics_edition(&self) -> (Option<SeenVersion>, u64) {
+        let version = self.loaded.as_ref().map(|loaded| loaded.version);
+        (version, self.kept_physics)
     }
 
     /// Что из физики открытого монтажа уже лежит на диске.
@@ -1107,8 +1109,8 @@ impl EditorApp {
     pub(super) fn sync_playback_plan(&mut self) {
         self.leave_outdated_check();
         let document = self.controller.document();
-        let revision = self.controller.revision();
-        if let Some(pictures) = self.playback.steady_pictures(document, revision) {
+        let version = self.controller.seen_version();
+        if let Some(pictures) = self.playback.steady_pictures(document, version) {
             let known = self.controller.knowledge();
             self.controller.learn(known.with_steady_pictures(pictures));
         }
@@ -1124,8 +1126,9 @@ impl EditorApp {
             .or_else(|| self.picture_for_objects());
         let told = self.playback.sync(
             Known {
-                project: self.controller.document(),
-                revision: self.controller.revision(),
+                seen: self.controller.document(),
+                version: self.controller.seen_version(),
+                stored: self.controller.stored_document(),
                 knowledge: self.controller.knowledge(),
             },
             self.save.unresolved_sources(),

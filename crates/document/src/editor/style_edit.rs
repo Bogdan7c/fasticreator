@@ -298,6 +298,7 @@ mod tests {
     use crate::model::effects::BuiltInEffect;
     use crate::model::fixtures::FixtureId;
     use crate::model::knowledge::Knowledge;
+    use crate::model::project::Place;
     use crate::test_support::{fixture_project, knob, tuned};
 
     /// Клип с постоянным X = 17 и ключом X = 0 в начале.
@@ -342,8 +343,13 @@ mod tests {
         let commands = commands_for_knobs(clip, effect, moment(&project, clip), &values);
         assert_eq!(commands.len(), 2, "{commands:?}");
         for command in commands {
-            crate::editor::apply_to(&mut project, command, Basis::AsShown(&Knowledge::default()))
-                .unwrap();
+            crate::editor::apply_to(
+                &mut project,
+                Place::MAIN,
+                command,
+                Basis::AsShown(&Knowledge::default()),
+            )
+            .unwrap();
         }
         let clip = project.clip(id).unwrap();
         let instance = clip.effects().instance(effect).unwrap();
@@ -352,8 +358,13 @@ mod tests {
         assert_eq!(shown(knob("mix")), Some(KnobValue::Number(40.0)));
 
         for command in commands_for_effect_reset(clip, effect) {
-            crate::editor::apply_to(&mut project, command, Basis::AsShown(&Knowledge::default()))
-                .unwrap();
+            crate::editor::apply_to(
+                &mut project,
+                Place::MAIN,
+                command,
+                Basis::AsShown(&Knowledge::default()),
+            )
+            .unwrap();
         }
         let clip = project.clip(id).unwrap();
         assert!(clip.keyframe_track(parameter).is_none());

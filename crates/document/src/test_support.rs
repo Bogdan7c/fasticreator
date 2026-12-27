@@ -4,7 +4,9 @@
 //! поведение одними и теми же средствами, а не заводили по своей копии.
 
 mod direct_edits;
+mod viewer;
 pub use direct_edits::{DirectEdits, DirectIds};
+pub use viewer::Viewer;
 
 // Импортируем работу с файлами.
 use std::fs;

@@ -11,7 +11,7 @@ use crate::model::ids::{
 };
 use crate::model::{copies::ZoneNumber, pins::PinNumber, simulation::ForceNumber};
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
-use crate::model::project::{ClipEdge, FoldedPicture, LostOnUnfold};
+use crate::model::project::{ClipEdge, FoldedPicture, LostOnUnfold, Place};
 
 // Версия документа: растёт только тогда, когда документ действительно изменился.
 // Ревизия нужна превью и статистике сохранения: по ней видно, актуален ли чужой расчёт.
@@ -382,6 +382,8 @@ impl DocumentChange {
 pub struct CommandOutcome {
     // Ревизия документа после команды.
     revision: DocumentRevision,
+    /// Где правка сделана: туда возвращается тот, кто её отменил.
+    place: Place,
     // Описание изменения: интерфейс и будущая история правок читают его, а не догадываются.
     change: DocumentChange,
 }
@@ -389,9 +391,21 @@ pub struct CommandOutcome {
 // Реализация создания и чтения результата команды.
 impl CommandOutcome {
     // Собираем результат внутри контроллера: снаружи его не подделать.
-    pub(super) const fn new(revision: DocumentRevision, change: DocumentChange) -> Self {
+    pub(super) const fn new(
+        revision: DocumentRevision,
+        place: Place,
+        change: DocumentChange,
+    ) -> Self {
         // Запоминаем ревизию и описание изменения.
-        Self { revision, change }
+        Self {
+            revision,
+            place,
+            change,
+        }
+    }
+
+    pub const fn place(&self) -> Place {
+        self.place
     }
 
     // Отдаём ревизию документа после команды: история правок читает её из результата (шаг 04).

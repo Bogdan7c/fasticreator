@@ -20,7 +20,6 @@ use crate::effect_presets::EffectPresets;
 use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
 use crate::model::project::SequenceId;
 use crate::state::effect_note::EffectSubject;
-use crate::state::sequence::SequenceTrail;
 use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
@@ -156,6 +155,8 @@ mod editor_actions;
 mod families;
 mod filmstrip;
 mod history_steps;
+/// Окно как клиент документа: своё место и готовое чтение.
+mod window_controller;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use file_dialogs::FilePurpose;
@@ -176,6 +177,7 @@ use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
 pub(crate) use start::StartRequest;
+use window_controller::WindowController;
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -251,7 +253,7 @@ pub struct EditorApp {
     config: AppConfig,
     state: UiState,
     // Единственный владелец документа монтажа: панели получают его только на чтение.
-    controller: EditorController,
+    controller: WindowController,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -441,6 +443,7 @@ impl EditorApp {
         // Документ монтажа вместе с ревизией живёт у контроллера.
         let controller = EditorController::with_history(document, history)
             .naming_projects(Box::new(SystemIdentities));
+        let controller = WindowController::new(controller);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
             close: close::CloseState::Open,
@@ -621,7 +624,6 @@ impl EditorApp {
         self.state.caption_length = None;
         self.state.speech_selection.clear();
         self.state.timeline.range.clear();
-        self.state.sequences = SequenceTrail::default();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
@@ -1429,11 +1431,11 @@ impl EditorApp {
                     self.state.notify(notices::RECORDING_FIRST);
                 }
                 EditorAction::Undo => {
-                    self.step_through_history(EditorController::undo, notices::undo_notice)
+                    self.step_through_history(WindowController::undo, notices::undo_notice)
                 }
                 // Повтор отменённой правки.
                 EditorAction::Redo => {
-                    self.step_through_history(EditorController::redo, notices::redo_notice)
+                    self.step_through_history(WindowController::redo, notices::redo_notice)
                 }
             }
             // Apply внутри жеста и Cancel rollback — полноценные переходы документа.

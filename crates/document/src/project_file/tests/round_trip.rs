@@ -8,7 +8,7 @@ use std::time::SystemTime;
 // Импортируем наборы данных: круговой рейс проверяется на всех сценариях.
 use crate::model::fixtures::FixtureId;
 // Импортируем crop: transform overlay обязан пережить сохранение проекта.
-use crate::editor::{DocumentOrigin, EditorCommand, EditorController};
+use crate::editor::{DocumentOrigin, EditorCommand};
 use crate::model::clip_style::CropInsets;
 use crate::model::creative::EffectKind;
 use crate::model::keyframe::{
@@ -19,6 +19,7 @@ use crate::model::project::{PathEdit, PlaceAxes};
 use crate::model::text::{
     SubtitleOrigin, TextAlignment, TextColor, TextEdit, TextKind, TextStyle, whole_style,
 };
+use crate::test_support::Viewer;
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
@@ -194,7 +195,7 @@ fn edited_text_clip_survives_round_trip() {
 fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
     let mut project = Project::new(ProjectSettings::default());
     let text_track = project.add_track(TrackKind::Text, "T1");
-    let mut controller = EditorController::new(project);
+    let mut controller = Viewer::new(project);
     let subtitle = match controller
         .apply(EditorCommand::InsertMedia {
             place: MediaPlace::Track(text_track),

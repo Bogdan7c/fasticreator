@@ -116,9 +116,11 @@ mod path_edit;
 mod per_row;
 mod physics;
 mod picture_spot;
+mod place;
 mod seating;
 mod shapes;
 mod shared_effects;
+mod showing;
 mod sights;
 mod simulations;
 mod smear;
@@ -156,7 +158,7 @@ pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::FoldedClips;
 pub use compound::{
     Compound, CompoundOpError, Dressing, FoldedPicture, Joined, Look, LookEdit, LostOnUnfold,
-    MontageView, SequenceId, Stage, Surrounded, TemplateMark, Viewpoint,
+    MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};
@@ -174,6 +176,7 @@ pub use parcel::Delivery;
 pub use path_edit::{PathEdit, PlaceAxes};
 pub use physics::PHYSICS_STEPS;
 pub use picture_spot::PictureSpot;
+pub use place::{Place, PlaceGone};
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
 pub use recording::{HandCare, KnobTake};
@@ -1159,9 +1162,12 @@ pub struct Project {
     settings: ProjectSettings,
     // Реестр медиаисточников: клипы ссылаются на них по идентификатору.
     media: MediaLibrary,
-    /// Открытый монтаж. Лежит так же, как закрытые: под общим указателем.
+    /// Где стоит эта копия: какой монтаж в ней открыт. Содержимым документа не считается.
+    standing: place::Standing,
+    /// Монтаж, на котором копия стоит: у хранимого документа — главный. Лежит так же, как остальные: под общим
+    /// указателем.
     montage: Shared<compound::Montage>,
-    /// Составные клипы и закрытые монтажи.
+    /// Составные клипы и остальные монтажи.
     compounds: compound::Compounds,
     /// Другие форматы того же монтажа.
     formats: frames::Formats,
@@ -1174,8 +1180,8 @@ pub struct Project {
     ids: IdAllocator,
 }
 
-/// Документы равны, когда равно всё их содержимое. Какой монтаж открыт — это взгляд на документ:
-/// вход в составной клип не делает проект изменённым.
+/// Документы равны, когда равно всё их содержимое. Где стоит копия, значения не имеет: чтение составного клипа равно
+/// документу, из которого его взяли.
 impl PartialEq for Project {
     fn eq(&self, other: &Self) -> bool {
         self.settings == other.settings
@@ -1213,11 +1219,6 @@ impl Project {
         self.ids.confirm()
     }
 
-    /// Всё созданное с прошлого подтверждения из документа уже убрано, и номера остаются свободными.
-    pub(crate) fn forget_numbers(&mut self) {
-        self.ids.forget();
-    }
-
     /// Документ открывают как проект: его номера выданы вместе с ним.
     pub(crate) fn adopt_numbers(&mut self) {
         self.ids.adopt();
@@ -1238,6 +1239,7 @@ impl Project {
             settings,
             // Реестр источников пуст.
             media: MediaLibrary::default(),
+            standing: place::Standing::default(),
             // Ни дорожек, ни маркеров в новом документе нет.
             montage: Shared::default(),
             compounds: compound::Compounds::default(),

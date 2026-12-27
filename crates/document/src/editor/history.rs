@@ -14,7 +14,7 @@
 use std::{collections::VecDeque, num::NonZeroUsize};
 
 // Импортируем документ проекта: история хранит его снимки.
-use crate::model::project::{Project, Viewpoint};
+use crate::model::project::{Place, Project};
 
 // Импортируем результат команды и описание изменения.
 use super::outcome::{CommandOutcome, DocumentChange};
@@ -62,6 +62,8 @@ struct HistoryEntry {
     // Изменение, которое привело к этому состоянию.
     // У начальной записи описания нет: документ ещё никто не менял.
     change: DocumentChange,
+    /// Где это изменение сделано.
+    place: Place,
     /// Чем запись отличается от предыдущей по памяти.
     step: Step,
 }
@@ -91,7 +93,7 @@ pub(super) struct HistorySnapshot {
     // Изменение, которое отменено (или повторено): его читает интерфейс для подписи.
     pub(super) change: DocumentChange,
     /// Монтаж и вид графики, в которых сделана правка: туда шаг истории и приводит.
-    pub(super) place: Viewpoint,
+    pub(super) place: Place,
 }
 
 // История правок документа: записи от старой к новой и курсор текущего состояния.
@@ -121,6 +123,7 @@ impl History {
             document: document.clone(),
             // Исходное состояние ничем не заслужено: описывать нечего.
             change: DocumentChange::Unchanged,
+            place: Place::MAIN,
             step: Step::default(),
         });
         // Курсор стоит на единственной записи.
@@ -147,12 +150,13 @@ impl History {
 
     /// Продолжает последнюю запись тем же изменением: отмена вернёт сразу к его началу.
     /// Если последняя запись про другое, заводится новая.
-    pub(super) fn extend(&mut self, document: &Project, change: DocumentChange) {
+    pub(super) fn extend(&mut self, document: &Project, place: Place, change: DocumentChange) {
         let is_last = self.cursor + 1 == self.entries.len();
-        if self.cursor > 0 && is_last && self.entries[self.cursor].change == change {
+        let last = &self.entries[self.cursor];
+        if self.cursor > 0 && is_last && last.change == change && last.place == place {
             self.replace_last(document);
         } else {
-            self.record(document, change);
+            self.record(document, place, change);
         }
     }
 
@@ -179,7 +183,7 @@ impl History {
 
     // Записываем состояние после изменения документа.
     // Новое изменение после Undo стирает повторяемую ветку: история снова становится линейной.
-    pub(crate) fn record(&mut self, document: &Project, change: DocumentChange) {
+    pub(super) fn record(&mut self, document: &Project, place: Place, change: DocumentChange) {
         // Отбрасываем всё, что стояло после курсора: повторять его уже нельзя.
         let undone = self.entries.drain(self.cursor + 1..);
         self.bytes -= undone.map(|entry| entry.step.brought).sum::<usize>();
@@ -191,6 +195,7 @@ impl History {
             document: document.clone(),
             // Описание изменения, которое привело к этому состоянию.
             change,
+            place,
             step,
         });
         // Курсор встаёт на свежую запись.
@@ -221,7 +226,7 @@ impl History {
             return None;
         }
         // Шагаем на запись назад по истории.
-        let undone = self.current().viewpoint();
+        let undone = self.entries[self.cursor].place;
         self.cursor -= 1;
         // Возвращаем состояние, в которое вернётся документ.
         Some(self.snapshot(undone))
@@ -237,11 +242,11 @@ impl History {
         // Шагаем на запись вперёд по истории.
         self.cursor += 1;
         // Возвращаем состояние, в которое вернётся документ.
-        Some(self.snapshot(self.current().viewpoint()))
+        Some(self.snapshot(self.entries[self.cursor].place))
     }
 
     // Отдаём копию состояния на курсоре: контроллер заменит ею живой документ.
-    fn snapshot(&self, place: Viewpoint) -> HistorySnapshot {
+    fn snapshot(&self, place: Place) -> HistorySnapshot {
         // Запись под курсором соответствует состоянию до (или после) отменяемого изменения.
         let entry = &self.entries[self.cursor];
         // Копия нужна потому, что история остаётся владельцем своих снимков.
@@ -355,15 +360,18 @@ mod tests {
             };
             apply_to(
                 &mut document,
+                Place::MAIN,
                 command,
                 Basis::AsShown(&Knowledge::default()),
             )
             .unwrap();
             match turn % 5 {
-                0..=2 => history.record(&document, DocumentChange::ProjectMatchedToClip),
+                0..=2 => {
+                    history.record(&document, Place::MAIN, DocumentChange::ProjectMatchedToClip)
+                }
                 // После отмены дописывать нечего: правка встаёт новой записью.
                 3 if history.amend(&document) => {}
-                _ => history.extend(&document, DocumentChange::ProjectMatchedToClip),
+                _ => history.extend(&document, Place::MAIN, DocumentChange::ProjectMatchedToClip),
             }
             assert_eq!(history.bytes, recounted(&history), "правка {turn}");
             if turn % 7 == 6 {

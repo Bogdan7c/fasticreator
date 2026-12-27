@@ -1,0 +1,269 @@
+//! Окно как клиент документа: правит его и читает из того места, куда человек смотрит.
+//!
+//! Документ принадлежит [`EditorController`], взгляд — окну ([`ClientView`]). Здесь они встречаются: каждая команда уходит
+//! с открытым местом, а панели и плеер получают готовое чтение этого же места. Перейти в другой монтаж, вид или формат —
+//! значит перечитать документ, а не изменить его.
+
+use crate::editor::{
+    CommandError, CommandOutcome, DocumentOrigin, DocumentRevision, EditorCommand,
+    EditorController, GestureError, GestureOutcome, HistoryError, HistoryOutcome, SaveBegin,
+    SaveTarget, SaveTicket,
+};
+use crate::model::{
+    knowledge::{Knowledge, KnownProject},
+    project::{Place, PlaceGone, Project, SequenceId},
+    readings::Readings,
+};
+use crate::state::client_view::ClientView;
+use std::{ops::Deref, sync::Arc, time::SystemTime};
+
+/// Какой документ сейчас виден в окне. Меняется от правки, от каждого кадра жеста и от перехода в другое место.
+///
+/// С версией документа не связана: ту двигают только подтверждённые правки, и отвечает она на другой вопрос.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct SeenVersion(u64);
+
+/// Почему окно никуда не перешло.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MoveError {
+    /// Сначала надо закончить перетаскивание: рука ведёт клип открытого монтажа.
+    GestureOpen,
+    Gone(PlaceGone),
+}
+
+#[derive(Debug)]
+pub struct WindowController {
+    editor: EditorController,
+    view: ClientView,
+    readings: Readings,
+    /// Документ с открытым жестом, каким он виден с места окна.
+    seen: Arc<Project>,
+    /// То же без кадра предпросмотра: от этого считают перетаскивание.
+    before_preview: Arc<Project>,
+    version: SeenVersion,
+}
+
+/// Всё, что от взгляда не зависит, читают у самого владельца документа.
+impl Deref for WindowController {
+    type Target = EditorController;
+
+    fn deref(&self) -> &EditorController {
+        &self.editor
+    }
+}
+
+impl WindowController {
+    pub fn new(editor: EditorController) -> Self {
+        let nothing = Arc::new(editor.document().clone());
+        let mut controller = Self {
+            editor,
+            view: ClientView::default(),
+            readings: Readings::default(),
+            seen: Arc::clone(&nothing),
+            before_preview: nothing,
+            version: SeenVersion::default(),
+        };
+        controller.read_again();
+        controller
+    }
+
+    /// Документ, каким он виден в окне: вместе с жестом, в открытом виде и формате.
+    pub fn document(&self) -> &Project {
+        &self.seen
+    }
+
+    /// Тот же документ, каким он хранится: с жестом, но без взгляда. На нём примеряют правки.
+    pub fn stored_document(&self) -> &Project {
+        self.editor.document()
+    }
+
+    /// Документ вместе с посчитанным о нём: так его показывают.
+    pub fn known(&self) -> KnownProject<'_> {
+        KnownProject::new(self.document(), self.editor.knowledge())
+    }
+
+    /// Документ, от которого считается перетаскивание: кадр предпросмотра в него не входит.
+    pub fn document_before_preview(&self) -> &Project {
+        &self.before_preview
+    }
+
+    pub(super) const fn seen_version(&self) -> SeenVersion {
+        self.version
+    }
+
+    pub const fn view(&self) -> &ClientView {
+        &self.view
+    }
+
+    pub(super) const fn view_mut(&mut self) -> &mut ClientView {
+        &mut self.view
+    }
+
+    pub const fn place(&self) -> Place {
+        self.view.place()
+    }
+
+    /// Перечитывает документ после любой его перемены. Если место убрали, окно оказывается в ближайшем к нему.
+    fn read_again(&mut self) {
+        let knowledge = self.editor.knowledge();
+        let mut read = |document: &Project, place: Place| {
+            let place = document.nearest_place(place);
+            let seen = self.readings.read(document, place, knowledge);
+            // Ближайшее место есть всегда, поэтому запасной путь — документ как он хранится.
+            seen.unwrap_or_else(|_| Arc::new(document.clone()))
+        };
+        let seen = read(self.editor.document(), self.view.place());
+        self.view.stand_at(seen.place());
+        self.before_preview = read(self.editor.document_before_preview(), self.view.place());
+        self.seen = seen;
+    }
+
+    /// То же после того, что меняет увиденное.
+    fn follow(&mut self) {
+        let before = Arc::clone(&self.seen);
+        self.read_again();
+        if !self.seen.is_same(&before) {
+            self.version.0 += 1;
+        }
+    }
+
+    /// Переходит в другое место. Документ, его версия, история и сохранность остаются прежними.
+    pub(super) fn go_to(&mut self, place: Place) -> Result<(), MoveError> {
+        if self.editor.gesture_active() {
+            return Err(MoveError::GestureOpen);
+        }
+        self.editor
+            .document()
+            .check_place(place)
+            .map_err(MoveError::Gone)?;
+        self.editor.finish_typing();
+        self.view.stand_at(place);
+        self.follow();
+        Ok(())
+    }
+
+    /// Дорога в окне догоняет открытое место. Отдаёт монтаж, из которого ушли, если он сменился.
+    pub(super) fn catch_up_with_view(&mut self) -> Option<SequenceId> {
+        self.view.catch_up(&self.seen)
+    }
+
+    /// Применяет команду там, куда смотрит окно.
+    pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
+        self.apply_at(self.place(), command)
+    }
+
+    /// Применяет команду в месте `place`: ответ службы пришёл, а человек уже открыл другое.
+    pub(super) fn apply_at(
+        &mut self,
+        place: Place,
+        command: EditorCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let outcome = self.editor.apply(place, command);
+        self.follow();
+        outcome
+    }
+
+    /// Правка не от той руки, что держит жест: файл разобрался, служба ответила.
+    pub(super) fn apply_beside_gesture(
+        &mut self,
+        command: EditorCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let outcome = self.editor.apply_beside_gesture(self.place(), command);
+        self.follow();
+        outcome
+    }
+
+    pub(super) fn complete(
+        &mut self,
+        since: DocumentRevision,
+        command: EditorCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let outcome = self.editor.complete(since, self.place(), command);
+        self.follow();
+        outcome
+    }
+
+    pub(super) fn preview(
+        &mut self,
+        command: EditorCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let outcome = self.editor.preview(self.place(), command);
+        self.follow();
+        outcome
+    }
+
+    pub(super) fn preview_nothing(&mut self) {
+        self.editor.preview_nothing();
+        self.follow();
+    }
+
+    pub(super) fn begin_gesture(&mut self) -> Result<(), GestureError> {
+        self.editor.begin_gesture(self.place())
+    }
+
+    pub(super) fn commit_gesture(&mut self) -> GestureOutcome {
+        let outcome = self.editor.commit_gesture();
+        self.follow();
+        outcome
+    }
+
+    pub(super) fn cancel_gesture(&mut self) -> GestureOutcome {
+        let outcome = self.editor.cancel_gesture();
+        self.follow();
+        outcome
+    }
+
+    pub(super) fn finish_typing(&mut self) {
+        self.editor.finish_typing();
+    }
+
+    pub(super) fn undo(&mut self) -> Result<HistoryOutcome, HistoryError> {
+        let outcome = self.editor.undo();
+        self.go_after(&outcome);
+        outcome
+    }
+
+    pub(super) fn redo(&mut self) -> Result<HistoryOutcome, HistoryError> {
+        let outcome = self.editor.redo();
+        self.go_after(&outcome);
+        outcome
+    }
+
+    /// Шаг истории приводит окно туда, где правку делали.
+    fn go_after(&mut self, outcome: &Result<HistoryOutcome, HistoryError>) {
+        if let Ok(HistoryOutcome::Restored(step)) = outcome {
+            self.view.stand_at(step.place());
+        }
+        self.follow();
+    }
+
+    /// Принимает ответы служб. Документ от них не меняется, поэтому и версия увиденного прежняя: о новых ответах плеер
+    /// узнаёт из самого набора.
+    pub(super) fn learn(&mut self, knowledge: Knowledge) {
+        self.editor.learn(knowledge);
+        self.read_again();
+    }
+
+    /// Открывает другой проект. Смотреть на него начинают с начала.
+    pub(super) fn replace_document(&mut self, document: Project, origin: DocumentOrigin) {
+        self.editor.replace_document(document, origin);
+        self.view = ClientView::default();
+        self.follow();
+    }
+
+    pub(super) fn begin_save(&mut self, target: SaveTarget) -> Option<SaveBegin> {
+        self.editor.begin_save(target)
+    }
+
+    pub(super) fn begin_autosave(&mut self) -> Option<SaveBegin> {
+        self.editor.begin_autosave()
+    }
+
+    pub(super) fn complete_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
+        self.editor.complete_save(ticket, written_at)
+    }
+
+    pub(super) fn fail_save(&mut self, ticket: SaveTicket) -> bool {
+        self.editor.fail_save(ticket)
+    }
+}

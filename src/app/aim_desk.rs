@@ -17,7 +17,7 @@ use crate::{
         clip_style::ClipStyle,
         ids::{ClipId, EffectId},
         mask::{ClueSide, MaskVector},
-        project::{Follower, LaidArea, LinkPolicy, PictureSpot, SourceEdit, TrackFor},
+        project::{Follower, LaidArea, LinkPolicy, PictureSpot, SequenceId, SourceEdit, TrackFor},
         settings::FrameSize,
         time::Time,
         tracking::{Corners, Outline, WhenHidden},
@@ -59,6 +59,8 @@ pub(super) struct Pending {
     pub(super) moment: Time,
     /// Ревизия, до которой бросок — последняя правка.
     pub(super) since: DocumentRevision,
+    /// Монтаж, в который бросили.
+    pub(super) sequence: SequenceId,
 }
 
 /// Предмет, путь которого пора искать.
@@ -208,6 +210,8 @@ impl EditorApp {
         }
         if let Some(pending) = self.aim.pending.clone()
             && !self.controller.gesture_active()
+            // Из другого монтажа брошенного не видно: оно подождёт возвращения.
+            && pending.sequence == self.controller.place().sequence
         {
             match pending.dropped {
                 Dropped::Clip(clip) => self.settle(clip, &pending, &spot),
@@ -403,6 +407,7 @@ impl EditorApp {
             hand,
             moment,
             since,
+            sequence: self.controller.place().sequence,
         });
     }
 

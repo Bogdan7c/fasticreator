@@ -5,7 +5,7 @@ use crate::model::{
     frame_place::{Fit, PlacePart},
     keyframe::KeyframeParameter,
     pivot::PivotSpot,
-    project::{ClipSpec, FrameEdit, Project, SafeZone, TrackKind},
+    project::{ClipSpec, FrameEdit, Place, Project, SafeZone, TrackKind},
     settings::FrameAspectPreset,
     time::{Time, TimeRange},
 };
@@ -48,7 +48,11 @@ fn formats_and_own_places_come_back() {
         fit: Fit::Hold(spot),
     };
     project.edit_formats(fit).unwrap();
-    project.wear_format(Some(format));
+    let place = Place {
+        format: Some(format),
+        ..Place::MAIN
+    };
+    project.stand_at(place).unwrap();
     let key = |project: &mut Project| {
         let place = KnobValue::Vector2([10.0, -300.0]);
         project.set_clip_keyframe(title, KeyframeParameter::Position, second(1.0), place)

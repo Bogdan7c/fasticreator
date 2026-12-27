@@ -288,8 +288,8 @@ fn only_a_picture_that_fills_the_frame_is_enlarged_to_hide_its_edges() {
             let (mut project, clip) = filmed();
             shape(&mut project.editable_clip_mut(clip).unwrap().style);
             // Под мышью в меню клип показан таким же, каким станет.
-            let mut audition = project.clone();
-            audition.show_only_motion(clip, kind.clone(), Time::ZERO, &Knowledge::default());
+            let parts = [(clip, kind.clone(), Time::ZERO)];
+            let audition = project.auditioning(&parts, &Knowledge::default());
             add(&mut project, clip, kind);
             for shown in [&project, &audition] {
                 let scale = pose(shown, clip, 2.0).scale;
@@ -322,15 +322,12 @@ fn hide_edges_turned_on_by_hand_stays_on() {
 /// Показ под мышью трогает только свою копию монтажа и опережает плеер.
 #[test]
 fn an_audition_runs_ahead_of_the_player() {
-    let (mut project, clip) = filmed();
+    let (project, clip) = filmed();
     let slide = moving(Edge::In, MovePreset::Slide);
     // Плеер стоит на пятой секунде, а показать нужно первый миг.
-    project.show_only_motion(
-        clip,
-        slide,
-        Time::from_ticks(-seconds(5.0).ticks()),
-        &Knowledge::default(),
-    );
-    assert_eq!(pose(&project, clip, 5.0).x, -100.0);
-    assert_eq!(pose(&project, clip, 7.0).x, 0.0);
+    let ahead = Time::from_ticks(-seconds(5.0).ticks());
+    let shown = project.auditioning(&[(clip, slide, ahead)], &Knowledge::default());
+    assert_eq!(pose(&shown, clip, 5.0).x, -100.0);
+    assert_eq!(pose(&shown, clip, 7.0).x, 0.0);
+    assert!(motions(&project, clip).is_empty());
 }

@@ -189,11 +189,6 @@ impl IdAllocator {
         confirmed.map(drop).map_err(|_| NumbersTaken)
     }
 
-    /// Бросает черновик.
-    pub(crate) fn forget(&mut self) {
-        self.draft = None;
-    }
-
     /// Документ становится проектом: всё, что в нём уже пронумеровано, считается выданным.
     pub(crate) fn adopt(&mut self) {
         if let Some(draft) = self.draft.take() {

@@ -235,6 +235,7 @@ fn paint_clipped(
                         occupied: Default::default(),
                     },
                     before_drag: project,
+                    trail: &SequenceTrail::default(),
                     visuals: &NoVisuals,
                 },
             );

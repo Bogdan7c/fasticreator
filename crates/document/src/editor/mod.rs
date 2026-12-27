@@ -53,6 +53,7 @@ pub mod volume_edit;
 // Подмодуль описания изменения документа и ревизии.
 mod outcome;
 mod publish;
+mod rehearsal;
 // Подмодуль контрольной точки сохранения и признака несохранённых правок.
 mod savepoint;
 // Подмодуль тестов контроллера: собирается только для cargo test.
@@ -63,7 +64,7 @@ mod tests;
 pub use action::EditorAction;
 // Отдаём наружу команды и причины отказа команд.
 pub use command::EditorCommand;
-pub use compounds::{CompoundEdit, EnterError};
+pub use compounds::CompoundEdit;
 pub use copies_edit::CopiesEdit;
 pub use family::FamilyEdit;
 pub use particles_edit::ParticlesEdit;
@@ -78,7 +79,8 @@ pub use history::{HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
 // Отдаём наружу описание изменения и ревизию документа.
 pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.
-pub use savepoint::{DocumentOrigin, SaveState, SaveTarget, SaveTicket};
+pub use savepoint::{DocumentOrigin, SaveBegin, SaveState, SaveTarget, SaveTicket};
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_to};
 pub use controller::EditorController;
+pub use rehearsal::Rehearsal;

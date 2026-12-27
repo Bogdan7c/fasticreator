@@ -1,8 +1,8 @@
 //! «По одному на строку»: проверка строк, показ строки в плеере и сами клипы или видео.
-use super::{EditorApp, file_dialogs::FilePurpose};
+use super::{EditorApp, file_dialogs::FilePurpose, window_controller::SeenVersion};
 use crate::model::knowledge::KnownProject;
 use crate::{
-    editor::{DocumentRevision, EditorAction, EditorCommand},
+    editor::{EditorAction, EditorCommand},
     model::{
         ids::{ClipId, MediaId, TableId},
         outside::OutsideValue,
@@ -30,7 +30,7 @@ const CHECK_BUDGET: Duration = Duration::from_millis(4);
 /// Из чего посчитана проверка: стало другим — считаем заново.
 #[derive(Debug, Clone, PartialEq)]
 struct Asked {
-    revision: DocumentRevision,
+    version: SeenVersion,
     table: TableId,
     clip: ClipId,
     chosen: BTreeMap<Id, Option<String>>,
@@ -115,7 +115,7 @@ impl EditorApp {
         let chosen = self.state.rows.chosen(table.id(), clip.id());
         let fields = matched_columns(face, table, &chosen);
         let asked = Asked {
-            revision: self.controller.revision(),
+            version: self.controller.seen_version(),
             table: table.id(),
             clip: clip.id(),
             chosen,

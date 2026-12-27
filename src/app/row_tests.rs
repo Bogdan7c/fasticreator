@@ -104,9 +104,9 @@ fn the_player_shows_a_row_and_the_project_stays() {
         panic!("строка не показана");
     };
     let controller = &studio.window.app().controller;
-    let mut seen = controller.document().clone();
+    let mut seen = controller.stored_document().clone();
     let basis = crate::editor::Basis::AsShown(controller.knowledge());
-    crate::editor::apply_to(&mut seen, *command, basis).unwrap();
+    crate::editor::apply_to(&mut seen, controller.place(), *command, basis).unwrap();
     let words = seen.clip(studio.graphic).unwrap().outside().unwrap();
     assert_eq!(words.words_of(words.face()[0].id), Some("Odesa"));
     assert!(*studio.window.app().document() == before);

@@ -250,32 +250,6 @@ impl Clip {
 }
 
 impl Project {
-    /// Убирает маски самого клипа из копии документа, которую только показывают. Замок дорожки
-    /// тут не помеха: это не правка.
-    pub fn unmask_for_preview(&mut self, clip: ClipId) {
-        if let Some(clip) = self.clip_mut(clip) {
-            clip.masks = MaskStack::default();
-        }
-    }
-
-    /// Даёт спрятанному масками клипа проступить в копии документа, которую только показывают. `share` — насколько
-    /// его видно, от нуля до единицы.
-    pub fn reveal_for_preview(&mut self, clip: ClipId, share: f32) {
-        // Документ этого номера не увидит, но спутать новую маску с соседней нельзя и в показе.
-        let id = self.ids.mask();
-        if let Some(clip) = self.clip_mut(clip) {
-            clip.masks.add(id, MaskTemplate::whole_picture(share));
-        }
-    }
-
-    /// Прячет клип в копии документа, которую только показывают. Замок и связь с другими клипами
-    /// тут не помеха: это не правка.
-    pub fn hide_for_preview(&mut self, clip: ClipId) {
-        if let Some(clip) = self.clip_mut(clip) {
-            clip.enabled = false;
-        }
-    }
-
     /// Правит маски клипа или его эффекта. Правка удаётся целиком или ничего не меняет.
     pub(crate) fn edit_clip_mask(
         &mut self,

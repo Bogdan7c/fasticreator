@@ -21,7 +21,7 @@ const LINKS: LinkPolicy = LinkPolicy::PreserveLinks;
 
 /// Ролик на весь кадр, над ним имя у левого нижнего края.
 struct Montage {
-    controller: EditorController,
+    controller: Viewer,
     video: ClipId,
     title: ClipId,
 }
@@ -54,7 +54,7 @@ impl Montage {
         let title = ClipSpec::text("Name", "Anna", range(0.0, 10.0)).with_style(style);
         let title = project.add_clip(track, title).unwrap();
         Self {
-            controller: EditorController::new(project),
+            controller: Viewer::new(project),
             video,
             title,
         }
@@ -407,14 +407,11 @@ fn undo_returns_to_the_format_of_the_edit() {
     montage.style(title, |style| style.pos_y = -300.0);
     montage.wear(None);
     montage.controller.undo().unwrap();
-    assert_eq!(
-        montage.controller.document().viewpoint().format,
-        Some(format)
-    );
+    assert_eq!(montage.controller.document().place().format, Some(format));
     assert!(montage.stored(title).frames().is_empty());
     montage.controller.undo().unwrap();
     assert!(montage.controller.document().formats().is_empty());
-    assert_eq!(montage.controller.document().viewpoint().format, None);
+    assert_eq!(montage.controller.document().place().format, None);
 }
 
 /// Размер меняют у того кадра, который на экране.

@@ -14,7 +14,8 @@ use crate::{
         mask::{MaskOwner, MaskTemplate, MaskVector},
         outside::{OutsideWhat, Socket},
         project::{
-            FrameEdit, GapPolicy, LinkPolicy, LookEdit, MaskEdit, OutsideListEdit, SequenceId,
+            FrameEdit, GapPolicy, LinkPolicy, LookEdit, MaskEdit, OutsideListEdit, Place,
+            SequenceId,
         },
         shape::{Shape, ShapeKind, ShapeKnob},
         simulation::{ForcePush, ParticlePreset},
@@ -28,7 +29,7 @@ const HERE: MaskVector = MaskVector::ZERO;
 
 /// Стена копий, снег и графика с плашкой внутри: в них есть всё, что нумеруют.
 struct Stage {
-    controller: EditorController,
+    controller: Viewer,
     wall: ClipId,
     snow: ClipId,
     compound: CompoundId,
@@ -54,7 +55,7 @@ impl Stage {
         project.set_clip_copies(wall, Some(copies)).unwrap();
         let folded = project.fold_into_compound(&[plate], LINKS, &Knowledge::default());
         Self {
-            controller: EditorController::new(project),
+            controller: Viewer::new(project),
             wall,
             snow,
             compound: folded.unwrap().compound,
@@ -195,7 +196,7 @@ fn neighbouring_copies_share_one_counter() {
     for (kind, issue) in ISSUES {
         let mut stage = Stage::new();
         let mut neighbour = Stage {
-            controller: EditorController::new(stage.controller.document().clone()),
+            controller: Viewer::new(stage.controller.document().clone()),
             ..stage
         };
         let (own, other) = (issue(&mut stage), issue(&mut neighbour));
@@ -244,7 +245,13 @@ fn a_trial_spends_no_numbers() {
     assert!(stage.controller.apply(missing).is_err());
 
     let mut attempt = stage.controller.document().clone();
-    apply_to(&mut attempt, title(), Basis::Final(&Knowledge::default())).unwrap();
+    apply_to(
+        &mut attempt,
+        Place::MAIN,
+        title(),
+        Basis::Final(&Knowledge::default()),
+    )
+    .unwrap();
     assert!(attempt.free_number() > free);
 
     stage.controller.begin_gesture().unwrap();
@@ -272,7 +279,7 @@ fn a_trial_spends_no_numbers() {
 #[test]
 fn a_gesture_gives_way_when_its_numbers_are_taken() {
     let mut stage = Stage::new();
-    let mut neighbour = EditorController::new(stage.controller.document().clone());
+    let mut neighbour = Viewer::new(stage.controller.document().clone());
     let before = stage.controller.document().clone();
     stage.controller.begin_gesture().unwrap();
     // Один титр рука уже поставила, второй ещё показывает.

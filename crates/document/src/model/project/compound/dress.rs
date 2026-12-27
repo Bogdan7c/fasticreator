@@ -2,10 +2,11 @@
 //!
 //! Сама графика при этом не меняется. Одетый монтаж — обычный монтаж, поэтому показу, рамкам и
 //! подложкам под титрами незачем знать, что значение пришло снаружи.
-use super::{Clip, Compounds, Project, SequenceId, looks::chosen_look};
+use super::{Clip, Project, SequenceId, looks::chosen_look};
 use crate::model::{
     ids::{CompoundId, IdAllocator},
     outside::{OutsideValue, OutsideWhat},
+    project::place::{Place, Standing},
     time::Time,
 };
 use property::Id;
@@ -41,12 +42,10 @@ impl Project {
                 media: self.media.clone(),
                 montage,
                 formats: Default::default(),
-                compounds: Compounds {
-                    open: sequence,
-                    worn: None,
-                    is_one_look: false,
-                    beneath: None,
-                    ..self.compounds.clone()
+                compounds: self.compounds.clone(),
+                standing: Standing {
+                    place: Place::of(sequence),
+                    ..Standing::default()
                 },
                 speech_fixes: self.speech_fixes.clone(),
                 objects: self.objects.clone(),

@@ -5,7 +5,7 @@ use crate::{
         error::ModelError,
         marker::MarkerOpError,
         media::MediaOpError,
-        project::{ClipOpError, CompoundOpError},
+        project::{ClipOpError, CompoundOpError, PlaceGone},
         text::TextEditError,
     },
 };
@@ -24,6 +24,7 @@ pub fn command_error_text(error: &CommandError) -> String {
         // Команда источника отказала по доменной причине.
         CommandError::Compound(cause) => compound_error_text(*cause).to_string(),
         CommandError::Media(cause) => media_error_text(*cause).to_string(),
+        CommandError::PlaceGone(gone) => place_gone_text(*gone).to_owned(),
         CommandError::NotReady(_) => NOT_READY.to_owned(),
         // Значение документа собрать не удалось: причина приходит от модели.
         CommandError::Model(cause) => model_error_text(*cause).to_string(),
@@ -36,7 +37,7 @@ pub fn command_error_text(error: &CommandError) -> String {
 //
 // Предпросмотр переноса показывает ту же причину, что и служебная полоса, поэтому второй словарь не
 // заводится.
-pub fn clip_error_text(error: ClipOpError) -> &'static str {
+pub const fn clip_error_text(error: ClipOpError) -> &'static str {
     // Не сливаем разные ошибки в общий ложный успех.
     match error {
         // Идентификатор дорожки устарел после изменения проекта.
@@ -190,6 +191,15 @@ pub(super) fn marker_error_text(error: MarkerOpError) -> &'static str {
         MarkerOpError::NegativeTime => "The marker cannot stand before the beginning.",
         // Слишком длинное имя перестало бы читаться на линейке.
         MarkerOpError::NameTooLong => "The marker name is too long.",
+    }
+}
+
+/// Правили или открывали то, чего в проекте уже нет.
+pub const fn place_gone_text(gone: PlaceGone) -> &'static str {
+    match gone {
+        PlaceGone::Sequence(_) => compound_error_text(CompoundOpError::NotFound),
+        PlaceGone::Look(_) => clip_error_text(ClipOpError::LookNotFound),
+        PlaceGone::Format(_) => clip_error_text(ClipOpError::FormatNotFound),
     }
 }
 

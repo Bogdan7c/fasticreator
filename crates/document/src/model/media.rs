@@ -531,6 +531,11 @@ impl MediaLibrary {
         self.sources.get_mut(place)
     }
 
+    /// Одна ли это память: ответ стоит сравнения указателей.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.sources.is_same(&other.sources)
+    }
+
     /// Байты источников, которых у `other` нет.
     pub(crate) fn weight_apart(&self, other: &Self) -> usize {
         if self.sources.is_same(&other.sources) {

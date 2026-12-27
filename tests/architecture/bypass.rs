@@ -13,30 +13,44 @@ use std::collections::BTreeSet;
 struct Guarded {
     /// Имена, под которыми владельца зовут снаружи: поле и метод доступа.
     receivers: &'static [&'static str],
-    /// Файл или папка владельца: внутри неё свои методы зовутся свободно.
-    owner: &'static str,
-    /// Запись — все методы `&mut self` этого типа, кроме названных в `harmless` с причиной.
-    type_name: &'static str,
+    /// Файлы и папки владельца: внутри них свои методы зовутся свободно.
+    owners: &'static [&'static str],
+    /// Запись — все методы `&mut self` этих типов, кроме названных в `harmless` с причиной.
+    type_names: &'static [&'static str],
     harmless: &'static [(&'static str, &'static str)],
 }
 
 /// Владелец документа.
 const EDITOR: &str = "crates/document/src/editor/";
+/// Дверь окна к нему: команды окна уходят отсюда вместе с местом, куда оно смотрит. Записи у двери те же, поэтому и
+/// стерегут их вместе.
+const WINDOW_DOOR: &str = "src/app/window_controller.rs";
 
 const GUARDED: &[Guarded] = &[
     Guarded {
         receivers: &["controller", "controller_mut"],
-        owner: EDITOR,
-        type_name: "EditorController",
-        harmless: &[(
-            "learn",
-            "принимает ответы служб: документ, его версия и история остаются прежними",
-        )],
+        owners: &[EDITOR, WINDOW_DOOR],
+        type_names: &["EditorController", "WindowController"],
+        harmless: &[
+            (
+                "learn",
+                "принимает ответы служб: документ, его версия и история остаются прежними",
+            ),
+            (
+                "go_to",
+                "окно смотрит в другое место: документ, его версия и история остаются прежними",
+            ),
+            ("view_mut", "взгляд окна: дорога к открытому монтажу"),
+            (
+                "catch_up_with_view",
+                "взгляд окна: дорога к открытому монтажу",
+            ),
+        ],
     },
     Guarded {
         receivers: &["workspace", "workspace_mut"],
-        owner: "src/workspace/",
-        type_name: "Workspace",
+        owners: &["src/workspace/"],
+        type_names: &["Workspace"],
         harmless: &[
             (
                 "take_new_complaint",
@@ -49,23 +63,29 @@ const GUARDED: &[Guarded] = &[
     },
     Guarded {
         receivers: &["curves"],
-        owner: "src/curve_shelf.rs",
-        type_name: "CurveShelf",
+        owners: &["src/curve_shelf.rs"],
+        type_names: &["CurveShelf"],
         harmless: &[("take_asked", "забирает просьбы окна, полку не меняет")],
     },
     Guarded {
         receivers: &["title_styles"],
-        owner: "src/title_styles.rs",
-        type_name: "TitleStyles",
+        owners: &["src/title_styles.rs"],
+        type_names: &["TitleStyles"],
         harmless: &[],
     },
     Guarded {
         receivers: &["presets"],
-        owner: "src/effect_presets.rs",
-        type_name: "EffectPresets",
+        owners: &["src/effect_presets.rs"],
+        type_names: &["EffectPresets"],
         harmless: &[],
     },
 ];
+
+impl Guarded {
+    fn owns(&self, file: &str) -> bool {
+        self.owners.iter().any(|owner| file.starts_with(owner))
+    }
+}
 
 /// Правит копию документа тем же кодом, что и контроллер, но без истории и проверок жеста.
 const APPLY_TO: &str = "apply_to";
@@ -88,27 +108,28 @@ pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut Ve
 
 impl Watch {
     fn read(guarded: &'static Guarded, code: &[SourceFile], problems: &mut Vec<Problem>) -> Self {
-        let type_name = guarded.type_name;
         let mut methods = BTreeSet::new();
-        for file in code
-            .iter()
-            .filter(|file| file.path.starts_with(guarded.owner))
-        {
-            mutators(&file.trees, type_name, &mut methods);
-        }
-        // Переименованный тип или перенесённый файл не должны молча выключить правило.
-        if methods.is_empty() {
-            problems.push(problem(format!(
-                "в {} нет ни одного метода `&mut self` типа {type_name}: правило смотрит в \
-                 пустоту, поправьте GUARDED в tests/architecture/bypass.rs",
-                guarded.owner
-            )));
+        for type_name in guarded.type_names {
+            let known = methods.len();
+            let own = code.iter().filter(|file| guarded.owns(&file.path));
+            let mut found = BTreeSet::new();
+            own.for_each(|file| mutators(&file.trees, type_name, &mut found));
+            methods.extend(found);
+            // Переименованный тип или перенесённый файл не должны молча выключить правило.
+            if methods.len() == known {
+                problems.push(problem(format!(
+                    "в {} нет ни одного своего метода `&mut self` типа {type_name}: правило смотрит в \
+                     пустоту, поправьте GUARDED в tests/architecture/bypass.rs",
+                    guarded.owners.join(", ")
+                )));
+            }
         }
         for (name, _) in guarded.harmless {
             if !methods.remove(*name) {
                 problems.push(problem(format!(
-                    "список устарел: у {type_name} нет метода {name} — уберите его из GUARDED \
-                     в tests/architecture/bypass.rs"
+                    "список устарел: у {} нет метода {name} — уберите его из GUARDED \
+                     в tests/architecture/bypass.rs",
+                    guarded.type_names.join(", ")
                 )));
             }
         }
@@ -194,11 +215,11 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
             note(APPLY_TO.to_owned());
         }
         for watch in watches {
-            if file.starts_with(watch.guarded.owner) {
+            if watch.guarded.owns(file) {
                 continue;
             }
             // `EditorController::undo`, переданный как функция, — тоже запись.
-            if watch.guarded.type_name == name.as_str()
+            if watch.guarded.type_names.contains(&name.as_str())
                 && trees.get(at + 1).is_some_and(|next| next.is_punct("::"))
                 && let Some(method) = trees.get(at + 2).and_then(Tree::ident)
                 && watch.methods.contains(method)

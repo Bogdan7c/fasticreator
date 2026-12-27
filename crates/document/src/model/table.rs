@@ -139,6 +139,11 @@ weighs!(TableFile {
 pub struct Tables(Arc<BTreeMap<TableId, Arc<Table>>>);
 
 impl Tables {
+    /// Одна ли это память: ответ стоит сравнения указателей.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Байты таблиц, которых у `other` нет.
     pub(crate) fn weight_apart(&self, other: &Self) -> usize {
         let own = self.0.iter().filter(|(id, table)| {

@@ -182,10 +182,10 @@ impl EditorApp {
     /// Правила или выбор поменяли, пока слушают: звучит уже новое, с того же места.
     fn retry_shortened(&mut self) {
         let cuts = self.gaps.cuts();
-        let revision = self.controller.revision();
+        let version = self.controller.seen_version();
         let spared = self.spared_tracks();
         let trial = self.playback.trial();
-        if trial.is_some_and(|trial| trial.is_made_of(revision, &cuts, &spared)) {
+        if trial.is_some_and(|trial| trial.is_made_of(version, &cuts, &spared)) {
             return;
         }
         if cuts.is_empty() {
@@ -196,21 +196,21 @@ impl EditorApp {
     }
 
     fn try_out(&mut self, cuts: Vec<TimeRange>) {
-        let document = self.controller.document();
-        let (revision, spared) = (self.controller.revision(), self.spared_tracks());
-        match ShortenedMontage::of(
-            (document, self.controller.knowledge()),
-            revision,
-            cuts,
-            spared,
-        ) {
+        let controller = &self.controller;
+        let basis = (
+            controller.stored_document(),
+            controller.place(),
+            controller.knowledge(),
+        );
+        let (version, spared) = (controller.seen_version(), self.spared_tracks());
+        match ShortenedMontage::of(basis, version, cuts, spared) {
             Ok(montage) => {
                 self.playback.try_out(montage);
                 self.sync_playback_plan();
             }
             Err(error) => {
                 self.stop_trial();
-                self.state.notify(notices::clip_error_text(error));
+                self.state.notify(notices::command_error_text(&error));
             }
         }
     }

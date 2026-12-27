@@ -9,6 +9,7 @@ mod stopwatch;
 
 use stopwatch::{Stopwatch, Timing};
 
+use super::window_controller::SeenVersion;
 use super::{
     EditorApp,
     frame_desk::{Circumstances, FrameJob, Shown},
@@ -19,7 +20,6 @@ use crate::{
         CacheEvent, CacheMaker, CacheRun, CacheTask, FramesShelf, FramesTask, OpenMontage,
         ProxiesInUse, Stop, WeighTask,
     },
-    editor::DocumentRevision,
     engine::{
         format_trials::{FormatTrials, Verdict},
         frame_costs::{Footage, SeenAs},
@@ -57,7 +57,7 @@ pub(super) struct CacheDesk {
     /// Запись, которую просили проверить, и что вышло.
     check: Option<(FilmRecipe, RecipeCheck)>,
     /// Какую версию документа видели последней и с какого времени она не меняется.
-    calm: Option<(DocumentRevision, f64)>,
+    calm: Option<(SeenVersion, f64)>,
     /// Играл ли монтаж в прошлом кадре окна.
     was_playing: bool,
 }
@@ -571,12 +571,12 @@ impl EditorApp {
         let hopeless = self.cache_desk.not_smooth(style.format);
         self.follow_smooth([&hopeless, &noisy, &plain]);
         let lacking = self.playback.lacking_edges();
-        let revision = self.controller.revision();
+        let version = self.controller.seen_version();
         let since = match self.cache_desk.calm {
-            Some((seen, since)) if seen == revision && self.preview.is_none() => since,
+            Some((seen, since)) if seen == version && self.preview.is_none() => since,
             _ => now,
         };
-        self.cache_desk.calm = Some((revision, since));
+        self.cache_desk.calm = Some((version, since));
         let pause = settings.start_after().as_secs_f64();
         let is_calm = now - since >= pause;
         // Кадр, которого ждут глаза, рисуется той же видеокартой.

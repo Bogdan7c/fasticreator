@@ -1,11 +1,12 @@
-//! Исполнение одной команды над документом. Ревизии, истории и жестов здесь нет: их ведёт владелец документа.
+//! Исполнение одной команды над документом в названном месте. Ревизии, истории и жестов здесь нет: их ведёт владелец документа.
 use super::{command::EditorCommand, error::CommandError, outcome::DocumentChange};
 use crate::model::{
     ids::ClipId,
     knowledge::Knowledge,
     project::{
         ClipOpError, ClipPace, Delivery, EditOutcome, FrameEdit, FrameFormat, InsertedClip,
-        InsertedMedia, MaskEdit, Material, Project, TableOutcome, TitleBehind, TrackingOutcome,
+        InsertedMedia, MaskEdit, Material, Place, Project, TableOutcome, TitleBehind,
+        TrackingOutcome,
     },
 };
 
@@ -50,9 +51,29 @@ fn staged(
     Ok(change)
 }
 
-/// Выполняет команду. Номера новых объектов остаются в черновике документа, пока правку не подтвердят, а отказ и пустая
-/// правка их возвращают: иначе следующий кадр той же пробы назвал бы новый клип иначе.
+/// Выполняет команду в месте `place`. Номера новых объектов остаются в черновике документа, пока правку не подтвердят, а
+/// отказ и пустая правка документ не трогают: иначе следующий кадр той же пробы назвал бы новый клип иначе.
+///
+/// Документ приходит и остаётся в начале: на место встаёт только сама правка.
 pub(super) fn apply_one(
+    document: &mut Project,
+    place: Place,
+    command: EditorCommand,
+    knowledge: &Knowledge,
+) -> Result<DocumentChange, CommandError> {
+    let mut attempt = document.clone();
+    attempt.stand_at(place).map_err(CommandError::PlaceGone)?;
+    let change = apply_here(&mut attempt, command, knowledge)?;
+    if !change.is_unchanged() {
+        attempt.stand_back();
+        attempt.rejoin(document);
+        *document = attempt;
+    }
+    Ok(change)
+}
+
+/// Команда над документом, который уже стоит на своём месте.
+fn apply_here(
     document: &mut Project,
     command: EditorCommand,
     knowledge: &Knowledge,
@@ -767,7 +788,7 @@ fn apply_parts(
     // Применяем части по порядку к копии документа.
     for (part, command) in parts.into_iter().enumerate() {
         // Разбираем результат части, называя её номер при отказе.
-        match apply_one(&mut staged, command, knowledge) {
+        match apply_here(&mut staged, command, knowledge) {
             // Часть применилась: запоминаем её изменение.
             Ok(change) => changes.push(change),
             // Отказ любой части отменяет группу целиком: копия просто выбрасывается.

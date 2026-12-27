@@ -418,7 +418,11 @@ fn what_the_mask_hides_is_seen_while_picking() {
     // Маски остаются как были, а последней ложится вся картинка: предмет от неё бледнее не становится.
     let before = window.app().document().clip(clip).unwrap().masks().clone();
     let controller = &window.app().controller;
-    let shown = revealed.applied_to(controller.document(), controller.knowledge());
+    let shown = revealed.applied_to(
+        controller.stored_document(),
+        controller.place(),
+        controller.knowledge(),
+    );
     let masks = shown.clip(clip).unwrap().masks().masks();
     let (whole, own) = masks.split_last().unwrap();
     assert_eq!(own, before.masks());

@@ -326,10 +326,11 @@ fn a_found_object_is_named_and_removed() {
 fn masks_on_screen(window: &Window, clip: ClipId) -> usize {
     let app = window.harness.state();
     let shown = app.picture_for_tracking();
-    let document = &app.controller.known();
+    let controller = &app.controller;
+    let (stored, knowledge) = (controller.stored_document(), controller.knowledge());
     let shown = shown.map_or_else(
-        || document.project().clone(),
-        |preview| preview.applied_to(document, document.knowledge()),
+        || controller.document().clone(),
+        |preview| preview.applied_to(stored, controller.place(), knowledge),
     );
     shown.clip(clip).unwrap().masks().masks().len()
 }

@@ -178,7 +178,8 @@ fn a_moving_title_stands_still_while_it_is_typed() {
         .expect("титр показан стоящим");
     assert_eq!(
         motions(&shown.applied_to(
-            window.state().document(),
+            window.state().controller.stored_document(),
+            window.state().controller.place(),
             window.state().controller.knowledge()
         )),
         0

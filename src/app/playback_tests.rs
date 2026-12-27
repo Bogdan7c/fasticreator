@@ -264,8 +264,9 @@ impl RealPlayback {
         };
         playback.bridge.sync(
             Known {
-                project: &playback.project,
-                revision: DocumentRevision::INITIAL,
+                seen: &playback.project,
+                version: SeenVersion::default(),
+                stored: &playback.project,
                 knowledge: &Knowledge::default(),
             },
             &[],

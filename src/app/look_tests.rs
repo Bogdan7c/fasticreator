@@ -123,7 +123,7 @@ fn a_copy_opens_in_the_look_it_shows() {
         .apply_command(EditorCommand::EditOutside { clip: copy, edit });
     window.app().open_compound_clip(copy);
     window.settle();
-    let worn = |window: &mut Window| window.app().document().viewpoint().look;
+    let worn = |window: &mut Window| window.app().document().place().look;
     assert_eq!(worn(&mut window), Some(look));
     assert_eq!(fill(&mut window, plate), CREAM);
     paint(&mut window, plate, ShapeKnob::Corners, 12.0.into());
@@ -138,7 +138,7 @@ fn many_looks_fold_into_a_list() {
     let (mut window, _, _, compound) = open_graphic();
     window.click("New look");
     for index in 0..9 {
-        let look = window.app().document().viewpoint().look.unwrap();
+        let look = window.app().document().place().look.unwrap();
         let name = format!("A rather long name {index}");
         for edit in [
             LookEdit::Rename { look, name },

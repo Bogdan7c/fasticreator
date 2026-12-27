@@ -98,7 +98,7 @@ mod tests {
         editor::apply_to,
         model::{
             mask::{MaskOwner, MaskShape, MaskTemplate},
-            project::{Follower, MaskEdit},
+            project::{Follower, MaskEdit, Place},
             tracking::scene::{Scene, seconds},
         },
     };
@@ -122,6 +122,7 @@ mod tests {
         for command in commands {
             apply_to(
                 &mut scene.project,
+                Place::MAIN,
                 command,
                 Basis::AsShown(&Knowledge::default()),
             )
@@ -178,7 +179,13 @@ mod tests {
         let commands =
             commands_for_shown_mask(project.clip(clip).unwrap(), &sights, mask, moment, change);
         for command in commands {
-            apply_to(project, command, Basis::AsShown(&Knowledge::default())).unwrap();
+            apply_to(
+                project,
+                Place::MAIN,
+                command,
+                Basis::AsShown(&Knowledge::default()),
+            )
+            .unwrap();
         }
         let after = shown(project);
         assert!((after.get(MaskParameter::PositionX) - x - 25.0).abs() < 1e-2);

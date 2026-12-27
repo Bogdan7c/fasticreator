@@ -56,6 +56,7 @@ impl EditorApp {
                 hand,
                 moment,
                 since: self.controller.revision(),
+                sequence: self.controller.place().sequence,
             });
         }
     }

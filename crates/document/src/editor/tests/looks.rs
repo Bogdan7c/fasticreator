@@ -23,7 +23,7 @@ const NAVY: KnobValue = KnobValue::Color([0.05, 0.1, 0.3, 1.0]);
 
 /// Плашка с именем: графика на четыре секунды и её копия снаружи.
 struct Card {
-    controller: EditorController,
+    controller: Viewer,
     compound: CompoundId,
     copy: ClipId,
     plate: ClipId,
@@ -44,7 +44,7 @@ impl Card {
             .fold_into_compound(&[plate, name], LINKS, &Knowledge::default())
             .unwrap();
         Self {
-            controller: EditorController::new(project),
+            controller: Viewer::new(project),
             compound: folded.compound,
             copy: folded.clips[0],
             plate,
@@ -271,7 +271,7 @@ fn a_cut_is_made_in_every_look() {
     assert_eq!(base[1].0, seen[1].0, "у половины один номер во всех видах");
     card.controller.undo().unwrap();
     assert_eq!(halves(&card).len(), 1);
-    assert_eq!(card.controller.document().viewpoint().look, Some(light));
+    assert_eq!(card.controller.document().place().look, Some(light));
 }
 
 /// Новый клип появляется во всех видах, а спрятать его можно в одном.
@@ -401,7 +401,7 @@ fn a_drag_inside_a_look_is_one_undo() {
     card.controller.wear_look(None).unwrap();
     assert_eq!(card.plate_knob(ShapeKnob::Corners), 0.0.into());
     card.controller.undo().unwrap();
-    assert_eq!(card.controller.document().viewpoint().look, Some(light));
+    assert_eq!(card.controller.document().place().look, Some(light));
     assert_eq!(card.plate_knob(ShapeKnob::Corners), 0.0.into());
     card.controller.redo().unwrap();
     assert_eq!(card.plate_knob(ShapeKnob::Corners), 20.0.into());

@@ -1,17 +1,15 @@
 //! Команды составных клипов: свернуть, развернуть, отделить копию, назвать, убрать.
 
-use super::{CommandError, DocumentChange, DocumentRevision, EditorController};
+use super::{CommandError, DocumentChange};
 use crate::model::chart::ChartSpec;
 use crate::model::drawing::Drawing;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::knowledge::Knowledge;
 use crate::model::mask::MaskVector;
 use crate::model::project::{
-    CompoundOpError, Delivery, EditOutcome, EndLengths, LinkPolicy, LookEdit, Project, SequenceId,
-    TemplateMark,
+    Delivery, EditOutcome, EndLengths, LinkPolicy, LookEdit, Project, TemplateMark,
 };
 use crate::model::time::Time;
-use property::Id;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompoundEdit {
@@ -220,47 +218,5 @@ fn run_steps(
             .remove_compound(compound)
             .map(|()| DocumentChange::CompoundRemoved { compound })
             .map_err(CommandError::Compound),
-    }
-}
-
-/// Почему монтаж не открылся.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnterError {
-    /// Сначала надо закончить перетаскивание: его основа относится к открытому монтажу.
-    GestureOpen,
-    Compound(CompoundOpError),
-}
-
-impl EditorController {
-    /// Открывает другой монтаж проекта. Это не правка: в историю она не попадает и файл
-    /// изменённым не делает, но показ обязан обновиться, поэтому ревизия растёт.
-    pub fn enter_sequence(&mut self, sequence: SequenceId) -> Result<DocumentRevision, EnterError> {
-        if self.gesture_active() {
-            return Err(EnterError::GestureOpen);
-        }
-        self.finish_typing();
-        self.show_sequence(sequence).map_err(EnterError::Compound)?;
-        Ok(self.revision())
-    }
-
-    /// Показывает монтаж в другом формате кадра: дальше место клипов правят в нём. `None` — основной кадр.
-    pub fn wear_format(&mut self, format: Option<Id>) -> Result<DocumentRevision, EnterError> {
-        if self.gesture_active() {
-            return Err(EnterError::GestureOpen);
-        }
-        self.finish_typing();
-        self.show_format(format);
-        Ok(self.revision())
-    }
-
-    /// Открывает вид открытой графики: дальше правки ложатся в него. `None` — первый. Как и вход в монтаж,
-    /// это не правка.
-    pub fn wear_look(&mut self, look: Option<Id>) -> Result<DocumentRevision, EnterError> {
-        if self.gesture_active() {
-            return Err(EnterError::GestureOpen);
-        }
-        self.finish_typing();
-        self.show_look(look);
-        Ok(self.revision())
     }
 }

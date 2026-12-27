@@ -9,4 +9,6 @@ mod montage;
 
 pub(crate) use engine::{engine_error_text, helper_failure_text};
 pub(crate) use files::{load_error_text, write_error_text};
-pub(crate) use montage::{clip_error_text, command_error_text, compound_error_text};
+pub(crate) use montage::{
+    clip_error_text, command_error_text, compound_error_text, place_gone_text,
+};

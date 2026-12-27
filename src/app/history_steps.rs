@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use super::EditorApp;
-use crate::editor::{EditorController, HistoryError, HistoryOutcome};
+use super::{EditorApp, window_controller::WindowController};
+use crate::editor::{HistoryError, HistoryOutcome};
 use crate::model::ids::ClipId;
 use crate::model::project::Project;
 use crate::ui::notices;
@@ -12,7 +12,7 @@ impl EditorApp {
     /// Делает шаг по истории и приводит интерфейс в соответствие с вернувшимся документом.
     pub(super) fn step_through_history(
         &mut self,
-        step: fn(&mut EditorController) -> Result<HistoryOutcome, HistoryError>,
+        step: fn(&mut WindowController) -> Result<HistoryOutcome, HistoryError>,
         notice: fn(&HistoryOutcome) -> &'static str,
     ) {
         // Шаг мог перейти в другой монтаж: клип, который просто лежал там, не «вернулся».

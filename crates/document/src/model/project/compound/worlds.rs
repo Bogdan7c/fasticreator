@@ -2,16 +2,13 @@
 //!
 //! Правка ручек остаётся в открытом виде. Правка состава — разрезать, сдвинуть, добавить — делается в каждом
 //! виде одинаково: только так половинки разрезанного клипа сохраняют и общие ключи, и свои у каждого вида.
-use super::{Compound, Look, Project};
+use super::{Look, Project};
 use property::Id;
 
 impl Project {
     fn open_compound_looks(&self) -> Vec<Id> {
-        let super::SequenceId::Compound(compound) = self.open_sequence() else {
-            return Vec::new();
-        };
-        let looks = self.compound(compound).map(Compound::looks);
-        looks.unwrap_or_default().iter().map(Look::id).collect()
+        let looks = self.looks_of(self.open_sequence());
+        looks.iter().map(Look::id).collect()
     }
 
     /// Выполняет правку так, как её видит человек: в открытом виде. `did_change` говорит, было ли что
@@ -21,7 +18,7 @@ impl Project {
         run: impl Fn(&mut Self) -> Result<T, E>,
         did_change: impl Fn(&T) -> bool,
     ) -> Result<T, E> {
-        if self.compounds.is_one_look || !self.has_looks() {
+        if self.standing.is_one_look || !self.has_looks() {
             return run(self);
         }
         let before = self.clone();
@@ -44,8 +41,8 @@ impl Project {
                     self.pass_to_looks(&before);
                 }
             }
-            self.compounds.worn = worn;
-            self.compounds.is_one_look = false;
+            self.standing.place.look = worn;
+            self.standing.is_one_look = false;
             return Ok(told);
         }
         self.rebuild(&before, worn, told, seen, run)
@@ -57,9 +54,9 @@ impl Project {
         run: impl Fn(&mut Self) -> Result<T, E>,
         did_change: impl Fn(&T) -> bool,
     ) -> Result<T, E> {
-        let worn = self.compounds.worn.take();
+        let worn = self.standing.place.look.take();
         let told = self.edit_seen(run, did_change);
-        self.compounds.worn = worn;
+        self.standing.place.look = worn;
         told
     }
 
@@ -71,8 +68,8 @@ impl Project {
     /// Копия, в которой правят один вид.
     fn alone_in(&self, look: Option<Id>) -> Self {
         let mut alone = look.map_or_else(|| self.clone(), |look| self.dressed_in(look));
-        alone.compounds.worn = None;
-        alone.compounds.is_one_look = true;
+        alone.standing.place.look = None;
+        alone.standing.is_one_look = true;
         alone
     }
 
@@ -110,8 +107,8 @@ impl Project {
             self.ids.skip_to(world.ids.next());
         }
         self.pass_to_looks(before);
-        self.compounds.worn = worn;
-        self.compounds.is_one_look = false;
+        self.standing.place.look = worn;
+        self.standing.is_one_look = false;
         Ok(told)
     }
 

@@ -2,7 +2,7 @@
 //! Правка, которой нужно посчитанное: на прошлом числе её не подтверждают.
 use super::*;
 use crate::{
-    editor::{EditorController, HistorySize, PhysicsEdit, SaveState},
+    editor::{HistorySize, PhysicsEdit, SaveState},
     model::{
         ear::{Ear, EarSource, SoundSpectrum},
         ids::ClipId,
@@ -18,6 +18,7 @@ use crate::{
         time::{Time, TimeRange},
         tracking::scene::Scene,
     },
+    test_support::Viewer,
 };
 use std::sync::Arc;
 
@@ -111,6 +112,7 @@ fn a_command_waits_for_the_place_of_a_fallen_body() {
     // Физику никто не считал.
     let refused = apply_to(
         &mut document,
+        Place::MAIN,
         command.clone(),
         Basis::Final(&scene.knowledge),
     );
@@ -119,19 +121,31 @@ fn a_command_waits_for_the_place_of_a_fallen_body() {
     scene.told(Told::Rough(gone(40.0)));
     let refused = apply_to(
         &mut document,
+        Place::MAIN,
         command.clone(),
         Basis::Final(&scene.knowledge),
     );
     assert_eq!(refused, Err(scene.unknown_place()));
     // Отказ части — отказ всей группы, и причина та же.
     let group = EditorCommand::Group(vec![command.clone()]);
-    let refused = apply_to(&mut document, group, Basis::Final(&scene.knowledge));
+    let refused = apply_to(
+        &mut document,
+        Place::MAIN,
+        group,
+        Basis::Final(&scene.knowledge),
+    );
     assert_eq!(refused, Err(scene.unknown_place()));
     assert_eq!(document, scene.project, "отказ документ не трогает");
 
     // Окончательный ответ: коробка упала на сто точек, и держатся за её середину.
     scene.told(Told::Exact(Some(gone(100.0))));
-    apply_to(&mut document, command, Basis::Final(&scene.knowledge)).unwrap();
+    apply_to(
+        &mut document,
+        Place::MAIN,
+        command,
+        Basis::Final(&scene.knowledge),
+    )
+    .unwrap();
     assert!(scene.held_at(&document).abs() < 0.01);
 }
 
@@ -142,10 +156,10 @@ fn the_window_takes_what_is_shown() {
     scene.told(Told::Rough(gone(40.0)));
     let mut document = scene.project.clone();
     let basis = Basis::AsShown(&scene.knowledge);
-    apply_to(&mut document, scene.hold_on(), basis).unwrap();
+    apply_to(&mut document, Place::MAIN, scene.hold_on(), basis).unwrap();
     assert!((scene.held_at(&document) - 60.0).abs() < 0.01);
 
-    let mut controller = EditorController::new(scene.project.clone());
+    let mut controller = Viewer::new(scene.project.clone());
     controller.learn(scene.knowledge.clone());
     controller.apply(scene.hold_on()).unwrap();
     assert_eq!(*controller.document(), document);
@@ -163,12 +177,29 @@ fn an_answer_about_another_document_does_not_fit() {
         start: seconds(0.5),
     };
     // Самой правке посчитанное ни к чему: ждать расчёта она не должна.
-    apply_to(&mut moved, shift, Basis::Final(&Knowledge::default())).unwrap();
-    let refused = apply_to(&mut moved, scene.hold_on(), Basis::Final(&scene.knowledge));
+    apply_to(
+        &mut moved,
+        Place::MAIN,
+        shift,
+        Basis::Final(&Knowledge::default()),
+    )
+    .unwrap();
+    let refused = apply_to(
+        &mut moved,
+        Place::MAIN,
+        scene.hold_on(),
+        Basis::Final(&scene.knowledge),
+    );
     assert_eq!(refused, Err(scene.unknown_place()));
     // Те же клипы и тот же звук: ответ снова к месту.
     let mut same = scene.project.clone();
-    apply_to(&mut same, scene.hold_on(), Basis::Final(&scene.knowledge)).unwrap();
+    apply_to(
+        &mut same,
+        Place::MAIN,
+        scene.hold_on(),
+        Basis::Final(&scene.knowledge),
+    )
+    .unwrap();
 }
 
 /// Кадр выправлен: сдвинут вправо на десятую его ширины.
@@ -199,7 +230,13 @@ fn a_command_waits_for_the_steadied_frame() {
         clip: scene.clip,
         steadiness: Some(Steadiness::default()),
     };
-    apply_to(&mut scene.project, wish, Basis::Final(&scene.knowledge)).unwrap();
+    apply_to(
+        &mut scene.project,
+        Place::MAIN,
+        wish,
+        Basis::Final(&scene.knowledge),
+    )
+    .unwrap();
     let order = scene.project.steady_order_of(scene.clip).unwrap();
     let question = scene.project.steady_question(order).unwrap();
     let learn = |told: Told<SteadyPicture>| {
@@ -225,7 +262,7 @@ fn a_command_waits_for_the_steadied_frame() {
             seen_at: seconds(1.0),
         });
         let mut document = scene.project.clone();
-        apply_to(&mut document, command, Basis::Final(knowledge)).map(|_| document)
+        apply_to(&mut document, Place::MAIN, command, Basis::Final(knowledge)).map(|_| document)
     };
     let missing = CommandError::NotReady(vec![Question::Camera {
         source: order.source,
@@ -281,7 +318,12 @@ fn a_command_waits_for_the_heard_sound() {
     let file = project.media_source(song).unwrap().content_key();
 
     let mut document = scene.project.clone();
-    let refused = apply_to(&mut document, scene.hold_on(), Basis::Final(&nothing));
+    let refused = apply_to(
+        &mut document,
+        Place::MAIN,
+        scene.hold_on(),
+        Basis::Final(&nothing),
+    );
     assert_eq!(
         refused,
         Err(CommandError::NotReady(vec![Question::Sound(file)]))
@@ -289,11 +331,23 @@ fn a_command_waits_for_the_heard_sound() {
     // Документ всё ещё связан со звуком прошлого набора: правка обязана взять новый.
     let heard = nothing.heard().with(file, Some(Arc::new(Drum)));
     let heard = nothing.with_heard(heard);
-    apply_to(&mut document, scene.hold_on(), Basis::Final(&heard)).unwrap();
+    apply_to(
+        &mut document,
+        Place::MAIN,
+        scene.hold_on(),
+        Basis::Final(&heard),
+    )
+    .unwrap();
     // Файл не читается — это тоже ответ.
     let unreadable = nothing.with_heard(nothing.heard().with(file, None));
     let mut document = scene.project.clone();
-    apply_to(&mut document, scene.hold_on(), Basis::Final(&unreadable)).unwrap();
+    apply_to(
+        &mut document,
+        Place::MAIN,
+        scene.hold_on(),
+        Basis::Final(&unreadable),
+    )
+    .unwrap();
 }
 
 /// Новые ответы служб — не правка: версия, история, сохранность и сам документ прежние.
@@ -301,10 +355,10 @@ fn a_command_waits_for_the_heard_sound() {
 fn learning_is_not_an_edit() {
     let mut scene = Falling::new();
     scene.told(Told::Exact(Some(gone(100.0))));
-    let mut controller = EditorController::new(scene.project.clone());
+    let mut controller = Viewer::new(scene.project.clone());
     controller.apply(scene.hold_on()).unwrap();
     controller.undo().unwrap();
-    let state = |controller: &EditorController| -> (_, HistorySize, SaveState, bool, bool) {
+    let state = |controller: &Viewer| -> (_, HistorySize, SaveState, bool, bool) {
         (
             controller.revision(),
             controller.history_size(),

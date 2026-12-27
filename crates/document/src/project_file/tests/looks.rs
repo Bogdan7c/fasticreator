@@ -2,7 +2,7 @@
 use crate::model::knowledge::Knowledge;
 use crate::model::{outside::OutsideValue, project::Look};
 use crate::model::{
-    project::{ClipSpec, LinkPolicy, LookEdit, OutsideEdit, Project, SequenceId, TrackKind},
+    project::{ClipSpec, LinkPolicy, LookEdit, OutsideEdit, Place, Project, SequenceId, TrackKind},
     shape::{Shape, ShapeEdit, ShapeKind, ShapeKnob},
     time::{Time, TimeRange},
 };
@@ -30,10 +30,11 @@ fn looks_and_the_choice_of_a_copy_come_back() {
     project
         .edit_looks(compound, LookEdit::Rename { look: light, name })
         .unwrap();
-    project
-        .enter_sequence(SequenceId::Compound(compound))
-        .unwrap();
-    project.wear_look(Some(light));
+    let place = Place {
+        look: Some(light),
+        ..Place::of(SequenceId::Compound(compound))
+    };
+    project.stand_at(place).unwrap();
     let paint = |project: &mut Project| {
         let edit = ShapeEdit::Values([(ShapeKnob::FillColor.id(), CREAM)].into());
         project.edit_clip_shape(plate, edit)

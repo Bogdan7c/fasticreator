@@ -1,12 +1,11 @@
 //! Составные клипы: монтаж, который внутри другого монтажа выглядит одним клипом.
 //!
-//! Проект хранит несколько монтажей: главный и по одному на каждый составной клип. Один из них
-//! **открыт** — его дорожки, маркеры и переходы лежат в самом [`Project`], поэтому все правки
+//! Проект хранит несколько монтажей: главный и по одному на каждый составной клип. В копии, которую читают или правят,
+//! один из них **открыт** — его дорожки, маркеры и переходы лежат в самом [`Project`], поэтому все правки
 //! (подрезка, разрез, магнит, вставка) работают внутри составного клипа без отдельного кода.
 //! Остальные лежат на полке целиком и меняются только через [`Project::in_sequence`].
 //!
-//! Какой монтаж открыт — это взгляд на документ, а не его содержимое: вход в составной клип
-//! не делает проект изменённым.
+//! Какой монтаж открыт, решает место, на котором копия стоит (`place.rs`): хранимый документ всегда стоит в главном.
 
 use super::{
     Clip, ClipContent, ClipOpError, ClipSpec, EndLengths, Project, Track, TrackCleanup,
@@ -53,7 +52,7 @@ pub use dress::{Dressing, Stage};
 pub use fold::FoldedClips;
 pub use library::CompoundOpError;
 pub(in crate::model::project) use looks::look_knob_id;
-pub use looks::{Look, LookEdit, Viewpoint};
+pub use looks::{Look, LookEdit};
 pub use stacking::FoldedPicture;
 pub use template::TemplateMark;
 pub use together::{Joined, Surrounded};
@@ -252,13 +251,6 @@ pub(super) struct Compounds {
     list: Shared<Vec<Compound>>,
     /// Все монтажи, кроме открытого.
     shelf: Shared<BTreeMap<SequenceId, Shared<Montage>>>,
-    open: SequenceId,
-    /// Какой вид открытой графики правят. Как и открытый монтаж — не часть документа.
-    worn: Option<Id>,
-    /// Правка идёт в отдельной копии одного вида: до остальных её донесёт тот, кто копию завёл.
-    is_one_look: bool,
-    /// Первый вид под тем, который сейчас показан. Есть только у документа для показа.
-    beneath: Option<Shared<Montage>>,
     /// Ручки каждой графики, какими их видно снаружи. Не часть документа: находятся после каждой правки.
     faces: Shared<BTreeMap<(CompoundId, Option<Id>), Face>>,
 }
@@ -268,13 +260,11 @@ impl Compounds {
         self.list.iter_mut().find(|compound| compound.id == id)
     }
 
-    /// Запоминает, каким открытый монтаж был бы без своего у показанного вида или формата.
-    pub(super) fn show_beneath(&mut self, montage: Shared<Montage>) {
-        self.beneath = Some(montage);
-    }
-
-    pub(super) fn forget_beneath(&mut self) {
-        self.beneath = None;
+    /// Те же ли это списки в памяти. Найденные ручки сюда входят: от услышанного они меняются, а документ — нет.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        self.list.is_same(&other.list)
+            && self.shelf.is_same(&other.shelf)
+            && self.faces.is_same(&other.faces)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -347,16 +337,17 @@ impl Compounds {
 impl Project {
     /// Монтаж, дорожки которого сейчас отдаёт [`Project::tracks`].
     pub const fn open_sequence(&self) -> SequenceId {
-        self.compounds.open
+        self.standing.place.sequence
     }
 
     pub fn has_sequence(&self, sequence: SequenceId) -> bool {
-        sequence == self.compounds.open || self.compounds.shelf.contains_key(&sequence)
+        sequence == self.open_sequence() || self.compounds.shelf.contains_key(&sequence)
     }
 
-    /// Открывает монтаж. Содержимое проекта не меняется.
+    /// Открывает монтаж в этой копии. Содержимое проекта не меняется.
     pub(crate) fn enter_sequence(&mut self, sequence: SequenceId) -> Result<(), CompoundOpError> {
-        if sequence == self.compounds.open {
+        let shown = self.open_sequence();
+        if sequence == shown {
             return Ok(());
         }
         let opened = self
@@ -365,9 +356,9 @@ impl Project {
             .remove(&sequence)
             .ok_or(CompoundOpError::NotFound)?;
         let closed = std::mem::replace(&mut self.montage, opened);
-        self.compounds.shelf.insert(self.compounds.open, closed);
-        self.compounds.open = sequence;
-        self.compounds.worn = None;
+        self.compounds.shelf.insert(shown, closed);
+        self.standing.place.sequence = sequence;
+        self.standing.place.look = None;
         Ok(())
     }
 
@@ -384,11 +375,11 @@ impl Project {
         sequence: SequenceId,
         edit: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, CompoundOpError> {
-        let (shown, worn) = (self.compounds.open, self.compounds.worn);
+        let shown = self.standing.place;
         self.enter_sequence(sequence)?;
         let result = edit(self);
-        self.enter_sequence(shown)?;
-        self.compounds.worn = worn;
+        self.enter_sequence(shown.sequence)?;
+        self.standing.place.look = shown.look;
         Ok(result)
     }
 
@@ -407,7 +398,7 @@ impl Project {
     }
 
     pub fn montage(&self, sequence: SequenceId) -> Option<MontageView<'_>> {
-        if sequence == self.compounds.open {
+        if sequence == self.open_sequence() {
             return Some(MontageView(&self.montage));
         }
         self.compounds.shelf.get(&sequence).map(MontageView)
@@ -446,7 +437,7 @@ impl Project {
         let range = spec.timeline;
         let end = self.content_duration();
         let room = end.ticks() - range.start().ticks();
-        if self.compounds.open == SequenceId::Root || room < LEAST || range.end() <= end {
+        if self.open_sequence() == SequenceId::Root || room < LEAST || range.end() <= end {
             return spec;
         }
         ClipSpec {
@@ -483,7 +474,7 @@ impl Project {
         sequence: SequenceId,
         clip: ClipId,
     ) -> Option<&mut Clip> {
-        if sequence == self.compounds.open {
+        if sequence == self.open_sequence() {
             return self.clip_mut(clip);
         }
         // Полка отделяется целиком, поэтому сначала спрашивают, есть ли на ней такой клип.
@@ -564,7 +555,7 @@ impl Project {
         if self.compound(id).is_none() {
             return Err(ClipOpError::CompoundNotFound);
         }
-        match self.compounds.open {
+        match self.open_sequence() {
             SequenceId::Compound(open) if self.compound_contains(id, open) => {
                 Err(ClipOpError::CompoundIntoItself)
             }

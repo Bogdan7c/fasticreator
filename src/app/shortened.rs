@@ -1,10 +1,11 @@
 //! Монтаж, каким он станет без вырезанных мест: его слушают, не меняя документа.
-use crate::model::knowledge::Knowledge;
+use super::window_controller::SeenVersion;
 use crate::{
-    editor::DocumentRevision,
+    editor::{CommandError, EditorCommand, Rehearsal},
     model::{
         ids::TrackId,
-        project::{ClipOpError, GapPolicy, Project},
+        knowledge::Knowledge,
+        project::{GapPolicy, Place, Project},
         time::{Time, TimeRange},
     },
 };
@@ -12,45 +13,60 @@ use crate::{
 pub(super) struct ShortenedMontage {
     cuts: Vec<TimeRange>,
     spared: Vec<TrackId>,
-    /// Версия документа, из которой он сделан.
-    revision: DocumentRevision,
-    project: Project,
+    /// Что было видно в окне, когда его делали.
+    version: SeenVersion,
+    rehearsal: Rehearsal,
+    seen: Project,
 }
 
 impl ShortenedMontage {
     /// `cuts` идут по порядку и друг на друга не заходят.
     pub(super) fn of(
-        (document, knowledge): (&Project, &Knowledge),
-        revision: DocumentRevision,
+        (document, place, knowledge): (&Project, Place, &Knowledge),
+        version: SeenVersion,
         cuts: Vec<TimeRange>,
         spared: Vec<TrackId>,
-    ) -> Result<Self, ClipOpError> {
-        let mut project = document.clone();
-        project.remove_ranges(&cuts, GapPolicy::Close, &spared, knowledge)?;
+    ) -> Result<Self, CommandError> {
+        let command = EditorCommand::RemoveRanges {
+            ranges: cuts.clone(),
+            gap: GapPolicy::Close,
+            spared: spared.clone(),
+        };
+        let rehearsal = Rehearsal::of(document, place, [command], knowledge);
+        if let Some(refused) = rehearsal.refused().first() {
+            return Err(refused.clone());
+        }
         Ok(Self {
             cuts,
             spared,
-            revision,
-            project,
+            version,
+            seen: rehearsal.seen(knowledge),
+            rehearsal,
         })
     }
 
-    pub(super) const fn project(&self) -> &Project {
-        &self.project
+    /// Документ без вырезанных мест: на нём примеряют остальное.
+    pub(super) const fn rehearsal(&self) -> &Rehearsal {
+        &self.rehearsal
+    }
+
+    /// Каким его видно: это и звучит.
+    pub(super) const fn seen(&self) -> &Project {
+        &self.seen
     }
 
     /// Тот ли это монтаж, который получится сейчас.
     pub(super) fn is_made_of(
         &self,
-        revision: DocumentRevision,
+        version: SeenVersion,
         cuts: &[TimeRange],
         spared: &[TrackId],
     ) -> bool {
-        self.is_current(revision) && self.cuts == cuts && self.spared == spared
+        self.is_current(version) && self.cuts == cuts && self.spared == spared
     }
 
-    pub(super) fn is_current(&self, revision: DocumentRevision) -> bool {
-        self.revision == revision
+    pub(super) fn is_current(&self, version: SeenVersion) -> bool {
+        self.version == version
     }
 
     /// Где здесь окажется место документа. Вырезанное место — это его склейка.
@@ -120,10 +136,10 @@ mod tests {
     #[test]
     fn places_go_there_and_back() {
         let cuts = vec![range(1.0, 2.0), range(5.0, 7.0)];
-        let revision = DocumentRevision::INITIAL;
+        let version = SeenVersion::default();
         let shortened = ShortenedMontage::of(
-            (&talk(10.0), &Knowledge::default()),
-            revision,
+            (&talk(10.0), Place::MAIN, &Knowledge::default()),
+            version,
             cuts,
             Vec::new(),
         )
@@ -136,7 +152,7 @@ mod tests {
         // Место внутри вырезанного — склейка, а после неё звучит уже следующее слово.
         assert_eq!(shortened.shortened_place(seconds(6.0)), seconds(4.0));
         assert_eq!(shortened.document_place(seconds(1.0)), seconds(2.0));
-        assert_eq!(shortened.project().content_duration(), seconds(7.0));
+        assert_eq!(shortened.seen().content_duration(), seconds(7.0));
     }
 
     /// Час разговора с паузой каждые семь секунд пересчитывается, пока тянут ползунок.
@@ -147,17 +163,17 @@ mod tests {
             .map(|pause| range(f64::from(pause) * 7.0 + 3.0, f64::from(pause) * 7.0 + 4.0))
             .collect();
         let started = Instant::now();
-        let revision = DocumentRevision::INITIAL;
+        let version = SeenVersion::default();
         let shortened = ShortenedMontage::of(
-            (&project, &Knowledge::default()),
-            revision,
+            (&project, Place::MAIN, &Knowledge::default()),
+            version,
             cuts,
             Vec::new(),
         )
         .unwrap();
         // Обычная сборка успевает за 45 мс, отладочная за секунду: запас — на занятую машину.
         assert!(started.elapsed().as_secs() < 10);
-        assert_eq!(shortened.project().content_duration(), seconds(3100.0));
-        assert_eq!(shortened.project().clip_count(), 1002);
+        assert_eq!(shortened.seen().content_duration(), seconds(3100.0));
+        assert_eq!(shortened.seen().clip_count(), 1002);
     }
 }

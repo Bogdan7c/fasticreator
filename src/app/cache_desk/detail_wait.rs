@@ -1,10 +1,8 @@
 //! Сколько ждать прибавления деталей: выбранным качеством и другим. Точная сеть считает минутами и часами, и узнать
 //! об этом надо до того, как её включили.
 use super::{EditorApp, Job, stopwatch::Timing};
-use crate::{
-    editor::DocumentRevision, engine::detail_pace::DetailPace, model::ids::ClipId,
-    state::enhance::DetailWaits,
-};
+use crate::app::window_controller::SeenVersion;
+use crate::{engine::detail_pace::DetailPace, model::ids::ClipId, state::enhance::DetailWaits};
 use media_engine::{
     copies::CopyPart,
     detail::{DetailLook, DetailPart, DetailQuality},
@@ -16,7 +14,7 @@ use std::path::Path;
 #[derive(Clone, Copy, PartialEq)]
 struct Basis {
     clip: ClipId,
-    revision: DocumentRevision,
+    version: SeenVersion,
     /// Сколько раз менялся готовый материал.
     edition: u64,
     look: DetailLook,
@@ -99,7 +97,7 @@ impl EditorApp {
         let look = parts.first()?.look;
         let basis = Basis {
             clip,
-            revision: self.controller.revision(),
+            version: self.controller.seen_version(),
             edition: shelf.edition(),
             look,
         };

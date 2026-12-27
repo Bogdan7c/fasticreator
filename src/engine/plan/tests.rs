@@ -6,7 +6,7 @@ use crate::model::clip_style::CropInsets;
 use crate::model::creative::{EffectKind, EffectPlacement};
 use crate::model::keyframe::{Easing, StyleParameter};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipContent, ClipSpec, Speed, TrackState};
+use crate::model::project::{ClipContent, ClipSpec, Place, Speed, TrackState};
 use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality};
 use crate::model::text::{TextAlignment, TextColor, TextEdit, TextStyle, whole_style};
 use crate::model::time::TimeRange;
@@ -330,10 +330,13 @@ fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
     assert!(!controller.can_undo());
     assert_eq!(saved_bytes(controller.document()), bytes);
     controller
-        .apply(EditorCommand::EditClipText {
-            clip,
-            edit: TextEdit::Write("after".into()),
-        })
+        .apply(
+            Place::MAIN,
+            EditorCommand::EditClipText {
+                clip,
+                edit: TextEdit::Write("after".into()),
+            },
+        )
         .unwrap();
     assert_eq!(
         consumer.plan().montage().visual.tracks()[0].clips()[0].content(),
@@ -436,10 +439,13 @@ fn refused_edit_keeps_consumer_snapshot_and_document_unchanged() {
     );
     assert!(
         controller
-            .apply(EditorCommand::EditClipText {
-                clip,
-                edit: TextEdit::Write("invalid".into())
-            })
+            .apply(
+                Place::MAIN,
+                EditorCommand::EditClipText {
+                    clip,
+                    edit: TextEdit::Write("invalid".into())
+                }
+            )
             .is_err()
     );
     assert_eq!(controller.revision(), revision);
@@ -465,10 +471,13 @@ fn relink_changes_content_identity_without_mutating_installed_source() {
     let revision = controller.revision();
     assert!(
         controller
-            .apply(EditorCommand::RelinkMediaSource {
-                media,
-                path: "   ".into(),
-            })
+            .apply(
+                Place::MAIN,
+                EditorCommand::RelinkMediaSource {
+                    media,
+                    path: "   ".into(),
+                }
+            )
             .is_err()
     );
     assert_eq!(controller.revision(), revision);
@@ -477,10 +486,13 @@ fn relink_changes_content_identity_without_mutating_installed_source() {
         &PlaybackPlan::snapshot(controller.document()).unwrap()
     );
     controller
-        .apply(EditorCommand::RelinkMediaSource {
-            media,
-            path: "/new.mp4".into(),
-        })
+        .apply(
+            Place::MAIN,
+            EditorCommand::RelinkMediaSource {
+                media,
+                path: "/new.mp4".into(),
+            },
+        )
         .unwrap();
     let new_plan = PlaybackPlan::snapshot(controller.document()).unwrap();
     assert_eq!(new_plan.sources()[0].content_key().media(), old_key.media());

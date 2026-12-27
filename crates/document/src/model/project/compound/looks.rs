@@ -3,7 +3,7 @@
 //! Первый вид — само содержимое. Остальные помнят только те клипы, которые в них другие. Состав, порядок и
 //! время клипов у всех видов общие.
 //!
-//! Какой вид сейчас правят — это взгляд на документ, как и открытый монтаж: в файл он не идёт.
+//! Какой вид правят, говорит место (`place.rs`), как и открытый монтаж: в файл он не идёт.
 use super::{Clip, Compound, Project, SequenceId, Track};
 use crate::model::weight::weighs;
 use crate::model::{
@@ -89,16 +89,6 @@ pub enum LookEdit {
     Forget { look: Id, clips: Vec<ClipId> },
     /// Копии, которые его показывали, возвращаются к первому.
     Remove(Id),
-}
-
-/// Что и в каком виде сейчас открыто.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Viewpoint {
-    pub sequence: SequenceId,
-    /// `None` — первый вид.
-    pub look: Option<Id>,
-    /// Формат кадра; `None` — основной.
-    pub format: Option<Id>,
 }
 
 impl Compound {
@@ -190,36 +180,37 @@ impl Project {
 
     /// Вид, который сейчас правят, если он не первый.
     pub fn worn_look(&self) -> Option<&Look> {
-        self.open_compound()?.own_look(self.compounds.worn?)
+        self.open_compound()?.own_look(self.standing.place.look?)
     }
 
-    pub fn viewpoint(&self) -> Viewpoint {
-        Viewpoint {
-            sequence: self.open_sequence(),
-            look: self.worn_look().map(Look::id),
-            format: self.chosen_format(),
-        }
+    /// Виды графики, которая открыта в `sequence`. Пусто — вид один.
+    pub(in crate::model::project) fn looks_of(&self, sequence: SequenceId) -> &[Look] {
+        let compound = match sequence {
+            SequenceId::Compound(compound) => self.compound(compound),
+            SequenceId::Root => None,
+        };
+        compound.map_or(&[], Compound::looks)
     }
 
     /// Открывает вид открытой графики. Вид, которого нет, — первый.
-    pub(crate) fn wear_look(&mut self, look: Option<Id>) {
-        self.compounds.worn = look;
-        self.compounds.worn = self.worn_look().map(Look::id);
+    pub(in crate::model::project) fn wear_look(&mut self, look: Option<Id>) {
+        self.standing.place.look = look;
+        self.standing.place.look = self.worn_look().map(Look::id);
     }
 
     /// Документ, каким его видно и правят в открытом виде и формате. `None` — открыты первый вид и основной
     /// кадр, и документ таким уже и показан.
     #[must_use]
-    pub fn seen(&self, knowledge: &Knowledge) -> Option<Self> {
+    pub(in crate::model) fn seen(&self, knowledge: &Knowledge) -> Option<Self> {
         if let Some(shown) = self.seen_in_format(knowledge) {
             return Some(shown);
         }
         let look = self.worn_look()?.id;
         let mut seen = self.dressed_in(look);
-        seen.compounds.show_beneath(self.montage.clone());
+        seen.standing.beneath = Some(self.montage.clone());
         // Правка этой копии виды не трогает: так примеряют эффект под указателем.
-        seen.compounds.is_one_look = true;
-        seen.compounds.worn = Some(look);
+        seen.standing.is_one_look = true;
+        seen.standing.place.look = Some(look);
         seen.tie_together(knowledge);
         Some(seen)
     }
@@ -244,12 +235,12 @@ impl Project {
                 *clip = own.clone();
             }
         }
-        self.compounds.worn = None;
+        self.standing.place.look = None;
     }
 
     /// Этот же клип в первом виде. `None` — открыт первый вид, или такого клипа в нём нет.
     pub fn clip_beneath(&self, clip: ClipId) -> Option<&Clip> {
-        let beneath = self.compounds.beneath.as_ref()?;
+        let beneath = self.standing.beneath.as_ref()?;
         beneath.tracks.iter().find_map(|track| track.clip(clip))
     }
 
@@ -387,7 +378,7 @@ impl Project {
                 entry.looks.clear();
             }
         }
-        self.wear_look(self.compounds.worn);
+        self.wear_look(self.standing.place.look);
         self.forget_look(compound, look)?;
         Ok(EditOutcome::Changed)
     }

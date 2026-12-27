@@ -13,7 +13,7 @@ use crate::model::{
     frame_place::{Fitted, PlacePart, Placement, Refit},
     ids::ClipId,
     knowledge::Knowledge,
-    project::LaidArea,
+    project::{LaidArea, place::Standing},
     ruler,
     settings::FrameSize,
     shape::LineEnd,
@@ -199,7 +199,7 @@ impl Project {
         let mut shown = root.framed(&format, knowledge);
         // Это уже самостоятельный проект: других форматов у него нет.
         shown.formats = super::Formats::default();
-        shown.compounds.forget_beneath();
+        shown.standing = Standing::default();
         for clip in shown.clips_mut() {
             clip.frames = Default::default();
         }
@@ -285,7 +285,7 @@ impl Project {
                 refit,
             }));
         }
-        shown.compounds.show_beneath(shown.montage.clone());
+        shown.standing.beneath = Some(shown.montage.clone());
         for clip in shown.clips_mut() {
             if let Some(fitted) = clip.frames.fitted.clone() {
                 clip.stand(&fitted.shown);
@@ -336,7 +336,7 @@ impl Project {
             .settings
             .with_frame_size(before.settings.frame_size())
             .with_material_frame(before.settings.frame_size());
-        self.compounds.forget_beneath();
+        self.standing.beneath = None;
         // Размер кадра поменяли у того формата, который был на экране.
         if let Ok(known) = self.formats.get_mut(format.id) {
             known.size = size;

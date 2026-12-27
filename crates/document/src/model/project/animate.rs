@@ -200,25 +200,14 @@ impl Project {
         Ok(EditOutcome::Changed)
     }
 
-    /// Показ под мышью: у клипа одно движение, и оно опережает плеер на `ahead`.
-    pub fn show_only_motion(
-        &mut self,
-        id: ClipId,
-        kind: MotionKind,
-        ahead: Time,
-        knowledge: &Knowledge,
-    ) {
-        let kind = self.suited_to_frame(id, kind, knowledge);
-        let motion = Motion::new(self.ids.motion(), kind);
-        // Запертый клип остаётся прежним: у него и меню закрыто.
-        if let Ok(clip) = self.editable_clip_mut(id) {
-            clip.motions = ClipMotions::shown_ahead(motion, ahead);
-        }
-    }
-
     /// Новое движение прячет край кадра, только если картинка его закрывала: маленькую оно раздуло
     /// бы без всякой пользы. Дальше переключатель в руках человека.
-    fn suited_to_frame(&self, clip: ClipId, kind: MotionKind, knowledge: &Knowledge) -> MotionKind {
+    pub(super) fn suited_to_frame(
+        &self,
+        clip: ClipId,
+        kind: MotionKind,
+        knowledge: &Knowledge,
+    ) -> MotionKind {
         match self.clip(clip) {
             Some(clip) if !self.fills_frame(clip, knowledge) => kind.with_bare_edges(),
             _ => kind,

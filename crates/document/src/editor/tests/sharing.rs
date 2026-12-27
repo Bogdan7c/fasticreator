@@ -13,10 +13,10 @@ use effect_catalog::built_in;
 use property::Id;
 use std::num::NonZeroUsize;
 
-fn thousands_of_clips() -> EditorController {
+fn thousands_of_clips() -> Viewer {
     let project = Fixture::load(FixtureId::ManyClips).into_project();
     assert!(project.clip_count() > 3000, "монтаж мал для такой проверки");
-    EditorController::new(project)
+    Viewer::new(project)
 }
 
 /// Дорожки и клипы, которые правка отделила от прежнего состояния. Заодно проверяет главное: отделена значит
@@ -200,7 +200,7 @@ fn montages_are_shared_apart_from_each_other() {
     assert_eq!(same.count(), before.len() - 1);
 }
 
-fn opacity(controller: &mut EditorController, clip: ClipId, opacity: f32) {
+fn opacity(controller: &mut Viewer, clip: ClipId, opacity: f32) {
     let mut style = edited_style(controller, clip);
     style.opacity = opacity;
     apply_ok(controller, EditorCommand::SetClipStyle { clip, style });
@@ -227,11 +227,11 @@ fn history_of_a_large_montage_weighs_as_much_as_its_edits() {
 fn history_is_limited_by_memory_too() {
     let project = Fixture::load(FixtureId::ManyClips).into_project();
     let clip = project.tracks()[0].clips()[0].id();
-    let whole = EditorController::new(project.clone()).history_size().bytes;
+    let whole = Viewer::new(project.clone()).history_size().bytes;
     let states = NonZeroUsize::new(200).unwrap();
     let undo_all = |bytes: usize| {
         let limits = HistoryLimits { states, bytes };
-        let mut controller = EditorController::with_history(project.clone(), limits);
+        let mut controller = Viewer::with_history(project.clone(), limits);
         for step in 0..100 {
             opacity(&mut controller, clip, step as f32);
         }
@@ -263,7 +263,7 @@ fn limits_outlive_the_document() {
     };
     let test = test_document();
     let project = test.controller.document().clone();
-    let mut controller = EditorController::with_history(Project::new(Default::default()), limits);
+    let mut controller = Viewer::with_history(Project::new(Default::default()), limits);
     controller.replace_document(project, DocumentOrigin::New);
     for step in 0..9 {
         opacity(&mut controller, test.video_clip, step as f32);

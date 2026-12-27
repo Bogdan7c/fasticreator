@@ -1,8 +1,8 @@
 //! Форматы кадра: один монтаж для горизонтального видео, вертикального и квадратного.
 //!
 //! Склейки, тексты и звук у форматов общие. Место клипа в другом формате редактор считает сам
-//! ([`fit`]), а поправленное руками лежит на самом клипе. Какой формат сейчас показан — это взгляд на
-//! документ, как и открытый монтаж ([`view`]).
+//! ([`fit`]), а поправленное руками лежит на самом клипе. Какой формат показан, говорит место, с которого
+//! документ читают ([`view`]).
 mod fit;
 mod reframe;
 mod view;
@@ -85,19 +85,10 @@ impl FrameFormat {
 }
 
 /// Все форматы, кроме основного: его размер лежит в настройках проекта.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Formats {
     main_zone: Option<SafeZone>,
     list: Vec<FrameFormat>,
-    /// Какой формат сейчас показан. Не часть документа.
-    worn: Option<Id>,
-}
-
-/// Показанный формат — взгляд на документ, и проект от него не меняется.
-impl PartialEq for Formats {
-    fn eq(&self, other: &Self) -> bool {
-        self.main_zone == other.main_zone && self.list == other.list
-    }
 }
 
 /// Правка форматов. `None` вместо номера — основной кадр.
@@ -136,11 +127,7 @@ impl Formats {
     }
 
     pub(crate) const fn restored(main_zone: Option<SafeZone>, list: Vec<FrameFormat>) -> Self {
-        Self {
-            main_zone,
-            list,
-            worn: None,
-        }
+        Self { main_zone, list }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &FrameFormat> {
@@ -183,7 +170,9 @@ impl Project {
     /// материала, поэтому внутри них формата нет.
     pub fn worn_format(&self) -> Option<&FrameFormat> {
         let is_root = self.open_sequence() == SequenceId::Root;
-        self.formats.get(self.formats.worn?).filter(|_| is_root)
+        self.formats
+            .get(self.standing.place.format?)
+            .filter(|_| is_root)
     }
 
     /// Свободное от надписей площадки место показанного кадра.
@@ -195,12 +184,8 @@ impl Project {
     }
 
     /// Показывает другой формат. Формат, которого нет, — основной кадр.
-    pub(crate) fn wear_format(&mut self, format: Option<Id>) {
-        self.formats.worn = format.filter(|id| self.formats.get(*id).is_some());
-    }
-
-    pub(super) const fn chosen_format(&self) -> Option<Id> {
-        self.formats.worn
+    pub(in crate::model::project) fn wear_format(&mut self, format: Option<Id>) {
+        self.standing.place.format = format.filter(|id| self.formats.get(*id).is_some());
     }
 
     pub(crate) fn edit_formats(&mut self, edit: FrameEdit) -> Result<EditOutcome, ClipOpError> {
@@ -234,7 +219,7 @@ impl Project {
             FrameEdit::Remove(format) => {
                 self.formats.get_mut(format)?;
                 self.formats.list.retain(|known| known.id != format);
-                self.wear_format(self.formats.worn);
+                self.wear_format(self.standing.place.format);
                 for clip in self.clips_where(|clip| clip.frames.own(format).is_some()) {
                     clip.frames.retain(|known| known != format);
                 }

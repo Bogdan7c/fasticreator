@@ -154,6 +154,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                         history,
                         document_gesture,
                         before_drag: app.controller.document_before_preview(),
+                        trail: app.controller.view().trail(),
                         options,
                         visuals: &visuals,
                     },
