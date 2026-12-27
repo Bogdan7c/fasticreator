@@ -1,13 +1,17 @@
 //! Проверка списка изменений другим путём: каждый объект двух снимков сверяется целиком, а не по полям и указателям.
+use crate::editor::EditorCommand;
 use crate::model::{
+    clip_style::StyleEdit,
     creative::{EffectStack, Transition},
-    difference::{DocumentObject, ObjectChange},
-    ids::TrackId,
+    difference::{DocumentObject, ObjectChange, Property, Touched},
+    ids::{ClipId, TrackId},
+    keyframe::StyleParameter,
     marker::Marker,
     media::MediaSource,
     project::{Clip, Compound, Project},
     sound_mix::TrackMix,
 };
+use property::Id;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Объект целиком, как его сравнивает сама модель.
@@ -122,4 +126,32 @@ pub(super) fn misnamed(before: &Project, after: &Project) -> Option<String> {
     });
     let wrong = wrong.or(invented)?;
     Some(format!("{wrong:?} назван неверно: {:?}", named.get(wrong)))
+}
+
+/// Столы окна отличают три ответа: правка, «и так уже было» и отказ. Причину отказа человек видит всегда.
+#[test]
+fn an_edit_a_repeat_and_a_refusal_are_told_apart() {
+    let mut window = super::editing_tests::Window::new();
+    let clip = window.video(0);
+    let app = window.app();
+    let faded = |clip, percent| EditorCommand::EditClipStyle {
+        clip,
+        edits: vec![StyleEdit::Number(StyleParameter::Opacity, percent)],
+    };
+    let done = app.changed_by(faded(clip, 40.0)).unwrap();
+    let object = DocumentObject::Clip(clip);
+    let opacity = Property::Knob(Id::new("opacity").unwrap());
+    let change = ObjectChange::Changed(vec![opacity]);
+    assert_eq!(done.touched(), [Touched { object, change }]);
+
+    let revision = app.controller.revision();
+    assert!(app.changed_by(faded(clip, 40.0)).is_none());
+    let repeated = app.carry_out(faded(clip, 40.0)).unwrap();
+    assert!(repeated.is_unchanged() && repeated.touched().is_empty());
+    assert_eq!(app.state.last_notice, None);
+
+    let gone = ClipId::from_value(u64::MAX);
+    assert!(app.carry_out(faded(gone, 40.0)).is_none());
+    assert!(app.state.last_notice.is_some(), "отказ без причины");
+    assert_eq!(app.controller.revision(), revision);
 }

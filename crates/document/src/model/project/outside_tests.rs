@@ -257,6 +257,40 @@ fn a_follower_inside_obeys_the_value_outside() {
     );
 }
 
+/// Снаружи видно то значение ведомой ручки, которое ведущая отдала ей этой же правкой, а не прошлой.
+#[test]
+fn a_led_knob_is_shown_outside_as_it_became() {
+    let mut plates = Plates::new();
+    let [plate, name, _] = plates.parts;
+    let [source, reader] = [plate, name].map(|clip| KnobAddress {
+        clip,
+        knob: OPACITY,
+    });
+    plates.inside(|project| {
+        let lead = project.usual_lead(source, reader).unwrap();
+        project
+            .lead_clip_knob(reader.clip, reader.knob, Some(lead))
+            .unwrap()
+    });
+    let led = plates.show(1, OPACITY);
+    for value in [40.0, 70.0] {
+        plates.inside(|project| {
+            let mut style = project.clip(plate).unwrap().style().clone();
+            style.opacity = value;
+            project
+                .set_clip_style(plate, style, &Knowledge::default())
+                .unwrap()
+        });
+        let face = plates.project.face_of(plates.compound);
+        let shown = face.iter().find(|knob| knob.id == led).unwrap();
+        let sequence = SequenceId::Compound(plates.compound);
+        let clip = plates.project.clip_in(sequence, name).unwrap();
+        let inside = clip.parameter_at(OPACITY, clip.start()).unwrap();
+        assert!((inside.number().unwrap() - value).abs() < 0.001);
+        assert_eq!(shown.home, OutsideValue::Knob(inside));
+    }
+}
+
 /// Спрятанный текст сам не возвращается, а вынесенный снова находит прежние значения копий.
 #[test]
 fn a_hidden_text_stays_hidden_and_comes_back_with_its_values() {

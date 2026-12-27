@@ -428,6 +428,33 @@ fn one_copy_can_take_the_new_edition_alone() {
     assert_eq!(changes, [(words, OutsideValue::Words("Oleh".to_owned()))]);
 }
 
+/// Чужая посылка могла сохранить пути с компьютера автора: у себя следить по ним не за чем.
+#[test]
+fn a_parcel_from_elsewhere_forgets_where_its_files_lay() {
+    let mut from = project(frame(1920, 1080));
+    let sheet = sheets::read_file(b"City,People\nKyiv,5\n").unwrap().sheet;
+    let spec = TableSpec {
+        name: "Cities".into(),
+        sheet,
+        file: Some(crate::model::table::TableFile {
+            path: "/home/somebody/t.csv".into(),
+            is_followed: true,
+        }),
+        mark: None,
+    };
+    from.edit_table(TableEdit::Add(spec), &Knowledge::default())
+        .unwrap();
+    let words = |project: &Project| String::from_utf8(encode(project).unwrap()).unwrap();
+    assert!(words(&from).contains("somebody"));
+    let at_home = from.clone().without_origins();
+    assert!(!words(&at_home).contains("somebody"));
+    let names = |project: &Project| -> Vec<String> {
+        let tables = project.tables().iter();
+        tables.map(|table| table.name().to_owned()).collect()
+    };
+    assert_eq!(names(&at_home), names(&from));
+}
+
 /// Диаграмма увозит свою таблицу, а откуда та взялась, получателю знать незачем.
 #[test]
 fn a_chart_takes_its_table_along() {
