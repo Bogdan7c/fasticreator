@@ -1,5 +1,9 @@
 //! Номера, по которым записи разных потоков складываются в одну историю.
-use std::{fmt, str::FromStr};
+use std::{
+    fmt,
+    str::FromStr,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 macro_rules! numbers {
     ($($(#[$about:meta])* $Number:ident => $Variant:ident = $code:literal $kind:literal,)+) => {
@@ -112,6 +116,34 @@ impl FromStr for Id {
         let number = number.parse().map_err(|_| NotAnId)?;
         Self::named(kind, number).ok_or(NotAnId)
     }
+}
+
+macro_rules! given_here {
+    ($($(#[$about:meta])* $Number:ident after $before:expr;)+) => {
+        $(
+            impl $Number {
+                $(#[$about])*
+                pub fn fresh() -> Self {
+                    static LAST: AtomicU64 = AtomicU64::new($before);
+                    // Порядок с другими потоками не нужен: важно лишь, что номер достаётся одному.
+                    Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+                }
+            }
+        )+
+    };
+}
+
+/// Реестр работ ядра считает с единицы и столько работ не заведёт никогда.
+const BEYOND_THE_REGISTRY: u64 = 1 << 48;
+
+given_here! {
+    /// Номер нового плана: за время жизни программы не повторяется.
+    PlanId after 0;
+    /// Номер нового кадра: за время жизни программы не повторяется, кто бы кадры ни заказывал.
+    FrameId after 0;
+    /// Номер мелкой работы, которой нет в реестре ядра: декодирование кадра, один блок звука. С номерами реестра
+    /// не встречается.
+    JobId after BEYOND_THE_REGISTRY;
 }
 
 /// Дорожка занимает старшие 16 бит, порядковый номер — остальные 48. При миллионе записей в секунду их

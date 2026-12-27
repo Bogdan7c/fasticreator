@@ -129,7 +129,7 @@ impl RawRecord {
     #[inline]
     pub(crate) fn link(&mut self, role: Role, id: Id) {
         if self.links >= LINKS {
-            self.words[KINDS] |= placed(PHASE_BYTE, TRUNCATED);
+            self.mark_truncated();
             return;
         }
         let (kind, number) = id.coded();
@@ -138,10 +138,16 @@ impl RawRecord {
         self.links += 1;
     }
 
+    /// Не всё, что хотели записать, поместилось.
+    #[inline]
+    pub(crate) fn mark_truncated(&mut self) {
+        self.words[KINDS] |= placed(PHASE_BYTE, TRUNCATED);
+    }
+
     #[inline]
     pub(crate) fn value(&mut self, value: Value) {
         if self.values >= VALUES {
-            self.words[KINDS] |= placed(PHASE_BYTE, TRUNCATED);
+            self.mark_truncated();
             return;
         }
         // Единица отсчитывается от одного: ноль значит «числа здесь нет».

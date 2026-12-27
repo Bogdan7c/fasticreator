@@ -2,6 +2,7 @@
 use crate::{
     clock::When,
     ids::{EventId, Reference, ThreadNumber},
+    journey::Causes,
     label::Label,
     lane::Tenure,
     record::{Phase, RawRecord, Role},
@@ -138,6 +139,21 @@ impl<To: Destination> Event<To> {
         if self.0.is_some() {
             for cause in causes {
                 self.link(Role::Cause, cause);
+            }
+        }
+        self
+    }
+
+    /// Причины, приехавшие вместе с работой. Если в дороге их поместилось не всё, запись отмечена неполной.
+    #[inline]
+    #[must_use = "событие ещё не записано"]
+    pub fn caused_by_all(&mut self, causes: &Causes) -> &mut Self {
+        if let Some((record, _)) = &mut self.0 {
+            for cause in causes.iter() {
+                record.link(Role::Cause, cause);
+            }
+            if causes.is_cut() {
+                record.mark_truncated();
             }
         }
         self
