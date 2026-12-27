@@ -7,7 +7,7 @@ use crate::{
     tempo::{Anchor, TempoMap},
     time::ProjectTime,
 };
-use property::Id;
+use property::{Id, KnobValue};
 
 /// Высота в полутонах, как в MIDI: 69 — ля первой октавы, 12 полутонов — октава, дробная часть — доля полутона.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -63,9 +63,10 @@ pub struct Note {
     pub pitch: Pitch,
     /// Сила; единица — обычная.
     pub strength: f32,
-    /// Необязательные свойства этой ноты: панорама, скольжение. Число — в единицах, которые назвало описание узла.
-    /// Свойство, которого узел не знает, ничего не меняет и из партитуры не пропадает.
-    pub expression: Vec<(Id, f32)>,
+    /// Необязательные свойства этой ноты по именам: число в единицах, которые назвало описание узла (панорама,
+    /// скольжение), выключатель или вариант из списка узла, названный именем (штрих). Свойство, которого узел не знает,
+    /// и вариант, которого в списке нет, ничего не меняют и из партитуры не пропадают.
+    pub expression: Vec<(Id, KnobValue)>,
 }
 
 impl Note {
@@ -94,17 +95,15 @@ impl Note {
 
     /// Та же нота с этим свойством. Прежнее значение свойства заменяется.
     #[must_use]
-    pub fn with(mut self, property: Id, value: f32) -> Self {
+    pub fn with(mut self, property: Id, value: impl Into<KnobValue>) -> Self {
         self.expression.retain(|(known, _)| *known != property);
-        self.expression.push((property, value));
+        self.expression.push((property, value.into()));
         self
     }
 
-    pub(crate) fn expressed(&self, property: Id) -> Option<f32> {
-        let mut known = self.expression.iter();
-        known
-            .find(|(id, _)| *id == property)
-            .map(|(_, value)| *value)
+    pub(crate) fn expressed(&self, property: Id) -> Option<&KnobValue> {
+        let known = self.expression.iter().find(|(id, _)| *id == property);
+        known.map(|(_, value)| value)
     }
 }
 
@@ -158,7 +157,7 @@ mod tests {
             Pitch(60.0),
         );
         let note = note.with(pan, 10.0).with(pan, -20.0);
-        assert_eq!(note.expression, [(pan, -20.0)]);
+        assert_eq!(note.expression, [(pan, KnobValue::Number(-20.0))]);
         assert_eq!(note.expressed(Id::new("slide").unwrap()), None);
     }
 }

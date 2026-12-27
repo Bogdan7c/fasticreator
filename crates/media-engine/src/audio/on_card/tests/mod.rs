@@ -7,6 +7,7 @@ mod convoys;
 mod copies;
 mod crowds;
 mod folders;
+mod instruments;
 mod lateness;
 mod montages;
 mod pressure;

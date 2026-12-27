@@ -2,13 +2,13 @@
 //!
 //! Одни — значения ручек узла на первом отсчёте голоса: атака, расстройка, длина спада. Менять их под звучащим голосом
 //! нельзя, его волна порвалась бы. Другие — свойства самой ноты. В таблицу шейдера они уходят словами по 32 бита.
-use super::track::{Track, knob_value};
+use super::track::Track;
 use crate::{
     node::{Carried, Extent, Lasting, Length, signal},
     time::SampleRate,
     wave::Phase,
 };
-use property::{Id, Knob};
+use property::{Id, Knob, KnobValue};
 
 /// Кривые узла, по которым голоса запоминают свои числа.
 pub(super) struct Carrier<'a> {
@@ -54,12 +54,12 @@ impl Carrier<'_> {
         }
     }
 
-    /// Слова голоса. `expressed` — свойства самой ноты в их единицах; чего она не назвала, то стоит на заводском.
-    pub(super) fn words(
+    /// Слова голоса. `expressed` — свойства самой ноты; чего она не назвала, то стоит на заводском.
+    pub(super) fn words<'a>(
         &self,
         carried: &[Carried],
         frame: i64,
-        expressed: impl Fn(Id) -> Option<f32>,
+        expressed: impl Fn(Id) -> Option<&'a KnobValue>,
     ) -> Box<[u32]> {
         let mut words = Vec::with_capacity(carried.len());
         for number in carried {
@@ -78,7 +78,7 @@ impl Carrier<'_> {
 }
 
 /// Свойство ноты в том виде, в каком его ждёт шейдер.
-pub(super) fn expression(knob: &Knob, value: Option<f32>) -> f32 {
-    let told = value.and_then(|value| signal(knob, &knob_value(knob, value)));
+pub(super) fn expression(knob: &Knob, value: Option<&KnobValue>) -> f32 {
+    let told = value.and_then(|value| signal(knob, value));
     told.unwrap_or_else(|| crate::node::factory_signal(knob))
 }

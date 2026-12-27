@@ -1,0 +1,92 @@
+# Бас: один голос ровно посередине. Щипок — это срез, который в начале ноты открыт шире, а потом садится.
+format_version = 1
+id = "bass"
+version = 1
+name = "Bass"
+about = "A firm low voice in the middle, with a pluck at the start and an octave below"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+tail = { knob = "release" }
+
+[notes]
+reach = { knob = "release" }
+most = 6
+keeps = ["attack", "release"]
+
+[[notes.expression]]
+id = "pan"
+name = "Pan"
+about = "Where this note stands between the left and the right"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[notes.expression]]
+id = "slide"
+name = "Slide"
+about = "How much of the note, counted from its end, glides to the next one"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of a note of usual strength"
+type = "float"
+unit = "percent"
+default = 55
+slider = [0, 100]
+limits = [0, 400]
+
+[[knob]]
+id = "brightness"
+name = "Brightness"
+about = "How much of the highs stays while the note is held"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 100]
+
+[[knob]]
+id = "punch"
+name = "Punch"
+about = "How brightly every note starts before it settles"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+
+[[knob]]
+id = "sub"
+name = "Sub"
+about = "How much of the octave below is added"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 100]
+
+[[knob]]
+id = "attack"
+name = "Attack"
+about = "How slowly a note comes in"
+type = "float"
+unit = "seconds"
+default = 0.006
+slider = [0.002, 0.5]
+limits = [0.002, 10]
+
+[[knob]]
+id = "release"
+name = "Release"
+about = "How long a note fades after it is let go"
+type = "float"
+unit = "seconds"
+default = 0.12
+slider = [0.01, 2]
+limits = [0.005, 20]

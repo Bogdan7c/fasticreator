@@ -1,0 +1,48 @@
+# Лёгкое насыщение. Полный размах остаётся полным размахом, а то, что тише, становится плотнее. Изгиб считается вдвое чаще
+# звука и усредняется по пути: новые гармоники не возвращаются из-за половины частоты ложными нотами. Ради этого узел
+# заглядывает на пять отсчётов вперёд, и соседние ветви программа выравнивает сама.
+format_version = 1
+id = "saturate"
+version = 1
+name = "Saturation"
+about = "Rounds off the peaks and adds warmth. Quiet sound stays clean"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "frames"
+on_silence = "sleeps"
+lookahead = { frames = 5 }
+warm_up = { frames = 6 }
+tail = { frames = 6 }
+
+[[input]]
+id = "input"
+history = 6
+
+[[knob]]
+id = "amount"
+name = "Amount"
+about = "How hard the sound is pushed"
+type = "float"
+unit = "percent"
+default = 25
+slider = [0, 100]
+
+[[knob]]
+id = "mix"
+name = "Mix"
+about = "0% is the sound itself, 100% is the effect only"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of the result"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+limits = [0, 400]

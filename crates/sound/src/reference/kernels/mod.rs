@@ -1,6 +1,17 @@
 //! Встроенные узлы на Rust. Действия и их порядок те же, что в `node.wgsl` рядом с описанием: иначе последние
 //! знаки разошлись бы.
 mod basic;
+mod bass;
+mod bell;
+mod drum;
+mod echo;
+mod filter;
+mod impact;
+mod pad;
+mod reverb;
+mod shaping;
+mod tools;
+mod wind;
 
 use crate::{
     orders::{Cursor, Orders},
@@ -17,6 +28,19 @@ pub(crate) enum KernelKind {
     Delay,
     Soften,
     Mixer,
+    Pad,
+    Bass,
+    Bell,
+    Drum,
+    Impact,
+    Wind,
+    Filter,
+    Reverb,
+    Echo,
+    Chorus,
+    Saturate,
+    Stereo,
+    Duck,
 }
 
 /// Вход: отсчёты кольца и место, с которого начинается блок.
@@ -40,6 +64,15 @@ impl Kept<'_> {
     fn set(&mut self, frame: i64, lane: usize, channel: usize, value: f32) {
         let place = self.place(frame, lane, channel);
         self.samples[place] = value;
+    }
+
+    /// Число номер `cell`: у ячеек места по кругу нет.
+    fn cell(&self, cell: usize, channel: usize) -> f32 {
+        self.samples[cell * self.channels + channel]
+    }
+
+    fn set_cell(&mut self, cell: usize, channel: usize, value: f32) {
+        self.samples[cell * self.channels + channel] = value;
     }
 
     fn place(&self, frame: i64, lane: usize, channel: usize) -> usize {
@@ -134,6 +167,15 @@ impl<'a> Work<'a> {
         self.told[frame * self.channels..(frame + 1) * self.channels].fill(value);
     }
 
+    /// Пишет левый и правый каналы. Звук одного канала берётся слева, а третьему и дальше достаётся тишина.
+    fn put_sides(&mut self, frame: usize, sides: [f32; 2]) {
+        let told = &mut self.told[frame * self.channels..(frame + 1) * self.channels];
+        let sides = sides.into_iter().chain(std::iter::repeat(0.0));
+        for (sample, side) in told.iter_mut().zip(sides) {
+            *sample = side;
+        }
+    }
+
     fn notes(&self) -> impl Iterator<Item = (&'a SoundingNote, Carried<'a>)> {
         voices(&self.orders.notes, &self.orders.note_words)
     }
@@ -152,6 +194,19 @@ impl KernelKind {
             Self::Delay => basic::delay(work),
             Self::Soften => basic::soften(work),
             Self::Mixer => basic::mixer(work),
+            Self::Pad => pad::pad(work),
+            Self::Bass => bass::bass(work),
+            Self::Bell => bell::bell(work),
+            Self::Drum => drum::drum(work),
+            Self::Impact => impact::impact(work),
+            Self::Wind => wind::wind(work),
+            Self::Filter => filter::filter(work),
+            Self::Reverb => reverb::reverb(work),
+            Self::Echo => echo::echo(work),
+            Self::Chorus => shaping::chorus(work),
+            Self::Saturate => shaping::saturate(work),
+            Self::Stereo => shaping::stereo(work),
+            Self::Duck => shaping::duck(work),
         }
     }
 }

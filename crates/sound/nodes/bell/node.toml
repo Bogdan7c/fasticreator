@@ -1,0 +1,84 @@
+# Колокольчик и капля: восемь тонов, каждый стихает со своей скоростью.
+format_version = 1
+id = "bell"
+version = 1
+name = "Bell"
+about = "A bell, a chime or a drop of water: every tone of the note rings out at its own pace"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+tail = { knob = "decay" }
+
+[notes]
+reach = { knob = "decay" }
+# Колокольчик звенит, сколько умеет, сколько бы его ни держали.
+reach_from = "start"
+most = 24
+keeps = ["decay", "metal", "drop"]
+
+[[notes.expression]]
+id = "pan"
+name = "Pan"
+about = "Where this note stands between the left and the right"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of a note of usual strength"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+limits = [0, 400]
+
+[[knob]]
+id = "brightness"
+name = "Brightness"
+about = "How strong the upper tones are"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How far apart the tones stand and how much they shimmer"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+
+[[knob]]
+id = "decay"
+name = "Decay"
+about = "How long a note rings"
+type = "float"
+unit = "seconds"
+default = 2.5
+slider = [0.05, 8]
+limits = [0.02, 30]
+
+[[knob]]
+id = "metal"
+name = "Metal"
+about = "0% rings like a string, 100% like struck metal"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 100]
+
+[[knob]]
+id = "drop"
+name = "Drop"
+about = "The pitch slides up into the note, like a drop falling into water"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]

@@ -82,6 +82,13 @@ fn played(show: &TrackGraph, format: AudioFormat) -> PlayedScore {
 }
 
 impl TrackGraph {
+    /// Задержка, прогрев и хвост графа в этом формате. На дорожке задержка уже вычтена: граф читает вход вперёд и отдаёт
+    /// каждый отсчёт на своём месте. Знать её нужно тому, кто читать вперёд не может, — живому входу, а хвост — тому, кто
+    /// решает, где кончается звук.
+    pub fn timing(&self, format: AudioFormat) -> Result<Timing, GraphFailure> {
+        measure(self, &played(self, format), format)
+    }
+
     /// Какой проход какие места буферов читает и пишет, если играть граф в этом формате: фактический путь звука
     /// от входа до выхода. Пусто, если граф считает процессор. Память под граф занимается на время вопроса.
     pub fn route(&self, format: AudioFormat) -> Result<Vec<PassRoute>, GraphFailure> {

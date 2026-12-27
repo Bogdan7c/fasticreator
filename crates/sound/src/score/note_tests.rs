@@ -1,6 +1,7 @@
 //! Ноты от партитуры до чисел блока: место, длина, высота, свойства, теснота и правка под звуком.
 use super::*;
 use crate::{
+    KnobValue,
     graph::Graph,
     node::{Node, NodeFiles},
     time::SampleRate,
@@ -44,6 +45,18 @@ type = \"float\"
 unit = \"percent\"
 default = 0
 slider = [0, 100]
+
+[[notes.expression]]
+id = \"stroke\"
+name = \"Stroke\"
+about = \"How the note is played\"
+type = \"enum\"
+default = \"plain\"
+options = [
+    { id = \"plain\", name = \"Plain\" },
+    { id = \"staccato\", name = \"Staccato\" },
+    { id = \"legato\", name = \"Legato\" },
+]
 
 [[knob]]
 id = \"release\"
@@ -199,7 +212,34 @@ fn a_note_expresses_what_the_node_understands_and_keeps_the_rest() {
         .map(|(_, words)| f32::from_bits(words[3]))
         .collect();
     assert_eq!(pans, [0.0, -0.5, 1.0, 0.0]);
-    assert_eq!(score.notes[0].list[1].expression[1], (vibrato, 3.0));
+    assert_eq!(
+        score.notes[0].list[1].expression[1],
+        (vibrato, KnobValue::Number(3.0))
+    );
+}
+
+/// Штрих выбирают из списка, который объявил сам инструмент. До узла доходит номер варианта, а в партитуре лежит имя:
+/// новый вариант в середине списка старых нот не собьёт. Чужой штрих и число вместо имени звучат как заводской.
+#[test]
+fn a_stroke_is_picked_from_the_list_of_the_instrument() {
+    let stroke = |number, value| note(number, 0, 100, 60.0).with(id("stroke"), value);
+    let notes = vec![
+        note(1, 0, 100, 60.0),
+        stroke(2, KnobValue::Choice(id("legato"))),
+        stroke(3, KnobValue::Choice(id("pizzicato"))),
+        stroke(4, KnobValue::Number(1.0)),
+    ];
+    let score = score(notes);
+    let strokes: Vec<f32> = sounding(&played(&score), 0, 64)
+        .iter()
+        .map(|(_, words)| f32::from_bits(words[5]))
+        .collect();
+    assert_eq!(strokes, [0.0, 2.0, 0.0, 0.0]);
+    let kept = &score.notes[0].list[2].expression;
+    assert_eq!(
+        kept[..],
+        [(id("stroke"), KnobValue::Choice(id("pizzicato")))]
+    );
 }
 
 /// Последняя половина ноты едет к ближайшему голосу следующего созвучия и приезжает точно в него. Фаза при этом не

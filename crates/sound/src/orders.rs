@@ -65,6 +65,11 @@ impl Orders {
         let notes = (&mut self.notes, &mut self.note_words);
         score.notes(place, first, self.frames, notes);
     }
+
+    /// Младшие 32 бита номера отсчёта проекта: таким его видит и шейдер.
+    pub(crate) const fn moment(&self, frame: usize) -> u32 {
+        (self.first_frame as u32).wrapping_add(frame as u32)
+    }
 }
 
 fn seed_of(key: NodeKey) -> u32 {

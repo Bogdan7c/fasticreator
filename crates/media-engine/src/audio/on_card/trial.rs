@@ -11,8 +11,8 @@ use super::{
 use gpu::{Gpu, Lane};
 use property::KnobKind;
 use sound::{
-    Block, Direction, Generation, Graph, Knob, Layout, Link, Node, NodeKey, Origin, Passage,
-    PlayedScore, Score, Strike, Timing, TimingError, TimingRequest,
+    Block, Direction, Generation, Graph, Knob, Layout, Link, Node, NodeKey, Note, NoteId, Origin,
+    Passage, Pitch, PlayedScore, Score, Strike, Timing, TimingError, TimingRequest,
 };
 use std::{
     sync::Arc,
@@ -168,7 +168,9 @@ fn play(graph: &PreparedGraph, hertz: u32, setting: Setting) -> Result<Played, S
     let (settings, checked) = (graph.settings(), graph.checked());
     let rate = sample_rate(hertz);
     let node = &checked.steps()[0].node;
-    let mut score = Score::default().with_strikes(KEY, strikes());
+    let mut score = Score::default()
+        .with_strikes(KEY, strikes())
+        .plus_notes(KEY, notes());
     for knob in node.knobs() {
         score = score.with_knob(KEY, knob.id(), setting.value(knob));
     }
@@ -235,6 +237,21 @@ fn strikes() -> Vec<Strike> {
         strength: 1.0,
     });
     strikes.collect()
+}
+
+/// Те же места для нот: низкая, средняя и высокая, одна поверх другой. Последнюю отпускают уже за концом пробы.
+fn notes() -> Vec<Note> {
+    let rate = sample_rate(RATES[1]);
+    let notes = [
+        (0, 300, 36.0),
+        (i64::from(BLOCKS[0]), 1000, 60.0),
+        (700, 5000, 96.0),
+    ];
+    let notes = (0..).zip(notes).map(|(number, (from, to, pitch))| {
+        let [from, to] = [from, to].map(|frame| rate.start_of(frame));
+        Note::new(NoteId::once(number), from, to, Pitch(pitch))
+    });
+    notes.collect()
 }
 
 /// Щелчок, тишина и шум вполголоса: на импульсе видны хвосты, на тишине — деление на ноль, на шуме — запас.

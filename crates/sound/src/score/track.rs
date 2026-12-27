@@ -341,7 +341,7 @@ fn offset(frame: i64, first: i64) -> i32 {
 }
 
 /// Число из партитуры как значение ручки её вида.
-pub(super) fn knob_value(knob: &Knob, value: f32) -> KnobValue {
+fn knob_value(knob: &Knob, value: f32) -> KnobValue {
     match knob.kind() {
         property::KnobKind::Flag { .. } => KnobValue::Flag(value >= 0.5),
         property::KnobKind::Choice(choice) => {

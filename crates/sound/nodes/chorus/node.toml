@@ -1,0 +1,56 @@
+# Хорус: три копии звука, которые чуть отстают и гуляют по высоте.
+format_version = 1
+id = "chorus"
+version = 1
+name = "Chorus"
+about = "Doubles the sound with slightly wandering copies and spreads it wide"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "frames"
+on_silence = "sleeps"
+tail = { seconds = 0.016 }
+warm_up = { seconds = 0.016 }
+rates = [8000, 192000]
+accumulate = ["speed"]
+
+[[input]]
+id = "input"
+history = 3000
+
+[[knob]]
+id = "speed"
+name = "Speed"
+about = "How fast the copies wander"
+type = "float"
+unit = "hertz"
+default = 0.5
+slider = [0.05, 5]
+limits = [0, 20]
+
+[[knob]]
+id = "depth"
+name = "Depth"
+about = "How far the copies drift in pitch"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How different the copies are on the left and on the right"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 100]
+
+[[knob]]
+id = "mix"
+name = "Mix"
+about = "0% is the sound itself, 100% is the effect only"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]

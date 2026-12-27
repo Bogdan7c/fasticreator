@@ -1,0 +1,101 @@
+# Большой удар из трёх слоёв: низ, который проседает, облако шума, которое темнеет, и осыпь из сорока осколков. Слышит и удары,
+# и ноты: удару высоту даёт ручка, нота приносит свою.
+format_version = 1
+id = "impact"
+version = 1
+name = "Impact"
+about = "One huge blow: a sinking low end, a dark cloud and a shower of splinters"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+tail = { knob = "decay" }
+
+[hits]
+reach = { knob = "decay" }
+most = 6
+fade = { seconds = 0.03 }
+keeps = ["pitch", "decay"]
+
+[notes]
+reach = { knob = "decay" }
+reach_from = "start"
+most = 6
+fade = { seconds = 0.03 }
+keeps = ["decay"]
+
+[[notes.expression]]
+id = "pan"
+name = "Pan"
+about = "Where this note stands between the left and the right"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[knob]]
+id = "pitch"
+name = "Pitch"
+about = "How deep the blow lands. A note brings its own pitch"
+type = "float"
+unit = "hertz"
+default = 42
+slider = [25, 120]
+limits = [20, 1000]
+
+[[knob]]
+id = "decay"
+name = "Decay"
+about = "How long the blow rolls away"
+type = "float"
+unit = "seconds"
+default = 4
+slider = [0.5, 10]
+limits = [0.1, 30]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of a strike of usual strength"
+type = "float"
+unit = "percent"
+default = 70
+slider = [0, 100]
+limits = [0, 400]
+
+[[knob]]
+id = "rumble"
+name = "Rumble"
+about = "How thick the cloud of noise is"
+type = "float"
+unit = "percent"
+default = 70
+slider = [0, 100]
+
+[[knob]]
+id = "debris"
+name = "Debris"
+about = "How many splinters are heard after the blow"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+
+[[knob]]
+id = "brightness"
+name = "Brightness"
+about = "How sharp the first moment is"
+type = "float"
+unit = "percent"
+default = 55
+slider = [0, 100]
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How wide the cloud and the splinters spread"
+type = "float"
+unit = "percent"
+default = 85
+slider = [0, 100]
