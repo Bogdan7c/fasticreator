@@ -26,7 +26,8 @@ impl Project {
                 let object = DocumentObject::Track(track.track.id());
                 let is_torn = !track.track.effects().has_whole_folders();
                 found.note_if(is_torn, Rule::FolderTorn, place, object);
-                check_order(place, track.track, found);
+                let is_mixed = !track.is_in_order();
+                found.note_if(is_mixed, Rule::ClipsOutOfOrder, place, object);
                 check_links(place, track, found);
                 for one in &track.clips {
                     self.check_clip(place, one.clip, found);
@@ -248,22 +249,10 @@ fn check_main_track(apart: &MontageApart<'_>, found: &mut Breaches) {
     }
 }
 
-fn check_order(place: Place, track: &Track, found: &mut Breaches) {
-    let starts = track.clips().iter().map(Clip::start);
-    if !starts.is_sorted() {
-        let track = DocumentObject::Track(track.id());
-        found.note(Rule::ClipsOutOfOrder, place, [track]);
-    }
-}
-
 /// Связь — это клипы разных дорожек: картинка и её звук. При открытии файла второй участник на той же дорожке из связи
 /// выпадает. Встретиться двое могут, только когда один из них пришёл на дорожку или в связь.
 fn check_links(place: Place, apart: &TrackApart<'_>, found: &mut Breaches) {
-    let has_come = |one: &ClipApart<'_>| {
-        let link = one.clip.link();
-        link.is_some() && one.was.is_none_or(|was| was.link() != link)
-    };
-    if !apart.clips.iter().any(has_come) {
+    if !apart.may_meet_partner() {
         return;
     }
     let mut members = HashMap::new();

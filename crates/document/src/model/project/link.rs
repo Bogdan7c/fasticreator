@@ -69,8 +69,8 @@ impl Project {
     pub(crate) fn drop_links_on_one_track(&mut self, before: &Self) {
         let mut doomed = Vec::new();
         for (_, track, was) in self.tracks_apart(before) {
-            // Связанных клипов среди изменённых чаще всего нет, и дорожку целиком не обходят.
-            if !Self::clips_apart(track, was).any(|clip| clip.link().is_some()) {
+            // Чаще всего встретиться некому, и дорожку целиком не обходят.
+            if !Self::may_meet_partner(track, was) {
                 continue;
             }
             let mut met = HashSet::new();

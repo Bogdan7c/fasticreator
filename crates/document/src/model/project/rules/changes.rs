@@ -7,6 +7,7 @@ use crate::model::{
         placement::main_track_of, writing::Earlier,
     },
 };
+use std::ops::Range;
 
 /// Дорожка, которой в прежнем документе под тем же указателем нет, и какой она была.
 type ChangedTrack<'a> = (SequenceId, &'a Track, Option<&'a Track>);
@@ -22,6 +23,12 @@ impl ClipApart<'_> {
     /// Стоит ли клип там же и с тем же материалом.
     fn stays_in_place(&self) -> bool {
         self.was.is_some_and(|was| self.clip.is_placed_like(was))
+    }
+
+    /// Пришёл ли связанный клип на эту дорожку или в эту связь.
+    fn has_joined_link(&self) -> bool {
+        let link = self.clip.link();
+        link.is_some() && self.was.is_none_or(|was| was.link() != link)
     }
 
     /// Занял ли клип на дорожке время, которого раньше не занимал.
@@ -47,6 +54,20 @@ pub(super) struct MontageApart<'a> {
     pub(super) earlier_tracks: Vec<&'a Track>,
     /// Клипы, каких на дорожках больше нет: одни стали другими, другие переехали или ушли.
     pub(super) earlier_clips: Vec<&'a Clip>,
+}
+
+impl TrackApart<'_> {
+    pub(super) fn may_meet_partner(&self) -> bool {
+        self.clips.iter().any(ClipApart::has_joined_link)
+    }
+
+    /// Стоят ли клипы по порядку. Нетронутые соседи стоят как стояли.
+    pub(super) fn is_in_order(&self) -> bool {
+        let touched = stretch_apart(self.track, self.was);
+        let clips = self.track.clips();
+        let near = touched.start.saturating_sub(1)..clips.len().min(touched.end + 1);
+        clips[near].iter().map(Clip::start).is_sorted()
+    }
 }
 
 impl<'a> MontageApart<'a> {
@@ -133,6 +154,17 @@ fn tracks_apart<'a>(
     })
 }
 
+/// Часть списка клипов, до и после которой он тот же, что у близнеца. Указатели сверяют не читая самих клипов: у дорожки
+/// в тысячи клипов на чтение и уходило бы всё время.
+fn stretch_apart(track: &Track, twin: Option<&Track>) -> Range<usize> {
+    let (clips, others) = (track.clips(), twin.map_or(&[][..], Track::clips));
+    let is_same = |(one, other): &(&Clip, &Clip)| one.is_same(other);
+    let ahead = clips.iter().zip(others).take_while(is_same).count();
+    let [left, others] = [&clips[ahead..], &others[ahead..]];
+    let behind = left.iter().rev().zip(others.iter().rev());
+    ahead..clips.len() - behind.take_while(is_same).count()
+}
+
 /// Клипы дорожки, которых на её близнеце под тем же указателем нет.
 fn clips_apart<'a>(
     track: &'a Track,
@@ -140,6 +172,8 @@ fn clips_apart<'a>(
 ) -> impl Iterator<Item = ClipApart<'a>> {
     let others = Earlier::new(twin.map_or(&[], std::slice::from_ref));
     let clips = track.clips().iter().enumerate();
+    let touched = stretch_apart(track, twin);
+    let clips = clips.take(touched.end).skip(touched.start);
     clips.filter_map(move |(at, clip)| {
         let was = others.clip(0, at, clip);
         let is_same = was.is_some_and(|was| was.is_same(clip));
@@ -164,11 +198,8 @@ impl Project {
         })
     }
 
-    /// Клипы дорожки, которых в её прежнем виде под тем же указателем нет.
-    pub(in crate::model::project) fn clips_apart<'a>(
-        track: &'a Track,
-        was: Option<&'a Track>,
-    ) -> impl Iterator<Item = &'a Clip> {
-        clips_apart(track, was).map(|apart| apart.clip)
+    /// Мог ли на дорожке встретиться со своей парой связанный клип. Связь тех, кто здесь уже стоял, никто не трогал.
+    pub(in crate::model::project) fn may_meet_partner(track: &Track, was: Option<&Track>) -> bool {
+        clips_apart(track, was).any(|one| one.has_joined_link())
     }
 }
