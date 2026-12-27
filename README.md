@@ -14,18 +14,21 @@
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="#try-it">Try it</a> · <a href="docs/roadmap.md">Roadmap</a> · <a href="docs/core/plan.md">What is being built now</a></p>
 
-<p align="center"><img src="docs/assets/window.png" alt="Fasticreator window" width="900"></p>
+<p align="center"><img src="docs/assets/window.png" alt="Fasticreator window: letters have fallen onto a shelf, a fire burns next to them" width="900"><br>
+  <sub>There is not a single video file here: the mountains, the title, the falling letters and the fire are made in the editor itself.</sub></p>
 
 > **Early development.** Linux only, built from source, and the project format still changes. Too early for client work, a great time to look around and break things.
 
 ## How it started
 
-In September 2026 I wanted something simple: my own CapCut on Linux. For the first weeks the project honestly was a copy. I matched
-paddings and icons against the original pixel by pixel, and the commit history shows it.
+In September 2026 I wanted something simple: my own CapCut on Linux. For the first weeks the project honestly was a copy: I matched
+paddings and icons against the original pixel by pixel, and the commit history shows it. Then I tried to transplant the engine of my own
+player into it, and it did not take.
 
-Then copying got boring. Under the copied window grew an engine of its own, and it had room for things CapCut does not have: editing in
-the spirit of Final Cut, color with an eye on DaVinci, graphics with an eye on After Effects, and then real physics — ropes, cloth, water
-and smoke right on the timeline. Nothing is left of the copy: the interface is redone, the icons are replaced, the name is new.
+On December 21 I cut out everything inside, kept only the window and started the engine over, on FFmpeg and Vulkan. Almost everything
+described below appeared after that day: editing in the spirit of Final Cut, color with an eye on DaVinci, graphics with an eye on After
+Effects, and then real physics — ropes, cloth, water and smoke right on the timeline. Nothing is left of the copy: the interface is
+redone, the icons are replaced, the name is new.
 
 The goal is different now: not to repeat one of the leaders, but to make jumping between them unnecessary.
 
