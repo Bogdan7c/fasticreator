@@ -80,8 +80,8 @@ fn crashed(blow: Blow, frame: u32, channel: u32) -> f32 {
     let bend = 2.5 * blow.hertz * pace * (1.0 - fall(seconds / pace));
     let phase = blow.phase + turned(bend);
     let low = sine(phase)
-        + 0.5 * sine(phase * 2u) * fall(seconds / 0.6)
-        + 0.3 * sine(phase * 3u) * fall(seconds / 0.35);
+        + 0.7 * sine(phase * 2u) * fall(seconds / 0.6)
+        + 0.45 * sine(phase * 3u) * fall(seconds / 0.35);
     let boom = low * left * fall(3.5 * gone);
     var speeds = SPEEDS;
     var shares = SHARES;
@@ -97,7 +97,7 @@ fn crashed(blow: Blow, frame: u32, channel: u32) -> f32 {
     }
     var dust = 0.0;
     for (var number = 0u; number < SPLINTERS; number++) { dust += splinter(blow, number, frame, channel); }
-    let crash = boom * 0.8 + (cloud * left * 0.8 * rumble(frame) + dust * 0.5 * debris(frame));
+    let crash = boom * 0.6 + (cloud * left * rumble(frame) + dust * 0.5 * debris(frame));
     return crash * eased(seconds / 0.002) * blow.strength * panned(blow.pan, channel) * 0.7;
 }
 

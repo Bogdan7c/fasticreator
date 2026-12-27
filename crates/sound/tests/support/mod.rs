@@ -385,3 +385,27 @@ fn transform(wave: &mut [[f64; 2]]) {
         width *= 2;
     }
 }
+
+/// Звук файлом WAV: стерео, числа с плавающей точкой.
+pub fn wave_file(sound: &Sound) -> Vec<u8> {
+    const FLOATS: u16 = 3;
+    let samples = sound.frames.as_flattened();
+    let bytes = u32::try_from(samples.len() * 4).unwrap();
+    let mut file = Vec::with_capacity(44 + samples.len() * 4);
+    file.extend_from_slice(b"RIFF");
+    file.extend_from_slice(&(36 + bytes).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    file.extend_from_slice(&16u32.to_le_bytes());
+    for number in [FLOATS, 2] {
+        file.extend_from_slice(&number.to_le_bytes());
+    }
+    file.extend_from_slice(&sound.rate.to_le_bytes());
+    file.extend_from_slice(&(sound.rate * 8).to_le_bytes());
+    for number in [8u16, 32] {
+        file.extend_from_slice(&number.to_le_bytes());
+    }
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&bytes.to_le_bytes());
+    file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    file
+}

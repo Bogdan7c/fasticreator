@@ -108,8 +108,8 @@ fn crashed(blow: &Blow, channel: usize, panel: &Panel) -> f32 {
     let bend = 2.5 * blow.hertz * pace * (1.0 - fall(seconds / pace));
     let phase = blow.phase.0.wrapping_add(turned(bend).0);
     let low = sine(Phase(phase))
-        + 0.5 * sine(Phase(phase.wrapping_mul(2))) * fall(seconds / 0.6)
-        + 0.3 * sine(Phase(phase.wrapping_mul(3))) * fall(seconds / 0.35);
+        + 0.7 * sine(Phase(phase.wrapping_mul(2))) * fall(seconds / 0.6)
+        + 0.45 * sine(Phase(phase.wrapping_mul(3))) * fall(seconds / 0.35);
     let boom = low * left * fall(3.5 * gone);
     let mut cloud = 0.0;
     for (number, (speed, share, length)) in (0u32..).zip(CLOUD) {
@@ -129,7 +129,7 @@ fn crashed(blow: &Blow, channel: usize, panel: &Panel) -> f32 {
     for number in 0..SPLINTERS {
         dust += splinter(blow, number, channel, panel);
     }
-    let sound = boom * 0.8 + (cloud * left * 0.8 * panel.rumble + dust * 0.5 * panel.debris);
+    let sound = boom * 0.6 + (cloud * left * panel.rumble + dust * 0.5 * panel.debris);
     let place = panned(blow.pan, channel, panel.channels);
     sound * eased(seconds / 0.002) * blow.strength * place * 0.7
 }
