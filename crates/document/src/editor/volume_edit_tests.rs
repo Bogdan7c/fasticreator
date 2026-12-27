@@ -76,6 +76,29 @@ fn a_plain_clip_changes_its_only_level() {
     assert_eq!(back, line);
 }
 
+/// Точка, которая осталась от разреза, стоит между сотыми долями децибела. Линию увели и вернули или сдвинули вбок —
+/// громкость прежняя, а не округлённая.
+#[test]
+fn a_level_between_the_steps_is_kept() {
+    const LEVEL: f32 = 92.56462;
+    let track =
+        [0.0, 4.0]
+            .map(seconds)
+            .into_iter()
+            .fold(KeyframeTrack::default(), |mut track, at| {
+                track.upsert(at, LEVEL).unwrap();
+                track
+            });
+    let line = VolumeLine::Keys(track);
+    for grip in [VolumeGrip::Section(1), VolumeGrip::Point(0)] {
+        assert_eq!(dragged_line(&line, grip, shift(0.0, 0.0), limits()), line);
+    }
+    let aside = dragged_line(&line, VolumeGrip::Point(1), shift(2.0, 0.0), limits());
+    let kept: Vec<f32> = aside.keys().iter().map(|key| key.value).collect();
+    assert_eq!(kept, [LEVEL; 2]);
+    assert_eq!(aside.keys()[1].at, seconds(6.0));
+}
+
 #[test]
 fn a_section_lifts_the_points_on_both_of_its_sides() {
     let line = keyed(&[(2.0, 0.0), (4.0, 0.0), (6.0, 0.0)]);

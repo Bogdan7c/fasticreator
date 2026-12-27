@@ -47,7 +47,13 @@ pub fn dragged_line(
     };
     let keys = track.keys();
     let mut dragged = track.clone();
-    let lifted = |key: &Keyframe| raised(Volume::from_percent(key.value), shift.travel).percent();
+    // Громкость округляется до сотой децибела, а точка от разреза стоит где придётся. Руку вернули — значение прежнее.
+    let lifted = |key: &Keyframe| {
+        if shift.travel == 0.0 {
+            return key.value;
+        }
+        raised(Volume::from_percent(key.value), shift.travel).percent()
+    };
     let done = match grip {
         // Участок держится на точках по бокам: вместе с ним поднимаются обе.
         VolumeGrip::Section(section) => {
