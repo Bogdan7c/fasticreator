@@ -1,6 +1,6 @@
 //! Видеодорожка файла: кадр рисуется шейдером прямо в видеопамяти кодера.
 use super::{
-    Container, ExportSettings, VideoCodec, encode_error,
+    Container, ExportSettings, PictureTrack, VideoCodec, encode_error,
     muxer::{Muxer, drain},
 };
 use crate::{
@@ -201,19 +201,6 @@ impl VideoTrack {
         })
     }
 
-    /// Рисует момент монтажа в новую поверхность кодера.
-    pub(crate) fn render(
-        &mut self,
-        renderer: &mut FrameRenderer,
-        timeline: &Timeline,
-        at: MediaTime,
-        size: PixelSize,
-    ) -> Result<(frame::Video, Vec<LayerIssue>)> {
-        let (surface, shared) = self.surface(renderer)?;
-        let issues = renderer.render_for_encoder(timeline, at, size, &shared)?;
-        Ok((surface, issues))
-    }
-
     /// Кладёт готовую картинку в новую поверхность кодера.
     pub(crate) fn draw(
         &mut self,
@@ -257,6 +244,31 @@ impl VideoTrack {
         drain(&mut self.encoder, |packet| {
             muxer.write_picture(packet, self.stream, self.time_base)
         })
+    }
+}
+
+impl PictureTrack for VideoTrack {
+    type Drawn = frame::Video;
+
+    /// Рисует момент монтажа в новую поверхность кодера.
+    fn render(
+        &mut self,
+        renderer: &mut FrameRenderer,
+        timeline: &Timeline,
+        at: MediaTime,
+        size: PixelSize,
+    ) -> Result<(frame::Video, Vec<LayerIssue>)> {
+        let (surface, shared) = self.surface(renderer)?;
+        let issues = renderer.render_for_encoder(timeline, at, size, &shared)?;
+        Ok((surface, issues))
+    }
+
+    fn encode(&mut self, muxer: &mut Muxer, drawn: frame::Video, index: i64) -> Result<()> {
+        Self::encode(self, muxer, drawn, index)
+    }
+
+    fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
+        Self::finish(self, muxer)
     }
 }
 

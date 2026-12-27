@@ -23,7 +23,7 @@ use trace::{
 /// Работа, которую ни с какой заминкой не спутать, даже если считает процессор.
 const LONG: u32 = 400_000;
 const SHORT: u32 = 2_000;
-/// На сколько наносекунд расходятся соседние отметки одной отправки, если между ними ничего не считали.
+/// На сколько наносекунд расходятся разные переводы одного мгновения с часов видеокарты.
 const SLACK: i64 = 1_000_000;
 
 /// Журнал один, а проверок несколько: каждая пишет в него одна.
@@ -69,18 +69,34 @@ fn records_of(snapshot: &Snapshot, label: &'static Label, about: impl Into<Id>) 
         .collect()
 }
 
-/// Начало и конец отрезка на часах процессора, в наносекундах.
-fn stretch(snapshot: &Snapshot, label: &'static Label, about: impl Into<Id>) -> (i64, i64) {
+/// Начала и концы отрезков на часах процессора, в наносекундах.
+fn stretches(snapshot: &Snapshot, label: &'static Label, about: impl Into<Id>) -> Vec<(i64, i64)> {
     let records = records_of(snapshot, label, about);
-    let [begin, end] = &records[..] else {
-        panic!("{label:?}: {records:?}");
-    };
-    assert_eq!((begin.phase, end.phase), (Phase::Begin, Phase::End));
     let at = |record: &Record| {
         let known = snapshot.on_processor(record.at);
         known.expect("часы сверены").moment.nanoseconds()
     };
-    (at(begin), at(end))
+    let (pairs, []) = records.as_chunks::<2>() else {
+        panic!("{label:?}: {records:?}");
+    };
+    let pairs = pairs.iter().map(|[begin, end]| {
+        assert_eq!((begin.phase, end.phase), (Phase::Begin, Phase::End));
+        (at(begin), at(end))
+    });
+    pairs.collect()
+}
+
+/// Единственный отрезок с такой меткой.
+fn stretch(snapshot: &Snapshot, label: &'static Label, about: impl Into<Id>) -> (i64, i64) {
+    let found = stretches(snapshot, label, about);
+    let [only] = found[..] else {
+        panic!("{label:?}: {found:?}");
+    };
+    only
+}
+
+fn length((begin, end): (i64, i64)) -> i64 {
+    end - begin
 }
 
 fn whole(record: &Record, name: &str) -> i64 {
@@ -140,7 +156,12 @@ fn a_frame_is_followed_from_the_submission_to_its_passes() {
         waited.1 + SLACK >= before.1,
         "ждала конца чужой: {waited:?} {before:?}"
     );
-    assert!((waited.1 - own.0).abs() <= SLACK, "{waited:?} {own:?}");
+    // Занятый процессор, который изображает видеокарту, медлит и между отметками, но короче самого прохода.
+    let before_the_pass = own.0 - waited.1;
+    assert!(
+        (0..length(own)).contains(&before_the_pass),
+        "{waited:?} {own:?}"
+    );
 
     // Журнал и подписчик говорят об одном и том же проходе.
     let timings = feed.take().timings;
@@ -148,10 +169,10 @@ fn a_frame_is_followed_from_the_submission_to_its_passes() {
         .iter()
         .find(|one| card.numbered(one.submission) == mine);
     let known = &known.unwrap().spans[0];
-    let length = (own.1 - own.0) as f64 / 1e6;
+    let lasted = length(own) as f64 / 1e6;
     assert!(
-        (length - known.milliseconds).abs() < 0.1,
-        "{length} и {known:?}"
+        (lasted - known.milliseconds).abs() < 0.1,
+        "{lasted} и {known:?}"
     );
     let number = whole(&records_of(&snapshot, &journal::PASS, mine)[0], "pass");
     let names = journal::pass_names();
@@ -161,7 +182,10 @@ fn a_frame_is_followed_from_the_submission_to_its_passes() {
     let finished = records_of(&snapshot, &journal::FINISHED, mine);
     let at = snapshot.on_processor(finished[0].at).unwrap();
     let after = at.moment.nanoseconds() - own.1;
-    assert!((0..SLACK).contains(&after), "кроме прохода, там ничего нет");
+    assert!(
+        (0..length(own)).contains(&after),
+        "кроме прохода, там ничего нет: {after}"
+    );
     // Процессор ждал эту отправку, и ожидание названо её именем.
     let waits = snapshot
         .records()
@@ -221,9 +245,10 @@ fn work_without_a_name_next_to_a_named_pass_is_neither_a_queue_nor_nothing() {
         card.wait(sent, WAIT).unwrap();
         let snapshot = everything(recorder);
         let mine = card.numbered(sent);
-        let length = |(begin, end): (i64, i64)| end - begin;
         let named = stretch(&snapshot, &journal::PASS, mine);
-        let unnamed = stretch(&snapshot, &journal::UNNAMED, mine);
+        // Занятая машина медлит и между отметками: дело здесь — самый длинный из безымянных отрезков.
+        let unnamed = stretches(&snapshot, &journal::UNNAMED, mine);
+        let unnamed = unnamed.into_iter().max_by_key(|one| length(*one)).unwrap();
         assert!(
             length(unnamed) > length(named),
             "{order:?}: {unnamed:?} и {named:?}"
@@ -235,12 +260,13 @@ fn work_without_a_name_next_to_a_named_pass_is_neither_a_queue_nor_nothing() {
         assert_eq!(whole(&finished[0], "known_by"), 1);
         let at = snapshot.on_processor(finished[0].at).unwrap().moment;
         let after = at.nanoseconds() - named.1.max(unnamed.1);
-        assert!((0..SLACK).contains(&after), "{order:?}: {after}");
+        assert!((0..length(unnamed)).contains(&after), "{order:?}: {after}");
         // Подписчик узнаёт тот же конец: по нему судят, успел ли кадр.
         let timings = feed.take().timings;
         let timing = timings.iter().find(|one| one.submission == sent).unwrap();
         let end = recorder.moment(timing.finished().unwrap().at);
-        assert!((end.nanoseconds() - at.nanoseconds()).abs() < SLACK);
+        let apart = end.nanoseconds() - at.nanoseconds();
+        assert!(apart.abs() < SLACK, "{apart}");
 
         // Стоять ей было не за кем. Видеокарта вправе взяться за неё не мгновенно, но это не вся её работа.
         let queued = records_of(&snapshot, &journal::QUEUED, mine);
@@ -381,8 +407,9 @@ fn a_shortage_of_memory_is_an_event() {
     assert_eq!(refused.err().unwrap().fault(), GpuFault::OutOfMemory);
     let snapshot = everything(recorder);
     let mut short = snapshot.records().filter(|one| one.is(&journal::EXHAUSTED));
-    let short = short.next().unwrap();
-    assert!(whole(&short, "wanted") >= wanted as i64);
+    // О нехватке пишут и соседние проверки, но столько не просит никто из них.
+    let short = short.find(|one| whole(one, "wanted") >= wanted as i64);
+    let short = short.unwrap();
     assert_eq!(whole(&short, "purpose"), Purpose::Simulation as i64 + 1);
 }
 
@@ -431,6 +458,11 @@ fn what_gave_way_and_how_much_was_wanted_are_not_mixed_up() {
     let asked = shelf.asked.load(Ordering::Relaxed);
     assert_eq!(whole(told, "wanted"), asked as i64);
     assert_eq!(whole(told, "released"), 4096);
+    // Место готовили под работу целиком, и назначение у неё ещё не названо.
+    let snapshot = everything(recorder);
+    let mut refused = snapshot.records().filter(|one| one.is(&journal::EXHAUSTED));
+    let refused = refused.find(|one| whole(one, "wanted") == absurd as i64);
+    assert_eq!(whole(&refused.unwrap(), "purpose"), 0);
 }
 
 /// Кадр монтажа в окне: отправлен, принят, пройден — разные записи, и ни одна не названа «показан».

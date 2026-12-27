@@ -175,6 +175,18 @@ pub fn player_of(card: &StandCard, gpu: gpu::Gpu, montage: Timeline, wake: Wake)
     .unwrap()
 }
 
+/// Дожидается кадра, забирает его, как окно, и тут же не пускает потоки проигрывателя дальше: так выглядит поток, которому
+/// система не даёт процессора. Место впрок есть, а рисовать и сводить некому.
+#[track_caller]
+pub fn take_a_frame_and_hold(player: &Player, during: Duration) {
+    wait_for(|| {
+        let mut session = player.shared.lock();
+        session.take_picture(Instant::now())?;
+        std::thread::sleep(during);
+        Some(())
+    });
+}
+
 /// Опрашивает проигрыватель, пока `done` не ответит.
 #[track_caller]
 pub fn wait_for<T>(mut done: impl FnMut() -> Option<T>) -> T {

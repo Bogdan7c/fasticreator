@@ -1,4 +1,5 @@
 //! Файлы клипов: открытие, чтение и перенос кадра в видеопамять.
+use super::part::{Part, number_of};
 use crate::decode::stream::DecodePath;
 use trace::{FrameTrace, JobId, Label, Level, PlanId, Span, Subsystem, ThisThread, Value};
 
@@ -21,41 +22,7 @@ pub static IMPORT: Label =
 pub static ON_PROCESSOR: Label =
     Label::new(Subsystem::Decoding, Level::Events, "decoding.on_processor").with_values(&["clip"]);
 
-/// Номер самого клипа. Чем он вложен, видно по записям внешнего. Читатель копии или прокси прибавляет к пути клипа
-/// своё число у самого края `u64`: это не клип, и в запись оно не идёт.
-fn number_of(clip: &[u64]) -> Value {
-    let is_clip = |id: &&u64| i64::try_from(**id).is_ok();
-    Value::count(clip.iter().rev().find(is_clip).copied().unwrap_or_default())
-}
-
-/// Часть работы кадра. Внутри неё есть свои части, и они пишут уже о ней: иначе время вложенного засчиталось бы и ему,
-/// и внешнему. О своём внутреннем номере пишет и она сама: пустая внутри часть не должна выглядеть потерянной записью.
-pub(crate) struct Part {
-    /// С этими номерами работают внутри.
-    pub(crate) inside: FrameTrace,
-    span: Span<ThisThread>,
-}
-
 impl Part {
-    pub(crate) fn start(label: &'static Label, frame: FrameTrace, clip: &[u64]) -> Self {
-        if !trace::is_recorded(label) {
-            return Self {
-                inside: frame,
-                span: trace::event(label).start(),
-            };
-        }
-        let inside = JobId::fresh();
-        Self {
-            inside: frame.inside(inside),
-            span: trace::event(label)
-                .about(frame.work)
-                .about(inside)
-                .caused_by(inside)
-                .value(number_of(clip))
-                .start(),
-        }
-    }
-
     /// Чтение дошло до нужного кадра: кто декодировал и сколько кадров для этого пришлось разобрать.
     pub(crate) fn read_until(mut self, path: DecodePath, decoded: u64) {
         self.span.value(Value::code(match path {

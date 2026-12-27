@@ -2,7 +2,7 @@
 //!
 //! Вызов звуковой карты сюда не пишет. Он только считает атомиками, а рассказывает о сосчитанном поток звука, который
 //! заглядывает в счётчики после каждого куска и не реже ста раз в секунду.
-use super::{files, signed};
+use super::{Part, absence, signed};
 use crate::{audio::CardReport, timeline::AudioFormat};
 use std::{
     cell::Cell,
@@ -20,8 +20,11 @@ pub static SOUND_CLIP: Label =
 /// Кусок готовился дольше, чем звучит: запас карты убывает.
 pub static SOUND_LATE: Label =
     Label::new(Subsystem::Sound, Level::Events, "sound.late").with_values(&["took", "lasts"]);
-/// Карта просила звук, а его не было: столько отсчётов прозвучало тишиной. Причина — кусок, который в это время
-/// готовили.
+/// Поток звука не сводил: спал между досыпаниями, ждал замка, открывал карту или ему не дали процессор. Пишется, только
+/// если за это время карта осталась без звука.
+pub static SOUND_AWAY: Label = Label::new(Subsystem::Sound, Level::Telemetry, "sound.thread_away");
+/// Карта просила звук, а его не было: столько отсчётов прозвучало тишиной. Причины — всё, чем поток звука был занят с
+/// прошлого куска: и то, что он не сводил, и кусок, который он готовил.
 pub static STARVED: Label =
     Label::new(Subsystem::Sound, Level::Events, "sound.starved").with_values(&["frames", "times"]);
 /// О пропуске сообщила сама карта.
@@ -84,7 +87,7 @@ impl CurrentWork {
     /// ему, и его содержимому.
     pub(crate) fn enter_clip(&self, clip: u64) -> Option<InsideClip> {
         trace::is_recorded(&SOUND_CLIP).then(|| {
-            let part = files::Part::start(&SOUND_CLIP, self.trace(), &[clip]);
+            let part = Part::of_clip(&SOUND_CLIP, self.trace(), &[clip]);
             InsideClip {
                 outer: self.0.replace(part.inside.work),
                 work: self.clone(),
@@ -98,7 +101,7 @@ impl CurrentWork {
 pub(crate) struct InsideClip {
     outer: Option<JobId>,
     work: CurrentWork,
-    _part: files::Part,
+    _part: Part,
 }
 
 impl Drop for InsideClip {
@@ -139,6 +142,7 @@ impl BlockStory {
         self.span.end();
         DoneBlock {
             number,
+            began: self.began,
             took: self.began.elapsed(),
         }
     }
@@ -148,7 +152,8 @@ impl BlockStory {
 #[derive(Clone, Copy)]
 pub(crate) struct DoneBlock {
     /// Годится причиной того, что случилось, пока кусок готовили.
-    pub(crate) number: Option<EventId>,
+    number: Option<EventId>,
+    began: Instant,
     took: Duration,
 }
 
@@ -169,20 +174,29 @@ impl DoneBlock {
 #[derive(Default)]
 pub(crate) struct SoundWatch {
     seen: CardReport,
+    /// Когда смотрели в прошлый раз. `None` — ещё не смотрели или длительностей не пишут.
+    looked: Option<Instant>,
     clock_jumps: u64,
 }
 
 impl SoundWatch {
-    /// `during` — кусок, который готовили с прошлого взгляда.
-    pub(crate) fn look(&mut self, report: CardReport, during: Option<EventId>) {
+    /// `block` — кусок, который готовили перед этим взглядом. Остальное время с прошлого взгляда поток не сводил, и
+    /// тишина в нём — вина не куска.
+    pub(crate) fn look(&mut self, report: CardReport, block: Option<DoneBlock>) {
+        let now = trace::is_recorded(&SOUND_AWAY).then(Instant::now);
+        let looked = std::mem::replace(&mut self.looked, now);
         let before = std::mem::replace(&mut self.seen, report);
         let news =
             |counted: fn(&CardReport) -> u64| counted(&report).saturating_sub(counted(&before));
         let starved = news(|report| report.shortages);
         if starved > 0 {
             let missing = news(|report| report.missing_frames);
+            let until = block.map(|block| block.began).or(now);
+            let away = looked.zip(until);
+            let away = away.and_then(|(from, until)| absence(&SOUND_AWAY, from, until));
             trace::event(&STARVED)
-                .caused_by(during)
+                .caused_by(away)
+                .caused_by(block.and_then(|block| block.number))
                 .value(Value::audio_frames(
                     i64::try_from(missing).unwrap_or(i64::MAX),
                 ))
@@ -200,6 +214,13 @@ impl SoundWatch {
         if report.is_realtime_denied && !before.is_realtime_denied {
             trace::event(&REALTIME_DENIED).send();
         }
+    }
+
+    /// Первый взгляд нового запуска. До него поток звука мог и отдыхать на паузе, поэтому тишину, о которой ещё не
+    /// рассказали, его отсутствием не объясняют.
+    pub(crate) fn look_after_rest(&mut self, report: CardReport) {
+        self.looked = None;
+        self.look(report, None);
     }
 
     /// Часы открытой сейчас карты: сколько раз их переставляли и на сколько в последний раз, в наносекундах.

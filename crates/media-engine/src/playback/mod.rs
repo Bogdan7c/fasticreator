@@ -6,6 +6,7 @@ mod pace;
 mod programme;
 mod ready_frames;
 mod session;
+mod skips;
 mod sound;
 mod soundtrack;
 
@@ -27,7 +28,7 @@ use crate::{
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
-use session::{PictureWork, Session};
+use session::{Drawn, PictureWork, Session};
 use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
@@ -215,7 +216,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.shared.lock().shutdown = true;
+        self.shared.lock().close();
         self.shared.notify();
         for thread in self.threads.drain(..) {
             // Паника потока уже напечатана; при закрытии с ней ничего не сделать.
@@ -326,13 +327,18 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
                     }
                 };
                 preparing.end();
+                let finished = Instant::now();
                 if let Some(submission) = frame.submission {
                     watch.follow(frame.trace, submission, job.at, job.played_in());
                 }
                 let costs = stopwatch.finished(|timing| watch.measured(timing));
                 let mut session = shared.lock();
                 session.pace.add_costs(costs);
-                session.picture_done(&job, frame, Instant::now());
+                let drawn = Drawn {
+                    picture: frame,
+                    finished,
+                };
+                session.picture_done(&job, drawn, Instant::now());
                 drop(session);
                 shared.notify();
                 wake();

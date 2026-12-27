@@ -1,7 +1,7 @@
 //! Путь кадра: заказан, собран, дорисован видеокартой, отдан окну. И всё, что пошло не так: опоздал, пропущен, не
 //! понадобился.
-use super::{error_code, number};
-use crate::{error::EngineError, playback::FramePurpose, render::RenderedFrame, time::MediaTime};
+use super::{absence, error_code, number};
+use crate::{error::EngineError, playback::FramePurpose, time::MediaTime};
 use gpu::{Gpu, Submission, Timing};
 use std::{
     collections::VecDeque,
@@ -62,6 +62,19 @@ pub static READY_FRAMES: Label = Label::new(
     "playback.ready_frames",
 )
 .with_values(&["frames"]);
+/// Готовый кадр уже пора было показать, а окно за ним не приходило. Пишется, только если это длилось не меньше кадра.
+pub static WINDOW_AWAY: Label = Label::new(
+    Subsystem::Playback,
+    Level::Telemetry,
+    "playback.window_away",
+);
+/// Поток картинки занимался не кадрами, хотя место впрок было: ждал замка, открывал файлы или ему не дали процессор.
+/// Пишется, только если за это время пропали кадры.
+pub static PICTURE_AWAY: Label = Label::new(
+    Subsystem::Playback,
+    Level::Telemetry,
+    "playback.thread_away",
+);
 /// Картинка отстала от звука не меньше чем на кадр.
 pub static DRIFT: Label = Label::new(
     Subsystem::Synchronization,
@@ -129,54 +142,89 @@ pub(crate) fn failed(frame: FrameTrace, error: &EngineError) {
         .send();
 }
 
-/// Перед кадром `frame` пропало `count` кадров: пока рисовали `previous`, их время прошло.
-pub(crate) fn skipped(frame: FrameTrace, previous: Option<FrameId>, count: u64, at: MediaTime) {
-    if count > 0 {
-        trace::event(&SKIPPED)
-            .about(frame.frame)
-            .caused_by(previous)
-            .value(Value::count(count))
-            .value(Value::ticks(at.ticks()))
-            .value(Value::code(NOT_DRAWN))
-            .send();
+/// Почему человек не увидел кадров.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WhySkipped {
+    /// Их мгновения прошли, пока рисовали этот кадр.
+    Drawing(Option<FrameId>),
+    /// Кадр был готов, но окно пришло, когда настала очередь следующего. Внутри — отсутствие окна, если о нём записано.
+    TakenLate(Option<JobId>),
+    /// Рисовать было некуда: запас полон, а окно за ним не приходило.
+    WindowAway(Option<JobId>),
+    /// Место было, но поток картинки занимался не кадрами.
+    ThreadAway { from: Instant, until: Instant },
+    /// Часы ушли вперёд быстрее самого времени: успеть за ними не мог никто.
+    ClockLeapt,
+}
+
+impl WhySkipped {
+    /// Числа не переставляют: по ним читают и старые записи.
+    const fn code(self) -> i64 {
+        match self {
+            Self::Drawing(_) => 1,
+            Self::TakenLate(_) => 2,
+            Self::WindowAway(_) => 3,
+            Self::ThreadAway { .. } => 4,
+            Self::ClockLeapt => 5,
+        }
     }
 }
 
-/// Кадр не рисовали: не успевали.
-const NOT_DRAWN: i64 = 1;
-/// Кадр был готов, но окно пришло, когда настала очередь следующего.
-const NOT_TAKEN: i64 = 2;
+/// Кадры, пропавшие по одной причине.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Skip {
+    pub(crate) frames: u64,
+    pub(crate) why: WhySkipped,
+}
 
-/// Кадр был нарисован, но окно пришло, когда настала очередь следующего.
-pub(crate) fn skipped_by_window(frame: &RenderedFrame) {
+/// `frame` — сам пропавший, если его успели нарисовать, иначе первый нарисованный после пропавших.
+pub(crate) fn skipped(frame: FrameTrace, at: MediaTime, skip: Skip) {
+    let (previous, absence) = match skip.why {
+        WhySkipped::Drawing(previous) => (previous, None),
+        WhySkipped::TakenLate(away) | WhySkipped::WindowAway(away) => (None, away),
+        WhySkipped::ThreadAway { from, until } => (None, absence(&PICTURE_AWAY, from, until)),
+        WhySkipped::ClockLeapt => (None, None),
+    };
     trace::event(&SKIPPED)
-        .about(frame.trace.frame)
-        .value(Value::count(1))
-        .value(Value::ticks(frame.at.ticks()))
-        .value(Value::code(NOT_TAKEN))
+        .about(frame.frame)
+        .caused_by(previous)
+        .caused_by(absence)
+        .value(Value::count(skip.frames))
+        .value(Value::ticks(at.ticks()))
+        .value(Value::code(skip.why.code()))
         .send();
+}
+
+/// Окна не было с `from` до `until`, хотя готовый кадр уже ждал. Ответ — причина для всего, что из-за этого вышло.
+pub(crate) fn window_away(from: Instant, until: Instant) -> Option<JobId> {
+    absence(&WINDOW_AWAY, from, until)
 }
 
 pub(crate) fn unused(frame: FrameTrace) {
     trace::event(&UNUSED).about(frame.frame).send();
 }
 
-/// Окно забрало кадр. `behind` — на сколько позже его мгновения; у кадра паузы такого мгновения нет. `step` — сколько
-/// живёт один кадр: отставание меньше него глазом не отличить.
-pub(crate) fn handed(frame: FrameTrace, behind: Option<Duration>, step: Duration) {
+/// Окно забрало кадр. `behind` — на сколько позже его мгновения; у кадра паузы такого мгновения нет. `window_away` —
+/// отсутствие окна, если дело в нём.
+pub(crate) fn handed(frame: FrameTrace, behind: Option<Duration>, window_away: Option<JobId>) {
     let mut record = trace::event(&HANDED);
-    let record = record.about(frame.frame).caused_by(frame.submission);
-    let Some(behind) = behind else {
-        record.send();
-        return;
-    };
-    record.value(Value::duration(behind)).send();
-    if behind >= step {
-        trace::event(&DRIFT)
-            .about(frame.frame)
-            .value(Value::duration(behind))
-            .send();
+    let mut record = record
+        .about(frame.frame)
+        .caused_by(frame.submission)
+        .caused_by(window_away);
+    if let Some(behind) = behind {
+        record = record.value(Value::duration(behind));
     }
+    record.send();
+}
+
+/// Окно забрало кадр так поздно, что это видно глазом.
+pub(crate) fn drifted(frame: FrameTrace, by: Duration, window_away: Option<JobId>) {
+    trace::event(&DRIFT)
+        .about(frame.frame)
+        .caused_by(window_away)
+        .value(Value::duration(by))
+        .send();
 }
 
 /// Столько кадров видеокарта не успевает накопить: за четыре секунды молчания драйвер сбрасывает её сам. Сверх этого
@@ -251,9 +299,8 @@ impl FrameWatch {
         let Some(mine) = waiting.find(|frame| frame.submission == timing.submission) else {
             return;
         };
-        let ends = timing.spans.iter().filter_map(|span| timing.moments(span));
         // Часы видеокарты бывают и неизвестны: тогда остаётся то, что заметил процессор.
-        if let Some(end) = ends.map(|span| span.end).max_by_key(|end| end.at) {
+        if let Some(end) = timing.finished() {
             mine.finished = Some(Known {
                 at: end.at,
                 error: end.uncertainty,
@@ -329,4 +376,69 @@ impl FrameWatch {
 /// Отставание со знаком: часы прыгают в обе стороны.
 pub(super) const fn signed(nanoseconds: i64) -> Value {
     Value::new(Number::Whole(nanoseconds), Unit::Nanoseconds)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::test_support::own_gpu;
+    use gpu::{ComputeSpec, Dispatch, Purpose, TimingFeed};
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// В работе кадра подписывают не всё. Успел ли он, судят по концу всей работы, а не последнего подписанного прохода.
+    #[test]
+    fn a_frame_is_finished_only_when_all_its_work_is() {
+        let gpu = own_gpu();
+        let spec = ComputeSpec {
+            label: "труд",
+            wgsl: "
+@group(0) @binding(0) var<storage, read_write> numbers: array<u32>;
+var<immediate> rounds: u32;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    var number = numbers[id.x] + id.x;
+    for (var round = 0u; round < rounds; round++) { number = number * 1664525u + 1013904223u; }
+    numbers[id.x] = number;
+}",
+            entry: "main",
+        };
+        let pipeline = gpu.create_compute_pipeline(&spec).unwrap();
+        let numbers = gpu.create_storage(Purpose::Simulation, 1024 * 4).unwrap();
+        let feed = gpu.watch_timings(TimingFeed::USUAL_DEPTH);
+        let mut work = gpu.recorder().unwrap();
+        for (rounds, label) in [(100u32, Some("подписано")), (400_000, None)] {
+            let span = label.map(|label| work.begin_span(label));
+            let toil = Dispatch {
+                pipeline: &pipeline,
+                textures: &[],
+                buffers: &[&numbers],
+                parameters: &rounds.to_le_bytes(),
+                groups: [1024 / 64, 1, 1],
+            };
+            work.dispatch(&toil).unwrap();
+            span.into_iter().for_each(|span| work.end_span(span));
+        }
+        let submission = work.submit().unwrap();
+        let mut watch = FrameWatch::new(gpu.clone());
+        watch.waiting.push_back(Waiting {
+            frame: FrameTrace::ordered(None),
+            submission,
+            at: MediaTime::ZERO,
+            start: None,
+            since: Instant::now(),
+            finished: None,
+        });
+        gpu.wait(submission, PATIENCE).unwrap();
+        let timings = feed.take().timings;
+        watch.measured(&timings[0]);
+
+        let known = watch.waiting[0].finished.unwrap();
+        let span = &timings[0].spans[0];
+        let named = timings[0].moments(span).unwrap();
+        // Подписанная часть в тысячи раз легче остальной.
+        let after = known.at.saturating_duration_since(named.end.at);
+        let own = named.end.at.saturating_duration_since(named.begin.at);
+        assert!(after > own, "{after:?} после {own:?}");
+    }
 }

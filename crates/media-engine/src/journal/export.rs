@@ -70,8 +70,3 @@ impl ExportStory {
         };
     }
 }
-
-/// Кодер или звук внутри кадра файла.
-pub(crate) fn part(label: &'static Label, frame: FrameTrace) -> Span<ThisThread> {
-    trace::event(label).about(frame.work).start()
-}

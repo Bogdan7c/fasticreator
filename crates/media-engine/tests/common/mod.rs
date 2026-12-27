@@ -11,19 +11,26 @@ use media_engine::{
         stand::{StandCard, player_of},
     },
     test_support::{FixedStyle, clip, media, seconds, segment, timeline},
+    time::MediaTime,
     timeline::*,
 };
-use recorder::{Explanation, FlightRecorder, Folders, Levels, Ports, Settings, Story};
+use recorder::{Entry, Explanation, FlightRecorder, Folders, Levels, Ports, Settings, Story};
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 use table::{Table, Told};
-use trace::{Level, Recorder};
+use trace::{FrameId, Id, Level, Number, Recorder};
 
 /// Дольше исправный проигрыватель не думает, даже если видеокарту изображает занятый процессор.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// Намного дольше запаса готовых кадров и звука: такую заминку не спутать с работой занятой машины.
+pub const SLOW: Duration = Duration::from_millis(700);
 
 /// Чёрный ящик, который помнит всё, что расскажет движок. Один на программу: журнал у процесса один.
 pub fn black_box(level: Level) -> FlightRecorder {
@@ -64,7 +71,7 @@ pub fn footage(id: u64, path: PathBuf, from: f64, to: f64) -> VisualClip {
 
 /// Проигрывает монтаж до места `until` и забирает кадры, как это делает окно.
 pub fn play_until(gpu: &gpu::Gpu, montage: Timeline, until: f64) -> Player {
-    play_with(gpu, montage, until, |_| {})
+    play_with(gpu, montage, until, |_, _| {})
 }
 
 /// То же, но `meanwhile` зовут всё время игры и говорят ему место.
@@ -72,7 +79,7 @@ pub fn play_with(
     gpu: &gpu::Gpu,
     montage: Timeline,
     until: f64,
-    mut meanwhile: impl FnMut(f64),
+    mut meanwhile: impl FnMut(&Player, f64),
 ) -> Player {
     let player = player_of(&StandCard::default(), gpu.clone(), montage, Arc::new(|| {}));
     player.play(1.0);
@@ -83,7 +90,7 @@ pub fn play_with(
         assert_eq!(issues, [], "кадр обязан нарисоваться");
         assert_eq!(status.device_error, None);
         assert_ne!(status.phase, PlaybackPhase::Paused, "игра оборвалась");
-        meanwhile(status.position.as_secs_f64());
+        meanwhile(&player, status.position.as_secs_f64());
         if status.position >= seconds(until) {
             return player;
         }
@@ -159,4 +166,119 @@ pub fn plain(id: u64, from: f64, to: f64) -> VisualClip {
     plain.range = media_engine::test_support::range(from, to);
     plain.style = Arc::new(FixedStyle(VisualStyle::default(), 1.0));
     plain
+}
+
+/// Клип, у которого вид или громкость один раз считаются очень долго.
+#[derive(Debug)]
+pub struct Sleepy {
+    /// Место, с которого сон уже положен.
+    from: MediaTime,
+    has_slept: AtomicBool,
+    is_heard: bool,
+}
+
+impl Sleepy {
+    /// Долго считается вид.
+    pub fn seen(from: f64) -> Self {
+        Self::new(from, false)
+    }
+
+    /// Долго считается громкость.
+    pub fn heard(from: f64) -> Self {
+        Self::new(from, true)
+    }
+
+    fn new(from: f64, is_heard: bool) -> Self {
+        Self {
+            from: seconds(from),
+            has_slept: AtomicBool::new(false),
+            is_heard,
+        }
+    }
+
+    fn pass(&self, at: MediaTime) {
+        if at >= self.from && !self.has_slept.swap(true, Ordering::Relaxed) {
+            thread::sleep(SLOW);
+        }
+    }
+}
+
+impl StyleSource for Sleepy {
+    fn visual_at(&self, at: Moment<'_>) -> VisualStyle {
+        if !self.is_heard {
+            self.pass(at.at);
+        }
+        VisualStyle::default()
+    }
+
+    fn gain_at(&self, at: MediaTime) -> f32 {
+        if self.is_heard {
+            self.pass(at);
+        }
+        1.0
+    }
+}
+
+pub fn named<'a>(story: &'a Story, name: &'a str) -> impl Iterator<Item = &'a Entry> {
+    story
+        .entries()
+        .iter()
+        .filter(move |entry| entry.name() == name)
+}
+
+pub fn whole(entry: &Entry, name: &str) -> i64 {
+    match entry.value(name).unwrap().number {
+        Number::Whole(number) => number,
+        Number::Real(_) => panic!("здесь только целые"),
+    }
+}
+
+pub fn frame_of(entry: &Entry) -> FrameId {
+    let frame = entry.subjects().find_map(|id| match id {
+        Id::Frame(frame) => Some(frame),
+        _ => None,
+    });
+    frame.unwrap()
+}
+
+/// Первый в ответе — эта стадия, и заняла она большую часть заминки.
+#[track_caller]
+pub fn assert_guilty<'a>(explanation: &'a Explanation, stage: &str) -> &'a Entry {
+    let words = describe(explanation);
+    assert!(
+        explanation.is_certain(),
+        "ответ обязан быть уверенным\n{words}"
+    );
+    let first = &explanation.delays[0];
+    assert_eq!(first.entry.name(), stage, "\n{words}");
+    assert!(first.own_ns * 2 > SLOW.as_nanos() as u64, "\n{words}");
+    first.entry
+}
+
+/// Проигрывает сцену и отдаёт то, что о ней рассказал чёрный ящик.
+pub struct Scene<'a> {
+    flight: &'a FlightRecorder,
+    began: Instant,
+}
+
+impl<'a> Scene<'a> {
+    pub fn begin(flight: &'a FlightRecorder) -> Self {
+        let began = Instant::now();
+        // Рассказ отсчитывают от вопроса, а не от начала: первые записи не должны оказаться на самом краю.
+        thread::sleep(Duration::from_millis(100));
+        Self { flight, began }
+    }
+
+    /// Рассказ обо всём, что было до сих пор.
+    pub fn so_far(&self) -> Story {
+        let story = self.flight.remembered(self.began.elapsed()).unwrap();
+        check_against_the_document(&story);
+        story
+    }
+
+    /// Проигрыватель закрывают раньше: его потоки договаривают.
+    pub fn story(self, player: Player) -> Story {
+        drop(player);
+        self.so_far()
+    }
 }

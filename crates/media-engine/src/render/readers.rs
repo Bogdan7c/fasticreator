@@ -210,7 +210,7 @@ impl FrameRenderer {
                 || open.reader.direction() != reading.direction()
                 || (reading.blended && !open.blended)
         }) {
-            let part = Part::start(&journal::OPEN, frame, clip);
+            let part = Part::of_clip(&journal::OPEN, frame, clip);
             let reader = reading.open(file)?;
             drop(part);
             let open = OpenReader::new(file.to_owned(), reader, reading);
@@ -230,7 +230,7 @@ impl FrameRenderer {
             return Ok(Some((kept.picture.clone(), kept.decode_path)));
         }
         let presentation = open.reader.presentation();
-        let part = Part::start(&journal::READ, frame, clip);
+        let part = Part::of_clip(&journal::READ, frame, clip);
         let Some(decoded) = open.reader.frame_at(at)? else {
             return Ok(None);
         };
@@ -247,7 +247,7 @@ impl FrameRenderer {
             return Ok(Some((kept.picture.clone(), kept.decode_path)));
         }
         self.pictures_seen.miss();
-        let part = Part::start(&journal::IMPORT, frame, clip);
+        let part = Part::of_clip(&journal::IMPORT, frame, clip);
         let kept = KeptPicture {
             serial,
             from: decoded.from,

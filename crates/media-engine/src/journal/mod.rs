@@ -10,15 +10,17 @@ mod cache;
 mod export;
 mod files;
 mod frames;
+mod part;
 mod sound;
 
 pub(crate) use cache::{Cache, Lookups};
-pub(crate) use export::{ExportStory, part as export_part};
-pub(crate) use files::{Opening, Part, on_processor};
+pub(crate) use export::ExportStory;
+pub(crate) use files::{Opening, on_processor};
 pub(crate) use frames::{
-    FrameWatch, failed, handed, laying, ordered, planned, preparing, skipped, skipped_by_window,
-    unused,
+    FrameWatch, Skip, WhySkipped, drifted, failed, handed, laying, ordered, planned, preparing,
+    skipped, unused, window_away,
 };
+pub(crate) use part::Part;
 pub(crate) use sound::{
     BlockStory, CurrentWork, SoundWatch, WhyLost, card_lost, card_opened, card_returned,
 };
@@ -30,16 +32,18 @@ pub use export::{
 };
 pub use files::{IMPORT, ON_PROCESSOR, OPEN, OPEN_AHEAD, READ, WAIT_OPEN};
 pub use frames::{
-    DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PLAN, PREPARE, READY, READY_FRAMES, SKIPPED, UNUSED,
+    DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PICTURE_AWAY, PLAN, PREPARE, READY, READY_FRAMES,
+    SKIPPED, UNUSED, WINDOW_AWAY,
 };
 pub use sound::{
     BLOCK, CARD_LOST, CARD_OPENED, CARD_REROUTED, CARD_RETURNED, CLOCK_JUMPED, REALTIME_DENIED,
-    SOUND_CLIP, SOUND_LATE, STARVED, XRUN,
+    SOUND_AWAY, SOUND_CLIP, SOUND_LATE, STARVED, XRUN,
 };
 
 use crate::error::EngineError;
 use frames::signed;
-use trace::{Label, Subsystem, Value};
+use std::time::Instant;
+use trace::{JobId, Label, Subsystem, Value};
 
 /// Роли потоков движка: под этими именами их записи видны в журнале.
 pub(crate) static PICTURE_THREAD: Label =
@@ -63,6 +67,8 @@ pub fn declare() {
         &HANDED,
         &UNUSED,
         &READY_FRAMES,
+        &WINDOW_AWAY,
+        &PICTURE_AWAY,
         &DRIFT,
         &OPEN,
         &OPEN_AHEAD,
@@ -74,6 +80,7 @@ pub fn declare() {
         &BLOCK,
         &SOUND_CLIP,
         &SOUND_LATE,
+        &SOUND_AWAY,
         &STARVED,
         &XRUN,
         &CARD_OPENED,
@@ -90,6 +97,16 @@ pub fn declare() {
         &ENCODE,
         &EXPORT_SOUND,
     ]);
+}
+
+/// Отрезок, о котором узнали, когда он уже кончился: кого-то не было на месте. Отвечает номером, и на него ссылаются те,
+/// кому это помешало. `None` — длительностей не пишут.
+fn absence(label: &'static Label, from: Instant, until: Instant) -> Option<JobId> {
+    trace::is_recorded(label).then(|| {
+        let absence = JobId::fresh();
+        trace::event(label).about(absence).span(from, until);
+        absence
+    })
 }
 
 fn number(count: usize) -> Value {

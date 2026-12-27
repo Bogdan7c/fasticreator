@@ -7,78 +7,28 @@ use common::*;
 use gpu::{ComputePipeline, ComputeSpec, Dispatch, Gpu, Purpose, TimingFeed};
 use media_engine::{
     effect_cost::EffectCost,
-    playback::{Player, Programme},
+    playback::{Programme, stand::take_a_frame_and_hold},
     render::{FrameRenderer, RenderPace},
     test_support::*,
     time::MediaTime,
     timeline::*,
 };
-use recorder::{Entry, Explanation, FlightRecorder, Story};
+use recorder::{Entry, FlightRecorder, Story};
 use std::{
-    fs::{File, OpenOptions},
-    io::{Read, Write},
+    fs::OpenOptions,
+    io::Write,
     path::PathBuf,
     process::Command,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
-use trace::{FrameId, Id, Level, Number, OperationId, PlanTrace, RevisionId};
+use trace::{FrameId, Id, Level, OperationId, PlanTrace, RevisionId};
 
-/// Намного дольше запаса готовых кадров и звука: такую заминку не спутать с работой занятой машины.
-const SLOW: Duration = Duration::from_millis(700);
 /// Место монтажа, где стадия замедлена: проигрыватель к нему уже разогнался.
 const FAULT_AT: f64 = 1.0;
 /// Дальше стадия давно закончилась, и о ней успели рассказать.
 const UNTIL: f64 = 2.8;
-
-/// Проигрывает сцену и отдаёт то, что о ней рассказал чёрный ящик.
-struct Scene<'a> {
-    flight: &'a FlightRecorder,
-    began: Instant,
-}
-
-impl<'a> Scene<'a> {
-    fn begin(flight: &'a FlightRecorder) -> Self {
-        let began = Instant::now();
-        // Рассказ отсчитывают от вопроса, а не от начала: первые записи не должны оказаться на самом краю.
-        thread::sleep(Duration::from_millis(100));
-        Self { flight, began }
-    }
-
-    /// Проигрыватель закрывают раньше: его потоки договаривают.
-    fn story(self, player: Player) -> Story {
-        drop(player);
-        let story = self.flight.remembered(self.began.elapsed()).unwrap();
-        check_against_the_document(&story);
-        story
-    }
-}
-
-fn named<'a>(story: &'a Story, name: &'a str) -> impl Iterator<Item = &'a Entry> {
-    story
-        .entries()
-        .iter()
-        .filter(move |entry| entry.name() == name)
-}
-
-fn whole(entry: &Entry, name: &str) -> i64 {
-    match entry.value(name).unwrap().number {
-        Number::Whole(number) => number,
-        Number::Real(_) => panic!("здесь только целые"),
-    }
-}
-
-fn frame_of(entry: &Entry) -> FrameId {
-    let frame = entry.subjects().find_map(|id| match id {
-        Id::Frame(frame) => Some(frame),
-        _ => None,
-    });
-    frame.unwrap()
-}
 
 /// Кадр, который опоздал сильнее всех, и на сколько.
 fn latest_frame(story: &Story) -> (FrameId, Duration) {
@@ -90,53 +40,51 @@ fn latest_frame(story: &Story) -> (FrameId, Duration) {
     )
 }
 
-/// Первый в ответе — эта стадия, и заняла она большую часть заминки.
-#[track_caller]
-fn assert_guilty<'a>(explanation: &'a Explanation, stage: &str) -> &'a Entry {
-    let words = describe(explanation);
-    assert!(
-        explanation.is_certain(),
-        "ответ обязан быть уверенным\n{words}"
-    );
-    let first = &explanation.delays[0];
-    assert_eq!(first.entry.name(), stage, "\n{words}");
-    assert!(first.own_ns * 2 > SLOW.as_nanos() as u64, "\n{words}");
-    first.entry
-}
-
 /// Проверки идут подряд: журнал у них общий, а видеокарту чужая сцена заняла бы.
 #[test]
 fn the_records_name_the_stage_that_was_slow() {
     let flight = black_box(Level::Telemetry);
     let gpu = gpu();
     a_slow_file(&flight, &gpu);
+    a_slow_opening(&flight, &gpu);
     a_slow_shader(&flight, &gpu);
     a_busy_queue(&flight, &gpu);
     a_slow_processor(&flight, &gpu);
+    a_frozen_window(&flight, &gpu);
     a_slow_sound(&flight, &gpu);
+    stuck_threads(&flight, &gpu);
     the_command_is_reachable_from_the_frame(&flight, &gpu);
+}
+
+/// Труба на месте файла: читатель получает ровно то, что в неё уже положили.
+fn pipe(name: &str) -> PathBuf {
+    let pipe = std::env::temp_dir().join(format!("fasticreator-{name}-{}.nut", std::process::id()));
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    pipe
+}
+
+/// Кладёт видео в трубу по частям. Перед каждой, кроме первой, зовёт `pause`. Проигрыватель закрывает файл, не дочитав:
+/// остаток ему не нужен.
+fn pour(pipe: PathBuf, parts: [&[u8]; 2], pause: impl FnOnce()) {
+    let mut pipe = OpenOptions::new().write(true).open(pipe).unwrap();
+    pipe.write_all(parts[0]).unwrap();
+    pause();
+    let _ = pipe.write_all(parts[1]);
 }
 
 /// Файл, который посреди чтения замолкает: так ведёт себя уснувший диск или сеть.
 fn stalling_file() -> (PathBuf, thread::JoinHandle<()>) {
-    let whole = raw_pictures();
-    let pipe = std::env::temp_dir().join(format!("fasticreator-story-{}.nut", std::process::id()));
-    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
-    assert!(made.success());
-    let path = pipe.clone();
+    let file = pipe("story");
+    let path = file.clone();
     let writer = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        File::open(whole).unwrap().read_to_end(&mut bytes).unwrap();
+        let bytes = std::fs::read(raw_pictures()).unwrap();
         // Кадры одинаковой длины: место в файле — это место в монтаже.
         let stall = (bytes.len() as f64 * FAULT_AT / RAW_SECONDS) as usize;
-        let mut pipe = OpenOptions::new().write(true).open(path).unwrap();
         let (before, after) = bytes.split_at(stall);
-        pipe.write_all(before).unwrap();
-        thread::sleep(SLOW);
-        // Проигрыватель закрывает файл, не дочитав: остаток ему не нужен.
-        let _ = pipe.write_all(after);
+        pour(path, [before, after], || thread::sleep(SLOW));
     });
-    (pipe, writer)
+    (file, writer)
 }
 
 fn a_slow_file(flight: &FlightRecorder, gpu: &Gpu) {
@@ -154,6 +102,44 @@ fn a_slow_file(flight: &FlightRecorder, gpu: &Gpu) {
     // Кадр без подробностей: какой он и что процессор читал его сам, видно и на уровне событий.
     let fallback = named(&story, "decoding.on_processor").next().unwrap();
     assert_eq!(whole(fallback, "clip"), 7);
+}
+
+/// Файл следующего клипа открывают впрок, но до самой склейки он не отвечает. Кадр ждёт его, и виновато открытие, а не
+/// ожидание и не чтение.
+fn a_slow_opening(flight: &FlightRecorder, gpu: &Gpu) {
+    let file = pipe("opening");
+    let path = file.clone();
+    let (reached, is_reached) = mpsc::channel();
+    let writer = thread::spawn(move || {
+        let bytes = std::fs::read(raw_pictures()).unwrap();
+        pour(path, [&[], &bytes], || {
+            is_reached.recv().unwrap();
+            thread::sleep(SLOW);
+        });
+    });
+    let mut late = footage(7, file.clone(), 0.0, RAW_SECONDS);
+    late.range = range(FAULT_AT, RAW_SECONDS);
+    let scene = Scene::begin(flight);
+    let montage = montage(vec![plain(1, 0.0, FAULT_AT), late]);
+    let player = play_with(gpu, montage, UNTIL, |_, at| {
+        if at >= FAULT_AT {
+            // Второй раз слушать уже некому.
+            let _ = reached.send(());
+        }
+    });
+    let story = scene.story(player);
+    writer.join().unwrap();
+    std::fs::remove_file(file).unwrap();
+    let (frame, late_by) = latest_frame(&story);
+    assert!(late_by * 2 > SLOW, "{late_by:?}");
+    let guilty = story.explain(frame);
+    let opened = assert_guilty(&guilty, "decoding.open_ahead");
+    assert_eq!(whole(opened, "clip"), 7);
+    let mut waits = guilty.delays.iter();
+    let waited = waits.find(|delay| delay.entry.name() == "decoding.wait_open");
+    let waited = waited.expect("кадр стоял и ждал файла");
+    assert_eq!(whole(waited.entry, "clip"), 7);
+    assert!(waited.length_ns * 2 > SLOW.as_nanos() as u64);
 }
 
 /// Эффект из одного долгого прохода. Больше этого числа оборотов на точку рендер не даёт никому, поэтому тяжелее он
@@ -313,7 +299,7 @@ fn a_busy_queue(flight: &FlightRecorder, gpu: &Gpu) {
         let montage = montage(vec![plain(1, 0.0, 6.0)]);
         let mut sent = None;
         let scene = Scene::begin(flight);
-        let player = play_with(gpu, montage, UNTIL, |at| {
+        let player = play_with(gpu, montage, UNTIL, |_, at| {
             if at >= FAULT_AT && sent.is_none() {
                 sent = Some(stranger.work(rounds, label));
             }
@@ -330,50 +316,9 @@ fn a_busy_queue(flight: &FlightRecorder, gpu: &Gpu) {
     }
 }
 
-/// Клип, у которого вид или громкость один раз считаются очень долго.
-#[derive(Debug)]
-struct Sleepy {
-    /// Место, с которого сон уже положен.
-    from: MediaTime,
-    has_slept: AtomicBool,
-    is_heard: bool,
-}
-
-impl Sleepy {
-    fn new(is_heard: bool) -> Self {
-        Self {
-            from: seconds(FAULT_AT),
-            has_slept: AtomicBool::new(false),
-            is_heard,
-        }
-    }
-
-    fn pass(&self, at: MediaTime) {
-        if at >= self.from && !self.has_slept.swap(true, Ordering::Relaxed) {
-            thread::sleep(SLOW);
-        }
-    }
-}
-
-impl StyleSource for Sleepy {
-    fn visual_at(&self, at: Moment<'_>) -> VisualStyle {
-        if !self.is_heard {
-            self.pass(at.at);
-        }
-        VisualStyle::default()
-    }
-
-    fn gain_at(&self, at: MediaTime) -> f32 {
-        if self.is_heard {
-            self.pass(at);
-        }
-        1.0
-    }
-}
-
 fn a_slow_processor(flight: &FlightRecorder, gpu: &Gpu) {
     let mut sleepy = plain(1, 0.0, 6.0);
-    sleepy.style = Arc::new(Sleepy::new(false));
+    sleepy.style = Arc::new(Sleepy::seen(FAULT_AT));
     let scene = Scene::begin(flight);
     let player = play_until(gpu, montage(vec![sleepy]), UNTIL);
     let story = scene.story(player);
@@ -386,13 +331,64 @@ fn a_slow_processor(flight: &FlightRecorder, gpu: &Gpu) {
     assert!(whole(skipped.unwrap(), "frames") > 5);
 }
 
+/// Рисовать успевают, а окно посреди игры перестаёт приходить за кадрами. Пропажу нельзя свалить ни на видеокарту, ни на
+/// кадр, который рисовали последним.
+fn a_frozen_window(flight: &FlightRecorder, gpu: &Gpu) {
+    let mut frozen = None;
+    let scene = Scene::begin(flight);
+    let montage = montage(vec![plain(1, 0.0, 6.0)]);
+    let player = play_with(gpu, montage, UNTIL, |_, at| {
+        if at >= FAULT_AT && frozen.is_none() {
+            let began = Instant::now();
+            thread::sleep(SLOW);
+            frozen = Some(began.elapsed());
+        }
+    });
+    let story = scene.story(player);
+    let absence = named(&story, "playback.window_away").max_by_key(|entry| {
+        let explanation = story.explain(entry.id);
+        explanation.delays.first().map(|delay| delay.length_ns)
+    });
+    let absence = absence
+        .expect("окно не приходило")
+        .subjects()
+        .next()
+        .unwrap();
+    let skipped = named(&story, "playback.frame.skipped");
+    let skipped: Vec<&Entry> = skipped
+        .filter(|entry| entry.causes().eq([absence]))
+        .collect();
+    let lost = |why: i64| -> i64 {
+        let mine = skipped.iter().filter(|entry| whole(entry, "why") == why);
+        mine.map(|entry| whole(entry, "frames")).sum()
+    };
+    // Впрок лежали три кадра: два из них пропали уже готовыми, третий окно забрало, а остальных не рисовали вовсе.
+    assert_eq!(lost(2), 2);
+    let passed = (frozen.unwrap().as_secs_f64() * 30.0).round() as i64;
+    assert!(
+        (lost(3) - (passed - 3)).abs() <= 2,
+        "{} из {passed}",
+        lost(3)
+    );
+    for entry in skipped {
+        assert_guilty(&story.explain(entry.id), "playback.window_away");
+    }
+    // Кадр, который окно всё-таки забрало, опоздал по той же причине, и о рассинхроне сказано с тем же числом.
+    let handed = named(&story, "playback.frame.handed").filter(|one| one.value("behind").is_some());
+    let last = handed.max_by_key(|entry| whole(entry, "behind")).unwrap();
+    let frame = frame_of(last);
+    assert_guilty(&story.explain(frame), "playback.window_away");
+    let drift = named(&story, "synchronization.drift").find(|entry| entry.is_about(frame));
+    assert_eq!(whole(drift.unwrap(), "by"), whole(last, "behind"));
+}
+
 fn a_slow_sound(flight: &FlightRecorder, gpu: &Gpu) {
     let tone = media(
         "story-tone.wav",
         "-f lavfi -i sine=f=300:r=48000:d=6 -ac 2 -c:a pcm_s16le",
     );
     let mut sleepy = audio_clip(9, tone.clone(), 0.0, 6.0, 0.0);
-    sleepy.style = Arc::new(Sleepy::new(true));
+    sleepy.style = Arc::new(Sleepy::heard(FAULT_AT));
     let mut inner = montage(Vec::new());
     inner.audio_clips = vec![sleepy];
     // Медленный клип лежит внутри составного: виноват он, а не обёртка.
@@ -411,6 +407,43 @@ fn a_slow_sound(flight: &FlightRecorder, gpu: &Gpu) {
     // Тишина длилась почти всю заминку: запаса карты хватило на её начало.
     assert!(whole(starved, "frames") > 48_000 / 5);
     assert!(named(&story, "sound.late").next().is_some());
+}
+
+/// Рисуют и сводят мгновенно, но потоки не пускают к работе. Кадры пропали не из-за нарисованного последним, а карта
+/// молчит не из-за куска, который сделали первым после этого.
+fn stuck_threads(flight: &FlightRecorder, gpu: &Gpu) {
+    let tone = media(
+        "story-tone.wav",
+        "-f lavfi -i sine=f=300:r=48000:d=6 -ac 2 -c:a pcm_s16le",
+    );
+    let mut montage = montage(vec![plain(1, 0.0, 6.0)]);
+    montage.audio_clips = vec![audio_clip(9, tone, 0.0, 6.0, 0.0)];
+    let mut has_held = false;
+    let scene = Scene::begin(flight);
+    let player = play_with(gpu, montage, UNTIL, |player, at| {
+        if at >= FAULT_AT && !has_held {
+            has_held = true;
+            take_a_frame_and_hold(player, SLOW);
+        }
+    });
+    let story = scene.story(player);
+    let starved = named(&story, "sound.starved").max_by_key(|entry| whole(entry, "frames"));
+    let starved = starved.expect("карта обязана остаться без звука");
+    assert!(whole(starved, "frames") > 48_000 / 5);
+    assert_guilty(&story.explain(starved.id), "sound.thread_away");
+    let lost = named(&story, "playback.frame.skipped").filter(|entry| whole(entry, "why") == 4);
+    let lost = lost.max_by_key(|entry| whole(entry, "frames"));
+    let lost = lost.expect("поток картинки стоял");
+    assert!(whole(lost, "frames") > 5);
+    assert_guilty(&story.explain(lost.id), "playback.thread_away");
+    // Часы отступают вместе со звуком ровно на столько, сколько он молчал.
+    let jumped = named(&story, "synchronization.clock_jumped").next();
+    let back = Duration::from_nanos(whole(jumped.unwrap(), "by") as u64);
+    let silence = Duration::from_secs_f64(whole(starved, "frames") as f64 / 48_000.0);
+    assert!(
+        back.abs_diff(silence) < Duration::from_millis(100),
+        "{back:?} и {silence:?}"
+    );
 }
 
 /// Программа положила рядом с монтажом номер команды и версию документа, и от кадра до них доходят по причинам. Пока

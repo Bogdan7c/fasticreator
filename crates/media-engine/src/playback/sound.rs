@@ -194,6 +194,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         let device = self.device.as_mut();
         let failure = device.and_then(|device| device.failure(Instant::now()));
         if self.ready_start != order.start {
+            self.watch.look_after_rest(self.speakers.report());
             if let Some(loss) = failure {
                 // Карта умерла до пуска. Если новая откроется, жаловаться не на что.
                 journal::card_lost(loss.kind());
@@ -342,9 +343,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             for sample in &self.block {
                 let _ = device.producer.push(*sample);
             }
-            // Карта ждала этот кусок: что она за это время недополучила, случилось из-за него.
-            let during = done.and_then(|done| done.number);
-            self.watch.look(self.speakers.report(), during);
+            self.watch.look(self.speakers.report(), done);
             let filled = capacity - device.producer.slots();
             let prefilled = filled as f64 / CHANNELS as f64 >= sample_rate * PREFILL_SECONDS;
             let mut session = self.shared.lock();
@@ -369,7 +368,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         Ok(())
     }
 
-    /// Записывает, что карта успела насчитать, пока кусков не готовили: виноватого среди них нет.
+    /// Записывает, что карта успела насчитать с последнего куска.
     fn tell_what_the_card_did(&mut self) {
         self.watch.look(self.speakers.report(), None);
         if let Some(device) = &self.device {

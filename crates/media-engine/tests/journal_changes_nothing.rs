@@ -7,12 +7,13 @@ use common::{footage, montage, plain, raw_pictures};
 use gpu::Gpu;
 use media_engine::{
     audio::{AudioMixer, GraphSettings, SoundWorkshop, TrackGraph, Urgency},
+    journal,
     render::{FrameRenderer, RenderPace},
     test_support::*,
     timeline::*,
 };
 use sound::{Graph, Id, Link, NodeKey, Origin, Passage, Score, built_in_node};
-use std::{num::NonZeroUsize, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, num::NonZeroUsize, sync::Arc, time::Duration};
 use trace::{FrameTrace, Level, Limits, PlanId, Recorder, Subsystem};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -131,6 +132,13 @@ fn frames_and_sound_are_the_same_to_the_bit_at_every_level() {
         assert_eq!(written > 0, level > Level::Off, "{level:?}: {written}");
     }
     let told = recorder.last(Duration::from_secs(600));
+    // Подробности внутри кадра называют оба клипа сцены.
+    let laid = told.records().filter(|record| record.is(&journal::LAY));
+    let laid: BTreeSet<String> = laid
+        .filter_map(|record| record.value("clip"))
+        .map(|clip| format!("{:?}", clip.number))
+        .collect();
+    assert_eq!(laid, ["Whole(1)", "Whole(2)"].map(str::to_owned).into());
     for subsystem in [Subsystem::Card, Subsystem::Decoding, Subsystem::Sound] {
         let mut records = told.records();
         assert!(
