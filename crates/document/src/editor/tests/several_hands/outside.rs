@@ -417,4 +417,12 @@ fn a_standpoint_counts_new_things_from_one_place() {
     assert_eq!(ready.document().unconfirmed_numbers(), first..first + 1);
     let taken = document.enter(|editor| editor.release(ready, &by(ANN)).is_err());
     assert!(taken, "номер за это время достался другому");
+
+    // То же у пакета, который собирают прямо над снимком: шаблон графики перенумеровывают ещё до его первой команды.
+    let snapshot = document.enter(|editor| editor.confirmed_document().clone());
+    let knowledge = Knowledge::default();
+    let mut batch = Batch::over(&snapshot, Place::MAIN, Basis::Final(&knowledge)).unwrap();
+    let first = batch.document().unwrap().free_number();
+    document.send(BOB, &marker(3.0));
+    assert_eq!(batch.document().unwrap().free_number(), first);
 }

@@ -378,7 +378,6 @@ impl Inside {
             first,
         };
         self.in_file = self.editor.document_in_file().map(|_| first);
-        self.hands.clear();
         self.awaited.clear();
         self.writing.clear();
         self.told_unsaved = None;
