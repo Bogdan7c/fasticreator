@@ -3,7 +3,9 @@ use super::*;
 use crate::{Acted, Asked, reasons};
 use document::editor::{CommandError, EditorCommand, HistoryOutcome, SaveTarget};
 use document::model::project::LinkPolicy;
-use protocol::{Action, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Value};
+use protocol::{
+    Action, Capability, CapabilityKind, ClientId, HistoryEffect, Refusal, RefusalCode, Value,
+};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::atomic::AtomicU32,
@@ -162,6 +164,34 @@ fn a_crash_under_the_lock_keeps_the_document() {
     table.host.tick();
     let rest = table.session.within(|inside, _| inside.editor.next_chore());
     assert!(rest.is_none(), "общие дела снова делают: {rest:?}");
+}
+
+/// Кадр не отдать: рендер упал. Клиент получает отказ, а аренды нет.
+#[test]
+fn a_crashed_supply_lends_nothing() {
+    struct NoFrame;
+    impl Resources for NoFrame {
+        fn supply(&self, _: ClientId, _: &str, _: &Value, _: &Place) -> Result<Supply, Refusal> {
+            panic!("рендер упал");
+        }
+    }
+    let limits = HistoryLimits::default();
+    let table = Table::on(FixtureId::MixedMedia, limits, |ports| Ports {
+        resources: Arc::new(NoFrame),
+        ..ports
+    });
+    let guest = table.join("guest");
+    let frame = Request::Acquire {
+        resource: "frame".to_owned(),
+        input: Value::Null,
+        place: Place::root(MAIN),
+    };
+    let refusal = refusal(table.ask(guest, frame));
+    assert_eq!(reason(&refusal), reasons::CRASHED);
+    let ServerMessage::Situation { situation, .. } = table.ask(guest, Request::Situation) else {
+        panic!("сессия жива");
+    };
+    assert!(situation.leases.is_empty());
 }
 
 /// Список действий не собрать: программа падает. Язык правок от этого никуда не делся.

@@ -101,6 +101,10 @@ fn hub_limits() -> HubLimits {
 
 impl Table {
     fn new(fixture: FixtureId, history: HistoryLimits, actions: Arc<dyn Actions>) -> Self {
+        Self::on(fixture, history, |ports| Ports { actions, ..ports })
+    }
+
+    fn on(fixture: FixtureId, history: HistoryLimits, ports: impl FnOnce(Ports) -> Ports) -> Self {
         let settings = Settings {
             hub: hub_limits(),
             session: SessionLimits {
@@ -114,13 +118,13 @@ impl Table {
             },
             history,
         };
-        let ports = Ports {
+        let ports = ports(Ports {
             clock: Arc::new(Ticking::default()),
             files: Arc::new(DiskFiles),
             identities: Arc::new(Counted::default()),
-            actions,
+            actions: Arc::new(NothingHere),
             resources: Arc::new(NothingHere),
-        };
+        });
         let opened = opened(fixture);
         let name = SessionId::new("run").unwrap();
         let host = Host::open_session(name, opened, settings, ports).unwrap();

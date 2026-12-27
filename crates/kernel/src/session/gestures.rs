@@ -336,7 +336,9 @@ impl Session {
     }
 
     pub(super) fn show_gesture(&self, link: Link, show: &Show<'_>) -> Result<Preview, Refusal> {
-        let needs = self.needs_of_commands(show.commands)?;
+        let mut needs = self.needs_of_commands(show.commands)?;
+        // Право на саму правку клиент получил, когда нажал: из-за каждой пробы владельца заново не спрашивают.
+        needs.retain(|need| *need != edit_right());
         let (attempts, repeated) = self.within(|inside, now| {
             inside.check_sound()?;
             let (author, hand) = inside.hand_of(link, show.gesture)?;
@@ -431,7 +433,8 @@ impl Session {
         Err(Halt::Refused(moves_on(begun.attempts)))
     }
 
-    /// Права на всё, что в жесте. Пробы их не тратили, поэтому спрашивают их сейчас.
+    /// Права на всё, что в жесте. Право на саму правку клиент получил, когда его начинал, а чего требуют команды, пробы только
+    /// примеряли: это спрашивают сейчас.
     fn permit_commit(
         &self,
         commit: &Commit<'_>,
@@ -443,11 +446,16 @@ impl Session {
                 Name::Given(id, _) => id.clone(),
                 Name::Unnamed => inside.name_an_operation()?,
             };
+            let held = inside.hub.permit_of_gesture(commit.link, commit.gesture);
+            let held = held.cloned();
             let needs = needs.into_iter();
+            let needs = needs.filter(|need| held.is_none() || *need != edit_right());
             let needs = needs.map(|need| need.for_operation(operation.clone()));
             let needs: Vec<Need> = needs.collect();
             let permits = inside.hub.authorize_all(commit.link, &needs, now);
-            Ok((operation, permits.map_err(Halt::Told)?))
+            let mut permits = permits.map_err(Halt::Told)?;
+            permits.extend(held);
+            Ok((operation, permits))
         })
     }
 

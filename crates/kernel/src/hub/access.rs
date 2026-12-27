@@ -182,6 +182,12 @@ impl Hub {
         })
     }
 
+    /// Разрешение, по которому жест начали. Владельца о жесте спрашивают один раз, и подтверждают его по тому же ответу.
+    pub fn permit_of_gesture(&self, link: Link, gesture: GestureId) -> Option<&Permit> {
+        let client = self.clients.here(link).ok()?;
+        client.gestures.get(&gesture)
+    }
+
     /// Клиент начал жест. Саму пробу хранит сессия, ядро помнит, чья она и по какому праву.
     pub fn begin_gesture(
         &mut self,
