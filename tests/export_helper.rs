@@ -5,6 +5,8 @@
 //! `cargo test -p fasticreator --test export_helper -- --ignored --exact <имя>`.
 #![cfg(target_os = "linux")]
 
+mod own_home;
+
 use media_engine::{
     denoise::NoiseLook,
     detail::DetailLook,
@@ -37,7 +39,7 @@ struct Helper {
 
 impl Helper {
     fn start(task: &str) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_fasticreator"))
+        let mut process = own_home::editor()
             .arg("--export-helper")
             // Помощнику окно не нужно, и сеанс рабочего стола он не ищет.
             .env_remove("WAYLAND_DISPLAY")
