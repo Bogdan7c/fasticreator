@@ -8,6 +8,9 @@ use std::time::Duration;
 /// между «вот из-за чего» и «ни один шаг опоздание не объясняет».
 const LEADING_SHARE: u32 = 4;
 
+/// Насколько порознь пишут об одной заминке. Не настройка: столько занимает догоняющая отправка после неё.
+const BESIDE: Duration = Duration::from_millis(250);
+
 /// Одна строка списка «что пошло не так».
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Incident {
@@ -181,6 +184,16 @@ impl Told {
             "card.refused" => told.happening = Happening::CardRefused,
             _ => {}
         }
+        if matches!(told.cause, Cause::NoSingleStep | Cause::NeedsTimings)
+            && let Some(stumble) = same_hitch(story, entry)
+        {
+            let by = length(stumble, "by");
+            let cause = cause_of_stumble(story, stumble, by);
+            if matches!(cause, Cause::Step { .. }) {
+                told.happening = Happening::Stumble { by };
+                told.cause = cause;
+            }
+        }
         told
     }
 }
@@ -191,6 +204,18 @@ fn length(entry: &Entry, name: &str) -> Option<Duration> {
         trace::Number::Whole(nanoseconds) => Some(Duration::from_nanos(nanoseconds.unsigned_abs())),
         trace::Number::Real(_) => None,
     }
+}
+
+/// Заминка, частью которой был этот кадр. Об одной заморозке пишут и видеокарта, и проигрыватель, а закрепляет фрагмент
+/// тот, кто успел раньше: знает причину чаще второй.
+fn same_hitch<'a>(story: &'a Story, entry: &Entry) -> Option<&'a Entry> {
+    let mut entries = story.entries().iter();
+    entries.find(|stumble| {
+        let around = length(stumble, "by").unwrap_or_default() + BESIDE;
+        let apart = stumble.written.since(entry.written);
+        let apart = apart.or_else(|| entry.written.since(stumble.written));
+        stumble.name() == "playback.stumbled" && apart.is_some_and(|apart| apart <= around)
+    })
 }
 
 /// Кого не было на месте, проигрыватель уже сказал сам: числа `why` описаны в `docs/core/events.md`. Долгий кадр

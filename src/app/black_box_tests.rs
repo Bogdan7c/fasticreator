@@ -6,7 +6,7 @@ use super::{
     save_flow::SaveFlow,
 };
 use crate::{
-    black_box::{BlackBox, Cause, DiskState, Happening, Incident},
+    black_box::{BlackBox, Cause, DiskState, Happening, Incident, Step},
     config::AppConfig,
     editor::{DocumentOrigin, EditorCommand},
     engine::playback::EnginePlayback,
@@ -152,6 +152,39 @@ fn a_late_frame_is_listed_with_its_cause() {
     bench.late_frame(1);
     bench.wait_for_words("A frame came 130 ms late");
     bench.wait_for_words("eading the video file took long");
+}
+
+/// Об одной заморозке пишут двое: видеокарта — что кадр опоздал, проигрыватель — что стояла вся программа. Человеку
+/// рассказывают то, что объясняет.
+#[test]
+fn a_late_frame_inside_a_stumble_is_told_as_the_stumble() {
+    let mut bench = Bench::new(quick(|settings| {
+        // Вторая запись приходит после той, что закрепила фрагмент.
+        settings.triggers.after = Duration::from_millis(300);
+    }));
+    bench.open_page();
+    let frame = FrameId::new(7);
+    bench
+        .writer
+        .event(&engine::LATE)
+        .about(frame)
+        .value(Value::duration(LATE_BY))
+        .value(Value::duration(Duration::ZERO))
+        .send();
+    bench
+        .writer
+        .event(&engine::STUMBLED)
+        .about(frame)
+        .value(Value::duration(Duration::from_millis(350)))
+        // «Стояла вся программа»: docs/core/events.md.
+        .value(Value::code(5))
+        .send();
+    bench.wait_for_words("stumbled for 350 ms");
+    let cause = Cause::Step {
+        step: Step::EditorStood,
+        is_certain: true,
+    };
+    assert_eq!(bench.incidents()[0].cause, cause);
 }
 
 #[test]
