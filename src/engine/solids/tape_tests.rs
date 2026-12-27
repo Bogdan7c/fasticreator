@@ -89,7 +89,12 @@ fn the_next_piece_is_ready_before_it_is_needed() {
         posed.posture,
         whole.posture_at(load, seconds(2.5), None).unwrap().posture
     );
-    assert!(!is_there(2) && whole.course().next_wanted().is_none());
+    // Соседей показанного конца ещё могут возвращать, но об этом куске никто не просил.
+    let asked = whole.course().next_wanted();
+    assert!(
+        !is_there(2) && asked.is_none_or(|first| first > 3),
+        "{asked:?}"
+    );
     show(2.5);
     show(2.6);
     assert!(comes(3), "вперёд");

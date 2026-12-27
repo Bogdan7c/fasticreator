@@ -282,7 +282,7 @@ fn execute<'a>(job: &Job<'a>, unverified: &Unverified, outcome: &Mutex<Outcome<'
     let failed = failed_tests(&printed);
     // Разбирать по списку можно только программу, дошедшую до итога: иначе падение не в тесте.
     let is_complete = !failed.is_empty() && summary.contains(&format!(" {} failed", failed.len()));
-    let mut is_explained = is_complete;
+    let mut unexpected = Vec::new();
     if is_complete {
         for test in failed {
             let name = full_name(job.program, test);
@@ -291,18 +291,26 @@ fn execute<'a>(job: &Job<'a>, unverified: &Unverified, outcome: &Mutex<Outcome<'
                     outcome.forgiven.insert(name);
                 }
                 Some(_) => outcome.retries.push((job.program, test.to_owned())),
-                None => is_explained = false,
+                None => unexpected.push(name),
             }
         }
     } else {
         outcome.is_cut_short = true;
     }
-    if !is_explained {
-        println!("{printed}{}", String::from_utf8_lossy(&output.stderr));
+    if is_complete && unexpected.is_empty() {
+        return;
+    }
+    println!("{printed}{}", String::from_utf8_lossy(&output.stderr));
+    // Итог называет сам тест: в длинном журнале CI он теряется среди прощённых падений.
+    if unexpected.is_empty() {
         outcome
             .complaints
             .push(format!("{}: {}", job.name, output.status));
     }
+    let complaints = unexpected
+        .into_iter()
+        .map(|test| format!("{}: не прошёл {test}", job.name));
+    outcome.complaints.extend(complaints);
 }
 
 /// Тест «под нагрузкой» идёт один, когда остальные уже кончились, и обязан пройти.
@@ -481,10 +489,15 @@ mod running_tests {
     fn only_listed_tests_may_fail() {
         assert_eq!(verdict("clean", "", PASSES, PASSES), Ok(()));
         assert_eq!(verdict("listed", CARD, fails(&["a"]), PASSES), Ok(()));
-        assert_refused(verdict("new", "", fails(&["a"]), PASSES), "pack (fake)");
         assert_refused(
-            verdict("second", CARD, fails(&["a", "b"]), PASSES),
-            "pack (fake)",
+            verdict("new", "", fails(&["a"]), PASSES),
+            "pack (fake): не прошёл pack::a",
+        );
+        // Назван только неожиданный: прощённый сосед увёл бы искать не там.
+        let second = verdict("second", CARD, fails(&["a", "b"]), PASSES);
+        assert_eq!(
+            second,
+            Err("тесты не прошли:\npack (fake): не прошёл pack::b".to_owned())
         );
     }
 

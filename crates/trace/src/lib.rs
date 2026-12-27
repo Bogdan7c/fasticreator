@@ -40,6 +40,9 @@
 //! # }
 //! ```
 //!
+//! **Номера едут с работой.** [`FrameTrace`] кладут в задание кадра, [`PlanTrace`] — рядом с планом: любой поток
+//! знает, ради чего работает, и никого об этом не спрашивает.
+//!
 //! **Цена.** При выключенной подсистеме событие — одно чтение атомика. При включённой запись собирается на
 //! стеке и ложится в кольцо своего потока без замков, строк и выделений. Память берётся один раз, когда
 //! потоку впервые достаётся нетронутое кольцо; кому нельзя и этого, занимает [`Writer`] заранее.
@@ -60,6 +63,7 @@ mod codes;
 mod global;
 mod graph;
 mod ids;
+mod journey;
 mod label;
 mod lane;
 mod levels;
@@ -86,6 +90,7 @@ pub use ids::{
     EventId, FrameId, Id, JobId, NotAnId, OperationId, PlanId, Reference, RevisionId, SubmissionId,
     ThreadNumber, VariantId,
 };
+pub use journey::{Causes, FrameTrace, PlanTrace};
 pub use label::{Label, declare, known_labels};
 pub use levels::{Level, Subsystem};
 pub use loss::{Loss, LossReason, Lost, Whose};

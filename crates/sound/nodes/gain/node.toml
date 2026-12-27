@@ -1,0 +1,23 @@
+format_version = 1
+id = "gain"
+version = 1
+name = "Gain"
+about = "Makes the sound louder or quieter"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "frames"
+on_silence = "sleeps"
+
+[[input]]
+id = "input"
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "100% leaves the sound as it is"
+type = "float"
+unit = "percent"
+default = 100
+slider = [0, 200]
+limits = [0, 1000]

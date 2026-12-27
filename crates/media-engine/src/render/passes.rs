@@ -11,6 +11,7 @@ use gpu::{
     Image, Load, Pipeline, PipelineSpec, Purpose, Sampler, ShaderOrigin, ShaderTexts, Topology,
 };
 use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Instant};
+use trace::FrameTrace;
 
 /// Рабочий формат холста: запас точности для цветокоррекции и полупрозрачности.
 pub(super) const WORKING_FORMAT: Format = Format::Rgba16Float;
@@ -636,6 +637,12 @@ impl Passes {
 
     pub(super) fn gpu(&self) -> &Gpu {
         &self.gpu
+    }
+
+    /// Всё, что закажут у видеокарты дальше, в журнале относится к этому кадру.
+    pub(super) fn work_for(&mut self, frame: FrameTrace) {
+        self.gpu = self.gpu.working_for(frame);
+        self.programs.work_for(frame);
     }
 
     pub(super) fn may_reload(&self) -> bool {

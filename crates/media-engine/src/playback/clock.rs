@@ -4,7 +4,7 @@ use crate::time::MediaTime;
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicI64, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -23,6 +23,9 @@ pub(super) struct AudioClock {
     base: Instant,
     /// Системное время минус сыгранное картой от старта, в наносекундах.
     offset: AtomicI64,
+    /// Сколько раз часы переставляли сразу и на сколько в последний раз. Читает поток звука: карте рассказывать некогда.
+    jumps: AtomicU64,
+    last_jump: AtomicI64,
 }
 
 impl AudioClock {
@@ -30,6 +33,8 @@ impl AudioClock {
         Self {
             base: Instant::now(),
             offset: AtomicI64::new(NOT_STARTED),
+            jumps: AtomicU64::new(0),
+            last_jump: AtomicI64::new(0),
         }
     }
 
@@ -44,12 +49,34 @@ impl AudioClock {
         let measured = heard.as_nanos() as i64 - played.as_nanos() as i64;
         let known = self.offset.load(Ordering::Relaxed);
         let error = measured.saturating_sub(known);
-        let updated = if known == NOT_STARTED || error.abs() > RESYNC_NANOS {
+        let updated = if known == NOT_STARTED {
+            measured
+        } else if error.abs() > RESYNC_NANOS {
+            self.last_jump.store(error, Ordering::Relaxed);
+            self.jumps.fetch_add(1, Ordering::Release);
             measured
         } else {
             known + error / SMOOTHING
         };
         self.offset.store(updated, Ordering::Release);
+    }
+
+    /// Сколько раз часы переставили разом и на сколько наносекунд в последний раз: больше нуля — время отступило.
+    pub(super) fn jumps(&self) -> (u64, i64) {
+        let jumps = self.jumps.load(Ordering::Acquire);
+        (jumps, self.last_jump.load(Ordering::Relaxed))
+    }
+
+    /// Когда карта доиграет до `played` от старта. `None` — первый отсчёт ещё не дошёл до динамика.
+    fn reaches(&self, played: Duration) -> Option<Instant> {
+        let offset = self.offset.load(Ordering::Acquire);
+        if offset == NOT_STARTED {
+            return None;
+        }
+        let since_base = offset.checked_add(i64::try_from(played.as_nanos()).ok()?)?;
+        // Раньше самих часов карта не играла.
+        self.base
+            .checked_add(Duration::from_nanos(u64::try_from(since_base).ok()?))
     }
 
     /// Сколько прозвучало от старта. Пока первый отсчёт не дошёл до динамика — нисколько.
@@ -83,6 +110,17 @@ impl Clock {
         let (Self::Sound { from, rate, .. } | Self::System { from, rate, .. }) = self;
         let passed = self.played(now).as_secs_f64() * rate;
         from.saturating_add(MediaTime::from_secs_f64(passed))
+    }
+
+    /// Когда часы покажут `at`. `None` — этого места в игре не будет или часы ещё стоят.
+    pub(super) fn reaches(&self, at: MediaTime) -> Option<Instant> {
+        let (Self::Sound { from, rate, .. } | Self::System { from, rate, .. }) = self;
+        let passed = at.saturating_sub(*from).as_secs_f64() / rate;
+        let passed = Duration::try_from_secs_f64(passed).ok()?;
+        match self {
+            Self::Sound { clock, .. } => clock.reaches(passed),
+            Self::System { started, .. } => started.checked_add(passed),
+        }
     }
 
     /// Сколько длится игра от старта, на какой бы скорости она ни шла.
@@ -123,6 +161,22 @@ mod tests {
         };
         close(clock.position(after(220)), 5.1);
         close(backward.position(after(220)), 4.8);
+        // Мгновение кадра — обратный ход к месту: по нему видно, успел ли кадр.
+        let due = clock.reaches(MediaTime::from_secs_f64(5.1)).unwrap();
+        assert!(
+            due.saturating_duration_since(after(220)) < Duration::from_micros(1),
+            "{due:?}"
+        );
+        assert!(
+            after(220).saturating_duration_since(due) < Duration::from_micros(1),
+            "{due:?}"
+        );
+        assert_eq!(
+            clock.reaches(MediaTime::from_secs_f64(4.0)),
+            None,
+            "это место уже позади"
+        );
+        assert_eq!(audio.jumps().0, 0);
         // Карта молчала 100 мс: часы отступают вместе со звуком.
         audio.report(
             Duration::from_millis(100),
@@ -130,5 +184,6 @@ mod tests {
             Duration::from_millis(20),
         );
         close(clock.position(after(320)), 5.1);
+        assert_eq!(audio.jumps(), (1, 100_000_000));
     }
 }

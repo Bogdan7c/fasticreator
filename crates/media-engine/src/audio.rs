@@ -1,21 +1,28 @@
 //! Общий звук таймлайна. Один микшер работает и для динамиков, и для экспорта.
 use crate::{
     error::{EngineError, Result},
+    journal::CurrentWork,
     render::LayerIssue,
     time::{MediaRange, MediaTime},
-    timeline::{AudioClip, AudioFormat, AudioTrack, Timeline},
+    timeline::{AudioClip, AudioEffect, AudioFormat, AudioTrack, Timeline},
 };
 use effects::{EffectRun, Request};
 use handover::{Entry, Reach, Tail};
 use layers::{Ceiling, OpenLayer};
 use master::Master;
+use on_card::Listener;
 use open_clip::OpenClip;
 use ramp::RAMP;
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    ops::Range,
+    time::Duration,
+};
 use strip::Strip;
 
 mod card_report;
 mod effects;
+mod gathering;
 #[cfg(test)]
 pub(crate) mod golden;
 mod handover;
@@ -25,6 +32,7 @@ mod limiter;
 mod loudness;
 mod master;
 mod nested;
+mod on_card;
 mod open_clip;
 mod ramp;
 mod soft_edge;
@@ -37,6 +45,12 @@ pub(crate) use loudness::KWeighting;
 pub use loudness::LoudnessMeter;
 #[cfg(test)]
 pub(crate) use master::lookahead;
+pub(crate) use on_card::Tidiness;
+pub use on_card::{
+    FaultReason, FilePace, GraphFailure, GraphReport, GraphSettings, LatePolicy, LivePace,
+    NodeFault, NodeShelf, NodeTrial, PassRoute, PreparedGraph, SoundPlace, SoundWorkshop, Store,
+    TrackGraph, Urgency,
+};
 pub use soft_edge::SoftEdge;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
@@ -54,11 +68,17 @@ struct Scene<'a> {
     format: AudioFormat,
     /// За сколько отсчётов стихает клип, который убрали посреди звучания.
     edge: usize,
+    listener: &'a Listener,
 }
 
 impl Scene<'_> {
     fn channels(self) -> usize {
         usize::from(self.format.channels.max(1))
+    }
+
+    fn track(&self, height: usize) -> Option<&AudioTrack> {
+        let mut tracks = self.timeline.audio_tracks.iter();
+        tracks.find(|track| track.height == height)
     }
 
     fn has_clips(self, height: usize) -> bool {
@@ -106,6 +126,7 @@ pub struct AudioMixer {
     master: Master,
     faults: Faults,
     soft_edge: SoftEdge,
+    listener: Listener,
 }
 
 impl AudioMixer {
@@ -117,6 +138,25 @@ impl AudioMixer {
     /// правят, на звук не влияет.
     pub fn set_soft_edge(&mut self, edge: SoftEdge) {
         self.soft_edge = edge;
+    }
+
+    /// Ждёт ли звука человек. Пока не сказали другого, звук идёт в файл: графы считаются крупными блоками, а
+    /// опоздание видеокарты — ошибка, а не запасной путь. Менять это надо до начала звучания.
+    pub fn set_urgency(&mut self, urgency: Urgency) {
+        self.listener.urgency = urgency;
+    }
+
+    /// Проигрыватель пускается, пока ещё в тишине: первый кусок он ждёт дольше обычного. `speed` — сколько секунд
+    /// монтажа прозвучит за секунду. Прыжок сведения посреди игры пуском не считается: звук в это время идёт, и ждать
+    /// его некогда.
+    pub(crate) fn begin_playing(&mut self, speed: f64) {
+        self.listener.allowance.start(speed);
+    }
+
+    /// Сюда получатель кладёт номер работы, ради которой сводит: под ним журнал увидит клипы, чтение файлов и ожидания
+    /// видеокарты.
+    pub(crate) fn work(&self) -> CurrentWork {
+        self.listener.work.clone()
     }
 
     /// Следующий кусок начинает звучание заново: пуск, прыжок, другая скорость. От прежнего
@@ -139,17 +179,51 @@ impl AudioMixer {
         start: i64,
         target: &mut [f32],
     ) -> Vec<LayerIssue> {
+        self.sum(timeline, format, start, target);
+        let frames = target.len() / usize::from(format.channels.max(1));
+        let sounded = MediaTime::from_samples(frames as i64, format.sample_rate);
+        self.listener
+            .allowance
+            .earn(Duration::from_secs_f64(sounded.as_secs_f64()));
+        std::mem::take(&mut self.faults.fresh)
+    }
+
+    /// Сводит `places` вхолостую, чтобы лимитер и эффекты вошли в ход до следующего куска. Этого звука никто не
+    /// услышит, поэтому в индикаторы он не попадает, а время, потраченное на графы, им не окупается.
+    pub(crate) fn warm_up(
+        &mut self,
+        timeline: &Timeline,
+        format: AudioFormat,
+        places: Range<i64>,
+    ) -> Vec<LayerIssue> {
+        let frames = usize::try_from(places.end - places.start).unwrap_or(0);
+        if frames > 0 {
+            let mut unheard = vec![0.0; frames * usize::from(format.channels.max(1))];
+            self.sum(timeline, format, places.start, &mut unheard);
+            self.take_levels();
+        }
+        std::mem::take(&mut self.faults.fresh)
+    }
+
+    fn sum(&mut self, timeline: &Timeline, format: AudioFormat, start: i64, target: &mut [f32]) {
         let scene = Scene {
             timeline,
             format,
             edge: self.soft_edge.frames(format.sample_rate),
+            listener: &self.listener,
         };
         let (sound, faults) = (&mut self.sound, &mut self.faults);
         self.master
             .read(timeline.master, format, start, target, |at, portion| {
                 sound.render(scene, Ceiling::Open, at, portion, faults);
             });
-        std::mem::take(&mut self.faults.fresh)
+        self.listener.convoy.depart();
+    }
+
+    /// Звук замолчал. Отдаёт память и замеры последних блоков, которые видеокарта считала для графов: пока звук идёт, это
+    /// делает следующая отправка, а теперь её не будет. Видеокарту не ждёт.
+    pub(crate) fn tidy_up(&self) -> Tidiness {
+        self.listener.convoy.tidy_up()
     }
 
     /// Громкость всего, что сведено с прошлого вопроса.
@@ -186,7 +260,7 @@ impl Stack {
     fn start_over(&mut self) {
         self.reach = Reach::default();
         self.tails.clear();
-        self.track_effects.clear();
+        self.track_effects.values_mut().for_each(EffectRun::forget);
         self.clips.values_mut().for_each(OpenClip::start_over);
         self.strips.values_mut().for_each(Strip::start_over);
         self.layers.values_mut().for_each(OpenLayer::start_over);
@@ -277,17 +351,21 @@ impl Stack {
         let heard = self.clips.values().filter_map(|open| open.heard.as_ref());
         let heard = heard.filter(|heard| heard.until >= start);
         let leaving = heard.map(|heard| heard.clip.height);
+        // Граф с генератором звучит и там, где клипов нет.
+        let tracks = scene.timeline.audio_tracks.iter();
+        let generating = tracks.filter(|track| sounds_by_itself(track));
         let heights: BTreeSet<usize> = clips
             .chain(leaving)
             .chain(self.tails.iter().map(|tail| tail.height))
+            .chain(generating.map(|track| track.height))
             .filter(|height| *height >= floor && ceiling.covers_clip(*height))
             .collect();
         self.strips
             .retain(|height, _| heights.contains(height) || *height < floor);
         let frames = target.len() / scene.channels();
+        self.gather(scene, &heights, (start, frames), faults);
         for height in heights {
-            let mut tracks = scene.timeline.audio_tracks.iter();
-            let track = tracks.find(|track| track.height == height);
+            let track = scene.track(height);
             let strip = self.strips.entry(height).or_default();
             if strip.skips(track, start, frames) {
                 self.reach.skip_track(height);
@@ -322,6 +400,7 @@ impl Stack {
         };
         let request = Request {
             format: scene.format,
+            listener: scene.listener,
             effects: &track.effects,
             origin: MediaTime::ZERO,
             start,
@@ -335,6 +414,9 @@ impl Stack {
         });
         match heard {
             Ok(heard) => {
+                for complaint in run.take_complaints() {
+                    faults.mention(track.id, complaint);
+                }
                 self.track_effects.insert(track.id, run);
                 sound.copy_from_slice(&heard.processed);
                 // Пустое место дорожки тоже читается: у эффектов бывает хвост.
@@ -391,7 +473,7 @@ impl Stack {
             if let Err(error) = self.add_clip(scene, clip, first, entry, block) {
                 faults.record(clip.id, error);
             }
-            let open = self.clips.get(&clip.id);
+            let open = self.clips.get_mut(&clip.id);
             for error in open.map(OpenClip::take_inner_errors).unwrap_or_default() {
                 faults.mention(clip.id, error);
             }
@@ -436,9 +518,10 @@ impl Stack {
         entry: Entry,
         block: &mut [f32],
     ) -> Result<()> {
+        let _story = scene.listener.work.enter_clip(clip.id);
         let format = scene.format;
         let clip_sample = at - scene.samples(clip.range).0;
-        let open = self.open_clip(format, clip)?;
+        let open = self.open_clip(scene, clip)?;
         let arrived = open.enter(entry, at);
         let samples = open.read(clip, clip_sample, block.len())?;
         let channels = scene.channels();
@@ -489,10 +572,11 @@ impl Stack {
     }
 
     /// Открытый файл клипа. Место чтения выбирает сам [`OpenClip`].
-    fn open_clip(&mut self, format: AudioFormat, clip: &AudioClip) -> Result<&mut OpenClip> {
+    fn open_clip(&mut self, scene: Scene<'_>, clip: &AudioClip) -> Result<&mut OpenClip> {
+        let format = scene.format;
         let before = self.clips.get(&clip.id);
         if !before.is_some_and(|open| open.accepts(clip, format)) {
-            let opened = OpenClip::open(clip, format, before)?;
+            let opened = OpenClip::open(clip, format, scene.listener, before)?;
             self.clips.insert(clip.id, opened);
         }
         let Some(open) = self.clips.get_mut(&clip.id) else {
@@ -501,6 +585,16 @@ impl Stack {
         open.follow(clip);
         Ok(open)
     }
+}
+
+/// Есть ли на дорожке граф, которому клипы не нужны.
+fn sounds_by_itself(track: &AudioTrack) -> bool {
+    let effects = track.effects.at(MediaTime::ZERO);
+    let mut graphs = effects.iter().filter_map(|effect| match effect {
+        AudioEffect::Graph(show) => Some(show.graph()),
+        _ => None,
+    });
+    graphs.any(PreparedGraph::sounds_by_itself)
 }
 
 /// Множитель нарастания и затухания клипа; синус даёт ровную на слух громкость.

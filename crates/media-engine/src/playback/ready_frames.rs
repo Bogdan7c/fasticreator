@@ -44,7 +44,7 @@ pub enum ReadyFrames {
 
 /// Для чего рисуют кадр.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FramePurpose {
+pub(crate) enum FramePurpose {
     Playing,
     Still,
     /// Кадр уже показали в облегчённом виде, и глаза остановились на нём.

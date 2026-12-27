@@ -3,7 +3,7 @@
 //! Замеры видит каждый, кто на них подписан: никто ни у кого ничего не отбирает. Видеокарта
 //! меряет, только пока хоть одна подписка просит, поэтому последнему уходящему не нужно ничего
 //! выключать.
-use crate::{queue::Gpu, timing::Timing};
+use crate::{lane::Lane, queue::Gpu, timing::Timing};
 use std::{
     collections::VecDeque,
     num::NonZeroUsize,
@@ -63,6 +63,7 @@ impl Drop for TimingFeed {
 struct Reader {
     ready: Mutex<Ready>,
     depth: NonZeroUsize,
+    lanes: Box<[Lane]>,
 }
 
 #[derive(Default)]
@@ -103,8 +104,8 @@ impl Audience {
 /// Кто сейчас просит замеры.
 #[derive(Default)]
 pub(crate) struct Profiler {
-    /// Число просящих. Его смотрит каждая запись, поэтому без замка.
-    asking: AtomicUsize,
+    /// Число просящих по полосам. Его смотрит каждая запись, поэтому без замка.
+    asking: [AtomicUsize; Lane::ALL.len()],
     readers: Mutex<Vec<Arc<Reader>>>,
 }
 
@@ -113,13 +114,22 @@ impl Profiler {
         self.readers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `None`: мерить сейчас не для кого.
-    pub(crate) fn audience(&self) -> Option<Audience> {
-        if self.asking.load(Ordering::Acquire) == 0 {
+    /// `None`: мерить эту полосу сейчас не для кого.
+    pub(crate) fn audience(&self, lane: Lane) -> Option<Audience> {
+        if self.asking[lane as usize].load(Ordering::Acquire) == 0 {
             return None;
         }
         let readers = self.readers();
-        (!readers.is_empty()).then(|| Audience(readers.as_slice().into()))
+        let asking = readers.iter().filter(|reader| reader.lanes.contains(&lane));
+        let asking: Arc<[Arc<Reader>]> = asking.cloned().collect();
+        (!asking.is_empty()).then_some(Audience(asking))
+    }
+
+    fn count(&self, readers: &[Arc<Reader>]) {
+        for lane in Lane::ALL {
+            let asking = readers.iter().filter(|reader| reader.lanes.contains(&lane));
+            self.asking[lane as usize].store(asking.count(), Ordering::Release);
+        }
     }
 
     fn join(&self, reader: &Arc<Reader>) {
@@ -127,20 +137,21 @@ impl Profiler {
         if !readers.iter().any(|known| Arc::ptr_eq(known, reader)) {
             readers.push(reader.clone());
         }
-        self.asking.store(readers.len(), Ordering::Release);
+        self.count(&readers);
     }
 
     fn leave(&self, reader: &Arc<Reader>) {
         let mut readers = self.readers();
         readers.retain(|known| !Arc::ptr_eq(known, reader));
-        self.asking.store(readers.len(), Ordering::Release);
+        self.count(&readers);
     }
 
-    fn watch(self: &Arc<Self>, depth: NonZeroUsize) -> TimingFeed {
+    fn watch(self: &Arc<Self>, lanes: &[Lane], depth: NonZeroUsize) -> TimingFeed {
         let feed = TimingFeed {
             reader: Arc::new(Reader {
                 ready: Mutex::default(),
                 depth,
+                lanes: lanes.into(),
             }),
             profiler: self.clone(),
         };
@@ -160,9 +171,15 @@ impl BuiltInFeed {
 }
 
 impl Gpu {
-    /// Подписывается на замеры. Подписка держит не больше `depth` последних: забытая не съест память.
+    /// Подписывается на замеры всех полос. Подписка держит не больше `depth` последних: забытая не съест память.
     pub fn watch_timings(&self, depth: NonZeroUsize) -> TimingFeed {
-        self.profiler().watch(depth)
+        self.watch_lanes(&Lane::ALL, depth)
+    }
+
+    /// То же, но только для названных полос. Отметки времени читает тот поток, который отправляет работу, и
+    /// некоторые драйверы заставляют его ждать всю очередь. Кому звук не нужен, тот не должен заставлять ждать его.
+    pub fn watch_lanes(&self, lanes: &[Lane], depth: NonZeroUsize) -> TimingFeed {
+        self.profiler().watch(lanes, depth)
     }
 
     /// Включает замеры для единственного читателя, [`Gpu::take_timings`]. Рабочий код подписывается сам:

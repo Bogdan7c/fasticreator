@@ -6,6 +6,7 @@
 use crate::{
     device::Device,
     error::{GpuError, Result, Stage},
+    journal::{CardTime, JournalClock, Sight},
 };
 use ash::{ext, khr, vk};
 use std::{
@@ -16,7 +17,8 @@ use std::{
 
 /// Насколько часы видеокарты и процессора могут разойтись после сверки: сто миллионных долей — обычный предел
 /// кварца. Свойство железа, а не выбор человека.
-const DRIFT: f64 = 100e-6;
+pub(crate) const DRIFT_PARTS_PER_MILLION: u32 = 100;
+const DRIFT: f64 = DRIFT_PARTS_PER_MILLION as f64 / 1e6;
 /// Как часто сверять заново: за это время расхождение не успевает превысить десяток микросекунд.
 const FRESH: Duration = Duration::from_millis(100);
 /// Сверка тем точнее, чем короче вызов драйвера: берём самую короткую из нескольких.
@@ -69,10 +71,10 @@ impl TickScale {
 /// Один и тот же миг на обоих часах.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ClockMatch {
-    tick: u64,
-    at: Instant,
+    pub(crate) tick: u64,
+    pub(crate) at: Instant,
     /// Насколько `at` может ошибаться.
-    uncertainty: Duration,
+    pub(crate) uncertainty: Duration,
 }
 
 /// Миг видеокарты по часам процессора.
@@ -193,9 +195,12 @@ impl Calibrator {
     }
 }
 
-/// Последняя сверка часов.
+/// Последняя сверка часов и часы, которыми видеокарта подписывается в общем журнале.
 #[derive(Default)]
-pub(crate) struct CardClock(Mutex<Agreement>);
+pub(crate) struct CardClock {
+    agreement: Mutex<Agreement>,
+    journal: Mutex<Option<JournalClock>>,
+}
 
 #[derive(Clone, Copy, Default)]
 enum Agreement {
@@ -210,7 +215,10 @@ impl CardClock {
     /// Свежая сверка. `None`: связь часов неизвестна.
     pub(crate) fn matched(&self, device: &Device) -> Option<ClockMatch> {
         let calibrator = device.calibrator.as_ref()?;
-        let mut agreement = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut agreement = self
+            .agreement
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         match *agreement {
             Agreement::Refused => return None,
             Agreement::Known(known) if known.at.elapsed() < FRESH => return Some(known),
@@ -227,6 +235,21 @@ impl CardClock {
                 None
             }
         }
+    }
+
+    /// Чем подписывать проходы в общем журнале. Заодно отдаёт ему сверку, если та свежее прежней. `matched` — `None`,
+    /// когда связь часов неизвестна: тогда отсчёт идёт от такта `tick`, и журнал знает только длины. `None` в ответе —
+    /// журнала нет.
+    pub(crate) fn for_journal(
+        &self,
+        scale: TickScale,
+        matched: Option<ClockMatch>,
+        tick: u64,
+    ) -> Option<CardTime> {
+        let recorder = trace::installed()?;
+        let mut journal = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
+        let sight = matched.map_or(Sight::TickOnly(tick), Sight::Matched);
+        JournalClock::follow(&mut journal, recorder, scale, sight)
     }
 }
 

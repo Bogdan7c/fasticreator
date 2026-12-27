@@ -8,10 +8,12 @@
 //! | `recorder` | Запись команд; сам расставляет барьеры между проходами |
 //! | `lane`, `seat` | Полосы кадра, фона и звука: какая очередь каждой досталась и почему |
 //! | `compute` | Вычислительные шейдеры и запись из одних вычислений |
+//! | `draft` | Работа разных хозяев, которую вносят в одну запись целиком или никак |
 //! | `tape` | Общая часть любой записи: ресурсы и порядок доступа к буферам |
 //! | `host` | Память, которую видят сразу процессор и шейдер: вход и выход к сроку |
 //! | `transfers` | Учёт переносов: сколько байтов куда переехало и ради чего |
 //! | `feed`, `timing`, `stopwatch`, `clock` | Замеры проходов для любого числа подписчиков |
+//! | `journal` | Что видеокарта пишет в общий журнал и чьи часы при этом идут |
 //! | `texture`, `buffer` | Память, которая освобождается, только когда видеокарта её дочитала |
 //! | `pipeline` | Шейдер вместе с настройками рисования |
 //! | `reflection` | Описание параметров, прочитанное из самого шейдера |
@@ -28,11 +30,13 @@ mod clock;
 mod coherence;
 mod compute;
 mod device;
+mod draft;
 mod error;
 mod feed;
 mod graph;
 mod host;
 mod import;
+pub mod journal;
 mod lane;
 mod memory;
 mod pipeline;
@@ -57,12 +61,13 @@ pub use clock::CardMoment;
 pub use compute::{
     BufferUse, Computation, ComputeInterface, ComputePipeline, ComputeSpec, Dispatch, Download,
 };
+pub use draft::Draft;
 pub use error::{GpuError, GpuFault, Result, ShaderFault};
 pub use feed::{TimingFeed, TimingNews};
 pub use graph::{CanvasPool, Compute, Draw, Graph, GraphReport, Image};
 pub use host::{HostAccess, HostInput, HostOutput};
 pub use import::{SharedPlane, SharedUse};
-pub use lane::Lane;
+pub use lane::{Lane, LaneProgress};
 pub use memory::{Allowance, Evictable, MemoryReport, Purpose, Reservation};
 pub use pipeline::{
     Blend, Pipeline, PipelineSpec, ShaderFacts, Topology, VertexAttribute, VertexFormat,

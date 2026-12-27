@@ -5,8 +5,8 @@ mod common;
 use common::{WORKER, open_recorder};
 use std::time::Duration;
 use trace::{
-    FrameId, Id, JobId, Label, Level, OperationId, Phase, PlanId, Record, RevisionId, SubmissionId,
-    Subsystem, Value,
+    Causes, FrameId, FrameTrace, Id, JobId, Label, Level, OperationId, Phase, PlanId, PlanTrace,
+    Record, RevisionId, SubmissionId, Subsystem, Value,
 };
 
 static STAGE: Label = Label::new(Subsystem::Timeline, Level::Events, "test.stage");
@@ -274,4 +274,45 @@ fn a_record_that_does_not_fit_everything_says_so() {
         .collect();
     assert_eq!(truncated, [false, true, false]);
     assert_eq!(snapshot.causes().causes(FrameId::new(1)).len(), 6);
+}
+
+/// Номера приехали вместе с работой в чужой поток, и от кадра видно и операцию, и версию. Чего не знали, того в
+/// записи нет, а чему не хватило места, о том запись говорит.
+#[test]
+fn numbers_travel_with_the_work_and_tie_its_records_together() {
+    let recorder = open_recorder(2, 64);
+    let writer = recorder.writer(&WORKER).unwrap();
+    let edits = [1, 2].map(OperationId::new);
+    let revision = RevisionId::new(9);
+    let plan = PlanTrace::fresh()
+        .caused_by(revision)
+        .caused_by(edits[0])
+        .caused_by(edits[1]);
+    let frame = FrameTrace::ordered(Some(plan.plan));
+    let mut planned = writer.event(&STAGE);
+    planned.about(plan.plan).caused_by_all(&plan.causes).send();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let writer = recorder.writer(&WORKER).unwrap();
+            writer
+                .event(&WORK)
+                .about(frame.frame)
+                .caused_by(frame.plan)
+                .caused_by(FrameTrace::UNKNOWN.work)
+                .send();
+        });
+    });
+    let snapshot = recorder.last(Duration::from_secs(5));
+    let origins = snapshot.causes().origins(frame.frame.unwrap());
+    for cause in [revision.into(), edits[0].into(), edits[1].into()] {
+        assert!(origins.contains(&cause), "{cause:?}: {origins:?}");
+    }
+    assert!(snapshot.records().all(|record| !record.is_truncated));
+
+    let crowd = (0..20).fold(Causes::UNKNOWN, |causes, number| {
+        causes.with(OperationId::new(number))
+    });
+    writer.event(&STAGE).caused_by_all(&crowd).send();
+    let last = recorder.last(Duration::from_secs(5)).records().last();
+    assert!(last.unwrap().is_truncated);
 }

@@ -1,23 +1,16 @@
 //! Звук без звуковой карты: её вызов зовут руками, а целый поток звука играет на подставной.
 use super::{
     callback::{Callback, CardControl},
-    card::{CardCalls, CardHost, CardShape},
     *,
 };
-use crate::{
-    error::EngineError,
-    test_support::{audio_clip, media, seconds, timeline},
-};
+use crate::test_support::{audio_clip, media, seconds, timeline};
 use rtrb::{Producer, RingBuffer};
-use stand::{RATE, StandCard, player_on, ramp_montage, wait_for};
+use stand::{NO_CARD, RATE, StandCard, player_on, ramp_montage, wait_for};
 
+mod graph;
 mod guard;
 mod lock_free;
 mod restart;
-mod stand;
-
-/// Ответ подставной карты, которой нет.
-const NO_CARD: &str = "карту вынули";
 
 /// Вызов карты, который уже играет, и писатель его буфера. Край резкий: видно каждый отсчёт.
 fn callback(device_channels: usize) -> (Producer<f32>, Callback, Speakers) {

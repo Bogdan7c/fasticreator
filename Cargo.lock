@@ -1651,6 +1651,7 @@ dependencies = [
  "naga",
  "raw-window-handle",
  "thiserror 2.0.20",
+ "trace",
 ]
 
 [[package]]
@@ -2267,14 +2268,18 @@ dependencies = [
  "half",
  "lettering",
  "measure",
+ "media-engine",
  "neural",
  "projection",
  "property",
+ "recorder",
  "rtrb",
  "rustix 1.1.4",
  "serde",
  "serde_json",
+ "sound",
  "thiserror 2.0.20",
+ "trace",
 ]
 
 [[package]]
@@ -3957,6 +3962,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "sound"
+version = "0.1.0"
+dependencies = [
+ "property",
+ "serde",
+ "thiserror 2.0.20",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]

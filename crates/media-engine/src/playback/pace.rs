@@ -1,7 +1,7 @@
 //! Успевают ли кадры: сколько стоит каждый и сколько пришлось пропустить.
 use super::session::PictureJob;
 use crate::{render::RenderedFrame, time::MediaTime};
-use gpu::{Gpu, Submission, TimingFeed};
+use gpu::{Gpu, Lane, Submission, Timing, TimingFeed};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -50,18 +50,17 @@ impl PaceLog {
         self.0.costs.drain(..extra);
     }
 
-    /// Нарисован кадр `index`, а перед ним — `last`. Между ними должно быть ровно `step`.
-    pub(super) fn drawn(&mut self, last: Option<i64>, index: i64, step: i64, at: MediaTime) {
+    /// Нарисован кадр `index`, а перед ним — `last`. Между ними должно быть ровно `step`. Отвечает, сколько пропало.
+    pub(super) fn drawn(&mut self, last: Option<i64>, index: i64, step: i64, at: MediaTime) -> u64 {
         let Some(last) = last else {
-            return;
+            return 0;
         };
         let skipped = ((index - last).abs() / step.max(1) - 1).max(0);
-        if skipped > 0 && self.0.missed.len() < MOST_COSTS {
-            self.0.missed.push(Missed {
-                at,
-                frames: skipped.unsigned_abs(),
-            });
+        let frames = skipped.unsigned_abs();
+        if frames > 0 && self.0.missed.len() < MOST_COSTS {
+            self.0.missed.push(Missed { at, frames });
         }
+        frames
     }
 }
 
@@ -94,8 +93,12 @@ impl Stopwatch {
     pub(super) fn start(&mut self, job: &PictureJob) {
         let is_playing = job.is_playing();
         if is_playing {
+            // Только полоса кадра: замеры звука заставляли бы его поток читать отметки времени и опаздывать.
             self.feed
-                .get_or_insert_with(|| self.gpu.watch_timings(TimingFeed::USUAL_DEPTH))
+                .get_or_insert_with(|| {
+                    self.gpu
+                        .watch_lanes(&[Lane::Picture], TimingFeed::USUAL_DEPTH)
+                })
                 .resume();
         } else if let Some(feed) = &self.feed {
             // Последние кадры перед паузой ещё не посчитаны: их замеры придут и без новых просьб.
@@ -122,14 +125,15 @@ impl Stopwatch {
         }
     }
 
-    /// Кадры, о которых видеокарта уже рассказала.
-    pub(super) fn finished(&mut self) -> Vec<FrameCost> {
+    /// Кадры, о которых видеокарта уже рассказала. `seen` слышит каждый замер, даже если цены у этого кадра нет.
+    pub(super) fn finished(&mut self, mut seen: impl FnMut(&Timing)) -> Vec<FrameCost> {
         let Some(feed) = self.feed.as_ref().filter(|_| !self.waiting.is_empty()) else {
             return Vec::new();
         };
         let mut costs = Vec::new();
         // Вытесненный замер значит кадр без цены: из ожидания он уйдёт сам, как и пропавший.
         for timing in feed.take().timings {
+            seen(&timing);
             let mine = |frame: &Waiting| frame.submission == timing.submission;
             let Some(place) = self.waiting.iter().position(mine) else {
                 continue;
@@ -159,7 +163,6 @@ mod tests {
         test_support::{CANVAS, clip, own_gpu, range, seconds, segment, solid, timeline},
         timeline::{VisualContent, VisualStyle},
     };
-    use gpu::Lane;
     use std::sync::Arc;
 
     /// Цены кадров доходят до приложения, даже когда замеры той же видеокарты всё время читает кто-то ещё, и он тоже

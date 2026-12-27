@@ -1,7 +1,8 @@
 //! Устройство Vulkan и видеопамять. Живёт, пока жива хоть одна текстура.
 use crate::{
     clock::{Calibration, Calibrator, TickScale},
-    error::{GpuError, Result, Stage},
+    error::{GpuError, GpuFault, Result, Stage},
+    journal,
     lane::{Lane, QueuePlaces},
     memory::{BUDGET_EXTENSION, Evictors, Ledger, Purpose},
     seat::{Ranking, Ranks},
@@ -251,14 +252,26 @@ impl Device {
         let allocation = attempt()
             .or_else(|error| {
                 // Запасы, которыми сейчас никто не пользуется, уступают место живой работе.
-                if self.evictors.release(requirements.size) == 0 {
+                let released = self.evictors.release(requirements.size);
+                journal::evicted(requirements.size, released);
+                if released == 0 {
                     return Err(error);
                 }
                 attempt()
             })
-            .map_err(|error| GpuError::OutOfMemory(format!("{}: {error}", purpose.label())))?;
+            .map_err(|error| {
+                journal::exhausted(Some(purpose), requirements.size, self.ledger.total());
+                GpuError::OutOfMemory(format!("{}: {error}", purpose.label()))
+            })?;
         self.ledger.add(purpose, allocation.size());
         Ok(allocation)
+    }
+
+    /// Драйвер бывает отказывает по размеру ещё до выделения: для человека это та же нехватка памяти.
+    pub(crate) fn note_shortage(&self, error: &GpuError, purpose: Purpose, wanted: u64) {
+        if error.fault() == GpuFault::OutOfMemory {
+            journal::exhausted(Some(purpose), wanted, self.ledger.total());
+        }
     }
 
     /// Сколько байт распределитель уже взял у системы, но никому не отдал.

@@ -57,3 +57,11 @@ Done on clips, see `mem:neural`.
 - `playback/sound/{dial,pulse}.rs`: the card callback takes no locks and does not allocate (test reads the source of the four callback files against an allow-list). ~1 s without callbacks or a cpal error -> device reopened, picture goes on by the system clock. `Player::card_report()`, `Player::set_soft_edge` (limits in `SoftEdge`; not yet a user setting).
 - Tests: `restart_tests`, `lock_free`, `restart`, `audio/golden.rs` (bit-exact golden mixes).
 - `src/sound_balance` (was `src/app/sound_balance`).
+
+## Sound graph (27.12.2026, not yet in the document or window)
+- `crates/sound`: node folders (`node.toml` + `node.wgsl`), graph check, time, strikes and curves, shader texts, CPU reference. No GPU, no FFmpeg. `crates/media-engine/src/audio/on_card`: `SoundWorkshop::prepare -> TrackGraph -> AudioEffect::Graph`, runs on `Lane::Sound`, last shader writes `HostOutput`.
+- One waiting `Allowance` for the whole mix (waits + reference time), refilled by played sound. `Starting` is decided by the player (`begin_playing`), not by the graph.
+- Late block -> CPU reference with a 5 ms seam, else `LatePolicy`. The card "has returned" only when its block was heard (`returning_since` in `card.rs`): resetting earlier loops forever.
+- A graph never submits by itself: it loads a `gpu::Draft` into `on_card/convoy.rs` (one `Convoy` per mix), and the mixer sends one departure per piece. One early departure at a time, at most `MOST_UNDERWAY` in flight. The convoy asks `Gpu::has_room(Lane::Sound)`: amdgpu blocks inside vkQueueSubmit once 32 jobs are in flight.
+- `audio/gathering.rs` feeds all graphs before the clips are mixed; whoever adds work there must enter the clip in the journal (`CurrentWork::enter_clip`).
+- Tests that occupy the card on purpose own it alone (`tests/toil.rs`, `punctual_card()`); lavapipe does not show either bug, so run `audio::on_card` on the Radeon.

@@ -10,12 +10,14 @@ use crate::{
     decode::stream::Footage,
     error::Result,
     films::film_moment,
+    journal::{Cache, Lookups},
     stacks::{Printer, StackGrid, StackPrint, StackShelf, SurveyedPart},
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
 use gpu::{Image, Load, Purpose, Submission, Texture};
 use std::{collections::HashMap, sync::Arc};
+use trace::FrameTrace;
 
 /// Читатели склеек. Номера клипов до таких чисел не доходят. Куски чередуются, поэтому следующий
 /// открывается, пока прежний ещё показан.
@@ -27,6 +29,8 @@ pub(super) struct StackPlan {
     timeline: Option<Arc<Timeline>>,
     printer: Printer,
     parts: HashMap<i64, SurveyedPart>,
+    /// Сколько кадров взято готовыми с диска.
+    pub(super) pictures_seen: Lookups,
 }
 
 impl StackPlan {
@@ -97,6 +101,10 @@ impl FrameRenderer {
         shelf: &StackShelf,
     ) -> Result<RenderedFrame> {
         let ready = self.stacks.ready(timeline, at, shelf);
+        match &ready {
+            Some(_) => self.stacks.pictures_seen.hit(),
+            None => self.stacks.pictures_seen.miss(),
+        }
         // Точному кадру склейка мельче экрана не годится.
         let small = |ready: &Ready| {
             let film = shelf.take(ready.print);
@@ -144,8 +152,13 @@ impl FrameRenderer {
             let is_open = self.readers.get(key.as_slice());
             if !is_open.is_some_and(|open| open.reads(&stack.film)) {
                 // Прежний хозяин места — позапрошлый кусок: он уже показан.
-                self.opener
-                    .open(&key, &stack.film, film_moment(ready.frame), READING);
+                self.opener.open(
+                    &key,
+                    &stack.film,
+                    film_moment(ready.frame),
+                    READING,
+                    self.trace,
+                );
             }
         }
         self.prepare_montage(timeline, ready.height, at, entry, &[], false);
@@ -253,14 +266,26 @@ impl FrameRenderer {
             stacked: 0,
             is_rough: self.is_rough,
             submission: Some(report.submission),
+            trace: FrameTrace {
+                submission: Some(gpu.numbered(report.submission)),
+                ..self.trace
+            },
         })
     }
 
-    fn finish_frame(&mut self) {
+    pub(super) fn finish_frame(&mut self) {
         self.masks.finish_frame();
         self.texts.finish_frame();
         self.outlines.finish_frame();
         self.close_idle_readers();
+        for (lookups, cache) in [
+            (&mut self.pictures_seen, Cache::DecodedFrame),
+            (&mut self.texts.pictures_seen, Cache::Title),
+            (&mut self.masks.pictures_seen, Cache::Mask),
+            (&mut self.stacks.pictures_seen, Cache::ReadyFrame),
+        ] {
+            lookups.tell(cache, self.trace);
+        }
     }
 }
 

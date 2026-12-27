@@ -1,0 +1,28 @@
+# Сглаживание, которое смотрит в обе стороны поровну, поэтому звук остаётся на своём месте. Вперёд ему заглядывает
+# программа: она же и выравнивает из-за этого соседние ветви.
+format_version = 1
+id = "soften"
+version = 1
+name = "Soften"
+about = "Takes the edge off the sound without shifting it in time"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "frames"
+on_silence = "sleeps"
+lookahead = { frames = 32 }
+warm_up = { frames = 32 }
+tail = { frames = 32 }
+
+[[input]]
+id = "input"
+history = 32
+
+[[knob]]
+id = "reach"
+name = "Reach"
+about = "How many samples on each side are averaged"
+type = "integer"
+default = 16
+slider = [0, 32]
+animate = "step"

@@ -86,6 +86,7 @@ pub use text::{
 pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
 pub use waves::{WaveFlow, WaveLook, WaveSource, Waves};
 
+use crate::audio::TrackGraph;
 use crate::effect_cost::EffectCost;
 use crate::steady::Steadied;
 use crate::time::{FrameRate, MediaRange, MediaTime};
@@ -504,6 +505,9 @@ pub enum AudioEffect {
     LowPass {
         frequency_hz: f64,
     },
+    /// Граф узлов. Обычные эффекты до него и после идут своим путём. На дорожке граф с генератором звучит и без
+    /// клипов.
+    Graph(TrackGraph),
 }
 
 impl Timeline {

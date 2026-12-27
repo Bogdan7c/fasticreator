@@ -4,12 +4,13 @@
 //! сведение служит исходником той же цепочки, что меняет скорость файла: высота остаётся
 //! прежней, и речь можно разобрать.
 use crate::{
-    audio::{AudioMixer, SoftEdge, SoundLevels},
+    audio::{AudioMixer, SoftEdge, SoundLevels, Tidiness, Urgency},
     decode::{
         audio::{AudioReader, AudioShape},
         plain_sound::PlainSound,
     },
     error::Result,
+    journal::CurrentWork,
     render::LayerIssue,
     time::MediaTime,
     timeline::{AudioFormat, PlaybackSpeed, Timeline},
@@ -51,19 +52,11 @@ struct MixedSound {
 }
 
 impl MixedSound {
-    fn warm_up_before(&self, at: i64, channels: usize) {
+    fn warm_up_before(&self, at: i64) {
         let from = (at - self.warm_up).max(0);
-        let Some(frames) = usize::try_from(at - from).ok().filter(|frames| *frames > 0) else {
-            return;
-        };
         let desk = &mut *self.desk.borrow_mut();
-        let mut unheard = vec![0.0; frames * channels];
-        let issues = desk
-            .mixer
-            .mix(&desk.timeline, self.format, from, &mut unheard);
+        let issues = desk.mixer.warm_up(&desk.timeline, self.format, from..at);
         desk.issues.extend(issues);
-        // Этого никто не услышит, и индикаторам показывать тут нечего.
-        desk.mixer.take_levels();
     }
 }
 
@@ -76,7 +69,7 @@ impl PlainSound for MixedSound {
         let channels = usize::from(self.format.channels.max(1));
         if self.next_sample != Some(at) {
             self.desk.borrow_mut().mixer.start_over();
-            self.warm_up_before(at, channels);
+            self.warm_up_before(at);
         }
         let desk = &mut *self.desk.borrow_mut();
         let mut start = at;
@@ -130,9 +123,11 @@ pub(super) struct Soundtrack {
 
 impl Soundtrack {
     pub(super) fn new(timeline: Arc<Timeline>) -> Self {
+        let mut mixer = AudioMixer::new();
+        mixer.set_urgency(Urgency::Live);
         Self {
             desk: Rc::new(RefCell::new(Desk {
-                mixer: AudioMixer::new(),
+                mixer,
                 timeline,
                 issues: Vec::new(),
                 measured: Vec::new(),
@@ -154,7 +149,10 @@ impl Soundtrack {
             },
             next_sample: None,
         };
-        self.desk.borrow_mut().measured.clear();
+        let mut desk = self.desk.borrow_mut();
+        desk.measured.clear();
+        desk.mixer.begin_playing(rate.abs());
+        drop(desk);
         self.pace = Some(Pace {
             from_sample: from.to_samples(format.sample_rate),
             samples_per_second: rate * f64::from(format.sample_rate),
@@ -177,6 +175,11 @@ impl Soundtrack {
         Ok(())
     }
 
+    /// Сюда поток звука кладёт номер куска, который сводит.
+    pub(super) fn work(&self) -> CurrentWork {
+        self.desk.borrow().mixer.work()
+    }
+
     /// Свежий снимок монтажа. Чтение продолжается с того же места.
     pub(super) fn show(&mut self, timeline: &Arc<Timeline>) {
         self.desk.borrow_mut().timeline = timeline.clone();
@@ -190,6 +193,11 @@ impl Soundtrack {
     /// Забывает прошлые сбои: монтаж изменился, пропавший файл мог вернуться.
     pub(super) fn retry_broken(&mut self) {
         self.desk.borrow_mut().mixer.retry_broken();
+    }
+
+    /// Звук замолчал: отдаёт память и замеры последних блоков графов. Видеокарту не ждёт.
+    pub(super) fn tidy_up(&self) -> Tidiness {
+        self.desk.borrow().mixer.tidy_up()
     }
 
     /// Следующий кусок звука; до первого [`Self::start`] и за краем монтажа — тишина.
@@ -239,42 +247,54 @@ mod tests {
 
     const RATE: usize = 48_000;
 
-    impl crate::audio::golden::SoundCase {
+    impl Timeline {
         /// Звук, который получает карта, теми же кусками, какими его досыпает поток звука.
+        pub(crate) fn as_played(&self, from: MediaTime, rate: f64, length: usize) -> Vec<f32> {
+            let mut soundtrack = Soundtrack::new(Arc::new(self.clone()));
+            self.play_on(&mut soundtrack, from, rate, length)
+        }
+
+        fn play_on(
+            &self,
+            soundtrack: &mut Soundtrack,
+            from: MediaTime,
+            rate: f64,
+            length: usize,
+        ) -> Vec<f32> {
+            use crate::playback::sound::{BLOCK_FRAMES, CHANNELS};
+            soundtrack.start(self.audio, from, rate).unwrap();
+            let mut played = Vec::new();
+            let mut block = vec![0.0; BLOCK_FRAMES * CHANNELS];
+            while played.len() < length {
+                soundtrack.read(&mut block).unwrap();
+                assert_eq!(soundtrack.take_issues(), vec![]);
+                played.extend_from_slice(&block);
+            }
+            played.truncate(length);
+            played
+        }
+    }
+
+    impl crate::audio::golden::SoundCase {
         pub(crate) fn as_played(&self) -> Vec<f32> {
-            self.play(self.range.start, 1.0)
+            self.timeline
+                .as_played(self.range.start, 1.0, self.length())
         }
 
         /// То же место, сыгранное с конца к началу.
         pub(crate) fn as_played_backward(&self) -> Vec<f32> {
-            self.play(self.range.end, -1.0)
+            self.timeline.as_played(self.range.end, -1.0, self.length())
         }
 
         /// То же место, сыгранное второй раз подряд, как после паузы: сведение осталось прежним.
         pub(crate) fn as_replayed(&self) -> Vec<f32> {
             let mut soundtrack = Soundtrack::new(Arc::new(self.timeline.clone()));
-            self.play_on(&mut soundtrack, self.range.start, 1.0);
-            self.play_on(&mut soundtrack, self.range.start, 1.0)
-        }
-
-        fn play(&self, from: MediaTime, rate: f64) -> Vec<f32> {
-            let mut soundtrack = Soundtrack::new(Arc::new(self.timeline.clone()));
-            self.play_on(&mut soundtrack, from, rate)
-        }
-
-        fn play_on(&self, soundtrack: &mut Soundtrack, from: MediaTime, rate: f64) -> Vec<f32> {
-            use crate::playback::sound::{BLOCK_FRAMES, CHANNELS};
-            let format = self.timeline.audio;
-            soundtrack.start(format, from, rate).unwrap();
-            let mut played = Vec::new();
-            let mut block = vec![0.0; BLOCK_FRAMES * CHANNELS];
-            while played.len() < self.length() {
-                soundtrack.read(&mut block).unwrap();
-                assert_eq!(soundtrack.take_issues(), vec![]);
-                played.extend_from_slice(&block);
-            }
-            played.truncate(self.length());
-            played
+            let mut play = || {
+                let (from, length) = (self.range.start, self.length());
+                self.timeline.play_on(&mut soundtrack, from, 1.0, length)
+            };
+            play();
+            play()
         }
     }
 

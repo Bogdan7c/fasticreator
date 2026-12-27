@@ -89,7 +89,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/document", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/color", "crates/document", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]
@@ -127,6 +127,10 @@ opt-level = 2
 # без оптимизации окно отладочной сборки дёргалось бы на больших монтажах.
 [profile.dev.package.document]
 opt-level = 2
+
+# Эталон графа звука считает каждый отсчёт на процессоре и подхватывает звук, когда видеокарта опоздала.
+[profile.dev.package.sound]
+opt-level = 3
 
 # Место каждой копии спрашивает и смаз, и рамка: в отладочной сборке это не должно стать дороже, чем внутри движка.
 [profile.dev.package.measure]

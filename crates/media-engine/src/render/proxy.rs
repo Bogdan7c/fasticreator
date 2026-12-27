@@ -136,7 +136,7 @@ impl FrameRenderer {
     ) {
         let Some(light) = self.light_frame(file, at) else {
             if !self.is_reading(clip) {
-                self.opener.open(clip, file, at, reading);
+                self.opener.open(clip, file, at, reading, self.trace);
             }
             return;
         };
@@ -147,7 +147,8 @@ impl FrameRenderer {
                 footage: Footage::Prepared,
                 ..reading
             };
-            self.opener.open(&key, &light.film, light.moment, reading);
+            self.opener
+                .open(&key, &light.film, light.moment, reading, self.trace);
         }
     }
 

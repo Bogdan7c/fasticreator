@@ -1,0 +1,48 @@
+# Образец эффекта из папки: мягкая перегрузка с фильтром, который помнит прошлый отсчёт.
+format_version = 1
+id = "drive"
+version = 1
+name = "Drive"
+about = "Warm overdrive with a tone control"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "channels"
+on_silence = "sleeps"
+warm_up = { seconds = 0.05 }
+tail = { seconds = 0.05 }
+
+[[input]]
+id = "input"
+
+[[memory]]
+id = "smooth"
+cells = 1
+
+[[knob]]
+id = "amount"
+name = "Amount"
+about = "How hard the sound is pushed"
+type = "float"
+default = 3
+slider = [1, 12]
+limits = [1, 40]
+
+[[knob]]
+id = "tone"
+name = "Tone"
+about = "Lower values cut the highs"
+type = "float"
+unit = "hertz"
+default = 6000
+slider = [500, 16000]
+limits = [100, 20000]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of the result"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
