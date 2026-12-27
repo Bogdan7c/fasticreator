@@ -8,7 +8,10 @@ use crate::{
     ui::settings::storage::size_text,
 };
 use recorder::PinRefused;
-use std::{io, time::Duration};
+use std::{
+    io,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 pub(super) const ABOUT: &str = "The editor remembers its last minutes: which frames were late, what the \
      computer was busy with, what failed. Names, texts and pictures are not recorded. Nothing leaves this \
@@ -138,6 +141,78 @@ pub(super) fn details(incident: &Incident) -> String {
     parts.join(" \u{b7} ")
 }
 
+/// Рассказ для отчёта: что случилось, когда и почему. Читают его без редактора.
+pub(crate) fn report_story(incident: &Incident, saved: SystemTime) -> String {
+    let happened = saved.checked_sub(incident.ago).unwrap_or(saved);
+    let mut lines = vec![
+        format!("What happened: {}", title(incident.happening)),
+        format!(
+            "When: {}, {} before this report was saved",
+            utc_text(happened),
+            span_text(incident.ago)
+        ),
+    ];
+    let cause = cause_text(incident.cause);
+    let cause = cause.unwrap_or_else(|| "The records do not name a cause".to_owned());
+    lines.push(format!("Why: {cause}"));
+    if incident.repeats > 0 {
+        lines.push(format!(
+            "It happened {} more times nearby",
+            incident.repeats
+        ));
+    }
+    if incident.has_gaps {
+        lines.push("Part of the time around it was not kept".to_owned());
+    }
+    lines.join("\n")
+}
+
+/// Сколько прошло, без «назад»: секунды, пока меньше минуты, дальше минуты.
+fn span_text(span: Duration) -> String {
+    let seconds = span.as_secs();
+    match seconds {
+        0..60 => format!("{seconds} s"),
+        _ => format!("{} min", seconds / 60),
+    }
+}
+
+/// «2026-12-28 14:03:07 UTC». Местного пояса стандартная библиотека не знает, а крейта времени ради одной строки
+/// отчёта не берут.
+fn utc_text(time: SystemTime) -> String {
+    const DAY: u64 = 24 * 60 * 60;
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let (days, rest) = (seconds / DAY, seconds % DAY);
+    let (year, month, day) = date_of(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+/// Дата по числу дней от 1970-01-01 (алгоритм `civil_from_days` Говарда Хиннанта): годы считают с марта, тогда
+/// високосный день оказывается последним.
+fn date_of(days: u64) -> (u64, u64, u64) {
+    let days = days + 719_468;
+    let era = days / 146_097;
+    let of_era = days - era * 146_097;
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let from_march = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * from_march + 2) / 5 + 1;
+    let month = if from_march < 10 {
+        from_march + 3
+    } else {
+        from_march - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    (year, month, day)
+}
+
 /// Сколько помнит память и чего это стоит.
 pub(super) fn memory(status: &Status) -> String {
     let memory = &status.memory;
@@ -253,4 +328,18 @@ pub(crate) fn report_news(news: &ReportNews) -> String {
 
 pub(crate) fn folder_not_opened(error: &io::Error) -> String {
     format!("Could not open the folder: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_report_names_the_moment_by_the_calendar() {
+        let at = |seconds| utc_text(UNIX_EPOCH + Duration::from_secs(seconds));
+        assert_eq!(at(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(at(951_827_696), "2000-02-29 12:34:56 UTC");
+        assert_eq!(at(1_798_408_242), "2026-12-27 21:50:42 UTC");
+        assert_eq!(at(4_102_444_799), "2099-12-31 23:59:59 UTC");
+    }
 }

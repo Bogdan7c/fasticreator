@@ -14,6 +14,7 @@
 pub mod auto_layout;
 /// Что редактор помнит о себе.
 pub mod black_box;
+mod black_box_file;
 // Подмодуль геометрии компоновки: размеры панелей и пределы, которые защищают центр.
 pub mod limits;
 pub mod render_cache;

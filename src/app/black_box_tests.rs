@@ -318,11 +318,63 @@ fn a_saved_report_reads_back_and_never_overwrites() {
             .iter()
             .any(|entry| entry.name() == "playback.frame.late")
     );
+    // Рядом с машинными частями — рассказ, который человек прочтёт без инструмента.
+    let text = story_text(&target);
+    for words in [
+        "What happened: A frame came 130 ms late",
+        "When: 20",
+        "before this report was saved",
+        "eading the video file took long",
+        env!("CARGO_PKG_VERSION"),
+    ] {
+        assert!(text.contains(words), "нет «{words}» в:\n{text}");
+    }
+    assert!(!text.contains("talk"), "{text}");
 
     bench.window.click("Save report…");
     bench.wait("отказ перезаписать", |window| {
         let notice = window.app().state.last_notice.clone();
         notice.is_some_and(|notice| notice.contains("something is already there"))
+    });
+}
+
+/// Единственный текст в пакете.
+fn story_text(package: &Path) -> String {
+    let files = std::fs::read_dir(package).unwrap().flatten();
+    let mut texts = files
+        .map(|file| file.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "txt"));
+    let text = texts.next().expect("рассказа в пакете нет");
+    assert_eq!(texts.next(), None);
+    std::fs::read_to_string(text).unwrap()
+}
+
+#[test]
+fn a_stumble_is_listed_with_its_length_and_who_was_missing() {
+    let mut bench = Bench::new(quick(|_| {}));
+    bench.open_page();
+    bench
+        .writer
+        .event(&engine::STUMBLED)
+        .about(FrameId::new(9))
+        .value(Value::duration(Duration::from_millis(350)))
+        // 5 — разом молчали окно и звук, как при замершей программе.
+        .value(Value::code(5))
+        .send();
+    bench.wait_for_words("Playback stumbled for 350 ms");
+    bench.wait_for_words("The whole editor stood still");
+}
+
+#[test]
+fn a_change_of_detail_that_needs_longer_memory_is_said_until_it_is_undone() {
+    let mut bench = Bench::new(quick(|_| {}));
+    bench.open_page();
+    assert!(!shows(&mut bench.window, "after a restart"));
+    bench.window.click("With timings");
+    bench.wait_for_words("after a restart");
+    bench.window.click("Events");
+    bench.wait("пометка снята", |window| {
+        !shows(window, "after a restart")
     });
 }
 

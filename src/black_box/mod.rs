@@ -18,13 +18,13 @@ pub use incident::{Cause, Happening, Incident, IncidentState, Step};
 pub use recorder::{DiskState, FragmentId, Settings, Status};
 
 use desk::{Answer, Desk, Job};
-use evidence::ProgramFacts;
+use evidence::{ProgramFacts, Report};
 use incident::Told;
 use recorder::{
     Correction, FlightRecorder, Folders, FragmentInfo, FragmentState, PinRefused, Ports, Settled,
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
-use trace::{JobId, Recorder, Window};
+use trace::{JobId, Limits, Recorder, Window};
 
 /// Что вышло из просьбы сохранить отчёт.
 pub type ReportNews = Result<PathBuf, ReportRefusal>;
@@ -47,7 +47,8 @@ pub struct BlackBox {
     /// Настройки, применённые в последний раз.
     settings: Settings,
     corrections: Vec<Correction>,
-    after_restart: Vec<&'static str>,
+    /// Кольца, с которыми заведён журнал: другие появятся только со следующим запуском.
+    rings: Limits,
     facts: ProgramFacts,
 }
 
@@ -66,9 +67,9 @@ impl BlackBox {
         Self {
             live: None,
             broken: None,
+            rings: settings.rings(),
             settings,
             corrections: Vec::new(),
-            after_restart: Vec::new(),
             facts: ProgramFacts::default(),
         }
     }
@@ -137,7 +138,7 @@ impl BlackBox {
 
     /// Изменения, которые вступят только после перезапуска.
     pub fn waits_for_restart(&self) -> bool {
-        !self.after_restart.is_empty()
+        self.live.is_some() && self.settings.rings() != self.rings
     }
 
     /// Новые настройки на ходу. Те же самые не трогают рекордер.
@@ -146,9 +147,7 @@ impl BlackBox {
             return;
         }
         if let Some(live) = &self.live {
-            let applied = live.flight.apply(settings.clone());
-            self.corrections = applied.corrections;
-            self.after_restart = applied.after_restart;
+            self.corrections = live.flight.apply(settings.clone()).corrections;
         }
         self.settings = settings;
     }
@@ -220,11 +219,15 @@ impl BlackBox {
         }
     }
 
-    /// Пишет отчёт о происшествии в новую папку `target`. Ответ приходит из [`poll`](Self::poll).
-    pub fn save_report(&mut self, id: FragmentId, target: PathBuf) {
-        let facts = self.facts.clone();
+    /// Пишет отчёт о происшествии в новую папку `target`; `story` — рассказ о нём для человека. Ответ приходит из
+    /// [`poll`](Self::poll).
+    pub fn save_report(&mut self, id: FragmentId, target: PathBuf, story: String) {
+        let report = Report {
+            facts: self.facts.clone(),
+            story,
+        };
         if let Some(live) = &mut self.live {
-            live.is_saving = live.desk.ask(Job::Save { id, target, facts });
+            live.is_saving = live.desk.ask(Job::Save { id, target, report });
         }
     }
 

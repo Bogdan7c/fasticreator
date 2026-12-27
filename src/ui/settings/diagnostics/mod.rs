@@ -18,8 +18,8 @@ use crate::{
     },
     workspace::{BlackBoxSettings, Detail, WorkspaceAction},
 };
-use egui::{Align, Layout, Sense, Ui, Vec2};
-use std::path::PathBuf;
+use egui::{Align, Layout, Margin, Sense, Ui, Vec2};
+use std::{path::PathBuf, time::Duration};
 
 const SEGMENTS_WIDTH: f32 = 350.0;
 const CARD_PADDING: i8 = 10;
@@ -59,25 +59,33 @@ pub(super) fn show(
     let settings = &view.settings.black_box;
     let mut wanted = settings.clone();
     let mut asked = Vec::new();
-    ui.colored_label(config.theme.text_secondary, words::ABOUT);
-    ui.add_space(8.0);
-    if let Some(reason) = &diagnostics.broken {
-        ui.colored_label(config.theme.accent, words::broken(reason));
+    // Полоса прокрутки окна лежит поверх содержимого: правые кнопки от неё отодвинуты.
+    let gutter = ui.spacing().scroll.bar_width + ui.spacing().item_spacing.x;
+    let margin = Margin {
+        right: gutter.ceil() as i8,
+        ..Margin::ZERO
+    };
+    egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+        ui.colored_label(config.theme.text_secondary, words::ABOUT);
         ui.add_space(8.0);
-    }
-    memory_rows(ui, config, diagnostics, &mut wanted);
-    disk_rows(ui, config, diagnostics, &mut wanted, &mut asked);
-    if let Some(status) = &diagnostics.status {
-        for note in words::notes(
-            status,
-            diagnostics.waits_for_restart,
-            diagnostics.was_corrected,
-        ) {
-            ui.colored_label(config.theme.text_secondary, note);
+        if let Some(reason) = &diagnostics.broken {
+            ui.colored_label(config.theme.accent, words::broken(reason));
+            ui.add_space(8.0);
         }
-    }
-    ui.add_space(8.0);
-    trouble_list(ui, config, settings, diagnostics, &mut asked);
+        memory_rows(ui, config, diagnostics, &mut wanted);
+        disk_rows(ui, config, diagnostics, &mut wanted, &mut asked);
+        if let Some(status) = &diagnostics.status {
+            for note in words::notes(
+                status,
+                diagnostics.waits_for_restart,
+                diagnostics.was_corrected,
+            ) {
+                ui.colored_label(config.theme.text_secondary, note);
+            }
+        }
+        ui.add_space(8.0);
+        trouble_list(ui, config, settings, diagnostics, &mut asked);
+    });
     if wanted != *settings {
         // Настройка идёт тем же входом, что и остальные настройки окна.
         let change = WorkspaceAction::SetBlackBox(Box::new(wanted));
@@ -209,7 +217,7 @@ fn trouble_list(
             } else {
                 Availability::disabled("Nothing is being recorded")
             };
-            let label = keep_last_label(settings);
+            let label = keep_last_label(kept_by_button(settings, view.status.as_ref()));
             let look = ButtonLook::Raised;
             if labelled_button(end, None, &label, look, availability, config).clicked() {
                 asked.push(DiagnosticsAction::KeepLast);
@@ -230,11 +238,32 @@ fn trouble_list(
     }
 }
 
-fn keep_last_label(settings: &BlackBoxSettings) -> String {
-    let seconds = settings.keep_last().as_secs();
+/// Сколько на самом деле заберёт кнопка: не больше, чем помнит память. Меньше секунды недостачи — это шаг записей,
+/// а не потеря.
+fn kept_by_button(settings: &BlackBoxSettings, status: Option<&Status>) -> Duration {
+    let remembered = status.and_then(|status| status.memory.remembers_ms);
+    match remembered {
+        Some(milliseconds) => shortened(settings, Duration::from_millis(milliseconds)),
+        None => settings.keep_last(),
+    }
+}
+
+fn shortened(settings: &BlackBoxSettings, remembered: Duration) -> Duration {
+    let asked = settings.keep_last();
+    if remembered + Duration::from_secs(1) < asked {
+        remembered
+    } else {
+        asked
+    }
+}
+
+fn keep_last_label(length: Duration) -> String {
+    let seconds = length.as_secs();
     match seconds {
         60 => "Keep the last minute".to_owned(),
-        _ if seconds.is_multiple_of(60) => format!("Keep the last {} minutes", seconds / 60),
+        _ if seconds >= 60 && seconds.is_multiple_of(60) => {
+            format!("Keep the last {} minutes", seconds / 60)
+        }
         _ => format!("Keep the last {seconds} seconds"),
     }
 }
@@ -291,5 +320,31 @@ fn card_buttons(
     let look = ButtonLook::Raised;
     if labelled_button(ui, None, "Save report…", look, availability, config).clicked() {
         asked.push(DiagnosticsAction::SaveReport(incident.id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_promises_no_more_than_the_memory_holds() {
+        let settings = BlackBoxSettings::default();
+        let label = |remembered| {
+            let length = match remembered {
+                Some(length) => shortened(&settings, length),
+                None => kept_by_button(&settings, None),
+            };
+            keep_last_label(length)
+        };
+        assert_eq!(label(None), "Keep the last minute");
+        assert_eq!(
+            label(Some(Duration::from_secs(7))),
+            "Keep the last 7 seconds"
+        );
+        assert_eq!(
+            label(Some(Duration::from_millis(59_500))),
+            "Keep the last minute"
+        );
     }
 }

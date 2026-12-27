@@ -12,7 +12,10 @@ use crate::{
     },
     workspace::{BlackBoxSettings, WorkspaceAction, store::WorkspaceStore},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 /// Папка журнала внутри личной папки программы и внутри выбранной человеком. Не настройка: папку выбирают
 /// целиком, а имя внутри неё только отделяет файлы журнала от чужих.
@@ -108,6 +111,20 @@ impl EditorApp {
     pub(super) fn follow_black_box_settings(&mut self) {
         let settings = recorder_settings(&self.workspace.settings().black_box);
         self.black_box.apply(settings);
+    }
+
+    /// Отчёт уходит вместе с рассказом теми же словами, что и строка страницы.
+    pub(super) fn save_diagnostics_report(&mut self, id: FragmentId, target: &Path) {
+        let status = self.black_box.status();
+        let incidents = status.map(|status| self.black_box.incidents(&status));
+        let incident = incidents
+            .into_iter()
+            .flatten()
+            .find(|incident| incident.id == id);
+        // Происшествия уже нет — не будет и отчёта, об этом скажет ответ.
+        let story = incident.map(|incident| words::report_story(&incident, SystemTime::now()));
+        self.black_box
+            .save_report(id, target.to_owned(), story.unwrap_or_default());
     }
 
     pub(super) fn choose_diagnostics_folder(&mut self, chosen: &Path) {

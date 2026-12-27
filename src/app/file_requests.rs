@@ -43,7 +43,7 @@ impl EditorApp {
             FilePurpose::CacheFolder => self.choose_cache_folder(first),
             FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first),
             FilePurpose::DiagnosticsFolder => self.choose_diagnostics_folder(first),
-            FilePurpose::SaveReport { id, .. } => self.black_box.save_report(id, first.clone()),
+            FilePurpose::SaveReport { id, .. } => self.save_diagnostics_report(id, first),
             // Файлы проекта разбирает сам поток записи.
             FilePurpose::OpenProject | FilePurpose::SaveProject { .. } => {}
         }

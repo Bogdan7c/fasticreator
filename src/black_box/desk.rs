@@ -1,6 +1,6 @@
 //! Фоновая работа чёрного ящика: разбор рассказов и запись отчёта. Окно только просит и забирает ответы.
 
-use super::{evidence::ProgramFacts, incident::Told, signals};
+use super::{evidence::Report, incident::Told, signals};
 use recorder::{Cancel, ExportError, Fired, FlightRecorder, Folders, FragmentId};
 use std::{
     io,
@@ -28,7 +28,7 @@ pub(super) enum Job {
     Save {
         id: FragmentId,
         target: PathBuf,
-        facts: ProgramFacts,
+        report: Report,
     },
 }
 
@@ -100,8 +100,8 @@ fn serve(flight: &FlightRecorder, asked: &Receiver<Job>, answer: &Sender<Answer>
                     })
                     .collect(),
             ),
-            Job::Save { id, target, facts } => {
-                Answer::Saved(save(flight, id, target, facts, cancel))
+            Job::Save { id, target, report } => {
+                Answer::Saved(save(flight, id, target, report, cancel))
             }
         };
         // Некому отвечать — редактор закрывается.
@@ -115,11 +115,11 @@ fn save(
     flight: &FlightRecorder,
     id: FragmentId,
     target: PathBuf,
-    facts: ProgramFacts,
+    report: Report,
     cancel: &Cancel,
 ) -> Result<PathBuf, ReportRefusal> {
     let draft = flight
-        .draft(id, Arc::new(facts))
+        .draft(id, Arc::new(report))
         .map_err(|error| match error {
             recorder::DraftError::Fragment(_) => ReportRefusal::Unavailable,
             error => ReportRefusal::Failed(error.to_string()),
