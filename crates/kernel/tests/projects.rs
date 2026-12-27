@@ -381,6 +381,28 @@ fn a_gesture_is_not_confirmed_on_a_rough_answer() {
     ann.commit(1, 1, "seen").unwrap();
 }
 
+/// Клиент бросил жест, не дождавшись ответов. Службам больше незачем спешить, а ему — слушать о брошенном.
+#[test]
+fn a_dropped_gesture_waits_for_nothing() {
+    let (desk, ann, scene) = falling();
+    let view = desk.session.view(desk.window).unwrap();
+    let rough = Falling::still_falls(&view.knowledge, &view.confirmed);
+    desk.host.learn(view.project, rough.clone());
+    ann.listen(&[Topic::Document]);
+    ann.begin(1).unwrap();
+    ann.show(1, 1, vec![scene.hold_on()]).unwrap();
+    let refusal = ann.commit(1, 1, "commit").unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::NotReady);
+    assert_eq!(desk.host.awaited().len(), 1);
+    ann.ask(Request::Gesture(GestureStep::Cancel {
+        gesture: GestureId(1),
+    }));
+    assert!(desk.host.awaited().is_empty());
+    let ready = Falling::fell_by(&rough, &view.confirmed, 100.0);
+    desk.host.learn(view.project, ready);
+    assert_eq!(ann.news(), []);
+}
+
 /// Служба досчитала для проекта, которого уже нет. К новому её ответы не относятся.
 #[test]
 fn late_answers_do_not_reach_the_next_project() {

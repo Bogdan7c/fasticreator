@@ -6,7 +6,7 @@ use common::{
     allow, code,
     desk::{Client, Desk, MAIN, capability, film, moment, opened, settings},
     grant,
-    program::{Frames, Held, frame},
+    program::{Frames, Held, ORDER, Orders, PROBE, frame, order},
 };
 use kernel::*;
 use operations::Access;
@@ -231,6 +231,33 @@ fn an_action_underway_is_not_started_again() {
     let back = Client::new(desk.session.clone(), link);
     back.act("save", "project.save", json!({})).unwrap();
     assert_eq!(studio.done.lock().unwrap().len(), 1);
+}
+
+/// Действие считало заказ для одного проекта, а пока считало, открыли другой. Работа для прежнего в новый ничего не принесёт.
+#[test]
+fn a_job_ordered_for_the_former_project_is_outdated() {
+    let desk = Desk::acting(Arc::new(Orders));
+    let ann = desk.editor("ann");
+    std::thread::scope(|threads| {
+        let (clock, client) = (desk.clock.clone(), ann.clone());
+        let running = threads.spawn(move || {
+            clock.stop_me_before_entry(2);
+            client.act("order", ORDER, order(Priority::Interactive, &[]))
+        });
+        desk.clock.wait_until_stopped();
+        desk.host.open(opened(film())).unwrap();
+        desk.clock.let_go();
+        running.join().unwrap().unwrap();
+    });
+    let current = InputVersions::from([("media".to_owned(), 1)]);
+    let finish = || {
+        let run = desk.host.start_next_job(&[PROBE]).unwrap();
+        desk.host.finish_job(run, Outcome::Done(None), &current)
+    };
+    assert_eq!(finish(), Settled::Outdated);
+    ann.act("now", ORDER, order(Priority::Interactive, &[]))
+        .unwrap();
+    assert_eq!(finish(), Settled::Accepted);
 }
 
 /// Программа без действий и кадров отвечает «здесь этого нет», а неизвестное имя среди известных — «такого не бывает».

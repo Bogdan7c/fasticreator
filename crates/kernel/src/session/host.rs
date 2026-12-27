@@ -63,19 +63,15 @@ pub struct ProjectTurn(pub(super) u64);
 /// Имя, под которым среди версий входа работы лежит номер проекта.
 const PROJECT_INPUT: &str = "project";
 
+/// Работа, которая назвала версии своих входов, считает для документа. Проект — тоже её вход: результат для прежнего в
+/// новый не ложится. `project` — каким по счёту он открыт.
+pub(super) fn name_inputs(versions: &mut InputVersions, project: u64) {
+    if !versions.is_empty() {
+        versions.insert(PROJECT_INPUT.to_owned(), project);
+    }
+}
+
 impl Inside {
-    /// Работа, которая назвала версии своих входов, считает для документа. Проект — тоже её вход: результат для прежнего в
-    /// новый не ложится.
-    pub fn name_inputs(&self, versions: &mut InputVersions) {
-        if !versions.is_empty() {
-            self.name_project(versions);
-        }
-    }
-
-    fn name_project(&self, versions: &mut InputVersions) {
-        versions.insert(PROJECT_INPUT.to_owned(), self.world.number);
-    }
-
     fn replace(&mut self, opening: Opening, project: ProjectId, now: Now) {
         let former = self.editor.open(opening);
         self.spent.push(Box::new(former));
@@ -262,7 +258,7 @@ impl Host {
     /// Программа заводит работу сама.
     pub fn order_job(&self, mut order: JobOrder) -> Result<JobId, Refusal> {
         self.0.within(|inside, now| {
-            inside.name_inputs(&mut order.versions);
+            name_inputs(&mut order.versions, inside.world.number);
             inside.hub.order_own_job(order, now)
         })
     }
@@ -316,7 +312,7 @@ impl Host {
         let mut current = current.clone();
         let has_learned = learned.is_some();
         let settled = self.0.within(|inside, now| {
-            inside.name_project(&mut current);
+            current.insert(PROJECT_INPUT.to_owned(), inside.world.number);
             let settled = inside.hub.finish_job(run, outcome, &current, now);
             match learned {
                 Some(learned) if settled == Settled::Accepted => inside.learn(learned),

@@ -1,6 +1,7 @@
 //! Действия вне документа и ресурсы на время. Делает их программа, а права, повторы и работы ведёт сессия.
 use super::{
     Session,
+    host::name_inputs,
     lock::shielded,
     package::{Halt, Name},
     ports::{Acted, Asked},
@@ -49,6 +50,13 @@ pub(super) fn own_actions() -> Vec<Capability> {
     }]
 }
 
+/// Действию разрешили начаться.
+struct Admission {
+    permits: Vec<Permit>,
+    /// При каком проекте.
+    world: u64,
+}
+
 impl Inside {
     /// Чего клиенту не хватает для этих прав. Ничего не тратит и владельца не спрашивает.
     pub fn lacks(
@@ -80,7 +88,7 @@ impl Inside {
         name: &Name,
         needs: &[Need],
         now: Now,
-    ) -> Result<Vec<Permit>, Halt<()>> {
+    ) -> Result<Admission, Halt<()>> {
         let memo = name.memo(self, None);
         // Право на прежний ответ — то же, что на само действие. Действие без прав открыто всем подключённым.
         let need = needs.first().cloned();
@@ -95,7 +103,10 @@ impl Inside {
         let permits = self.hub.authorize_all(link, needs, now);
         let permits = permits.map_err(Halt::Told)?;
         self.underway.insert(key);
-        Ok(permits)
+        Ok(Admission {
+            permits,
+            world: self.world.number,
+        })
     }
 
     /// Дело сделано, что бы за это время ни случилось с клиентом: ответ запоминают, а вернувшийся его получит.
@@ -104,7 +115,7 @@ impl Inside {
         link: Link,
         action: &Action,
         name: &Name,
-        permits: Vec<Permit>,
+        admission: Admission,
         acted: Result<Acted, Refusal>,
         now: Now,
     ) -> Result<Value, Refusal> {
@@ -114,7 +125,9 @@ impl Inside {
             Ok(Acted::Done(output)) => Ok(output),
             Ok(Acted::Ordered(mut order)) => {
                 order.operation = Some(action.operation.clone());
-                self.name_inputs(&mut order.versions);
+                // Заказывали для того проекта, при котором действие начали, а сейчас мог открыться другой.
+                name_inputs(&mut order.versions, admission.world);
+                let permits = admission.permits;
                 let ordered = self.hub.order_permitted_job(link, permits, *order, now);
                 ordered.map(|JobId(job)| json!({ "job": job }))
             }
@@ -167,7 +180,7 @@ impl Session {
             needs.retain(|known| known.right != need.right || known.path.is_some());
             needs.push(need);
         }
-        let permits =
+        let admission =
             self.within(|inside, now| inside.begin_action(link, action, name, &needs, now))?;
         let asked = Asked {
             client: link.client(),
@@ -178,7 +191,7 @@ impl Session {
         let acted = acted.unwrap_or_else(|_| {
             Err(Refusal::new(RefusalCode::OutcomeUnknown).because(reasons::ACTION_CRASHED))
         });
-        self.within(|inside, now| inside.end_action(link, action, name, permits, acted, now))
+        self.within(|inside, now| inside.end_action(link, action, name, admission, acted, now))
             .map_err(Halt::Told)
     }
 
@@ -191,11 +204,11 @@ impl Session {
         let job = action.input.get("job").and_then(Value::as_u64);
         let job = job.ok_or_else(|| Refusal::new(RefusalCode::Malformed).in_field("job"))?;
         self.within(|inside, now| {
-            inside.begin_action(link, action, name, &[], now)?;
+            let admission = inside.begin_action(link, action, name, &[], now)?;
             let cancelled = inside.hub.cancel_job(link, JobId(job), now);
             let acted = cancelled.map(|()| Acted::Done(Value::Null));
             inside
-                .end_action(link, action, name, Vec::new(), acted, now)
+                .end_action(link, action, name, admission, acted, now)
                 .map_err(Halt::Told)
         })
     }
