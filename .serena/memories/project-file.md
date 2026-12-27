@@ -1,7 +1,7 @@
 # Файл проекта и сохранение (шаг 06)
 
 ## Что это
-Версионированный файл проекта (`src/project_file/`) и поток сохранения/открытия на уровне приложения (`src/app/{save_flow,save_worker,picker}.rs`). Формат — отдельный слой: модель не знает про serde, формат не знает про egui.
+Версионированный файл проекта (`crates/document/src/project_file/`) и поток сохранения/открытия на уровне приложения (`src/app/{save_flow,save_worker,picker}.rs`). Формат — отдельный слой: модель не знает про serde, формат не знает про egui.
 
 ## Слои и владельцы
 - `project_file/schema.rs` — схема файла (`FileHeader`, `FileEnvelope`, `ProjectFile` и части: настройки, источники, дорожки, клипы, стиль, маркеры). Время и длительности — тики `i64`, частота кадров и скорость — числитель/знаменатель. Шаг 12 добавил потоки: `SourceFile.streams: Option<MediaStreamsFile{video,audio}>` и `ClipFile.stream: Option<MediaKindFile>` (оба `#[serde(default)]` — файл прежнего вида читается). Ключи файла: `format`, `version`, `project{settings,sources,tracks,markers}`; контракт ключей проверяется тестом `file_contract_uses_expected_keys`.
@@ -23,7 +23,7 @@
 - `Popup` и `Modal` в egui первый кадр проходят как sizing pass и содержимое не рисуют: проверки меню и подтверждения ищут подписи со второго кадра.
 
 ## Тесты
-`src/project_file/tests/{round_trip,validation,storage}.rs` (круговой рейс всех наборов, причины отказа, диск и права доступа), `src/editor/savepoint.rs::tests` (состояния и метки записи), `src/editor/tests/history.rs` (смена проекта), `src/app/save_tests.rs` (путь пользователя: меню, подтверждение, autosave, stale completion, время сохранения). Общие средства тестов — `src/test_support.rs` (`TempDir`, `FakeWriter`, `FlakyWriter`, `fixture_project`, `project_with_asset_path`). Потоки (шаг 12): `round_trip::{chosen_clip_stream_survives_round_trip, legacy_file_without_clip_streams_reads_the_source_kind}` (dual-stream рейс и функциональный legacy-путь: поле `stream` снято из JSON → поток выводится из вида источника), `validation::{text_clip_does_not_claim_a_stream_in_the_file, source_without_any_stream_is_rejected}`.
+`crates/document/src/project_file/tests/{round_trip,validation,storage}.rs` (круговой рейс всех наборов, причины отказа, диск и права доступа), `crates/document/src/editor/savepoint.rs::tests` (состояния и метки записи), `crates/document/src/editor/tests/history.rs` (смена проекта), `src/app/save_tests.rs` (путь пользователя: меню, подтверждение, autosave, stale completion, время сохранения). Общие средства тестов — `src/test_support.rs` (`TempDir`, `FakeWriter`, `FlakyWriter`, `fixture_project`, `project_with_asset_path`). Потоки (шаг 12): `round_trip::{chosen_clip_stream_survives_round_trip, legacy_file_without_clip_streams_reads_the_source_kind}` (dual-stream рейс и функциональный legacy-путь: поле `stream` снято из JSON → поток выводится из вида источника), `validation::{text_clip_does_not_claim_a_stream_in_the_file, source_without_any_stream_is_rejected}`.
 
 ## Правила потоков в файле (шаг 12)
 - Пишутся потоки источника (`streams`) и поток медиаклипа (`ClipFile.stream`); у текстового клипа поле потока не пишется (у текста потока нет).
@@ -47,7 +47,7 @@
 ## Переименование формата (2026-10-04)
 - Schema owns FORMAT_NAME=`fasticreator-project`, FILE_EXTENSION=`fcut`, DEFAULT_FILE_NAME=`Untitled.fcreator`; version остаётся 1, содержимое не менялось. LEGACY_FORMAT_NAME=`opencut-project` разрешён только reader; LEGACY_FILE_EXTENSION=`ocut` реэкспортируется в picker для Open filter. Save filter/предлагаемое имя — только новый бренд.
 - Legacy чтение сохраняет прежний порядок header→version→body→model; не ослабляет foreign/version/value/restore проверки. Existing Save обновляет подпись по текущему пути; Save As создаёт `.fcreator`, исходный файл остаётся неизменным.
-- Tests: `src/project_file/tests/branding.rs` (все fixtures: старый реальный файл→load→save new→reload, original preserved, future version и foreign format); `src/app/save_tests/branding.rs` (actual File Open→rendered document/status/name→Save As→background AtomicProjectWriter→reload). Кадры UI сценария имеют монотонное время.
+- Tests: `crates/document/src/project_file/tests/branding.rs` (все fixtures: старый реальный файл→load→save new→reload, original preserved, future version и foreign format); `src/app/save_tests/branding.rs` (actual File Open→rendered document/status/name→Save As→background AtomicProjectWriter→reload). Кадры UI сценария имеют монотонное время.
 
 
 ## S20 current update

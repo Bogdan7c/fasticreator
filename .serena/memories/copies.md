@@ -3,9 +3,9 @@
 One clip, its finished picture drawn N times. The CPU never touches N.
 
 ## Model
-- `src/model/copies` (`Copies{values, keyframes, guide}`, `CopiesKnob` in the order of `knobs.toml`, `CopiesArrange`), `Clip.copies: Option<Copies>`, `KeyframeParameter::Copies(Id)`. `Copies::fitting(picture, frame)` = the first wall fits the frame (clip scale is in percent!).
-- Owner `src/model/project/copying.rs`: `set_clip_copies`, `set_copies_values`, `set_copies_guide`, `guides_for`, `copies_guide_at`. The guide is a list of clip pieces kept alive in the same three places as `Shape::wraps` (`belongs.rs`: share, drop lost, move to copies) and taken along by `with_mattes` when folding. `ClipSights.guide` finds it. Copies stand where the guide is seen; the clip's own Transform and Animate move the finished wall on top of that, so `CopiesGuide.ride` holds only the group and the followed object (`Clip::ride_at`). `settle_on_guide` puts the wall exactly on the shape once (Position 0, pivot in its middle, own scale and turn go to Each copy), `leave_guide` keeps the place when the arrangement goes back to a grid.
-- Commands `src/editor/copies_edit.rs` (`CopiesEdit`), UI `ui/inspector/copies.rs` (`KnobOwner::Copies{part}`; groups start folded: `folds_groups`).
+- `crates/document/src/model/copies` (`Copies{values, keyframes, guide}`, `CopiesKnob` in the order of `knobs.toml`, `CopiesArrange`), `Clip.copies: Option<Copies>`, `KeyframeParameter::Copies(Id)`. `Copies::fitting(picture, frame)` = the first wall fits the frame (clip scale is in percent!).
+- Owner `crates/document/src/model/project/copying.rs`: `set_clip_copies`, `set_copies_values`, `set_copies_guide`, `guides_for`, `copies_guide_at`. The guide is a list of clip pieces kept alive in the same three places as `Shape::wraps` (`belongs.rs`: share, drop lost, move to copies) and taken along by `with_mattes` when folding. `ClipSights.guide` finds it. Copies stand where the guide is seen; the clip's own Transform and Animate move the finished wall on top of that, so `CopiesGuide.ride` holds only the group and the followed object (`Clip::ride_at`). `settle_on_guide` puts the wall exactly on the shape once (Position 0, pivot in its middle, own scale and turn go to Each copy), `leave_guide` keeps the place when the arrangement goes back to a grid.
+- Commands `crates/document/src/editor/copies_edit.rs` (`CopiesEdit`), UI `ui/inspector/copies.rs` (`KnobOwner::Copies{part}`; groups start folded: `folds_groups`).
 
 - In the player the selection frame of a clip with copies is the whole wall and scales the clip; handles of one shape or title are hidden (`canvas.rs`, `wall`).
 
@@ -28,7 +28,7 @@ One clip, its finished picture drawn N times. The CPU never touches N.
 - Loudness for many moments: `Ear::levels_along` -> `SoundMontage.known` (levels on a 1/100 s grid, counted once per second of montage). Never call `level_at` in a loop over poses: that dropped frames.
 
 ## Zones
-- `src/model/copies/zones.rs` (`ZoneNumber`, `ZoneKnob`, ids `zone-N-…`, `zones.toml`), `Copies.zones`, `copies::described(id)` covers both; commands `CopiesEdit::{AddZone, RemoveZone}`. Places are in the clip's points; `move_zones` keeps them on the screen when the wall changes its guide.
+- `crates/document/src/model/copies/zones.rs` (`ZoneNumber`, `ZoneKnob`, ids `zone-N-…`, `zones.toml`), `Copies.zones`, `copies::described(id)` covers both; commands `CopiesEdit::{AddZone, RemoveZone}`. Places are in the clip's points; `move_zones` keeps them on the screen when the wall changes its guide.
 - Engine `timeline/copies/zones.rs` (`CopyZone`, `strength`), shader `changed_by_zones` (from the resting place, before waves). Not part of the selection frame.
 - UI `ui/inspector/zones.rs` (`KnobOwner::Zone`), `ui/preview/zones_canvas.rs`, `state/zone_desk.rs`. Recording by hand starts from a held zone or pin too (`record_desk.rs`).
 - The render-cache fingerprint writes poses, guide segments and course samples as raw bytes (`stacks/print.rs::copies_print`): new long lists in `CopiesLook` must go there, words are too slow.

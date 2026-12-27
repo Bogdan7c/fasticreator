@@ -1,7 +1,7 @@
 # Speed curves (2026-12)
 
 ## Invariant
-Speed is a function of the SOURCE moment (`src/model/speed_curve/`), a clip is a window onto that curve. Split, trim, slip and unfold never recalculate points. A ramp is flattened into 96 steps of constant speed, so the mapping timeline<->source is piecewise linear, invertible, and identical in the model and the engine.
+Speed is a function of the SOURCE moment (`crates/document/src/model/speed_curve/`), a clip is a window onto that curve. Split, trim, slip and unfold never recalculate points. A ramp is flattened into 96 steps of constant speed, so the mapping timeline<->source is piecewise linear, invertible, and identical in the model and the engine.
 
 ## Model
 - `SpeedCurve{first speed, points}`; `SpeedPoint{at, speed, ramp: SpeedRamp{before, after, easing}}`; `constant()`, `extremes()`, `accelerated(times)`, `with_*`. Range 0.1–10x (`SPEED_RANGE`). `presets.rs`: `SpeedPreset::curve(material, backward, Focus)`, results are ordinary points.

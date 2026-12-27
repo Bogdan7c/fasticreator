@@ -255,14 +255,14 @@ Microsoft закрыла для коммерции 11.12.2026.
 
 | Часть | Место | За что отвечает |
 | --- | --- | --- |
-| Путь и привязка | `src/model/tracking` | Положение, размер, поворот и уверенность по времени исходника; что берёт привязанное и что делает без предмета |
-| Починка пути | `src/model/tracking/repair.rs`, `src/model/project/track_repair.rs`, `src/app/tracking_repair.rs` | Какой кусок искать заново и как вшить его без скачка |
-| Предметы проекта | `src/model/project/tracking.rs`, `sights.rs`, `trackable.rs` | Список предметов, правки, где предмет на клипе, какой клип под рамкой |
-| Файл проекта | `src/project_file/tracking.rs` | Запись и чтение пути |
+| Путь и привязка | `crates/document/src/model/tracking` | Положение, размер, поворот и уверенность по времени исходника; что берёт привязанное и что делает без предмета |
+| Починка пути | `crates/document/src/model/tracking/repair.rs`, `crates/document/src/model/project/track_repair.rs`, `src/app/tracking_repair.rs` | Какой кусок искать заново и как вшить его без скачка |
+| Предметы проекта | `crates/document/src/model/project/tracking.rs`, `sights.rs`, `trackable.rs` | Список предметов, правки, где предмет на клипе, какой клип под рамкой |
+| Файл проекта | `crates/document/src/project_file/tracking.rs` | Запись и чтение пути |
 | Подсчёт | `crates/media-engine/src/tracking` | Чтение файла по порядку, работа в фоне, прогресс, отмена |
 | Мост к движку | `src/engine/object_tracking.rs` | Заказ из рамки, путь из ответа, подставной трекер для тестов |
 | Стол трекинга | `src/app/tracking_desk.rs`, `src/state/track_tool.rs` | Рамка, идущие поиски, одна отмена на предмет вместе с привязкой |
-| Правка привязанного | `src/editor/follow_edit.rs` | Сдвиг на экране превращает в собственные значения клипа или маски |
+| Правка привязанного | `crates/document/src/editor/follow_edit.rs` | Сдвиг на экране превращает в собственные значения клипа или маски |
 | Окно | `track_canvas.rs`, `track_fix_canvas.rs`, `tracks.rs`, `follow.rs`, `object_lanes.rs`, `repair_bar.rs` в `src/ui` | Рамка, разделы Tracks и Follow, полоска, плашка починки |
 | Сеть | `neural::follow` | Узнать предмет в кадре; порядок и память — `Lookout` |
 | Трекер и сеть вместе | `guide.rs`, `follower.rs` в `crates/media-engine/src/tracking` | Когда спрашивать и кому верить |
@@ -271,7 +271,7 @@ Microsoft закрыла для коммерции 11.12.2026.
 | Эффект на картинке | `src/app/aim_effect.rs` | На какой клип ложится и чем ограничен |
 | Лица | `neural::faces`, `crates/media-engine/src/faces.rs`, `src/engine/face_finding.rs` | Лица в кадре файла |
 | Накидки | `crates/media-engine/src/veils`, `src/engine/veil_making.rs`, `src/app/veils.rs` | Что закрывает поверхность, кеш, ход счёта |
-| Укладка | `src/model/project/lay.rs` | Fit inside и Fill surface |
+| Укладка | `crates/document/src/model/project/lay.rs` | Fit inside и Fill surface |
 | Модель на диске | `src/app/tracking_network.rs`, `src/engine/models.rs` | Есть ли модель, скачать, что вложить в заказ |
 | Настройки | `src/workspace/tracking.rs` | Раздел `[tracking]` |
 

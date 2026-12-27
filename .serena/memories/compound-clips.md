@@ -2,7 +2,7 @@
 
 A compound made only of titles, shapes and groups is a "graphic", see `mem:families`; its length, middle and protected ends: `mem:layout`.
 
-## Model: `src/model/project/compound/`
+## Model: `crates/document/src/model/project/compound/`
 - `SequenceId::{Root, Compound(id)}`. `Project` holds the open sequence in its ordinary fields and the others on a shelf (`Arc<Montage>`), so every old command edits "the open montage" unchanged. `enter_sequence` swaps, `opened_at(seq)` gives a copy, `montage(seq)`, `sequences()`, `clips_everywhere()` read all of them. Code that must see the whole project (relink, history selection, media in use) uses `clips_everywhere()`, never `tracks()`.
 - Track, clip, transition and mask ids are unique across all sequences.
 - `Material::{Media, Compound}` is what a clip shows; `Clip::has_material()` replaces "is a media clip" where both count. `whole_clip(material, at)` builds the clip for placing.

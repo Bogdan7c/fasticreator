@@ -1,4 +1,4 @@
-# Document model (`src/model/`)
+# Document model (`crates/document/src/model/`)
 
 ## Files
 - `ids.rs` — `ClipId`, `TrackId`, `MediaId`, `MarkerId`, `LinkGroupId` (`document_id!` macro), `IdKind`, `IdAllocator` (`clip()`, `track()`, `media()`, `marker()`, `group()`, `after()`).

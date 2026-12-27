@@ -2,7 +2,7 @@
 
 ## Room of a title
 - `crates/lettering/src/room.rs`: `Room::{Wrap, Shrink{width,least,lines}, Free}`; `Typeset::{column, scale}`. Engine `TextRoom` keeps shares of the frame width, so breaks do not depend on the output size.
-- `src/model/text/room.rs`: `TextRoom{longest, overflow, smallest, most_lines, hold}`; `hold: Option<PivotSpot>` = which point of the letters stays when the text changes, `None` = from the alignment (`TextStyle::held_spot`). Captions use `TextPlacement::Bottom`.
+- `crates/document/src/model/text/room.rs`: `TextRoom{longest, overflow, smallest, most_lines, hold}`; `hold: Option<PivotSpot>` = which point of the letters stays when the text changes, `None` = from the alignment (`TextStyle::held_spot`). Captions use `TextPlacement::Bottom`.
 - A title larger than the frame gets its own larger canvas (`geometry::text_room`). `EditorCommand::HoldClipInPlace` compensates a change of alignment or hold (`engine/titles.rs::letters_shift`).
 - UI: section "Text box" (`titles::show_room`), side handles `ui/preview/title_sides.rs`.
 

@@ -66,7 +66,7 @@ frame number via `format_timecode_frames`) is used when the labelled step is und
 ## Tests
 
 - Window-free geometry: `src/timeline/view.rs`, `ruler.rs`, `layout.rs`, `scrollbar.rs`,
-  `src/state/timeline.rs`, `src/model/time.rs` (all `#[cfg(test)] mod tests` at the bottom).
+  `src/state/timeline.rs`, `crates/document/src/model/time.rs` (all `#[cfg(test)] mod tests` at the bottom).
 - Real panel frame (headless): `src/ui/timeline/tests.rs` — finds chips by fill colour and ticks by
   colour+band, so it asserts what a consumer sees, not the code path.
 - Toolbar keyboard/mouse: `src/ui/timeline/toolbar.rs` tests.

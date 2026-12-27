@@ -10,7 +10,7 @@ Human-readable: `docs/editing.md` (Запись голоса), `docs/media-engin
 - `src/engine/recorder.rs`: `VoiceInput`/`VoiceRun` traits, `SystemMicrophone`, `fake::FakeMicrophone`.
 - `src/app/voice_recording`: `VoiceRecording` state machine, `placement.rs` (pure math), `folder.rs` (names, `is_take` = parent folder is "Voice recordings").
 - `src/state/voice.rs::VoiceView` in `UiState.voice` is all the panels see: `ui/preview/voice.rs` (button, countdown, badge), `ui/timeline/voice_take.rs` (live strip).
-- `src/model/project/voice_takes.rs`: `place_for_voice` (track holding ONLY takes -> empty track -> new; never locked, muted or holding other sound), `insert_voice_take` (older takes are split and disabled under the new one, never deleted).
+- `crates/document/src/model/project/voice_takes.rs`: `place_for_voice` (track holding ONLY takes -> empty track -> new; never locked, muted or holding other sound), `insert_voice_take` (older takes are split and disabled under the new one, never deleted).
 
 ## Invariants
 - Position of the file on the montage = heard position + (captured_at - measured_at). The anchor is taken only during the first second of playback, then frozen. Before playback is heard it falls back to the end of the countdown.
@@ -26,7 +26,7 @@ Human-readable: `docs/editing.md` (Запись голоса), `docs/media-engin
 - The start of a take is the EARLIEST estimate over the first second of card callbacks (`Gauge::refine_start`): a callback can only be late.
 
 ## Checks
-`src/app/voice_recording/tests.rs`, `src/model/project/voice_takes_tests.rs`, `media-engine recording`, pictures `voice-countdown`, `voice-recording`. Real sync: `bash docs/voice-loop.sh` (isolated PipeWire, no real microphone; `ATTEMPTS=8` repeats it; measured error < 1 ms).
+`src/app/voice_recording/tests.rs`, `crates/document/src/model/project/voice_takes_tests.rs`, `media-engine recording`, pictures `voice-countdown`, `voice-recording`. Real sync: `bash docs/voice-loop.sh` (isolated PipeWire, no real microphone; `ATTEMPTS=8` repeats it; measured error < 1 ms).
 
 ## Not done
 Microphone choice in the UI (the system default is used), prompter, choosing between takes from a list.

@@ -2,7 +2,7 @@
 
 `Clip.motions: ClipMotions` is the only owner of how a picture appears, moves and leaves. Sound keeps `ClipFades`; `set_clip_fades` on a clip with a picture answers `MotionRejected`.
 
-## Model `src/model/motion/`
+## Model `crates/document/src/model/motion/`
 - `MotionKind`: `Move{edge, movement}`, `Join{edge, duration, effect}` (catalogue transition on a free edge), `Cycle`, `Travel`. `MotionPlace` In/During/Out.
 - `Subject`: Letters (title moves by units inside its picture, distances in % of letter size), Picture (whole, % of the project frame), Layer (only Fade = strength). `Actor` = subject + frame aspect.
 - In counts from the clip start, Out from the end. Short clip: all edge lengths shrink by one common share (`fitted_length`), stored lengths do not change.

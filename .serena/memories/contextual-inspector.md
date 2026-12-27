@@ -18,7 +18,7 @@
 ## Проверки
 - Acceptance и ограничения: `docs/ui-readiness.md` §5.19 и №55–58.
 - `src/app/inspector_tests.rs`: real headless frames для mixed group+Undo, visible canvas transform after inspector edit, stale draft on selection switch, locked track, local reset and text save/Undo.
-- `src/model/project/tests.rs`, `src/editor/tests/mod.rs`, `src/project_file/tests/round_trip.rs`: text owner, command/history and persistence.
+- `crates/document/src/model/project/tests.rs`, `crates/document/src/editor/tests/mod.rs`, `crates/document/src/project_file/tests/round_trip.rs`: text owner, command/history and persistence.
 
 ## Inspector keyframes
 

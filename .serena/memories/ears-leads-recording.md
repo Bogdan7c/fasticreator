@@ -1,12 +1,12 @@
 # Sound, links and hand recording (motion stage 1, step 5)
 
-## Ears `src/model/ear/`
+## Ears `crates/document/src/model/ear/`
 - `Ear` = what a motion or a knob listens to (`EarSource`, frequency range, `Hears::Beats|Loudness`, quiet, fade, delay, spread). Knobs in `model/knobs/ear.toml`.
 - Sound of a file: `media-engine/analysis/bands.rs` (`SoundBands`, 24 log bands, 100 steps/s). No disk cache: 10 min take ~0.5 s. Document gets it through trait `SoundSpectrum` (`engine/ears.rs`).
 - Loudness is judged by the USED parts of a file on the track (`project/ears.rs::weigh`), not by the whole file.
 - `Project::tie_together()` = `tie_ears` + `tie_leads`. The controller calls it in `settle()` after EVERY document change; background helpers (export, cache) call `engine::ears::hear_for_motions`. Any new way to replace the document must go through `settle`, otherwise motions hear nothing.
 
-## Leads `src/model/lead/`, `project/leads.rs` (UI word: Link)
+## Leads `crates/document/src/model/lead/`, `project/leads.rs` (UI word: Link)
 - `Lead{source: Knob{pieces, delay}|Sound(Ear), way: Instead|OnTop, scale: Numbers|Place|Copy}` lives in `ParameterTracks` next to keys, for Position in `ClipKeyframes::place_lead`. Evaluated in `keyframe::settled`.
 - `TiedKnob` holds stripped copies of the source clips (`Clip::only`): equality ignores ties, `leads_like`/`is_led_like` compares them (playback plan equivalence).
 - Graph: `property::Links` over (clip, parameter); Position = X + Y nodes. Circles refused by `can_lead`, a circle made by paste is baked.

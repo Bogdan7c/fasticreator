@@ -1,6 +1,6 @@
 # История правок, жесты и сохранность (шаг 04)
 
-План/статус: `docs/ui-readiness.md` (разделы 3, 5.8, 6, 8, 12). Код: `src/editor/{history,savepoint,gesture,action}.rs` + `controller.rs`.
+План/статус: `docs/ui-readiness.md` (разделы 3, 5.8, 6, 8, 12). Код: `crates/document/src/editor/{history,savepoint,gesture,action}.rs` + `controller.rs`.
 
 ## Модули
 - `history.rs` — `History` (снимки `Project` в `VecDeque` + курсор), `HISTORY_CAPACITY = 200`, `HistoryOutcome::{Restored(CommandOutcome), NothingToDo}`, `HistoryError::GestureOpen`. Снимки, а не журнал обратных команд: Undo возвращает состояние буквально.

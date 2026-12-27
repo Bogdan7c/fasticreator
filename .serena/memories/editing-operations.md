@@ -4,7 +4,7 @@ User-facing table with all keys: `docs/editing.md`. Update it when a shortcut ch
 
 Route: key/menu/button -> `ui/editor_request.rs` (one table of shortcuts, scope and labels) -> `app/editor_actions.rs` -> `app/edit_operations.rs` (chooses target clips, turns timeline modes into document policies) -> `EditorCommand` -> `model/project/*`. Consequences of an edit are computed only by the document.
 
-Owners in `src/model/project`:
+Owners in `crates/document/src/model/project`:
 - `source_edits.rs` — library to timeline: `place_source(media, SourceEdit::{Connect,Insert,Append,Overwrite}, at, links)`, `connect_clip`, `place_for_new_track`, `open_space`, `clear_range`.
 - `operations.rs`, `split.rs`, `ripple.rs`, `placement.rs` — trim to playhead, blade, gaps, moves.
 - `fine_trim.rs` — roll, slip, slide: `plan_fine_trim` fixes the participants once (never re-plan mid-drag, cuts passing each other would stick), `fine_trim_room` gives remaining shift, `fine_trim` refuses beyond it. UI: `ui/timeline/fine_trim.rs`, `gesture/fine_step.rs`.
@@ -30,7 +30,7 @@ Rules:
 
 ## Retiming (2026-12)
 
-`Project::retime_clips(paces, gap, links)` (`src/model/project/retime.rs`) is the only path for the speed command: with the magnet the main track follows in both directions; otherwise picture/text tracks only give way (no overlap), sound tracks stay. `set_clip_speed` is a primitive that does not look at neighbours. The inspector gets the policies through `InspectorSelection::with_policies`.
+`Project::retime_clips(paces, gap, links)` (`crates/document/src/model/project/retime.rs`) is the only path for the speed command: with the magnet the main track follows in both directions; otherwise picture/text tracks only give way (no overlap), sound tracks stay. `set_clip_speed` is a primitive that does not look at neighbours. The inspector gets the policies through `InspectorSelection::with_policies`.
 
 ## Moving onto a new track (2026-12)
 

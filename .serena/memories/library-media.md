@@ -98,7 +98,7 @@ LibraryTab display/order: Media, Audio, Text, Stickers (Graphics), Effects, Tran
 
 ## First clip sets the project format (2026-12)
 
-- `Project::match_first_clip(media)` (`src/model/project/first_clip.rs`) runs inside `PlaceSource`/`InsertMedia` before placement, so undo restores both. Only values still equal to `ProjectSettings::default()` are replaced; stills, <720 short side and >4096 long side keep the size; the rate goes through `FrameRate::closest_common` (0.5% tolerance).
+- `Project::match_first_clip(media)` (`crates/document/src/model/project/first_clip.rs`) runs inside `PlaceSource`/`InsertMedia` before placement, so undo restores both. Only values still equal to `ProjectSettings::default()` are replaced; stills, <720 short side and >4096 long side keep the size; the rate goes through `FrameRate::closest_common` (0.5% tolerance).
 - `MediaSource::frame_rate` is optional and saved in the project file; old files have none.
 
 ## Failed import cards (2026-12)
