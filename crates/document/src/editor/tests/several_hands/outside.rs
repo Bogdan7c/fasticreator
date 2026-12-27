@@ -426,3 +426,86 @@ fn a_standpoint_counts_new_things_from_one_place() {
     document.send(BOB, &marker(3.0));
     assert_eq!(batch.document().unwrap().free_number(), first);
 }
+
+/// Снимок освобождает тот, кто держал его последним, и под замком этим последним не оказывается никто: ни отвергнутая правка,
+/// ни обращённая запись, ни брошенный жест, ни прежнее содержимое файла.
+#[test]
+fn the_last_holder_is_never_inside() {
+    use crate::editor::SaveTarget;
+    let table = || {
+        let limits = HistoryLimits {
+            states: NonZeroUsize::new(2).unwrap(),
+            ..HistoryLimits::default()
+        };
+        let project = Fixture::load(FixtureId::MixedMedia).into_project();
+        let clip = project.tracks()[0].clips()[0].id();
+        let table = Behind(EditorController::with_history(project, limits));
+        // Каждая правка кладёт своё значение: снимка, который ещё у кого-нибудь есть, так не выйдет.
+        let mut value = 0;
+        let change = move || {
+            value += 1;
+            faded(clip, f64::from(value))
+        };
+        (table, change)
+    };
+    let owner = Author::OWNER;
+
+    // Поверх чужой работы отмена собирает новый документ. Шаг опоздал — документ пропал вместе с ним.
+    let (mut document, mut change) = table();
+    let clip = document.0.document().tracks()[0].clips()[0].id();
+    let foreign = |value| turn(clip, StyleParameter::Rotation, value);
+    document.send(owner, &change());
+    document.send(ANN, &foreign(1.0));
+    let step = document.enter(|editor| editor.history_step(owner, Direction::Back).unwrap());
+    let step = step.unwrap().prepare().unwrap();
+    document.send(ANN, &foreign(2.0));
+    document.enter(|editor| editor.release_step(step, &by(owner)).unwrap_err());
+
+    // Шаг прошёл. Снимки, между которыми он шагал, помнила одна эта запись: версии вокруг давно забыли.
+    for value in 3..9 {
+        document.send(ANN, &foreign(f64::from(value)));
+        document.finish_chores();
+    }
+    assert!(document.step(owner, Direction::Back));
+    assert!(document.step(owner, Direction::Forward));
+
+    // Жест подтверждали, а его подвинули; потом бросили.
+    let (mut document, mut change) = table();
+    document.enter(|editor| editor.begin_gesture_by(ANN, Place::MAIN).unwrap());
+    document.show(ANN, &change());
+    let finished = document.draft(ANN).finish().unwrap();
+    document.show(ANN, &change());
+    document.enter(|editor| editor.release_gesture(finished, &by(ANN)).unwrap_err());
+    document.enter(|editor| editor.cancel_gesture_by(ANN));
+
+    // Файл записали дважды, а во второй раз — неудачно. Документ с тех пор ушёл, и история его прежним не помнит.
+    let (mut document, mut change) = table();
+    for is_written in [true, true, false] {
+        document.send(owner, &change());
+        let begin =
+            document.enter(|editor| editor.begin_save_naming(SaveTarget::OwnFile, None).unwrap());
+        let ticket = begin.ticket;
+        drop(begin);
+        for _ in 0..4 {
+            document.send(owner, &change());
+            document.finish_chores();
+        }
+        let is_own = document.enter(|editor| {
+            if is_written {
+                editor.accept_save(ticket, std::time::SystemTime::UNIX_EPOCH)
+            } else {
+                editor.refuse_save(ticket)
+            }
+        });
+        assert!(is_own);
+        // Сверяют, пока документ меняют дальше: снимок, с которым сверяли, остаётся у одного этого дела.
+        let chore = document.enter(|editor| editor.next_chore()).unwrap();
+        for _ in 0..4 {
+            document.send(owner, &change());
+            document.finish_chores();
+        }
+        let done = chore.work();
+        document.enter(|editor| editor.accept(done));
+        document.finish_chores();
+    }
+}
