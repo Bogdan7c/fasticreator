@@ -20,6 +20,9 @@
 //! Номера созданного сразу за жестом. По ним его зовут следующие правки той же руки, поэтому ни повтор, ни чужая правка
 //! этих номеров не переназначают.
 //!
+//! У каждого автора жест свой, и предпросмотра чужих он не видит. Чужая правка и чужая отмена пересчитывают его целиком, и
+//! метка [`GestureStamp`] становится другой: подтвердить можно только то, что клиент видел.
+//!
 //! Удаление объекта во время жеста подчиняется тому же правилу: удаление входит в жест,
 //! поэтому Escape возвращает и его тоже. Если объект исчез, следующие обновления жеста
 //! получают обычную причину отказа («клипа больше нет»), и интерфейс показывает её.
@@ -38,6 +41,10 @@ use super::outcome::{CommandOutcome, DocumentChange};
 /// Подтверждённый документ жест не трогает. То, что видно под рукой, — отдельный снимок поверх него.
 #[derive(Debug)]
 pub struct OpenGesture {
+    /// Каким по счёту жестом документа он открыт.
+    number: u64,
+    /// Сколько раз менялось то, что под рукой видно.
+    frame: u64,
     /// Монтаж, вид и формат, в которых ведут рукой: с места на место жест не переходит.
     place: Place,
     // Изменения жеста: из них собирается описание единственной записи истории.
@@ -68,8 +75,10 @@ struct Step {
 // Реализация открытого жеста: накопление изменений и итог.
 impl OpenGesture {
     /// Жест начинается без единого изменения: его может и не случиться.
-    pub(crate) fn begin(place: Place, confirmed: &Project) -> Self {
+    pub(crate) fn begin(place: Place, confirmed: &Project, number: u64) -> Self {
         Self {
+            number,
+            frame: 0,
             place,
             changes: Vec::new(),
             steps: Vec::new(),
@@ -79,6 +88,13 @@ impl OpenGesture {
             shown: confirmed.clone(),
             has_moved: false,
             lost: None,
+        }
+    }
+
+    pub(crate) const fn stamp(&self) -> GestureStamp {
+        GestureStamp {
+            gesture: self.number,
+            frame: self.frame,
         }
     }
 
@@ -121,6 +137,7 @@ impl OpenGesture {
         apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
     ) -> Result<DocumentChange, CommandError> {
         self.check()?;
+        let command = command.pointing_at_changes(&self.base);
         let mut numbers = Numbers::default();
         let (base, change) = perform(&self.base, &command, &mut numbers, apply)?;
         if !change.is_unchanged() {
@@ -140,6 +157,7 @@ impl OpenGesture {
         apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
     ) -> Result<DocumentChange, CommandError> {
         self.check()?;
+        let command = command.pointing_at_changes(&self.base);
         let (shown, change) = perform(&self.base, &command, &mut self.preview_numbers, apply)?;
         self.preview = Some((command, change.clone()));
         Ok(if self.show(shown) {
@@ -162,10 +180,17 @@ impl OpenGesture {
     fn show(&mut self, shown: Project) -> bool {
         let is_other = shown != self.shown;
         if is_other {
-            self.shown = shown;
+            self.put_on_screen(shown);
             self.has_moved = true;
         }
         is_other
+    }
+
+    fn put_on_screen(&mut self, shown: Project) {
+        if shown != self.shown {
+            self.frame += 1;
+        }
+        self.shown = shown;
     }
 
     /// Повторяет последний кадр предпросмотра поверх основы.
@@ -176,7 +201,7 @@ impl OpenGesture {
         // Правка той же руки могла убрать то, что тянут: показывать тогда больше нечего.
         if self.repeat_preview(apply).is_err() {
             self.preview = None;
-            self.shown = self.base.clone();
+            self.put_on_screen(self.base.clone());
         }
     }
 
@@ -185,12 +210,12 @@ impl OpenGesture {
         apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
     ) -> Result<(), CommandError> {
         let Some((command, told)) = &mut self.preview else {
-            self.shown = self.base.clone();
+            self.put_on_screen(self.base.clone());
             return Ok(());
         };
         let (shown, change) = perform(&self.base, command, &mut self.preview_numbers, apply)?;
         *told = change;
-        self.shown = shown;
+        self.put_on_screen(shown);
         Ok(())
     }
 
@@ -217,7 +242,7 @@ impl OpenGesture {
         if self.lost.is_some() {
             self.preview = None;
             self.base = confirmed.clone();
-            self.shown = confirmed.clone();
+            self.put_on_screen(confirmed.clone());
         }
     }
 
@@ -242,6 +267,43 @@ impl OpenGesture {
         changes.extend(self.preview.map(|(_, change)| change));
         DocumentChange::group(changes)
     }
+}
+
+impl EditorCommand {
+    /// Эта же правка, но называет она только то, что меняет. Вид клипа целиком при повторе поверх чужой правки вернул бы
+    /// всё, что поменял другой: непрозрачность тянут, а поворот вдруг прежний.
+    fn pointing_at_changes(self, seen: &Project) -> Self {
+        match self {
+            Self::SetClipStyle { clip, style } => match seen.clip(clip) {
+                Some(known) => Self::EditClipStyle {
+                    clip,
+                    edits: style.edits_since(known.style()),
+                },
+                None => Self::SetClipStyle { clip, style },
+            },
+            Self::Group(parts) => {
+                let parts = parts.into_iter();
+                Self::Group(parts.map(|part| part.pointing_at_changes(seen)).collect())
+            }
+            other => other,
+        }
+    }
+}
+
+/// Какой жест и какой его кадр. По метке клиент подтверждает именно то, что видел.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GestureStamp {
+    pub gesture: u64,
+    pub frame: u64,
+}
+
+/// Почему увиденное не подтвердить.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StampError {
+    /// Этого жеста уже нет.
+    Closed,
+    /// Чужая правка его пересчитала, и под рукой теперь другое. Метка — от нового кадра.
+    Recounted(GestureStamp),
 }
 
 /// Выполняет правку руки поверх `ground`. В `own` лежат номера, под которыми она уже создавала: им она и следует, а новые

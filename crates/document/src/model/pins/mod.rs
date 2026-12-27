@@ -9,7 +9,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, Way, pick_each};
-use crate::model::marks::{next_label, part_labels};
+use crate::model::marks::{merge_labelled, next_label, part_labels};
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
@@ -162,10 +162,21 @@ pub struct Pins {
 
 impl Inherit for Pins {
     fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
-        let mut rests = pick_each(&self.rests, &then.rests, &now.rests);
-        if way == Way::Edits {
-            part_labels(rests.values_mut().map(|home| &mut home.label));
-        }
+        let rests = match way {
+            Way::Look => pick_each(&self.rests, &then.rests, &now.rests),
+            Way::Edits => {
+                let labelled = |pins: &Self| -> BTreeMap<PinNumber, (MaskVector, u64)> {
+                    let homes = pins.rests.iter();
+                    homes
+                        .map(|(number, home)| (*number, (home.rest, home.label)))
+                        .collect()
+                };
+                let merged = merge_labelled([self, then, now].map(labelled)).into_iter();
+                merged
+                    .map(|(number, (rest, label))| (number, PinHome { rest, label }))
+                    .collect()
+            }
+        };
         Self {
             rests,
             values: pick_each(&self.values, &then.values, &now.values),
@@ -177,6 +188,15 @@ impl Inherit for Pins {
 }
 
 impl Pins {
+    /// Разводит одинаковые подписи; `base` — от кого часть булавок пришла.
+    pub(in crate::model) fn part_labels(&mut self, base: Option<&Self>) {
+        let homes = self.rests.iter_mut();
+        part_labels(
+            homes.map(|(number, home)| (*number, &mut home.label)),
+            |number| base.is_some_and(|base| base.rests.contains_key(number)),
+        );
+    }
+
     /// Какие ручки стали другими: и у самих булавок, и общие.
     pub(in crate::model) fn changed_knobs_since(
         &self,

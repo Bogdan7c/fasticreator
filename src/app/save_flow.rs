@@ -215,7 +215,8 @@ impl SaveFlow {
         let changed = matches!(
             controller.save_state(),
             SaveState::Dirty | SaveState::SaveFailed
-        ) || controller.has_unkept_view();
+        ) || controller.has_unkept_view()
+            || controller.has_unkept_numbers();
         // Открытый диалог файла занят человеком: фоновая запись заняла бы его место.
         changed && self.has_file() && !self.dialogs.is_open() && !controller.save_in_progress()
     }
@@ -248,6 +249,10 @@ impl SaveFlow {
         }
         // Документ совпадает с файлом: писать нечего.
         if controller.save_state() == SaveState::Saved && !controller.has_unkept_view() {
+            // Человеку записывать нечего, а счёт номеров в файле мог и отстать.
+            if self.has_file() && controller.has_unkept_numbers() {
+                self.start_write(controller, events, SaveReason::Autosave);
+            }
             events.push(SaveEvent::NothingToSave);
             return;
         }
@@ -292,6 +297,9 @@ impl SaveFlow {
             self.question = Some(PendingIntent::OpenProject);
             return;
         }
+        if self.keeps_numbers_before(PendingIntent::OpenProject, controller, events) {
+            return;
+        }
         // Спрашиваем путь и читаем файл.
         self.pick_and_open(controller, events);
     }
@@ -309,6 +317,9 @@ impl SaveFlow {
             self.question = Some(PendingIntent::NewProject);
             return;
         }
+        if self.keeps_numbers_before(PendingIntent::NewProject, controller, events) {
+            return;
+        }
         // Создаём пустой проект.
         self.create_new(events);
     }
@@ -318,6 +329,8 @@ impl SaveFlow {
         &mut self,
         // Владелец документа.
         controller: &mut WindowController,
+        // События для интерфейса.
+        events: &mut Vec<SaveEvent>,
     ) {
         // Повторный OS close не создаёт второй вопрос во время Save-before-close:
         // иначе Cancel второго вопроса оставил бы скрытое after_write=Close.
@@ -329,8 +342,27 @@ impl SaveFlow {
             self.question = Some(PendingIntent::CloseWindow);
             return;
         }
+        if self.keeps_numbers_before(PendingIntent::CloseWindow, controller, events) {
+            return;
+        }
         // Терять нечего: приложение закроет окно по этому разрешению.
         self.close_approved = true;
+    }
+
+    /// Проект в файле, а счёт выданных номеров в нём отстал: дописывает его молча и продолжает `intent` потом. Иначе после
+    /// открытия новый объект получил бы номер, под которым другой клиент помнит отменённый. `false` — писать нечего.
+    fn keeps_numbers_before(
+        &mut self,
+        intent: PendingIntent,
+        controller: &mut WindowController,
+        events: &mut Vec<SaveEvent>,
+    ) -> bool {
+        let is_needed = self.has_file() && controller.has_unkept_numbers();
+        let is_writing = is_needed && self.start_write(controller, events, SaveReason::Autosave);
+        if is_writing {
+            self.after_write = Some(intent);
+        }
+        is_writing
     }
 
     // Отвечаем на вопрос о несохранённых изменениях.
@@ -471,8 +503,13 @@ impl SaveFlow {
                 events.push(SaveEvent::WriteFailed { path, error });
                 // Вопрос о несохранённых правках возвращается: документ записан не был.
                 if let Some(intent) = self.after_write.take() {
-                    // Пользователь снова увидит подтверждение.
-                    self.question = Some(intent);
+                    if Self::needs_warning(controller.save_state()) {
+                        // Пользователь снова увидит подтверждение.
+                        self.question = Some(intent);
+                    } else {
+                        // Писали один счёт номеров: работа человека и так в файле.
+                        self.run_intent(intent, controller, events);
+                    }
                 }
             }
         }

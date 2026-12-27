@@ -172,7 +172,11 @@ impl OwnPlace {
         let retaken = parts.symmetric_difference(&before.parts);
         let mut changed: BTreeSet<_> = retaken.flat_map(|part| part.properties()).collect();
         changed.extend((*fit != before.fit).then_some(Property::Field("fit")));
-        let looks = place.style.edits_since(&before.place.style);
+        let was = &before.place.style;
+        let looks = match detail {
+            Detail::Report => place.style.edits_since(was),
+            Detail::Writes => place.style.settled_on(was).edits_since(was),
+        };
         changed.extend(looks.iter().map(StyleEdit::property));
         changed.extend(
             place

@@ -3,13 +3,12 @@
 //! Титр и физика клипа пока названы каждый одним полем: правки двух их ручек по списку не различить.
 use super::{Both, Found, Placed, by_number, own_changes};
 use crate::model::{
-    clip_style::{ClipStyle, StyleEdit},
     copies::{Copies, ZoneKnob, ZoneNumber},
     creative::{EffectInstance, EffectStack},
     difference::{Detail, DocumentObject, ObjectChange, Property},
+    dispute::Written,
     ids::ClipId,
     inherit::Way,
-    keyframe::StyleParameter,
     mask::{Mask, MaskStack},
     pins::{PinKnob, PinNumber, PinRecord, Pins},
     project::{
@@ -82,22 +81,6 @@ fn text_parts([was, now]: Both<&Clip>) -> Vec<Property> {
     both.map_or_else(Vec::new, |(was, now)| now.parts_since(was))
 }
 
-/// Ближе этого, в точках проекта, место прежнее: середину титра после каждой правки считают заново, и последний знак у неё
-/// дрожит.
-const SAME_PLACE: f32 = 1e-3;
-
-/// Меняет ли правка одно округление.
-fn is_rounding(edit: &StyleEdit, was: &ClipStyle) -> bool {
-    match edit {
-        StyleEdit::Number(
-            parameter @ (StyleParameter::PositionX | StyleParameter::PositionY),
-            value,
-        ) => (*value as f32 - parameter.read(was)).abs() < SAME_PLACE,
-        StyleEdit::Pivot(pivot) => pivot.minus(was.pivot).length() < SAME_PLACE,
-        _ => false,
-    }
-}
-
 /// Имя части клипа, которую рисует фигура.
 const SHAPE: &str = "shape";
 
@@ -134,10 +117,10 @@ impl Found {
                 changed.retain(|one| *one != Property::Field("text_presentation"));
                 changed.extend(text_parts([was, now]));
             }
-            let mut look = now.style.edits_since(&was.style);
-            if self.detail == Detail::Writes {
-                look.retain(|edit| !is_rounding(edit, &was.style));
-            }
+            let look = match self.detail {
+                Detail::Report => now.style.edits_since(&was.style),
+                Detail::Writes => now.style.settled_on(&was.style).edits_since(&was.style),
+            };
             changed.extend(look.iter().map(|edit| edit.property()));
             changed.extend(now.keyframes.changed_since(&was.keyframes, self.detail));
             for (format, own) in now.frames.changed_since(&was.frames, self.detail) {
@@ -340,13 +323,43 @@ impl Found {
                 |(was, then)| was.inherited(then, base, Way::Look),
             );
             let is = own[1].get(&id).unwrap_or(base);
-            let object = DocumentObject::Clip(id);
-            let depth = self.holders.len();
-            self.holders.push(object);
-            let changed = self.clip(place, [Some(&was), Some(is)]);
-            self.holders.truncate(depth);
-            self.note(place, object, ObjectChange::Changed(changed));
+            self.look_clip(place, id, [&was, is]);
+            let had = then.get(&id).zip(own[0].get(&id));
+            let had = had.map(|(then, own)| [*then, *own]);
+            let has = own[1].get(&id).map(|own| [*base, *own]);
+            self.look_ownership(place, id, [had, has]);
         }
+    }
+
+    /// Чем вид был своим и чем он свой теперь: пары «основа, вид» до правки и после. Основа могла стать такой же, как вид, и
+    /// своим это быть перестало; или наоборот. Видно то же самое, а следующая правка основы дойдёт сюда или нет, поэтому и
+    /// это запись.
+    fn look_ownership(&mut self, place: Place, id: ClipId, sides: Both<Option<[&Clip; 2]>>) {
+        let [had, has] = sides.map(|pair| {
+            let mut own = Self::with(self.detail);
+            if let Some(pair) = pair {
+                own.look_clip(place, id, pair);
+            }
+            let written = own.written.into_iter();
+            written.flat_map(Written::one_by_one).collect::<Vec<_>>()
+        });
+        let lost = had.iter().filter(|one| !has.contains(one));
+        let gained = has.iter().filter(|one| !had.contains(one));
+        let depth = self.holders.len();
+        self.holders.push(DocumentObject::Clip(id));
+        for (object, change) in lost.chain(gained) {
+            self.note(place, *object, change.clone());
+        }
+        self.holders.truncate(depth);
+    }
+
+    fn look_clip(&mut self, place: Place, id: ClipId, [was, is]: [&Clip; 2]) {
+        let object = DocumentObject::Clip(id);
+        let depth = self.holders.len();
+        self.holders.push(object);
+        let changed = self.clip(place, [Some(was), Some(is)]);
+        self.holders.truncate(depth);
+        self.note(place, object, ObjectChange::Changed(changed));
     }
 
     /// Клипы, у которых в виде `place` есть своё. Без своего клип в виде такой же, как в основе, поэтому с ней его и

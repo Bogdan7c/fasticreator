@@ -255,6 +255,7 @@ pub fn undo_notice(outcome: &HistoryOutcome) -> &'static str {
     match outcome {
         // Документ вернулся к прежнему состоянию.
         HistoryOutcome::Restored(_) => "Undo.",
+        HistoryOutcome::Disputed(_) => "Not undone: someone else has changed the same thing since.",
         // Отменять было нечего: говорим об этом вместо тишины.
         HistoryOutcome::NothingToDo => "Nothing to undo.",
     }
@@ -266,6 +267,7 @@ pub fn redo_notice(outcome: &HistoryOutcome) -> &'static str {
     match outcome {
         // Отменённое изменение вернулось в документ.
         HistoryOutcome::Restored(_) => "Redo.",
+        HistoryOutcome::Disputed(_) => "Not redone: someone else has changed the same thing since.",
         // Повторять было нечего: говорим об этом вместо тишины.
         HistoryOutcome::NothingToDo => "Nothing to redo.",
     }

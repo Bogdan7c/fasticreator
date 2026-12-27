@@ -199,13 +199,46 @@ pub struct ClipStyle {
 }
 
 impl Inherit for ClipStyle {
-    fn inherited(&self, then: &Self, now: &Self, _: Way) -> Self {
-        now.with_changes(then, self)
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
+        match way {
+            Way::Look => now.with_changes(then, self),
+            Way::Edits => now
+                .settled_on(then)
+                .with_changes(then, &self.settled_on(then)),
+        }
     }
 }
 
+/// Ближе этого, в точках проекта, место прежнее. Середину титра меряют заново после каждой правки, и последний знак у места
+/// и точки вращения дрожит.
+const SAME_PLACE: f32 = 1e-3;
+
 // Реализация намеренных операций над transform: UI не должен знать внутреннее хранение crop и Y-масштаба.
 impl ClipStyle {
+    /// Этот же вид без дрожи округления: где место стоит там же, что в `before`, оно ему и равно. По нему судят, кто что
+    /// записал, и по нему же сводят две правки: иначе одному последний знак показался бы чужой правкой, а другому нет.
+    #[must_use]
+    pub(crate) fn settled_on(&self, before: &Self) -> Self {
+        let place = |own: f32, was: f32| {
+            if (own - was).abs() < SAME_PLACE {
+                was
+            } else {
+                own
+            }
+        };
+        let is_same_pivot = self.pivot.minus(before.pivot).length() < SAME_PLACE;
+        Self {
+            pos_x: place(self.pos_x, before.pos_x),
+            pos_y: place(self.pos_y, before.pos_y),
+            pivot: if is_same_pivot {
+                before.pivot
+            } else {
+                self.pivot
+            },
+            ..self.clone()
+        }
+    }
+
     /// Этот же стиль, в котором значения, отличающиеся у `before` и `after`, взяты из `after`.
     pub(crate) fn with_changes(&self, before: &Self, after: &Self) -> Self {
         fn pick<T: Clone + PartialEq>(own: &T, before: &T, after: &T) -> T {

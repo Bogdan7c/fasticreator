@@ -35,6 +35,7 @@ mod pairs;
 mod places;
 mod property_edits;
 mod rules;
+mod several_hands;
 mod sharing;
 mod touched;
 mod touched_inside;

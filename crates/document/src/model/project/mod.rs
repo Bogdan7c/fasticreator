@@ -1228,6 +1228,14 @@ impl Project {
         self.ids = before;
     }
 
+    /// Этот же снимок, но созданное в нём пронумеруют так же, как в `other`.
+    pub(crate) fn numbered_like(&self, other: &Self) -> Self {
+        Self {
+            ids: other.ids.clone(),
+            ..self.clone()
+        }
+    }
+
     /// Начинает заново правку, которую уже делали: созданное ею получит прежние номера.
     pub(crate) fn number_again(&mut self, own: &Numbers) {
         self.ids.draft_again(own);

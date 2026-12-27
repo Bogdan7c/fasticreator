@@ -6,7 +6,10 @@ use crate::model::{
 };
 use std::{
     fmt,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Что именно хотели узнать.
@@ -74,6 +77,7 @@ impl Reading {
         let Self::Final(log) = self else {
             return Seen::known(told.shown());
         };
+        log.was_asked.store(true, Ordering::Relaxed);
         match told {
             Told::Exact(answer) => Seen::known(answer),
             Told::Rough(_) | Told::NotReady => Seen {
@@ -86,19 +90,33 @@ impl Reading {
 
 /// Вопросы без окончательного ответа, каждый один раз.
 #[derive(Default)]
-pub(super) struct Unanswered(Mutex<Vec<Question>>);
+pub(super) struct Unanswered {
+    questions: Mutex<Vec<Question>>,
+    /// Спрашивали ли о чём-нибудь вообще: с ответом или без.
+    was_asked: AtomicBool,
+}
 
 impl Unanswered {
     fn note(&self, question: Question) {
         // Паника соседа список не портит.
-        let mut questions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut questions = self
+            .questions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if !questions.contains(&question) {
             questions.push(question);
         }
     }
 
+    pub(super) fn was_asked(&self) -> bool {
+        self.was_asked.load(Ordering::Relaxed)
+    }
+
     pub(super) fn questions(&self) -> Vec<Question> {
-        let questions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let questions = self
+            .questions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         questions.clone()
     }
 }

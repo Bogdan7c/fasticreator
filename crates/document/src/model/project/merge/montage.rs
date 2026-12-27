@@ -120,6 +120,6 @@ fn merge_clip([own, was, now]: Three<&Clip>) -> Clip {
     } else if now.is_same(was) || own.is_same(now) {
         own.clone()
     } else {
-        own.inherited(was, now, Way::Edits)
+        own.inherited(was, now, Way::Edits).with_own_labels(None)
     }
 }

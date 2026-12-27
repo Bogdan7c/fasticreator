@@ -112,6 +112,10 @@ pub struct SimulationParts {
 }
 
 impl Simulation {
+    pub(in crate::model) fn part_labels(&mut self, base: Option<&Self>) {
+        self.forces.part_labels(base.map(|base| &base.forces));
+    }
+
     /// Все отличия от `before`, вместе с ручками. Сами силы сюда не входят.
     pub(in crate::model) fn all_changes_since(
         &self,

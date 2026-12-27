@@ -133,6 +133,9 @@ impl Found {
             let mut holders = by;
             holders.extend(self.holders.iter().copied().chain(holders_of(place)));
             holders.retain(|holder| *holder != object);
+            // Вид и его графика названы и обходом, и самим местом.
+            holders.sort_unstable();
+            holders.dedup();
             self.written.push(Written {
                 object,
                 place,

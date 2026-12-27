@@ -133,6 +133,20 @@ impl Clip {
         .into()
     }
 
+    /// Сведённый из двух правок клип, у вещей которого разные подписи. `base` — от кого часть их пришла: у вида графики это
+    /// его основа.
+    #[must_use]
+    pub(in crate::model::project) fn with_own_labels(mut self, base: Option<&Self>) -> Self {
+        self.pins.part_labels(base.map(|base| &base.pins));
+        if let Some(copies) = &mut self.copies {
+            copies.part_labels(base.and_then(Self::copies));
+        }
+        if let ClipContent::Simulation(particles) = &mut self.content {
+            particles.part_labels(base.and_then(Self::simulation));
+        }
+        self
+    }
+
     /// Стоит ли ручка у обоих клипов одинаково: и значение, и ключи, и связь.
     pub fn has_same_knob(&self, other: &Self, parameter: KeyframeParameter) -> bool {
         // Постоянное значение видно там, где ключей ещё нет: дорожки сравниваются отдельно.

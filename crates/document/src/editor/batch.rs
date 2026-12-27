@@ -105,6 +105,10 @@ impl Batch {
         done.map_err(|cause| unanswered(&self.knowledge).unwrap_or(cause))
     }
 
+    pub(super) const fn knowledge(&self) -> &Knowledge {
+        &self.knowledge
+    }
+
     /// Документ, каким его оставили прошлые команды: по нему составляют следующую.
     pub const fn document(&self) -> &Project {
         &self.steps.staged

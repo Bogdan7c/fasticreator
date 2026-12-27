@@ -27,10 +27,13 @@ impl DocumentRevision {
     // Ревизия свежего документа: до первой правки ничего не менялось.
     pub const INITIAL: Self = Self(0);
 
-    // Отдаём числовое значение: по нему тесты видят, что ревизия выросла.
-    #[cfg(test)]
+    /// Версия с этим числом: клиент назвал ту, что видел. Была ли такая, скажет [`super::EditorController::standpoint`].
+    pub const fn numbered(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// Число, которым версию называют клиенту.
     pub const fn value(self) -> u64 {
-        // Возвращаем сохранённое число ревизии.
         self.0
     }
 

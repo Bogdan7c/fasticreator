@@ -1,0 +1,273 @@
+//! Правка от версии, которую клиент видел: готовят её в стороне, пока документ идёт дальше.
+//!
+//! Под замком берут [`Standpoint`] — несколько указателей, снаружи готовят [`Ready`], снова под замком выпускают. Вышла за
+//! это время другая версия или пришли другие ответы служб — готовят заново.
+//!
+//! Прежняя версия годится, только если верно всё:
+//! 1. после неё в те же части документа никто другой не писал;
+//! 2. пакет делает на ней и на нынешней одно и то же: те же части с теми же значениями. Так ловится чтение соседей, которых
+//!    команда не называет;
+//! 3. то, что клиент сам назвал основанием решения, другие не меняли;
+//! 4. ответы служб, на которых стоит правка, те же, что при подготовке.
+use super::{
+    Basis, CommandError,
+    author::Author,
+    batch::Batch,
+    conflict::{Cause, Conflict, Contested},
+    history_step::contested_by,
+    outcome::{DocumentChange, DocumentRevision},
+    publish::Prepared,
+    versions::Records,
+};
+use crate::model::{
+    difference::DocumentObject,
+    dispute::{Claim, Claims, Hold, Part, Unit},
+    ids::NumbersTaken,
+    knowledge::{Knowledge, KnowledgeRevision},
+    project::{Place, Project, Reason},
+};
+use std::collections::BTreeSet;
+
+/// Откуда правят: версия, которую видел клиент, нынешняя и записи между ними.
+#[derive(Debug, Clone)]
+pub struct Standpoint {
+    pub(super) author: Author,
+    pub(super) expected: Project,
+    pub(super) expected_revision: DocumentRevision,
+    pub(super) current: Project,
+    pub(super) revision: DocumentRevision,
+    pub(super) records: Records,
+    pub(super) knowledge: Knowledge,
+}
+
+/// Почему правку не подготовить.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Unprepared {
+    /// Её не выполнить и на той версии, которую клиент видел.
+    Refused(CommandError),
+    /// Задела чужую работу.
+    Conflict(Box<Conflict>),
+}
+
+impl From<CommandError> for Unprepared {
+    fn from(cause: CommandError) -> Self {
+        Self::Refused(cause)
+    }
+}
+
+/// Готовая правка. Документом она станет, только если тот всё ещё в той же версии.
+#[derive(Debug, Clone)]
+pub struct Ready {
+    pub(super) prepared: Prepared,
+    pub(super) place: Place,
+    pub(super) revision: DocumentRevision,
+    pub(super) claims: Claims,
+    /// Набор ответов, по которому готовили, и нужен ли он был.
+    pub(super) knowledge: KnowledgeRevision,
+    pub(super) leans_on_answers: bool,
+}
+
+impl Ready {
+    /// Каким документ станет. Номера созданного ещё ничьи: по этому документу отвечают на пробный прогон.
+    pub const fn document(&self) -> &Project {
+        self.prepared.document()
+    }
+
+    pub const fn change(&self) -> &DocumentChange {
+        self.prepared.change()
+    }
+
+    /// Версия, поверх которой правка ляжет.
+    pub const fn revision(&self) -> DocumentRevision {
+        self.revision
+    }
+
+    /// Какие части документа правка занимает.
+    pub const fn claims(&self) -> &Claims {
+        &self.claims
+    }
+}
+
+impl Standpoint {
+    /// Документ, который видел клиент.
+    pub const fn document(&self) -> &Project {
+        &self.expected
+    }
+
+    pub const fn current(&self) -> &Project {
+        &self.current
+    }
+
+    pub const fn records(&self) -> &Records {
+        &self.records
+    }
+
+    /// Готовит пакет: `commands` зовёт [`Batch::run`] столько раз, сколько у него команд. На прежней версии пакет исполняют
+    /// дважды, поэтому собирать его надо по тому, что в пакете, а не по памяти о прошлом разе.
+    ///
+    /// `reads` — на чём клиент построил решение, хотя сама правка этого не трогает: «выключаю X, потому что Y включён».
+    pub fn prepare(
+        &self,
+        place: Place,
+        reads: &[Unit],
+        commands: impl Fn(&mut Batch) -> Result<(), CommandError>,
+    ) -> Result<Ready, Unprepared> {
+        let is_fresh = self.expected_revision == self.revision;
+        // Обе пробы нумеруют созданное одинаково: иначе их не сравнить, а зерно случайной формулы зависит и от номера.
+        let mut current = self.current.clone();
+        current.begin_numbering();
+        let run = |document: &Project, basis: Basis<'_>| {
+            Prepared::numbered(document, place, basis, &commands)
+        };
+        // Прежнему документу окончательных ответов уже никто не даст, а сравнить его итог всё равно надо.
+        let expected = if is_fresh {
+            None
+        } else {
+            let expected = self.expected.numbered_like(&current);
+            Some(run(&expected, Basis::AsShown(&self.knowledge))?)
+        };
+        let proposed = expected.as_ref().map(Prepared::document);
+        if let Some(proposed) = proposed {
+            self.check_writes(proposed, &proposed.claims_since(&self.expected), reads)?;
+        }
+        let ready = run(&current, Basis::Final(&self.knowledge));
+        let prepared = match (ready, proposed) {
+            (Ok(prepared), _) => prepared,
+            // Ответа ещё нет: спор тут ни при чём, и повторить можно той же правкой.
+            (Err(cause @ CommandError::NotReady(_)), _) | (Err(cause), None) => {
+                return Err(cause.into());
+            }
+            (Err(cause), Some(proposed)) => {
+                let unit = Unit::of_whole(DocumentObject::Project, place);
+                let cause = Cause::Refused(cause);
+                return Err(self.conflict(proposed, vec![plain(unit, cause)]));
+            }
+        };
+        let claims = prepared.document().claims_since(&self.current);
+        if let Some(proposed) = proposed {
+            self.check_writes(proposed, &claims, reads)?;
+            self.check_same_result(proposed, (prepared.document(), &claims))?;
+        }
+        Ok(Ready {
+            leans_on_answers: prepared.leans_on_answers(),
+            prepared,
+            place,
+            revision: self.revision,
+            claims,
+            knowledge: self.knowledge.revision(),
+        })
+    }
+
+    /// Условия 1 и 3: ни в занятое, ни в прочитанное никто другой не писал.
+    fn check_writes(
+        &self,
+        proposed: &Project,
+        claims: &Claims,
+        reads: &[Unit],
+    ) -> Result<(), Unprepared> {
+        let written = |claims: &Claims, cause| {
+            let since = self.expected_revision;
+            contested_by(claims, &self.records, since, self.author, &cause)
+        };
+        let mut contested = written(claims, Cause::Written);
+        let reads = Claims::reading(reads.iter().copied());
+        contested.extend(written(&reads, Cause::Read));
+        if contested.is_empty() {
+            Ok(())
+        } else {
+            Err(self.conflict(proposed, contested))
+        }
+    }
+
+    /// Условие 2: на обеих версиях заняты одни и те же части, и значения в них одинаковые.
+    fn check_same_result(
+        &self,
+        proposed: &Project,
+        (document, claims): (&Project, &Claims),
+    ) -> Result<(), Unprepared> {
+        let written = |claims: &Claims| -> BTreeSet<Unit> {
+            let written = claims.iter().filter(|claim| claim.hold == Hold::Writes);
+            written.map(|claim| claim.unit).collect()
+        };
+        let wanted = proposed.claims_since(&self.expected);
+        let units = [&wanted, claims].map(written);
+        let mut differ: BTreeSet<Unit> = &units[0] ^ &units[1];
+        // Разница между итогами — это и чужие правки тоже. Важно только, не задевает ли она написанного.
+        let apart = document.claims_since(proposed);
+        let is_written = |claim: &&Claim| claim.hold == Hold::Writes;
+        let touched = claims.disputed_by(&apart).into_iter();
+        let touched = touched.filter(|(own, other)| is_written(own) && is_written(other));
+        differ.extend(touched.map(|(own, _)| own.unit));
+        let mut contested: Vec<Contested> = differ
+            .into_iter()
+            .map(|unit| plain(unit, Cause::Differs))
+            .collect();
+        contested.extend(self.newly_crowded(proposed, document));
+        if contested.is_empty() {
+            Ok(())
+        } else {
+            Err(self.conflict(proposed, contested))
+        }
+    }
+
+    /// Клипы, которые правка положила бы на чужие, поставленные туда уже после: своими глазами клиент видел место
+    /// свободным.
+    fn newly_crowded(&self, proposed: &Project, document: &Project) -> Vec<Contested> {
+        let known = proposed.crowded_since(&self.expected);
+        let crowded = document.crowded_since(&self.current).into_iter();
+        let crowded = crowded.filter(|pair| !known.contains(pair));
+        let contested = crowded.map(|pair| {
+            let place = Place::of(pair.sequence);
+            let [proposed, current] = pair
+                .clips
+                .map(|clip| Unit::of_whole(DocumentObject::Clip(clip), place));
+            Contested {
+                proposed,
+                current,
+                cause: Cause::Together(Reason::SameSpot),
+                written: None,
+            }
+        });
+        contested.collect()
+    }
+
+    fn conflict(&self, proposed: &Project, contested: Vec<Contested>) -> Unprepared {
+        Unprepared::Conflict(Box::new(Conflict {
+            base: self.expected.clone(),
+            current: self.current.clone(),
+            proposed: proposed.clone(),
+            contested,
+        }))
+    }
+}
+
+fn plain(unit: Unit, cause: Cause) -> Contested {
+    Contested {
+        proposed: unit,
+        current: unit,
+        cause,
+        written: None,
+    }
+}
+
+impl Unit {
+    /// Объект целиком.
+    pub const fn of_whole(object: DocumentObject, place: Place) -> Self {
+        Self {
+            object,
+            place,
+            part: Part::Whole,
+        }
+    }
+}
+
+/// Готовили к документу, которого больше нет: вышла другая версия, пришли другие ответы или номера созданного заняли.
+/// Готовят заново.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outdated;
+
+impl From<NumbersTaken> for Outdated {
+    fn from(_: NumbersTaken) -> Self {
+        Self
+    }
+}

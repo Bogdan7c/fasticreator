@@ -161,6 +161,14 @@ impl Knowledge {
         }
     }
 
+    /// Спрашивала ли правка расчёты хоть о чём-нибудь. Набор для показа этого не помнит.
+    pub(crate) fn was_asked(&self) -> bool {
+        match &self.reading {
+            Reading::AsShown => false,
+            Reading::Final(log) => log.was_asked(),
+        }
+    }
+
     /// Ответ на вопрос `question`, каким его вправе взять тот, для кого этот набор.
     pub(in crate::model) fn admit<T>(
         &self,

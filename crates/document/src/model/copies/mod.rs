@@ -177,6 +177,10 @@ const FULL_FRAME_SIDE: f32 = 3.0;
 const FILLED_SHARE: f32 = 0.8;
 
 impl Copies {
+    pub(in crate::model) fn part_labels(&mut self, base: Option<&Self>) {
+        self.zones.part_labels(base.map(|base| &base.zones));
+    }
+
     /// Все отличия от `before`, вместе с ручками. Сами зоны сюда не входят.
     pub(in crate::model) fn all_changes_since(
         &self,

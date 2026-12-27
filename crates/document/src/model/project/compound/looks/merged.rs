@@ -30,7 +30,9 @@ impl Look {
                 Some(own.map_or_else(|| base.clone(), |own| own.inherited(then, base, Way::Look)))
             };
             let clip = match [side(0), side(1), side(2)] {
-                [Some(own), Some(was), Some(now)] => own.inherited(&was, &now, Way::Edits),
+                [Some(own), Some(was), Some(now)] => own
+                    .inherited(&was, &now, Way::Edits)
+                    .with_own_labels(Some(base)),
                 // Клип появился у одной из сторон, и другая о нём не знает.
                 [Some(own), None, _] => own,
                 [None, _, Some(now)] => now,

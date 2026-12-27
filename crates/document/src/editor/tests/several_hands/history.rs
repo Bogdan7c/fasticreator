@@ -1,0 +1,240 @@
+//! Записи и отмена, когда авторов двое: каждый отменяет своё, а чужого не трогает и не воскрешает.
+use super::{
+    super::pairs::{parent, text, turn},
+    *,
+};
+use crate::{
+    editor::{Cause, Direction, HistoryOutcome, LastWrite, Operation, SaveState, Signature},
+    model::{
+        ids::EffectId,
+        keyframe::StyleParameter,
+        project::{Clip, Place, Reason, Rule},
+    },
+};
+use std::time::SystemTime;
+
+/// Забытой версии не выдумывают: документ надо перечитать.
+#[test]
+fn a_forgotten_version_is_told_as_forgotten() {
+    let limits = crate::editor::HistoryLimits {
+        states: std::num::NonZeroUsize::new(4).unwrap(),
+        ..Default::default()
+    };
+    let scene = scene();
+    let mut editor = EditorController::with_history(scene.document.clone(), limits);
+    let first = editor.revision();
+    let opacity = unit_of_knob(scene.title, StyleParameter::Opacity);
+    assert_eq!(
+        editor.records().last_write(opacity),
+        LastWrite::NotSince(first)
+    );
+    let turned = turn(scene.title, StyleParameter::Opacity, 10.0);
+    editor.apply_by(&by(ANN), Place::MAIN, turned).unwrap();
+    let written = editor.records().last_write(opacity);
+    assert!(matches!(written, LastWrite::Known(write) if write.author == ANN));
+    for at in 0..5 {
+        let marker = EditorCommand::AddMarker {
+            at: seconds(f64::from(at) + 0.5),
+        };
+        editor.apply_by(&by(BOB), Place::MAIN, marker).unwrap();
+    }
+    assert!(editor.standpoint(ANN, first).is_none());
+    // Запись Анны вытеснена. «Не писали» было бы неправдой.
+    let told = editor.records().last_write(opacity);
+    assert!(
+        matches!(told, LastWrite::NotSince(since) if since > first),
+        "{told:?}"
+    );
+}
+
+/// Записи помнят автора и операцию, и отмена с повтором — тоже записи.
+#[test]
+fn undo_and_redo_are_writes_too() {
+    let mut table = table();
+    let opacity = unit_of_knob(table.scene.title, StyleParameter::Opacity);
+    let signed = |name: &str| Signature::named(ANN, Operation::new(name));
+    let last = |table: &Table| match table.editor.records().last_write(opacity) {
+        LastWrite::Known(write) => write,
+        LastWrite::NotSince(_) => panic!("писали только что"),
+    };
+    let turned = turn(table.scene.title, StyleParameter::Opacity, 10.0);
+    let edit = signed("edit");
+    table.editor.apply_by(&edit, Place::MAIN, turned).unwrap();
+    assert_eq!(last(&table).operation, edit.operation);
+    let undo = signed("undo");
+    table.editor.undo_by(&undo).unwrap();
+    assert_eq!(last(&table).operation, undo.operation);
+    assert_eq!(last(&table).revision, table.editor.revision());
+    let redo = signed("redo");
+    table.editor.redo_by(&redo).unwrap();
+    assert_eq!(last(&table).operation, redo.operation);
+    // Убрать объект — записать в каждую его часть.
+    table.edit(BOB, delete(table.scene.title));
+    assert_eq!(last(&table).author, BOB);
+}
+
+/// 3.1. Другой увёл значение и вернул его: выбор уже его, и отменять нечего.
+#[test]
+fn a_value_returned_by_another_is_still_his() {
+    let mut table = table();
+    let title = table.scene.title;
+    let opacity = |value| turn(title, StyleParameter::Opacity, value);
+    table.edit(ANN, opacity(50.0));
+    table.edit(BOB, opacity(70.0));
+    table.edit(BOB, opacity(50.0));
+    let HistoryOutcome::Disputed(conflict) = table.undo(ANN) else {
+        panic!("значение вернул Боб, и оно теперь его");
+    };
+    assert_eq!(conflict.contested[0].written.as_ref().unwrap().author, BOB);
+    assert_eq!(table.opacity(), 50.0);
+    // То же, когда вернул он его отменой: снимок совпал бы до указателя.
+    table.undo(BOB);
+    table.undo(BOB);
+    assert!(matches!(table.undo(ANN), HistoryOutcome::Disputed(_)));
+    assert_eq!(table.opacity(), 50.0);
+}
+
+/// 3.2. Отмена возвращает своё, а отменённое другим не воскрешает.
+#[test]
+fn undo_does_not_bring_back_what_another_undid() {
+    let mut table = table();
+    let (title, video) = (table.scene.title, table.scene.video);
+    table.edit(ANN, turn(title, StyleParameter::Opacity, 50.0));
+    table.edit(BOB, turn(video, StyleParameter::Rotation, 30.0));
+    assert!(table.undo(ANN).is_restored());
+    assert_eq!((table.opacity(), table.rotation_of_video()), (100.0, 30.0));
+    assert!(table.undo(BOB).is_restored());
+    assert_eq!((table.opacity(), table.rotation_of_video()), (100.0, 0.0));
+    assert_eq!(*table.document(), table.scene.document);
+}
+
+/// 3.3. В созданное другой успел положить своё.
+#[test]
+fn creation_is_not_undone_together_with_anothers_work() {
+    let mut table = table();
+    let spec = ClipSpec::text("New", "New", range(9.0, 11.0));
+    table.edit(ANN, EditorCommand::ConnectClip { spec });
+    let clips = table
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips());
+    let clip = clips.map(Clip::id).max().unwrap();
+    table.edit(BOB, blurred(clip));
+    assert!(matches!(table.undo(ANN), HistoryOutcome::Disputed(_)));
+    let effects = |table: &Table| -> Vec<EffectId> {
+        let clip = table.document().clip(clip).unwrap();
+        clip.effects()
+            .instances()
+            .iter()
+            .map(|it| it.id())
+            .collect()
+    };
+    assert_eq!(effects(&table).len(), 1);
+    // Боб убрал своё сам — и всё равно успел записать: спорят о записи, а не о значении.
+    table.undo(BOB);
+    assert!(effects(&table).is_empty());
+    assert!(matches!(table.undo(ANN), HistoryOutcome::Disputed(_)));
+}
+
+/// 3.4. Повтор возвращает своё, а отменённое другим остаётся отменённым.
+#[test]
+fn redo_does_not_bring_back_what_another_undid() {
+    let mut table = table();
+    let (title, video) = (table.scene.title, table.scene.video);
+    table.edit(ANN, turn(title, StyleParameter::Opacity, 50.0));
+    table.edit(BOB, turn(video, StyleParameter::Rotation, 30.0));
+    table.undo(ANN);
+    table.undo(BOB);
+    assert!(table.redo(ANN).is_restored());
+    assert_eq!((table.opacity(), table.rotation_of_video()), (50.0, 0.0));
+    assert!(table.redo(BOB).is_restored());
+    assert_eq!((table.opacity(), table.rotation_of_video()), (50.0, 30.0));
+}
+
+/// Чужая правка моего повтора не стирает, а моя новая — стирает, как и всегда.
+#[test]
+fn only_own_edit_forgets_the_undone() {
+    let mut table = table();
+    let title = table.scene.title;
+    table.edit(ANN, turn(title, StyleParameter::Opacity, 50.0));
+    table.undo(ANN);
+    table.edit(BOB, EditorCommand::AddMarker { at: seconds(1.0) });
+    assert!(table.editor.can_step(ANN, Direction::Forward));
+    assert!(!table.editor.can_step(BOB, Direction::Forward));
+    table.edit(ANN, EditorCommand::AddMarker { at: seconds(2.0) });
+    assert!(!table.editor.can_step(ANN, Direction::Forward));
+}
+
+/// 4. Родители по кругу и связь с пропавшим: порознь обе правки верны.
+#[test]
+fn undo_that_would_break_a_rule_is_disputed() {
+    let mut table = table();
+    let (title, other) = (table.scene.title, other_title(&table));
+    table.edit(ANN, parent(title, other));
+    table.undo(ANN);
+    table.edit(BOB, parent(other, title));
+    let HistoryOutcome::Disputed(conflict) = table.redo(ANN) else {
+        panic!("повтор замкнул бы круг");
+    };
+    let cause = &conflict.contested[0].cause;
+    assert_eq!(*cause, Cause::Together(Reason::Broken(Rule::TieCircle)));
+}
+
+/// 6. Проект сохранили, объект завели и отменили: содержимое в файле, а номер уже выдан.
+#[test]
+fn an_issued_number_reaches_the_file_without_a_word() {
+    let mut table = table();
+    let save = |editor: &mut EditorController, begin: Option<SaveBegin>| {
+        let begin = begin.unwrap();
+        let bytes = crate::project_file::encode(&*begin.snapshot).unwrap();
+        assert!(editor.complete_save(begin.ticket, SystemTime::UNIX_EPOCH));
+        crate::project_file::decode(&bytes).unwrap()
+    };
+    let begin = table.editor.begin_save(SaveTarget::OwnFile);
+    save(&mut table.editor, begin);
+    assert!(!table.editor.has_unkept_numbers());
+    assert!(table.editor.begin_autosave().is_none(), "писать нечего");
+
+    table.edit(ANN, EditorCommand::AddMarker { at: seconds(1.0) });
+    let issued = table.document().markers().iter().map(|marker| marker.id());
+    let issued = issued.max().unwrap();
+    table.undo(ANN);
+    assert_eq!(
+        table.editor.save_state(),
+        SaveState::Saved,
+        "человеку говорить не о чем"
+    );
+    assert!(table.editor.has_unkept_numbers());
+
+    let begin = table.editor.begin_autosave();
+    let opened = save(&mut table.editor, begin);
+    assert!(!table.editor.has_unkept_numbers());
+    let mut editor = EditorController::new(opened);
+    let marker = EditorCommand::AddMarker { at: seconds(1.0) };
+    editor.apply(Place::MAIN, marker).unwrap();
+    let markers = editor.confirmed_document().markers().iter();
+    assert!(markers.map(|marker| marker.id()).all(|id| id != issued));
+}
+
+/// 6. Двое печатают в одном титре: буквы одного не уходят вместе с отменой другого.
+#[test]
+fn letters_of_two_are_two_entries() {
+    let mut table = table();
+    let title = table.scene.title;
+    let write = |words: &str| text(title, TextEdit::Write(words.to_owned()));
+    let states = table.editor.history_size().states;
+    table.edit(ANN, write("A"));
+    table.edit(ANN, write("AB"));
+    assert_eq!(table.editor.history_size().states, states + 1, "один набор");
+    table.edit(BOB, write("ABC"));
+    table.edit(ANN, write("ABCD"));
+    assert_eq!(table.editor.history_size().states, states + 3);
+    // Последняя буква Анны — её, а «C» под ней уже чужая.
+    assert!(table.undo(ANN).is_restored());
+    let ClipContent::Text { text } = table.title().content() else {
+        unreachable!()
+    };
+    assert_eq!(text, "ABC");
+    assert!(matches!(table.undo(ANN), HistoryOutcome::Disputed(_)));
+}

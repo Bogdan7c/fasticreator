@@ -27,6 +27,8 @@ pub fn command_error_text(error: &CommandError) -> String {
         CommandError::PlaceGone(gone) => place_gone_text(*gone).to_owned(),
         CommandError::NotReady(_) => NOT_READY.to_owned(),
         CommandError::Broken(breach) => rule_text(breach.rule).to_owned(),
+        // Окно показывает жест только открытым, поэтому человек этого не увидит.
+        CommandError::NoGesture => "There is nothing being dragged.".to_owned(),
         // Значение документа собрать не удалось: причина приходит от модели.
         CommandError::Model(cause) => model_error_text(*cause).to_string(),
         // Человек сделал одно действие; что внутри оно из частей, ему знать незачем.

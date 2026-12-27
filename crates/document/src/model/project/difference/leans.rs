@@ -48,7 +48,12 @@ impl Project {
                     place: Place::MAIN,
                     part: Part::Named(LOOKS),
                 }),
-                DocumentObject::Zone { clip, .. } => one.lean(DocumentObject::Clip(clip), COPIES),
+                // Копии вид заводит и убирает сам, поэтому зона держится за них в своём же месте.
+                DocumentObject::Zone { clip, .. } => one.leans.push(Unit {
+                    object: DocumentObject::Clip(clip),
+                    place: one.place,
+                    part: Part::Named(COPIES),
+                }),
                 _ => {}
             }
         }

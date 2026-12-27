@@ -7,7 +7,7 @@
 use crate::editor::{
     CommandError, CommandOutcome, DocumentOrigin, DocumentRevision, EditorCommand,
     EditorController, GestureError, GestureOutcome, HistoryError, HistoryOutcome, SaveBegin,
-    SaveTarget, SaveTicket,
+    SaveState, SaveTarget, SaveTicket,
 };
 use crate::model::{
     knowledge::{Knowledge, KnownProject},
@@ -44,6 +44,8 @@ pub struct WindowController {
     /// То же без кадра предпросмотра: от этого считают перетаскивание.
     before_preview: Arc<Project>,
     version: SeenVersion,
+    /// На экране недотянутое: рука ведёт вещь, и подтверждённый документ с увиденным расходится.
+    hand_is_ahead: bool,
     /// Какой взгляд записан в файле проекта и какой пишется сейчас. Сохранности проекта это не касается: разницу
     /// запишет следующее сохранение, а если оно само по себе не понадобится — автосохранение.
     kept_view: WindowView,
@@ -70,6 +72,7 @@ impl WindowController {
             seen: Arc::clone(&nothing),
             before_preview: nothing,
             version: SeenVersion::default(),
+            hand_is_ahead: false,
             kept_view: WindowView::USUAL,
             writing_view: None,
         };
@@ -137,6 +140,8 @@ impl WindowController {
         self.view.stand_at(seen.place());
         self.before_preview = read(self.editor.document_before_preview(), self.view.place());
         self.seen = seen;
+        self.hand_is_ahead = self.editor.gesture_active()
+            && self.editor.document() != self.editor.confirmed_document();
     }
 
     /// То же после того, что меняет увиденное.
@@ -282,6 +287,15 @@ impl WindowController {
         self.kept_view = view;
         self.writing_view = None;
         self.follow();
+    }
+
+    /// Сохранность, какой её видит человек. Сам документ судит по подтверждённому, а недотянутого в файле нет: окно этого не
+    /// скрывает и перед закрытием спрашивает.
+    pub fn save_state(&self) -> SaveState {
+        match self.editor.save_state() {
+            SaveState::Saved | SaveState::NeverSaved if self.hand_is_ahead => SaveState::Dirty,
+            state => state,
+        }
     }
 
     /// Смотрят не так, как записано в файле проекта.

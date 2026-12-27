@@ -18,6 +18,8 @@
 // Подмодуль действий интерфейса: единый маршрут кнопки, shortcut и меню.
 mod action;
 mod applying;
+mod aside;
+mod author;
 // Пакет команд: общий итог, номера и отказ.
 mod batch;
 // На каких ответах расчётов стоит правка.
@@ -29,6 +31,7 @@ mod family;
 // Подмодуль владельца документа: применение команд, жесты и история.
 mod controller;
 // Подмодуль причин отказа команд.
+mod conflict;
 mod error;
 // Подмодуль жеста пользователя: начало, подтверждение и отмена редактирования.
 mod gesture;
@@ -42,6 +45,7 @@ pub mod color_pick;
 pub mod copies_edit;
 pub mod follow_edit;
 mod history;
+mod history_step;
 pub mod mask_edit;
 pub mod particles_edit;
 pub mod physics_edit;
@@ -60,6 +64,8 @@ mod publish;
 mod rehearsal;
 // Подмодуль контрольной точки сохранения и признака несохранённых правок.
 mod savepoint;
+mod versions;
+mod weights;
 // Подмодуль тестов контроллера: собирается только для cargo test.
 #[cfg(test)]
 mod tests;
@@ -77,9 +83,14 @@ pub use pin_edit::PinEdit;
 // Отдаём наружу причины отказа команд.
 pub use error::CommandError;
 // Отдаём наружу итоги жеста и причину отказа его начала.
-pub use gesture::{GestureError, GestureOutcome};
+pub use gesture::{GestureError, GestureOutcome, GestureStamp, StampError};
 // Отдаём наружу историю правок: итоги Undo/Redo и причину отказа.
-pub use history::{HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
+pub use aside::{Outdated, Ready, Standpoint, Unprepared};
+pub use author::{Author, Operation, Signature};
+pub use conflict::{Cause, Conflict, Contested};
+pub use history::{Direction, HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
+pub use history_step::{HistoryStep, PreparedStep};
+pub use versions::{LastWrite, Records, Write};
 // Отдаём наружу описание изменения и ревизию документа.
 pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.

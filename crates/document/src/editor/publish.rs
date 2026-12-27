@@ -17,7 +17,10 @@ use crate::model::{
 /// Правка, выполненная над снимком документа, пока сам документ идёт дальше. Созданное в ней уже пронумеровано, но номера
 /// ничьи: показывать и записывать можно только то, что отдал [`Self::confirm`].
 #[derive(Debug, Clone)]
-pub struct Prepared(Edited);
+pub struct Prepared {
+    edited: Edited,
+    leans_on_answers: bool,
+}
 
 /// Документ после правки, готовый стать следующей версией.
 #[derive(Debug, Clone)]
@@ -35,7 +38,9 @@ impl Prepared {
         basis: Basis<'_>,
     ) -> Result<Self, CommandError> {
         check_snapshot(snapshot);
-        carry_out(snapshot, place, command, basis).map(Self)
+        let mut batch = Batch::over(snapshot, place, basis)?;
+        batch.take(command)?;
+        Self::finished(batch)
     }
 
     /// Выполняет пакет: `commands` зовёт [`Batch::run`] столько раз, сколько у него команд, и следующую собирает по тому,
@@ -47,26 +52,50 @@ impl Prepared {
         commands: impl FnOnce(&mut Batch) -> Result<(), CommandError>,
     ) -> Result<Self, CommandError> {
         check_snapshot(snapshot);
+        Self::numbered(snapshot, place, basis, commands)
+    }
+
+    /// То же над снимком, у которого счёт номеров уже начат: так две пробы одной правки зовут созданное одинаково.
+    pub(super) fn numbered(
+        snapshot: &Project,
+        place: Place,
+        basis: Basis<'_>,
+        commands: impl FnOnce(&mut Batch) -> Result<(), CommandError>,
+    ) -> Result<Self, CommandError> {
         let mut batch = Batch::over(snapshot, place, basis)?;
         commands(&mut batch)?;
-        batch.finish(Order::Tidied).map(Self)
+        Self::finished(batch)
+    }
+
+    fn finished(batch: Batch) -> Result<Self, CommandError> {
+        let knowledge = batch.knowledge().clone();
+        let edited = batch.finish(Order::Tidied)?;
+        Ok(Self {
+            edited,
+            leans_on_answers: knowledge.was_asked(),
+        })
+    }
+
+    /// Понадобились ли правке ответы служб. Тогда выпускать её можно, только пока они те же.
+    pub(super) const fn leans_on_answers(&self) -> bool {
+        self.leans_on_answers
     }
 
     /// Документ после правки, пока ничей: по нему отвечают на пробный прогон.
     pub const fn document(&self) -> &Project {
-        &self.0.document
+        &self.edited.document
     }
 
     /// Как правка называет себя сама.
     pub const fn change(&self) -> &DocumentChange {
-        &self.0.change
+        &self.edited.change
     }
 
     /// Закрепляет за правкой её номера. Отказ — их успела занять соседняя, и готовить надо заново.
     ///
     /// Не вышла ли за это время другая версия документа, правка не знает: это сверяет тот, кто выпускает версии.
     pub fn confirm(self) -> Result<Edited, NumbersTaken> {
-        let Self(mut edited) = self;
+        let mut edited = self.edited;
         edited.document.confirm_numbers()?;
         Ok(edited)
     }

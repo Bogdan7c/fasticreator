@@ -3,7 +3,7 @@
 //! Номер выдаёт счётчик проекта, и второй раз его не получит никто: по нему вещь зовут ключи и команды. Человеку такие
 //! числа ни к чему. Он видит подпись, которая идёт подряд внутри клипа: «Zone 1», «Zone 2».
 use super::{
-    inherit::{Inherit, Way, pick, pick_each},
+    inherit::{Inherit, Way, pick},
     weight::{PlainList, Weight},
 };
 use std::{
@@ -17,17 +17,42 @@ pub(super) fn next_label(labels: impl Iterator<Item = u64>) -> u64 {
 }
 
 /// Двое, правя один клип порознь, дали своим новым вещам одну и ту же следующую подпись. Вещи приходят по порядку номеров:
-/// у первой подпись остаётся, вторая берёт свободную.
-pub(super) fn part_labels<'a>(labels: impl Iterator<Item = &'a mut u64>) {
-    let labels: Vec<&mut u64> = labels.collect();
-    let mut next = next_label(labels.iter().map(|label| **label));
-    let mut taken = BTreeSet::new();
-    for label in labels {
-        if !taken.insert(*label) {
+/// у первой подпись остаётся, вторая берёт свободную. Подписи, пришедшей к виду от основы (`is_inherited`), не трогают:
+/// с другой подписью вещь стала бы у вида своей.
+pub(super) fn part_labels<'a, N>(
+    labels: impl Iterator<Item = (N, &'a mut u64)>,
+    is_inherited: impl Fn(&N) -> bool,
+) {
+    let labels: Vec<(N, &mut u64)> = labels.collect();
+    let mut next = next_label(labels.iter().map(|(_, label)| **label));
+    let inherited = labels.iter().filter(|(number, _)| is_inherited(number));
+    let mut taken: BTreeSet<u64> = inherited.map(|(_, label)| **label).collect();
+    for (number, label) in labels {
+        if !is_inherited(&number) && !taken.insert(*label) {
             *label = next;
             next += 1;
         }
     }
+}
+
+/// Вещи двух правок вместе с подписями: `[один, было, другой]`. Подпись — не правка: программа меняет её и сама, и вещь с другой
+/// подписью всё та же. Иначе убранную одним вещь, у которой сменилась подпись, слияние вернуло бы.
+pub(super) fn merge_labelled<N: Copy + Ord, T: Clone + PartialEq>(
+    [one, was, other]: [BTreeMap<N, (T, u64)>; 3],
+) -> BTreeMap<N, (T, u64)> {
+    let numbers: BTreeSet<N> = one.keys().chain(other.keys()).copied().collect();
+    let merged = numbers.into_iter().filter_map(|number| {
+        let sides = [&one, &was, &other].map(|side| side.get(&number));
+        let [own, then, now] = sides.map(|known| known.map(|(thing, _)| thing));
+        let kept = pick(&own, &then, &now)?.clone();
+        let label = match sides.map(|known| known.map(|(_, label)| *label)) {
+            // Подпись сменили обоим: чью взять, от порядка сторон не зависит.
+            [Some(own), then, Some(now)] if Some(own) != then && Some(now) != then => own.min(now),
+            [own, then, now] => pick(&own, &then, &now).or(own).or(now)?,
+        };
+        Some((number, (kept, label)))
+    });
+    merged.collect()
 }
 
 /// Вещи одного вида по порядку номеров.
@@ -42,9 +67,19 @@ impl<N: Copy + Ord> Inherit for Marks<N> {
             // У вида список вещей или целиком свой, или целиком от основы.
             Way::Look => pick(self, then, now),
             Way::Edits => {
-                let mut labels = pick_each(&self.labels, &then.labels, &now.labels);
-                part_labels(labels.values_mut());
-                Self { labels }
+                let nothing = |labels: &BTreeMap<N, u64>| -> BTreeMap<N, ((), u64)> {
+                    let labels = labels.iter();
+                    labels
+                        .map(|(number, label)| (*number, ((), *label)))
+                        .collect()
+                };
+                let merged = merge_labelled([self, then, now].map(|marks| nothing(&marks.labels)));
+                let labels = merged.into_iter();
+                Self {
+                    labels: labels
+                        .map(|(number, ((), label))| (number, label))
+                        .collect(),
+                }
             }
         }
     }
@@ -72,6 +107,14 @@ impl<N: Copy> Weight for Marks<N> {
 }
 
 impl<N: Copy + Ord> Marks<N> {
+    /// Разводит одинаковые подписи; `base` — от кого часть вещей пришла.
+    pub(super) fn part_labels(&mut self, base: Option<&Self>) {
+        let labels = self.labels.iter_mut();
+        part_labels(labels.map(|(number, label)| (*number, label)), |number| {
+            base.is_some_and(|base| base.contains(*number))
+        });
+    }
+
     /// Номера из файла вместе с подписями, не больше `most`.
     pub(super) fn restored(marks: impl IntoIterator<Item = (N, u64)>, most: usize) -> Self {
         Self {

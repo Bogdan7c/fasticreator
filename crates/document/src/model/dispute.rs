@@ -74,6 +74,15 @@ pub struct Claim {
 }
 
 impl Claim {
+    /// На часть лишь смотрят: спорит с этим только запись.
+    pub(crate) const fn reading(unit: Unit) -> Self {
+        Self {
+            unit,
+            hold: Hold::LeansOn,
+            holders: Vec::new(),
+        }
+    }
+
     pub fn disputes(&self, other: &Self) -> bool {
         if self.hold == Hold::LeansOn && other.hold == Hold::LeansOn {
             return false;
@@ -102,6 +111,21 @@ pub(crate) struct Written {
 }
 
 impl Written {
+    /// Та же перемена по одному свойству. Созданное и убранное — одно и то же: объект есть лишь по одну сторону.
+    pub(crate) fn one_by_one(self) -> impl Iterator<Item = (DocumentObject, ObjectChange)> {
+        let object = self.object;
+        let changes = match self.change {
+            ObjectChange::Changed(properties) => {
+                let properties = properties.into_iter();
+                properties
+                    .map(|property| ObjectChange::Changed(vec![property]))
+                    .collect()
+            }
+            ObjectChange::Created | ObjectChange::Removed => vec![ObjectChange::Created],
+        };
+        changes.into_iter().map(move |change| (object, change))
+    }
+
     pub(crate) fn claims(self) -> Vec<Claim> {
         let Self {
             object,
@@ -379,6 +403,20 @@ pub struct Claims(Vec<Claim>);
 impl Claims {
     pub(crate) fn of(written: impl IntoIterator<Item = Written>) -> Self {
         Self(written.into_iter().flat_map(Written::claims).collect())
+    }
+
+    /// Занятое двумя перечнями вместе.
+    #[must_use]
+    pub(crate) fn joined(mut self, other: Self) -> Self {
+        let fresh = other.0.into_iter();
+        let fresh: Vec<Claim> = fresh.filter(|claim| !self.0.contains(claim)).collect();
+        self.0.extend(fresh);
+        self
+    }
+
+    /// Прочитанное, но не тронутое.
+    pub(crate) fn reading(units: impl IntoIterator<Item = Unit>) -> Self {
+        Self(units.into_iter().map(Claim::reading).collect())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Claim> {

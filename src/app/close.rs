@@ -22,7 +22,8 @@ impl EditorApp {
             self.close = CloseState::AsksAboutExport;
             return;
         }
-        self.save.request_close(&mut self.controller);
+        self.save
+            .request_close(&mut self.controller, &mut self.save_events);
     }
 
     /// Правки защищены, потоки остановлены: окно можно разрушать.
@@ -44,7 +45,8 @@ impl EditorApp {
         };
         self.close = CloseState::Open;
         if answer == ExportCloseAnswer::StopAndClose {
-            self.save.request_close(&mut self.controller);
+            self.save
+                .request_close(&mut self.controller, &mut self.save_events);
             // Разрешение на закрытие читается в начале следующего кадра.
             ui.ctx().request_repaint();
         }

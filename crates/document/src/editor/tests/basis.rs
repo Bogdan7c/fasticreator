@@ -2,7 +2,9 @@
 //! Правка, которой нужно посчитанное: на прошлом числе её не подтверждают.
 use super::*;
 use crate::{
-    editor::{CompoundEdit, EditorController, HistorySize, PhysicsEdit, SaveState},
+    editor::{
+        CompoundEdit, EditorController, HistorySize, Outdated, PhysicsEdit, SaveState, Signature,
+    },
     model::{
         clip_style::StyleEdit,
         ear::{Ear, EarSource, SoundSpectrum},
@@ -153,6 +155,42 @@ fn a_command_waits_for_the_place_of_a_fallen_body() {
     )
     .unwrap();
     assert!(scene.held_at(&document).abs() < 0.01);
+}
+
+/// Правку подготовили в стороне, а физика тем временем пересчитала коробку. Версия документа прежняя, но верёвку зацепили бы
+/// не за то место: готовят заново. Правке, которая о телах не спрашивала, новый ответ не мешает.
+#[test]
+fn an_edit_prepared_with_other_answers_is_not_published() {
+    let mut scene = Falling::new();
+    scene.told(Told::Exact(Some(gone(40.0))));
+    let mut editor = EditorController::new(scene.project.clone());
+    editor.learn(scene.knowledge.clone());
+    let owner = Signature::OWNER;
+    let prepare = |editor: &EditorController, command: EditorCommand| {
+        let stand = editor.standpoint(owner.author, editor.revision()).unwrap();
+        let ready = stand.prepare(Place::MAIN, &[], |batch| {
+            batch.run(command.clone()).map(|_| ())
+        });
+        ready.unwrap()
+    };
+    let hooked = prepare(&editor, scene.hold_on());
+    let edits = vec![StyleEdit::Number(StyleParameter::Opacity, 40.0)];
+    let clip = scene.boxed;
+    let faded = prepare(&editor, EditorCommand::EditClipStyle { clip, edits });
+
+    scene.told(Told::Exact(Some(gone(100.0))));
+    let revision = editor.revision();
+    editor.learn(scene.knowledge.clone());
+    assert_eq!(editor.revision(), revision);
+    assert_eq!(editor.publish(hooked, &owner).err(), Some(Outdated));
+    editor.publish(faded, &owner).unwrap();
+    // Для нового документа физику считают заново.
+    scene.project = editor.confirmed_document().clone();
+    scene.told(Told::Exact(Some(gone(100.0))));
+    editor.learn(scene.knowledge.clone());
+    let hooked = prepare(&editor, scene.hold_on());
+    editor.publish(hooked, &owner).unwrap();
+    assert!(scene.held_at(editor.confirmed_document()).abs() < 0.01);
 }
 
 /// Окно правит то, что видно: прошлый ответ ему годится, как и раньше.
