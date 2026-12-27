@@ -9,6 +9,7 @@ use super::{
 };
 use crate::test_support::DirectEdits;
 use crate::{
+    editor::EditorAction,
     library::{CreativeEntry, LibraryTab},
     model::{
         ids::MediaId,

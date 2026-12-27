@@ -24,7 +24,8 @@ use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
 use crate::editor::{
-    DocumentChange, DocumentOrigin, EditorAction, EditorController, GestureOutcome,
+    CommandError, CommandOutcome, DocumentChange, DocumentOrigin, DocumentRevision, EditorAction,
+    EditorController, GestureOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
 use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
@@ -1352,6 +1353,49 @@ impl EditorApp {
         }
     }
 
+    pub(super) fn apply_command(&mut self, command: EditorCommand) {
+        drop(self.carry_out(command));
+    }
+
+    /// Выполняет команду человека и отдаёт, что из неё вышло. `None` — отказ, и причина уже на экране.
+    pub(super) fn carry_out(&mut self, command: EditorCommand) -> Option<CommandOutcome> {
+        let done = self.controller.apply(self.shared_by_captions(command));
+        self.follow_outcome(done)
+    }
+
+    /// То же, когда важно, поменялось ли что-нибудь. `None` — отказ или всё и так было как просили.
+    pub(super) fn changed_by(&mut self, command: EditorCommand) -> Option<CommandOutcome> {
+        let done = self.carry_out(command);
+        done.filter(|done| !done.is_unchanged())
+    }
+
+    /// Дописывает правку, сделанную к версии `since`.
+    pub(super) fn complete_command(
+        &mut self,
+        since: DocumentRevision,
+        command: EditorCommand,
+    ) -> Option<CommandOutcome> {
+        let done = self.controller.complete(since, command);
+        self.follow_outcome(done)
+    }
+
+    /// Доводит итог правки до окна: выделение, подпись, причина отказа.
+    pub(super) fn follow_outcome(
+        &mut self,
+        done: Result<CommandOutcome, CommandError>,
+    ) -> Option<CommandOutcome> {
+        match done {
+            Ok(outcome) => {
+                self.follow_change(outcome.change());
+                Some(outcome)
+            }
+            Err(error) => {
+                self.state.notify(notices::command_error_text(&error));
+                None
+            }
+        }
+    }
+
     // Применяем действия панелей к документу и объясняем результат в интерфейсе.
     fn apply_actions(&mut self, actions: Vec<EditorAction>) {
         // Действия идут в том порядке, в котором их собрала панель за кадр.
@@ -1359,25 +1403,13 @@ impl EditorApp {
             // Разбираем вид действия: правка документа или управление историей и жестом.
             match action {
                 // Команда монтажа меняет документ.
-                EditorAction::Command(command) => {
-                    match self.controller.apply(self.shared_by_captions(command)) {
-                        // Изменение доходит до интерфейса: выделение и подпись.
-                        Ok(outcome) => self.follow_change(outcome.change()),
-                        // Причина отказа приходит типизированной, а не собирается из догадок.
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
-                    }
-                }
+                EditorAction::Command(command) => self.apply_command(command),
                 EditorAction::Complete { since, command } => {
-                    match self.controller.complete(since, command) {
-                        Ok(outcome) => self.follow_change(outcome.change()),
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
-                    }
+                    drop(self.complete_command(since, command));
                 }
                 EditorAction::Preview(command) => {
-                    match self.controller.preview(self.shared_by_captions(command)) {
-                        Ok(outcome) => self.follow_change(outcome.change()),
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
-                    }
+                    let shown = self.controller.preview(self.shared_by_captions(command));
+                    drop(self.follow_outcome(shown));
                 }
                 EditorAction::PreviewNothing => self.controller.preview_nothing(),
                 // Нажатие открывает жест: дальше документ меняется живым предпросмотром.
@@ -1408,7 +1440,7 @@ impl EditorApp {
                     self.state.color_hand.release();
                     match self.controller.commit_gesture() {
                         // Подтверждённый жест сообщает, что именно он изменил.
-                        GestureOutcome::Committed(change) => self.follow_change(&change),
+                        GestureOutcome::Committed(done) => self.follow_change(done.change()),
                         // Жест без движения и устаревший сигнал ничего не меняют.
                         GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
                         // Подтверждение не отменяет жест: эта ветка недостижима, но описана честно.
@@ -1429,7 +1461,7 @@ impl EditorApp {
                         // Отменять было нечего: документ и история остались прежними.
                         GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
                         // Отмена не подтверждает жест: эта ветка недостижима, но описана честно.
-                        GestureOutcome::Committed(change) => self.follow_change(&change),
+                        GestureOutcome::Committed(done) => self.follow_change(done.change()),
                     }
                 }
                 // Отмена последней правки идёт тем же путём, что и правки.
@@ -1596,7 +1628,9 @@ impl EditorApp {
                 // Ввоз файлов: диалог выбора открывает приложение, а не панель.
                 LibraryAction::ImportFiles => self.ask_for_file(FilePurpose::ImportMedia),
                 LibraryAction::ImportDrawing => self.ask_for_file(FilePurpose::ImportDrawing),
-                LibraryAction::PlaceTemplate(key) => self.place_template(key, self.edit_point()),
+                LibraryAction::PlaceTemplate(key) => {
+                    self.place_template(key, self.edit_point());
+                }
                 LibraryAction::RenameTemplate { key, name } => self.rename_template(key, name),
                 LibraryAction::RemoveTemplate(key) => self.remove_template(key),
                 LibraryAction::OpenTemplateFolder => self.open_template_folder(),
@@ -1612,17 +1646,9 @@ impl EditorApp {
                         // Действующая политика: занятый источник отклоняется с причиной.
                         policy: MediaRemovalPolicy::default(),
                     };
-                    // Применяем команду и объясняем результат.
-                    match self.controller.apply(command) {
-                        // Источник ушёл: документ изменился, выделение библиотеки проверяется.
-                        Ok(outcome) => {
-                            // Обновляем признак сохранности и служебную полосу.
-                            self.follow_change(outcome.change());
-                            // Адрес ушедшего источника больше не выделен.
-                            self.resync_library_selection();
-                        }
-                        // Отказ приходит типизированным, а не собирается из догадок.
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
+                    if self.carry_out(command).is_some() {
+                        // Адрес ушедшего источника больше не выделен.
+                        self.resync_library_selection();
                     }
                 }
                 LibraryAction::DeleteCompound { compound } => {
@@ -1637,9 +1663,11 @@ impl EditorApp {
                     match table {
                         Some(_) => self.create_chart_of(table, kind, at),
                         None => self.create_chart(kind, at),
-                    }
+                    };
                 }
-                LibraryAction::CreateCounter => self.create_counter(self.edit_point()),
+                LibraryAction::CreateCounter => {
+                    self.create_counter(self.edit_point());
+                }
                 LibraryAction::OpenTable(table) => self.open_table(table),
                 LibraryAction::RelinkTable(table) => {
                     self.ask_for_file(FilePurpose::RelinkTable(table));
@@ -2221,6 +2249,8 @@ mod frame_looks;
 mod library_search_tests;
 #[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod named_changes_tests;
 #[cfg(test)]
 mod random_edits_tests;
 #[cfg(test)]

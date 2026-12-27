@@ -6,6 +6,7 @@ use super::ClipStyle;
 use crate::model::{
     blend::BlendMode,
     detail::DetailCare,
+    difference::Property,
     keyframe::{KeyframeError, StyleParameter, exact_value, write_parameters},
     mask::MaskVector,
 };
@@ -26,6 +27,23 @@ pub enum StyleEdit {
     Denoise(u8),
     Detail(DetailCare),
     AutoReframe(bool),
+}
+
+impl StyleEdit {
+    /// Что правка меняет.
+    pub fn property(&self) -> Property {
+        match self {
+            Self::Number(parameter, _) => Property::Knob(parameter.described().knob().id()),
+            Self::Pivot(_) => Property::Field("pivot"),
+            Self::SeparateAxes(_) => Property::Field("separate_axes"),
+            Self::UniformScale(_) => Property::Field("uniform_scale"),
+            Self::Blend(_) => Property::Field("blend"),
+            Self::Stabilize(_) => Property::Field("stabilize"),
+            Self::Denoise(_) => Property::Field("denoise"),
+            Self::Detail(_) => Property::Field("detail"),
+            Self::AutoReframe(_) => Property::Field("auto_reframe"),
+        }
+    }
 }
 
 /// Больше ста процентов не убрать.

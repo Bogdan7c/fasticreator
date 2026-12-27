@@ -11,6 +11,7 @@ use crate::model::{
     clip_style::ClipStyle,
     copies::Copies,
     creative::EffectStack,
+    difference::compares,
     frame_place::FramePlaces,
     ids::{ClipId, LinkGroupId, TrackId},
     keyframe::ClipKeyframes,
@@ -129,3 +130,41 @@ pub struct Track {
     pub(in crate::model::project) mix: TrackMix,
     pub(in crate::model::project) effects: EffectStack,
 }
+
+compares!(Clip {
+    name,
+    content,
+    text_presentation,
+    stream,
+    timeline,
+    source_start,
+    speed,
+    speed_rendering,
+    motion,
+    enabled,
+    fades,
+    motions,
+    ends,
+    blur,
+    voice_care,
+    follow,
+    belonging,
+    beside,
+    matte,
+    pins,
+    copies,
+    physics,
+    repaint,
+    outside,
+    content_length,
+    steadiness,
+    frames,
+    link;
+    // Вид и ключи называются по ручкам, а эффекты и маски — объекты со своими номерами.
+    id, style, keyframes, effects, masks, silhouette
+});
+
+compares!(Track {
+    kind, name, visible, locked, muted, mix;
+    id, clips, clip_intervals, effects
+});

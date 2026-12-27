@@ -159,35 +159,26 @@ impl EditorApp {
 
     /// Ставит копии и отдаёт конец последней; `None` — вставка отклонена, причина уже показана.
     pub(super) fn paste_fragment(&mut self, fragment: ClipClipboard, at: Time) -> Option<Time> {
-        let before = self.controller.revision();
-        self.apply_command(EditorCommand::PasteClipFragment {
+        let done = self.changed_by(EditorCommand::PasteClipFragment {
             fragment,
             at,
             links: self.link_policy(),
-        });
-        if self.controller.revision() == before {
-            return None;
-        }
-        let pasted = self.state.selection().clips();
-        let ends = pasted
-            .iter()
-            .filter_map(|clip| self.controller.document().clip(*clip));
-        ends.map(Clip::end).max()
+        })?;
+        let document = self.controller.document();
+        let pasted = done.change().placed_clips().into_iter();
+        let pasted = pasted.filter_map(|clip| document.clip(clip));
+        pasted.map(Clip::end).max()
     }
 
     /// После вставки курсор встаёт в её конец: следующий материал ляжет встык.
     pub(super) fn place_material(&mut self, material: Material, edit: SourceEdit) {
-        let before = self.controller.revision();
-        self.apply_command(EditorCommand::PlaceSource {
+        let placed = self.changed_by(EditorCommand::PlaceSource {
             material,
             edit,
             at: self.edit_point(),
             links: self.link_policy(),
         });
-        if self.controller.revision() == before {
-            return;
-        }
-        let placed = self.state.selection().clips().first().copied();
+        let placed = placed.and_then(|done| done.change().placed_clips().pop());
         let end = placed.and_then(|clip| self.controller.document().clip(clip).map(Clip::end));
         if let Some(end) = end {
             self.apply_transport_action(TransportAction::Seek(end));
@@ -535,10 +526,6 @@ impl EditorApp {
 
     pub(super) fn link_policy(&self) -> LinkPolicy {
         LinkPolicy::of(self.state.timeline.linked_tracks)
-    }
-
-    pub(super) fn apply_command(&mut self, command: EditorCommand) {
-        self.apply_actions(vec![EditorAction::Command(command)]);
     }
 
     /// Выделенные клипы под курсором; если таких нет — верхний клип под ним.

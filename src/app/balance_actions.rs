@@ -50,14 +50,10 @@ impl EditorApp {
     }
 
     fn apply_balance(&mut self, balanced: &Balanced) {
-        if let Some(command) = balanced.command() {
-            match self.controller.apply(command) {
-                Ok(outcome) => self.follow_change(outcome.change()),
-                Err(error) => {
-                    self.state.notify(notices::command_error_text(&error));
-                    return;
-                }
-            }
+        if let Some(command) = balanced.command()
+            && self.carry_out(command).is_none()
+        {
+            return;
         }
         self.state
             .notify(notices::balanced_text(balanced.loudness()));

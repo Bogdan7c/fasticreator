@@ -2,7 +2,7 @@
 use super::{EditorApp, file_dialogs::FilePurpose, window_controller::SeenVersion};
 use crate::model::knowledge::KnownProject;
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::EditorCommand,
     model::{
         ids::{ClipId, MediaId, TableId},
         outside::OutsideValue,
@@ -181,13 +181,12 @@ impl EditorApp {
         if rows.is_empty() {
             return;
         }
-        let before = self.controller.revision();
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::PlaceRows {
+        let placed = self.changed_by(EditorCommand::PlaceRows {
             clip,
             rows,
             links: self.link_policy(),
-        })]);
-        if self.controller.revision() != before {
+        });
+        if placed.is_some() {
             // Дальше смотрят на клипы: таблица уступает место таймлайну.
             self.state.rows.shown = None;
             self.state.tables.close();

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::model::simulation::ParticlePreset;
 use crate::{
-    editor::{DocumentRevision, EditorAction, EditorCommand},
+    editor::{CommandOutcome, DocumentRevision, EditorCommand},
     engine::{face_finding::FaceFinding, to_media_time},
     library::CreativeEntry,
     model::{
@@ -38,6 +38,14 @@ use media_engine::{
 const NOTHING_FLAT: &str = "No flat surface here, so it stays where you dropped it.";
 /// Сеть обводит лицо от бровей до подбородка, а титр не должен лечь на лоб и волосы. Доля высоты рамки.
 const FOREHEAD: f32 = 0.35;
+
+/// Чем кончилось дописывание прежней правки.
+pub(super) struct Completed {
+    /// `None` — отказ, и причина уже на экране.
+    pub outcome: Option<CommandOutcome>,
+    /// Версия, до которой дописанная правка остаётся последней.
+    pub since: DocumentRevision,
+}
 
 /// Что встало в монтаж после броска.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -353,8 +361,7 @@ impl EditorApp {
             .document()
             .pictures_shown(moment, self.controller.knowledge())
             .is_empty();
-        let before = self.controller.revision();
-        match hand.cargo {
+        let placed = match hand.cargo {
             // Эффект ложится на готовый клип: им занят `drop_effect`.
             Cargo::Effect(_) => return,
             Cargo::Text(entry) => self.create_text(entry, self.edit_point()),
@@ -371,13 +378,13 @@ impl EditorApp {
                     at: self.edit_point(),
                     links: LinkPolicy::of(self.state.timeline.linked_tracks),
                 };
-                self.apply_actions(vec![EditorAction::Command(command)]);
+                let done = self.carry_out(command);
+                done.map_or_else(Vec::new, |done| done.change().placed_clips())
             }
-        }
+        };
         let since = self.controller.revision();
-        let document = self.controller.document();
-        let placed = document.sole_subject(self.state.selection().clips());
-        let Some(clip) = placed.map(|clip| clip.id()).filter(|_| since != before) else {
+        let placed = self.controller.document().sole_subject(&placed);
+        let Some(clip) = placed.map(|clip| clip.id()) else {
             return;
         };
         if !has_picture && matches!(hand.cargo, Cargo::Picture(_)) {
@@ -446,23 +453,24 @@ impl EditorApp {
         };
         let edits = place(seen).worn_by(style.clone()).edits_since(&style);
         let command = EditorCommand::EditClipStyle { clip, edits };
-        self.complete(since, command)
+        self.complete(since, command).since
     }
 
-    /// Дописывает правку `since`. Отдаёт ревизию, до которой она теперь последняя.
+    /// Дописывает правку, сделанную к версии `since`.
     pub(super) fn complete(
         &mut self,
         since: DocumentRevision,
         command: EditorCommand,
-    ) -> DocumentRevision {
+    ) -> Completed {
         let was_last = self.controller.revision() == since;
-        self.apply_actions(vec![EditorAction::Complete { since, command }]);
+        let outcome = self.complete_command(since, command);
         // Если между ними была чужая правка, эта уже сама по себе и чужую за собой не тянет.
-        if was_last {
+        let since = if was_last {
             self.controller.revision()
         } else {
             since
-        }
+        };
+        Completed { outcome, since }
     }
 
     /// Решает судьбу брошенного, когда о его месте всё известно.

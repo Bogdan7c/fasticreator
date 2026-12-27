@@ -13,6 +13,7 @@ use super::{
 };
 use crate::model::chart::Chart;
 use crate::model::creative::{EffectInstance, EffectKind, Transition};
+use crate::model::difference::compares;
 use crate::model::drawing::DrawingFile;
 use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::marker::Marker;
@@ -255,9 +256,18 @@ pub(super) struct Compounds {
     faces: Shared<BTreeMap<(CompoundId, Option<Id>), Face>>,
 }
 
+compares!(Compound {
+    name, length, streams, file, outside, ends, looks, chart, frame, template;
+    id
+});
+
 impl Compounds {
     pub(super) fn find_mut(&mut self, id: CompoundId) -> Option<&mut Compound> {
         self.list.iter_mut().find(|compound| compound.id == id)
+    }
+
+    pub(super) fn has_same_list(&self, other: &Self) -> bool {
+        self.list.is_same(&other.list)
     }
 
     /// Те же ли это списки в памяти. Найденные ручки сюда входят: от услышанного они меняются, а документ — нет.

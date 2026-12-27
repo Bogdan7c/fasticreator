@@ -19,6 +19,23 @@ pub struct ParameterTracks<K: Ord, V = f32> {
     leads: BTreeMap<K, Lead>,
 }
 
+impl<K: Ord + Copy, V: PartialEq> ParameterTracks<K, V> {
+    /// Ручки, у которых другие ключи или другая ведущая.
+    pub(in crate::model) fn changed_since(&self, before: &Self) -> BTreeSet<K> {
+        fn apart<K: Ord + Copy, T: PartialEq>(
+            one: &BTreeMap<K, T>,
+            other: &BTreeMap<K, T>,
+        ) -> Vec<K> {
+            let pairs = one.iter().chain(other);
+            let changed = pairs.filter(|(key, _)| one.get(key) != other.get(key));
+            changed.map(|(key, _)| *key).collect()
+        }
+        let tracks = apart(&self.tracks, &before.tracks);
+        let leads = apart(&self.leads, &before.leads);
+        tracks.into_iter().chain(leads).collect()
+    }
+}
+
 impl<K: Ord, V> Default for ParameterTracks<K, V> {
     fn default() -> Self {
         Self {

@@ -2,6 +2,7 @@
 use super::{MediaStreams, content::ContentRevision};
 use crate::model::{
     creative::EffectStack,
+    difference::compares,
     ids::MediaId,
     settings::{FrameRate, FrameSize},
     source_color::SourceColor,
@@ -40,4 +41,9 @@ weighs!(MediaSource {
     lists: [],
     plain: [id, streams, duration, frame_size, frame_rate, still, color],
     shared: [revision],
+});
+
+compares!(MediaSource {
+    name, streams, duration, frame_size, frame_rate, still, color, asset_path, revision;
+    id, corrections
 });

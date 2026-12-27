@@ -47,6 +47,7 @@ pub use stack::{
     MissingPlace, StackPart,
 };
 
+use crate::model::difference::{Compare, Property, compares};
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
@@ -265,6 +266,34 @@ inherits!(EffectInstance {
     id, enabled, head_start, name, folder, shared;
     kind, keyframes, masks,
 });
+
+compares!(EffectInstance {
+    enabled, head_start, name, folder, shared;
+    // Ручки и их ключи называются по именам, а маски — объекты со своими номерами.
+    id, kind, keyframes, masks
+});
+
+impl EffectInstance {
+    /// Все отличия от `before`, вместе с ручками.
+    pub(crate) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+        let mut changed = self.changed_since(before);
+        match (self.kind.settings(), before.kind.settings()) {
+            (Some(now), Some(then)) if self.kind.is_same_effect(&before.kind) => {
+                let knobs = now.effect().knobs().iter().map(|knob| knob.id());
+                let turned = knobs.filter(|knob| now.value(*knob) != then.value(*knob));
+                let turned: Vec<_> = turned.map(Property::Knob).collect();
+                // Другое издание того же эффекта или другая таблица цвета: ручки могли и остаться.
+                let is_other = turned.is_empty() && self.kind != before.kind;
+                changed.extend(is_other.then_some(Property::Field("kind")));
+                changed.extend(turned);
+            }
+            _ => changed.extend((self.kind != before.kind).then_some(Property::Field("kind"))),
+        }
+        let keys = self.keyframes.changed_since(&before.keyframes);
+        changed.extend(keys.into_iter().map(Property::Keys));
+        changed
+    }
+}
 
 impl EffectInstance {
     pub(crate) fn new(id: EffectId, kind: EffectKind) -> Self {
@@ -522,6 +551,8 @@ pub struct Transition {
     /// Эффект для склейки или то, что известно об отсутствующем.
     kind: EffectKind,
 }
+
+compares!(Transition { joint, duration, kind; id });
 
 impl Transition {
     pub(crate) fn new(id: TransitionId, joint: Joint, duration: Time, kind: EffectKind) -> Self {

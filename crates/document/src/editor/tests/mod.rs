@@ -30,6 +30,7 @@ mod numbers;
 mod places;
 mod property_edits;
 mod sharing;
+mod touched;
 
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {

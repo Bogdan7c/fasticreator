@@ -77,11 +77,9 @@ impl EditorApp {
         if places.is_empty() {
             return;
         }
-        let before = self.controller.revision();
         let spared = self.spared_tracks();
         let restore = EditorCommand::RestoreCuts { places, spared };
-        self.apply_actions(vec![EditorAction::Command(restore)]);
-        if self.controller.revision() == before {
+        if self.changed_by(restore).is_none() {
             return;
         }
         self.state.speech_selection.clear();

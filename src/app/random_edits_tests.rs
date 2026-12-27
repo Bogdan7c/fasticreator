@@ -28,6 +28,7 @@ mod titles;
 
 use super::EditorApp;
 use super::editing_tests::{Window, seconds};
+use super::named_changes_tests::misnamed;
 use crate::editor::speed_edit::{GripShift, RampSide, SpeedGrip, dragged_curve};
 use crate::editor::volume_edit::{
     VolumeGrip, VolumeShift, commands_for_line, dragged_line, with_point_at, without_point,
@@ -1064,6 +1065,7 @@ fn play_run(seed: u64, montage: Montage) {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut story = Vec::new();
     for _ in 0..STEPS {
+        let before = window.app().controller.confirmed_document().clone();
         let special = montage != Montage::Paired && dice.roll(4) == 0;
         story.push(match montage {
             Montage::Free if special => free_step(&mut window, &mut dice),
@@ -1086,6 +1088,10 @@ fn play_run(seed: u64, montage: Montage) {
         let app = window.app();
         let documents = [app.document(), app.controller.confirmed_document()];
         if let Some(problem) = documents.iter().find_map(|it| damage(it, montage)) {
+            panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
+        }
+        // Список изменений называет ровно то, что изменилось, сколько бы правок ни было в шаге.
+        if let Some(problem) = misnamed(&before, documents[1]) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
         }
     }

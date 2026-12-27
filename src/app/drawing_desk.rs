@@ -146,21 +146,18 @@ impl EditorApp {
             drawing: Box::new(drawing),
             length: DEFAULT_TEXT_DURATION,
         };
-        match self.controller.apply(EditorCommand::Compound(add)) {
-            Ok(outcome) => {
-                if let DocumentChange::DrawingAdded { compound } = *outcome.change() {
-                    self.state.library.select_card(CardKey::Compound(compound));
-                }
-                self.follow_change(outcome.change());
-                self.state.library.tab = LibraryTab::Graphics;
-                self.state.notify(notices::drawing_added(
-                    &name,
-                    &read.skipped(),
-                    read.replaced_fonts(),
-                ));
-            }
-            Err(error) => self.state.notify(notices::command_error_text(&error)),
+        let Some(done) = self.carry_out(EditorCommand::Compound(add)) else {
+            return;
+        };
+        if let DocumentChange::DrawingAdded { compound } = *done.change() {
+            self.state.library.select_card(CardKey::Compound(compound));
         }
+        self.state.library.tab = LibraryTab::Graphics;
+        self.state.notify(notices::drawing_added(
+            &name,
+            &read.skipped(),
+            read.replaced_fonts(),
+        ));
     }
 
     /// Файл изменился: меняются все графики, которые за ним идут.
@@ -186,17 +183,13 @@ impl EditorApp {
             compound,
             drawing: Box::new(read.instead_of(before)),
         };
-        match self.controller.apply(EditorCommand::Compound(update)) {
-            Ok(outcome) => {
-                self.follow_change(outcome.change());
-                if let DocumentChange::DrawingUpdated { update, .. } = outcome.change() {
-                    let file = Path::new(read.path()).file_name();
-                    let name = file.map(|name| name.to_string_lossy().into_owned());
-                    let text = notices::drawing_updated(&name.unwrap_or_default(), update);
-                    self.state.notify(text);
-                }
-            }
-            Err(error) => self.state.notify(notices::command_error_text(&error)),
+        let done = self.carry_out(EditorCommand::Compound(update));
+        let change = done.as_ref().map(|done| done.change());
+        if let Some(DocumentChange::DrawingUpdated { update, .. }) = change {
+            let file = Path::new(read.path()).file_name();
+            let name = file.map(|name| name.to_string_lossy().into_owned());
+            let text = notices::drawing_updated(&name.unwrap_or_default(), update);
+            self.state.notify(text);
         }
     }
 }

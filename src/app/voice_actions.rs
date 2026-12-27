@@ -217,21 +217,18 @@ impl EditorApp {
             place,
             older,
         };
-        match self.controller.apply(command) {
-            Ok(outcome) => {
-                self.follow_change(outcome.change());
-                let mut said = notices::voice_recorded(&name, take.interrupted.as_ref());
-                if has_stuttered {
-                    said.push_str(notices::RECORDING_STUTTERED);
-                }
-                if still_sounds {
-                    said.push_str(notices::OLDER_TAKE_SOUNDS);
-                }
-                self.state.notify(said);
-            }
-            // Файл остаётся на диске: его можно добавить обычным импортом.
-            Err(error) => self.state.notify(notices::command_error_text(&error)),
+        // При отказе файл остаётся на диске: его можно добавить обычным импортом.
+        if self.carry_out(command).is_none() {
+            return;
         }
+        let mut said = notices::voice_recorded(&name, take.interrupted.as_ref());
+        if has_stuttered {
+            said.push_str(notices::RECORDING_STUTTERED);
+        }
+        if still_sounds {
+            said.push_str(notices::OLDER_TAKE_SOUNDS);
+        }
+        self.state.notify(said);
     }
 }
 

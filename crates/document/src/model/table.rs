@@ -2,6 +2,7 @@
 //!
 //! Ячейки живут в самом проекте. Файл рядом нужен, только чтобы следить за его правками: потеряется файл —
 //! диаграммы останутся.
+use crate::model::difference::{Compare, Property, compares};
 use crate::model::ids::TableId;
 use crate::model::weight::{Weight, weighs, whole};
 use sheets::{DecimalMark, NumberReader, Reading, Sheet};
@@ -33,6 +34,15 @@ pub struct Table {
     /// Прочитанные числа, по колонкам. Их спрашивают каждый кадр и диаграммы, и окно, а таблица бывает
     /// большой: читается она один раз на правку.
     readings: Vec<Vec<Reading>>,
+}
+
+compares!(TableSpec { name, sheet, file, mark; });
+
+impl Compare for Table {
+    fn changed_since(&self, before: &Self) -> Vec<Property> {
+        // Прочитанные числа считаются по самим ячейкам.
+        self.spec.changed_since(&before.spec)
+    }
 }
 
 impl Table {

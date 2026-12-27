@@ -204,26 +204,17 @@ impl EditorApp {
     pub(super) fn add_table(&mut self, spec: TableSpec) -> Option<TableId> {
         let is_followed = spec.file.as_ref().is_some_and(|file| file.is_followed);
         let command = EditorCommand::EditTable(TableEdit::Add(spec));
-        match self.controller.apply(command) {
-            Ok(outcome) => {
-                self.follow_change(outcome.change());
-                let DocumentChange::TableAdded { table } = *outcome.change() else {
-                    return None;
-                };
-                self.state.library.select_card(CardKey::Table(table));
-                self.open_table(table);
-                self.state.notify(if is_followed {
-                    notices::TABLE_FOLLOWS_FILE
-                } else {
-                    notices::TABLE_IS_OPEN
-                });
-                Some(table)
-            }
-            Err(error) => {
-                self.state.notify(notices::command_error_text(&error));
-                None
-            }
-        }
+        let DocumentChange::TableAdded { table } = *self.carry_out(command)?.change() else {
+            return None;
+        };
+        self.state.library.select_card(CardKey::Table(table));
+        self.open_table(table);
+        self.state.notify(if is_followed {
+            notices::TABLE_FOLLOWS_FILE
+        } else {
+            notices::TABLE_IS_OPEN
+        });
+        Some(table)
     }
 
     pub(super) fn open_table(&mut self, table: TableId) {
@@ -259,16 +250,7 @@ impl EditorApp {
     /// Несколько правок одним шагом отмены. `false` — документ отказал, причина уже на экране.
     fn edit_tables(&mut self, edits: Vec<TableEdit>) -> bool {
         let commands = edits.into_iter().map(EditorCommand::EditTable).collect();
-        match self.controller.apply(EditorCommand::Group(commands)) {
-            Ok(outcome) => {
-                self.follow_change(outcome.change());
-                true
-            }
-            Err(error) => {
-                self.state.notify(notices::command_error_text(&error));
-                false
-            }
-        }
+        self.carry_out(EditorCommand::Group(commands)).is_some()
     }
 
     /// Рисует открытую таблицу. `false` — таблица закрыта, и место за таймлайном.

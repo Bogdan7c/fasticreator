@@ -27,7 +27,7 @@ use crate::model::{
 // Импортируем описание изменения документа.
 use super::command::EditorCommand;
 use super::error::CommandError;
-use super::outcome::DocumentChange;
+use super::outcome::{CommandOutcome, DocumentChange};
 
 /// Открытый жест: где он начат, что рука уже сделала и как от этого выглядит документ.
 ///
@@ -194,7 +194,7 @@ impl OpenGesture {
 #[derive(Debug, Clone, PartialEq)]
 pub enum GestureOutcome {
     // Жест подтверждён и стал одной записью истории.
-    Committed(DocumentChange),
+    Committed(CommandOutcome),
     // Жест ничего не изменил: истории он не коснулся.
     NothingChanged,
     // Жест отменён: документ вернулся к состоянию до его начала.

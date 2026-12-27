@@ -32,6 +32,8 @@ pub mod clip_style;
 pub mod copies;
 pub mod creative;
 pub mod detail;
+/// Чем снимки документа отличаются друг от друга.
+pub mod difference;
 // Как движение слушает звук.
 pub mod ear;
 // Каталог встроенных эффектов и переходов.

@@ -48,10 +48,8 @@ impl EditorApp {
             let edit = ParticlesEdit::Media(media);
             let command = EditorCommand::EditParticles { clip, edit };
             // Файл разобрался сам, а рука тем временем может тянуть что угодно.
-            match self.controller.apply_beside_gesture(command) {
-                Ok(outcome) => self.follow_change(outcome.change()),
-                Err(error) => self.state.notify(notices::command_error_text(&error)),
-            }
+            let done = self.controller.apply_beside_gesture(command);
+            self.follow_outcome(done);
             self.sync_playback_plan();
             return;
         }

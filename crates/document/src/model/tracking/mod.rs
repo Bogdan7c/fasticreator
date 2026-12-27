@@ -27,6 +27,7 @@ pub use surface::{Corners, SurfaceSight, flattened, projected};
 pub(in crate::model) use path::{Absence, NOWHERE};
 
 use crate::model::{
+    difference::{Compare, Property, compares},
     ids::{MediaId, ObjectId},
     mask::MaskVector,
     time::Time,
@@ -77,6 +78,8 @@ pub struct ObjectSpec {
     pub checked: Vec<Time>,
 }
 
+compares!(ObjectSpec { name, source, drawn_at, outline, surface, path, checked; });
+
 impl ObjectSpec {
     /// Углы ставят на показанном кадре, а не между кадрами: повторная правка того же кадра меняет
     /// прежнюю поправку.
@@ -95,6 +98,12 @@ impl ObjectSpec {
 pub struct TrackedObject {
     id: ObjectId,
     spec: ObjectSpec,
+}
+
+impl Compare for TrackedObject {
+    fn changed_since(&self, before: &Self) -> Vec<Property> {
+        self.spec.changed_since(&before.spec)
+    }
 }
 
 impl TrackedObject {

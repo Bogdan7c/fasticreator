@@ -2,6 +2,7 @@
 //! исполнение.
 use super::{AudioSettings, FrameRate, FrameSize, KeepEnds, ProjectSettings};
 use crate::model::{
+    difference::Property,
     error::ModelError,
     motion_blur::{BlurSamples, MotionBlur, ShutterAngle},
     sound_mix::Volume,
@@ -24,6 +25,24 @@ pub enum SettingsEdit {
     BlursMotion(bool),
     ShutterAngle(ShutterAngle),
     BlurSamples(BlurSamples),
+}
+
+impl SettingsEdit {
+    /// Что правка меняет.
+    pub const fn property(&self) -> Property {
+        Property::Field(match self {
+            Self::FrameSize(_) => "frame_size",
+            Self::FrameRate(_) => "frame_rate",
+            Self::SampleRate(_) => "sample_rate",
+            Self::Channels(_) => "channels",
+            Self::Master(_) => "master",
+            Self::Ceiling(_) => "ceiling",
+            Self::KeepEnds(_) => "keep_ends",
+            Self::BlursMotion(_) => "blurs_motion",
+            Self::ShutterAngle(_) => "shutter_angle",
+            Self::BlurSamples(_) => "blur_samples",
+        })
+    }
 }
 
 impl ProjectSettings {

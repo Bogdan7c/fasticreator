@@ -4,7 +4,7 @@ use super::{
     shortened::{ShortenedMontage, place_after_cuts},
 };
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::EditorCommand,
     model::{
         project::GapPolicy,
         settings::FrameRate,
@@ -151,13 +151,11 @@ impl EditorApp {
     }
 
     fn return_gap(&mut self, gap: CutGap) {
-        let before = self.controller.revision();
         let restore = EditorCommand::RestoreCuts {
             places: vec![gap.place],
             spared: self.spared_tracks(),
         };
-        self.apply_actions(vec![EditorAction::Command(restore)]);
-        if self.controller.revision() != before {
+        if self.changed_by(restore).is_some() {
             self.apply_transport_action(TransportAction::Seek(with_lead_in(gap.at)));
         }
     }
@@ -230,14 +228,12 @@ impl EditorApp {
         let playhead = place_after_cuts(&ranges, self.state.player.playhead());
         let shorter = ranges.iter().map(|range| range.duration().ticks()).sum();
         let count = ranges.len();
-        let before = self.controller.revision();
         let shorten = EditorCommand::RemoveRanges {
             ranges,
             gap: GapPolicy::Close,
             spared: self.spared_tracks(),
         };
-        self.apply_actions(vec![EditorAction::Command(shorten)]);
-        if self.controller.revision() == before {
+        if self.changed_by(shorten).is_none() {
             return;
         }
         self.state.speech_selection.clear();

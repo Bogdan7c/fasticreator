@@ -16,7 +16,7 @@
 
 // Импортируем системное время: время сохранения приходит от успешной записи файла.
 use crate::model::knowledge::{Knowledge, KnownProject};
-use std::time::SystemTime;
+use std::{mem, time::SystemTime};
 
 // Импортируем типы документа, которые нужны применению команд.
 use crate::model::identity::{IdentitySource, ProjectId, ProjectIdentity};
@@ -34,7 +34,7 @@ use super::history::{
     History, HistoryError, HistoryLimits, HistoryOutcome, HistorySize, HistorySnapshot,
 };
 // Импортируем описание изменения документа.
-use super::outcome::DocumentChange;
+use super::outcome::{DocumentChange, Snapshots};
 use super::publish::{Prepared, prepare, tidy_after};
 // Импортируем контрольную точку сохранения и её состояние для интерфейса.
 use super::savepoint::{DocumentOrigin, SaveBegin, SavePoint, SaveState, SaveTarget, SaveTicket};
@@ -190,9 +190,12 @@ impl EditorController {
         if gesture.place() != place {
             return self.apply_beside_gesture(place, command);
         }
+        let before = gesture.shown().clone();
         let change = gesture.step(command, &under_the_hand(place, &self.knowledge))?;
-        self.savepoint.refresh(gesture.shown());
-        Ok(CommandOutcome::new(self.revision, place, change))
+        let after = gesture.shown().clone();
+        self.savepoint.refresh(&after);
+        let snapshots = Snapshots { before, after };
+        Ok(CommandOutcome::new(self.revision, place, change, snapshots))
     }
 
     /// Применяет правку, которую делает не рука, держащая жест: файл разобрался, служба ответила.
@@ -238,13 +241,16 @@ impl EditorController {
     /// превью и история обманывались бы.
     fn confirm(&mut self, place: Place, prepared: Prepared, entry: Entry) -> CommandOutcome {
         let Prepared { document, change } = prepared;
+        let before = self.confirmed.clone();
         if !change.is_unchanged() {
             self.confirmed = document;
             self.revision = self.revision.advanced();
             self.remember(place, change.clone(), entry);
             self.savepoint.refresh(&self.confirmed);
         }
-        CommandOutcome::new(self.revision, place, change)
+        let after = self.confirmed.clone();
+        let snapshots = Snapshots { before, after };
+        CommandOutcome::new(self.revision, place, change, snapshots)
     }
 
     fn remember(&mut self, place: Place, change: DocumentChange, entry: Entry) {
@@ -270,11 +276,14 @@ impl EditorController {
         let Some(gesture) = self.gesture.as_mut().filter(|open| open.place() == place) else {
             return self.apply(place, command);
         };
+        let before = gesture.shown().clone();
         let change = gesture.preview(command, &under_the_hand(place, &self.knowledge))?;
+        let after = gesture.shown().clone();
         if !change.is_unchanged() {
-            self.savepoint.refresh(gesture.shown());
+            self.savepoint.refresh(&after);
         }
-        Ok(CommandOutcome::new(self.revision, place, change))
+        let snapshots = Snapshots { before, after };
+        Ok(CommandOutcome::new(self.revision, place, change, snapshots))
     }
 
     /// Под рукой некуда встать: монтаж показан таким, каким был до жеста.
@@ -319,15 +328,10 @@ impl EditorController {
             gesture.replay_on(&self.confirmed, &under_the_hand(place, &self.knowledge));
         };
         let change = gesture.take_description();
-        let prepared = Prepared {
-            document,
-            change: change.clone(),
-        };
-        self.confirm(place, prepared, Entry::Own);
+        let outcome = self.confirm(place, Prepared { document, change }, Entry::Own);
         // Жест — законченное действие: дальнейший набор текста начнёт свою запись.
         self.typing = false;
-        // Возвращаем описание изменения интерфейсу для подписи.
-        GestureOutcome::Committed(change)
+        GestureOutcome::Committed(outcome)
     }
 
     // Отменяем жест: его снимок выбрасывается, подтверждённый документ лежал рядом нетронутым.
@@ -382,7 +386,7 @@ impl EditorController {
 
     // Заменяем живой документ состоянием из истории.
     fn restore(&mut self, snapshot: HistorySnapshot) -> CommandOutcome {
-        self.confirmed = snapshot.document;
+        let before = mem::replace(&mut self.confirmed, snapshot.document);
         self.confirmed.tie_together(&self.knowledge);
         // Ревизия растёт вперёд, а не откатывается: превью не должно принять старый расчёт за свежий.
         self.revision = self.revision.advanced();
@@ -390,7 +394,9 @@ impl EditorController {
         // отмена обратно к сохранённому состоянию снова даёт чистый документ.
         self.savepoint.refresh(&self.confirmed);
         // Описываем, какое изменение отменено (или повторено) и где его делали.
-        CommandOutcome::new(self.revision, snapshot.place, snapshot.change)
+        let after = self.confirmed.clone();
+        let snapshots = Snapshots { before, after };
+        CommandOutcome::new(self.revision, snapshot.place, snapshot.change, snapshots)
     }
 
     /// Сколько состояний помнит история и сколько памяти они занимают.

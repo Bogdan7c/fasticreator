@@ -4,7 +4,7 @@
 //! вставка, и обновление отменяются.
 use super::EditorApp;
 use crate::{
-    editor::{CompoundEdit, EditorAction, EditorCommand},
+    editor::{CommandOutcome, CompoundEdit, EditorAction, EditorCommand},
     model::{
         ids::{ClipId, CompoundId},
         project::{Delivery, LinkPolicy, Project, TemplateMark},
@@ -200,13 +200,16 @@ impl EditorApp {
         self.ask_shelf(ShelfOrder::Save { ticket, draft });
     }
 
-    pub(super) fn place_template(&mut self, key: TemplateKey, at: Time) {
+    /// Отдаёт поставленные клипы: при отказе их нет.
+    pub(super) fn place_template(&mut self, key: TemplateKey, at: Time) -> Vec<ClipId> {
         let mut all = self.state.library.templates.all.iter();
         let Some(shelved) = all.find(|it| it.key == key) else {
-            return self.state.notify(notices::TEMPLATE_GONE);
+            self.state.notify(notices::TEMPLATE_GONE);
+            return Vec::new();
         };
         let Ok(template) = shelved.content.clone() else {
-            return self.state.notify(notices::TEMPLATE_UNREADABLE);
+            self.state.notify(notices::TEMPLATE_UNREADABLE);
+            return Vec::new();
         };
         // Такая графика в проекте уже есть: новая копия показывает её же.
         let document = self.controller.document();
@@ -217,7 +220,8 @@ impl EditorApp {
             at: at.max(Time::ZERO),
             links: LinkPolicy::of(self.state.timeline.linked_tracks),
         };
-        self.accept_template(&template, same, delivery);
+        let done = self.accept_template(&template, same, delivery);
+        done.map_or_else(Vec::new, |done| done.change().placed_clips())
     }
 
     /// Обновляет выделенную графику до издания, которое сейчас на полке.
@@ -252,7 +256,7 @@ impl EditorApp {
         template: &Template,
         known: Option<CompoundId>,
         delivery: Delivery,
-    ) {
+    ) -> Option<CommandOutcome> {
         let document = self.controller.document();
         let numbers = numbers_for(document, &template.project, known);
         let parcel = match template.renumbered(numbers) {
@@ -262,7 +266,8 @@ impl EditorApp {
                     &PathBuf::from("The template"),
                     &notices::template_load_error(&error),
                 );
-                return self.state.notify(text);
+                self.state.notify(text);
+                return None;
             }
         };
         let edit = CompoundEdit::AcceptTemplate {
@@ -270,7 +275,7 @@ impl EditorApp {
             mark: template.mark,
             delivery,
         };
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::Compound(edit))]);
+        self.carry_out(EditorCommand::Compound(edit))
     }
 }
 

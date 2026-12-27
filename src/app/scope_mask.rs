@@ -4,7 +4,7 @@
 //! ложится на ту правку, которая видит ровно измеренное: иначе выбралось бы другое место.
 use super::EditorApp;
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::{DocumentChange, EditorAction, EditorCommand},
     model::{
         creative::{EffectKind, EffectPlacement},
         effects::{BuiltInEffect, EffectTarget},
@@ -84,21 +84,13 @@ impl EditorApp {
         let Some(stack) = document.clip(clip).and_then(|clip| clip.masks_of(owner)) else {
             return;
         };
-        let known: Vec<_> = stack.masks().iter().map(|mask| mask.id()).collect();
         let template = MaskTemplate::of_color(knobs(range)).joining(stack);
         let edit = MaskEdit::Add { owner, template };
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::EditClipMask {
-            clip,
-            edit,
-        })]);
-        let clip = self.controller.document().clip(clip);
-        let stack = clip.and_then(|clip| clip.masks_of(owner));
-        let mut masks = stack.into_iter().flat_map(|stack| stack.masks());
-        if let Some(added) = masks.find(|mask| !known.contains(&mask.id())) {
-            let added = added.id();
+        let done = self.carry_out(EditorCommand::EditClipMask { clip, edit });
+        // Ручки новой маски открывает сама правка, а чужие приборы уступают ей кадр.
+        if let Some(DocumentChange::MaskAdded { .. }) = done.as_ref().map(|done| done.change()) {
             self.state.color_hand.put_away();
             self.state.track_tool.close();
-            self.state.mask_tool.edit(added);
         }
     }
 }
