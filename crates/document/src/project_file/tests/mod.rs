@@ -19,6 +19,7 @@ mod knobs;
 mod leads;
 mod looks;
 mod luts;
+mod markers;
 mod mix;
 mod motions;
 mod numbers;

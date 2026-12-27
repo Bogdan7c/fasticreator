@@ -642,8 +642,9 @@ impl Project {
             if marker.at.is_negative() {
                 return Err(RestoreError::MarkerRejected(MarkerOpError::NegativeTime));
             }
-            // Два маркера в одном кадре проекта неразличимы: отказываем честно.
-            if self.marker_frame_taken(marker.at, None) {
+            // Близкие маркеры законны: их поставили при большей частоте кадров, а потом её понизили. Проект из-за этого
+            // обязан открыться. Не бывает только двух маркеров в одной точке.
+            if self.markers().iter().any(|other| other.at() == marker.at) {
                 return Err(RestoreError::MarkerRejected(
                     MarkerOpError::DuplicateInFrame,
                 ));
@@ -1299,18 +1300,18 @@ mod tests {
         );
     }
 
-    // Проверяем, что два маркера в одном кадре проекта отклоняются.
+    // Проверяем, что два маркера в одной точке отклоняются.
     #[test]
-    // Тест маркеров одного кадра.
-    fn markers_in_one_frame_are_rejected() {
-        // Два маркера стоят неразличимо близко.
+    // Тест маркеров одной точки.
+    fn markers_at_one_moment_are_rejected() {
+        // Два маркера неразличимы.
         let mut parts = minimal_restore();
-        // Маркеры идут с разницей в один тик при 30 кадрах в секунду.
+        // Оба маркера стоят в нуле.
         parts.montage.markers = vec![
             // Первый маркер в нуле.
             marker_restore(10, Time::ZERO),
-            // Второй маркер на тик позже: это тот же кадр.
-            marker_restore(11, Time::from_ticks(1)),
+            // Второй маркер там же.
+            marker_restore(11, Time::ZERO),
         ];
         // Сборка обязана отказать.
         assert_eq!(
