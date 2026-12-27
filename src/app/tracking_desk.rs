@@ -8,7 +8,7 @@ use crate::{
     model::{
         ids::{ClipId, ObjectId},
         project::{
-            Clip, DrawnBox, Follower, Project, SequenceId, TrackFor, TrackPlace, TrackRepair,
+            Clip, DrawnBox, Follower, Place, Project, TrackFor, TrackPlace, TrackRepair,
             TrackingEdit,
         },
         time::Time,
@@ -49,8 +49,9 @@ pub(super) enum Purpose {
 
 pub(super) struct NewObject {
     pub(super) subject: TrackFor,
-    /// Монтаж, где обвели предмет: привязка возможна только в нём.
-    pub(super) sequence: SequenceId,
+    /// Откуда смотрели, когда обвели предмет: привязка возможна только в этом монтаже, а место на кадре — в этом виде и
+    /// формате.
+    pub(super) seen_from: Place,
     /// Момент монтажа, в который обвели предмет.
     pub(super) at: Time,
     pub(super) place: TrackPlace,
@@ -320,13 +321,14 @@ impl EditorApp {
 
     /// Брошенное отменили или убрали: искать для него больше нечего.
     fn forget_undone_drops(&mut self) {
+        // Состав монтажа у всех видов и форматов один.
         let document = self.controller.document();
         let open = document.open_sequence();
         let is_undone = |job: &&Job| match &job.purpose {
             Purpose::New(object) => {
                 let mut follower = object.subject.follower().into_iter();
                 object.completes.is_some()
-                    && object.sequence == open
+                    && object.seen_from.sequence == open
                     && follower.any(|follower| !exists(document, follower))
             }
             Purpose::Repair { .. } => false,
@@ -356,10 +358,9 @@ impl EditorApp {
             return;
         };
         let name = self.free_name(document, OBJECT);
-        let sequence = document.open_sequence();
         let object = NewObject {
             subject,
-            sequence,
+            seen_from: self.controller.place(),
             at,
             place,
             name,
@@ -387,7 +388,7 @@ impl EditorApp {
         let open = self.controller.document().open_sequence();
         let is_here = |job: &&Job| {
             let fits = match &job.purpose {
-                Purpose::New(object) => object.sequence == open,
+                Purpose::New(object) => object.seen_from.sequence == open,
                 // Путь у предмета один на весь проект.
                 Purpose::Repair { .. } => true,
             };
@@ -418,13 +419,20 @@ impl EditorApp {
     }
 
     fn add_object(&mut self, job: NewObject, path: MotionPath) {
-        let document = self.controller.document();
+        // Формат, в котором обводили, могли убрать: предмет от этого не пропал, а место на кадре берут из ближайшего.
+        let seen_from = self
+            .controller
+            .stored_document()
+            .nearest_place(job.seen_from);
+        let Ok(document) = self.controller.read_from(seen_from) else {
+            return;
+        };
         if document.media_source(job.place.source).is_none() {
             // Файл убрали из проекта, пока его смотрели: предмету взяться неоткуда.
             return;
         }
         let wanted = job.subject.follower();
-        let attach = wanted.filter(|follower| exists(document, *follower));
+        let attach = wanted.filter(|follower| exists(&document, *follower));
         let is_lost = wanted.is_some() && attach.is_none();
         let object = Box::new(ObjectSpec {
             name: job.name,
@@ -438,7 +446,7 @@ impl EditorApp {
             checked: Vec::new(),
         });
         let at = job.at;
-        let area = attach.and_then(|follower| self.laid_area(follower.clip(), at));
+        let area = attach.and_then(|follower| self.laid_area_in(&document, follower.clip(), at));
         let edit = TrackingEdit::Add {
             object,
             attach,
@@ -446,13 +454,11 @@ impl EditorApp {
             lay: area,
             when_hidden: job.when_hidden,
         };
+        let command = EditorCommand::EditTracking(edit);
         match job.completes {
-            Some(since) => {
-                let command = EditorCommand::EditTracking(edit);
-                self.apply_actions(vec![EditorAction::Complete { since, command }]);
-            }
-            None => self.edit_tracking(edit),
-        }
+            Some(since) => self.complete_command(since, seen_from, command),
+            None => self.carry_out_at(seen_from, command),
+        };
         if is_lost {
             self.state.notify(FOLLOWER_LEFT);
         }

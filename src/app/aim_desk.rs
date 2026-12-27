@@ -17,7 +17,9 @@ use crate::{
         clip_style::ClipStyle,
         ids::{ClipId, EffectId},
         mask::{ClueSide, MaskVector},
-        project::{Follower, LaidArea, LinkPolicy, PictureSpot, SequenceId, SourceEdit, TrackFor},
+        project::{
+            Follower, LaidArea, LinkPolicy, PictureSpot, Place, Project, SourceEdit, TrackFor,
+        },
         settings::FrameSize,
         time::Time,
         tracking::{Corners, Outline, WhenHidden},
@@ -67,8 +69,8 @@ pub(super) struct Pending {
     pub(super) moment: Time,
     /// Ревизия, до которой бросок — последняя правка.
     pub(super) since: DocumentRevision,
-    /// Монтаж, в который бросили.
-    pub(super) sequence: SequenceId,
+    /// Куда бросили: в каком монтаже, виде и формате. Рука целилась в этот кадр, что бы ни открыли с тех пор.
+    pub(super) place: Place,
 }
 
 /// Предмет, путь которого пора искать.
@@ -172,7 +174,18 @@ impl EditorApp {
                 Cargo::Text(_) | Cargo::Picture(_) => self.drop_clip(hand),
             }
         }
-        let document = self.controller.document();
+        let place = self.aim.pending.as_ref().map(|pending| pending.place);
+        let document = match self
+            .controller
+            .read_from(place.unwrap_or_else(|| self.controller.place()))
+        {
+            Ok(document) => document,
+            Err(_) => {
+                // Вид или формат, в который бросили, убрали: кадра, где искать, больше нет.
+                self.aim.pending = None;
+                return;
+            }
+        };
         // Бросок отменили раньше, чем нашли цель.
         let is_alive = |pending: &Pending| match pending.dropped {
             Dropped::Clip(clip) => document.clip(clip).is_some(),
@@ -191,7 +204,7 @@ impl EditorApp {
             }
             (None, _) => None,
         };
-        let spot = wish.and_then(|(moment, hand)| self.spot_under(moment, &hand));
+        let spot = wish.and_then(|(moment, hand)| self.spot_under(&document, moment, &hand));
         let (Some((_, hand)), Some(spot)) = (wish, spot) else {
             self.aim.pending = None;
             self.aim.finder.look(None);
@@ -219,7 +232,7 @@ impl EditorApp {
         if let Some(pending) = self.aim.pending.clone()
             && !self.controller.gesture_active()
             // Из другого монтажа брошенного не видно: оно подождёт возвращения.
-            && pending.sequence == self.controller.place().sequence
+            && pending.place.sequence == self.controller.place().sequence
         {
             match pending.dropped {
                 Dropped::Clip(clip) => self.settle(clip, &pending, &spot),
@@ -231,8 +244,7 @@ impl EditorApp {
     }
 
     /// Картинка, на которой ищут цель.
-    fn spot_under(&self, moment: Time, hand: &Hand) -> Option<PictureSpot> {
-        let document = self.controller.document();
+    fn spot_under(&self, document: &Project, moment: Time, hand: &Hand) -> Option<PictureSpot> {
         let dropped = self.aim.pending.as_ref().map(|pending| pending.dropped);
         if matches!(hand.cargo, Cargo::Effect(_)) {
             // Эффект меняет тот самый клип, что под рукой, даже если искать на нём нечего.
@@ -397,7 +409,8 @@ impl EditorApp {
             return;
         }
         let share = self.workspace.settings().tracking.dropped_size();
-        let since = self.stand(clip, since, moment, |area| Stand {
+        let place = self.controller.place();
+        let since = self.stand(clip, (since, place), moment, |area| Stand {
             middle: hand.at,
             scale: if matches!(hand.cargo, Cargo::Picture(_)) {
                 share
@@ -414,7 +427,7 @@ impl EditorApp {
             hand,
             moment,
             since,
-            sequence: self.controller.place().sequence,
+            place,
         });
     }
 
@@ -429,20 +442,20 @@ impl EditorApp {
         self.aim.pending = Some(pending);
     }
 
-    /// Ставит клип на кадр, дописывая последнюю правку. Отдаёт ревизию, до которой она последняя.
+    /// Ставит клип на кадр места `place`, дописывая последнюю правку. Отдаёт ревизию, до которой она последняя.
     fn stand(
         &mut self,
         clip: ClipId,
-        since: DocumentRevision,
+        (since, place): (DocumentRevision, Place),
         at: Time,
-        place: impl FnOnce(LaidArea) -> Stand,
+        stand: impl FnOnce(LaidArea) -> Stand,
     ) -> DocumentRevision {
-        let style = self
-            .controller
-            .document()
-            .clip(clip)
-            .map(|it| it.style().clone());
-        let (Some(area), Some(style)) = (self.laid_area(clip, at), style) else {
+        let Ok(document) = self.controller.read_from(place) else {
+            return since;
+        };
+        let style = document.clip(clip).map(|it| it.style().clone());
+        let area = self.laid_area_in(&document, clip, at);
+        let (Some(area), Some(style)) = (area, style) else {
             return since;
         };
         // Шаблон приходит уже нужного размера, поэтому рост считают от того, какой клип есть.
@@ -451,19 +464,20 @@ impl EditorApp {
             center: area.center.times(own),
             size: area.size.times(own),
         };
-        let edits = place(seen).worn_by(style.clone()).edits_since(&style);
+        let edits = stand(seen).worn_by(style.clone()).edits_since(&style);
         let command = EditorCommand::EditClipStyle { clip, edits };
-        self.complete(since, command).since
+        self.complete(since, place, command).since
     }
 
-    /// Дописывает правку, сделанную к версии `since`.
+    /// Дописывает правку, сделанную в месте `place` к версии `since`.
     pub(super) fn complete(
         &mut self,
         since: DocumentRevision,
+        place: Place,
         command: EditorCommand,
     ) -> Completed {
         let was_last = self.controller.revision() == since;
-        let outcome = self.complete_command(since, command);
+        let outcome = self.complete_command(since, place, command);
         // Если между ними была чужая правка, эта уже сама по себе и чужую за собой не тянет.
         let since = if was_last {
             self.controller.revision()
@@ -569,8 +583,11 @@ impl EditorApp {
             )
         );
         if let Some(beside) = goal.beside.filter(|_| !keeps_place) {
-            let frame = self.controller.document().settings().frame_size();
-            since = self.stand(clip, since, pending.moment, |area| {
+            let Ok(document) = self.controller.read_from(pending.place) else {
+                return;
+            };
+            let frame = document.settings().frame_size();
+            since = self.stand(clip, (since, pending.place), pending.moment, |area| {
                 if matches!(pending.hand.cargo, Cargo::Picture(_)) {
                     picture_over(beside, area, pending.hand.at)
                 } else {
@@ -585,34 +602,37 @@ impl EditorApp {
             surface: goal.surface,
             when_hidden: WhenHidden::default(),
         };
-        self.chase(quarry, spot, pending.moment, since);
+        self.chase(quarry, spot, pending, since);
     }
 
-    /// Заказывает путь предмета. Найденное допишется к правке `since`.
+    /// Заказывает путь предмета, на который бросили `pending`. Найденное допишется к правке `since`.
     pub(super) fn chase(
         &mut self,
         quarry: Quarry,
         spot: &PictureSpot,
-        at: Time,
+        pending: &Pending,
         since: DocumentRevision,
     ) {
-        let document = self.controller.document();
+        let Ok(document) = self.controller.read_from(pending.place) else {
+            return;
+        };
         let subject = TrackFor::Follower(quarry.follower);
         let recognition = self
             .tracking_network
             .recognition(&self.workspace.settings().tracking);
         let place = document.place_on(subject, spot, quarry.outline);
-        let order = place.and_then(|place| Some((place, order_in(document, &place, recognition)?)));
+        let order =
+            place.and_then(|place| Some((place, order_in(&document, &place, recognition)?)));
         let Some((place, order)) = order else {
             self.state.notify(NO_FILE);
             return;
         };
         let object = NewObject {
             subject,
-            sequence: document.open_sequence(),
-            at,
+            seen_from: pending.place,
+            at: pending.moment,
             place,
-            name: self.free_name(document, quarry.name),
+            name: self.free_name(&document, quarry.name),
             surface: quarry.surface,
             completes: Some(since),
             when_hidden: quarry.when_hidden,

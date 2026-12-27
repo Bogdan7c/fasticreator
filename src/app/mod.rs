@@ -46,7 +46,7 @@ use crate::ui::left_library::LibraryAction;
 use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId};
-use crate::model::project::{ClipClipboard, Project};
+use crate::model::project::{ClipClipboard, Place, Project};
 use crate::model::window_view::WindowView;
 use crate::state::UiState;
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
@@ -1359,7 +1359,17 @@ impl EditorApp {
 
     /// Выполняет команду человека и отдаёт, что из неё вышло. `None` — отказ, и причина уже на экране.
     pub(super) fn carry_out(&mut self, command: EditorCommand) -> Option<CommandOutcome> {
-        let done = self.controller.apply(self.shared_by_captions(command));
+        let command = self.shared_by_captions(command);
+        self.carry_out_at(self.controller.place(), command)
+    }
+
+    /// То же в месте, откуда о правке просили: пока служба отвечала, могли открыть другое.
+    pub(super) fn carry_out_at(
+        &mut self,
+        place: Place,
+        command: EditorCommand,
+    ) -> Option<CommandOutcome> {
+        let done = self.controller.apply_at(place, command);
         self.follow_outcome(done)
     }
 
@@ -1369,13 +1379,14 @@ impl EditorApp {
         done.filter(|done| !done.is_unchanged())
     }
 
-    /// Дописывает правку, сделанную к версии `since`.
+    /// Дописывает правку, сделанную в месте `place` к версии `since`.
     pub(super) fn complete_command(
         &mut self,
         since: DocumentRevision,
+        place: Place,
         command: EditorCommand,
     ) -> Option<CommandOutcome> {
-        let done = self.controller.complete(since, command);
+        let done = self.controller.complete(since, place, command);
         self.follow_outcome(done)
     }
 
@@ -1404,9 +1415,6 @@ impl EditorApp {
             match action {
                 // Команда монтажа меняет документ.
                 EditorAction::Command(command) => self.apply_command(command),
-                EditorAction::Complete { since, command } => {
-                    drop(self.complete_command(since, command));
-                }
                 EditorAction::Preview(command) => {
                     let shown = self.controller.preview(self.shared_by_captions(command));
                     drop(self.follow_outcome(shown));
@@ -1565,10 +1573,9 @@ impl EditorApp {
                 // Добавляем источник командой: документ меняется только через контроллер.
                 // Файл разобрался сам по себе: если в это время тянут клип или обрезают кадр, Escape
                 // вернёт только сделанное рукой, а файл останется.
-                match self
-                    .controller
-                    .apply_beside_gesture(EditorCommand::AddMediaSource { spec })
-                {
+                let command = EditorCommand::AddMediaSource { spec };
+                let place = self.controller.place();
+                match self.controller.apply_beside_gesture(place, command) {
                     // Источник появился в документе: строку импорта можно закрывать.
                     Ok(outcome) => {
                         // Строка больше не нужна: файл живёт как источник документа.

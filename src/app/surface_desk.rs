@@ -11,7 +11,7 @@ use crate::{
     model::{
         ids::ClipId,
         mask::MaskVector,
-        project::{LaidArea, Laying, PictureSpot, TrackFor, TrackingEdit},
+        project::{LaidArea, Laying, PictureSpot, Project, TrackFor, TrackingEdit},
         time::Time,
         tracking::{Corners, FitEdit, WhenHidden},
     },
@@ -200,7 +200,7 @@ impl EditorApp {
         };
         let object = NewObject {
             subject,
-            sequence: document.open_sequence(),
+            seen_from: self.controller.place(),
             at,
             place,
             name: self.free_name(document, OBJECT),
@@ -242,7 +242,16 @@ impl EditorApp {
 
     /// Прямоугольник, который видно у клипа, пока его ручки не тронуты. `None` — пустой титр.
     pub(super) fn laid_area(&self, clip: ClipId, at: Time) -> Option<LaidArea> {
-        let document = self.controller.document();
+        self.laid_area_in(self.controller.document(), clip, at)
+    }
+
+    /// То же в чтении `document`: служба ответила о месте, которого на экране уже нет.
+    pub(super) fn laid_area_in(
+        &self,
+        document: &Project,
+        clip: ClipId,
+        at: Time,
+    ) -> Option<LaidArea> {
         let clip = document.clip(clip)?;
         // В первый миг графика ещё не выросла и не выехала. Место ей нужно по тому, какой она станет.
         let at = match clip.compound() {

@@ -22,7 +22,7 @@ bypass | src/app/effect_actions.rs | presets.save | 1 | CORE-04 | личная �
 bypass | src/app/effect_actions.rs | workspace.remember_favorite_effects | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/layout.rs | controller.finish_typing | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
 bypass | src/app/layout.rs | workspace.observe_size | 1 | CORE-04 | потянутый край панели меняет настройки мимо команд: станет операцией сессии
-bypass | src/app/mod.rs | controller.apply | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
+bypass | src/app/mod.rs | controller.apply_at | 1 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
 bypass | src/app/mod.rs | controller.apply_beside_gesture | 1 | CORE-04 | поздний ответ пишется в документ из окна: станет операцией ядра
 bypass | src/app/mod.rs | controller.begin_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
 bypass | src/app/mod.rs | controller.cancel_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии

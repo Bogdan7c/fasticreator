@@ -16,7 +16,7 @@ use crate::model::{
     window_view::WindowView,
 };
 use crate::state::client_view::ClientView;
-use std::{ops::Deref, sync::Arc, time::SystemTime};
+use std::{cell::RefCell, ops::Deref, sync::Arc, time::SystemTime};
 
 /// Какой документ сейчас виден в окне. Меняется от правки, от каждого кадра жеста и от перехода в другое место.
 ///
@@ -37,6 +37,8 @@ pub struct WindowController {
     editor: EditorController,
     view: ClientView,
     readings: Readings,
+    /// Чтения мест, которых сейчас на экране нет: показанному место в памяти они не занимают.
+    elsewhere: RefCell<Readings>,
     /// Документ с открытым жестом, каким он виден с места окна.
     seen: Arc<Project>,
     /// То же без кадра предпросмотра: от этого считают перетаскивание.
@@ -64,6 +66,7 @@ impl WindowController {
             editor,
             view: ClientView::default(),
             readings: Readings::default(),
+            elsewhere: RefCell::default(),
             seen: Arc::clone(&nothing),
             before_preview: nothing,
             version: SeenVersion::default(),
@@ -108,6 +111,17 @@ impl WindowController {
 
     pub const fn place(&self) -> Place {
         self.view.place()
+    }
+
+    /// Документ, каким он виден из места `place`. Служба отвечает не сразу, и её ответ относится к тому месту, откуда
+    /// спросили, а не к тому, что открыли с тех пор.
+    pub(super) fn read_from(&self, place: Place) -> Result<Arc<Project>, PlaceGone> {
+        if place == self.place() {
+            return Ok(Arc::clone(&self.seen));
+        }
+        let (document, knowledge) = (self.editor.document(), self.editor.knowledge());
+        let mut readings = self.elsewhere.borrow_mut();
+        readings.read(document, place, knowledge)
     }
 
     /// Перечитывает документ после любой его перемены. Если место убрали, окно оказывается в ближайшем к нему.
@@ -170,22 +184,25 @@ impl WindowController {
         outcome
     }
 
-    /// Правка не от той руки, что держит жест: файл разобрался, служба ответила.
+    /// Правка не от той руки, что держит жест: файл разобрался, служба ответила. `place` — откуда её просили.
     pub(super) fn apply_beside_gesture(
         &mut self,
+        place: Place,
         command: EditorCommand,
     ) -> Result<CommandOutcome, CommandError> {
-        let outcome = self.editor.apply_beside_gesture(self.place(), command);
+        let outcome = self.editor.apply_beside_gesture(place, command);
         self.follow();
         outcome
     }
 
+    /// Дописывает правку, сделанную в месте `place` к версии `since`.
     pub(super) fn complete(
         &mut self,
         since: DocumentRevision,
+        place: Place,
         command: EditorCommand,
     ) -> Result<CommandOutcome, CommandError> {
-        let outcome = self.editor.complete(since, self.place(), command);
+        let outcome = self.editor.complete(since, place, command);
         self.follow();
         outcome
     }
@@ -244,11 +261,11 @@ impl WindowController {
         self.follow();
     }
 
-    /// Принимает ответы служб. Документ от них не меняется, поэтому и версия увиденного прежняя: о новых ответах плеер
-    /// узнаёт из самого набора.
+    /// Принимает ответы служб. Документ от них не меняется, а увиденное может: клип услышал песню, стрелка в другом
+    /// формате нашла свой предмет на выправленном кадре.
     pub(super) fn learn(&mut self, knowledge: Knowledge) {
         self.editor.learn(knowledge);
-        self.read_again();
+        self.follow();
     }
 
     /// Открывает другой проект. Смотреть на него начинают с начала, а остальное — как помнит его файл.
