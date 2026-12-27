@@ -76,6 +76,7 @@ impl Session {
             project: ProjectId::new("film").unwrap(),
             id: operation(&set.key),
             fingerprint: Fingerprint::of_typed(set),
+            based_on: Some(Revision(set.expected)),
         };
         let need = Need::new(Right::EditDirectly)
             .in_variant(MAIN)
@@ -112,11 +113,19 @@ impl Session {
             let refusal = Refusal {
                 conflicts: vec![Conflict {
                     object,
-                    property: Some("value".to_owned()),
+                    place: Place::root(MAIN),
+                    part: Some("value".to_owned()),
+                    why: Dispute::Written,
+                    rule: None,
+                    because_of: None,
                     base: None,
                     current: inside.document.values.get(&set.object).map(|v| (*v).into()),
                     proposed: Some(set.value.into()),
-                    changed_at: Revision(changed_at),
+                    changed: Some(Written {
+                        at: Revision(changed_at),
+                        by: None,
+                        operation: None,
+                    }),
                 }],
                 ..Refusal::new(RefusalCode::Conflict)
             };

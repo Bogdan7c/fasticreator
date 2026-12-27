@@ -1,5 +1,5 @@
 //! Отказ — данные, а не фраза: клиент разбирает код и поля, а слова для человека подбирает адаптер.
-use crate::{ObjectId, Revision, Right};
+use crate::{ClientId, ObjectId, OperationId, Place, Revision, Right};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,13 +43,52 @@ pub enum RefusalCode {
     Failed,
 }
 
+/// Часть документа, о которой спорят и на которую смотрят. Меньше неё независимых частей не бывает: два края клипа — это
+/// одна часть, а два его ключа — две.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Unit {
+    pub object: ObjectId,
+    /// Один и тот же клип в двух видах графики и в двух форматах кадра — разные настройки.
+    pub place: Place,
+    /// Имя части. Чаще всего это путь внутри чтения объекта, как в `Touched::properties`: «fades», «look.opacity». Ключ
+    /// ручки назван вместе с моментом: «animation.opacity@1.5s». `None` — объект целиком.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+}
+
+/// Почему правку не приняли.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Dispute {
+    /// Туда же писал другой, даже если вернул прежнее.
+    Written,
+    /// Другой изменил то, что клиент назвал основанием решения.
+    Read,
+    /// На нынешней версии та же правка сделала бы не то, что на прежней.
+    Differs,
+    /// На нынешней версии её не выполнить: причина рядом, в самом отказе.
+    Impossible,
+    /// Сошлись бы обе, но вместе нарушили бы правило или заняли одно место.
+    Together,
+}
+
 /// Два изменения одного и того же.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Conflict {
     pub object: ObjectId,
-    /// Свойство объекта. `None` — спор о самом объекте: один его убрал, другой изменил.
+    pub place: Place,
+    /// Часть объекта, см. [`Unit::part`]. `None` — спор о самом объекте: один его убрал, другой изменил.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub property: Option<String>,
+    pub part: Option<String>,
+    pub why: Dispute,
+    /// Правило документа, которое нарушили бы обе правки вместе. Имена те же, что у причин отказа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// Из-за чего правка не проходит, если это не она же: хозяин объекта, его сосед или другая часть.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because_of: Option<Unit>,
     /// Значение в общей версии. `None` — свойства или объекта тогда не было; то же и ниже.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Value>,
@@ -57,8 +96,20 @@ pub struct Conflict {
     pub current: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed: Option<Value>,
-    /// Версия, в которой это изменили последними.
-    pub changed_at: Revision,
+    /// Кто и когда изменил это последним. `None` — виновата не одна запись, а то, что из неё вышло.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<Written>,
+}
+
+/// Чья запись мешает.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Written {
+    pub at: Revision,
+    /// `None` — того клиента ядро уже не помнит.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ClientId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<OperationId>,
 }
 
 /// Отказ возвращают из каждой функции ядра, поэтому он держится меньше 128 байт: имена лежат в `Box<str>`.

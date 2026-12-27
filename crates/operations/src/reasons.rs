@@ -31,6 +31,7 @@ reasons! {
     MEASURE_UNKNOWN = "measure.unknown", "Меру не назвали, а снять её не с чего: в этот момент у клипов ничего не видно.";
     OBJECT_UNREADABLE = "object.unreadable", "Имя объекта не разобралось.";
     OBJECT_WRONG_KIND = "object.wrong_kind", "Назван объект другого вида.";
+    PART_UNKNOWN = "part.unknown", "У объекта такого вида нет части с таким именем.";
     CREATED_UNKNOWN = "created.unknown", "Ни одна прежняя команда пакета так своё не назвала.";
     CREATED_NOT_THERE = "created.not_there", "Команда с таким именем не создала объекта этого вида.";
     CREATED_NAME_TAKEN = "created.name_taken", "Имя созданного в этом пакете уже занято.";

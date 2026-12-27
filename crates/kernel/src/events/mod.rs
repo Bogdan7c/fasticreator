@@ -9,8 +9,8 @@ pub(crate) use sight::Eyes;
 
 use crate::rights::Permit;
 use protocol::{
-    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, Right, Topic, Value,
-    VariantId,
+    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, ProjectId, Right, Topic,
+    Value, VariantId,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -113,6 +113,8 @@ pub(crate) struct Stream {
     latest: BTreeMap<Subject, Posted>,
     /// Последнее выброшенное из памяти по каждой теме.
     forgotten: BTreeMap<Topic, EventNumber>,
+    /// Какой проект открыли последним и под каким номером.
+    replaced: Option<(EventNumber, ProjectId)>,
 }
 
 impl Stream {
@@ -123,7 +125,18 @@ impl Stream {
             kept_weight: 0,
             latest: BTreeMap::new(),
             forgotten: BTreeMap::new(),
+            replaced: None,
         }
+    }
+
+    /// Новости прежнего проекта к новому не относятся. Номер достаётся самой перемене: событий под ним нет.
+    pub fn replace_project(&mut self, project: ProjectId) -> EventNumber {
+        self.last = EventNumber(self.last.0 + 1);
+        self.kept.clear();
+        self.kept_weight = 0;
+        self.latest.clear();
+        self.replaced = Some((self.last, project));
+        self.last
     }
 
     pub fn last(&self) -> EventNumber {
@@ -187,8 +200,11 @@ impl Stream {
             let forgotten = self.forgotten.get(topic);
             forgotten.is_some_and(|number| *number > after)
         };
-        if is_foreign || needed.iter().any(is_forgotten) {
+        let replaced = self.replaced.as_ref();
+        let replaced = replaced.filter(|(number, _)| is_foreign || *number > after);
+        if is_foreign || replaced.is_some() || needed.iter().any(is_forgotten) {
             return Err(Gap {
+                project: replaced.map(|(_, project)| project.clone()),
                 lost: None,
                 topics: needed,
                 resume_after: self.last,

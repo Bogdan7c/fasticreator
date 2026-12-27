@@ -4,6 +4,7 @@ use crate::{fault::Fault, names::Names, reads::gone, reasons};
 use document::model::{
     copies::ZoneNumber,
     creative::EffectStack,
+    difference::DocumentObject,
     ids::{
         ClipId, CompoundId, EffectId, FolderId, MarkerId, MaskId, MediaId, MotionId, ObjectId,
         TableId, TrackId, TransitionId,
@@ -185,6 +186,49 @@ impl Numbered for Format {
     fn name(self) -> String {
         format!("{}:{}", Self::KIND.word(), self.0.as_str())
     }
+}
+
+/// Объект документа под этим именем. Папки, движения, связи и общие правки — части клипов: о них по отдельности не спорят.
+pub(crate) fn document_object(name: &Name, around: &Around<'_>) -> Result<DocumentObject, Fault> {
+    fn there<T: Numbered>(name: &Name, around: &Around<'_>) -> Result<T, Fault> {
+        let own = T::of_name(name).filter(|own| own.is_there(around));
+        own.ok_or_else(|| gone(name))
+    }
+    use DocumentObject as Object;
+    Ok(match name.kind() {
+        ObjectKind::Project => Object::Project,
+        ObjectKind::Media => Object::Media(there(name, around)?),
+        ObjectKind::TrackedObject => Object::Tracked(there(name, around)?),
+        ObjectKind::Table => Object::Table(there(name, around)?),
+        ObjectKind::Compound => Object::Compound(there(name, around)?),
+        ObjectKind::Look => {
+            let (compound, look) = there(name, around)?;
+            Object::Look { compound, look }
+        }
+        ObjectKind::Format => {
+            let Format(format) = there(name, around)?;
+            Object::Format(format)
+        }
+        ObjectKind::Track => Object::Track(there(name, around)?),
+        ObjectKind::Clip => Object::Clip(there(name, around)?),
+        ObjectKind::Effect => Object::Effect(there(name, around)?),
+        ObjectKind::Mask => Object::Mask(there(name, around)?),
+        ObjectKind::Pin => {
+            let (clip, pin) = there(name, around)?;
+            Object::Pin { clip, pin }
+        }
+        ObjectKind::Zone => {
+            let (clip, zone) = there(name, around)?;
+            Object::Zone { clip, zone }
+        }
+        ObjectKind::Force => {
+            let (clip, force) = there(name, around)?;
+            Object::Force { clip, force }
+        }
+        ObjectKind::Transition => Object::Transition(there(name, around)?),
+        ObjectKind::Marker => Object::Marker(there(name, around)?),
+        _ => return Err(Fault::new(reasons::OBJECT_WRONG_KIND).about(name.clone())),
+    })
 }
 
 /// Слово, под которым пакет помнит созданное.

@@ -28,6 +28,7 @@ pub const GESTURE_EXISTS: &str = "gesture.exists";
 
 pub const OPERATION_CHANGED: &str = "operation.changed";
 pub const OPERATION_FORGOTTEN: &str = "operation.forgotten";
+pub const OPERATION_OF_FORMER_PROJECT: &str = "operation.former_project";
 
 pub const JOB_QUEUE_FULL: &str = "job.queue_full";
 pub const JOB_FORGOTTEN: &str = "job.forgotten";

@@ -27,6 +27,18 @@ pub struct Aim {
     pub at: Time,
 }
 
+impl Aim {
+    /// Выбранное и момент, как их называет клиент. Момент не назван — начало монтажа.
+    pub fn read(objects: &[ObjectId], at: Option<&str>) -> Result<Self, Fault> {
+        let ticks = at.map_or(Ok(0), ticks_of);
+        let at = ticks.map(Time::from_ticks);
+        Ok(Self {
+            objects: objects.to_vec(),
+            at: at.map_err(|fault| fault.inside("at"))?,
+        })
+    }
+}
+
 /// Проба: что именно выполнили над копией и что вышло.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Probe {

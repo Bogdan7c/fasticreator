@@ -19,7 +19,7 @@ mod rights;
 
 pub use capability::{Availability, Capability, CapabilityKind, HistoryEffect};
 pub use client::{ClientKind, Participant, RefusalNote};
-pub use edit::{Change, Command, Consequence, Edit, EditMode, Named, Receipt, Touched};
+pub use edit::{Change, Command, Consequence, Edit, EditMode, Named, Preview, Receipt, Touched};
 pub use event::{Event, EventBody, Topic};
 pub use ids::{
     BadObjectId, ClientId, ClientName, ConnectorId, EventNumber, FormatId, GestureId, JobId,
@@ -28,10 +28,11 @@ pub use ids::{
 };
 pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priority};
 pub use message::{
-    Action, ClientMessage, DocumentState, Gap, GestureStep, Greeting, Limits, Page, PageOf, Read,
-    Request, Resume, ServerMessage, Subscribe, Told, VERSION, Version, Welcome,
+    Action, Ask, ClientMessage, DocumentState, FileState, Gap, GestureStep, Greeting, Limits,
+    OpenGesture, Page, PageOf, PlaybackOf, Read, Request, Resume, ServerMessage, Situation,
+    Subscribe, Told, VERSION, Version, Welcome,
 };
-pub use refusal::{Conflict, Refusal, RefusalCode};
+pub use refusal::{Conflict, Dispute, Refusal, RefusalCode, Unit, Written};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};
 pub use rights::{Decision, Grant, Question, Right, Scope};
 

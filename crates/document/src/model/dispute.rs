@@ -45,6 +45,15 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// Часть, которой принадлежит свойство объекта: по ней спорят, как бы подробно его ни назвали.
+    pub fn of_property(object: DocumentObject, place: Place, property: Property) -> Self {
+        Self {
+            object,
+            place,
+            part: part_of(object, property),
+        }
+    }
+
     /// Ручка, которой принадлежит ключ. Остальное — само по себе.
     #[must_use]
     pub fn curve(self) -> Self {
@@ -258,6 +267,66 @@ const CLIP_PARTS: [&str; 40] = [
     "behind",
 ];
 
+/// Части объектов этого вида, у которых есть своё имя, кроме ручек и ключей. Пусто — о таком объекте спорят целиком.
+pub fn named_parts(object: DocumentObject) -> Vec<&'static str> {
+    use DocumentObject as Object;
+    match object {
+        Object::Clip(_) => {
+            let dress = TextParameter::ALL.map(TextParameter::field);
+            // Эти двое ни одной ручкой не ведутся.
+            let dress = dress.into_iter().chain(["text.font", "text.alignment"]);
+            let mut parts: Vec<_> = CLIP_PARTS.into_iter().chain(dress).collect();
+            parts.extend([CLIP_PLACE, TEXT_LETTERS, PARTS]);
+            parts.sort_unstable();
+            parts.dedup();
+            parts
+        }
+        Object::Effect(_) => [EFFECT_PARTS, &[EFFECT_SETTINGS]].concat(),
+        Object::Track(_) => TRACK_PARTS.to_vec(),
+        Object::Marker(_) => MARKER_PARTS.to_vec(),
+        Object::Media(_) => MEDIA_PARTS.to_vec(),
+        Object::Compound(_) => COMPOUND_PARTS.to_vec(),
+        Object::Look { .. } => LOOK_PARTS.to_vec(),
+        Object::Project => PROJECT_PARTS.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+const EFFECT_PARTS: &[&str] = &["enabled", "name", "head_start", "masks", "folder"];
+const TRACK_PARTS: &[&str] = &[
+    "name",
+    "visible",
+    "locked",
+    "muted",
+    "effects",
+    "mix.volume",
+    "mix.balance",
+    "mix.solo",
+    "mix.role",
+    "mix.ducking",
+];
+/// Положение, а отдельно от него подпись.
+const MARKER_PARTS: &[&str] = &["at", "name"];
+const MEDIA_PARTS: &[&str] = &["name", "effects"];
+const COMPOUND_PARTS: &[&str] = &["name", "outside", "ends", LOOKS, "template", LENGTH];
+const LOOK_PARTS: &[&str] = &["name"];
+/// Настройки проекта, правки речи и то, что относится ко всем форматам сразу.
+const PROJECT_PARTS: &[&str] = &[
+    "frame_size",
+    "frame_rate",
+    "sample_rate",
+    "channels",
+    "master",
+    "ceiling",
+    "keep_ends",
+    "blurs_motion",
+    "shutter_angle",
+    "blur_samples",
+    "speech_fixes",
+    "main_zone",
+    "formats",
+];
+
 /// Какие части меняет свойство и на какие опирается.
 fn parts_of(
     object: DocumentObject,
@@ -310,32 +379,12 @@ fn part_of(object: DocumentObject, property: Property) -> Part {
         // Тип эффекта, его схема и значения согласованы между собой, а кривая каждой ручки — своя.
         (Object::Effect(_), Property::Knob(_)) => Part::Named(EFFECT_SETTINGS),
         (Object::Effect(_), Property::Keys(knob)) => Part::Knob("", knob),
-        (Object::Effect(_), Property::Field(field)) => {
-            named(&["enabled", "name", "head_start", "masks", "folder"], field)
-        }
-        (Object::Track(_), Property::Field(field)) => named(
-            &[
-                "name",
-                "visible",
-                "locked",
-                "muted",
-                "effects",
-                "mix.volume",
-                "mix.balance",
-                "mix.solo",
-                "mix.role",
-                "mix.ducking",
-            ],
-            field,
-        ),
-        // Положение, а отдельно от него подпись.
-        (Object::Marker(_), Property::Field(field)) => named(&["at", "name"], field),
-        (Object::Media(_), Property::Field(field)) => named(&["name", "effects"], field),
-        (Object::Compound(_), Property::Field(field)) => named(
-            &["name", "outside", "ends", LOOKS, "template", LENGTH],
-            field,
-        ),
-        (Object::Look { .. }, Property::Field(field)) => named(&["name"], field),
+        (Object::Effect(_), Property::Field(field)) => named(EFFECT_PARTS, field),
+        (Object::Track(_), Property::Field(field)) => named(TRACK_PARTS, field),
+        (Object::Marker(_), Property::Field(field)) => named(MARKER_PARTS, field),
+        (Object::Media(_), Property::Field(field)) => named(MEDIA_PARTS, field),
+        (Object::Compound(_), Property::Field(field)) => named(COMPOUND_PARTS, field),
+        (Object::Look { .. }, Property::Field(field)) => named(LOOK_PARTS, field),
         // Настройки проекта ни в каком объекте не лежат, и каждая сама по себе.
         (Object::Project, Property::Field(field)) => Part::Named(field),
         (Object::Project, Property::Knob(knob)) => Part::Knob("", knob),

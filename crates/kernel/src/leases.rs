@@ -27,6 +27,8 @@ pub(crate) enum LeaseEnd {
     Expired = 2,
     ClientLeft = 3,
     RightLost = 4,
+    /// Открыли другой проект.
+    OtherProject = 5,
 }
 
 #[derive(Default)]
@@ -124,6 +126,10 @@ impl Leases {
 
     pub fn end_all_of(&mut self, client: ClientId) {
         self.end_where(LeaseEnd::ClientLeft, |holder, _, _| holder == client);
+    }
+
+    pub fn end_all(&mut self, why: LeaseEnd) {
+        self.end_where(why, |_, _, _| true);
     }
 
     pub fn end_without_right(

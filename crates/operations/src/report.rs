@@ -10,8 +10,8 @@ use document::{
 };
 use property::Id;
 use protocol::{
-    Change, Consequence, FormatId, LookId, ObjectId, ObjectKind, Place, Sequence, Touched,
-    VariantId,
+    Change, Consequence, FormatId, LookId, ObjectId, ObjectKind, Place, RefusalCode, Sequence,
+    Touched, VariantId,
 };
 use std::collections::BTreeSet;
 
@@ -36,6 +36,12 @@ pub fn place_of(place: &Place) -> Result<ModelPlace, Fault> {
         sequence: match place.sequence {
             Sequence::Root => SequenceId::Root,
             Sequence::Compound(compound) => SequenceId::Compound(CompoundId::from_value(compound)),
+            Sequence::New(_) => {
+                return Err(Fault::with_code(
+                    RefusalCode::NotFound,
+                    reasons::SEQUENCE_GONE,
+                ));
+            }
         },
         look: look.transpose()?,
         format: format.transpose()?,

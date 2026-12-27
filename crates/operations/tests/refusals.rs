@@ -402,6 +402,7 @@ const NOT_FROM_OPERATIONS: &[(&str, &str)] = &[
     (reasons::GESTURE_OPEN, "ядро: идёт чужой жест"),
     (reasons::NUMBERS_TAKEN, "ядро: документ успел измениться"),
     (reasons::TARGET_MISSING, "проба возможности"),
+    (reasons::PART_UNKNOWN, "ядро: основание решения клиента"),
 ];
 
 #[test]

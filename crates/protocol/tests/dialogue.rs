@@ -40,6 +40,7 @@ fn a_client_written_by_hand_is_understood() {
     let edit = heard(json!({
         "type": "request", "id": 7, "do": "edit",
         "operation": "helper-7", "place": {"variant": 1}, "expected": 12,
+        "reads": [{"object": "clip:3", "place": {"variant": 1}, "part": "enabled"}],
         "commands": [
             {"op": "title.add", "input": {"text": "Hello"}, "as": "title"},
             {"op": "clip.opacity.set", "input": {"clip": {"$created": "title"}, "value": 40}}
@@ -54,6 +55,8 @@ fn a_client_written_by_hand_is_understood() {
     assert_eq!((id, edit.expected), (RequestId(7), Revision(12)));
     assert_eq!(edit.place, Place::root(VariantId(1)));
     assert_eq!(edit.mode, EditMode::Apply);
+    assert_eq!(edit.reads[0].object, ObjectId::Clip(3));
+    assert_eq!(edit.reads[0].part.as_deref(), Some("enabled"));
     assert_eq!(edit.commands[0].created_as.as_deref(), Some("title"));
     assert_eq!(edit.commands[1].input["clip"]["$created"], "title");
 
@@ -104,11 +107,23 @@ fn every_answer_survives_the_wire() {
     let refusal = Refusal {
         conflicts: vec![Conflict {
             object: clip.clone(),
-            property: Some("opacity".to_owned()),
+            place: Place::root(VariantId(1)),
+            part: Some("look.opacity".to_owned()),
+            why: Dispute::Written,
+            rule: None,
+            because_of: Some(Unit {
+                object: ObjectId::Track(2),
+                place: Place::root(VariantId(1)),
+                part: None,
+            }),
             base: Some(json!(100)),
             current: Some(json!(60)),
             proposed: Some(json!(40)),
-            changed_at: Revision(14),
+            changed: Some(Written {
+                at: Revision(14),
+                by: Some(ClientId(3)),
+                operation: Some(operation.clone()),
+            }),
         }],
         ..Refusal::new(RefusalCode::Conflict)
             .about(clip.clone())
@@ -205,7 +220,69 @@ fn every_answer_survives_the_wire() {
             lost: Some(12),
             topics: vec![Topic::Document, Topic::Jobs],
             resume_after: EventNumber(40),
+            project: Some(ProjectId::new("film").unwrap()),
         }),
+        ServerMessage::Preview {
+            id,
+            preview: Preview {
+                gesture: GestureId(2),
+                number: 5,
+                revision: Revision(14),
+                created: vec![Named {
+                    name: None,
+                    object: ObjectId::New {
+                        kind: ObjectKind::Clip,
+                        which: 1,
+                        inside: None,
+                    },
+                }],
+                touched: Vec::new(),
+                consequences: Vec::new(),
+            },
+        },
+        ServerMessage::Subscribed {
+            id,
+            event: EventNumber(40),
+            closed: vec![Topic::Clients],
+        },
+        ServerMessage::Availability {
+            id,
+            revision: Revision(14),
+            list: [
+                ("clip.delete".to_owned(), Availability::Ready),
+                (
+                    "clip.split".to_owned(),
+                    Availability::Refused(Refusal::new(RefusalCode::NotFound)),
+                ),
+            ]
+            .into(),
+        },
+        ServerMessage::Situation {
+            id,
+            situation: Box::new(Situation {
+                project: ProjectId::new("film").unwrap(),
+                variant: VariantId(1),
+                revision: Revision(14),
+                event: EventNumber(40),
+                file: FileState::Unsaved,
+                can_undo: true,
+                can_redo: false,
+                gesture: Some(OpenGesture {
+                    gesture: GestureId(2),
+                    number: 5,
+                }),
+                grants: Vec::new(),
+                jobs: vec![job.clone()],
+                leases: Vec::new(),
+                playback: vec![PlaybackOf {
+                    variant: VariantId(1),
+                    state: json!({"playing": true}),
+                }],
+                questions: Vec::new(),
+                refusals: Vec::new(),
+                participants: Vec::new(),
+            }),
+        },
         ServerMessage::Told(Told {
             up_to: EventNumber(43),
             thinned: 5,
@@ -220,6 +297,19 @@ fn every_answer_survives_the_wire() {
             revision: Revision(15),
             shown: Shown::Unknown,
             late_by_us: None,
+        }),
+        event(EventBody::Saved {
+            variant: VariantId(1),
+            revision: Revision(15),
+            project: ProjectId::new("film").unwrap(),
+        }),
+        event(EventBody::Unsaved {
+            variant: VariantId(1),
+            revision: Revision(16),
+        }),
+        event(EventBody::AnswersReady {
+            to: ClientId(2),
+            waited: operation.clone(),
         }),
         event(EventBody::ClientLeft),
         event(EventBody::ClientJoined {

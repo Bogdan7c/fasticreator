@@ -1,12 +1,13 @@
 //! Конверты: что клиент шлёт ядру и что получает.
 use crate::{
-    Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber, GestureId, Grant, Lease,
-    OperationId, Place, ProjectId, Receipt, Refusal, RequestId, ResourceId, Revision, SessionId,
-    Topic, VariantId,
+    Availability, Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber, GestureId,
+    Grant, Job, Lease, ObjectId, OperationId, Participant, Place, Preview, ProjectId, Question,
+    Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId, Topic, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Версия языка сообщений. Старшее число меняется, когда прежний клиент перестал бы понимать ответы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -123,6 +124,76 @@ pub struct Read {
     pub page: Option<Page>,
 }
 
+/// Что можно сделать прямо сейчас. Операции пробуют на копии документа, поэтому ответ не расходится с делом.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    pub place: Place,
+    /// Имена операций. Пусто — все, что знает ядро.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operations: Vec<String>,
+    /// К чему операция относится, самое важное первым: выбранный клип, дорожка, файл.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<ObjectId>,
+    /// Момент монтажа, о котором речь: «1.5s». `None` — начало.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+/// Лежит ли документ в файле.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FileState {
+    /// Файла ещё нет.
+    NeverSaved,
+    Unsaved,
+    Saving,
+    Saved,
+    /// Последняя запись не удалась, и файл отстал.
+    Failed,
+}
+
+/// Всё, что ядро знает для этого клиента, кроме самого документа. С него начинают и к нему возвращаются после
+/// [`Gap`]: конец работы, отказ и показ в нём есть всегда.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Situation {
+    pub project: ProjectId,
+    pub variant: VariantId,
+    pub revision: Revision,
+    /// Событие, после которого подписка ничего не упустит.
+    pub event: EventNumber,
+    pub file: FileState,
+    /// Есть ли этому клиенту что отменить и что повторить.
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// Открытый жест этого клиента и номер последней показанной пробы.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesture: Option<OpenGesture>,
+    pub grants: Vec<Grant>,
+    pub jobs: Vec<Job>,
+    pub leases: Vec<Lease>,
+    /// Показ каждого варианта, который клиент видит.
+    pub playback: Vec<PlaybackOf>,
+    /// Вопросы без ответа: владельцу — все, остальным — свои.
+    pub questions: Vec<Question>,
+    /// В чём этому клиенту отказали.
+    pub refusals: Vec<RefusalNote>,
+    /// Кто ещё работает с проектом. Видит только владелец.
+    pub participants: Vec<Participant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PlaybackOf {
+    pub variant: VariantId,
+    pub state: Value,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OpenGesture {
+    pub gesture: GestureId,
+    pub number: u64,
+}
+
 /// Действие вне документа.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -172,16 +243,22 @@ pub struct Subscribe {
 #[non_exhaustive]
 pub enum Request {
     Capabilities,
+    Availability(Ask),
+    /// Права, работы, аренды, вопросы и показ одним снимком.
+    Situation,
     Read(Read),
     Edit(Edit),
-    /// Снимает последнюю операцию этого клиента, не трогая чужих.
+    /// Снимает последнюю операцию этого клиента, не трогая чужих. `expected` — версия, которую он видел: опоздавшая просьба
+    /// не снимет того, что клиент сделал позже.
     Undo {
         operation: OperationId,
         variant: VariantId,
+        expected: Revision,
     },
     Redo {
         operation: OperationId,
         variant: VariantId,
+        expected: Revision,
     },
     Gesture(GestureStep),
     Act(Action),
@@ -210,8 +287,8 @@ pub enum ClientMessage {
     },
 }
 
-/// Ядро выбросило события, которых клиент не дождался. Названное в `topics` надо перечитать; дальше события
-/// идут после `resume_after`.
+/// Событий, которых клиент ждал, уже не будет. Названное в `topics` надо перечитать; дальше события идут после
+/// `resume_after`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Gap {
     /// `None` — сколько их было, уже не узнать.
@@ -219,6 +296,9 @@ pub struct Gap {
     pub lost: Option<u64>,
     pub topics: Vec<Topic>,
     pub resume_after: EventNumber,
+    /// Открыт другой проект: всё, что клиент знал о прежнем, к нему не относится. `None` — проект тот же.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
 }
 
 /// До этого места клиенту рассказано всё, что ему положено. Приходит вслед за событиями; с этим номером
@@ -240,6 +320,24 @@ pub enum ServerMessage {
         id: RequestId,
         list: Vec<Capability>,
     },
+    Availability {
+        id: RequestId,
+        /// Версия, на которой операции пробовали.
+        revision: Revision,
+        list: BTreeMap<String, Availability>,
+    },
+    Situation {
+        id: RequestId,
+        situation: Box<Situation>,
+    },
+    /// Подписка действует. События, которые клиент ещё не видел, идут после `event`.
+    Subscribed {
+        id: RequestId,
+        event: EventNumber,
+        /// Темы, на которые у клиента нет права. Из них придёт только его собственное.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        closed: Vec<Topic>,
+    },
     Page {
         id: RequestId,
         page: PageOf,
@@ -247,6 +345,11 @@ pub enum ServerMessage {
     Receipt {
         id: RequestId,
         receipt: Receipt,
+    },
+    /// Жест идёт, и вот что под ним видно.
+    Preview {
+        id: RequestId,
+        preview: Preview,
     },
     /// Действие выполнено. Если оно завело долгую работу, её номер лежит в ответе.
     Done {

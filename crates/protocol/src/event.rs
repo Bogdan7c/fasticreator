@@ -1,7 +1,7 @@
 //! События. Поток один и пронумерован; клиент видит те, на которые подписан и имеет право.
 use crate::{
-    ClientId, ClientKind, ClientName, Decision, EventNumber, Grant, Job, OperationId, Question,
-    QuestionId, Refusal, Revision, Shown, Touched, VariantId,
+    ClientId, ClientKind, ClientName, Decision, EventNumber, Grant, Job, OperationId, ProjectId,
+    Question, QuestionId, Refusal, Revision, Shown, Touched, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -48,13 +48,27 @@ pub enum EventBody {
     Undone {
         variant: VariantId,
         revision: Revision,
+        /// Операция, которую обратили: у отмены это правка, у повтора — сама отмена.
         undone: OperationId,
         touched: Vec<Touched>,
     },
     VariantsChanged,
+    /// Эта версия лежит в файле. Следующие могли и не попасть: о них скажет [`Unsaved`](Self::Unsaved).
     Saved {
         variant: VariantId,
         revision: Revision,
+        /// Личность проекта. Записали его отдельной копией — у копии она своя.
+        project: ProjectId,
+    },
+    /// В документе появилось то, чего в файле нет.
+    Unsaved {
+        variant: VariantId,
+        revision: Revision,
+    },
+    /// Ответов служб, которых не хватило операции, дождались: её можно прислать ещё раз. Приходит тому, кто её прислал.
+    AnswersReady {
+        to: ClientId,
+        waited: OperationId,
     },
     Job {
         job: Box<Job>,
@@ -119,7 +133,9 @@ impl EventBody {
             Self::Edited { .. }
             | Self::Undone { .. }
             | Self::VariantsChanged
-            | Self::Saved { .. } => Topic::Document,
+            | Self::Saved { .. }
+            | Self::Unsaved { .. }
+            | Self::AnswersReady { .. } => Topic::Document,
             Self::Job { .. } => Topic::Jobs,
             Self::Playback { .. } => Topic::Playback,
             Self::Frame { .. } => Topic::Frames,

@@ -3,7 +3,9 @@ mod access;
 mod entry;
 mod lending;
 mod news;
+mod project;
 mod repeats;
+mod several;
 mod work;
 
 pub use news::{Snapshot, Subscribed};
@@ -11,7 +13,7 @@ pub use news::{Snapshot, Subscribed};
 use crate::{
     accounts::Accounts,
     bell::{Bell, Ear},
-    clients::{Client, Clients},
+    clients::{Client, Clients, Link, Standing},
     events::Stream,
     jobs::Jobs,
     leases::Leases,
@@ -113,6 +115,26 @@ impl Hub {
     /// [`next_deadline`](Self::next_deadline): пропал исполнитель работы.
     pub fn ear_for_tick(&self) -> Ear {
         self.for_tick.ear()
+    }
+
+    /// Срок, которого сессия ещё не ждёт, наступит раньше обещанного.
+    pub fn ring_for_tick(&self) {
+        self.for_tick.ring();
+    }
+
+    /// Чьё это подключение.
+    pub fn standing(&self, link: Link) -> Result<&Standing, Refusal> {
+        self.clients.here(link).map(|client| &client.standing)
+    }
+
+    /// Будит клиента, когда ему есть что прочитать.
+    pub fn ear(&self, link: Link) -> Result<Ear, Refusal> {
+        self.clients.here(link).map(|client| client.bell.ear())
+    }
+
+    /// Помнят ли ещё хоть одного чужого клиента: пока да, он вправе отменить своё и сослаться на прежнюю версию.
+    pub fn remembers_guests(&self) -> bool {
+        self.clients.iter().any(|client| !client.is_owner())
     }
 
     pub fn take_cleanup(&mut self) -> Cleanup {

@@ -87,6 +87,12 @@ macro_rules! operations {
         }
 
         impl $area {
+            pub(super) const fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$operation { .. } => $name),+
+                }
+            }
+
             pub(super) const LIST: &'static [$crate::commands::Description] = &[
                 $($crate::commands::Description {
                     name: $name,
@@ -121,6 +127,13 @@ macro_rules! areas {
                     reasons::OPERATION_UNKNOWN,
                 );
                 Err(unknown.with("got", name))
+            }
+
+            /// Имя операции, как его шлёт клиент.
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$area(operation) => operation.name()),+
+                }
             }
 
             /// Имя и вход, из которых операция собирается обратно.

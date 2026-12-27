@@ -12,7 +12,7 @@ use document::{
     },
 };
 use operations::{
-    Aim, Operation, Query, Stage, availability, capabilities, field_path,
+    Aim, Operation, Query, Stage, access_of, availability, capabilities, field_path, label_of,
     language::{DESCRIPTIVE, UNDERSTOOD, description, fits_input},
     probe, rights_of,
 };
@@ -492,6 +492,46 @@ fn a_right_is_asked_for_what_the_input_really_does() {
     let group = json!({ "commands": [{ "op": "effect.set_code", "input": own }] });
     assert_eq!(rights("edit.group", group), [edit, Right::CompileShaders]);
     assert_eq!(rights("clip.list", json!({})), [Right::ReadProject]);
+}
+
+/// Право на файл называет и сам файл: выдача на одну папку другую не открывает.
+#[test]
+fn a_right_to_a_file_names_the_file() {
+    let files = |op: &str, input: Value| {
+        let access = access_of(op, &input).into_iter();
+        let files = access.filter(|access| access.right == Right::ReadFiles);
+        files.map(|access| access.path).collect::<Vec<_>>()
+    };
+    let file = |path: &str| {
+        let file = json!({ "name": "a", "path": path, "has_video": true, "duration": "1s" });
+        json!({ "file": file })
+    };
+    assert_eq!(
+        files("media.add", file("/films/a.mp4")),
+        [Some("/films/a.mp4".to_owned())]
+    );
+    let two = [file("/films/a.mp4"), file("/secret/b.mp4")];
+    let two = two.map(|input| json!({ "op": "media.add", "input": input }));
+    assert_eq!(
+        files("edit.group", json!({ "commands": two })),
+        ["/films/a.mp4", "/secret/b.mp4"].map(|path| Some(path.to_owned()))
+    );
+    let edit = access_of("clip.delete", &json!({ "clips": ["clip:1"] }));
+    assert!(edit.iter().all(|access| access.path.is_none()));
+}
+
+/// Подпись правки — имена её операций: у окна и у клиента они одни и те же.
+#[test]
+fn an_edit_is_labelled_by_its_operations() {
+    let demo = Demo::new();
+    for operation in Operation::all() {
+        let done = run(&demo.project, &[demo.example(operation)]).unwrap();
+        assert_eq!(label_of(&done.commands), operation.name);
+    }
+    let mark = |at: &str| command("marker.add", json!({ "at": at }));
+    let delete = command("clip.delete", json!({ "clips": [demo.roles["clip:5"]] }));
+    let done = run(&demo.project, &[mark("1.1s"), mark("1.7s"), delete]).unwrap();
+    assert_eq!(label_of(&done.commands), "marker.add, clip.delete");
 }
 
 fn stage<'a>(project: &'a Project, knowledge: &'a Knowledge) -> Stage<'a> {

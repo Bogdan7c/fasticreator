@@ -1,0 +1,31 @@
+//! Другой проект под теми же клиентами.
+use super::Hub;
+use crate::{leases::LeaseEnd, time::Now};
+use protocol::{EventNumber, ProjectId};
+
+impl Hub {
+    /// Открыт другой проект. Подключения, права и работы остаются, а всё, что держалось на прежнем документе, кончается:
+    /// жесты, аренды, показ и непрочитанные новости. Каждый подписчик узнаёт об этом разрывом с именем нового проекта.
+    ///
+    /// У перемены свой номер события: иначе вернувшийся клиент, который прочитал всё до неё, ничего бы не заметил.
+    pub fn replace_project(&mut self, project: &ProjectId, now: Now) -> EventNumber {
+        self.advance(now);
+        for client in self.clients.iter_mut() {
+            let id = client.id;
+            let gestures = std::mem::take(&mut client.gestures).into_keys();
+            self.dropped_gestures
+                .extend(gestures.map(|gesture| (id, gesture)));
+        }
+        self.leases.end_all(LeaseEnd::OtherProject);
+        let number = self.stream.replace_project(project.clone());
+        for client in self.clients.iter_mut() {
+            if let Some(mailbox) = &mut client.mailbox {
+                mailbox.replace_project(project.clone(), number);
+                client.bell.ring();
+            }
+        }
+        // Работы остались, и их состояние подписчики узнают заново: прежние новости о них выброшены.
+        self.settle_up();
+        number
+    }
+}

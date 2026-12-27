@@ -477,3 +477,45 @@ mod folders {
         question_in(&hub.authorize(link, &other, at(1)).unwrap_err());
     }
 }
+
+/// Пакету нужны два права, и о каждом владелец просил спрашивать. Спрошено о них сразу, а ответы «один раз» ждут друг друга:
+/// первый не пропадает, пока не дан второй.
+#[test]
+fn a_package_waits_for_all_its_answers_at_once() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let asks = [Right::EditDirectly, Right::CompileShaders];
+    let grants = asks.map(|right| grant(right, Decision::Ask)).to_vec();
+    let link = join_guest(&mut hub, "one", grants, at(0));
+    let needs = asks.map(Need::new);
+    let refusal = hub.authorize_all(link, &needs, at(0)).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::NeedsConfirmation);
+    let questions = hub.questions(owner, at(0)).unwrap();
+    assert_eq!(questions.len(), 2, "{questions:?}");
+    for question in questions {
+        let refusal = hub.authorize_all(link, &needs, at(1)).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::NeedsConfirmation);
+        hub.answer(owner, question.id, Answer::Once, at(1)).unwrap();
+    }
+    // Прикидка ответов не тратит, настоящая правка тратит оба.
+    hub.foresee_all(link, &needs, at(2)).unwrap();
+    let permits = hub.authorize_all(link, &needs, at(2)).unwrap();
+    assert_eq!(permits.len(), 2);
+    hub.confirm_all(&permits, at(2)).unwrap();
+    let again = hub.authorize_all(link, &needs, at(2)).unwrap_err();
+    assert_eq!(again.code, RefusalCode::NeedsConfirmation);
+}
+
+/// Одного права нет вовсе. Владельца о другом не беспокоят, а клиент узнаёт, чего ему не хватает.
+#[test]
+fn a_package_with_a_forbidden_part_asks_nothing() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let grants = vec![grant(Right::EditDirectly, Decision::Ask)];
+    let link = join_guest(&mut hub, "one", grants, at(0));
+    let needs = [Right::EditDirectly, Right::CompileShaders].map(Need::new);
+    let refusal = hub.authorize_all(link, &needs, at(0)).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::Forbidden);
+    assert_eq!(refusal.missing_right, Some(Right::CompileShaders));
+    assert_eq!(hub.questions(owner, at(0)).unwrap(), []);
+}

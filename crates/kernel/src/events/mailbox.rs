@@ -1,6 +1,6 @@
 //! Очередь одного клиента. Она ограничена, а клиента никто не ждёт.
 use super::{Eyes, Posted, Subject};
-use protocol::{Event, EventNumber, Gap, Topic};
+use protocol::{Event, EventNumber, Gap, ProjectId, Topic};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
@@ -64,6 +64,20 @@ impl Mailbox {
         self.gap = Some(gap);
     }
 
+    /// Открыт другой проект: непрочитанное о прежнем клиенту уже не нужно.
+    pub fn replace_project(&mut self, project: ProjectId, number: EventNumber) {
+        let topics = std::mem::take(&mut self.topics);
+        *self = Self {
+            gap: Some(Gap {
+                lost: None,
+                topics: topics.clone(),
+                resume_after: number,
+                project: Some(project),
+            }),
+            ..Self::new(topics)
+        };
+    }
+
     /// Кладёт событие и отвечает, не пришлось ли выбросить нужное.
     pub fn put(&mut self, posted: Posted, most: NonZeroUsize) -> Result<(), Gap> {
         let subject = posted.subject();
@@ -107,14 +121,17 @@ impl Mailbox {
             topics.push(posted.event.body.topic());
         }
         let mut is_counted = true;
+        let mut project = None;
         if let Some(former) = self.gap.take() {
             is_counted = former.lost.is_some();
             lost += former.lost.unwrap_or(0);
             topics.extend(former.topics);
+            project = former.project;
         }
         topics.sort();
         topics.dedup();
         let gap = Gap {
+            project,
             lost: is_counted.then_some(lost),
             topics,
             resume_after: newest.event.number,

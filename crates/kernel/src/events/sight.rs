@@ -38,9 +38,10 @@ impl Eyes<'_> {
             return Sight::Hidden;
         }
         match &event.body {
-            EventBody::Edited { .. } | EventBody::Undone { .. } | EventBody::Saved { .. } => {
-                self.project(variant, event.client == Some(self.client))
-            }
+            EventBody::Edited { .. }
+            | EventBody::Undone { .. }
+            | EventBody::Saved { .. }
+            | EventBody::Unsaved { .. } => self.project(variant, event.client == Some(self.client)),
             EventBody::VariantsChanged => self.project(None, false),
             EventBody::Playback { .. } => self.whole_if(self.sees(Right::ReadProject, variant)),
             EventBody::Job { job } => self.job_sight(job, posted.permit.as_ref()),
@@ -64,9 +65,9 @@ impl Eyes<'_> {
         match &event.body {
             EventBody::RightsChanged { of, .. } => *of == self.client,
             EventBody::Asked { question } => question.client == self.client,
-            EventBody::Answered { to, .. } | EventBody::AnswerEnded { to, .. } => {
-                *to == self.client
-            }
+            EventBody::Answered { to, .. }
+            | EventBody::AnswerEnded { to, .. }
+            | EventBody::AnswersReady { to, .. } => *to == self.client,
             _ => false,
         }
     }
@@ -178,6 +179,7 @@ fn variant_of(body: &EventBody) -> Option<VariantId> {
         EventBody::Edited { variant, .. }
         | EventBody::Undone { variant, .. }
         | EventBody::Saved { variant, .. }
+        | EventBody::Unsaved { variant, .. }
         | EventBody::Playback { variant, .. }
         | EventBody::Frame { variant, .. } => Some(*variant),
         EventBody::Job { job } => variant_of_job(job),

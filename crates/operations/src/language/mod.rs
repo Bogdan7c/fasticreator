@@ -15,12 +15,12 @@ use crate::{
     report::CONSEQUENCES,
 };
 use document::model::{project::Rule, settings::ProjectSettings};
-use protocol::{Capability, CapabilityKind, HistoryEffect, ObjectKind, Receipt, Right};
+use protocol::{Capability, CapabilityKind, HistoryEffect, ObjectId, ObjectKind, Receipt, Right};
 use schemars::{
-    SchemaGenerator,
+    JsonSchema, SchemaGenerator,
     generate::{Contract, SchemaSettings},
 };
-use schemas::{Step, Types, repointed};
+use schemas::{OWN_TYPES, Step, Types, repointed};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -233,22 +233,49 @@ pub fn refusals_of(name: &str) -> BTreeSet<String> {
 /// Пометка типа: причины, которые даёт его разбор.
 const REFUSALS: &str = "x-refusals";
 
+/// Право, которого требует вход, и файл, на который оно нужно.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Access {
+    pub right: Right,
+    /// Путь, как его прислали. `None` — право нужно не на файл.
+    pub path: Option<String>,
+}
+
+impl From<Right> for Access {
+    fn from(right: Right) -> Self {
+        Self { right, path: None }
+    }
+}
+
 /// Права, которых требует именно этот вход: файл с диска, чужой шейдер. Незнакомая операция не требует ничего: её
 /// назовёт разбор.
 pub fn rights_of(operation: &str, input: &Value) -> BTreeSet<Right> {
+    let access = access_of(operation, input).into_iter();
+    access.map(|access| access.right).collect()
+}
+
+/// То же вместе с файлами: выдача на одну папку не открывает другую.
+pub fn access_of(operation: &str, input: &Value) -> BTreeSet<Access> {
     let Some(command) = LANGUAGE.commands.get(operation) else {
         let reading = LANGUAGE.readings.contains_key(operation);
-        return READING.iter().copied().filter(|_| reading).collect();
+        let rights = READING.iter().copied().filter(|_| reading);
+        return rights.map(Access::from).collect();
     };
-    let mut rights: BTreeSet<Right> = EDITING.iter().copied().collect();
+    let mut needed: BTreeSet<Access> = EDITING.iter().copied().map(Access::from).collect();
     let mut visited = input.clone();
     LANGUAGE
         .inputs
         .walk(&command.input, &mut visited, &mut |rules, value| {
-            if let Some(needed) = rules.get("x-rights").filter(|_| !value.is_null()) {
+            if let Some(own) = rules.get("x-rights").filter(|_| !value.is_null()) {
                 // Имена прав в пометках сверены тестом с их перечислением.
-                let needed = serde_json::from_value::<Vec<Right>>(needed.clone());
-                rights.extend(needed.unwrap_or_default());
+                let own = serde_json::from_value::<Vec<Right>>(own.clone());
+                needed.extend(own.unwrap_or_default().into_iter().map(|right| Access {
+                    right,
+                    path: match right {
+                        Right::ReadFiles => value.as_str().map(str::to_owned),
+                        _ => None,
+                    },
+                }));
             }
             Step::Inside
         });
@@ -257,10 +284,10 @@ pub fn rights_of(operation: &str, input: &Value) -> BTreeSet<Right> {
     for nested in nested.into_iter().flatten() {
         let name = nested.get("op").and_then(Value::as_str);
         if let Some((name, input)) = name.zip(nested.get("input")) {
-            rights.extend(rights_of(name, input));
+            needed.extend(access_of(name, input));
         }
     }
-    rights
+    needed
 }
 
 /// Убирает из ответа тексты, названия и пути. Отсекает по схеме, а не поиском по словам.
@@ -285,6 +312,58 @@ pub fn hide_content(query: &str, items: &mut Value) {
         item => {
             types.walk(&reading.output, item, &mut hide);
         }
+    }
+}
+
+/// Меняет имена объектов в ответе чтения. Где имена, говорит схема, а не вид строки.
+pub(crate) fn rename_in_answer(
+    query: &str,
+    items: &mut Value,
+    rename: &mut dyn FnMut(ObjectId) -> ObjectId,
+) {
+    if let Some(reading) = LANGUAGE.readings.get(query) {
+        let types = &LANGUAGE.outputs;
+        let mut visit = renaming(rename);
+        match items {
+            Value::Array(items) if reading.description.is_paged => {
+                for item in items {
+                    types.walk(&reading.output, item, &mut visit);
+                }
+            }
+            item => {
+                types.walk(&reading.output, item, &mut visit);
+            }
+        }
+    }
+}
+
+/// То же во входе чтения.
+pub(crate) fn rename_in_input(
+    query: &str,
+    input: &mut Value,
+    rename: &mut dyn FnMut(ObjectId) -> ObjectId,
+) {
+    if let Some(reading) = LANGUAGE.readings.get(query) {
+        let types = &LANGUAGE.inputs;
+        types.walk(&reading.input, input, &mut renaming(rename));
+    }
+}
+
+fn renaming(
+    rename: &mut dyn FnMut(ObjectId) -> ObjectId,
+) -> impl FnMut(&Map<String, Value>, &mut Value) -> Step {
+    let any_object = format!("{OWN_TYPES}{}", <ObjectId as JsonSchema>::schema_name());
+    move |rules, value| {
+        let target = rules.get("$ref").and_then(Value::as_str);
+        if target != Some(any_object.as_str()) && !rules.contains_key("x-object") {
+            return Step::Inside;
+        }
+        if let Value::String(text) = value
+            && let Ok(object) = text.parse()
+        {
+            *text = rename(object).to_string();
+        }
+        Step::Past
     }
 }
 

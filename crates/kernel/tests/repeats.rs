@@ -21,6 +21,7 @@ fn export(id: &str, input: Value) -> Operation {
         project: ProjectId::new("film").unwrap(),
         id: operation(id),
         fingerprint: request,
+        based_on: None,
     }
 }
 
@@ -182,4 +183,71 @@ fn typed_requests_are_told_apart_too() {
     let same = Fingerprint::of_typed(&("cut", 7, 120));
     assert_eq!(same, Fingerprint::of_typed(&("cut", 7, 120)));
     assert_ne!(same, Fingerprint::of_typed(&("cut", 7, 121)));
+}
+
+fn receipt(id: &str, revision: u64) -> Reply {
+    Reply::Receipt(Box::new(Receipt {
+        operation: operation(id),
+        revision: Revision(revision),
+        mode: EditMode::Apply,
+        created: Vec::new(),
+        touched: Vec::new(),
+        consequences: Vec::new(),
+        repeated: false,
+        gesture: None,
+    }))
+}
+
+/// Стёрлась и отметка о ключе. Правка, которая смотрела на версию тех времён, могла быть уже выполнена: её не
+/// выполняют второй раз, даже ничего о ней не помня. Свежей это не касается.
+#[test]
+fn an_edit_from_a_forgotten_time_is_never_new() {
+    let mut few = limits();
+    few.operations.answers = 1;
+    few.operations.forgotten = 2;
+    let mut hub = hub_with(few);
+    let link = client(&mut hub, "one");
+    let edit = |index: u64| Operation {
+        based_on: Some(Revision(index)),
+        ..export(&format!("edit-{index}"), json!({}))
+    };
+    for index in 0..10 {
+        let answer = hub.recall(link, &need(), &edit(index), at(0));
+        assert_eq!(answer, Ok(Recall::New), "{index}");
+        let reply = receipt(&format!("edit-{index}"), index + 1);
+        hub.remember(link, &edit(index), reply, at(0));
+    }
+    for index in 0..9 {
+        let answer = code(hub.recall(link, &need(), &edit(index), at(0)));
+        assert_eq!(answer.0, RefusalCode::OutcomeUnknown, "{index}");
+    }
+    assert!(matches!(
+        hub.recall(link, &need(), &edit(9), at(0)),
+        Ok(Recall::Repeated(_))
+    ));
+}
+
+/// Та же просьба под тем же ключом, но проект уже другой: ни прежнего ответа, ни второго исполнения. Другая просьба под этим
+/// ключом — обычная новая.
+#[test]
+fn a_request_of_the_former_project_is_not_done_again() {
+    let mut hub = hub();
+    let link = client(&mut hub, "one");
+    let done = export("save", json!({}));
+    hub.remember(link, &done, Reply::Done(json!("saved")), at(0));
+    let elsewhere = |operation: Operation| Operation {
+        project: ProjectId::new("next film").unwrap(),
+        ..operation
+    };
+    let answer = code(hub.recall(link, &need(), &elsewhere(done.clone()), at(0)));
+    let former = reasons::OPERATION_OF_FORMER_PROJECT.to_owned();
+    assert_eq!(answer, (RefusalCode::OutcomeUnknown, former));
+    let other = elsewhere(export("save", json!({"as": "copy"})));
+    let answer = hub.recall(link, &need(), &other, at(0));
+    assert_eq!(answer, Ok(Recall::New));
+    hub.remember(link, &other, Reply::Done(json!("copied")), at(0));
+    for (operation, reply) in [(done, "saved"), (other, "copied")] {
+        let answer = hub.recall(link, &need(), &operation, at(0));
+        assert_eq!(answer, Ok(Recall::Repeated(Reply::Done(json!(reply)))));
+    }
 }

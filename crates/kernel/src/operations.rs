@@ -1,6 +1,6 @@
 //! Память об ответах: повтор после обрыва получает прежний ответ, а не вторую правку.
 use crate::{limits::OperationLimits, reasons};
-use protocol::{OperationId, ProjectId, Receipt, Refusal, RefusalCode, Request, Value};
+use protocol::{OperationId, ProjectId, Receipt, Refusal, RefusalCode, Request, Revision, Value};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
@@ -39,6 +39,8 @@ pub struct Operation {
     pub project: ProjectId,
     pub id: OperationId,
     pub fingerprint: Fingerprint,
+    /// Версия документа, которую клиент видел. У действий вне документа её нет.
+    pub based_on: Option<Revision>,
 }
 
 /// Чем закончилась операция.
@@ -67,6 +69,14 @@ impl Reply {
         }
     }
 
+    /// Версия, которую операция выпустила.
+    fn revision(&self) -> Option<Revision> {
+        match self {
+            Self::Receipt(receipt) => Some(receipt.revision),
+            Self::Done(_) | Self::Refused(_) => None,
+        }
+    }
+
     /// Отказ «сейчас не время» не запоминают: иначе повтор получал бы его вечно.
     fn is_final(&self) -> bool {
         !matches!(self, Self::Refused(refusal) if refusal.may_retry())
@@ -83,28 +93,33 @@ pub enum Recall {
 }
 
 /// Ключ принадлежит клиенту и проекту: у разных клиентов одинаковые ключи не встречаются.
-type Key = (ProjectId, OperationId);
-
-impl Operation {
-    fn key(&self) -> Key {
-        (self.project.clone(), self.id.clone())
-    }
-}
+type Key = (OperationId, ProjectId);
 
 #[derive(Default)]
 pub(crate) struct Operations {
-    answers: HashMap<Key, Stored>,
+    /// Под одним ключом бывает по ответу на проект: чаще всего он один.
+    answers: HashMap<OperationId, Vec<Stored>>,
     /// Те же ключи от старых к новым.
     order: VecDeque<Key>,
     weight: usize,
     forgotten: HashSet<u64>,
-    forgotten_order: VecDeque<u64>,
+    forgotten_order: VecDeque<Forgotten>,
+    /// Правка, которая смотрела на версию раньше этой, могла быть уже выполнена, и об этом больше ничто не напомнит.
+    unsure_before: Option<Revision>,
 }
 
 struct Stored {
+    project: ProjectId,
     fingerprint: Fingerprint,
     reply: Reply,
     until: Duration,
+}
+
+/// Операция, от которой осталась одна отметка.
+#[derive(Clone, Copy)]
+struct Forgotten {
+    key: u64,
+    released: Option<Revision>,
 }
 
 impl Operations {
@@ -115,21 +130,33 @@ impl Operations {
         limits: &OperationLimits,
     ) -> Result<Recall, Refusal> {
         self.forget_old(now, limits);
-        let key = operation.key();
-        match self.answers.get(&key) {
-            Some(stored) if stored.fingerprint == operation.fingerprint => {
-                Ok(Recall::Repeated(stored.reply.clone().repeated()))
+        let same = self
+            .answers
+            .get(&operation.id)
+            .map_or(&[][..], Vec::as_slice);
+        let own = same.iter().find(|one| one.project == operation.project);
+        if let Some(stored) = own {
+            if stored.fingerprint == operation.fingerprint {
+                return Ok(Recall::Repeated(stored.reply.clone().repeated()));
             }
-            Some(_) => Err(Refusal::new(RefusalCode::OperationMismatch)
+            return Err(Refusal::new(RefusalCode::OperationMismatch)
                 .because(reasons::OPERATION_CHANGED)
-                .in_field("operation")),
-            None if self.forgotten.contains(&short(&key)) => {
-                Err(Refusal::new(RefusalCode::OutcomeUnknown)
-                    .because(reasons::OPERATION_FORGOTTEN)
-                    .in_field("operation"))
-            }
-            None => Ok(Recall::New),
+                .in_field("operation"));
         }
+        // Та же просьба под тем же ключом уже выполнена, но в проекте, который с тех пор закрыли. Выполнить её здесь значило бы
+        // сделать дело дважды, а промолчать — выдать старое за новое.
+        if same
+            .iter()
+            .any(|one| one.fingerprint == operation.fingerprint)
+        {
+            return Err(unknown_outcome(reasons::OPERATION_OF_FORMER_PROJECT));
+        }
+        let seen_and_edge = operation.based_on.zip(self.unsure_before);
+        let could_be_done = seen_and_edge.is_some_and(|(seen, edge)| seen < edge);
+        if could_be_done || self.forgotten.contains(&short(&operation.id)) {
+            return Err(unknown_outcome(reasons::OPERATION_FORGOTTEN));
+        }
+        Ok(Recall::New)
     }
 
     pub fn remember(
@@ -142,61 +169,82 @@ impl Operations {
         if !reply.is_final() {
             return;
         }
-        let key = operation.key();
         let stored = Stored {
+            project: operation.project.clone(),
             fingerprint: operation.fingerprint,
             reply,
             until: now.saturating_add(limits.kept_for),
         };
         self.weight += stored.reply.weight();
-        match self.answers.insert(key.clone(), stored) {
-            Some(replaced) => self.weight -= replaced.reply.weight(),
-            None => self.order.push_back(key),
+        let same = self.answers.entry(operation.id.clone()).or_default();
+        match same.iter_mut().find(|one| one.project == stored.project) {
+            Some(known) => {
+                self.weight -= known.reply.weight();
+                *known = stored;
+            }
+            None => {
+                same.push(stored);
+                let key = (operation.id.clone(), operation.project.clone());
+                self.order.push_back(key);
+            }
         }
         self.forget_old(now, limits);
     }
 
     pub fn forget_old(&mut self, now: Duration, limits: &OperationLimits) {
-        while let Some(oldest) = self.order.front() {
-            let is_overdue = self
-                .answers
-                .get(oldest)
-                .is_none_or(|stored| stored.until <= now);
+        while let Some(until) = self.next_deadline() {
             let is_over_limit = self.weight > limits.answers && self.order.len() > 1;
-            if !is_overdue && !is_over_limit {
+            if until > now && !is_over_limit {
                 break;
             }
-            let Some(key) = self.order.pop_front() else {
+            let Some((id, project)) = self.order.pop_front() else {
                 break;
             };
-            if let Some(stored) = self.answers.remove(&key) {
-                self.weight -= stored.reply.weight();
+            let mut released = None;
+            if let Some(same) = self.answers.get_mut(&id) {
+                for gone in same.extract_if(.., |one| one.project == project) {
+                    self.weight -= gone.reply.weight();
+                    released = gone.reply.revision();
+                }
+                if same.is_empty() {
+                    self.answers.remove(&id);
+                }
             }
-            self.mark_forgotten(short(&key), limits.forgotten);
+            let key = short(&id);
+            self.mark_forgotten(Forgotten { key, released }, limits.forgotten);
         }
     }
 
-    fn mark_forgotten(&mut self, key: u64, most: usize) {
-        if self.forgotten.insert(key) {
-            self.forgotten_order.push_back(key);
+    fn mark_forgotten(&mut self, gone: Forgotten, most: usize) {
+        if self.forgotten.insert(gone.key) {
+            self.forgotten_order.push_back(gone);
         }
         while self.forgotten_order.len() > most {
             if let Some(old) = self.forgotten_order.pop_front() {
-                self.forgotten.remove(&old);
+                self.forgotten.remove(&old.key);
+                self.unsure_before = self.unsure_before.max(old.released);
             }
         }
     }
 
     pub fn next_deadline(&self) -> Option<Duration> {
-        let oldest = self.order.front()?;
-        self.answers.get(oldest).map(|stored| stored.until)
+        let (id, project) = self.order.front()?;
+        let mut same = self.answers.get(id)?.iter();
+        let oldest = same.find(|one| one.project == *project)?;
+        Some(oldest.until)
     }
+}
+
+fn unknown_outcome(reason: &str) -> Refusal {
+    Refusal::new(RefusalCode::OutcomeUnknown)
+        .because(reason)
+        .in_field("operation")
 }
 
 /// Совпадение двух таких номеров безвредно: новой операции ответят «неизвестно», и клиент пришлёт её под
 /// другим ключом.
-fn short(key: &Key) -> u64 {
+fn short(id: &OperationId) -> u64 {
     let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
+    id.hash(&mut hasher);
     hasher.finish()
 }
