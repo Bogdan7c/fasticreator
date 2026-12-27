@@ -147,3 +147,37 @@ fn a_refused_draft_leaves_nothing_behind() {
     assert_eq!((kept.heard(&gpu), dropped.heard(&gpu)), (8, 6));
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
+
+/// Одну память в одной ступени читают и шейдер, и копия. Готовой обязаны дождаться оба, а следующая запись — их обоих:
+/// пропавшее ожидание в числах видно не всегда, но слой проверки его называет.
+#[test]
+fn a_shader_and_a_copy_reading_side_by_side_are_both_waited_for() {
+    let gpu = open();
+    let step = pipeline(&gpu);
+    let owner = Owner::new(&gpu);
+    let [first, second] = &owner.own;
+    let copied = gpu.create_host_output(Purpose::Sound, BYTES).unwrap();
+    let mut filled = Draft::default();
+    filled.clear(first);
+    let shift = 7u32.to_ne_bytes();
+    filled
+        .dispatch(&pass(&step, &[first, second], &shift))
+        .unwrap();
+    let mut read = Draft::default();
+    read.dispatch(&pass(&step, &[second, owner.told.buffer()], &shift))
+        .unwrap();
+    let [from, to] = [second, copied.buffer()].map(|buffer| Slice { buffer, offset: 0 });
+    read.copy(from, to, BYTES).unwrap();
+    let mut wiped = Draft::default();
+    wiped.clear(second);
+    let mut work = gpu.sound_computation().unwrap();
+    work.add([filled, read, wiped]);
+    gpu.wait(work.submit().unwrap(), WAIT).unwrap();
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+    let mut bytes = [0; BYTES as usize];
+    let answer = copied.read_into(&gpu, 0, &mut bytes).unwrap();
+    assert_eq!(answer, HostAccess::Done);
+    let numbers = bytes.as_chunks::<4>().0;
+    assert!(numbers.iter().all(|number| *number == shift));
+    assert_eq!(owner.heard(&gpu), 7 * 3 + 7);
+}
