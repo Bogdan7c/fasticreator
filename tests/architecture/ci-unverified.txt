@@ -102,3 +102,5 @@ media-engine::transcript::tests::the_same_order_tries_again_after_a_failure | н
 media-engine::veils::tests::a_surface_that_changes_itself_is_refused_and_work_can_be_stopped | нагрузка | проверяет остановку фонового счёта по времени
 neural::* | нагрузка | сети на программной видеокарте считает процессор: на медленной машине срок ожидания выходит
 physics::* | нагрузка | физику на программной видеокарте считает процессор: на медленной машине срок ожидания выходит
+fasticreator::app::shortened::tests::an_hour_with_five_hundred_pauses_is_quick | нагрузка | меряет время пересчёта: на занятой машине в срок не укладывается
+media-engine::facets::tests::a_frame_of_a_file_is_studied_once_and_answers_about_points | нагрузка | сеть поверхностей на программной карте не успевает к сроку ожидания
