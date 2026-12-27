@@ -7,7 +7,7 @@ use recorder::{LostBy, LostRecords, TriggerKind};
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use trace::Window;
 
@@ -135,46 +135,26 @@ fn what_was_there_at_the_moment_of_pinning_stays() {
     assert!(story.losses().is_empty(), "{:?}", story.losses());
 }
 
-/// Срок между проходами назначен для тихой жизни. В бурю рекордер заглядывает чаще сам, и диск получает
-/// почти всё, а недополученное посчитано.
+/// Кольца оборачиваются быстрее, чем их читают. Сколько дойдёт до диска, решает машина, но каждая запись либо дошла, либо
+/// посчитана как недополученная. Что в бурю рекордер заглядывает чаще, проверено в `collector_tests.rs`.
 #[test]
-fn a_storm_makes_the_recorder_look_more_often() {
-    const RING: u32 = 1024;
-    const REST: Duration = Duration::from_millis(100);
+fn a_storm_leaves_no_record_unaccounted() {
+    const PORTION: u64 = 2_000;
+    const STORM: u64 = 100 * PORTION;
     let mut settings = common::on_disk();
-    settings.memory.records_per_thread = RING;
-    settings.pace.collect_every = REST;
+    settings.memory.records_per_thread = 1024;
+    settings.pace.collect_every = Duration::from_millis(5);
     settings.disk.flush_every = Duration::from_millis(50);
     let stand = stand(settings);
     let writer = stand.writer();
-    const STORM: u64 = 30_000;
-    // За назначенный срок кольцо обернулось бы десять раз.
-    const RECORDS_A_SECOND: f64 = 100_000.0;
-    let began = Instant::now();
-    let (mut told, mut last) = (0, began);
-    while told < STORM {
+    for from in (0..STORM).step_by(PORTION as usize) {
+        common::write_steps(&writer, from..from + PORTION);
         std::thread::sleep(Duration::from_millis(1));
-        // Пауза в миллисекунду на иной машине длится восемь, и буря по счёту пауз вышла бы тихой. Поэтому записей
-        // столько, сколько прошло времени, но не больше половины кольца: залпа длиннее не спас бы никто.
-        let passed = last.elapsed().as_secs_f64();
-        last = Instant::now();
-        let due = (passed * RECORDS_A_SECOND) as u64;
-        let portion = due.clamp(1, u64::from(RING / 2)).min(STORM - told);
-        common::write_steps(&writer, told..told + portion);
-        told += portion;
     }
-    let lasted = began.elapsed();
     stand.flight.flush(PATIENCE);
     let status = stand.flight.status().disk;
     let written = common::steps(&stand.read_disk().0).len() as u64;
     assert_eq!(written, status.written_records);
     assert_eq!(written + status.displaced_records, STORM);
-    // С постоянным сроком за каждый заход дошло бы не больше одного кольца, и ещё одно — в конце: больше бывает, только
-    // если заглядывать чаще. Насколько чаще, решает машина: на иной и миллисекунда сна длится восемь.
-    let visits = lasted.as_secs_f64() / REST.as_secs_f64() + 1.0;
-    let at_steady_pace = visits * f64::from(RING);
-    assert!(
-        written as f64 > at_steady_pace,
-        "дошло {written}, а без спешки дошло бы {at_steady_pace:.0}"
-    );
+    assert!(written > 0 && status.displaced_records > 0);
 }
