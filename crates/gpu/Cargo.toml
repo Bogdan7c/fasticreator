@@ -18,6 +18,8 @@ gpu-allocator = { version = "0.28", default-features = false, features = ["std",
 # Переводит шейдеры WGSL в язык Vulkan (SPIR-V) при запуске.
 naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out"] }
 thiserror.workspace = true
+# Журнал событий: отправки, очередь, проходы и отказы видны в нём вместе с кадром, ради которого шли.
+trace = { path = "../trace" }
 
 [features]
 # Чтение видеопамяти процессором. Нужно только проверкам: рабочий код кадры не читает.

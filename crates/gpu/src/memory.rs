@@ -3,6 +3,7 @@
 use crate::{
     device::Device,
     error::{GpuError, Result},
+    journal,
     queue::Gpu,
 };
 use ash::{ext, vk};
@@ -81,6 +82,11 @@ impl Ledger {
 
     pub(crate) fn remove(&self, purpose: Purpose, bytes: u64) {
         self.0[purpose as usize].fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn total(&self) -> u64 {
+        let taken = self.0.iter();
+        taken.map(|bytes| bytes.load(Ordering::Relaxed)).sum()
     }
 }
 
@@ -213,9 +219,12 @@ impl Gpu {
             return Ok(());
         }
         let released = self.device().evictors.release(missing);
+        journal::evicted(missing, released);
         if released >= missing {
             return Ok(());
         }
+        // Назначение памяти здесь ещё не названо: место готовят под работу целиком.
+        journal::exhausted(None, wanted, allowance.used);
         Err(GpuError::OutOfMemory(format!(
             "нужно ещё {} МБ, а остаток занят кадром и декодерами",
             (missing - released).div_ceil(1 << 20)

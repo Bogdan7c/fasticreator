@@ -98,6 +98,7 @@ pub use letters::{LetterPlace, letter_places};
 use crate::{
     decode::stream::{DecodePath, Footage},
     error::Result,
+    journal::{self, Lookups},
     playback::ViewTag,
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
@@ -128,6 +129,7 @@ use std::{
     rc::Rc,
     time::Duration,
 };
+use trace::FrameTrace;
 pub(crate) use transition::active as active_transition;
 
 /// Формат готового кадра: такой требует egui для чужих текстур.
@@ -160,6 +162,8 @@ pub struct RenderedFrame {
     pub is_rough: bool,
     /// Работа видеокарты, после которой кадр дорисован. `None` — кадр не рисовали.
     pub submission: Option<Submission>,
+    /// Номера кадра в журнале. Кто показывает кадр, отдаёт их окну: [`gpu::WindowFrame::carry`].
+    pub trace: FrameTrace,
 }
 
 /// Какой именно клип читает файл: номера от внешнего составного клипа к вложенному. Один и тот
@@ -276,6 +280,10 @@ pub struct FrameRenderer {
     detail: Detail,
     /// Облегчён ли кадр, который сейчас собирают.
     is_rough: bool,
+    /// Ради чего сейчас рисуют.
+    trace: FrameTrace,
+    /// Сколько раз кадр файла уже лежал в видеопамяти.
+    pictures_seen: Lookups,
 }
 
 /// Что зритель увидит там, где на холсте пусто.
@@ -384,7 +392,16 @@ impl FrameRenderer {
             opener: opener::Opener::default(),
             detail: Detail::Exact,
             is_rough: false,
+            trace: FrameTrace::UNKNOWN,
+            pictures_seen: Lookups::default(),
         }
+    }
+
+    /// Называет кадр, который будут рисовать дальше: под его номерами пойдут записи журнала о файлах, проходах и
+    /// ожиданиях. На картинку не влияет. Не назвали — кадр неизвестен.
+    pub fn work_for(&mut self, frame: FrameTrace) {
+        self.trace = frame;
+        self.passes.work_for(frame);
     }
 
     /// Собирает кадр момента `at`. Недоступный слой не отменяет кадр, а попадает в `issues`.
@@ -409,10 +426,7 @@ impl FrameRenderer {
         let (canvas, assembly) = self.compose(timeline, at, output)?;
         let Assembly { graph, issues, .. } = assembly;
         self.hand_to_encoder(graph, canvas, surface)?;
-        self.masks.finish_frame();
-        self.texts.finish_frame();
-        self.outlines.finish_frame();
-        self.close_idle_readers();
+        self.finish_frame();
         Ok(issues)
     }
 
@@ -691,7 +705,17 @@ impl FrameRenderer {
         clip: &'timeline VisualClip,
         blending: Blending,
     ) -> Image {
-        match self.try_draw_clip(assembly, canvas, clip, blending) {
+        let outer = self.trace;
+        let laying = journal::laying(outer, clip.id);
+        if let Some((_, inside)) = &laying {
+            self.work_for(*inside);
+        }
+        let drawn = self.try_draw_clip(assembly, canvas, clip, blending);
+        if let Some((span, _)) = laying {
+            span.end();
+            self.work_for(outer);
+        }
+        match drawn {
             Ok(drawn) => drawn,
             Err(error) => {
                 assembly.report(clip.id, error);

@@ -1,6 +1,7 @@
 //! Общий звук таймлайна. Один микшер работает и для динамиков, и для экспорта.
 use crate::{
     error::{EngineError, Result},
+    journal::CurrentWork,
     render::LayerIssue,
     time::{MediaRange, MediaTime},
     timeline::{AudioClip, AudioEffect, AudioFormat, AudioTrack, Timeline},
@@ -143,6 +144,12 @@ impl AudioMixer {
     /// его некогда.
     pub(crate) fn begin_playing(&mut self, speed: f64) {
         self.listener.allowance.start(speed);
+    }
+
+    /// Сюда получатель кладёт номер работы, ради которой сводит: под ним журнал увидит клипы, чтение файлов и ожидания
+    /// видеокарты.
+    pub(crate) fn work(&self) -> CurrentWork {
+        self.listener.work.clone()
     }
 
     /// Следующий кусок начинает звучание заново: пуск, прыжок, другая скорость. От прежнего
@@ -497,6 +504,7 @@ impl Stack {
         entry: Entry,
         block: &mut [f32],
     ) -> Result<()> {
+        let _story = scene.listener.work.enter_clip(clip.id);
         let format = scene.format;
         let clip_sample = at - scene.samples(clip.range).0;
         let open = self.open_clip(scene, clip)?;

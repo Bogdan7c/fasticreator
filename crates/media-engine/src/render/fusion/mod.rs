@@ -43,6 +43,7 @@ use program::{ParameterShape, Part, Recipe, shapes};
 use shader::{EffectShader, ShaderKey};
 use source::EffectSource;
 use std::{collections::HashMap, sync::Arc};
+use trace::FrameTrace;
 
 /// Что делать, пока склеенный шейдер новой цепочки ещё собирается.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +136,11 @@ pub(super) struct Programs {
 }
 
 impl Programs {
+    /// Сборка, которой кадр ждёт, в журнале относится к нему.
+    pub(super) fn work_for(&mut self, frame: FrameTrace) {
+        self.gpu = self.gpu.working_for(frame);
+    }
+
     pub(super) fn new(gpu: Gpu, pace: RenderPace) -> Self {
         Self {
             gpu,
@@ -210,7 +216,8 @@ impl Programs {
             };
         }
         if self.background.is_none() {
-            match Background::start(self.gpu.clone()) {
+            // Кадр этой сборки не ждёт, и в журнале она сама по себе.
+            match Background::start(self.gpu.working_for(FrameTrace::UNKNOWN)) {
                 Ok(background) => self.background = Some(background),
                 Err(error) => {
                     // Без второго потока один кадр подождёт сборки, а дальше всё как обычно.

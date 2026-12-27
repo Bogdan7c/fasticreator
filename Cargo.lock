@@ -1650,6 +1650,7 @@ dependencies = [
  "naga",
  "raw-window-handle",
  "thiserror 2.0.20",
+ "trace",
 ]
 
 [[package]]
@@ -2266,9 +2267,11 @@ dependencies = [
  "half",
  "lettering",
  "measure",
+ "media-engine",
  "neural",
  "projection",
  "property",
+ "recorder",
  "rtrb",
  "rustix 1.1.4",
  "serde",

@@ -3,11 +3,13 @@ use super::{
     clock::{AudioClock, Clock},
     meter_tape::MeterTape,
     pace::PaceLog,
-    programme::{Programme, SideView, ViewPace},
+    programme::{PlannedProgramme, SideView, ViewPace},
     ready_frames::{FramePurpose, PictureSources, Stills},
+    skips::{LastFrame, Mark, Room, Stride},
 };
 use crate::{
     audio::SoundLevels,
+    journal::{self, Skip, WhySkipped},
     render::{Detail, LayerIssue, RenderedFrame},
     stacks::StackShelf,
     time::MediaTime,
@@ -18,6 +20,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use trace::{FrameTrace, JobId, PlanTrace};
 
 /// Сколько кадров готовить заранее: переживают короткую заминку, но не копят задержку.
 const LOOKAHEAD_FRAMES: usize = 3;
@@ -47,6 +50,13 @@ pub(super) struct PictureJob {
     pub(super) detail: Detail,
     pub(super) at: MediaTime,
     pub(super) output: PixelSize,
+    /// Номера кадра: едут с ним до самого показа.
+    pub(super) trace: FrameTrace,
+    pub(super) purpose: FramePurpose,
+    /// Сколько кадров уже ждали показа, когда заказали этот.
+    pub(super) ready_frames: usize,
+    /// Когда его заказали.
+    ordered: Mark,
     document: u64,
     content: u64,
     start: u64,
@@ -54,10 +64,21 @@ pub(super) struct PictureJob {
     index: Option<i64>,
 }
 
+/// Кадр, над которым процессор закончил работу.
+pub(super) struct Drawn {
+    pub(super) picture: RenderedFrame,
+    pub(super) finished: Instant,
+}
+
 impl PictureJob {
     /// Кадр для проигрывания, а не для паузы.
     pub(super) const fn is_playing(&self) -> bool {
         self.index.is_some()
+    }
+
+    /// Пуск, к часам которого привязан кадр. У кадра паузы его нет.
+    pub(super) fn played_in(&self) -> Option<u64> {
+        self.index.map(|_| self.start)
     }
 }
 
@@ -72,6 +93,8 @@ pub(super) enum PictureWork {
 
 pub(super) struct Session {
     pub(super) timeline: Arc<Timeline>,
+    /// Откуда взялся нынешний монтаж.
+    plan: PlanTrace,
     views: Vec<SideView>,
     sources: PictureSources,
     /// С какого времени на экране облегчённый кадр.
@@ -89,9 +112,11 @@ pub(super) struct Session {
     content: u64,
     /// Меняется с каждым запуском: звук по нему узнаёт, откуда играть.
     start: u64,
-    ready: VecDeque<RenderedFrame>,
-    /// Номер кадра, готовившегося последним.
-    last_index: Option<i64>,
+    ready: VecDeque<Drawn>,
+    /// Кадр, готовившийся последним.
+    last: Option<LastFrame>,
+    /// Когда окно в последний раз приходило за кадром.
+    visited: Option<Instant>,
     /// Что показано последним: содержимое и момент.
     shown: Option<(u64, MediaTime)>,
     fresh: Option<RenderedFrame>,
@@ -112,8 +137,11 @@ pub(super) enum SoundReadiness {
 
 impl Session {
     pub(super) fn new(timeline: Arc<Timeline>, output: PixelSize) -> Self {
+        let plan = PlanTrace::fresh();
+        journal::planned(&plan);
         Self {
             timeline,
+            plan,
             views: Vec::new(),
             sources: PictureSources::default(),
             rough_since: None,
@@ -127,7 +155,8 @@ impl Session {
             content: 0,
             start: 0,
             ready: VecDeque::new(),
-            last_index: None,
+            last: None,
+            visited: None,
             shown: None,
             fresh: None,
             sound: SoundReadiness::Pending,
@@ -169,8 +198,14 @@ impl Session {
 
     /// Новый монтаж или размер. Проигрывание не прерывается: звук и кадры
     /// продолжаются с текущего места уже по новой версии.
-    pub(super) fn replace_content(&mut self, programme: impl Into<Programme>, output: PixelSize) {
-        let programme = programme.into();
+    pub(super) fn replace_content(
+        &mut self,
+        programme: impl Into<PlannedProgramme>,
+        output: PixelSize,
+    ) {
+        let PlannedProgramme { programme, trace } = programme.into();
+        journal::planned(&trace);
+        self.plan = trace;
         self.timeline = programme.timeline;
         self.views = programme.views;
         self.output = output;
@@ -195,13 +230,13 @@ impl Session {
     }
 
     /// Другой проект: начинаем с нуля и забываем всё, что нарисовано для прежнего.
-    pub(super) fn open(&mut self, programme: impl Into<Programme>, output: PixelSize) {
+    pub(super) fn open(&mut self, programme: impl Into<PlannedProgramme>, output: PixelSize) {
         self.document += 1;
         self.phase = PlaybackPhase::Paused;
         self.clock = None;
         self.position = MediaTime::ZERO;
         self.shown = None;
-        self.fresh = None;
+        self.show_next(None);
         self.replace_content(programme, output);
     }
 
@@ -268,8 +303,24 @@ impl Session {
     }
 
     fn drop_ready(&mut self) {
-        self.ready.clear();
-        self.last_index = None;
+        for drawn in self.ready.drain(..) {
+            journal::unused(drawn.picture.trace);
+        }
+        self.last = None;
+    }
+
+    /// Кладёт окну кадр вместо прежнего. За прежним оно так и не пришло.
+    fn show_next(&mut self, frame: Option<RenderedFrame>) {
+        if let Some(left) = std::mem::replace(&mut self.fresh, frame) {
+            journal::unused(left.trace);
+        }
+    }
+
+    /// Проигрыватель закрывают: ни один готовый кадр уже не понадобится.
+    pub(super) fn close(&mut self) {
+        self.shutdown = true;
+        self.drop_ready();
+        self.show_next(None);
     }
 
     /// Звук готов (или его не будет) для запуска номер `start`.
@@ -350,7 +401,8 @@ impl Session {
         let frame_rate = self.timeline.frame_rate;
         let now = frame_rate.frame_index(at);
         let step = self.step();
-        let index = match (self.last_index, self.rate > 0.0) {
+        let last = self.last.map(|last| last.index);
+        let index = match (last, self.rate > 0.0) {
             (None, _) => now,
             // Отстали — пропускаем кадры, которые всё равно уже поздно показывать.
             (Some(last), true) => (last + step).max(now),
@@ -368,6 +420,10 @@ impl Session {
                 detail: self.sources.detail_for(purpose),
                 at,
                 output: self.output,
+                trace: FrameTrace::ordered(Some(self.plan.plan)),
+                purpose,
+                ready_frames: self.ready.len(),
+                ordered: self.mark(now),
                 document: self.document,
                 content: self.content,
                 start: self.start,
@@ -392,7 +448,7 @@ impl Session {
             }
             PlaybackPhase::Buffering | PlaybackPhase::Playing => {
                 let at = self.position(now);
-                if self.ready.len() < LOOKAHEAD_FRAMES {
+                if self.has_room() {
                     match self.next_index(at) {
                         Some(index) => job(
                             self.timeline.frame_rate.frame_start(index),
@@ -437,8 +493,9 @@ impl Session {
             .frame_start(frame_rate.frame_index(self.timeline.duration.saturating_sub(one_tick)))
     }
 
-    pub(super) fn picture_done(&mut self, job: &PictureJob, frame: RenderedFrame, now: Instant) {
-        if job.document != self.document {
+    pub(super) fn picture_done(&mut self, job: &PictureJob, drawn: Drawn, now: Instant) {
+        if job.document != self.document || self.shutdown {
+            journal::unused(job.trace);
             return;
         }
         match job.index {
@@ -446,9 +503,11 @@ impl Session {
                 // При быстрой перемотке показываем и слегка устаревший кадр: лучше он,
                 // чем застывшая картинка. Актуальный будет нарисован следом.
                 if matches!(self.phase, PlaybackPhase::Paused | PlaybackPhase::Ended) {
-                    self.rough_since = frame.is_rough.then_some(now);
+                    self.rough_since = drawn.picture.is_rough.then_some(now);
                     self.shown = Some((job.content, job.at));
-                    self.fresh = Some(frame);
+                    self.show_next(Some(drawn.picture));
+                } else {
+                    journal::unused(job.trace);
                 }
             }
             Some(index) => {
@@ -459,34 +518,137 @@ impl Session {
                         PlaybackPhase::Buffering | PlaybackPhase::Playing
                     )
                 {
-                    self.pace.drawn(self.last_index, index, self.step(), job.at);
-                    self.last_index = Some(index);
-                    self.ready.push_back(frame);
+                    self.tell_skips(job, index);
+                    self.last = Some(LastFrame {
+                        index,
+                        frame: job.trace.frame,
+                        ordered: job.ordered,
+                        drawn: self.mark(drawn.finished),
+                        room: None,
+                    });
+                    self.ready.push_back(drawn);
                     self.start_clock_if_ready(now);
+                } else {
+                    journal::unused(job.trace);
                 }
             }
         }
     }
 
+    /// Считает кадры, пропавшие перед кадром `index`, и рассказывает, из-за чего.
+    fn tell_skips(&mut self, job: &PictureJob, index: i64) {
+        let Some(last) = self.last else { return };
+        let missed = self
+            .pace
+            .drawn(Some(last.index), index, self.step(), job.at);
+        for skip in last.skips_before(job.ordered, missed, self.stride()) {
+            journal::skipped(job.trace, job.at, skip);
+        }
+    }
+
+    fn stride(&self) -> Stride {
+        let step = self.step();
+        Stride {
+            by: if self.rate < 0.0 { -step } else { step },
+            lasts: self.frame_length(),
+        }
+    }
+
+    fn mark(&self, at: Instant) -> Mark {
+        let frame_rate = self.timeline.frame_rate;
+        let place = self.position(at);
+        let visible = frame_rate.frame_index(place);
+        // Назад кадр показывают, дойдя до его начала, а не с его конца.
+        let is_due = self.rate > 0.0 || frame_rate.frame_start(visible) == place;
+        Mark {
+            at,
+            due: if is_due { visible } else { visible + 1 },
+        }
+    }
+
+    /// Записывает, что окно не приходило, хотя готовый кадр уже пора было показать. Меньше времени одного кадра —
+    /// обычный ход: окно и монтаж тикают вразнобой.
+    fn window_away(&self, now: Instant) -> Option<JobId> {
+        let first = self.ready.front()?;
+        let due = self.clock.as_ref()?.reaches(first.picture.at)?;
+        let since = due.max(first.finished);
+        let since = self.visited.map_or(since, |visited| since.max(visited));
+        if now.saturating_duration_since(since) < self.frame_length() {
+            return None;
+        }
+        journal::window_away(since, now)
+    }
+
     /// Кадр, который пора показать, если он сменился.
     pub(super) fn take_picture(&mut self, now: Instant) -> Option<RenderedFrame> {
+        let window_away = if self.phase == PlaybackPhase::Playing {
+            self.window_away(now)
+        } else {
+            None
+        };
+        self.visited = Some(now);
         if self.phase == PlaybackPhase::Playing {
             let at = self.position(now);
-            let due = |frame: &RenderedFrame| {
+            let due = |drawn: &Drawn| {
                 if self.rate > 0.0 {
-                    frame.at <= at
+                    drawn.picture.at <= at
                 } else {
-                    frame.at >= at
+                    drawn.picture.at >= at
                 }
             };
+            let was_full = !self.has_room();
             while self.ready.front().is_some_and(due) {
-                self.fresh = self.ready.pop_front();
+                let next = self.ready.pop_front().map(|drawn| drawn.picture);
+                let missed = std::mem::replace(&mut self.fresh, next);
+                if let Some(missed) = missed {
+                    let why = WhySkipped::TakenLate(window_away);
+                    journal::skipped(missed.trace, missed.at, Skip { frames: 1, why });
+                }
                 self.shown = self.fresh.as_ref().map(|frame| (self.content, frame.at));
                 // Если пауза застанет именно его, новый кадр просить не станут: уточнят этот.
                 let is_rough = self.fresh.as_ref().is_some_and(|frame| frame.is_rough);
                 self.rough_since = is_rough.then_some(now);
             }
+            if was_full && self.has_room() {
+                let since = self.mark(now);
+                let room = Room { since, window_away };
+                self.last = self.last.map(|last| LastFrame {
+                    room: Some(room),
+                    ..last
+                });
+            }
         }
-        self.fresh.take()
+        let frame = self.fresh.take()?;
+        let behind = self.behind(&frame, now);
+        journal::handed(frame.trace, behind, window_away);
+        // Отставание меньше одного кадра глазом не отличить.
+        if let Some(by) = behind.filter(|behind| *behind >= self.frame_length()) {
+            journal::drifted(frame.trace, by, window_away);
+        }
+        Some(frame)
+    }
+
+    /// Можно ли рисовать впрок ещё.
+    fn has_room(&self) -> bool {
+        self.ready.len() < LOOKAHEAD_FRAMES
+    }
+
+    /// На сколько позже своего мгновения кадр попал к окну. `None` — у кадра паузы такого мгновения нет.
+    fn behind(&self, frame: &RenderedFrame, now: Instant) -> Option<Duration> {
+        let clock = self.clock.as_ref()?;
+        Some(now.saturating_duration_since(clock.reaches(frame.at)?))
+    }
+
+    /// Сколько один кадр остаётся на экране на нынешней скорости.
+    fn frame_length(&self) -> Duration {
+        let montage = self.timeline.frame_rate.frame_start(self.step());
+        Duration::try_from_secs_f64(montage.as_secs_f64() / self.rate.abs()).unwrap_or_default()
+    }
+
+    /// Когда должен быть виден кадр `at` пуска `start`. `None` — играет уже другой пуск или часы стоят.
+    pub(super) fn due(&self, start: u64, at: MediaTime) -> Option<Instant> {
+        let is_current = start == self.start && self.phase == PlaybackPhase::Playing;
+        let clock = self.clock.as_ref().filter(|_| is_current)?;
+        clock.reaches(at)
     }
 }

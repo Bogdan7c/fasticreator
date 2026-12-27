@@ -5,6 +5,7 @@ use crate::{
     device::{Device, SurfaceParts, SurfaceSource},
     error::{GpuError, Result, Stage},
     feed::{BuiltInFeed, Profiler},
+    journal::{self, Flight},
     lane::{Lane, LaneState, QueuePlace, SharedQueue},
     memory::Purpose,
     pipeline::{Pipeline, PipelineSpec},
@@ -19,9 +20,15 @@ use ash::vk;
 use std::{
     any::Any,
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
+use trace::FrameTrace;
+
+mod purpose;
 
 /// Отправленная работа: по ней можно дождаться конца.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +59,11 @@ pub enum Readiness {
 
 /// Копия дешёвая: устройство и очереди одни на всех. Работать можно из любого потока.
 #[derive(Clone)]
-pub struct Gpu(Arc<Inner>);
+pub struct Gpu {
+    inner: Arc<Inner>,
+    /// Ради чего работают через эту копию. Устройство об этом не знает: у соседней копии цель другая.
+    purpose: FrameTrace,
+}
 
 struct Inner {
     /// Опустошаются раньше остальных полей: в них лежат ресурсы незаконченной работы.
@@ -66,6 +77,8 @@ struct Inner {
     /// Свободные наборы отметок времени.
     marks: MarkShelf,
     clock: CardClock,
+    /// Номер этой видеокарты среди открытых программой: у каждой свой счёт отправок.
+    number: u64,
     device: Arc<Device>,
 }
 
@@ -83,6 +96,8 @@ pub(crate) struct InFlight {
     submission: Submission,
     /// Когда процессор отдал запись.
     sent: Instant,
+    /// Она же для журнала.
+    flight: Flight,
     commands: Commands,
     stopwatch: Option<Stopwatch>,
     resources: Resources,
@@ -151,6 +166,7 @@ impl Gpu {
             });
             LaneState::open(&device, queue)
         };
+        static OPENED: AtomicU64 = AtomicU64::new(0);
         let inner = Inner {
             picture: open_lane(Lane::Picture)?,
             background: open_lane(Lane::Background)?,
@@ -161,76 +177,81 @@ impl Gpu {
             built_in_feed: BuiltInFeed::default(),
             marks: MarkShelf::default(),
             clock: CardClock::default(),
+            number: OPENED.fetch_add(1, Ordering::Relaxed),
             device,
         };
-        Ok((Self(Arc::new(inner)), surface))
+        let gpu = Self {
+            inner: Arc::new(inner),
+            purpose: FrameTrace::UNKNOWN,
+        };
+        Ok((gpu, surface))
     }
 
     pub(crate) fn device(&self) -> &Arc<Device> {
-        &self.0.device
+        &self.inner.device
     }
 
     pub(crate) fn profiler(&self) -> &Arc<Profiler> {
-        &self.0.profiler
+        &self.inner.profiler
     }
 
     pub(crate) fn built_in_feed(&self) -> &BuiltInFeed {
-        &self.0.built_in_feed
+        &self.inner.built_in_feed
     }
 
     pub(crate) fn mark_shelf(&self) -> &MarkShelf {
-        &self.0.marks
+        &self.inner.marks
     }
 
     /// Название видеокарты.
     pub fn name(&self) -> &str {
-        &self.0.device.name
+        &self.inner.device.name
     }
 
     /// Название видеокарты вместе с версией драйвера: сменилось хоть одно — и проверенный
     /// шейдер может повести себя иначе.
     pub fn card(&self) -> String {
-        let device = &self.0.device;
+        let device = &self.inner.device;
         format!("{} driver {:x}", device.name, device.driver_version)
     }
 
     /// Рисует процессор, а не видеокарта: зависание здесь никому не мешает.
     pub fn is_software(&self) -> bool {
-        self.0.device.is_software
+        self.inner.device.is_software
     }
 
     /// Наибольшая сторона текстуры.
     pub fn max_texture_side(&self) -> u32 {
-        self.0.device.limits.max_image_dimension2_d
+        self.inner.device.limits.max_image_dimension2_d
     }
 
     /// Чему кратно начало места внутри буфера: см. [`Buffer::part`].
     pub fn part_step(&self) -> u64 {
-        self.0.device.part_step()
+        self.inner.device.part_step()
     }
 
     /// Причина, по которой видеокарта потеряна. После этого рисовать ею нельзя.
     pub fn lost(&self) -> Option<String> {
-        lock(&self.0.lost).clone()
+        lock(&self.inner.lost).clone()
     }
 
     /// Нарушения, найденные строгой проверкой. Без неё список пуст.
     pub fn complaints(&self) -> Vec<String> {
-        self.0.device.complaints.list()
+        self.inner.device.complaints.list()
     }
 
     /// Новая текстура. Содержимого в ней нет: первый проход обязан начаться с очистки.
     pub fn create_texture(&self, purpose: Purpose, size: Size, format: Format) -> Result<Texture> {
-        Texture::create(&self.0.device, purpose, size, format)
+        Texture::create(&self.inner.device, purpose, size, format)
     }
 
     pub fn create_pipeline(&self, spec: &PipelineSpec<'_>) -> Result<Pipeline> {
-        Pipeline::create(&self.0.device, spec)
+        self.while_building(spec.label, || Pipeline::create(&self.inner.device, spec))
     }
 
     /// Буфер с вершинами или индексами; `parts` складываются подряд.
     pub fn create_geometry(&self, parts: &[&[u8]]) -> Result<Buffer> {
-        Buffer::filled(&self.0.device, TransferReason::Geometry, parts)
+        Buffer::filled(&self.inner.device, TransferReason::Geometry, parts)
     }
 
     /// Загружает картинку процессора в новую текстуру. `stride` — байтов в строке источника.
@@ -256,20 +277,20 @@ impl Gpu {
     }
 
     pub(crate) fn tape(&self, lane: Lane) -> Result<Tape> {
-        let reused = lock(&self.0.lane(lane).idle).pop();
+        let reused = lock(&self.inner.lane(lane).idle).pop();
         let commands = match reused {
             Some(commands) => commands,
-            None => Commands::create(&self.0.device, lane)?,
+            None => Commands::create(&self.inner.device, lane)?,
         };
         Tape::begin(self.clone(), commands)
     }
 
     pub(crate) fn sampler(&self, sampler: Sampler) -> Result<vk::Sampler> {
-        let mut samplers = lock(&self.0.samplers);
+        let mut samplers = lock(&self.inner.samplers);
         if let Some(raw) = samplers.get(&sampler) {
             return Ok(*raw);
         }
-        let raw = sampler.create(&self.0.device.raw)?;
+        let raw = sampler.create(&self.inner.device.raw)?;
         samplers.insert(sampler, raw);
         Ok(raw)
     }
@@ -286,11 +307,12 @@ impl Gpu {
             transfers,
         } = departure;
         let lane = commands.lane;
-        let state = self.0.lane(lane);
+        let state = self.inner.lane(lane);
+        let began = journal::began(&journal::SUBMIT);
         let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(commands.buffer)];
         let mut waits: Vec<_> = after
             .iter()
-            .map(|earlier| self.0.lane(earlier.lane).wait_info(*earlier))
+            .map(|earlier| self.inner.lane(earlier.lane).wait_info(*earlier))
             .collect();
         waits.extend(window.iter().map(|signals| {
             vk::SemaphoreSubmitInfo::default()
@@ -299,6 +321,7 @@ impl Gpu {
         }));
         let submission = {
             let mut last = lock(&state.last);
+            let ahead = self.ahead_of(lane, &after);
             let submission = Submission {
                 lane,
                 number: *last + 1,
@@ -324,14 +347,17 @@ impl Gpu {
             let sent = Instant::now();
             // SAFETY: очередь под замком; запись закончена, её ресурсы сохраняются ниже.
             let accepted = unsafe {
-                self.0
+                self.inner
                     .device
                     .raw
                     .queue_submit2(*queue, &info, vk::Fence::null())
             }
             .stage("отправка работы");
+            // Часы спрашивают, только если отправку пишут.
+            let accepted_at = began.map_or(sent, |_| Instant::now());
             drop(queue);
             if let Err(error) = accepted {
+                journal::refused(self.purpose, &error, Some(lane));
                 self.note_loss(&error);
                 for (uses, _) in uses() {
                     uses.lock().forget(submission);
@@ -342,18 +368,34 @@ impl Gpu {
                 uses.lock().settle(submission);
             }
             *last = submission.number;
+            state.sent.store(submission.number, Ordering::Relaxed);
+            if stopwatch.as_ref().is_some_and(Stopwatch::tells_journal) {
+                state.measured.store(submission.number, Ordering::Relaxed);
+            }
+            let flight = Flight {
+                id: self.numbered(submission),
+                lane,
+                accepted: accepted_at,
+                ahead,
+            };
             // Под замком номера: список обязан идти по порядку.
-            lock(&state.in_flight).push_back(InFlight {
+            let mut in_flight = lock(&state.in_flight);
+            in_flight.push_back(InFlight {
                 submission,
                 sent,
+                flight,
                 commands,
                 stopwatch,
                 resources,
             });
+            if let Some(began) = began {
+                journal::submitted(&flight, self.purpose, began, in_flight.len());
+            }
+            journal::copied(flight.id, &transfers);
             submission
         };
         for transfer in transfers {
-            self.0.device.transfers.add(transfer);
+            self.inner.device.transfers.add(transfer);
         }
         self.tidy_after(lane);
         Ok(submission)
@@ -375,7 +417,7 @@ impl Gpu {
 
     fn tidy_after(&self, lane: Lane) {
         for lane in lane.neighbours() {
-            let state = self.0.lane(*lane);
+            let state = self.inner.lane(*lane);
             // Полосу уже убирает другой поток: ждать его здесь незачем.
             let Ok(releasing) = state.releasing.try_lock() else {
                 continue;
@@ -395,13 +437,13 @@ impl Gpu {
 
     fn collect_after(&self, lane: Lane) -> Result<()> {
         for lane in lane.neighbours() {
-            self.collect_lane(*lane, &lock(&self.0.lane(*lane).releasing))?;
+            self.collect_lane(*lane, &lock(&self.inner.lane(*lane).releasing))?;
         }
         Ok(())
     }
 
     fn collect_lane(&self, lane: Lane, _releasing: &MutexGuard<'_, ()>) -> Result<()> {
-        let state = self.0.lane(lane);
+        let state = self.inner.lane(lane);
         let done = self.done(lane)?;
         let mut finished = Vec::new();
         {
@@ -419,15 +461,22 @@ impl Gpu {
             let InFlight {
                 submission,
                 sent,
+                flight,
                 commands,
                 stopwatch,
                 resources,
             } = work;
             drop(resources);
             // Неудача с одной записью не мешает убрать остальные.
-            if let Some(stopwatch) = stopwatch {
-                let told = stopwatch.report(submission, sent, &self.0.marks, &self.0.clock);
-                outcome = outcome.and(told);
+            match stopwatch {
+                Some(stopwatch) => {
+                    let told = self.while_reading_marks(lane, || {
+                        let (marks, clock) = (&self.inner.marks, &self.inner.clock);
+                        stopwatch.report(submission, sent, &flight, marks, clock)
+                    });
+                    outcome = outcome.and(told);
+                }
+                None => journal::noticed_finished(flight.id),
             }
             match commands.reset() {
                 Ok(()) => lock(&state.idle).push(commands),
@@ -439,9 +488,9 @@ impl Gpu {
 
     /// До какой отправки видеокарта дошла в этой полосе.
     pub(crate) fn done(&self, lane: Lane) -> Result<u64> {
-        self.0
+        self.inner
             .lane(lane)
-            .done(&self.0.device)
+            .done(&self.inner.device)
             .inspect_err(|error| self.note_loss(error))
     }
 
@@ -467,7 +516,7 @@ impl Gpu {
 
     /// Отправка, которая должна закончиться, чтобы в полосе нашлось место. `None` — место есть и так.
     fn in_the_way(&self, lane: Lane) -> Option<Submission> {
-        let last = *lock(&self.0.lane(lane).last);
+        let last = *lock(&self.inner.lane(lane).last);
         let number = (last + 1).checked_sub(MOST_IN_FLIGHT)?;
         (number > 0).then_some(Submission { lane, number })
     }
@@ -475,20 +524,27 @@ impl Gpu {
     /// Ждёт конца работы не дольше `timeout` и ничего не освобождает: вызывающий тратит только своё время. Замеры
     /// этой работы подписчики получат вместе с уборкой: [`Self::tidy`], [`Self::tidy_sound`] или следующая отправка.
     pub fn wait_for(&self, submission: Submission, timeout: Duration) -> Result<Readiness> {
-        let semaphores = [self.0.lane(submission.lane).progress];
+        let semaphores = [self.inner.lane(submission.lane).progress];
         let values = [submission.number];
         let info = vk::SemaphoreWaitInfo::default()
             .semaphores(&semaphores)
             .values(&values);
         let nanoseconds = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
+        // Готового не ждут: такой вопрос в журнале был бы только шумом.
+        let began =
+            journal::began(&journal::WAIT).filter(|_| self.is_finished(submission) == Ok(false));
         // SAFETY: счётчик живёт вместе с полосой.
-        match unsafe { self.0.device.raw.wait_semaphores(&info, nanoseconds) } {
+        let answer = match unsafe { self.inner.device.raw.wait_semaphores(&info, nanoseconds) } {
             Ok(()) => Ok(Readiness::Ready),
             Err(vk::Result::TIMEOUT) => Ok(Readiness::Late),
             Err(code) => Err(code)
                 .stage(WAITING)
                 .inspect_err(|error| self.note_loss(error)),
+        };
+        if let Some(began) = began {
+            journal::waited(self, submission, began, &answer);
         }
+        answer
     }
 
     /// Ждёт конца работы и освобождает её ресурсы, а с ними законченное в соседней полосе. Опоздание — ошибка.
@@ -502,7 +558,7 @@ impl Gpu {
     /// Ждёт всю отправленную работу всех полос.
     pub fn wait_idle(&self, timeout: Duration) -> Result<()> {
         for lane in Lane::ALL {
-            let number = *lock(&self.0.lane(lane).last);
+            let number = *lock(&self.inner.lane(lane).last);
             self.wait(Submission { lane, number }, timeout)?;
         }
         Ok(())
@@ -510,13 +566,18 @@ impl Gpu {
 
     /// Даёт очередь кадра одному потоку: показ окна идёт через неё же.
     pub(crate) fn with_queue<T>(&self, action: impl FnOnce(vk::Queue) -> T) -> T {
-        let queue = lock(&self.0.picture.queue);
+        let queue = lock(&self.inner.picture.queue);
         action(*queue)
     }
 
     pub(crate) fn note_loss(&self, error: &GpuError) {
         if let GpuError::Lost(reason) = error {
-            lock(&self.0.lost).get_or_insert_with(|| reason.clone());
+            let mut lost = lock(&self.inner.lost);
+            // Дальше об этом говорит каждый вызов, а пропала видеокарта один раз.
+            if lost.is_none() {
+                *lost = Some(reason.clone());
+                journal::lost(self.purpose);
+            }
         }
     }
 }

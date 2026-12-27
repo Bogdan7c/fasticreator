@@ -365,6 +365,9 @@ impl GraphRun {
         sound: &[f32],
         ready: &mut Vec<f32>,
     ) -> Result<(), GraphFailure> {
+        if let Some(card) = &mut self.card {
+            card.work_for(self.listener.work.trace());
+        }
         self.entry.extend_from_slice(sound);
         let ahead = match self.listener.urgency {
             Urgency::File => self.settings().file.blocks_ahead,
@@ -513,7 +516,10 @@ impl GraphRun {
             return Ok(Voice::Reference(block.generation));
         }
         self.follow_policy(block, before);
-        self.show.graph().meter().nobody_answered(block);
+        self.show
+            .graph()
+            .meter()
+            .nobody_answered(block, self.listener.work.trace());
         Ok(Voice::Policy)
     }
 
@@ -593,7 +599,9 @@ impl GraphRun {
         before.clear();
         before.extend_from_slice(standby.before());
         standby.keep_last(&self.told);
-        graph.meter().reference_answered(block);
+        graph
+            .meter()
+            .reference_answered(block, self.listener.work.trace());
         true
     }
 

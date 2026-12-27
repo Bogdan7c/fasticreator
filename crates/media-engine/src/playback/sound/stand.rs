@@ -1,20 +1,29 @@
 //! Проигрыватель целиком на подставной звуковой карте. Она просит звук в темпе настоящей и
-//! запоминает всё, что ей дали.
-use super::*;
+//! запоминает всё, что ей дали. Есть только в проверках: звук человека они не трогают.
+#![allow(clippy::unwrap_used)]
+use super::{
+    card::{CardCalls, CardHost, CardShape},
+    run_on,
+};
 use crate::{
-    playback::{Session, blank_picture, run_picture},
+    error::{EngineError, Result},
+    playback::{Player, Wake},
     test_support::{CANVAS, audio_clip, gpu, media, timeline},
+    timeline::Timeline,
 };
 use std::{
     collections::VecDeque,
     sync::{
-        Condvar, Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
-pub(super) const RATE: u32 = 48_000;
+/// Ответ подставной карты, которой нет.
+pub(super) const NO_CARD: &str = "карту вынули";
+pub const RATE: u32 = 48_000;
 /// Отсчётов карта просит за раз: около 5 мс.
 const PERIOD: usize = 256;
 
@@ -35,10 +44,10 @@ struct CardState {
 
 /// Подставная карта. Копии управляют одной и той же.
 #[derive(Clone, Default)]
-pub(super) struct StandCard(Arc<CardState>);
+pub struct StandCard(Arc<CardState>);
 
 /// Поток подставной карты; закрывается вместе с ней, как у cpal.
-pub(super) struct StandStream {
+pub struct StandStream {
     is_closed: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -51,45 +60,45 @@ impl Drop for StandStream {
 }
 
 impl StandCard {
-    pub(super) fn played(&self) -> Vec<f32> {
+    pub fn played(&self) -> Vec<f32> {
         self.0.played.lock().unwrap().clone()
     }
 
-    pub(super) fn times_opened(&self) -> usize {
+    pub fn times_opened(&self) -> usize {
         self.0.opened.load(Ordering::Acquire)
     }
 
-    pub(super) fn complain(&self, kind: cpal::ErrorKind) {
+    pub fn complain(&self, kind: cpal::ErrorKind) {
         self.0.troubles.lock().unwrap().push_back(kind);
     }
 
     /// Обо всех ли ошибках карта уже сообщила.
-    pub(super) fn has_said_everything(&self) -> bool {
+    pub fn has_said_everything(&self) -> bool {
         self.0.troubles.lock().unwrap().is_empty()
     }
 
     /// Карты нет: открыть её нельзя.
-    pub(super) fn take_away(&self) {
+    pub fn take_away(&self) {
         self.0.is_unplugged.store(true, Ordering::Release);
     }
 
     /// Вынимает карту посреди игры.
-    pub(super) fn unplug(&self) {
+    pub fn unplug(&self) {
         self.take_away();
         self.complain(cpal::ErrorKind::DeviceNotAvailable);
     }
 
     /// Открытая сейчас карта зависает: звука не просит и ни на что не жалуется.
-    pub(super) fn freeze(&self) {
+    pub fn freeze(&self) {
         self.0.frozen.store(self.times_opened(), Ordering::Release);
     }
 
     /// Дальше карта открывается, но молчит.
-    pub(super) fn go_deaf(&self) {
+    pub fn go_deaf(&self) {
         self.0.is_deaf.store(true, Ordering::Release);
     }
 
-    pub(super) fn plug_back(&self) {
+    pub fn plug_back(&self) {
         self.0.is_unplugged.store(false, Ordering::Release);
     }
 }
@@ -147,31 +156,40 @@ impl CardHost for StandCard {
 }
 
 /// Проигрыватель, у которого всё настоящее, кроме карты.
-pub(super) fn player_on(card: &StandCard, montage: Timeline) -> Player {
-    let shared = Arc::new(Shared {
-        session: Mutex::new(Session::new(Arc::new(montage), CANVAS)),
-        changed: Condvar::new(),
+pub fn player_on(card: &StandCard, montage: Timeline) -> Player {
+    player_of(card, gpu(), montage, Arc::new(|| {}))
+}
+
+/// То же на своей видеокарте. `wake` проигрыватель зовёт, когда есть новый кадр.
+pub fn player_of(card: &StandCard, gpu: gpu::Gpu, montage: Timeline, wake: Wake) -> Player {
+    let card = card.clone();
+    Player::with_sound(
+        gpu,
+        Arc::new(montage),
+        CANVAS,
+        wake,
+        move |shared, speakers| {
+            run_on(&card, shared, &speakers);
+        },
+    )
+    .unwrap()
+}
+
+/// Дожидается кадра, забирает его, как окно, и тут же не пускает потоки проигрывателя дальше: так выглядит поток, которому
+/// система не даёт процессора. Место впрок есть, а рисовать и сводить некому.
+#[track_caller]
+pub fn take_a_frame_and_hold(player: &Player, during: Duration) {
+    wait_for(|| {
+        let mut session = player.shared.lock();
+        session.take_picture(Instant::now())?;
+        std::thread::sleep(during);
+        Some(())
     });
-    let speakers = Arc::<Speakers>::default();
-    let blank = blank_picture(&gpu()).unwrap();
-    let picture = std::thread::spawn({
-        let shared = shared.clone();
-        move || run_picture(&shared, gpu(), &blank, &(Arc::new(|| {}) as _))
-    });
-    let sound = std::thread::spawn({
-        let (shared, speakers, card) = (shared.clone(), speakers.clone(), card.clone());
-        move || run_on(&card, &shared, &speakers)
-    });
-    Player {
-        shared,
-        speakers,
-        threads: vec![picture, sound],
-    }
 }
 
 /// Опрашивает проигрыватель, пока `done` не ответит.
 #[track_caller]
-pub(super) fn wait_for<T>(mut done: impl FnMut() -> Option<T>) -> T {
+pub fn wait_for<T>(mut done: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(result) = done() {
@@ -183,7 +201,7 @@ pub(super) fn wait_for<T>(mut done: impl FnMut() -> Option<T>) -> T {
 }
 
 /// Громкость растёт на 0,1 в секунду: по значению виден момент монтажа.
-pub(super) fn ramp_montage() -> Timeline {
+pub fn ramp_montage() -> Timeline {
     let ramp = media(
         "stand-ramp.wav",
         "-f lavfi -i aevalsrc=t/10|t/10:s=48000:d=6 -c:a pcm_f32le",

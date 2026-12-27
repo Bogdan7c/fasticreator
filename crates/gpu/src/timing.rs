@@ -23,6 +23,13 @@ pub struct SpanMoments {
     pub end: CardMoment,
 }
 
+/// Края всей отправки на часах видеокарты.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Whole {
+    pub(crate) begin: u64,
+    pub(crate) end: u64,
+}
+
 /// Замеры одной отправки, по порядку начала проходов.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Timing {
@@ -33,6 +40,8 @@ pub struct Timing {
     /// Подписанные проходы, о времени которых ничего не известно: не хватило места в наборе отметок, проход не
     /// закончен или очередь этой полосы мерить не умеет.
     pub unmeasured: u32,
+    /// `None`: в отправке не было ни одного подписанного прохода, и её края не отмечали.
+    pub(crate) whole: Option<Whole>,
     /// `None`: очередь отметок не ставит, и проходов со временем здесь нет.
     pub(crate) scale: Option<TickScale>,
     /// `None`: связь часов видеокарты и процессора неизвестна.
@@ -51,6 +60,12 @@ impl Timing {
             begin: clock.moment(scale, span.begin)?,
             end: clock.moment(scale, span.end)?,
         })
+    }
+
+    /// Когда видеокарта закончила отправку целиком, вместе с работой без подписи: последний проход бывает не последним
+    /// её делом. `None`: краёв не отмечали или драйвер не связывает свои часы с процессорными.
+    pub fn finished(&self) -> Option<CardMoment> {
+        self.clock?.moment(self.scale?, self.whole?.end)
     }
 
     /// Сколько времени заняли измеренные проходы. Перекрытия считаются один раз.
@@ -117,6 +132,7 @@ mod tests {
                 })
                 .collect(),
             unmeasured: 0,
+            whole: None,
             scale: TickScale::new(1000.0, 40),
             clock,
         }

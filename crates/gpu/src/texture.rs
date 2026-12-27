@@ -201,7 +201,12 @@ impl Texture {
                     | vk::ImageUsageFlags::TRANSFER_DST,
             );
         // SAFETY: устройство живо; при любой ошибке ниже изображение удаляется.
-        let image = unsafe { device.raw.create_image(&info, None) }.stage("создание текстуры")?;
+        let image = unsafe { device.raw.create_image(&info, None) }
+            .stage("создание текстуры")
+            .inspect_err(|error| {
+                let row = u64::from(size.width) * format.bytes_per_pixel() as u64;
+                device.note_shortage(error, purpose, row * u64::from(size.height));
+            })?;
         let destroy = |error| {
             // SAFETY: изображение ещё никому не отдано.
             unsafe { device.raw.destroy_image(image, None) };

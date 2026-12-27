@@ -427,7 +427,9 @@ impl Download {
 
 impl Gpu {
     pub fn create_compute_pipeline(&self, spec: &ComputeSpec<'_>) -> Result<ComputePipeline> {
-        ComputePipeline::create(self.device(), spec, Author::Us)
+        self.while_building(spec.label, || {
+            ComputePipeline::create(self.device(), spec, Author::Us)
+        })
     }
 
     /// То же для кода из папки пользователя: выйти за край буфера он не может. Бесконечные циклы ограничивает тот, кто
@@ -436,7 +438,9 @@ impl Gpu {
         &self,
         spec: &ComputeSpec<'_>,
     ) -> Result<ComputePipeline> {
-        ComputePipeline::create(self.device(), spec, Author::Stranger)
+        self.while_building(spec.label, || {
+            ComputePipeline::create(self.device(), spec, Author::Stranger)
+        })
     }
 
     /// Буфер в видеопамяти. Содержимого в нём нет: сначала его надо записать или очистить.

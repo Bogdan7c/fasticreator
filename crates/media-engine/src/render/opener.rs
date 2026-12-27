@@ -3,12 +3,18 @@
 //! Открыть файл мало: до нужного кадра декодер идёт от ближайшего опорного, и для 8K это полсекунды.
 //! В потоке рисования такая работа съедала кадры прямо перед склейкой.
 use super::{ClipPath, readers::Reading};
-use crate::{decode::video::VideoReader, error::Result, time::MediaTime};
+use crate::{
+    decode::video::VideoReader,
+    error::Result,
+    journal::{self, Opening},
+    time::MediaTime,
+};
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, channel},
     thread::JoinHandle,
 };
+use trace::FrameTrace;
 
 struct Order {
     clip: ClipPath,
@@ -16,6 +22,7 @@ struct Order {
     /// Кадр, который покажут первым.
     at: MediaTime,
     reading: Reading,
+    opening: Opening,
 }
 
 /// Файл, который уже стоит на своём первом кадре.
@@ -38,13 +45,27 @@ struct Desk {
 #[derive(Default)]
 pub(super) struct Opener {
     desk: Option<Desk>,
-    /// Что ещё открывается: чей файл и какой.
-    waiting: Vec<(ClipPath, PathBuf)>,
+    /// Что ещё открывается.
+    waiting: Vec<Awaited>,
+}
+
+/// Чей файл открывается, какой и под каким номером об этом пишут.
+struct Awaited {
+    clip: ClipPath,
+    file: PathBuf,
+    opening: Opening,
 }
 
 impl Opener {
-    /// Просит открыть файл. Второй раз об одном и том же не просит.
-    pub(super) fn open(&mut self, clip: &[u64], file: &Path, at: MediaTime, reading: Reading) {
+    /// Просит открыть файл. Второй раз об одном и том же не просит. `ordered_by` — за каким кадром об этом вспомнили.
+    pub(super) fn open(
+        &mut self,
+        clip: &[u64],
+        file: &Path,
+        at: MediaTime,
+        reading: Reading,
+        ordered_by: FrameTrace,
+    ) {
         if self.is_opening(clip) {
             return;
         }
@@ -55,20 +76,26 @@ impl Opener {
                 Err(error) => return eprintln!("Поток открытия файлов не запущен: {error}"),
             }
         }
+        let opening = Opening::ordered_by(ordered_by);
         let order = Order {
             clip: clip.to_vec(),
             file: file.to_owned(),
             at,
             reading,
+            opening,
         };
         let orders = self.desk.as_ref().and_then(|desk| desk.orders.as_ref());
         if orders.is_some_and(|orders| orders.send(order).is_ok()) {
-            self.waiting.push((clip.to_vec(), file.to_owned()));
+            self.waiting.push(Awaited {
+                clip: clip.to_vec(),
+                file: file.to_owned(),
+                opening,
+            });
         }
     }
 
     pub(super) fn is_opening(&self, clip: &[u64]) -> bool {
-        self.waiting.iter().any(|(waiting, _)| waiting == clip)
+        self.waiting.iter().any(|awaited| awaited.clip == clip)
     }
 
     #[cfg(test)]
@@ -87,12 +114,14 @@ impl Opener {
     }
 
     /// Ждёт файл клипа, если он уже открывается: второй раз открывать его дольше. Вместе с ним
-    /// отдаёт всё, что открылось раньше.
-    pub(super) fn wait_for(&mut self, clip: &[u64], file: &Path) -> Vec<Opened> {
-        let is_ours = |(waiting, path): &(ClipPath, PathBuf)| waiting == clip && path == file;
-        if !self.waiting.iter().any(is_ours) {
+    /// отдаёт всё, что открылось раньше. `frame` — кадр, который из-за этого стоит.
+    pub(super) fn wait_for(&mut self, clip: &[u64], file: &Path, frame: FrameTrace) -> Vec<Opened> {
+        let mut waiting = self.waiting.iter();
+        let ours = waiting.find(|awaited| awaited.clip == clip && awaited.file == file);
+        let Some(ours) = ours else {
             return Vec::new();
-        }
+        };
+        let waited = ours.opening.wait(frame, clip);
         let mut opened = Vec::new();
         if let Some(desk) = &self.desk {
             // Конец канала значит, что поток упал: тогда файл откроется обычным путём.
@@ -104,14 +133,15 @@ impl Opener {
                 }
             }
         }
+        waited.end();
         self.forget(&opened);
-        self.waiting.retain(|(waiting, _)| waiting != clip);
+        self.waiting.retain(|awaited| awaited.clip != clip);
         opened
     }
 
     fn forget(&mut self, opened: &[Opened]) {
         let has_come = |clip: &ClipPath| opened.iter().any(|one| one.clip == *clip);
-        self.waiting.retain(|(clip, _)| !has_come(clip));
+        self.waiting.retain(|awaited| !has_come(&awaited.clip));
     }
 }
 
@@ -120,6 +150,7 @@ impl Desk {
         let (orders, incoming) = channel();
         let (reply, opened) = channel();
         let work = move || {
+            trace::name_thread(&journal::OPENING_THREAD);
             for order in incoming {
                 if reply.send(open(order)).is_err() {
                     return;
@@ -153,12 +184,15 @@ fn open(order: Order) -> Opened {
         file,
         at,
         reading,
+        opening,
     } = order;
+    let opening = opening.begin(&clip);
     let reader = reading.open(&file).and_then(|mut reader| {
         // Кадр остаётся у читателя: показ возьмёт его сразу.
         reader.frame_at(at.max(MediaTime::ZERO))?;
         Ok(reader)
     });
+    opening.end();
     Opened {
         clip,
         file,

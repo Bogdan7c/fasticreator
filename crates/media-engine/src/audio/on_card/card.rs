@@ -10,6 +10,7 @@ use super::{
 use gpu::Lane;
 use sound::{Block, PlayedScore, Timing};
 use std::time::Instant;
+use trace::FrameTrace;
 
 /// Куда ушёл блок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +93,10 @@ impl CardSide {
         }))
     }
 
+    pub(super) fn work_for(&mut self, work: FrameTrace) {
+        self.line.work_for(work);
+    }
+
     /// Новое звучание: в памяти графа тишина. Отставшая видеокарта начинает вместе со всеми, и сломавшийся узел тоже:
     /// вчерашнего не-числа в памяти уже нет. Потерянное устройство само не вернётся.
     pub(super) fn start_over(&mut self) {
@@ -148,7 +153,7 @@ impl CardSide {
             if let Some(slot) = self.line.submit(card, block, score, entry, due)? {
                 return Ok(Sending::Card(slot));
             }
-            if !self.line.wait_for_a_slot(card, patience)? {
+            if !self.line.wait_for_a_slot(patience)? {
                 return Err(GraphFailure::FileLate);
             }
         }
@@ -164,6 +169,7 @@ impl CardSide {
         let (Some(card), Sending::Card(slot)) = (graph.card(), sending) else {
             return Err(GraphFailure::FileLate);
         };
+        let trace = self.line.trace_of(slot);
         let began = Instant::now();
         let answer = self
             .line
@@ -172,7 +178,7 @@ impl CardSide {
         graph.meter().waited(waited);
         match answer {
             Answer::Taken => {
-                graph.meter().card_answered(block, waited);
+                graph.meter().card_answered(block, trace, waited);
                 Ok(())
             }
             Answer::Late => Err(GraphFailure::FileLate),
@@ -223,7 +229,7 @@ impl CardSide {
         if may_wait && matches!(sent, Ok(None)) {
             // Места ещё заняты прогревом или блоками прошлого звучания, а нового пока никто не слышит.
             let patience = allowance.left(&live, Need::Wait);
-            let freed = self.line.wait_for_a_slot(card, patience);
+            let freed = self.line.wait_for_a_slot(patience);
             let waited = began.elapsed();
             allowance.spend(&live, waited);
             graph.meter().waited(waited);
@@ -332,6 +338,7 @@ impl CardSide {
             before.clear();
             return false;
         };
+        let trace = self.line.trace_of(slot);
         let began = Instant::now();
         let live = graph.settings().live;
         let patience = allowance.left(&live, Need::Wait);
@@ -341,7 +348,7 @@ impl CardSide {
         graph.meter().waited(waited);
         match answer {
             Ok(Answer::Taken) => {
-                graph.meter().card_answered(block, waited);
+                graph.meter().card_answered(block, trace, waited);
                 if self.returning_since.take().is_some() {
                     graph.meter().card_returned();
                 }
@@ -354,7 +361,7 @@ impl CardSide {
                 true
             }
             Ok(Answer::Late) => {
-                graph.meter().card_was_late(block);
+                graph.meter().card_was_late(block, trace);
                 self.set_overdue(slot);
                 false
             }

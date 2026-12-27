@@ -194,7 +194,7 @@ impl FrameRenderer {
             let open = self.readers.get(&key);
             if !open.is_some_and(|open| open.reads(&copy.film)) {
                 self.opener
-                    .open(&key, &copy.film, copy.moment, prepared(reading));
+                    .open(&key, &copy.film, copy.moment, prepared(reading), self.trace);
             }
         }
         layers.last().is_some_and(|layer| layer.share >= 1.0)

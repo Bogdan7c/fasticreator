@@ -80,11 +80,12 @@ impl BackwardReader {
         self.stream.presentation()
     }
 
-    /// Кадр момента `at` и начало следующего за ним.
-    pub(super) fn frame_at(
-        &mut self,
-        at: MediaTime,
-    ) -> Result<Option<(&TimedFrame, Option<MediaTime>)>> {
+    pub(super) fn decoded_frames(&self) -> u64 {
+        self.stream.decoded_frames()
+    }
+
+    /// Читает до кадра, видимого в момент `at`, и готовит следующие за ним.
+    pub(super) fn read_to(&mut self, at: MediaTime) -> Result<()> {
         if !self.knows(at) {
             self.take_prepared(at)?;
         }
@@ -100,13 +101,17 @@ impl BackwardReader {
             self.forget_shown(at);
             self.prepare_some(at, step)?;
         }
+        Ok(())
+    }
+
+    /// Уже прочитанный кадр момента `at` и начало следующего за ним.
+    pub(super) fn visible_at(&self, at: MediaTime) -> Option<(&TimedFrame, Option<MediaTime>)> {
         let frames = &self.shown.frames;
         // До первого кадра файла виден он же.
         let index = frames.iter().rposition(|timed| timed.at <= at).unwrap_or(0);
         let next = frames.get(index + 1).map(|timed| timed.at);
-        Ok(frames
-            .get(index)
-            .map(|visible| (visible, next.or(self.shown.until))))
+        let visible = frames.get(index)?;
+        Some((visible, next.or(self.shown.until)))
     }
 
     fn knows(&self, at: MediaTime) -> bool {

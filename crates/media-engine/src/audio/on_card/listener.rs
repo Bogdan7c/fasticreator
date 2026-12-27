@@ -1,5 +1,6 @@
 //! Кто ждёт звук и сколько времени ради графов на это ещё есть.
 use super::allowance::Allowance;
+use crate::journal::CurrentWork;
 
 /// Кто ждёт звук.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,4 +18,6 @@ pub enum Urgency {
 pub(in crate::audio) struct Listener {
     pub(in crate::audio) urgency: Urgency,
     pub(in crate::audio) allowance: Allowance,
+    /// Внутри какой работы сводят прямо сейчас: по ней журнал связывает клипы и ожидания видеокарты с куском звука.
+    pub(in crate::audio) work: CurrentWork,
 }

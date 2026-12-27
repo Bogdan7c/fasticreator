@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     error::Result,
+    journal::Lookups,
     timeline::{ContourPoint, Mask, MaskAnchor, MaskOperation, MaskShape, PixelSize},
 };
 use gpu::{Format, Graph, Image, Purpose, Size, Texture};
@@ -71,6 +72,8 @@ pub(super) struct MaskCache {
     frame: u64,
     /// Прошлый кадр не дорисовался: в запасе могут лежать пустые картинки.
     unfinished: bool,
+    /// Сколько масок взято готовыми картинками.
+    pub(super) pictures_seen: Lookups,
 }
 
 impl MaskCache {
@@ -118,6 +121,7 @@ impl MaskCache {
         }
         let known = self.remembered.iter_mut().find(|mask| mask.key == key);
         let Some(known) = known else {
+            self.pictures_seen.miss();
             let target = graph.canvas(place.size.into(), MASK_FORMAT);
             draw(passes, graph, &key, place, target)?;
             self.remembered.push(Remembered {
@@ -129,8 +133,10 @@ impl MaskCache {
         };
         known.used_at = self.frame;
         if let Some(texture) = &known.texture {
+            self.pictures_seen.hit();
             return Ok(Some(graph.external(texture)));
         }
+        self.pictures_seen.miss();
         let gpu = passes.gpu();
         let texture = gpu.create_texture(Purpose::Table, place.size.into(), MASK_FORMAT)?;
         let target = graph.external(&texture);

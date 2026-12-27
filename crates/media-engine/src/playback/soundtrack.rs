@@ -10,6 +10,7 @@ use crate::{
         plain_sound::PlainSound,
     },
     error::Result,
+    journal::CurrentWork,
     render::LayerIssue,
     time::MediaTime,
     timeline::{AudioFormat, PlaybackSpeed, Timeline},
@@ -172,6 +173,11 @@ impl Soundtrack {
             Course::Stretched(reader)
         });
         Ok(())
+    }
+
+    /// Сюда поток звука кладёт номер куска, который сводит.
+    pub(super) fn work(&self) -> CurrentWork {
+        self.desk.borrow().mixer.work()
     }
 
     /// Свежий снимок монтажа. Чтение продолжается с того же места.
