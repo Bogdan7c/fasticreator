@@ -6,7 +6,7 @@ mod source;
 mod table;
 pub(crate) mod words;
 
-pub use table::{CARRYING_WORDS, NodeNumbers, Table, Told, write_carrying};
+pub use table::{CARRYING_WORDS, NodeNumbers, Table, TableOverflow, Told, write_carrying};
 
 use crate::{
     graph::{CheckedGraph, Source, Step},

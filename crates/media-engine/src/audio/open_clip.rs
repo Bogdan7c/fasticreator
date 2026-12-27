@@ -3,7 +3,7 @@ use super::{
     effects::{EffectRun, Request},
     handover::{Entry, Heard},
     nested::Desk,
-    on_card::Urgency,
+    on_card::Listener,
 };
 use crate::{
     cleaning::{Entrance, OpenVoice},
@@ -29,7 +29,7 @@ enum OpenMaterial {
 
 impl OpenMaterial {
     /// `before` — чем этот клип читался до сих пор.
-    fn new(clip: &AudioClip, urgency: Urgency, before: Option<&Self>) -> Self {
+    fn new(clip: &AudioClip, listener: &Listener, before: Option<&Self>) -> Self {
         match (&clip.segment.material, &clip.cleaning) {
             (Material::File(path), None) => Self::File(path.clone()),
             (Material::File(path), Some(cleaning)) => {
@@ -41,7 +41,9 @@ impl OpenMaterial {
                 };
                 Self::Voice(OpenVoice::new(cleaning, entrance))
             }
-            (Material::Montage(timeline), _) => Self::Montage(Desk::new(timeline.clone(), urgency)),
+            (Material::Montage(timeline), _) => {
+                Self::Montage(Desk::new(timeline.clone(), listener.clone()))
+            }
         }
     }
 
@@ -124,7 +126,7 @@ impl VoiceKind {
 
 pub(super) struct OpenClip {
     material: OpenMaterial,
-    urgency: Urgency,
+    listener: Listener,
     kind: VoiceKind,
     /// Место и ход, для которых читатель стоит там, где стоит.
     source_start: MediaTime,
@@ -145,12 +147,12 @@ impl OpenClip {
     pub(super) fn open(
         clip: &AudioClip,
         format: AudioFormat,
-        urgency: Urgency,
+        listener: &Listener,
         before: Option<&Self>,
     ) -> Result<Self> {
         let segment = &clip.segment;
         let kind = VoiceKind::of(segment, format);
-        let material = OpenMaterial::new(clip, urgency, before.map(|open| &open.material));
+        let material = OpenMaterial::new(clip, listener, before.map(|open| &open.material));
         let reader = material.reader(kind.shape.clone())?;
         let voice = if kind.stretched {
             Voice::Stretched(StretchedSound::new(reader))
@@ -159,7 +161,7 @@ impl OpenClip {
         };
         Ok(Self {
             material,
-            urgency,
+            listener: listener.clone(),
             kind,
             source_start: segment.source_start,
             pace: segment.pace.clone(),
@@ -283,7 +285,7 @@ impl OpenClip {
         let format = self.kind.shape.format;
         let request = Request {
             format,
-            urgency: self.urgency,
+            listener: &self.listener,
             effects: &clip.effects,
             origin: clip.range.start,
             start,

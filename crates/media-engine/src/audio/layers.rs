@@ -99,7 +99,7 @@ impl OpenLayer {
     ) -> Result<()> {
         let request = Request {
             format: scene.format,
-            urgency: scene.urgency,
+            listener: scene.listener,
             effects: &layer.effects,
             origin: MediaTime::ZERO,
             start,

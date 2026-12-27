@@ -11,6 +11,8 @@ pub(super) enum Voice {
     Asleep,
     /// Не успел никто: звучит то, что велит политика.
     Policy,
+    /// Прогрев, который никто не посчитал. Его не слышно, поэтому и подменять нечем.
+    Skipped,
 }
 
 /// Ответ на один блок.
@@ -33,7 +35,9 @@ struct Ending {
 pub(super) struct Outlet {
     /// Отсчёт проекта, который уйдёт получателю следующим.
     next: i64,
-    /// Чей звук отдан последним и чем он кончился.
+    /// До этого отсчёта идёт прогрев: его никто не услышит, и сшивать там нечего.
+    heard_from: i64,
+    /// Чей звук отдан последним и чем он кончился. `None` — слышно ещё ничего не было.
     sounding: Option<Voice>,
     last: Vec<f32>,
     ending: Option<Ending>,
@@ -44,6 +48,7 @@ impl Outlet {
     pub(super) fn new(channels: usize) -> Self {
         Self {
             next: 0,
+            heard_from: 0,
             sounding: None,
             last: vec![0.0; channels],
             ending: None,
@@ -51,8 +56,10 @@ impl Outlet {
         }
     }
 
-    pub(super) fn start_over(&mut self, from: i64) {
+    /// Первым уйдёт отсчёт `from`, а услышат звук с отсчёта `heard_from`.
+    pub(super) fn start_over(&mut self, from: i64, heard_from: i64) {
         self.next = from;
+        self.heard_from = heard_from;
         self.sounding = None;
         self.ending = None;
         self.seam.forget();
@@ -69,20 +76,25 @@ impl Outlet {
         self.next
     }
 
-    /// Отдан ли уже хоть один отсчёт.
-    pub(super) const fn is_sounding(&self) -> bool {
-        self.sounding.is_some()
+    /// Услышат ли хоть один отсчёт этого блока, если задержка графа — `latency`.
+    pub(super) fn is_heard(&self, block: &Block, latency: u32) -> bool {
+        self.is_heard_before(block.end() - i64::from(latency))
+    }
+
+    /// Услышат ли что-нибудь раньше отсчёта `end`.
+    pub(super) const fn is_heard_before(&self, end: i64) -> bool {
+        end > self.heard_from
     }
 
     /// Дописывает в `ready` ту часть ответа, которую ещё не отдавали. `latency` — задержка графа, `seam` — длина
-    /// стыка. Возвращает, сколько отсчётов отдано.
+    /// стыка.
     pub(super) fn deliver(
         &mut self,
         told: Told<'_>,
         latency: u32,
         seam: u32,
         ready: &mut Vec<f32>,
-    ) -> u32 {
+    ) {
         let Told {
             block,
             voice,
@@ -92,14 +104,20 @@ impl Outlet {
         let channels = self.last.len();
         let first = block.first_frame - i64::from(latency);
         let skipped = (self.next - first).clamp(0, i64::from(block.frames)) as usize;
-        let ending = self.ending.replace(Ending {
+        let own_ending = (voice != Voice::Skipped).then(|| Ending {
             voice,
             end: block.end(),
             frame: sound[sound.len() - channels..].to_vec(),
         });
+        let ending = std::mem::replace(&mut self.ending, own_ending);
         let fresh = block.frames - skipped as u32;
         if fresh == 0 {
-            return 0;
+            return;
+        }
+        self.next += i64::from(fresh);
+        if !self.is_heard(block, latency) {
+            ready.extend_from_slice(&sound[skipped * channels..]);
+            return;
         }
         // Граф просыпается с чистой памятью: до первого звука у него была та же тишина.
         let is_switched = |sounding| sounding != voice && sounding != Voice::Asleep;
@@ -119,8 +137,6 @@ impl Outlet {
         self.seam.smooth(sound);
         self.last.copy_from_slice(&sound[sound.len() - channels..]);
         self.sounding = Some(voice);
-        self.next += i64::from(fresh);
         ready.extend_from_slice(sound);
-        fresh
     }
 }

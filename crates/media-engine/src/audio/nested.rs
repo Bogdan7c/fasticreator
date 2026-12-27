@@ -1,6 +1,6 @@
 //! Звук составного клипа: его монтаж сводится своей стопкой читателей, а дальше идёт тем же
 //! путём, что и звук файла, — поэтому скорость, обратный ход и эффекты действуют одинаково.
-use super::{Faults, Scene, Stack, layers::Ceiling, on_card::Urgency};
+use super::{Faults, Scene, Stack, layers::Ceiling, on_card::Listener};
 use crate::{
     decode::plain_sound::PlainSound,
     error::{EngineError, Result},
@@ -16,17 +16,17 @@ pub(super) struct Desk(Rc<RefCell<State>>);
 struct State {
     timeline: Arc<Timeline>,
     faults: Faults,
-    urgency: Urgency,
+    listener: Listener,
     /// Следующий кусок не продолжает прошлый: читателю пора забыть прежнее звучание.
     starts_over: bool,
 }
 
 impl Desk {
-    pub(super) fn new(timeline: Arc<Timeline>, urgency: Urgency) -> Self {
+    pub(super) fn new(timeline: Arc<Timeline>, listener: Listener) -> Self {
         Self(Rc::new(RefCell::new(State {
             timeline,
             faults: Faults::default(),
-            urgency,
+            listener,
             starts_over: false,
         })))
     }
@@ -84,7 +84,7 @@ impl PlainSound for NestedSound {
         let State {
             timeline,
             faults,
-            urgency,
+            listener,
             ..
         } = &mut *state;
         let scene = Scene {
@@ -92,7 +92,7 @@ impl PlainSound for NestedSound {
             format: self.format,
             // После правки внутри содержимое перечитывается заново, и переходить не от чего.
             edge: 0,
-            urgency: *urgency,
+            listener,
         };
         self.stack.render(scene, Ceiling::Open, at, target, faults);
         Ok(())

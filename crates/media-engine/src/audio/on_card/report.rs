@@ -45,7 +45,7 @@ pub struct GraphReport {
     pub late_blocks: u64,
     /// Сколько блоков посчитал процессорный эталон.
     pub reference_blocks: u64,
-    /// Сколько блоков прозвучало по аварийной политике: ни видеокарты, ни эталона для них не нашлось.
+    /// Сколько блоков прозвучало по аварийной политике: ни видеокарта, ни эталон их не посчитали.
     pub missed_blocks: u64,
     /// Сколько уже отправленных блоков выбросили из-за прыжка или смены плана.
     pub stale_blocks: u64,
@@ -55,7 +55,9 @@ pub struct GraphReport {
     pub card_returns: u64,
     /// Сколько всего времени поток звука простоял в ожидании видеокарты.
     pub waited: Duration,
-    /// Видеокарта отказала, и граф её больше не зовёт.
+    /// Сколько всего времени поток звука отдал эталону живого звука.
+    pub reference_time: Duration,
+    /// Видеокарта пропала или узел на ней сломался, и граф её пока не зовёт.
     pub is_card_gone: bool,
 }
 
@@ -69,11 +71,16 @@ pub(super) struct GraphMeter {
     clamped_samples: AtomicU64,
     card_returns: AtomicU64,
     waited_nanoseconds: AtomicU64,
+    reference_nanoseconds: AtomicU64,
     is_card_gone: AtomicBool,
 }
 
 fn add(counter: &AtomicU64, count: u64) {
     counter.fetch_add(count, Ordering::Relaxed);
+}
+
+fn add_time(counter: &AtomicU64, time: Duration) {
+    add(counter, u64::try_from(time.as_nanos()).unwrap_or(u64::MAX));
 }
 
 fn tell(label: &'static Label, block: &Block) {
@@ -95,13 +102,17 @@ impl GraphMeter {
             clamped_samples: read(&self.clamped_samples),
             card_returns: read(&self.card_returns),
             waited: Duration::from_nanos(read(&self.waited_nanoseconds)),
+            reference_time: Duration::from_nanos(read(&self.reference_nanoseconds)),
             is_card_gone: self.is_card_gone.load(Ordering::Relaxed),
         }
     }
 
     pub(super) fn waited(&self, waited: Duration) {
-        let nanoseconds = u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX);
-        add(&self.waited_nanoseconds, nanoseconds);
+        add_time(&self.waited_nanoseconds, waited);
+    }
+
+    pub(super) fn reference_took(&self, time: Duration) {
+        add_time(&self.reference_nanoseconds, time);
     }
 
     pub(super) fn card_answered(&self, block: &Block, waited: Duration) {
@@ -146,6 +157,7 @@ impl GraphMeter {
 
     pub(super) fn card_returned(&self) {
         add(&self.card_returns, 1);
+        self.is_card_gone.store(false, Ordering::Relaxed);
         trace::event(&CARD_RETURNED).send();
     }
 }

@@ -1,6 +1,6 @@
 //! Видеокарта глазами графа: в каком она состоянии и можно ли отдать ей блок прямо сейчас.
 use super::{
-    allowance::{Allowance, Stage},
+    allowance::{Allowance, Need, Stage},
     failure::GraphFailure,
     history::History,
     line::{Answer, CardLine},
@@ -9,7 +9,7 @@ use super::{
 };
 use gpu::Lane;
 use sound::{Block, PlayedScore, Timing};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Куда ушёл блок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,14 +41,24 @@ enum State {
     Gone,
 }
 
+/// Блок живого звука, который предлагают видеокарте.
+#[derive(Clone, Copy)]
+pub(super) struct Offer<'a> {
+    pub(super) block: &'a Block,
+    pub(super) score: &'a PlayedScore,
+    pub(super) entry: &'a [f32],
+    /// Блок — прогрев: его никто не услышит, и подождать для него места можно.
+    pub(super) is_warm_up: bool,
+    /// Недавний вход, если отставшей видеокарте пора возвращаться.
+    pub(super) history: Option<&'a History>,
+}
+
 pub(super) struct CardSide {
     graph: PreparedGraph,
     line: CardLine,
     state: State,
     /// Почему видеокарту больше не зовут.
     failure: Option<GraphFailure>,
-    /// Сколько ещё можно ждать, если звук живой.
-    allowance: Allowance,
     /// Сколько отсчётов входа восстанавливают состояние графа.
     catch_up: u32,
     /// Блок прямо перед тем, который сейчас заберут, если самого его не услышали: он опоздал или был прогревом. По
@@ -72,21 +82,29 @@ impl CardSide {
             line,
             state: State::Working,
             failure: None,
-            allowance: Allowance::new(graph.settings().live),
             catch_up,
             overdue: None,
             entry: Vec::new(),
         }))
     }
 
-    /// Новое звучание: в памяти графа тишина. Отставшая видеокарта начинает вместе со всеми, потерянная — нет.
+    /// Новое звучание: в памяти графа тишина. Отставшая видеокарта начинает вместе со всеми, и сломавшийся узел тоже:
+    /// вчерашнего не-числа в памяти уже нет. Потерянное устройство само не вернётся.
     pub(super) fn start_over(&mut self) {
         self.line.start_over();
-        self.allowance = Allowance::new(self.graph.settings().live);
         self.overdue = None;
-        if self.state != State::Gone {
-            self.state = State::Working;
+        if self.is_node_broken() {
+            self.failure = None;
+            self.graph.meter().card_returned();
+        } else if self.state == State::Gone {
+            return;
         }
+        self.state = State::Working;
+    }
+
+    /// Видеокарту не зовут из-за узла: сама она в порядке.
+    pub(super) const fn is_node_broken(&self) -> bool {
+        matches!(self.failure, Some(GraphFailure::Node(_)))
     }
 
     /// В памяти графа снова тишина: он спал.
@@ -94,7 +112,7 @@ impl CardSide {
         self.line.forget_sound();
     }
 
-    /// Больше не зовёт видеокарту: устройство потеряно или узел сломан.
+    /// Больше не зовёт видеокарту в этом звучании: устройство потеряно или узел сломан.
     pub(super) fn give_up_for_good(&mut self, failure: GraphFailure) {
         if self.state != State::Gone {
             self.state = State::Gone;
@@ -103,14 +121,9 @@ impl CardSide {
         }
     }
 
-    /// Причина, по которой видеокарту больше не зовут. `None` — она в строю или скоро вернётся.
+    /// Причина, по которой видеокарту не зовут. `None` — она в строю или скоро вернётся.
     pub(super) fn failure(&self) -> Option<&GraphFailure> {
         self.failure.as_ref()
-    }
-
-    /// Человек услышал ещё столько звука, чей бы он ни был.
-    pub(super) fn sounded(&mut self, length: Duration) {
-        self.allowance.earn(length);
     }
 
     /// Отдаёт блок файла: ждёт места, сколько понадобится, а сбой не прячет.
@@ -161,16 +174,16 @@ impl CardSide {
         }
     }
 
-    /// Отдаёт блок живого звука, никого не дожидаясь: занято — значит, пропущен. Ждать места можно только до
-    /// пуска. `history` — недавний вход, если отставшей видеокарте пора возвращаться.
-    pub(super) fn send_live(
-        &mut self,
-        block: &Block,
-        score: &PlayedScore,
-        entry: &[f32],
-        stage: Stage,
-        history: Option<&History>,
-    ) -> Sending {
+    /// Отдаёт блок живого звука, никого не дожидаясь: занято — значит, пропущен. Места ждут только до пуска и на
+    /// прогреве, и то не дольше общего запаса.
+    pub(super) fn send_live(&mut self, offer: Offer<'_>, allowance: &Allowance) -> Sending {
+        let Offer {
+            block,
+            score,
+            entry,
+            is_warm_up,
+            history,
+        } = offer;
         let graph = self.graph.clone();
         let live = graph.settings().live;
         let Some(card) = graph.card() else {
@@ -192,6 +205,7 @@ impl CardSide {
         if self.state != State::Working {
             return Sending::Nowhere;
         }
+        let stage = allowance.stage();
         let began = Instant::now();
         let due = began
             + match stage {
@@ -199,11 +213,13 @@ impl CardSide {
                 Stage::Playing => live.patience,
             };
         let mut sent = self.line.submit(card, block, score, entry, due);
-        if stage == Stage::Starting && matches!(sent, Ok(None)) {
-            // После прыжка места ещё заняты блоками прошлого звучания, а нового пока никто не слышит.
-            let freed = self.line.wait_for_a_slot(card, self.allowance.left(stage));
+        let may_wait = is_warm_up || stage == Stage::Starting;
+        if may_wait && matches!(sent, Ok(None)) {
+            // Места ещё заняты прогревом или блоками прошлого звучания, а нового пока никто не слышит.
+            let patience = allowance.left(&live, Need::Wait);
+            let freed = self.line.wait_for_a_slot(card, patience);
             let waited = began.elapsed();
-            self.allowance.spend(stage, waited);
+            allowance.spend(&live, waited);
             graph.meter().waited(waited);
             sent = freed.and_then(|_| self.line.submit(card, block, score, entry, due));
         }
@@ -285,7 +301,7 @@ impl CardSide {
         &mut self,
         block: &Block,
         sending: Sending,
-        stage: Stage,
+        allowance: &Allowance,
         told: &mut Vec<f32>,
         before: &mut Vec<f32>,
     ) -> bool {
@@ -295,9 +311,11 @@ impl CardSide {
             return false;
         };
         let began = Instant::now();
-        let answer = self.line.take(card, slot, self.allowance.left(stage), told);
+        let live = graph.settings().live;
+        let patience = allowance.left(&live, Need::Wait);
+        let answer = self.line.take(card, slot, patience, told);
         let waited = began.elapsed();
-        self.allowance.spend(stage, waited);
+        allowance.spend(&live, waited);
         graph.meter().waited(waited);
         match answer {
             Ok(Answer::Taken) => {

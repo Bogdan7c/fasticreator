@@ -5,7 +5,8 @@
 //! | `workshop`, `trial`, `failure` | Подготовка графа, проба чужого узла и понятные отказы |
 //! | `settings` | Размеры блоков, сроки и политика опоздания |
 //! | `places`, `slots`, `line` | Видеопамять, кольцо мест и отправка блока |
-//! | `card`, `allowance`, `standby` | Видеокарта в работе, запас ожидания и процессорный эталон наготове |
+//! | `listener`, `allowance` | Кто ждёт звук и общий на всё сведение запас времени |
+//! | `card`, `standby` | Видеокарта в работе и процессорный эталон наготове |
 //! | `run`, `history` | Граф внутри микшера: нарезка на блоки, прогрев, смена плана |
 //! | `outlet`, `seam` | Выдача: каждый отсчёт один раз, стык без щелчка |
 //! | `report` | Счётчики и записи журнала |
@@ -17,6 +18,7 @@ mod card;
 mod failure;
 mod history;
 mod line;
+mod listener;
 mod outlet;
 mod places;
 mod report;
@@ -33,9 +35,10 @@ mod tests;
 
 pub use failure::{FaultReason, GraphFailure, NodeFault};
 pub use line::{PassRoute, SoundPlace, Store};
+pub(super) use listener::Listener;
+pub use listener::Urgency;
 pub use report::GraphReport;
 pub(super) use run::GraphRun;
-pub use run::Urgency;
 pub use settings::{FilePace, GraphSettings, LatePolicy, LivePace};
 pub use trial::NodeTrial;
 pub use workshop::{NodeShelf, PreparedGraph, SoundWorkshop, TrackGraph};

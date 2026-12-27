@@ -12,7 +12,7 @@ use crate::{
 use sound::Course;
 use std::sync::Arc;
 
-fn track(height: usize, effects: Vec<AudioEffect>) -> AudioTrack {
+pub(super) fn track(height: usize, effects: Vec<AudioEffect>) -> AudioTrack {
     AudioTrack {
         id: 70 + height as u64,
         height,
@@ -23,7 +23,7 @@ fn track(height: usize, effects: Vec<AudioEffect>) -> AudioTrack {
     }
 }
 
-fn montage(rate: u32, clips: Vec<AudioClip>, tracks: Vec<AudioTrack>) -> Timeline {
+pub(super) fn montage(rate: u32, clips: Vec<AudioClip>, tracks: Vec<AudioTrack>) -> Timeline {
     let mut montage = timeline(Vec::new());
     montage.audio.sample_rate = rate;
     montage.audio_clips = clips;
@@ -73,7 +73,7 @@ fn band(rate: u32) -> (Graph, Score) {
     (nodes, score)
 }
 
-fn range(start: f64, end: f64) -> MediaRange {
+pub(super) fn range(start: f64, end: f64) -> MediaRange {
     MediaRange::new(seconds(start), seconds(end))
 }
 

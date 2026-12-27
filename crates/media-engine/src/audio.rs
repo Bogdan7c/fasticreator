@@ -9,9 +9,14 @@ use effects::{EffectRun, Request};
 use handover::{Entry, Reach, Tail};
 use layers::{Ceiling, OpenLayer};
 use master::Master;
+use on_card::Listener;
 use open_clip::OpenClip;
 use ramp::RAMP;
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    ops::Range,
+    time::Duration,
+};
 use strip::Strip;
 
 mod card_report;
@@ -60,7 +65,7 @@ struct Scene<'a> {
     format: AudioFormat,
     /// За сколько отсчётов стихает клип, который убрали посреди звучания.
     edge: usize,
-    urgency: Urgency,
+    listener: &'a Listener,
 }
 
 impl Scene<'_> {
@@ -113,7 +118,7 @@ pub struct AudioMixer {
     master: Master,
     faults: Faults,
     soft_edge: SoftEdge,
-    urgency: Urgency,
+    listener: Listener,
 }
 
 impl AudioMixer {
@@ -130,7 +135,14 @@ impl AudioMixer {
     /// Ждёт ли звука человек. Пока не сказали другого, звук идёт в файл: графы считаются крупными блоками, а
     /// опоздание видеокарты — ошибка, а не запасной путь. Менять это надо до начала звучания.
     pub fn set_urgency(&mut self, urgency: Urgency) {
-        self.urgency = urgency;
+        self.listener.urgency = urgency;
+    }
+
+    /// Проигрыватель пускается, пока ещё в тишине: первый кусок он ждёт дольше обычного. `speed` — сколько секунд
+    /// монтажа прозвучит за секунду. Прыжок сведения посреди игры пуском не считается: звук в это время идёт, и ждать
+    /// его некогда.
+    pub(crate) fn begin_playing(&mut self, speed: f64) {
+        self.listener.allowance.start(speed);
     }
 
     /// Следующий кусок начинает звучание заново: пуск, прыжок, другая скорость. От прежнего
@@ -153,18 +165,44 @@ impl AudioMixer {
         start: i64,
         target: &mut [f32],
     ) -> Vec<LayerIssue> {
+        self.sum(timeline, format, start, target);
+        let frames = target.len() / usize::from(format.channels.max(1));
+        let sounded = MediaTime::from_samples(frames as i64, format.sample_rate);
+        self.listener
+            .allowance
+            .earn(Duration::from_secs_f64(sounded.as_secs_f64()));
+        std::mem::take(&mut self.faults.fresh)
+    }
+
+    /// Сводит `places` вхолостую, чтобы лимитер и эффекты вошли в ход до следующего куска. Этого звука никто не
+    /// услышит, поэтому в индикаторы он не попадает, а время, потраченное на графы, им не окупается.
+    pub(crate) fn warm_up(
+        &mut self,
+        timeline: &Timeline,
+        format: AudioFormat,
+        places: Range<i64>,
+    ) -> Vec<LayerIssue> {
+        let frames = usize::try_from(places.end - places.start).unwrap_or(0);
+        if frames > 0 {
+            let mut unheard = vec![0.0; frames * usize::from(format.channels.max(1))];
+            self.sum(timeline, format, places.start, &mut unheard);
+            self.take_levels();
+        }
+        std::mem::take(&mut self.faults.fresh)
+    }
+
+    fn sum(&mut self, timeline: &Timeline, format: AudioFormat, start: i64, target: &mut [f32]) {
         let scene = Scene {
             timeline,
             format,
             edge: self.soft_edge.frames(format.sample_rate),
-            urgency: self.urgency,
+            listener: &self.listener,
         };
         let (sound, faults) = (&mut self.sound, &mut self.faults);
         self.master
             .read(timeline.master, format, start, target, |at, portion| {
                 sound.render(scene, Ceiling::Open, at, portion, faults);
             });
-        std::mem::take(&mut self.faults.fresh)
     }
 
     /// Громкость всего, что сведено с прошлого вопроса.
@@ -341,7 +379,7 @@ impl Stack {
         };
         let request = Request {
             format: scene.format,
-            urgency: scene.urgency,
+            listener: scene.listener,
             effects: &track.effects,
             origin: MediaTime::ZERO,
             start,
@@ -516,7 +554,7 @@ impl Stack {
         let format = scene.format;
         let before = self.clips.get(&clip.id);
         if !before.is_some_and(|open| open.accepts(clip, format)) {
-            let opened = OpenClip::open(clip, format, scene.urgency, before)?;
+            let opened = OpenClip::open(clip, format, scene.listener, before)?;
             self.clips.insert(clip.id, opened);
         }
         let Some(open) = self.clips.get_mut(&clip.id) else {

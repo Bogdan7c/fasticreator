@@ -4,9 +4,12 @@
 //! выходит за полный размах.
 mod agreement;
 mod copies;
+mod crowds;
 mod folders;
 mod lateness;
 mod montages;
+mod pressure;
+mod toil;
 
 use super::*;
 use crate::{test_support::own_gpu, timeline::AudioFormat};
@@ -15,7 +18,10 @@ use sound::{
     Graph, Id, Link, Node, NodeFiles, NodeKey, Origin, Passage, Point, ProjectTime, SampleRate,
     Score, Strike,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// Насколько отсчёт видеокарты вправе отличаться от процессорного эталона: −114 дБ от полного размаха, вчетверо
 /// тише последнего бита 16-битного звука. Место импульса проверяется точно, без допуска.
@@ -104,8 +110,9 @@ pub(super) fn tone_over_entry() -> Graph {
 pub(super) fn settings() -> GraphSettings {
     let mut settings = GraphSettings::default();
     // Программная видеокарта соседствует с десятком других проверок: обычных сроков ей мало.
-    settings.live.patience = std::time::Duration::from_secs(1);
-    settings.live.start_patience = std::time::Duration::from_secs(10);
+    settings.live.patience = Duration::from_secs(1);
+    settings.live.catch_up_patience = Duration::from_secs(1);
+    settings.live.start_patience = Duration::from_secs(10);
     settings
 }
 
@@ -134,9 +141,17 @@ pub(super) fn hiss(frame: i64, channel: usize) -> f32 {
 
 pub(super) const SILENCE: fn(i64, usize) -> f32 = |_, _| 0.0;
 
+pub(super) fn listener(urgency: Urgency) -> Listener {
+    Listener {
+        urgency,
+        ..Listener::default()
+    }
+}
+
 /// Граф, которому вход дают кусками, как это делает микшер.
 pub(super) struct Bench {
     pub(super) run: GraphRun,
+    listener: Listener,
     format: AudioFormat,
     /// Следующий отсчёт входа.
     pub(super) fed: i64,
@@ -145,8 +160,10 @@ pub(super) struct Bench {
 
 impl Bench {
     pub(super) fn new(show: &TrackGraph, format: AudioFormat, urgency: Urgency) -> Self {
+        let listener = listener(urgency);
         Self {
-            run: GraphRun::new(show, format, urgency).unwrap(),
+            run: GraphRun::new(show, format, &listener).unwrap(),
+            listener,
             format,
             fed: 0,
             ready: Vec::new(),
@@ -155,16 +172,45 @@ impl Bench {
 
     /// Пускает звучание с отсчёта `start`, прогрев считается сам.
     pub(super) fn begin(&mut self, start: i64, entry: impl Fn(i64, usize) -> f32) {
+        self.listener.allowance.start(1.0);
         let from = start.saturating_sub(self.run.warm_up()).max(0);
         self.run.begin(from, start);
         self.fed = from;
         self.ready.clear();
         let unheard = (start - from) as usize;
-        self.take(unheard, 4096, entry);
+        self.gather(unheard, 4096, entry);
     }
 
-    /// Следующие `frames` отсчётов звука; вход приходит кусками по `portion`.
+    /// Следующие `frames` отсчётов звука; вход приходит кусками по `portion`. Сыгранное окупает ожидание.
     pub(super) fn take(
+        &mut self,
+        frames: usize,
+        portion: usize,
+        entry: impl Fn(i64, usize) -> f32,
+    ) -> Vec<f32> {
+        let sound = self.gather(frames, portion, entry);
+        let rate = f64::from(self.format.sample_rate);
+        let sounded = Duration::from_secs_f64(frames as f64 / rate);
+        self.listener.allowance.earn(sounded);
+        sound
+    }
+
+    /// То же, но запас ожидания пополняется по ходу, как у микшера, который просит звук небольшими кусками.
+    pub(super) fn take_as_played(
+        &mut self,
+        frames: usize,
+        entry: impl Fn(i64, usize) -> f32,
+    ) -> Vec<f32> {
+        const REQUEST: usize = 512;
+        let mut told = Vec::new();
+        while told.len() < frames * usize::from(self.format.channels) {
+            told.extend(self.take(REQUEST, 128, &entry));
+        }
+        told.truncate(frames * usize::from(self.format.channels));
+        told
+    }
+
+    fn gather(
         &mut self,
         frames: usize,
         portion: usize,
@@ -225,6 +271,13 @@ pub(super) fn loudest(sound: &[f32]) -> f32 {
     sound.iter().fold(0.0, |top, one| top.max(one.abs()))
 }
 
+/// Самый большой скачок от отсчёта к отсчёту в левом канале.
+pub(super) fn steepest(sound: &[f32]) -> f32 {
+    let left: Vec<f32> = sound.iter().step_by(2).copied().collect();
+    let steps = left.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    steps.fold(0.0, f32::max)
+}
+
 /// Весь звук посчитала видеокарта: эталон, который молча её подменил, скрыл бы её ошибку.
 #[track_caller]
 pub(super) fn assert_only_the_card(show: &TrackGraph) {
@@ -240,7 +293,7 @@ pub(super) fn assert_only_the_card(show: &TrackGraph) {
 
 #[track_caller]
 pub(super) fn assert_lawful(gpu: &Gpu) {
-    gpu.wait_idle(std::time::Duration::from_secs(20)).unwrap();
+    gpu.wait_idle(Duration::from_secs(20)).unwrap();
     assert_eq!(gpu.complaints(), Vec::<String>::new());
 }
 

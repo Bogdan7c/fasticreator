@@ -5,7 +5,7 @@
 //!
 //! Фильтры FFmpeg считает процессор, граф — видеокарта. Между ними звук каждый раз копируется, поэтому узлы,
 //! которым нужно идти без копий, складывают в один граф.
-use super::on_card::{GraphRun, Urgency};
+use super::on_card::{GraphRun, Listener, Urgency};
 use crate::{
     decode::audio::channel_layout,
     error::{EngineError, Result},
@@ -208,8 +208,8 @@ fn packed_frame(format: AudioFormat, samples: &[f32]) -> frame::Audio {
 /// Какой кусок звука нужен и чем его обработать.
 pub(super) struct Request<'a> {
     pub(super) format: AudioFormat,
-    /// Ждёт ли звука человек: от этого у графов зависит, что делать с опозданием.
-    pub(super) urgency: Urgency,
+    /// Кто ждёт звук: от этого у графов зависит, что делать с опозданием.
+    pub(super) listener: &'a Listener,
     pub(super) effects: &'a Effects<AudioEffect>,
     /// Момент проекта, от которого считаются отсчёты.
     pub(super) origin: MediaTime,
@@ -378,7 +378,7 @@ impl EffectRun {
     /// Подстраивает цепочку под место чтения и набор эффектов. Если графам нужен прогрев, `next_sample` встаёт
     /// раньше места чтения.
     fn prepare(&mut self, request: &Request<'_>) -> Result<()> {
-        let format = (request.format, request.urgency);
+        let format = (request.format, request.listener.urgency);
         let continues = self.format == Some(format) && self.next_sample == request.start;
         let effects = request.effects.at(request.moment(request.start));
         let kinds: Vec<_> = effects.iter().map(discriminant).collect();
@@ -393,9 +393,12 @@ impl EffectRun {
         self.next_sample = request.start;
         self.processed.clear();
         let already_read = take(&mut self.untouched);
+        let warm_up = self.warm_up();
+        // Память графов новая и пустая. Где она на что-то влияет, место перечитывают с прогревом, как после прыжка:
+        // иначе эхо, которое ещё звучит, оборвалось бы на полуслове.
+        let continues = continues && warm_up == 0;
         if !continues {
             // До нуля звука нет: ни у монтажа, ни у клипа.
-            let warm_up = self.warm_up();
             let from = request.start.saturating_sub(warm_up).max(0);
             self.next_sample = from.min(request.start);
         }
@@ -425,8 +428,8 @@ impl EffectRun {
             from = index + 1;
             let known = self.idle.iter().position(|run| run.plays(show));
             let run = match known.map(|at| self.idle.swap_remove(at)) {
-                Some(run) => Box::new(run.reused(show, request.format, request.urgency)?),
-                None => Box::new(GraphRun::new(show, request.format, request.urgency)?),
+                Some(run) => Box::new(run.reused(show, request.format, request.listener)?),
+                None => Box::new(GraphRun::new(show, request.format, request.listener)?),
             };
             links.push(Link::Graph { effect: index, run });
         }

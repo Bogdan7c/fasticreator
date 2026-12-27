@@ -51,19 +51,11 @@ struct MixedSound {
 }
 
 impl MixedSound {
-    fn warm_up_before(&self, at: i64, channels: usize) {
+    fn warm_up_before(&self, at: i64) {
         let from = (at - self.warm_up).max(0);
-        let Some(frames) = usize::try_from(at - from).ok().filter(|frames| *frames > 0) else {
-            return;
-        };
         let desk = &mut *self.desk.borrow_mut();
-        let mut unheard = vec![0.0; frames * channels];
-        let issues = desk
-            .mixer
-            .mix(&desk.timeline, self.format, from, &mut unheard);
+        let issues = desk.mixer.warm_up(&desk.timeline, self.format, from..at);
         desk.issues.extend(issues);
-        // Этого никто не услышит, и индикаторам показывать тут нечего.
-        desk.mixer.take_levels();
     }
 }
 
@@ -76,7 +68,7 @@ impl PlainSound for MixedSound {
         let channels = usize::from(self.format.channels.max(1));
         if self.next_sample != Some(at) {
             self.desk.borrow_mut().mixer.start_over();
-            self.warm_up_before(at, channels);
+            self.warm_up_before(at);
         }
         let desk = &mut *self.desk.borrow_mut();
         let mut start = at;
@@ -156,7 +148,10 @@ impl Soundtrack {
             },
             next_sample: None,
         };
-        self.desk.borrow_mut().measured.clear();
+        let mut desk = self.desk.borrow_mut();
+        desk.measured.clear();
+        desk.mixer.begin_playing(rate.abs());
+        drop(desk);
         self.pace = Some(Pace {
             from_sample: from.to_samples(format.sample_rate),
             samples_per_second: rate * f64::from(format.sample_rate),

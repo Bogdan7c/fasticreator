@@ -10,11 +10,14 @@ pub struct LivePace {
     /// Сколько блоков отправлено вперёд. Это запас на случай, когда видеокарта занята.
     pub blocks_ahead: u32,
     /// Сколько ждать блок с его отправки. Дольше — он опоздал, и вместо него звучит запасной путь. Столько же
-    /// опоздания подряд не могут отнять у запаса проигрывателя все вместе.
+    /// опоздания подряд не могут отнять у запаса проигрывателя все вместе, сколько бы графов ни звучало.
     pub patience: Duration,
-    /// Какую долю сыгранного звука можно потом потратить на ожидание. Остальное время — сведению.
+    /// Сколько поток звука может сразу отдать эталонам, которые догоняют опоздавшую видеокарту. Не хватило — догоняют
+    /// по мере игры, а до тех пор звучит `late`. Вместе с `patience` это меньше запаса проигрывателя.
+    pub catch_up_patience: Duration,
+    /// Какую долю сыгранного звука можно потом потратить на ожидание и на эталоны. Остальное время — сведению.
     pub waiting_share: f32,
-    /// Сколько всего ждать видеокарту на прогреве перед пуском: звука ещё нет, и ждать можно дольше.
+    /// Сколько всего тратить на графы, пока проигрыватель только запускается: звука ещё нет, и ждать можно дольше.
     pub start_patience: Duration,
     /// Через сколько после сбоя звать видеокарту снова.
     pub return_after: Duration,
@@ -29,7 +32,8 @@ pub struct FilePace {
     pub patience: Duration,
 }
 
-/// Чем заменить блок, который опоздал, если процессорного эталона у графа нет.
+/// Чем заменить блок, который не посчитал никто: видеокарта опоздала или отказала, а процессорного эталона у графа нет
+/// или он ещё не догнал.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LatePolicy {
     /// Звук плавно стихает и так же плавно возвращается.
@@ -53,7 +57,8 @@ pub struct GraphSettings {
     pub glide: Duration,
     /// За сколько сглаживается стык, когда звук переходит от видеокарты к запасному пути и обратно.
     pub seam: Duration,
-    /// Если эталону нужен прогрев длиннее, к сроку он не успеет: опоздавший блок заменяет `late`.
+    /// Сколько недавнего звука помнить, чтобы эталон и вернувшаяся видеокарта восстановили по нему своё состояние.
+    /// Графу, которому нужно больше, эталон посреди звучания не поможет: опоздавший блок заменяет `late`.
     pub longest_catch_up: Duration,
     pub late: LatePolicy,
 }
@@ -65,6 +70,7 @@ impl Default for GraphSettings {
                 block_frames: 256,
                 blocks_ahead: 3,
                 patience: Duration::from_millis(40),
+                catch_up_patience: Duration::from_millis(100),
                 waiting_share: 0.75,
                 start_patience: Duration::from_millis(500),
                 return_after: Duration::from_secs(1),
@@ -106,7 +112,9 @@ impl GraphSettings {
         live.block_frames = live.block_frames.clamp(SHORTEST_BLOCK, LONGEST_BLOCK);
         live.blocks_ahead = live.blocks_ahead.clamp(1, MOST_AHEAD);
         live.patience = live.patience.min(Duration::from_secs(1));
-        live.waiting_share = sane(live.waiting_share, usual.live.waiting_share, 0.0, 0.95);
+        live.catch_up_patience = live.catch_up_patience.min(Duration::from_secs(1));
+        // Ноль оставил бы граф без запаса до следующего пуска.
+        live.waiting_share = sane(live.waiting_share, usual.live.waiting_share, 0.01, 0.95);
         live.start_patience = live.start_patience.min(Duration::from_secs(10));
         let file = &mut self.file;
         file.block_frames = file.block_frames.clamp(SHORTEST_BLOCK, LONGEST_BLOCK);
@@ -164,12 +172,14 @@ mod tests {
         settings.live.blocks_ahead = 0;
         settings.quiet_db = f32::NAN;
         settings.live.patience = Duration::from_secs(1000);
+        settings.live.catch_up_patience = Duration::from_secs(1000);
         settings.live.waiting_share = 7.0;
         let sane = settings.within_reason();
         assert_eq!((sane.live.block_frames, sane.live.blocks_ahead), (64, 1));
         assert_eq!(sane.file.block_frames, LONGEST_BLOCK);
         assert_eq!(sane.quiet_db, -80.0);
         assert_eq!(sane.live.patience, Duration::from_secs(1));
+        assert_eq!(sane.live.catch_up_patience, Duration::from_secs(1));
         assert_eq!(sane.live.waiting_share, 0.95);
     }
 }

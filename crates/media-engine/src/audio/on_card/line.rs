@@ -149,7 +149,7 @@ impl CardLine {
         score: &PlayedScore,
         entry: &[f32],
     ) -> gpu::Result<gpu::Submission> {
-        let place = self.places.slots[slot.0].entry.start;
+        let place = self.places.slots[slot.0].entry.clone();
         if self.graph.checked().hears_entry() {
             self.write(card, place, bytemuck::cast_slice(entry))?;
         }
@@ -168,14 +168,15 @@ impl CardLine {
         work.submit()
     }
 
-    fn write(&self, card: &Card, place: u64, bytes: &[u8]) -> gpu::Result<()> {
-        match self.places.input.write(&card.gpu, place, bytes)? {
+    fn write(&self, card: &Card, place: Range<u64>, bytes: &[u8]) -> gpu::Result<()> {
+        // Дальше лежат числа соседнего прохода: лишнее слово испортило бы их молча.
+        if bytes.len() as u64 > place.end - place.start {
+            return Err(refused("кусок блока длиннее своего места"));
+        }
+        match self.places.input.write(&card.gpu, place.start, bytes)? {
             HostAccess::Done => Ok(()),
             // Свободное место видеокарта не трогает: иначе кольцо мест ведёт счёт неверно.
-            HostAccess::Busy => Err(gpu::GpuError::Failed {
-                stage: "звук",
-                reason: "место блока ещё занято".into(),
-            }),
+            HostAccess::Busy => Err(refused("место блока ещё занято")),
         }
     }
 
@@ -231,9 +232,11 @@ impl CardLine {
             .collect();
         let root = nodes.last().copied().unwrap_or_default();
         let told = self.places.told(root, block);
-        let used = pass.shader.table.write(&mut self.words, told, &numbers);
-        let table = self.places.slots[slot.0].tables[number].start;
-        self.write(card, table, bytemuck::cast_slice(&self.words[..used]))?;
+        let table = &pass.shader.table;
+        let used = table.write(&mut self.words, told, &numbers);
+        let used = used.map_err(refused)?;
+        let place = self.places.slots[slot.0].tables[number].clone();
+        self.write(card, place, bytemuck::cast_slice(&self.words[..used]))?;
         let bound = pass.shader.bindings.iter();
         let bound: Vec<&gpu::Buffer> = bound
             .map(|binding| self.places.bound(*binding, root, number, slot.0))
@@ -321,7 +324,7 @@ impl CardLine {
         work: &mut Computation,
     ) -> gpu::Result<()> {
         let words = &self.words[..sound::shader::CARRYING_WORDS];
-        let place = self.places.slots[slot.0].tables[table].start;
+        let place = self.places.slots[slot.0].tables[table].clone();
         self.write(card, place, bytemuck::cast_slice(words))?;
         let table = &self.places.parts(slot.0).tables[table];
         work.dispatch(&Dispatch {
@@ -388,10 +391,7 @@ impl CardLine {
         let bytes = bytemuck::cast_slice_mut(told);
         match self.places.output.read_into(&card.gpu, start, bytes)? {
             HostAccess::Done => Ok(()),
-            HostAccess::Busy => Err(gpu::GpuError::Failed {
-                stage: "звук",
-                reason: "готовый блок ещё занят".into(),
-            }),
+            HostAccess::Busy => Err(refused("готовый блок ещё занят")),
         }
     }
 
@@ -450,6 +450,14 @@ impl CardLine {
             route
         });
         passes.collect()
+    }
+}
+
+/// Блок не ушёл видеокарте или не вернулся, потому что счёт мест разошёлся: продолжать на нём нельзя.
+fn refused(reason: impl ToString) -> gpu::GpuError {
+    gpu::GpuError::Failed {
+        stage: "звук",
+        reason: reason.to_string(),
     }
 }
 

@@ -326,9 +326,9 @@ fn main() {
     );
     println!(
         "| Считает | Голосов | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | Опоздало блоков | \
-         Подхватил процессор | Шейдеры на блок, мс |"
+         Подхватил процессор | Не посчитал никто | Шейдеры на блок, мс |"
     );
-    println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for engine in [Engine::Processor, Engine::Card] {
         for voices in VOICES {
             for load in [Load::Nothing, Load::PictureAndNetwork] {
@@ -352,7 +352,7 @@ fn main() {
                     Engine::Card => told.report.reference_blocks,
                 };
                 println!(
-                    "| {name} | {voices} | {} | {:.3} | {:.3} | {:.3} | {:.3} | {} из {requests} | {} | {covered} | {} |",
+                    "| {name} | {voices} | {} | {:.3} | {:.3} | {:.3} | {:.3} | {} из {requests} | {} | {covered} | {} | {} |",
                     load.told(),
                     at(50),
                     at(95),
@@ -360,6 +360,7 @@ fn main() {
                     at(100),
                     slow.count(),
                     told.report.late_blocks,
+                    told.report.missed_blocks,
                     told.card
                         .map_or("—".into(), |time| format!("{:.3}", milliseconds(time))),
                 );

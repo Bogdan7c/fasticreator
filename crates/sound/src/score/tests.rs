@@ -203,6 +203,43 @@ fn a_strike_sounds_once_wherever_blocks_meet() {
     assert_eq!(hits(&score, 256, 128), []);
 }
 
+/// Толпа на одном отсчёте: слышны последние, сколько узел объявил. Остальных нет вовсе, а те, что звучали раньше,
+/// вытеснены точно так же, как если бы их вытесняли по одному.
+#[test]
+fn a_crowd_on_one_sample_leaves_only_the_audible() {
+    let node = |reach: &str, most: usize| {
+        let files = built_in_node(id("impulses")).unwrap().files().clone();
+        let description = files.description.replace("frames = 1", reach);
+        let description = description.replace("most = 16", &format!("most = {most}"));
+        let files = crate::node::NodeFiles::new(&description, &files.shader);
+        crate::node::Node::from_files(files).unwrap()
+    };
+    let graph = Graph {
+        nodes: vec![(KEY, node("frames = 1000", 3))],
+        links: vec![],
+        exit: KEY,
+    };
+    let crowd = (0..500).map(|number| strike(number, 100, number as f32));
+    let list = [strike(900, 50, 0.5)].into_iter().chain(crowd);
+    let score = Score::default().with_strikes(KEY, list.collect());
+    let score = PlayedScore::new(&graph.check().unwrap(), &score, rate(), 1e-3);
+    let mut heard = Vec::new();
+    score.hits(0, 0, 256, &mut heard);
+    let heard: Vec<_> = heard
+        .iter()
+        .map(|hit| (hit.offset, hit.until, hit.strength))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (50, 100, 0.5),
+            (100, 1100, 497.0),
+            (100, 1100, 498.0),
+            (100, 1100, 499.0)
+        ]
+    );
+}
+
 #[test]
 fn coinciding_strikes_keep_their_order_and_a_repeated_number_is_one_strike() {
     let list = vec![

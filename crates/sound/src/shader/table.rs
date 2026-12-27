@@ -5,8 +5,9 @@
 use crate::{
     node::Node,
     orders::{Cursor, Orders},
-    score::Segment,
+    score::{CHANGES_AT_ONCE, Segment, hits_at_once},
 };
+use thiserror::Error;
 
 // Шапка прохода.
 pub(super) const FRAMES: u32 = 0;
@@ -89,6 +90,15 @@ pub struct Told {
     pub strides: [usize; 2],
 }
 
+/// Числа блока не помещаются в место, отведённое таблице. Длину такого блока не проверили
+/// [`PlayedScore::fitting_block`](crate::PlayedScore::fitting_block).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("the block needs {needed} words of numbers, there is room for {room}")]
+pub struct TableOverflow {
+    pub needed: usize,
+    pub room: usize,
+}
+
 /// Числа одного узла для таблицы.
 #[derive(Clone, Copy)]
 pub struct NodeNumbers<'a> {
@@ -126,22 +136,31 @@ impl Table {
     /// [`PlayedScore::fitting_block`](crate::PlayedScore::fitting_block).
     pub fn words(&self, frames: u32) -> usize {
         let growing = self.nodes.iter().map(|node| {
-            let fresh = crate::score::CHANGES_AT_ONCE.min(frames);
-            let segments = node.knobs * fresh * SEGMENT_WORDS;
+            let segments = node.knobs * CHANGES_AT_ONCE.min(frames) * SEGMENT_WORDS;
             let hits = match node.most_hits {
                 0 => 0,
-                most => (most + fresh) * HIT_WORDS,
+                most => hits_at_once(most) * HIT_WORDS,
             };
             (segments + hits) as usize
         });
         self.fixed as usize + growing.sum::<usize>()
     }
 
-    /// Пишет таблицу в начало `words` и отвечает, сколько слов заняла.
-    pub fn write(&self, words: &mut [u32], told: Told, numbers: &[NodeNumbers<'_>]) -> usize {
+    /// Пишет таблицу в начало `words` и отвечает, сколько слов заняла. Когда места мало, не пишет ничего.
+    pub fn write(
+        &self,
+        words: &mut [u32],
+        told: Told,
+        numbers: &[NodeNumbers<'_>],
+    ) -> Result<usize, TableOverflow> {
         let Some(first) = numbers.first() else {
-            return 0;
+            return Ok(0);
         };
+        let needed = self.fixed as usize + numbers.iter().map(growing_words).sum::<usize>();
+        if needed > words.len() {
+            let room = words.len();
+            return Err(TableOverflow { needed, room });
+        }
         let orders = first.orders;
         let header = header([orders.frames, orders.channels, orders.hertz], told);
         words[..header.len()].copy_from_slice(&header);
@@ -152,8 +171,14 @@ impl Table {
         for (table, numbers) in self.nodes.iter().zip(numbers) {
             rest.node(table, numbers);
         }
-        rest.next
+        Ok(rest.next)
     }
+}
+
+/// Сколько слов займут кривые и удары узла в этом блоке.
+fn growing_words(numbers: &NodeNumbers<'_>) -> usize {
+    let orders = numbers.orders;
+    orders.segments.len() * SEGMENT_WORDS as usize + orders.hits.len() * HIT_WORDS as usize
 }
 
 fn header([frames, channels, hertz]: [u32; 3], told: Told) -> [u32; HEADER as usize] {
@@ -251,4 +276,105 @@ pub fn write_carrying(words: &mut [u32], block: &crate::Block, from: Cursor, tol
     words[..header.len()].copy_from_slice(&header);
     let at = header.len();
     words[at..at + 2].copy_from_slice(&[from.place, from.length]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Block, Course, Direction, Generation, Graph, Id, Layout, NodeKey, PlayedScore, Point,
+        SampleRate, Score, Strike, TimedStep, Timing, TimingRequest, built_in_node,
+        shader::PassShader,
+    };
+
+    const KEY: NodeKey = NodeKey(1);
+    const WANTED: u32 = 4096;
+
+    /// Удары и точки ручки на первых тысячах отсчётов: на каждом отсчёте столько ударов.
+    fn crowded(strikes_a_frame: u64) -> Score {
+        let rate = SampleRate::new(48_000).unwrap();
+        let strikes = (0..strikes_a_frame * 3000).map(|number| Strike {
+            id: number,
+            at: rate.start_of((number / strikes_a_frame) as i64),
+            strength: 1.0,
+        });
+        let points = (0..3000).map(|frame| Point {
+            at: rate.start_of(frame),
+            value: (frame % 100) as f32,
+            course: Course::Line,
+        });
+        Score::default()
+            .with_strikes(KEY, strikes.collect())
+            .with_curve(KEY, Id::new("level").unwrap(), points.collect())
+    }
+
+    /// Какой бы частой ни была партитура, числа блока, длину которого проверили, помещаются в своё место. Числа
+    /// блока, который не проверяли, туда не пишутся вовсе.
+    #[test]
+    fn a_checked_block_always_fits_and_an_unchecked_one_writes_nothing() {
+        let graph = Graph {
+            nodes: vec![(
+                KEY,
+                built_in_node(Id::new("impulses").unwrap()).unwrap().clone(),
+            )],
+            links: vec![],
+            exit: KEY,
+        };
+        let checked = graph.check().unwrap();
+        let rate = SampleRate::new(48_000).unwrap();
+        for strikes_a_frame in [1, 3, 16, 50] {
+            let score = PlayedScore::new(&checked, &crowded(strikes_a_frame), rate, 1e-4);
+            let request = TimingRequest {
+                rate,
+                channels: 2,
+                shortest_block: 64,
+                quiet: 1e-4,
+                peaks: &|key, knob| score.peak(key, knob),
+            };
+            let timing = Timing::measure(&checked, &request).unwrap();
+            let table = PassShader::assemble(&checked, &[0]).unwrap().table;
+            let write = |first_frame, frames, words: &mut [u32]| {
+                let block = Block {
+                    first_frame,
+                    frames,
+                    rate,
+                    layout: Layout::interleaved(2),
+                    direction: Direction::Forward,
+                    generation: Generation::default(),
+                };
+                let node = TimedStep {
+                    place: 0,
+                    step: &checked.steps()[0],
+                    timing: &timing.steps[0],
+                };
+                let mut orders = Orders::default();
+                orders.collect(node, &block, &score);
+                let told = Told {
+                    cursor: Cursor::default(),
+                    strides: [2, 1],
+                };
+                let numbers = NodeNumbers {
+                    orders: &orders,
+                    inputs: &[],
+                    memories: &[],
+                };
+                table.write(words, told, &[numbers])
+            };
+            let room = table.words(WANTED);
+            let mut first = 0;
+            while first < 3000 {
+                let frames = score.fitting_block(&timing, first, WANTED);
+                let used = write(first, frames, &mut vec![0; room]);
+                assert!(
+                    used.is_ok_and(|used| used <= room),
+                    "{used:?}, отсчёт {first}"
+                );
+                first += i64::from(frames);
+            }
+            let mut words = vec![7; room];
+            let refusal = write(0, WANTED, &mut words);
+            assert!(matches!(refusal, Err(TableOverflow { .. })), "{refusal:?}");
+            assert!(words.iter().all(|word| *word == 7));
+        }
+    }
 }

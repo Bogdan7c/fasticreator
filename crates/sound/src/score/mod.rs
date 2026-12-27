@@ -9,6 +9,7 @@ mod played;
 mod tests;
 mod track;
 
+pub(crate) use played::hits_at_once;
 pub use played::{Hit, PlayedScore, ScoreError};
 pub(crate) use track::CHANGES_AT_ONCE;
 pub use track::Segment;

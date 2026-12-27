@@ -4,30 +4,20 @@
 //! нет. Опоздавший блок считает процессорный эталон с того же состояния. Эталона нет — действует политика из
 //! настроек. Для файла сроков нет: там любой пропуск — ошибка.
 use super::{
-    allowance::Stage,
-    card::{CardSide, Sending},
+    card::{CardSide, Offer, Sending},
     failure::{FaultReason, GraphFailure, NodeFault},
     history::History,
     line::{CardLine, PassRoute},
+    listener::{Listener, Urgency},
     outlet::{Outlet, Told, Voice},
     places::sample_rate,
     settings::{GraphSettings, LatePolicy, SHORTEST_BLOCK, frames_of},
-    standby::Standby,
+    standby::{Deadline, Standby},
     workshop::TrackGraph,
 };
 use crate::timeline::AudioFormat;
 use sound::{Block, Direction, Generation, Lasting, Layout, PlayedScore, Timing, TimingRequest};
-use std::{collections::VecDeque, time::Duration};
-
-/// Кто ждёт звук.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Urgency {
-    /// Файл: важен каждый отсчёт, а срока нет.
-    #[default]
-    File,
-    /// Человек: звук нужен к сроку.
-    Live,
-}
+use std::{collections::VecDeque, time::Instant};
 
 /// Блок, ответа на который ещё не забрали.
 struct Pending {
@@ -39,7 +29,7 @@ struct Pending {
 pub(in crate::audio) struct GraphRun {
     show: TrackGraph,
     format: AudioFormat,
-    urgency: Urgency,
+    listener: Listener,
     /// Партитура, которая звучит: после правки в ней и старое прошлое, и новое будущее.
     score: PlayedScore,
     timing: Timing,
@@ -53,8 +43,6 @@ pub(in crate::audio) struct GraphRun {
     fed: i64,
     /// Длина следующего блока.
     next_frames: u32,
-    /// До этого отсчёта идёт прогрев: его никто не услышит.
-    heard_from: i64,
     pending: VecDeque<Pending>,
     generation: Generation,
     /// Сколько отсчётов подряд на входе тишина.
@@ -64,7 +52,7 @@ pub(in crate::audio) struct GraphRun {
     /// Новая версия графа не завелась: играет прежняя, а причину ещё не назвали.
     refused: Option<TrackGraph>,
     complaint: Option<GraphFailure>,
-    /// О потере видеокарты уже сказано.
+    /// О потере видеокарты или поломке узла уже сказано.
     has_complained: bool,
 }
 
@@ -143,12 +131,14 @@ struct CatchUp {
 }
 
 impl GraphRun {
-    /// Занимает всю память графа: дальше блоки её не просят.
+    /// Занимает всю память графа: дальше блоки её не просят. Видеокарта отказала — человек всё равно услышит то, что
+    /// велят настройки: эталон или объявленную политику. Файлу такая замена не годится.
     pub(in crate::audio) fn new(
         show: &TrackGraph,
         format: AudioFormat,
-        urgency: Urgency,
+        listener: &Listener,
     ) -> Result<Self, GraphFailure> {
+        let urgency = listener.urgency;
         let graph = show.graph();
         let settings = graph.settings();
         let score = played(show, format);
@@ -157,6 +147,7 @@ impl GraphRun {
         let catch_up = catch_up_of(&timing, settings, urgency, format.sample_rate);
         let standby = || Standby::new(graph, &timing, channels, catch_up.frames);
         let card = CardSide::open(graph, &timing, channels, catch_up.frames);
+        let mut complaint = None;
         let (card, standby) = match (card, urgency) {
             (Some(Ok(card)), Urgency::File) => (Some(card), None),
             (Some(Err(failure)), Urgency::File) => return Err(failure),
@@ -164,13 +155,11 @@ impl GraphRun {
             (Some(Ok(card)), Urgency::Live) => {
                 (Some(card), catch_up.is_exact.then(standby).flatten())
             }
-            (Some(Err(failure)), Urgency::Live) => match standby() {
-                Some(standby) => {
-                    graph.meter().card_failed();
-                    (None, Some(standby))
-                }
-                None => return Err(failure),
-            },
+            (Some(Err(failure)), Urgency::Live) => {
+                graph.meter().card_failed();
+                complaint = Some(failure);
+                (None, standby())
+            }
             // Без видеокарты граф готовят, только когда эталон есть у каждого узла.
             (None, _) => (None, standby()),
         };
@@ -187,7 +176,7 @@ impl GraphRun {
         Ok(Self {
             show: show.clone(),
             format,
-            urgency,
+            listener: listener.clone(),
             score,
             timing,
             card,
@@ -197,15 +186,14 @@ impl GraphRun {
             entry: Vec::with_capacity(2 * longest * channels),
             fed: 0,
             next_frames: 0,
-            heard_from: 0,
             pending: VecDeque::with_capacity(ahead + 1),
             generation: Generation::default(),
             silent_for: 0,
             told: Vec::with_capacity(longest * channels),
             outlet: Outlet::new(channels),
             refused: None,
-            complaint: None,
-            has_complained: false,
+            has_complained: complaint.is_some(),
+            complaint,
         })
     }
 
@@ -219,9 +207,11 @@ impl GraphRun {
         mut self,
         show: &TrackGraph,
         format: AudioFormat,
-        urgency: Urgency,
+        listener: &Listener,
     ) -> Result<Self, GraphFailure> {
-        if self.plays(show) && self.format == format && self.urgency == urgency {
+        let is_same_listener = self.listener.urgency == listener.urgency;
+        if self.plays(show) && self.format == format && is_same_listener {
+            self.listener = listener.clone();
             if self.show == *show {
                 return Ok(self);
             }
@@ -232,13 +222,13 @@ impl GraphRun {
                 return Ok(self);
             }
         }
-        Self::new(show, format, urgency)
+        Self::new(show, format, listener)
     }
 
     /// Хватит ли занятой памяти, если у графа станет такое время.
     fn has_room_for(&self, timing: &Timing) -> bool {
         let rate = self.format.sample_rate;
-        let catch_up = catch_up_of(timing, &self.settings(), self.urgency, rate);
+        let catch_up = catch_up_of(timing, &self.settings(), self.listener.urgency, rate);
         timing.steps == self.timing.steps
             && timing.longest_block == self.timing.longest_block
             && catch_up.frames <= self.remembers
@@ -256,7 +246,7 @@ impl GraphRun {
     /// Сколько отсчётов входа прочитать до места пуска, чтобы граф звучал как после сплошной игры.
     pub(in crate::audio) fn warm_up(&self) -> i64 {
         let rate = self.format.sample_rate;
-        catch_up_of(&self.timing, &self.settings(), self.urgency, rate).before_start
+        catch_up_of(&self.timing, &self.settings(), self.listener.urgency, rate).before_start
     }
 
     /// На сколько отсчётов граф читает вход вперёд своего ответа.
@@ -275,10 +265,9 @@ impl GraphRun {
         self.score = played(&self.show, self.format);
         self.entry.clear();
         self.fed = from;
-        self.heard_from = heard_from;
         self.history.start_over(from);
         self.silent_for = 0;
-        self.outlet.start_over(from);
+        self.outlet.start_over(from, heard_from);
         if let Some(standby) = &mut self.standby {
             standby.start_over();
         }
@@ -307,9 +296,17 @@ impl GraphRun {
         if self.show == *show || self.refused.as_ref() == Some(show) {
             return Ok(());
         }
-        if self.plays(show) {
+        // Не-число из памяти сломанного узла уходит только вместе с ней: с новыми ручками он начинает заново.
+        let is_broken = self.card.as_ref().is_some_and(CardSide::is_node_broken);
+        if self.plays(show) && !is_broken {
             let score = played(show, self.format);
-            let timing = measure(show, &score, self.format)?;
+            let timing = match measure(show, &score, self.format) {
+                Ok(timing) => timing,
+                Err(failure) => {
+                    self.refuse(show, failure);
+                    return Ok(());
+                }
+            };
             if self.has_room_for(&timing) {
                 let glide = frames_of(self.settings().glide, self.format.sample_rate);
                 let kept_from = self.history.places().start - i64::from(timing.latency);
@@ -323,16 +320,28 @@ impl GraphRun {
         self.replace(show, ready)
     }
 
+    /// Новая версия не завелась: дальше звучит прежняя.
+    fn refuse(&mut self, show: &TrackGraph, failure: GraphFailure) {
+        self.refused = Some(show.clone());
+        self.complaint = Some(failure);
+    }
+
     /// Меняет план посреди звучания. Новый прогревается на том, что помнит старый, и подхватывает звук на границе
     /// блока.
     fn replace(&mut self, show: &TrackGraph, ready: &mut Vec<f32>) -> Result<(), GraphFailure> {
-        let mut next = match Self::new(show, self.format, self.urgency) {
-            Ok(next) => next,
-            Err(failure) => {
-                self.refused = Some(show.clone());
-                self.complaint = Some(failure);
+        let mut next = match Self::new(show, self.format, &self.listener) {
+            // Версия, которую некому считать, хуже прежней: та ещё звучит.
+            Err(failure)
+            | Ok(Self {
+                card: None,
+                standby: None,
+                complaint: Some(failure),
+                ..
+            }) => {
+                self.refuse(show, failure);
                 return Ok(());
             }
+            Ok(next) => next,
         };
         self.throw_away();
         let known = self.history.places();
@@ -357,7 +366,7 @@ impl GraphRun {
         ready: &mut Vec<f32>,
     ) -> Result<(), GraphFailure> {
         self.entry.extend_from_slice(sound);
-        let ahead = match self.urgency {
+        let ahead = match self.listener.urgency {
             Urgency::File => self.settings().file.blocks_ahead,
             Urgency::Live => self.settings().live.blocks_ahead,
         };
@@ -374,9 +383,9 @@ impl GraphRun {
     fn plan_next(&mut self) {
         let settings = self.settings();
         let large = settings.file.block_frames;
-        let is_unheard = self.fed + i64::from(large) <= self.heard_from;
-        let wanted = match self.urgency {
-            Urgency::Live if !is_unheard => settings.live.block_frames,
+        let is_warm_up = !self.outlet.is_heard_before(self.fed + i64::from(large));
+        let wanted = match self.listener.urgency {
+            Urgency::Live if !is_warm_up => settings.live.block_frames,
             _ => large,
         };
         let wanted = wanted.min(self.timing.longest_block);
@@ -425,7 +434,7 @@ impl GraphRun {
             .timing
             .tail
             .plus(Lasting::Frames(u64::from(self.timing.latency)));
-        self.urgency == Urgency::Live
+        self.listener.urgency == Urgency::Live
             && self.show.graph().checked().sleeps_on_silence()
             && rests_after
                 .frames()
@@ -443,26 +452,24 @@ impl GraphRun {
     }
 
     fn send_to_card(&mut self, block: &Block) -> Result<Sending, GraphFailure> {
-        let stage = self.stage();
+        let is_warm_up = !self.outlet.is_heard(block, self.timing.latency);
         let Some(card) = &mut self.card else {
             return Ok(Sending::Nowhere);
         };
         let entry = &self.entry[..block.samples()];
-        match self.urgency {
+        match self.listener.urgency {
             Urgency::File => card.send_for_file(block, &self.score, entry),
             Urgency::Live => {
-                let is_unheard = !self.pending.iter().any(|pending| pending.sending.is_sent());
-                let may_return = is_unheard.then_some(&self.history);
-                Ok(card.send_live(block, &self.score, entry, stage, may_return))
+                let is_idle = !self.pending.iter().any(|pending| pending.sending.is_sent());
+                let offer = Offer {
+                    block,
+                    score: &self.score,
+                    entry,
+                    is_warm_up,
+                    history: is_idle.then_some(&self.history),
+                };
+                Ok(card.send_live(offer, &self.listener.allowance))
             }
-        }
-    }
-
-    fn stage(&self) -> Stage {
-        if self.outlet.is_sounding() {
-            Stage::Playing
-        } else {
-            Stage::Starting
         }
     }
 
@@ -482,79 +489,118 @@ impl GraphRun {
         };
         let sample_rate = self.format.sample_rate;
         let seam = frames_of(self.show.graph().settings().seam, sample_rate);
-        let sounded = self.outlet.deliver(told, self.timing.latency, seam, ready);
-        if let Some(card) = &mut self.card {
-            let seconds = f64::from(sounded) / f64::from(sample_rate);
-            card.sounded(Duration::from_secs_f64(seconds));
-        }
+        self.outlet.deliver(told, self.timing.latency, seam, ready);
         Ok(())
     }
 
     /// Кладёт ответ блока в `told`, а в `before` — отсчёт того же источника прямо перед блоком, если он известен.
     fn hear(&mut self, pending: &Pending, before: &mut Vec<f32>) -> Result<Voice, GraphFailure> {
         let block = &pending.block;
-        let (graph, channels) = (self.show.graph().clone(), self.channels());
-        let stage = self.stage();
         if pending.is_asleep {
-            self.told.clear();
-            self.told.resize(block.samples(), 0.0);
-            before.resize(channels, 0.0);
+            self.keep_silent(block, before);
             return Ok(Voice::Asleep);
         }
-        if let Some(card) = &mut self.card {
-            before.resize(channels, 0.0);
-            let is_heard = match self.urgency {
-                Urgency::File => {
-                    card.take_for_file(block, pending.sending, &mut self.told)?;
-                    true
-                }
-                Urgency::Live => {
-                    card.take_live(block, pending.sending, stage, &mut self.told, before)
-                }
-            };
-            if is_heard && self.told.iter().all(|sample| sample.is_finite()) {
-                return Ok(Voice::Card(block.generation));
-            }
-            if is_heard {
-                // Не-число останется в памяти графа навсегда: видеокарту с этим узлом больше не зовём.
-                card.give_up_for_good(GraphFailure::Node(NodeFault {
-                    node: graph.checked().steps()[graph.checked().exit()].node.id(),
-                    reason: FaultReason::NotANumber("while playing".into()),
-                }));
-                before.clear();
-            }
-            if let Some(failure) = card.failure() {
-                // Видеокарты больше не будет. Подменить её некому — пусть об этом узнает владелец звука.
-                if self.urgency == Urgency::File || self.standby.is_none() {
-                    return Err(failure.clone());
-                }
-                if !std::mem::replace(&mut self.has_complained, true) {
-                    self.complaint = Some(failure.clone());
-                }
-            }
+        if self.hear_card(pending, before)? {
+            return Ok(Voice::Card(block.generation));
         }
-        if let Some(standby) = &mut self.standby {
-            standby.answer(block, &self.score, &self.history, &mut self.told);
-            before.clear();
-            before.extend_from_slice(standby.before());
-            standby.keep_last(&self.told);
-            graph.meter().reference_answered(block);
+        let is_live = self.listener.urgency == Urgency::Live;
+        if is_live && !self.outlet.is_heard(block, self.timing.latency) {
+            // Прогрев эталон сделает сам, когда понадобится, и только нужный.
+            self.keep_silent(block, before);
+            return Ok(Voice::Skipped);
+        }
+        if self.hear_reference(block, before) {
             return Ok(Voice::Reference(block.generation));
         }
         self.follow_policy(block, before);
-        graph.meter().nobody_answered(block);
+        self.show.graph().meter().nobody_answered(block);
         Ok(Voice::Policy)
     }
 
-    /// Ни видеокарты, ни эталона: звучит объявленное в настройках, а не прошлый блок.
-    fn follow_policy(&mut self, block: &Block, before: &mut Vec<f32>) {
-        let channels = self.channels();
-        match self.settings().late {
-            LatePolicy::Silence => {
-                self.told.clear();
-                self.told.resize(block.samples(), 0.0);
-                before.resize(channels, 0.0);
+    fn keep_silent(&mut self, block: &Block, before: &mut Vec<f32>) {
+        self.told.clear();
+        self.told.resize(block.samples(), 0.0);
+        before.clear();
+        before.resize(self.channels(), 0.0);
+    }
+
+    /// Забирает блок у видеокарты. Отвечает, получен ли он. Отказ для файла — ошибка, а для живого звука — повод
+    /// больше её не звать и один раз назвать причину.
+    fn hear_card(
+        &mut self,
+        pending: &Pending,
+        before: &mut Vec<f32>,
+    ) -> Result<bool, GraphFailure> {
+        let (block, channels) = (&pending.block, self.channels());
+        let Some(card) = &mut self.card else {
+            return Ok(false);
+        };
+        before.resize(channels, 0.0);
+        let is_heard = match self.listener.urgency {
+            Urgency::File => {
+                card.take_for_file(block, pending.sending, &mut self.told)?;
+                true
             }
+            Urgency::Live => {
+                let allowance = &self.listener.allowance;
+                card.take_live(block, pending.sending, allowance, &mut self.told, before)
+            }
+        };
+        if is_heard && self.told.iter().all(|sample| sample.is_finite()) {
+            return Ok(true);
+        }
+        if is_heard {
+            // Не-число останется в памяти графа, пока её не очистят: до тех пор видеокарту с ним не зовём.
+            let checked = self.show.graph().checked();
+            card.give_up_for_good(GraphFailure::Node(NodeFault {
+                node: checked.steps()[checked.exit()].node.id(),
+                reason: FaultReason::NotANumber("while playing".into()),
+            }));
+        }
+        before.clear();
+        if let Some(failure) = card.failure() {
+            if self.listener.urgency == Urgency::File {
+                return Err(failure.clone());
+            }
+            if !std::mem::replace(&mut self.has_complained, true) {
+                self.complaint = Some(failure.clone());
+            }
+        }
+        Ok(false)
+    }
+
+    /// Считает блок эталоном. Отвечает, вышло ли: у графа его может не быть, а у того, что есть, — не хватить времени.
+    fn hear_reference(&mut self, block: &Block, before: &mut Vec<f32>) -> bool {
+        let Some(standby) = &mut self.standby else {
+            return false;
+        };
+        let graph = self.show.graph();
+        let deadline = match self.listener.urgency {
+            Urgency::File => Deadline::None,
+            Urgency::Live => Deadline::Stock {
+                allowance: &self.listener.allowance,
+                pace: &graph.settings().live,
+            },
+        };
+        let began = Instant::now();
+        let is_done = standby.answer(block, &self.score, &self.history, &mut self.told, deadline);
+        if self.listener.urgency == Urgency::Live {
+            graph.meter().reference_took(began.elapsed());
+        }
+        if !is_done {
+            return false;
+        }
+        before.clear();
+        before.extend_from_slice(standby.before());
+        standby.keep_last(&self.told);
+        graph.meter().reference_answered(block);
+        true
+    }
+
+    /// Ни видеокарта, ни эталон блока не посчитали: звучит объявленное в настройках, а не прошлый блок.
+    fn follow_policy(&mut self, block: &Block, before: &mut Vec<f32>) {
+        match self.settings().late {
+            LatePolicy::Silence => self.keep_silent(block, before),
             LatePolicy::Unprocessed => {
                 let first = block.first_frame - i64::from(self.timing.latency);
                 let end = first + i64::from(block.frames);

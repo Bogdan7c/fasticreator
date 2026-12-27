@@ -14,7 +14,8 @@ use property::Id;
 use std::collections::HashSet;
 use thiserror::Error;
 
-/// Удар внутри блока. Удары идут по порядку: место в списке и есть их порядок, если отсчёт совпал.
+/// Удар внутри блока. Удары идут по порядку: место в списке и есть их порядок, если отсчёт совпал. Тех, что
+/// вытеснены на своём же отсчёте, здесь нет: их не слышно, и узнавать об этом узлу не нужно.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     /// Отсчёт удара от начала блока; меньше нуля — удар был раньше и ещё звучит.
@@ -81,6 +82,7 @@ struct Part {
     knobs: Vec<Id>,
     /// Кривая каждой ручки по порядку ручек узла.
     tracks: Vec<Track>,
+    /// Только те, что слышны хотя бы один отсчёт. На одном отсчёте их начинается не больше `most`.
     hits: Vec<Struck>,
     /// Сколько отсчётов слышен удар; `None` — всегда.
     reach: Option<i64>,
@@ -159,12 +161,8 @@ impl PlayedScore {
     }
 
     pub(crate) fn hits(&self, step: usize, first: i64, frames: u32, hits: &mut Vec<Hit>) {
-        let part = &self.parts[step];
-        let end = first + i64::from(frames);
-        let begun = &part.hits[..part.hits.partition_point(|hit| hit.frame < end)];
-        // Удары кончаются в том же порядке, в каком начались.
-        let sounding = &begun[begun.partition_point(|hit| hit.until <= first)..];
-        hits.extend(sounding.iter().map(|hit| Hit {
+        let sounding = self.parts[step].sounding(first, frames).iter();
+        hits.extend(sounding.map(|hit| Hit {
             offset: near(hit.frame - first),
             until: near(hit.until.saturating_sub(first)),
             seed: seed_of(hit.id),
@@ -176,16 +174,13 @@ impl PlayedScore {
     /// На звук деление не влияет.
     pub fn fitting_block(&self, timing: &Timing, first: i64, wanted: u32) -> u32 {
         let fits = |frames: u32| {
-            let parts = self.parts.iter().zip(&timing.steps);
-            let mut parts = parts.map(|(part, step)| {
-                let first = first - i64::from(step.shift);
-                part.changes(first, frames)
-            });
-            parts.all(|changes| changes <= CHANGES_AT_ONCE as usize)
+            let mut parts = self.parts.iter().zip(&timing.steps);
+            parts.all(|(part, step)| part.fits(first - i64::from(step.shift), frames))
         };
         let mut frames = wanted;
-        while frames > CHANGES_AT_ONCE && !fits(frames) {
-            frames = (frames / 2).max(CHANGES_AT_ONCE);
+        // Один отсчёт помещается всегда: разом звучит не больше ударов, чем узел объявил.
+        while frames > 1 && !fits(frames) {
+            frames /= 2;
         }
         frames
     }
@@ -233,13 +228,19 @@ impl PlayedScore {
 }
 
 impl Part {
-    /// Больше всего перемен, которые приходятся на одну ручку или на удары.
-    fn changes(&self, first: i64, frames: u32) -> usize {
+    /// Удары, которые слышны на отсчётах `first..first + frames`.
+    fn sounding(&self, first: i64, frames: u32) -> &[Struck] {
         let end = first + i64::from(frames);
-        let before = self.hits.partition_point(|hit| hit.frame < first);
-        let struck = self.hits.partition_point(|hit| hit.frame < end) - before;
-        let curves = self.tracks.iter().map(|track| track.changes(first, frames));
-        curves.max().unwrap_or(0).max(struck)
+        let begun = &self.hits[..self.hits.partition_point(|hit| hit.frame < end)];
+        // Удары кончаются в том же порядке, в каком начались.
+        &begun[begun.partition_point(|hit| hit.until <= first)..]
+    }
+
+    /// Помещаются ли числа этих отсчётов в таблицу шейдера.
+    fn fits(&self, first: i64, frames: u32) -> bool {
+        let mut curves = self.tracks.iter();
+        curves.all(|track| track.changes(first, frames) <= CHANGES_AT_ONCE as usize)
+            && self.sounding(first, frames).len() <= hits_at_once(self.most as u32) as usize
     }
 
     fn peak(&self, knob: Id) -> f32 {
@@ -269,7 +270,8 @@ impl Part {
         self.end_hits();
     }
 
-    /// Решает, когда каждый удар замолкает: сам или вытесненный новыми. От нарезки на блоки это не зависит.
+    /// Решает, когда каждый удар замолкает: сам или вытесненный новыми. От нарезки на блоки это не зависит. Кто
+    /// вытеснен на своём же отсчёте, пропадает совсем: остальных это не меняет.
     fn end_hits(&mut self) {
         for index in 0..self.hits.len() {
             let displaced = self.hits.get(index + self.most).map(|newer| newer.frame);
@@ -278,7 +280,13 @@ impl Part {
             let ends = displaced.into_iter().chain(faded);
             self.hits[index].until = ends.min().unwrap_or(i64::MAX);
         }
+        self.hits.retain(|hit| hit.until > hit.frame);
     }
+}
+
+/// Сколько ударов помещается в таблицу блока, если разом их звучит не больше `most`.
+pub(crate) const fn hits_at_once(most: u32) -> u32 {
+    most + CHANGES_AT_ONCE
 }
 
 /// Место удара рядом с блоком. Кто звучит дольше, чем помещается в 32 бита, звучит и до конца блока.

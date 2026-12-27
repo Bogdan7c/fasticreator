@@ -1,76 +1,8 @@
 //! Видеокарта занята, пропала или отвечает не вовремя, а человек слушает. Звук не ждёт, не повторяется и не рвётся.
-use super::*;
-use gpu::{Buffer, ComputePipeline, ComputeSpec, Dispatch, Purpose};
+use super::{toil::Toil, *};
+use gpu::Purpose;
 use sound::Course;
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
-};
-
-/// Чужая долгая работа в очереди звука: за ней стоят все блоки, отправленные позже.
-struct Toil {
-    pipeline: ComputePipeline,
-    numbers: Buffer,
-    /// Сколько оборотов видеокарта делает за миллисекунду.
-    rounds_a_millisecond: f64,
-}
-
-const NUMBERS: u32 = 1024;
-const TOIL: &str = "
-@group(0) @binding(0) var<storage, read_write> numbers: array<u32>;
-@group(0) @binding(1) var<storage, read> rounds: array<u32>;
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-    var number = numbers[id.x] + id.x;
-    for (var round = 0u; round < rounds[0]; round++) { number = number * 1664525u + 1013904223u; }
-    numbers[id.x] = number;
-}";
-
-impl Toil {
-    fn new(gpu: &Gpu) -> Self {
-        let spec = ComputeSpec {
-            label: "toil",
-            wgsl: TOIL,
-            entry: "main",
-        };
-        let mut toil = Self {
-            pipeline: gpu.create_compute_pipeline(&spec).unwrap(),
-            numbers: gpu
-                .create_storage(Purpose::Tensor, u64::from(NUMBERS) * 4)
-                .unwrap(),
-            rounds_a_millisecond: 1.0,
-        };
-        const TRIAL: f64 = 2_000_000.0;
-        let began = Instant::now();
-        let sent = toil.send(gpu, TRIAL);
-        gpu.wait(sent, Duration::from_secs(20)).unwrap();
-        toil.rounds_a_millisecond = TRIAL / (began.elapsed().as_secs_f64() * 1000.0);
-        toil
-    }
-
-    fn send(&self, gpu: &Gpu, rounds: f64) -> gpu::Submission {
-        let count = gpu.create_host_input(Purpose::Tensor, 4).unwrap();
-        let rounds = (rounds as u32).to_ne_bytes();
-        assert_eq!(count.write(gpu, 0, &rounds).unwrap(), gpu::HostAccess::Done);
-        let mut work = gpu.sound_computation().unwrap();
-        work.dispatch(&Dispatch {
-            pipeline: &self.pipeline,
-            textures: &[],
-            buffers: &[&self.numbers, count.buffer()],
-            parameters: &[],
-            groups: [NUMBERS / 64, 1, 1],
-        })
-        .unwrap();
-        work.submit().unwrap()
-    }
-
-    /// Занимает очередь звука примерно на столько.
-    fn occupy(&self, gpu: &Gpu, length: Duration) -> gpu::Submission {
-        self.send(
-            gpu,
-            self.rounds_a_millisecond * length.as_secs_f64() * 1000.0,
-        )
-    }
-}
+use std::time::Instant;
 
 const PORTION: usize = 512;
 
@@ -83,7 +15,7 @@ fn impatient() -> GraphSettings {
 }
 
 /// Удары с эхом поверх тона и входа: состояние у графа есть, и потерять его нельзя незаметно.
-fn echoing() -> (Graph, Score) {
+pub(super) fn echoing() -> (Graph, Score) {
     let nodes = graph(
         vec![
             built_in("impulses"),
@@ -181,20 +113,8 @@ fn a_card_that_never_keeps_up_does_not_eat_the_stock_of_the_player() {
     bench.take(4800, 128, hiss);
     let before = show.graph().report();
     let sounded = Duration::from_secs(1);
-    let enough = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut previous = None;
-            while !enough.load(Ordering::Relaxed) {
-                let sent = toil.occupy(&gpu, Duration::from_millis(16));
-                if let Some(previous) = previous.replace(sent) {
-                    gpu.wait(previous, Duration::from_secs(20)).unwrap();
-                }
-            }
-        });
-        std::thread::sleep(Duration::from_millis(50));
-        bench.take(48_000, 128, hiss);
-        enough.store(true, Ordering::Relaxed);
+    toil.crowd(&gpu, Duration::from_millis(16), || {
+        bench.take_as_played(48_000, hiss);
     });
     let after = show.graph().report();
     assert!(after.late_blocks > before.late_blocks, "{after:?}");
@@ -242,8 +162,7 @@ fn without_a_reference_a_late_block_fades_and_is_counted() {
     let end = &told[told.len() - 1000..];
     assert!(loudest(end) > 0.05, "звук вернулся");
     // Самый крутой честный наклон у тона 100 Гц здесь меньше 0,003 за отсчёт, а спад за 5 мс добавляет ещё столько же.
-    let jumps = left.windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
-    let worst = jumps.fold(0.0, f32::max);
+    let worst = steepest(&told);
     assert!(worst < 0.01, "щелчок {worst}");
     assert_lawful(&gpu);
 }
@@ -300,13 +219,48 @@ fn a_lost_card_does_not_stop_the_sound() {
     bench.take(5000, 128, hiss);
     assert_eq!(bench.run.take_complaint(), None);
 
+    // Эталона нет: звук плавно стихает, как велят настройки, а не обрывается и не идёт мимо эффекта.
     let foreign = graph(vec![from_folder("drive")], vec![link(ENTRY, 1, "input")]);
     let show = on_card(&gpu, settings(), &foreign, Score::default());
-    let mut run = GraphRun::new(&show, STEREO, Urgency::Live).unwrap();
-    run.begin(0, 0);
-    run.lose_card();
-    let refusal = run.process(&[0.1; 8192], &mut Vec::new());
-    assert!(matches!(refusal, Err(GraphFailure::Card(_))), "{refusal:?}");
+    let mut bench = Bench::new(&show, STEREO, Urgency::Live);
+    let steady = |_, _| 0.3;
+    bench.begin(0, steady);
+    let mut told = bench.take(5000, 128, steady);
+    bench.run.lose_card();
+    told.extend(bench.take(5000, 128, steady));
+    assert!(loudest(&told[..5000]) > 0.1);
+    assert_eq!(loudest(&told[told.len() - 2000..]), 0.0);
+    assert!(
+        steepest(&told[1000..]) < 0.01,
+        "{}",
+        steepest(&told[1000..])
+    );
+    assert!(show.graph().report().missed_blocks > 0);
+    assert!(matches!(
+        bench.run.take_complaint(),
+        Some(GraphFailure::Card(_))
+    ));
+    bench.take(5000, 128, steady);
+    assert_eq!(bench.run.take_complaint(), None);
+    assert_lawful(&gpu);
+}
+
+/// Пуск, а видеокарта ещё занята. Звука никто пока не слышит, поэтому её дожидаются, а не зовут эталон.
+#[test]
+fn before_the_start_the_card_is_waited_for() {
+    let gpu = card();
+    let (nodes, score) = echoing();
+    let toil = Toil::new(&gpu);
+    let mut settings = impatient();
+    settings.live.start_patience = Duration::from_secs(10);
+    let show = on_card(&gpu, settings, &nodes, score);
+    let mut bench = Bench::new(&show, STEREO, Urgency::Live);
+    toil.occupy(&gpu, Duration::from_millis(200));
+    bench.begin(0, hiss);
+    bench.take(PORTION, 128, hiss);
+    let report = show.graph().report();
+    assert!(report.waited > Duration::from_millis(50), "{report:?}");
+    assert_only_the_card(&show);
     assert_lawful(&gpu);
 }
 
@@ -319,7 +273,7 @@ fn a_file_never_gets_a_hole_instead_of_a_late_block() {
     settings.file.patience = Duration::from_millis(100);
     let (nodes, score) = echoing();
     let show = on_card(&gpu, settings, &nodes, score);
-    let mut run = GraphRun::new(&show, STEREO, Urgency::File).unwrap();
+    let mut run = GraphRun::new(&show, STEREO, &listener(Urgency::File)).unwrap();
     run.begin(0, 0);
     let stuck = toil.occupy(&gpu, Duration::from_millis(1000));
     let refusal = run.process(&vec![0.0; 2 * 4096 * 4], &mut Vec::new());
