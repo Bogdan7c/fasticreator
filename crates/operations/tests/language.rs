@@ -133,9 +133,11 @@ fn schemas_describe_what_is_really_read() {
                     operation.name
                 ));
             }
-            // Лишнее поле и пропущенное обязательное обязана видеть и сама схема.
-            let extra = has_extra(&input);
-            if extra && !is_read && fits_input(operation.name, &input) {
+            // Лишнее поле обязаны заметить оба: принятое молча, оно выглядело бы исполненным.
+            if has_extra(&input) && is_read {
+                wrong.push(format!("{}: лишнее поле принято {input}", operation.name));
+            }
+            if has_extra(&input) && fits_input(operation.name, &input) {
                 wrong.push(format!(
                     "{}: схема берёт лишнее поле {input}",
                     operation.name

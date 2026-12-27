@@ -165,7 +165,7 @@ pub fn field_path(object: DocumentObject, field: &str) -> String {
     }
 }
 
-fn touched_name(touched: ModelTouched, variant: VariantId) -> Touched {
+pub(crate) fn touched_name(touched: ModelTouched, variant: VariantId) -> Touched {
     let ModelTouched {
         object,
         place,
@@ -198,26 +198,28 @@ pub fn touched_between(before: &Project, after: &Project, variant: VariantId) ->
 /// Папки правок, движения, связи и общие правки сами по себе в отличиях документа не числятся: они части клипов. Новые
 /// среди них узнают по номеру: выданный однажды номер второй раз не достаётся.
 pub(crate) fn created_by(
+    difference: &[ModelTouched],
     before: &Project,
     after: &Project,
     change: &DocumentChange,
 ) -> Vec<ObjectId> {
-    let touched = after.touched_since(before);
     let first_new = before.free_number();
     let mut created = Vec::new();
-    let mut parts = BTreeSet::new();
-    for touched in touched {
+    let mut known = BTreeSet::new();
+    let mut clips = BTreeSet::new();
+    for touched in difference {
         let object = object_name(touched.object);
-        if touched.change == ObjectChange::Created && !created.contains(&object) {
+        if touched.change == ObjectChange::Created && known.insert(object.clone()) {
             created.push(object);
         }
-        if let (DocumentObject::Clip(clip), false) =
-            (touched.object, touched.change == ObjectChange::Removed)
-        {
-            let clip = after.clips_everywhere().find(|own| own.id() == clip);
-            parts.extend(clip.into_iter().flat_map(|clip| new_parts(clip, first_new)));
+        if let DocumentObject::Clip(clip) = touched.object {
+            clips.insert(clip);
         }
     }
+    let clips = after
+        .clips_everywhere()
+        .filter(|clip| clips.contains(&clip.id()));
+    let parts: BTreeSet<_> = clips.flat_map(|clip| new_parts(clip, first_new)).collect();
     created.extend(parts);
     let main = main_of(change);
     let is_main = |object: &ObjectId| Some(object) == main.as_ref() || is_look_of(object, change);
@@ -304,12 +306,11 @@ const LOST_ON_UNFOLD: &str = "graphic.lost_on_unfold";
 
 /// То, чего команда прямо не просила. `named` — объекты, которые она назвала сама.
 pub(crate) fn consequences_of(
-    before: &Project,
-    after: &Project,
+    difference: &[ModelTouched],
     change: &DocumentChange,
     named: &BTreeSet<ObjectId>,
 ) -> Vec<Consequence> {
-    let removed = after.touched_since(before).into_iter();
+    let removed = difference.iter();
     let removed = removed.filter(|touched| touched.change == ObjectChange::Removed);
     let removed = removed.map(|touched| object_name(touched.object));
     let removed = removed.filter(|object| !named.contains(object));

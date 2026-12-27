@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use common::{Demo, read, run};
+use common::{Demo, command, read, run, run_at};
 use document::{
     editor::{EditorCommand, EditorController},
     model::{
@@ -22,7 +22,7 @@ use document::{
     test_support::transition,
 };
 use property::KnobValue;
-use protocol::Command;
+use protocol::{Command, ObjectKind};
 use serde_json::json;
 
 const WRITTEN: &str = r##"[
@@ -185,4 +185,44 @@ fn a_refused_package_changes_nothing() {
     assert_eq!(refusal.command, Some(package.len() - 1));
     assert_eq!(refusal.reason.as_deref(), Some("clip.split_outside"));
     assert!(before == Demo::empty());
+}
+
+/// Созданное внутри графики названо так же, как созданное снаружи, а ушедшее до конца пакета — не названо.
+#[test]
+fn a_receipt_names_what_is_left_of_the_created() {
+    let demo = Demo::new();
+    let effect = Command {
+        created_as: Some("blur".to_owned()),
+        ..command(
+            "effect.add",
+            json!({ "clip": demo.name("clip:19"), "kind": { "named": { "name": "gaussian_blur" } } }),
+        )
+    };
+    let place = demo.inside("compound:1");
+    let inside = run_at(&demo.project, place, &[effect]).unwrap();
+    let [named] = inside.created.as_slice() else {
+        panic!("создан один эффект, а названо {:?}", inside.created);
+    };
+    assert_eq!(named.object.kind(), ObjectKind::Effect);
+
+    // Ручку этого эффекта показывают снаружи дважды: второй раз — ничего нового, но и не отказ.
+    let socket = json!({ "clip": demo.name("clip:19"), "what": {
+        "knob": { "effect": named.object, "knob": "radius" } } });
+    let show = json!({ "graphic": demo.name("compound:1"), "socket": socket });
+    let show = command("outside_list.show", show);
+    let shown = run(&inside.document, std::slice::from_ref(&show)).unwrap();
+    let again = run(&shown.document, &[show]).unwrap();
+    assert!(!shown.touched.is_empty() && again.touched.is_empty());
+
+    let insert = json!({ "new": {
+        "content": { "text": { "text": "Мимо" } }, "timeline": { "start": "0s", "end": "1s" }
+    } });
+    let insert = Command {
+        created_as: Some("short".to_owned()),
+        ..command("clip.connect", insert)
+    };
+    let delete = command("clip.delete", json!({ "clips": [{ "$created": "short" }] }));
+    let gone = run(&demo.project, &[insert, delete]).unwrap();
+    assert!(gone.created.is_empty(), "{:?}", gone.created);
+    assert!(gone.touched.is_empty(), "{:?}", gone.touched);
 }

@@ -4,8 +4,8 @@ use crate::{
     fault::Fault,
     names::Names,
     reasons,
-    refusals::{Scene, absent_in, exists_anywhere, fault_of_command, fault_of_place, references},
-    report::{consequences_of, created_by, touched_between},
+    refusals::{Scene, absent_in, fault_of_command, fault_of_place, references},
+    report::{consequences_of, created_by, touched_name},
     wire::Around,
 };
 use document::{
@@ -74,12 +74,20 @@ pub fn perform(stage: Stage<'_>, commands: &[Command]) -> Result<Performed, Refu
             refusal
         })?;
     }
+    let (before, after) = (stage.snapshot, &performed.document);
     // Созданное первой командой могло уйти вместе со следующей: опустевшая дорожка убирается сама.
+    let last = performed.changes.last();
+    let difference = after.touched_since(before);
+    let alive = last.map(|change| created_by(&difference, before, after, change));
+    let alive: BTreeSet<_> = alive.into_iter().flatten().collect();
     let created = names.named().into_iter();
     performed.created = created
-        .filter(|named| exists_anywhere(&named.object, &performed.document))
+        .filter(|named| alive.contains(&named.object))
         .collect();
-    performed.touched = touched_between(stage.snapshot, &performed.document, stage.variant);
+    let touched = difference.into_iter();
+    performed.touched = touched
+        .map(|touched| touched_name(touched, stage.variant))
+        .collect();
     Ok(performed)
 }
 
@@ -121,7 +129,8 @@ fn perform_one(
         absent.unwrap_or(fault)
     })?;
     let after = &performed.document;
-    if after.touched_since(&before).is_empty()
+    let difference = after.touched_since(&before);
+    if difference.is_empty()
         && let Some(absent) = absent_in(&input, &seen)
     {
         return Err(absent);
@@ -130,9 +139,9 @@ fn perform_one(
         .into_iter()
         .map(|(_, object)| object)
         .collect();
-    let consequences = consequences_of(&before, after, &change, &named);
+    let consequences = consequences_of(&difference, &change, &named);
     performed.consequences.extend(consequences);
-    names.remember(label, created_by(&before, after, &change));
+    names.remember(label, created_by(&difference, &before, after, &change));
     performed.commands.push(edit);
     performed.changes.push(change);
     Ok(())

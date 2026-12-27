@@ -14,10 +14,10 @@ use document::{
         error::ModelError,
         ids::{ClipId, IdKind, NumbersTaken, TrackId},
         keyframe::KeyframeError,
-        knowledge::Question,
+        knowledge::{Knowledge, Question},
         marker::{MAX_MARKER_NAME_CHARS, MarkerOpError},
         media::MediaOpError,
-        project::{ClipOpError, CompoundOpError, PlaceGone, Project, restore::RestoreError},
+        project::{ClipOpError, CompoundOpError, Place, PlaceGone, Project, restore::RestoreError},
         text::TextEditError,
     },
     project_file::LoadError,
@@ -511,23 +511,15 @@ fn exists(object: &ObjectId, project: &Project) -> bool {
     object_in(project, object).is_some()
 }
 
-/// Клипы и дорожки называют и внутри графики: какой вид их забыл, какой клип внутри держит ручку.
-pub(crate) fn exists_anywhere(object: &ObjectId, project: &Project) -> bool {
-    let inside = match object {
-        ObjectId::Clip(number) => {
-            let mut clips = project.clips_everywhere();
-            clips.any(|clip| clip.id().value() == *number)
-        }
-        ObjectId::Track(number) => {
-            let mut montages = project.sequences();
-            montages.any(|(_, montage)| {
-                let mut tracks = montage.tracks().iter();
-                tracks.any(|track| track.id().value() == *number)
-            })
-        }
-        _ => false,
-    };
-    inside || exists(object, project)
+/// Объект могут назвать и внутри закрытой графики: какой клип там держит ручку, какой его эффект.
+fn exists_anywhere(object: &ObjectId, project: &Project) -> bool {
+    let nothing = Knowledge::default();
+    let mut places = project.sequences().map(|(sequence, _)| Place::of(sequence));
+    exists(object, project)
+        || places.any(|place| {
+            let inside = project.seen_from(place, &nothing);
+            inside.is_ok_and(|inside| exists(object, &inside))
+        })
 }
 
 /// Запертая дорожка, на которую ссылается объект: его собственная или та, где лежит связанный с ним клип.

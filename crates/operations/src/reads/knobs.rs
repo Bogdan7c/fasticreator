@@ -20,7 +20,9 @@ use document::model::{
     time::Time,
 };
 use effect_catalog::{Effect, EffectTarget, Role};
-use property::{FormKnob, Interpolation, Knob, KnobKind, KnobValue as ModelValue, Precision, Span};
+use property::{
+    FormKnob, Interpolation, Knob, KnobKind, KnobValue as ModelValue, Precision, Span, Unit,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -223,6 +225,9 @@ pub(crate) fn catalogue() -> Vec<KnobFamily> {
         family("pins", pins.map(PinKnob::knob)),
     ];
     let shapes = ShapeKind::ALL.into_iter().chain([ShapeKind::Drawing]);
+    if let Some(place) = families[0].knobs.first_mut() {
+        place.shape = measured_in_frame(place.shape.clone());
+    }
     families.extend(shapes.map(|kind| family(&format!("shape.{}", kind.key()), kind.knobs())));
     families
 }
@@ -424,9 +429,24 @@ fn source(clip: &Clip, parameter: KeyframeParameter) -> ValueSource {
     }
 }
 
+/// Место клипа меряют пикселями проекта. Описание ручки единицы не называет: в окне её подписывают сами оси.
+fn measured_in_frame(shape: KnobShape) -> KnobShape {
+    match shape {
+        KnobShape::Vector { size, limits, .. } => KnobShape::Vector {
+            size,
+            limits,
+            unit: unit_word(Unit::Pixels),
+        },
+        other => other,
+    }
+}
+
 /// Что ручка примет у этого клипа: из ролей в физике ему подходят не все.
 fn shape_here(clip: &Clip, parameter: KeyframeParameter, knob: &Knob) -> KnobShape {
     let mut shape = KnobShape::of(knob);
+    if parameter == KeyframeParameter::Position {
+        shape = measured_in_frame(shape);
+    }
     if let (KeyframeParameter::Physics(key), KnobShape::Choice { options }) =
         (parameter, &mut shape)
         && key == PhysicsKnob::Acts.id()

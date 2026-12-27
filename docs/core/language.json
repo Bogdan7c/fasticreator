@@ -8720,7 +8720,7 @@
           "default": {"vector":[0.0,0.0]},
           "is_animatable": true,
           "name": "position",
-          "shape": {"vector":{"limits":{"least":-100000.0,"most":100000.0},"size":2}},
+          "shape": {"vector":{"limits":{"least":-100000.0,"most":100000.0},"size":2,"unit":"project_pixels"}},
           "title": "Position"
         },
         {

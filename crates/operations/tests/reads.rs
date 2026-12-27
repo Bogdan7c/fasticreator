@@ -215,6 +215,8 @@ fn a_knob_is_read_at_a_moment_together_with_its_source() {
     let limits = &knob(project, film, "0s", "opacity")["shape"]["number"];
     assert_eq!(limits["limits"], json!({ "least": 0.0, "most": 100.0 }));
     assert_eq!(limits["unit"], "percent");
+    let place = knob(project, film, "0s", "position");
+    assert_eq!(place["shape"]["vector"]["unit"], "project_pixels");
 
     let lead = |from: Value| {
         let input =
