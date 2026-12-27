@@ -2,7 +2,12 @@
 //!
 //! Очередь драйвера конечна, и своя отправка у каждого графа кончала её на десятке дорожек. Поэтому граф только грузит
 //! блок, а уезжает погруженное один раз на кусок звука: [`Convoy::depart`] зовёт микшер, когда кусок сведён. Раньше срока
-//! рейс уходит, только если ответ понадобился тут же: [`Convoy::wait`].
+//! рейс уходит, только если ответ понадобился тут же: [`Convoy::depart_early`] и [`Convoy::wait`].
+//!
+//! Сколько рейсов в пути, от числа графов не зависит. На занятой видеокарте блоки не возвращаются к сроку, и дождаться
+//! их некогда, а клипы вступают, опаздывают и догоняют каждый в своё время: рейс нашёлся бы на каждый кусок. Поэтому
+//! досрочный рейс в пути один, а всех вместе не больше [`MOST_UNDERWAY`]. Остальное ждёт на берегу и едет следующим
+//! вместе: видеокарта считает по порядку, и раньше прошлого рейса его всё равно не дождались бы.
 //!
 //! Друг друга графы не ждут. Опоздавший, спящий и сломанный просто ничего не грузят, отказ случается до погрузки, а
 //! прогрев и догоняющие блоки уходят отдельной отправкой следом за звучащими.
@@ -13,6 +18,10 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+
+/// Сколько отправок одного сведения бывает в пути: это 64 мс звука, а дольше живой блок не ждут. Не настройка: груз от
+/// этого не теряется, а лишь едет вместе со следующим, и место в очереди драйвера нужно и соседним сведениям.
+pub(super) const MOST_UNDERWAY: usize = 6;
 
 /// Насколько блок нужен.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,12 +106,70 @@ struct Load {
     drafts: Vec<(Shipper, Draft)>,
 }
 
+/// Почему рейс уходит сейчас.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reason {
+    PieceIsReady,
+    /// Кусок ещё сводят, но ответ нужен уже сейчас.
+    AnswerIsNeeded,
+}
+
+/// Рейс, который, насколько известно, ещё не вернулся.
+struct Underway {
+    gpu: Gpu,
+    mark: Submission,
+    reason: Reason,
+}
+
 struct Dock {
     lane: Lane,
     /// По порядку отправления: звучащее раньше догоняющего.
     loads: Vec<Load>,
-    /// Последний рейс к каждой видеокарте, за которым ещё не убрано.
-    last: Vec<(Gpu, Submission)>,
+    /// По порядку отправления. Вернувшихся забывают перед новым рейсом и при уборке.
+    underway: Vec<Underway>,
+}
+
+impl Dock {
+    /// Ждёт досрочные рейсы.
+    fn wait_for_early(&self, deadline: Instant) -> Readiness {
+        let early = |voyage: &&Underway| voyage.reason == Reason::AnswerIsNeeded;
+        let are_back = self.underway.iter().filter(early).all(|voyage| {
+            let left = deadline.saturating_duration_since(Instant::now());
+            // С потерянной видеокарты рейс не вернётся никогда. О потере скажет сама отправка.
+            let told = voyage.gpu.wait_for(voyage.mark, left);
+            told.unwrap_or(Readiness::Ready) == Readiness::Ready
+        });
+        if are_back {
+            Readiness::Ready
+        } else {
+            Readiness::Late
+        }
+    }
+
+    /// Ждёт, пока отправку можно будет отдать не сверх меры и не застряв внутри драйвера.
+    fn wait_for_room(&self, gpu: &Gpu, deadline: Instant) -> gpu::Result<Readiness> {
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let own = self.underway.iter().filter(|known| known.gpu.is_same(gpu));
+        // Столько последних рейсов в пути оставить можно, а следующий обязан вернуться.
+        if let Some(in_the_way) = own.rev().nth(MOST_UNDERWAY - 1)
+            && gpu.wait_for(in_the_way.mark, left())? == Readiness::Late
+        {
+            return Ok(Readiness::Late);
+        }
+        gpu.wait_for_room(self.lane, left())
+    }
+
+    /// Забывает рейсы, которые вернулись, и отдаёт их память и замеры.
+    fn forget_returned(&mut self) {
+        self.underway.retain(|voyage| {
+            // Потерянная видеокарта ничего уже не закончит, и ждать от неё нечего.
+            let is_over = voyage.gpu.is_finished(voyage.mark).unwrap_or(true);
+            if is_over {
+                voyage.gpu.tidy_sound();
+            }
+            !is_over
+        });
+    }
 }
 
 /// Общая отправка. Копии грузят одно и то же.
@@ -121,7 +188,7 @@ pub(in crate::audio) enum Departure {
     /// Грузить снова можно с пустого места: рейс ушёл или видеокарта его не приняла, и блоки об этом знают.
     Left,
     NothingLoaded,
-    /// В очереди драйвера нет места: погруженное ждёт следующего раза.
+    /// В пути уже столько рейсов, сколько можно, или очередь драйвера полна: погруженное ждёт следующего раза.
     NoRoom,
 }
 
@@ -138,7 +205,7 @@ impl Convoy {
         Self(Rc::new(RefCell::new(Dock {
             lane,
             loads: Vec::new(),
-            last: Vec::new(),
+            underway: Vec::new(),
         })))
     }
 
@@ -187,28 +254,35 @@ impl Convoy {
         dock.loads.retain(|load| !load.drafts.is_empty());
     }
 
-    /// Кусок звука сведён: погруженное уезжает. Никого не ждёт. Нет места в очереди драйвера — останется до следующего
-    /// раза, и блоки, которых не дождались, посчитает эталон.
+    /// Кусок звука сведён: погруженное уезжает. Никого не ждёт. Уехать нельзя — останется до следующего раза, и блоки,
+    /// которых не дождались, посчитает эталон.
     pub(in crate::audio) fn depart(&self) -> Departure {
-        self.depart_within(Duration::ZERO)
+        self.depart_within(Duration::ZERO, Reason::PieceIsReady)
     }
 
-    fn depart_within(&self, patience: Duration) -> Departure {
+    /// Отправляет погруженное посреди куска: дальше кому-то нужен ответ. Никого не ждёт.
+    pub(in crate::audio) fn depart_early(&self) -> Departure {
+        self.depart_within(Duration::ZERO, Reason::AnswerIsNeeded)
+    }
+
+    fn depart_within(&self, patience: Duration, reason: Reason) -> Departure {
         let deadline = Instant::now() + patience;
         let mut dock = self.0.borrow_mut();
         if dock.loads.is_empty() {
             return Departure::NothingLoaded;
         }
+        if reason == Reason::AnswerIsNeeded && dock.wait_for_early(deadline) == Readiness::Late {
+            return Departure::NoRoom;
+        }
+        dock.forget_returned();
         let mut left_behind: Vec<Load> = Vec::new();
         for load in std::mem::take(&mut dock.loads) {
             // Блоки одного графа бывают в обоих рейсах, и догоняющий не вправе уйти раньше звучащего.
             let is_blocked = left_behind.iter().any(|left| left.gpu.is_same(&load.gpu));
-            let left = deadline.saturating_duration_since(Instant::now());
-            // Отправка в полную очередь стояла бы внутри драйвера вместе с потоком звука.
             let room = if is_blocked {
                 Ok(Readiness::Late)
             } else {
-                load.gpu.wait_for_room(dock.lane, left)
+                dock.wait_for_room(&load.gpu, deadline)
             };
             let outcome = match room {
                 Ok(Readiness::Late) => {
@@ -219,8 +293,11 @@ impl Convoy {
                 Err(error) => Err(error),
             };
             if let Ok(departed) = &outcome {
-                dock.last.retain(|(gpu, _)| !gpu.is_same(&load.gpu));
-                dock.last.push((load.gpu, departed.mark));
+                dock.underway.push(Underway {
+                    gpu: load.gpu,
+                    mark: departed.mark,
+                    reason,
+                });
             }
             load.voyage.settle(outcome);
         }
@@ -242,7 +319,7 @@ impl Convoy {
     ) -> gpu::Result<Readiness> {
         let deadline = Instant::now() + patience.now;
         if voyage.is_loading() && !patience.now.is_zero() {
-            self.depart_within(patience.now);
+            self.depart_within(patience.now, Reason::AnswerIsNeeded);
         }
         let Some(departed) = voyage.departed()? else {
             return Ok(Readiness::Late);
@@ -260,15 +337,8 @@ impl Convoy {
         self.depart();
         let mut dock = self.0.borrow_mut();
         let is_loaded = !dock.loads.is_empty();
-        dock.last.retain(|(gpu, mark)| {
-            // Потерянная видеокарта ничего уже не закончит, и убирать за ней нечего.
-            let is_over = gpu.is_finished(*mark).unwrap_or(true);
-            if is_over {
-                gpu.tidy_sound();
-            }
-            !is_over
-        });
-        if is_loaded || !dock.last.is_empty() {
+        dock.forget_returned();
+        if is_loaded || !dock.underway.is_empty() {
             Tidiness::CardIsBusy
         } else {
             Tidiness::Done

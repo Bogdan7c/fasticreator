@@ -3,8 +3,7 @@ use super::{
     convoy::{Convoy, Departure, Haste, Patience, Shipper, Tidiness},
     lateness::echoing,
     montages::{montage, range, track},
-    pressure::{BLOCK_FRAMES, Listening, STOCK, on_track, steady, usual},
-    toil::Toil,
+    pressure::{BLOCK_FRAMES, Listening, on_track, steady},
     *,
 };
 use crate::{
@@ -16,13 +15,16 @@ use crate::{
         PlaybackSpeed, Timeline,
     },
 };
-use gpu::{Draft, Lane, LaneProgress, Purpose, Readiness};
-use std::{rc::Rc, sync::Arc, time::Instant};
+use gpu::{Draft, Lane, Purpose, Readiness};
+use std::{rc::Rc, sync::Arc};
 
-const CROWDS: [usize; 4] = [1, 8, 32, 64];
+pub(super) const CROWDS: [usize; 4] = [1, 8, 32, 64];
 
 /// Удары с эхом поверх тона; у каждой дорожки тон свой, поэтому чужой блок не сойдёт за верный.
-fn choir(prepare: impl Fn(&Graph, Score) -> TrackGraph, count: usize) -> Vec<TrackGraph> {
+pub(super) fn choir(
+    prepare: impl Fn(&Graph, Score) -> TrackGraph,
+    count: usize,
+) -> Vec<TrackGraph> {
     let voices = (0..count).map(|number| {
         let (nodes, score) = echoing();
         let own = score.with_knob(NodeKey(2), id("frequency"), 200.0 + 13.0 * number as f32);
@@ -32,7 +34,7 @@ fn choir(prepare: impl Fn(&Graph, Score) -> TrackGraph, count: usize) -> Vec<Tra
 }
 
 /// Дорожка на каждый граф. Вместе они не громче одной.
-fn stand_together(shows: &[TrackGraph]) -> Timeline {
+pub(super) fn stand_together(shows: &[TrackGraph]) -> Timeline {
     let tracks = shows.iter().enumerate().map(|(height, show)| {
         let mut track = on_track(height, show);
         track.gain = 1.0 / shows.len() as f32;
@@ -41,7 +43,7 @@ fn stand_together(shows: &[TrackGraph]) -> Timeline {
     montage(48_000, Vec::new(), tracks.collect())
 }
 
-fn sent(gpu: &Gpu) -> u64 {
+pub(super) fn sent(gpu: &Gpu) -> u64 {
     gpu.progress(Lane::Sound).unwrap().sent
 }
 
@@ -217,30 +219,38 @@ fn chains_clips_and_layers_share_the_departure_in_the_right_order() {
     assert_lawful(&gpu);
 }
 
-/// Составные клипы читаются каждый своим кадром, и рейс им нужен посреди куска, у каждого свой. Но каждый такой рейс
-/// дожидаются тут же, поэтому в пути их больше не становится.
+/// Составные клипы друг над другом, внутри у каждого по две дорожки с графами.
+pub(super) fn compounds(
+    count: usize,
+    prepare: impl Fn(&Graph, Score) -> TrackGraph,
+) -> (Timeline, Vec<TrackGraph>) {
+    let compounds = (0..count).map(|number| {
+        let shows = choir(&prepare, 2);
+        let mut clip: AudioClip = steady(1 + number as u64, 0.0, 2.0);
+        clip.height = number;
+        let inner = stand_together(&shows);
+        clip.segment = MediaSegment::new(Material::Montage(Arc::new(inner)), MediaTime::ZERO);
+        (clip, shows)
+    });
+    let (clips, shows): (Vec<_>, Vec<_>) = compounds.unzip();
+    let tracks = (0..count).map(|height| AudioTrack {
+        gain: 1.0 / count as f32,
+        ..track(height, Vec::new())
+    });
+    let tracks = tracks.collect();
+    (montage(48_000, clips, tracks), shows.concat())
+}
+
+/// Составные клипы читаются каждый своим кадром, и рейс им нужен посреди куска, у каждого свой. На свободной видеокарте
+/// каждый такой рейс дожидаются тут же, и всё посчитано ею.
 #[test]
-fn compound_clips_never_pile_departures_up() {
+fn compound_clips_wait_for_their_own_departures() {
     let _punctual = toil::punctual_card();
     let gpu = card();
-    let build = |prepare: &dyn Fn(&Graph, Score) -> TrackGraph| {
-        let compounds = (0..12).map(|number| {
-            let shows = choir(prepare, 2);
-            let mut clip: AudioClip = steady(1 + number as u64, 0.0, 2.0);
-            clip.height = number;
-            let inner = stand_together(&shows);
-            clip.segment = MediaSegment::new(Material::Montage(Arc::new(inner)), MediaTime::ZERO);
-            (clip, shows)
-        });
-        let (clips, shows): (Vec<_>, Vec<_>) = compounds.unzip();
-        let tracks = (0..clips.len()).map(|height| AudioTrack {
-            gain: 1.0 / 12.0,
-            ..track(height, Vec::new())
-        });
-        let tracks = tracks.collect();
-        (montage(48_000, clips, tracks), shows.concat())
-    };
-    let (montage, shows) = build(&|nodes, score| on_card(&gpu, settings(), nodes, score));
+    const COUNT: usize = 12;
+    let (montage, shows) = compounds(COUNT, |nodes, score| {
+        on_card(&gpu, settings(), nodes, score)
+    });
     let mut listening = Listening::from(0.0);
     for _ in 0..30 {
         hear_unhurried(&mut listening, &montage, &gpu);
@@ -249,50 +259,9 @@ fn compound_clips_never_pile_departures_up() {
     }
     shows.iter().for_each(assert_only_the_card);
     let end = listening.next as f64 / 48_000.0;
-    let (reference, _) = build(&|nodes, score| on_processor(settings(), nodes, score));
+    let (reference, _) = compounds(COUNT, |nodes, score| on_processor(settings(), nodes, score));
     let expected = reference.as_exported(range(0.0, end));
     assert_close(&listening.told, &expected, WARMED, "составные клипы");
-    assert_lawful(&gpu);
-}
-
-/// Видеокарта занята, а дорожек шестьдесят четыре. Кусок готовится быстрее, чем звучит, и очередь драйвера не полнеет:
-/// в пути столько же отправок, сколько у одной дорожки.
-#[test]
-fn a_busy_card_never_sees_a_queue_of_tracks() {
-    let gpu = card();
-    let toil = Toil::new(&gpu);
-    /// Свои два блока на кусок и мест у графа восемь: больше стольких рейсов одного графа не бывает. Ещё два держит
-    /// сама нагрузка.
-    const MOST: u64 = 8 + 2;
-    let mut settings = usual();
-    // Половина времени остаётся сведению: отладочная сборка медленнее настоящей.
-    settings.live.waiting_share = 0.5;
-    for count in [1, 64] {
-        let shows = choir(|nodes, score| on_card(&gpu, settings, nodes, score), count);
-        let montage = stand_together(&shows);
-        let mut listening = Listening::from(0.0);
-        listening.hear(&montage, 0.1);
-        listening.slowest = Duration::ZERO;
-        let (mut busiest, began) = (LaneProgress::default(), Instant::now());
-        const SOUNDED: Duration = Duration::from_secs(1);
-        toil.crowd(&gpu, Duration::from_millis(16), || {
-            while listening.next < 48_000 + 4800 {
-                listening.hear_one(&montage);
-                let now = gpu.progress(Lane::Sound).unwrap();
-                if now.in_flight() > busiest.in_flight() {
-                    busiest = now;
-                }
-            }
-        });
-        let passed = began.elapsed();
-        assert!(passed < SOUNDED, "дорожек {count}: {passed:?}");
-        assert!(listening.slowest < STOCK, "{:?}", listening.slowest);
-        assert!(
-            (1..=MOST).contains(&busiest.in_flight()),
-            "дорожек {count}: {busiest:?}"
-        );
-        assert_eq!(listening.issues, vec![]);
-    }
     assert_lawful(&gpu);
 }
 
@@ -365,6 +334,90 @@ fn a_warm_up_rides_behind_the_sounding_blocks() {
     assert_lawful(&gpu);
 }
 
+/// Прыжок, пока блоки ещё не уехали: очередь драйвера была полна. Прошлое звучание не едет никогда, иначе его проходы
+/// считали бы по чужим числам, а места его блоков свободны сразу. Сколько бы раз так ни прыгнуть, граф звучит верно, и
+/// считает его видеокарта.
+#[test]
+fn a_jump_takes_the_unsent_blocks_ashore() {
+    let _punctual = toil::punctual_card();
+    let gpu = card();
+    let (nodes, score) = echoing();
+    let settings = settings();
+    let (live, file) = (settings.live, settings.file);
+    // Столько блоков грузят, пока ответ ещё не нужен.
+    for (urgency, unsent) in [
+        (Urgency::Live, live.blocks_ahead * live.block_frames),
+        (Urgency::File, file.blocks_ahead * file.block_frames),
+    ] {
+        let show = on_card(&gpu, settings, &nodes, score.clone());
+        let listener = listener(urgency);
+        let mut bench = Bench::beside(&show, STEREO, &listener);
+        let before = sent(&gpu);
+        for jump in 0..2 * settings.slots() as i64 {
+            bench.run.begin(1000 * jump, 1000 * jump);
+            let (entry, mut ready) = (vec![0.1; unsent as usize * 2], Vec::new());
+            bench.run.process(&entry, &mut ready).unwrap();
+            bench.run.begin(0, 0);
+            assert_eq!(listener.convoy.depart(), Departure::NothingLoaded);
+        }
+        assert_eq!(sent(&gpu), before);
+        bench.begin(0, hiss);
+        let told = bench.take(24_000, 128, hiss);
+        let reference = on_processor(settings, &nodes, score.clone());
+        let expected = heard(&reference, STEREO, told.len() / 2, hiss);
+        assert_close(&told, &expected, WARMED, "после прыжков");
+        assert_only_the_card(&show);
+    }
+    assert_lawful(&gpu);
+}
+
+/// Видеокарта одного графа возвращается после опоздания и догоняет крупными блоками, а сосед звучит. Догоняющее едет
+/// отдельно и после: блок соседа его не ждёт. А звук вернувшегося верен.
+#[test]
+fn a_returning_card_does_not_delay_the_neighbours() {
+    let _punctual = toil::punctual_card();
+    let gpu = card();
+    let (nodes, score) = echoing();
+    let listener = listener(Urgency::Live);
+    let mut hurried = settings();
+    // Блок, который ещё не вернулся, опоздал сразу. Вернуться же видеокарте можно, как только освободились её блоки.
+    hurried.live.patience = Duration::ZERO;
+    hurried.live.return_after = Duration::ZERO;
+    let late = on_card(&gpu, hurried, &nodes, score.clone());
+    let punctual = on_card(&gpu, settings(), &nodes, score.clone());
+    let mut returning = Bench::beside(&late, STEREO, &listener);
+    let mut sounding = Bench::beside(&punctual, STEREO, &listener);
+    returning.begin(0, hiss);
+    sounding.begin(0, hiss);
+    // Звук уже идёт: до пуска ждать разрешено дольше.
+    listener.allowance.earn(Duration::from_millis(10));
+    let block = hurried.live.block_frames as usize;
+    // Рейсы не уходят, пока у графа не кончатся места, а потом и блоки, которых он ещё ждёт. Тогда он и возвращается.
+    let mut told = returning.gather((hurried.slots() + 1) * block, block, hiss);
+    let (before, mut ready) = (sent(&gpu), Vec::new());
+    sounding
+        .run
+        .process(&vec![0.1; block * 2], &mut ready)
+        .unwrap();
+    assert_eq!(listener.convoy.depart(), Departure::Left);
+    assert_eq!((before, sent(&gpu)), (0, 2), "догоняющее едет отдельно");
+    // Дальше видеокарта успевает: каждый кусок ждёт прошлых.
+    const PIECES: u64 = 100;
+    for _ in 0..PIECES {
+        gpu.wait_idle(PATIENT.now).unwrap();
+        told.extend(returning.take(block, block, hiss));
+    }
+    let report = late.graph().report();
+    // Первые куски достались блокам, которые видеокарта ещё не получала.
+    let least = PIECES - u64::from(hurried.live.blocks_ahead);
+    assert_eq!(report.card_returns, 1);
+    assert!(report.card_blocks >= least, "{report:?}");
+    let reference = on_processor(settings(), &nodes, score);
+    let expected = heard(&reference, STEREO, told.len() / 2, hiss);
+    assert_close(&told, &expected, WARMED, "вернулась");
+    assert_lawful(&gpu);
+}
+
 /// Клип правят прямо под головкой. С графом, который ничего не меняет, слышно то же, что и без него: подача входа вперёд
 /// не путает, какой клип здесь обрывается, какой нарастает, а какой просто звучит дальше.
 #[test]
@@ -418,7 +471,7 @@ fn an_edit_under_the_head_sounds_the_same_with_a_graph() {
     assert_lawful(&gpu);
 }
 
-const PATIENT: Patience = Patience {
+pub(super) const PATIENT: Patience = Patience {
     now: Duration::from_secs(20),
     since_departure: None,
 };
@@ -502,35 +555,4 @@ fn a_refused_voyage_tells_everyone_aboard() {
         .reclaim(|_| unreachable!("видеокарта такого рейса не видела"))
         .unwrap();
     assert!(slots.claim().is_some());
-}
-
-/// Очередь драйвера полна чужой работой. Отправка не встаёт вместе с потоком звука: груз остаётся и уезжает, когда
-/// место появится, в том же порядке.
-#[test]
-fn a_full_queue_leaves_the_load_for_the_next_time() {
-    let gpu = card();
-    let toil = Toil::new(&gpu);
-    let store = gpu.create_storage(Purpose::Sound, 64).unwrap();
-    let (convoy, shipper) = (Convoy::default(), Shipper::default());
-    let load = |haste| {
-        let mut draft = Draft::default();
-        draft.clear(&store);
-        convoy.load(&gpu, &shipper, haste, draft)
-    };
-    let stuck = toil.occupy(&gpu, Duration::from_millis(400));
-    while gpu.has_room(Lane::Sound).unwrap() {
-        gpu.sound_computation().unwrap().submit().unwrap();
-    }
-    let (sounding, warming) = (load(Haste::Sounding), load(Haste::CatchingUp));
-    let began = Instant::now();
-    assert_eq!(convoy.depart(), Departure::NoRoom);
-    assert_eq!(convoy.tidy_up(), Tidiness::CardIsBusy);
-    assert!(sounding.is_loading() && warming.is_loading());
-    assert!(!gpu.is_finished(stuck).unwrap(), "никто не ждал");
-    assert!(began.elapsed() < Duration::from_millis(200));
-    let answer = convoy.wait(&gpu, &warming, PATIENT).unwrap();
-    assert_eq!(answer, Readiness::Ready);
-    let mark = |voyage: &convoy::Voyage| voyage.departed().unwrap().unwrap().mark.number();
-    assert_eq!(mark(&sounding) + 1, mark(&warming));
-    assert_lawful(&gpu);
 }

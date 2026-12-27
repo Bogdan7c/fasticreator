@@ -11,6 +11,7 @@ mod lateness;
 mod montages;
 mod pressure;
 mod toil;
+mod underway;
 
 use super::*;
 use crate::{test_support::own_gpu, timeline::AudioFormat};

@@ -47,8 +47,8 @@ impl Stack {
             for piece in &pieces {
                 needs_departure |= self.gather_track(scene, *piece, faults);
             }
-            // Места в очереди драйвера нет: дальше каждый граф ждёт или опаздывает сам, по своим срокам.
-            if !needs_departure || scene.listener.convoy.depart() != Departure::Left {
+            // Уехать сейчас нельзя: дальше каждый граф ждёт или опаздывает сам, по своим срокам.
+            if !needs_departure || scene.listener.convoy.depart_early() != Departure::Left {
                 return;
             }
         }
