@@ -3,6 +3,7 @@ use super::{Corners, Outline, Pose, Sight, surface};
 use crate::model::{
     clip_style::ClipStyle,
     ids::ObjectId,
+    inherit::inherits,
     mask::{MaskLook, MaskParameter, MaskValues, MaskVector},
     time::Time,
 };
@@ -44,6 +45,8 @@ pub struct Follow {
     pub smoothing: f32,
     pub when_hidden: WhenHidden,
 }
+
+inherits!(Follow { object, home, home_corners, position, size, rotation, surface, goes_behind, matches_footage, smoothing, when_hidden; });
 
 /// Поверхность под привязанным в один момент.
 #[derive(Debug, Clone, Copy, PartialEq)]

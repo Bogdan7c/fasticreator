@@ -4,12 +4,12 @@
 //! запись не отменяет: увели и вернули — всё равно писали. Поэтому отмена и повтор — такие же версии, как правка.
 //!
 //! Что версия заняла, считают, только когда об этом спросили, и один раз: у окна с единственным автором спрашивать некому, и
-//! правка за это не платит. Помнят ограниченно. О забытом отвечают «не знаю», а не «не писали».
+//! правка за это не платит. Помнят ограниченно. О забытом отвечают «не знаю», а не «не писали»; отмена об этом не спотыкается:
+//! прежде чем забыть версию, её сверяют с каждым шагом, который ещё можно отменить.
 use super::{
     author::{Author, Operation, Signature},
-    history::HistoryLimits,
     outcome::DocumentRevision,
-    weights::Weights,
+    weights::{Memory, Weights},
 };
 use crate::model::{
     dispute::{Claim, Claims, Unit},
@@ -61,6 +61,10 @@ impl Version {
 
     pub(super) const fn author(&self) -> Author {
         self.signature.author
+    }
+
+    pub(super) const fn revision(&self) -> DocumentRevision {
+        self.revision
     }
 
     pub(super) fn write(&self) -> Write {
@@ -141,56 +145,102 @@ pub(super) struct Recalled {
     pub(super) records: Records,
 }
 
-/// Версии от старой к новой. Ограничены теми же пределами, что и история, но считаются отдельно: чужие отмены не вправе
-/// вытеснить из неё шаги человека.
+/// Версии от старой к новой.
+///
+/// Пока документ правит одно окно, спросить о них некому, и помнят только нынешнюю: снимок держала бы лишь эта память, а
+/// история его уже отпустила. Прежние версии копят с той минуты, как подключился кто-то ещё.
 #[derive(Debug)]
 pub(super) struct Versions {
     /// Документ, от которого помнят, и его версия.
     ground: Project,
     since: DocumentRevision,
-    list: VecDeque<Arc<Version>>,
+    /// `None` — правит одно окно.
+    kept: Option<Kept>,
     /// Последняя версия каждого автора: её помнят и тогда, когда сами версии забыты.
     last_of: BTreeMap<Author, DocumentRevision>,
-    limits: HistoryLimits,
+}
+
+#[derive(Debug)]
+struct Kept {
+    list: VecDeque<Arc<Version>>,
     weights: Weights,
 }
 
 impl Versions {
-    pub(super) fn new(
-        document: &Project,
-        revision: DocumentRevision,
-        limits: HistoryLimits,
-    ) -> Self {
+    pub(super) fn new(document: &Project, revision: DocumentRevision) -> Self {
         Self {
             ground: document.clone(),
             since: revision,
-            list: VecDeque::new(),
+            kept: None,
             last_of: BTreeMap::new(),
-            limits,
-            weights: Weights::of(document),
         }
     }
 
-    pub(super) fn push(&mut self, version: Version) {
+    /// С нынешней версии начинают помнить каждую.
+    pub(super) fn keep(&mut self, memory: &mut Memory) {
+        let ground = &self.ground;
+        self.kept.get_or_insert_with(|| Kept {
+            list: VecDeque::new(),
+            weights: Weights::of(ground, memory),
+        });
+    }
+
+    pub(super) fn push(&mut self, version: Version, memory: &mut Memory) {
         self.last_of.insert(version.author(), version.revision);
-        self.weights.push(&version.before, &version.after);
-        self.list.push_back(Arc::new(version));
-        while self.list.len() >= self.limits.states.get()
-            || (self.weights.bytes() > self.limits.bytes && self.list.len() > 1)
-        {
-            let Some(oldest) = self.list.pop_front() else {
-                break;
-            };
-            self.weights.pop_front(&oldest.after);
-            self.since = oldest.revision;
-            self.ground = oldest.after.clone();
+        match &mut self.kept {
+            Some(kept) => {
+                kept.weights.push(memory, &version.before, &version.after);
+                kept.list.push_back(Arc::new(version));
+            }
+            None => {
+                self.since = version.revision;
+                self.ground = version.after;
+            }
         }
+    }
+
+    /// Состояния, которые помнят версии, по порядку.
+    #[cfg(test)]
+    pub(super) fn remembered(&self) -> Vec<&Project> {
+        let first = self.kept.iter().map(|kept| kept.weights.first());
+        let versions = self.list().flat_map(|one| [&one.before, &one.after]);
+        first.chain(versions).collect()
+    }
+
+    pub(super) const fn is_kept(&self) -> bool {
+        self.kept.is_some()
+    }
+
+    /// Сколько прежних версий помнят.
+    pub(super) fn count(&self) -> usize {
+        self.kept.as_ref().map_or(0, |kept| kept.list.len())
+    }
+
+    /// Забывает самую старую. Что она записала, ещё может понадобиться отмене, поэтому её отдают истории.
+    pub(super) fn forget_oldest(&mut self, memory: &mut Memory) -> Option<Arc<Version>> {
+        let kept = self.kept.as_mut()?;
+        let oldest = kept.list.pop_front()?;
+        kept.weights.pop_front(memory, &oldest.after);
+        self.since = oldest.revision;
+        self.ground = oldest.after.clone();
+        Some(oldest)
+    }
+
+    /// Снова правит одно окно. Все прежние версии к этому времени забыты.
+    pub(super) fn stop_keeping(&mut self, memory: &mut Memory) {
+        if let Some(kept) = self.kept.take() {
+            kept.weights.release(memory);
+        }
+    }
+
+    fn list(&self) -> impl Iterator<Item = &Arc<Version>> {
+        self.kept.iter().flat_map(|kept| &kept.list)
     }
 
     pub(super) fn records(&self) -> Records {
         Records {
             since: self.since,
-            versions: self.list.iter().cloned().collect(),
+            versions: self.list().cloned().collect(),
         }
     }
 
@@ -199,8 +249,7 @@ impl Versions {
         let document = if revision == self.since {
             &self.ground
         } else {
-            let mut known = self.list.iter();
-            &known.find(|one| one.revision == revision)?.after
+            &self.list().find(|one| one.revision == revision)?.after
         };
         Some(Recalled {
             document: document.clone(),

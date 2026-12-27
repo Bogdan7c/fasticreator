@@ -269,7 +269,7 @@ fn a_late_answer_about_another_project_confirms_nothing() {
 }
 
 /// Чужая запись забыта, а своя правка в истории ещё есть: другой много раз отменял и повторял, и каждый раз выходила новая
-/// версия. Не знать — не значит «не писали», поэтому отмена спорит, а не затирает чужой выбор наугад.
+/// версия. Задела ли запись чью-то отмену, выясняют прежде, чем её забыть, поэтому отмена спорит, а не затирает чужой выбор.
 #[test]
 fn undo_does_not_guess_about_forgotten_writes() {
     let limits = crate::editor::HistoryLimits {
@@ -293,9 +293,10 @@ fn undo_does_not_guess_about_forgotten_writes() {
     let known = table.editor.records().last_write(part);
     assert!(matches!(known, LastWrite::NotSince(_)), "{known:?}");
     let HistoryOutcome::Disputed(conflict) = table.undo(ANN) else {
-        panic!("писал ли сюда другой, уже не узнать");
+        panic!("сюда писал другой, хоть версия и забыта");
     };
-    assert_eq!(conflict.contested[0].written, None, "кто писал, забыто");
+    let written = conflict.contested[0].written.as_ref().unwrap();
+    assert_eq!(written.author, BOB);
     assert_eq!(table.opacity(), 50.0);
 }
 

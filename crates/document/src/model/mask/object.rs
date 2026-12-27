@@ -1,4 +1,5 @@
 //! Предмет, который показал человек: по этому его вырезают во всём клипе.
+use crate::model::inherit::inherits;
 use crate::model::time::{Time, TimeRange};
 use crate::model::weight::{SharedPart, Weight, weighs};
 use std::{fmt, sync::Arc};
@@ -55,6 +56,8 @@ pub struct MaskObject {
     /// Кадры, поправленные руками, по порядку времени файла. Каждая правка действует до соседней.
     pub fixes: Vec<ObjectFix>,
 }
+
+inherits!(MaskObject { shown_at, frame, clues, reading, edge, fixes; });
 
 /// Что делает мазок.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

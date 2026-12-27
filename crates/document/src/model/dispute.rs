@@ -14,7 +14,7 @@ use crate::model::{
     time::Time,
 };
 use property::Id;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// Часть объекта, о которой спорят.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -444,54 +444,47 @@ impl Claims {
 
     /// Свои части, о которых есть спор с `others`, вместе с чужой частью, из-за которой он вышел.
     pub fn disputed_by<'a>(&'a self, others: &'a Self) -> Vec<(&'a Claim, &'a Claim)> {
-        let known = Index::of(others);
-        let mut disputed = Vec::new();
-        for own in &self.0 {
-            let mut met = known.meeting(own);
-            disputed.extend(met.next().map(|other| (own, other)));
-        }
-        disputed
+        self.disputed_with(&others.by_object())
     }
-}
 
-/// Занятые части по объектам: правка тысячи клипов не сверяется с тысячей чужих попарно.
-struct Index<'a> {
-    by_object: HashMap<DocumentObject, Vec<&'a Claim>>,
-    by_holder: HashMap<DocumentObject, Vec<&'a Claim>>,
-}
+    /// То же, когда чужое уже разложено по объектам: с ним сверяют много правок подряд.
+    pub(crate) fn disputed_with<'a>(
+        &'a self,
+        others: &ByObject<'a>,
+    ) -> Vec<(&'a Claim, &'a Claim)> {
+        let own = self.0.iter();
+        let disputed = own.filter_map(|own| Some((own, others.meeting(own)?)));
+        disputed.collect()
+    }
 
-impl<'a> Index<'a> {
-    fn of(claims: &'a Claims) -> Self {
-        let mut index = Self {
-            by_object: HashMap::new(),
-            by_holder: HashMap::new(),
-        };
-        for claim in &claims.0 {
-            index
-                .by_object
-                .entry(claim.unit.object)
-                .or_default()
-                .push(claim);
+    pub(crate) fn by_object(&self) -> ByObject<'_> {
+        let mut index = ByObject::default();
+        for claim in &self.0 {
+            let own = index.own.entry(claim.unit.object);
+            own.or_default().push(claim);
             for holder in &claim.holders {
-                index.by_holder.entry(*holder).or_default().push(claim);
+                index.held.entry(*holder).or_default().push(claim);
             }
         }
         index
     }
+}
 
-    /// Чужие части, с которыми спорит `own`: у того же объекта, у его хозяев и у всего, что он держит.
-    fn meeting(&self, own: &'a Claim) -> impl Iterator<Item = &'a Claim> {
-        let asked: HashSet<DocumentObject> = own
-            .holders
-            .iter()
-            .copied()
-            .chain([own.unit.object])
-            .collect();
-        let near = asked
-            .into_iter()
-            .filter_map(|object| self.by_object.get(&object));
-        let inside = self.by_holder.get(&own.unit.object).into_iter();
-        let near = near.chain(inside).flatten().copied();
-        near.filter(|other| own.disputes(other))
+/// Занятые части по объектам: правка тысячи клипов не сверяется с тысячей чужих попарно.
+#[derive(Debug, Default)]
+pub(crate) struct ByObject<'a> {
+    own: HashMap<DocumentObject, Vec<&'a Claim>>,
+    /// Те, кто на объекте держится.
+    held: HashMap<DocumentObject, Vec<&'a Claim>>,
+}
+
+impl<'a> ByObject<'a> {
+    /// Чужая часть, с которой спорит `own`: у того же объекта, у его хозяев или у того, что он держит.
+    fn meeting(&self, own: &Claim) -> Option<&'a Claim> {
+        let object = &own.unit.object;
+        let near = std::iter::once(object).chain(&own.holders);
+        let near = near.filter_map(|object| self.own.get(object));
+        let mut near = near.chain(self.held.get(object)).flatten().copied();
+        near.find(|other| own.disputes(other))
     }
 }

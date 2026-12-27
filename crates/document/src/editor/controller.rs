@@ -36,10 +36,12 @@ use super::{
     error::CommandError,
     gesture::OpenGesture,
     history::{History, HistoryLimits, HistorySize, Published},
-    outcome::{DocumentChange, Snapshots},
-    publish::{Edited, Prepared, carry_out_in_hand},
+    outcome::Snapshots,
+    publish::{Edited, Prepared},
+    rebase::Hand,
     savepoint::{DocumentOrigin, SavePoint},
     versions::{Version, Versions},
+    weights::Memory,
 };
 use crate::model::{
     dispute::Claims,
@@ -60,6 +62,8 @@ pub struct EditorController {
     history: History,
     /// Последние версии документа и что каждая записала.
     versions: Versions,
+    /// Сколько памяти держат история и версии вместе.
+    memory: Memory,
     /// Открытые жесты со своими снимками, по одному на автора. Друг друга они не видят.
     gestures: BTreeMap<Author, OpenGesture>,
     /// Сколько жестов уже открывали: по этому числу жест узнают.
@@ -98,11 +102,13 @@ impl EditorController {
         document.stand_back();
         document.adopt_numbers();
         document.tie_together(&Knowledge::default());
+        let mut memory = Memory::default();
         // История и контрольная точка начинаются от одного и того же состояния документа.
         Self {
             // Документ открывается на первой записи истории.
-            history: History::new(&document, limits),
-            versions: Versions::new(&document, DocumentRevision::INITIAL, limits),
+            history: History::new(&document, limits, &mut memory),
+            versions: Versions::new(&document, DocumentRevision::INITIAL),
+            memory,
             // Точка сохранения берёт эталоном загруженный документ.
             savepoint: SavePoint::new(&document),
             // Документ проекта.
@@ -202,7 +208,8 @@ impl EditorController {
             return self.apply_beside_gesture_by(signature, place, command);
         };
         let before = gesture.shown().clone();
-        let change = gesture.step(command, &under_the_hand(place, &self.knowledge))?;
+        let knowledge = &self.knowledge;
+        let change = gesture.step(command, Hand { place, knowledge })?;
         let after = gesture.shown().clone();
         let snapshots = Snapshots { before, after };
         Ok(CommandOutcome::new(self.revision, place, change, snapshots))
@@ -287,6 +294,7 @@ impl EditorController {
                 revision: self.revision,
             };
             self.remember(published, entry);
+            self.forget_versions();
         }
         let after = self.confirmed.clone();
         let snapshots = Snapshots { before, after };
@@ -297,29 +305,73 @@ impl EditorController {
     ///
     /// Жесты пересчитываются поверх неё целиком, чья бы она ни была.
     fn issue(&mut self, signature: &Signature, document: Project, claims: Option<Claims>) {
+        self.meet(signature.author);
         let before = std::mem::replace(&mut self.confirmed, document);
         // Ревизия растёт вперёд и при отмене: превью не должно принять старый расчёт за свежий.
         self.revision = self.revision.advanced();
         let snapshots = [before, self.confirmed.clone()];
         let version = Version::new(self.revision, signature.clone(), snapshots);
-        self.versions.push(version.claiming(claims));
+        let version = version.claiming(claims);
         // Признак несохранённого считается от содержимого: вернулись к сохранённому — документ снова чистый.
         self.savepoint.refresh(&self.confirmed);
-        for gesture in self.gestures.values_mut() {
-            let apply = under_the_hand(gesture.place(), &self.knowledge);
-            gesture.replay_on(&self.confirmed, &apply);
+        for (author, gesture) in &mut self.gestures {
+            let hand = Hand {
+                place: gesture.place(),
+                knowledge: &self.knowledge,
+            };
+            if *author == signature.author {
+                gesture.replay_on(&self.confirmed, hand);
+            } else {
+                gesture.replay_on_foreign(&self.confirmed, hand);
+            }
         }
+        self.versions.push(version, &mut self.memory);
+    }
+
+    /// К документу подключился ещё один клиент. С этой минуты помнят каждую версию: он вправе прислать правку от той, которую
+    /// видел. Кто правит сам, о том узнают и без этого.
+    pub fn share(&mut self) {
+        self.versions.keep(&mut self.memory);
+    }
+
+    /// Снова правит одно окно: прежние версии спросить некому, и память они больше не держат.
+    pub fn stop_sharing(&mut self) {
+        while let Some(version) = self.versions.forget_oldest(&mut self.memory) {
+            self.history.settle(&version);
+        }
+        self.versions.stop_keeping(&mut self.memory);
+    }
+
+    fn meet(&mut self, author: Author) {
+        if author != Author::OWNER {
+            self.share();
+        }
+    }
+
+    /// Прошлое держится в общих пределах. Первыми уходят версии: без них клиент перечитает документ, а без шага человек
+    /// останется без отмены.
+    fn forget_versions(&mut self) {
+        let limits = self.history.limits();
+        while self.versions.count() >= limits.states.get()
+            || (self.memory.bytes() > limits.bytes && self.versions.count() > 1)
+        {
+            let Some(version) = self.versions.forget_oldest(&mut self.memory) else {
+                break;
+            };
+            self.history.settle(&version);
+        }
+        self.history.make_room(&mut self.memory);
     }
 
     fn remember(&mut self, published: Published, entry: Entry) {
         let is_typing = published.change.is_typing();
         let author = published.signature.author;
         match entry {
-            Entry::Last => self.history.amend(published),
+            Entry::Last => self.history.amend(published, &mut self.memory),
             Entry::Own if is_typing && self.typing.contains(&author) => {
-                self.history.extend(published);
+                self.history.extend(published, &mut self.memory);
             }
-            Entry::Own => self.history.record(published),
+            Entry::Own => self.history.record(published, &mut self.memory),
         }
         if is_typing && matches!(entry, Entry::Own) {
             self.typing.insert(author);
@@ -328,9 +380,12 @@ impl EditorController {
         }
     }
 
-    /// Сколько состояний помнит история и сколько памяти они занимают.
+    /// Сколько состояний помнит история и сколько памяти держит всё прошлое: вместе с версиями для других клиентов.
     pub fn history_size(&self) -> HistorySize {
-        self.history.size()
+        HistorySize {
+            states: self.history.states(),
+            bytes: self.memory.bytes(),
+        }
     }
 
     // Открываем другой документ вместо текущего: так работают New и Open проекта.
@@ -355,7 +410,9 @@ impl EditorController {
         self.gestures.clear();
         self.typing.clear();
         // История нового проекта начинается с его собственного состояния.
-        self.history = History::new(&document, self.history.limits());
+        let limits = self.history.limits();
+        self.memory = Memory::default();
+        self.history = History::new(&document, limits, &mut self.memory);
         let known = match origin {
             DocumentOrigin::File { identity, .. } => identity,
             DocumentOrigin::New => None,
@@ -374,17 +431,14 @@ impl EditorController {
         self.knowledge = self.knowledge.for_another_project();
         // Ревизия растёт, а не начинается сначала: превью не примет снимок старого проекта за новый.
         self.revision = self.revision.advanced();
-        self.versions = Versions::new(&document, self.revision, self.history.limits());
+        let is_shared = self.versions.is_kept();
+        self.versions = Versions::new(&document, self.revision);
+        if is_shared {
+            self.share();
+        }
         // Новый документ становится живым.
         self.confirmed = document;
         // Возвращаем ревизию, на которой стоит открытый документ.
         self.revision
     }
-}
-
-fn under_the_hand(
-    place: Place,
-    knowledge: &Knowledge,
-) -> impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError> {
-    move |document, command| carry_out_in_hand(document, place, command, knowledge)
 }

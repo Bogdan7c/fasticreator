@@ -2,6 +2,7 @@
 
 use super::{Clip, ClipOpError, EditOutcome, LinkPolicy, Project};
 use crate::model::ids::ClipId;
+use crate::model::inherit::inherits;
 use crate::model::sound_care::VoiceCare;
 use crate::model::time::Time;
 
@@ -11,6 +12,8 @@ pub struct ClipFades {
     fade_in: Time,
     fade_out: Time,
 }
+
+inherits!(ClipFades { fade_in, fade_out; });
 
 impl ClipFades {
     /// Отрицательная длина смысла не имеет и становится нулевой.

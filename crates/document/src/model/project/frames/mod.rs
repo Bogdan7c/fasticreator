@@ -15,7 +15,7 @@ use crate::model::{
     difference::{Property, compares},
     frame_place::{Fit, PlacePart},
     ids::ClipId,
-    inherit::{merge_listed, pick},
+    inherit::{inherits, merge_listed, pick},
     settings::FrameSize,
 };
 use property::Id;
@@ -29,6 +29,8 @@ pub struct SafeZone {
     pub right: f32,
     pub bottom: f32,
 }
+
+inherits!(SafeZone { name, left, top, right, bottom; });
 
 impl SafeZone {
     /// Уже этой доли свободного места не остаётся ни по одной стороне.

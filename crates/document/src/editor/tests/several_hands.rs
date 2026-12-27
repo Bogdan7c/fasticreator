@@ -20,7 +20,10 @@ mod gestures;
 mod history;
 mod moved;
 mod random;
+mod remembering;
 mod stale;
+mod whole_ties;
+mod whole_values;
 
 const ANN: Author = Author::new(1);
 const BOB: Author = Author::new(2);

@@ -26,6 +26,7 @@ use super::{
     settings::FrameSize,
     time::Time,
 };
+use crate::model::inherit::{Inherit, Way, pick};
 use crate::model::weight::weighs;
 
 /// Короче не бывает: иначе пришлось бы делить на ноль.
@@ -185,6 +186,56 @@ pub enum MotionKind {
     },
     Cycle(Cycle),
     Travel(Travel),
+}
+
+/// Ручки одного и того же движения сходятся по одной; ставшее другим берут целиком.
+impl Inherit for MotionKind {
+    fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
+        match (self, then, now) {
+            (
+                Self::Move { edge, movement },
+                Self::Move {
+                    edge: edge_then,
+                    movement: then,
+                },
+                Self::Move {
+                    edge: edge_now,
+                    movement: now,
+                },
+            ) => Self::Move {
+                edge: pick(edge, edge_then, edge_now),
+                movement: movement.inherited(then, now, way),
+            },
+            (
+                Self::Join {
+                    edge,
+                    duration,
+                    effect,
+                },
+                Self::Join {
+                    edge: edge_then,
+                    duration: long_then,
+                    effect: then,
+                },
+                Self::Join {
+                    edge: edge_now,
+                    duration: long_now,
+                    effect: now,
+                },
+            ) => Self::Join {
+                edge: pick(edge, edge_then, edge_now),
+                duration: pick(duration, long_then, long_now),
+                effect: effect.inherited(then, now, way),
+            },
+            (Self::Cycle(own), Self::Cycle(then), Self::Cycle(now)) => {
+                Self::Cycle(own.inherited(then, now, way))
+            }
+            (Self::Travel(own), Self::Travel(then), Self::Travel(now)) => {
+                Self::Travel(own.inherited(then, now, way))
+            }
+            _ => pick(self, then, now),
+        }
+    }
 }
 
 impl MotionKind {

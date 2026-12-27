@@ -10,6 +10,7 @@ use super::{
     time::{Time, TimeSpan},
     tracking::MotionPath,
 };
+use crate::model::inherit::inherits;
 use std::sync::Arc;
 
 /// Как должна вести себя камера.
@@ -41,6 +42,8 @@ pub struct Steadiness {
     most_zoom: f32,
     edges: EdgeCover,
 }
+
+inherits!(Steadiness { mode, strength, most_zoom, edges; });
 
 impl Default for Steadiness {
     fn default() -> Self {

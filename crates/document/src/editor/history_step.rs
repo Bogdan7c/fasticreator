@@ -8,10 +8,10 @@ use super::{
     conflict::{Cause, Conflict, Contested},
     history::Reversal,
     outcome::DocumentRevision,
-    versions::Records,
+    versions::{LastWrite, Records, Version, Write},
 };
 use crate::model::{
-    dispute::{Claims, Unit},
+    dispute::{ByObject, Claims, Unit},
     knowledge::Knowledge,
     project::{Place, Project, Sides},
 };
@@ -85,18 +85,16 @@ impl HistoryStep {
             return Ok(());
         };
         let own = to.claims_since(from);
-        // Записи помнят не с начала: чужих могло быть больше, чем осталось. О забытом отвечают отказом, а не удачей.
-        let contested = if records.since() > self.reversal.published {
-            forgotten(&own)
-        } else {
-            contested_by(
+        // Записи помнят не с начала. Задело ли забытое этот шаг, выяснили, пока оно ещё было известно.
+        let mut contested = self.reversal.settled.clone();
+        for version in records.foreign(self.reversal.published, self.author) {
+            note_contested(
+                &mut contested,
                 &own,
-                records,
-                self.reversal.published,
-                self.author,
-                &Cause::Written,
-            )
-        };
+                (version, &version.claims().by_object()),
+            );
+        }
+        contested.sort_by_key(|one| one.proposed);
         if contested.is_empty() {
             Ok(())
         } else {
@@ -104,8 +102,7 @@ impl HistoryStep {
         }
     }
 
-    fn who_wrote(&self, unit: Unit) -> Option<super::versions::Write> {
-        use super::versions::LastWrite;
+    fn who_wrote(&self, unit: Unit) -> Option<Write> {
         match self.foreign.as_ref()?.last_write(unit) {
             LastWrite::Known(write) => Some(write),
             LastWrite::NotSince(_) => None,
@@ -127,40 +124,22 @@ impl HistoryStep {
     }
 }
 
-/// Части, о которых уже не узнать, писал ли их кто-то.
-fn forgotten(own: &Claims) -> Vec<Contested> {
-    let contested = own.iter().map(|claim| Contested {
-        proposed: claim.unit,
-        current: claim.unit,
-        cause: Cause::Written,
-        written: None,
-    });
-    contested.collect()
-}
-
-/// Что из `own` заняли другие после версии `since`. О каждой своей части — самый поздний спор.
-pub(super) fn contested_by(
+/// Дописывает, что из `own` заняла чужая версия. О каждой своей части — самый поздний спор.
+pub(super) fn note_contested(
+    contested: &mut Vec<Contested>,
     own: &Claims,
-    records: &Records,
-    since: DocumentRevision,
-    author: Author,
-    cause: &Cause,
-) -> Vec<Contested> {
-    let mut contested: Vec<Contested> = Vec::new();
-    for version in records.foreign(since, author) {
-        for (claim, other) in own.disputed_by(version.claims()) {
-            let next = Contested {
-                proposed: claim.unit,
-                current: other.unit,
-                cause: cause.clone(),
-                written: Some(version.write()),
-            };
-            match contested.iter_mut().find(|one| one.proposed == claim.unit) {
-                Some(known) => *known = next,
-                None => contested.push(next),
-            }
+    (version, written): (&Version, &ByObject<'_>),
+) {
+    for (claim, other) in own.disputed_with(written) {
+        let next = Contested {
+            proposed: claim.unit,
+            current: other.unit,
+            cause: Cause::Written,
+            written: Some(version.write()),
+        };
+        match contested.iter_mut().find(|one| one.proposed == claim.unit) {
+            Some(known) => *known = next,
+            None => contested.push(next),
         }
     }
-    contested.sort_by_key(|one| one.proposed);
-    contested
 }

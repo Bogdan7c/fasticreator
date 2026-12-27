@@ -66,6 +66,7 @@ pub mod volume_edit;
 mod outcome;
 mod property_edits;
 mod publish;
+mod rebase;
 mod rehearsal;
 // Подмодуль контрольной точки сохранения и признака несохранённых правок.
 mod savepoint;

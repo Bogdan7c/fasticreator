@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::{
-    editor::{Author, Direction, HistoryOutcome, Unprepared},
+    editor::{Author, Contested, Direction, HistoryLimits, HistoryOutcome, Unprepared, Write},
     model::knowledge::Knowledge,
 };
 
@@ -110,4 +110,74 @@ fn random_hands_never_break_the_document() {
         clean > 0 && disputes + stale > 0,
         "{clean}, {disputes}, {stale}"
     );
+}
+
+/// Один и тот же труд троих при короткой памяти и при длинной. Пока шаг есть у обоих, отвечают они одинаково: забытая
+/// версия не делает отмену ни смелее, ни пугливее.
+#[test]
+fn forgetting_does_not_change_an_answer() {
+    let authors = [Author::OWNER, ANN, BOB];
+    let short = HistoryLimits {
+        states: std::num::NonZeroUsize::new(5).unwrap(),
+        ..HistoryLimits::default()
+    };
+    let (mut steps, mut late_disputes) = (0, 0);
+    for run in runs() {
+        let mut dice = Dice::new(run + 130_000);
+        let start = super::dice::rich_document();
+        let mut editors = [short, HistoryLimits::default()]
+            .map(|limits| EditorController::with_history(reopened(&start).unwrap(), limits));
+        for step in 0..60 {
+            let author = authors[dice.roll(3)];
+            let told = format!("прогон {run}, шаг {step}, {author:?}");
+            if dice.roll(3) == 0 {
+                let direction = [Direction::Back, Direction::Forward][dice.roll(2)];
+                if !editors[0].can_step(author, direction) {
+                    continue;
+                }
+                let done = editors.each_mut().map(|editor| match direction {
+                    Direction::Back => editor.undo_by(&by(author)).unwrap(),
+                    Direction::Forward => editor.redo_by(&by(author)).unwrap(),
+                });
+                match done {
+                    [HistoryOutcome::Restored(_), HistoryOutcome::Restored(_)] => steps += 1,
+                    [
+                        HistoryOutcome::Disputed(own),
+                        HistoryOutcome::Disputed(other),
+                    ] => {
+                        let oldest = editors[0].records().since();
+                        assert_eq!(own.contested.len(), other.contested.len(), "{told}");
+                        for (own, other) in own.contested.iter().zip(&other.contested) {
+                            let parts =
+                                |one: &Contested| (one.proposed, one.current, one.cause.clone());
+                            assert_eq!(parts(own), parts(other), "{told}");
+                            // Имя автора короткая память вправе не знать, только если версия забыта.
+                            let is_forgotten = |write: &Write| write.revision <= oldest;
+                            let has_to_know = !other.written.as_ref().is_none_or(is_forgotten);
+                            if has_to_know || own.written.is_some() {
+                                assert_eq!(own.written, other.written, "{told}");
+                            }
+                        }
+                        let causes = own.contested.iter().filter_map(|one| one.written.clone());
+                        let is_late = causes.map(|write| write.revision).any(|it| it <= oldest);
+                        late_disputes += usize::from(is_late);
+                    }
+                    other => panic!("{told}: {other:?}"),
+                }
+            } else {
+                let place = random_place(&mut dice, editors[0].confirmed_document());
+                let seen = editors[0].confirmed_document();
+                let seen = seen.seen_from(place, &Knowledge::default()).unwrap();
+                if let Some(command) = random_command(&mut dice, &seen) {
+                    let done = editors
+                        .each_mut()
+                        .map(|editor| editor.apply_by(&by(author), place, command.clone()));
+                    assert_eq!(done[0].is_ok(), done[1].is_ok(), "{told}");
+                }
+            }
+            let [own, other] = editors.each_ref().map(EditorController::confirmed_document);
+            assert!(own == other, "{told}");
+        }
+    }
+    assert!(steps > 0 && late_disputes > 0, "{steps}, {late_disputes}");
 }

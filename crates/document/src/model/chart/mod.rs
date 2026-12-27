@@ -14,6 +14,7 @@ pub(in crate::model) use plan::HOLE;
 pub use plan::{Grown, PartContent, PartRole, PlannedPart, Slot, plan};
 pub use rows::{ChartRow, chart_rows, skipped_rows, usual_columns};
 
+use crate::model::inherit::inherits;
 use crate::model::weight::weighs;
 use crate::model::{
     ids::{ClipId, TableId},
@@ -115,6 +116,8 @@ pub struct ChartSpec {
     pub growth: Option<Growth>,
     pub ink: ChartInk,
 }
+
+inherits!(ChartSpec { kind, table, names, values, order, most, labels, number, width, height, thickness, gap, text_size, from_zero, growth, ink; });
 
 /// Деталей больше не бывает: дальше диаграмму не прочесть, а монтаж из тысяч клипов тормозил бы.
 pub const MOST_PARTS: usize = 200;

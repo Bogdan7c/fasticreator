@@ -13,6 +13,7 @@ mod presets;
 pub use presets::{Focus, SpeedPreset};
 
 use crate::model::error::ModelError;
+use crate::model::inherit::inherits;
 use crate::model::keyframe::{Easing, EasingPreset};
 use crate::model::project::Speed;
 use crate::model::time::{TICKS_PER_SECOND, Time};
@@ -58,6 +59,8 @@ pub struct SpeedRendering {
     pub pitch: SoundPitch,
     pub frames: FrameFill,
 }
+
+inherits!(SpeedRendering { pitch, frames; });
 
 /// Как скорость переходит через точку.
 #[derive(Debug, Clone, Copy, PartialEq)]

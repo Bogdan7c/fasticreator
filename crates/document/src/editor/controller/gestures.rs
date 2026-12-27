@@ -1,5 +1,5 @@
 //! Жесты: по одному на автора. Чужого предпросмотра никто не видит, а чужая правка пересчитывает жест целиком.
-use super::{EditorController, Entry, under_the_hand};
+use super::{EditorController, Entry};
 use crate::{
     editor::{
         author::{Author, Signature},
@@ -8,6 +8,7 @@ use crate::{
         gesture::{GestureError, GestureOutcome, GestureStamp, OpenGesture, StampError},
         outcome::{CommandOutcome, Snapshots},
         publish::{Edited, tidy_after},
+        rebase::Hand,
     },
     model::project::Place,
 };
@@ -28,6 +29,7 @@ impl EditorController {
         if self.gestures.contains_key(&author) {
             return Err(GestureError::AlreadyOpen);
         }
+        self.meet(author);
         self.gestures_begun += 1;
         // Начало жеста само по себе документ не меняет.
         let gesture = OpenGesture::begin(place, &self.confirmed, self.gestures_begun);
@@ -61,7 +63,8 @@ impl EditorController {
         let gesture = gesture.ok_or(CommandError::NoGesture)?;
         let place = gesture.place();
         let before = gesture.shown().clone();
-        let change = gesture.preview(command, &under_the_hand(place, &self.knowledge))?;
+        let knowledge = &self.knowledge;
+        let change = gesture.preview(command, Hand { place, knowledge })?;
         let after = gesture.shown().clone();
         let snapshots = Snapshots { before, after };
         Ok(CommandOutcome::new(self.revision, place, change, snapshots))

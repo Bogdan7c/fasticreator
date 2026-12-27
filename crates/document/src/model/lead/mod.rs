@@ -13,6 +13,7 @@ use super::{
     project::{Clip, leads::TiedKnob},
     time::Time,
 };
+use crate::model::inherit::inherits;
 use crate::model::weight::{SharedPart, Weight, weighs};
 use property::KnobValue;
 use std::sync::Arc;
@@ -84,6 +85,8 @@ pub struct Lead {
     /// идут и при сравнении не считаются.
     tied: Vec<Arc<TiedKnob>>,
 }
+
+inherits!(Lead { source, way, scale, is_on, tied; });
 
 /// Одинаковы просьбы. Одинаково ли они сейчас ведут, решает [`Lead::leads_like`].
 impl PartialEq for Lead {

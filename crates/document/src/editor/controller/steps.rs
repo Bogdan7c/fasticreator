@@ -89,7 +89,9 @@ impl EditorController {
         self.issue(signature, document, None);
         let after = self.confirmed.clone();
         let snapshots = [before.clone(), after.clone()];
-        self.history.turn(&reversal, snapshots, self.revision);
+        self.history
+            .turn(&reversal, snapshots, self.revision, &mut self.memory);
+        self.forget_versions();
         // Описываем, какое изменение отменено (или повторено) и где его делали.
         let snapshots = Snapshots { before, after };
         Ok(CommandOutcome::new(

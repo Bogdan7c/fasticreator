@@ -3,6 +3,7 @@
 //!
 //! Здесь только настройки. Сами кривые громкости считаются на ходу и в документ не попадают,
 //! поэтому после любой перестановки клипов они снова верны.
+use crate::model::inherit::inherits;
 
 /// Под какую громкость готовят ролик: у площадок для показа она своя.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -77,6 +78,8 @@ pub struct VoiceCare {
     evenness: u8,
     cleaning: u8,
 }
+
+inherits!(VoiceCare { evenness, cleaning; });
 
 impl VoiceCare {
     /// Полное выравнивание: каждая фраза звучит с одной громкостью.

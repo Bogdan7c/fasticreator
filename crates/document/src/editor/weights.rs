@@ -1,4 +1,7 @@
-//! Сколько памяти занимает цепочка состояний документа. Общее у соседей считают один раз.
+//! Сколько памяти занимают состояния документа, которые помнят. Общее у соседей в цепочке считают один раз.
+//!
+//! Цепочек две — шаги истории и версии, — а память у них одна ([`Memory`]): таблица цвета, которую держат обе, посчитана по
+//! одному разу.
 use crate::model::{
     project::Project,
     weight::{Own, SharedPart},
@@ -13,6 +16,12 @@ struct Step {
 }
 
 impl Step {
+    /// Сколько байтов принесла эта перемена сама и вместе с тем, что она держит под общим указателем.
+    fn bytes(&self) -> usize {
+        let parts = self.brought.parts.iter().map(|part| part.bytes);
+        self.brought.bytes + parts.sum::<usize>()
+    }
+
     fn between(before: &Project, after: &Project) -> Self {
         if before.is_same(after) {
             return Self::default();
@@ -34,10 +43,9 @@ struct Link {
     edit: Step,
 }
 
-/// Вес первого состояния и всё, что принесло каждое следующее.
+/// Цепочка состояний: первое и то, что принесло каждое следующее.
 #[derive(Debug)]
 pub(super) struct Weights {
-    held: Held,
     first: Project,
     /// Документ с последней правкой.
     last: Project,
@@ -51,11 +59,9 @@ pub(super) struct Neighbours<'a> {
 }
 
 impl Weights {
-    pub(super) fn of(document: &Project) -> Self {
-        let mut held = Held::default();
-        held.gain(&document.weight());
+    pub(super) fn of(document: &Project, memory: &mut Memory) -> Self {
+        memory.gain(&document.weight());
         Self {
-            held,
             first: document.clone(),
             last: document.clone(),
             links: VecDeque::new(),
@@ -67,34 +73,37 @@ impl Weights {
         &self.first
     }
 
-    pub(super) const fn bytes(&self) -> usize {
-        self.held.bytes
-    }
-
-    pub(super) fn push(&mut self, without: &Project, with: &Project) {
+    pub(super) fn push(&mut self, memory: &mut Memory, without: &Project, with: &Project) {
         let link = Link {
             approach: Step::between(&self.last, without),
             edit: Step::between(without, with),
         };
-        self.held.gain(&link.approach.brought);
-        self.held.gain(&link.edit.brought);
+        memory.gain(&link.approach.brought);
+        memory.gain(&link.edit.brought);
         self.links.push_back(link);
         self.last = with.clone();
     }
 
     /// Забывает самую старую правку: дальше помнят от документа `with`, который она оставила. Общее со следующей
     /// остаётся: его держит она.
-    pub(super) fn pop_front(&mut self, with: &Project) {
+    pub(super) fn pop_front(&mut self, memory: &mut Memory, with: &Project) {
         if let Some(oldest) = self.links.pop_front() {
-            self.held.lose(&oldest.approach.left);
-            self.held.lose(&oldest.edit.left);
+            memory.lose(&oldest.approach.left);
+            memory.lose(&oldest.edit.left);
             self.first = with.clone();
         }
+    }
+
+    /// Цепочки больше нет. Все её правки к этому времени забыты, и держит она одно состояние.
+    pub(super) fn release(self, memory: &mut Memory) {
+        debug_assert!(self.links.is_empty(), "сперва забывают правки");
+        memory.lose(&self.first.weight());
     }
 
     /// Правка `at` теперь переводит `without` в `with`.
     pub(super) fn replace(
         &mut self,
+        memory: &mut Memory,
         at: usize,
         [without, with]: [&Project; 2],
         neighbours: &Neighbours<'_>,
@@ -104,47 +113,60 @@ impl Weights {
             approach: Step::between(before, without),
             edit: Step::between(without, with),
         };
-        self.held.gain(&link.approach.brought);
-        self.held.gain(&link.edit.brought);
+        memory.gain(&link.approach.brought);
+        memory.gain(&link.edit.brought);
         if let Some(known) = self.links.get_mut(at) {
             let was = std::mem::replace(known, link);
-            self.held.lose(&was.approach.brought);
-            self.held.lose(&was.edit.brought);
+            memory.lose(&was.approach.brought);
+            memory.lose(&was.edit.brought);
         }
-        self.approach_again(at + 1, with, neighbours.after);
+        self.approach_again(memory, at + 1, with, neighbours.after);
         if at + 1 == self.links.len() {
             self.last = with.clone();
         }
     }
 
     /// Выбрасывает правку `at` из середины: соседи становятся рядом.
-    pub(super) fn remove(&mut self, at: usize, neighbours: &Neighbours<'_>) {
+    pub(super) fn remove(&mut self, memory: &mut Memory, at: usize, neighbours: &Neighbours<'_>) {
         let before = neighbours.before.unwrap_or(&self.first).clone();
         if let Some(gone) = self.links.remove(at) {
-            self.held.lose(&gone.approach.brought);
-            self.held.lose(&gone.edit.brought);
+            memory.lose(&gone.approach.brought);
+            memory.lose(&gone.edit.brought);
         }
-        self.approach_again(at, &before, neighbours.after);
+        self.approach_again(memory, at, &before, neighbours.after);
         if at == self.links.len() {
             self.last = before;
         }
     }
 
-    fn approach_again(&mut self, at: usize, before: &Project, without: Option<&Project>) {
+    fn approach_again(
+        &mut self,
+        memory: &mut Memory,
+        at: usize,
+        before: &Project,
+        without: Option<&Project>,
+    ) {
         let Some((link, without)) = self.links.get_mut(at).zip(without) else {
             return;
         };
         let approach = Step::between(before, without);
-        self.held.gain(&approach.brought);
+        memory.gain(&approach.brought);
         let was = std::mem::replace(&mut link.approach, approach);
-        self.held.lose(&was.brought);
+        memory.lose(&was.brought);
+    }
+
+    /// Сколько байтов принесла каждая правка.
+    pub(super) fn brought(&self) -> impl Iterator<Item = usize> {
+        self.links.iter().map(|link| link.edit.bytes())
     }
 }
 
+/// Память, которую держат все цепочки вместе.
 #[derive(Debug, Default)]
-struct Held {
+pub(super) struct Memory {
     /// Клип, который ушёл и вернулся через запись прежним, посчитан дважды: точный учёт обходил бы всю историю на каждую
-    /// правку. Тяжёлое под общими указателями посчитано по одному разу.
+    /// правку. По той же причине дважды посчитан и сам клип, который держат обе цепочки. Тяжёлое под общими указателями
+    /// посчитано по одному разу.
     bytes: usize,
     /// Общие части по адресам.
     parts: HashMap<usize, HeldPart>,
@@ -157,7 +179,11 @@ struct HeldPart {
     bytes: usize,
 }
 
-impl Held {
+impl Memory {
+    pub(super) const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     fn gain(&mut self, own: &Own) {
         self.bytes += own.bytes;
         for SharedPart { address, bytes } in own.parts.iter().copied() {

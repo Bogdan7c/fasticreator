@@ -5,6 +5,7 @@
 use super::{Clip, ClipContent, ClipEdge, ClipMotion, ClipOpError, EditOutcome, Project};
 use crate::model::{
     ids::ClipId,
+    inherit::inherits,
     keyframe::{RepeatedKeys, Retime},
     media::MediaKind,
     settings::KeepEnds,
@@ -37,6 +38,8 @@ pub struct EndLengths {
     pub entrance: Time,
     pub exit: Time,
 }
+
+inherits!(EndLengths { entrance, exit; });
 
 impl EndLengths {
     /// Клипу короче обоих они достаются ужатыми одинаково.

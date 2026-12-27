@@ -14,7 +14,7 @@ use super::{
     author::Author,
     batch::Batch,
     conflict::{Cause, Conflict, Contested},
-    history_step::contested_by,
+    history_step::note_contested,
     outcome::{DocumentChange, DocumentRevision},
     publish::Prepared,
     versions::Records,
@@ -184,13 +184,21 @@ impl Standpoint {
         claims: &Claims,
         reads: &[Unit],
     ) -> Result<(), Unprepared> {
-        let written = |claims: &Claims, cause| {
-            let since = self.expected_revision;
-            contested_by(claims, &self.records, since, self.author, &cause)
+        let written = |claims: &Claims| {
+            let mut contested = Vec::new();
+            for version in self.records.foreign(self.expected_revision, self.author) {
+                let written = version.claims().by_object();
+                note_contested(&mut contested, claims, (version, &written));
+            }
+            contested.sort_by_key(|one| one.proposed);
+            contested
         };
-        let mut contested = written(claims, Cause::Written);
-        let reads = Claims::reading(reads.iter().copied());
-        contested.extend(written(&reads, Cause::Read));
+        let mut contested = written(claims);
+        let reads = written(&Claims::reading(reads.iter().copied()));
+        contested.extend(reads.into_iter().map(|one| Contested {
+            cause: Cause::Read,
+            ..one
+        }));
         if contested.is_empty() {
             Ok(())
         } else {

@@ -29,6 +29,7 @@ pub use stack::MaskStack;
 
 use anchor::AnchorChange;
 
+use crate::model::inherit::inherits;
 use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle,
@@ -141,6 +142,8 @@ pub struct MaskSettings {
     /// Действует всё, кроме фигуры.
     pub inverted: bool,
 }
+
+inherits!(MaskSettings { enabled, operation, anchor, inverted; });
 
 impl Default for MaskSettings {
     fn default() -> Self {

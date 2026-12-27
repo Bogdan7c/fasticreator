@@ -4,6 +4,7 @@
 //! одно и то же время.
 use super::{DrawStyle, Pose, Subject, scramble, seconds_of};
 use crate::model::{
+    inherit::inherits,
     keyframe::{Curve, CurveHandle, Easing, EasingPreset},
     time::Time,
 };
@@ -122,6 +123,8 @@ pub struct Movement {
     /// Как рисуются линии, если движение их рисует.
     pub draw: DrawStyle,
 }
+
+inherits!(Movement { pose, unit, order, duration, overlap, easing, draw; });
 
 /// Приходит клип на своё место или уходит с него.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

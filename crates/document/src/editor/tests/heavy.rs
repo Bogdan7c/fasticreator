@@ -1,6 +1,7 @@
 //! Тяжёлое под общими указателями — таблицы цвета, клетки масок, контуры рисунков, найденные ведущие — в истории посчитано,
 //! и каждое по одному разу.
 use super::*;
+use crate::editor::Author;
 use crate::model::{
     creative::{EffectKind, EffectPlacement},
     ids::EffectId,
@@ -91,6 +92,61 @@ fn new_colour_tables_fill_the_history() {
     let size = graded.size();
     assert_eq!(size.states, KEPT, "{size:?}");
     assert!((KEPT * TABLE..KEPT * TABLE + TABLE / 2).contains(&size.bytes));
+    for _ in 1..KEPT {
+        graded.controller.undo().unwrap();
+    }
+    assert!(!graded.controller.can_undo());
+}
+
+/// Перебирает двадцать таблиц и отвечает, сколько из них ещё держит редактор.
+fn held_after_trying(graded: &mut Graded) -> usize {
+    let tables: Vec<_> = (1..=20).map(table).collect();
+    for table in &tables {
+        graded.wear(table);
+    }
+    let held = tables.iter().filter(|table| Arc::strong_count(table) > 1);
+    held.count()
+}
+
+/// Окно правит одно, и спросить о прежних версиях некому. Таблицу, которую забыла история, не держит больше никто.
+#[test]
+fn a_lone_window_holds_only_its_history() {
+    const KEPT: usize = 5;
+    let mut graded = Graded::within(KEPT * TABLE + TABLE / 2);
+    // Одна принадлежала началу списка и ушла вместе с ним.
+    assert_eq!(held_after_trying(&mut graded), KEPT);
+    let size = graded.size();
+    assert!((KEPT * TABLE..KEPT * TABLE + TABLE / 2).contains(&size.bytes));
+}
+
+/// Пока к документу подключён кто-то ещё, помнят и версии, но предел памяти один на всё, и показанное число — правда. Он
+/// отключился — и версии больше ничего не держат.
+#[test]
+fn versions_and_history_share_one_limit() {
+    const KEPT: usize = 5;
+    let mut graded = Graded::within(KEPT * TABLE + TABLE / 2);
+    let alone = graded.size().bytes;
+    graded.controller.editor_mut().share();
+    let first = graded.controller.revision();
+    graded.wear(&table(100));
+    let client = Author::new(1);
+    assert!(graded.controller.standpoint(client, first).is_some());
+    let shared = graded.size().bytes;
+    assert!(
+        (TABLE..TABLE * 3 / 2).contains(&(shared - alone)),
+        "одну таблицу держат обе, а посчитана она раз: {alone} → {shared}"
+    );
+    let held = held_after_trying(&mut graded);
+    let size = graded.size();
+    assert!(size.bytes <= KEPT * TABLE + TABLE / 2, "{size:?}");
+    assert_eq!(held, KEPT, "отмена не уступила версиям: {size:?}");
+    assert_eq!(size.states, KEPT);
+    let editor = graded.controller.editor_mut();
+    let before_last = editor.records().revisions().rev().nth(1).unwrap();
+    assert!(editor.standpoint(client, before_last).is_some());
+    editor.stop_sharing();
+    assert!(editor.standpoint(client, before_last).is_none());
+    assert!(editor.standpoint(client, editor.revision()).is_some());
     for _ in 1..KEPT {
         graded.controller.undo().unwrap();
     }

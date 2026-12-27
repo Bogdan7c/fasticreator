@@ -2,7 +2,7 @@
 use super::{
     Actor, MIN_SECONDS, MotionParameter, MoveOrder, Pose, Subject, TextUnit, scramble, seconds_of,
 };
-use crate::model::{ear::Ear, time::Time};
+use crate::model::{ear::Ear, inherit::inherits, time::Time};
 
 /// Движение, которое повторяется.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +57,8 @@ pub struct Cycle {
     pub order: MoveOrder,
     pub crossing: Time,
 }
+
+inherits!(Cycle { kind, unit, strength, period, edges, ear, order, crossing; });
 
 /// Два счёта времени одного мгновения.
 #[derive(Debug, Clone, Copy)]
@@ -339,6 +341,8 @@ pub struct Travel {
     pub turn: f32,
     pub edges: Edges,
 }
+
+inherits!(Travel { x, y, zoom, turn, edges; });
 
 /// Мельче клип от долгого хода не становится: у нулевого размера нет ни ручек, ни маски.
 const SMALLEST: f32 = 1.0;
