@@ -1,6 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::ExportTask;
 use super::request::{ExportCodec, ExportContainer};
+use crate::black_box::{Errand, Settings};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::engine::{
@@ -44,13 +45,20 @@ use std::{
 /// Чаще сообщать незачем: полоса в окне сдвинется меньше чем на точку.
 const PROGRESS_STEP: f64 = 0.005;
 
-/// Выполняет одно задание из stdin. Итог уходит последней строкой stdout.
-pub(crate) fn run() -> ExitCode {
+/// Выполняет одно задание из stdin. Итог уходит последней строкой stdout. `black_box` — что помнить о работе:
+/// при провале это уходит в вывод ошибок.
+pub(crate) fn run(black_box: &Settings) -> ExitCode {
+    let errand = Errand::start(black_box);
     let message = match read_task().and_then(|(task, control)| perform(&task, &control)) {
         Ok(()) => HelperMessage::Finished,
         Err(Stop::Cancelled) => HelperMessage::Cancelled,
         Err(Stop::Failed(reason)) => HelperMessage::Failed(reason),
     };
+    if matches!(message, HelperMessage::Failed(_))
+        && let Err(error) = errand.tell(&mut std::io::stderr().lock())
+    {
+        eprintln!("export: журнал помощника не записан: {error}");
+    }
     if let Err(error) = send(&message) {
         eprintln!("export: некому сообщить итог {message:?}: {error}");
         return ExitCode::FAILURE;

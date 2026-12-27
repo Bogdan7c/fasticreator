@@ -12,6 +12,7 @@ use super::{
 use crate::ui::inspector::LivePreview;
 use crate::workspace::SmoothSettings;
 use crate::{
+    editor::DocumentRevision,
     effect_trial::{EffectNews, EffectStanding, EffectTrials, unfamiliar_effects},
     engine::{
         TimelineBuilder,
@@ -66,6 +67,7 @@ use media_engine::{
     veils::VeilProgress,
 };
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
+use trace::{FrameTrace, PlanTrace, RevisionId};
 
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
 const MAX_SHUTTLE_RATE: f64 = 8.0;
@@ -75,6 +77,8 @@ const MAX_SHUTTLE_RATE: f64 = 8.0;
 struct Known<'a> {
     seen: &'a Project,
     version: SeenVersion,
+    /// Номер версии документа: по нему кадр в окне находит правку, из-за которой нарисован.
+    revision: DocumentRevision,
     /// Тот же документ, каким он хранится: на нём примеряют правки.
     stored: &'a Project,
     knowledge: &'a Knowledge,
@@ -200,6 +204,8 @@ pub(super) struct PlaybackBridge {
     shown_at: Option<MediaTime>,
     /// Кадр получен, но ещё не показан: команда пришла посреди рисования панелей.
     arrived: Option<DeviceFrame>,
+    /// Метка кадра, отданного на показ, пока окно не забрало её с собой.
+    to_carry: Option<FrameTrace>,
     /// О чём пользователю уже сказано: одна поломка — одно сообщение.
     reported: Vec<EngineError>,
     unreported: Vec<EngineError>,
@@ -246,6 +252,7 @@ impl PlaybackBridge {
             stop_at: None,
             shown_at: None,
             arrived: None,
+            to_carry: None,
             reported: Vec::new(),
             unreported: Vec::new(),
         }
@@ -260,6 +267,7 @@ impl PlaybackBridge {
         self.cutouts.allow(None);
         self.steady.want(Vec::new());
         self.arrived = None;
+        self.to_carry = None;
         self.phase = PlaybackPhase::Paused;
     }
 
@@ -397,6 +405,7 @@ impl PlaybackBridge {
         let Known {
             seen,
             version,
+            revision,
             stored,
             knowledge,
         } = document;
@@ -557,7 +566,8 @@ impl PlaybackBridge {
         let programme = Programme {
             timeline,
             views: views.collect(),
-        };
+        }
+        .planned(PlanTrace::fresh().caused_by(RevisionId::new(revision.value())));
         self.shown_at = None;
         self.reported.clear();
         if let Some(previous) = previous {
@@ -649,6 +659,11 @@ impl PlaybackBridge {
         self.stop_at_range_end(player);
     }
 
+    /// Новый кадр превью, который уйдёт на экран вместе с этим кадром окна.
+    pub(super) fn take_frame_to_carry(&mut self) -> Option<FrameTrace> {
+        self.to_carry.take()
+    }
+
     /// Какое место монтажа слышно и когда это измерено. `None` — сейчас не звучит ничего.
     pub(super) fn heard(&self) -> Option<Heard> {
         let is_heard = self.phase == PlaybackPhase::Playing && self.rate == 1.0;
@@ -664,6 +679,14 @@ impl PlaybackBridge {
     }
 
     /// Подкладывает монтаж, у которого файлы на самом деле лежат на диске.
+    /// Настоящий проигрыватель вместо подставного.
+    #[cfg(test)]
+    pub(super) fn use_device(&mut self, device: Box<dyn PlaybackDevice>) {
+        self.device = Some(device);
+        self.loaded = None;
+        self.built = None;
+    }
+
     #[cfg(test)]
     pub(super) fn replace_montage(&mut self, montage: Timeline) {
         if let Some((built, _)) = &mut self.built {
@@ -930,6 +953,7 @@ impl PlaybackBridge {
             // Пустой монтаж — это отсутствие картинки, а не чёрный кадр.
             frames.clear();
         } else if let Some(frame) = arrived {
+            self.to_carry = Some(frame.trace);
             frames.present(context, frame);
         }
         player.observe_preview_status(self.preview_status(frames, player));
@@ -1136,6 +1160,7 @@ impl EditorApp {
             Known {
                 seen: self.controller.document(),
                 version: self.controller.seen_version(),
+                revision: self.controller.revision(),
                 stored: self.controller.stored_document(),
                 knowledge: self.controller.knowledge(),
             },

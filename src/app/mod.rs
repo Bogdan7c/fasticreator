@@ -13,6 +13,7 @@ use crate::library::CreativeEntry;
 use egui::{Key, Modifiers, ViewportCommand};
 use property::Id;
 
+use crate::black_box::BlackBox;
 use crate::config::{AppConfig, AppTheme};
 use crate::curve_shelf::CurveShelf;
 use crate::editor::CompoundEdit;
@@ -70,12 +71,16 @@ use presentation::FramePresentation;
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
 mod balance_actions;
+mod black_box_desk;
 mod copy_desk;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
 mod effect_preview;
 mod effect_tiles;
+pub(crate) use black_box_desk::{black_box_settings, start_black_box};
+#[cfg(test)]
+mod black_box_tests;
 mod file_dialogs;
 mod file_requests;
 mod originals;
@@ -322,6 +327,10 @@ pub struct EditorApp {
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
     actions_after_typing: Vec<EditorActionRequest>,
     rows: row_desk::RowDesk,
+    /// Что редактор помнит о себе.
+    black_box: BlackBox,
+    /// Выбранная в диалоге папка журнала, пока настройка её не приняла.
+    picked_diagnostics_folder: Option<std::path::PathBuf>,
     cache_care: CacheCare,
     /// Когда в последний раз смотрели, умещается ли кеш в предел.
     cache_checked_at: Option<f64>,
@@ -336,7 +345,10 @@ impl EditorApp {
         config: AppConfig,
         request: StartRequest,
         gpu: GpuSession,
+        // Заведён раньше всех: всё, что случилось при запуске видеокарты, уже в нём.
+        mut black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        black_box.describe_card(gpu.gpu.card());
         // Без ключей открывается пустой проект; наборы данных нужны только разработке.
         let fixture = Fixture::load(request.fixture.unwrap_or(FixtureId::EmptyProject));
         // Место настроек компоновки: заданный файл или системный каталог настроек.
@@ -358,6 +370,7 @@ impl EditorApp {
             EngineServices::on_gpu(gpu, &config, storage.limit(), settings.footage_looks())?;
         let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services);
+        app.black_box = black_box;
         app.fonts = FontShelf::system();
         app.state.library.hover_previews = app.workspace.settings().hover_previews;
         app.follow_path_settings();
@@ -436,6 +449,9 @@ impl EditorApp {
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
         let workspace = Workspace::load(store, &config.layout);
         let history = workspace.settings().history.limits();
+        let black_box = BlackBox::absent(black_box_desk::recorder_settings(
+            &workspace.settings().black_box,
+        ));
         // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
         let save = SaveFlow::new(
             Box::new(AtomicProjectWriter::new()),
@@ -579,6 +595,8 @@ impl EditorApp {
             applied_theme: None,
             actions_after_typing: Vec::new(),
             rows: row_desk::RowDesk::default(),
+            black_box,
+            picked_diagnostics_folder: None,
             cache_care: services.cache_care,
             cache_checked_at: None,
             is_clearing_cache: false,
@@ -669,6 +687,12 @@ impl EditorApp {
         self.state.timeline.cancel_interaction();
         // Перетаскивание маркера и поле имени тоже относятся к прежнему документу.
         self.state.marker.cancel_interaction();
+    }
+
+    /// Новый кадр превью, который уйдёт на экран вместе с этим кадром окна: по его метке в журнале
+    /// находится правка, из-за которой он нарисован.
+    pub(crate) fn take_frame_to_carry(&mut self) -> Option<trace::FrameTrace> {
+        self.playback.take_frame_to_carry()
     }
 
     // Подставляем свой поток работы с файлом: тесты не открывают системных диалогов.
@@ -775,6 +799,7 @@ impl EditorApp {
         self.pump_save();
         // Ход экспорта и сообщение о готовом файле.
         self.pump_exports();
+        self.follow_black_box(ui.ctx());
         self.follow_picked_files();
         // System close должен открыть modal в этом же кадре, а не после его отрисовки.
         if ui.input(|input| input.viewport().close_requested()) {
@@ -1055,6 +1080,7 @@ impl EditorApp {
             self.state.notify(match news {
                 ExportNews::Finished { file } => format!("Exported {file}"),
                 ExportNews::Failed { file, reason } => {
+                    self.black_box.note_failed_export();
                     let reason = notices::helper_failure_text(&reason);
                     format!("Export of {file} failed. {reason}")
                 }

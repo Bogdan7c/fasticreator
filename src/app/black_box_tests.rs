@@ -1,0 +1,520 @@
+//! Чёрный ящик в живом окне редактора: беда видна в списке с причиной, ручки меняют поведение, отчёт читается
+//! обратно, а показанный кадр находит правку, из-за которой нарисован.
+
+use super::{
+    EditorApp, black_box_desk::recorder_settings, editing_tests::Window, picker::FilePicker,
+    save_flow::SaveFlow,
+};
+use crate::{
+    black_box::{BlackBox, Cause, DiskState, Happening, Incident},
+    config::AppConfig,
+    editor::{DocumentOrigin, EditorCommand},
+    engine::playback::EnginePlayback,
+    export::RunEvent,
+    helper_channel::HelperFailure,
+    model::{
+        project::{ClipSpec, Project},
+        shape::{Shape, ShapeKind},
+        time::{Time, TimeRange},
+    },
+    project_file::AtomicProjectWriter,
+    state::settings_window::SettingsPage,
+    test_support::TempDir,
+    workspace::{BlackBoxSettings, Detail, Workspace, WorkspaceAction, WorkspaceStore},
+};
+use egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::kittest::Queryable as _;
+use gpu::{Presented, Size};
+use media_engine::{Gpu, Validation, journal as engine};
+use recorder::{FlightRecorder, Folders, Package, Ports};
+use std::{
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+use trace::{FrameId, Id, Label, Recorder, RevisionId, Subsystem, Value, Writer};
+
+static WRITER: Label = Label::thread(Subsystem::Tools, "test.editor");
+
+/// Сколько ждать фоновые потоки, прежде чем считать, что они не ответят.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Насколько долго «читается файл» в подделанной заминке.
+const SLOW_READ: Duration = Duration::from_millis(120);
+const LATE_BY: Duration = Duration::from_millis(130);
+
+/// Редактор с чёрным ящиком над своим журналом: соседние проверки в него не пишут.
+struct Bench {
+    window: Window,
+    journal: Recorder,
+    writer: Writer,
+}
+
+/// Настройки проверки: фрагмент готов сразу, а не через несколько секунд после беды.
+fn quick(change: impl FnOnce(&mut BlackBoxSettings)) -> BlackBoxSettings {
+    let mut settings = BlackBoxSettings::default();
+    settings.triggers.after = Duration::ZERO;
+    change(&mut settings);
+    settings
+}
+
+impl Bench {
+    fn new(settings: BlackBoxSettings) -> Self {
+        let mut window = Window::new();
+        let recorder = settings.recorder(None);
+        let journal = Recorder::new(recorder.rings()).unwrap();
+        let context = window.harness.ctx.clone();
+        let change = WorkspaceAction::SetBlackBox(Box::new(settings));
+        let layout = AppConfig::default().layout;
+        window.app().workspace.apply(change, &context, &layout);
+        window.app().black_box = BlackBox::on(journal.clone(), recorder);
+        let writer = journal.writer(&WRITER).unwrap();
+        Self {
+            window,
+            journal,
+            writer,
+        }
+    }
+
+    fn open_page(&mut self) {
+        self.window.press(Modifiers::CTRL, Key::Comma);
+        self.window.app().state.settings.page = SettingsPage::Diagnostics;
+        self.window.settle();
+    }
+
+    /// Кадр опоздал после долгого чтения файла.
+    fn late_frame(&self, number: u64) {
+        late_frame(&self.writer, number);
+    }
+
+    fn wait(&mut self, what: &str, ready: impl Fn(&mut Window) -> bool) {
+        wait(&mut self.window, what, ready);
+    }
+
+    fn wait_for_words(&mut self, words: &str) {
+        self.wait(words, |window| shows(window, words));
+    }
+
+    fn incidents(&mut self) -> Vec<Incident> {
+        incidents(self.window.app())
+    }
+}
+
+fn late_frame(writer: &Writer, number: u64) {
+    let frame = FrameId::new(number);
+    let reading = writer.event(&engine::READ).about(frame).start();
+    thread::sleep(SLOW_READ);
+    drop(reading);
+    writer
+        .event(&engine::LATE)
+        .about(frame)
+        .value(Value::duration(LATE_BY))
+        .value(Value::duration(Duration::ZERO))
+        .send();
+}
+
+fn wait(window: &mut Window, what: &str, ready: impl Fn(&mut Window) -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !ready(window) {
+        assert!(Instant::now() < deadline, "не дождались: {what}");
+        thread::sleep(Duration::from_millis(10));
+        window.harness.step();
+    }
+}
+
+fn shows(window: &mut Window, words: &str) -> bool {
+    window
+        .harness
+        .query_all_by_label_contains(words)
+        .next()
+        .is_some()
+}
+
+fn incidents(app: &mut EditorApp) -> Vec<Incident> {
+    let status = app.black_box.status();
+    status.map_or_else(Vec::new, |status| app.black_box.incidents(&status))
+}
+
+/// Щёлкает по тумблеру, а не по подписи с тем же именем.
+fn flip(window: &mut Window, label: &str) {
+    let switch = window.harness.get_by_role_and_label(Role::CheckBox, label);
+    switch.click();
+    window.settle();
+}
+
+#[test]
+fn a_late_frame_is_listed_with_its_cause() {
+    let mut bench = Bench::new(quick(|settings| settings.set_detail(Detail::Timings)));
+    bench.open_page();
+    bench.wait_for_words("Nothing has gone wrong");
+    bench.late_frame(1);
+    bench.wait_for_words("A frame came 130 ms late");
+    bench.wait_for_words("eading the video file took long");
+}
+
+#[test]
+fn without_timings_the_page_says_how_to_learn_the_cause() {
+    let mut bench = Bench::new(quick(|_| {}));
+    bench.open_page();
+    bench.late_frame(2);
+    bench.wait_for_words("With timings\u{201d} to see why");
+    assert_eq!(bench.incidents()[0].cause, Cause::NeedsTimings);
+}
+
+#[test]
+fn turning_remembering_off_stops_the_record_and_the_page_says_so() {
+    let mut bench = Bench::new(quick(|_| {}));
+    bench.open_page();
+    flip(&mut bench.window, "Remember what happened");
+    bench.wait_for_words("Nothing is kept in memory.");
+    assert!(
+        !bench
+            .window
+            .app()
+            .workspace()
+            .settings()
+            .black_box
+            .memory
+            .enabled
+    );
+    bench.late_frame(3);
+    // Собирающему потоку дают время ошибиться.
+    thread::sleep(Duration::from_millis(500));
+    bench.window.settle();
+    assert_eq!(bench.incidents(), Vec::new());
+    assert_eq!(bench.journal.last(Duration::from_secs(60)).len(), 0);
+    assert!(shows(&mut bench.window, "Nothing has gone wrong"));
+}
+
+#[test]
+fn a_choice_made_on_the_page_survives_a_restart_and_changes_what_is_recorded() {
+    let home = TempDir::new("black-box-settings");
+    let file = home.path().join("workspace.toml");
+    let layout = AppConfig::default().layout;
+    let mut bench = Bench::new(quick(|_| {}));
+    bench.window.app().workspace = Workspace::load(WorkspaceStore::at(file.clone()), &layout);
+    bench.open_page();
+    bench.window.click("With timings");
+    bench.window.app().workspace.flush();
+
+    let read = WorkspaceStore::at(file).load(&layout).into_settings();
+    assert_eq!(read.black_box.detail(), Detail::Timings);
+    // Перезапуск: новый ящик по прочитанному файлу называет причину, которую без длительностей не знал бы.
+    let mut settings = read.black_box;
+    settings.triggers.after = Duration::ZERO;
+    let mut after = Bench::new(settings);
+    after.late_frame(4);
+    after.wait(
+        "причина после перезапуска",
+        |window| {
+            matches!(
+                incidents(window.app()).first().map(|one| one.cause),
+                Some(Cause::Step { .. })
+            )
+        },
+    );
+}
+
+#[test]
+fn a_threshold_from_the_file_decides_what_counts_as_late() {
+    let mut bench = Bench::new(quick(|settings| {
+        settings.triggers.long_frame.over = Duration::from_secs(1);
+    }));
+    bench.late_frame(5);
+    bench
+        .writer
+        .event(&engine::FAILED)
+        .value(Value::code(6))
+        .send();
+    // Ошибка записана после кадра: увидев её, собиратель прочитал и кадр.
+    bench.wait("ошибка в списке", |window| {
+        !incidents(window.app()).is_empty()
+    });
+    let kinds: Vec<_> = bench.incidents().iter().map(|one| one.happening).collect();
+    assert!(
+        kinds
+            .iter()
+            .all(|happening| !matches!(happening, Happening::LateFrame { .. })),
+        "{kinds:?}"
+    );
+}
+
+#[test]
+fn a_moment_can_be_kept_by_hand_and_forgotten() {
+    let mut bench = Bench::new(quick(|_| {}));
+    bench.open_page();
+    bench.window.click("Keep the last minute");
+    bench.wait_for_words("You kept this moment");
+    bench.window.click("Forget");
+    bench.wait("список пуст", |window| {
+        shows(window, "Nothing has gone wrong")
+    });
+}
+
+/// Диалог, который всегда называет один и тот же путь для отчёта.
+struct ReportPicker(PathBuf);
+
+impl FilePicker for ReportPicker {
+    fn pick_report_to_save(&self, _: &Path) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_font_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_subtitles_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[test]
+fn a_saved_report_reads_back_and_never_overwrites() {
+    let home = TempDir::new("black-box-report");
+    let target = home.path().join("report");
+    let mut bench = Bench::new(quick(|settings| settings.set_detail(Detail::Timings)));
+    let picker = ReportPicker(target.clone());
+    let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
+    bench.window.app().attach_save_flow(flow);
+    bench.open_page();
+    bench.late_frame(6);
+    bench.wait_for_words("eading the video file took long");
+    bench.window.click("Save report…");
+    bench.wait("отчёт записан", |window| {
+        let notice = window.app().state.last_notice.clone();
+        notice.is_some_and(|notice| notice.starts_with("Report saved to"))
+    });
+
+    let mut package = Package::open(&Folders, &target).unwrap();
+    let check = package.check().unwrap();
+    assert!(check.is_whole(), "{check:?}");
+    let facts = package.facts().to_vec();
+    assert!(
+        facts
+            .iter()
+            .any(|fact| fact.value == env!("CARGO_PKG_VERSION"))
+    );
+    // Ни имени материала, ни его пути в отчёте нет.
+    assert!(!facts.iter().any(|fact| fact.value.contains("talk")));
+    let (story, _) = package.story(NonZeroUsize::MAX).unwrap().unwrap();
+    assert!(
+        story
+            .entries()
+            .iter()
+            .any(|entry| entry.name() == "playback.frame.late")
+    );
+
+    bench.window.click("Save report…");
+    bench.wait("отказ перезаписать", |window| {
+        let notice = window.app().state.last_notice.clone();
+        notice.is_some_and(|notice| notice.contains("something is already there"))
+    });
+}
+
+/// Сколько байт журнала лежит в папке.
+fn bytes_in(folder: &Path) -> u64 {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    files
+        .filter_map(|file| file.metadata().ok())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
+#[test]
+fn closing_the_editor_finishes_the_journal_on_disk_and_frees_the_folder() {
+    let home = TempDir::new("black-box-stop");
+    let folder = home.path().join("journal");
+    let mut settings = quick(|settings| {
+        settings.disk.enabled = true;
+        settings.disk.folder = Some(folder.clone());
+    });
+    // Без остановки блок ушёл бы на диск только через час.
+    settings.disk.flush_every = Duration::from_secs(3600);
+    let mut bench = Bench::new(settings.clone());
+    bench.late_frame(9);
+    let before = bytes_in(&folder);
+    bench.window.app().black_box.stop();
+    assert!(bytes_in(&folder) > before, "остановка ничего не дописала");
+    assert!(bench.window.app().black_box.status().is_none());
+    let mut next = Bench::new(settings);
+    next.late_frame(10);
+    next.wait("папка свободна", |window| {
+        let status = window.app().black_box.status();
+        status.is_some_and(|status| status.disk.state == DiskState::Writing)
+    });
+}
+
+#[test]
+fn a_folder_taken_by_another_writer_is_said_on_the_page() {
+    let home = TempDir::new("black-box-busy");
+    let folder = home.path().join("journal");
+    let on_disk = |settings: &mut BlackBoxSettings| {
+        settings.disk.enabled = true;
+        settings.disk.folder = Some(folder.clone());
+    };
+    let mut first = Bench::new(quick(on_disk));
+    first.late_frame(7);
+    first.wait("первый пишет", |window| {
+        let status = window.app().black_box.status();
+        status.is_some_and(|status| status.disk.used_bytes > 0)
+    });
+    let mut second = Bench::new(quick(on_disk));
+    second.open_page();
+    second.late_frame(8);
+    second.wait("второй ждёт", |window| {
+        let status = window.app().black_box.status();
+        status.is_some_and(|status| status.disk.state == DiskState::FolderBusy)
+    });
+    second.wait_for_words("Another copy of the editor is writing to this folder");
+}
+
+#[test]
+fn the_editor_starts_with_a_broken_or_absurd_settings_file() {
+    let home = TempDir::new("black-box-broken");
+    let layout = AppConfig::default().layout;
+    let read = |text: &str| {
+        let file = home.path().join("workspace.toml");
+        std::fs::write(&file, text).unwrap();
+        WorkspaceStore::at(file).load(&layout).into_settings()
+    };
+    // Непонятный раздел: значения по умолчанию, память включена, диск нет.
+    let broken = read("format_version = 1\n[black_box]\nnot_a_key = 1\n");
+    assert_eq!(broken.black_box, BlackBoxSettings::default());
+
+    // Нелепые числа прижаты, и страница об этом говорит.
+    let mut absurd = BlackBoxSettings {
+        keep_last_seconds: u32::MAX,
+        ..Default::default()
+    };
+    absurd.memory.rings_bytes = 1;
+    let mut bench = Bench::new(absurd);
+    assert_eq!(
+        bench
+            .window
+            .app()
+            .workspace()
+            .settings()
+            .black_box
+            .keep_last(),
+        Duration::from_secs(3600)
+    );
+    bench.open_page();
+    bench.wait_for_words("out of range");
+    assert!(
+        bench
+            .window
+            .app()
+            .black_box
+            .status()
+            .unwrap()
+            .memory
+            .rings_bytes
+            > 1
+    );
+}
+
+/// Журнал всей программы: проигрыватель и экспорт пишут только в него. Ставится один раз на процесс.
+fn shared_journal(settings: &BlackBoxSettings) -> Recorder {
+    if trace::installed().is_none() {
+        let journal = Recorder::new(recorder_settings(settings).rings()).unwrap();
+        // Соседняя проверка могла успеть раньше: тогда берётся её журнал.
+        let _already = trace::install(journal);
+    }
+    trace::installed().expect("общий журнал").clone()
+}
+
+#[test]
+fn the_frame_on_screen_leads_back_to_the_edit_that_drew_it() {
+    let settings = BlackBoxSettings::default();
+    let journal = shared_journal(&settings);
+    let ports = Ports {
+        storages: Arc::new(Folders),
+        signals: Vec::new(),
+    };
+    let (flight, _) =
+        FlightRecorder::start(journal, settings.recorder(None), ports).expect("рекордер завёлся");
+    let (gpu, mut output) =
+        Gpu::with_headless_output(Size::new(16, 16), Validation::Strict).unwrap();
+    let mut window = Window::new();
+    let playback = EnginePlayback::new(gpu.clone(), Arc::new(|| {})).unwrap();
+    window.app().playback.use_device(Box::new(playback));
+    let project = Project::new(Default::default());
+    window.app().replace_document(project, DocumentOrigin::New);
+    let length = Time::try_from_secs_f64(4.0).unwrap();
+    let range = TimeRange::new(Time::ZERO, length).unwrap();
+    let spec = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range);
+    window
+        .app()
+        .apply_command(EditorCommand::ConnectClip { spec });
+    let revision = RevisionId::new(window.app().controller.revision().value());
+
+    let deadline = Instant::now() + PATIENCE;
+    let shown = loop {
+        assert!(Instant::now() < deadline, "кадр правки не показан");
+        window.harness.step();
+        thread::sleep(Duration::from_millis(10));
+        // Так же делает окно: забирает метку и отдаёт её картинке, которую показывает.
+        let Some(trace) = window.app().take_frame_to_carry() else {
+            continue;
+        };
+        // Чёрная картинка пустого монтажа номера не имеет.
+        let Some(frame) = trace.frame else {
+            continue;
+        };
+        let mut recorder = gpu.recorder().unwrap();
+        let mut target = output.acquire().unwrap().unwrap();
+        target.carry(trace);
+        recorder.clear(target.texture(), [0.0, 0.0, 0.0, 1.0]);
+        let presented = output.present(recorder, target, || {}).unwrap();
+        assert!(matches!(presented, Presented::Accepted(_)), "{presented:?}");
+        let story = flight.remembered(Duration::from_secs(60)).unwrap();
+        if story.graph().origins(frame).contains(&Id::from(revision)) {
+            break (frame, trace.plan.expect("у кадра есть план"));
+        }
+    };
+    let story = flight.remembered(Duration::from_secs(60)).unwrap();
+    let (frame, plan) = shown;
+    let origins = story.graph().origins(frame);
+    assert!(origins.contains(&Id::from(plan)), "{origins:?}");
+    let is_presented = story
+        .entries()
+        .iter()
+        .any(|entry| entry.name() == "card.present.sent" && entry.is_about(frame));
+    assert!(is_presented, "показ кадра в окне не записан");
+}
+
+#[test]
+fn a_failed_export_appears_in_the_list() {
+    let journal = shared_journal(&BlackBoxSettings::default());
+    let mut window = Window::new();
+    let settings = quick(|_| {}).recorder(None);
+    window.app().black_box = BlackBox::on(journal, settings);
+    let home = TempDir::new("black-box-export");
+    window.click_control("Export");
+    let output = home.path().join("film.mp4");
+    window.app().export_ui.set_output(&output);
+    window.click_control("Export video");
+    let failure = RunEvent::Failed(HelperFailure::Told("The encoder broke.".to_owned()));
+    window.app().fake_exports.send(failure);
+    wait(&mut window, "провал в списке", |window| {
+        let listed = incidents(window.app());
+        listed
+            .iter()
+            .any(|one| one.happening == Happening::ExportFailed)
+    });
+}

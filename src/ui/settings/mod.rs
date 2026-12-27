@@ -3,6 +3,7 @@
 //! Окно ничего не меняет само: оно показывает настройки и возвращает просьбы. Файл настроек
 //! принадлежит `workspace`, кеш — `engine::cache_care`.
 mod detail;
+pub(crate) mod diagnostics;
 mod general;
 mod models;
 mod noise;
@@ -75,6 +76,7 @@ pub enum SettingsAction {
     SetProxies(ProxySettings),
     /// Пробовать запись копий, какой её описали.
     CheckProxyFormat(FilmRecipe),
+    Diagnostics(diagnostics::DiagnosticsAction),
 }
 
 /// Что окно читает в одном кадре.
@@ -91,6 +93,8 @@ pub struct SettingsView<'a> {
     /// Папка, с которой работает этот запуск, и папка, которая будет после перезапуска.
     pub cache_home: &'a Path,
     pub next_cache_home: &'a Path,
+    /// Только когда открыта страница «Diagnostics».
+    pub diagnostics: Option<&'a diagnostics::DiagnosticsView>,
 }
 
 /// Рисует окно поверх редактора и возвращает его просьбы.
@@ -141,6 +145,7 @@ pub fn show(
                 SettingsPage::SmoothMotion => {
                     smooth_motion::show(list, config, view, &mut actions);
                 }
+                SettingsPage::Diagnostics => diagnostics::show(list, config, view, &mut actions),
                 SettingsPage::Storage => {
                     storage::show(list, config, view, window.cache, &mut actions);
                 }

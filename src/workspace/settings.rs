@@ -9,11 +9,11 @@
 
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
-    charts::ChartSettings, history::HistorySettings, noise::NoiseSettings,
-    object_masks::ObjectMaskSettings, occupied::OccupiedSettings, originals::OriginalsSettings,
-    proxies::ProxySettings, render_cache::RenderCacheSettings, smooth::SmoothSettings,
-    storage::StorageSettings, tables::TableSettings, templates::TemplateSettings,
-    tracking::TrackingSettings,
+    black_box::BlackBoxSettings, charts::ChartSettings, history::HistorySettings,
+    noise::NoiseSettings, object_masks::ObjectMaskSettings, occupied::OccupiedSettings,
+    originals::OriginalsSettings, proxies::ProxySettings, render_cache::RenderCacheSettings,
+    smooth::SmoothSettings, storage::StorageSettings, tables::TableSettings,
+    templates::TemplateSettings, tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -327,6 +327,9 @@ pub struct WorkspaceSettings {
     /// Где лежит кеш и сколько ему можно занять.
     #[serde(default)]
     pub storage: StorageSettings,
+    /// Что редактор помнит о своих последних минутах.
+    #[serde(default, skip_serializing_if = "BlackBoxSettings::is_usual")]
+    pub black_box: BlackBoxSettings,
     /// Как считать кадры впрок.
     #[serde(default)]
     pub render_cache: RenderCacheSettings,
@@ -486,6 +489,7 @@ impl WorkspaceSettings {
             smooth_motion: SmoothSettings::default(),
             object_masks: ObjectMaskSettings::default(),
             storage: StorageSettings::default(),
+            black_box: BlackBoxSettings::default(),
             render_cache: RenderCacheSettings::default(),
             originals: OriginalsSettings::default(),
             history: HistorySettings::default(),

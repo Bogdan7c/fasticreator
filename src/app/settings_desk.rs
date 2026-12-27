@@ -37,6 +37,8 @@ impl EditorApp {
         if self.state.settings.page == SettingsPage::RenderCache {
             self.learn_formats();
         }
+        let diagnostics = (self.state.settings.page == SettingsPage::Diagnostics)
+            .then(|| self.diagnostics_view(ui.ctx()));
         let settings = self.workspace.settings();
         let chosen = settings.storage.folder.clone();
         let next_cache_home = chosen.unwrap_or_else(usual_cache_home);
@@ -49,6 +51,7 @@ impl EditorApp {
             check: self.cache_desk.last_check(),
             cache_home: cache_home(),
             next_cache_home: &next_cache_home,
+            diagnostics: diagnostics.as_ref(),
         };
         let actions = settings::show(ui, &mut self.state.settings, &self.config, &view);
         for action in actions {
@@ -132,10 +135,11 @@ impl EditorApp {
         };
     }
 
-    fn apply_setting(&mut self, action: SettingsAction, context: &egui::Context) {
+    pub(super) fn apply_setting(&mut self, action: SettingsAction, context: &egui::Context) {
         match action {
             SettingsAction::Workspace(action) => {
                 self.workspace.apply(action, context, &self.config.layout);
+                self.follow_black_box_settings();
             }
             SettingsAction::ToggleAutosave => {
                 let now = context.input(|input| input.time);
@@ -181,6 +185,7 @@ impl EditorApp {
             }
             SettingsAction::ChooseCacheFolder => self.ask_for_file(FilePurpose::CacheFolder),
             SettingsAction::UseUsualCacheFolder => self.use_cache_folder(None),
+            SettingsAction::Diagnostics(action) => self.apply_diagnostics(action),
             SettingsAction::ClearCache(kind) => {
                 self.is_clearing_cache = true;
                 self.cache_care.clear(kind);

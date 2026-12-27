@@ -266,6 +266,7 @@ impl RealPlayback {
             Known {
                 seen: &playback.project,
                 version: SeenVersion::default(),
+                revision: crate::editor::DocumentRevision::INITIAL,
                 stored: &playback.project,
                 knowledge: &Knowledge::default(),
             },

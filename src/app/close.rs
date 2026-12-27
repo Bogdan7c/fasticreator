@@ -63,6 +63,7 @@ impl EditorApp {
         self.playback.shutdown();
         self.cache_desk.stop();
         self.transcript.shutdown();
+        self.black_box.stop();
         self.workspace.flush();
         self.close = CloseState::Complete;
         context.send_viewport_cmd(egui::ViewportCommand::Close);

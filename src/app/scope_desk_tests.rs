@@ -82,6 +82,7 @@ pub(in crate::app) fn show_pictures(
         at: MediaTime::ZERO,
         issues: Vec::new(),
         views,
+        trace: trace::FrameTrace::UNKNOWN,
     };
     window.app().frames.present(&context, frame);
     window.settle();

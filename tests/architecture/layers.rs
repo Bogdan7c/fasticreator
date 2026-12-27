@@ -20,6 +20,8 @@ const ORDER: &[&str] = &[
     // Умолчания владельца для движка; окно их только хранит.
     "preferences",
     "helper_channel",
+    // Владелец чёрного ящика: его зовёт помощник экспорта, а он о настройках окна не знает.
+    "black_box",
     "effect_trial",
     "export",
     "cache_making",

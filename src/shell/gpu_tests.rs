@@ -28,6 +28,7 @@ impl Probe {
             textures_delta: egui::TexturesDelta::default(),
             size_in_pixels: size,
             pixels_per_point: scale,
+            carries: None,
         };
         let window = runtime.window.clone();
         assert_eq!(
