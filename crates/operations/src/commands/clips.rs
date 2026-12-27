@@ -1,6 +1,7 @@
 //! Один клип: вид, движения, звук, скорость и его место в семье клипов.
 use super::operations;
 use crate::wire::{
+    Suggested,
     amounts::FramePoint,
     care::{ClipBlur, ClipEnds, Fades, Steadiness, VoiceCare},
     clips::{GapPolicy, LinkPolicy},
@@ -23,7 +24,7 @@ operations! {
             clip: ClipRef,
             look: LookEdits,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clip": "clip:1", "look": { "scale": 120.0, "opacity": 80.0, "blend": "multiply" } };
 
         /// Задаёт вид клипа целиком: неназванное встаёт как у нового клипа.
@@ -31,7 +32,7 @@ operations! {
             clip: ClipRef,
             look: Look,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clip": "clip:1", "look": { "position_x": 100.0 } };
 
         /// Включает клипы или выключает: выключенный остаётся на дорожке, но его не видно и не слышно.
@@ -39,9 +40,10 @@ operations! {
             clips: Vec<ClipRef>,
             enabled: bool,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clips": ["clip:2"], "enabled": false };
 
         /// Пускает клипы назад или снова вперёд.
@@ -49,9 +51,10 @@ operations! {
             clips: Vec<ClipRef>,
             reversed: bool,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clips": ["clip:3"], "reversed": true };
 
         /// Плавное нарастание и затухание звука.
@@ -59,7 +62,7 @@ operations! {
             clip: ClipRef,
             fades: Fades,
         }
-        refuses [CLIP_NOT_FOUND, MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:4", "fades": { "fade_in": "0.5s", "fade_out": "1s" } };
 
         /// Решает, держатся ли ключи появления и ухода за края клипа.
@@ -67,7 +70,7 @@ operations! {
             clip: ClipRef,
             ends: ClipEnds,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clip": "clip:1", "ends": "auto" };
 
         /// Смазаны ли клипы, когда движутся по кадру.
@@ -75,7 +78,7 @@ operations! {
             clips: Vec<ClipRef>,
             blur: ClipBlur,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clips": ["clip:1"], "blur": { "own": 270 } };
 
         /// Насколько ровным и чистым сделать голос.
@@ -83,7 +86,7 @@ operations! {
             clip: ClipRef,
             care: VoiceCare,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED, TRACK_WRONG_KIND]
+        refuses [TRACK_LOCKED, TRACK_WRONG_KIND]
         example { "clip": "clip:4", "care": { "evenness": 60.0, "cleaning": 30.0 } };
 
         /// Как убирать тряску камеры. `null` — показать клип как снят.
@@ -91,7 +94,7 @@ operations! {
             clip: ClipRef,
             steadiness: Option<Steadiness>,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED, TRACK_WRONG_KIND]
+        refuses [TRACK_LOCKED, TRACK_WRONG_KIND]
         example { "clip": "clip:1", "steadiness": { "mode": "smooth", "strength": 40.0, "most_zoom": 10.0 } };
 
         /// Задаёт ход клипов по материалу: одну скорость или кривую. Картинку и её звук называют вместе, иначе они
@@ -100,12 +103,13 @@ operations! {
             paces: Vec<ClipPace>,
             /// Подъедут ли следующие клипы, если эти стали короче.
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             gap: GapPolicy,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_TOO_SHORT, SPEED_WRONG, TRACK_LOCKED]
-
+        refuses [CLIP_TOO_SHORT, SPOT_TAKEN, TRACK_LOCKED]
         example { "paces": [{ "clip": "clip:3", "speed": { "speed": "2" } }] };
 
         /// Как показывать и озвучивать клип, у которого скорость не обычная.
@@ -113,7 +117,7 @@ operations! {
             clip: ClipRef,
             rendering: SpeedRendering,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clip": "clip:3", "rendering": { "pitch": "follow_speed", "frames": "blend" } };
 
         /// Переносит на клипы вид, эффекты и ключи скопированного клипа.
@@ -121,7 +125,7 @@ operations! {
             fragment: Fragment,
             clips: Vec<ClipRef>,
         }
-        refuses [CLIP_NOT_FOUND, CLIPBOARD_EMPTY, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         creates [Effect, Mask, Motion]
         example { "fragment": { "copy_of": ["clip:1"] }, "clips": ["clip:3"] };
 
@@ -130,7 +134,7 @@ operations! {
             fragment: Fragment,
             clips: Vec<ClipRef>,
         }
-        refuses [CLIP_NOT_FOUND, CLIPBOARD_EMPTY, CLIPBOARD_NO_EFFECTS, TRACK_LOCKED]
+        refuses [CLIPBOARD_NO_EFFECTS, TRACK_LOCKED]
         creates [Effect, Mask]
         example { "fragment": { "copy_of": ["clip:1"] }, "clips": ["clip:3"] };
 
@@ -139,7 +143,7 @@ operations! {
             clip: ClipRef,
             axes: PlaceAxes,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clip": "clip:1", "axes": "apart" };
 
         /// Переносит точку, вокруг которой клип растёт и вертится. Картинка в момент `seen_at` не двигается.
@@ -149,15 +153,18 @@ operations! {
             pivot: FramePoint,
             seen_at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clip": "clip:1", "pivot": { "x": 100.0, "y": 50.0 }, "seen_at": "1s" };
 
-        /// Содержимое клипа переехало внутри него на `by`, а на экране должно остаться, где было.
+        /// Содержимое клипа переехало внутри него на `by`, а на экране должно остаться, где было. Ставят сразу за
+        /// правкой, которая его сдвинула.
         "clip.hold_in_place" HoldInPlace {
             clip: ClipRef,
-            by: FramePoint,
+            /// Не назван — насколько буквы или фигуру сдвинула предыдущая команда пакета.
+            #[serde(default, skip_serializing_if = "Suggested::is_unnamed")]
+            by: Suggested<FramePoint>,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [MEASURE_UNKNOWN, TRACK_LOCKED]
         example { "clip": "clip:6", "by": { "x": 10.0, "y": 0.0 } };
 
         /// Добавляет движение: появление, уход или то, что идёт всё время.
@@ -165,7 +172,7 @@ operations! {
             clip: ClipRef,
             motion: MotionKind,
         }
-        refuses [CLIP_NOT_FOUND, MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         creates [Motion]
         example { "clip": "clip:6", "motion": { "cycle": {
             "kind": "pulse", "unit": "whole", "strength": 50.0, "period": "1s"
@@ -177,7 +184,7 @@ operations! {
             motion: MotionRef,
             kind: MotionKind,
         }
-        refuses [CLIP_NOT_FOUND, MOTION_NOT_FOUND, MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:5", "motion": "motion:1", "kind": { "travel": {
             "x": 1.0, "y": 0.0, "zoom": 2.0, "turn": 0.0
         } } };
@@ -188,7 +195,7 @@ operations! {
             motion: MotionRef,
             enabled: bool,
         }
-        refuses [CLIP_NOT_FOUND, MOTION_NOT_FOUND, MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:5", "motion": "motion:1", "enabled": false };
 
         /// Убирает движение.
@@ -196,7 +203,7 @@ operations! {
             clip: ClipRef,
             motion: MotionRef,
         }
-        refuses [CLIP_NOT_FOUND, MOTION_NOT_FOUND, MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:5", "motion": "motion:1" };
 
         /// Самое долгое движение у края занимает столько времени. Пустой край получает растворение, а растворение
@@ -206,7 +213,7 @@ operations! {
             edge: Edge,
             length: Length,
         }
-        refuses [CLIP_NOT_FOUND, MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         creates [Motion]
         example { "clip": "clip:1", "edge": "in", "length": "0.5s" };
 
@@ -215,7 +222,7 @@ operations! {
             clip: ClipRef,
             motions: Vec<MotionKind>,
         }
-        refuses [CLIP_NOT_FOUND, MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         creates [Motion]
         example { "clip": "clip:5", "motions": [] };
 
@@ -226,7 +233,7 @@ operations! {
             /// Момент, в который на экране ничего не сдвинется.
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, PARENT_REJECTED, TRACK_LOCKED]
+        refuses [PARENT_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:5", "parent": "clip:6", "at": "1s" };
 
         /// Ставит клип за соседом: сосед вырос — клип отодвинулся. `null` — отпустить там, где стоит.
@@ -236,7 +243,7 @@ operations! {
             /// Момент, в который на экране ничего не сдвинется.
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, PARENT_REJECTED, TRACK_LOCKED]
+        refuses [PARENT_REJECTED, TRACK_LOCKED]
         example {
             "clip": "clip:5",
             "beside": { "pieces": ["clip:6"], "side": "below", "gap": 20.0 },
@@ -250,7 +257,7 @@ operations! {
             /// Момент, по которому меряют клипы.
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, PARENT_REJECTED, TRACK_LOCKED]
+        refuses [PARENT_REJECTED, TRACK_LOCKED]
         example { "clips": ["clip:5", "clip:6"], "way": "column", "at": "1s" };
 
         /// Вырезает клип чужой картинкой. `null` — показать целиком.
@@ -258,18 +265,20 @@ operations! {
             clip: ClipRef,
             matte: Option<Matte>,
         }
-        refuses [CLIP_NOT_FOUND, MATTE_REJECTED, TRACK_LOCKED]
+        refuses [MATTE_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:1", "matte": { "pieces": ["clip:6"], "reading": "shape" } };
 
         /// Какие титры облегает плашка. Пустой список — размер снова задаёт рука.
         "plate.wrap" WrapPlate {
             plate: ClipRef,
             titles: Vec<ClipRef>,
-            frames: FittedFrames,
+            /// Рамка плашки до правки и после. Не названа — программа снимет её сама в момент `at`.
+            #[serde(default, skip_serializing_if = "Suggested::is_unnamed")]
+            frames: Suggested<FittedFrames>,
             /// Момент, в который меряли рамки.
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_SHAPE, PARENT_REJECTED, TRACK_LOCKED]
+        refuses [CLIP_NOT_SHAPE, PARENT_REJECTED, TRACK_LOCKED]
         example {
             "plate": "clip:6",
             "titles": ["clip:5"],
@@ -283,11 +292,12 @@ operations! {
         /// Собирает клипы в группу: она ведёт их вместе.
         "group.make" MakeGroup {
             clips: Vec<ClipRef>,
-            /// Середина того, что у них видно.
-            middle: FramePoint,
+            /// Середина того, что у них видно в момент `at`. Не названа — программа найдёт её сама.
+            #[serde(default, skip_serializing_if = "Suggested::is_unnamed")]
+            middle: Suggested<FramePoint>,
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, GROUP_NOTHING_VISIBLE, TRACK_LOCKED]
+        refuses [GROUP_NOTHING_VISIBLE, TRACK_LOCKED]
         creates [Clip, Track]
         example { "clips": ["clip:5", "clip:6"], "middle": { "x": 0.0, "y": 0.0 }, "at": "1s" };
 
@@ -296,7 +306,7 @@ operations! {
             group: ClipRef,
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_GROUP, TRACK_LOCKED]
+        refuses [CLIP_NOT_GROUP, TRACK_LOCKED]
         example { "group": "clip:12", "at": "1s" };
 
         /// Прячет или показывает на таймлайне дорожки того, что внутри группы.
@@ -304,7 +314,7 @@ operations! {
             group: ClipRef,
             folded: bool,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_GROUP, TRACK_LOCKED]
+        refuses [CLIP_NOT_GROUP, TRACK_LOCKED]
         example { "group": "clip:12", "folded": true };
     }
 }

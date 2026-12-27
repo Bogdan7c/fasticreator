@@ -21,6 +21,7 @@ use std::borrow::Cow;
 /// Размер кадра в пикселях.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["settings.frame_size_zero"]))]
 pub struct FrameSize {
     #[schemars(range(min = 1), extend("x-unit" = "pixels"))]
     pub width: u32,
@@ -74,6 +75,7 @@ impl JsonSchema for FrameRate {
             "type": "string",
             "pattern": r"^[0-9]+(\.[0-9]+)?(/[0-9]+)?$",
             "x-unit": "frames_per_second",
+            "x-refusals": [reasons::FRAME_RATE_ZERO],
         })
     }
 }
@@ -134,9 +136,11 @@ pub struct MediaFile {
     pub path: Option<String>,
     /// Есть ли в файле картинка.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub has_video: bool,
     /// Есть ли в файле звук.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub has_audio: bool,
     pub duration: Length,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,8 +149,10 @@ pub struct MediaFile {
     pub frame_rate: Option<FrameRate>,
     /// Неподвижная картинка: длиной файла её клипы не ограничены.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub is_still: bool,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub color: SourceColor,
 }
 
@@ -195,6 +201,7 @@ impl Wire for MediaFile {
 /// Отрезок файла и то, что в нём на самом деле сказано.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["speech.fix_empty"]))]
 pub struct SpeechFix {
     pub start: SourceMoment,
     pub end: SourceMoment,

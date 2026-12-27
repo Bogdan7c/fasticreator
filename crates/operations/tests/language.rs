@@ -53,7 +53,9 @@ fn every_word_of_the_schemas_is_known() {
     for place in ["input_types", "output_types", "commands", "readings"] {
         let is_table = place.ends_with("_types");
         schema_words(&description[place], is_table, &mut |word| {
-            let is_known = UNDERSTOOD.contains(&word) || DESCRIPTIVE.contains(&word);
+            let is_known = UNDERSTOOD.contains(&word)
+                || DESCRIPTIVE.contains(&word)
+                || description["marks"].get(word).is_some();
             if !is_known {
                 unknown.insert(word.to_owned());
             }
@@ -106,16 +108,310 @@ fn schema_words(value: &Value, is_table: bool, tell: &mut impl FnMut(&str)) {
     }
 }
 
+/// Чужая программа видит пометку только в файле языка: там же она должна узнать и что та значит.
+#[test]
+fn every_mark_is_explained_with_all_its_words() {
+    fn values(value: &Value, tell: &mut impl FnMut(&str, &Value)) {
+        match value {
+            Value::Object(fields) => {
+                for (name, field) in fields {
+                    tell(name, field);
+                    values(field, tell);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| values(item, tell)),
+            _ => {}
+        }
+    }
+    let description = description();
+    let marks = description["marks"].as_object().unwrap();
+    let mut met = BTreeSet::new();
+    for place in ["input_types", "output_types", "commands", "readings"] {
+        values(&description[place], &mut |word, value| {
+            let Some(meaning) = marks.get(word) else {
+                return;
+            };
+            met.insert(word.to_owned());
+            // Закрытые слова пометки объяснены там же.
+            if ["x-unit", "x-clock"].contains(&word) {
+                let (value, meaning) = (value.as_str().unwrap(), meaning.as_str().unwrap());
+                let mut words =
+                    meaning.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+                assert!(
+                    words.any(|own| own == value),
+                    "{word}: «{value}» не объяснено"
+                );
+            }
+        });
+    }
+    let idle: Vec<_> = marks.keys().filter(|name| !met.contains(*name)).collect();
+    assert!(idle.is_empty(), "объяснены, но не встречаются: {idle:?}");
+}
+
+/// Для JSON «1.0» и «1» — одно число, и многие языки пишут первое.
+#[test]
+fn a_whole_number_may_be_written_with_a_point() {
+    let demo = Demo::new();
+    let with_row = |row: Value| {
+        let input = demo.cast(json!({ "table": "table:1", "row": row }));
+        assert_eq!(
+            fits_input("table.insert_row", &input),
+            row.as_f64().unwrap().fract() == 0.0
+        );
+        run(&demo.project, &[command("table.insert_row", input)])
+    };
+    let whole = with_row(json!(1)).unwrap();
+    assert!(with_row(json!(1.0)).unwrap().document == whole.document);
+    let refused = with_row(json!(1.5)).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("value.wrong_type"));
+    let size = json!({ "width": 5e9, "height": 1080 });
+    let input = json!({ "settings": { "frame_size": size } });
+    let far = run(&demo.project, &[command("project.set", input)]).unwrap_err();
+    assert_eq!(far.reason.as_deref(), Some("value.out_of_range"));
+    assert_eq!(far.details["most"], u32::MAX);
+}
+
+/// Чего ждать от поля, которое не назвали, видно из схемы. И это правда: названное умолчание разбирается в ту же
+/// команду, что и пропущенное поле.
+#[test]
+fn an_unnamed_field_is_what_the_schema_promises() {
+    let description = description();
+    let mut nameless = BTreeSet::new();
+    for (name, schema) in description["input_types"].as_object().unwrap() {
+        // Таблицы ручек: не названная ручка остаётся как была.
+        if schema.get("x-knobs").is_none() {
+            let mut tell = |field: &str| {
+                nameless.insert(format!("{name}.{field}"));
+            };
+            nameless_fields(schema, &mut tell);
+        }
+    }
+    let operations = description["commands"]["operations"].as_object().unwrap();
+    for (name, operation) in operations {
+        let mut tell = |field: &str| {
+            nameless.insert(format!("{name}.{field}"));
+        };
+        nameless_fields(&operation["input"], &mut tell);
+    }
+    let examples = operations.iter();
+    let examples = examples.map(|(name, own)| (name.clone(), own["example"].clone()));
+    let written = common::written().into_iter();
+    let mut compared = 0;
+    for (name, short) in examples.chain(written.map(|own| (own.op, own.input))) {
+        let (operation, short) = (&operations[&name], &short);
+        let name = name.as_str();
+        let read = Operation::parse(name, short).unwrap();
+        for (path, usual) in left_out(&operation["input"], short, &description["input_types"]) {
+            let mut full = short.clone();
+            let place = full.pointer_mut(&path.0).unwrap();
+            place[&path.1] = usual.clone();
+            let named = Operation::parse(name, &full);
+            let named = named.unwrap_or_else(|_| panic!("{name}: {full} не разобралось"));
+            assert!(read == named, "{name}: {}/{} не {usual}", path.0, path.1);
+            compared += 1;
+        }
+    }
+    assert!(nameless.is_empty(), "умолчание не названо: {nameless:#?}");
+    assert!(compared > 400, "сверено всего {compared}");
+}
+
+fn nameless_fields(schema: &Value, tell: &mut impl FnMut(&str)) {
+    match schema {
+        Value::Object(rules) => {
+            let required = rules.get("required").and_then(Value::as_array);
+            let is_required =
+                |name: &str| required.is_some_and(|all| all.iter().any(|own| own == name));
+            for (word, rule) in rules {
+                match rule {
+                    Value::Object(fields) if word == "properties" => {
+                        for (name, field) in fields {
+                            if !is_required(name) && field.get("default").is_none() {
+                                tell(name);
+                            }
+                            nameless_fields(field, tell);
+                        }
+                    }
+                    _ if word != "default" => nameless_fields(rule, tell),
+                    _ => {}
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| nameless_fields(item, tell)),
+        _ => {}
+    }
+}
+
+/// Поля, которых во входе нет, хотя схема их знает: место, имя и обещанное умолчание.
+fn left_out(schema: &Value, input: &Value, types: &Value) -> Vec<((String, String), Value)> {
+    fn walk(
+        schema: &Value,
+        input: &Value,
+        types: &Value,
+        path: &str,
+        found: &mut Vec<((String, String), Value)>,
+    ) {
+        if let Some(target) = schema.get("$ref").and_then(Value::as_str) {
+            let name = target.trim_start_matches("#/input_types/");
+            walk(&types[name], input, types, path, found);
+        }
+        for word in ["anyOf", "oneOf"] {
+            for part in schema
+                .get(word)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                // Вариант узнают по имени: у перечисления оно — единственное обязательное поле.
+                let required = part.get("required").and_then(Value::as_array);
+                let is_this = required.is_none_or(|all| {
+                    all.iter()
+                        .all(|name| input.get(name.as_str().unwrap()).is_some())
+                });
+                if is_this {
+                    walk(part, input, types, path, found);
+                }
+            }
+        }
+        match input {
+            // Ссылку на созданное раньше разбирают вместе с пакетом: пока это просто запись.
+            Value::Object(own) if own.contains_key("$created") => {}
+            Value::Object(own) => {
+                let Some(fields) = schema.get("properties").and_then(Value::as_object) else {
+                    return;
+                };
+                for (name, field) in fields {
+                    match (own.get(name), field.get("default")) {
+                        (Some(value), _) => {
+                            walk(field, value, types, &format!("{path}/{name}"), found);
+                        }
+                        (None, Some(usual)) => {
+                            found.push(((path.to_owned(), name.clone()), usual.clone()));
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
+            Value::Array(items) => {
+                let Some(schema) = schema.get("items") else {
+                    return;
+                };
+                for (index, item) in items.iter().enumerate() {
+                    walk(schema, item, types, &format!("{path}/{index}"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(schema, input, types, "", &mut found);
+    found
+}
+
+/// Строки ответов, в которых слов человека не бывает: их пишет программа. Всякая другая строка без пометки `x-content` —
+/// утечка: её увидел бы и тот, кому тексты читать нельзя.
+const WORDS_OF_THE_PROGRAM: &[&str] = &[
+    // Отпечатки содержимого.
+    "Effect.print",
+    "EffectDescription.print",
+    "EffectKindView.print",
+    "LutTable.print",
+    "PathRange.print",
+    "SheetView.print",
+    // Подписи и единицы ручек, которые знает сама программа.
+    "EffectDescription.about",
+    "EffectDescription.title",
+    "KnobDescription.about",
+    "KnobDescription.title",
+    "KnobFamily.family",
+    "KnobShape.unit",
+    // Числа, записанные буквами.
+    "LutStage.colors",
+    "ObjectFix.cells",
+    // Знак между тройками цифр.
+    "NumberFormat.grouping",
+];
+
+#[test]
+fn a_string_of_an_answer_is_hidden_or_belongs_to_the_program() {
+    /// Строка без закрытого списка слов и без образца: в ней может стоять что угодно.
+    fn is_free(schema: &Value) -> bool {
+        let kind = &schema["type"];
+        let is_text = kind == "string"
+            || kind
+                .as_array()
+                .is_some_and(|all| all.contains(&json!("string")));
+        let bounds = ["enum", "const", "pattern", "x-object"];
+        is_text && bounds.iter().all(|bound| schema.get(bound).is_none())
+    }
+    fn walk(
+        schema: &Value,
+        place: &str,
+        types: &Value,
+        seen: &mut BTreeSet<String>,
+        tell: &mut impl FnMut(&str),
+    ) {
+        match schema {
+            Value::Object(rules) => {
+                if rules.contains_key("x-content") {
+                    return;
+                }
+                if is_free(schema) {
+                    tell(place);
+                }
+                for (word, rule) in rules {
+                    match (word.as_str(), rule) {
+                        ("$ref", Value::String(target)) => {
+                            let name = target.trim_start_matches("#/output_types/");
+                            if seen.insert(name.to_owned()) {
+                                walk(&types[name], name, types, seen, tell);
+                            }
+                        }
+                        ("properties", Value::Object(fields)) => {
+                            let owner = place.split('.').next().unwrap();
+                            for (name, field) in fields {
+                                walk(field, &format!("{owner}.{name}"), types, seen, tell);
+                            }
+                        }
+                        ("default", _) => {}
+                        _ => walk(rule, place, types, seen, tell),
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, place, types, seen, tell);
+                }
+            }
+            _ => {}
+        }
+    }
+    let description = description();
+    let mut free = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    for (name, query) in description["readings"]["queries"].as_object().unwrap() {
+        let types = &description["output_types"];
+        walk(&query["output"], name, types, &mut seen, &mut |place| {
+            free.insert(place.to_owned());
+        });
+    }
+    let known: BTreeSet<_> = WORDS_OF_THE_PROGRAM
+        .iter()
+        .map(|own| (*own).to_owned())
+        .collect();
+    let open: Vec<_> = free.difference(&known).collect();
+    let stale: Vec<_> = known.difference(&free).collect();
+    assert!(open.is_empty(), "без пометки x-content: {open:?}");
+    assert!(stale.is_empty(), "таких строк в ответах нет: {stale:?}");
+}
+
 /// Разбор и схема согласны: что приняли типы, то описано схемой, а лишнее поле и чужой тип не проходят ни там, ни там.
 #[test]
 fn schemas_describe_what_is_really_read() {
     let demo = Demo::new();
     let mut wrong = Vec::new();
     let names = operations::Names::default();
-    let around = operations::wire::Around {
-        project: &demo.project,
-        names: &names,
-    };
+    let knowledge = Knowledge::default();
+    let around = operations::wire::Around::new(&demo.project, &names, &knowledge);
     for operation in Operation::all() {
         let example = demo.example(operation).input;
         if !fits_input(operation.name, &example) {

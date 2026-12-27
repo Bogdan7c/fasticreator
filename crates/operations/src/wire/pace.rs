@@ -26,6 +26,7 @@ pub(super) fn read_speed(speed: Ratio, around: &Around<'_>) -> Result<Speed, Fau
 /// Скорость клипа: сначала `speed`, а после каждой точки — своя.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["speed.wrong"]))]
 pub struct Pace {
     /// Во сколько раз быстрее обычного.
     pub speed: Ratio,
@@ -50,6 +51,7 @@ mirror! {
         before: Length,
         after: Length,
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         easing: Easing,
     }
 }
@@ -226,6 +228,7 @@ pub struct PlannedTrim {
     pub what: FineTrim,
     /// Участвуют ли связанные клипы, когда участников подбирает документ.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub links: LinkPolicy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<TrimMember>>,

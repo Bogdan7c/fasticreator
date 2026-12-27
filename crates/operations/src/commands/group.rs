@@ -12,6 +12,7 @@ use serde_json::Value;
 /// Команда внутри группы: имя операции и её вход.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-operation" = true))]
 pub struct Nested {
     pub op: String,
     #[serde(default)]
@@ -41,7 +42,7 @@ operations! {
         "edit.group" Group {
             commands: Vec<Nested>,
         }
-        refuses [CLIP_NOT_FOUND, OPERATION_UNKNOWN, TIME_NEGATIVE, TRACK_LOCKED, TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [OPERATION_UNKNOWN]
         example { "commands": [
             { "op": "clip.move", "input": { "clip": "clip:5", "to": "track:3", "start": "1s" } },
             { "op": "clip.move", "input": { "clip": "clip:14", "to": "track:3", "start": "30s" } }

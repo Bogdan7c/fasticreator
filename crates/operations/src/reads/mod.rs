@@ -3,21 +3,28 @@
 //! Имена полей те же, что во входе команд, а имена изменённых свойств в отчёте о правке — пути внутри этих ответов.
 //! Поле с пометкой `x-content` несёт тексты, названия и пути: у кого права на них нет, тому его отрезают по
 //! схеме, см. [`crate::schema`].
+mod bounds;
+mod catalogue;
 mod clip;
 mod knobs;
 mod library;
 mod parts;
 mod queries;
+mod records;
 
+pub use bounds::{BoundsView, ClipBounds};
+pub use catalogue::KnobFamily;
+pub(crate) use catalogue::catalogue as knob_families;
 pub use clip::{ClipKind, ClipRow, ClipView};
-pub use knobs::{EffectDescription, KnobDescription, KnobFamily, KnobView, ValueSource};
-pub(crate) use knobs::{catalogue as knob_families, knobs_of};
+pub(crate) use knobs::knobs_of;
+pub use knobs::{EffectDescription, KnobDescription, KnobView, ValueSource};
 pub use library::{
     FrameFormatView, GraphicView, LookView, MarkerView, MediaView, ProjectView, TableView,
     TrackView, TrackedObjectView, TransitionView,
 };
 pub use parts::{EffectView, FolderView, MarkView, MaskView, MotionView};
 pub use queries::{Query, QueryDescription};
+pub use records::{FragmentRecord, TemplateRecord};
 
 use crate::{
     fault::Fault,
@@ -29,15 +36,15 @@ use crate::{
         Around, Wire,
         effects::{EffectCode, LutTable, lut_print},
         graphics::OutsideValue,
-        ids::{EffectRef, Key},
+        ids::Key,
         tracking::PathPoint,
     },
 };
 use document::model::{
     copies::ZoneNumber,
-    creative::EffectKind,
+    creative::{EffectKind, Transition},
     ids::{
-        ClipId, CompoundId, MarkerId, MediaId, ObjectId as TrackedId, TableId, TrackId,
+        ClipId, CompoundId, EffectId, MarkerId, MediaId, ObjectId as TrackedId, TableId, TrackId,
         TransitionId,
     },
     knowledge::Knowledge,
@@ -137,7 +144,7 @@ pub fn answer(
     let query: Query = reading::read_variant(query, input)?;
     let seen = shelf.document.seen_from(shelf.place, shelf.knowledge);
     let seen = seen.map_err(fault_of_place)?;
-    Ok(query.run(&seen, page)?)
+    Ok(query.run(&seen, shelf.knowledge, page)?)
 }
 
 /// Страница списка.
@@ -170,30 +177,34 @@ const fn missing(reason: &'static str) -> Fault {
     Fault::with_code(RefusalCode::NotFound, reason)
 }
 
-/// Объекта такого вида с таким номером здесь нет.
-pub(crate) fn gone(object: &ObjectId) -> Fault {
-    let reason = match object {
-        ObjectId::Clip(_) => reasons::CLIP_NOT_FOUND,
-        ObjectId::Pin { .. } => reasons::PIN_NOT_FOUND,
-        ObjectId::Zone { .. } => reasons::ZONE_NOT_FOUND,
-        ObjectId::Force { .. } => reasons::FORCE_NOT_FOUND,
-        ObjectId::Track(_) => reasons::TRACK_NOT_FOUND,
-        ObjectId::Media(_) => reasons::MEDIA_NOT_FOUND,
-        ObjectId::Effect(_) | ObjectId::SharedEffect(_) => reasons::EFFECT_NOT_FOUND,
-        ObjectId::EffectFolder(_) => reasons::EFFECT_FOLDER_NOT_FOUND,
-        ObjectId::Mask(_) => reasons::MASK_NOT_FOUND,
-        ObjectId::Motion(_) => reasons::MOTION_NOT_FOUND,
-        ObjectId::Transition(_) => reasons::TRANSITION_NOT_FOUND,
-        ObjectId::Marker(_) => reasons::MARKER_NOT_FOUND,
-        ObjectId::Compound(_) => reasons::COMPOUND_NOT_FOUND,
-        ObjectId::Look { .. } => reasons::LOOK_NOT_FOUND,
-        ObjectId::Format(_) => reasons::FORMAT_NOT_FOUND,
-        ObjectId::Table(_) => reasons::TABLE_NOT_FOUND,
-        ObjectId::TrackedObject(_) => reasons::TRACKED_OBJECT_NOT_FOUND,
-        ObjectId::LinkGroup(_) => reasons::LINK_NOT_FOUND,
+/// Причина «объекта такого вида с таким номером здесь нет».
+pub(crate) const fn absence_of(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Clip => reasons::CLIP_NOT_FOUND,
+        ObjectKind::Pin => reasons::PIN_NOT_FOUND,
+        ObjectKind::Zone => reasons::ZONE_NOT_FOUND,
+        ObjectKind::Force => reasons::FORCE_NOT_FOUND,
+        ObjectKind::Track => reasons::TRACK_NOT_FOUND,
+        ObjectKind::Media => reasons::MEDIA_NOT_FOUND,
+        ObjectKind::Effect | ObjectKind::SharedEffect => reasons::EFFECT_NOT_FOUND,
+        ObjectKind::EffectFolder => reasons::EFFECT_FOLDER_NOT_FOUND,
+        ObjectKind::Mask => reasons::MASK_NOT_FOUND,
+        ObjectKind::Motion => reasons::MOTION_NOT_FOUND,
+        ObjectKind::Transition => reasons::TRANSITION_NOT_FOUND,
+        ObjectKind::Marker => reasons::MARKER_NOT_FOUND,
+        ObjectKind::Compound => reasons::COMPOUND_NOT_FOUND,
+        ObjectKind::Look => reasons::LOOK_NOT_FOUND,
+        ObjectKind::Format => reasons::FORMAT_NOT_FOUND,
+        ObjectKind::Table => reasons::TABLE_NOT_FOUND,
+        ObjectKind::TrackedObject => reasons::TRACKED_OBJECT_NOT_FOUND,
+        ObjectKind::LinkGroup => reasons::LINK_NOT_FOUND,
+        // Проект есть всегда, а о новых видах язык ещё не знает.
         _ => reasons::OBJECT_WRONG_KIND,
-    };
-    missing(reason).about(object.clone())
+    }
+}
+
+pub(crate) fn gone(object: &ObjectId) -> Fault {
+    missing(absence_of(object.kind())).about(object.clone())
 }
 
 /// Клипы открытого монтажа вместе с дорожками.
@@ -208,12 +219,14 @@ fn clip_of(project: &Project, clip: ClipId) -> Result<&Clip, Fault> {
 }
 
 impl Query {
-    fn run(self, project: &Project, page: Option<&Page>) -> Result<Answer, Fault> {
+    fn run(
+        self,
+        project: &Project,
+        knowledge: &Knowledge,
+        page: Option<&Page>,
+    ) -> Result<Answer, Fault> {
         let names = Names::default();
-        let around = Around {
-            project,
-            names: &names,
-        };
+        let around = Around::new(project, &names, knowledge);
         match self {
             Self::Project {} => Ok(one(&ProjectView::of(project))),
             Self::Object { object } => Ok(one(&object_view(project, &object)?)),
@@ -235,9 +248,6 @@ impl Query {
                 to,
             } => {
                 let track: Option<TrackId> = field(track, &around, "track")?;
-                if let Some(gone_one) = track.filter(|track| project.track(*track).is_none()) {
-                    return Err(gone(&ObjectId::Track(gone_one.value())).inside("track"));
-                }
                 let from: Option<Time> = field(from, &around, "from")?;
                 let to: Option<Time> = field(to, &around, "to")?;
                 let fits = |(own, clip): &(&Track, &Clip)| {
@@ -254,6 +264,21 @@ impl Query {
                 let clip = clip_of(project, field(clip, &around, "clip")?)?;
                 let at: Option<Time> = field(at, &around, "at")?;
                 paged(knobs_of(clip, at.unwrap_or_else(|| clip.start())), page)
+            }
+            Self::ClipBounds { clips, at } => {
+                let clips: Vec<ClipId> = field(clips, &around, "clips")?;
+                let at: Time = field(at, &around, "at")?;
+                Ok(one(&BoundsView::of(project, &clips, at, knowledge)))
+            }
+            Self::ClipFragment { clips } => {
+                let clips: Vec<ClipId> = field(clips, &around, "clips")?;
+                let record = FragmentRecord::of(project, &clips);
+                Ok(one(&record.map_err(|fault| fault.inside("clips"))?))
+            }
+            Self::Template { clip } => {
+                let clip: ClipId = field(clip, &around, "clip")?;
+                let record = TemplateRecord::of(project, clip, knowledge);
+                Ok(one(&record.map_err(|fault| fault.inside("clip"))?))
             }
             Self::ClipOutside { clip } => paged(
                 outside_of(clip_of(project, field(clip, &around, "clip")?)?),
@@ -273,7 +298,10 @@ impl Query {
                 let effects = effects.map(|effect| EffectView::of(effect, owner.clone()));
                 paged(effects.collect(), page)
             }
-            Self::EffectCode { effect } => effect_code(project, effect, &around),
+            Self::EffectCode { effect } => {
+                let code = effect_code(project, &effect);
+                Ok(one(&code.map_err(|fault| fault.inside("effect"))?))
+            }
             Self::Lut { print } => {
                 let mut kinds = project.effect_kinds_everywhere();
                 let table = kinds.find_map(|kind| match kind {
@@ -337,7 +365,7 @@ impl Query {
                 let points = object.path().points().iter();
                 paged(points.map(PathPoint::write).collect(), page)
             }
-            Self::Knobs {} => paged(knob_families(), page),
+            Self::Knobs {} => paged(knob_families(project.settings().frame_size()), page),
             Self::Catalogue {} => {
                 let effects = effect_catalog::built_in::effects().iter();
                 paged(
@@ -356,17 +384,31 @@ fn field<T: Wire>(value: T, around: &Around<'_>, name: &'static str) -> Result<T
     value.read(around).map_err(|fault| fault.inside(name))
 }
 
-fn effect_code(project: &Project, effect: EffectRef, around: &Around<'_>) -> Result<Answer, Fault> {
-    let id = field(effect, around, "effect")?;
-    let found = parts::stacks(project).find_map(|(_, stack)| stack.instance(id));
-    let unknown = || gone(&ObjectId::Effect(id.value())).inside("effect");
-    match found.ok_or_else(unknown)?.kind() {
-        EffectKind::Catalog(settings) => Ok(one(&EffectCode::write(settings.effect()))),
-        // У таблицы цвета и у неизвестного эффекта кода нет.
-        EffectKind::Lut(_) | EffectKind::Unknown(_) => {
-            Err(missing(reasons::EFFECT_UNSUPPORTED).inside("effect"))
+/// Код эффекта или перехода. У неизвестного эффекта он тоже бывает: проект везёт его копию.
+fn effect_code(project: &Project, of: &ObjectId) -> Result<EffectCode, Fault> {
+    let kind = match of {
+        ObjectId::Effect(number) => {
+            let id = EffectId::from_value(*number);
+            let mut stacks = parts::stacks(project);
+            stacks.find_map(|(_, stack)| Some(stack.instance(id)?.kind()))
         }
-    }
+        ObjectId::Transition(number) => {
+            let id = TransitionId::from_value(*number);
+            let mut transitions = project.transitions().iter();
+            let found = transitions.find(|transition| transition.id() == id);
+            found.map(Transition::kind)
+        }
+        other => return Err(Fault::new(reasons::OBJECT_WRONG_KIND).about(other.clone())),
+    };
+    let kind = kind.ok_or_else(|| gone(of))?;
+    let files = match kind {
+        EffectKind::Catalog(settings) => Some(settings.effect().files()),
+        EffectKind::Unknown(effect) => effect.copy.as_deref(),
+        // У таблицы цвета кода нет: её числа отдаёт `lut.get`.
+        EffectKind::Lut(_) => None,
+    };
+    let absent = || missing(reasons::EFFECT_HAS_NO_CODE).about(of.clone());
+    files.map(EffectCode::of).ok_or_else(absent)
 }
 
 fn outside_of(clip: &Clip) -> Vec<OutsideKnobNow> {

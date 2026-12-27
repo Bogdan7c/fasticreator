@@ -1,6 +1,6 @@
 //! Графика: ручки, которые она показывает снаружи, семья клипов, субтитры и шаблоны.
 use super::{
-    Around, Wire,
+    Around, Inner, Wire,
     amounts::{Area, Pixels},
     clips::LinkPolicy,
     field,
@@ -13,23 +13,25 @@ use super::{
     mirror,
     motions::{MotionEdit, MotionKind},
     shapes::Print,
-    text::{TextDesign, TextEdit, WordTime},
+    text::{TextEdit, TextKind, TextStyle, WordTime},
     time::{Moment, Span},
 };
-use crate::{fault::Fault, reasons, refusals};
+use crate::{fault::Fault, reasons, refusals, report::object_name};
 use document::{
     model::{
         clip_style::ClipStyle,
         ids::CompoundId,
+        motion::{MotionKind as ModelMotion, Subject},
         outside::{OutsideValue as ModelValue, OutsideWhat as ModelWhat, Socket as ModelSocket},
         project::{
             Caption as ModelCaption, CaptionDress as ModelDress, Project, TemplateMark as ModelMark,
         },
-        text::WordTimes,
+        text::{TextPresentation, WordTimes},
     },
     project_file::{ProjectRecord, Renumbering, decode, decode_renumbered, encode},
 };
 use property::Id;
+use protocol::{ObjectId, RefusalCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -69,8 +71,9 @@ impl Wire for OutsideWhat {
 mirror! {
     /// Место внутри графики, куда ложится значение.
     struct Socket = ModelSocket {
-        clip: ClipRef,
-        what: OutsideWhat,
+        /// Клип внутри графики.
+        clip: Inner<ClipRef>,
+        what: Inner<OutsideWhat>,
     }
 }
 
@@ -176,9 +179,11 @@ mirror! {
         reading: MatteReading,
         /// Видно, наоборот, всё, кроме маски.
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         is_inverted: bool,
         /// Показывать ли саму маску.
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         shows_source: bool,
     }
 }
@@ -216,6 +221,7 @@ mirror! {
 /// Подпись, которую ещё не поставили на монтаж.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["text.range_wrong"]))]
 pub struct Caption {
     pub text: String,
     pub timeline: Span,
@@ -251,11 +257,11 @@ impl Wire for Caption {
     }
 }
 
-/// Общий вид всех субтитров.
+/// Общий вид всех субтитров. Ключи и времена слов у каждого свои, поэтому здесь их нет.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CaptionDress {
-    pub design: TextDesign,
+    pub style: TextStyle,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub motions: Vec<MotionKind>,
     /// Место на кадре, размер и прозрачность.
@@ -266,12 +272,19 @@ impl Wire for CaptionDress {
     type Model = ModelDress;
 
     fn read(self, around: &Around<'_>) -> Result<ModelDress, Fault> {
-        // Общий вид ни к какому тексту не привязан: своих отрезков и времён у него нет.
-        let design = self.design.read_for("", around);
+        let kind = TextKind::AutomaticSubtitle.read(around)?;
+        let style = self.style.read_as(kind, around);
+        let style = style.map_err(|fault| fault.inside("style"))?;
         let place: ClipStyle = field!(around, self.look, "look");
+        let motions: Vec<ModelMotion> = field!(around, self.motions, "motions");
+        let mut each = motions.iter();
+        if let Some(strange) = each.position(|motion| !motion.is_fit_for(Subject::Letters)) {
+            let rejected = Fault::with_code(RefusalCode::NotAllowedHere, reasons::MOTION_REJECTED);
+            return Err(rejected.at_item(strange).inside("motions"));
+        }
         Ok(ModelDress {
-            text: design.map_err(|fault| fault.inside("design"))?,
-            motions: field!(around, self.motions, "motions"),
+            text: TextPresentation::new(kind, style),
+            motions,
             place,
         })
     }
@@ -283,7 +296,7 @@ impl Wire for CaptionDress {
             place,
         } = model;
         Self {
-            design: TextDesign::write(text),
+            style: TextStyle::write(text.style()),
             motions: Wire::write(motions),
             look: Look::write(place),
         }
@@ -330,11 +343,13 @@ mirror! {
 /// Шаблон: запись проекта, в которой лежит одна графика и всё, что ей нужно.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["record.broken", "record.too_new"]))]
 pub struct Parcel {
     pub file: Json,
     /// Номера уже выданы этим проектом и не пересекаются с его объектами. Обычно это не так, и номера назначит сама
     /// программа.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub is_numbered: bool,
 }
 
@@ -352,6 +367,43 @@ fn numbers_for(project: &Project, parcel: &Project, renewed: Option<CompoundId>)
         shift: project.free_number(),
         known: own.into_iter().chain(same_files).collect(),
     }
+}
+
+/// Объект записи, чей номер проекту уже знаком. Своими записи вправе звать только графику, которую она обновляет, и
+/// файлы, которые в проекте уже лежат: остальные номера выдаёт проект.
+fn taken_number(
+    project: &Project,
+    parcel: &Project,
+    renewed: Option<CompoundId>,
+) -> Option<ObjectId> {
+    let own = numbers_for(project, parcel, renewed).known;
+    let clips = parcel.clips_everywhere();
+    let motions = clips.flat_map(|clip| clip.motions().as_slice());
+    let motions = motions.map(|motion| ObjectId::Motion(motion.id().value()));
+    let nothing = Project::new(parcel.settings());
+    let listed = parcel.touched_since(&nothing).into_iter();
+    let listed = listed.map(|touched| object_name(touched.object));
+    listed.chain(motions).find(|object| {
+        let number = match object {
+            ObjectId::Media(number) | ObjectId::Compound(number) => {
+                if own.get(number) == Some(number) {
+                    return false;
+                }
+                *number
+            }
+            ObjectId::Track(number)
+            | ObjectId::Clip(number)
+            | ObjectId::Effect(number)
+            | ObjectId::Mask(number)
+            | ObjectId::Motion(number)
+            | ObjectId::Transition(number)
+            | ObjectId::Marker(number)
+            | ObjectId::Table(number)
+            | ObjectId::TrackedObject(number) => *number,
+            _ => return false,
+        };
+        number < project.free_number()
+    })
 }
 
 /// Шаблон графики вместе с отметкой, по которой его узнают в проекте.
@@ -390,15 +442,21 @@ impl Parcel {
         let bytes = self.file.bytes();
         let broken = |error| refusals::fault_of_load(&error);
         let parcel = decode(&bytes).map_err(broken)?;
-        if self.is_numbered {
-            return Ok(parcel);
-        }
         let mut compounds = around.project.compounds().iter();
         let known = compounds.find(|compound| {
             let own = compound.template();
             own.is_some_and(|own| own.key == mark.key)
         });
-        let numbers = numbers_for(around.project, &parcel, known.map(|compound| compound.id()));
+        let known = known.map(|compound| compound.id());
+        if self.is_numbered {
+            return match taken_number(around.project, &parcel, known) {
+                Some(taken) => Err(Fault::new(reasons::RECORD_BROKEN)
+                    .with("what", "repeated_number")
+                    .about(taken)),
+                None => Ok(parcel),
+            };
+        }
+        let numbers = numbers_for(around.project, &parcel, known);
         decode_renumbered(&bytes, numbers).map_err(broken)
     }
 }

@@ -2,7 +2,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use common::{Demo, command, run, run_at, spoil::spoil};
+use common::{
+    Demo, command,
+    random::{Dice, Words},
+    run, run_at,
+    spoil::spoil,
+};
 use document::model::{
     ids::{ClipId, CompoundId},
     knowledge::Question,
@@ -11,8 +16,8 @@ use document::model::{
 };
 use operations::{
     Description, Operation, Query, fault_of_waiting,
-    language::{COMMON_READING_REFUSALS, COMMON_REFUSALS},
-    reasons,
+    language::{COMMON_READING_REFUSALS, COMMON_REFUSALS, fits_input},
+    reasons, refusals_of,
 };
 use protocol::{Command, ObjectId, Refusal, RefusalCode};
 use serde::Deserialize;
@@ -32,7 +37,11 @@ struct Grounds {
     followed: Project,
     inside: Place,
     objects: Vec<ObjectId>,
+    words: Words,
 }
+
+/// Сколько случайных входов достаётся каждой операции: столько хватает, чтобы встретить каждую её причину.
+const ROUNDS: u64 = 400;
 
 impl Grounds {
     fn new() -> Self {
@@ -50,6 +59,7 @@ impl Grounds {
         let followed = run(&demo.project, &[command("table.set_file", follow)]).unwrap();
         let objects = common::objects(&demo.project);
         Self {
+            words: Words::new(&demo, objects.clone()),
             locked: locked.document,
             followed: followed.document,
             inside: demo.inside("compound:1"),
@@ -80,6 +90,11 @@ impl Grounds {
             (main, Place::MAIN, vec![example.clone(), example.clone()]),
         ];
         attempts.extend(spoilt.into_iter().map(|one| (main, Place::MAIN, vec![one])));
+        let random = (0..ROUNDS).map(|round| {
+            let mut dice = Dice::new(round << 16 | operation.name.len() as u64);
+            self.words.command(&self.demo, operation, &mut dice)
+        });
+        attempts.extend(random.map(|one| (main, Place::MAIN, vec![one])));
         let refused = attempts
             .into_iter()
             .filter_map(|(project, place, commands)| {
@@ -213,6 +228,7 @@ fn an_operation_names_exactly_the_refusals_it_gives() {
     let demo = Demo::new();
     let on_purpose = refused_on_purpose();
     let mut wrong = Vec::new();
+    let (mut promised, mut kept) = (BTreeSet::new(), BTreeSet::new());
     for operation in Operation::all() {
         let on_purpose = on_purpose
             .iter()
@@ -227,16 +243,149 @@ fn an_operation_names_exactly_the_refusals_it_gives() {
             .map(|refusal| refusal.reason.as_deref().expect("причина названа всегда"))
             .filter(|reason| !common.contains(reason))
             .collect();
-        let named: BTreeSet<&str> = operation.refusals.iter().copied().collect();
+        let named = refusals_of(operation.name);
+        promised.extend(named.iter().cloned());
+        kept.extend(given.iter().map(|reason| (*reason).to_owned()));
+        let named: BTreeSet<&str> = named.iter().map(String::as_str).collect();
         if given != named {
+            let missing: Vec<_> = given.difference(&named).collect();
+            // Остальное обещают типы полей и вложенные команды: такую причину обязана дать хотя бы одна операция.
+            let own = operation.refusals.iter().copied();
+            let idle: Vec<_> = own.filter(|name| !given.contains(name)).collect();
+            if missing.is_empty() && idle.is_empty() {
+                continue;
+            }
             wrong.push(format!(
-                "{} {}",
-                operation.name,
-                given.into_iter().collect::<Vec<_>>().join(" ")
+                "{}: не названы {missing:?}, не встретились {idle:?}",
+                operation.name
             ));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let never: Vec<_> = promised.difference(&kept).collect();
+    assert!(
+        never.is_empty(),
+        "обещаны, но не встретились ни разу: {never:?}"
+    );
+}
+
+/// Ведёт ли путь «clips[0].timeline.start» туда, где поле лежит или могло бы лежать.
+fn leads_into(input: &Value, field: &str) -> bool {
+    match input {
+        Value::Array(items) => {
+            let step = field
+                .strip_prefix('[')
+                .and_then(|rest| rest.split_once(']'));
+            step.is_some_and(|(index, rest)| {
+                let item = index.parse().ok().and_then(|index: usize| items.get(index));
+                let rest = rest.strip_prefix('.').unwrap_or(rest);
+                rest.is_empty() || item.is_some_and(|item| leads_into(item, rest))
+            })
+        }
+        // Имя поля бывает и с точкой: «main.wgsl».
+        Value::Object(fields) => {
+            let known = fields.iter().find_map(|(name, own)| {
+                let rest = field.strip_prefix(name.as_str())?;
+                let inside = rest
+                    .strip_prefix('.')
+                    .or(Some(rest).filter(|rest| rest.starts_with('[')));
+                rest.is_empty()
+                    .then_some(None)
+                    .or(inside.map(|rest| Some((own, rest))))
+            });
+            match known {
+                Some(Some((own, rest))) => leads_into(own, rest),
+                Some(None) => true,
+                None => !field.contains(['.', '[']),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Правит ли команда одну вещь, и названа ли она именем: тогда и отказ обязан быть о ней.
+fn edits_one_thing(input: &Value) -> bool {
+    let one = [
+        "clip", "group", "plate", "track", "graphic", "table", "media", "marker",
+    ];
+    let named = one.iter().filter_map(|field| input.get(field)?.as_str());
+    let mut named = named.filter_map(|name| name.parse::<ObjectId>().ok());
+    named.next().is_some()
+}
+
+/// Отказ без поля и объекта оставил бы клиенту одну догадку, а «вне допустимого» без чисел — перебор.
+#[test]
+fn every_refusal_says_where_it_is_about_what_and_in_which_limits() {
+    let mut wrong = BTreeMap::new();
+    for (operation, refused) in met() {
+        for (command, refusal) in refused {
+            let reason = refusal.reason.as_deref().unwrap();
+            let mut lacks = Vec::new();
+            // Не разобран сам вход: полей у него нет. Недосчитанный ответ ждут вокруг команды, а не в поле.
+            let is_whole = !command.input.is_object() || refusal.code == RefusalCode::NotReady;
+            if refusal.field.is_none() && !is_whole {
+                lacks.push("поля");
+            }
+            if refusal.object.is_none() && !is_whole && edits_one_thing(&command.input) {
+                lacks.push("объекта");
+            }
+            if refusal.code == RefusalCode::OutOfRange && refusal.details.is_empty() {
+                lacks.push("чисел");
+            }
+            let field = refusal.field.as_deref().unwrap_or_default();
+            if !field.is_empty() && !leads_into(&command.input, field) {
+                lacks.push("такого места во входе");
+            }
+            if !lacks.is_empty() {
+                let lacks = lacks.join(", ");
+                let input = &command.input;
+                let told = format!("{reason} в «{field}»: нет {lacks}\n    {input}");
+                wrong
+                    .entry(format!("{operation} {reason} {lacks}"))
+                    .or_insert(told);
+            }
+        }
+    }
+    let list: Vec<_> = wrong
+        .iter()
+        .map(|(what, told)| format!("{what}: {told}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), list.join("\n"));
+}
+
+/// Незнакомое имя, лишнее поле и чужой тип видны уже по схеме: клиенту не нужно посылать команду, чтобы о них узнать.
+#[test]
+fn what_is_malformed_does_not_fit_the_schema() {
+    let by_schema = [
+        reasons::FIELD_MISSING,
+        reasons::FIELD_UNKNOWN,
+        reasons::VALUE_UNKNOWN_NAME,
+        reasons::VALUE_WRONG_TYPE,
+    ];
+    let mut wrong = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let on_purpose = refused_on_purpose().into_iter().filter_map(|case| {
+        // У вложенного и подготовленного имена ещё не настоящие, но вид у них тот же.
+        let reason = by_schema.iter().find(|reason| **reason == case.reason)?;
+        Some((case.command, *reason))
+    });
+    let met = met();
+    let met = met.values().flatten().filter_map(|(command, refusal)| {
+        let reason = refusal.reason.as_deref()?;
+        let reason = by_schema.iter().find(|own| **own == reason)?;
+        Some((command.clone(), *reason))
+    });
+    for (command, reason) in on_purpose.chain(met) {
+        seen.insert(reason);
+        // Вложенную команду схема группы не описывает: у каждой операции своя.
+        if command.op != "edit.group" && fits_input(&command.op, &command.input) {
+            wrong
+                .entry(format!("{} {reason}", command.op))
+                .or_insert(command.input.to_string());
+        }
+    }
+    assert_eq!(seen.len(), by_schema.len(), "видели только {seen:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Причины, которых операция дать не может: их называет не она.
@@ -252,14 +401,14 @@ const NOT_FROM_OPERATIONS: &[(&str, &str)] = &[
 
 #[test]
 fn every_reason_of_the_language_has_an_owner() {
-    let of_operations = Operation::all().flat_map(|own| own.refusals);
-    let of_readings = Query::LIST.iter().flat_map(|own| own.refusals);
+    let of_operations = Operation::all().flat_map(|own| refusals_of(own.name));
+    let of_readings = Query::LIST.iter().flat_map(|own| refusals_of(own.name));
     let common = COMMON_REFUSALS.iter().chain(COMMON_READING_REFUSALS);
-    let known = of_operations.chain(of_readings).chain(common);
     let elsewhere = NOT_FROM_OPERATIONS.iter().map(|(reason, _)| reason);
-    let owned: BTreeSet<_> = known.chain(elsewhere).copied().collect();
+    let known = common.chain(elsewhere).map(|name| (*name).to_owned());
+    let owned: BTreeSet<_> = known.chain(of_operations).chain(of_readings).collect();
     let all = reasons::ALL.iter().map(|own| own.name);
-    let orphans: Vec<_> = all.filter(|name| !owned.contains(name)).collect();
+    let orphans: Vec<_> = all.filter(|name| !owned.contains(*name)).collect();
     assert!(orphans.is_empty(), "ничьи причины: {orphans:?}");
 }
 

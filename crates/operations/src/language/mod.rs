@@ -1,10 +1,6 @@
 //! Язык целиком: схемы, права, причины и каталоги. Собирается из тех же типов, которыми язык разбирает присланное.
-//!
-//! Пометки схемы, которых нет в JSON Schema:
-//! - `x-object` — имя объекта такого вида;
-//! - `x-clock` — чьё это время: монтажа, клипа, файла; `x-unit` — единица числа;
-//! - `x-content` — текст, название или путь: без права на них ответ отдаёт [`HIDDEN`];
-//! - `x-rights` — права, которых требует присланное значение сверх права править.
+//! Пометки, которых нет в JSON Schema, перечислены и объяснены в [`marks`].
+mod marks;
 mod probe;
 pub(crate) mod schemas;
 
@@ -14,11 +10,12 @@ pub use schemas::{DESCRIPTIVE, UNDERSTOOD};
 use crate::{
     commands::{Description, Operation},
     printing::value_of,
-    reads::{EffectDescription, Query, QueryDescription, knob_families},
+    reads::{EffectDescription, Query, QueryDescription, absence_of, knob_families},
     reasons::{self, Reason},
     report::CONSEQUENCES,
 };
-use protocol::{Capability, CapabilityKind, HistoryEffect, Receipt, Right};
+use document::model::settings::ProjectSettings;
+use protocol::{Capability, CapabilityKind, HistoryEffect, ObjectKind, Receipt, Right};
 use schemars::{
     SchemaGenerator,
     generate::{Contract, SchemaSettings},
@@ -53,6 +50,16 @@ struct Language {
     receipt: Value,
     inputs: Types,
     outputs: Types,
+}
+
+/// Именованные типы направления. Умолчания называют уже собранным типам: пусто ли поле, видно по тому, на что оно
+/// ссылается.
+fn types(mut generator: SchemaGenerator) -> Types {
+    let bare = Types(generator.take_definitions(true));
+    let mut named = bare.clone();
+    let schemas = named.0.values_mut();
+    schemas.for_each(|schema| bare.name_defaults(schema));
+    named
 }
 
 static LANGUAGE: LazyLock<Language> = LazyLock::new(Language::assembled);
@@ -114,14 +121,25 @@ impl Language {
         });
         let readings = readings.collect();
         let receipt = Value::from(outputs.subschema_for::<Receipt>());
-        let types = |mut generator: SchemaGenerator| Types(generator.take_definitions(true));
-        Self {
+        let inputs = types(inputs);
+        let mut outputs = types(outputs);
+        // Отказывают во входе: у ответа причин не бывает.
+        for schema in outputs.0.values_mut() {
+            schemas::forget(schema, REFUSALS);
+        }
+        let mut language = Self {
             commands,
             readings,
             receipt,
-            inputs: types(inputs),
-            outputs: types(outputs),
+            inputs,
+            outputs,
+        };
+        let commands = language.commands.values_mut().map(|own| &mut own.input);
+        let readings = language.readings.values_mut().map(|own| &mut own.input);
+        for input in commands.chain(readings) {
+            language.inputs.name_defaults(input);
         }
+        language
     }
 }
 
@@ -141,7 +159,7 @@ pub fn capabilities() -> Vec<Capability> {
         rights: EDITING.to_vec(),
         history: HistoryEffect::OneStep,
         can_cancel: false,
-        refusals: owned(command.description.refusals),
+        refusals: refusals_of(command.description.name).into_iter().collect(),
     });
     let readings = language.readings.values().map(|reading| Capability {
         id: reading.description.name.to_owned(),
@@ -152,14 +170,68 @@ pub fn capabilities() -> Vec<Capability> {
         rights: READING.to_vec(),
         history: HistoryEffect::None,
         can_cancel: false,
-        refusals: owned(reading.description.refusals),
+        refusals: refusals_of(reading.description.name).into_iter().collect(),
     });
     commands.chain(readings).collect()
 }
 
-fn owned(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| (*name).to_owned()).collect()
+impl Language {
+    /// Причины операции или чтения: её собственные и те, что несут типы её полей. Клип, которого нет, или незнакомую
+    /// ручку могут прислать в любом поле такого типа, поэтому руками их не перечисляют.
+    fn refusals(&self, own: &[&str], input: &Value, common: &[&str]) -> BTreeSet<String> {
+        let mut all: BTreeSet<String> = own.iter().map(|name| (*name).to_owned()).collect();
+        self.inputs.gather_marks(input, &mut |rules| {
+            let named = rules.get(REFUSALS).and_then(Value::as_array);
+            let named = named.into_iter().flatten().filter_map(Value::as_str);
+            all.extend(named.map(str::to_owned));
+            let object = rules.get("x-object").and_then(Value::as_str);
+            let kinds = ObjectKind::ALL.iter();
+            let kind = kinds.copied().find(|kind| Some(kind.word()) == object);
+            all.extend(kind.map(|kind| absence_of(kind).to_owned()));
+        });
+        all.retain(|name| !common.contains(&name.as_str()));
+        all
+    }
+
+    fn refusals_of_command(&self, command: &Command) -> BTreeSet<String> {
+        self.refusals(
+            command.description.refusals,
+            &command.input,
+            COMMON_REFUSALS,
+        )
+    }
+
+    /// Лежат ли во входе другие операции.
+    fn holds_operations(&self, input: &Value) -> bool {
+        let mut holds = false;
+        self.inputs.gather_marks(input, &mut |rules| {
+            holds |= rules.contains_key("x-operation");
+        });
+        holds
+    }
 }
+
+/// Причины отказа операции или чтения, кроме общих для всех. Незнакомое имя причин не называет.
+pub fn refusals_of(name: &str) -> BTreeSet<String> {
+    let language = &*LANGUAGE;
+    if let Some(command) = language.commands.get(name) {
+        let mut all = language.refusals_of_command(command);
+        if language.holds_operations(&command.input) {
+            // Вложенная команда откажет так же, как отказала бы сама.
+            let every = language.commands.values();
+            all.extend(every.flat_map(|other| language.refusals_of_command(other)));
+        }
+        return all;
+    }
+    let reading = language.readings.get(name);
+    reading.map_or_else(BTreeSet::new, |reading| {
+        let own = reading.description.refusals;
+        language.refusals(own, &reading.input, COMMON_READING_REFUSALS)
+    })
+}
+
+/// Пометка типа: причины, которые даёт его разбор.
+const REFUSALS: &str = "x-refusals";
 
 /// Права, которых требует именно этот вход: файл с диска, чужой шейдер. Незнакомая операция не требует ничего: её
 /// назовёт разбор.
@@ -251,7 +323,7 @@ pub fn description() -> Value {
             "summary": command.summary,
             "input": repointed(&command.input, INPUT_TYPES),
             "creates": creates,
-            "refusals": command.description.refusals,
+            "refusals": refusals_of(name),
             "example": (command.description.example)(),
         });
         ((*name).to_owned(), about)
@@ -262,7 +334,7 @@ pub fn description() -> Value {
             "input": repointed(&reading.input, INPUT_TYPES),
             "output": repointed(&reading.output, OUTPUT_TYPES),
             "is_paged": reading.description.is_paged,
-            "refusals": reading.description.refusals,
+            "refusals": refusals_of(name),
             "example": (reading.description.example)(),
         });
         ((*name).to_owned(), about)
@@ -287,7 +359,9 @@ pub fn description() -> Value {
         })
         .collect();
     sorted(&json!({
-        "about": "Язык правок и чтений проекта. Файл собран командой `cargo xtask language --write`, руками его не правят.",
+        "about": "Язык правок и чтений проекта. Файл собран командой `cargo xtask language --write`, руками его не правят. \
+                  Поле, которого нет среди required, можно не называть: чего ждать, сказано в его default. В ответе \
+                  пропущенное поле значит то же, а поле без default — что у объекта этого нет.",
         "commands": {
             "rights": EDITING,
             "history": HistoryEffect::OneStep,
@@ -301,11 +375,13 @@ pub fn description() -> Value {
             "common_refusals": COMMON_READING_REFUSALS,
             "queries": Value::Object(readings.collect()),
         },
+        "marks": named(marks::MARKS),
         "reasons": named(reasons::ALL),
         "consequences": named(CONSEQUENCES),
         "input_types": types(&language.inputs, INPUT_TYPES),
         "output_types": types(&language.outputs, OUTPUT_TYPES),
-        "knobs": value_of(&knob_families()),
+        // Сам язык от проекта не зависит: начальные значения здесь для кадра, который у нового проекта.
+        "knobs": value_of(&knob_families(ProjectSettings::default().frame_size())),
         "effects": effects,
     }))
 }
@@ -321,6 +397,7 @@ pub const COMMON_REFUSALS: &[&str] = &[
     reasons::VALUE_NOT_FINITE,
     reasons::FIELD_UNKNOWN,
     reasons::FIELD_MISSING,
+    reasons::FIELD_NOT_HERE,
     reasons::OBJECT_UNREADABLE,
     reasons::OBJECT_WRONG_KIND,
     reasons::CREATED_UNKNOWN,

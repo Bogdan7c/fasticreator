@@ -136,7 +136,8 @@ pub struct Look {
     /// Точка, вокруг которой клип растёт и вертится, от его середины.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pivot: Option<FramePoint>,
-    /// Анимируется ли место двумя ручками вместо пути.
+    /// Анимируется ли место двумя ручками вместо пути. Если на месте уже есть ключи, их вместе с ним переводит
+    /// `clip.set_place_axes`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub separate_axes: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

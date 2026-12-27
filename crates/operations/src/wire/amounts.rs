@@ -7,29 +7,46 @@ use document::model::{
     sound_mix::{Balance as ModelBalance, Volume as ModelVolume},
 };
 use protocol::RefusalCode;
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator, generate::Contract, json_schema};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
+/// Дальше этого числа в языке не ходят. Самой размашистой ручке хватает миллиона, а суммы и произведения чисел до этого
+/// предела одинарная точность ещё держит: за ним сумма двух верных чисел стала бы бесконечностью, и проект с ней не
+/// открылся бы. Это предел записи, а не вкуса, поэтому настройки у него нет.
+const FURTHEST: f64 = 10_000_000.0;
+
+/// Счётчик титра идёт и к миллиардам, а считает двойной точностью: целые она до этого предела держит точно.
+const FURTHEST_COUNT: f64 = 1_000_000_000_000_000.0;
+
 /// Дробное число: в документе бывает и одинарной, и двойной точности.
 pub trait Real: Copy {
-    fn is_finite(self) -> bool;
+    fn size(self) -> f64;
 }
 
 impl Real for f32 {
-    fn is_finite(self) -> bool {
-        Self::is_finite(self)
+    fn size(self) -> f64 {
+        f64::from(self).abs()
     }
 }
 
 impl Real for f64 {
-    fn is_finite(self) -> bool {
-        Self::is_finite(self)
+    fn size(self) -> f64 {
+        self.abs()
     }
 }
 
+/// Не ушло ли число за предел. Слишком большое число одинарной точности приходит сюда уже бесконечностью.
+fn within(number: impl Real, furthest: f64) -> Result<(), Fault> {
+    if number.size() <= furthest {
+        return Ok(());
+    }
+    let far = Fault::with_code(RefusalCode::OutOfRange, reasons::VALUE_OUT_OF_RANGE);
+    Err(far.with("least", -furthest).with("most", furthest))
+}
+
 macro_rules! amounts {
-    ($($(#[$note:meta])* $name:ident = $unit:literal),+ $(,)?) => {$(
+    ($($(#[$note:meta])* $name:ident = $unit:literal, up to $furthest:ident;)+) => {$(
         $(#[$note])*
         #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, Serialize, Deserialize)]
         #[serde(transparent)]
@@ -38,10 +55,8 @@ macro_rules! amounts {
         impl<F: Real> Wire for $name<F> {
             type Model = F;
 
-            /// Слишком большое число одинарной точности становится бесконечностью: такого значения у ручки не бывает.
             fn read(self, _: &Around<'_>) -> Result<F, Fault> {
-                let far = || Fault::with_code(RefusalCode::OutOfRange, reasons::VALUE_OUT_OF_RANGE);
-                self.0.is_finite().then_some(self.0).ok_or_else(far)
+                within(self.0, $furthest).map(|()| self.0)
             }
 
             fn write(model: &F) -> Self {
@@ -58,27 +73,37 @@ macro_rules! amounts {
                 stringify!($name).into()
             }
 
-            fn json_schema(_: &mut SchemaGenerator) -> Schema {
-                json_schema!({"type": "number", "x-unit": $unit})
+            /// Прочитать можно и число за пределом: оно могло остаться в проекте прежней версии.
+            fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+                let mut schema = json_schema!({"type": "number", "x-unit": $unit});
+                if *generator.contract() == Contract::Deserialize {
+                    schema.insert("minimum".to_owned(), (-$furthest).into());
+                    schema.insert("maximum".to_owned(), $furthest.into());
+                }
+                schema
             }
         }
     )+};
 }
 
 amounts! {
-    Percent = "percent",
-    Degrees = "degrees",
+    Percent = "percent", up to FURTHEST;
+    Degrees = "degrees", up to FURTHEST;
     /// Пиксели проекта.
-    Pixels = "project_pixels",
+    Pixels = "project_pixels", up to FURTHEST;
     /// Точки самого клипа, пока его не увеличили и не повернули.
-    ClipPoints = "clip_points",
+    ClipPoints = "clip_points", up to FURTHEST;
     /// Доля от нуля до единицы.
-    Share = "share",
-    Hertz = "hertz",
-    PercentPerSecond = "percent_per_second",
-    DegreesPerSecond = "degrees_per_second",
+    Share = "share", up to FURTHEST;
+    Hertz = "hertz", up to FURTHEST;
+    PercentPerSecond = "percent_per_second", up to FURTHEST;
+    DegreesPerSecond = "degrees_per_second", up to FURTHEST;
     /// Число без единицы: сколько раз, во сколько раз, номер.
-    Plain = "none",
+    Plain = "none", up to FURTHEST;
+    /// Число в единицах той ручки, к которой оно относится.
+    OfKnob = "of_knob", up to FURTHEST;
+    /// Число, которое показывает счётчик титра.
+    Counted = "none", up to FURTHEST_COUNT;
 }
 
 /// Место или размер. Меру называет поле, в котором он стоит.
@@ -252,6 +277,15 @@ mirror! {
         /// Середина от середины клипа.
         center: ClipPoint,
         size: ClipPoint,
+    }
+}
+
+mirror! {
+    /// Прямоугольник в кадре проекта.
+    struct FrameArea = document::model::project::LaidArea {
+        /// Середина от середины кадра.
+        center: FramePoint,
+        size: FramePoint,
     }
 }
 

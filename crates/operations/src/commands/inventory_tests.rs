@@ -28,7 +28,7 @@ const DONE_OTHERWISE: &[(&str, &str)] = &[
     ("timeline.clip.duplicate", "clip.paste с fragment.copy_of"),
     (
         "timeline.clipboard.cut",
-        "clip.delete, а кусок вернёт clip.paste",
+        "clip.fragment записывает кусок, clip.delete убирает, clip.paste возвращает",
     ),
     (
         "project.gesture.commit",

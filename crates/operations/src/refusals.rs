@@ -2,35 +2,31 @@
 //!
 //! Разборы исчерпывающие: новая причина документа не соберётся, пока у неё не будет имени на проводе.
 use crate::{
+    blame::{Scene, blamed},
     fault::Fault,
-    reads::{gone, object_in},
     reasons,
     report::name_of_sequence,
-    wire::{Wire, time::Moment},
+    wire::{
+        Wire,
+        time::{Moment, text_of},
+    },
 };
 use document::{
-    editor::{CommandError, GestureError, HistoryError},
+    editor::{CommandError, EditorCommand, GestureError, HistoryError},
     model::{
         error::ModelError,
-        ids::{ClipId, IdKind, NumbersTaken, TrackId},
+        ids::{IdKind, NumbersTaken},
         keyframe::KeyframeError,
-        knowledge::{Knowledge, Question},
-        marker::{MAX_MARKER_NAME_CHARS, MarkerOpError},
+        knowledge::Question,
+        marker::MarkerOpError,
         media::MediaOpError,
-        project::{ClipOpError, CompoundOpError, Place, PlaceGone, Project, restore::RestoreError},
+        project::{ClipOpError, CompoundOpError, PlaceGone, restore::RestoreError},
         text::TextEditError,
     },
     project_file::LoadError,
 };
 use protocol::{FormatId, LookId, ObjectId, ObjectKind, RefusalCode};
-use serde_json::{Value, json};
-
-/// Вход команды, в котором ищут виноватое поле, и документ, каким его застала команда.
-#[derive(Clone, Copy)]
-pub(crate) struct Scene<'a> {
-    pub input: &'a Value,
-    pub project: &'a Project,
-}
+use serde_json::json;
 
 /// Отказ команды документа.
 pub(crate) fn fault_of_command(error: &CommandError, scene: Scene<'_>) -> Fault {
@@ -43,10 +39,21 @@ pub(crate) fn fault_of_command(error: &CommandError, scene: Scene<'_>) -> Fault 
         CommandError::PlaceGone(gone) => fault_of_place(*gone),
         CommandError::NotReady(questions) => fault_of_waiting(questions),
         CommandError::Group { part, cause } => {
-            let inner = scene.input.get(NESTED).and_then(|parts| parts.get(*part));
-            let inner = inner.and_then(|command| command.get(INPUT));
-            let fault = match inner {
-                Some(input) => fault_of_command(cause, Scene { input, ..scene }).inside(INPUT),
+            let input = scene.input.get(NESTED).and_then(|parts| parts.get(*part));
+            let input = input.and_then(|command| command.get(INPUT));
+            let command = match scene.command {
+                EditorCommand::Group(commands) => commands.get(*part),
+                _ => None,
+            };
+            let fault = match command.zip(input) {
+                Some((command, input)) => {
+                    let scene = Scene {
+                        command,
+                        input,
+                        ..scene
+                    };
+                    fault_of_command(cause, scene).inside(INPUT)
+                }
                 None => fault_of_command(cause, scene),
             };
             fault.at_item(*part).inside(NESTED)
@@ -77,7 +84,7 @@ pub(crate) fn fault_of_clip(error: ClipOpError) -> Fault {
         E::ClipNotFound => missing(reasons::CLIP_NOT_FOUND),
         E::ClipboardEmpty => forbidden_here(reasons::CLIPBOARD_EMPTY),
         E::NoEffectsCopied => forbidden_here(reasons::CLIPBOARD_NO_EFFECTS),
-        E::TimelineOutOfRange => out_of_range(reasons::TIME_OUT_OF_RANGE),
+        E::TimelineOutOfRange => beyond_end(),
         E::TrackLocked => forbidden_here(reasons::TRACK_LOCKED),
         E::MediaSourceNotFound => missing(reasons::MEDIA_NOT_FOUND),
         E::SourceRangeExceedsMedia => out_of_range(reasons::MEDIA_TOO_SHORT),
@@ -99,7 +106,7 @@ pub(crate) fn fault_of_clip(error: ClipOpError) -> Fault {
         E::CompoundExpected => forbidden_here(reasons::CLIP_NOT_COMPOUND),
         E::CompoundRetimed => forbidden_here(reasons::COMPOUND_RETIMED),
         E::TooShortForSpeed => out_of_range(reasons::CLIP_TOO_SHORT),
-        E::NegativeTimelineStart => out_of_range(reasons::TIME_NEGATIVE),
+        E::NegativeTimelineStart => before_start(),
         E::LinkNeedsTwoClips => forbidden_here(reasons::LINK_NEEDS_TWO),
         E::LinkSameTrack => forbidden_here(reasons::LINK_SAME_TRACK),
         E::NoGapHere => missing(reasons::GAP_NOT_HERE),
@@ -122,10 +129,7 @@ pub(crate) fn fault_of_clip(error: ClipOpError) -> Fault {
         E::TooManyZones => out_of_range(reasons::COPIES_TOO_MANY_ZONES),
         E::NoParticles => missing(reasons::PARTICLES_ABSENT),
         E::ParticleClipRejected => forbidden_here(reasons::PARTICLES_CLIP_REJECTED),
-        E::TooManyForces => {
-            let most = document::model::simulation::MOST_FORCES;
-            out_of_range(reasons::PARTICLES_TOO_MANY_FORCES).with("most", most)
-        }
+        E::TooManyForces => out_of_range(reasons::PARTICLES_TOO_MANY_FORCES),
         E::NothingToGroup => forbidden_here(reasons::GROUP_NOTHING_VISIBLE),
         E::GroupExpected => forbidden_here(reasons::CLIP_NOT_GROUP),
         E::Text(TextEditError::WrongRange) => out_of_range(reasons::TEXT_RANGE_WRONG),
@@ -150,7 +154,7 @@ pub(crate) fn fault_of_clip(error: ClipOpError) -> Fault {
             missing(reasons::EFFECT_NOT_FOUND).about(ObjectId::Effect(effect.value()))
         }
         E::EffectKnobNotFound { knob } => {
-            missing(reasons::EFFECT_KNOB_NOT_FOUND).with("knob", knob.as_str())
+            Fault::new(reasons::KNOB_UNKNOWN).with("got", knob.as_str())
         }
         E::LutExpected => forbidden_here(reasons::LUT_EXPECTED),
         E::EffectPlacementNotFound { effect } => {
@@ -168,9 +172,24 @@ pub(crate) fn fault_of_clip(error: ClipOpError) -> Fault {
     }
 }
 
-pub(crate) const fn fault_of_keyframe(error: KeyframeError) -> Fault {
+/// Момент раньше начала.
+pub(crate) fn before_start() -> Fault {
+    out_of_range(reasons::TIME_NEGATIVE).with("least", text_of(0))
+}
+
+/// Отрезок без длины.
+pub(crate) fn empty_range() -> Fault {
+    out_of_range(reasons::RANGE_EMPTY).with("above", text_of(0))
+}
+
+/// Момент за концом таймлайна.
+fn beyond_end() -> Fault {
+    out_of_range(reasons::TIME_OUT_OF_RANGE).with("most", text_of(i64::MAX))
+}
+
+pub(crate) fn fault_of_keyframe(error: KeyframeError) -> Fault {
     match error {
-        KeyframeError::NegativeTime => out_of_range(reasons::TIME_NEGATIVE),
+        KeyframeError::NegativeTime => before_start(),
         KeyframeError::PositionTaken => forbidden_here(reasons::KEY_PLACE_TAKEN),
         KeyframeError::KeyNotFound => missing(reasons::KEY_NOT_FOUND),
         KeyframeError::OutsideClip => out_of_range(reasons::KEY_OUTSIDE_CLIP),
@@ -179,28 +198,30 @@ pub(crate) const fn fault_of_keyframe(error: KeyframeError) -> Fault {
     }
 }
 
-pub(crate) const fn fault_of_model(error: ModelError) -> Fault {
+pub(crate) fn fault_of_model(error: ModelError) -> Fault {
     match error {
         ModelError::NotFiniteTime | ModelError::ZeroDivisor => {
             Fault::new(reasons::VALUE_NOT_FINITE)
         }
-        ModelError::TimeOutOfRange => out_of_range(reasons::TIME_OUT_OF_RANGE),
-        ModelError::RangeBeforeZero => out_of_range(reasons::TIME_NEGATIVE),
-        ModelError::RangeEmpty => out_of_range(reasons::RANGE_EMPTY),
-        ModelError::ZeroFrameSize => out_of_range(reasons::FRAME_SIZE_ZERO),
-        ModelError::ZeroFrameRate => out_of_range(reasons::FRAME_RATE_ZERO),
-        ModelError::ZeroAudioFormat => out_of_range(reasons::AUDIO_FORMAT_ZERO),
+        ModelError::TimeOutOfRange => beyond_end(),
+        ModelError::RangeBeforeZero => before_start(),
+        ModelError::RangeEmpty => empty_range(),
+        ModelError::ZeroFrameSize => out_of_range(reasons::FRAME_SIZE_ZERO).with("least", 1),
+        ModelError::ZeroFrameRate => out_of_range(reasons::FRAME_RATE_ZERO).with("above", 0),
+        ModelError::ZeroAudioFormat => out_of_range(reasons::AUDIO_FORMAT_ZERO).with("least", 1),
         ModelError::EmptyMediaName => Fault::new(reasons::MEDIA_NAME_EMPTY),
         ModelError::EmptyAssetPath => Fault::new(reasons::MEDIA_PATH_EMPTY),
-        ModelError::ZeroMediaDuration => out_of_range(reasons::MEDIA_HAS_NO_LENGTH),
+        ModelError::ZeroMediaDuration => {
+            out_of_range(reasons::MEDIA_HAS_NO_LENGTH).with("above", text_of(0))
+        }
         ModelError::EmptyStreams => Fault::new(reasons::MEDIA_HAS_NO_STREAMS),
         ModelError::FrameSizeWithoutVideo => Fault::new(reasons::MEDIA_FRAME_WITHOUT_PICTURE),
         ModelError::DuplicateMediaId => forbidden_here(reasons::MEDIA_NUMBER_TAKEN),
-        ModelError::InvalidSpeed => out_of_range(reasons::SPEED_WRONG),
+        ModelError::InvalidSpeed => out_of_range(reasons::SPEED_WRONG).with("above", 0),
     }
 }
 
-const fn fault_of_media(error: MediaOpError) -> Fault {
+fn fault_of_media(error: MediaOpError) -> Fault {
     match error {
         MediaOpError::SourceNotFound => missing(reasons::MEDIA_NOT_FOUND),
         MediaOpError::SourceInUse => forbidden_here(reasons::MEDIA_IN_USE),
@@ -213,10 +234,8 @@ fn fault_of_marker(error: MarkerOpError) -> Fault {
     match error {
         MarkerOpError::MarkerNotFound => missing(reasons::MARKER_NOT_FOUND),
         MarkerOpError::DuplicateInFrame => forbidden_here(reasons::MARKER_FRAME_TAKEN),
-        MarkerOpError::NegativeTime => out_of_range(reasons::TIME_NEGATIVE),
-        MarkerOpError::NameTooLong => {
-            out_of_range(reasons::MARKER_NAME_TOO_LONG).with("most", MAX_MARKER_NAME_CHARS)
-        }
+        MarkerOpError::NegativeTime => before_start(),
+        MarkerOpError::NameTooLong => out_of_range(reasons::MARKER_NAME_TOO_LONG),
     }
 }
 
@@ -355,186 +374,4 @@ const fn word_of(kind: IdKind) -> &'static str {
         IdKind::TrackedObject => ObjectKind::TrackedObject.word(),
         IdKind::Table => ObjectKind::Table.word(),
     }
-}
-
-/// Находит во входе команды то, о чём отказ: команды документа называют причину, но не поле.
-fn blamed(fault: Fault, scene: Scene<'_>) -> Fault {
-    let references = references(scene.input);
-    let guilty = |fits: &dyn Fn(&ObjectId) -> bool| {
-        let mut references = references.iter();
-        references.find(|(_, object)| fits(object)).cloned()
-    };
-    let is_gone = |object: &ObjectId| !exists(object, scene.project);
-    let reason = fault.reason();
-    let kind = reason.split_once('.').map(|(kind, _)| kind);
-    let own_kind = |object: &ObjectId| Some(object.kind().word()) == kind;
-    let found = if fault.is_about_something() {
-        // Документ сам назвал виноватого: осталось найти, где его назвала команда.
-        guilty(&|object| fault.is_about(object))
-    } else if reason.ends_with(".not_found") {
-        guilty(&|object| own_kind(object) && is_gone(object)).or_else(|| guilty(&own_kind))
-    } else if reason == reasons::TRACK_LOCKED || reason == reasons::LINK_TRACK_LOCKED {
-        guilty(&|object| lock_of(object, scene.project).is_some())
-    } else {
-        None
-    };
-    match found {
-        Some((path, object)) => {
-            let about = lock_of(&object, scene.project).filter(|_| reason == reasons::TRACK_LOCKED);
-            let fault = if fault.is_about_something() {
-                fault
-            } else {
-                fault.about(about.unwrap_or(object))
-            };
-            fault.at_path(&path)
-        }
-        None => in_usual_field(fault, scene),
-    }
-}
-
-/// Поле, в котором обычно лежит причина с таким именем.
-fn in_usual_field(fault: Fault, scene: Scene<'_>) -> Fault {
-    let fields: &[&str] = match fault.reason() {
-        reasons::KEY_NOT_FOUND
-        | reasons::KEY_PLACE_TAKEN
-        | reasons::KEY_OUTSIDE_CLIP
-        | reasons::TIME_NEGATIVE
-        | reasons::TIME_OUT_OF_RANGE
-        | reasons::GAP_NOT_HERE
-        | reasons::MARKER_FRAME_TAKEN
-        | reasons::CLIP_SPLIT_OUTSIDE
-        | reasons::CLIP_TRIM_OUTSIDE => &["at", "start", "by", "timeline"],
-        reasons::KNOB_NOT_ANIMATED | reasons::EFFECT_KNOB_NOT_FOUND => &["knob", "values"],
-        reasons::OUTSIDE_KNOB_NOT_FOUND => &["knob", "socket", "values"],
-        reasons::TABLE_FULL => &["cells"],
-        reasons::MARKER_NAME_TOO_LONG | reasons::COMPOUND_NAME_EMPTY => &["name"],
-        reasons::MEDIA_PATH_EMPTY => &["path"],
-        reasons::SPOT_TAKEN => &["start", "timeline", "to", "at"],
-        reasons::MEDIA_TOO_SHORT => &["timeline", "source_start", "at", "speed"],
-        reasons::TEXT_RANGE_WRONG => &["range"],
-        reasons::FORMULA_REJECTED | reasons::LEAD_REJECTED => &["lead"],
-        reasons::TRANSITION_JOINT_WRONG | reasons::TRANSITION_PLACE_TAKEN => &["joint"],
-        reasons::TRANSITION_KIND_WRONG | reasons::EFFECT_UNSUPPORTED => &["effect", "kind"],
-        reasons::TRANSITION_NO_MATERIAL => &["duration"],
-        reasons::MOTION_REJECTED => &["motion", "kind"],
-        reasons::RANGE_NOTHING_TO_CUT => &["ranges"],
-        reasons::CLIP_NO_ROOM_TO_TRIM => &["by", "at"],
-        _ => &[],
-    };
-    let mut fields = fields.iter();
-    let field = fields.find(|field| scene.input.get(field).is_some());
-    let fault = match field {
-        Some(field) => fault.inside(field),
-        None => fault,
-    };
-    // Отказ о том, чего команда сама не назвала, всё равно относится к её клипу.
-    match only_clip(scene.input) {
-        Some(clip) if !fault.is_about_something() => with_numbers(fault.about(clip), scene),
-        _ => fault,
-    }
-}
-
-/// Клип, который правит команда. Из нескольких виноватого не угадать.
-fn only_clip(input: &Value) -> Option<ObjectId> {
-    let several = input.get("clips").and_then(Value::as_array);
-    let only = several.and_then(|clips| match clips.as_slice() {
-        [only] => Some(only),
-        _ => None,
-    });
-    let name = input.get("clip").or(only)?.as_str()?;
-    name.parse().ok()
-}
-
-/// Моменты без чисел бесполезны: клиент должен видеть, в какой отрезок надо попасть.
-fn with_numbers(fault: Fault, scene: Scene<'_>) -> Fault {
-    let is_about_time = matches!(
-        fault.reason(),
-        reasons::KEY_OUTSIDE_CLIP
-            | reasons::CLIP_SPLIT_OUTSIDE
-            | reasons::CLIP_TRIM_OUTSIDE
-            | reasons::MEDIA_TOO_SHORT
-    );
-    let clip = only_clip(scene.input).filter(|_| is_about_time);
-    let Some(ObjectId::Clip(number)) = clip else {
-        return fault;
-    };
-    let Some(clip) = scene.project.clip(ClipId::from_value(number)) else {
-        return fault;
-    };
-    let moment = |time| Moment::write(&time);
-    fault
-        .with("clip_start", moment(clip.start()).0)
-        .with("clip_end", moment(clip.end()).0)
-}
-
-/// Все имена объектов входа и поля, в которых они лежат, по порядку.
-pub(crate) fn references(input: &Value) -> Vec<(Vec<String>, ObjectId)> {
-    fn walk(value: &Value, path: &mut Vec<String>, found: &mut Vec<(Vec<String>, ObjectId)>) {
-        match value {
-            Value::String(text) => {
-                if let Ok(object) = text.parse::<ObjectId>() {
-                    found.push((path.clone(), object));
-                }
-            }
-            Value::Array(items) => {
-                for (index, item) in items.iter().enumerate() {
-                    path.push(format!("[{index}]"));
-                    walk(item, path, found);
-                    path.pop();
-                }
-            }
-            Value::Object(fields) => {
-                for (name, field) in fields {
-                    path.push(name.clone());
-                    walk(field, path, found);
-                    path.pop();
-                }
-            }
-            Value::Null | Value::Bool(_) | Value::Number(_) => {}
-        }
-    }
-    let mut found = Vec::new();
-    walk(input, &mut Vec::new(), &mut found);
-    found
-}
-
-/// Объект, которого просили, но нет нигде в проекте. Часть правок такое молча пропускает: из окна чужой номер прийти не
-/// может, а клиенту со стороны молчание — ложное «готово».
-pub(crate) fn absent_in(input: &Value, project: &Project) -> Option<Fault> {
-    let mut references = references(input).into_iter();
-    let (path, object) = references.find(|(_, object)| !exists_anywhere(object, project))?;
-    Some(gone(&object).at_path(&path))
-}
-
-/// Есть ли объект в открытом монтаже или на полках проекта.
-fn exists(object: &ObjectId, project: &Project) -> bool {
-    object_in(project, object).is_some()
-}
-
-/// Объект могут назвать и внутри закрытой графики: какой клип там держит ручку, какой его эффект.
-fn exists_anywhere(object: &ObjectId, project: &Project) -> bool {
-    let nothing = Knowledge::default();
-    let mut places = project.sequences().map(|(sequence, _)| Place::of(sequence));
-    exists(object, project)
-        || places.any(|place| {
-            let inside = project.seen_from(place, &nothing);
-            inside.is_ok_and(|inside| exists(object, &inside))
-        })
-}
-
-/// Запертая дорожка, на которую ссылается объект: его собственная или та, где лежит связанный с ним клип.
-fn lock_of(object: &ObjectId, project: &Project) -> Option<ObjectId> {
-    let tracks: Vec<_> = match object {
-        ObjectId::Track(number) => vec![project.track(TrackId::from_value(*number))],
-        ObjectId::Clip(number) => {
-            let clip = ClipId::from_value(*number);
-            let linked = project.linked_partners(clip).into_iter();
-            let clips = std::iter::once(clip).chain(linked);
-            clips.map(|clip| project.track_of_clip(clip)).collect()
-        }
-        _ => Vec::new(),
-    };
-    let mut tracks = tracks.into_iter().flatten();
-    let locked = tracks.find(|track| track.locked())?;
-    Some(ObjectId::Track(locked.id().value()))
 }

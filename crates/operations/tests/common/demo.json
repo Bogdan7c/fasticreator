@@ -132,7 +132,12 @@
     "name": "Логотип", "file": { "path": "/project/logo.svg", "print": "00000000000000a1", "is_followed": true,
       "scale_millionths": 1000000, "names": ["круг"] },
     "parts": [ { "name": "круг", "place": { "x": 0, "y": 0 },
-      "shape": { "kind": "ellipse", "values": { "width": 200, "height": 200 } } } ] } } },
+      "outlines": [{ "tracks": [{ "is_closed": true, "knots": [
+          { "at": [0.0, -100.0], "before": [-55.0, 0.0], "after": [55.0, 0.0] },
+          { "at": [100.0, 0.0], "before": [0.0, -55.0], "after": [0.0, 55.0] },
+          { "at": [0.0, 100.0], "before": [55.0, 0.0], "after": [-55.0, 0.0] },
+          { "at": [-100.0, 0.0], "before": [0.0, 55.0], "after": [0.0, -55.0] }
+      ] }] }] } ] } } },
   { "op": "chart.add", "as": "compound:3", "input": { "name": "Продажи", "length": "5s", "chart": {
     "kind": "columns", "table": { "$created": "table:1" }, "names": "Месяц", "values": "Продажи", "most": 10,
     "width": 1200, "height": 600, "thickness": 80, "gap": 20, "text_size": 40,

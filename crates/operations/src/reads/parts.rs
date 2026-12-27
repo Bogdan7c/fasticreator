@@ -8,9 +8,9 @@ use crate::wire::{
     knobs::KnobValues,
     masks::{Contour, MaskObject, MaskSettings, MaskShape, MaskValues, all_values},
     motions::MotionKind,
-    physics::{KnobTracks, tracks_of_numbers},
     time::Length,
     tracking::Follow,
+    tracks::{KnobTracks, tracks_of_numbers},
 };
 use document::model::{
     copies::{Copies, ZoneKnob, ZoneNumber},
@@ -49,7 +49,14 @@ pub enum EffectKindView {
         input: LutInput,
     },
     /// Эффекта в этой программе нет: он хранится, но не рисуется.
-    Unknown { provider: String, name: String },
+    Unknown {
+        #[schemars(extend("x-content" = true))]
+        provider: String,
+        #[schemars(extend("x-content" = true))]
+        name: String,
+        /// Везёт ли проект его код: тогда код отдаёт `effect.code`.
+        has_code: bool,
+    },
 }
 
 impl EffectKindView {
@@ -72,6 +79,7 @@ impl EffectKindView {
             EffectKind::Unknown(effect) => Self::Unknown {
                 provider: effect.provider_id.clone(),
                 name: effect.kind_id.clone(),
+                has_code: effect.copy.is_some(),
             },
         }
     }
@@ -237,6 +245,7 @@ pub struct MaskView {
     pub settings: MaskSettings,
     pub values: MaskValues,
     #[serde(skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub contour: Contour,
     #[serde(skip_serializing_if = "KnobTracks::is_empty")]
     pub animation: KnobTracks,
@@ -263,7 +272,7 @@ impl MaskView {
             },
             shape: MaskShape::write(&mask.shape()),
             settings: MaskSettings::write(&mask.settings()),
-            values: all_values(mask.values()),
+            values: all_values(mask.shape(), mask.values()),
             contour: Contour::write(mask.contour()),
             animation: tracks_of_numbers(mask.keyframes(), MaskParameter::key),
             poses: mask.poses().iter().map(Contour::write).collect(),

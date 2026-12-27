@@ -1,13 +1,13 @@
 //! Титры: текст, начертание, цвета, места строк и времена слов.
 use super::{
     Around, Wire,
-    amounts::{Percent, Plain},
+    amounts::{Counted, Percent, Plain},
     field, is_default,
     knobs::schema_of_numbers,
     mirror,
     motions::MotionKind,
-    physics::{NumberTracks, tracks_of_numbers},
     time::ClipMoment,
+    tracks::{NumberTracks, tracks_of_numbers},
 };
 use crate::{fault::Fault, reasons};
 use document::model::{
@@ -114,6 +114,7 @@ impl Wire for TextRange {
 mirror! {
     /// Что поменять в начертании.
     enum FontChange = ModelFont {
+        #[schemars(extend("x-content" = true))]
         Family(family: String),
         /// 400 — обычный, 700 — жирный.
         Weight(weight: u16),
@@ -241,7 +242,9 @@ impl JsonSchema for TextValues {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         let knobs = TextParameter::ALL.iter();
         let knobs = knobs.map(|own| (own.key(), own.described().knob()));
-        schema_of_numbers("Постоянные значения ручек титра по именам.", knobs)
+        let mut schema = schema_of_numbers("Постоянные значения ручек титра по именам.", knobs);
+        schema.insert("x-knobs".to_owned(), true.into());
+        schema
     }
 }
 
@@ -271,10 +274,12 @@ impl Wire for TextValues {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Font {
+    #[schemars(extend("x-content" = true))]
     pub family: String,
     /// 400 — обычный, 700 — жирный.
     pub weight: u16,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub italic: bool,
 }
 
@@ -298,13 +303,14 @@ pub struct TextStyle {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spoken: Option<SpokenShape>,
     #[serde(skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub overflow: Overflow,
     /// За какую точку держать текст. Не названа — по выравниванию.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Spot>,
     /// С какого числа ведёт счётчик. Не названо — число в тексте стоит, как написано.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub counts_from: Option<Plain<f64>>,
+    pub counts_from: Option<Counted<f64>>,
 }
 
 /// Непрозрачность частей лежит в их цветах: отдельно её не пишут.
@@ -318,11 +324,16 @@ fn is_in_color(parameter: TextParameter) -> bool {
     )
 }
 
-impl Wire for TextStyle {
-    type Model = ModelStyle;
-
-    fn read(self, around: &Around<'_>) -> Result<ModelStyle, Fault> {
-        let mut style = TextPresentation::title().style().clone();
+impl TextStyle {
+    /// Вид нового титра или субтитра, в котором изменено названное. Размер букв у него — по кадру проекта.
+    pub(super) fn read_as(
+        self,
+        kind: document::model::text::TextKind,
+        around: &Around<'_>,
+    ) -> Result<ModelStyle, Fault> {
+        let fresh = TextPresentation::new(kind, ModelStyle::default());
+        let fresh = fresh.fitted_to(around.project.settings().frame_size());
+        let mut style = fresh.style().clone();
         if let Some(font) = self.font {
             style.format.font.family = font.family;
             style.format.font.weight = font.weight;
@@ -359,6 +370,14 @@ impl Wire for TextStyle {
         }
         Ok(style)
     }
+}
+
+impl Wire for TextStyle {
+    type Model = ModelStyle;
+
+    fn read(self, around: &Around<'_>) -> Result<ModelStyle, Fault> {
+        self.read_as(document::model::text::TextKind::Title, around)
+    }
 
     fn write(model: &ModelStyle) -> Self {
         let (font, look) = (&model.format.font, &model.look);
@@ -390,7 +409,7 @@ impl Wire for TextStyle {
             spoken: Some(SpokenShape::write(&look.spoken.shape)),
             overflow: Overflow::write(&model.room.overflow),
             hold: Wire::write(&model.room.hold),
-            counts_from: model.counter.enabled.then_some(Plain(model.counter.from)),
+            counts_from: model.counter.enabled.then_some(Counted(model.counter.from)),
         }
     }
 }
@@ -401,6 +420,7 @@ impl Wire for TextStyle {
 pub struct TextPart {
     pub range: TextRange,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-content" = true))]
     pub family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<u16>,
@@ -464,12 +484,10 @@ pub enum TextKind {
     AutomaticSubtitle,
 }
 
-impl Wire for TextKind {
-    type Model = document::model::text::TextKind;
-
-    fn read(self, _: &Around<'_>) -> Result<Self::Model, Fault> {
+impl TextKind {
+    pub(crate) const fn model(self) -> document::model::text::TextKind {
         use document::model::text::{SubtitleOrigin, TextKind as Model};
-        Ok(match self {
+        match self {
             Self::Title => Model::Title,
             Self::Subtitle => Model::Subtitle {
                 origin: SubtitleOrigin::Manual,
@@ -477,7 +495,15 @@ impl Wire for TextKind {
             Self::AutomaticSubtitle => Model::Subtitle {
                 origin: SubtitleOrigin::Automatic,
             },
-        })
+        }
+    }
+}
+
+impl Wire for TextKind {
+    type Model = document::model::text::TextKind;
+
+    fn read(self, _: &Around<'_>) -> Result<Self::Model, Fault> {
+        Ok(self.model())
     }
 
     fn write(model: &Self::Model) -> Self {
@@ -497,8 +523,10 @@ impl Wire for TextKind {
 /// Оформление титра вместе с частями, ключами и временами слов. Сам текст лежит рядом.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["text.range_wrong"]))]
 pub struct TextDesign {
     #[serde(skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub kind: TextKind,
     pub style: TextStyle,
     /// Отрезки со своим видом по порядку, без наложений.
@@ -517,6 +545,7 @@ impl TextDesign {
         text: &str,
         around: &Around<'_>,
     ) -> Result<TextPresentation, Fault> {
+        let kind = self.kind.read(around)?;
         let parts = field!(around, self.parts, "parts");
         let parts = TextParts::restore(parts, text)
             .ok_or_else(|| Fault::new(reasons::TEXT_RANGE_WRONG).inside("parts"))?;
@@ -526,8 +555,9 @@ impl TextDesign {
         let name = |name: &str| TextKnob(name.to_owned()).parameter();
         let tracks = self.animation.read_with(name, around);
         let tracks = tracks.map_err(|fault| fault.inside("animation"))?;
-        let style = field!(around, self.style, "style");
-        Ok(TextPresentation::new(self.kind.read(around)?, style)
+        let style = self.style.read_as(kind, around);
+        let style = style.map_err(|fault| fault.inside("style"))?;
+        Ok(TextPresentation::new(kind, style)
             .with_parts(parts)
             .with_words(words)
             .with_keyframes(tracks))
@@ -604,7 +634,7 @@ mirror! {
         Switch { layer: TextLayer, on: bool },
         Align(alignment: TextAlignment),
         /// Вести число в тексте от этого значения; `null` — число стоит, как написано.
-        Count(from: Option<Plain<f64>>),
+        Count(from: Option<Counted<f64>>),
         Overflow(overflow: Overflow),
         /// За какую точку держать текст; `null` — по выравниванию.
         Hold(spot: Option<Spot>),

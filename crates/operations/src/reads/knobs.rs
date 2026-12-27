@@ -6,7 +6,6 @@ use crate::wire::{
     knobs::{KnobValue, unit_word},
 };
 use document::model::{
-    copies::{CopiesKnob, ZoneKnob},
     ids::EffectId,
     keyframe::{KeyframeParameter, StyleParameter},
     lead::LeadSource,
@@ -14,8 +13,6 @@ use document::model::{
     physics::{PhysicsKnob, PhysicsRole},
     pins::{PinKnob, PinNumber},
     project::{Clip, ClipContent},
-    shape::ShapeKind,
-    simulation::{ForceKnob, ParticleKnob},
     text::TextParameter,
     time::Time,
 };
@@ -25,6 +22,7 @@ use property::{
 };
 use schemars::JsonSchema;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// Пределы: ближайшее значение в них ручка и примет.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
@@ -45,6 +43,9 @@ impl SpanView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ChoiceView {
     pub name: Key,
+    /// Как вариант подписан. Виды графики и варианты своих эффектов называет человек, поэтому подпись скрывают вместе с
+    /// остальными текстами.
+    #[schemars(extend("x-content" = true))]
     pub title: String,
 }
 
@@ -169,7 +170,11 @@ pub struct KnobDescription {
     pub title: String,
     pub about: String,
     pub shape: KnobShape,
+    /// С чего ручка начинает у нового.
     pub default: KnobValue,
+    /// У кого она начинает иначе. У физики это роль, у частиц — готовый набор, у титра — его вид, у маски — фигура.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub starts: BTreeMap<String, KnobValue>,
     /// Ставят ли на неё ключи.
     pub is_animatable: bool,
 }
@@ -182,54 +187,10 @@ impl KnobDescription {
             about: knob.about().to_owned(),
             shape: KnobShape::of(knob),
             default: KnobValue::write(&knob.default()),
+            starts: BTreeMap::new(),
             is_animatable: knob.interpolation() != Interpolation::Never,
         }
     }
-}
-
-/// Ручки одной части клипа или одной фигуры.
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-pub struct KnobFamily {
-    /// Часть, под именем которой ручки зовут в командах: «text» — для «text.size». Ручки вида клипа и масок зовут без
-    /// неё.
-    pub family: String,
-    pub knobs: Vec<KnobDescription>,
-}
-
-fn family<'a>(name: &str, knobs: impl IntoIterator<Item = &'a Knob>) -> KnobFamily {
-    KnobFamily {
-        family: name.to_owned(),
-        knobs: knobs.into_iter().map(KnobDescription::of).collect(),
-    }
-}
-
-/// Все ручки, которые бывают у клипов и масок. Ручки эффектов описывает каталог эффектов.
-pub(crate) fn catalogue() -> Vec<KnobFamily> {
-    let position = KeyframeParameter::Position.knob().into_iter();
-    let style = StyleParameter::ALL.map(|parameter| parameter.described().knob());
-    let text = TextParameter::ALL.map(|parameter| parameter.described().knob());
-    let masks = MaskParameter::ALL.into_iter();
-    let masks = masks.filter(|parameter| *parameter != MaskParameter::Path);
-    // Номер булавки описания не меняет: у всех они одни и те же.
-    let pins = PinNumber::new(1).into_iter().flat_map(pin_knobs);
-    let pins = pins.chain([PinKnob::Stiffness, PinKnob::Mesh]);
-    let mut families = vec![
-        family("clip", position.chain(style)),
-        family("text", text),
-        family("mask", masks.map(|parameter| parameter.described().knob())),
-        family("physics", PhysicsKnob::all()),
-        family("copies", CopiesKnob::all()),
-        family("copies.zone", ZoneKnob::ALL.map(ZoneKnob::knob)),
-        family("particles", ParticleKnob::all()),
-        family("particles.force", ForceKnob::ALL.map(ForceKnob::knob)),
-        family("pins", pins.map(PinKnob::knob)),
-    ];
-    let shapes = ShapeKind::ALL.into_iter().chain([ShapeKind::Drawing]);
-    if let Some(place) = families[0].knobs.first_mut() {
-        place.shape = measured_in_frame(place.shape.clone());
-    }
-    families.extend(shapes.map(|kind| family(&format!("shape.{}", kind.key()), kind.knobs())));
-    families
 }
 
 /// Куда эффект кладут.
@@ -359,7 +320,7 @@ fn parameters(clip: &Clip) -> Vec<KeyframeParameter> {
 }
 
 /// Ручки одной булавки.
-fn pin_knobs(pin: PinNumber) -> [PinKnob; 3] {
+pub(super) fn pin_knobs(pin: PinNumber) -> [PinKnob; 3] {
     [PinKnob::Shift(pin), PinKnob::Turn(pin), PinKnob::Size(pin)]
 }
 
@@ -430,7 +391,7 @@ fn source(clip: &Clip, parameter: KeyframeParameter) -> ValueSource {
 }
 
 /// Место клипа меряют пикселями проекта. Описание ручки единицы не называет: в окне её подписывают сами оси.
-fn measured_in_frame(shape: KnobShape) -> KnobShape {
+pub(super) fn measured_in_frame(shape: KnobShape) -> KnobShape {
     match shape {
         KnobShape::Vector { size, limits, .. } => KnobShape::Vector {
             size,

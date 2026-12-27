@@ -82,11 +82,14 @@ pub struct NumberFormat {
     pub decimals: Option<u8>,
     /// Как коротко зовут тысячи, миллионы и миллиарды. Не названо — число пишут целиком.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-content" = true))]
     pub short: Option<[String; 3]>,
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     #[schemars(extend("x-content" = true))]
     pub before: String,
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     #[schemars(extend("x-content" = true))]
     pub after: String,
 }
@@ -145,12 +148,15 @@ pub struct ChartSpec {
     #[schemars(extend("x-content" = true))]
     pub values: String,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub order: ChartOrder,
     /// Больше деталей не показывать.
     pub most: usize,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub labels: ChartLabels,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub number: NumberFormat,
     pub width: Pixels,
     pub height: Pixels,
@@ -159,6 +165,7 @@ pub struct ChartSpec {
     pub text_size: Pixels,
     /// Считать ли высоту линии от нуля.
     #[serde(default = "on", skip_serializing_if = "is_on")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub from_zero: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub growth: Option<Growth>,

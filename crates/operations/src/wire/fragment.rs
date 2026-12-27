@@ -47,6 +47,7 @@ impl JsonSchema for Json {
 /// Кусок монтажа.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["clipboard.empty", "record.broken", "record.too_new"]))]
 pub enum Fragment {
     /// Клипы открытого монтажа, какими их застанет команда.
     CopyOf(Vec<ClipRef>),

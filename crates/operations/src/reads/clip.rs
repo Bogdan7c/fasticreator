@@ -7,6 +7,7 @@ use crate::{
         amounts::{Degrees, FramePoint, Percent, Plain},
         care::{ClipBlur, ClipEnds, Fades, Steadiness, VoiceCare},
         clips::{Content, Stream, content_of},
+        copies::{Copies, Mark},
         graphics::{Beside, Matte, OutsideValue},
         ids::{ClipRef, Key},
         is_default,
@@ -15,11 +16,12 @@ use crate::{
         leads::Lead,
         look::Look,
         pace::{Pace, SpeedRendering},
-        physics::{Copies, KnobTracks, Mark, Physics, tracks_of},
+        physics::Physics,
         project::{FrameFit, PlacePart},
         text::{Overflow, Spot},
         time::{Length, SourceMoment, Span},
         tracking::Follow,
+        tracks::{KnobTracks, tracks_of},
     },
 };
 use document::model::{
@@ -326,8 +328,10 @@ pub struct ClipView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub physics: Option<Physics>,
     #[serde(skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub repaint: PaintView,
     #[serde(skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub outside: OutsideView,
     /// Длина содержимого, на которую клип растянул графику.
     #[serde(skip_serializing_if = "Option::is_none")]

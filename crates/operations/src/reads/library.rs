@@ -310,6 +310,7 @@ pub struct ChartView {
 
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ChartRowView {
+    #[schemars(extend("x-content" = true))]
     pub name: String,
     pub value: f64,
 }

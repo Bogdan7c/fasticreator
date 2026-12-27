@@ -1,7 +1,8 @@
 //! Титры, субтитры и фигуры.
 use super::operations;
 use crate::wire::{
-    amounts::{Area, Percent, Plain},
+    Suggested,
+    amounts::{Area, Counted, Percent},
     graphics::{Caption, CaptionDress, CaptionEdit},
     ids::{ClipRef, MaskRef},
     knobs::KnobValues,
@@ -21,7 +22,7 @@ operations! {
             clip: ClipRef,
             text: String,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "text": "Новый текст" };
 
         /// Заменяет отрезок текста.
@@ -30,7 +31,7 @@ operations! {
             range: TextRange,
             with: String,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:5", "range": { "start": 0, "end": 5 }, "with": "Howdy" };
 
         /// Меняет шрифт, толщину или наклон букв.
@@ -38,7 +39,7 @@ operations! {
             clip: ClipRef,
             change: FontChange,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "change": { "weight": 700 } };
 
         /// Ставит названные ручки титра: размер, интервалы, толщину обводки.
@@ -46,7 +47,7 @@ operations! {
             clip: ClipRef,
             values: TextValues,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, KNOB_UNKNOWN, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "values": { "size": 90.0 } };
 
         /// Меняет цвет букв или части оформления.
@@ -55,7 +56,7 @@ operations! {
             ink: TextInk,
             color: Color,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "ink": "fill", "color": "#ffcc00" };
 
         /// Включает или выключает часть оформления: обводку, тень, свечение, подложку.
@@ -64,7 +65,7 @@ operations! {
             layer: TextLayer,
             enabled: bool,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "layer": "shadow", "enabled": true };
 
         /// Выравнивает строки.
@@ -72,15 +73,15 @@ operations! {
             clip: ClipRef,
             alignment: TextAlignment,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "alignment": "left" };
 
         /// Ведёт число в тексте от этого значения до написанного. `null` — число стоит, как написано.
         "title.count_from" Count {
             clip: ClipRef,
-            from: Option<Plain<f64>>,
+            from: Option<Counted<f64>>,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "from": 0.0 };
 
         /// Что делать со слишком длинной строкой.
@@ -88,7 +89,7 @@ operations! {
             clip: ClipRef,
             overflow: Overflow,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "overflow": "shrink" };
 
         /// За какую точку держать текст, когда он растёт. `null` — по выравниванию.
@@ -96,7 +97,7 @@ operations! {
             clip: ClipRef,
             spot: Option<Spot>,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "spot": { "across": -1, "down": 1 } };
 
         /// На что делится подложка.
@@ -104,7 +105,7 @@ operations! {
             clip: ClipRef,
             shape: PlateShape,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "shape": "word" };
 
         /// Чем выделяется звучащее слово.
@@ -112,7 +113,7 @@ operations! {
             clip: ClipRef,
             shape: SpokenShape,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TRACK_LOCKED]
         example { "clip": "clip:5", "shape": "plate" };
 
         /// Меняет начертание отрезка.
@@ -121,7 +122,7 @@ operations! {
             range: TextRange,
             change: FontChange,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:5", "range": { "start": 0, "end": 5 }, "change": { "italic": true } };
 
         /// Меняет размер отрезка относительно общего.
@@ -130,7 +131,7 @@ operations! {
             range: TextRange,
             size: Percent,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:5", "range": { "start": 0, "end": 5 }, "size": 150.0 };
 
         /// Красит отрезок.
@@ -139,7 +140,7 @@ operations! {
             range: TextRange,
             color: Color,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:5", "range": { "start": 0, "end": 5 }, "color": "#ff0000" };
 
         /// Отрезок снова выглядит как весь титр.
@@ -147,7 +148,7 @@ operations! {
             clip: ClipRef,
             range: TextRange,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, TEXT_RANGE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:5", "range": { "start": 6, "end": 9 } };
 
         /// Надевает готовый вид. Размер и выравнивание остаются свои.
@@ -155,7 +156,7 @@ operations! {
             clip: ClipRef,
             template: Box<TextTemplate>,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_TEXT, TRACK_LOCKED]
+        refuses [CLIP_NOT_TEXT, MOTION_REJECTED, TRACK_LOCKED]
         creates [Motion]
         example { "clip": "clip:5", "template": { "name": "Мой", "style": { "fill": "#00ff88" } } };
 
@@ -165,17 +166,18 @@ operations! {
             mask: MaskRef,
             text: String,
         }
-        refuses [CLIP_NOT_FOUND, MASK_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         creates [Clip, Track]
         example { "clip": "clip:1", "mask": "mask:2", "text": "За спиной" };
 
         /// Ставит субтитры из речи вместо прежних таких же.
         "captions.place" PlaceCaptions {
             captions: Vec<Caption>,
-            #[serde(default)]
-            dress: Box<CaptionDress>,
+            /// Не назван — вид нынешних субтитров, а если их ещё нет — обычный.
+            #[serde(default, skip_serializing_if = "Suggested::is_unnamed")]
+            dress: Suggested<Box<CaptionDress>>,
         }
-        refuses [RANGE_EMPTY, TIME_NEGATIVE, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TRACK_LOCKED]
         creates [Clip, Track]
         example { "captions": [{ "text": "Привет", "timeline": { "start": "0s", "end": "1s" } }] };
 
@@ -183,6 +185,7 @@ operations! {
         "captions.edit" EditCaptions {
             edits: Vec<CaptionEdit>,
         }
+        refuses [CLIP_NOT_CAPTION, MOTION_REJECTED]
         example { "edits": [{ "style": { "position_y": 300.0 } }] };
 
         /// Ставит рамку фигуры туда, куда её дотянули.
@@ -192,7 +195,7 @@ operations! {
             /// Момент, в который её тянули: анимированный размер получит ключ.
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_SHAPE, TRACK_LOCKED]
+        refuses [CLIP_NOT_SHAPE, TRACK_LOCKED]
         example {
             "clip": "clip:6",
             "area": { "center": { "x": 0.0, "y": 0.0 }, "size": { "x": 300.0, "y": 100.0 } },
@@ -204,7 +207,7 @@ operations! {
             clip: ClipRef,
             kind: ShapeKind,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_SHAPE, SHAPE_UNRELATED, TRACK_LOCKED]
+        refuses [CLIP_NOT_SHAPE, SHAPE_UNRELATED, TRACK_LOCKED]
         example { "clip": "clip:6", "kind": "star" };
 
         /// Ставит названные ручки фигуры. Концы линии считают от её середины: после правки одного конца середина снова в
@@ -213,14 +216,14 @@ operations! {
             clip: ClipRef,
             values: KnobValues,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_SHAPE, KNOB_UNKNOWN, KNOB_VALUE_WRONG, TRACK_LOCKED]
+        refuses [CLIP_NOT_SHAPE, TRACK_LOCKED]
         example { "clip": "clip:6", "values": { "width": 500.0 } };
 
         /// Возвращает фигуре заводской вид вместе с анимацией.
         "shape.reset" ResetShape {
             clip: ClipRef,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_SHAPE, TRACK_LOCKED]
+        refuses [CLIP_NOT_SHAPE, TRACK_LOCKED]
         example { "clip": "clip:6" };
     }
 }

@@ -1,13 +1,15 @@
 //! Имена объектов во входе команд: «clip:12» или то, что создала более ранняя команда пакета.
 use super::{Around, Wire};
-use crate::{fault::Fault, names::Names, reasons};
+use crate::{fault::Fault, names::Names, reads::gone, reasons};
 use document::model::{
     copies::ZoneNumber,
+    creative::EffectStack,
     ids::{
         ClipId, CompoundId, EffectId, FolderId, MarkerId, MaskId, MediaId, MotionId, ObjectId,
         TableId, TrackId, TransitionId,
     },
     pins::PinNumber,
+    project::{Clip, Track},
     simulation::ForceNumber,
 };
 use property::Id;
@@ -25,12 +27,20 @@ pub trait Numbered: Copy {
     fn of_name(name: &Name) -> Option<Self>;
 
     fn name(self) -> String;
+
+    /// Есть ли такой объект там, где его ищет команда.
+    fn is_there(self, around: &Around<'_>) -> bool;
 }
 
 macro_rules! numbered {
-    ($($id:ty = $kind:ident),+ $(,)?) => {$(
+    ($($id:ty = $kind:ident, there if $found:expr;)+) => {$(
         impl Numbered for $id {
             const KIND: ObjectKind = ObjectKind::$kind;
+
+            fn is_there(self, around: &Around<'_>) -> bool {
+                let found: fn(Self, &Around<'_>) -> bool = $found;
+                found(self, around)
+            }
 
             fn of_name(name: &Name) -> Option<Self> {
                 match name {
@@ -46,26 +56,53 @@ macro_rules! numbered {
     )+};
 }
 
+/// Стопки правок, среди которых ищут эффект или папку: у клипов, дорожек и файлов.
+fn stacks<'a>(around: &Around<'a>) -> impl Iterator<Item = &'a EffectStack> {
+    let clips = around.clips().map(Clip::effects);
+    let tracks = around.project.tracks().iter().map(Track::effects);
+    let files = around.project.media_sources().iter();
+    clips
+        .chain(tracks)
+        .chain(files.map(|file| file.corrections()))
+}
+
 numbered! {
-    MediaId = Media,
-    TrackId = Track,
-    ClipId = Clip,
-    EffectId = Effect,
-    FolderId = EffectFolder,
-    MaskId = Mask,
-    MotionId = Motion,
-    TransitionId = Transition,
-    MarkerId = Marker,
-    CompoundId = Compound,
-    TableId = Table,
-    ObjectId = TrackedObject,
+    MediaId = Media, there if |id, around| around.project.media_source(id).is_some();
+    TrackId = Track, there if |id, around| around.project.track(id).is_some();
+    ClipId = Clip, there if |id, around| around.clip(id).is_some();
+    EffectId = Effect, there if |id, around| stacks(around).any(|stack| stack.instance(id).is_some());
+    FolderId = EffectFolder, there if |id, around| {
+        stacks(around).any(|stack| stack.folders().iter().any(|folder| folder.id == id))
+    };
+    MaskId = Mask, there if |id, around| around.clips().any(|clip| clip.mask(id).is_some());
+    MotionId = Motion, there if |id, around| {
+        let has = |clip: &Clip| clip.motions().as_slice().iter().any(|motion| motion.id() == id);
+        around.clips().any(has)
+    };
+    TransitionId = Transition, there if |id, around| {
+        around.project.transitions().iter().any(|transition| transition.id() == id)
+    };
+    MarkerId = Marker, there if |id, around| {
+        around.project.markers().iter().any(|marker| marker.id() == id)
+    };
+    CompoundId = Compound, there if |id, around| around.project.compound(id).is_some();
+    TableId = Table, there if |id, around| around.project.tables().get(id).is_some();
+    ObjectId = TrackedObject, there if |id, around| {
+        around.project.tracked_objects().get(id).is_some()
+    };
 }
 
 macro_rules! numbered_in_clip {
-    ($($number:ty = $kind:ident { $field:ident }),+ $(,)?) => {$(
+    ($($number:ty = $kind:ident { $field:ident }, there if $found:expr;)+) => {$(
         /// Номер внутри клипа вместе с самим клипом.
         impl Numbered for (ClipId, $number) {
             const KIND: ObjectKind = ObjectKind::$kind;
+
+            fn is_there(self, around: &Around<'_>) -> bool {
+                let (clip, number) = self;
+                let found: fn(&Clip, $number) -> bool = $found;
+                around.clip(clip).is_some_and(|clip| found(clip, number))
+            }
 
             fn of_name(name: &Name) -> Option<Self> {
                 match name {
@@ -85,14 +122,26 @@ macro_rules! numbered_in_clip {
 }
 
 numbered_in_clip! {
-    PinNumber = Pin { pin },
-    ZoneNumber = Zone { zone },
-    ForceNumber = Force { force },
+    PinNumber = Pin { pin }, there if |clip, pin| {
+        clip.pins().is_some_and(|own| own.numbers().any(|known| known == pin))
+    };
+    ZoneNumber = Zone { zone }, there if |clip, zone| {
+        clip.copies().is_some_and(|own| own.zones().any(|known| known == zone))
+    };
+    ForceNumber = Force { force }, there if |clip, force| {
+        clip.simulation().is_some_and(|own| own.forces().any(|known| known == force))
+    };
 }
 
 /// Вид графики зовётся вместе с графикой.
 impl Numbered for (CompoundId, Id) {
     const KIND: ObjectKind = ObjectKind::Look;
+
+    fn is_there(self, around: &Around<'_>) -> bool {
+        let (compound, look) = self;
+        let compound = around.project.compound(compound);
+        compound.is_some_and(|own| own.looks().iter().any(|known| known.id() == look))
+    }
 
     fn of_name(name: &Name) -> Option<Self> {
         match name {
@@ -120,6 +169,11 @@ pub struct Format(Id);
 
 impl Numbered for Format {
     const KIND: ObjectKind = ObjectKind::Format;
+
+    fn is_there(self, around: &Around<'_>) -> bool {
+        let mut formats = around.project.formats().iter();
+        formats.any(|format| format.id() == self.0)
+    }
 
     fn of_name(name: &Name) -> Option<Self> {
         match name {
@@ -193,9 +247,15 @@ fn named(value: &Value, wanted: ObjectKind, names: &Names) -> Result<Name, Fault
 impl<T: Numbered> Wire for Ref<T> {
     type Model = T;
 
+    /// Объекта, которого нет, здесь не бывает ни в одном поле. Документ такое местами молча пропускает: из окна чужой
+    /// номер прийти не может. А клиенту со стороны молчание — ложное «готово».
     fn read(self, around: &Around<'_>) -> Result<T, Fault> {
         let name = named(&self.text, T::KIND, around.names)?;
-        T::of_name(&name).ok_or_else(|| Fault::new(reasons::OBJECT_WRONG_KIND).about(name))
+        match T::of_name(&name) {
+            Some(own) if own.is_there(around) => Ok(own),
+            Some(_) => Err(gone(&name)),
+            None => Err(Fault::new(reasons::OBJECT_WRONG_KIND).about(name)),
+        }
     }
 
     fn write(model: &T) -> Self {
@@ -220,7 +280,7 @@ fn created_schema() -> Schema {
         "type": "object",
         "properties": {
             CREATED: {"type": "string"},
-            WHICH: {"type": "integer", "minimum": 0},
+            WHICH: {"type": "integer", "minimum": 0, "default": 0},
         },
         "required": [CREATED],
         "additionalProperties": false,

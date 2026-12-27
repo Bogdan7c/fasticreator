@@ -13,7 +13,7 @@ use std::borrow::Cow;
 /// Время на проводе: «1.5s» или точная дробь секунды «1001/30000s». Тип говорит, от чего оно отсчитано: число одно и
 /// то же, а перепутанный отсчёт ставит правку не туда.
 macro_rules! clocks {
-    ($($(#[$note:meta])* $name:ident = $clock:literal, $about:literal;)+) => {$(
+    ($($(#[$note:meta])* $name:ident = $clock:literal $sign:ident, $about:literal;)+) => {$(
         $(#[$note])*
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(transparent)]
@@ -23,7 +23,7 @@ macro_rules! clocks {
             type Model = Time;
 
             fn read(self, _: &Around<'_>) -> Result<Time, Fault> {
-                ticks_of(&self.0).map(Time::from_ticks)
+                Sign::$sign.checked(ticks_of(&self.0)?).map(Time::from_ticks)
             }
 
             fn write(model: &Time) -> Self {
@@ -37,23 +37,49 @@ macro_rules! clocks {
             }
 
             fn json_schema(_: &mut SchemaGenerator) -> Schema {
-                time_schema($about, $clock)
+                time_schema($about, $clock, Sign::$sign)
             }
         }
     )+};
 }
 
+/// Бывает ли время раньше начала отсчёта.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sign {
+    Any,
+    /// Длина, у которой знака нет.
+    Positive,
+}
+
+impl Sign {
+    fn checked(self, ticks: i64) -> Result<i64, Fault> {
+        if self == Self::Positive && ticks < 0 {
+            let less = Fault::with_code(RefusalCode::OutOfRange, reasons::VALUE_OUT_OF_RANGE);
+            return Err(less.with("least", text_of(0)));
+        }
+        Ok(ticks)
+    }
+
+    /// Начало образца, по которому узнают запись времени.
+    const fn pattern(self) -> &'static str {
+        match self {
+            Self::Any => "-?",
+            Self::Positive => "",
+        }
+    }
+}
+
 clocks! {
     /// Момент открытого монтажа.
-    Moment = "timeline", "Момент монтажа от его начала, без потерь: «1.5s» или точной дробью «1001/30000s».";
+    Moment = "timeline" Any, "Момент монтажа от его начала, без потерь: «1.5s» или точной дробью «1001/30000s».";
     /// Момент внутри клипа.
-    ClipMoment = "clip", "Момент от начала клипа, без потерь: «1.5s» или точной дробью «1001/30000s».";
+    ClipMoment = "clip" Any, "Момент от начала клипа, без потерь: «1.5s» или точной дробью «1001/30000s».";
     /// Момент материала.
-    SourceMoment = "source", "Момент файла или графики от начала материала: «1.5s» или точной дробью.";
+    SourceMoment = "source" Any, "Момент файла или графики от начала материала: «1.5s» или точной дробью.";
     /// Сдвиг момента монтажа.
-    Step = "step", "Сдвиг со знаком: «0.2s», «-1001/30000s».";
+    Step = "step" Any, "Сдвиг со знаком: «0.2s», «-1001/30000s».";
     /// Длина.
-    Length = "length", "Длина во времени: «0.5s» или точной дробью «1001/30000s».";
+    Length = "length" Positive, "Длина во времени: «0.5s» или точной дробью «1001/30000s».";
 }
 
 /// Начало отсчёта: столько стоит неназванное время.
@@ -126,11 +152,11 @@ impl Wire for Shift {
     }
 }
 
-fn time_schema(about: &str, clock: &str) -> Schema {
+fn time_schema(about: &str, clock: &str, sign: Sign) -> Schema {
     json_schema!({
         "description": about,
         "type": "string",
-        "pattern": r"^-?[0-9]+(\.[0-9]+)?(/[0-9]+)?s$",
+        "pattern": format!(r"^{}[0-9]+(\.[0-9]+)?(/[0-9]+)?s$", sign.pattern()),
         "x-unit": "seconds",
         "x-clock": clock,
     })
@@ -142,13 +168,18 @@ impl JsonSchema for Shift {
     }
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        time_schema("Сдвиг со знаком: «0.2s», «-1001/30000s».", "shift")
+        time_schema(
+            "Сдвиг со знаком: «0.2s», «-1001/30000s».",
+            "shift",
+            Sign::Any,
+        )
     }
 }
 
 /// Отрезок времени: начало входит, конец — нет.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["range.empty", "time.negative"]))]
 pub struct Span {
     pub start: Moment,
     pub end: Moment,

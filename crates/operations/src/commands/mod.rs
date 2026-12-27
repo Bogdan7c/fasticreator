@@ -6,6 +6,7 @@ mod checks;
 mod clips;
 mod compounds;
 mod effects;
+mod filling;
 mod group;
 #[cfg(test)]
 mod inventory_tests;
@@ -15,6 +16,7 @@ mod masks;
 mod physics;
 mod repeats;
 mod table;
+mod template_example;
 mod timeline;
 mod titles;
 
@@ -170,7 +172,8 @@ fn print(operation: &impl Serialize) -> (String, Value) {
 impl Operation {
     /// Переводит операцию в команду документа, какой её применит редактор.
     pub fn read(self, around: &Around<'_>) -> Result<EditorCommand, Fault> {
-        let command = table::command_of(self.completed(around)?, around)?;
+        let around = &filling::surroundings(&self, *around)?;
+        let command = table::command_of(filling::completed(self, around)?, around)?;
         checks::check(&command, around.project)?;
         Ok(match command {
             // Свой ли ответ у каждой копии, решает сама ручка: на провод это не едет.
@@ -189,30 +192,6 @@ impl Operation {
 
     /// Записывает команду документа операцией языка.
     pub fn write(command: &EditorCommand) -> Self {
-        table::operation_of(command)
-    }
-
-    /// Дописывает неназванное, что зависит от соседних полей и документа.
-    fn completed(self, around: &Around<'_>) -> Result<Self, Fault> {
-        let Self::Key(operation) = self else {
-            return Ok(self);
-        };
-        Ok(Self::Key(Box::new(match *operation {
-            KeyOperation::Lead {
-                clip,
-                knob,
-                lead: Some(lead),
-            } => {
-                let owner = crate::wire::Wire::read(clip.clone(), around);
-                let owner = owner.map_err(|fault| fault.inside("clip"))?;
-                let lead = lead.completed(owner, &knob, around);
-                KeyOperation::Lead {
-                    clip,
-                    knob,
-                    lead: Some(Box::new(lead.map_err(|fault| fault.inside("lead"))?)),
-                }
-            }
-            other => other,
-        })))
+        filling::unfilled(table::operation_of(command))
     }
 }

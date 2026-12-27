@@ -1,6 +1,8 @@
 //! Эффекты, переходы, таблицы цвета и папки правок.
 use super::{
-    Around, Wire, field,
+    Around, Wire,
+    amounts::Plain,
+    field,
     ids::{ClipRef, EffectRef, FolderRef, Key},
     knobs::KnobValues,
     mirror,
@@ -8,14 +10,17 @@ use super::{
 use crate::{fault::Fault, reasons};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use color::{Domain, Lut as ModelLut, LutInput as ModelInput, Profile, RawStage, Stage};
-use document::model::{
-    creative::{
-        EffectKind, EffectPlacement as ModelPlacement, FolderContent as ModelContent,
-        FolderOrder as ModelOrder, UnknownEffect,
+use document::{
+    model::{
+        creative::{
+            EffectKind, EffectPlacement as ModelPlacement, FolderContent as ModelContent,
+            FolderOrder as ModelOrder, UnknownEffect,
+        },
+        effect_name::EffectName as ModelName,
+        lut::LutSettings,
+        project::ShareTarget as ModelTarget,
     },
-    effect_name::EffectName as ModelName,
-    lut::LutSettings,
-    project::ShareTarget as ModelTarget,
+    project_file,
 };
 use effect_catalog::{
     Effect as Description, EffectFiles, Fingerprint, KnobValues as ModelValues, Settings, built_in,
@@ -28,6 +33,7 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 /// Эффект или переход вместе с положением ручек. Неназванные ручки стоят на заводских значениях.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["effect.unknown"]))]
 pub enum Effect {
     /// Эффект каталога или проекта по имени.
     Named {
@@ -36,32 +42,41 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         print: Option<String>,
         #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         values: KnobValues,
         /// Значения ручек, которых в этой версии эффекта нет: вернётся прежняя версия — вернутся и они.
         #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         kept: KnobValues,
     },
     /// Эффект со своим кодом.
     Own {
         code: EffectCode,
         #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         values: KnobValues,
         #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         kept: KnobValues,
     },
     /// Таблица цвета.
     Lut {
         table: LutTable,
         #[serde(default, skip_serializing_if = "is_screen")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         input: LutInput,
         #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         values: KnobValues,
     },
     /// Эффект, которого в этой программе нет: он хранится, но не рисуется.
     Unknown {
+        #[schemars(extend("x-content" = true))]
         provider: String,
+        #[schemars(extend("x-content" = true))]
         name: String,
         #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         values: KnobValues,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<EffectCode>,
@@ -72,11 +87,14 @@ pub enum Effect {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("x-rights" = ["compile_shaders"]))]
+#[schemars(extend("x-refusals" = ["effect.code_broken"]))]
+#[schemars(extend("x-content" = true))]
 pub struct EffectCode {
     /// Текст `effect.toml`.
     pub description: String,
     /// Тексты WGSL по именам файлов.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub shaders: BTreeMap<String, String>,
 }
 
@@ -87,7 +105,7 @@ impl EffectCode {
         EffectFiles::new(&self.description, shaders)
     }
 
-    fn of(files: &EffectFiles) -> Self {
+    pub(crate) fn of(files: &EffectFiles) -> Self {
         let shaders = files.shaders.iter();
         Self {
             description: files.description.clone(),
@@ -102,13 +120,14 @@ impl Wire for EffectCode {
     type Model = Arc<Description>;
 
     fn read(self, _: &Around<'_>) -> Result<Arc<Description>, Fault> {
-        let broken = |error: effect_catalog::DescriptionError| {
-            let fault = Fault::new(reasons::EFFECT_CODE_BROKEN);
-            fault.with("why", error.to_string())
-        };
-        Description::from_files(self.files())
-            .map(Arc::new)
-            .map_err(broken)
+        let broken = |why: String| Fault::new(reasons::EFFECT_CODE_BROKEN).with("why", why);
+        let effect = Description::from_files(self.files());
+        let effect = effect.map_err(|error| broken(error.to_string()))?;
+        // Звук считает сама программа: описания без шейдеров проект не хранит, и такой эффект потерялся бы.
+        if effect.passes().is_empty() {
+            return Err(broken("no passes".to_owned()));
+        }
+        Ok(Arc::new(effect))
     }
 
     fn write(model: &Arc<Description>) -> Self {
@@ -213,12 +232,22 @@ impl Wire for Effect {
                 name,
                 values,
                 code,
-            } => EffectKind::Unknown(UnknownEffect {
-                provider_id: provider,
-                kind_id: name,
-                values: field!(around, values, "values"),
-                copy: code.map(|code| Arc::new(code.files())),
-            }),
+            } => {
+                let inside = |fault: Fault| fault.inside("unknown");
+                let values = values.read(around);
+                let has_code = code.is_some();
+                let opened = project_file::as_opened(UnknownEffect {
+                    provider_id: provider,
+                    kind_id: name,
+                    values: values.map_err(|fault| inside(fault.inside("values")))?,
+                    copy: code.map(|code| Arc::new(code.files())),
+                });
+                // Код чужого эффекта файл проекта не хранит: после открытия его бы не стало.
+                if has_code && matches!(&opened, EffectKind::Unknown(own) if own.copy.is_none()) {
+                    return Err(inside(Fault::new(reasons::FIELD_NOT_HERE).inside("code")));
+                }
+                opened
+            }
         })
     }
 
@@ -260,6 +289,7 @@ impl Wire for Effect {
 /// Таблица цвета: числа целиком или отпечаток той, что в проекте уже есть.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["lut.broken", "lut.unknown"]))]
 pub enum LutTable {
     /// Отпечаток таблицы проекта.
     Print(String),
@@ -278,8 +308,8 @@ pub enum LutTable {
 pub struct LutStage {
     /// Узлов на сторону.
     pub side: u32,
-    pub low: [f32; 3],
-    pub high: [f32; 3],
+    pub low: [Plain; 3],
+    pub high: [Plain; 3],
     /// Цвета узлов: по три числа `f32` младшим байтом вперёд, в base64.
     #[schemars(extend("contentEncoding" = "base64"))]
     pub colors: String,
@@ -291,13 +321,27 @@ impl LutStage {
         let bytes: Vec<u8> = numbers.flat_map(|number| number.to_le_bytes()).collect();
         Self {
             side: stage.side(),
-            low: stage.domain().low,
-            high: stage.domain().high,
+            low: stage.domain().low.map(Plain),
+            high: stage.domain().high.map(Plain),
             colors: STANDARD.encode(bytes),
         }
     }
 
-    fn raw(self) -> Option<RawStage> {
+    fn read(self, around: &Around<'_>) -> Result<RawStage, Fault> {
+        let domain = Domain {
+            low: field!(around, self.low, "low"),
+            high: field!(around, self.high, "high"),
+        };
+        let colors = self.colors();
+        let colors = colors.ok_or_else(|| Fault::new(reasons::LUT_BROKEN).inside("colors"))?;
+        Ok(RawStage {
+            side: self.side,
+            domain,
+            colors,
+        })
+    }
+
+    fn colors(&self) -> Option<Vec<[f32; 3]>> {
         const NUMBER: usize = size_of::<f32>();
         let bytes = STANDARD.decode(&self.colors).ok()?;
         let (colors, rest) = bytes.as_chunks::<{ 3 * NUMBER }>();
@@ -307,14 +351,7 @@ impl LutStage {
                 f32::from_le_bytes(number)
             })
         };
-        rest.is_empty().then(|| RawStage {
-            side: self.side,
-            domain: Domain {
-                low: self.low,
-                high: self.high,
-            },
-            colors: colors.iter().map(color).collect(),
-        })
+        rest.is_empty().then(|| colors.iter().map(color).collect())
     }
 }
 
@@ -343,12 +380,13 @@ impl Wire for LutTable {
             }
             Self::Numbers { name, curve, cube } => {
                 let broken = || Fault::new(reasons::LUT_BROKEN);
-                let raw = |stage: Option<LutStage>| {
-                    let raw = stage.map(|stage| stage.raw().ok_or_else(broken));
-                    raw.transpose()
+                let raw = |stage: Option<LutStage>, field: &str| {
+                    let raw = stage.map(|stage| stage.read(around)).transpose();
+                    raw.map_err(|fault| fault.inside(field).inside("numbers"))
                 };
-                let table = ModelLut::new(name, raw(curve)?, raw(cube)?);
-                table.map(Arc::new).map_err(|_| broken())
+                let table = ModelLut::new(name, raw(curve, "curve")?, raw(cube, "cube")?);
+                let table = table.map(Arc::new);
+                table.map_err(|error| broken().with("why", error.to_string()).inside("numbers"))
             }
         }
     }
@@ -446,6 +484,7 @@ mirror! {
 /// Имя правки или папки: одна непустая строка.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
+#[schemars(extend("x-refusals" = ["name.empty"]))]
 pub struct EffectName(#[schemars(length(min = 1))] pub String);
 
 impl Wire for EffectName {

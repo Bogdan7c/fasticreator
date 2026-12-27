@@ -2,7 +2,8 @@
 //!
 //! `serde_json::from_value` говорит, что не так, но не говорит где. Клиенту нужны номер команды и поле, поэтому здесь
 //! свой обход значения: каждый уровень дописывает к отказу своё имя.
-use crate::fault::Fault;
+use crate::{fault::Fault, reasons};
+use protocol::RefusalCode;
 use serde::{
     Deserialize,
     de::{
@@ -63,7 +64,7 @@ impl<'de> Reader<'de> {
     }
 }
 
-/// Числа и флаги: вид проверяется до посетителя, чтобы отказ назвал его одним словом.
+/// Дробные числа и флаги: вид проверяется до посетителя, чтобы отказ назвал его одним словом.
 macro_rules! plain {
     ($expected:literal, $fits:ident: $($method:ident)+) => {$(
         fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Fault> {
@@ -71,6 +72,27 @@ macro_rules! plain {
                 self.deserialize_any(visitor)
             } else {
                 Err(Fault::wrong_type($expected, self.0))
+            }
+        }
+    )+};
+}
+
+/// Целые числа. Целым считается и «5.0»: так пишут JSON многие языки, и для схемы это то же число.
+macro_rules! whole {
+    ($($method:ident: $type:ty),+ $(,)?) => {$(
+        fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Fault> {
+            let number = whole_of(self.0).ok_or_else(|| Fault::wrong_type("integer", self.0))?;
+            let limits = i128::from(<$type>::MIN)..=i128::from(<$type>::MAX);
+            let far = || {
+                let far = Fault::with_code(RefusalCode::OutOfRange, reasons::VALUE_OUT_OF_RANGE);
+                far.with("least", <$type>::MIN).with("most", <$type>::MAX)
+            };
+            if !limits.contains(&number) {
+                return Err(far());
+            }
+            match u64::try_from(number) {
+                Ok(number) => visitor.visit_u64(number),
+                Err(_) => visitor.visit_i64(i64::try_from(number).map_err(|_| far())?),
             }
         }
     )+};
@@ -99,8 +121,8 @@ impl<'de> Deserializer<'de> for Reader<'de> {
     }
 
     plain!("boolean", is_boolean: deserialize_bool);
-    plain!("integer", is_whole: deserialize_i8 deserialize_i16 deserialize_i32 deserialize_i64
-        deserialize_u8 deserialize_u16 deserialize_u32 deserialize_u64);
+    whole!(deserialize_i8: i8, deserialize_i16: i16, deserialize_i32: i32, deserialize_i64: i64,
+        deserialize_u8: u8, deserialize_u16: u16, deserialize_u32: u32, deserialize_u64: u64);
     plain!("number", is_number: deserialize_f32 deserialize_f64);
 
     fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Fault> {
@@ -192,15 +214,15 @@ impl<'de> Deserializer<'de> for Reader<'de> {
     }
 }
 
-/// Целое ли это число.
-trait Whole {
-    fn is_whole(&self) -> bool;
-}
-
-impl Whole for Value {
-    fn is_whole(&self) -> bool {
-        self.is_i64() || self.is_u64()
-    }
+/// Целое число, как бы его ни записали.
+fn whole_of(value: &Value) -> Option<i128> {
+    let whole = value.as_i64().map(i128::from);
+    let whole = whole.or_else(|| value.as_u64().map(i128::from));
+    whole.or_else(|| {
+        let number = value.as_f64().filter(|number| number.fract() == 0.0)?;
+        // Дальше предела `i128` преобразование прижимает к краю: в любой из целых типов такое всё равно не войдёт.
+        Some(number as i128)
+    })
 }
 
 struct Items<'de> {

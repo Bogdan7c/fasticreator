@@ -1,5 +1,6 @@
 //! Проект, на котором испытывают весь язык. Он сам собран пакетом языка, поэтому заодно проверяет его.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code)]
+pub mod random;
 pub mod spoil;
 
 use document::{
@@ -14,7 +15,6 @@ use document::{
         project::{Place, Project, SequenceId},
         settings::ProjectSettings,
     },
-    project_file::{ProjectRecord, encode},
 };
 use operations::{Description, Performed, Shelf, Stage, perform};
 use property::Id;
@@ -60,6 +60,11 @@ pub struct Demo {
     pub roles: BTreeMap<String, String>,
 }
 
+/// Команды демо-проекта, какими они лежат в файле.
+pub fn written() -> Vec<Command> {
+    serde_json::from_str(include_str!("demo.json")).unwrap()
+}
+
 impl Demo {
     pub fn empty() -> Project {
         Project::new(ProjectSettings::default())
@@ -67,7 +72,7 @@ impl Demo {
 
     /// Проект, каким его собирает один записанный пакет.
     pub fn package() -> Performed {
-        let commands: Vec<Command> = serde_json::from_str(include_str!("demo.json")).unwrap();
+        let commands = written();
         run(&Self::empty(), &commands).unwrap_or_else(|refusal| {
             let command = refusal.command.map(|index| &commands[index]);
             panic!("демо не собралось: {refusal:?}\n{command:?}")
@@ -171,17 +176,7 @@ impl Demo {
 
     /// Пример операции, готовый к исполнению.
     pub fn example(&self, operation: &Description) -> Command {
-        let mut input = self.cast((operation.example)());
-        if operation.name == "template.accept" {
-            // Шаблон в пример целиком не положить: его пишет сама программа.
-            let Ok(ObjectId::Clip(clip)) = self.name("clip:9").parse() else {
-                panic!("графика зовётся не по-клиповому");
-            };
-            let knowledge = Knowledge::default();
-            let parcel = self.project.parcel_of(ClipId::from_value(clip), &knowledge);
-            let file = encode(ProjectRecord::excerpt(&parcel.unwrap())).unwrap();
-            input["template"]["parcel"]["file"] = serde_json::from_slice(&file).unwrap();
-        }
+        let input = self.cast((operation.example)());
         command(operation.name, input)
     }
 
@@ -262,6 +257,11 @@ fn names_in(value: &Value) -> Vec<ObjectId> {
 
 /// Чтение главного монтажа одной страницей. Объект другого монтажа — `null`.
 pub fn read(project: &Project, query: &str, input: &Value) -> Value {
+    read_at(project, Place::MAIN, query, input)
+}
+
+/// То же в этом месте проекта.
+pub fn read_at(project: &Project, place: Place, query: &str, input: &Value) -> Value {
     let page = Page {
         most: 2000,
         after: None,
@@ -269,7 +269,7 @@ pub fn read(project: &Project, query: &str, input: &Value) -> Value {
     let shelf = Shelf {
         document: project,
         knowledge: &Knowledge::default(),
-        place: Place::MAIN,
+        place,
     };
     let read = operations::answer(shelf, query, input, Some(&page));
     read.map_or(Value::Null, |answer| answer.items)

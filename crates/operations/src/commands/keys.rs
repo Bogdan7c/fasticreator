@@ -19,7 +19,7 @@ operations! {
             at: ClipMoment,
             value: KnobValue,
         }
-        refuses [CLIP_NOT_FOUND, KEY_OUTSIDE_CLIP, KNOB_UNKNOWN, KNOB_VALUE_WRONG, TIME_NEGATIVE, TRACK_LOCKED]
+        refuses [KEY_OUTSIDE_CLIP, KNOB_NOT_ANIMATED, KNOB_VALUE_WRONG, TIME_NEGATIVE, TRACK_LOCKED]
         example { "clip": "clip:1", "knob": "opacity", "at": "2s", "value": 40.0 };
 
         /// Удаляет ключ. После последнего ручка остаётся на его значении.
@@ -28,7 +28,7 @@ operations! {
             knob: KnobRef,
             at: ClipMoment,
         }
-        refuses [CLIP_NOT_FOUND, KEY_NOT_FOUND, KNOB_UNKNOWN, TRACK_LOCKED]
+        refuses [KEY_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example { "clip": "clip:1", "knob": "opacity", "at": "1s" };
 
         /// Двигает несколько ключей разом.
@@ -37,11 +37,7 @@ operations! {
             keys: Vec<KeyPlace>,
             by: Shift,
         }
-        refuses [
-            CLIP_NOT_FOUND, KEY_NOT_FOUND, KEY_OUTSIDE_CLIP, KEY_PLACE_TAKEN, KNOB_UNKNOWN, TIME_NEGATIVE,
-            TRACK_LOCKED,
-        ]
-
+        refuses [KEY_NOT_FOUND, KEY_OUTSIDE_CLIP, KEY_PLACE_TAKEN, KNOB_NOT_ANIMATED, TIME_NEGATIVE, TRACK_LOCKED]
         example { "clip": "clip:1", "keys": [{ "knob": "opacity", "at": "1s" }], "by": "0.5s" };
 
         /// Меняет плавность хода от ключа к следующему.
@@ -51,7 +47,7 @@ operations! {
             at: ClipMoment,
             easing: Easing,
         }
-        refuses [CLIP_NOT_FOUND, KEY_NOT_FOUND, KNOB_UNKNOWN, TRACK_LOCKED]
+        refuses [KEY_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example { "clip": "clip:1", "knob": "opacity", "at": "1s", "easing": "smooth_both" };
 
         /// Что идёт после последнего ключа. `null` — значение стоит.
@@ -60,7 +56,7 @@ operations! {
             knob: KnobRef,
             way: Option<RepeatWay>,
         }
-        refuses [CLIP_NOT_FOUND, KEY_NOT_FOUND, KNOB_UNKNOWN, TRACK_LOCKED]
+        refuses [KEY_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example { "clip": "clip:1", "knob": "opacity", "way": "back_and_forth" };
 
         /// Снимает всю анимацию ручки и оставляет её на этом значении.
@@ -69,7 +65,7 @@ operations! {
             knob: KnobRef,
             value: KnobValue,
         }
-        refuses [CLIP_NOT_FOUND, KEY_NOT_FOUND, KNOB_UNKNOWN, KNOB_VALUE_WRONG, TRACK_LOCKED]
+        refuses [KEY_NOT_FOUND, KNOB_NOT_ANIMATED, KNOB_VALUE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:1", "knob": "opacity", "value": 100.0 };
 
         /// Отдаёт ручку другой ручке, звуку или формуле. `null` — снять связь.
@@ -78,8 +74,7 @@ operations! {
             knob: KnobRef,
             lead: Option<Box<Lead>>,
         }
-        refuses [CLIP_NOT_FOUND, FORMULA_REJECTED, KNOB_NOT_ANIMATED, KNOB_UNKNOWN, LEAD_REJECTED, TRACK_LOCKED]
-
+        refuses [FORMULA_REJECTED, KNOB_NOT_ANIMATED, LEAD_REJECTED, TRACK_LOCKED]
         example {
             "clip": "clip:5",
             "knob": "rotation",
@@ -92,7 +87,7 @@ operations! {
             takes: Vec<KnobTake>,
             care: HandCare,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_UNKNOWN, TRACK_LOCKED]
+        refuses [KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example {
             "clip": "clip:5",
             "takes": [{ "knob": "scale", "samples": [
@@ -106,7 +101,7 @@ operations! {
             clip: ClipRef,
             knob: KnobRef,
         }
-        refuses [CLIP_NOT_FOUND, KEY_NOT_FOUND, KNOB_UNKNOWN, TRACK_LOCKED]
+        refuses [KEY_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:6", "knob": "rotation" };
 
         /// Ставит клип в этот момент в это место: добавляет точку его пути или двигает прежнюю.
@@ -116,9 +111,10 @@ operations! {
             place: FramePoint,
             /// Как путь пройдёт через новую точку. У прежней изгиб остаётся своим.
             #[serde(default = "smooth", skip_serializing_if = "is_smooth")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             bend: Bend,
         }
-        refuses [CLIP_NOT_FOUND, KEY_OUTSIDE_CLIP, TIME_NEGATIVE, TRACK_LOCKED]
+        refuses [KEY_OUTSIDE_CLIP, TIME_NEGATIVE, TRACK_LOCKED]
         example { "clip": "clip:7", "at": "3s", "place": { "x": 300.0, "y": -100.0 } };
 
         /// Ставит точку на саму линию пути, не меняя её.
@@ -126,7 +122,7 @@ operations! {
             clip: ClipRef,
             at: ClipMoment,
         }
-        refuses [CLIP_NOT_FOUND, KEY_OUTSIDE_CLIP, KNOB_NOT_ANIMATED, TIME_NEGATIVE, TRACK_LOCKED]
+        refuses [KEY_OUTSIDE_CLIP, KNOB_NOT_ANIMATED, TIME_NEGATIVE, TRACK_LOCKED]
         example { "clip": "clip:7", "at": "2s" };
 
         /// Сгибает путь в точке иначе.
@@ -135,7 +131,7 @@ operations! {
             at: ClipMoment,
             bend: Bend,
         }
-        refuses [CLIP_NOT_FOUND, KEY_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
+        refuses [KEY_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example { "clip": "clip:7", "at": "0s", "bend": "corner" };
 
         /// Ведёт ус точки пути.
@@ -147,7 +143,7 @@ operations! {
             tip: FramePoint,
             other: OtherWhisker,
         }
-        refuses [CLIP_NOT_FOUND, KEY_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
+        refuses [KEY_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example {
             "clip": "clip:7", "at": "0s", "side": "leaving", "tip": { "x": 50.0, "y": 0.0 }, "other": "follows"
         };
@@ -157,14 +153,14 @@ operations! {
             clip: ClipRef,
             by: FramePoint,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
+        refuses [KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example { "clip": "clip:7", "by": { "x": 0.0, "y": 40.0 } };
 
         /// Делает скорость одинаковой по всему пути. Форма не меняется.
         "path.even_out" EvenOutPath {
             clip: ClipRef,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
+        refuses [KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example { "clip": "clip:7" };
     }
 }

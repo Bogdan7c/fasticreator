@@ -17,8 +17,7 @@ operations! {
         "project.set" SetProject {
             settings: Settings,
         }
-        refuses [AUDIO_FORMAT_ZERO, FRAME_RATE_ZERO, FRAME_SIZE_ZERO]
-
+        refuses [AUDIO_FORMAT_ZERO]
         example { "settings": { "frame_size": { "width": 1080, "height": 1920 }, "frame_rate": "30000/1001" } };
 
         /// Кладёт файл в библиотеку. Файл уже разобран: команда верит описанию.
@@ -26,10 +25,9 @@ operations! {
             file: MediaFile,
         }
         refuses [
-            MEDIA_FRAME_WITHOUT_PICTURE, MEDIA_HAS_NO_LENGTH, MEDIA_NAME_EMPTY, MEDIA_PATH_EMPTY,
-            FRAME_RATE_ZERO, FRAME_SIZE_ZERO,
+            MEDIA_FRAME_WITHOUT_PICTURE, MEDIA_HAS_NO_LENGTH, MEDIA_HAS_NO_STREAMS, MEDIA_NAME_EMPTY,
+            MEDIA_PATH_EMPTY,
         ]
-
         creates [Media]
         example { "file": {
             "name": "beach.mp4", "path": "/project/beach.mp4", "has_video": true, "has_audio": true,
@@ -40,9 +38,10 @@ operations! {
         "media.remove" RemoveMedia {
             media: MediaRef,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             policy: MediaRemovalPolicy,
         }
-        refuses [MEDIA_IN_USE, MEDIA_NOT_FOUND]
+        refuses [MEDIA_IN_USE]
         example { "media": "media:4" };
 
         /// Говорит, где файл лежит теперь.
@@ -51,7 +50,7 @@ operations! {
             #[schemars(extend("x-rights" = ["read_files"]))]
             path: String,
         }
-        refuses [MEDIA_NOT_FOUND, MEDIA_PATH_EMPTY]
+        refuses [MEDIA_PATH_EMPTY]
         example { "media": "media:1", "path": "/project/moved.mp4" };
 
         /// Назначает файлам профиль цвета. Изменятся все их клипы.
@@ -59,7 +58,7 @@ operations! {
             media: Vec<MediaRef>,
             color: SourceColor,
         }
-        refuses [MEDIA_HAS_NO_PICTURE, MEDIA_NOT_FOUND]
+        refuses [MEDIA_HAS_NO_PICTURE]
         example { "media": ["media:1"], "color": "s_log3" };
 
         /// Записывает, что на самом деле сказано в этом месте файла.
@@ -69,7 +68,6 @@ operations! {
             /// Где это звучит в открытом монтаже.
             heard: Span,
         }
-        refuses [MEDIA_NOT_FOUND, RANGE_EMPTY, SPEECH_FIX_EMPTY, TIME_NEGATIVE]
         example {
             "media": "media:1",
             "fix": { "start": "1s", "end": "1.5s", "text": "привет" },
@@ -87,7 +85,6 @@ operations! {
         "table.remove" RemoveTable {
             table: TableRef,
         }
-        refuses [TABLE_NOT_FOUND]
         example { "table": "table:1" };
 
         /// Переименовывает таблицу.
@@ -95,7 +92,6 @@ operations! {
             table: TableRef,
             name: String,
         }
-        refuses [TABLE_NOT_FOUND]
         example { "table": "table:1", "name": "Итоги" };
 
         /// Меняет все ячейки сразу: изменился файл или вставили другую таблицу.
@@ -103,7 +99,6 @@ operations! {
             table: TableRef,
             sheet: Sheet,
         }
-        refuses [TABLE_NOT_FOUND]
         example { "table": "table:1", "sheet": { "columns": ["Месяц", "Продажи"], "rows": [["Март", "7"]] } };
 
         /// Берёт другой файл, перестаёт за ним следить или забывает о нём.
@@ -111,7 +106,6 @@ operations! {
             table: TableRef,
             file: Option<TableFile>,
         }
-        refuses [TABLE_NOT_FOUND]
         example { "table": "table:1", "file": { "path": "/project/sales.csv", "is_followed": false } };
 
         /// Чем отделена дробная часть там, где этого не видно по самим числам. `null` — догадается программа.
@@ -119,7 +113,6 @@ operations! {
             table: TableRef,
             mark: Option<DecimalMark>,
         }
-        refuses [TABLE_NOT_FOUND]
         example { "table": "table:1", "mark": "comma" };
 
         /// Пишет в ячейку.
@@ -131,8 +124,7 @@ operations! {
             column: usize,
             text: String,
         }
-        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE, TABLE_NOT_FOUND]
-
+        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE]
         example { "table": "table:1", "row": 0, "column": 1, "text": "42" };
 
         /// Ставит вместо таблицы другую целиком, вместе с именами колонок.
@@ -140,8 +132,7 @@ operations! {
             table: TableRef,
             sheet: Sheet,
         }
-        refuses [TABLE_FOLLOWS_FILE, TABLE_NOT_FOUND]
-
+        refuses [TABLE_FOLLOWS_FILE]
         example { "table": "table:1", "sheet": { "columns": ["Месяц", "Продажи"], "rows": [["Май", "9"]] } };
 
         /// Вставляет кусок другой таблицы, начиная с этой ячейки.
@@ -153,8 +144,7 @@ operations! {
             column: usize,
             cells: Vec<Vec<String>>,
         }
-        refuses [TABLE_FOLLOWS_FILE, TABLE_FULL, TABLE_NOT_FOUND]
-
+        refuses [TABLE_FOLLOWS_FILE, TABLE_FULL]
         example { "table": "table:1", "row": 0, "column": 0, "cells": [["Июнь", "11"]] };
 
         /// Вставляет пустую строку перед строкой с этим номером, с нуля.
@@ -162,8 +152,7 @@ operations! {
             table: TableRef,
             row: usize,
         }
-        refuses [TABLE_FOLLOWS_FILE, TABLE_NOT_FOUND]
-
+        refuses [TABLE_FOLLOWS_FILE]
         example { "table": "table:1", "row": 1 };
 
         /// Убирает строку с этим номером, с нуля.
@@ -171,8 +160,7 @@ operations! {
             table: TableRef,
             row: usize,
         }
-        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE, TABLE_NOT_FOUND]
-
+        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE]
         example { "table": "table:1", "row": 1 };
 
         /// Добавляет колонку.
@@ -180,8 +168,7 @@ operations! {
             table: TableRef,
             name: String,
         }
-        refuses [TABLE_FOLLOWS_FILE, TABLE_NOT_FOUND]
-
+        refuses [TABLE_FOLLOWS_FILE]
         example { "table": "table:1", "name": "Рост" };
 
         /// Переименовывает колонку с этим номером, с нуля.
@@ -190,8 +177,7 @@ operations! {
             column: usize,
             name: String,
         }
-        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE, TABLE_NOT_FOUND]
-
+        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE]
         example { "table": "table:1", "column": 1, "name": "Выручка" };
 
         /// Убирает колонку с этим номером, с нуля.
@@ -199,8 +185,7 @@ operations! {
             table: TableRef,
             column: usize,
         }
-        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE, TABLE_NOT_FOUND]
-
+        refuses [TABLE_CELL_NOT_FOUND, TABLE_FOLLOWS_FILE]
         example { "table": "table:1", "column": 1 };
 
         /// Заводит формат кадра: тот же монтаж для другой площадки.
@@ -208,7 +193,6 @@ operations! {
             size: FrameSize,
             name: String,
         }
-        refuses [FRAME_SIZE_ZERO]
         creates [Format]
         example { "size": { "width": 1080, "height": 1350 }, "name": "Лента" };
 
@@ -217,14 +201,12 @@ operations! {
             format: FormatRef,
             name: String,
         }
-        refuses [FORMAT_NOT_FOUND]
         example { "format": "format:format-1", "name": "Истории" };
 
         /// Убирает формат вместе с тем, как в нём стояли клипы.
         "format.remove" RemoveFormat {
             format: FormatRef,
         }
-        refuses [FORMAT_NOT_FOUND]
         example { "format": "format:format-1" };
 
         /// Отмечает места у краёв, которые закроет сама площадка. `null` вместо зоны — убрать.
@@ -234,7 +216,6 @@ operations! {
             format: Option<FormatRef>,
             zone: Option<SafeZone>,
         }
-        refuses [FORMAT_NOT_FOUND]
         example { "format": "format:format-1", "zone": {
             "name": "Истории", "left": 0.05, "top": 0.14, "right": 0.05, "bottom": 0.2
         } };
@@ -245,7 +226,7 @@ operations! {
             clips: Vec<ClipRef>,
             fit: FrameFit,
         }
-        refuses [CLIP_NOT_FOUND, FORMAT_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "format": "format:format-1", "clips": ["clip:1"], "fit": "whole" };
 
         /// Клипы снова стоят там, где их поставила программа.
@@ -256,7 +237,7 @@ operations! {
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             parts: Vec<PlacePart>,
         }
-        refuses [CLIP_NOT_FOUND, FORMAT_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "format": "format:format-1", "clips": ["clip:1"], "parts": ["position"] };
     }
 }

@@ -118,8 +118,10 @@ mirror! {
         /// 0 — части движутся строго по одной, 100 — все вместе.
         overlap: Percent,
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         easing: Easing,
         #[serde(default = "usual_draw", skip_serializing_if = "is_usual_draw")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         draw: DrawStyle,
     }
 }
@@ -171,9 +173,11 @@ pub struct Ear {
     pub fade: Length,
     /// Насколько движение отстаёт от звука. Отрицательное — опережает.
     #[serde(default = "no_shift", skip_serializing_if = "is_no_shift")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub delay: Shift,
     /// На сколько каждая следующая буква, слово или строка отвечает позже предыдущей.
     #[serde(default = "zero::<Length>", skip_serializing_if = "is_zero")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub spread: Length,
 }
 
@@ -250,6 +254,7 @@ pub struct Cycle {
     /// Время одного повтора.
     pub period: Length,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub edges: Edges,
     /// Чем движение слушает звук. Не названо — повторяется само.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,6 +311,7 @@ mirror! {
         /// По часовой стрелке.
         turn: DegreesPerSecond,
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         edges: Edges,
     }
 }

@@ -1,4 +1,5 @@
 //! Язык правок и чтений проекта.
+mod blame;
 mod commands;
 mod fault;
 pub mod language;
@@ -18,7 +19,9 @@ pub use commands::{
     TimelineOperation, TitleOperation,
 };
 pub use fault::Fault;
-pub use language::{Aim, Probe, availability, capabilities, hide_content, probe, rights_of};
+pub use language::{
+    Aim, Probe, availability, capabilities, hide_content, probe, refusals_of, rights_of,
+};
 pub use names::Names;
 pub use package::{Performed, Stage, perform, record};
 pub use reads::{Answer, Query, Shelf, answer};

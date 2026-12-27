@@ -1,14 +1,15 @@
 //! Имена и входы чтений. Ответы собирает соседний модуль.
 use super::{
-    ClipKind, ClipRow, EffectDescription, EffectView, FrameFormatView, GraphicView, KnobFamily,
-    KnobView, LookView, MarkerView, MaskView, MediaView, ObjectView, OutsideKnobNow, ProjectView,
-    TableRow, TableView, TrackView, TrackedObjectView, TransitionView,
+    BoundsView, ClipKind, ClipRow, EffectDescription, EffectView, FragmentRecord, FrameFormatView,
+    GraphicView, KnobFamily, KnobView, LookView, MarkerView, MaskView, MediaView, ObjectView,
+    OutsideKnobNow, ProjectView, TableRow, TableView, TemplateRecord, TrackView, TrackedObjectView,
+    TransitionView,
 };
 use crate::{
     reasons,
     wire::{
         effects::{EffectCode, LutTable},
-        ids::{ClipRef, CompoundRef, EffectRef, ObjectRef, TableRef, TrackRef},
+        ids::{ClipRef, CompoundRef, ObjectRef, TableRef, TrackRef},
         time::Moment,
         tracking::PathPoint,
     },
@@ -117,6 +118,30 @@ queries! {
     refuses [CLIP_NOT_FOUND]
     example { "clip": "clip:1", "at": "1s" };
 
+    /// Что у клипов видно в этот момент: у каждого в его точках и у всех вместе в кадре.
+    "clip.bounds" ClipBounds {
+        clips: Vec<ClipRef>,
+        at: Moment,
+    } -> One<BoundsView>
+    refuses [CLIP_NOT_FOUND]
+    example { "clips": ["clip:5", "clip:6"], "at": "1s" };
+
+    /// Записывает клипы куском монтажа. Вставить его можно и после того, как самих клипов не стало: вырезают этим
+    /// чтением, `clip.delete` и `clip.paste`.
+    "clip.fragment" ClipFragment {
+        clips: Vec<ClipRef>,
+    } -> One<FragmentRecord>
+    refuses [CLIPBOARD_EMPTY, CLIP_NOT_FOUND]
+    example { "clips": ["clip:5"] };
+
+    /// Записывает графику клипа шаблоном: его примет `template.accept` этого или другого проекта.
+    "template.get" Template {
+        /// Клип, который эту графику показывает.
+        clip: ClipRef,
+    } -> One<TemplateRecord>
+    refuses [CLIP_NOT_COMPOUND, CLIP_NOT_FOUND]
+    example { "clip": "clip:9" };
+
     /// Ручки, которые графика показывает снаружи, и чем они заняты в этой копии.
     "clip.outside" ClipOutside {
         clip: ClipRef,
@@ -132,11 +157,12 @@ queries! {
     refuses [CLIP_NOT_FOUND, TRACK_NOT_FOUND, MEDIA_NOT_FOUND]
     example { "owner": "clip:1" };
 
-    /// Код эффекта: описание и шейдеры.
+    /// Код эффекта или перехода: описание и шейдеры.
     "effect.code" EffectCode {
-        effect: EffectRef,
+        /// Правка клипа, дорожки или файла либо переход.
+        effect: ObjectId,
     } -> One<EffectCode>
-    refuses [EFFECT_NOT_FOUND, EFFECT_UNSUPPORTED]
+    refuses [EFFECT_HAS_NO_CODE, EFFECT_NOT_FOUND, TRANSITION_NOT_FOUND]
     example { "effect": "effect:1" };
 
     /// Числа таблицы цвета по её отпечатку.
@@ -198,7 +224,8 @@ queries! {
     refuses [TRACKED_OBJECT_NOT_FOUND]
     example { "object": "tracked_object:1" };
 
-    /// Ручки, которые бывают у клипов и масок, по семействам: пределы, единицы, варианты.
+    /// Ручки, которые бывают у клипов и масок, по семействам: пределы, единицы, варианты и то, с чего они начинают в
+    /// этом проекте. Промежутки первых копий подбирают по самому клипу: какими они вышли, отвечает `clip.knobs`.
     "knob.list" Knobs {} -> Pages<KnobFamily>
     example {};
 

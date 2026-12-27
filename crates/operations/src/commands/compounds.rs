@@ -1,6 +1,7 @@
 //! Графика: содержимое, виды, ручки снаружи, шаблоны и диаграммы.
-use super::operations;
+use super::{operations, template_example};
 use crate::wire::{
+    Inner,
     amounts::FramePoint,
     charts::ChartSpec,
     clips::LinkPolicy,
@@ -19,13 +20,13 @@ operations! {
         "graphic.fold" Fold {
             clips: Vec<ClipRef>,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
-            /// Середина того, что видно: вокруг неё графика вертится и растёт. Не названа — середина кадра.
+            /// Середина того, что видно: вокруг неё графика вертится и растёт. Не названа — программа найдёт её сама.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             center: Option<FramePoint>,
         }
-        refuses [CLIP_NOT_FOUND, LAYER_NOTHING_BENEATH, LOOKS_DIFFER, TRACK_LOCKED]
-
+        refuses [LAYER_NOTHING_BENEATH, LOOKS_DIFFER, TRACK_LOCKED]
         creates [Compound, Clip, Track]
         example { "clips": ["clip:5", "clip:6"] };
 
@@ -33,10 +34,10 @@ operations! {
         "graphic.break_apart" BreakApart {
             clips: Vec<ClipRef>,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_COMPOUND, CLIP_NOT_FOUND, COMPOUND_RETIMED, TRACK_LOCKED]
-
+        refuses [CLIP_NOT_COMPOUND, COMPOUND_RETIMED, TRACK_LOCKED]
         creates [Clip, Track]
         example { "clips": ["clip:9"] };
 
@@ -44,7 +45,7 @@ operations! {
         "graphic.make_independent" MakeIndependent {
             clip: ClipRef,
         }
-        refuses [CLIP_NOT_COMPOUND, CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [CLIP_NOT_COMPOUND, TRACK_LOCKED]
         creates [Compound]
         example { "clip": "clip:9" };
 
@@ -53,7 +54,7 @@ operations! {
             graphic: CompoundRef,
             name: String,
         }
-        refuses [COMPOUND_NAME_EMPTY, COMPOUND_NOT_FOUND]
+        refuses [COMPOUND_NAME_EMPTY]
         example { "graphic": "compound:1", "name": "Плашка" };
 
         /// Заводит в библиотеке графику из файла.
@@ -61,7 +62,7 @@ operations! {
             drawing: Box<Drawing>,
             length: Length,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_UNKNOWN, KNOB_VALUE_WRONG, TIME_OUT_OF_RANGE]
+        refuses [RANGE_EMPTY]
         creates [Compound]
         example { "length": "5s", "drawing": {
             "name": "Логотип",
@@ -71,7 +72,12 @@ operations! {
             },
             "parts": [{
                 "name": "круг", "place": { "x": 0.0, "y": 0.0 },
-                "shape": { "kind": "ellipse", "values": { "width": 200.0, "height": 200.0 } }
+                "outlines": [{ "tracks": [{ "is_closed": true, "knots": [
+                    { "at": [0.0, -100.0], "before": [-55.0, 0.0], "after": [55.0, 0.0] },
+                    { "at": [100.0, 0.0], "before": [0.0, -55.0], "after": [0.0, 55.0] },
+                    { "at": [0.0, 100.0], "before": [55.0, 0.0], "after": [-55.0, 0.0] },
+                    { "at": [-100.0, 0.0], "before": [0.0, 55.0], "after": [0.0, -55.0] }
+                ] }] }]
             }]
         } };
 
@@ -80,7 +86,6 @@ operations! {
             graphic: CompoundRef,
             drawing: Box<Drawing>,
         }
-        refuses [COMPOUND_NOT_FOUND, KNOB_UNKNOWN, KNOB_VALUE_WRONG]
         creates [Clip]
         example { "graphic": "compound:2", "drawing": {
             "name": "Логотип",
@@ -90,7 +95,12 @@ operations! {
             },
             "parts": [{
                 "name": "круг", "place": { "x": 30.0, "y": 0.0 },
-                "shape": { "kind": "ellipse", "values": { "width": 260.0, "height": 200.0 } }
+                "outlines": [{ "tracks": [{ "is_closed": true, "knots": [
+                    { "at": [0.0, -100.0], "before": [-71.5, 0.0], "after": [71.5, 0.0] },
+                    { "at": [130.0, 0.0], "before": [0.0, -55.0], "after": [0.0, 55.0] },
+                    { "at": [0.0, 100.0], "before": [71.5, 0.0], "after": [-71.5, 0.0] },
+                    { "at": [-130.0, 0.0], "before": [0.0, 55.0], "after": [0.0, -55.0] }
+                ] }] }]
             }]
         } };
 
@@ -99,7 +109,6 @@ operations! {
             graphic: CompoundRef,
             is_followed: bool,
         }
-        refuses [COMPOUND_NOT_FOUND]
         example { "graphic": "compound:2", "is_followed": false };
 
         /// Заводит в библиотеке диаграмму по таблице.
@@ -108,7 +117,7 @@ operations! {
             chart: Box<ChartSpec>,
             length: Length,
         }
-        refuses [CHART_NO_NUMBERS, COMPOUND_NOT_FOUND, TABLE_NOT_FOUND]
+        refuses [CHART_NO_NUMBERS, RANGE_EMPTY]
         creates [Compound]
         example { "name": "Продажи", "length": "5s", "chart": {
             "kind": "columns", "table": "table:1", "names": "Месяц", "values": "Продажи", "most": 10,
@@ -121,7 +130,6 @@ operations! {
             graphic: CompoundRef,
             chart: Box<ChartSpec>,
         }
-        refuses [COMPOUND_NOT_FOUND]
         creates [Clip]
         example { "graphic": "compound:3", "chart": {
             "kind": "bars", "table": "table:1", "names": "Месяц", "values": "Продажи", "most": 10,
@@ -134,7 +142,6 @@ operations! {
             graphic: CompoundRef,
             ends: Option<EndLengths>,
         }
-        refuses [COMPOUND_NOT_FOUND]
         example { "graphic": "compound:1", "ends": { "entrance": "0.5s", "exit": "0.5s" } };
 
         /// Ставит графику из шаблона, обновляет её до нового издания или меняет графику в клипе.
@@ -142,11 +149,10 @@ operations! {
             template: Template,
             delivery: Delivery,
         }
-        refuses [CLIP_NOT_COMPOUND, RECORD_BROKEN, RECORD_TOO_NEW, TIME_NEGATIVE]
-
+        refuses [CLIP_NOT_COMPOUND, TIME_NEGATIVE]
         creates [Compound, Clip, Track, Media]
         example {
-            "template": { "parcel": { "file": {} }, "mark": { "key": "00000000000000b1", "edition": "0000000000000001" } },
+            "template": { "parcel": { "file": template_example::record() }, "mark": { "key": "00000000000000b1", "edition": "0000000000000001" } },
             "delivery": { "place": { "at": "0s" } }
         };
 
@@ -155,15 +161,13 @@ operations! {
             graphic: CompoundRef,
             mark: TemplateMark,
         }
-        refuses [COMPOUND_NOT_FOUND]
         example { "graphic": "compound:1", "mark": { "key": "00000000000000b1", "edition": "0000000000000001" } };
 
         /// Убирает из проекта графику, которая нигде не стоит.
         "graphic.remove" Remove {
             graphic: CompoundRef,
         }
-        refuses [COMPOUND_IN_USE, COMPOUND_IS_OPEN, COMPOUND_NOT_FOUND]
-
+        refuses [COMPOUND_IN_USE, COMPOUND_IS_OPEN]
         example { "graphic": "compound:3" };
 
         /// Заводит новый вид графики, пока такой же, как `like`.
@@ -173,7 +177,6 @@ operations! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             like: Option<Key>,
         }
-        refuses [COMPOUND_NOT_FOUND]
         creates [Look]
         example { "graphic": "compound:1" };
 
@@ -182,22 +185,20 @@ operations! {
             look: LookRef,
             name: String,
         }
-        refuses [COMPOUND_NOT_FOUND]
         example { "look": "look:1/look-2", "name": "Ночь" };
 
         /// Клипы в этом виде снова такие же, как в первом.
         "look.forget" ForgetLook {
             look: LookRef,
-            clips: Vec<ClipRef>,
+            /// Клипы внутри графики.
+            clips: Inner<Vec<ClipRef>>,
         }
-        refuses [CLIP_NOT_FOUND, COMPOUND_NOT_FOUND]
         example { "look": "look:1/look-2", "clips": ["clip:19"] };
 
         /// Убирает вид. Копии, которые его показывали, возвращаются к первому.
         "look.remove" RemoveLook {
             look: LookRef,
         }
-        refuses [COMPOUND_NOT_FOUND, LOOK_NOT_FOUND]
         example { "look": "look:1/look-2" };
 
         /// Меняет постоянные цвета графики снаружи: имя «paint-ffffff» — цвет, каким он лежит
@@ -206,14 +207,14 @@ operations! {
             clip: ClipRef,
             colors: KnobValues,
         }
-        refuses [CLIP_NOT_FOUND, COMPOUND_NOT_FOUND, KNOB_UNKNOWN, KNOB_VALUE_WRONG, TRACK_LOCKED]
+        refuses [COMPOUND_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:9", "colors": { "paint-ffffff": { "color": [1.0, 0.5, 0.0, 1.0] } } };
 
         /// Возвращает графике цвета, с которыми её сделали, и снимает с них ключи.
         "graphic.reset_paint" ResetPaint {
             clip: ClipRef,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_NOT_ANIMATED, TRACK_LOCKED]
+        refuses [KNOB_NOT_ANIMATED, TRACK_LOCKED]
         example { "clip": "clip:9" };
 
         /// Выносит ручку содержимого наружу: у каждой копии графики будет своё значение.
@@ -221,7 +222,7 @@ operations! {
             graphic: CompoundRef,
             socket: Socket,
         }
-        refuses [CLIP_NOT_FOUND, COMPOUND_NOT_FOUND, KNOB_UNKNOWN]
+        refuses [OUTSIDE_KNOB_NOT_FOUND]
         example { "graphic": "compound:1", "socket": { "clip": "clip:19", "what": { "knob": "rotation" } } };
 
         /// Убирает ручку из списка. Значения копий ждут, пока её не вынесут снова.
@@ -229,7 +230,7 @@ operations! {
             graphic: CompoundRef,
             knob: Key,
         }
-        refuses [COMPOUND_NOT_FOUND, OUTSIDE_KNOB_NOT_FOUND]
+        refuses [OUTSIDE_KNOB_NOT_FOUND]
         example { "graphic": "compound:1", "knob": "outside-1" };
 
         /// Переименовывает вынесенную ручку. Пустое имя возвращает подобранное.
@@ -238,7 +239,7 @@ operations! {
             knob: Key,
             name: String,
         }
-        refuses [COMPOUND_NOT_FOUND, OUTSIDE_KNOB_NOT_FOUND]
+        refuses [OUTSIDE_KNOB_NOT_FOUND]
         example { "graphic": "compound:1", "knob": "outside-1", "name": "Имя гостя" };
 
         /// Переставляет вынесенную ручку.
@@ -248,7 +249,7 @@ operations! {
             /// Перед какой по счёту видимой ручкой, с нуля. Дальше последней — в конец.
             before: usize,
         }
-        refuses [COMPOUND_NOT_FOUND, OUTSIDE_KNOB_NOT_FOUND]
+        refuses [OUTSIDE_KNOB_NOT_FOUND]
         example { "graphic": "compound:1", "knob": "outside-1", "before": 5 };
 
         /// Ставит этой копии графики значения вынесенных ручек.
@@ -256,7 +257,7 @@ operations! {
             clip: ClipRef,
             values: OutsideValues,
         }
-        refuses [CLIP_NOT_COMPOUND, CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [CLIP_NOT_COMPOUND, OUTSIDE_KNOB_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:9", "values": { "outside-1": { "words": "Анна" } } };
 
         /// Возвращает вынесенной ручке значение самой графики.
@@ -264,14 +265,14 @@ operations! {
             clip: ClipRef,
             knob: Key,
         }
-        refuses [CLIP_NOT_COMPOUND, CLIP_NOT_FOUND, OUTSIDE_KNOB_NOT_FOUND, TRACK_LOCKED]
+        refuses [CLIP_NOT_COMPOUND, OUTSIDE_KNOB_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:9", "knob": "outside-1" };
 
         /// Возвращает все вынесенные ручки копии.
         "outside.reset_all" ResetAllOutside {
             clip: ClipRef,
         }
-        refuses [CLIP_NOT_COMPOUND, CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [CLIP_NOT_COMPOUND, TRACK_LOCKED]
         example { "clip": "clip:9" };
 
         /// Наполняет графику первой строкой таблицы, а за ней кладёт по копии на каждую следующую.
@@ -280,9 +281,10 @@ operations! {
             /// Значения вынесенных ручек, по набору на копию.
             rows: Vec<OutsideValues>,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_COMPOUND, CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [CLIP_NOT_COMPOUND, OUTSIDE_KNOB_NOT_FOUND, TRACK_LOCKED]
         creates [Clip]
         example { "clip": "clip:9", "rows": [
             { "outside-1": { "words": "Анна" } }, { "outside-1": { "words": "Борис" } }

@@ -27,10 +27,10 @@ operations! {
             way: SourceEdit,
             at: Moment,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [COMPOUND_INTO_ITSELF, MEDIA_NOT_FOUND, TRACK_LOCKED]
-
+        refuses [COMPOUND_INTO_ITSELF, TIME_OUT_OF_RANGE, TRACK_LOCKED]
         creates [Clip, Track, LinkGroup]
         example { "material": { "media": "media:1" }, "way": "append", "at": "0s" };
 
@@ -38,7 +38,7 @@ operations! {
         "clip.connect" Connect {
             new: NewClip,
         }
-        refuses [RANGE_EMPTY, TIME_NEGATIVE]
+        refuses [CLIP_SOURCE_BEFORE_START, MEDIA_HAS_NO_STREAM, MEDIA_TOO_SHORT]
         creates [Clip, Track]
         example { "new": {
             "content": { "text": { "text": "Привет" } },
@@ -51,8 +51,8 @@ operations! {
             place: ClipPlace,
         }
         refuses [
-            CLIP_SOURCE_BEFORE_START, MEDIA_HAS_NO_STREAM, MEDIA_NOT_FOUND, MEDIA_TOO_SHORT, RANGE_EMPTY,
-            SPOT_TAKEN, TIME_NEGATIVE, TRACK_LOCKED, TRACK_NOT_FOUND, TRACK_WRONG_KIND,
+            CLIP_SOURCE_BEFORE_START, LAYER_ON_MAIN_TRACK, MEDIA_HAS_NO_STREAM, MEDIA_TOO_SHORT, SPOT_TAKEN,
+            TRACK_LOCKED, TRACK_WRONG_KIND,
         ]
         creates [Clip, Track, LinkGroup]
         example {
@@ -73,8 +73,8 @@ operations! {
             older: Vec<ClipRef>,
         }
         refuses [
-            CLIP_SOURCE_BEFORE_START, MEDIA_HAS_NO_LENGTH, MEDIA_HAS_NO_STREAMS, MEDIA_NAME_EMPTY,
-            MEDIA_PATH_EMPTY, MEDIA_TOO_SHORT, RANGE_EMPTY, TIME_NEGATIVE,
+            CLIP_SOURCE_BEFORE_START, MEDIA_FRAME_WITHOUT_PICTURE, MEDIA_HAS_NO_LENGTH, MEDIA_HAS_NO_STREAM,
+            MEDIA_HAS_NO_STREAMS, MEDIA_NAME_EMPTY, MEDIA_PATH_EMPTY, MEDIA_TOO_SHORT,
         ]
         creates [Media, Clip, Track]
         example {
@@ -88,9 +88,10 @@ operations! {
             /// Новое начало самого раннего клипа куска.
             at: Moment,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, CLIPBOARD_EMPTY, TIME_NEGATIVE, TRACK_LOCKED]
+        refuses [TIME_NEGATIVE, TRACK_LOCKED]
         creates [Clip, Track, Transition, LinkGroup]
         example { "fragment": { "copy_of": ["clip:5"] }, "at": "20s" };
 
@@ -98,11 +99,13 @@ operations! {
         "clip.delete" Delete {
             clips: Vec<ClipRef>,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             gap: GapPolicy,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clips": ["clip:2"], "gap": "close" };
 
         /// Разрезает клипы в одной точке. Связанные половины остаются парами.
@@ -110,9 +113,10 @@ operations! {
             clips: Vec<ClipRef>,
             at: Moment,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_SPLIT_OUTSIDE, TRACK_LOCKED]
+        refuses [CLIP_SPLIT_OUTSIDE, TRACK_LOCKED]
         creates [Clip, LinkGroup]
         example { "clips": ["clip:1"], "at": "2s" };
 
@@ -123,11 +127,13 @@ operations! {
             edge: ClipEdge,
             at: Moment,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             gap: GapPolicy,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_SPLIT_OUTSIDE, TRACK_LOCKED]
+        refuses [CLIP_SPLIT_OUTSIDE, CLIP_TRIM_OUTSIDE, TRACK_LOCKED]
         example { "clips": ["clip:3"], "edge": "end", "at": "10s" };
 
         /// Двигает край клипа.
@@ -137,7 +143,7 @@ operations! {
             /// Новое место края.
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_TRIM_OUTSIDE, TIME_NEGATIVE, TRACK_LOCKED]
+        refuses [CLIP_TRIM_OUTSIDE, TIME_NEGATIVE, TRACK_LOCKED]
         example { "clip": "clip:5", "edge": "end", "at": "4s" };
 
         /// Переносит клип на другую дорожку или в другое время.
@@ -147,7 +153,7 @@ operations! {
             /// Новое начало клипа.
             start: Moment,
         }
-        refuses [CLIP_NOT_FOUND, TIME_NEGATIVE, TRACK_LOCKED, TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TIME_NEGATIVE, TRACK_LOCKED, TRACK_WRONG_KIND]
         example { "clip": "clip:5", "to": "track:3", "start": "1s" };
 
         /// Ставит клипы на новую дорожку.
@@ -156,7 +162,7 @@ operations! {
             place: NewTrackPlace,
             clips: Vec<ClipStart>,
         }
-        refuses [CLIP_NOT_FOUND, TIME_NEGATIVE, TRACK_LOCKED, TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TIME_NEGATIVE, TRACK_LOCKED, TRACK_WRONG_KIND]
         creates [Track]
         example {
             "kind": "text",
@@ -172,9 +178,10 @@ operations! {
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             keep: Vec<ClipRef>,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [RANGE_EMPTY, TIME_NEGATIVE, TRACK_LOCKED, TRACK_NOT_FOUND]
+        refuses [TRACK_LOCKED]
         example { "track": "track:3", "range": { "start": "0s", "end": "1s" } };
 
         /// Смыкает пустое место дорожки, в котором лежит точка.
@@ -182,9 +189,10 @@ operations! {
             track: TrackRef,
             at: Moment,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [GAP_NOT_HERE, TRACK_LOCKED, TRACK_NOT_FOUND]
+        refuses [GAP_NOT_HERE, TRACK_LOCKED]
         example { "track": "track:1", "at": "13s" };
 
         /// Вырезает отрезки времени на всех незапертых дорожках.
@@ -192,12 +200,13 @@ operations! {
             /// По порядку; друг на друга не заходят.
             ranges: Vec<Span>,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             gap: GapPolicy,
             /// Дорожки, которые правка не трогает: музыка под вырезанной речью.
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             spared: Vec<TrackRef>,
         }
-        refuses [RANGE_EMPTY, RANGE_NOTHING_TO_CUT, RANGES_OUT_OF_ORDER, TIME_NEGATIVE]
+        refuses [RANGE_NOTHING_TO_CUT, RANGES_OUT_OF_ORDER]
         creates [Clip, LinkGroup]
         example { "ranges": [{ "start": "9s", "end": "10s" }], "gap": "close" };
 
@@ -208,7 +217,7 @@ operations! {
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             spared: Vec<TrackRef>,
         }
-        refuses [CLIP_NOT_FOUND, CUT_NOT_HERE, TRACK_LOCKED]
+        refuses [CUT_NOT_HERE, TRACK_LOCKED]
         creates [Clip, LinkGroup]
         example { "places": [{ "before": "clip:2", "from": "0s", "to": "0.5s" }] };
 
@@ -218,7 +227,6 @@ operations! {
             by: Step,
         }
         refuses [CLIP_NO_ROOM_TO_TRIM, CLIPS_NOT_ADJACENT, CLIP_NOTHING_TO_SLIP, TRACK_LOCKED]
-
         example { "trim": { "what": { "roll": { "left": "clip:2", "right": "clip:3" } } }, "by": "0.2s" };
 
         /// Вставляет стоп-кадр картинки и раздвигает монтаж на его длину.
@@ -227,9 +235,10 @@ operations! {
             at: Moment,
             duration: Length,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             links: LinkPolicy,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_SPLIT_OUTSIDE, EFFECT_UNSUPPORTED, TIME_OUT_OF_RANGE, TRACK_LOCKED]
+        refuses [CLIP_SPLIT_OUTSIDE, EFFECT_UNSUPPORTED, RANGE_EMPTY, TRACK_LOCKED]
         creates [Clip, LinkGroup]
         example { "clip": "clip:3", "at": "10s", "duration": "2s" };
 
@@ -237,7 +246,7 @@ operations! {
         "clip.link" Link {
             clips: Vec<ClipRef>,
         }
-        refuses [CLIP_NOT_FOUND, LINK_NEEDS_TWO, LINK_SAME_TRACK, TRACK_LOCKED]
+        refuses [LINK_NEEDS_TWO, LINK_SAME_TRACK, TRACK_LOCKED]
         creates [LinkGroup]
         example { "clips": ["clip:5", "clip:6"] };
 
@@ -245,7 +254,7 @@ operations! {
         "clip.unlink" Unlink {
             clips: Vec<ClipRef>,
         }
-        refuses [CLIP_NOT_FOUND, TRACK_LOCKED]
+        refuses [TRACK_LOCKED]
         example { "clips": ["clip:1"] };
 
         /// Показывает или прячет дорожку.
@@ -253,7 +262,6 @@ operations! {
             track: TrackRef,
             visible: bool,
         }
-        refuses [TRACK_NOT_FOUND]
         example { "track": "track:2", "visible": false };
 
         /// Запирает дорожку от правок или отпирает.
@@ -261,7 +269,6 @@ operations! {
             track: TrackRef,
             locked: bool,
         }
-        refuses [TRACK_NOT_FOUND]
         example { "track": "track:2", "locked": true };
 
         /// Выключает или включает звук дорожки.
@@ -269,7 +276,6 @@ operations! {
             track: TrackRef,
             muted: bool,
         }
-        refuses [TRACK_NOT_FOUND]
         example { "track": "track:4", "muted": true };
 
         /// Отмечает дорожку для сольного прослушивания: пока такие отметки есть, слышно только их.
@@ -277,7 +283,7 @@ operations! {
             track: TrackRef,
             solo: bool,
         }
-        refuses [TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TRACK_WRONG_KIND]
         example { "track": "track:4", "solo": true };
 
         /// Громкость звуковой дорожки.
@@ -285,7 +291,7 @@ operations! {
             track: TrackRef,
             volume: Decibels,
         }
-        refuses [TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TRACK_WRONG_KIND]
         example { "track": "track:4", "volume": -6.0 };
 
         /// Баланс звуковой дорожки между левым и правым.
@@ -293,7 +299,7 @@ operations! {
             track: TrackRef,
             balance: Balance,
         }
-        refuses [TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TRACK_WRONG_KIND]
         example { "track": "track:4", "balance": -20.0 };
 
         /// Говорит, чем занята звуковая дорожка: речью, музыкой, звуками.
@@ -301,7 +307,7 @@ operations! {
             track: TrackRef,
             role: TrackRole,
         }
-        refuses [TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TRACK_WRONG_KIND]
         example { "track": "track:4", "role": "music" };
 
         /// Насколько дорожка уступает речи.
@@ -309,7 +315,7 @@ operations! {
             track: TrackRef,
             ducking: Ducking,
         }
-        refuses [TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TRACK_WRONG_KIND]
         example { "track": "track:4", "ducking": 12.0 };
 
         /// Кладёт эффект на всю звуковую дорожку.
@@ -317,8 +323,7 @@ operations! {
             track: TrackRef,
             kind: Effect,
         }
-        refuses [EFFECT_UNKNOWN, EFFECT_UNSUPPORTED, LUT_BROKEN, LUT_UNKNOWN, TRACK_NOT_FOUND, TRACK_WRONG_KIND]
-
+        refuses [EFFECT_UNSUPPORTED, TRACK_WRONG_KIND]
         creates [Effect]
         example { "track": "track:4", "kind": { "named": { "name": "compressor" } } };
 
@@ -328,7 +333,7 @@ operations! {
             effect: EffectRef,
             enabled: bool,
         }
-        refuses [EFFECT_NOT_FOUND, TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TRACK_WRONG_KIND]
         example { "track": "track:4", "effect": "effect:4", "enabled": false };
 
         /// Ставит эффекту дорожки все ручки сразу.
@@ -337,11 +342,7 @@ operations! {
             effect: EffectRef,
             kind: Effect,
         }
-        refuses [
-            EFFECT_NOT_FOUND, EFFECT_UNKNOWN, EFFECT_UNSUPPORTED, KNOB_UNKNOWN, KNOB_VALUE_WRONG, LUT_BROKEN,
-            LUT_UNKNOWN, TRACK_NOT_FOUND, TRACK_WRONG_KIND,
-        ]
-
+        refuses [EFFECT_UNSUPPORTED, TRACK_WRONG_KIND]
         example { "track": "track:4", "effect": "effect:4", "kind": {
             "named": { "name": "compressor", "values": { "threshold": -30.0 } }
         } };
@@ -351,7 +352,7 @@ operations! {
             track: TrackRef,
             effect: EffectRef,
         }
-        refuses [EFFECT_NOT_FOUND, TRACK_NOT_FOUND, TRACK_WRONG_KIND]
+        refuses [TRACK_WRONG_KIND]
         example { "track": "track:4", "effect": "effect:4" };
 
         /// Ставит переход на склейку двух клипов или на край одного.
@@ -361,10 +362,9 @@ operations! {
             kind: Effect,
         }
         refuses [
-            CLIP_NOT_FOUND, EFFECT_UNKNOWN, LUT_BROKEN, LUT_UNKNOWN, TRACK_LOCKED, TRANSITION_JOINT_WRONG,
-            TRANSITION_KIND_WRONG, TRANSITION_NO_MATERIAL, TRANSITION_PLACE_TAKEN,
+            TRACK_LOCKED, TRANSITION_JOINT_WRONG, TRANSITION_KIND_WRONG, TRANSITION_NO_MATERIAL,
+            TRANSITION_PLACE_TAKEN,
         ]
-
         creates [Transition, Motion]
         example {
             "joint": { "cut": { "outgoing": "clip:2", "incoming": "clip:3" } },
@@ -377,8 +377,7 @@ operations! {
             transition: TransitionRef,
             kind: Effect,
         }
-        refuses [EFFECT_UNKNOWN, LUT_BROKEN, LUT_UNKNOWN, TRACK_LOCKED, TRANSITION_KIND_WRONG, TRANSITION_NOT_FOUND]
-
+        refuses [TRACK_LOCKED, TRANSITION_KIND_WRONG]
         example { "transition": "transition:1", "kind": { "named": { "name": "wipe" } } };
 
         /// Меняет длину перехода.
@@ -386,14 +385,13 @@ operations! {
             transition: TransitionRef,
             duration: Length,
         }
-        refuses [TRACK_LOCKED, TRANSITION_NO_MATERIAL, TRANSITION_NOT_FOUND]
+        refuses [TRACK_LOCKED, TRANSITION_NO_MATERIAL]
         example { "transition": "transition:1", "duration": "0.4s" };
 
         /// Снимает переход.
         "transition.remove" RemoveTransition {
             transition: TransitionRef,
         }
-        refuses [TRANSITION_NOT_FOUND]
         example { "transition": "transition:1" };
 
         /// Ставит маркер на линейку.
@@ -409,14 +407,13 @@ operations! {
             marker: MarkerRef,
             at: Moment,
         }
-        refuses [MARKER_NOT_FOUND, TIME_NEGATIVE]
+        refuses [MARKER_FRAME_TAKEN, TIME_NEGATIVE]
         example { "marker": "marker:1", "at": "4s" };
 
         /// Удаляет маркер.
         "marker.delete" DeleteMarker {
             marker: MarkerRef,
         }
-        refuses [MARKER_NOT_FOUND]
         example { "marker": "marker:1" };
 
         /// Подписывает маркер. Пустое имя стирает подпись.
@@ -424,7 +421,7 @@ operations! {
             marker: MarkerRef,
             name: String,
         }
-        refuses [MARKER_NAME_TOO_LONG, MARKER_NOT_FOUND]
+        refuses [MARKER_NAME_TOO_LONG]
         example { "marker": "marker:1", "name": "Припев" };
     }
 }

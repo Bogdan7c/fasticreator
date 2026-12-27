@@ -22,6 +22,7 @@ use document::model::{
     time::Time,
 };
 use property::{Id, KnobValue as ModelValue};
+use protocol::RefusalCode;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -31,6 +32,7 @@ use std::borrow::Cow;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 #[schemars(extend("x-knob" = true))]
+#[schemars(extend("x-refusals" = ["knob.unknown"]))]
 pub enum KnobRef {
     Own(KnobName),
     Effect { effect: EffectRef, knob: Key },
@@ -195,6 +197,7 @@ pub enum EasingShape {
         bounce: f32,
         /// Какая часть хода досталась отрезку: у целой пружины — от нуля до единицы.
         #[serde(default = "whole", skip_serializing_if = "is_whole")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         part: [f32; 2],
     },
 }
@@ -281,6 +284,7 @@ pub struct Repeat {
     pub way: RepeatWay,
     /// Ключи раньше этого времени играются один раз.
     #[serde(default = "zero::<ClipMoment>", skip_serializing_if = "is_zero")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub from: ClipMoment,
 }
 
@@ -311,6 +315,7 @@ pub struct KeyOf<V> {
     pub value: V,
     /// Ход к следующему ключу.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub easing: Easing,
 }
 
@@ -323,6 +328,7 @@ pub type PathKey = KeyOf<PathStop>;
 pub struct PathStop {
     pub place: FramePoint,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub bend: StopBend,
 }
 
@@ -350,11 +356,14 @@ impl Wire for PathStop {
         Ok(match self.bend {
             StopBend::Smooth => PathPoint::new(place, Bend::Smooth),
             StopBend::Corner => PathPoint::new(place, Bend::Corner),
-            StopBend::Free { arriving, leaving } => PathPoint::free(
-                place,
-                field!(around, arriving, "arriving"),
-                field!(around, leaving, "leaving"),
-            ),
+            StopBend::Free { arriving, leaving } => {
+                let inside = |fault: Fault, side| fault.inside(side).inside("free").inside("bend");
+                let arriving = arriving.read(around);
+                let arriving = arriving.map_err(|fault| inside(fault, "arriving"))?;
+                let leaving = leaving.read(around);
+                let leaving = leaving.map_err(|fault| inside(fault, "leaving"))?;
+                PathPoint::free(place, arriving, leaving)
+            }
         })
     }
 
@@ -379,8 +388,18 @@ impl<V: Wire> Wire for KeyOf<V> {
     type Model = Keyframe<V::Model>;
 
     fn read(self, around: &Around<'_>) -> Result<Self::Model, Fault> {
+        let at: Time = field!(around, self.at, "at");
+        if at.is_negative() {
+            return Err(crate::refusals::before_start().inside("at"));
+        }
+        if let Some(length) = around.key_limit().filter(|length| at > *length) {
+            let late = Fault::with_code(RefusalCode::OutOfRange, reasons::KEY_OUTSIDE_CLIP);
+            return Err(late
+                .with("clip_length", Length::write(&length).0)
+                .inside("at"));
+        }
         Ok(Keyframe {
-            at: field!(around, self.at, "at"),
+            at,
             value: field!(around, self.value, "value"),
             easing: field!(around, self.easing, "easing"),
         })
@@ -396,7 +415,9 @@ impl<V: Wire> Wire for KeyOf<V> {
 }
 
 /// Дорожка ключей вместе с повтором.
+/// `place` — поле, в котором лежат ключи.
 pub(super) fn track_of<V>(
+    place: &str,
     keys: Vec<KeyOf<V>>,
     repeat: Option<Repeat>,
     around: &Around<'_>,
@@ -405,10 +426,11 @@ where
     V: Wire,
     V::Model: document::model::keyframe::KeyValue,
 {
-    let keys = field!(around, keys, "keys");
+    let inside = |fault: Fault| fault.inside(place);
+    let keys = keys.read(around).map_err(inside)?;
     let repeat = field!(around, repeat, "repeat");
     let track = KeyframeTrack::from_keys(keys);
-    let track = track.map_err(crate::refusals::fault_of_keyframe)?;
+    let track = track.map_err(|error| inside(crate::refusals::fault_of_keyframe(error)))?;
     Ok(track.repeating(repeat))
 }
 

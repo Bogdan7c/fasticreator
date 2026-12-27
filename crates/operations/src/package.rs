@@ -1,10 +1,11 @@
 //! Пакет команд: разбор по одной и исполнение над копией документа.
 use crate::{
+    blame::{Scene, about_subject, references},
     commands::Operation,
     fault::Fault,
     names::Names,
     reasons,
-    refusals::{Scene, absent_in, fault_of_command, fault_of_place, references},
+    refusals::{fault_of_command, fault_of_place},
     report::{consequences_of, created_by, touched_name},
     wire::Around,
 };
@@ -66,8 +67,9 @@ pub fn perform(stage: Stage<'_>, commands: &[Command]) -> Result<Performed, Refu
         consequences: Vec::new(),
     };
     let mut names = Names::default();
+    let mut earlier = None;
     for (index, command) in commands.iter().enumerate() {
-        let done = perform_one(stage, command, &mut names, &mut performed);
+        let done = perform_one(stage, command, &mut names, &mut earlier, &mut performed);
         done.map_err(|fault| {
             let mut refusal = Refusal::from(fault);
             refusal.command = Some(index);
@@ -95,6 +97,8 @@ fn perform_one(
     stage: Stage<'_>,
     command: &Command,
     names: &mut Names,
+    // Документ до предыдущей команды.
+    earlier: &mut Option<Project>,
     performed: &mut Performed,
 ) -> Result<(), Fault> {
     let label = command.created_as.as_deref();
@@ -103,11 +107,11 @@ fn perform_one(
     }
     let seen = performed.document.seen_from(stage.place, stage.knowledge());
     let seen = seen.map_err(fault_of_place)?;
-    let around = Around {
-        project: &seen,
-        names,
-    };
-    let edit = Operation::parse(&command.op, &command.input)?.read(&around)?;
+    let around = Around::new(&seen, names, stage.knowledge());
+    let around = around.after_change_of(earlier.as_ref().unwrap_or(&performed.document));
+    let edit = Operation::parse(&command.op, &command.input);
+    let edit = edit.and_then(|operation| operation.read(&around));
+    let edit = edit.map_err(|fault| about_subject(fault, &command.input))?;
     // Поле виноватого ищут во входе с настоящими номерами: в присланном на месте номера могла быть ссылка.
     let (_, input) = Operation::write(&edit).print();
     let before = performed.document.clone();
@@ -119,22 +123,14 @@ fn perform_one(
     );
     let change = change.map_err(|error| {
         let scene = Scene {
+            command: &edit,
             input: &input,
             project: &seen,
         };
-        let fault = fault_of_command(&error, scene);
-        // «Клип не графика» про клип, которого нет, — ответ не о том.
-        let is_precise = fault.reason().ends_with(".not_found");
-        let absent = absent_in(&input, &seen).filter(|_| !is_precise);
-        absent.unwrap_or(fault)
+        fault_of_command(&error, scene)
     })?;
     let after = &performed.document;
     let difference = after.touched_since(&before);
-    if difference.is_empty()
-        && let Some(absent) = absent_in(&input, &seen)
-    {
-        return Err(absent);
-    }
     let named: BTreeSet<_> = references(&input)
         .into_iter()
         .map(|(_, object)| object)
@@ -144,6 +140,7 @@ fn perform_one(
     names.remember(label, created_by(&difference, &before, after, &change));
     performed.commands.push(edit);
     performed.changes.push(change);
+    *earlier = Some(before);
     Ok(())
 }
 

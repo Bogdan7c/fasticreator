@@ -9,18 +9,20 @@ use super::{
     mirror,
     motions::MotionKind,
     pace::read_speed,
-    physics::{Particles, Physics},
+    particles::Particles,
+    physics::Physics,
     shapes::Shape,
     text::TextDesign,
     time::{Length, Moment, SourceMoment, Span, is_zero, zero},
 };
-use crate::fault::Fault;
+use crate::{fault::Fault, refusals::fault_of_clip};
 use document::model::{
     ids::ClipId,
     media::MediaKind,
+    physics::{Physics as ModelPhysics, PhysicsRole},
     project::{
-        ClipContent, ClipSpec, ClipSpecParts, CutPlace as ModelCut, NewRow as ModelRow, Speed,
-        TakePlace as ModelTake,
+        ClipContent, ClipOpError, ClipSpec, ClipSpecParts, CutPlace as ModelCut,
+        NewRow as ModelRow, Speed, TakePlace as ModelTake,
     },
     time::{Time, TimeRange},
 };
@@ -135,6 +137,7 @@ pub enum Content {
     Group {
         /// Спрятаны ли на таймлайне дорожки её клипов.
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         is_folded: bool,
     },
 }
@@ -142,6 +145,7 @@ pub enum Content {
 /// Новый клип. Имя, скорость и вид можно не называть.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["motion.rejected", "physics.rejected", "speed.wrong"]))]
 pub struct NewClip {
     pub content: Content,
     /// Место на таймлайне.
@@ -151,9 +155,11 @@ pub struct NewClip {
     pub name: Option<String>,
     /// С какого места материала клип начинается.
     #[serde(default = "zero::<SourceMoment>", skip_serializing_if = "is_zero")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub source_start: SourceMoment,
     /// Во сколько раз быстрее обычного.
     #[serde(default = "normal_speed", skip_serializing_if = "is_normal_speed")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub speed: Ratio,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motions: Vec<MotionKind>,
@@ -173,9 +179,19 @@ fn is_normal_speed(speed: &Ratio) -> bool {
     *speed == normal_speed()
 }
 
-/// Имя клипа, которое дал бы редактор.
-fn usual_name(content: &ClipContent, around: &Around<'_>) -> String {
+/// Имя клипа, которое дал бы редактор. Силу и вещество зовут по роли: «Wind», «Sand».
+fn usual_name(
+    content: &ClipContent,
+    physics: Option<&ModelPhysics>,
+    around: &Around<'_>,
+) -> String {
     let project = around.project;
+    let role = match physics.map(ModelPhysics::role) {
+        Some(PhysicsRole::Force(force)) => Some(force.label()),
+        Some(PhysicsRole::Joint(joint)) => Some(joint.label()),
+        Some(PhysicsRole::Matter(matter)) => Some(matter.label()),
+        _ => None,
+    };
     match content {
         ClipContent::Media(media) => project
             .media_source(*media)
@@ -190,8 +206,8 @@ fn usual_name(content: &ClipContent, around: &Around<'_>) -> String {
         ClipContent::Compound(compound) => project
             .compound(*compound)
             .map_or_else(String::new, |entry| entry.name().to_owned()),
-        ClipContent::Matter => "Matter".to_owned(),
-        ClipContent::Force => "Force".to_owned(),
+        ClipContent::Matter => role.unwrap_or("Matter").to_owned(),
+        ClipContent::Force => role.unwrap_or("Force").to_owned(),
         ClipContent::Adjustment => "Adjustment".to_owned(),
         ClipContent::Group { .. } => "Group".to_owned(),
     }
@@ -202,6 +218,8 @@ impl Wire for NewClip {
 
     fn read(self, around: &Around<'_>) -> Result<ClipSpec, Fault> {
         let timeline: TimeRange = field!(around, self.timeline, "timeline");
+        // Ключи нового клипа обязаны лежать внутри него: с ключом за краем проект записался бы и не открылся.
+        let around = &around.with_keys_within(timeline.duration());
         let mut text_design = None;
         let mut own_stream = MediaKind::Video;
         let read_content = |content: Content| -> Result<ClipContent, Fault> {
@@ -240,8 +258,10 @@ impl Wire for NewClip {
         }
         let speed = read_speed(self.speed, around).map_err(|fault| fault.inside("speed"))?;
         let style = field!(around, self.look, "look");
-        Ok(ClipSpecParts {
-            name: self.name.unwrap_or_else(|| usual_name(&content, around)),
+        let physics: Option<Box<ModelPhysics>> = field!(around, self.physics, "physics");
+        let name = self.name;
+        let spec: ClipSpec = ClipSpecParts {
+            name: name.unwrap_or_else(|| usual_name(&content, physics.as_deref(), around)),
             content,
             text: text_design,
             stream: own_stream,
@@ -250,9 +270,16 @@ impl Wire for NewClip {
             speed,
             motions: field!(around, self.motions, "motions"),
             style: style.map(Box::new),
-            physics: field!(around, self.physics, "physics"),
+            physics,
         }
-        .into())
+        .into();
+        match spec.unfit() {
+            Some(error @ ClipOpError::PhysicsRejected) => {
+                Err(fault_of_clip(error).inside("physics"))
+            }
+            Some(error) => Err(fault_of_clip(error).inside("motions")),
+            None => Ok(spec),
+        }
     }
 
     fn write(model: &ClipSpec) -> Self {

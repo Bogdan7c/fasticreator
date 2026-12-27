@@ -1,6 +1,7 @@
 //! Маски, отслеженные предметы и привязки к ним.
 use super::operations;
 use crate::wire::{
+    Suggested,
     amounts::Area,
     ids::{ClipRef, MaskRef, ObjectRef},
     is_default,
@@ -18,7 +19,7 @@ operations! {
             owner: MaskOwner,
             mask: MaskTemplate,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_UNKNOWN, MASK_NEEDS_PICTURE, TRACK_LOCKED]
+        refuses [MASK_NEEDS_PICTURE, MASK_SHAPE_WRONG, TRACK_LOCKED]
         creates [Mask]
         example { "clip": "clip:1", "owner": "clip", "mask": { "shape": "ellipse", "values": { "feather": 20.0 } } };
 
@@ -27,7 +28,7 @@ operations! {
             clip: ClipRef,
             mask: MaskRef,
         }
-        refuses [CLIP_NOT_FOUND, MASK_NEEDS_PICTURE, MASK_NOT_FOUND, TRACK_LOCKED]
+        refuses [MASK_NEEDS_PICTURE, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:1" };
 
         /// Меняет выключатели маски: включена ли она, складывается или вычитается, к чему приклеена.
@@ -38,7 +39,7 @@ operations! {
             /// При смене привязки маска остаётся там, где её видят в этот момент.
             seen_at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, MASK_NEEDS_PICTURE, MASK_NOT_FOUND, TRACK_LOCKED]
+        refuses [MASK_NEEDS_PICTURE, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:1", "settings": { "inverted": true }, "seen_at": "1s" };
 
         /// Ставит названные ручки маски.
@@ -47,7 +48,7 @@ operations! {
             mask: MaskRef,
             values: MaskValues,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_UNKNOWN, MASK_NEEDS_PICTURE, MASK_NOT_FOUND, TRACK_LOCKED]
+        refuses [MASK_NEEDS_PICTURE, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:1", "values": { "feather": 40.0 } };
 
         /// Меняет форму контура с тем же числом точек.
@@ -59,7 +60,7 @@ operations! {
             key: Option<ClipMoment>,
             contour: Contour,
         }
-        refuses [CLIP_NOT_FOUND, KNOB_NOT_ANIMATED, MASK_NEEDS_PICTURE, MASK_NOT_FOUND, TRACK_LOCKED]
+        refuses [KEY_OUTSIDE_CLIP, KNOB_NOT_ANIMATED, MASK_NEEDS_PICTURE, TIME_NEGATIVE, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:1", "contour": [
             { "at": { "x": -120.0, "y": -80.0 } }, { "at": { "x": 120.0, "y": -80.0 } }, { "at": { "x": 0.0, "y": 90.0 } }
         ] };
@@ -70,8 +71,7 @@ operations! {
             mask: MaskRef,
             edit: ContourEdit,
         }
-        refuses [CLIP_NOT_FOUND, MASK_NEEDS_PICTURE, MASK_NOT_FOUND, MASK_SHAPE_WRONG, TRACK_LOCKED]
-
+        refuses [MASK_NEEDS_PICTURE, MASK_SHAPE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:1", "edit": { "insert": { "side": 0, "share": 0.5 } } };
 
         /// Маска едет за предметом. `null` — стоит сама.
@@ -82,11 +82,7 @@ operations! {
             /// Отпущенная маска остаётся там, где её видят в этот момент.
             seen_at: Moment,
         }
-        refuses [
-            CLIP_NOT_FOUND, MASK_NEEDS_PICTURE, MASK_NOT_FOUND, MASK_SHAPE_WRONG, TRACK_LOCKED,
-            TRACKED_OBJECT_NOT_FOUND,
-        ]
-
+        refuses [MASK_NEEDS_PICTURE, MASK_SHAPE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:1", "seen_at": "1s", "follow": {
             "object": "tracked_object:1",
             "home": { "place": { "x": 0.0, "y": 0.0 }, "scale": 1.0, "rotation": 0.0 },
@@ -102,7 +98,7 @@ operations! {
             mask: MaskRef,
             object: MaskObject,
         }
-        refuses [CLIP_NOT_FOUND, MASK_NEEDS_PICTURE, MASK_NOT_FOUND, MASK_SHAPE_WRONG, TRACK_LOCKED]
+        refuses [MASK_NEEDS_PICTURE, MASK_SHAPE_WRONG, TRACK_LOCKED]
         example { "clip": "clip:1", "mask": "mask:2", "object": {
             "shown_at": "1s", "clues": [{ "at": [0.5, 0.4], "side": "object" }], "edge": "hair"
         } };
@@ -118,9 +114,10 @@ operations! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             lay: Option<Area>,
             #[serde(default, skip_serializing_if = "is_default")]
+            #[schemars(skip_serializing_if = "crate::wire::always_named")]
             when_hidden: WhenHidden,
         }
-        refuses [CLIP_NOT_FOUND, FOLLOW_REJECTED, MEDIA_NOT_FOUND]
+        refuses [FOLLOW_REJECTED, TRACK_WRONG_KIND]
         creates [TrackedObject]
         example { "at": "1s", "attach": { "clip": "clip:5" }, "object": {
             "name": "Машина", "source": "media:1", "drawn_at": "1s",
@@ -139,12 +136,13 @@ operations! {
         "tracking.lay" Lay {
             clip: ClipRef,
             laying: Laying,
-            /// Рамка клипа в его точках.
-            area: Area,
+            /// Рамка клипа в его точках. Не названа — программа снимет её сама.
+            #[serde(default, skip_serializing_if = "Suggested::is_unnamed")]
+            area: Suggested<Area>,
             /// Момент, в который предмет виден.
             at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, FOLLOW_REJECTED, TRACK_LOCKED]
+        refuses [FOLLOW_REJECTED, TRACK_LOCKED]
         example {
             "clip": "clip:18", "laying": "fill", "at": "1s",
             "area": { "center": { "x": 0.0, "y": 0.0 }, "size": { "x": 300.0, "y": 100.0 } }
@@ -158,7 +156,6 @@ operations! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             checked: Option<SourceMoment>,
         }
-        refuses [TRACKED_OBJECT_NOT_FOUND]
         example { "object": "tracked_object:1", "checked": "1s", "path": [{
             "from": "1s",
             "pose": { "place": { "x": 0.01, "y": 0.0 }, "scale": 1.0, "rotation": 0.0 },
@@ -173,7 +170,6 @@ operations! {
             object: ObjectRef,
             edit: FitEdit,
         }
-        refuses [TRACKED_OBJECT_NOT_FOUND]
         example { "object": "tracked_object:1", "edit": { "put": { "at": "1s", "corners": [
             { "x": -0.1, "y": -0.04 }, { "x": 0.1, "y": -0.05 }, { "x": 0.1, "y": 0.05 }, { "x": -0.1, "y": 0.05 }
         ] } } };
@@ -183,14 +179,12 @@ operations! {
             object: ObjectRef,
             name: String,
         }
-        refuses [TRACKED_OBJECT_NOT_FOUND]
         example { "object": "tracked_object:1", "name": "Машина" };
 
         /// Убирает предмет. Привязанное остаётся там, где стоит по своим ручкам.
         "tracking.remove" RemoveObject {
             object: ObjectRef,
         }
-        refuses [TRACKED_OBJECT_NOT_FOUND]
         example { "object": "tracked_object:1" };
 
         /// Клип едет за предметом. `null` — стоит сам.
@@ -200,7 +194,7 @@ operations! {
             /// Отпущенный клип остаётся там, где его видят в этот момент.
             seen_at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, FOLLOW_REJECTED, TRACK_LOCKED, TRACKED_OBJECT_NOT_FOUND]
+        refuses [FOLLOW_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:5", "seen_at": "1s", "follow": {
             "object": "tracked_object:1",
             "home": { "place": { "x": 0.0, "y": 0.0 }, "scale": 1.0, "rotation": 0.0 },
@@ -218,7 +212,7 @@ operations! {
             /// Отпущенный конец остаётся там, где его видят в этот момент.
             seen_at: Moment,
         }
-        refuses [CLIP_NOT_FOUND, CLIP_NOT_SHAPE, FOLLOW_REJECTED, TRACK_LOCKED, TRACKED_OBJECT_NOT_FOUND]
+        refuses [CLIP_NOT_SHAPE, FOLLOW_REJECTED, TRACK_LOCKED]
         example { "clip": "clip:7", "end": "finish", "seen_at": "1s", "follow": {
             "object": "tracked_object:1",
             "home": { "place": { "x": 0.0, "y": 0.0 }, "scale": 1.0, "rotation": 0.0 },

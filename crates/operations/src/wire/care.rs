@@ -187,6 +187,7 @@ pub struct Steadiness {
     /// Самое большое приближение, которое поправка вправе сделать.
     pub most_zoom: Percent,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub edges: EdgeCover,
 }
 

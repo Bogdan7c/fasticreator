@@ -1,22 +1,22 @@
 //! Фигуры: вид, ручки, контуры рисунка и клипы, которых фигура касается.
 use super::{
     Around, Wire,
-    amounts::FramePoint,
+    amounts::{ClipPoints, FramePoint},
     field,
     ids::ClipRef,
     is_default,
     knobs::{KnobValues, check_values},
     mirror,
-    physics::KnobTracks,
     tracking::Follow,
+    tracks::KnobTracks,
 };
-use crate::fault::Fault;
+use crate::{fault::Fault, reasons};
 use document::model::{
     drawing::{
         Drawing as ModelDrawing, DrawingFile as ModelFile, DrawnPart as ModelPart,
         Origin as ModelOrigin,
     },
-    shape::{Shape as ModelShape, ShapeKind as ModelKind},
+    shape::{Shape as ModelShape, ShapeKind as ModelKind, ShapeKnob},
 };
 use figures::{Knot, Outlines as ModelOutlines, Piece as ModelPiece, Rule, Track};
 use schemars::JsonSchema;
@@ -43,14 +43,13 @@ mirror! {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OutlineKnot {
-    pub at: [f64; 2],
+    pub at: [ClipPoints<f64>; 2],
     #[serde(default, skip_serializing_if = "is_default")]
-    pub before: [f64; 2],
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
+    pub before: [ClipPoints<f64>; 2],
     #[serde(default, skip_serializing_if = "is_default")]
-    pub after: [f64; 2],
-    /// Перо подняли: к этой точке линию от прошлой не ведут.
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub lifts: bool,
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
+    pub after: [ClipPoints<f64>; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -58,6 +57,7 @@ pub struct OutlineKnot {
 pub struct OutlineTrack {
     pub knots: Vec<OutlineKnot>,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub is_closed: bool,
 }
 
@@ -68,6 +68,7 @@ pub struct OutlinePiece {
     pub tracks: Vec<OutlineTrack>,
     /// Дырка через раз, а не по направлению обхода.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub even_odd: bool,
 }
 
@@ -76,56 +77,85 @@ pub struct OutlinePiece {
 #[serde(transparent)]
 pub struct Outlines(pub Vec<OutlinePiece>);
 
-impl Wire for Outlines {
-    type Model = ModelOutlines;
+impl Wire for OutlineKnot {
+    type Model = Knot;
 
-    fn read(self, _: &Around<'_>) -> Result<ModelOutlines, Fault> {
-        let knot = |knot: OutlineKnot| Knot {
-            at: knot.at,
-            before: knot.before,
-            after: knot.after,
-            lifts: knot.lifts,
-        };
-        let track = |track: OutlineTrack| Track {
-            knots: track.knots.into_iter().map(knot).collect(),
-            is_closed: track.is_closed,
-        };
-        let pieces = self.0.into_iter().map(|piece| ModelPiece {
-            tracks: piece.tracks.into_iter().map(track).collect(),
-            rule: if piece.even_odd {
+    fn read(self, around: &Around<'_>) -> Result<Knot, Fault> {
+        Ok(Knot {
+            at: field!(around, self.at, "at"),
+            before: field!(around, self.before, "before"),
+            after: field!(around, self.after, "after"),
+            // Поднимают перо только буквы, а у рисунка каждый контур — свой список точек.
+            lifts: false,
+        })
+    }
+
+    fn write(model: &Knot) -> Self {
+        let Knot {
+            at,
+            before,
+            after,
+            lifts: _,
+        } = model;
+        Self {
+            at: Wire::write(at),
+            before: Wire::write(before),
+            after: Wire::write(after),
+        }
+    }
+}
+
+impl Wire for OutlineTrack {
+    type Model = Track;
+
+    fn read(self, around: &Around<'_>) -> Result<Track, Fault> {
+        let knots: Vec<Knot> = field!(around, self.knots, "knots");
+        Ok(Track {
+            knots: knots.into(),
+            is_closed: self.is_closed,
+        })
+    }
+
+    fn write(model: &Track) -> Self {
+        Self {
+            knots: Wire::write(&model.knots.to_vec()),
+            is_closed: model.is_closed,
+        }
+    }
+}
+
+impl Wire for OutlinePiece {
+    type Model = ModelPiece;
+
+    fn read(self, around: &Around<'_>) -> Result<ModelPiece, Fault> {
+        Ok(ModelPiece {
+            tracks: field!(around, self.tracks, "tracks"),
+            rule: if self.even_odd {
                 Rule::EvenOdd
             } else {
                 Rule::Winding
             },
-        });
-        let outlines = ModelOutlines::restored(pieces.collect());
+        })
+    }
+
+    fn write(model: &ModelPiece) -> Self {
+        Self {
+            tracks: Wire::write(&model.tracks),
+            even_odd: model.rule == Rule::EvenOdd,
+        }
+    }
+}
+
+impl Wire for Outlines {
+    type Model = ModelOutlines;
+
+    fn read(self, around: &Around<'_>) -> Result<ModelOutlines, Fault> {
+        let outlines = ModelOutlines::restored(self.0.read(around)?);
         outlines.ok_or_else(|| Fault::unreadable("outlines"))
     }
 
     fn write(model: &ModelOutlines) -> Self {
-        let knot = |knot: &Knot| {
-            let Knot {
-                at,
-                before,
-                after,
-                lifts,
-            } = *knot;
-            OutlineKnot {
-                at,
-                before,
-                after,
-                lifts,
-            }
-        };
-        let track = |track: &Track| OutlineTrack {
-            knots: track.knots.iter().map(knot).collect(),
-            is_closed: track.is_closed,
-        };
-        let pieces = model.pieces().iter().map(|piece| OutlinePiece {
-            tracks: piece.tracks.iter().map(track).collect(),
-            even_odd: piece.rule == Rule::EvenOdd,
-        });
-        Self(pieces.collect())
+        Self(Wire::write(&model.pieces().to_vec()))
     }
 }
 
@@ -146,19 +176,22 @@ mirror! {
 pub struct Shape {
     pub kind: ShapeKind,
     #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub values: KnobValues,
     #[serde(default, skip_serializing_if = "KnobTracks::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub animation: KnobTracks,
-    /// Контуры есть только у рисунка из файла.
+    /// Контуры есть только у рисунка из файла: у фигуры другого вида это отказ.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outlines: Option<Outlines>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Какой деталь пришла из файла. Помнит это сама графика рисунка, новой фигуре её не дают.
+    #[serde(skip_serializing_if = "Option::is_none", skip_deserializing)]
     pub origin: Option<Origin>,
-    /// Предметы, за которыми едут начало и конец линии.
-    #[serde(default, skip_serializing_if = "is_untied")]
+    /// Предметы, за которыми едут начало и конец линии: их ставит `tracking.hold_line_end`.
+    #[serde(skip_serializing_if = "is_untied", skip_deserializing)]
     pub ties: [Option<Follow>; 2],
-    /// Титры, которые фигура облегает; разрезанный титр — всеми своими кусками.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Титры, которые фигура облегает; разрезанный титр — всеми своими кусками. Их называет `plate.wrap`.
+    #[serde(skip_serializing_if = "Vec::is_empty", skip_deserializing)]
     pub wraps: Vec<Vec<ClipRef>>,
 }
 
@@ -166,35 +199,44 @@ fn is_untied(ties: &[Option<Follow>; 2]) -> bool {
     ties.iter().all(Option::is_none)
 }
 
+/// Значения ручек фигуры: названные поверх заводских. Размер и подобное у новой фигуры — по кадру, как если бы её
+/// взяли из окна.
+fn values_for(
+    kind: ModelKind,
+    values: KnobValues,
+    around: &Around<'_>,
+) -> Result<effect_catalog::KnobValues, Fault> {
+    let own = field!(around, values, "values");
+    // Фигура помнит и ручки вида, которым была раньше.
+    let described = |id| {
+        let others = ModelKind::ALL.into_iter().chain([ModelKind::Drawing]);
+        let mut knobs = [kind].into_iter().chain(others);
+        knobs.find_map(|kind| kind.knob(id))
+    };
+    check_values(&own, described)?;
+    let usual = ModelShape::fitting(kind, around.project.settings().frame_size());
+    let mut values = usual.values().clone();
+    values.extend(own);
+    Ok(values)
+}
+
 impl Wire for Shape {
     type Model = ModelShape;
 
     fn read(self, around: &Around<'_>) -> Result<ModelShape, Fault> {
         let kind = self.kind.read(around)?;
-        // Размер и подобное у новой фигуры — по кадру, как если бы её взяли из окна.
-        let usual = ModelShape::fitting(kind, around.project.settings().frame_size());
-        let mut values = usual.values().clone();
-        let own = field!(around, self.values, "values");
-        // Фигура помнит и ручки вида, которым была раньше.
-        let described = |id| {
-            let others = ModelKind::ALL.into_iter().chain([ModelKind::Drawing]);
-            let mut knobs = [kind].into_iter().chain(others);
-            knobs.find_map(|kind| kind.knob(id))
-        };
-        check_values(&own, described)?;
-        values.extend(own);
+        let values = values_for(kind, self.values, around)?;
         let animation = field!(around, self.animation, "animation");
-        let shape = ModelShape::restored(kind, values, animation)
-            .with_ties(field!(around, self.ties, "ties"))
-            .with_wraps(field!(around, self.wraps, "wraps"));
-        let shape = match field!(around, self.outlines, "outlines") {
-            Some(outlines) => shape.with_outlines(outlines),
+        let shape = ModelShape::restored(kind, values, animation);
+        match field!(around, self.outlines, "outlines") {
+            Some(outlines) if kind == ModelKind::Drawing => Ok(shape.with_outlines(outlines)),
+            // Файл хранит контуры только у рисунка: у другой фигуры они молча пропали бы.
+            Some(_) => Err(Fault::new(reasons::FIELD_NOT_HERE).inside("outlines")),
             None if kind == ModelKind::Drawing => {
-                return Err(Fault::new(crate::reasons::FIELD_MISSING).inside("outlines"));
+                Err(Fault::new(reasons::FIELD_MISSING).inside("outlines"))
             }
-            None => shape,
-        };
-        Ok(shape.with_origin(field!(around, self.origin, "origin")))
+            None => Ok(shape),
+        }
     }
 
     fn write(model: &ModelShape) -> Self {
@@ -214,14 +256,55 @@ impl Wire for Shape {
     }
 }
 
-mirror! {
-    /// Деталь прочитанного рисунка.
-    struct DrawnPart = ModelPart {
-        /// Имя из файла, единственное в рисунке.
-        name: String,
-        shape: Shape,
-        /// Место середины от середины кадра.
-        place: FramePoint,
+/// Деталь прочитанного рисунка: готовые контуры и то, чем файл их красит.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrawnPart {
+    /// Имя из файла, единственное в рисунке.
+    pub name: String,
+    pub outlines: Outlines,
+    /// Ручки фигуры вида `drawing`.
+    #[serde(default, skip_serializing_if = "KnobValues::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
+    pub values: KnobValues,
+    /// Место середины от середины кадра.
+    pub place: FramePoint,
+}
+
+impl Wire for DrawnPart {
+    type Model = ModelPart;
+
+    fn read(self, around: &Around<'_>) -> Result<ModelPart, Fault> {
+        let shape = ModelShape::traced(field!(around, self.outlines, "outlines"));
+        let own = field!(around, self.values, "values");
+        check_values(&own, |id| ModelKind::Drawing.knob(id))?;
+        let mut values = shape.values().clone();
+        values.extend(own);
+        let outlines = shape.outlines().cloned();
+        let mut shape = ModelShape::restored(ModelKind::Drawing, values, Default::default());
+        if let Some(outlines) = outlines {
+            shape = shape.with_outlines(outlines);
+        }
+        Ok(ModelPart {
+            name: self.name,
+            shape,
+            place: field!(around, self.place, "place"),
+        })
+    }
+
+    /// Чтение файла даёт детали одного вида, без ключей и привязок.
+    fn write(model: &ModelPart) -> Self {
+        let ModelPart { name, shape, place } = model;
+        let no_outlines = || Outlines(Vec::new());
+        // Вид у детали всегда один и тот же: говорить о нём незачем.
+        let mut values = shape.values().clone();
+        values.remove(&ShapeKnob::Form.id());
+        Self {
+            name: name.clone(),
+            outlines: shape.outlines().map_or_else(no_outlines, Outlines::write),
+            values: KnobValues::write(&values),
+            place: Wire::write(place),
+        }
     }
 }
 

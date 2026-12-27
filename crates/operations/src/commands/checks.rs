@@ -1,27 +1,81 @@
 //! То, чего окно прислать не может, а клиент со стороны — может: чужая ручка, ячейка за краем таблицы, отрезки вперемешку.
 //!
 //! Документ на такое либо молчит, либо отвечает не о том: для окна разницы нет. Правил самих правок здесь нет.
-use crate::{fault::Fault, reasons, wire::knobs::check_values};
+use crate::{
+    fault::Fault,
+    reasons,
+    refusals::{before_start, empty_range},
+    wire::knobs::check_values,
+};
 use document::{
-    editor::{CopiesEdit, EditorCommand as Command, ParticlesEdit, PhysicsEdit, PinEdit},
+    editor::{
+        CompoundEdit, CopiesEdit, EditorCommand as Command, ParticlesEdit, PhysicsEdit, PinEdit,
+    },
     model::{
+        clip_style::StyleEdit,
+        drawing::Drawing,
         ids::ClipId,
-        keyframe::KeyframeParameter,
+        keyframe::{ClipKeyframes, KeyframeParameter, StyleParameter},
+        mask::MaskVector,
+        outside::OutsideValue,
         physics::{PhysicsKnob, PhysicsRole},
-        project::{CellEdit, Clip, Project, TableEdit},
+        project::{CaptionEdit, CellEdit, Clip, OutsideEdit, PathEdit, Project, TableEdit},
         repaint::Repaint,
         shape::ShapeEdit,
-        time::TimeRange,
+        time::{Time, TimeRange},
     },
 };
 use effect_catalog::KnobValues;
-use property::KnobValue;
+use property::{Id, KnobKind, KnobValue};
 use protocol::RefusalCode;
 use sheets::Sheet;
 
 pub(super) fn check(command: &Command, project: &Project) -> Result<(), Fault> {
     match command {
         Command::RemoveRanges { ranges, .. } => check_order(ranges),
+        Command::FreezeFrame { duration, .. } => check_length(*duration, "duration"),
+        Command::Compound(CompoundEdit::AddChart { length, .. }) => check_length(*length, "length"),
+        Command::Compound(CompoundEdit::AddDrawing { length, drawing }) => {
+            check_length(*length, "length")?;
+            check_parts(drawing)
+        }
+        Command::Compound(CompoundEdit::UpdateDrawing { drawing, .. }) => check_parts(drawing),
+        Command::EditOutside { clip, edit } => {
+            let put = match edit {
+                OutsideEdit::Put(values) => values.as_slice(),
+                OutsideEdit::Reset(_) | OutsideEdit::ResetAll => &[],
+            };
+            let checked = check_outside(project.clip(*clip), put);
+            checked.map_err(|fault| fault.inside("values"))
+        }
+        Command::PlaceRows { clip, rows, .. } => {
+            let clip = project.clip(*clip);
+            let mut rows = rows.iter().enumerate();
+            rows.try_for_each(|(index, row)| {
+                let checked = check_outside(clip, row);
+                checked.map_err(|fault| fault.at_item(index).inside("rows"))
+            })
+        }
+        Command::EditClipStyle { clip, edits } => {
+            let mut edits = edits.iter().rev();
+            let is_apart = edits.find_map(|edit| match edit {
+                StyleEdit::SeparateAxes(is_apart) => Some(*is_apart),
+                _ => None,
+            });
+            is_apart.map_or(Ok(()), |is_apart| check_axes(project.clip(*clip), is_apart))
+        }
+        Command::SetClipStyle { clip, style } => {
+            check_axes(project.clip(*clip), style.separate_axes)
+        }
+        Command::EditPhysics {
+            edit: PhysicsEdit::TurnIntoKeys { from, .. },
+            ..
+        } if *from < Time::ZERO => Err(before_start().inside("from")),
+        Command::EditCaptions { edits } => check_samples(edits, project),
+        Command::EditClipPath {
+            clip,
+            edit: PathEdit::Shift { by },
+        } => check_shift(project.clip(*clip), *by),
         Command::EditTable(TableEdit::Cells { table, edit }) => {
             let table = project.tables().get(*table);
             table.map_or(Ok(()), |table| check_cell(table.sheet(), edit))
@@ -39,6 +93,106 @@ fn check_order(ranges: &[TimeRange]) -> Result<(), Fault> {
         }
         None => Ok(()),
     }
+}
+
+/// Движения образца получают все субтитры: у клипа другого вида они бывают такие, каких титр не умеет.
+fn check_samples(edits: &[CaptionEdit], project: &Project) -> Result<(), Fault> {
+    let is_wrong = |edit: &CaptionEdit| match edit {
+        CaptionEdit::Motion { sample, .. } => {
+            let sample = project.clip(*sample);
+            sample.is_some_and(|sample| !sample.is_caption())
+        }
+        CaptionEdit::Text(_) | CaptionEdit::Style(_) => false,
+    };
+    match edits.iter().position(is_wrong) {
+        Some(index) => {
+            let wrong = Fault::with_code(RefusalCode::NotAllowedHere, reasons::CLIP_NOT_CAPTION);
+            let wrong = wrong.inside("sample").inside("motion");
+            Err(wrong.at_item(index).inside("edits"))
+        }
+        None => Ok(()),
+    }
+}
+
+/// Ключи места уже решают, живут ли его оси порознь. Наоборот файл не запомнит: разводит и сводит их вместе с ключами
+/// `clip.set_place_axes`.
+fn check_axes(clip: Option<&Clip>, is_apart: bool) -> Result<(), Fault> {
+    let is_decided = clip.map(Clip::keyframes).is_some_and(|keys| {
+        if is_apart {
+            keys.path().is_animated()
+        } else {
+            has_axis_keys(keys)
+        }
+    });
+    if is_decided {
+        let elsewhere = Fault::new(reasons::FIELD_NOT_HERE);
+        return Err(elsewhere.inside("separate_axes").inside("look"));
+    }
+    Ok(())
+}
+
+pub(super) fn has_axis_keys(keys: &ClipKeyframes) -> bool {
+    let mut axes = StyleParameter::PLACE.iter();
+    axes.any(|axis| keys.track(*axis).is_some())
+}
+
+/// Документ ответил бы, что нет графики или что момент вне таймлайна.
+fn check_length(length: Time, field: &str) -> Result<(), Fault> {
+    if length > Time::ZERO {
+        Ok(())
+    } else {
+        Err(empty_range().inside(field))
+    }
+}
+
+/// Рисунок без единой детали документ назвал бы пропавшим клипом.
+fn check_parts(drawing: &Drawing) -> Result<(), Fault> {
+    if drawing.parts.is_empty() {
+        let empty = Fault::new(reasons::VALUE_WRONG_LENGTH).with("least", 1);
+        return Err(empty.inside("parts").inside("drawing"));
+    }
+    Ok(())
+}
+
+/// Документ сказал бы, что ручки снаружи нет, но не сказал бы какой.
+fn check_outside(clip: Option<&Clip>, values: &[(Id, OutsideValue)]) -> Result<(), Fault> {
+    let Some(outside) = clip.and_then(Clip::outside) else {
+        return Ok(());
+    };
+    let is_known = |id: &Id| outside.face().iter().any(|knob| knob.id == *id);
+    let mut names = values.iter().map(|(id, _)| id);
+    match names.find(|id| !is_known(id)) {
+        Some(strange) => {
+            let absent = Fault::with_code(RefusalCode::NotFound, reasons::OUTSIDE_KNOB_NOT_FOUND);
+            Err(absent.inside(strange.as_str()))
+        }
+        None => Ok(()),
+    }
+}
+
+/// Дальше предела места путь не увести: файл прижал бы его точки к краю, и форма стала бы другой.
+fn check_shift(clip: Option<&Clip>, by: MaskVector) -> Result<(), Fault> {
+    let Some((clip, knob)) = clip.zip(KeyframeParameter::Position.knob()) else {
+        return Ok(());
+    };
+    let mut keys = clip.keyframes().path().track().keys().iter();
+    let is_kept = keys.all(|key| {
+        let moved = KnobValue::from(key.value.place().plus(by));
+        knob.accepted(&moved).as_ref() == Some(&moved)
+    });
+    if is_kept {
+        return Ok(());
+    }
+    let far = Fault::with_code(RefusalCode::OutOfRange, reasons::VALUE_OUT_OF_RANGE);
+    let limits = match knob.kind() {
+        KnobKind::Vector(vector) => Some(vector.limits()),
+        _ => None,
+    };
+    let far = match limits {
+        Some(limits) => far.with("least", limits.least).with("most", limits.most),
+        None => far,
+    };
+    Err(far.inside("by"))
 }
 
 /// Документ отказал бы так, будто таблица полна.
@@ -108,6 +262,14 @@ fn check_knobs(command: &Command, project: &Project) -> Result<(), Fault> {
             check_values(values, PhysicsKnob::described)?;
             check_role(known(clip), values)
         }
+        Command::SetClipEffectKnobs {
+            clip,
+            effect,
+            values,
+        } => match known(clip).and_then(|clip| clip.effects().instance(*effect)) {
+            Some(effect) => check_values(values, |id| effect.knob(id)),
+            None => Ok(()),
+        },
         Command::RepaintClip { colors, .. } => {
             let checked = check_values(colors, Repaint::knob);
             checked.map_err(|fault| fault.renamed("values", "colors"))

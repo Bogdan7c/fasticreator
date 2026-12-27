@@ -4,7 +4,7 @@
 //! моменты, тексты и пути. Поэтому она знает только то, что пишет в схемы сам этот крейт; что это всё, следит тест.
 use crate::wire::ids::KEY_PATTERN;
 use property::Id;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 /// Так именованные типы зовутся в самостоятельной схеме.
@@ -33,7 +33,8 @@ pub const UNDERSTOOD: &[&str] = &[
     "type",
 ];
 
-/// Слова, которые только рассказывают о значении.
+/// Слова JSON Schema, которые только рассказывают о значении. Собственные пометки языка перечислены в
+/// [`MARKS`](super::marks::MARKS).
 pub const DESCRIPTIVE: &[&str] = &[
     "contentEncoding",
     "default",
@@ -42,16 +43,6 @@ pub const DESCRIPTIVE: &[&str] = &[
     "format",
     "pattern",
     "title",
-    "x-clock",
-    "x-content",
-    "x-knob",
-    "x-knobs",
-    "x-maximum",
-    "x-minimum",
-    "x-object",
-    "x-rights",
-    "x-text-range",
-    "x-unit",
 ];
 
 /// Именованные типы одного направления: входа или ответа.
@@ -200,6 +191,53 @@ impl Types {
         whole
     }
 
+    /// Дописывает умолчания, которые генератор схем не назвал: пустое он опускает так же, как опускает его запись. Пустое
+    /// видно по самой схеме: `null` там, где он допустим, пустой список, запись без единого поля. Непустые умолчания
+    /// поля называют сами, см. [`always_named`](crate::wire::always_named).
+    pub(crate) fn name_defaults(&self, schema: &mut Value) {
+        match schema {
+            Value::Object(rules) => {
+                let required = rules.get("required").cloned().unwrap_or_default();
+                if let Some(Value::Object(fields)) = rules.get_mut("properties") {
+                    let optional = fields
+                        .iter_mut()
+                        .filter(|(name, _)| !each(&required).any(|own| own == name.as_str()));
+                    for (_, field) in optional {
+                        let empty = [Value::Null, json!([]), json!({})];
+                        let mut empty = empty.into_iter();
+                        let empty = empty.find(|empty| self.fits(field, empty));
+                        if let Some((rules, empty)) = field.as_object_mut().zip(empty) {
+                            rules.entry("default").or_insert(empty);
+                        }
+                    }
+                }
+                for (word, rule) in rules {
+                    match rule {
+                        // Здесь лежат не слова схемы, а имена полей: среди них бывает и «properties».
+                        Value::Object(fields) if word == "properties" => {
+                            let schemas = fields.values_mut();
+                            schemas.for_each(|schema| self.name_defaults(schema));
+                        }
+                        _ if word != "default" => self.name_defaults(rule),
+                        _ => {}
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| self.name_defaults(item)),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+
+    /// Обходит саму схему вместе с типами, на которые она ссылается. Каждый тип — один раз.
+    pub(crate) fn gather_marks(&self, schema: &Value, visit: &mut dyn FnMut(&Map<String, Value>)) {
+        let mut used = BTreeSet::new();
+        self.gather(schema, &mut used);
+        let own = used.iter().filter_map(|name| self.0.get(name));
+        for schema in std::iter::once(schema).chain(own) {
+            each_rules(schema, visit);
+        }
+    }
+
     fn gather(&self, schema: &Value, used: &mut BTreeSet<String>) {
         match schema {
             Value::Object(fields) => {
@@ -223,6 +261,29 @@ impl Types {
 pub(crate) enum Step {
     Inside,
     Past,
+}
+
+fn each_rules(schema: &Value, visit: &mut dyn FnMut(&Map<String, Value>)) {
+    match schema {
+        Value::Object(rules) => {
+            visit(rules);
+            rules.values().for_each(|rule| each_rules(rule, visit));
+        }
+        Value::Array(items) => items.iter().for_each(|item| each_rules(item, visit)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+/// Стирает пометку везде, где она стоит.
+pub(crate) fn forget(schema: &mut Value, mark: &str) {
+    match schema {
+        Value::Object(rules) => {
+            rules.remove(mark);
+            rules.values_mut().for_each(|rule| forget(rule, mark));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| forget(item, mark)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
 }
 
 /// Те же схемы, но типы лежат по другому адресу.

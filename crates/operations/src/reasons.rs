@@ -27,6 +27,8 @@ reasons! {
     VALUE_NOT_FINITE = "value.not_finite", "Не число или бесконечность.";
     FIELD_UNKNOWN = "field.unknown", "Такого поля у операции нет.";
     FIELD_MISSING = "field.missing", "Обязательное поле не названо.";
+    FIELD_NOT_HERE = "field.not_here", "Поле верное, но здесь ему не место: у такого вида вещей его не бывает.";
+    MEASURE_UNKNOWN = "measure.unknown", "Меру не назвали, а снять её не с чего: в этот момент у клипов ничего не видно.";
     OBJECT_UNREADABLE = "object.unreadable", "Имя объекта не разобралось.";
     OBJECT_WRONG_KIND = "object.wrong_kind", "Назван объект другого вида.";
     CREATED_UNKNOWN = "created.unknown", "Ни одна прежняя команда пакета так своё не назвала.";
@@ -48,8 +50,8 @@ reasons! {
     EFFECT_UNKNOWN = "effect.unknown", "Эффекта с таким именем нет ни у программы, ни в проекте.";
     EFFECT_CODE_BROKEN = "effect.code_broken", "Описание эффекта не разобралось.";
     EFFECT_NOT_FOUND = "effect.not_found", "Правки с таким номером у клипа нет.";
-    EFFECT_KNOB_NOT_FOUND = "effect.knob_not_found", "Такой ручки у эффекта нет, или ей не подходит это значение.";
     EFFECT_PLACE_NOT_FOUND = "effect.place_not_found", "Соседа, возле которого просили поставить правку, нет.";
+    EFFECT_HAS_NO_CODE = "effect.has_no_code", "Кода у этой правки нет: это таблица цвета или эффект, от которого осталось одно имя.";
     EFFECT_UNSUPPORTED = "effect.unsupported", "Такому клипу эта правка не подходит.";
     EFFECT_FOLDER_NOT_FOUND = "effect_folder.not_found", "Папки правок с таким номером нет.";
     LUT_UNKNOWN = "lut.unknown", "Таблицы цвета с таким отпечатком в проекте нет.";
@@ -93,6 +95,7 @@ reasons! {
     CLIP_NOTHING_TO_SLIP = "clip.nothing_to_slip", "У клипа нет материала, который можно сдвинуть.";
     CLIP_NO_ROOM_TO_TRIM = "clip.no_room_to_trim", "Кончился материал или место.";
     CLIP_NOT_TEXT = "clip.not_text", "Клип — не титр.";
+    CLIP_NOT_CAPTION = "clip.not_caption", "Клип — не субтитр из речи.";
     CLIP_NOT_SHAPE = "clip.not_shape", "Клип — не фигура.";
     CLIP_NOT_GROUP = "clip.not_group", "Клип — не группа.";
     CLIP_NOT_COMPOUND = "clip.not_compound", "Клип — не графика.";

@@ -1,6 +1,6 @@
 //! Отслеженные предметы, их путь и привязки к ним.
 use super::{
-    Around, Wire,
+    Around, Suggested, Wire,
     amounts::{Degrees, Percent, Plain, Point, SharePoint},
     field,
     ids::{ClipRef, MaskRef, MediaRef, ObjectRef},
@@ -10,12 +10,13 @@ use super::{
     mirror,
     time::SourceMoment,
 };
-use crate::fault::Fault;
+use crate::{fault::Fault, reasons};
 use document::model::tracking::{
     Corners as ModelCorners, FitKey as ModelFitKey, Follow as ModelFollow, MotionPath,
     ObjectSpec as ModelSpec, Outline as ModelOutline, PathPoint as ModelPathPoint,
     Pose as ModelPose, SurfaceFit as ModelFit, Trust,
 };
+use protocol::RefusalCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +66,7 @@ mirror! {
 #[serde(deny_unknown_fields)]
 pub struct ObjectPose {
     pub place: Point<Plain>,
-    /// Во сколько раз.
+    /// Во сколько раз; больше нуля.
     pub scale: Plain,
     pub rotation: Degrees,
 }
@@ -74,11 +75,17 @@ impl Wire for ObjectPose {
     type Model = ModelPose;
 
     fn read(self, around: &Around<'_>) -> Result<ModelPose, Fault> {
-        Ok(ModelPose {
+        let pose = ModelPose {
             place: field!(around, self.place, "place"),
             scale: field!(around, self.scale, "scale"),
             rotation: field!(around, self.rotation, "rotation"),
-        })
+        };
+        if !pose.is_sound() {
+            // Числа конечны: негодным бывает только размер.
+            let wrong = Fault::with_code(RefusalCode::OutOfRange, reasons::VALUE_OUT_OF_RANGE);
+            return Err(wrong.with("above", 0.0).inside("scale"));
+        }
+        Ok(pose)
     }
 
     fn write(model: &ModelPose) -> Self {
@@ -120,27 +127,39 @@ impl Wire for Corners {
 pub struct Follow {
     pub object: ObjectRef,
     /// Где предмет был в момент привязки: тогда привязанное стояло ровно по своим ручкам.
-    pub home: ObjectPose,
+    /// Не названо — программа найдёт его сама в момент, который назвала команда.
+    #[serde(default, skip_serializing_if = "Suggested::is_unnamed")]
+    pub home: Suggested<ObjectPose>,
     /// Где тогда стояли углы его рамки.
-    pub home_corners: Corners,
+    #[serde(default, skip_serializing_if = "Suggested::is_unnamed")]
+    pub home_corners: Suggested<Corners>,
     #[serde(default = "on", skip_serializing_if = "is_on")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub position: bool,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub size: bool,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub rotation: bool,
     /// Лежит на поверхности предмета: место, размер, поворот и наклон берутся у неё вместе.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub surface: bool,
     /// Прохожий перед поверхностью закрывает и то, что на ней лежит.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub goes_behind: bool,
     /// Привязанное выглядит снятым вместе с поверхностью.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub matches_footage: bool,
     /// Сглаживание пути.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub smoothing: Percent,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub when_hidden: WhenHidden,
 }
 
@@ -244,6 +263,14 @@ pub struct SurfaceFit {
 }
 
 /// Поверхность из файла: её может и не быть.
+impl SurfaceFit {
+    fn read(self, around: &Around<'_>) -> Result<ModelFit, Fault> {
+        let keys = field!(around, self.keys, "keys");
+        let main = field!(around, self.main, "main");
+        ModelFit::restored(keys, main).ok_or_else(|| Fault::unreadable("surface"))
+    }
+}
+
 pub(crate) fn surface_of(fit: &ModelFit) -> Option<SurfaceFit> {
     fit.main().map(|main| SurfaceFit {
         main: Wire::write(&main.at),
@@ -347,12 +374,8 @@ impl Wire for ObjectSpec {
         let surface = match self.surface {
             None => ModelFit::default(),
             Some(surface) => {
-                let broken = || Fault::unreadable("surface").inside("surface");
-                let keys = surface
-                    .keys
-                    .read(around)
-                    .map_err(|fault| fault.inside("keys"))?;
-                ModelFit::restored(keys, surface.main.read(around)?).ok_or_else(broken)?
+                let surface = surface.read(around);
+                surface.map_err(|fault| fault.inside("surface"))?
             }
         };
         let checked: Vec<_> = field!(around, self.checked, "checked");

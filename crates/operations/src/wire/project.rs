@@ -148,6 +148,7 @@ impl Wire for Settings {
 mirror! {
     /// Место у краёв кадра, которое закроет сама площадка. Доли ширины и высоты кадра.
     struct SafeZone = document::model::project::SafeZone {
+        #[schemars(extend("x-content" = true))]
         name: String,
         left: Share,
         top: Share,

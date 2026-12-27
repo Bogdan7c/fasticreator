@@ -1,5 +1,10 @@
 //! Значения ручек. Число, флаг и имя варианта пишутся как есть, остальное — объектом с названием вида.
-use super::{Around, Wire, amounts::Plain, ids::Key};
+use super::{
+    Around, Wire,
+    amounts::{ClipPoints, OfKnob, Share},
+    field,
+    ids::Key,
+};
 use crate::{fault::Fault, reasons};
 use effect_catalog::KnobValues as ModelValues;
 use property::{
@@ -16,7 +21,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[serde(untagged)]
 pub enum KnobValue {
     Flag(bool),
-    Number(f32),
+    Number(OfKnob),
     /// Имя варианта списка.
     Choice(Key),
     Rich(RichValue),
@@ -27,13 +32,13 @@ pub enum KnobValue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum RichValue {
-    Color([f32; 4]),
+    Color([Share; 4]),
     /// Два, три или четыре числа.
-    Vector(Vec<f32>),
+    Vector(#[schemars(length(min = 2, max = 4))] Vec<OfKnob>),
     /// Точки кривой слева направо: вход и выход.
-    Curve(Vec<[f32; 2]>),
+    Curve(Vec<[OfKnob; 2]>),
     /// Кривая по кругу оттенков: правый край продолжается левым.
-    AroundCurve(Vec<[f32; 2]>),
+    AroundCurve(Vec<[OfKnob; 2]>),
     Gradient(Vec<ColorStop>),
     Grid(GridValue),
     Form(Form),
@@ -43,8 +48,8 @@ pub enum RichValue {
 #[serde(deny_unknown_fields)]
 pub struct ColorStop {
     /// Место от нуля до единицы.
-    pub at: f32,
-    pub color: [f32; 4],
+    pub at: Share,
+    pub color: [Share; 4],
 }
 
 /// Сетка сдвигов: узлы строками сверху вниз.
@@ -54,7 +59,7 @@ pub struct GridValue {
     /// Столбцы и строки.
     pub size: [usize; 2],
     /// Сдвиг узла в долях сторон.
-    pub shifts: Vec<[f32; 2]>,
+    pub shifts: Vec<[Share; 2]>,
 }
 
 /// Форма фигуры: вид по имени, путь пера или место на полпути между двумя формами.
@@ -67,7 +72,7 @@ pub enum Form {
         from: Box<Self>,
         to: Box<Self>,
         /// Пройденная доля. Пружина уводит её за единицу.
-        share: f32,
+        share: Share,
     },
 }
 
@@ -75,24 +80,56 @@ pub enum Form {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FormPoint {
-    pub at: [f32; 2],
+    pub at: [ClipPoints; 2],
     #[serde(default, skip_serializing_if = "super::is_default")]
-    pub before: [f32; 2],
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
+    pub before: [ClipPoints; 2],
     #[serde(default, skip_serializing_if = "super::is_default")]
-    pub after: [f32; 2],
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
+    pub after: [ClipPoints; 2],
 }
 
 impl Wire for FormPoint {
     type Model = ModelPoint;
 
-    fn read(self, _: &Around<'_>) -> Result<ModelPoint, Fault> {
-        let Self { at, before, after } = self;
-        Ok(ModelPoint { at, before, after })
+    fn read(self, around: &Around<'_>) -> Result<ModelPoint, Fault> {
+        Ok(ModelPoint {
+            at: field!(around, self.at, "at"),
+            before: field!(around, self.before, "before"),
+            after: field!(around, self.after, "after"),
+        })
     }
 
     fn write(model: &ModelPoint) -> Self {
-        let ModelPoint { at, before, after } = *model;
-        Self { at, before, after }
+        let ModelPoint { at, before, after } = model;
+        Self {
+            at: Wire::write(at),
+            before: Wire::write(before),
+            after: Wire::write(after),
+        }
+    }
+}
+
+impl Form {
+    /// Поле, в котором это значение лежит на проводе.
+    const fn field(&self) -> &'static str {
+        match self {
+            Self::Named(_) => "named",
+            Self::Drawn(_) => "drawn",
+            Self::Between { .. } => "between",
+        }
+    }
+
+    fn form(self, around: &Around<'_>) -> Result<ModelForm, Fault> {
+        Ok(match self {
+            Self::Named(name) => ModelForm::Named(name.read(around)?),
+            Self::Drawn(points) => ModelForm::Drawn(points.read(around)?.into()),
+            Self::Between { from, to, share } => ModelForm::Between(Arc::new(Passage {
+                from: *field!(around, from, "from"),
+                to: *field!(around, to, "to"),
+                share: field!(around, share, "share"),
+            })),
+        })
     }
 }
 
@@ -100,15 +137,8 @@ impl Wire for Form {
     type Model = ModelForm;
 
     fn read(self, around: &Around<'_>) -> Result<ModelForm, Fault> {
-        Ok(match self {
-            Self::Named(name) => ModelForm::Named(name.read(around)?),
-            Self::Drawn(points) => ModelForm::Drawn(points.read(around)?.into()),
-            Self::Between { from, to, share } => ModelForm::Between(Arc::new(Passage {
-                from: *from.read(around)?,
-                to: *to.read(around)?,
-                share,
-            })),
-        })
+        let field = self.field();
+        self.form(around).map_err(|fault| fault.inside(field))
     }
 
     fn write(model: &ModelForm) -> Self {
@@ -118,38 +148,52 @@ impl Wire for Form {
             ModelForm::Between(passage) => Self::Between {
                 from: Box::new(Self::write(&passage.from)),
                 to: Box::new(Self::write(&passage.to)),
-                share: passage.share,
+                share: Share(passage.share),
             },
         }
     }
 }
 
 impl RichValue {
+    /// Поле, в котором это значение лежит на проводе.
+    const fn field(&self) -> &'static str {
+        match self {
+            Self::Color(_) => "color",
+            Self::Vector(_) => "vector",
+            Self::Curve(_) => "curve",
+            Self::AroundCurve(_) => "around_curve",
+            Self::Gradient(_) => "gradient",
+            Self::Grid(_) => "grid",
+            Self::Form(_) => "form",
+        }
+    }
+
     fn read(self, around: &Around<'_>) -> Result<ModelValue, Fault> {
+        let field = self.field();
+        self.value(around).map_err(|fault| fault.inside(field))
+    }
+
+    fn value(self, around: &Around<'_>) -> Result<ModelValue, Fault> {
         let curve = |points, ends| {
             let curve = Curve::with_ends(points, ends).map(ModelValue::Curve);
             curve.ok_or_else(|| Fault::unreadable("curve"))
         };
         Ok(match self {
-            Self::Color(color) => ModelValue::Color(color),
-            Self::Vector(parts) => match *parts.as_slice() {
+            Self::Color(color) => ModelValue::Color(color.read(around)?),
+            Self::Vector(parts) => match *parts.read(around)?.as_slice() {
                 [x, y] => ModelValue::Vector2([x, y]),
                 [x, y, z] => ModelValue::Vector3([x, y, z]),
                 [x, y, z, w] => ModelValue::Vector4([x, y, z, w]),
                 _ => return Err(Fault::unreadable("vector")),
             },
-            Self::Curve(points) => curve(points, CurveEnds::Open)?,
-            Self::AroundCurve(points) => curve(points, CurveEnds::Joined)?,
+            Self::Curve(points) => curve(points.read(around)?, CurveEnds::Open)?,
+            Self::AroundCurve(points) => curve(points.read(around)?, CurveEnds::Joined)?,
             Self::Gradient(stops) => {
-                let stops = stops.into_iter().map(|stop| GradientStop {
-                    at: stop.at,
-                    color: stop.color,
-                });
-                let gradient = Gradient::new(stops.collect());
+                let gradient = Gradient::new(stops.read(around)?);
                 ModelValue::Gradient(gradient.ok_or_else(|| Fault::unreadable("gradient"))?)
             }
             Self::Grid(grid) => {
-                let grid = Grid::new(grid.size, grid.shifts);
+                let grid = Grid::new(grid.size, field!(around, grid.shifts, "shifts"));
                 ModelValue::Grid(grid.ok_or_else(|| Fault::unreadable("grid"))?)
             }
             Self::Form(form) => ModelValue::Form(form.read(around)?),
@@ -157,49 +201,58 @@ impl RichValue {
     }
 }
 
+impl Wire for ColorStop {
+    type Model = GradientStop;
+
+    fn read(self, around: &Around<'_>) -> Result<GradientStop, Fault> {
+        Ok(GradientStop {
+            at: field!(around, self.at, "at"),
+            color: field!(around, self.color, "color"),
+        })
+    }
+
+    fn write(model: &GradientStop) -> Self {
+        Self {
+            at: Share(model.at),
+            color: model.color.map(Share),
+        }
+    }
+}
+
 impl Wire for KnobValue {
     type Model = ModelValue;
 
     fn read(self, around: &Around<'_>) -> Result<ModelValue, Fault> {
-        let value = match self {
+        Ok(match self {
             Self::Flag(flag) => ModelValue::Flag(flag),
-            Self::Number(number) => ModelValue::Number(number),
+            Self::Number(number) => ModelValue::Number(number.read(around)?),
             Self::Choice(name) => ModelValue::Choice(name.read(around)?),
             Self::Rich(value) => value.read(around)?,
-        };
-        if value.is_finite() {
-            Ok(value)
-        } else {
-            Plain(f32::INFINITY).read(around).map(ModelValue::Number)
-        }
+        })
     }
 
     fn write(model: &ModelValue) -> Self {
         let rich = match model {
-            ModelValue::Number(number) => return Self::Number(*number),
+            ModelValue::Number(number) => return Self::Number(OfKnob(*number)),
             ModelValue::Flag(flag) => return Self::Flag(*flag),
             ModelValue::Choice(name) => return Self::Choice(Key::write(name)),
-            ModelValue::Color(color) => RichValue::Color(*color),
-            ModelValue::Vector2(parts) => RichValue::Vector(parts.to_vec()),
-            ModelValue::Vector3(parts) => RichValue::Vector(parts.to_vec()),
-            ModelValue::Vector4(parts) => RichValue::Vector(parts.to_vec()),
+            ModelValue::Color(color) => RichValue::Color(color.map(Share)),
+            ModelValue::Vector2(parts) => RichValue::Vector(parts.map(OfKnob).to_vec()),
+            ModelValue::Vector3(parts) => RichValue::Vector(parts.map(OfKnob).to_vec()),
+            ModelValue::Vector4(parts) => RichValue::Vector(parts.map(OfKnob).to_vec()),
             ModelValue::Curve(curve) => {
-                let points = curve.points().to_vec();
+                let points = Wire::write(&curve.points().to_vec());
                 match curve.ends() {
                     CurveEnds::Open => RichValue::Curve(points),
                     CurveEnds::Joined => RichValue::AroundCurve(points),
                 }
             }
             ModelValue::Gradient(gradient) => {
-                let stops = gradient.stops().iter().map(|stop| ColorStop {
-                    at: stop.at,
-                    color: stop.color,
-                });
-                RichValue::Gradient(stops.collect())
+                RichValue::Gradient(gradient.stops().iter().map(ColorStop::write).collect())
             }
             ModelValue::Grid(grid) => RichValue::Grid(GridValue {
                 size: grid.size(),
-                shifts: grid.shifts().to_vec(),
+                shifts: Wire::write(&grid.shifts().to_vec()),
             }),
             ModelValue::Form(form) => RichValue::Form(Form::write(form)),
         };
@@ -249,6 +302,7 @@ pub(crate) fn schema_of_numbers<'a>(
         "type": "object",
         "properties": fields.collect::<Map<_, _>>(),
         "additionalProperties": false,
+        "x-refusals": [reasons::KNOB_UNKNOWN],
     })
 }
 
@@ -256,6 +310,7 @@ pub(crate) fn schema_of_numbers<'a>(
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 #[schemars(extend("x-knobs" = true))]
+#[schemars(extend("x-refusals" = ["knob.unknown", "knob.value_wrong"]))]
 pub struct KnobValues(pub BTreeMap<Key, KnobValue>);
 
 impl KnobValues {
@@ -286,6 +341,17 @@ impl Wire for KnobValues {
                 .collect(),
         )
     }
+}
+
+/// Постоянные значения всех этих ручек.
+pub(crate) fn values_of(
+    knobs: &[Knob],
+    constant: impl Fn(Id) -> Option<ModelValue>,
+) -> ModelValues {
+    let named = knobs
+        .iter()
+        .filter_map(|knob| Some((knob.id(), constant(knob.id())?)));
+    named.collect()
 }
 
 /// Сверяет значения с описаниями ручек. Документ чужую ручку молча пропустил бы, а клиент не узнал бы об опечатке.

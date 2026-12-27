@@ -14,7 +14,8 @@ use crate::{fault::Fault, reasons};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use document::model::mask::{
     Contour as ModelContour, ContourPoint as ModelPoint, MaskOwner as ModelOwner, MaskParameter,
-    MaskTemplate as ModelTemplate, MaskValues as ModelValues, ObjectFix as ModelFix, SeenCells,
+    MaskShape as ModelShape, MaskTemplate as ModelTemplate, MaskValues as ModelValues,
+    ObjectFix as ModelFix, SeenCells,
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -72,13 +73,17 @@ mirror! {
     /// Выключатели маски: то, что не меняется со временем.
     struct MaskSettings = document::model::mask::MaskSettings {
         #[serde(default = "on", skip_serializing_if = "is_on")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         enabled: bool,
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         operation: MaskOperation,
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         anchor: MaskAnchor,
         /// Действует всё, кроме фигуры.
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         inverted: bool,
     }
 }
@@ -160,9 +165,11 @@ pub struct ContourPoint {
     pub at: ClipPoint,
     /// Изгиб со стороны предыдущей точки.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub before: ClipPoint,
     /// Изгиб в сторону следующей точки.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub after: ClipPoint,
 }
 
@@ -247,6 +254,32 @@ mirror! {
         /// В долях сторон кадра файла.
         at: [Share; 2],
         side: ClueSide,
+    }
+}
+
+/// Точки, которыми показали предмет.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ObjectClues(pub Vec<ObjectClue>);
+
+impl ObjectClues {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Wire for ObjectClues {
+    type Model = Vec<document::model::mask::ObjectClue>;
+
+    /// Сначала точки самого предмета, потом лишнего: в этом порядке их хранит файл, а для сети он ничего не значит.
+    fn read(self, around: &Around<'_>) -> Result<Self::Model, Fault> {
+        let mut clues = self.0.read(around)?;
+        clues.sort_by_key(|clue| clue.side == document::model::mask::ClueSide::Extra);
+        Ok(clues)
+    }
+
+    fn write(model: &Self::Model) -> Self {
+        Self(Wire::write(model))
     }
 }
 
@@ -345,12 +378,14 @@ mirror! {
         /// Рамка вокруг предмета: левый, верхний, правый и нижний край в долях кадра.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frame: Option<[Share; 4]>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        clues: Vec<ObjectClue>,
+        #[serde(default, skip_serializing_if = "ObjectClues::is_empty")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
+        clues: ObjectClues,
         /// Какое из прочтений сети выбрал человек. Не названо — решает сеть.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reading: Option<u8>,
         #[serde(default, skip_serializing_if = "is_default")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         edge: ObjectEdge,
         /// Кадры, поправленные руками, по порядку времени файла.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -364,11 +399,14 @@ mirror! {
 pub struct MaskTemplate {
     pub shape: MaskShape,
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub settings: MaskSettings,
     #[serde(default, skip_serializing_if = "MaskValues::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub values: MaskValues,
     /// Нужен только контуру.
     #[serde(default, skip_serializing_if = "Contour::is_empty")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub contour: Contour,
     /// Нужен только вырезанному предмету.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -391,6 +429,11 @@ impl Wire for MaskTemplate {
             }
         }
         for (parameter, value) in field!(around, self.values, "values") {
+            // Чужую ручку файл не сохранил бы: «hue» есть только у маски по цвету.
+            if !parameter.belongs_to(shape) {
+                let strange = Fault::new(reasons::KNOB_UNKNOWN).inside(parameter.key());
+                return Err(strange.inside("values"));
+            }
             template.values = template.values.with(parameter, value);
         }
         template.settings = field!(around, self.settings, "settings");
@@ -410,17 +453,18 @@ impl Wire for MaskTemplate {
         Self {
             shape: MaskShape::write(shape),
             settings: MaskSettings::write(settings),
-            values: all_values(values),
+            values: all_values(*shape, values),
             contour: Contour::write(contour),
             object: Wire::write(object),
         }
     }
 }
 
-/// Все ручки маски. Форма контура ручкой только числится: она хранится точками.
-pub(crate) fn all_values(values: &ModelValues) -> MaskValues {
+/// Все ручки маски такой фигуры. Форма контура ручкой только числится: она хранится точками.
+pub(crate) fn all_values(shape: ModelShape, values: &ModelValues) -> MaskValues {
     let all = MaskParameter::ALL.into_iter();
-    let numbers = all.filter(|parameter| *parameter != MaskParameter::Path);
+    let own = all.filter(|parameter| parameter.belongs_to(shape));
+    let numbers = own.filter(|parameter| *parameter != MaskParameter::Path);
     let named: Vec<_> = numbers
         .map(|parameter| (parameter, values.get(parameter)))
         .collect();

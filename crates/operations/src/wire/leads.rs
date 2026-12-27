@@ -30,12 +30,14 @@ pub struct Lead {
     pub from: LeadSource,
     /// Что делать со своим значением ручки. Не названо — ведущая решает всё.
     #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub way: LeadWay,
     /// Как пересчитать значение. Не названо — так, как предложил бы редактор: ход одной ручки ложится на ход другой.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<LeadScale>,
     /// Выключенная связь помнит настройки, но ручку не ведёт.
     #[serde(default = "on", skip_serializing_if = "is_on")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub is_on: bool,
 }
 
@@ -56,6 +58,7 @@ pub enum LeadSource {
         pieces: Vec<KnobAddress>,
         /// Насколько эта ручка отстаёт от ведущей. Отрицательное — опережает.
         #[serde(default = "no_shift", skip_serializing_if = "is_no_shift")]
+        #[schemars(skip_serializing_if = "crate::wire::always_named")]
         delay: Shift,
     },
     /// Громкость звука: от нуля до единицы.
@@ -97,6 +100,7 @@ mirror! {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Formula {
+    #[schemars(extend("x-content" = true))]
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<FormulaLink>>,
@@ -117,6 +121,7 @@ pub struct Formula {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FormulaLink {
+    #[schemars(extend("x-content" = true))]
     pub name: String,
     pub kind: ValueKind,
     /// Куски ведущей ручки. Пусто — её удалили.
@@ -161,6 +166,7 @@ impl Wire for ValueKind {
 /// Прежнее движение ручки: её значение и ключи.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-refusals" = ["key.outside_clip", "key.place_taken", "time.negative"]))]
 pub struct KeptMotion {
     pub own: KnobValue,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -178,9 +184,9 @@ impl Wire for KeptMotion {
     fn read(self, around: &Around<'_>) -> Result<ModelKept, Fault> {
         let own = field!(around, self.own, "own");
         let keys = if self.path.is_empty() {
-            KeptKeys::Knob(track_of(self.keys, self.repeat, around)?)
+            KeptKeys::Knob(track_of("keys", self.keys, self.repeat, around)?)
         } else {
-            KeptKeys::Path(track_of(self.path, self.repeat, around)?)
+            KeptKeys::Path(track_of("path", self.path, self.repeat, around)?)
         };
         Ok(ModelKept { own, keys })
     }
@@ -252,23 +258,38 @@ impl Wire for Formula {
     }
 }
 
+impl LeadSource {
+    fn read(self, around: &Around<'_>) -> Result<ModelSource, Fault> {
+        match self {
+            Self::Knob { pieces, delay } => {
+                let inside = |fault: Fault| fault.inside("knob");
+                let pieces = pieces.read(around);
+                let pieces = pieces.map_err(|fault| inside(fault.inside("pieces")))?;
+                let delay = delay.read(around);
+                let delay = delay.map_err(|fault| inside(fault.inside("delay")))?;
+                Ok(ModelSource::Knob { pieces, delay })
+            }
+            Self::Sound(ear) => {
+                let ear = ear.read(around).map_err(|fault| fault.inside("sound"))?;
+                Ok(ModelSource::Sound(ear))
+            }
+            Self::Formula(formula) => {
+                let formula = formula.read(around);
+                let formula = formula.map_err(|fault| fault.inside("formula"))?;
+                Ok(ModelSource::Formula(formula))
+            }
+        }
+    }
+}
+
 impl Wire for Lead {
     type Model = ModelLead;
 
     fn read(self, around: &Around<'_>) -> Result<ModelLead, Fault> {
-        let inside = |fault: Fault| fault.inside("from");
-        let source = match self.from {
-            LeadSource::Knob { pieces, delay } => ModelSource::Knob {
-                pieces: field!(around, pieces, "pieces"),
-                delay: field!(around, delay, "delay"),
-            },
-            LeadSource::Sound(ear) => ModelSource::Sound(ear.read(around).map_err(inside)?),
-            LeadSource::Formula(formula) => {
-                ModelSource::Formula(formula.read(around).map_err(inside)?)
-            }
-        };
+        let source = self.from.read(around);
+        let source = source.map_err(|fault| fault.inside("from"))?;
         let scale = field!(around, self.scale, "scale");
-        let way = self.way.read(around)?;
+        let way = field!(around, self.way, "way");
         // Без названного пересчёта значение берётся как есть; для двух ручек его уже подобрал `complete`.
         let scale = scale.unwrap_or(document::model::lead::LeadScale::Copy);
         let mut lead = ModelLead::new(source, way, scale);
@@ -306,11 +327,10 @@ impl Lead {
         match &mut self.from {
             LeadSource::Formula(formula) => formula.complete(reader, around)?,
             LeadSource::Knob { pieces, .. } if self.scale.is_none() => {
-                if let Some(source) = pieces.first() {
-                    let source = source.clone().read(around)?;
-                    let usual = around.project.usual_lead(source, reader);
-                    self.scale = usual.map(|lead| LeadScale::write(&lead.scale));
-                }
+                // Непонятное имя ведущей назовёт сам разбор: вместе с полем, где она лежит.
+                let source = pieces.first().and_then(|own| own.clone().read(around).ok());
+                let usual = source.and_then(|source| around.project.usual_lead(source, reader));
+                self.scale = usual.map(|lead| LeadScale::write(&lead.scale));
             }
             LeadSource::Knob { .. } | LeadSource::Sound(_) => {}
         }
