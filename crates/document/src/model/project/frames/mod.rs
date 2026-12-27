@@ -1,8 +1,8 @@
 //! Форматы кадра: один монтаж для горизонтального видео, вертикального и квадратного.
 //!
 //! Склейки, тексты и звук у форматов общие. Место клипа в другом формате редактор считает сам
-//! ([`fit`]), а поправленное руками лежит на самом клипе. Какой формат сейчас показан — это взгляд на
-//! документ, как и открытый монтаж ([`view`]).
+//! ([`fit`]), а поправленное руками лежит на самом клипе. Какой формат показан, говорит место, с которого
+//! документ читают ([`view`]).
 mod fit;
 mod reframe;
 mod view;
@@ -10,7 +10,9 @@ mod view;
 pub(super) use fit::land_in;
 
 use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId, Track};
+use crate::model::weight::{Weight, weighs};
 use crate::model::{
+    difference::{Property, compares},
     frame_place::{Fit, PlacePart},
     ids::ClipId,
     settings::FrameSize,
@@ -51,6 +53,8 @@ pub struct FrameFormat {
     zone: Option<SafeZone>,
 }
 
+compares!(FrameFormat { name, size, zone; id });
+
 impl FrameFormat {
     pub(crate) const fn restored(
         id: Id,
@@ -84,19 +88,10 @@ impl FrameFormat {
 }
 
 /// Все форматы, кроме основного: его размер лежит в настройках проекта.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Formats {
     main_zone: Option<SafeZone>,
     list: Vec<FrameFormat>,
-    /// Какой формат сейчас показан. Не часть документа.
-    worn: Option<Id>,
-}
-
-/// Показанный формат — взгляд на документ, и проект от него не меняется.
-impl PartialEq for Formats {
-    fn eq(&self, other: &Self) -> bool {
-        self.main_zone == other.main_zone && self.list == other.list
-    }
 }
 
 /// Правка форматов. `None` вместо номера — основной кадр.
@@ -130,12 +125,24 @@ pub enum FrameEdit {
 }
 
 impl Formats {
+    /// Что поменялось помимо самих форматов: их список и края основного кадра.
+    pub(super) fn own_changes_since(&self, before: &Self) -> Vec<Property> {
+        let Self { main_zone, list: _ } = self;
+        let list = !self
+            .iter()
+            .map(FrameFormat::id)
+            .eq(before.iter().map(FrameFormat::id));
+        let zone = (*main_zone != before.main_zone).then_some("main_zone");
+        let changed = list.then_some("formats").into_iter().chain(zone);
+        changed.map(Property::Field).collect()
+    }
+
+    pub(super) fn weight(&self) -> usize {
+        self.main_zone.heap() + self.list.heap()
+    }
+
     pub(crate) const fn restored(main_zone: Option<SafeZone>, list: Vec<FrameFormat>) -> Self {
-        Self {
-            main_zone,
-            list,
-            worn: None,
-        }
+        Self { main_zone, list }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &FrameFormat> {
@@ -160,22 +167,11 @@ impl Formats {
             .find(|format| format.id == id)
             .ok_or(ClipOpError::FormatNotFound)
     }
-
-    /// Номер, которого у форматов проекта ещё нет.
-    fn fresh_id(&self) -> Option<Id> {
-        (1..).find_map(|number| {
-            // Имя, которое не складывается, не сложится и дальше.
-            let Some(id) = Id::new(&format!("format-{number}")) else {
-                return Some(None);
-            };
-            self.get(id).is_none().then_some(Some(id))
-        })?
-    }
 }
 
 impl Clip {
     /// Что у клипа своё в других форматах.
-    pub const fn frames(&self) -> &crate::model::frame_place::FramePlaces {
+    pub fn frames(&self) -> &crate::model::frame_place::FramePlaces {
         &self.frames
     }
 }
@@ -189,7 +185,9 @@ impl Project {
     /// материала, поэтому внутри них формата нет.
     pub fn worn_format(&self) -> Option<&FrameFormat> {
         let is_root = self.open_sequence() == SequenceId::Root;
-        self.formats.get(self.formats.worn?).filter(|_| is_root)
+        self.formats
+            .get(self.standing.place.format?)
+            .filter(|_| is_root)
     }
 
     /// Свободное от надписей площадки место показанного кадра.
@@ -201,18 +199,14 @@ impl Project {
     }
 
     /// Показывает другой формат. Формат, которого нет, — основной кадр.
-    pub(crate) fn wear_format(&mut self, format: Option<Id>) {
-        self.formats.worn = format.filter(|id| self.formats.get(*id).is_some());
-    }
-
-    pub(super) const fn chosen_format(&self) -> Option<Id> {
-        self.formats.worn
+    pub(in crate::model::project) fn wear_format(&mut self, format: Option<Id>) {
+        self.standing.place.format = format.filter(|id| self.formats.get(*id).is_some());
     }
 
     pub(crate) fn edit_formats(&mut self, edit: FrameEdit) -> Result<EditOutcome, ClipOpError> {
         match edit {
             FrameEdit::Add { size, name } => {
-                let id = self.formats.fresh_id();
+                let id = self.ids.name("format");
                 let id = id.ok_or(ClipOpError::FormatNotFound)?;
                 let name = name.trim().to_owned();
                 let name = if name.is_empty() {
@@ -240,9 +234,8 @@ impl Project {
             FrameEdit::Remove(format) => {
                 self.formats.get_mut(format)?;
                 self.formats.list.retain(|known| known.id != format);
-                self.wear_format(self.formats.worn);
-                let tracks = self.tracks.iter_mut();
-                for clip in tracks.flat_map(|track| &mut track.clips) {
+                self.wear_format(self.standing.place.format);
+                for clip in self.clips_where(|clip| clip.frames.own(format).is_some()) {
                     clip.frames.retain(|known| known != format);
                 }
                 Ok(EditOutcome::Changed)
@@ -293,13 +286,25 @@ impl Project {
             return Err(ClipOpError::TrackLocked);
         }
         let mut is_changed = false;
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if clips.contains(&clip.id) {
-                let before = clip.frames.clone();
-                clip.frames.change(format, &change);
-                is_changed |= clip.frames != before;
-            }
+        for clip in self.clips_where(|clip| clips.contains(&clip.id)) {
+            let before = clip.frames.clone();
+            clip.frames.change(format, &change);
+            is_changed |= clip.frames != before;
         }
         Ok(EditOutcome::of(is_changed))
     }
 }
+
+weighs!(FrameFormat {
+    heap: [name, zone],
+    lists: [],
+    plain: [id, size],
+    shared: [],
+});
+
+weighs!(SafeZone {
+    heap: [name],
+    lists: [],
+    plain: [left, top, right, bottom],
+    shared: [],
+});

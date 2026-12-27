@@ -9,7 +9,7 @@ use crate::{
         ids::CompoundId,
         project::{Project, SequenceId},
     },
-    project_file,
+    project_file::{self, ProjectRecord},
 };
 use color::Profile;
 use media_engine::{
@@ -125,7 +125,7 @@ pub(crate) struct ProxiesInUse {
 impl OpenMontage {
     /// Снимок открытого проекта.
     pub(crate) fn of(project: &Project, shelves: &Shelves) -> Result<Self, String> {
-        let text = project_file::encode(project)
+        let text = project_file::encode(ProjectRecord::excerpt(project))
             .map_err(|error| format!("The project cannot be handed over: {error:?}"))?;
         Ok(Self {
             project: String::from_utf8(text).map_err(|error| error.to_string())?,

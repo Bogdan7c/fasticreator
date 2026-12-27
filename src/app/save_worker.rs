@@ -22,9 +22,11 @@ use std::time::SystemTime;
 // Импортируем метку записи: по ней ответ связывается с запросом.
 use crate::editor::SaveTicket;
 // Импортируем документ: в поток уходит его снимок.
+use crate::model::identity::ProjectIdentity;
 use crate::model::project::Project;
+use crate::model::window_view::WindowView;
 // Импортируем исполнителя записи и причину отказа записи.
-use crate::project_file::{ProjectWriter, WriteError, save_document};
+use crate::project_file::{ProjectRecord, ProjectWriter, WriteError, save_document};
 
 // Сколько заданий помещается в очереди.
 // Одной записи достаточно: вторую того же документа приложение не запускает.
@@ -38,6 +40,10 @@ pub struct WriteJob {
     pub path: PathBuf,
     // Снимок документа: его записывает исполнитель.
     pub document: Arc<Project>,
+    /// Личность, с которой проект ляжет в файл.
+    pub identity: Option<ProjectIdentity>,
+    /// Как на проект смотрят: в документ это не входит.
+    pub view: WindowView,
 }
 
 // Ответ фоновой записи.
@@ -167,7 +173,8 @@ fn worker_loop(
     // Работаем, пока приходят задания.
     while let Ok(job) = jobs.recv() {
         // Пишем файл проекта по снимку документа.
-        let outcome = match save_document(&job.document, &job.path, writer) {
+        let record = ProjectRecord::of_project(&job.document, job.identity).seen_as(job.view);
+        let outcome = match save_document(record, &job.path, writer) {
             // Успешная запись сообщает путь, время и размер.
             Ok(saved) => WriteOutcome::Written {
                 // Метка записи возвращается приложению.

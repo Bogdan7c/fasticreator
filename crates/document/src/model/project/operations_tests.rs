@@ -85,7 +85,12 @@ fn deleting_closes_or_keeps_the_gap_as_asked() {
         let mut montage = montage();
         let deleted = montage
             .project
-            .delete_clips(&[montage.videos[1]], gap, PreserveLinks)
+            .delete_clips(
+                &[montage.videos[1]],
+                gap,
+                PreserveLinks,
+                &Knowledge::default(),
+            )
             .unwrap();
         assert_eq!(deleted, [montage.videos[1], montage.sounds[1]]);
         montage.assert_pairs_at(&after);
@@ -98,7 +103,12 @@ fn deleting_several_clips_shifts_the_rest_once() {
     let both = [montage.videos[0], montage.videos[1]];
     montage
         .project
-        .delete_clips(&both, GapPolicy::Close, PreserveLinks)
+        .delete_clips(
+            &both,
+            GapPolicy::Close,
+            PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     montage.assert_pairs_at(&[(0.0, 4.0)]);
 }
@@ -108,7 +118,12 @@ fn unlinked_delete_touches_only_its_own_track() {
     let mut montage = montage();
     montage
         .project
-        .delete_clips(&[montage.videos[0]], GapPolicy::Close, IgnoreLinks)
+        .delete_clips(
+            &[montage.videos[0]],
+            GapPolicy::Close,
+            IgnoreLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(montage.spans(&montage.videos), [(0.0, 3.0), (3.0, 7.0)]);
     assert_eq!(
@@ -124,12 +139,22 @@ fn transition_survives_when_its_clips_move_together() {
     let kept = montage.project.transitions().to_vec();
     montage
         .project
-        .delete_clips(&[montage.videos[0]], GapPolicy::Close, PreserveLinks)
+        .delete_clips(
+            &[montage.videos[0]],
+            GapPolicy::Close,
+            PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(montage.project.transitions(), kept);
     montage
         .project
-        .delete_clips(&[montage.videos[2]], GapPolicy::Close, PreserveLinks)
+        .delete_clips(
+            &[montage.videos[2]],
+            GapPolicy::Close,
+            PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert!(montage.project.transitions().is_empty());
 }
@@ -180,7 +205,12 @@ fn gap_is_found_and_closed_only_between_clips() {
         .id();
     montage
         .project
-        .delete_clips(&[montage.videos[1]], GapPolicy::Keep, PreserveLinks)
+        .delete_clips(
+            &[montage.videos[1]],
+            GapPolicy::Keep,
+            PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     let gap = montage.project.gap_at(track, seconds(3.0)).unwrap();
     assert_eq!((gap.start(), gap.end()), (seconds(2.0), seconds(5.0)));
@@ -210,7 +240,12 @@ fn covered_part_of_an_overlay_track_is_not_a_gap() {
             .unwrap()
     });
     project
-        .delete_clips(&[first], GapPolicy::Close, PreserveLinks)
+        .delete_clips(
+            &[first],
+            GapPolicy::Close,
+            PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     // Свободны только три секунды: четвёртую закрывает соседний титр.
     assert_eq!(project.clip(last).unwrap().start(), seconds(3.0));
@@ -232,7 +267,12 @@ fn locked_partner_refuses_the_whole_edit() {
         montage
             .project
             .clone()
-            .delete_clips(&[montage.videos[0]], GapPolicy::Close, PreserveLinks)
+            .delete_clips(
+                &[montage.videos[0]],
+                GapPolicy::Close,
+                PreserveLinks,
+                &Knowledge::default(),
+            )
             .map(|_| ()),
         montage.project.clone().trim_clips_to(
             &[montage.videos[0]],
@@ -258,6 +298,7 @@ fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
             super::super::SourceEdit::Connect,
             Time::ZERO,
             PreserveLinks,
+            &Knowledge::default(),
         );
         placed.unwrap().main.clip
     };
@@ -271,7 +312,12 @@ fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
     // Отрезок накрывает конец первого клипа и начало второго.
     let gone = montage
         .project
-        .remove_range(range(1.0, 3.0), GapPolicy::Close, &[])
+        .remove_range(
+            range(1.0, 3.0),
+            GapPolicy::Close,
+            &[],
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(gone.len(), 4, "по куску от двух клипов и их звука");
     assert_eq!(montage.spans(&[music]), [(0.0, 9.0)]);
@@ -284,9 +330,12 @@ fn removed_range_moves_every_free_track_and_leaves_locked_ones() {
         .collect();
     assert_eq!(ends, [7.0, 7.0]);
     assert_eq!(montage.project.transitions().len(), 1, "переход потерян");
-    let nothing = montage
-        .project
-        .remove_range(range(20.0, 21.0), GapPolicy::Close, &[]);
+    let nothing = montage.project.remove_range(
+        range(20.0, 21.0),
+        GapPolicy::Close,
+        &[],
+        &Knowledge::default(),
+    );
     assert_eq!(nothing, Err(ClipOpError::NothingInRange));
 }
 
@@ -300,7 +349,10 @@ fn range_is_not_cut_when_a_locked_partner_would_fall_behind() {
     // Границы отрезка совпадают со склейками: резать нечего, но звук остался бы на месте.
     let first = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
     for gap in [GapPolicy::Close, GapPolicy::Keep] {
-        let result = montage.project.clone().remove_range(first, gap, &[]);
+        let result = montage
+            .project
+            .clone()
+            .remove_range(first, gap, &[], &Knowledge::default());
         assert_eq!(result, Err(ClipOpError::LinkedTrackLocked));
     }
 }
@@ -317,7 +369,7 @@ fn removed_range_keeps_offset_picture_and_sound_linked() {
     let range = TimeRange::new(seconds(5.5), seconds(7.0)).unwrap();
     montage
         .project
-        .remove_range(range, GapPolicy::Close, &[])
+        .remove_range(range, GapPolicy::Close, &[], &Knowledge::default())
         .unwrap();
     let last = |kind| {
         let mut tracks = montage.project.tracks().iter();
@@ -427,7 +479,7 @@ fn a_piece_shorter_than_a_frame_is_never_made() {
         TimeRange::new(after(half), after(half + frame.ticks() * 5)).unwrap(),
     ];
     project
-        .remove_ranges(&ranges, GapPolicy::Close, &[])
+        .remove_ranges(&ranges, GapPolicy::Close, &[], &Knowledge::default())
         .unwrap();
     let clips = || project.tracks().iter().flat_map(|track| track.clips());
     assert!(clips().all(|clip| clip.duration() >= frame));
@@ -467,7 +519,9 @@ fn cutting_fast_clips_leaves_no_scraps() {
         for to in from + 1..39 {
             let mut project = fast.project.clone();
             let range = TimeRange::new(at(from), at(to)).unwrap();
-            project.remove_range(range, GapPolicy::Close, &[]).unwrap();
+            project
+                .remove_range(range, GapPolicy::Close, &[], &Knowledge::default())
+                .unwrap();
             let clips = project.tracks().iter().flat_map(|track| track.clips());
             let short = clips.filter(|clip| clip.duration() < frame);
             scraps.extend(short.map(|clip| (from, to, clip.timeline())));

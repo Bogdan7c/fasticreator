@@ -199,6 +199,12 @@ pub(crate) fn shared_by_letters(text: &str, words: &[Range<usize>], length: Time
     starts.collect()
 }
 
+impl crate::model::weight::Weight for WordTimes {
+    fn heap(&self) -> usize {
+        self.0.capacity() * size_of::<WordTime>()
+    }
+}
+
 #[cfg(test)]
 #[path = "speech_tests.rs"]
 mod tests;

@@ -65,9 +65,7 @@ impl Project {
         (own.matte, own.copies, own.physics, own.link) = (None, None, None, None);
         own.frames = Default::default();
         let mut project = Self {
-            tracks: Vec::new(),
-            markers: Vec::new(),
-            transitions: Vec::new(),
+            montage: Default::default(),
             ..self.clone()
         };
         let range = clip.timeline();
@@ -86,7 +84,7 @@ impl Project {
             .add_clip(sheet, super::ClipSpec::shape(shape, range))
             .ok()?;
         let track = project
-            .tracks
+            .tracks_mut()
             .iter_mut()
             .find(|track| track.id() == above)?;
         track.clips.push(own);

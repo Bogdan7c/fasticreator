@@ -3,6 +3,7 @@ use super::{Clip, ClipOpError, LinkPolicy, OutsideEdit, Project, SequenceId};
 use crate::model::{
     clip_style::ClipStyle,
     ids::ClipId,
+    knowledge::Knowledge,
     mask::MaskVector,
     outside::{OutsideValue, OutsideWhat},
     per_row::FilledRow,
@@ -43,10 +44,10 @@ impl Project {
     }
 
     /// Проект, в котором графика показывает эту строку.
-    pub fn with_row(&self, row: &FilledRow) -> Result<Self, ClipOpError> {
+    pub fn with_row(&self, row: &FilledRow, knowledge: &Knowledge) -> Result<Self, ClipOpError> {
         let mut filled = self.clone();
         filled.edit_outside(row.clip, OutsideEdit::Put(row.values.clone()))?;
-        filled.tie_together();
+        filled.tie_together(knowledge);
         Ok(filled)
     }
 
@@ -75,7 +76,12 @@ impl Project {
     }
 
     /// Ручки, чьи новые слова вылезут за край кадра. Те, что стояли за краем и раньше, не в счёт: так задумано.
-    pub fn words_beyond_frame(&self, copy: &Clip, values: &[(Id, OutsideValue)]) -> Vec<Id> {
+    pub fn words_beyond_frame(
+        &self,
+        copy: &Clip,
+        values: &[(Id, OutsideValue)],
+        knowledge: &Knowledge,
+    ) -> Vec<Id> {
         let Some(compound) = copy.compound() else {
             return Vec::new();
         };
@@ -104,18 +110,18 @@ impl Project {
         let frame = FrameEdge::of(self, copy);
         let was: Vec<bool> = titles
             .iter()
-            .map(|(_, title, _)| frame.is_crossed_by(&inside, *title))
+            .map(|(_, title, _)| frame.is_crossed_by(&inside, *title, knowledge))
             .collect();
         for (_, title, words) in &titles {
             // Запертый титр не изменится и в самой копии.
             let write = TextEdit::Write((*words).clone());
-            if let Err(error) = inside.edit_clip_text(*title, write) {
+            if let Err(error) = inside.edit_clip_text(*title, write, knowledge) {
                 eprintln!("Row check: {error:?}");
             }
         }
         let now = titles.iter().zip(was);
         let mut beyond: Vec<Id> = now
-            .filter(|((_, title, _), was)| !was && frame.is_crossed_by(&inside, *title))
+            .filter(|((_, title, _), was)| !was && frame.is_crossed_by(&inside, *title, knowledge))
             .map(|((id, _, _), _)| *id)
             .collect();
         beyond.dedup();
@@ -148,12 +154,12 @@ impl FrameEdge {
     }
 
     /// Титр меряют посреди его срока: появление к этому времени кончилось.
-    fn is_crossed_by(&self, inside: &Project, title: ClipId) -> bool {
+    fn is_crossed_by(&self, inside: &Project, title: ClipId, knowledge: &Knowledge) -> bool {
         let Some(clip) = inside.clip(title) else {
             return false;
         };
         let middle = clip.start().ticks() + clip.duration().ticks() / 2;
-        let area = ruler::area_on_frame(inside, &[title], Time::from_ticks(middle));
+        let area = ruler::area_on_frame(inside, &[title], Time::from_ticks(middle), knowledge);
         area.is_some_and(|area| {
             area.corners().into_iter().any(|corner| {
                 let corner = self.on_frame(corner);

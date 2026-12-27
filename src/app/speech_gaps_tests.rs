@@ -6,6 +6,7 @@ use crate::{
         sound_tests::add_sound,
         transcript_tests::{say, window},
     },
+    editor::EditorAction,
     engine::speech::fake::FakeSpeech,
     model::project::{Project, TrackKind, TrackState},
     state::player::TransportAction as Action,

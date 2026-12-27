@@ -3,26 +3,60 @@
 //! Запись истории — это снимок документа целиком, а не набор обратных команд.
 //! Снимок возвращает состояние буквально: идентификаторы, диапазоны, порядок клипов и даже
 //! счётчик выдачи идентификаторов приходят такими же, какими были до изменения.
-//! Плата за такую точность — память, поэтому число записей ограничено: самые старые
-//! состояния забываются, а свежие остаются.
+//! Соседние снимки держат неизменённое вместе, поэтому запись стоит столько, сколько весит сама правка.
+//! Историю ограничивают и число состояний, и их общая память: самые старые забываются, свежие остаются.
 //!
 //! Курсор указывает на запись, состояние которой стоит в живом документе контроллера.
 //! Пока открыт жест, живой документ уходит вперёд, а курсор стоит на месте: именно поэтому
 //! отмена жеста возвращает состояние до его начала и не трогает записи истории.
 
 // Импортируем двухстороннюю очередь: вытеснять старые записи дешевле с начала списка.
-use std::collections::VecDeque;
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+};
 
 // Импортируем документ проекта: история хранит его снимки.
-use crate::model::project::{Project, Viewpoint};
+use crate::model::project::{Place, Project};
+use crate::model::weight::{Own, SharedPart};
 
 // Импортируем результат команды и описание изменения.
 use super::outcome::{CommandOutcome, DocumentChange};
 
 /// Сколько состояний держит история по умолчанию.
-/// Одна запись — полный снимок документа, поэтому граница задана числом записей:
-/// память истории ограничена сверху, а самые старые состояния забываются первыми.
 pub const HISTORY_CAPACITY: usize = 200;
+
+/// Сколько памяти история занимает самое большее, если не сказано иначе. Обычной истории хватает сотой доли:
+/// предел нужен правкам, которые каждый раз меняют много, — большим таблицам и длинной обводке предметов.
+const HISTORY_BYTES: usize = 1 << 30;
+
+/// Нынешнее состояние и ещё одно: последнюю правку можно отменить, сколько бы памяти она ни заняла.
+const LEAST_STATES: usize = 2;
+
+/// Сколько истории держать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryLimits {
+    /// Состояний вместе с нынешним.
+    pub states: NonZeroUsize,
+    /// Памяти на все состояния вместе. То, что они делят между собой, считается один раз.
+    pub bytes: usize,
+}
+
+impl Default for HistoryLimits {
+    fn default() -> Self {
+        Self {
+            states: NonZeroUsize::new(HISTORY_CAPACITY).unwrap_or(NonZeroUsize::MIN),
+            bytes: HISTORY_BYTES,
+        }
+    }
+}
+
+/// Сколько места история занимает сейчас.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistorySize {
+    pub states: usize,
+    pub bytes: usize,
+}
 
 // Одна запись истории: состояние документа и изменение, которое к нему привело.
 #[derive(Debug, Clone)]
@@ -32,6 +66,26 @@ struct HistoryEntry {
     // Изменение, которое привело к этому состоянию.
     // У начальной записи описания нет: документ ещё никто не менял.
     change: DocumentChange,
+    /// Где это изменение сделано.
+    place: Place,
+    /// Чем запись отличается от предыдущей по памяти.
+    step: Step,
+}
+
+/// То, чего у предыдущего состояния нет, и то, чего нет уже у этого.
+#[derive(Debug, Clone, Default)]
+struct Step {
+    brought: Own,
+    left: Own,
+}
+
+impl Step {
+    fn between(before: &Project, after: &Project) -> Self {
+        Self {
+            brought: after.weight_apart(before),
+            left: before.weight_apart(after),
+        }
+    }
 }
 
 // Состояние, которое история отдаёт на восстановление: документ и описание изменения.
@@ -43,7 +97,7 @@ pub(super) struct HistorySnapshot {
     // Изменение, которое отменено (или повторено): его читает интерфейс для подписи.
     pub(super) change: DocumentChange,
     /// Монтаж и вид графики, в которых сделана правка: туда шаг истории и приводит.
-    pub(super) place: Viewpoint,
+    pub(super) place: Place,
 }
 
 // История правок документа: записи от старой к новой и курсор текущего состояния.
@@ -53,50 +107,102 @@ pub struct History {
     entries: VecDeque<HistoryEntry>,
     // Номер записи, состояние которой сейчас стоит в документе.
     cursor: usize,
-    // Сколько записей история держит, прежде чем забыть самые старые.
-    capacity: usize,
+    // Когда история начинает забывать самые старые записи.
+    limits: HistoryLimits,
+    held: Held,
+}
+
+/// Память всех записей: вес первой и всё, что принесла каждая следующая.
+#[derive(Debug, Default)]
+struct Held {
+    /// Клип, который ушёл и вернулся через запись прежним, посчитан дважды: точный учёт обходил бы всю историю на каждую
+    /// правку. Тяжёлое под общими указателями посчитано по одному разу.
+    bytes: usize,
+    /// Общие части по адресам.
+    parts: HashMap<usize, HeldPart>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HeldPart {
+    /// Сколько раз часть появлялась в списке состояний: между появлениями её могло и не быть.
+    times: usize,
+    bytes: usize,
+}
+
+impl Held {
+    fn gain(&mut self, own: &Own) {
+        self.bytes += own.bytes;
+        for SharedPart { address, bytes } in own.parts.iter().copied() {
+            let part = self.parts.entry(address).or_insert_with(|| {
+                self.bytes += bytes;
+                HeldPart { times: 0, bytes }
+            });
+            part.times += 1;
+        }
+    }
+
+    fn lose(&mut self, own: &Own) {
+        self.bytes -= own.bytes;
+        for part in &own.parts {
+            let Some(held) = self.parts.get_mut(&part.address) else {
+                continue;
+            };
+            held.times -= 1;
+            if held.times == 0 {
+                self.bytes -= held.bytes;
+                self.parts.remove(&part.address);
+            }
+        }
+    }
 }
 
 // Реализация истории: запись изменений, Undo, Redo и граница памяти.
 impl History {
     // Открываем историю над готовым документом: первая запись — состояние на момент загрузки.
-    pub fn new(document: &Project) -> Self {
-        // История по умолчанию держит столько записей, сколько разрешено модулем.
-        Self::with_capacity(document, HISTORY_CAPACITY)
-    }
-
-    // История с заданной границей памяти: отдельный вход нужен проверкам вытеснения.
-    fn with_capacity(document: &Project, capacity: usize) -> Self {
-        // Нулевая граница недопустима: текущее состояние обязано где-то жить.
-        let capacity = capacity.max(1);
-        // Готовим список записей под заведомо известную границу.
-        let mut entries = VecDeque::with_capacity(capacity);
+    pub fn new(document: &Project, limits: HistoryLimits) -> Self {
+        let mut entries = VecDeque::new();
         // Первая запись — исходное состояние документа.
         entries.push_back(HistoryEntry {
             // Снимок делается один раз на загрузку проекта, а не на каждый кадр.
             document: document.clone(),
             // Исходное состояние ничем не заслужено: описывать нечего.
             change: DocumentChange::Unchanged,
+            place: Place::MAIN,
+            step: Step::default(),
         });
+        let mut held = Held::default();
+        held.gain(&document.weight());
         // Курсор стоит на единственной записи.
         Self {
             // Записи истории.
             entries,
             // Номер текущей записи.
             cursor: 0,
-            // Граница памяти истории.
-            capacity,
+            limits,
+            held,
+        }
+    }
+
+    pub const fn limits(&self) -> HistoryLimits {
+        self.limits
+    }
+
+    pub fn size(&self) -> HistorySize {
+        HistorySize {
+            states: self.entries.len(),
+            bytes: self.held.bytes,
         }
     }
 
     /// Продолжает последнюю запись тем же изменением: отмена вернёт сразу к его началу.
     /// Если последняя запись про другое, заводится новая.
-    pub(super) fn extend(&mut self, document: &Project, change: DocumentChange) {
+    pub(super) fn extend(&mut self, document: &Project, place: Place, change: DocumentChange) {
         let is_last = self.cursor + 1 == self.entries.len();
-        if self.cursor > 0 && is_last && self.entries[self.cursor].change == change {
-            self.entries[self.cursor].document = document.clone();
+        let last = &self.entries[self.cursor];
+        if self.cursor > 0 && is_last && last.change == change && last.place == place {
+            self.replace_last(document);
         } else {
-            self.record(document, change);
+            self.record(document, place, change);
         }
     }
 
@@ -106,22 +212,39 @@ impl History {
         let is_last = self.cursor + 1 == self.entries.len();
         let can_amend = self.cursor > 0 && is_last;
         if can_amend {
-            self.entries[self.cursor].document = document.clone();
+            self.replace_last(document);
         }
         can_amend
     }
 
+    /// Последняя запись, у которой есть предыдущая, кончается теперь другим состоянием.
+    fn replace_last(&mut self, document: &Project) {
+        let step = Step::between(&self.entries[self.cursor - 1].document, document);
+        let entry = &mut self.entries[self.cursor];
+        self.held.gain(&step.brought);
+        self.held.lose(&entry.step.brought);
+        entry.step = step;
+        entry.document = document.clone();
+        self.forget_oldest();
+    }
+
     // Записываем состояние после изменения документа.
     // Новое изменение после Undo стирает повторяемую ветку: история снова становится линейной.
-    pub(crate) fn record(&mut self, document: &Project, change: DocumentChange) {
+    pub(super) fn record(&mut self, document: &Project, place: Place, change: DocumentChange) {
         // Отбрасываем всё, что стояло после курсора: повторять его уже нельзя.
-        self.entries.truncate(self.cursor + 1);
+        for undone in self.entries.drain(self.cursor + 1..).rev() {
+            self.held.lose(&undone.step.brought);
+        }
+        let step = Step::between(self.current(), document);
+        self.held.gain(&step.brought);
         // Дописываем состояние после изменения.
         self.entries.push_back(HistoryEntry {
             // Снимок живого документа: восстановление не пересчитывает монтаж заново.
             document: document.clone(),
             // Описание изменения, которое привело к этому состоянию.
             change,
+            place,
+            step,
         });
         // Курсор встаёт на свежую запись.
         self.cursor = self.entries.len() - 1;
@@ -129,12 +252,17 @@ impl History {
         self.forget_oldest();
     }
 
-    // Забываем самые старые состояния, пока записей больше границы.
+    // Забываем самые старые состояния, пока не уложимся в оба предела.
     fn forget_oldest(&mut self) {
         // Вытеснение идёт с начала списка: там лежит самое старое состояние.
-        while self.entries.len() > self.capacity {
-            // Отбрасываем самую старую запись.
+        while self.entries.len() > self.limits.states.get()
+            || (self.held.bytes > self.limits.bytes && self.entries.len() > LEAST_STATES)
+        {
+            // Отбрасываем самую старую запись. Общее со следующей остаётся: его держит она.
             self.entries.pop_front();
+            if let Some(oldest) = self.entries.front() {
+                self.held.lose(&oldest.step.left);
+            }
             // Курсор сдвигается вместе со списком: он считает записи от начала.
             self.cursor -= 1;
         }
@@ -148,7 +276,7 @@ impl History {
             return None;
         }
         // Шагаем на запись назад по истории.
-        let undone = self.current().viewpoint();
+        let undone = self.entries[self.cursor].place;
         self.cursor -= 1;
         // Возвращаем состояние, в которое вернётся документ.
         Some(self.snapshot(undone))
@@ -164,11 +292,11 @@ impl History {
         // Шагаем на запись вперёд по истории.
         self.cursor += 1;
         // Возвращаем состояние, в которое вернётся документ.
-        Some(self.snapshot(self.current().viewpoint()))
+        Some(self.snapshot(self.entries[self.cursor].place))
     }
 
     // Отдаём копию состояния на курсоре: контроллер заменит ею живой документ.
-    fn snapshot(&self, place: Viewpoint) -> HistorySnapshot {
+    fn snapshot(&self, place: Place) -> HistorySnapshot {
         // Запись под курсором соответствует состоянию до (или после) отменяемого изменения.
         let entry = &self.entries[self.cursor];
         // Копия нужна потому, что история остаётся владельцем своих снимков.
@@ -225,4 +353,81 @@ pub enum HistoryError {
     // Открыт жест: сначала его нужно подтвердить или отменить.
     // Пока пользователь тянет слайдер, предпросмотр ещё не стал записью истории.
     GestureOpen,
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::editor::Basis;
+    use crate::editor::{EditorCommand, apply_to};
+    use crate::model::fixtures::{Fixture, FixtureId};
+    use crate::model::knowledge::Knowledge;
+    use crate::model::project::{GapPolicy, LinkPolicy};
+
+    /// Вес, посчитанный заново по всем записям подряд: общие части — по одному разу на всю историю.
+    fn recounted(history: &History) -> usize {
+        let states = history.entries.iter().map(|entry| &entry.document);
+        let states: Vec<&Project> = states.collect();
+        let steps = states.windows(2);
+        let steps = steps.map(|pair| pair[1].weight_apart(pair[0]).bytes);
+        let parts = states.iter().flat_map(|state| state.weight().parts);
+        let parts: HashMap<usize, usize> = parts.map(|part| (part.address, part.bytes)).collect();
+        states[0].weight().bytes + steps.sum::<usize>() + parts.values().sum::<usize>()
+    }
+
+    /// Правки, отмены, дописывание последней записи и вытеснение ведут один и тот же счёт.
+    #[test]
+    fn bytes_are_kept_right_through_every_change_of_the_list() {
+        let mut document = Fixture::load(FixtureId::MixedMedia).into_project();
+        let limits = HistoryLimits {
+            states: NonZeroUsize::new(6).unwrap(),
+            ..HistoryLimits::default()
+        };
+        let mut history = History::new(&document, limits);
+        assert_eq!(history.size().bytes, recounted(&history));
+        for turn in 0..40_usize {
+            let clips: Vec<_> = document
+                .tracks()
+                .iter()
+                .flat_map(|track| track.clips())
+                .collect();
+            let clip = clips[turn % clips.len()].clone();
+            let command = if turn % 9 == 8 && clips.len() > 1 {
+                EditorCommand::DeleteClips {
+                    clips: vec![clip.id()],
+                    gap: GapPolicy::Keep,
+                    links: LinkPolicy::IgnoreLinks,
+                }
+            } else {
+                let mut style = clip.style().clone();
+                style.opacity = turn as f32;
+                EditorCommand::SetClipStyle {
+                    clip: clip.id(),
+                    style,
+                }
+            };
+            apply_to(
+                &mut document,
+                Place::MAIN,
+                command,
+                Basis::AsShown(&Knowledge::default()),
+            )
+            .unwrap();
+            match turn % 5 {
+                0..=2 => {
+                    history.record(&document, Place::MAIN, DocumentChange::ProjectMatchedToClip)
+                }
+                // После отмены дописывать нечего: правка встаёт новой записью.
+                3 if history.amend(&document) => {}
+                _ => history.extend(&document, Place::MAIN, DocumentChange::ProjectMatchedToClip),
+            }
+            assert_eq!(history.size().bytes, recounted(&history), "правка {turn}");
+            if turn % 7 == 6 {
+                history.undo().unwrap();
+                document = history.undo().unwrap().document;
+                assert_eq!(history.size().bytes, recounted(&history), "отмена {turn}");
+            }
+        }
+    }
 }

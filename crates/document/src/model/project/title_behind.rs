@@ -2,6 +2,7 @@
 use super::{
     ClipId, ClipOpError, ClipSpec, MaskEdit, NewTrackPlace, Project, Track, TrackId, TrackKind,
 };
+use crate::model::knowledge::Knowledge;
 use crate::model::{ids::MaskId, mask::MaskShape};
 
 /// Что встало в монтаж.
@@ -23,6 +24,7 @@ impl Project {
         clip: ClipId,
         mask: MaskId,
         text: &str,
+        knowledge: &Knowledge,
     ) -> Result<TitleBehind, ClipOpError> {
         let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
         let is_object = known
@@ -35,7 +37,7 @@ impl Project {
         }
         let (range, copied) = (known.timeline(), known.clone());
         let home = self
-            .tracks
+            .tracks()
             .iter()
             .position(|track| track.clips().iter().any(|own| own.id() == clip))
             .ok_or(ClipOpError::ClipNotFound)?;
@@ -47,16 +49,16 @@ impl Project {
             };
             track.kind() == TrackKind::Video && track.visible() && track.clips().iter().any(shows)
         };
-        let below = self.tracks[home + 1..].iter();
+        let below = self.tracks()[home + 1..].iter();
         if below.clone().any(is_backdrop) {
-            let next = self.tracks[home + 1].id();
+            let next = self.tracks()[home + 1].id();
             let title = self.insert_clip_on_new_track(spec, NewTrackPlace::Above(next))?;
             return Ok(TitleBehind {
                 title,
                 object: None,
             });
         }
-        let home = self.tracks[home].id();
+        let home = self.tracks()[home].id();
         let title = self.insert_clip_on_new_track(spec, NewTrackPlace::Above(home))?;
         let track = self.add_track_at(TrackKind::Video, NewTrackPlace::Above(title.0))?;
         let mut object = copied;
@@ -67,7 +69,7 @@ impl Project {
         // Звук остаётся у исходного клипа, и копия с ним не связана.
         object.link = None;
         let object = self.insert_prepared_clip(track, object)?;
-        self.edit_clip_mask(clip, MaskEdit::Remove { mask })?;
+        self.edit_clip_mask(clip, MaskEdit::Remove { mask }, knowledge)?;
         Ok(TitleBehind {
             title,
             object: Some((track, object)),
@@ -109,7 +111,9 @@ mod tests {
             owner: MaskOwner::Clip,
             template: MaskTemplate::cut_out(object),
         };
-        project.edit_clip_mask(clip, edit).unwrap();
+        project
+            .edit_clip_mask(clip, edit, &Knowledge::default())
+            .unwrap();
         let mask = project.clip(clip).unwrap().masks().masks()[0].id();
         (project, clip, mask)
     }
@@ -122,7 +126,9 @@ mod tests {
     #[test]
     fn the_object_stays_above_the_letters_and_the_clip_becomes_the_ground() {
         let (mut project, clip, mask) = cut_out();
-        let placed = project.put_title_behind(clip, mask, "Dog").unwrap();
+        let placed = project
+            .put_title_behind(clip, mask, "Dog", &Knowledge::default())
+            .unwrap();
         let object = placed.object.unwrap().1;
         let places = [object, placed.title.1, clip].map(|clip| place_of(&project, clip));
         assert!(places[0] < places[1] && places[1] < places[2], "{places:?}");
@@ -157,7 +163,9 @@ mod tests {
                 .format
                 .size
         };
-        let long = project.put_title_behind(clip, mask, "YOUR TITLE").unwrap();
+        let long = project
+            .put_title_behind(clip, mask, "YOUR TITLE", &Knowledge::default())
+            .unwrap();
         let usual = TextPresentation::title()
             .fitted_to(frame)
             .style()
@@ -167,7 +175,9 @@ mod tests {
         assert!(long > usual * 1.5, "{long} против обычных {usual}");
         // Одна буква не вырастает выше кадра.
         let (mut project, clip, mask) = cut_out();
-        let short = project.put_title_behind(clip, mask, "I").unwrap();
+        let short = project
+            .put_title_behind(clip, mask, "I", &Knowledge::default())
+            .unwrap();
         let short = size(&project, short.title.1);
         assert!(short > long && short < frame.height() as f32);
     }
@@ -175,11 +185,15 @@ mod tests {
     #[test]
     fn with_a_ground_below_the_title_goes_right_under_the_object() {
         let (mut project, clip, mask) = cut_out();
-        let first = project.put_title_behind(clip, mask, "Dog").unwrap();
+        let first = project
+            .put_title_behind(clip, mask, "Dog", &Knowledge::default())
+            .unwrap();
         // Предмет теперь лежит над своим же клипом: второй титр копии уже не требует.
         let object = first.object.unwrap().1;
         let mask = project.clip(object).unwrap().masks().masks()[0].id();
-        let second = project.put_title_behind(object, mask, "Cat").unwrap();
+        let second = project
+            .put_title_behind(object, mask, "Cat", &Knowledge::default())
+            .unwrap();
         assert_eq!(second.object, None);
         let places = [object, second.title.1, first.title.1, clip];
         let places = places.map(|clip| place_of(&project, clip));
@@ -194,9 +208,11 @@ mod tests {
             owner: MaskOwner::Clip,
             template: MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0)),
         };
-        project.edit_clip_mask(clip, edit).unwrap();
+        project
+            .edit_clip_mask(clip, edit, &Knowledge::default())
+            .unwrap();
         let ellipse = project.clip(clip).unwrap().masks().masks()[1].id();
-        let refused = project.put_title_behind(clip, ellipse, "Dog");
+        let refused = project.put_title_behind(clip, ellipse, "Dog", &Knowledge::default());
         assert_eq!(refused, Err(ClipOpError::MaskNotFound));
     }
 }

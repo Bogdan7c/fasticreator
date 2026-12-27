@@ -139,7 +139,7 @@ impl Project {
 }
 
 impl Clip {
-    pub const fn ends(&self) -> ClipEnds {
+    pub fn ends(&self) -> ClipEnds {
         self.ends
     }
 

@@ -12,6 +12,8 @@ use crate::model::clip_style::{ClipStyle, ObjectAlignment};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, MediaId};
 use crate::model::keyframe::{Bend, StyleParameter};
+use crate::model::knowledge::Knowledge;
+use crate::model::knowledge::KnownProject;
 use crate::model::mask::MaskVector;
 use crate::model::media::MediaKind;
 use crate::model::motion_blur::MotionBlur;
@@ -93,7 +95,7 @@ struct SelectionItem<'project> {
 /// undo/redo и смена проекта не оставляют здесь stale ссылок или самостоятельной копии модели.
 #[derive(Debug, Clone)]
 pub(crate) struct InspectorSelection<'project> {
-    document: &'project Project,
+    document: KnownProject<'project>,
     /// Документ до начатой протяжки. Правка, которая умножает прежнее значение, считается от
     /// него: иначе каждый кадр протяжки умножал бы уже умноженное.
     before_drag: &'project Project,
@@ -118,10 +120,11 @@ pub(crate) struct InspectorSelection<'project> {
 impl<'project> InspectorSelection<'project> {
     /// Собрать read-only срез по устойчивым идентификаторам из UI selection.
     pub(crate) fn from_project(
-        project: &'project Project,
+        known: KnownProject<'project>,
         selection: &ClipSelection,
         playhead: Time,
     ) -> Self {
+        let project = known.project();
         let moment = EditMoment::new(project, playhead);
         let mut items = Vec::new();
         for clip_id in selection.clips() {
@@ -139,7 +142,7 @@ impl<'project> InspectorSelection<'project> {
                 track_locked,
             });
         }
-        Self::from_items(project, items, moment)
+        Self::from_items(known, items, moment)
     }
 
     pub(crate) fn with_document_before_drag(mut self, before_drag: &'project Project) -> Self {
@@ -195,7 +198,7 @@ impl<'project> InspectorSelection<'project> {
     }
 
     fn from_items(
-        project: &'project Project,
+        document: KnownProject<'project>,
         items: Vec<SelectionItem<'project>>,
         moment: EditMoment,
     ) -> Self {
@@ -207,8 +210,8 @@ impl<'project> InspectorSelection<'project> {
             layer: all_items(&items, Clip::is_adjustment),
         };
         Self {
-            document: project,
-            before_drag: project,
+            document,
+            before_drag: document.project(),
             items,
             capabilities,
             moment,
@@ -271,6 +274,15 @@ impl<'project> InspectorSelection<'project> {
     }
 
     pub(crate) const fn document(&self) -> &'project Project {
+        self.document.project()
+    }
+
+    /// Что посчитано о документе: от этого зависит место клипа на экране.
+    pub(crate) const fn knowledge(&self) -> &'project Knowledge {
+        self.document.knowledge()
+    }
+
+    pub(crate) const fn known(&self) -> KnownProject<'project> {
         self.document
     }
 
@@ -422,7 +434,7 @@ impl<'project> InspectorSelection<'project> {
     /// Скорость клипа в целом; у кривой это средняя.
     pub(crate) fn speed_multiplier(&self) -> PropertyValue<f32> {
         let shown = |item: &SelectionItem<'_>| {
-            let leader = self.leader_of(self.document, item.clip);
+            let leader = self.leader_of(self.document(), item.clip);
             shown_multiplier(leader)
         };
         common_value(self.items.iter().map(shown))
@@ -455,8 +467,18 @@ impl<'project> InspectorSelection<'project> {
     ) -> Option<EditorCommand> {
         let parts = self.items.iter().flat_map(|item| {
             let mut look = self.look(item.clip);
-            if let Some(area) = visible_area(self.document(), item.clip, self.playhead()) {
-                let drawn = drawn_points(self.document(), item.clip, self.playhead());
+            if let Some(area) = visible_area(
+                self.document(),
+                item.clip,
+                self.playhead(),
+                self.knowledge(),
+            ) {
+                let drawn = drawn_points(
+                    self.document(),
+                    item.clip,
+                    self.playhead(),
+                    self.knowledge(),
+                );
                 look.align_to_frame(alignment, frame, area, &drawn);
             }
             commands_for_look(item.clip, self.moment, &look)
@@ -682,6 +704,7 @@ mod tests {
     use crate::editor::EditorCommand;
     use crate::model::fixtures::{Fixture, FixtureId};
     use crate::state::UiState;
+    use crate::test_support::DirectEdits;
 
     use super::*;
 
@@ -692,7 +715,12 @@ mod tests {
         let mut state = UiState::default();
         state.select_clip(audio);
 
-        let view = InspectorSelection::from_project(&project, state.selection(), Time::ZERO);
+        let nothing = Knowledge::default();
+        let view = InspectorSelection::from_project(
+            KnownProject::new(&project, &nothing),
+            state.selection(),
+            Time::ZERO,
+        );
 
         assert_eq!(
             view.capabilities(),
@@ -711,12 +739,17 @@ mod tests {
         let mut second_style = project.clip(second).unwrap().style().clone();
         second_style.opacity = 50.0;
         project
-            .set_clip_style(second, second_style)
+            .set_clip_style(second, second_style, &Knowledge::default())
             .expect("fixture video track is editable");
         let mut state = UiState::default();
         state.set_selection(&[first, second], false);
 
-        let view = InspectorSelection::from_project(&project, state.selection(), Time::ZERO);
+        let nothing = Knowledge::default();
+        let view = InspectorSelection::from_project(
+            KnownProject::new(&project, &nothing),
+            state.selection(),
+            Time::ZERO,
+        );
 
         assert!(view.style_value(|style| style.opacity).is_mixed());
         assert_eq!(view.len(), 2);
@@ -729,7 +762,12 @@ mod tests {
         let second = project.tracks()[1].clips()[1].id();
         let mut state = UiState::default();
         state.set_selection(&[first, second], false);
-        let view = InspectorSelection::from_project(&project, state.selection(), Time::ZERO);
+        let nothing = Knowledge::default();
+        let view = InspectorSelection::from_project(
+            KnownProject::new(&project, &nothing),
+            state.selection(),
+            Time::ZERO,
+        );
 
         let command = view
             .change_style(|style| style.opacity = 50.0)

@@ -84,7 +84,13 @@ impl EditorApp {
     fn track_again(&mut self, spot: &Spot) {
         let document = self.controller.document();
         let moved = self.state.track_tool.moved_box(spot.at);
-        let Some(repair) = document.track_repair(spot.host, spot.object, spot.at, moved) else {
+        let Some(repair) = document.track_repair(
+            spot.host,
+            spot.object,
+            spot.at,
+            moved,
+            self.controller.knowledge(),
+        ) else {
             self.state.notify(NOT_HERE);
             return;
         };

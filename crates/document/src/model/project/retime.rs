@@ -48,7 +48,7 @@ impl Project {
         gap: GapPolicy,
         links: LinkPolicy,
     ) -> Result<EditOutcome, ClipOpError> {
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         let followers = if links.keeps_partners() {
             self.followers(&paces)
         } else {
@@ -62,7 +62,7 @@ impl Project {
             }
         }
         self.catch_up(&followers)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(outcome)
     }
 
@@ -140,7 +140,7 @@ impl Project {
         let track = self.editable_track_of(clip)?;
         let end = |project: &Self| project.clip(clip).map(Clip::end);
         let old_end = end(self).ok_or(ClipOpError::ClipNotFound)?;
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         if resize(self)? == EditOutcome::Unchanged {
             return Ok(EditOutcome::Unchanged);
         }
@@ -154,7 +154,7 @@ impl Project {
             }
         }
         self.shift_clips(&shifts)?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(EditOutcome::Changed)
     }
 

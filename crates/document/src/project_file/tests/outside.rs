@@ -1,4 +1,5 @@
 //! Вынесенные ручки графики в файле: список, его порядок и то, что поменяла каждая копия.
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::{ClipId, MediaId},
     keyframe::{KeyframeParameter, StyleParameter},
@@ -23,18 +24,18 @@ fn outside_knobs_and_the_changes_of_a_copy_come_back() {
     };
     let titles = [title("Name"), title("Role")];
     let folded = project
-        .fold_into_compound(&titles, LinkPolicy::PreserveLinks)
+        .fold_into_compound(&titles, LinkPolicy::PreserveLinks, &Knowledge::default())
         .unwrap();
     let (compound, copy) = (folded.compound, folded.clips[0]);
     let socket = Socket {
         clip: titles[0],
         what: OutsideWhat::Knob(OPACITY),
     };
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     project
         .edit_outside_list(compound, OutsideListEdit::Show(socket))
         .unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let ids: Vec<Id> = project.face_of(compound).iter().map(|one| one.id).collect();
     let edits = [
         OutsideListEdit::Hide(ids[1]),
@@ -54,7 +55,7 @@ fn outside_knobs_and_the_changes_of_a_copy_come_back() {
     project
         .edit_outside(copy, OutsideEdit::Put(vec![(ids[0], anna)]))
         .unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let bright = KeyframeParameter::Outside(ids[2]);
     project
         .set_clip_keyframe(copy, bright, second, 30.0)
@@ -62,7 +63,7 @@ fn outside_knobs_and_the_changes_of_a_copy_come_back() {
     let mut restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
     // Описаний ручек в файле нет: проект находит их сам, и правкой это не считается.
-    restored.tie_together();
+    restored.tie_together(&Knowledge::default());
     assert_eq!(restored, project);
     assert_eq!(restored.face_of(compound), project.face_of(compound));
     assert_eq!(restored.face_of(compound)[0].name, "How bright");

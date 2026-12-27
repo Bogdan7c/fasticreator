@@ -59,7 +59,7 @@ pub(super) fn show(app: &mut EditorApp, ui: &mut Ui, place: Option<Rect>) {
             &mut content,
             &app.state,
             &app.config,
-            app.controller.document(),
+            &app.controller.known(),
             app.controller.document_before_preview(),
         )
     });

@@ -60,7 +60,10 @@ fn moving_the_pivot_never_moves_the_picture() {
         let mut style = title(&scene).style().clone();
         style.set_scale_axes(180.0, 180.0);
         style.rotation = 30.0;
-        scene.project.set_clip_style(id, style).unwrap();
+        scene
+            .project
+            .set_clip_style(id, style, &Knowledge::default())
+            .unwrap();
         if keyed {
             for (at, x) in [(0.0, 0.0), (4.0, 300.0)] {
                 let place = v(x, 50.0);
@@ -76,7 +79,7 @@ fn moving_the_pivot_never_moves_the_picture() {
         let start = scene.title_at(0.0);
         scene
             .project
-            .set_clip_pivot(id, v(120.0, -60.0), seen_at)
+            .set_clip_pivot(id, v(120.0, -60.0), seen_at, &Knowledge::default())
             .unwrap();
         let after = scene.title_at(2.0);
         let corner = v(400.0, 100.0);

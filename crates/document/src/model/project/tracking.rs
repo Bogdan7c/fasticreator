@@ -3,7 +3,8 @@ use super::{Clip, ClipOpError, ClipSights, EditOutcome, LaidArea, Laying, MaskEd
 use crate::model::{
     ids::{ClipId, MaskId, MediaId, ObjectId},
     keyframe::{KeyframeParameter, StyleParameter},
-    shape::{EndShifts, LineEnd, ShapeBuild},
+    knowledge::Knowledge,
+    shape::{EndShifts, LineEnd, Shape, ShapeBuild},
     steadiness::SteadyMode,
     time::Time,
     tracking::{FitEdit, Follow, MotionPath, NOWHERE, ObjectSpec, TrackedObjects, WhenHidden},
@@ -108,6 +109,7 @@ impl Project {
     pub(crate) fn edit_tracking(
         &mut self,
         edit: TrackingEdit,
+        knowledge: &Knowledge,
     ) -> Result<TrackingOutcome, ClipOpError> {
         let outcome = match edit {
             TrackingEdit::Add {
@@ -120,9 +122,9 @@ impl Project {
                 let is_flat = !object.surface.is_empty();
                 let object = self.add_tracked_object(*object)?;
                 if let Some(follower) = attach {
-                    self.attach(follower, object, at, when_hidden)?;
+                    self.attach(follower, object, at, when_hidden, knowledge)?;
                     if let Some(area) = lay.filter(|_| is_flat) {
-                        self.lay_attached(follower, area, at)?;
+                        self.lay_attached(follower, area, at, knowledge)?;
                     }
                 }
                 return Ok(TrackingOutcome::Added(object));
@@ -146,20 +148,20 @@ impl Project {
                 laying,
                 area,
                 at,
-            } => self.lay_clip(clip, laying, area, at),
+            } => self.lay_clip(clip, laying, area, at, knowledge),
             TrackingEdit::Rename { object, name } => self.rename_object(object, &name),
             TrackingEdit::Remove { object } => self.remove_tracked_object(object),
             TrackingEdit::Follow {
                 clip,
                 follow,
                 seen_at,
-            } => self.set_clip_follow(clip, follow, seen_at),
+            } => self.set_clip_follow(clip, follow, seen_at, knowledge),
             TrackingEdit::HoldEnd {
                 clip,
                 end,
                 follow,
                 seen_at,
-            } => self.set_end_follow((clip, end), follow, seen_at),
+            } => self.set_end_follow((clip, end), follow, seen_at, knowledge),
         };
         outcome.map(TrackingOutcome::Edited)
     }
@@ -183,12 +185,13 @@ impl Project {
         object: ObjectId,
         at: Time,
         when_hidden: WhenHidden,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         if let Follower::Frame(clip) = follower {
             return self.hold_object(clip, object);
         }
         let follow = self
-            .follow_from_here(follower, object, at)
+            .follow_from_here(follower, object, at, knowledge)
             .ok_or(ClipOpError::FollowRejected)?;
         let follow = Follow {
             when_hidden,
@@ -197,8 +200,10 @@ impl Project {
         match follower {
             // Кадр держится за предмет стабилизацией, а не привязкой.
             Follower::Frame(_) => Err(ClipOpError::FollowRejected),
-            Follower::Clip(clip) => self.set_clip_follow(clip, Some(follow), at),
-            Follower::LineEnd { clip, end } => self.set_end_follow((clip, end), Some(follow), at),
+            Follower::Clip(clip) => self.set_clip_follow(clip, Some(follow), at, knowledge),
+            Follower::LineEnd { clip, end } => {
+                self.set_end_follow((clip, end), Some(follow), at, knowledge)
+            }
             Follower::Mask { clip, mask } => {
                 let follow = Some(follow);
                 let seen_at = at;
@@ -207,7 +212,7 @@ impl Project {
                     follow,
                     seen_at,
                 };
-                self.edit_clip_mask(clip, edit)
+                self.edit_clip_mask(clip, edit, knowledge)
             }
         }
     }
@@ -296,7 +301,7 @@ impl Project {
             // Порядковые номера только что взяты у самого документа: такой монтаж есть всегда.
             let _ = self.in_sequence(sequence, |project| {
                 let objects = project.objects.clone();
-                let clips = project.tracks.iter_mut().flat_map(|track| &mut track.clips);
+                let clips = project.clips_where(Clip::watches_objects);
                 clips.for_each(|clip| clip.forget_lost_objects(&objects));
             });
         }
@@ -316,18 +321,19 @@ impl Project {
         clip: ClipId,
         follow: Option<Follow>,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         if let Some(follow) = &follow {
             self.ensure_object(follow.object)?;
         }
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         let own_media = self.clip(clip).and_then(Clip::media_source);
         let target = follow.and_then(|follow| self.objects.get(follow.object));
         // Клип, едущий за предметом на самом себе, — это уже стабилизация, а не привязка.
         let is_itself = target.is_some_and(|object| own_media == Some(object.source()));
         let recounted = follow.and_then(|follow| {
             let follower = Follower::Clip(clip);
-            self.counted_from_here(follower, follow, seen_at)
+            self.counted_from_here(follower, follow, seen_at, knowledge)
         });
         let clip = self.editable_clip_mut(clip)?;
         if is_itself || (follow.is_some() && !clip.can_follow()) {
@@ -357,11 +363,12 @@ impl Project {
         (clip, end): (ClipId, LineEnd),
         follow: Option<Follow>,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         if let Some(follow) = &follow {
             self.ensure_object(follow.object)?;
         }
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         let clip = self.editable_clip_mut(clip)?;
         let shape = clip.shape().ok_or(ClipOpError::ShapeExpected)?;
         if shape.kind().build() != ShapeBuild::Line {
@@ -396,6 +403,7 @@ impl Project {
         follower: Follower,
         object: ObjectId,
         at: Time,
+        knowledge: &Knowledge,
     ) -> Option<Follow> {
         let corners = self.objects.get(object)?.outline().corners();
         let follow = match follower {
@@ -405,11 +413,17 @@ impl Project {
             Follower::Mask { .. } => Follow::covering(object, NOWHERE, corners),
             Follower::Frame(_) => return None,
         };
-        self.counted_from_here(follower, follow, at)
+        self.counted_from_here(follower, follow, at, knowledge)
     }
 
     /// Та же привязка, но с отсчётом от места предмета в момент `at`.
-    fn counted_from_here(&self, follower: Follower, follow: Follow, at: Time) -> Option<Follow> {
+    fn counted_from_here(
+        &self,
+        follower: Follower,
+        follow: Follow,
+        at: Time,
+        knowledge: &Knowledge,
+    ) -> Option<Follow> {
         // Примеряем привязку на копии документа: место предмета считает тот же код, что и на
         // экране, вместе со всеми правилами о том, какой клип его показывает.
         let mut trial = self.clone();
@@ -426,7 +440,7 @@ impl Project {
             Follower::Mask { mask, .. } => target.mask_mut(mask)?.set_follow(Some(plain)),
             Follower::Frame(_) => return None,
         }
-        let sights = trial.sights_of(clip);
+        let sights = trial.sights_of(clip, knowledge);
         let target = trial.clip(clip)?;
         let carry = match follower {
             Follower::Clip(_) => target.carry_at(at, &sights)?,
@@ -477,6 +491,15 @@ impl Clip {
     fn has_place_keys(&self) -> bool {
         let is_keyed = |parameter: &StyleParameter| self.keyframes.drives(*parameter);
         PLACE_KNOBS.iter().any(is_keyed)
+    }
+
+    /// Держится ли за отслеженные предметы сам клип, концы его линии или его маски.
+    fn watches_objects(&self) -> bool {
+        let is_tied = |shape: &Shape| shape.ties().iter().any(Option::is_some);
+        self.follow.is_some()
+            || self.steadiness.is_some()
+            || self.shape().is_some_and(is_tied)
+            || self.all_masks().any(|(_, mask)| mask.follow().is_some())
     }
 
     fn forget_lost_objects(&mut self, objects: &TrackedObjects) {

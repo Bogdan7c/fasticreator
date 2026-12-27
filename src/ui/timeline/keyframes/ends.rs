@@ -19,7 +19,7 @@ const HINT: &str = "Keyframes in the hatched part keep their speed when the clip
      Double-click: find it by the keyframes.";
 
 /// Просили ли этот клип держать края.
-pub(super) const fn is_asked(clip: &Clip) -> bool {
+pub(super) fn is_asked(clip: &Clip) -> bool {
     matches!(clip.ends(), ClipEnds::Kept(_))
 }
 

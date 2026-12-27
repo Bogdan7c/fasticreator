@@ -27,6 +27,7 @@ pub use surface::{Corners, SurfaceSight, flattened, projected};
 pub(in crate::model) use path::{Absence, NOWHERE};
 
 use crate::model::{
+    difference::{Compare, Property, compares},
     ids::{MediaId, ObjectId},
     mask::MaskVector,
     time::Time,
@@ -77,6 +78,8 @@ pub struct ObjectSpec {
     pub checked: Vec<Time>,
 }
 
+compares!(ObjectSpec { name, source, drawn_at, outline, surface, path, checked; });
+
 impl ObjectSpec {
     /// Углы ставят на показанном кадре, а не между кадрами: повторная правка того же кадра меняет
     /// прежнюю поправку.
@@ -95,6 +98,12 @@ impl ObjectSpec {
 pub struct TrackedObject {
     id: ObjectId,
     spec: ObjectSpec,
+}
+
+impl Compare for TrackedObject {
+    fn changed_since(&self, before: &Self) -> Vec<Property> {
+        self.spec.changed_since(&before.spec)
+    }
 }
 
 impl TrackedObject {
@@ -140,6 +149,31 @@ impl TrackedObject {
 pub struct TrackedObjects(Arc<BTreeMap<ObjectId, Arc<TrackedObject>>>);
 
 impl TrackedObjects {
+    /// Одна ли это память: ответ стоит сравнения указателей.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Байты предметов, которых у `other` нет. Путь предмета общий у всех, кто на него ссылается.
+    pub(crate) fn weight_apart(&self, other: &Self) -> usize {
+        let own = self.0.iter().filter(|(id, object)| {
+            let known = other.0.get(id);
+            !known.is_some_and(|known| Arc::ptr_eq(known, object))
+        });
+        own.map(|(id, object)| {
+            let known = other.0.get(id).map(|known| &known.spec.path);
+            let path = if known.is_some_and(|known| known.is_same(object.path())) {
+                0
+            } else {
+                size_of_val(object.path().points())
+            };
+            let spec = &object.spec;
+            let lists = size_of_val(&*spec.checked) + spec.name.capacity();
+            size_of::<TrackedObject>() + lists + path
+        })
+        .sum()
+    }
+
     pub fn get(&self, id: ObjectId) -> Option<&Arc<TrackedObject>> {
         self.0.get(&id)
     }

@@ -6,8 +6,8 @@ use crate::model::clip_style::CropInsets;
 use crate::model::creative::{EffectKind, EffectPlacement};
 use crate::model::keyframe::{Easing, StyleParameter};
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipContent, ClipSpec, Speed, TrackState};
-use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality};
+use crate::model::project::{ClipContent, ClipSpec, Place, Speed, TrackState};
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize};
 use crate::model::text::{TextAlignment, TextColor, TextEdit, TextStyle, whole_style};
 use crate::model::time::TimeRange;
 use crate::state::selection::ClipSelection;
@@ -61,8 +61,7 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
         FrameSize::new(1080, 1920).unwrap(),
         FrameRate::new(30000, 1001).unwrap(),
         AudioSettings::new(44100, 6).unwrap(),
-    )
-    .with_preview_quality(PreviewQuality::Draft);
+    );
     let mut project = Project::new(settings);
     let source = project
         .add_source(
@@ -133,7 +132,9 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     look.format.alignment = TextAlignment::Left;
     look.look.color = TextColor::rgba(10, 30, 90, 180);
     for edit in whole_style(look) {
-        project.edit_clip_text(subtitle, edit).unwrap();
+        project
+            .edit_clip_text(subtitle, edit, &Knowledge::default())
+            .unwrap();
     }
     let mut style = project.clip(first).unwrap().style().clone();
     style.set_uniform_scale(false); // Значение старого API: независимые оси.
@@ -143,7 +144,9 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     style.pos_y = -17.0;
     style.rotation = 13.0;
     style.volume = 0.7;
-    project.set_clip_style(first, style).unwrap();
+    project
+        .set_clip_style(first, style, &Knowledge::default())
+        .unwrap();
     for (index, parameter) in [
         StyleParameter::PositionX.into(),
         StyleParameter::PositionY.into(),
@@ -326,10 +329,13 @@ fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
     assert!(!controller.can_undo());
     assert_eq!(saved_bytes(controller.document()), bytes);
     controller
-        .apply(EditorCommand::EditClipText {
-            clip,
-            edit: TextEdit::Write("after".into()),
-        })
+        .apply(
+            Place::MAIN,
+            EditorCommand::EditClipText {
+                clip,
+                edit: TextEdit::Write("after".into()),
+            },
+        )
         .unwrap();
     assert_eq!(
         consumer.plan().montage().visual.tracks()[0].clips()[0].content(),
@@ -432,10 +438,13 @@ fn refused_edit_keeps_consumer_snapshot_and_document_unchanged() {
     );
     assert!(
         controller
-            .apply(EditorCommand::EditClipText {
-                clip,
-                edit: TextEdit::Write("invalid".into())
-            })
+            .apply(
+                Place::MAIN,
+                EditorCommand::EditClipText {
+                    clip,
+                    edit: TextEdit::Write("invalid".into())
+                }
+            )
             .is_err()
     );
     assert_eq!(controller.revision(), revision);
@@ -461,10 +470,13 @@ fn relink_changes_content_identity_without_mutating_installed_source() {
     let revision = controller.revision();
     assert!(
         controller
-            .apply(EditorCommand::RelinkMediaSource {
-                media,
-                path: "   ".into(),
-            })
+            .apply(
+                Place::MAIN,
+                EditorCommand::RelinkMediaSource {
+                    media,
+                    path: "   ".into(),
+                }
+            )
             .is_err()
     );
     assert_eq!(controller.revision(), revision);
@@ -473,10 +485,13 @@ fn relink_changes_content_identity_without_mutating_installed_source() {
         &PlaybackPlan::snapshot(controller.document()).unwrap()
     );
     controller
-        .apply(EditorCommand::RelinkMediaSource {
-            media,
-            path: "/new.mp4".into(),
-        })
+        .apply(
+            Place::MAIN,
+            EditorCommand::RelinkMediaSource {
+                media,
+                path: "/new.mp4".into(),
+            },
+        )
         .unwrap();
     let new_plan = PlaybackPlan::snapshot(controller.document()).unwrap();
     assert_eq!(new_plan.sources()[0].content_key().media(), old_key.media());

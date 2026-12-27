@@ -2,12 +2,13 @@
 //! Проверки идут по всему документу, а не по отдельным полям: сохранение обязано
 //! возвращать тот же проект — с теми же идентификаторами, диапазонами и настройками.
 
+use crate::model::knowledge::Knowledge;
 use std::time::SystemTime;
 
 // Импортируем наборы данных: круговой рейс проверяется на всех сценариях.
 use crate::model::fixtures::FixtureId;
 // Импортируем crop: transform overlay обязан пережить сохранение проекта.
-use crate::editor::{DocumentOrigin, EditorCommand, EditorController};
+use crate::editor::{DocumentOrigin, EditorCommand};
 use crate::model::clip_style::CropInsets;
 use crate::model::creative::EffectKind;
 use crate::model::keyframe::{
@@ -18,6 +19,7 @@ use crate::model::project::{PathEdit, PlaceAxes};
 use crate::model::text::{
     SubtitleOrigin, TextAlignment, TextColor, TextEdit, TextKind, TextStyle, whole_style,
 };
+use crate::test_support::Viewer;
 // Импортируем идентификаторы: они обязаны пережить запись и чтение.
 use crate::model::ids::{ClipId, LinkGroupId, MarkerId, MediaId, TrackId};
 // Импортируем вид материала, потоки и описание источника: тест потока собирает документ.
@@ -72,7 +74,7 @@ fn canvas_transform_and_crop_survive_round_trip() {
     style.set_scale_axes(135.0, 72.0);
     style.set_crop(CropInsets::new(0.12, 0.08, 0.05, 0.15));
     project
-        .set_clip_style(clip, style.clone())
+        .set_clip_style(clip, style.clone(), &Knowledge::default())
         .expect("fixture track is editable");
     let restored =
         decode(&encode(&project).expect("project must encode")).expect("project must decode");
@@ -142,7 +144,9 @@ fn the_path_and_the_pivot_survive_round_trip() {
         .set_clip_keyframe_easing(clip, KeyframeParameter::Position, moments[0], Easing::Hold)
         .unwrap();
     let pivot = place(10.0, 500.0);
-    project.set_clip_pivot(clip, pivot, moments[1]).unwrap();
+    project
+        .set_clip_pivot(clip, pivot, moments[1], &Knowledge::default())
+        .unwrap();
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);
     let known = restored.clip(clip).unwrap();
@@ -161,7 +165,11 @@ fn edited_text_clip_survives_round_trip() {
     let mut project = fixture_project(FixtureId::MixedMedia);
     let text_clip = project.tracks()[0].clips()[0].id();
     project
-        .edit_clip_text(text_clip, TextEdit::Write("Saved title".to_owned()))
+        .edit_clip_text(
+            text_clip,
+            TextEdit::Write("Saved title".to_owned()),
+            &Knowledge::default(),
+        )
         .expect("fixture text track is editable");
 
     let restored =
@@ -187,7 +195,7 @@ fn edited_text_clip_survives_round_trip() {
 fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
     let mut project = Project::new(ProjectSettings::default());
     let text_track = project.add_track(TrackKind::Text, "T1");
-    let mut controller = EditorController::new(project);
+    let mut controller = Viewer::new(project);
     let subtitle = match controller
         .apply(EditorCommand::InsertMedia {
             place: MediaPlace::Track(text_track),
@@ -274,6 +282,7 @@ fn subtitle_and_test_effect_add_edit_save_open_and_undo() {
     controller.replace_document(
         opened,
         DocumentOrigin::File {
+            identity: None,
             written_at: Some(SystemTime::UNIX_EPOCH),
         },
     );
@@ -797,17 +806,27 @@ fn a_cut_out_object_survives_round_trip() {
         owner,
         template: MaskTemplate::cut_out(object),
     };
-    project.edit_clip_mask(clip, add(object.clone())).unwrap();
+    project
+        .edit_clip_mask(clip, add(object.clone()), &Knowledge::default())
+        .unwrap();
     // Из титра вырезать нечего, и предмет обязан быть назван.
     if let Some(title) = title {
-        assert!(project.edit_clip_mask(title, add(object.clone())).is_err());
+        assert!(
+            project
+                .edit_clip_mask(title, add(object.clone()), &Knowledge::default())
+                .is_err()
+        );
     }
     let nameless = MaskObject {
         frame: None,
         clues: vec![clue(0.7, ClueSide::Extra)],
         ..object.clone()
     };
-    assert!(project.edit_clip_mask(clip, add(nameless)).is_err());
+    assert!(
+        project
+            .edit_clip_mask(clip, add(nameless), &Knowledge::default())
+            .is_err()
+    );
     let mask = project.clip(clip).unwrap().masks().masks()[0].id();
     let mut sharper = MaskObject {
         edge: ObjectEdge::Hard,
@@ -834,12 +853,16 @@ fn a_cut_out_object_survives_round_trip() {
         mask,
         object: sharper.clone(),
     };
-    project.edit_clip_mask(clip, edit).unwrap();
+    project
+        .edit_clip_mask(clip, edit, &Knowledge::default())
+        .unwrap();
     let calm = MaskEdit::Values {
         mask,
         values: vec![(MaskParameter::CalmEdge, 35.0)],
     };
-    project.edit_clip_mask(clip, calm).unwrap();
+    project
+        .edit_clip_mask(clip, calm, &Knowledge::default())
+        .unwrap();
     let bytes = encode(&project).unwrap();
     let read = decode(&bytes).unwrap();
     assert_eq!(read, project);
@@ -870,7 +893,9 @@ fn masks_and_blend_modes_survive_round_trip() {
     let clip = project.tracks()[2].clips()[0].id();
     let mut style = project.clip(clip).unwrap().style().clone();
     style.blend = BlendMode::SoftLight;
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     let effect = project.add_clip_effect(clip, tint(40)).unwrap();
     let contour = |size: f32| {
         let point = |x, y| ContourPoint {
@@ -902,7 +927,11 @@ fn masks_and_blend_modes_survive_round_trip() {
             template.contour = contour(10.0);
         }
         project
-            .edit_clip_mask(clip, MaskEdit::Add { owner, template })
+            .edit_clip_mask(
+                clip,
+                MaskEdit::Add { owner, template },
+                &Knowledge::default(),
+            )
             .unwrap();
     }
     let mask = project.clip(clip).unwrap().masks().masks()[0].id();
@@ -912,7 +941,9 @@ fn masks_and_blend_modes_survive_round_trip() {
             key: Some(Time::try_from_secs_f64(at).unwrap()),
             contour: contour(size),
         };
-        project.edit_clip_mask(clip, edit).unwrap();
+        project
+            .edit_clip_mask(clip, edit, &Knowledge::default())
+            .unwrap();
     }
     let bytes = encode(&project).unwrap();
     assert_eq!(decode(&bytes).unwrap(), project);

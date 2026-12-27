@@ -8,7 +8,6 @@ use super::effect_source::EffectSource;
 use super::enhance::EnhanceView;
 use super::kept_physics::KeptPhysicsView;
 use super::scopes::ScopesState;
-use super::sequence::SequenceTrail;
 use super::settings_window::SettingsWindow;
 use super::speech_selection::SpeechSelection;
 use super::transcript::TranscriptView;
@@ -68,8 +67,6 @@ pub struct UiState {
     pub player: PlayerState,
     // Режим и временные данные editor-overlay поверх preview.
     pub canvas: CanvasState,
-    /// Путь вглубь составных клипов.
-    pub sequences: SequenceTrail,
     /// Таблица, открытая вместо таймлайна.
     pub tables: super::table_view::TableView,
     /// Что выбрано в панели «по одному на строку».

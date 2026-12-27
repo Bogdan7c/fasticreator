@@ -8,6 +8,7 @@ use super::{
     tests::{Stage, choice, range, seconds, stock},
     works::SolidsWorks,
 };
+use crate::model::knowledge::Knowledge;
 use crate::{
     engine::{
         plan::{PlaybackPlan, Purpose},
@@ -95,7 +96,7 @@ impl Desk {
 
     fn plan(&self) -> PlaybackPlan {
         let maker = self.works.maker(self.stock.clone());
-        PlaybackPlan::snapshot_with(&self.project, Some(maker)).unwrap()
+        PlaybackPlan::snapshot_with(&self.project, &Knowledge::default(), Some(maker)).unwrap()
     }
 
     fn frame(&self, at: f64) -> Vec<u8> {
@@ -181,6 +182,24 @@ fn a_kept_fall_is_the_same_on_another_computer() {
     };
     assert!(strikes(&first) > 0);
     assert_eq!(strikes(&other), strikes(&first));
+}
+
+/// Файлы, закреплённые прежними версиями рядом с проектами, находят по имени, а его считают по отладочному виду клипов.
+/// Новое поле в этом виде или другое имя структуры — и у всех людей физика посчитается заново.
+#[test]
+fn a_kept_file_is_named_as_in_earlier_versions() {
+    let folder = Folder::new("name");
+    let mut stage = Stage::new();
+    let title = stage.title("FALL", [0.0, -300.0]);
+    stage.set(title, Knob::Bounce, 60.0.into());
+    stage.square(PhysicsRole::Brittle, [300.0, -200.0]);
+    Desk::open(&stage.project, &folder).keep(KeepPlace::Project);
+    let names: Vec<_> = folder
+        .files()
+        .iter()
+        .map(|path| path.file_stem().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["8ff2fdab0e8e3b78"]);
 }
 
 /// Посчитанное впрок ложится в кеш и там же находится.

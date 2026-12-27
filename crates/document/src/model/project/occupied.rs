@@ -8,6 +8,7 @@ use super::{
 };
 use crate::model::{
     ids::{ClipId, TrackId},
+    knowledge::Knowledge,
     time::{Time, TimeRange},
 };
 use std::collections::HashMap;
@@ -236,6 +237,7 @@ impl Project {
         spot: TakenSpot,
         keep: &[ClipId],
         links: LinkPolicy,
+        knowledge: &Knowledge,
     ) -> Result<(), ClipOpError> {
         let track = self.track(spot.track).ok_or(ClipOpError::TrackNotFound)?;
         if track.locked() {
@@ -245,7 +247,7 @@ impl Project {
             TrackKind::Audio => LinkPolicy::IgnoreLinks,
             TrackKind::Video | TrackKind::Text => links,
         };
-        let transitions = self.transitions().to_vec();
+        let transitions = self.remembered_transitions();
         for at in [spot.range.start(), spot.range.end()] {
             let crossed = self.strangers(spot.track, keep, |clip| {
                 clip.start() < at && at < clip.end()
@@ -258,9 +260,9 @@ impl Project {
             clip.timeline().intersects(spot.range)
         });
         if !covered.is_empty() {
-            self.delete_clips(&covered, GapPolicy::Keep, links)?;
+            self.delete_clips(&covered, GapPolicy::Keep, links, knowledge)?;
         }
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(())
     }
 

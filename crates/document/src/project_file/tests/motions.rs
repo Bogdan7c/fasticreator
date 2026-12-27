@@ -1,4 +1,5 @@
 //! Движения клипа в файле: каждый вид возвращается без потерь, негодный файл называет ошибку.
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         ear::{Ear, EarParameter, EarSource, Hears},
@@ -77,7 +78,7 @@ fn moving() -> (Project, ClipId) {
             }
         }
         project
-            .edit_clip_motion(clip, MotionEdit::Add(kind))
+            .edit_clip_motion(clip, MotionEdit::Add(kind), &Knowledge::default())
             .unwrap();
     }
     let second = project.clip(clip).unwrap().motions().as_slice()[1].id();
@@ -85,7 +86,9 @@ fn moving() -> (Project, ClipId) {
         motion: second,
         is_on: false,
     };
-    project.edit_clip_motion(clip, off).unwrap();
+    project
+        .edit_clip_motion(clip, off, &Knowledge::default())
+        .unwrap();
     (project, clip)
 }
 
@@ -110,7 +113,7 @@ fn every_motion_survives_the_file() {
         movement: MovePreset::Fade.movement(Subject::Letters),
     };
     opened
-        .edit_clip_motion(clip, MotionEdit::Add(fade))
+        .edit_clip_motion(clip, MotionEdit::Add(fade), &Knowledge::default())
         .unwrap();
     let added = opened.clip(clip).unwrap().motions().as_slice().last();
     assert!(known.get(added.unwrap().id()).is_none());
@@ -132,7 +135,9 @@ fn a_wave_over_copies_survives_the_file() {
         (cycle.order, cycle.crossing) = (MoveOrder::TopToBottom, seconds(2.5));
     }
     let edit = MotionEdit::Replace(vec![cycle.clone(), leaving.clone()]);
-    project.edit_clip_motion(clip, edit).unwrap();
+    project
+        .edit_clip_motion(clip, edit, &Knowledge::default())
+        .unwrap();
     let opened = decode(&encode(&project).unwrap()).unwrap();
     let motions = opened.clip(clip).unwrap().motions().as_slice();
     let kinds: Vec<_> = motions.iter().map(|motion| motion.kind().clone()).collect();
@@ -205,7 +210,7 @@ fn springs_and_repeats_survive_the_file() {
 fn a_still_clip_writes_nothing_about_motions() {
     let (mut project, clip) = moving();
     project
-        .edit_clip_motion(clip, MotionEdit::Replace(Vec::new()))
+        .edit_clip_motion(clip, MotionEdit::Replace(Vec::new()), &Knowledge::default())
         .unwrap();
     let text = String::from_utf8(encode(&project).unwrap()).unwrap();
     assert!(!text.contains("motions"), "{text}");

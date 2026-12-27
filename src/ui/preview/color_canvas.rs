@@ -8,13 +8,13 @@ use super::{
     },
     pick_ring::PickArea,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{
         EditorAction,
         color_grip::{ColorGrip, NoGrip, Pull, Pulled, Reading, Sideways},
     },
-    model::project::Project,
     state::{UiState, color_eye::Picked, color_hand::ColorHand},
     ui::{
         inspector::{OpenCorrection, with_open_correction},
@@ -37,7 +37,7 @@ pub(super) fn show(
     placement: &CanvasPlacement,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
     if !state.color_hand.is_out() {

@@ -3,7 +3,9 @@
 //! и не принадлежит дорожке. Линейка общая, поэтому маркер живёт у проекта целиком.
 
 // Импортируем устойчивый идентификатор маркера.
+use crate::model::difference::compares;
 use crate::model::ids::MarkerId;
+use crate::model::weight::weighs;
 // Импортируем точное время: позиция маркера — время документа, а не координата экрана.
 use crate::model::time::Time;
 
@@ -34,6 +36,8 @@ pub struct Marker {
     // Подпись маркера; отсутствие подписи — нормальное состояние, а не ошибка.
     name: Option<String>,
 }
+
+compares!(Marker { at, name; id });
 
 // Реализация создания и чтения маркера.
 impl Marker {
@@ -102,6 +106,13 @@ pub fn normalize_marker_name(name: &str) -> Result<Option<String>, MarkerOpError
     // Возвращаем нормализованную подпись.
     Ok(Some(trimmed.to_string()))
 }
+
+weighs!(Marker {
+    heap: [name],
+    lists: [],
+    plain: [id, at],
+    shared: [],
+});
 
 // Тесты подписи маркера: нормализация и предел длины.
 #[cfg(test)]

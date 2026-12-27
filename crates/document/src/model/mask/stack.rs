@@ -1,6 +1,7 @@
 //! Список масок одного владельца: клипа или эффекта.
 use super::{Mask, MaskShape, MaskTemplate};
 use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::weight::weighs;
 use crate::model::{
     ids::{IdAllocator, MaskId},
     keyframe::KeyframeError,
@@ -61,7 +62,7 @@ impl MaskStack {
         for mask in &mut numbered.masks {
             let mut pairs = own.masks.iter().zip(&copy.masks);
             let same = pairs.find(|(own, _)| own.id == mask.id);
-            mask.id = same.map_or_else(|| ids.mask(), |(_, copy)| copy.id);
+            mask.id = same.map_or_else(|| ids.mask_like(mask.id), |(_, copy)| copy.id);
         }
         numbered
     }
@@ -69,7 +70,7 @@ impl MaskStack {
     pub(crate) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
         let mut copy = self.clone();
         for mask in &mut copy.masks {
-            mask.id = ids.mask();
+            mask.id = ids.mask_like(mask.id);
         }
         copy
     }
@@ -88,7 +89,7 @@ impl MaskStack {
                 }
                 None => {
                     let mut added = mask.clone();
-                    added.id = ids.mask();
+                    added.id = ids.mask_like(mask.id);
                     added.forget_animation();
                     added
                 }
@@ -125,3 +126,10 @@ impl MaskStack {
         masks.try_for_each(|mask| mask.keyframes.validate_duration(duration))
     }
 }
+
+weighs!(MaskStack {
+    heap: [masks],
+    lists: [],
+    plain: [],
+    shared: [],
+});

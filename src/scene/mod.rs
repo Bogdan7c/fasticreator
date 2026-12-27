@@ -23,9 +23,14 @@ mod titles;
 mod values;
 
 use crate::{
-    model::{project::Project, time::Time},
+    identity::SystemIdentities,
+    model::{
+        identity::{IdentitySource, ProjectIdentity},
+        project::Project,
+        time::Time,
+    },
     preferences::DrawingSettings,
-    project_file::{AtomicProjectWriter, save_document},
+    project_file::{AtomicProjectWriter, ProjectRecord, save_document},
     refusal_words::write_error_text,
 };
 use scripting::{Limits, Script};
@@ -79,7 +84,9 @@ fn build_file(script: &Path, project: &Path, usual: Usual) -> Result<String, Str
     let started = Instant::now();
     let built = built_by(&source, folder.parent().unwrap_or(&folder), usual)?;
     let spent = started.elapsed().as_millis();
-    save_document(&built, project, &AtomicProjectWriter::new())
+    let identity = ProjectIdentity::new(SystemIdentities.fresh());
+    let record = ProjectRecord::of_project(&built, Some(identity));
+    save_document(record, project, &AtomicProjectWriter::new())
         .map_err(|error| write_error_text(&error))?;
     let clips: usize = built.tracks().iter().map(|track| track.clips().len()).sum();
     let lines = source.lines().filter(|line| !line.trim().is_empty());

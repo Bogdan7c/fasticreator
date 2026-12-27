@@ -1,7 +1,7 @@
 //! Выделенный отрезок времени: установка краёв, переходы, проигрывание и вырезание.
 
 use super::EditorApp;
-use crate::editor::{EditorAction, EditorCommand};
+use crate::editor::EditorCommand;
 use crate::model::ids::TrackId;
 use crate::model::project::GapPolicy;
 use crate::model::time::TimeRange;
@@ -99,13 +99,12 @@ impl EditorApp {
         gap: GapPolicy,
         spared: Vec<TrackId>,
     ) -> bool {
-        let before = self.controller.revision();
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::RemoveRanges {
+        let removed = self.changed_by(EditorCommand::RemoveRanges {
             ranges: vec![range],
             gap,
             spared,
-        })]);
-        if self.controller.revision() == before {
+        });
+        if removed.is_none() {
             return false;
         }
         self.state.timeline.range.clear();

@@ -7,6 +7,7 @@
 //!
 //! Счёт идёт в точках проекта от середины кадра, по каждой оси отдельно и одинаково.
 use super::canvas::ViewportTransform;
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     engine::visible_area,
@@ -14,7 +15,7 @@ use crate::{
         clip_style::ClipStyle,
         ids::ClipId,
         mask::MaskVector,
-        project::{Clip, Project, TrackKind},
+        project::{Clip, TrackKind},
         settings::FrameSize,
         time::Time,
         tracking::projected,
@@ -110,9 +111,9 @@ pub(super) fn has_moved(ui: &Ui) -> bool {
 }
 
 /// Видимый прямоугольник клипа на кадре. `None` — видеть нечего.
-fn bounds_of(document: &Project, clip: &Clip, at: Time) -> Option<Bounds> {
-    let area = visible_area(document, clip, at)?;
-    let sights = document.sights_of(clip.id());
+fn bounds_of(document: &KnownProject<'_>, clip: &Clip, at: Time) -> Option<Bounds> {
+    let area = visible_area(document, clip, at, document.knowledge())?;
+    let sights = document.sights_of(clip.id(), document.knowledge());
     let shown = clip.shown_style_at(at, &sights);
     let laid = clip.laid_at(at, &sights);
     let corners = area.corners().map(|corner| shown.on_frame(corner));
@@ -158,7 +159,7 @@ impl Guides {
     /// Направляющие для клипа `moved` или для новой фигуры, если его нет. `None` — прилипание
     /// выключено.
     pub(super) fn collect(
-        document: &Project,
+        document: &KnownProject<'_>,
         moved: Option<ClipId>,
         at: Time,
         viewport: ViewportTransform,
@@ -207,12 +208,12 @@ impl Guides {
     /// Подвигает клип, который ведут к месту из `wanted`, и отдаёт линии, которые надо показать.
     pub(super) fn place_clip(
         &self,
-        document: &Project,
+        document: &KnownProject<'_>,
         clip: &Clip,
         at: Time,
         wanted: &mut ClipStyle,
     ) -> Vec<GuideLine> {
-        let sights = document.sights_of(clip.id());
+        let sights = document.sights_of(clip.id(), document.knowledge());
         // На поверхности предмета «ровно по кадру» уже ничего не значит.
         if clip.laid_at(at, &sights) != Projection::STILL {
             return Vec::new();

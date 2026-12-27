@@ -182,7 +182,12 @@ impl EditorApp {
         let at = self.shown_moment();
         let pictures: HashMap<_, _> = clips
             .iter()
-            .filter_map(|clip| Some((*clip, document.own_picture(*clip, at)?)))
+            .filter_map(|clip| {
+                Some((
+                    *clip,
+                    document.own_picture(*clip, at, self.controller.knowledge())?,
+                ))
+            })
             .collect();
         for (clip, mask, takes) in masks {
             if edited == Some(mask) {
@@ -298,7 +303,7 @@ impl EditorApp {
         // Пока плеер едет, каждый кадр отменял бы разбор прошлого.
         let is_moving = self.state.player.is_playing() || now - since < settle.as_secs_f64();
         let document = self.controller.document();
-        let spot = document.own_picture(target.clip, at);
+        let spot = document.own_picture(target.clip, at, self.controller.knowledge());
         let order = spot.as_ref().and_then(|spot| self.scene_order(spot));
         let (Some(spot), Some(order)) = (spot, order) else {
             self.objects.rest();

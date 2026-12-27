@@ -1,6 +1,7 @@
 //! Действия панели превью: каждое уходит своему владельцу — плееру, документу или истории.
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::settings::SettingsEdit;
 use crate::state::player::TransportAction;
 use crate::ui::preview::PreviewAction;
 
@@ -38,32 +39,14 @@ impl EditorApp {
                 PreviewAction::RecordVoice => self.toggle_voice_recording(),
                 // Canvas возвращает обычные команды и границы жеста: история остаётся владельцем controller.
                 PreviewAction::Editor(action) => self.apply_actions(vec![action]),
-                // Качество является настройкой документа и поэтому идёт через history command.
                 PreviewAction::SetPreviewQuality(quality) => {
-                    // Берём прежние настройки без заимствования controller на время команды.
-                    let settings = self
-                        .controller
-                        .document()
-                        .project_settings()
-                        .with_preview_quality(quality);
-                    // Применяем обычной командой, чтобы Undo вернул предыдущее качество.
-                    self.apply_actions(vec![EditorAction::Command(
-                        EditorCommand::SetProjectSettings { settings },
-                    )]);
-                    // Новая ревизия и качество требуют нового снимка.
+                    self.controller.view_mut().draw_in(quality);
                     self.sync_preview();
                 }
-                // Пропорция кадра — тоже сохранённая геометрия проекта.
                 PreviewAction::SetFrameAspect(preset) => {
-                    // Меняем только размер, сохраняя частоту, звук и качество.
-                    let settings = self
-                        .controller
-                        .document()
-                        .project_settings()
-                        .with_frame_size(preset.frame_size());
-                    // Команда становится отдельной исторической правкой документа.
+                    let edits = vec![SettingsEdit::FrameSize(preset.frame_size())];
                     self.apply_actions(vec![EditorAction::Command(
-                        EditorCommand::SetProjectSettings { settings },
+                        EditorCommand::EditProjectSettings { edits },
                     )]);
                     // Новой геометрии соответствует новый кадр preview.
                     self.sync_preview();

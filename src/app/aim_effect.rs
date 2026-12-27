@@ -2,10 +2,11 @@
 //! всему клипу.
 use super::{
     EditorApp,
-    aim_desk::{Dropped, Pending, Quarry},
+    aim_desk::{Completed, Dropped, Pending, Quarry},
+    creative_actions::EffectDestination,
 };
 use crate::{
-    editor::EditorCommand,
+    editor::{DocumentChange, EditorCommand},
     library::CreativeEntry,
     model::{
         ids::{ClipId, EffectId},
@@ -21,7 +22,6 @@ use crate::{
         object_search::PickedObject,
         surface_search::SurfacePhase,
     },
-    ui::timeline::CreativeDrop,
     workspace::HiddenFace,
 };
 
@@ -31,18 +31,15 @@ impl EditorApp {
     /// Кладёт эффект на клип под рукой. Чем его ограничить, решится, когда о точке всё узнают.
     pub(super) fn drop_effect(&mut self, entry: CreativeEntry, hand: Hand) {
         let moment = self.shown_moment();
-        let under = self.controller.document().picture_under(moment, hand.at);
+        let under =
+            self.controller
+                .document()
+                .picture_under(moment, hand.at, self.controller.knowledge());
         let Some(clip) = under else {
             self.state.notify(NO_CLIP);
             return;
         };
-        let before = self.effects_on(clip);
-        let at = moment;
-        self.apply_creative_drop(CreativeDrop::OnClip { entry, clip, at });
-        let added = self
-            .effects_on(clip)
-            .into_iter()
-            .find(|id| !before.contains(id));
+        let added = self.put_effect(entry, EffectDestination::Clips(vec![clip]));
         // На запертую дорожку или из пропавшего файла эффект не встал, и об этом уже сказано.
         let Some(effect) = added else { return };
         // Ручки брошенного — сразу в инспекторе.
@@ -53,14 +50,9 @@ impl EditorApp {
                 hand,
                 moment,
                 since: self.controller.revision(),
+                place: self.controller.place(),
             });
         }
-    }
-
-    fn effects_on(&self, clip: ClipId) -> Vec<EffectId> {
-        let clip = self.controller.document().clip(clip);
-        let effects = clip.into_iter().flat_map(|clip| clip.effects().instances());
-        effects.map(|effect| effect.id()).collect()
     }
 
     /// Ограничивает брошенный эффект тем, что под рукой. Пока ответа нет, ничего не делает.
@@ -107,7 +99,8 @@ impl EditorApp {
             fixes: Vec::new(),
         });
         let edit = MaskEdit::Add { owner, template };
-        self.complete(pending.since, EditorCommand::EditClipMask { clip, edit });
+        let command = EditorCommand::EditClipMask { clip, edit };
+        self.complete_command(pending.since, pending.place, command);
     }
 
     fn limit_to_face(
@@ -126,15 +119,17 @@ impl EditorApp {
         };
         let template = oval_over(face, spot, settings.cover(), settings.feather());
         let edit = MaskEdit::Add { owner, template };
-        let since = self.complete(pending.since, EditorCommand::EditClipMask { clip, edit });
+        let edit = EditorCommand::EditClipMask { clip, edit };
+        let Completed { outcome, since } = self.complete(pending.since, pending.place, edit);
         // Ручки маски поверх лица мешали бы смотреть, а поправлять тут обычно нечего.
         self.state.mask_tool.close();
         self.state.pin_tool.close();
-        let document = self.controller.document();
-        let masks = document.clip(clip).and_then(|clip| clip.masks_of(owner));
-        let mask = masks.and_then(|stack| stack.masks().last().map(|mask| mask.id()));
         // Маска не встала: о причине уже сказано.
-        let (Some(mask), Some(outline)) = (mask, spot.outline_of(face.on_picture)) else {
+        let Some(&DocumentChange::MaskAdded { mask, .. }) = outcome.as_ref().map(|it| it.change())
+        else {
+            return;
+        };
+        let Some(outline) = spot.outline_of(face.on_picture) else {
             return;
         };
         let quarry = Quarry {
@@ -144,7 +139,7 @@ impl EditorApp {
             surface: None,
             when_hidden,
         };
-        self.chase(quarry, spot, pending.moment, since);
+        self.chase(quarry, spot, pending, since);
     }
 }
 

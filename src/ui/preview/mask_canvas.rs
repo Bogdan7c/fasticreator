@@ -15,6 +15,7 @@ use super::{
     pick_ring::PickArea,
     track_canvas::Brush,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{
@@ -59,7 +60,7 @@ pub(super) fn show(
     placement: &CanvasPlacement,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
     if !state.mask_tool.is_open() {
@@ -92,7 +93,7 @@ pub(super) fn show(
         area: placement.stage,
         viewport,
         config,
-        sights: document.sights_of(clip.id()),
+        sights: document.sights_of(clip.id(), document.knowledge()),
         actions: Vec::new(),
     };
     stage

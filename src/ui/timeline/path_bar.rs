@@ -3,7 +3,7 @@
 use super::TimelineAction;
 use crate::config::AppConfig;
 use crate::model::project::{Project, SequenceId};
-use crate::state::UiState;
+use crate::state::sequence::SequenceTrail;
 use crate::theme::shape::CONTROL_RADIUS;
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
@@ -22,8 +22,8 @@ const CRUMB_MAX_WIDTH: f32 = 180.0;
 const FONT_SIZE: f32 = 12.0;
 
 /// В главном монтаже пути нет, и места он не занимает.
-pub(super) fn height(state: &UiState) -> f32 {
-    if state.sequences.crumbs().is_empty() {
+pub(super) fn height(trail: &SequenceTrail) -> f32 {
+    if trail.crumbs().is_empty() {
         0.0
     } else {
         HEIGHT
@@ -33,7 +33,7 @@ pub(super) fn height(state: &UiState) -> f32 {
 pub(super) fn show(
     ui: &mut Ui,
     area: Rect,
-    state: &UiState,
+    trail: &SequenceTrail,
     document: &Project,
     config: &AppConfig,
 ) -> Option<TimelineAction> {
@@ -42,7 +42,7 @@ pub(super) fn show(
     }
     ui.painter()
         .rect_filled(area, 0.0, config.theme.timeline_bg);
-    let crumbs = state.sequences.crumbs();
+    let crumbs = trail.crumbs();
     let names = crumbs.iter().map(|crumb| {
         let name = document.compound(crumb.compound).map(|found| found.name());
         (SequenceId::Compound(crumb.compound), name.unwrap_or("?"))
@@ -112,11 +112,11 @@ pub(super) fn paint_window(
     ui: &Ui,
     frame: TimelineFrame,
     view: TimelineView,
-    state: &UiState,
+    trail: &SequenceTrail,
     document: &Project,
     config: &AppConfig,
 ) {
-    let Some(window) = state.sequences.window(document) else {
+    let Some(window) = trail.window(document) else {
         return;
     };
     let [left, right] = [window.start(), window.end()].map(|at| frame.screen_x(view, at));

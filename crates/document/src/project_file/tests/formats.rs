@@ -1,10 +1,11 @@
 //! Форматы кадра в файле: список, зоны и своё место клипов вместе с ключами.
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     clip_style::ClipStyle,
     frame_place::{Fit, PlacePart},
     keyframe::KeyframeParameter,
     pivot::PivotSpot,
-    project::{ClipSpec, FrameEdit, Project, SafeZone, TrackKind},
+    project::{ClipSpec, FrameEdit, Place, Project, SafeZone, TrackKind},
     settings::FrameAspectPreset,
     time::{Time, TimeRange},
 };
@@ -47,20 +48,28 @@ fn formats_and_own_places_come_back() {
         fit: Fit::Hold(spot),
     };
     project.edit_formats(fit).unwrap();
-    project.wear_format(Some(format));
+    let place = Place {
+        format: Some(format),
+        ..Place::MAIN
+    };
+    project.stand_at(place).unwrap();
     let key = |project: &mut Project| {
         let place = KnobValue::Vector2([10.0, -300.0]);
         project.set_clip_keyframe(title, KeyframeParameter::Position, second(1.0), place)
     };
-    project.edit_shown(key, |_| true).unwrap();
+    project
+        .edit_shown(key, |_| true, &Knowledge::default())
+        .unwrap();
     let turn = |project: &mut Project| {
         let style = ClipStyle {
             rotation: 12.0,
             ..project.clip(title).unwrap().style().clone()
         };
-        project.set_clip_style(title, style)
+        project.set_clip_style(title, style, &Knowledge::default())
     };
-    project.edit_shown(turn, |_| true).unwrap();
+    project
+        .edit_shown(turn, |_| true, &Knowledge::default())
+        .unwrap();
 
     let read = decode(&encode(&project).unwrap()).unwrap();
     assert!(read == project);
@@ -75,7 +84,7 @@ fn formats_and_own_places_come_back() {
     assert!(own.place().keyframes.path().is_animated());
 
     // Проект в формате уходит на экспорт отдельным файлом: кадр материала в нём остаётся прежним.
-    let sent = project.in_format(format).unwrap();
+    let sent = project.in_format(format, &Knowledge::default()).unwrap();
     let got = decode(&encode(&sent).unwrap()).unwrap();
     assert_eq!(got.settings(), sent.settings());
     assert_eq!(got.settings().material_frame().width(), 1920);

@@ -1,7 +1,6 @@
 //! Физика впрок: запись по просьбе человека, её ход и то, что уже лежит на диске.
-use super::EditorApp;
+use super::{EditorApp, window_controller::SeenVersion};
 use crate::{
-    editor::DocumentRevision,
     engine::solids::{KeepPlace, KeepReport, KeptStanding, folder_beside},
     state::kept_physics::{KeptPhysicsPlace, KeptPhysicsView},
 };
@@ -15,7 +14,7 @@ use std::{
 };
 
 /// Что было известно, когда диск смотрели последний раз: без перемен его не трогают.
-type Seen = (Option<DocumentRevision>, u64);
+type Seen = (Option<SeenVersion>, u64);
 
 #[derive(Default)]
 pub(super) struct PhysicsDesk {
@@ -171,10 +170,10 @@ impl EditorApp {
             return;
         }
         self.physics.problem = None;
-        match self
-            .playback
-            .keep_physics(self.controller.document(), place)
-        {
+        match self.playback.keep_physics(
+            (self.controller.document(), self.controller.knowledge()),
+            place,
+        ) {
             Ok(report) => {
                 let outdated = match place {
                     KeepPlace::Cache => Vec::new(),

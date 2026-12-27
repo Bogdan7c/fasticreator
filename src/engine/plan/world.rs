@@ -8,9 +8,10 @@ use crate::{
     model::{
         creative::EffectInstance,
         ids::ClipId,
+        knowledge::Knowledge,
         mask::{MaskStack, MaskVector},
         media::MediaSource,
-        physics::{Bodies, BodyBoard, ComesFrom, Physics, PhysicsRole, Pieces},
+        physics::{Bodies, ComesFrom, Physics, PhysicsRole, Pieces},
         project::{Clip, ClipContent, Joined, LaidArea, MontageView, Project, Surrounded, Track},
         settings::FrameSize,
     },
@@ -77,11 +78,18 @@ struct Seat<'a> {
     tracks: &'a [Track],
     track: &'a Track,
     clip: &'a Clip,
+    knowledge: &'a Knowledge,
 }
 
 impl Seat<'_> {
     fn alone(&self) -> PlaybackClip {
-        PlaybackClip::alone(self.project, self.track, self.tracks, self.clip)
+        PlaybackClip::alone(
+            self.project,
+            self.track,
+            self.tracks,
+            self.clip,
+            self.knowledge,
+        )
     }
 }
 
@@ -176,6 +184,7 @@ impl World {
     pub(super) fn forces_on_the_rest(
         project: &Project,
         montage: &MontageView,
+        knowledge: &Knowledge,
     ) -> Vec<PlaybackClip> {
         let feels = |clip: &Clip| {
             matches!(clip.content(), ClipContent::Simulation(_))
@@ -195,7 +204,7 @@ impl World {
             .filter(|(_, clip)| {
                 clip.enabled() && clip.physics().is_some_and(|own| own.force().is_some())
             })
-            .map(|(track, clip)| PlaybackClip::alone(project, track, tracks, clip))
+            .map(|(track, clip)| PlaybackClip::alone(project, track, tracks, clip, knowledge))
             .collect()
     }
 
@@ -221,15 +230,17 @@ impl World {
         montage: &MontageView,
         joined: &[Joined],
         around: &Surrounded,
+        knowledge: &Knowledge,
     ) -> Option<Self> {
         // Место участников считается без физики: её ответ от него и зависит.
-        let around = around.with_bodies(BodyBoard::default());
+        let knowledge = &knowledge.without_bodies();
         let (project, tracks) = (around.project(), around.tracks());
         let seat = |track, clip| Seat {
             project,
             tracks,
             track,
             clip,
+            knowledge,
         };
         // Детали стоят на том слое, где лежит их графика.
         let shown = montage.tracks().iter().filter(|track| track.visible());
@@ -287,7 +298,7 @@ impl World {
             PhysicsRole::Link(_) if own.tether().is_some() => self.links.push(own),
             PhysicsRole::Link(_) => {}
             _ if own.body_pieces().is_some() => {
-                let area = resting_area(seat.project, clip, clip.start());
+                let area = resting_area(seat.project, clip, clip.start(), seat.knowledge);
                 // Ткань — вся картинка целиком: силуэт ей ни к чему.
                 let has_form = physics.role() != PhysicsRole::Cloth;
                 let bare = area.filter(|_| has_form);
@@ -323,7 +334,7 @@ impl World {
                 if !clip.has_form() || (part == Part::GivesForm && self.has_firm(clip)) {
                     continue;
                 }
-                let area = resting_area(seat.project, clip, clip.start());
+                let area = resting_area(seat.project, clip, clip.start(), seat.knowledge);
                 self.members.push(Member {
                     clip: seat.alone(),
                     area,

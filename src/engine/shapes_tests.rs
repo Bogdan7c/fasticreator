@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     engine::plan::PlaybackPlan,
@@ -54,7 +55,9 @@ fn a_line_answers_to_the_scale_of_its_clip() {
     let (mut project, clip) = outlined();
     let mut large = ClipStyle::default();
     large.set_scale_axes(200.0, 200.0);
-    project.set_clip_style(clip, large).unwrap();
+    project
+        .set_clip_style(clip, large, &Knowledge::default())
+        .unwrap();
     let ShapeContent::Constant(look) = content_of(&project) else {
         panic!("ничего не движется");
     };
@@ -94,7 +97,9 @@ fn a_keyed_height_reaches_the_engine_growing_from_the_pivot() {
     let (mut project, clip) = outlined();
     let mut bottom = ClipStyle::default();
     bottom.pivot = MaskVector::new(0.0, 135.0);
-    project.set_clip_style(clip, bottom).unwrap();
+    project
+        .set_clip_style(clip, bottom, &Knowledge::default())
+        .unwrap();
     let height = KeyframeParameter::Shape(ShapeKnob::Height.id());
     project
         .set_clip_keyframe(clip, height, Time::ZERO, 270.0)

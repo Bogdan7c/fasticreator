@@ -9,12 +9,13 @@ use super::{
 };
 use crate::test_support::DirectEdits;
 use crate::{
+    editor::EditorAction,
     library::{CreativeEntry, LibraryTab},
     model::{
         ids::MediaId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{Clip, Material, Project, TrackKind},
-        settings::FrameSize,
+        project::{Clip, FrameEdit, Material, Project, TrackKind},
+        settings::{FrameAspectPreset, FrameSize},
     },
     state::aim::Target,
 };
@@ -301,6 +302,47 @@ fn a_drop_waits_for_a_slow_answer_and_foreign_edits_keep_their_own_undo() {
     assert_eq!(follows(&window), Some(false));
     undo(&mut window);
     assert_eq!(follows(&window), None);
+}
+
+/// Титр бросили на лицо в основном кадре и, пока лицо искали, а потом следили за ним, открыли вертикальный формат. Встаёт
+/// титр там же и едет за тем же предметом, как если бы человек никуда не уходил.
+#[test]
+fn a_late_answer_belongs_to_the_frame_it_was_asked_about() {
+    let dropped_and = |leaves: [bool; 2]| {
+        let mut window = stage();
+        window.app().fake_faces.state().is_slow = true;
+        let add = FrameEdit::Add {
+            size: FrameAspectPreset::Portrait.frame_size(),
+            name: String::new(),
+        };
+        window.app().apply_command(EditorCommand::Frames(add));
+        let vertical = window.app().document().worn_format().unwrap().id();
+        window.app().wear_format(None);
+        window.settle();
+        drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
+        let title = dropped(&window).expect("титр стоит сразу").id();
+        let go = |window: &mut Window, leaves: bool| {
+            window.app().wear_format(leaves.then_some(vertical));
+            window.settle();
+        };
+        go(&mut window, leaves[0]);
+        window.app().fake_faces.state().is_slow = false;
+        window.settle();
+        assert_eq!(order_count(&mut window), 1);
+        go(&mut window, leaves[1]);
+        finish(&mut window);
+        let document = window.app().controller.confirmed_document();
+        let clip = document.clip(title).unwrap();
+        assert!(clip.frames().own(vertical).is_none(), "{leaves:?}");
+        let object = document.tracked_objects().iter().next().unwrap();
+        let place = (clip.style().clone(), clip.follow().copied().unwrap());
+        (place, *object.outline())
+    };
+    let stayed = dropped_and([false, false]);
+    assert!(stayed.0.0.pos_y < -108.0, "титр над лицом: {stayed:?}");
+    for leaves in [[true, true], [true, false], [false, true]] {
+        assert_eq!(dropped_and(leaves), stayed, "{leaves:?}");
+    }
 }
 
 #[test]

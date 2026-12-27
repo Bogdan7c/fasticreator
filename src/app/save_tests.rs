@@ -43,6 +43,8 @@ const SAVE_WAIT_STEPS: usize = 2_000;
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
 mod branding;
 mod close;
+mod identity;
+mod kept_view;
 mod mid_gesture;
 mod while_typing;
 
@@ -737,6 +739,37 @@ fn autosave_retries_a_failed_save() {
     // Файл содержит документ вместе с правкой.
     let loaded = load_document(&path).expect("файл должен читаться");
     assert_eq!(loaded.document.markers().len(), 1);
+}
+
+/// Человек, которому двухсот отмен мало или жалко на них памяти, пишет свои числа в файл настроек.
+#[test]
+fn the_length_of_history_comes_from_the_settings_file() {
+    let directory = TempDir::new("history-length");
+    let settings = directory.file("workspace.toml");
+    let usual = crate::workspace::settings::WorkspaceSettings::default();
+    let usual = toml::to_string(&usual).unwrap();
+    let undone_after = |own: &str| {
+        std::fs::write(&settings, format!("{usual}\n{own}")).unwrap();
+        let mut app = EditorApp::build(
+            AppConfig::default(),
+            crate::model::project::Project::new(Default::default()),
+            crate::workspace::WorkspaceStore::at(settings.clone()),
+            crate::app::services::EngineServices::for_tests(),
+        );
+        for second in 1..=9 {
+            let at = Time::try_from_secs_f64(f64::from(second)).unwrap();
+            let marker = crate::editor::EditorCommand::AddMarker { at };
+            app.controller.apply(marker).unwrap();
+        }
+        let mut steps = 0;
+        while app.controller.can_undo() {
+            app.controller.undo().unwrap();
+            steps += 1;
+        }
+        steps
+    };
+    assert_eq!(undone_after(""), 9);
+    assert_eq!(undone_after("[history]\nstates = 4\n"), 3);
 }
 
 /// Выбор автосохранения переживает перезапуск редактора.

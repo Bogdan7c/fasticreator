@@ -6,6 +6,7 @@ use super::{
     },
     hint,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{
@@ -14,8 +15,8 @@ use crate::{
     model::{
         clip_style::ClipStyle,
         mask::MaskVector,
-        pins::{MOST_PINS, PinKnob, PinNumber, PinPlace},
-        project::{Clip, Project},
+        pins::{PinKnob, PinPlace},
+        project::Clip,
     },
     state::{UiState, canvas::ProjectPoint, pin_tool::PinGrip},
 };
@@ -30,7 +31,7 @@ pub(super) fn show(
     placement: &CanvasPlacement,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
     let owner = state.pin_tool.clip()?;
@@ -59,7 +60,7 @@ pub(super) fn show(
     if clip_in_sight(document, clip.id(), at).is_none() {
         return Some(Vec::new());
     }
-    let sights = document.sights_of(clip.id());
+    let sights = document.sights_of(clip.id(), document.knowledge());
     let desk = Desk {
         shown: clip.shown_style_at(at, &sights),
         viewport: viewport.on_plane(clip.laid_at(at, &sights)),
@@ -139,11 +140,6 @@ impl Desk<'_> {
             match self.pin_under(pointer) {
                 Some(pin) => state.pin_tool.choose(Some(pin.number)),
                 None => {
-                    // Новую выберем, когда документ назовёт её номер: он всегда следующий.
-                    let last = self.places.last().map_or(0, |pin| pin.number.value());
-                    if self.places.len() < MOST_PINS {
-                        state.pin_tool.choose(PinNumber::new(last + 1));
-                    }
                     let place = self.shown.untouched(self.on_frame(pointer));
                     let edit = PinEdit::Add {
                         place,
@@ -181,6 +177,7 @@ impl Desk<'_> {
         let under_hand = response.hover_pos().and_then(|at| self.pin_under(at));
         let held = state.pin_tool.grip().map(|grip| grip.pin);
         let hovered = held.or(under_hand.map(|pin| pin.number));
+        let own = self.clip.pins();
         for pin in &self.places {
             let center = self.screen_of(pin.place);
             let is_chosen = state.pin_tool.chosen() == Some(pin.number);
@@ -200,8 +197,10 @@ impl Desk<'_> {
             // Читалке экрана булавки названы по номерам, как в инспекторе.
             let id = ui.make_persistent_id(("pin", self.clip.id().value(), pin.number.value()));
             let place = Rect::from_center_size(center, Vec2::splat(radius));
-            let name = format!("Pin {} on the picture", pin.number.value());
-            overlay_name(&ui.interact(place, id, Sense::hover()), &name);
+            if let Some(own) = own {
+                let name = format!("{} on the picture", own.pin_name(pin.number));
+                overlay_name(&ui.interact(place, id, Sense::hover()), &name);
+            }
         }
         if response.hovered() {
             let icon = match (held, hovered) {

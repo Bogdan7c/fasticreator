@@ -20,7 +20,8 @@ pub mod track;
 
 use crate::model::creative::Transition;
 use crate::model::ids::{CompoundId, MediaId};
-use crate::model::physics::{Bodies, BodyBoard};
+use crate::model::knowledge::Knowledge;
+use crate::model::physics::Bodies;
 use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surrounded, TrackKind};
 use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::Time;
@@ -32,7 +33,7 @@ use track::PlaybackClip;
 use wardrobe::Surroundings;
 
 /// Owned runtime-план открытого монтажа вместе со всем, что в него вложено.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct PlaybackPlan {
     settings: ProjectSettings,
     sources: Vec<PlaybackSource>,
@@ -40,8 +41,18 @@ pub struct PlaybackPlan {
     /// Содержимое составных клипов, до которых можно дойти из открытого монтажа. Каждый лежит
     /// здесь один раз, сколько бы копий его ни показывало.
     compounds: BTreeMap<CompoundId, MontagePlan>,
-    /// Тела открытого монтажа.
-    bodies: BodyBoard,
+    /// Тела, которые посчитают для него самого.
+    bodies: Option<Arc<dyn Bodies>>,
+}
+
+/// Одинаковы планы одного и того же монтажа, кто бы и когда ни считал в нём тела.
+impl PartialEq for PlaybackPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.settings == other.settings
+            && self.sources == other.sources
+            && self.montage == other.montage
+            && self.compounds == other.compounds
+    }
 }
 
 /// Один монтаж: дорожки и переходы. Порядок дорожек внутри каждой ветви сохраняет порядок
@@ -71,25 +82,28 @@ impl PlaybackPlan {
     /// Read-only boundary: вызывается с `controller.document()`, не меняет
     /// revision/history/savepoint и не читает selection или файловую систему.
     ///
-    /// Физику никто не считает: тела стоят там, где их отпустили. Так хватает тому, кому место клипов не важно.
+    /// Служб никто не спрашивал: тела стоят там, где их отпустили, а кадр — каким снят. Так хватает тому, кому место
+    /// клипов не важно.
     pub fn snapshot(project: &Project) -> Result<Self, SnapshotError> {
-        Self::snapshot_with(project, None)
+        Self::snapshot_with(project, &Knowledge::default(), None)
     }
 
-    /// То же вместе с физикой: каждый монтаж, в котором кто-то падает, отдаёт свой мир `worlds`.
+    /// То же по ответам `knowledge` и вместе с физикой: каждый монтаж, в котором кто-то падает, отдаёт свой мир
+    /// `worlds`. Тела из `knowledge` не берут: план считает свои.
     pub fn snapshot_with(
         project: &Project,
+        knowledge: &Knowledge,
         worlds: Option<Arc<dyn WorldMaker>>,
     ) -> Result<Self, SnapshotError> {
+        let around = Surroundings::of(knowledge, worlds);
         let sources = project
             .media_sources()
             .iter()
             .map(PlaybackSource::snapshot)
             .collect::<Result<Vec<_>, _>>()?;
-        let open = Surroundings::with_worlds(worlds.clone());
-        let montage = project
+        let (montage, bodies) = project
             .montage(project.open_sequence())
-            .map(|montage| MontagePlan::snapshot(project, &montage, &open))
+            .map(|montage| MontagePlan::snapshot(project, &montage, &around))
             .unwrap_or_default();
         let mut compounds = BTreeMap::new();
         let mut pending = montage.compounds();
@@ -100,8 +114,7 @@ impl PlaybackPlan {
             // Ссылку на несуществующий составной клип документ не допускает.
             let inside = project.measured_for(id);
             if let Some(view) = inside.montage(SequenceId::Compound(id)) {
-                let around = Surroundings::with_worlds(worlds.clone());
-                let inner = MontagePlan::snapshot(&inside, &view, &around);
+                let (inner, _) = MontagePlan::snapshot(&inside, &view, &around);
                 pending.extend(inner.compounds());
                 compounds.insert(id, inner);
             }
@@ -111,7 +124,7 @@ impl PlaybackPlan {
             sources,
             montage,
             compounds,
-            bodies: open.bodies,
+            bodies,
         })
     }
 
@@ -129,7 +142,7 @@ impl PlaybackPlan {
     }
     /// Тела открытого монтажа. `None` — в нём никто не падает.
     pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
-        self.bodies.bodies()
+        self.bodies.clone()
     }
     /// Всё, что видно в снимке, без путей к файлам: на другом компьютере они другие. Файлы остаются по именам.
     pub(in crate::engine) fn essence(&self) -> impl std::fmt::Debug + '_ {
@@ -196,19 +209,24 @@ impl PlaybackPlan {
 }
 
 impl MontagePlan {
-    /// `around` — копия графики, внутри которой этот монтаж лежит.
-    fn snapshot(project: &Project, montage: &MontageView, around: &Surroundings) -> Self {
+    /// `around` — копия графики, внутри которой этот монтаж лежит. Вместе с планом — тела монтажа, если в нём кто-то
+    /// падает.
+    fn snapshot(
+        project: &Project,
+        montage: &MontageView,
+        around: &Surroundings,
+    ) -> (Self, Option<Arc<dyn Bodies>>) {
         let maker = around.worlds.as_ref();
         // Без расчёта и общий мир ни к чему: каждая графика рисуется как есть.
-        let joined = maker.map(|_| project.joined_in(montage));
+        let joined = maker.map(|_| project.joined_in(montage, &around.knowledge));
         let mut joined = joined.unwrap_or_default();
         let whole = Surrounded::of(project, montage, &joined);
-        let world = maker.and_then(|_| World::of(montage, &joined, &whole));
+        let world = maker.and_then(|_| World::of(montage, &joined, &whole, &around.knowledge));
         let forces = match &world {
             Some(world) => world.unseen(),
             None => {
                 joined.clear();
-                World::forces_on_the_rest(project, montage)
+                World::forces_on_the_rest(project, montage, &around.knowledge)
             }
         };
         let everyone = world.as_ref().filter(|_| !joined.is_empty());
@@ -216,11 +234,8 @@ impl MontagePlan {
         let bodies = maker
             .zip(world)
             .map(|(maker, world)| maker.bodies_of(world));
-        let is_falling = bodies.is_some();
-        around.bodies.show(bodies);
-        let fallen = is_falling.then(|| project.with_bodies(around.bodies.clone()));
-        let project = fallen.as_ref().unwrap_or(project);
-        let whole = whole.with_bodies(around.bodies.clone());
+        // Дальше клипы спрашивают о своём месте тела этого самого монтажа.
+        let around = &around.with_bodies(project, bodies.clone());
         let insides: Vec<_> = joined
             .into_iter()
             .map(|own| Inside::of(own, &whole, &everyone, around))
@@ -241,7 +256,7 @@ impl MontagePlan {
                 &insides,
             ));
         }
-        Self {
+        let plan = Self {
             duration: montage.duration(),
             frame: Some(project.settings().material_frame()),
             after_end: if project.are_drawn(montage.clips()) {
@@ -256,7 +271,8 @@ impl MontagePlan {
             transitions: montage.transitions().to_vec(),
             view: Some(project.frame_of(montage.tracks())),
             forces,
-        }
+        };
+        (plan, bodies)
     }
 
     pub const fn duration(&self) -> Time {

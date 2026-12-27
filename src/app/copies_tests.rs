@@ -49,8 +49,8 @@ fn number(window: &Window, id: ClipId, knob: CopiesKnob) -> f32 {
 }
 
 fn width(window: &Window, id: ClipId) -> f32 {
-    let document = window.harness.state().document();
-    let area = visible_area(document, clip(window, id), Time::ZERO).unwrap();
+    let document = &window.harness.state().controller.known();
+    let area = visible_area(document, clip(window, id), Time::ZERO, document.knowledge()).unwrap();
     area.size.x
 }
 
@@ -163,6 +163,7 @@ fn a_formula_gives_every_copy_its_own_value() {
         window.harness.state().document(),
         clip(&window, id),
         Time::ZERO,
+        window.harness.state().controller.knowledge(),
     );
     // Почти у самого угла прямой фигуры: у повёрнутой на 45° там уже пусто.
     let corner = area.unwrap().size.times(0.46);
@@ -196,13 +197,24 @@ fn copies_follow_another_shape() {
     let pivot = window.harness.query_by_label("Pivot on the picture");
     assert!(pivot.is_none());
     let places = |window: &Window| {
-        let document = window.harness.state().document();
-        let points = crate::engine::drawn_points(document, clip(window, star), Time::ZERO);
+        let document = &window.harness.state().controller.known();
+        let points = crate::engine::drawn_points(
+            document,
+            clip(window, star),
+            Time::ZERO,
+            document.knowledge(),
+        );
         points.iter().map(|point| point.x.abs()).fold(0.0, f32::max)
     };
     let edge = {
-        let document = window.harness.state().document();
-        let area = visible_area(document, clip(&window, plate), Time::ZERO).unwrap();
+        let document = &window.harness.state().controller.known();
+        let area = visible_area(
+            document,
+            clip(&window, plate),
+            Time::ZERO,
+            document.knowledge(),
+        )
+        .unwrap();
         area.size.x / 2.0
     };
     assert!(places(&window) >= edge, "{} и {edge}", places(&window));
@@ -251,8 +263,14 @@ fn the_frame_in_the_player_holds_the_whole_wall() {
     press(&mut window, "Add copies");
     assert!(window.harness.query_by_label(CORNER).is_none());
     let wall = {
-        let document = window.harness.state().document();
-        visible_area(document, clip(&window, id), Time::ZERO).unwrap()
+        let document = &window.harness.state().controller.known();
+        visible_area(
+            document,
+            clip(&window, id),
+            Time::ZERO,
+            document.knowledge(),
+        )
+        .unwrap()
     };
     let corner = middle + Vec2::new(wall.size.x, wall.size.y) * points_per_pixel / 2.0;
     super::mask_tests::drag(&mut window, corner, (middle - corner) * 0.2);
@@ -405,22 +423,20 @@ fn a_zone_moves_by_keys() {
     let way = [0.0, 0.5, 1.0].map(at);
     assert!(way[0] < way[1] && way[1] < way[2], "{way:?}");
 
+    let opened = |window: &Window| {
+        let desk = &window.harness.state().state.zones;
+        let zone = desk.open_of(clip(window, id));
+        zone.map(|zone| copies(window, id).zone_name(zone))
+    };
     press(&mut window, "Add zone");
-    let opened = window
-        .harness
-        .state()
-        .state
-        .zones
-        .open_of(clip(&window, id));
-    assert_eq!(opened.map(|zone| zone.value()), Some(2));
+    assert_eq!(opened(&window).as_deref(), Some("Zone 2"));
     press(&mut window, "Zone 1");
-    let opened = window
-        .harness
-        .state()
-        .state
-        .zones
-        .open_of(clip(&window, id));
-    assert_eq!(opened.map(|zone| zone.value()), Some(1));
+    assert_eq!(opened(&window).as_deref(), Some("Zone 1"));
+    // Отменённая зона своего номера не вернёт, а человек видит прежний счёт.
+    press(&mut window, "Add zone");
+    window.press(Modifiers::CTRL, Key::Z);
+    press(&mut window, "Add zone");
+    assert_eq!(opened(&window).as_deref(), Some("Zone 3"));
 }
 
 /// Кольцо внутри пустое, поэтому зона ложится на первую копию, а не в середину: видно, что она делает.

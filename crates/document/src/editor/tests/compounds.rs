@@ -1,16 +1,16 @@
 //! Составные клипы через команды: правки внутри, отмена из другого монтажа, перетаскивание.
 use super::*;
-use crate::editor::{CompoundEdit, EnterError};
+use crate::editor::CompoundEdit;
 use crate::model::ids::CompoundId;
 use crate::model::outside::OutsideValue;
 use crate::model::project::{
-    CompoundOpError, LinkPolicy, Material, OutsideEdit, OutsideListEdit, SequenceId,
+    LinkPolicy, Material, OutsideEdit, OutsideListEdit, PlaceGone, SequenceId,
 };
 
 const LINKS: LinkPolicy = LinkPolicy::PreserveLinks;
 
 /// Сворачивает клипы и отдаёт монтаж внутри вместе с картинкой нового клипа.
-fn fold(controller: &mut EditorController, clips: Vec<ClipId>) -> (SequenceId, ClipId) {
+pub(super) fn fold(controller: &mut Viewer, clips: Vec<ClipId>) -> (SequenceId, ClipId) {
     let edit = CompoundEdit::Fold {
         clips,
         links: LINKS,
@@ -24,7 +24,7 @@ fn fold(controller: &mut EditorController, clips: Vec<ClipId>) -> (SequenceId, C
     (SequenceId::Compound(compound.unwrap()), clips[0])
 }
 
-fn set_length(controller: &mut EditorController, clip: ClipId, seconds_long: f64) {
+fn set_length(controller: &mut Viewer, clip: ClipId, seconds_long: f64) {
     let command = EditorCommand::TrimClip {
         clip,
         edge: ClipEdge::End,
@@ -33,7 +33,7 @@ fn set_length(controller: &mut EditorController, clip: ClipId, seconds_long: f64
     apply_ok(controller, command);
 }
 
-fn length(controller: &EditorController, clip: ClipId) -> f64 {
+pub(super) fn length(controller: &Viewer, clip: ClipId) -> f64 {
     let clip = controller.document().clip(clip).unwrap();
     clip.timeline().duration().as_secs_f64()
 }
@@ -44,17 +44,22 @@ fn entering_a_compound_is_not_an_edit() {
     let mut test = test_document();
     let (inside, _) = fold(&mut test.controller, vec![test.video_clip]);
     let before = test.controller.revision();
-    let save = test.controller.begin_save().unwrap();
+    let save = test
+        .controller
+        .editor_mut()
+        .begin_save(SaveTarget::OwnFile)
+        .unwrap();
     test.controller
+        .editor_mut()
         .complete_save(save.ticket, std::time::SystemTime::UNIX_EPOCH);
-    let after = test.controller.enter_sequence(inside).unwrap();
-    assert_ne!(before, after, "показ должен узнать о другом монтаже");
+    test.controller.enter_sequence(inside).unwrap();
+    assert_eq!(before, test.controller.revision(), "версия только у правок");
     assert_eq!(test.controller.save_state(), SaveState::Saved);
     assert!(test.controller.document().clip(test.video_clip).is_some());
     let missing = SequenceId::Compound(CompoundId::from_value(999));
     assert_eq!(
         test.controller.enter_sequence(missing),
-        Err(EnterError::Compound(CompoundOpError::NotFound))
+        Err(PlaceGone::Sequence(missing))
     );
     assert_eq!(test.controller.document().open_sequence(), inside);
 }
@@ -163,7 +168,7 @@ fn words_typed_outside_are_one_undo() {
         panic!("ожидали составной клип")
     };
     let id = controller.document().face_of(compound)[0].id;
-    let words = |controller: &EditorController| {
+    let words = |controller: &Viewer| {
         let clip = controller.document().clip(copy).unwrap();
         clip.outside().unwrap().words_of(id).unwrap().to_owned()
     };

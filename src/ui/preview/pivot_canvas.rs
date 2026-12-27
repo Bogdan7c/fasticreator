@@ -78,13 +78,25 @@ fn is_centered(stage: &Stage<'_>) -> bool {
     const SAME_PLACE: f32 = 0.01;
     let pivot = stage.clip.style().pivot;
     let is_near = |center: MaskVector| pivot.minus(center).length() < SAME_PLACE;
-    let resting = || crate::engine::resting_area(stage.document, stage.clip, stage.at);
+    let resting = || {
+        crate::engine::resting_area(
+            stage.document,
+            stage.clip,
+            stage.at,
+            stage.document.knowledge(),
+        )
+    };
     is_near(MaskVector::ZERO) || resting().is_some_and(|area| is_near(area.center))
 }
 
 /// Угол, сторона или середина того, что у клипа видно, если рука рядом.
 fn snapped(stage: &Stage<'_>, shown: &ClipStyle, pointer: Pos2) -> Option<MaskVector> {
-    let area = crate::engine::resting_area(stage.document, stage.clip, stage.at)?;
+    let area = crate::engine::resting_area(
+        stage.document,
+        stage.clip,
+        stage.at,
+        stage.document.knowledge(),
+    )?;
     let reach = stage.config.layout.motion_path.point_reach;
     let distance = |spot: &MaskVector| screen_of(stage, shown.on_frame(*spot)).distance(pointer);
     let spots = PivotSpot::ALL.map(|spot| spot.within(&area));

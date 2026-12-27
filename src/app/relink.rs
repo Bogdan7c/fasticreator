@@ -91,10 +91,10 @@ impl EditorApp {
             return;
         }
         let path = path.as_str().to_owned();
-        match self
-            .controller
-            .apply_beside_gesture(EditorCommand::RelinkMediaSource { media, path })
-        {
+        let command = EditorCommand::RelinkMediaSource { media, path };
+        // Файл у всех монтажей общий, поэтому место здесь — лишь то, куда вернёт отмена.
+        let place = self.controller.place();
+        match self.controller.apply_beside_gesture(place, command) {
             Ok(outcome) => {
                 // Файл только что прочитан: он на месте, пометку о потере снимаем.
                 self.save.mark_source_relinked(media);

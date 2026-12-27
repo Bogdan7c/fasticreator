@@ -1,8 +1,13 @@
 //! Внешний вид клипа: параметры, которые крутит инспектор.
 //! Стиль не знает про время и идентификаторы: скорость и диапазоны живут в самом клипе.
 
+mod edits;
+
+pub use edits::StyleEdit;
+
 use crate::model::inherit::Inherit;
 use crate::model::project::LaidArea;
+use crate::model::weight::weighs;
 // Импортируем размер проекта: выравнивание обязано считать реальные границы кадра.
 use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
@@ -417,6 +422,30 @@ impl Default for ClipStyle {
         }
     }
 }
+
+weighs!(ClipStyle {
+    heap: [],
+    lists: [],
+    plain: [
+        scale,
+        scale_y,
+        pos_x,
+        pos_y,
+        pivot,
+        separate_axes,
+        rotation,
+        opacity,
+        uniform_scale,
+        crop,
+        volume,
+        blend,
+        stabilize,
+        denoise,
+        detail,
+        auto_reframe
+    ],
+    shared: [],
+});
 
 // Тесты transform-инвариантов живут рядом с владельцем модели, а не с painter-ом.
 #[cfg(test)]

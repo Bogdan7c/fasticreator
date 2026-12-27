@@ -9,6 +9,7 @@ use super::detail::DetailCareFile;
 use super::drawings::{DrawingFileFile, OriginFile, PieceFile};
 use super::keyframes::{AnimatedParameterFile, LegacyKeyframesFile, PathKeyFile, RepeatFile};
 use super::knobs::{KnobValueFile, KnobValuesFile};
+use super::labels::LabelsFile;
 use super::leads::LeadFile;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
@@ -19,6 +20,7 @@ use super::steadiness::SteadinessFile;
 use super::tables::TableEntryFile;
 use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
+use super::view::{PreviewQualityFile, ViewFile};
 use crate::model::motion_blur::MotionBlur;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,7 +31,7 @@ pub const FORMAT_NAME: &str = "fasticreator-project";
 pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 50;
+pub const FORMAT_VERSION: u32 = 51;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcreator";
 // Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
@@ -57,8 +59,22 @@ pub struct FileEnvelope {
     pub format: String,
     // Версия формата.
     pub version: u32,
+    /// Личность проекта: она лежит рядом с документом и в него не входит.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<IdentityFile>,
+    /// Как окно смотрело на проект. Обычный вид не записывается.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewFile>,
     // Описание документа.
     pub project: ProjectFile,
+}
+
+/// Кто этот проект и от кого он отделился.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdentityFile {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_from: Option<String>,
 }
 
 // Настройки проекта в файле.
@@ -74,9 +90,10 @@ pub struct SettingsFile {
     pub frame_rate: FrameRateFile,
     // Параметры звука проекта.
     pub audio: AudioFile,
-    // Качество preview: старые файлы получают Full через значение по умолчанию.
-    #[serde(default)]
-    pub preview_quality: PreviewQualityFile,
+    /// Качество просмотра до версии 51: теперь оно лежит рядом с документом, в [`FileEnvelope::view`]. Читается, но не
+    /// пишется.
+    #[serde(default, skip_serializing)]
+    pub preview_quality: Option<PreviewQualityFile>,
     /// У каких клипов ключи держатся за края.
     #[serde(default, skip_serializing_if = "is_default")]
     pub keep_ends: KeepEndsFile,
@@ -116,18 +133,6 @@ pub struct AudioFile {
     /// Потолок пиков в децибелах.
     #[serde(default, skip_serializing_if = "is_default")]
     pub ceiling_db: f64,
-}
-
-// Качество preview в файле проекта.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-// Записываем режим строчным именем, чтобы файл читался глазами.
-#[serde(rename_all = "lowercase")]
-pub enum PreviewQualityFile {
-    // Черновой кадр.
-    Draft,
-    // Полный кадр: старые файлы без поля `preview_quality` получают именно этот режим.
-    #[default]
-    Full,
 }
 
 /// У каких клипов ключи появления и ухода держатся за края.
@@ -200,7 +205,9 @@ pub struct EndLengthsFile {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PinsFile {
     /// Место каждой на несогнутой картинке, в точках клипа, по номеру булавки.
-    pub rests: BTreeMap<u32, [f32; 2]>,
+    pub rests: BTreeMap<u64, [f32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: LabelsFile,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -225,7 +232,9 @@ pub struct ParticlesFile {
     pub behind: Vec<Number>,
     /// Номера сил; сами силы лежат среди ручек.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forces: Vec<u32>,
+    pub forces: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub force_labels: LabelsFile,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -287,7 +296,9 @@ pub struct CopiesFile {
     pub guide: Vec<Number>,
     /// Номера зон; сами зоны лежат среди ручек.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub zones: Vec<u32>,
+    pub zones: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zone_labels: LabelsFile,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: KnobValuesFile,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -860,6 +871,10 @@ pub struct MarkerFile {
 // Описание документа в файле.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectFile {
+    /// Первый номер, которого в проекте ещё не выдавали: по самим объектам не узнать номеров, которые уже убрали.
+    /// `None` — файл старше версии 51.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_number: Option<Number>,
     // Настройки проекта.
     pub settings: SettingsFile,
     /// Другие форматы кадра.
@@ -1074,8 +1089,11 @@ mod tests {
             format: FORMAT_NAME.to_string(),
             // Версия формата.
             version: FORMAT_VERSION,
+            identity: None,
+            view: None,
             // Пустой документ с эталонными настройками.
             project: ProjectFile {
+                next_number: None,
                 formats: Vec::new(),
                 safe_zone: None,
                 // Настройки записываются тремя разделами.
@@ -1098,8 +1116,7 @@ mod tests {
                         master_db: 0.0,
                         ceiling_db: 0.0,
                     },
-                    // Сохраняем полное качество по умолчанию: старые файлы читаются тем же режимом.
-                    preview_quality: PreviewQualityFile::Full,
+                    preview_quality: None,
                     keep_ends: KeepEndsFile::Graphics,
                     motion_blur: MotionBlurFile::default(),
                 },

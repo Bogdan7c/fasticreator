@@ -1,11 +1,15 @@
 //! Форматы кадра руками: кнопка нового, ряд над плеером, зона площадки, посадка клипа и экспорт.
-use super::editing_tests::{Window, seconds};
+use super::{
+    editing_tests::{Window, seconds},
+    random_edits_tests::drag,
+    sound_tests,
+};
 use crate::{
     editor::EditorCommand,
     model::{
         clip_style::ClipStyle,
         ids::ClipId,
-        project::{ClipSpec, FrameEdit, TrackKind},
+        project::{Clip, ClipSpec, FrameEdit, TrackKind},
         settings::FrameAspectPreset,
         time::{Time, TimeRange},
     },
@@ -54,6 +58,39 @@ fn a_new_format_is_shown_and_keeps_its_own_place() {
     window.click("Reset");
     assert!(!shows(&window, "Different in “9:16”"));
     assert!(window.app().document().clip(title).unwrap().enabled());
+}
+
+/// Громкость крутят, глядя на вертикальный кадр: картинка основного от этого не сдвигается и не растёт.
+#[test]
+fn turning_the_volume_in_a_format_leaves_the_main_frame_alone() {
+    let mut window = sound_tests::window();
+    let add = FrameEdit::Add {
+        size: FrameAspectPreset::Portrait.frame_size(),
+        name: String::new(),
+    };
+    window.app().apply_command(EditorCommand::Frames(add));
+    window.settle();
+    assert!(window.app().document().worn_format().is_some());
+    let clips = |window: &mut Window| -> Vec<Clip> {
+        let document = window.app().controller.confirmed_document();
+        document.clips_everywhere().cloned().collect()
+    };
+    let before = clips(&mut window);
+    let grip = sound_tests::on_line(&window, 1.0);
+    let down = grip + egui::Vec2::Y * 6.0;
+    drag(&mut window, grip, &[down], egui::Modifiers::NONE);
+
+    let after = clips(&mut window);
+    let quieter = after.iter().zip(&before).filter(|(now, was)| now != was);
+    let quieter: Vec<_> = quieter.collect();
+    let [(now, was)] = quieter[..] else {
+        panic!("тронут не один клип: {}", quieter.len());
+    };
+    assert!(now.style().volume < was.style().volume);
+    let mut same = now.style().clone();
+    same.volume = was.style().volume;
+    assert_eq!(same, *was.style());
+    assert_eq!((now.enabled(), now.frames()), (true, was.frames()));
 }
 
 /// Прозрачность у форматов общая, поэтому и сбрасывают её к обычной, а место — к посчитанному.

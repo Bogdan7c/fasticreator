@@ -12,9 +12,10 @@ use crate::model::effect_name::EffectName;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, EffectId, FolderId};
 use crate::model::media::MediaKind;
+use color::LutInput;
 
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
-use effect_catalog::{Effect, Role};
+use effect_catalog::{Effect, KnobValues, Role};
 use std::sync::Arc;
 
 pub(super) fn missing_place(missing: MissingPlace) -> ClipOpError {
@@ -49,7 +50,7 @@ impl Clip {
 
 impl Project {
     /// Добавляем effect instance в конец единого ordered stack и выдаём его устойчивый ID.
-    pub fn add_clip_effect(
+    pub(crate) fn add_clip_effect(
         &mut self,
         clip_id: ClipId,
         kind: EffectKind,
@@ -113,6 +114,43 @@ impl Project {
                 EditOutcome::Unchanged
             })
         })
+    }
+
+    /// Ставит названные ручки эффекта. Остальные остаются такими, какие у него сейчас.
+    pub(crate) fn set_clip_effect_knobs(
+        &mut self,
+        clip: ClipId,
+        effect: EffectId,
+        values: &KnobValues,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let mut kind = self.effect_kind(clip, effect)?.clone();
+        for (knob, value) in values {
+            let missing = ClipOpError::EffectKnobNotFound { knob: *knob };
+            kind = kind.with_value(*knob, value).ok_or(missing)?;
+        }
+        self.set_clip_effect_kind(clip, effect, kind)
+    }
+
+    /// Говорит таблице цвета, что ей подают на вход.
+    pub(crate) fn set_clip_lut_input(
+        &mut self,
+        clip: ClipId,
+        effect: EffectId,
+        input: LutInput,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let EffectKind::Lut(settings) = self.effect_kind(clip, effect)? else {
+            return Err(ClipOpError::LutExpected);
+        };
+        let kind = EffectKind::Lut(settings.with_input(input));
+        self.set_clip_effect_kind(clip, effect, kind)
+    }
+
+    fn effect_kind(&self, clip: ClipId, effect: EffectId) -> Result<&EffectKind, ClipOpError> {
+        let clip = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        let known = clip.effects().instance(effect);
+        known
+            .map(|known| known.kind())
+            .ok_or(ClipOpError::EffectNotFound { effect })
     }
 
     /// Заменяем typed parameters одного instance. Unknown kind остаётся отдельным безопасным вариантом.
@@ -183,7 +221,7 @@ impl Project {
 
     fn update_clip_effect(&mut self, code: &Arc<Effect>) -> bool {
         let mut changed = false;
-        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        let tracks = self.tracks_mut().iter_mut().filter(|track| !track.locked);
         for clip in tracks.flat_map(|track| &mut track.clips) {
             changed |= clip.effects.update_code(code);
         }
@@ -258,7 +296,7 @@ impl Project {
     /// Находим изменяемый clip и проверяем замок его дорожки до выдачи mutable reference.
     pub(super) fn editable_clip_mut(&mut self, clip_id: ClipId) -> Result<&mut Clip, ClipOpError> {
         let (track_index, clip_index) = self
-            .tracks
+            .tracks()
             .iter()
             .enumerate()
             .find_map(|(track_index, track)| {
@@ -269,10 +307,10 @@ impl Project {
                     .map(|clip_index| (track_index, clip_index))
             })
             .ok_or(ClipOpError::ClipNotFound)?;
-        if self.tracks[track_index].locked {
+        if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
-        Ok(&mut self.tracks[track_index].clips[clip_index])
+        Ok(&mut self.tracks_mut()[track_index].clips[clip_index])
     }
 
     /// Клип должен уметь то, что меняет эффект: картинку или звук. Неизвестный эффект
@@ -310,6 +348,7 @@ impl Project {
 mod tests {
     use super::*;
     use crate::model::effects::BuiltInEffect;
+    use crate::model::knowledge::Knowledge;
     use crate::model::project::{ClipSpec, Project, TrackKind};
     use crate::model::settings::ProjectSettings;
     use crate::model::time::{Time, TimeRange};
@@ -402,7 +441,9 @@ mod tests {
             )
             .expect("переход на границе");
         assert_eq!(project.transitions()[0].id(), transition);
-        project.delete_clip(left).expect("удаляем исходящий клип");
+        project
+            .delete_clip(left, &Knowledge::default())
+            .expect("удаляем исходящий клип");
         assert!(project.transitions().is_empty());
     }
 

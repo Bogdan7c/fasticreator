@@ -4,8 +4,9 @@ use super::{
     Project, Track, TrackKind, titles::motions_of,
 };
 use crate::model::{
-    clip_style::ClipStyle,
+    clip_style::{ClipStyle, StyleEdit},
     ids::{ClipId, TrackId},
+    knowledge::Knowledge,
     motion::{ClipMotions, Motion, MotionKind},
     text::{SubtitleOrigin, TextEdit, TextKind, TextPresentation, WordTimes},
     time::TimeRange,
@@ -37,12 +38,8 @@ pub enum CaptionEdit {
         sample: ClipId,
         edit: MotionEdit,
     },
-    /// Субтитр `sample` получает `style`, а остальные — только то, что у него при этом меняется:
-    /// подвинутый отдельно останется на своём месте, когда всем меняют прозрачность.
-    Place {
-        sample: ClipId,
-        style: ClipStyle,
-    },
+    /// Названные свойства вида. Подвинутый отдельно останется на своём месте, когда всем меняют прозрачность.
+    Style(Vec<StyleEdit>),
 }
 
 impl Clip {
@@ -93,6 +90,7 @@ impl Project {
         &mut self,
         captions: Vec<Caption>,
         dress: &CaptionDress,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let old: Vec<ClipId> = self.captions().map(Clip::id).collect();
         let home = old.first().and_then(|clip| self.track_of_clip(*clip));
@@ -100,7 +98,7 @@ impl Project {
         if captions.is_empty() && old.is_empty() {
             return Ok(EditOutcome::Unchanged);
         }
-        self.delete_clips(&old, GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
+        self.delete_clips(&old, GapPolicy::Keep, LinkPolicy::IgnoreLinks, knowledge)?;
         if captions.is_empty() {
             return Ok(EditOutcome::Changed);
         }
@@ -139,6 +137,7 @@ impl Project {
     pub(crate) fn edit_captions(
         &mut self,
         edits: &[CaptionEdit],
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let mut outcome = EditOutcome::Unchanged;
         for edit in edits {
@@ -158,18 +157,13 @@ impl Project {
                     }
                 }
                 CaptionEdit::Motion { sample, edit } => {
-                    self.edit_clip_motion(*sample, edit.clone())?;
+                    self.edit_clip_motion(*sample, edit.clone(), knowledge)?;
                     let sample = self.clip(*sample).ok_or(ClipOpError::ClipNotFound)?;
                     let motions = sample.motions.clone();
                     self.move_captions_like(&motions)?
                 }
-                CaptionEdit::Place { sample, style } => {
-                    let before = self.clip(*sample).ok_or(ClipOpError::ClipNotFound)?;
-                    let before = before.style.clone();
-                    if before == *style {
-                        continue;
-                    }
-                    self.change_captions(|clip| Ok(clip.follow_place(&before, style)))?
+                CaptionEdit::Style(edits) => {
+                    self.change_captions(|clip| clip.follow_style(edits))?
                 }
             };
             if changed == EditOutcome::Changed {
@@ -192,7 +186,7 @@ impl Project {
         self.ids = ids;
         let mut copies = copies.into_iter();
         let mut outcome = EditOutcome::Unchanged;
-        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        let tracks = self.tracks_mut().iter_mut().filter(|track| !track.locked);
         let clips = tracks.flat_map(|track| &mut track.clips);
         for clip in clips.filter(|one| one.is_caption() && !one.motions.same_as(motions)) {
             if let Some(copy) = copies.next() {
@@ -208,7 +202,7 @@ impl Project {
         change: impl Fn(&mut Clip) -> Result<EditOutcome, ClipOpError>,
     ) -> Result<EditOutcome, ClipOpError> {
         let mut outcome = EditOutcome::Unchanged;
-        let tracks = self.tracks.iter_mut().filter(|track| !track.locked);
+        let tracks = self.tracks_mut().iter_mut().filter(|track| !track.locked);
         let clips = tracks.flat_map(|track| &mut track.clips);
         for clip in clips.filter(|clip| clip.is_caption()) {
             if change(clip)? == EditOutcome::Changed {
@@ -220,13 +214,14 @@ impl Project {
 }
 
 impl Clip {
-    fn follow_place(&mut self, before: &ClipStyle, after: &ClipStyle) -> EditOutcome {
-        let changed = self.style.with_changes(before, after);
+    fn follow_style(&mut self, edits: &[StyleEdit]) -> Result<EditOutcome, ClipOpError> {
+        let changed = self.style.with_edits(edits);
+        let changed = changed.map_err(ClipOpError::Keyframe)?;
         if self.style == changed {
-            return EditOutcome::Unchanged;
+            return Ok(EditOutcome::Unchanged);
         }
         self.style = changed;
-        EditOutcome::Changed
+        Ok(EditOutcome::Changed)
     }
 }
 

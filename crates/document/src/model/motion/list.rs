@@ -4,6 +4,7 @@ use super::{
     Subject, TextUnit, during::Clock, movement::Heading, seconds_of,
 };
 use crate::model::inherit::{Inherit, pick, pick_listed};
+use crate::model::weight::weighs;
 use crate::model::{
     creative::EffectKind,
     ids::{IdAllocator, MotionId},
@@ -369,14 +370,14 @@ impl ClipMotions {
         for motion in &mut numbered.list {
             let mut pairs = own.list.iter().zip(&copy.list);
             let same = pairs.find(|(own, _)| own.id == motion.id);
-            motion.id = same.map_or_else(|| ids.motion(), |(_, copy)| copy.id);
+            motion.id = same.map_or_else(|| ids.motion_like(motion.id), |(_, copy)| copy.id);
         }
         numbered
     }
 
     pub(in crate::model) fn with_fresh_ids(&self, ids: &mut IdAllocator) -> Self {
         let renamed = self.list.iter().map(|motion| Motion {
-            id: ids.motion(),
+            id: ids.motion_like(motion.id),
             ..motion.clone()
         });
         Self::new(renamed.collect())
@@ -473,3 +474,10 @@ fn combined(parts: Vec<UnitPoses>) -> Pose {
     let poses = parts.into_iter().flat_map(|part| part.poses);
     poses.fold(Pose::REST, Pose::with)
 }
+
+weighs!(ClipMotions {
+    heap: [list],
+    lists: [],
+    plain: [ahead],
+    shared: [],
+});

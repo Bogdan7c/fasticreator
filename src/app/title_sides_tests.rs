@@ -23,8 +23,14 @@ fn the_edge_of_a_title_sets_where_the_line_ends() {
     window.app().apply_command(edit);
     window.settle();
     let area = |window: &mut Window| {
-        let document = window.app().document();
-        crate::engine::area_on_frame(document, &[clip], document.shown_time(Time::ZERO)).unwrap()
+        let document = &window.app().controller.known();
+        crate::engine::area_on_frame(
+            document,
+            &[clip],
+            document.shown_time(Time::ZERO),
+            document.knowledge(),
+        )
+        .unwrap()
     };
     let room = |window: &mut Window| {
         let document = window.app().document();

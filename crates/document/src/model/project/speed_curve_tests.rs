@@ -1,5 +1,6 @@
 //! Клип, у которого скорость меняется по ходу: монтажные правки его картинку не сдвигают.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::{EasingPreset, KeyframeParameter, StyleParameter},
     media::{MediaSourceSpec, MediaStreams},
@@ -121,7 +122,7 @@ fn a_cut_and_a_trim_do_not_move_the_picture() {
                 same_moment(shown(&cut, half, moment), shown(&whole, clip, moment));
             }
             // Правую половину можно растянуть обратно до начала целого клипа.
-            cut.delete_clip(clip).unwrap();
+            cut.delete_clip(clip, &Knowledge::default()).unwrap();
             cut.trim_clip(right, ClipEdge::Start, secs(start)).unwrap();
             same_moment(
                 shown(&cut, right, secs(start)),

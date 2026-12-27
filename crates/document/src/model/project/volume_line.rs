@@ -1,8 +1,7 @@
 //! Громкость клипа целиком: одно число или ход по ключам.
-use super::{Clip, ClipOpError, EditOutcome, Project};
-use crate::model::ids::ClipId;
+use super::Clip;
 use crate::model::keyframe::settled;
-use crate::model::keyframe::{KeyframeError, KeyframeTrack, StyleParameter};
+use crate::model::keyframe::{KeyframeTrack, StyleParameter};
 use crate::model::sound_mix::Volume;
 use crate::model::time::Time;
 
@@ -69,45 +68,5 @@ impl Clip {
             return self.fades().level_at(local, self.duration());
         }
         self.loudness_at(local) * 100.0 / loudest
-    }
-}
-
-impl Project {
-    /// Заменяет громкость клипа целиком, вместе с ключами.
-    pub(crate) fn set_clip_volume_line(
-        &mut self,
-        clip: ClipId,
-        line: VolumeLine,
-    ) -> Result<EditOutcome, ClipOpError> {
-        let clip = self.editable_clip_mut(clip)?;
-        let mut changed = clip.clone();
-        match line {
-            VolumeLine::Level(volume) => {
-                changed.style.volume = volume.percent();
-                let volume = StyleParameter::Volume;
-                changed
-                    .keyframes
-                    .numbers_mut()
-                    .replace(volume, KeyframeTrack::default());
-            }
-            VolumeLine::Keys(track) => {
-                if !track.is_animated() {
-                    return Err(ClipOpError::Keyframe(KeyframeError::KeyNotFound));
-                }
-                changed
-                    .keyframes
-                    .numbers_mut()
-                    .replace(StyleParameter::Volume, track);
-                changed
-                    .keyframes
-                    .validate_duration(changed.duration())
-                    .map_err(ClipOpError::Keyframe)?;
-            }
-        }
-        if changed == *clip {
-            return Ok(EditOutcome::Unchanged);
-        }
-        *clip = changed;
-        Ok(EditOutcome::Changed)
     }
 }

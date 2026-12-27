@@ -87,13 +87,13 @@ const CASES: &[Case] = &[
         changes: &[Change::Append(
             "src/app/preview.rs",
             "\nfn probe(app: &mut EditorApp) {\n    app.controller.apply_beside_gesture(command);\n    \
-             app.controller.enter_sequence(sequence);\n    app.controller.wear_look(None);\n    \
+             app.controller.apply_at(place, command);\n    app.controller.replace_document(other, origin);\n    \
              app.controller.begin_save();\n    app.workspace_mut().set_proxies(proxies);\n}\n",
         )],
         expected: &[
             "bypass | src/app/preview.rs | controller.apply_beside_gesture",
-            "bypass | src/app/preview.rs | controller.enter_sequence",
-            "bypass | src/app/preview.rs | controller.wear_look",
+            "bypass | src/app/preview.rs | controller.apply_at",
+            "bypass | src/app/preview.rs | controller.replace_document",
             "bypass | src/app/preview.rs | controller.begin_save",
             "bypass | src/app/preview.rs | workspace.set_proxies",
         ],

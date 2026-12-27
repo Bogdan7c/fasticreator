@@ -580,7 +580,7 @@ pub(super) fn choice_row<T: Copy + PartialEq>(
 
 /// Одна из пронумерованных вещей клипа: булавка или зона.
 pub(super) struct NumberChip {
-    pub(super) number: u32,
+    pub(super) number: u64,
     /// Имя для читалки экрана.
     pub(super) name: String,
     pub(super) is_chosen: bool,

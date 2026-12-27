@@ -8,6 +8,7 @@
 use super::*;
 use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
+use crate::model::knowledge::Knowledge;
 use crate::model::media::MediaKind;
 use crate::model::project::{ClipSpec, Project, Speed, TrackKind, TrackState};
 use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
@@ -220,7 +221,7 @@ fn paint_clipped(
                 &mut panel_ui,
                 state,
                 config,
-                project,
+                &KnownProject::new(project, &Knowledge::default()),
                 TimelineInputs {
                     history: HistoryButtons {
                         undo: Availability::enabled(),
@@ -234,6 +235,7 @@ fn paint_clipped(
                         occupied: Default::default(),
                     },
                     before_drag: project,
+                    trail: &SequenceTrail::default(),
                     visuals: &NoVisuals,
                 },
             );

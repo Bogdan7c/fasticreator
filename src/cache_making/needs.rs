@@ -10,7 +10,7 @@ use crate::{
         smooth_frames::SmoothRecipe,
         steady_making::ReadyPaths,
     },
-    model::project::Project,
+    model::{knowledge::Knowledge, project::Project},
     project_file::unresolved_sources,
 };
 use media_engine::{
@@ -47,7 +47,9 @@ pub(super) fn masks_to_make(
     steadied: ReadyPaths,
     recipe: &CutoutRecipe,
 ) -> Result<MaskNeeds, String> {
-    let plan = PlaybackPlan::snapshot(project)
+    // Маска едет за выправленным кадром: пути, которые увидит картинка, обязаны знать и клипы.
+    let knowledge = Knowledge::default().with_steady_pictures(steadied.pictures(project));
+    let plan = PlaybackPlan::snapshot_with(project, &knowledge, None)
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     let offline = unresolved_sources(project).into_iter().collect();
     let shelves = Shelves {

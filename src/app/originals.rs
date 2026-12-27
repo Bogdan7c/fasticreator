@@ -4,10 +4,9 @@
 //! Режим не трогает ни документ, ни отмену, ни выделение: он меняет только то, откуда плеер берёт
 //! кадры. Кадр на паузе всегда рисуется вживую и потому точен сразу. Для плавного проигрывания
 //! отрезок готовится на отдельной полке. Любая правка возвращает обычный показ: проверяли уже не то.
-use super::{EditorApp, frame_desk::FrameJob};
+use super::{EditorApp, frame_desk::FrameJob, window_controller::SeenVersion};
 use crate::{
     cache_making::FramesShelf,
-    editor::DocumentRevision,
     engine::to_media_time,
     model::time::{Time, TimeRange},
     state::{
@@ -32,7 +31,7 @@ pub(super) struct OriginalsDesk {
 
 struct Check {
     range: TimeRange,
-    revision: DocumentRevision,
+    version: SeenVersion,
     /// Проиграть, как только всё будет готово. Снимается, если пользователь занялся своим.
     plays_when_ready: bool,
     /// Играл ли отрезок в прошлом кадре окна.
@@ -78,9 +77,9 @@ impl EditorApp {
 
     /// Монтаж поправили: проверяли уже не его.
     pub(super) fn leave_outdated_check(&mut self) {
-        let revision = self.controller.revision();
+        let version = self.controller.seen_version();
         let check = self.originals.check.as_ref();
-        if check.is_some_and(|check| check.revision != revision) {
+        if check.is_some_and(|check| check.version != version) {
             self.originals.close();
         }
     }
@@ -113,7 +112,7 @@ impl EditorApp {
         let settings = self.workspace.settings().originals;
         self.originals.check = Some(Check {
             range,
-            revision: self.controller.revision(),
+            version: self.controller.seen_version(),
             plays_when_ready: settings.play_when_ready,
             was_running: false,
         });

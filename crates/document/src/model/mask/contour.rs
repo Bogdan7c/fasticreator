@@ -1,6 +1,7 @@
 //! Замкнутый контур маски: точки с ручками изгиба.
 
 /// Место или направление в пикселях проекта; ось Y направлена вниз.
+use crate::model::weight::weighs;
 use property::KnobValue;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -222,6 +223,13 @@ fn split(mut from: ContourPoint, mut to: ContourPoint, share: f32) -> [ContourPo
     };
     [from, middle, to]
 }
+
+weighs!(Contour {
+    heap: [],
+    lists: [points],
+    plain: [],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests {

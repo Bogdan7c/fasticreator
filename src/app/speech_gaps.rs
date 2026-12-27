@@ -4,7 +4,7 @@ use super::{
     shortened::{ShortenedMontage, place_after_cuts},
 };
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::EditorCommand,
     model::{
         project::GapPolicy,
         settings::FrameRate,
@@ -151,13 +151,11 @@ impl EditorApp {
     }
 
     fn return_gap(&mut self, gap: CutGap) {
-        let before = self.controller.revision();
         let restore = EditorCommand::RestoreCuts {
             places: vec![gap.place],
             spared: self.spared_tracks(),
         };
-        self.apply_actions(vec![EditorAction::Command(restore)]);
-        if self.controller.revision() != before {
+        if self.changed_by(restore).is_some() {
             self.apply_transport_action(TransportAction::Seek(with_lead_in(gap.at)));
         }
     }
@@ -182,10 +180,10 @@ impl EditorApp {
     /// Правила или выбор поменяли, пока слушают: звучит уже новое, с того же места.
     fn retry_shortened(&mut self) {
         let cuts = self.gaps.cuts();
-        let revision = self.controller.revision();
+        let version = self.controller.seen_version();
         let spared = self.spared_tracks();
         let trial = self.playback.trial();
-        if trial.is_some_and(|trial| trial.is_made_of(revision, &cuts, &spared)) {
+        if trial.is_some_and(|trial| trial.is_made_of(version, &cuts, &spared)) {
             return;
         }
         if cuts.is_empty() {
@@ -196,16 +194,21 @@ impl EditorApp {
     }
 
     fn try_out(&mut self, cuts: Vec<TimeRange>) {
-        let document = self.controller.document();
-        let (revision, spared) = (self.controller.revision(), self.spared_tracks());
-        match ShortenedMontage::of(document, revision, cuts, spared) {
+        let controller = &self.controller;
+        let basis = (
+            controller.stored_document(),
+            controller.place(),
+            controller.knowledge(),
+        );
+        let (version, spared) = (controller.seen_version(), self.spared_tracks());
+        match ShortenedMontage::of(basis, version, cuts, spared) {
             Ok(montage) => {
                 self.playback.try_out(montage);
                 self.sync_playback_plan();
             }
             Err(error) => {
                 self.stop_trial();
-                self.state.notify(notices::clip_error_text(error));
+                self.state.notify(notices::command_error_text(&error));
             }
         }
     }
@@ -225,14 +228,12 @@ impl EditorApp {
         let playhead = place_after_cuts(&ranges, self.state.player.playhead());
         let shorter = ranges.iter().map(|range| range.duration().ticks()).sum();
         let count = ranges.len();
-        let before = self.controller.revision();
         let shorten = EditorCommand::RemoveRanges {
             ranges,
             gap: GapPolicy::Close,
             spared: self.spared_tracks(),
         };
-        self.apply_actions(vec![EditorAction::Command(shorten)]);
-        if self.controller.revision() == before {
+        if self.changed_by(shorten).is_none() {
             return;
         }
         self.state.speech_selection.clear();

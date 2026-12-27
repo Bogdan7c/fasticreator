@@ -7,6 +7,8 @@ use super::{
     axes::{self, Axes},
     settled,
 };
+use crate::model::difference::Property;
+use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle, frame_place::Refit, inherit::inherits, knobs, lead::Lead,
     mask::MaskVector, time::Time,
@@ -24,6 +26,17 @@ pub struct ClipKeyframes {
 }
 
 inherits!(ClipKeyframes { path, place_lead; numbers });
+
+impl ClipKeyframes {
+    /// Чьи ключи отличаются от `before`. Путь — одна ручка на обе оси.
+    pub(in crate::model) fn changed_since(&self, before: &Self) -> Vec<Property> {
+        let place = self.path != before.path || self.place_lead != before.place_lead;
+        let numbers = self.numbers.changed_since(&before.numbers).into_iter();
+        let numbers = numbers.map(|parameter| Property::Keys(parameter.described().knob().id()));
+        let place = place.then_some(Property::Field("path"));
+        numbers.chain(place).collect()
+    }
+}
 
 impl ClipKeyframes {
     pub fn new(numbers: ParameterTracks<StyleParameter>, path: MotionPath) -> Self {
@@ -210,3 +223,10 @@ impl ClipKeyframes {
         style
     }
 }
+
+weighs!(ClipKeyframes {
+    heap: [numbers, path, place_lead],
+    lists: [],
+    plain: [],
+    shared: [],
+});

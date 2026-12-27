@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::KeyframeParameter,
     project::{ClipSpec, LinkPolicy, TrackKind},
@@ -44,7 +45,7 @@ fn graphic() -> (Project, ClipId) {
     let title = ClipSpec::text("Title", "Name", span());
     clips.push(project.add_clip(track, title).unwrap());
     let folded = project
-        .fold_into_compound(&clips, LinkPolicy::PreserveLinks)
+        .fold_into_compound(&clips, LinkPolicy::PreserveLinks, &Knowledge::default())
         .unwrap();
     (project, folded.clips[0])
 }

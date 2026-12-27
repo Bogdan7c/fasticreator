@@ -41,7 +41,8 @@ impl Project {
         if doomed.is_empty() {
             return TrackCleanup::NothingToRemove;
         }
-        self.tracks.retain(|track| !doomed.contains(&track.id()));
+        self.tracks_mut()
+            .retain(|track| !doomed.contains(&track.id()));
         for kind in [TrackKind::Video, TrackKind::Text, TrackKind::Audio] {
             self.close_number_gaps(kind);
         }
@@ -52,14 +53,16 @@ impl Project {
     /// не программа, не трогаются.
     fn close_number_gaps(&mut self, kind: TrackKind) {
         let mut numbered: Vec<(u32, &mut Track)> = self
-            .tracks
+            .tracks_mut()
             .iter_mut()
             .filter(|track| track.kind == kind)
             .filter_map(|track| Some((automatic_number(kind, &track.name)?, track)))
             .collect();
         numbered.sort_by_key(|(number, _)| *number);
-        for (number, (_, track)) in (1..).zip(numbered) {
-            track.name = automatic_name(kind, number);
+        for (number, (known, track)) in (1..).zip(numbered) {
+            if known != number {
+                track.name = automatic_name(kind, number);
+            }
         }
     }
 }
@@ -85,6 +88,7 @@ fn automatic_number(kind: TrackKind, name: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::knowledge::Knowledge;
     use crate::model::project::{ClipSpec, TrackState};
     use crate::model::time::{Time, TimeRange};
 
@@ -113,7 +117,7 @@ mod tests {
             .map(|clip| clip.id())
             .collect();
         for clip in clips {
-            project.delete_clip(clip).unwrap();
+            project.delete_clip(clip, &Knowledge::default()).unwrap();
         }
     }
 

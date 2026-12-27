@@ -126,6 +126,9 @@ fn handle(
     (zone, hold): (&Zone, ZoneHold),
     actions: &mut Vec<EditorAction>,
 ) {
+    let Some(copies) = stage.clip.copies() else {
+        return;
+    };
     let place = place_of(stage, zone, hold);
     let center = on_screen(stage, place);
     if !center.is_finite() {
@@ -143,7 +146,10 @@ fn handle(
         ui.make_persistent_id(("copies-zone", owner)),
         Sense::click_and_drag(),
     );
-    overlay_name(&response, &format!("{} {name}", zone.number.label()));
+    overlay_name(
+        &response,
+        &format!("{} {name}", copies.zone_name(zone.number)),
+    );
     let is_active = response.hovered() || response.dragged();
     paint(stage, center, hold, is_active);
     if is_active {

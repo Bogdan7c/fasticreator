@@ -2,6 +2,7 @@
 //!
 //! Ручки принадлежащего клипа при этом не меняются: они по-прежнему говорят, где он стоял бы, пока
 //! родитель не сдвинулся с места, на котором его привязали.
+use crate::model::weight::weighs;
 use crate::model::{clip_style::ClipStyle, ids::ClipId, mask::MaskVector, motion::PosedLook};
 
 /// Меньше такой доли родителя обратно уже не пересчитать: делить пришлось бы почти на ноль.
@@ -150,6 +151,13 @@ impl Hitch {
         }
     }
 }
+
+weighs!(Belonging {
+    heap: [],
+    lists: [pieces],
+    plain: [home],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests {

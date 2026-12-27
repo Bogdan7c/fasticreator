@@ -81,7 +81,11 @@ impl Scene {
 
     fn wait_until_heard(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        while !self.window.app().document().unheard_sounds().is_empty() {
+        let is_heard = |window: &mut Window| {
+            let document = window.app().controller.known();
+            document.unheard_sounds(document.knowledge()).is_empty()
+        };
+        while !is_heard(&mut self.window) {
             assert!(Instant::now() < deadline, "файл так и не прослушан");
             std::thread::sleep(Duration::from_millis(5));
             self.window.harness.step();
@@ -138,6 +142,7 @@ fn a_reopened_project_hears_its_song_again() {
     let saved = crate::project_file::encode(scene.window.app().document()).unwrap();
     let opened = crate::project_file::decode(&saved).unwrap();
     let origin = DocumentOrigin::File {
+        identity: None,
         written_at: Some(std::time::SystemTime::UNIX_EPOCH),
     };
     scene.window.app().replace_document(opened, origin);

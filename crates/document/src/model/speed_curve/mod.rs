@@ -16,6 +16,7 @@ use crate::model::error::ModelError;
 use crate::model::keyframe::{Easing, EasingPreset};
 use crate::model::project::Speed;
 use crate::model::time::{TICKS_PER_SECOND, Time};
+use crate::model::weight::weighs;
 use std::{ops::RangeInclusive, sync::Arc};
 
 /// Ступеней в одном переходе: соседние отличаются меньше чем на полтона даже при разгоне
@@ -447,6 +448,13 @@ fn steps_of(first: Speed, points: &[SpeedPoint]) -> Vec<Step> {
     }
     steps
 }
+
+weighs!(SpeedCurve {
+    heap: [],
+    lists: [points],
+    plain: [first],
+    shared: [steps],
+});
 
 #[cfg(test)]
 mod tests;

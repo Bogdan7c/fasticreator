@@ -1,8 +1,9 @@
 //! Углы поверхности, которые ушли за край кадра, мышью не взять. Пока их ставят, картинка отходит
 //! ровно настолько, чтобы все четыре были на виду.
 use super::{canvas::HANDLE_SIZE, track_canvas::corners_in_hand};
+use crate::model::knowledge::KnownProject;
 use crate::{
-    model::{mask::MaskVector, project::Project},
+    model::mask::MaskVector,
     state::{UiState, track_tool::StepBack},
 };
 use egui::{Ui, Vec2};
@@ -18,7 +19,7 @@ const SECONDS: f32 = 0.15;
 pub(super) fn share(
     ui: &Ui,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     frame: Vec2,
     stage: Vec2,
 ) -> f32 {

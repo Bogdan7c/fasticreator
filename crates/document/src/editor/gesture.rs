@@ -10,82 +10,192 @@
 //! кадр правил то, что оставил прошлый, на пути мыши терялись бы ключи, переходы и места соседей.
 //!
 //! Пока жест открыт, команды той же руки считаются его частью. Так в истории не остаётся половинок, а отмена жеста
-//! возвращает документ к состоянию на курсоре истории — то есть к состоянию до его начала —
-//! и записи истории не трогает вовсе.
+//! просто выбрасывает его снимок: подтверждённый документ всё это время лежал рядом нетронутым.
 //!
 //! Правка не от этой руки — разобранный файл, ответ службы — приходит отдельным входом контроллера
 //! (`apply_beside_gesture`). Она сразу подтверждена и лежит под жестом, а жест повторяется поверх:
-//! Escape возвращает только то, что делала рука.
+//! Escape возвращает только то, что делала рука. Не лёг хоть один шаг — жест снят целиком: половина сделанного рукой
+//! никому не нужна. Рука при этом ещё держит, поэтому снятый жест остаётся открытым и на всё отвечает причиной.
+//!
+//! Номера созданного сразу за жестом. По ним его зовут следующие правки той же руки, поэтому ни повтор, ни чужая правка
+//! этих номеров не переназначают.
 //!
 //! Удаление объекта во время жеста подчиняется тому же правилу: удаление входит в жест,
 //! поэтому Escape возвращает и его тоже. Если объект исчез, следующие обновления жеста
 //! получают обычную причину отказа («клипа больше нет»), и интерфейс показывает её.
 
-use crate::model::project::Project;
-// Импортируем описание изменения и ревизию документа.
+use crate::model::{
+    ids::Numbers,
+    project::{Place, Project},
+};
+// Импортируем описание изменения документа.
 use super::command::EditorCommand;
-use super::outcome::{DocumentChange, DocumentRevision};
+use super::error::CommandError;
+use super::outcome::{CommandOutcome, DocumentChange};
 
-// Открытый жест: что он уже изменил и на какой ревизии начался.
+/// Открытый жест: где он начат, что рука уже сделала и как от этого выглядит документ.
+///
+/// Подтверждённый документ жест не трогает. То, что видно под рукой, — отдельный снимок поверх него.
 #[derive(Debug)]
 pub struct OpenGesture {
+    /// Монтаж, вид и формат, в которых ведут рукой: с места на место жест не переходит.
+    place: Place,
     // Изменения жеста: из них собирается описание единственной записи истории.
     changes: Vec<DocumentChange>,
-    /// Команды руки по порядку: по ним жест повторяется поверх чужой правки.
-    steps: Vec<EditorCommand>,
-    /// Документ, к которому применяется предпросмотр. Пока предпросмотра не было, его нет.
-    base: Option<Project>,
+    /// Правки руки по порядку: по ним жест повторяется поверх чужой правки.
+    steps: Vec<Step>,
+    /// Подтверждённый документ с шагами руки. От него считается каждый кадр предпросмотра.
+    base: Project,
     /// Последний кадр предпросмотра: команда и то, что она изменила в документе.
-    shown: Option<(EditorCommand, DocumentChange)>,
-    // Ревизия на момент начала: по ней видно, изменил ли жест документ вообще.
-    revision_at_begin: DocumentRevision,
+    preview: Option<(EditorCommand, DocumentChange)>,
+    /// Номера кадров предпросмотра: все они зовут созданное одинаково.
+    preview_numbers: Numbers,
+    /// То, что видно: `base` вместе с кадром предпросмотра.
+    shown: Project,
+    /// Менялось ли на экране хоть что-нибудь. Клип, который увели и вернули, на экране менялся.
+    has_moved: bool,
+    /// Почему жест снят. Пока рука не отпустила, причину получает каждая её правка.
+    lost: Option<CommandError>,
+}
+
+#[derive(Debug, Clone)]
+struct Step {
+    command: EditorCommand,
+    /// Под какими номерами стоит созданное этим шагом.
+    numbers: Numbers,
 }
 
 // Реализация открытого жеста: накопление изменений и итог.
 impl OpenGesture {
-    // Открываем жест на текущей ревизии документа.
-    pub fn begin(revision_at_begin: DocumentRevision) -> Self {
-        // Жест начинается без единого изменения: его может и не случиться.
+    /// Жест начинается без единого изменения: его может и не случиться.
+    pub(crate) fn begin(place: Place, confirmed: &Project) -> Self {
         Self {
-            // Список изменений пуст.
+            place,
             changes: Vec::new(),
             steps: Vec::new(),
-            base: None,
-            shown: None,
-            // Запоминаем ревизию, чтобы отличить движение от простого нажатия.
-            revision_at_begin,
+            base: confirmed.clone(),
+            preview: None,
+            preview_numbers: Numbers::default(),
+            shown: confirmed.clone(),
+            has_moved: false,
+            lost: None,
         }
     }
 
-    pub fn base(&self) -> Option<&Project> {
-        self.base.as_ref()
+    pub(crate) const fn place(&self) -> Place {
+        self.place
     }
 
-    pub(crate) fn base_mut(&mut self) -> Option<&mut Project> {
-        self.base.as_mut()
+    /// Документ, от которого считается перетаскивание: кадр предпросмотра в него не входит.
+    pub(crate) const fn base(&self) -> &Project {
+        &self.base
     }
 
-    /// Первый кадр предпросмотра запоминает документ, следующие считаются от него же.
-    pub(crate) fn base_or_remember(&mut self, document: &Project) -> &Project {
-        self.base.get_or_insert_with(|| document.clone())
+    /// Документ, каким он виден под рукой.
+    pub(crate) const fn shown(&self) -> &Project {
+        &self.shown
     }
 
-    /// Новый кадр предпросмотра заменяет прошлый, а не добавляется к нему.
-    pub(crate) fn show(&mut self, command: EditorCommand, change: DocumentChange) {
-        self.shown = Some((command, change));
+    pub(crate) const fn has_moved(&self) -> bool {
+        self.has_moved
     }
 
-    /// Предпросмотра на экране больше нет: документ снова такой, каким был до жеста.
-    pub(crate) fn show_nothing(&mut self) {
-        self.shown = None;
+    pub(crate) const fn lost(&self) -> Option<&CommandError> {
+        self.lost.as_ref()
     }
 
-    pub fn shown_command(&self) -> Option<&EditorCommand> {
-        self.shown.as_ref().map(|(command, _)| command)
+    /// Номера, которые жест держит. Когда он закончился ничем, их возвращают.
+    pub(crate) fn into_numbers(self) -> Numbers {
+        let mut held = self.preview_numbers;
+        for step in self.steps {
+            held.add(step.numbers);
+        }
+        held
+    }
+
+    /// Правка той же руки. Она входит в основу, а кадр предпросмотра ложится поверх: без этого её стёр бы следующий кадр,
+    /// а неподвижная мышь потеряла бы сам перенос.
+    pub(crate) fn step(
+        &mut self,
+        command: EditorCommand,
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) -> Result<DocumentChange, CommandError> {
+        self.check()?;
+        let mut numbers = Numbers::default();
+        let (base, change) = perform(&self.base, &command, &mut numbers, apply)?;
+        if !change.is_unchanged() {
+            self.base = base;
+            self.note(&change);
+            self.steps.push(Step { command, numbers });
+            self.has_moved = true;
+        }
+        self.show_over_base(apply);
+        Ok(change)
+    }
+
+    /// Новый кадр предпросмотра заменяет прошлый, а не добавляется к нему. Отвечает, изменилось ли то, что видно.
+    pub(crate) fn preview(
+        &mut self,
+        command: EditorCommand,
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) -> Result<DocumentChange, CommandError> {
+        self.check()?;
+        let (shown, change) = perform(&self.base, &command, &mut self.preview_numbers, apply)?;
+        self.preview = Some((command, change.clone()));
+        Ok(if self.show(shown) {
+            change
+        } else {
+            DocumentChange::Unchanged
+        })
+    }
+
+    /// Предпросмотра на экране больше нет: документ снова такой, каким был до него.
+    pub(crate) fn preview_nothing(&mut self) {
+        self.preview = None;
+        self.show(self.base.clone());
+    }
+
+    fn check(&self) -> Result<(), CommandError> {
+        self.lost.clone().map_or(Ok(()), Err)
+    }
+
+    fn show(&mut self, shown: Project) -> bool {
+        let is_other = shown != self.shown;
+        if is_other {
+            self.shown = shown;
+            self.has_moved = true;
+        }
+        is_other
+    }
+
+    /// Повторяет последний кадр предпросмотра поверх основы.
+    fn show_over_base(
+        &mut self,
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) {
+        // Правка той же руки могла убрать то, что тянут: показывать тогда больше нечего.
+        if self.repeat_preview(apply).is_err() {
+            self.preview = None;
+            self.shown = self.base.clone();
+        }
+    }
+
+    fn repeat_preview(
+        &mut self,
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) -> Result<(), CommandError> {
+        let Some((command, told)) = &mut self.preview else {
+            self.shown = self.base.clone();
+            return Ok(());
+        };
+        let (shown, change) = perform(&self.base, command, &mut self.preview_numbers, apply)?;
+        *told = change;
+        self.shown = shown;
+        Ok(())
     }
 
     // Запоминаем изменение, которое жест внёс в документ.
-    pub(crate) fn note(&mut self, change: &DocumentChange) {
+    fn note(&mut self, change: &DocumentChange) {
         // Одинаковые изменения не повторяются: сотня кадров перетаскивания затрагивает
         // один и тот же объект и описывается одной записью, а не сотней.
         if !self.changes.contains(change) {
@@ -94,56 +204,63 @@ impl OpenGesture {
         }
     }
 
-    /// Запоминает команду руки, чтобы её можно было повторить.
-    pub(crate) fn remember_step(&mut self, command: EditorCommand) {
-        self.steps.push(command);
-    }
-
-    /// Кладёт жест на другой документ и возвращает то, что теперь видно.
-    ///
-    /// Шаг, которому больше не за что взяться (чужая правка убрала клип), пропускается: остаток жеста
-    /// от этого не страдает. `apply` — обычное применение команды.
+    /// Кладёт жест на другой подтверждённый документ. Не лёг — он снят, и видно документ без него.
     pub(crate) fn replay_on(
         &mut self,
         confirmed: &Project,
-        apply: impl Fn(&mut Project, EditorCommand) -> Option<DocumentChange>,
-    ) -> Project {
-        let mut document = confirmed.clone();
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) {
+        self.base = confirmed.clone();
+        if self.lost.is_none() {
+            self.lost = self.repeat(apply).err();
+        }
+        if self.lost.is_some() {
+            self.preview = None;
+            self.base = confirmed.clone();
+            self.shown = confirmed.clone();
+        }
+    }
+
+    fn repeat(
+        &mut self,
+        apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+    ) -> Result<(), CommandError> {
         self.changes.clear();
-        for step in std::mem::take(&mut self.steps) {
-            if let Some(change) = apply(&mut document, step.clone()) {
-                self.note(&change);
-                self.steps.push(step);
-            }
+        for at in 0..self.steps.len() {
+            let Step { command, numbers } = &mut self.steps[at];
+            let (base, change) = perform(&self.base, command, numbers, apply)?;
+            self.base = base;
+            self.note(&change);
         }
-        if self.base.is_some() {
-            self.base = Some(document.clone());
-        }
-        if let Some((command, _)) = self.shown.take()
-            && let Some(change) = apply(&mut document, command.clone())
-        {
-            self.show(command, change);
-        }
-        document
-    }
-
-    /// Чужая правка сдвинула ревизию, а рука ещё ничего не изменила: жест считается с новой.
-    pub(crate) fn restart_at(&mut self, revision: DocumentRevision) {
-        self.revision_at_begin = revision;
-    }
-
-    // Изменился ли документ с начала жеста.
-    pub fn changed_since(&self, revision: DocumentRevision) -> bool {
-        // Ревизия растёт только на настоящем изменении, поэтому сравнение точное и дешёвое.
-        revision != self.revision_at_begin
+        self.repeat_preview(apply)
     }
 
     // Описание всего жеста для единственной записи истории.
-    pub fn take_description(self) -> DocumentChange {
+    pub(crate) fn take_description(self) -> DocumentChange {
         // Схлопываем накопленные изменения: пустой жест остаётся no-op.
         let mut changes = self.changes;
-        changes.extend(self.shown.map(|(_, change)| change));
+        changes.extend(self.preview.map(|(_, change)| change));
         DocumentChange::group(changes)
+    }
+}
+
+/// Выполняет правку руки поверх `ground`. В `own` лежат номера, под которыми она уже создавала: им она и следует, а новые
+/// закрепляет за жестом.
+fn perform(
+    ground: &Project,
+    command: &EditorCommand,
+    own: &mut Numbers,
+    apply: &impl Fn(&mut Project, EditorCommand) -> Result<DocumentChange, CommandError>,
+) -> Result<(Project, DocumentChange), CommandError> {
+    loop {
+        let mut document = ground.clone();
+        document.number_again(own);
+        let change = apply(&mut document, command.clone())?;
+        // Отказ значит, что новые номера в этот миг заняла соседняя правка.
+        if let Ok(issued) = document.hold_numbers() {
+            own.add(issued);
+            return Ok((document, change));
+        }
     }
 }
 
@@ -151,7 +268,9 @@ impl OpenGesture {
 #[derive(Debug, Clone, PartialEq)]
 pub enum GestureOutcome {
     // Жест подтверждён и стал одной записью истории.
-    Committed(DocumentChange),
+    Committed(CommandOutcome),
+    /// Чужая правка убрала то, что правил жест. Она остаётся, а от жеста в документе ничего нет.
+    Lost(CommandError),
     // Жест ничего не изменил: истории он не коснулся.
     NothingChanged,
     // Жест отменён: документ вернулся к состоянию до его начала.

@@ -26,11 +26,17 @@ impl Badge {
         let star = put(ClipSpec::shape(Shape::new(ShapeKind::Star), span));
         let title = put(ClipSpec::text("Title", "Anna Petrovskaya-Vodkina", span));
         let held = TextEdit::Hold(Some(crate::model::pivot::PivotSpot::LEFT));
-        project.edit_clip_text(title, held).unwrap();
-        let folded = project
-            .fold_into_compound(&[star, title], LinkPolicy::PreserveLinks)
+        project
+            .edit_clip_text(title, held, &Knowledge::default())
             .unwrap();
-        project.tie_together();
+        let folded = project
+            .fold_into_compound(
+                &[star, title],
+                LinkPolicy::PreserveLinks,
+                &Knowledge::default(),
+            )
+            .unwrap();
+        project.tie_together(&Knowledge::default());
         let copy = folded.clips[0];
         let mut badge = Self {
             project,
@@ -44,14 +50,16 @@ impl Badge {
 
     fn put_pivot(&mut self, pivot: MaskVector) {
         self.project
-            .set_clip_pivot(self.copy, pivot, Time::ZERO)
+            .set_clip_pivot(self.copy, pivot, Time::ZERO, &Knowledge::default())
             .unwrap();
     }
 
     fn middle(&self) -> MaskVector {
         let clip = self.project.clip(self.copy).unwrap();
         let tracks = self.project.tracks();
-        self.project.middle_of(tracks, clip).unwrap()
+        self.project
+            .middle_of(tracks, clip, &Knowledge::default())
+            .unwrap()
     }
 
     fn pivot(&self) -> MaskVector {
@@ -61,8 +69,8 @@ impl Badge {
     fn change(&mut self, edit: impl FnOnce(&mut Self)) {
         let before = self.project.clone();
         edit(self);
-        self.project.tie_together();
-        self.project.keep_centered(&before);
+        self.project.tie_together(&Knowledge::default());
+        self.project.keep_centered(&before, &Knowledge::default());
     }
 
     /// Другой текст внутри: он меняет все копии.
@@ -71,7 +79,7 @@ impl Badge {
         let inside = SequenceId::Compound(self.compound);
         let edited = self.project.in_sequence(inside, |project| {
             project
-                .edit_clip_text(title, TextEdit::Write(text))
+                .edit_clip_text(title, TextEdit::Write(text), &Knowledge::default())
                 .unwrap();
         });
         edited.unwrap();
@@ -98,7 +106,10 @@ fn an_edit_inside_moves_the_pivot_and_not_the_picture() {
     let mut badge = Badge::new();
     let mut style = badge.project.clip(badge.copy).unwrap().style().clone();
     crate::model::keyframe::StyleParameter::Scale.write(&mut style, 200.0);
-    badge.project.set_clip_style(badge.copy, style).unwrap();
+    badge
+        .project
+        .set_clip_style(badge.copy, style, &Knowledge::default())
+        .unwrap();
     let corner = MaskVector::new(100.0, 40.0);
     let seen = |badge: &Badge| {
         let clip = badge.project.clip(badge.copy).unwrap();
@@ -131,7 +142,7 @@ fn an_edit_elsewhere_measures_nothing() {
     assert!(
         badge
             .project
-            .moved_centers(SequenceId::Root, &before)
+            .moved_centers(SequenceId::Root, &before, &Knowledge::default())
             .is_empty()
     );
 }
@@ -146,18 +157,29 @@ fn a_held_title_turns_around_its_new_middle() {
     let spec = ClipSpec::text("Name", "Anna", span);
     let title = badge.project.add_clip(track, spec).unwrap();
     let held = TextEdit::Hold(Some(crate::model::pivot::PivotSpot::LEFT));
-    badge.project.edit_clip_text(title, held).unwrap();
+    badge
+        .project
+        .edit_clip_text(title, held, &Knowledge::default())
+        .unwrap();
     badge.copy = title;
     badge.put_pivot(badge.middle());
     let left_edge = |badge: &Badge| {
-        let area =
-            crate::model::ruler::area_on_frame(&badge.project, &[title], Time::ZERO).unwrap();
+        let area = crate::model::ruler::area_on_frame(
+            &badge.project,
+            &[title],
+            Time::ZERO,
+            &Knowledge::default(),
+        )
+        .unwrap();
         area.center.x - area.size.x / 2.0
     };
     let before = (left_edge(&badge), badge.pivot());
     badge.change(|badge| {
         let words = TextEdit::Write("Anna Petrovskaya".to_owned());
-        badge.project.edit_clip_text(title, words).unwrap();
+        badge
+            .project
+            .edit_clip_text(title, words, &Knowledge::default())
+            .unwrap();
     });
     assert!(badge.pivot().minus(before.1).length() > 50.0);
     assert!(badge.pivot().minus(badge.middle()).length() < 0.01);
@@ -178,14 +200,14 @@ fn a_hundred_copies_are_measured() {
         let copy = copy.unwrap()[0];
         let words = OutsideValue::Words(format!("Person {index}"));
         let edit = OutsideEdit::Put(vec![(id, words)]);
-        badge.project.tie_together();
+        badge.project.tie_together(&Knowledge::default());
         badge.project.edit_outside(copy, edit).unwrap();
     }
-    badge.project.tie_together();
+    badge.project.tie_together(&Knowledge::default());
     let before = badge.project.clone();
     badge.write_inside("Somebody else");
-    badge.project.tie_together();
+    badge.project.tie_together(&Knowledge::default());
     let started = std::time::Instant::now();
-    badge.project.keep_centered(&before);
+    badge.project.keep_centered(&before, &Knowledge::default());
     eprintln!("ЗАМЕР {:?}", started.elapsed());
 }

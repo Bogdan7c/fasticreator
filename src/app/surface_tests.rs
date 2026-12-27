@@ -53,16 +53,22 @@ fn attached() -> (Window, ClipId, ObjectId) {
 }
 
 fn laid(window: &Window, title: ClipId, at: f64) -> Projection {
-    let document = window.harness.state().document();
+    let document = &window.harness.state().controller.known();
     let clip = document.clip(title).unwrap();
-    clip.laid_at(seconds(at), &document.sights_of(title))
+    clip.laid_at(
+        seconds(at),
+        &document.sights_of(title, document.knowledge()),
+    )
 }
 
 /// Середина титра до наклона, в пикселях проекта.
 fn flat_middle(window: &Window, title: ClipId, at: f64) -> MaskVector {
-    let document = window.harness.state().document();
+    let document = &window.harness.state().controller.known();
     let clip = document.clip(title).unwrap();
-    let look = clip.shown_style_at(seconds(at), &document.sights_of(title));
+    let look = clip.shown_style_at(
+        seconds(at),
+        &document.sights_of(title, document.knowledge()),
+    );
     MaskVector::new(look.pos_x, look.pos_y)
 }
 
@@ -218,10 +224,15 @@ fn escape_and_another_selection_leave_the_corners() {
 /// Ставит углы поверхности в пикселях проекта на кадре `at`.
 fn put_corners(window: &mut Window, title: ClipId, object: ObjectId, at: f64, corners: Corners) {
     let first = {
-        let document = window.app().document();
+        let document = &window.app().controller.known();
         let host = document.host_near(title, object, seconds(at)).unwrap();
         let known = document.tracked_objects().get(object).unwrap();
-        let shown = document.object_on_clip(host.id(), known.path(), known.outline());
+        let shown = document.object_on_clip(
+            host.id(),
+            known.path(),
+            known.outline(),
+            document.knowledge(),
+        );
         shown.unwrap().surface_from_frame(seconds(at), corners)
     };
     let edit = FitEdit::Put {
@@ -271,10 +282,15 @@ fn the_outline_on_the_picture_is_the_corrected_surface() {
     let wanted = [(-90.0, -50.0), (120.0, -40.0), (110.0, 60.0), (-80.0, 70.0)];
     let wanted = Corners(wanted.map(|(x, y)| MaskVector::new(x, y)));
     let drawn = |window: &mut Window| {
-        let document = window.app().document();
+        let document = &window.app().controller.known();
         let host = document.host_near(title, object, Time::ZERO).unwrap();
         let known = document.tracked_objects().get(object).unwrap();
-        let shown = document.object_on_clip(host.id(), known.path(), known.outline());
+        let shown = document.object_on_clip(
+            host.id(),
+            known.path(),
+            known.outline(),
+            document.knowledge(),
+        );
         let shown = shown.unwrap();
         let fit = known.surface();
         (

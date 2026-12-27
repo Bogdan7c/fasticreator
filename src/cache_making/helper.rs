@@ -5,6 +5,7 @@ use super::{
     process::Word,
     task::{CacheTask, EdgesTask},
 };
+use crate::model::knowledge::Knowledge;
 use crate::{
     engine::{
         cache_folder::{cache_folder, cache_home},
@@ -15,7 +16,7 @@ use crate::{
         recipe_check,
         shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
         smooth_frames::SmoothRecipe,
-        steady_making::{ReadyPaths, needs_of},
+        steady_making::{ReadyPaths, needs_of, settled},
     },
     helper_channel::{HelperFailure, HelperMessage, to_line},
     model::project::Project,
@@ -307,14 +308,14 @@ fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Res
 /// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.
 fn prepare(
     gpu: &Gpu,
-    mut project: Project,
+    project: Project,
     recipe: &CutoutRecipe,
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
     let cancel = &orders.is_cancelled;
     // Маска едет за движением, а движение может идти под звук.
-    hear_for_motions(&mut project, cancel)
+    let (project, _) = hear_for_motions(project, &Knowledge::default(), cancel)
         .map_err(|error| format!("The sound cannot be heard: {error}"))?;
     let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
     let paths = steady_now(gpu, &steady_shelf(u64::MAX), &needs, cancel, &mut |done| {
@@ -322,9 +323,8 @@ fn prepare(
     })?;
     // Лежащее на поверхности едет за выправленным кадром, и накидка зависит от его пути.
     let ready = wanted.into_iter().zip(paths);
-    let ready = ready.filter_map(|(order, path)| Some((order, path?)));
+    let ready = ready.map(|(order, path)| (order, settled(path)));
     let ready: ReadyPaths = ready.collect();
-    project.show_steady_pictures(ready.pictures());
     let needs = masks_to_make(&project, ready, recipe)?;
     // Вырезать предмет дольше всего остального вместе взятого.
     let motion = if needs.cutouts.is_empty() {

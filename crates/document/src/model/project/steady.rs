@@ -2,13 +2,14 @@
 use super::{Clip, ClipOpError, EditOutcome, Project, Track};
 use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
+    knowledge::{Knowledge, Question, Seen},
     media::MediaKind,
-    steadiness::{Steadiness, SteadyMode, SteadyOrder, SteadyPicture, SteadyPictures},
+    steadiness::{Steadiness, SteadyMode, SteadyOrder, SteadyPicture, SteadyQuestion},
     time::{TICKS_PER_SECOND, Time, TimeSpan},
 };
 
 impl Clip {
-    pub const fn steadiness(&self) -> Option<&Steadiness> {
+    pub fn steadiness(&self) -> Option<&Steadiness> {
         self.steadiness.as_ref()
     }
 
@@ -75,7 +76,7 @@ fn continues(other: &Clip, source: MediaId, steadiness: &Steadiness, span: &mut 
 impl Project {
     /// Просьба клипа открытого монтажа.
     pub fn steady_order_of(&self, clip: ClipId) -> Option<SteadyOrder> {
-        let mut tracks = self.tracks.iter();
+        let mut tracks = self.tracks().iter();
         tracks.find_map(|track| track.steady_order_of(track.clip(clip)?))
     }
 
@@ -133,22 +134,40 @@ impl Project {
         orders
     }
 
-    /// Готовый ответ для клипа, который стоит на одной из этих дорожек.
-    pub(super) fn steady_picture(&self, tracks: &[Track], clip: &Clip) -> Option<&SteadyPicture> {
-        clip.steadiness()?;
-        let track = tracks
-            .iter()
-            .find(|track| track.clip(clip.id()).is_some())?;
-        self.steady_pictures.get(&track.steady_order_of(clip)?)
+    /// Просьба вместе с тем, от чего зависит ответ. `None` — файла или предмета в документе нет.
+    pub fn steady_question(&self, order: SteadyOrder) -> Option<SteadyQuestion> {
+        let held = match order.steadiness.mode() {
+            SteadyMode::Object(object) => Some(self.objects.get(object)?.path().clone()),
+            SteadyMode::Smooth | SteadyMode::Tripod => None,
+        };
+        Some(SteadyQuestion {
+            order,
+            file: self.media_source(order.source)?.content_key(),
+            held,
+        })
     }
 
-    pub const fn steady_pictures(&self) -> &SteadyPictures {
-        &self.steady_pictures
-    }
-
-    /// Запоминает готовые ответы. Правкой это не считается: документ от них не меняется.
-    pub fn show_steady_pictures(&mut self, pictures: SteadyPictures) {
-        self.steady_pictures = pictures;
+    /// Куда стабилизация сдвигает картинку клипа, который стоит на одной из этих дорожек.
+    pub(super) fn steady_picture(
+        &self,
+        tracks: &[Track],
+        clip: &Clip,
+        knowledge: &Knowledge,
+    ) -> Seen<SteadyPicture> {
+        let question = || {
+            clip.steadiness()?;
+            let track = tracks
+                .iter()
+                .find(|track| track.clip(clip.id()).is_some())?;
+            self.steady_question(track.steady_order_of(clip)?)
+        };
+        // Тряску убирать не просили или убирать её не у чего.
+        let Some(question) = question() else {
+            return Seen::default();
+        };
+        let told = knowledge.steady_pictures().told(&question);
+        let SteadyOrder { source, span, .. } = question.order;
+        knowledge.admit(told, || Question::Camera { source, span })
     }
 }
 

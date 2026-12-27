@@ -8,8 +8,9 @@ use crate::{
     engine::timeline::to_project_time,
     model::{
         ids::ClipId,
+        knowledge::Knowledge,
         outside::OutsideChoices,
-        physics::BodyBoard,
+        physics::Bodies,
         project::{ClipContent, Dressing, Project, Stage},
         time::Time,
     },
@@ -18,7 +19,7 @@ use media_engine::timeline::Moment;
 use std::{
     collections::{HashSet, VecDeque},
     ops::Deref,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 /// Сколько переодеваний помнит гардероб. Смаз спрашивает каждую деталь о нескольких десятках моментов
@@ -39,8 +40,9 @@ pub(super) struct Wardrobe {
     /// Копия графики, внутри которой лежит клип.
     holder: PlaybackClip,
     stage: Stage,
-    /// Тела графики. Считаются они по тому, что стоит в начале клипа.
-    bodies: BodyBoard,
+    knowledge: Knowledge,
+    /// Тела графики. Считаются они по тому, что стоит в начале клипа, и известны, когда собрано её содержимое.
+    bodies: OnceLock<Arc<dyn Bodies>>,
     worn: Mutex<VecDeque<Outfit>>,
 }
 
@@ -70,17 +72,35 @@ pub(super) struct Surroundings {
     pub(super) wardrobe: Option<Arc<Wardrobe>>,
     /// Кто считает физику. `None` — никто.
     pub(super) worlds: Option<Arc<dyn WorldMaker>>,
-    /// Тела этого монтажа: их вешают сюда, когда мир собран.
-    pub(super) bodies: BodyBoard,
+    /// Что посчитано о клипах этого монтажа.
+    pub(super) knowledge: Knowledge,
     /// Клипы, чьи ручки двигают прямо снаружи.
     driven: HashSet<ClipId>,
 }
 
 impl Surroundings {
     /// Монтаж, который лежит сам по себе.
-    pub(super) fn with_worlds(worlds: Option<Arc<dyn WorldMaker>>) -> Self {
+    pub(super) fn of(knowledge: &Knowledge, worlds: Option<Arc<dyn WorldMaker>>) -> Self {
         Self {
             worlds,
+            knowledge: knowledge.without_bodies(),
+            ..Self::default()
+        }
+    }
+
+    /// То же, но место клипы спрашивают у этих тел: они посчитаны для монтажа `project`.
+    pub(super) fn with_bodies(&self, project: &Project, bodies: Option<Arc<dyn Bodies>>) -> Self {
+        Self {
+            knowledge: self.knowledge.with_bodies(project, bodies),
+            ..self.clone()
+        }
+    }
+
+    /// Окружение деталей графики, вошедших в мир этого монтажа: тела у них те же, а снаружи их ничто не ведёт.
+    pub(super) fn of_company(&self) -> Self {
+        Self {
+            worlds: self.worlds.clone(),
+            knowledge: self.knowledge.clone(),
             ..Self::default()
         }
     }
@@ -120,12 +140,14 @@ impl Dressed {
             &outside.changes_at(Time::ZERO),
             holder.clip.content_length(),
         );
-        let bodies = BodyBoard::default();
+        // Чужие тела — в чужом монтаже.
+        let knowledge = around.knowledge.without_bodies();
         let wardrobe = moves.then(|| {
             Arc::new(Wardrobe {
                 holder: holder.clone(),
                 stage,
-                bodies: bodies.clone(),
+                knowledge: knowledge.clone(),
+                bodies: OnceLock::new(),
                 worn: Mutex::default(),
             })
         });
@@ -137,13 +159,15 @@ impl Dressed {
             },
             wardrobe: wardrobe.clone(),
             worlds: around.worlds.clone(),
-            bodies,
+            knowledge,
         };
         let view = content.montage(content.open_sequence())?;
-        Some(Arc::new(Self {
-            montage: MontagePlan::snapshot(&content, &view, &inside),
-            wardrobe,
-        }))
+        let (montage, bodies) = MontagePlan::snapshot(&content, &view, &inside);
+        if let (Some(wardrobe), Some(bodies)) = (&wardrobe, bodies) {
+            // Записать мог только этот вызов: гардероб создан здесь же.
+            wardrobe.bodies.get_or_init(|| bodies);
+        }
+        Some(Arc::new(Self { montage, wardrobe }))
     }
 }
 
@@ -182,8 +206,9 @@ impl Wardrobe {
         let content = self
             .stage
             .dressed(&changes.unwrap_or_default(), holder.clip.content_length());
-        let content = content.with_bodies(self.bodies.clone());
-        let clips: Arc<[PlaybackClip]> = PlaybackClip::alone_in(&content).into();
+        let bodies = self.bodies.get().cloned();
+        let knowledge = self.knowledge.with_bodies(&content, bodies);
+        let clips: Arc<[PlaybackClip]> = PlaybackClip::alone_in(&content, &knowledge).into();
         if worn.len() == REMEMBERED {
             worn.pop_front();
         }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     clip_style::ClipStyle,
     creative::EffectPlacement,
@@ -177,7 +178,10 @@ fn a_correction_of_a_file_waits_for_its_future_clips() {
 
     // Даже когда ни одного клипа не осталось.
     for clip in [a, b, later] {
-        scene.project.delete_clip(clip).unwrap();
+        scene
+            .project
+            .delete_clip(clip, &Knowledge::default())
+            .unwrap();
     }
     let returned = scene.clip(0.0);
     assert_eq!(scene.exposures(returned), [1.0]);
@@ -269,7 +273,10 @@ fn masks_are_shared_but_every_clip_moves_its_own() {
         template: MaskTemplate::centered(shape, (1920.0, 1080.0)),
     };
     for shape in [MaskShape::Ellipse, MaskShape::Rectangle] {
-        scene.project.edit_clip_mask(a, add(shape)).unwrap();
+        scene
+            .project
+            .edit_clip_mask(a, add(shape), &Knowledge::default())
+            .unwrap();
     }
     let masks = |scene: &Scene, clip| scene.effects(clip)[0].masks().masks().to_vec();
     let shapes = |masks: &[crate::model::mask::Mask]| -> Vec<_> {
@@ -290,7 +297,10 @@ fn masks_are_shared_but_every_clip_moves_its_own() {
         .unwrap();
     let first = masks(&scene, a)[0].id();
     let remove = MaskEdit::Remove { mask: first };
-    scene.project.edit_clip_mask(a, remove).unwrap();
+    scene
+        .project
+        .edit_clip_mask(a, remove, &Knowledge::default())
+        .unwrap();
     let there = masks(&scene, b);
     assert_eq!(shapes(&there), [MaskShape::Rectangle]);
     assert!(there[0].keyframes().is_animated());

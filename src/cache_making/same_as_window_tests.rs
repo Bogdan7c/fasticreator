@@ -1,6 +1,7 @@
 //! Общая проверка помощников: монтаж и полки у них обязаны быть теми же, что у окна. Настроек помощник не читает, и
 //! потерянная по дороге молча увела бы его к другим готовым копиям: файл и кадры впрок разошлись бы с показом.
 #![allow(clippy::unwrap_used)]
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     engine::{
@@ -100,7 +101,9 @@ fn improved_everywhere(folder: &TempDir) -> Project {
         strength: 100,
         ..Default::default()
     };
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     let object = MaskObject {
         shown_at: Time::ZERO,
         frame: Some([0.1, 0.2, 0.8, 0.9]),

@@ -1,7 +1,7 @@
 //! Сохранение и открытие проекта: путь файла, фоновая запись, autosave и предупреждение о правках.
 //!
 //! Здесь живёт весь путь работы с файлом проекта, но не сам документ: документ принадлежит
-//! `EditorController`, а этот модуль просит у него снимок и возвращает результат записи.
+//! `WindowController`, а этот модуль просит у него снимок и возвращает результат записи.
 //!
 //! Правила, которые держит этот модуль:
 //! - путь проекта знает только он; панели о файлах ничего не решают;
@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 // Импортируем владельца документа и состояние сохранности.
-use crate::editor::{EditorController, SaveState};
+use super::window_controller::WindowController;
+use crate::editor::{SaveState, SaveTarget};
 // Импортируем идентификатор источника: библиотека покажет недоступные файлы.
 use crate::model::ids::MediaId;
 // Импортируем документ проекта: новый проект и прочитанный файл приходят целиком.
@@ -199,7 +200,7 @@ impl SaveFlow {
 
     /// Через сколько автосохранению понадобится кадр. Окно без ввода не рисуется, и без этой
     /// просьбы правки человека, отошедшего от компьютера, остались бы только в памяти.
-    pub fn autosave_wakes_in(&self, now: f64, controller: &EditorController) -> Option<Duration> {
+    pub fn autosave_wakes_in(&self, now: f64, controller: &WindowController) -> Option<Duration> {
         if !self.autosave.enabled || !self.autosave_has_work(controller) {
             return None;
         }
@@ -210,11 +211,11 @@ impl SaveFlow {
 
     /// Есть ли что записать и можно ли писать прямо сейчас. Неудачную запись автосохранение
     /// повторяет, иначе работа так и осталась бы в памяти.
-    fn autosave_has_work(&self, controller: &EditorController) -> bool {
+    fn autosave_has_work(&self, controller: &WindowController) -> bool {
         let changed = matches!(
             controller.save_state(),
             SaveState::Dirty | SaveState::SaveFailed
-        );
+        ) || controller.has_unkept_view();
         // Открытый диалог файла занят человеком: фоновая запись заняла бы его место.
         changed && self.has_file() && !self.dialogs.is_open() && !controller.save_in_progress()
     }
@@ -236,7 +237,7 @@ impl SaveFlow {
         // Имя проекта: из него собирается имя файла.
         project_name: &str,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -246,7 +247,7 @@ impl SaveFlow {
             return;
         }
         // Документ совпадает с файлом: писать нечего.
-        if controller.save_state() == SaveState::Saved {
+        if controller.save_state() == SaveState::Saved && !controller.has_unkept_view() {
             events.push(SaveEvent::NothingToSave);
             return;
         }
@@ -265,7 +266,7 @@ impl SaveFlow {
         // Имя проекта: из него собирается имя файла.
         project_name: &str,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -282,7 +283,7 @@ impl SaveFlow {
     pub fn request_open(
         &mut self,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -299,7 +300,7 @@ impl SaveFlow {
     pub fn request_new(
         &mut self,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -316,7 +317,7 @@ impl SaveFlow {
     pub fn request_close(
         &mut self,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
     ) {
         // Повторный OS close не создаёт второй вопрос во время Save-before-close:
         // иначе Cancel второго вопроса оставил бы скрытое after_write=Close.
@@ -340,7 +341,7 @@ impl SaveFlow {
         // Имя проекта: из него собирается имя файла при сохранении.
         project_name: &str,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -384,7 +385,7 @@ impl SaveFlow {
         // Время кадра в секундах: по нему отсчитывается интервал.
         now: f64,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -405,7 +406,7 @@ impl SaveFlow {
     pub fn pump(
         &mut self,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -423,7 +424,7 @@ impl SaveFlow {
         // Ответ исполнителя записи.
         outcome: WriteOutcome,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -481,7 +482,7 @@ impl SaveFlow {
     fn continue_after_write(
         &mut self,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -508,7 +509,7 @@ impl SaveFlow {
         // Действие, которое ждало ответа пользователя или записи.
         intent: PendingIntent,
         // Владелец документа нужен только запросу открытия.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -528,7 +529,7 @@ impl SaveFlow {
     fn start_write(
         &mut self,
         // Владелец документа.
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
         // Причина записи.
@@ -549,16 +550,20 @@ impl SaveFlow {
     fn start_write_to(
         &mut self,
         path: PathBuf,
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         events: &mut Vec<SaveEvent>,
         reason: SaveReason,
     ) -> bool {
+        let target = match self.location.as_deref() {
+            Some(own) if !is_same_file(own, &path) => SaveTarget::OtherFile,
+            _ => SaveTarget::OwnFile,
+        };
         if self.location.is_none() {
             self.location = Some(path.clone());
         }
         // Владелец документа даёт снимок: он же станет эталоном сохранности.
         let begin = match reason {
-            SaveReason::User => controller.begin_save(),
+            SaveReason::User => controller.begin_save(target),
             SaveReason::Autosave => controller.begin_autosave(),
         };
         let Some(begin) = begin else {
@@ -577,6 +582,8 @@ impl SaveFlow {
             path,
             // Снимок документа: его записывает исполнитель.
             document: begin.snapshot,
+            identity: begin.identity,
+            view: controller.view().kept(),
         });
         // Разбираем исход отправки задания.
         match submitted {
@@ -603,7 +610,7 @@ impl SaveFlow {
     fn ask_where_to_save(
         &mut self,
         project_name: &str,
-        controller: &mut EditorController,
+        controller: &mut WindowController,
         events: &mut Vec<SaveEvent>,
     ) {
         let name = suggested_file_name(project_name);
@@ -616,7 +623,7 @@ impl SaveFlow {
     }
 
     /// Разбирает ответ диалога, если он уже есть.
-    fn follow_dialog(&mut self, controller: &mut EditorController, events: &mut Vec<SaveEvent>) {
+    fn follow_dialog(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
         let Some(answer) = self.dialogs.take_answer() else {
             return;
         };
@@ -642,7 +649,7 @@ impl SaveFlow {
         }
     }
 
-    fn pick_and_open(&mut self, controller: &mut EditorController, events: &mut Vec<SaveEvent>) {
+    fn pick_and_open(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
         self.dialogs.ask(FilePurpose::OpenProject);
         self.follow_dialog(controller, events);
     }
@@ -663,6 +670,8 @@ impl SaveFlow {
                     path,
                     // Прочитанный документ.
                     document: Box::new(loaded.document),
+                    identity: loaded.identity,
+                    view: loaded.view,
                     // Время последней записи файла.
                     written_at: loaded.written_at,
                     // Источники без доступного файла.
@@ -705,4 +714,10 @@ impl SaveFlow {
             SaveState::Dirty | SaveState::Saving | SaveState::SaveFailed
         )
     }
+}
+
+/// Один ли это файл. Ссылки раскрываются: имя другое, а файл может быть тот же.
+fn is_same_file(own: &Path, chosen: &Path) -> bool {
+    own == chosen
+        || matches!((own.canonicalize(), chosen.canonicalize()), (Ok(own), Ok(chosen)) if own == chosen)
 }

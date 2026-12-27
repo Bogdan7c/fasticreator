@@ -28,6 +28,13 @@ thread_local! {
     static RENUMBERING: RefCell<Option<Renumbering>> = const { RefCell::new(None) };
 }
 
+/// Счётчик номеров: при чтении с другими номерами он сдвигается вместе с объектами.
+impl From<u64> for Number {
+    fn from(number: u64) -> Self {
+        Self(number)
+    }
+}
+
 impl Number {
     /// Само число: для сообщений об ошибках.
     pub(super) const fn get(self) -> u64 {

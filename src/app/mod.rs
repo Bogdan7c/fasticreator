@@ -8,6 +8,7 @@ mod shortened;
 mod sound_keeper;
 mod transcript;
 
+use crate::identity::SystemIdentities;
 use crate::library::CreativeEntry;
 use egui::{Key, Modifiers, ViewportCommand};
 use property::Id;
@@ -19,12 +20,12 @@ use crate::effect_presets::EffectPresets;
 use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
 use crate::model::project::SequenceId;
 use crate::state::effect_note::EffectSubject;
-use crate::state::sequence::SequenceTrail;
 use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
 use crate::editor::{
-    DocumentChange, DocumentOrigin, EditorAction, EditorController, GestureOutcome,
+    CommandError, CommandOutcome, DocumentChange, DocumentOrigin, DocumentRevision, EditorAction,
+    EditorController, GestureOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
 use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
@@ -45,7 +46,8 @@ use crate::ui::left_library::LibraryAction;
 use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId};
-use crate::model::project::{ClipClipboard, Project};
+use crate::model::project::{ClipClipboard, Place, Project};
+use crate::model::window_view::WindowView;
 use crate::state::UiState;
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
 use crate::ui::{export as export_ui, notices, timeline, top_bar};
@@ -155,6 +157,8 @@ mod editor_actions;
 mod families;
 mod filmstrip;
 mod history_steps;
+/// Окно как клиент документа: своё место и готовое чтение.
+mod window_controller;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use file_dialogs::FilePurpose;
@@ -175,6 +179,7 @@ use editor_actions::EditorActionRequest;
 use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
 pub(crate) use start::StartRequest;
+use window_controller::WindowController;
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -250,7 +255,7 @@ pub struct EditorApp {
     config: AppConfig,
     state: UiState,
     // Единственный владелец документа монтажа: панели получают его только на чтение.
-    controller: EditorController,
+    controller: WindowController,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -430,6 +435,17 @@ impl EditorApp {
         let name = config.copy.project_name.clone();
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
         let workspace = Workspace::load(store, &config.layout);
+        let history = workspace.settings().history.limits();
+        // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
+        let save = SaveFlow::new(
+            Box::new(AtomicProjectWriter::new()),
+            Box::new(SystemFilePicker::default()),
+        );
+        let save = save.with_autosave(workspace.settings().autosave);
+        // Документ монтажа вместе с ревизией живёт у контроллера.
+        let controller = EditorController::with_history(document, history)
+            .naming_projects(Box::new(SystemIdentities));
+        let controller = WindowController::new(controller);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Self {
             close: close::CloseState::Open,
@@ -513,8 +529,7 @@ impl EditorApp {
             config,
             // Начальное состояние интерфейса.
             state: UiState::with_project_name(name),
-            // Документ монтажа вместе с ревизией живёт у контроллера.
-            controller: EditorController::new(document),
+            controller,
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
             awaited_picture: None,
@@ -553,12 +568,7 @@ impl EditorApp {
             relinks: relink::Relinks::default(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
-            // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
-            save: SaveFlow::new(
-                Box::new(AtomicProjectWriter::new()),
-                Box::new(SystemFilePicker::default()),
-            )
-            .with_autosave(workspace.settings().autosave),
+            save,
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
@@ -576,12 +586,18 @@ impl EditorApp {
     }
     // Открываем другой проект: документ, история и медиасессия начинаются заново.
     // Документ заменяется только целиком: частично разобранный файл документом не становится.
-    pub fn replace_document(
+    pub fn replace_document(&mut self, document: Project, origin: DocumentOrigin) {
+        self.open_document(document, origin, WindowView::USUAL);
+    }
+
+    fn open_document(
         &mut self,
         // Документ, который становится живым.
         document: Project,
         // Откуда документ пришёл: у нового проекта файла нет.
         origin: DocumentOrigin,
+        // Как на него смотрели в прошлый раз.
+        view: WindowView,
     ) {
         self.playback.replace_document();
         self.cache_desk.forget();
@@ -605,7 +621,7 @@ impl EditorApp {
         self.state.voice = None;
         // Документ, история и контрольная точка заменяются владельцем документа.
         self.forget_saving_templates();
-        self.controller.replace_document(document, origin);
+        self.controller.replace_document(document, origin, view);
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
         self.state.mask_tool.close();
@@ -616,7 +632,6 @@ impl EditorApp {
         self.state.caption_length = None;
         self.state.speech_selection.clear();
         self.state.timeline.range.clear();
-        self.state.sequences = SequenceTrail::default();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
@@ -1010,13 +1025,19 @@ impl EditorApp {
         let shelves = self.playback.shelves();
         for request in requests {
             // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
-            let filled = match request.row.as_ref().map(|row| project.with_row(row)) {
+            let filled = match request
+                .row
+                .as_ref()
+                .map(|row| project.with_row(row, self.controller.knowledge()))
+            {
                 Some(Err(error)) => return self.state.notify(notices::clip_error_text(error)),
                 Some(Ok(filled)) => Some(filled),
                 None => None,
             };
             let project = filled.as_ref().unwrap_or(&project);
-            let framed = request.frame.and_then(|frame| project.in_format(frame));
+            let framed = request
+                .frame
+                .and_then(|frame| project.in_format(frame, self.controller.knowledge()));
             let project = framed.as_ref().unwrap_or(project);
             if let Err(error) = self.exports.submit(request, project, prepared, shelves) {
                 return self.export_ui.refuse(error);
@@ -1073,10 +1094,9 @@ impl EditorApp {
     }
 
     fn show_project_settings(&mut self, ui: &mut egui::Ui) {
-        let known = self.controller.document().project_settings();
         let window = &mut self.project_settings;
-        if let Some(settings) = project_settings::show(ui, window, &self.config, known) {
-            self.apply_command(EditorCommand::SetProjectSettings { settings });
+        if let Some(edits) = project_settings::show(ui, window, &self.config) {
+            self.apply_command(EditorCommand::EditProjectSettings { edits });
         }
     }
 
@@ -1233,11 +1253,17 @@ impl EditorApp {
                 SaveEvent::ProjectOpened {
                     path,
                     document,
+                    identity,
+                    view,
                     written_at,
                     ..
                 } => {
                     // Документ меняется целиком: приложение не собирает его по частям.
-                    self.replace_document(*document, DocumentOrigin::File { written_at });
+                    let origin = DocumentOrigin::File {
+                        written_at,
+                        identity,
+                    };
+                    self.open_document(*document, origin, view);
                     self.physics.is_other_document = true;
                     // Шапка показывает имя открытого файла, а не прежнее название.
                     self.state
@@ -1327,6 +1353,60 @@ impl EditorApp {
         }
     }
 
+    pub(super) fn apply_command(&mut self, command: EditorCommand) {
+        drop(self.carry_out(command));
+    }
+
+    /// Выполняет команду человека и отдаёт, что из неё вышло. `None` — отказ, и причина уже на экране.
+    pub(super) fn carry_out(&mut self, command: EditorCommand) -> Option<CommandOutcome> {
+        let command = self.shared_by_captions(command);
+        self.carry_out_at(self.controller.place(), command)
+    }
+
+    /// То же в месте, откуда о правке просили: пока служба отвечала, могли открыть другое.
+    pub(super) fn carry_out_at(
+        &mut self,
+        place: Place,
+        command: EditorCommand,
+    ) -> Option<CommandOutcome> {
+        let done = self.controller.apply_at(place, command);
+        self.follow_outcome(done)
+    }
+
+    /// То же, когда важно, поменялось ли что-нибудь. `None` — отказ или всё и так было как просили.
+    pub(super) fn changed_by(&mut self, command: EditorCommand) -> Option<CommandOutcome> {
+        let done = self.carry_out(command);
+        done.filter(|done| !done.is_unchanged())
+    }
+
+    /// Дописывает правку, сделанную в месте `place` к версии `since`.
+    pub(super) fn complete_command(
+        &mut self,
+        since: DocumentRevision,
+        place: Place,
+        command: EditorCommand,
+    ) -> Option<CommandOutcome> {
+        let done = self.controller.complete(since, place, command);
+        self.follow_outcome(done)
+    }
+
+    /// Доводит итог правки до окна: выделение, подпись, причина отказа.
+    pub(super) fn follow_outcome(
+        &mut self,
+        done: Result<CommandOutcome, CommandError>,
+    ) -> Option<CommandOutcome> {
+        match done {
+            Ok(outcome) => {
+                self.follow_change(outcome.change());
+                Some(outcome)
+            }
+            Err(error) => {
+                self.state.notify(notices::command_error_text(&error));
+                None
+            }
+        }
+    }
+
     // Применяем действия панелей к документу и объясняем результат в интерфейсе.
     fn apply_actions(&mut self, actions: Vec<EditorAction>) {
         // Действия идут в том порядке, в котором их собрала панель за кадр.
@@ -1334,25 +1414,10 @@ impl EditorApp {
             // Разбираем вид действия: правка документа или управление историей и жестом.
             match action {
                 // Команда монтажа меняет документ.
-                EditorAction::Command(command) => {
-                    match self.controller.apply(self.shared_by_captions(command)) {
-                        // Изменение доходит до интерфейса: выделение и подпись.
-                        Ok(outcome) => self.follow_change(outcome.change()),
-                        // Причина отказа приходит типизированной, а не собирается из догадок.
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
-                    }
-                }
-                EditorAction::Complete { since, command } => {
-                    match self.controller.complete(since, command) {
-                        Ok(outcome) => self.follow_change(outcome.change()),
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
-                    }
-                }
+                EditorAction::Command(command) => self.apply_command(command),
                 EditorAction::Preview(command) => {
-                    match self.controller.preview(self.shared_by_captions(command)) {
-                        Ok(outcome) => self.follow_change(outcome.change()),
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
-                    }
+                    let shown = self.controller.preview(self.shared_by_captions(command));
+                    drop(self.follow_outcome(shown));
                 }
                 EditorAction::PreviewNothing => self.controller.preview_nothing(),
                 // Нажатие открывает жест: дальше документ меняется живым предпросмотром.
@@ -1383,9 +1448,14 @@ impl EditorApp {
                     self.state.color_hand.release();
                     match self.controller.commit_gesture() {
                         // Подтверждённый жест сообщает, что именно он изменил.
-                        GestureOutcome::Committed(change) => self.follow_change(&change),
+                        GestureOutcome::Committed(done) => self.follow_change(done.change()),
                         // Жест без движения и устаревший сигнал ничего не меняют.
                         GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
+                        // Пока рука держала, чужая правка убрала то, что она правила.
+                        GestureOutcome::Lost(cause) => {
+                            self.resync_selection();
+                            self.state.notify(notices::command_error_text(&cause));
+                        }
                         // Подтверждение не отменяет жест: эта ветка недостижима, но описана честно.
                         GestureOutcome::Cancelled => self.resync_selection(),
                     }
@@ -1403,8 +1473,9 @@ impl EditorApp {
                         GestureOutcome::Cancelled => self.resync_selection(),
                         // Отменять было нечего: документ и история остались прежними.
                         GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
-                        // Отмена не подтверждает жест: эта ветка недостижима, но описана честно.
-                        GestureOutcome::Committed(change) => self.follow_change(&change),
+                        // Отмена жест не подтверждает и поверх чужого не кладёт: ветки недостижимы, но описаны честно.
+                        GestureOutcome::Committed(done) => self.follow_change(done.change()),
+                        GestureOutcome::Lost(_) => self.resync_selection(),
                     }
                 }
                 // Отмена последней правки идёт тем же путём, что и правки.
@@ -1413,11 +1484,11 @@ impl EditorApp {
                     self.state.notify(notices::RECORDING_FIRST);
                 }
                 EditorAction::Undo => {
-                    self.step_through_history(EditorController::undo, notices::undo_notice)
+                    self.step_through_history(WindowController::undo, notices::undo_notice)
                 }
                 // Повтор отменённой правки.
                 EditorAction::Redo => {
-                    self.step_through_history(EditorController::redo, notices::redo_notice)
+                    self.step_through_history(WindowController::redo, notices::redo_notice)
                 }
             }
             // Apply внутри жеста и Cancel rollback — полноценные переходы документа.
@@ -1508,10 +1579,9 @@ impl EditorApp {
                 // Добавляем источник командой: документ меняется только через контроллер.
                 // Файл разобрался сам по себе: если в это время тянут клип или обрезают кадр, Escape
                 // вернёт только сделанное рукой, а файл останется.
-                match self
-                    .controller
-                    .apply_beside_gesture(EditorCommand::AddMediaSource { spec })
-                {
+                let command = EditorCommand::AddMediaSource { spec };
+                let place = self.controller.place();
+                match self.controller.apply_beside_gesture(place, command) {
                     // Источник появился в документе: строку импорта можно закрывать.
                     Ok(outcome) => {
                         // Строка больше не нужна: файл живёт как источник документа.
@@ -1571,7 +1641,9 @@ impl EditorApp {
                 // Ввоз файлов: диалог выбора открывает приложение, а не панель.
                 LibraryAction::ImportFiles => self.ask_for_file(FilePurpose::ImportMedia),
                 LibraryAction::ImportDrawing => self.ask_for_file(FilePurpose::ImportDrawing),
-                LibraryAction::PlaceTemplate(key) => self.place_template(key, self.edit_point()),
+                LibraryAction::PlaceTemplate(key) => {
+                    self.place_template(key, self.edit_point());
+                }
                 LibraryAction::RenameTemplate { key, name } => self.rename_template(key, name),
                 LibraryAction::RemoveTemplate(key) => self.remove_template(key),
                 LibraryAction::OpenTemplateFolder => self.open_template_folder(),
@@ -1587,17 +1659,9 @@ impl EditorApp {
                         // Действующая политика: занятый источник отклоняется с причиной.
                         policy: MediaRemovalPolicy::default(),
                     };
-                    // Применяем команду и объясняем результат.
-                    match self.controller.apply(command) {
-                        // Источник ушёл: документ изменился, выделение библиотеки проверяется.
-                        Ok(outcome) => {
-                            // Обновляем признак сохранности и служебную полосу.
-                            self.follow_change(outcome.change());
-                            // Адрес ушедшего источника больше не выделен.
-                            self.resync_library_selection();
-                        }
-                        // Отказ приходит типизированным, а не собирается из догадок.
-                        Err(error) => self.state.notify(notices::command_error_text(&error)),
+                    if self.carry_out(command).is_some() {
+                        // Адрес ушедшего источника больше не выделен.
+                        self.resync_library_selection();
                     }
                 }
                 LibraryAction::DeleteCompound { compound } => {
@@ -1612,9 +1676,11 @@ impl EditorApp {
                     match table {
                         Some(_) => self.create_chart_of(table, kind, at),
                         None => self.create_chart(kind, at),
-                    }
+                    };
                 }
-                LibraryAction::CreateCounter => self.create_counter(self.edit_point()),
+                LibraryAction::CreateCounter => {
+                    self.create_counter(self.edit_point());
+                }
                 LibraryAction::OpenTable(table) => self.open_table(table),
                 LibraryAction::RelinkTable(table) => {
                     self.ask_for_file(FilePurpose::RelinkTable(table));
@@ -1980,6 +2046,11 @@ impl EditorApp {
             }
             // Новая маска сразу открыта: её ручки уже в просмотре.
             DocumentChange::MaskAdded { mask, .. } => self.state.mask_tool.edit(*mask),
+            DocumentChange::PinAdded { pin, .. } => self.state.pin_tool.choose(Some(*pin)),
+            DocumentChange::ZoneAdded { clip, zone } => self.state.zones.choose(*clip, *zone),
+            DocumentChange::ForceAdded { clip, force } => {
+                self.state.particles.choose(*clip, *force);
+            }
             // Найденный предмет сразу виден на кадре вместе с путём.
             DocumentChange::ObjectTracked { object } => self.state.track_tool.open(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
@@ -2191,6 +2262,8 @@ mod frame_looks;
 mod library_search_tests;
 #[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod named_changes_tests;
 #[cfg(test)]
 mod random_edits_tests;
 #[cfg(test)]

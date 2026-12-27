@@ -2,6 +2,7 @@
 //! на мелком и крупном тексте и в проекте любого размера.
 use super::{counter::TextCounter, room::TextRoom};
 use crate::model::inherit::inherits;
+use crate::model::weight::weighs;
 
 /// Выравнивание строк внутри полосы текста.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,3 +358,22 @@ inherits!(TextLook { color, blur; gradient, outline, glow, shadow, plate, spoken
 inherits!(TextFormat { size, letter_spacing, line_spacing, alignment; font });
 inherits!(TextCounter { enabled, from, done; });
 inherits!(TextStyle { ; format, look, room, counter });
+
+weighs!(TextStyle {
+    heap: [format],
+    lists: [],
+    plain: [look, room, counter],
+    shared: [],
+});
+weighs!(TextFormat {
+    heap: [font],
+    lists: [],
+    plain: [size, letter_spacing, line_spacing, alignment],
+    shared: [],
+});
+weighs!(TextFont {
+    heap: [family],
+    lists: [],
+    plain: [weight, italic],
+    shared: [],
+});

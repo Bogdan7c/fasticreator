@@ -30,7 +30,7 @@ use crate::model::keyframe::StyleParameter;
 use crate::model::mask::MaskVector;
 use crate::model::motion_blur::{BlurSamples, ClipBlur, MotionBlur, ShutterAngle};
 use crate::model::physics::{Grip, Physics};
-use crate::model::pins::{PinNumber, Pins};
+use crate::model::pins::{PinNumber, PinRecord, Pins};
 use crate::model::project::{ClipEnds, EndLengths, EndMarks};
 use crate::model::project::{ClipFades, ClipMotion};
 use crate::model::repaint::Repaint;
@@ -53,6 +53,7 @@ use crate::model::clip_style::{ClipStyle, CropInsets};
 // Импортируем причину отказа модели.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: значение из файла заворачивается в тип вида.
+use crate::model::identity::{ProjectId, ProjectIdentity};
 use crate::model::ids::{
     ClipId, CompoundId, LinkGroupId, MarkerId, MediaId, TrackId, TransitionId,
 };
@@ -73,9 +74,8 @@ use crate::model::project::restore::{
 // Импортируем точную дробь: скорость и частота кадров читаются дробью.
 use crate::model::rational::Rational;
 // Импортируем настройки проекта.
-use crate::model::settings::{
-    AudioSettings, FrameRate, FrameSize, PreviewQuality, ProjectSettings,
-};
+use crate::model::settings::{AudioSettings, FrameRate, FrameSize, ProjectSettings};
+use crate::model::window_view::WindowView;
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -83,14 +83,17 @@ use crate::model::time::{Time, TimeRange};
 use super::error::LoadError;
 use super::formats::{format_of, places_of, size_of, zone_of};
 use super::keyframes::{legacy_animation_of, style_animation_of};
+use super::labels::label_of;
+use super::numbers::Number;
 use crate::model::project::Formats;
 // Импортируем структуры файла и его константы.
 use super::schema::{
     ClipContentFile, ClipFile, CopiesFile, FORMAT_NAME, FORMAT_VERSION, FORMER_FORMAT_NAMES,
-    FileEnvelope, FileHeader, FrameSizeFile, MarkerFile, MediaKindFile, MediaStreamsFile, PinsFile,
-    PreviewQualityFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
+    FileEnvelope, FileHeader, FrameSizeFile, IdentityFile, MarkerFile, MediaKindFile,
+    MediaStreamsFile, PinsFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
     SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
 };
+use super::view::ViewFile;
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
 // Ограничение нужно, чтобы чужой файл не напечатал в интерфейсе мегабайтную строку.
@@ -101,6 +104,10 @@ const MAX_REPORTED_FORMAT_LENGTH: usize = 32;
 pub struct LoadedProject {
     // Прочитанный документ: он уже проверен целиком.
     pub document: Project,
+    /// Личность проекта. `None` — файл записан раньше, чем они появились, или документ записали без неё.
+    pub identity: Option<ProjectIdentity>,
+    /// Как на проект смотрели, когда его записывали.
+    pub view: WindowView,
     // Время последней успешной записи файла: оно берётся у файла, а не у часов отрисовки.
     pub written_at: Option<SystemTime>,
     // Источники, файлы которых недоступны: из документа они не выбрасываются.
@@ -119,7 +126,11 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
             kind: error.kind(),
         })?;
     // Разбираем документ без обращения к диску.
-    let document = decode(&bytes)?;
+    let Decoded {
+        document,
+        identity,
+        view,
+    } = decode_record(&bytes)?;
     // Время сохранения берём у самого файла.
     // Если метаданные недоступны, время остаётся неизвестным: выдумывать его нельзя.
     let written_at = fs::metadata(path)
@@ -133,6 +144,8 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
     Ok(LoadedProject {
         // Проверенный документ.
         document,
+        identity,
+        view,
         // Время записи файла.
         written_at,
         // Источники без доступного файла.
@@ -148,6 +161,17 @@ pub fn decode_renumbered(bytes: &[u8], numbers: Renumbering) -> Result<Project, 
 
 // Разбираем байты файла в документ.
 pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
+    decode_record(bytes).map(|decoded| decoded.document)
+}
+
+/// Всё, что рассказал файл.
+struct Decoded {
+    document: Project,
+    identity: Option<ProjectIdentity>,
+    view: WindowView,
+}
+
+fn decode_record(bytes: &[u8]) -> Result<Decoded, LoadError> {
     // Читаем шапку: имя формата и версию.
     let header: FileHeader = serde_json::from_slice(bytes)
         // Повреждённый текст сообщается с позицией.
@@ -171,10 +195,29 @@ pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
     }
     // Разбираем тело файла целиком после проверки шапки.
     let envelope: FileEnvelope = serde_json::from_slice(bytes).map_err(malformed)?;
+    // Испорченная запись о личности — не повод отнимать у человека проект: он получит новую.
+    let identity = envelope.identity.as_ref().and_then(identity_of);
+    // До версии 51 качество просмотра лежало среди настроек проекта.
+    let former = envelope.project.settings.preview_quality;
+    let view = envelope.view.unwrap_or(ViewFile {
+        preview_quality: former.unwrap_or_default(),
+    });
     // Превращаем описание файла в описание документа: здесь проверяются отдельные значения.
     let parts = restore_parts(envelope.project)?;
     // Собираем документ: здесь проверяются связи, диапазоны и занятые номера.
-    Project::restore(parts).map_err(LoadError::Restore)
+    let document = Project::restore(parts).map_err(LoadError::Restore)?;
+    Ok(Decoded {
+        document,
+        identity,
+        view: view.into(),
+    })
+}
+
+fn identity_of(file: &IdentityFile) -> Option<ProjectIdentity> {
+    Some(ProjectIdentity {
+        id: ProjectId::parse(&file.id)?,
+        copied_from: file.copied_from.as_deref().and_then(ProjectId::parse),
+    })
 }
 
 // Отмечаем источники, до файлов которых не дотянуться.
@@ -235,6 +278,7 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .map(object_of)
             .collect::<Result<_, _>>()?,
         tables: file.tables.iter().map(table_of).collect::<Result<_, _>>()?,
+        next_number: file.next_number.map(Number::get),
     })
 }
 
@@ -285,7 +329,6 @@ fn settings_of(file: SettingsFile) -> Result<ProjectSettings, LoadError> {
         .with_ceiling(Volume::from_db(file.audio.ceiling_db));
     // Собираем проверенные настройки.
     Ok(ProjectSettings::new(frame_size, frame_rate, audio)
-        .with_preview_quality(preview_quality_of(file.preview_quality))
         .with_keep_ends(match file.keep_ends {
             KeepEndsFile::Graphics => KeepEnds::Graphics,
             KeepEndsFile::Everything => KeepEnds::Everything,
@@ -325,17 +368,6 @@ fn clip_blur_of(file: Option<ClipBlurFile>) -> ClipBlur {
         None => ClipBlur::ByProject,
         Some(ClipBlurFile::Off) => ClipBlur::Off,
         Some(ClipBlurFile::Shutter(degrees)) => ClipBlur::Own(ShutterAngle::new(degrees)),
-    }
-}
-
-// Переводим качество preview файла в режим модели.
-fn preview_quality_of(quality: PreviewQualityFile) -> PreviewQuality {
-    // Выбираем точный вариант перечисления.
-    match quality {
-        // Черновое качество.
-        PreviewQualityFile::Draft => PreviewQuality::Draft,
-        // Полное качество.
-        PreviewQualityFile::Full => PreviewQuality::Full,
     }
 }
 
@@ -572,7 +604,10 @@ fn repeats_of(file: &CopiesFile) -> Result<Copies, LoadError> {
         &knob_values_of(&file.values)?,
         knob_animation_of(&file.animation)?,
         file.guide.iter().copied().map(ClipId::from).collect(),
-        file.zones.iter().copied().filter_map(ZoneNumber::new),
+        file.zones.iter().filter_map(|number| {
+            let zone = ZoneNumber::new(*number)?;
+            Some((zone, label_of(*number, &file.zone_labels)))
+        }),
     ))
 }
 
@@ -597,12 +632,15 @@ fn physics_of(file: &PhysicsFile) -> Result<Physics, LoadError> {
 }
 
 fn pins_of(file: &PinsFile) -> Result<Pins, LoadError> {
-    let rests = file
-        .rests
-        .iter()
-        .filter_map(|(number, [x, y])| Some((PinNumber::new(*number)?, MaskVector::new(*x, *y))));
+    let pins = file.rests.iter().filter_map(|(number, [x, y])| {
+        Some(PinRecord {
+            number: PinNumber::new(*number)?,
+            rest: MaskVector::new(*x, *y),
+            label: label_of(*number, &file.labels),
+        })
+    });
     Ok(Pins::restored(
-        rests,
+        pins,
         knob_values_of(&file.values)?,
         knob_animation_of(&file.animation)?,
     ))

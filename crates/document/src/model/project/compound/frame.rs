@@ -30,7 +30,7 @@ impl Project {
     /// Менять настройки проекта от них нельзя: чужой кадр ушёл бы в проект. Для этого есть
     /// [`Self::project_settings`].
     pub fn settings(&self) -> ProjectSettings {
-        let open = match self.compounds.open {
+        let open = match self.open_sequence() {
             SequenceId::Root => None,
             SequenceId::Compound(open) => self.compound(open).and_then(Compound::frame),
         };
@@ -53,7 +53,7 @@ impl Project {
     }
 
     /// Содержимое остаётся жить в кадре `frame`, каким бы ни стал кадр проекта.
-    pub fn set_frame_inside(&mut self, compound: CompoundId, frame: FrameSize) {
+    pub(crate) fn set_frame_inside(&mut self, compound: CompoundId, frame: FrameSize) {
         if let Some(entry) = self.compounds.find_mut(compound) {
             entry.frame = Some(frame);
         }

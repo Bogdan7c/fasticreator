@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::model::ids::IdAllocator;
 
 const FRAME: MaskVector = MaskVector::new(1920.0, 1080.0);
 
@@ -21,7 +22,7 @@ fn every_knob_reads_its_own_description() {
         assert_eq!(knob.id().as_str(), name);
     }
     assert_eq!(CopiesKnob::all().len(), CopiesKnob::Seed as usize + 1);
-    let label = CopiesKnob::label(CopiesKnob::NextTurn.id());
+    let label = Copies::default().knob_label(CopiesKnob::NextTurn.id());
     assert_eq!(label.as_deref(), Some("Copies: Turn, each next one"));
 }
 
@@ -88,16 +89,31 @@ fn a_zone_knob_is_known_by_its_name() {
             "{stranger}"
         );
     }
-    let label = CopiesKnob::label(ZoneKnob::Size.id(zone));
-    assert_eq!(label.as_deref(), Some("Zone 12: Size"));
+}
+
+/// Ключи зовут зону номером проекта, а человек видит короткую подпись: она идёт подряд внутри клипа.
+#[test]
+fn a_zone_is_shown_by_its_label() {
+    let mut copies = Copies::default();
+    let [first, second, third] = [57, 90, 4711].map(ZoneNumber::issued);
+    copies.add_zone(first, MaskVector::ZERO, 10.0).unwrap();
+    copies.add_zone(second, MaskVector::ZERO, 10.0).unwrap();
+    assert!(copies.remove_zone(first));
+    copies.add_zone(third, MaskVector::ZERO, 10.0).unwrap();
+    let names: Vec<_> = copies.zones().map(|zone| copies.zone_name(zone)).collect();
+    assert_eq!(names, ["Zone 2", "Zone 3"]);
+    let label = copies.knob_label(ZoneKnob::Size.id(third));
+    assert_eq!(label.as_deref(), Some("Zone 3: Size"));
 }
 
 /// Зона появляется со своим местом, уходит вместе с ключами, а номера соседних не меняются.
 #[test]
 fn a_zone_leaves_with_its_keys() {
-    let mut copies = Copies::default();
-    let first = copies.add_zone(MaskVector::new(10.4, 20.0), 99.7).unwrap();
-    let second = copies.add_zone(MaskVector::ZERO, 50.0).unwrap();
+    let (mut copies, mut ids) = (Copies::default(), IdAllocator::default());
+    let place = MaskVector::new(10.4, 20.0);
+    let first = copies.add_zone(ids.zone(), place, 99.7).unwrap();
+    let second = copies.add_zone(ids.zone(), MaskVector::ZERO, 50.0);
+    let second = second.unwrap();
     let place = copies.zones_at(Time::ZERO)[0];
     assert_eq!(place.place, MaskVector::new(10.0, 20.0));
     assert_eq!(place.shape, ZoneShape::Circle { radius: 100.0 });
@@ -113,14 +129,16 @@ fn a_zone_leaves_with_its_keys() {
     assert!(copies.keyframes().track(size(first)).is_none());
     assert_eq!(copies.zones().collect::<Vec<_>>(), [second]);
     assert_eq!(copies.zones_at(Time::ZERO)[0].size, 2.5);
-    assert_eq!(copies.next_zone().value(), 3);
+    let third = copies.add_zone(ids.zone(), MaskVector::ZERO, 50.0).unwrap();
+    assert_eq!((third.value(), copies.zone_label(third)), (3, 3));
 }
 
 /// Ширина нужна прямоугольнику, радиус — кругу, цвет — только тому, кто красит. Больше предела зон не бывает.
 #[test]
 fn a_zone_shows_only_what_it_uses() {
-    let mut copies = Copies::default();
-    let zone = copies.add_zone(MaskVector::ZERO, 100.0).unwrap();
+    let (mut copies, mut ids) = (Copies::default(), IdAllocator::default());
+    let zone = copies.add_zone(ids.zone(), MaskVector::ZERO, 100.0);
+    let zone = zone.unwrap();
     let shows = |copies: &Copies, knob: ZoneKnob| {
         let shown = copies.zone_knobs(zone, Time::ZERO);
         shown.iter().any(|shown| shown.id() == knob.id(zone))
@@ -135,8 +153,8 @@ fn a_zone_shows_only_what_it_uses() {
     let square = copies.zones_at(Time::ZERO)[0];
     assert_eq!(square.reach(), MaskVector::new(100.0, 100.0));
     assert!(square.color.is_some());
-    while copies.add_zone(MaskVector::ZERO, 1.0).is_some() {}
+    while copies.add_zone(ids.zone(), MaskVector::ZERO, 1.0).is_some() {}
     assert_eq!(copies.zones().count(), MOST_ZONES);
     let endless = MaskVector::new(f32::NAN, 0.0);
-    assert_eq!(Copies::default().add_zone(endless, 1.0), None);
+    assert_eq!(Copies::default().add_zone(ids.zone(), endless, 1.0), None);
 }

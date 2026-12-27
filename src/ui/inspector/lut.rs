@@ -3,7 +3,6 @@ use super::rows::{Edits, combo_row};
 use super::selection_view::InspectorSelection;
 use crate::config::AppConfig;
 use crate::editor::EditorCommand;
-use crate::model::creative::EffectKind;
 use crate::model::ids::{ClipId, EffectId};
 use crate::model::lut::LutSettings;
 use crate::model::source_color::SourceColor;
@@ -47,10 +46,10 @@ pub(super) fn show_input(
                 menu_separator(menu, config);
             }
             if menu_marked_row(menu, label(input), input == current, config).clicked() {
-                edits.commands.push(EditorCommand::SetClipEffectKind {
+                edits.commands.push(EditorCommand::SetClipLutInput {
                     clip: place.clip,
                     effect: place.effect,
-                    kind: EffectKind::Lut(settings.with_input(input)),
+                    input,
                 });
             }
         }

@@ -29,7 +29,10 @@ fn masked() -> (Project, ClipId, EffectId) {
     ] {
         let template = MaskTemplate::centered(shape, (1920.0, 1080.0));
         let edit = MaskEdit::Add { owner, template };
-        assert_eq!(project.edit_clip_mask(clip, edit), Ok(EditOutcome::Changed));
+        assert_eq!(
+            project.edit_clip_mask(clip, edit, &Knowledge::default()),
+            Ok(EditOutcome::Changed)
+        );
     }
     (project, clip, effect)
 }
@@ -63,10 +66,12 @@ fn a_mask_belongs_to_the_clip_or_to_one_effect() {
     assert_eq!(own.shape(), MaskShape::Rectangle);
     assert_eq!(of(MaskOwner::Effect(effect)).shape(), MaskShape::Ellipse);
     let remove = MaskEdit::Remove { mask: own.id() };
-    project.edit_clip_mask(id, remove.clone()).unwrap();
+    project
+        .edit_clip_mask(id, remove.clone(), &Knowledge::default())
+        .unwrap();
     assert_eq!(ids(&project).len(), 1);
     assert_eq!(
-        project.edit_clip_mask(id, remove),
+        project.edit_clip_mask(id, remove, &Knowledge::default()),
         Err(ClipOpError::MaskNotFound)
     );
     // Эффект уходит вместе со своей маской.
@@ -84,20 +89,20 @@ fn a_refused_edit_changes_nothing() {
     };
     let add = |owner, template| MaskEdit::Add { owner, template };
     assert_eq!(
-        project.edit_clip_mask(id, add(MaskOwner::Clip, empty)),
+        project.edit_clip_mask(id, add(MaskOwner::Clip, empty), &Knowledge::default()),
         Err(ClipOpError::MaskShapeRejected)
     );
     let circle = MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0));
     project.remove_clip_effect(id, effect).unwrap();
     let missing = add(MaskOwner::Effect(effect), circle.clone());
     assert_eq!(
-        project.edit_clip_mask(id, missing),
+        project.edit_clip_mask(id, missing, &Knowledge::default()),
         Err(ClipOpError::EffectNotFound { effect })
     );
     assert_eq!(project.clip(id).unwrap().masks(), before.masks());
     let sound = clip_with(&project, MediaKind::Audio);
     assert_eq!(
-        project.edit_clip_mask(sound, add(MaskOwner::Clip, circle)),
+        project.edit_clip_mask(sound, add(MaskOwner::Clip, circle), &Knowledge::default()),
         Err(ClipOpError::MaskTargetMismatch)
     );
     let mask = before.masks().masks()[0].id();
@@ -105,7 +110,10 @@ fn a_refused_edit_changes_nothing() {
         mask,
         values: vec![(MaskParameter::Feather, 0.0)],
     };
-    assert_eq!(project.edit_clip_mask(id, same), Ok(EditOutcome::Unchanged));
+    assert_eq!(
+        project.edit_clip_mask(id, same, &Knowledge::default()),
+        Ok(EditOutcome::Unchanged)
+    );
 }
 
 #[test]
@@ -136,7 +144,7 @@ fn pasted_attributes_carry_the_masks() {
     };
     project.remove_clip_effect(other, effect).unwrap();
     project
-        .edit_clip_mask(other, MaskEdit::Remove { mask: own })
+        .edit_clip_mask(other, MaskEdit::Remove { mask: own }, &Knowledge::default())
         .unwrap();
     assert_unique(&ids(&project), 2);
     project.paste_clip_attributes(&clipboard, &[other]).unwrap();
@@ -188,7 +196,7 @@ fn a_shape_key_must_lie_inside_the_clip() {
     let template = MaskTemplate::drawn(&contour);
     let owner = MaskOwner::Clip;
     project
-        .edit_clip_mask(id, MaskEdit::Add { owner, template })
+        .edit_clip_mask(id, MaskEdit::Add { owner, template }, &Knowledge::default())
         .unwrap();
     let clip = project.clip(id).unwrap();
     let mask = clip.masks().masks()[1].id();
@@ -199,11 +207,11 @@ fn a_shape_key_must_lie_inside_the_clip() {
         contour: contour.clone(),
     };
     assert_eq!(
-        project.edit_clip_mask(id, shape(late)),
+        project.edit_clip_mask(id, shape(late), &Knowledge::default()),
         Err(ClipOpError::Keyframe(KeyframeError::OutsideClip))
     );
     assert_eq!(
-        project.edit_clip_mask(id, shape(secs(1.0))),
+        project.edit_clip_mask(id, shape(secs(1.0)), &Knowledge::default()),
         Ok(EditOutcome::Changed)
     );
 }
@@ -215,7 +223,9 @@ fn the_anchor_change_uses_what_is_on_the_screen() {
     let (mut style, seen_at) = (clip.style().clone(), clip.start());
     let mask = clip.masks().masks()[0].clone();
     style.pos_x = 120.0;
-    project.set_clip_style(id, style).unwrap();
+    project
+        .set_clip_style(id, style, &Knowledge::default())
+        .unwrap();
     let settings = MaskSettings {
         anchor: MaskAnchor::Frame,
         ..mask.settings()
@@ -226,7 +236,9 @@ fn the_anchor_change_uses_what_is_on_the_screen() {
         settings,
         seen_at,
     };
-    project.edit_clip_mask(id, edit).unwrap();
+    project
+        .edit_clip_mask(id, edit, &Knowledge::default())
+        .unwrap();
     let mask = project.clip(id).unwrap().mask(mask).unwrap();
     assert_eq!(mask.values().get(MaskParameter::PositionX), 120.0);
 }
@@ -241,11 +253,13 @@ fn a_colour_range_belongs_only_to_an_effect() {
         template: range.clone(),
     };
     assert_eq!(
-        project.edit_clip_mask(id, add(MaskOwner::Clip)),
+        project.edit_clip_mask(id, add(MaskOwner::Clip), &Knowledge::default()),
         Err(ClipOpError::MaskShapeRejected)
     );
     let owner = MaskOwner::Effect(effect);
-    project.edit_clip_mask(id, add(owner)).unwrap();
+    project
+        .edit_clip_mask(id, add(owner), &Knowledge::default())
+        .unwrap();
     let stack = project.clip(id).unwrap().masks_of(owner).unwrap().clone();
     let color = stack.masks().last().unwrap();
     assert_eq!(color.shape(), MaskShape::Color);

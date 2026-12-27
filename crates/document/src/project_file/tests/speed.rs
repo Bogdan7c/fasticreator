@@ -1,6 +1,7 @@
 //! Точки скорости в файле: полный круг, номер версии и отказ от испорченных чисел.
 use crate::model::detail::{DetailCare, DetailQuality, DetailSize};
 use crate::model::keyframe::{Curve, CurveHandle, Easing};
+use crate::model::knowledge::Knowledge;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, Project, Speed, TrackKind};
 use crate::model::speed_curve::{
@@ -112,7 +113,8 @@ fn noise_removal_survives_saving_and_older_files_open_without_it() {
     let clip = made.tracks()[0].clips()[0].id();
     let mut style = made.clip(clip).unwrap().style().clone();
     style.denoise = 65;
-    made.set_clip_style(clip, style).unwrap();
+    made.set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     let mut file = file_of(&made);
     let opened = reopen(&file).unwrap();
     assert_eq!(opened.clip(clip).unwrap().style().denoise, 65);
@@ -145,7 +147,8 @@ fn restored_detail_survives_saving() {
     };
     let mut wanted = made.clip(clip).unwrap().style().clone();
     wanted.detail = care;
-    made.set_clip_style(clip, wanted).unwrap();
+    made.set_clip_style(clip, wanted, &Knowledge::default())
+        .unwrap();
     let mut file = file_of(&made);
     let opened = reopen(&file).unwrap();
     assert_eq!(opened.clip(clip).unwrap().style().detail, care);

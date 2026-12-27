@@ -31,7 +31,9 @@ impl EditorApp {
             FilePurpose::RelinkDrawing(compound) => self.relink_drawing(compound, first),
             FilePurpose::RelinkTable(table) => self.relink_table(table, first),
             FilePurpose::RelinkMedia(media) => self.request_relink(media, first),
-            FilePurpose::Lut(destination) => self.add_lut(destination, first.clone()),
+            FilePurpose::Lut(destination) => {
+                self.add_lut(destination, first.clone());
+            }
             FilePurpose::Font(target) => self.import_font(target, first),
             FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
             FilePurpose::ExportFolder => self.export_ui.set_folder(first),

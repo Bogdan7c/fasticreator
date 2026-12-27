@@ -1,5 +1,6 @@
 //! Падающие клипы в готовом кадре.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     engine::solids::{SolidsWorks, Stock},
@@ -28,7 +29,12 @@ fn shoot(montage: &Montage, at: f64) -> Pixels {
         permits: EffectPermits::default(),
         purpose: crate::engine::plan::Purpose::Final,
     };
-    let plan = PlaybackPlan::snapshot_with(&montage.project, Some(solids.maker(stock))).unwrap();
+    let plan = PlaybackPlan::snapshot_with(
+        &montage.project,
+        &Knowledge::default(),
+        Some(solids.maker(stock)),
+    )
+    .unwrap();
     let timeline = build_timeline(
         &plan,
         &HashSet::new(),
@@ -80,7 +86,10 @@ fn letters_leave_their_own_canvas() {
         let mut style = montage.project.clip(title).unwrap().style().clone();
         (style.pos_x, style.pos_y) = (-100.0, -320.0);
         style.set_scale_axes(200.0, 200.0);
-        montage.project.set_clip_style(title, style).unwrap();
+        montage
+            .project
+            .set_clip_style(title, style, &Knowledge::default())
+            .unwrap();
         let start = shoot(&montage, 0.0);
         let mut still = Montage {
             project: montage.project.clone(),

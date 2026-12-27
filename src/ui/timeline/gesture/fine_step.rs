@@ -85,7 +85,7 @@ pub(super) fn advance(
     let Some(drag) = state.timeline.drag_mut() else {
         return DragStep::Idle;
     };
-    if let Err(error) = project.clone().fine_trim(&trim, step) {
+    if let Err(error) = project.check_fine_trim(&trim, step) {
         drag.set_refusal(Some(error));
         return DragStep::Blocked;
     }

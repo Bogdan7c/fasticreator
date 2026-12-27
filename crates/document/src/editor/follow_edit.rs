@@ -92,11 +92,13 @@ pub fn commands_for_shown_mask(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::Basis;
+    use crate::model::knowledge::Knowledge;
     use crate::{
-        editor::controller::apply_to,
+        editor::apply_to,
         model::{
             mask::{MaskOwner, MaskShape, MaskTemplate},
-            project::{Follower, MaskEdit},
+            project::{Follower, MaskEdit, Place},
             tracking::scene::{Scene, seconds},
         },
     };
@@ -110,7 +112,7 @@ mod tests {
         let mut scene = Scene::new();
         follow_everything(&mut scene);
         let moment = EditMoment::new(&scene.project, seconds(7.0));
-        let sights = scene.project.sights_of(scene.title);
+        let sights = scene.project.sights_of(scene.title, &Knowledge::default());
         let title = scene.project.clip(scene.title).unwrap();
         let mut wanted = title.shown_style_at(moment.at(), &sights);
         assert_eq!(commands_for_shown_look(title, &sights, moment, &wanted), []);
@@ -118,7 +120,13 @@ mod tests {
         wanted.rotation += 5.0;
         let commands = commands_for_shown_look(title, &sights, moment, &wanted);
         for command in commands {
-            apply_to(&mut scene.project, command).unwrap();
+            apply_to(
+                &mut scene.project,
+                Place::MAIN,
+                command,
+                Basis::AsShown(&Knowledge::default()),
+            )
+            .unwrap();
         }
         let shown = scene.title_at(7.0);
         let miss = (shown.pos_x - wanted.pos_x).hypot(shown.pos_y - wanted.pos_y);
@@ -134,20 +142,26 @@ mod tests {
         let project = &mut scene.project;
         let clip = scene.clip;
         project
-            .edit_clip_mask(clip, MaskEdit::Add { owner, template })
+            .edit_clip_mask(
+                clip,
+                MaskEdit::Add { owner, template },
+                &Knowledge::default(),
+            )
             .unwrap();
         let mask = project.clip(clip).unwrap().masks().masks()[0].id();
         let start = seconds(0.0);
         let follower = Follower::Mask { clip, mask };
-        let follow = project.follow_from_here(follower, scene.object, start);
+        let follow = project.follow_from_here(follower, scene.object, start, &Knowledge::default());
         let follow = MaskEdit::Follow {
             mask,
             follow,
             seen_at: start,
         };
-        project.edit_clip_mask(clip, follow).unwrap();
+        project
+            .edit_clip_mask(clip, follow, &Knowledge::default())
+            .unwrap();
         let moment = EditMoment::new(project, seconds(8.0));
-        let sights = project.sights_of(clip);
+        let sights = project.sights_of(clip, &Knowledge::default());
         let shown = |project: &crate::model::project::Project| {
             let clip = project.clip(clip).unwrap();
             let mask = clip.mask(mask).unwrap();
@@ -165,7 +179,13 @@ mod tests {
         let commands =
             commands_for_shown_mask(project.clip(clip).unwrap(), &sights, mask, moment, change);
         for command in commands {
-            apply_to(project, command).unwrap();
+            apply_to(
+                project,
+                Place::MAIN,
+                command,
+                Basis::AsShown(&Knowledge::default()),
+            )
+            .unwrap();
         }
         let after = shown(project);
         assert!((after.get(MaskParameter::PositionX) - x - 25.0).abs() < 1e-2);

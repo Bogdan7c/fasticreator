@@ -8,6 +8,47 @@ mod shared;
 mod stack;
 pub use ripples::{DropsFall, RippleKnob, Ripples};
 pub use shared::{ShareScope, SharedEffect};
+
+weighs!(EffectInstance {
+    heap: [kind, keyframes, masks, name],
+    lists: [],
+    plain: [id, enabled, head_start, folder, shared],
+    shared: [],
+});
+weighs!(Transition {
+    heap: [kind],
+    lists: [],
+    plain: [id, joint, duration],
+    shared: [],
+});
+weighs!(UnknownEffect {
+    heap: [provider_id, kind_id, values],
+    lists: [],
+    plain: [],
+    // Тексты эффекта, которого в программе нет: они приходят с проектом и правками не множатся.
+    shared: [copy],
+});
+
+/// Описание эффекта у всех его экземпляров одно, а значения ручек свои.
+impl crate::model::weight::Weight for EffectKind {
+    fn heap(&self) -> usize {
+        match self {
+            Self::Catalog(settings) => settings.values().heap(),
+            Self::Lut(lut) => lut.settings().values().heap(),
+            Self::Unknown(unknown) => unknown.heap(),
+        }
+    }
+
+    fn note_shared(&self, found: &mut Vec<SharedPart>) {
+        if let Self::Lut(lut) = self {
+            let table = &**lut.table();
+            let stages = table.curve().into_iter().chain(table.cube());
+            let numbers = stages.map(|stage| size_of_val(stage.colors()));
+            found.push(SharedPart::new(table, numbers.sum()));
+        }
+    }
+}
+
 #[cfg(test)]
 mod stack_tests;
 pub(crate) use stack::StackEnd;
@@ -16,6 +57,7 @@ pub use stack::{
     MissingPlace, StackPart,
 };
 
+use crate::model::difference::{Compare, Property, compares};
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
@@ -24,6 +66,7 @@ use crate::model::keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_sm
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
+use crate::model::weight::{SharedPart, weighs};
 use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings};
 use property::{Id, Knob, KnobValue};
 use std::sync::Arc;
@@ -233,6 +276,34 @@ inherits!(EffectInstance {
     id, enabled, head_start, name, folder, shared;
     kind, keyframes, masks,
 });
+
+compares!(EffectInstance {
+    enabled, head_start, name, folder, shared;
+    // Ручки и их ключи называются по именам, а маски — объекты со своими номерами.
+    id, kind, keyframes, masks
+});
+
+impl EffectInstance {
+    /// Все отличия от `before`, вместе с ручками.
+    pub(crate) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+        let mut changed = self.changed_since(before);
+        match (self.kind.settings(), before.kind.settings()) {
+            (Some(now), Some(then)) if self.kind.is_same_effect(&before.kind) => {
+                let knobs = now.effect().knobs().iter().map(|knob| knob.id());
+                let turned = knobs.filter(|knob| now.value(*knob) != then.value(*knob));
+                let turned: Vec<_> = turned.map(Property::Knob).collect();
+                // Другое издание того же эффекта или другая таблица цвета: ручки могли и остаться.
+                let is_other = turned.is_empty() && self.kind != before.kind;
+                changed.extend(is_other.then_some(Property::Field("kind")));
+                changed.extend(turned);
+            }
+            _ => changed.extend((self.kind != before.kind).then_some(Property::Field("kind"))),
+        }
+        let keys = self.keyframes.changed_since(&before.keyframes);
+        changed.extend(keys.into_iter().map(Property::Keys));
+        changed
+    }
+}
 
 impl EffectInstance {
     pub(crate) fn new(id: EffectId, kind: EffectKind) -> Self {
@@ -490,6 +561,8 @@ pub struct Transition {
     /// Эффект для склейки или то, что известно об отсутствующем.
     kind: EffectKind,
 }
+
+compares!(Transition { joint, duration, kind; id });
 
 impl Transition {
     pub(crate) fn new(id: TransitionId, joint: Joint, duration: Time, kind: EffectKind) -> Self {

@@ -1,5 +1,6 @@
 //! Клип вида графики: что в нём от основы, а что своё.
 use super::{Clip, ClipContent};
+use crate::model::project::parts;
 use crate::model::{
     inherit::{Inherit, pick},
     keyframe::KeyframeParameter,
@@ -13,15 +14,19 @@ impl Clip {
             (ClipContent::Compound(own), ClipContent::Compound(others)) => own == others,
             (own, others) => std::mem::discriminant(own) == std::mem::discriminant(others),
         };
-        is_same_source
-            && self.id == other.id
-            && self.stream == other.stream
-            && self.timeline == other.timeline
-            && self.source_start == other.source_start
-            && self.speed == other.speed
-            && self.motion == other.motion
-            && self.content_length == other.content_length
-            && self.link == other.link
+        is_same_source && self.is_placed_like(other)
+    }
+
+    /// Нечего ли менять в [`Self::stand_like`].
+    pub(super) fn is_placed_like(&self, base: &Self) -> bool {
+        self.id == base.id
+            && self.stream == base.stream
+            && self.timeline == base.timeline
+            && self.source_start == base.source_start
+            && self.speed == base.speed
+            && self.motion == base.motion
+            && self.content_length == base.content_length
+            && self.link == base.link
     }
 
     /// Ставит клип туда, где стоит `base`.
@@ -62,7 +67,7 @@ impl Clip {
             _ => now.text_presentation.clone(),
         };
         // Перечислены все поля: забытое новое поле не соберётся.
-        Self {
+        parts::Clip {
             id: now.id,
             name: pick(&self.name, &then.name, &now.name),
             content,
@@ -102,6 +107,7 @@ impl Clip {
             steadiness: pick(&self.steadiness, &then.steadiness, &now.steadiness),
             link: now.link,
         }
+        .into()
     }
 
     /// Стоит ли ручка у обоих клипов одинаково: и значение, и ключи, и связь.

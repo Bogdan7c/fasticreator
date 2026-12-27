@@ -6,6 +6,7 @@ use super::{
     tests::{Stage, choice, range, seconds, stock},
 };
 use crate::engine::plan::{PlaybackPlan, Purpose};
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::ClipId,
     keyframe::KeyframeParameter,
@@ -143,6 +144,7 @@ fn an_object_fills_like_a_vessel() {
         &stage.project,
         stage.project.clip(ball).unwrap(),
         seconds(1.0),
+        &Knowledge::default(),
     );
     let radius = area.unwrap().size.y / 2.0 * 1.5;
     let bottom = radius as i32 - 8;
@@ -405,7 +407,8 @@ fn a_draft_is_only_for_editing() {
         stage.set(heap, Knob::WhileEditing, choice(quality));
         let stock = crate::engine::solids::Stock { purpose, ..stock() };
         let maker = stage.works.maker(stock);
-        let plan = PlaybackPlan::snapshot_with(&stage.project, Some(maker)).unwrap();
+        let plan = PlaybackPlan::snapshot_with(&stage.project, &Knowledge::default(), Some(maker))
+            .unwrap();
         let whole = stage_of(&plan.bodies().unwrap()).unwrap();
         whole.flow_at(heap, seconds(0.5)).unwrap().grains
     };

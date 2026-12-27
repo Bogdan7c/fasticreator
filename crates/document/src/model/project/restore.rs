@@ -10,7 +10,7 @@ use super::frames::Formats;
 use super::{ClipEnds, EndLengths, TemplateMark};
 use crate::model::belonging::Belonging;
 use crate::model::beside::Beside;
-use crate::model::copies::Copies;
+use crate::model::copies::{Copies, ZoneNumber};
 use crate::model::drawing::DrawingFile;
 use crate::model::frame_place::FramePlaces;
 use crate::model::mask::MaskStack;
@@ -19,8 +19,9 @@ use crate::model::motion::ClipMotions;
 use crate::model::motion_blur::ClipBlur;
 use crate::model::outside::{OutsideChoices, OutsideKnob};
 use crate::model::physics::Physics;
-use crate::model::pins::Pins;
+use crate::model::pins::{PinNumber, Pins};
 use crate::model::repaint::Repaint;
+use crate::model::simulation::ForceNumber;
 use crate::model::sound_care::VoiceCare;
 use crate::model::sound_mix::TrackMix;
 use crate::model::source_color::SourceColor;
@@ -55,8 +56,8 @@ use crate::model::tracking::{Follow, ObjectSpec};
 
 // Импортируем типы документа, которые собираются из описания.
 use super::{
-    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, Look, Project, SequenceId,
-    Track, TrackKind,
+    Clip, ClipContent, ClipFades, ClipMotion, ClipOpError, Compound, FrameFormat, Look, Project,
+    SequenceId, Track, TrackKind, parts,
 };
 // Импортируем правило совместимости дорожки и материала: им пользуется и команда вставки клипа.
 
@@ -190,6 +191,8 @@ pub struct ProjectRestore {
     /// Отслеженные предметы.
     pub objects: Vec<(ObjectId, ObjectSpec)>,
     pub tables: Vec<(TableId, TableSpec)>,
+    /// Первый невыданный номер, если файл его помнит.
+    pub next_number: Option<u64>,
 }
 
 /// Один монтаж из файла: главный или содержимое составного клипа.
@@ -326,6 +329,7 @@ impl Project {
         }
         let mut project = Self::new(parts.settings);
         project.media = media;
+        claims.note_names(parts.formats.iter().map(FrameFormat::id));
         project.formats = parts.formats;
         for (source, fix) in parts.speech_fixes {
             project
@@ -350,6 +354,8 @@ impl Project {
             if compound.length <= Time::ZERO {
                 return Err(RestoreError::EmptyCompound);
             }
+            claims.note_names(compound.looks.iter().map(|look| look.id));
+            claims.note_names(compound.outside.iter().map(|knob| knob.id));
             montages.push((SequenceId::Compound(compound.id), compound.montage));
             looks.push((compound.id, compound.looks));
             let restored = Compound::restored(
@@ -373,19 +379,23 @@ impl Project {
                 })
                 .map_err(|_| RestoreError::EmptyCompound)??;
         }
+        let outside_looks = claims.ids.clone();
         for (compound, looks) in looks {
             project.restore_looks(compound, looks, &mut claims)?;
         }
         // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
         project.drop_lost_follows();
         project.drop_lost_parents_everywhere();
-        // Продолжаем нумерацию после самого большого номера документа:
+        // Продолжаем нумерацию после самого большого номера документа и после всего, что в нём выдавали раньше:
         // иначе новые объекты получили бы уже занятые номера.
-        project.ids = IdAllocator::after(claims.ids.iter().copied().max())
+        let met = claims.ids.iter().chain(&claims.inner).copied();
+        project.ids = IdAllocator::resumed(met.max(), parts.next_number)
             // Исчерпание номеров — тоже отказ, а не молчаливое повторение значений.
             .ok_or(RestoreError::IdSpaceExhausted)?;
+        project.renumber_clashing_looks(&outside_looks);
         // Файл, исправленный руками, мог разойтись с длиной содержимого.
         project.follow_compounds();
+        project.adopt_numbers();
         // Отдаём собранный документ.
         Ok(project)
     }
@@ -438,7 +448,7 @@ impl Project {
             | ClipContent::Compound(_) => None,
         };
         // Собираем клип из описания.
-        let mut built = Clip {
+        let built = parts::Clip {
             ends: clip.ends,
             blur: clip.blur,
             // Идентификатор остаётся тем, что был записан в файле.
@@ -486,6 +496,7 @@ impl Project {
             // Метка связи с другими экземплярами того же материала.
             link,
         };
+        let mut built = Clip::from(built);
         // Движение, которое клипу не подходит, в правках не встать не могло бы: файл правили
         // руками. Клип от этого не пропадает.
         built.accept_motions(clip.motions);
@@ -555,7 +566,7 @@ impl Project {
             // Дорожки стоят в документе в том порядке, в котором записаны в файле.
             tracks.push(built);
         }
-        self.tracks = tracks;
+        *self.tracks_mut() = tracks;
         // Проверяем и раскладываем клипы по дорожкам.
         for (index, track) in montage.tracks.into_iter().enumerate() {
             // Вид дорожки нужен для проверки совместимости с материалом клипа.
@@ -564,6 +575,7 @@ impl Project {
             for clip in track.clips {
                 // Номер клипа обязан быть свободным и ненулевым.
                 claim_id(IdKind::Clip, clip.id.value(), &mut claims.ids)?;
+                claims.note_inner(&clip);
                 // Effect instance имеет свой stable ID и не может совпасть ни с клипом, ни с другим effect.
                 for mask in clip.masks.masks().iter().chain(clip.silhouette.masks()) {
                     claim_id(IdKind::Mask, mask.id().value(), &mut claims.ids)?;
@@ -608,7 +620,7 @@ impl Project {
                 // Пересечение на главной дорожке чтением не отклоняется: это правило правки,
                 // а не инвариант документа. Оверлейные дорожки накладывают клипы по смыслу слоя,
                 // а файл читается таким, каким был записан.
-                self.tracks[index].insert_clip(built);
+                self.tracks_mut()[index].insert_clip(built);
             }
         }
         // Переход строится только после всех клипов: boundary проверяет их реальное соседство.
@@ -630,8 +642,9 @@ impl Project {
             if marker.at.is_negative() {
                 return Err(RestoreError::MarkerRejected(MarkerOpError::NegativeTime));
             }
-            // Два маркера в одном кадре проекта неразличимы: отказываем честно.
-            if self.marker_frame_taken(marker.at, None) {
+            // Близкие маркеры законны: их поставили при большей частоте кадров, а потом её понизили. Проект из-за этого
+            // обязан открыться. Не бывает только двух маркеров в одной точке.
+            if self.markers().iter().any(|other| other.at() == marker.at) {
                 return Err(RestoreError::MarkerRejected(
                     MarkerOpError::DuplicateInFrame,
                 ));
@@ -652,7 +665,7 @@ impl Project {
             // Запоминаем нормализованную подпись.
             built.set_name(name);
             // Ставим маркер в найденное место.
-            self.markers.insert(position, built);
+            self.markers_mut().insert(position, built);
         }
         Ok(())
     }
@@ -662,6 +675,8 @@ impl Project {
 #[derive(Debug, Default)]
 struct Claims {
     ids: HashSet<u64>,
+    /// Номера внутри клипов, графики и форматов. Копия клипа носит те же, поэтому повтор здесь норма.
+    inner: HashSet<u64>,
     /// Метки связей, которые уже встретились: повтор разрешён только внутри одной группы.
     groups: HashSet<u64>,
     /// Дорожки участников каждой группы: связь соединяет клипы разных дорожек.
@@ -684,6 +699,24 @@ impl Claims {
         self.ids.extend(masks.map(|mask| mask.id().value()));
         let motions = clip.motions.as_slice();
         self.ids.extend(motions.iter().map(|one| one.id().value()));
+        self.note_inner(clip);
+    }
+
+    /// Запоминает булавки, зоны копий и силы частиц.
+    fn note_inner(&mut self, clip: &ClipRestore) {
+        let pins = clip.pins.numbers().map(PinNumber::value);
+        self.inner.extend(pins);
+        let zones = clip.copies.iter().flat_map(Copies::zones);
+        self.inner.extend(zones.map(ZoneNumber::value));
+        if let ClipContent::Simulation(simulation) = &clip.content {
+            self.inner
+                .extend(simulation.forces().map(ForceNumber::value));
+        }
+    }
+
+    /// Запоминает номера из имён видов, форматов и вынесенных ручек.
+    fn note_names(&mut self, names: impl Iterator<Item = Id>) {
+        self.inner.extend(names.filter_map(IdAllocator::number_in));
     }
 
     fn claim_effect(&mut self, effect: &EffectInstance) -> Result<(), RestoreError> {
@@ -917,6 +950,7 @@ mod tests {
             speech_fixes: Vec::new(),
             objects: Vec::new(),
             tables: Vec::new(),
+            next_number: None,
         }
     }
 
@@ -1266,18 +1300,18 @@ mod tests {
         );
     }
 
-    // Проверяем, что два маркера в одном кадре проекта отклоняются.
+    // Проверяем, что два маркера в одной точке отклоняются.
     #[test]
-    // Тест маркеров одного кадра.
-    fn markers_in_one_frame_are_rejected() {
-        // Два маркера стоят неразличимо близко.
+    // Тест маркеров одной точки.
+    fn markers_at_one_moment_are_rejected() {
+        // Два маркера неразличимы.
         let mut parts = minimal_restore();
-        // Маркеры идут с разницей в один тик при 30 кадрах в секунду.
+        // Оба маркера стоят в нуле.
         parts.montage.markers = vec![
             // Первый маркер в нуле.
             marker_restore(10, Time::ZERO),
-            // Второй маркер на тик позже: это тот же кадр.
-            marker_restore(11, Time::from_ticks(1)),
+            // Второй маркер там же.
+            marker_restore(11, Time::ZERO),
         ];
         // Сборка обязана отказать.
         assert_eq!(

@@ -1,5 +1,5 @@
 //! Клип-маска: кто кого вырезает и что с этим делают правки монтажа.
-use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project, belongs::has_lost_pieces};
 use crate::model::{
     ids::ClipId,
     matte::{Matte, MatteReading},
@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 impl Clip {
     /// Чьей картинкой клип вырезан. `None` — виден сам по себе.
-    pub const fn matte(&self) -> Option<&Matte> {
+    pub fn matte(&self) -> Option<&Matte> {
         self.matte.as_ref()
     }
 
@@ -18,7 +18,7 @@ impl Clip {
     }
 
     /// Что в картинке этого клипа удобнее считать формой.
-    pub const fn usual_reading(&self) -> MatteReading {
+    pub fn usual_reading(&self) -> MatteReading {
         match self.content {
             ClipContent::Media(_) => MatteReading::Brightness,
             _ => MatteReading::Shape,
@@ -38,7 +38,7 @@ impl Project {
         let Some((height, own)) = self.placed_picture(clip) else {
             return Vec::new();
         };
-        let tracks = self.tracks.iter().enumerate();
+        let tracks = self.tracks().iter().enumerate();
         let mut found: Vec<(usize, &Clip)> = tracks
             .flat_map(|(track, clips)| clips.clips().iter().map(move |clip| (track, clip)))
             .filter(|(_, other)| other.has_picture() && !self.is_cut_through(other.id(), clip))
@@ -56,7 +56,7 @@ impl Project {
         if !own.has_picture() {
             return None;
         }
-        let below = self.tracks.iter().skip(height + 1);
+        let below = self.tracks().iter().skip(height + 1);
         below.flat_map(|track| track.clips()).find(|clip| {
             let is_together = clip.start() < own.end() && own.start() < clip.end();
             is_together && clip.accepts_masks() && !self.is_cut_through(source, clip.id())
@@ -65,18 +65,18 @@ impl Project {
 
     /// Клипы, для которых этот — маска.
     pub fn cut_by(&self, source: ClipId) -> Vec<&Clip> {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         clips.filter(|clip| clip.is_cut_by(source)).collect()
     }
 
     /// Клипы, которые нужны только своей формой: сами они не видны.
     pub fn hidden_mattes(&self) -> HashSet<ClipId> {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         Matte::hidden_sources(clips.filter_map(Clip::matte))
     }
 
     fn placed_picture(&self, clip: ClipId) -> Option<(usize, &Clip)> {
-        let mut tracks = self.tracks.iter().enumerate();
+        let mut tracks = self.tracks().iter().enumerate();
         tracks.find_map(|(height, track)| Some((height, track.clip(clip)?)))
     }
 
@@ -150,11 +150,15 @@ impl Project {
             .copied()
             .filter(|id| self.clip(*id).is_some_and(Clip::has_picture))
             .collect();
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(|clip| clip.matte.is_some()) {
+            let is_cut_by_gone = clip
+                .matte
+                .as_ref()
+                .is_some_and(|matte| matte.pieces.iter().any(|piece| gone.contains(piece)));
             // Клип, который сам пришёл на это место, собой не вырезают.
-            if let Some(matte) = &mut clip.matte
-                && matte.pieces.iter().any(|piece| gone.contains(piece))
+            if is_cut_by_gone
                 && !pictures.contains(&clip.id)
+                && let Some(matte) = &mut clip.matte
             {
                 matte.pieces.retain(|piece| !gone.contains(piece));
                 matte.pieces.extend(&pictures);
@@ -164,7 +168,7 @@ impl Project {
 
     /// Клип разрезали: вырезают теперь обе половины, каждая в своё время.
     pub(super) fn share_mattes(&mut self, left: ClipId, right: ClipId) {
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(|clip| clip.matte.is_some()) {
             if let Some(matte) = &mut clip.matte
                 && matte.pieces.contains(&left)
             {
@@ -175,12 +179,16 @@ impl Project {
 
     /// Забывает маски, которых рядом больше нет, и разрывает круги: в файле бывает что угодно.
     pub(super) fn drop_lost_mattes(&mut self) {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let known: Vec<ClipId> = clips
             .filter(|clip| clip.has_picture())
             .map(Clip::id)
             .collect();
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        let has_lost = |clip: &Clip| {
+            let matte = clip.matte.as_ref();
+            matte.is_some_and(|matte| has_lost_pieces(&matte.pieces, &known))
+        };
+        for clip in self.clips_where(has_lost) {
             if let Some(matte) = &mut clip.matte {
                 matte.pieces.retain(|piece| known.contains(piece));
                 if matte.pieces.is_empty() {
@@ -188,16 +196,15 @@ impl Project {
                 }
             }
         }
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let cut = clips.filter(|clip| clip.matte.is_some()).map(Clip::id);
         for id in cut.collect::<Vec<_>>() {
             let pieces = self.clip(id).and_then(Clip::matte);
             let pieces = pieces.map(|matte| matte.pieces.clone()).unwrap_or_default();
-            if pieces.iter().any(|piece| self.is_cut_through(*piece, id)) {
-                let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-                if let Some(clip) = clips.find(|clip| clip.id == id) {
-                    clip.matte = None;
-                }
+            if pieces.iter().any(|piece| self.is_cut_through(*piece, id))
+                && let Some(clip) = self.clip_mut(id)
+            {
+                clip.matte = None;
             }
         }
     }

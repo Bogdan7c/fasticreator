@@ -12,6 +12,7 @@ use crate::model::{
     clip_style::ClipStyle,
     ids::{ClipId, CompoundId, IdAllocator},
     keyframe::{EasingPreset, KeyframeParameter, StyleParameter, TrackEdit},
+    knowledge::Knowledge,
     mask::{ContourPoint, MaskVector},
     outside::{OutsideKnob, OutsideWhat, Socket},
     pivot::PivotSpot,
@@ -59,6 +60,7 @@ impl Project {
         name: &str,
         spec: ChartSpec,
         length: Time,
+        knowledge: &Knowledge,
     ) -> Result<CompoundId, ClipOpError> {
         let spec = spec.within_limits();
         let rows = self.rows_of(&spec);
@@ -76,7 +78,7 @@ impl Project {
                 clips: BTreeMap::new(),
             }));
         }
-        self.redraw_chart(id, spec, rows)?;
+        self.redraw_chart(id, spec, rows, knowledge)?;
         Ok(id)
     }
 
@@ -85,6 +87,7 @@ impl Project {
         &mut self,
         id: CompoundId,
         spec: ChartSpec,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let spec = spec.within_limits();
         let known = self.compound(id).and_then(Compound::chart);
@@ -99,12 +102,15 @@ impl Project {
         } else {
             rows
         };
-        self.redraw_chart(id, spec, rows)?;
+        self.redraw_chart(id, spec, rows, knowledge)?;
         Ok(EditOutcome::Changed)
     }
 
     /// Приводит диаграммы к их таблицам.
-    pub(in crate::model::project) fn refresh_charts(&mut self) -> Result<(), ClipOpError> {
+    pub(in crate::model::project) fn refresh_charts(
+        &mut self,
+        knowledge: &Knowledge,
+    ) -> Result<(), ClipOpError> {
         let charts = self.compounds().iter();
         let charts: Vec<_> = charts
             .filter_map(|entry| Some((entry.id(), entry.chart()?.clone())))
@@ -113,7 +119,7 @@ impl Project {
             let rows = self.rows_of(&chart.spec);
             // Таблица опустела или числа из неё ушли: последняя картинка лучше пустого места.
             if rows != chart.rows && !rows.is_empty() {
-                self.redraw_chart(id, chart.spec, rows)?;
+                self.redraw_chart(id, chart.spec, rows, knowledge)?;
             }
         }
         Ok(())
@@ -184,6 +190,7 @@ impl Project {
         id: CompoundId,
         spec: ChartSpec,
         rows: Vec<ChartRow>,
+        knowledge: &Knowledge,
     ) -> Result<(), ClipOpError> {
         let entry = self.compound(id).ok_or(ClipOpError::CompoundNotFound)?;
         let chart = entry.chart().ok_or(ClipOpError::CompoundNotFound)?.clone();
@@ -204,9 +211,9 @@ impl Project {
         let is_stale = |part: &PlannedPart| is_other_kind && part.slot.role == PartRole::Dot;
         let (stale, was): (Vec<_>, Vec<_>) = was.into_iter().partition(is_stale);
         let done = self.in_sequence(SequenceId::Compound(id), |project| {
-            let clips = project.erase_parts(chart.clips, &stale, &[])?;
-            let clips = project.erase_parts(clips, &was, &now)?;
-            project.redraw_parts(&spec, clips, &was, &now, span)
+            let clips = project.erase_parts(chart.clips, &stale, &[], knowledge)?;
+            let clips = project.erase_parts(clips, &was, &now, knowledge)?;
+            project.redraw_parts(&spec, clips, &was, &now, span, knowledge)
         });
         let clips = done.map_err(|_| ClipOpError::CompoundNotFound)??;
         let knobs = chart_knobs(&clips);
@@ -233,6 +240,7 @@ impl Project {
         mut clips: BTreeMap<Slot, ClipId>,
         was: &[PlannedPart],
         now: &[PlannedPart],
+        knowledge: &Knowledge,
     ) -> Result<BTreeMap<Slot, ClipId>, ClipOpError> {
         // Деталь, которую человек убрал сам, не возвращается.
         clips.retain(|_, clip| self.clip(*clip).is_some());
@@ -242,7 +250,7 @@ impl Project {
             }
             if let Some(clip) = clips.remove(&part.slot) {
                 let track = self.track_of_clip(clip).map(Track::id);
-                self.delete_clips(&[clip], GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
+                self.delete_clips(&[clip], GapPolicy::Keep, LinkPolicy::IgnoreLinks, knowledge)?;
                 self.remove_tracks(|known| Some(known.id()) == track);
             }
         }
@@ -256,13 +264,14 @@ impl Project {
         was: &[PlannedPart],
         now: &[PlannedPart],
         span: TimeRange,
+        knowledge: &Knowledge,
     ) -> Result<BTreeMap<Slot, ClipId>, ClipOpError> {
         let mut sorted: Vec<&PlannedPart> = now.iter().collect();
         sorted.sort_by_key(|part| part.slot);
         for part in sorted {
             let known = clips.get(&part.slot).copied();
             match (known, was.iter().find(|old| old.slot == part.slot)) {
-                (Some(clip), Some(old)) => self.redraw_part(clip, old, part)?,
+                (Some(clip), Some(old)) => self.redraw_part(clip, old, part, knowledge)?,
                 (None, Some(_)) => {}
                 _ => {
                     let clip = self.draw_part(spec, part, &clips, span)?;
@@ -308,7 +317,7 @@ impl Project {
             clip.take_looks_of(&sample);
         }
         let id = clip.id();
-        let number = self.tracks.len() as u32 + 1;
+        let number = self.tracks().len() as u32 + 1;
         let name = automatic_name(TrackKind::Text, number);
         let mut track = Track::new(self.ids.track(), TrackKind::Text, &name);
         track.clips.push(clip);
@@ -316,11 +325,11 @@ impl Project {
         let beneath = clips.range(..part.slot).next_back();
         let beneath = beneath.and_then(|(_, clip)| self.track_of_clip(*clip).map(Track::id));
         let index = self
-            .tracks
+            .tracks()
             .iter()
             .position(|known| Some(known.id()) == beneath);
-        self.tracks
-            .insert(index.unwrap_or(self.tracks.len()), track);
+        let index = index.unwrap_or(self.tracks().len());
+        self.tracks_mut().insert(index, track);
         self.grow_part(id, part)?;
         Ok(id)
     }
@@ -331,6 +340,7 @@ impl Project {
         clip: ClipId,
         was: &PlannedPart,
         now: &PlannedPart,
+        knowledge: &Knowledge,
     ) -> Result<(), ClipOpError> {
         let known = self.editable_clip_mut(clip)?;
         let moved = now.place.minus(was.place);
@@ -343,7 +353,7 @@ impl Project {
         let known = self.editable_clip_mut(clip)?;
         match (&was.content, &now.content) {
             (PartContent::Words { .. }, PartContent::Words { .. }) => {
-                self.rewrite_words(clip, &was.content, &now.content)?;
+                self.rewrite_words(clip, &was.content, &now.content, knowledge)?;
             }
             (PartContent::Path(was), PartContent::Path(points)) => {
                 if was != points
@@ -379,6 +389,7 @@ impl Project {
         clip: ClipId,
         was: &PartContent,
         now: &PartContent,
+        knowledge: &Knowledge,
     ) -> Result<(), ClipOpError> {
         let frame = self.settings().material_frame();
         let parts = |content: &PartContent| match content {
@@ -394,11 +405,11 @@ impl Project {
             return Ok(());
         };
         if was.0 != text {
-            self.edit_clip_text(clip, TextEdit::Write(text))?;
+            self.edit_clip_text(clip, TextEdit::Write(text), knowledge)?;
         }
         if was.2 != hold {
-            self.edit_clip_text(clip, TextEdit::Align(alignment_of(hold)))?;
-            self.edit_clip_text(clip, TextEdit::Hold(Some(hold)))?;
+            self.edit_clip_text(clip, TextEdit::Align(alignment_of(hold)), knowledge)?;
+            self.edit_clip_text(clip, TextEdit::Hold(Some(hold)), knowledge)?;
         }
         let mut values = Vec::new();
         if was.1 != size {
@@ -408,7 +419,7 @@ impl Project {
             values.push((TextParameter::Longest, longest));
         }
         if !values.is_empty() {
-            self.edit_clip_text(clip, TextEdit::Values(values))?;
+            self.edit_clip_text(clip, TextEdit::Values(values), knowledge)?;
         }
         Ok(())
     }

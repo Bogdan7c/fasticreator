@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     engine::plan::PlaybackPlan,
@@ -59,7 +60,9 @@ fn decoration_becomes_pixels_of_the_project() {
         },
     ];
     for edit in edits {
-        project.edit_clip_text(clip, edit).unwrap();
+        project
+            .edit_clip_text(clip, edit, &Knowledge::default())
+            .unwrap();
     }
     let content = sent(&project);
     let look = *content.look.at(MediaTime::ZERO);
@@ -150,7 +153,9 @@ fn words_stay_on_their_sound_when_the_title_is_cut_and_trimmed() {
         layer: TextLayer::Spoken,
         on: true,
     };
-    project.edit_clip_text(clip, switch).unwrap();
+    project
+        .edit_clip_text(clip, switch, &Knowledge::default())
+        .unwrap();
     // Слов одинаковой длины два, а клип длится четыре секунды.
     assert_eq!(word_seconds(&project, 0), [1.0, 3.0]);
 
@@ -169,7 +174,9 @@ fn words_stay_on_their_sound_when_the_title_is_cut_and_trimmed() {
         layer: TextLayer::Spoken,
         on: true,
     };
-    project.edit_clip_text(clip, switch).unwrap();
+    project
+        .edit_clip_text(clip, switch, &Knowledge::default())
+        .unwrap();
     assert_eq!(word_seconds(&project, 0), [1.5, 3.5]);
     project
         .trim_clip(clip, ClipEdge::Start, seconds(2.0))
@@ -222,7 +229,7 @@ fn a_counting_number_changes_the_text_but_not_its_place() {
     let spec = ClipSpec::text("title", "$12 500", range);
     let title = project.add_clip(track, spec).unwrap();
     project
-        .edit_clip_text(title, TextEdit::Count(Some(0.0)))
+        .edit_clip_text(title, TextEdit::Count(Some(0.0)), &Knowledge::default())
         .unwrap();
     let counted = KeyframeParameter::Text(TextParameter::Counted);
     for (at, value) in [(0.0, 0.0_f32), (2.0, 100.0)] {

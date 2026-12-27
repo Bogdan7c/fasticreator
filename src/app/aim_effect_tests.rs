@@ -42,10 +42,14 @@ fn effect_masks(window: &Window, clip: ClipId) -> Vec<MaskShape> {
 }
 
 fn mask_at(window: &Window, clip: ClipId, at: f64) -> MaskLook {
-    let document = window.harness.state().document();
+    let document = &window.harness.state().controller.known();
     let clip = document.clip(clip).unwrap();
     let mask = &clip.effects().instances()[0].masks().masks()[0];
-    clip.shown_mask_at(mask, seconds(at), &document.sights_of(clip.id()))
+    clip.shown_mask_at(
+        mask,
+        seconds(at),
+        &document.sights_of(clip.id(), document.knowledge()),
+    )
 }
 
 fn is_bare(window: &Window, clip: ClipId) -> bool {
@@ -184,8 +188,12 @@ fn the_clip_under_the_hand_gets_the_effect() {
     window.seek(4.0);
     let over = above(&window);
     // Верхний ряд в списке дорожек первый: уменьшаем тот клип, что закрывает другой.
-    let document = window.harness.state().document();
-    let first = document.picture_under(seconds(4.0), MaskVector::new(0.0, 0.0));
+    let document = &window.harness.state().controller.known();
+    let first = document.picture_under(
+        seconds(4.0),
+        MaskVector::new(0.0, 0.0),
+        document.knowledge(),
+    );
     let (first, second) = if first == Some(over) {
         (over, below)
     } else {

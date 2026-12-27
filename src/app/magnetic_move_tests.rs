@@ -411,10 +411,13 @@ fn an_edge_taken_away_and_back_changes_nothing() {
     assert!(*scene.app.document() == before);
     let _ = scene.chips();
 
-    let steps = scene.app.controller.revision();
+    let controller = &scene.app.controller;
+    let (seen, revision) = (controller.seen_version(), controller.revision());
     drag_through(&mut scene, &[edge, inside, edge]);
     assert!(*scene.app.document() == before, "что-то потерялось по пути");
-    assert_ne!(scene.app.controller.revision(), steps, "край ходил");
+    let controller = &scene.app.controller;
+    assert_ne!(controller.seen_version(), seen, "край ходил");
+    assert_eq!(controller.revision(), revision, "а документ прежний");
     // Пустой жест не занял места в истории: отмена снимает ключ, поставленный до него.
     scene.app.controller.undo().unwrap();
     assert!(*scene.app.document() != before);

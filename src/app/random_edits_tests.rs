@@ -11,8 +11,12 @@ mod drawings;
 mod formats;
 #[path = "random_groups_tests.rs"]
 mod groups;
+#[path = "random_looks_tests.rs"]
+mod looks;
 #[path = "random_motions_tests.rs"]
 mod motions;
+#[path = "random_numbers_tests.rs"]
+mod numbers;
 #[path = "random_outside_tests.rs"]
 mod outside;
 #[path = "random_particles_tests.rs"]
@@ -28,9 +32,10 @@ mod titles;
 
 use super::EditorApp;
 use super::editing_tests::{Window, seconds};
+use super::named_changes_tests::misnamed;
 use crate::editor::speed_edit::{GripShift, RampSide, SpeedGrip, dragged_curve};
 use crate::editor::volume_edit::{
-    VolumeGrip, VolumeShift, dragged_line, with_point_at, without_point,
+    VolumeGrip, VolumeShift, commands_for_line, dragged_line, with_point_at, without_point,
 };
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::automation::{Hearing, SoundAutomation};
@@ -53,7 +58,7 @@ use crate::model::project::{
     PathEdit, PlaceAxes, Project, SequenceId, SourceEdit, Speed, TakePlace, Track,
     TrackEffectChange, TrackKind, TrackState,
 };
-use crate::model::settings::FrameRate;
+use crate::model::settings::{FrameRate, SettingsEdit};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::source_color::SourceColor;
@@ -74,6 +79,7 @@ use crate::workspace::{OccupiedChoice, OccupiedSettings};
 use color::{LutInput, Profile};
 use egui::{Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
+use numbers::Numbered;
 use property::KnobKind;
 use std::collections::HashSet;
 
@@ -132,8 +138,10 @@ pub(super) fn drag(window: &mut Window, from: Pos2, path: &[Pos2], modifiers: Mo
     window.harness.step();
     let stops = [&[from][..], path].concat();
     for leg in stops.windows(2) {
-        for part in 1..=4 {
-            let at = leg[0] + (leg[1] - leg[0]) * (part as f32 / 4.0);
+        let parts = (1..4).map(|part| leg[0] + (leg[1] - leg[0]) * (part as f32 / 4.0));
+        // Последняя точка не считается, а берётся: посчитанная уходит от места нажатия на миллионную долю точки, и рука
+        // на самом деле не вернулась бы.
+        for at in parts.chain([leg[1]]) {
             window.harness.event(egui::Event::PointerMoved(at));
             window.harness.step();
         }
@@ -147,11 +155,10 @@ pub(super) fn drag(window: &mut Window, from: Pos2, path: &[Pos2], modifiers: Mo
 }
 
 /// Чем кончается перенос напрямую. Сам перенос отменён, а вид остался прежним — иначе `None`.
-fn tried_drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) -> Option<Project> {
+fn tried_drag(window: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) -> Option<Numbered> {
     let (before, shown) = (window.app().document().clone(), chips(window));
-    drag(window, from, &[to], modifiers);
-    let result = window.app().document().clone();
-    if result != before {
+    let result = Numbered::result_of(window, |window| drag(window, from, &[to], modifiers));
+    if *window.app().document() != before {
         window.app().controller.undo().expect("перенос отменяется");
         window.settle();
         assert!(*window.app().document() == before, "отмена переноса");
@@ -188,6 +195,8 @@ enum Montage {
     Paired,
     /// То же, но клипы ещё сворачивают в составные, правят их внутри и разворачивают.
     Nested,
+    /// То же, а у составных ещё и несколько видов: правки идут то в основе, то в одном из них.
+    Dressed,
     /// Связь снимают и ставят, меняют частоту кадров, добавляют титры и ключевые кадры.
     Free,
 }
@@ -376,8 +385,8 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         (2, _) => {
             let (frames, seconds) = dice.pick(&[(24_000, 1001), (25, 1), (30, 1), (60, 1)]);
             let rate = FrameRate::new(frames, seconds).unwrap();
-            let settings = window.app().document().settings().with_frame_rate(rate);
-            EditorCommand::SetProjectSettings { settings }
+            let edits = vec![SettingsEdit::FrameRate(rate)];
+            EditorCommand::EditProjectSettings { edits }
         }
         (3 | 4, Some(clip)) => EditorCommand::SetClipKeyframe {
             clip,
@@ -629,11 +638,13 @@ fn random_step(window: &mut Window, dice: &mut Dice) -> String {
                 && [from, to, aside].iter().all(|at| calm.contains(*at));
             if compared && let Some(direct) = tried_drag(window, from, to, modifiers) {
                 // Та же точка другой дорогой: проект обязан получиться тем же.
-                drag(window, from, &[aside, to], modifiers);
+                let roundabout = Numbered::result_of(window, |window| {
+                    drag(window, from, &[aside, to], modifiers);
+                });
                 assert!(
-                    *window.app().document() == direct,
+                    roundabout.is_like(&direct),
                     "дорога изменила итог: {from:?} -> {aside:?} -> {to:?} {modifiers:?}\n{}",
-                    differences(&direct, window.app().document()).join("\n"),
+                    differences(direct.document(), roundabout.document()).join("\n"),
                 );
                 return format!("drag {from:?} -> {aside:?} -> {to:?} {modifiers:?}");
             }
@@ -822,10 +833,7 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
     let moment = |share: f32| Time::from_ticks((length.ticks() as f64 * f64::from(share)) as i64);
     let line = clip.volume_line();
     let points = line.keys().len();
-    let shaped = |line| EditorCommand::SetClipVolumeLine {
-        clip: clip.id(),
-        line,
-    };
+    let shaped = |after| EditorCommand::Group(commands_for_line(clip.id(), &line, &after));
     let role = dice.pick(&SoundRole::ALL);
     let care = VoiceCare::default()
         .with_evenness(dice.between(-20.0, 120.0))
@@ -850,10 +858,8 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
             shaped(dragged_line(&line, grip, shift, (length, frame)))
         }
         5 if points > 0 => shaped(without_point(&line, dice.roll(points))),
-        6 => EditorCommand::SetProjectSettings {
-            settings: document
-                .settings()
-                .with_audio(document.settings().audio().with_master(volume)),
+        6 => EditorCommand::EditProjectSettings {
+            edits: vec![SettingsEdit::Master(volume)],
         },
         5 => EditorCommand::SetTrackState {
             track: dice.pick(&tracks),
@@ -997,6 +1003,9 @@ fn damage(document: &Project, montage: Montage) -> Option<String> {
     if let Some(looped) = looped {
         return Some(format!("{} лежит сам в себе", looped.name()));
     }
+    if let Some(broken) = looks::broken_look(document) {
+        return Some(broken);
+    }
     document.sequences().find_map(|(sequence, _)| {
         let opened = document.opened_at(sequence).unwrap();
         let problem = montage_damage(&opened, montage)?;
@@ -1069,10 +1078,13 @@ fn play_run(seed: u64, montage: Montage) {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut story = Vec::new();
     for _ in 0..STEPS {
+        let before = window.app().controller.confirmed_document().clone();
         let special = montage != Montage::Paired && dice.roll(4) == 0;
         story.push(match montage {
             Montage::Free if special => free_step(&mut window, &mut dice),
             Montage::Nested if special => compound_step(&mut window, &mut dice),
+            Montage::Dressed if dice.roll(3) == 0 => looks::edit_looks(&mut window, &mut dice),
+            Montage::Dressed if special => compound_step(&mut window, &mut dice),
             _ => random_step(&mut window, &mut dice),
         });
         let app = window.app();
@@ -1091,6 +1103,10 @@ fn play_run(seed: u64, montage: Montage) {
         let app = window.app();
         let documents = [app.document(), app.controller.confirmed_document()];
         if let Some(problem) = documents.iter().find_map(|it| damage(it, montage)) {
+            panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
+        }
+        // Список изменений называет ровно то, что изменилось, сколько бы правок ни было в шаге.
+        if let Some(problem) = misnamed(&before, documents[1]) {
             panic!("прогон {seed}: {problem}\n{}", story.join("\n"));
         }
     }
@@ -1176,6 +1192,11 @@ fn random_edits_without_links_keep_the_project_whole() {
 #[test]
 fn random_edits_with_compounds_keep_the_project_whole() {
     play_runs(Montage::Nested);
+}
+
+#[test]
+fn random_edits_with_looks_keep_the_project_whole() {
+    play_runs(Montage::Dressed);
 }
 
 /// Ползунок скорости разогнали и вернули, не отпуская: соседи, переход и затухание прежние.

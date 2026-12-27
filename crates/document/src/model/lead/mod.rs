@@ -10,9 +10,10 @@ use super::{
     ids::ClipId,
     keyframe::{KeyframeParameter, TimeShift},
     mask::MaskVector,
-    project::leads::TiedKnob,
+    project::{Clip, leads::TiedKnob},
     time::Time,
 };
+use crate::model::weight::{SharedPart, Weight, weighs};
 use property::KnobValue;
 use std::sync::Arc;
 
@@ -168,6 +169,19 @@ impl Lead {
         self.tied = knobs.into_iter().map(Arc::new).collect();
     }
 
+    /// Меняет клипы найденных ведущих, у которых есть что менять. Остальные ведущие остаются общими с соседними снимками.
+    pub(in crate::model) fn change_tied_clips(
+        &mut self,
+        has_work: impl Fn(&Clip) -> bool,
+        change: impl Fn(&mut Clip),
+    ) {
+        for knob in &mut self.tied {
+            if knob.clips().any(&has_work) {
+                *knob = Arc::new(knob.with_clips(&change));
+            }
+        }
+    }
+
     /// Знает ли связь, чему равна ручка. Ведущую, пропавшую ещё в файле, никто и не видел.
     pub(in crate::model) fn can_answer(&self) -> bool {
         self.ear().is_some() || self.tied.len() == self.groups().count()
@@ -303,4 +317,27 @@ fn pair(value: &KnobValue) -> Option<MaskVector> {
         return None;
     };
     Some(MaskVector::new(x, y))
+}
+
+weighs!(Lead {
+    heap: [source, tied],
+    lists: [],
+    plain: [way, scale, is_on],
+    shared: [],
+});
+
+impl Weight for LeadSource {
+    fn heap(&self) -> usize {
+        match self {
+            Self::Knob { pieces, .. } => pieces.capacity() * size_of::<KnobAddress>(),
+            Self::Sound(_) => 0,
+            Self::Formula(formula) => formula.heap(),
+        }
+    }
+
+    fn note_shared(&self, found: &mut Vec<SharedPart>) {
+        if let Self::Formula(formula) = self {
+            formula.note_shared(found);
+        }
+    }
 }

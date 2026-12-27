@@ -1,0 +1,149 @@
+//! Чем один снимок документа отличается от другого: словами для ответа на правку.
+//!
+//! Список считают по самим снимкам, поэтому в него попадает и то, о чём правка не говорила: ушедшая пустая дорожка,
+//! сдвинутая середина графики. Обход документа — в `project::difference`, а поля сравнивает хозяин каждой структуры.
+//!
+//! По этому списку решают, задели ли две правки одно и то же, поэтому строка называет и место: один и тот же клип в двух
+//! видах графики и в двух форматах кадра — это разные настройки.
+use crate::model::{
+    copies::ZoneNumber,
+    ids::{
+        ClipId, CompoundId, EffectId, MarkerId, MaskId, MediaId, ObjectId, TableId, TrackId,
+        TransitionId,
+    },
+    keyframe::KnobKeyframes,
+    pins::PinNumber,
+    project::Place,
+    simulation::ForceNumber,
+};
+use effect_catalog::KnobValues;
+use property::Id;
+
+/// Объект документа под своим постоянным номером.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DocumentObject {
+    /// Сам проект: его настройки и то, что ни одному объекту не принадлежит.
+    Project,
+    Media(MediaId),
+    /// Предмет, отслеженный в файле.
+    Tracked(ObjectId),
+    Table(TableId),
+    Compound(CompoundId),
+    /// Вид графики.
+    Look {
+        compound: CompoundId,
+        look: Id,
+    },
+    /// Формат кадра.
+    Format(Id),
+    Track(TrackId),
+    Clip(ClipId),
+    Effect(EffectId),
+    Mask(MaskId),
+    // У половин разрезанного клипа номера булавок, зон и сил одни и те же, поэтому клип — часть имени.
+    Pin {
+        clip: ClipId,
+        pin: PinNumber,
+    },
+    /// Зона копий.
+    Zone {
+        clip: ClipId,
+        zone: ZoneNumber,
+    },
+    /// Сила, которая действует на частицы.
+    Force {
+        clip: ClipId,
+        force: ForceNumber,
+    },
+    Transition(TransitionId),
+    Marker(MarkerId),
+}
+
+/// Свойство объекта.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Property {
+    /// То, у чего нет ползунка, под именем поля в модели.
+    Field(&'static str),
+    /// Постоянное значение ручки.
+    Knob(Id),
+    /// Ключи ручки или то, кто её ведёт.
+    Keys(Id),
+    /// То же у части клипа, названной первой: имена ручек у частиц, копий, фигуры и вида клипа повторяются.
+    PartKnob(&'static str, Id),
+    PartKeys(&'static str, Id),
+}
+
+impl Property {
+    /// Ручка, о которой речь. `None` — это поле.
+    pub(crate) const fn knob(self) -> Option<Id> {
+        match self {
+            Self::Field(_) => None,
+            Self::Knob(id) | Self::Keys(id) | Self::PartKnob(_, id) | Self::PartKeys(_, id) => {
+                Some(id)
+            }
+        }
+    }
+
+    /// Та же ручка под именем части клипа.
+    pub(crate) const fn of_part(self, part: &'static str) -> Self {
+        match self {
+            Self::Knob(id) => Self::PartKnob(part, id),
+            Self::Keys(id) => Self::PartKeys(part, id),
+            Self::Field(_) | Self::PartKnob(..) | Self::PartKeys(..) => self,
+        }
+    }
+}
+
+/// Что случилось с объектом.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObjectChange {
+    Created,
+    /// Поменялись эти свойства, и ничего больше. Пустым список не бывает.
+    Changed(Vec<Property>),
+    Removed,
+}
+
+/// Объект, который стал другим.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Touched {
+    pub object: DocumentObject,
+    /// Монтаж, вид и формат, к которым относится перемена. У того, что ни в одном монтаже не стоит, — [`Place::MAIN`].
+    pub place: Place,
+    pub change: ObjectChange,
+}
+
+/// Структура, которая знает, какие её свойства отличаются.
+pub(crate) trait Compare {
+    fn changed_since(&self, before: &Self) -> Vec<Property>;
+}
+
+/// Ручки, у которых стало другим постоянное значение или ключи. Сначала то, что было, потом то, что стало.
+pub(crate) fn changed_knobs(
+    [was, now]: [&KnobValues; 2],
+    [was_keys, now_keys]: [&KnobKeyframes; 2],
+) -> Vec<Property> {
+    let known = was.keys().filter(|knob| !now.contains_key(knob));
+    let turned = now.keys().chain(known);
+    let turned = turned.filter(|knob| was.get(knob) != now.get(knob));
+    let keys = now_keys.changed_since(was_keys).into_iter();
+    let turned = turned.map(|knob| Property::Knob(*knob));
+    turned.chain(keys.map(Property::Keys)).collect()
+}
+
+/// Перечисляет все поля структуры: забытое новое поле не соберётся. После точки с запятой — поля, о которых
+/// спрашивают отдельно.
+macro_rules! compares {
+    ($type:ty { $($field:ident),* $(,)? ; $($elsewhere:ident),* $(,)? }) => {
+        impl $crate::model::difference::Compare for $type {
+            fn changed_since(&self, before: &Self) -> Vec<$crate::model::difference::Property> {
+                let Self { $($field: _,)* $($elsewhere: _,)* } = self;
+                let fields = [$(
+                    (self.$field != before.$field)
+                        .then_some($crate::model::difference::Property::Field(stringify!($field))),
+                )*];
+                fields.into_iter().flatten().collect()
+            }
+        }
+    };
+}
+pub(crate) use compares;

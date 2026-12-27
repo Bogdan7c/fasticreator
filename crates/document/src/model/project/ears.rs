@@ -4,12 +4,14 @@
 //! его клипу после каждой правки и после каждого прослушанного файла. Дальше клип отвечает сам.
 use super::{Clip, ClipContent, ClipMotion, Project, SequenceId, Track, TrackKind};
 use crate::model::{
-    ear::{Ear, EarSource, HeardSounds, Levels},
+    ear::{Ear, EarSource, Levels},
     ids::{ClipId, MotionId},
     keyframe::KeyframeParameter,
+    knowledge::{Knowledge, Question, Seen},
     media::{MediaContentKey, MediaKind},
     time::{TICKS_PER_SECOND, Time, TimeSpan},
 };
+use property::Id;
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
@@ -43,8 +45,7 @@ struct SoundPiece {
 enum PieceSound {
     File {
         file: MediaContentKey,
-        /// `None` — файл ещё не прослушан или не читается.
-        levels: Option<Arc<Levels>>,
+        levels: Seen<Arc<Levels>>,
         /// Размах сильного удара среди всех кусков этого файла в монтаже. Ноль — в них тишина.
         full: f32,
     },
@@ -85,6 +86,13 @@ impl SoundMontage {
         for piece in &self.pieces {
             piece.files(found);
         }
+    }
+
+    fn is_heard(&self) -> bool {
+        self.pieces.iter().any(|piece| match &piece.sound {
+            PieceSound::File { levels, .. } => levels.peek().is_some(),
+            PieceSound::Montage(inner) => inner.is_heard(),
+        })
     }
 }
 
@@ -129,7 +137,7 @@ impl SoundMontage {
 impl SoundPiece {
     fn files(&self, found: &mut Vec<(MediaContentKey, bool)>) {
         match &self.sound {
-            PieceSound::File { file, levels, .. } => found.push((*file, levels.is_some())),
+            PieceSound::File { file, levels, .. } => found.push((*file, levels.peek().is_some())),
             PieceSound::Montage(inner) => inner.files(found),
         }
     }
@@ -143,7 +151,7 @@ impl SoundPiece {
         }
         let source = clip.source_time_at(at);
         let level = match &self.sound {
-            PieceSound::File { levels, full, .. } => match levels {
+            PieceSound::File { levels, full, .. } => match levels.get() {
                 Some(levels) if *full > 0.0 => (levels.at(source) / full).min(1.0),
                 _ => 0.0,
             },
@@ -204,6 +212,11 @@ impl TiedSound {
         moments.map(strongest).collect()
     }
 
+    /// Есть ли в этом звуке хоть один ответ службы, а не только имена файлов.
+    fn is_heard(&self) -> bool {
+        self.montage.is_heard()
+    }
+
     /// Момент клипа на часах того монтажа, где звучит музыка.
     fn heard_time(&self, local: Time) -> Time {
         let own = Time::from_ticks(self.start.ticks().saturating_add(local.ticks()));
@@ -236,17 +249,16 @@ enum Listener {
     Lead(KeyframeParameter),
 }
 
-/// Чьё это ухо.
-type EarPlace = (SequenceId, ClipId, Listener);
+/// Чьё это ухо: клипа основы или клипа, каким его держит вид графики.
+#[derive(Debug, Clone, Copy)]
+struct EarPlace {
+    sequence: SequenceId,
+    look: Option<Id>,
+    clip: ClipId,
+    listener: Listener,
+}
 
 impl Listener {
-    fn ear(self, clip: &Clip) -> Option<&Ear> {
-        match self {
-            Self::Motion(motion) => clip.motions().get(motion)?.kind().ear(),
-            Self::Lead(parameter) => clip.lead(parameter)?.ear(),
-        }
-    }
-
     fn ear_mut(self, clip: &mut Clip) -> Option<&mut Ear> {
         match self {
             Self::Motion(motion) => clip.motions.get_mut(motion)?.kind_mut().ear_mut(),
@@ -255,25 +267,54 @@ impl Listener {
     }
 }
 
+impl Clip {
+    fn ears(&self) -> impl Iterator<Item = (Listener, &Ear)> {
+        let motions = self.motions().as_slice().iter();
+        let motions = motions
+            .filter_map(|motion| Some((Listener::Motion(motion.id()), motion.kind().ear()?)));
+        let leads = self.leads();
+        let leads =
+            leads.filter_map(|(parameter, lead)| Some((Listener::Lead(parameter), lead.ear()?)));
+        motions.chain(leads)
+    }
+
+    /// Держат ли связи клипа хоть один ответ о звуке, свой или ведущей ручки.
+    pub(super) fn keeps_heard(&self) -> bool {
+        self.asks_others()
+            && (self
+                .ears()
+                .any(|(_, ear)| ear.tied().is_some_and(|tied| tied.is_heard()))
+                || self
+                    .leads()
+                    .flat_map(|(_, lead)| lead.tied())
+                    .any(|knob| knob.clips().any(Self::keeps_heard)))
+    }
+
+    /// Забывает ответы о звуке. Для остального всё прежнее: и просьбы, и найденные ведущие.
+    fn forget_heard(&mut self) {
+        let ears: Vec<Listener> = self.ears().map(|(listener, _)| listener).collect();
+        for listener in ears {
+            if let Some(ear) = listener.ear_mut(self) {
+                ear.untie();
+            }
+        }
+        let led: Vec<KeyframeParameter> = self.leads().map(|(parameter, _)| parameter).collect();
+        for parameter in led {
+            if let Some(lead) = self.lead_mut(parameter) {
+                lead.change_tied_clips(Self::keeps_heard, Self::forget_heard);
+            }
+        }
+    }
+}
+
 impl Project {
-    /// Запоминает, что услышано в файлах, и раздаёт это движениям. Правкой это не считается: в файл
-    /// проекта не идёт.
-    pub fn hear(&mut self, sounds: HeardSounds) {
-        self.heard = sounds;
-        self.tie_together();
-    }
-
-    pub const fn heard(&self) -> &HeardSounds {
-        &self.heard
-    }
-
     /// Файлы, которые ждёт хоть одно движение и которых ещё никто не слушал.
-    pub fn unheard_sounds(&self) -> Vec<MediaContentKey> {
+    pub fn unheard_sounds(&self, knowledge: &Knowledge) -> Vec<MediaContentKey> {
         let mut wanted = Vec::new();
         for (_, ear) in self.ears() {
             let files = ear.tied().map(|tied| tied.files()).unwrap_or_default();
             for (file, _) in files {
-                if !self.heard.knows(file) && !wanted.contains(&file) {
+                if !knowledge.heard().knows(file) && !wanted.contains(&file) {
                     wanted.push(file);
                 }
             }
@@ -282,11 +323,19 @@ impl Project {
     }
 
     /// Файлы, которых ещё никто не слушал, для движения, которое только примеряют.
-    pub fn unheard_by(&self, clip: ClipId, ear: &Ear) -> Vec<MediaContentKey> {
-        let found = self.sound_for((self.open_sequence(), clip), ear, &mut HashMap::new());
+    pub fn unheard_by(
+        &self,
+        clip: ClipId,
+        ear: &Ear,
+        knowledge: &Knowledge,
+    ) -> Vec<MediaContentKey> {
+        let place = (self.open_sequence(), clip);
+        let found = self.sound_for(place, ear, knowledge, &mut HashMap::new());
         let files = found.map(|sound| sound.files()).unwrap_or_default();
         let files = files.into_iter().map(|(file, _)| file);
-        files.filter(|file| !self.heard.knows(*file)).collect()
+        files
+            .filter(|file| !knowledge.heard().knows(*file))
+            .collect()
     }
 
     /// Чей звук предложить клипу. `music` — дорожки с музыкой: под неё движутся чаще всего. Дальше —
@@ -316,68 +365,76 @@ impl Project {
             .map_or(EarSource::Everything, |track| EarSource::Track(track.id()))
     }
 
-    /// Доводит до порядка всё, что клипы берут у других: звук, под который они идут, и ручки, которые
-    /// их ведут. Вызывается после любой правки.
-    pub fn tie_together(&mut self) {
-        self.drop_lost_parents_everywhere();
-        self.tie_outside();
-        self.tie_ears();
-        self.tie_leads();
-        // Ручку внутри могла вести другая: снаружи показывают то, что она отдала.
-        self.tie_outside();
-    }
-
     /// Отдаёт каждому движению под звук его звук: клип с музыкой могли сдвинуть, порезать или
     /// заменить.
-    fn tie_ears(&mut self) {
+    pub(super) fn tie_ears(&mut self, knowledge: &Knowledge) {
         let mut known = HashMap::new();
         let found: Vec<(EarPlace, TiedSound)> = self
             .ears()
             .filter_map(|(place, ear)| {
-                let (sequence, clip, _) = place;
-                Some((place, self.sound_for((sequence, clip), ear, &mut known)?))
+                let whose = (place.sequence, place.clip);
+                let sound = self.sound_for(whose, ear, knowledge, &mut known)?;
+                // Закрытый монтаж делят снимки истории: копия снимается, только когда звук и правда
+                // стал другим.
+                let is_same = ear.tied().is_some_and(|tied| **tied == sound);
+                (!is_same).then_some((place, sound))
             })
             .collect();
-        for ((sequence, clip, listener), sound) in found {
-            let shown = |ear: &Ear| ear.tied().is_some_and(|tied| **tied == sound);
-            let is_same = self
-                .clip_in(sequence, clip)
-                .and_then(|clip| listener.ear(clip))
-                .is_some_and(shown);
-            if is_same {
-                continue;
-            }
-            // Закрытый монтаж делят снимки истории: копия снимается, только когда звук и правда
-            // стал другим.
-            let ear = self
-                .clip_in_mut(sequence, clip)
-                .and_then(|clip| listener.ear_mut(clip));
-            if let Some(ear) = ear {
+        for (place, sound) in found {
+            let clip = match place.look {
+                Some(look) => self.look_clip_mut(place.sequence, look, place.clip),
+                None => self.clip_in_mut(place.sequence, place.clip),
+            };
+            if let Some(ear) = clip.and_then(|clip| place.listener.ear_mut(clip)) {
                 ear.tie(sound);
             }
         }
     }
 
+    /// Идёт ли хоть один клип под звук.
+    pub(in crate::model) fn listens(&self) -> bool {
+        self.ears().next().is_some()
+    }
+
+    /// Уши всех монтажей и всех видов графики.
     fn ears(&self) -> impl Iterator<Item = (EarPlace, &Ear)> {
-        self.sequences().flat_map(|(sequence, montage)| {
-            montage.clips().flat_map(move |clip| {
-                let motions = clip.motions().as_slice().iter();
-                let motions = motions.filter_map(|motion| {
-                    Some((Listener::Motion(motion.id()), motion.kind().ear()?))
-                });
-                let leads = clip.leads();
-                let leads = leads
-                    .filter_map(|(parameter, lead)| Some((Listener::Lead(parameter), lead.ear()?)));
-                let ears = motions.chain(leads);
-                ears.map(move |(listener, ear)| ((sequence, clip.id(), listener), ear))
+        let base = self.sequences().flat_map(|(sequence, montage)| {
+            let clips = montage.asking_clips();
+            clips.map(move |clip| ((sequence, None), clip))
+        });
+        let looks = self.compounds().iter().flat_map(|entry| {
+            let sequence = SequenceId::Compound(entry.id());
+            entry.looks().iter().flat_map(move |look| {
+                let clips = look.clips().filter(|clip| clip.asks_others());
+                clips.map(move |clip| ((sequence, Some(look.id())), clip))
+            })
+        });
+        base.chain(looks).flat_map(|((sequence, look), clip)| {
+            clip.ears().map(move |(listener, ear)| {
+                let place = EarPlace {
+                    sequence,
+                    look,
+                    clip: clip.id(),
+                    listener,
+                };
+                (place, ear)
             })
         })
+    }
+
+    /// Вид графики держит свой клип таким, каким его видели при правке, вместе с услышанным. Ведущие, найденные тогда,
+    /// остаются: по ним связь, потерявшая ведущую, становится ключами. Звук под ними забывают.
+    pub(super) fn forget_heard_in_looks(&mut self) {
+        for clip in self.look_clips_where(Clip::keeps_heard) {
+            clip.forget_heard();
+        }
     }
 
     fn sound_for(
         &self,
         (sequence, clip): (SequenceId, ClipId),
         ear: &Ear,
+        knowledge: &Knowledge,
         known: &mut HashMap<KnownKey, Arc<SoundMontage>>,
     ) -> Option<TiedSound> {
         let start = self.clip_in(sequence, clip)?.start();
@@ -401,7 +458,9 @@ impl Project {
         let montage = match known.get(&key) {
             Some(montage) => montage.clone(),
             None => {
-                let montage = Arc::new(self.sound_montage(listened, from, ear, &mut Vec::new()));
+                let inside = &mut Vec::new();
+                let montage = self.sound_montage(listened, (from, ear), knowledge, inside);
+                let montage = Arc::new(montage);
                 known.insert(key, montage.clone());
                 montage
             }
@@ -459,8 +518,8 @@ impl Project {
     fn sound_montage(
         &self,
         sequence: SequenceId,
-        from: EarSource,
-        ear: &Ear,
+        (from, ear): (EarSource, &Ear),
+        knowledge: &Knowledge,
         inside: &mut Vec<SequenceId>,
     ) -> SoundMontage {
         let Some(montage) = self.montage(sequence) else {
@@ -481,9 +540,11 @@ impl Project {
                         continue;
                     };
                     let file = source.content_key();
+                    let heard = knowledge.heard();
+                    let told = heard.levels(file, (ear.low, ear.high), ear.hears);
                     PieceSound::File {
                         file,
-                        levels: self.heard.levels(file, (ear.low, ear.high), ear.hears),
+                        levels: knowledge.admit(told, || Question::Sound(file)),
                         full: 0.0,
                     }
                 }
@@ -494,7 +555,8 @@ impl Project {
                     if inside.contains(&inner) {
                         continue;
                     }
-                    let montage = self.sound_montage(inner, EarSource::Everything, ear, inside);
+                    let whole = (EarSource::Everything, ear);
+                    let montage = self.sound_montage(inner, whole, knowledge, inside);
                     PieceSound::Montage(Arc::new(montage))
                 }
                 ClipContent::Text { .. }
@@ -535,8 +597,8 @@ fn weigh(pieces: &mut [SoundPiece]) {
     }
     for piece in pieces {
         if let PieceSound::File { file, levels, full } = &mut piece.sound {
-            let levels = levels.as_ref();
-            let found = levels.and_then(|levels| levels.full_within(parts.get(file)?));
+            let found = levels.peek();
+            let found = found.and_then(|levels| levels.full_within(parts.get(file)?));
             *full = found.unwrap_or(0.0);
         }
     }

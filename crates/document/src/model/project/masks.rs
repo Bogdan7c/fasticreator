@@ -1,10 +1,11 @@
 //! Маски клипа и его эффектов: правка документа и поиск маски по номеру.
-use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, Project};
+use super::{Clip, ClipContent, ClipOpError, ClipSights, EditOutcome, Project, parts};
 use crate::model::{
     clip_style::ClipStyle,
     effects::EffectTarget,
     ids::{ClipId, MaskId},
     keyframe::KeyframeError,
+    knowledge::Knowledge,
     mask::{
         Contour, ContourEdit, Mask, MaskObject, MaskOwner, MaskParameter, MaskSettings, MaskShape,
         MaskStack, MaskTemplate,
@@ -61,12 +62,12 @@ pub enum MaskEdit {
 }
 
 impl Clip {
-    pub const fn masks(&self) -> &MaskStack {
+    pub fn masks(&self) -> &MaskStack {
         &self.masks
     }
 
     /// Форма клипа для других: чего частицы касаются и за что уходят. Пусто — это вся его картинка.
-    pub const fn silhouette(&self) -> &MaskStack {
+    pub fn silhouette(&self) -> &MaskStack {
         &self.silhouette
     }
 
@@ -122,9 +123,10 @@ impl Clip {
     }
 
     pub(super) fn mask_stacks_mut(&mut self) -> impl Iterator<Item = &mut MaskStack> {
-        [&mut self.masks, &mut self.silhouette]
+        let clip: &mut parts::Clip = self;
+        [&mut clip.masks, &mut clip.silhouette]
             .into_iter()
-            .chain(self.effects.mask_stacks_mut())
+            .chain(clip.effects.mask_stacks_mut())
     }
 
     pub(super) fn mask_mut(&mut self, id: MaskId) -> Option<&mut Mask> {
@@ -248,52 +250,31 @@ impl Clip {
 }
 
 impl Project {
-    /// Убирает маски самого клипа из копии документа, которую только показывают. Замок дорожки
-    /// тут не помеха: это не правка.
-    pub fn unmask_for_preview(&mut self, clip: ClipId) {
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|known| known.id == clip) {
-            clip.masks = MaskStack::default();
-        }
-    }
-
-    /// Даёт спрятанному масками клипа проступить в копии документа, которую только показывают. `share` — насколько
-    /// его видно, от нуля до единицы.
-    pub fn reveal_for_preview(&mut self, clip: ClipId, share: f32) {
-        // Документ этого номера не увидит, но спутать новую маску с соседней нельзя и в показе.
-        let id = self.ids.mask();
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|known| known.id == clip) {
-            clip.masks.add(id, MaskTemplate::whole_picture(share));
-        }
-    }
-
-    /// Прячет клип в копии документа, которую только показывают. Замок и связь с другими клипами
-    /// тут не помеха: это не правка.
-    pub fn hide_for_preview(&mut self, clip: ClipId) {
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|known| known.id == clip) {
-            clip.enabled = false;
-        }
-    }
-
     /// Правит маски клипа или его эффекта. Правка удаётся целиком или ничего не меняет.
     pub(crate) fn edit_clip_mask(
         &mut self,
         clip: ClipId,
         edit: MaskEdit,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let owner = self.clip(clip).and_then(|clip| clip.mask_owner(&edit));
         match owner {
-            Some(MaskOwner::Effect(effect)) => {
-                self.edit_shared(clip, effect, |project| project.edit_own_mask(clip, edit))
+            Some(MaskOwner::Effect(effect)) => self.edit_shared(clip, effect, |project| {
+                project.edit_own_mask(clip, edit, knowledge)
+            }),
+            Some(MaskOwner::Clip | MaskOwner::Silhouette) | None => {
+                self.edit_own_mask(clip, edit, knowledge)
             }
-            Some(MaskOwner::Clip | MaskOwner::Silhouette) | None => self.edit_own_mask(clip, edit),
         }
     }
 
-    fn edit_own_mask(&mut self, clip: ClipId, edit: MaskEdit) -> Result<EditOutcome, ClipOpError> {
-        // Счётчик номеров — часть документа: правка без новой маски не должна его сдвигать.
+    fn edit_own_mask(
+        &mut self,
+        clip: ClipId,
+        edit: MaskEdit,
+        knowledge: &Knowledge,
+    ) -> Result<EditOutcome, ClipOpError> {
+        // Правка без новой маски номеров не тратит.
         let mut ids = self.ids.clone();
         let adds = matches!(edit, MaskEdit::Add { .. });
         let new_id = ids.mask();
@@ -304,7 +285,7 @@ impl Project {
         {
             self.ensure_object(follow.object)?;
         }
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         let clip = self.editable_clip_mut(clip)?;
         if !clip.accepts_masks() {
             return Err(ClipOpError::MaskTargetMismatch);

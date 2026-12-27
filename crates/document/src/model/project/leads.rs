@@ -10,6 +10,7 @@ use super::{
 };
 use crate::model::physics::PhysicsKnob;
 use crate::model::simulation::Simulation;
+use crate::model::weight::{SharedPart, Weight};
 use crate::model::{
     copies::Copies,
     ids::{ClipId, MaskId},
@@ -39,6 +40,24 @@ pub struct TiedKnob {
     pieces: Vec<(Clip, KeyframeParameter)>,
     /// Записанное движение: считается один раз на документ, а нужно в каждом кадре.
     course: OnceLock<TiedCourse>,
+}
+
+impl Weight for TiedKnob {
+    fn heap(&self) -> usize {
+        let pieces = self.pieces.capacity() * size_of::<(Clip, KeyframeParameter)>();
+        let parts = self
+            .course
+            .get()
+            .into_iter()
+            .flat_map(|course| &course.parts);
+        pieces + parts.map(|part| size_of_val(&**part)).sum::<usize>()
+    }
+
+    fn note_shared(&self, found: &mut Vec<SharedPart>) {
+        self.pieces
+            .iter()
+            .for_each(|(clip, _)| clip.note_shared(found));
+    }
 }
 
 /// Движение ведущей ручки, записанное через равные промежутки.
@@ -107,6 +126,24 @@ impl TiedKnob {
                 parts: (0..parts).map(recorded).collect(),
             }
         })
+    }
+
+    /// Клипы с ведущей ручкой, какими их нашли.
+    pub(in crate::model) fn clips(&self) -> impl Iterator<Item = &Clip> {
+        self.pieces.iter().map(|(clip, _)| clip)
+    }
+
+    /// Та же ведущая, но клипы у неё поправлены. Записанное движение посчитают по ним заново.
+    pub(in crate::model) fn with_clips(&self, change: impl Fn(&mut Clip)) -> Self {
+        let mut pieces = self.pieces.clone();
+        for (clip, _) in &mut pieces {
+            change(clip);
+        }
+        Self {
+            start: self.start,
+            pieces,
+            course: OnceLock::new(),
+        }
     }
 
     /// Откуда ведущая начинала.
@@ -652,7 +689,7 @@ impl Project {
         let Some((first, second)) = self.clip(left).cloned().zip(self.clip(right).cloned()) else {
             return;
         };
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+        for clip in self.clips_where(|clip| clip.leads().next().is_some()) {
             let led: Vec<_> = clip.leads().map(|(parameter, _)| parameter).collect();
             for parameter in led {
                 let groups = clip.lead_mut(parameter).into_iter();
@@ -676,10 +713,8 @@ impl Project {
         let pairs: Vec<(Clip, Clip)> = known
             .filter_map(|(own, copy)| Some((own.clone(), self.clip(*copy)?.clone())))
             .collect();
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if copies.iter().any(|(_, copy)| *copy == clip.id()) {
-                clip.move_leads(&pairs);
-            }
+        for clip in self.clips_where(|clip| copies.iter().any(|(_, copy)| *copy == clip.id())) {
+            clip.move_leads(&pairs);
         }
     }
 
@@ -709,7 +744,7 @@ impl Project {
 
     fn led_knobs(&self, sequence: SequenceId) -> Vec<Reader> {
         let montage = self.montage(sequence).into_iter();
-        let clips = montage.flat_map(|montage| montage.clips());
+        let clips = montage.flat_map(|montage| montage.asking_clips());
         let led = clips.flat_map(|clip| {
             let by_knobs = clip
                 .leads()

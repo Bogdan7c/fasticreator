@@ -19,6 +19,7 @@ mod template;
 
 use super::repaint::Shade;
 use crate::model::inherit::Inherit;
+use crate::model::weight::weighs;
 pub use counter::{TextCounter, can_count, counted};
 pub use edit::{FontChange, PART_SIZE_LIMITS, TextEdit, TextEditError, TextRange};
 pub use parameter::TextParameter;
@@ -270,6 +271,13 @@ impl TextPresentation {
         self.keyframes = sample.keyframes.clone();
     }
 }
+
+weighs!(TextPresentation {
+    heap: [style, parts, keyframes, words],
+    lists: [],
+    plain: [kind],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests;

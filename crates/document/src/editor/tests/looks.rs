@@ -1,13 +1,16 @@
 //! Виды графики через команды: правка остаётся в своём виде, состав общий, копии выбирают вид снаружи.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::{
     editor::CompoundEdit,
     model::{
+        clip_style::StyleEdit,
         ids::CompoundId,
         keyframe::{KeyframeParameter, StyleParameter},
         outside::OutsideValue,
         project::{
-            Clip, ClipContent, LinkPolicy, LookEdit, OutsideEdit, OutsideListEdit, SequenceId,
+            Clip, ClipContent, ClipEdge, GapPolicy, LinkPolicy, LookEdit, OutsideEdit,
+            OutsideListEdit, Place, SequenceId,
         },
         shape::{Shape, ShapeEdit, ShapeKind, ShapeKnob},
         text::TextEdit,
@@ -21,12 +24,12 @@ const CREAM: KnobValue = KnobValue::Color([0.95, 0.94, 0.9, 1.0]);
 const NAVY: KnobValue = KnobValue::Color([0.05, 0.1, 0.3, 1.0]);
 
 /// Плашка с именем: графика на четыре секунды и её копия снаружи.
-struct Card {
-    controller: EditorController,
-    compound: CompoundId,
+pub(super) struct Card {
+    pub(super) controller: Viewer,
+    pub(super) compound: CompoundId,
     copy: ClipId,
-    plate: ClipId,
-    name: ClipId,
+    pub(super) plate: ClipId,
+    pub(super) name: ClipId,
 }
 
 impl Card {
@@ -39,9 +42,11 @@ impl Card {
         let track = project.add_track(TrackKind::Text, "");
         let name = ClipSpec::text("Name", "Anna", span);
         let name = project.add_clip(track, name).unwrap();
-        let folded = project.fold_into_compound(&[plate, name], LINKS).unwrap();
+        let folded = project
+            .fold_into_compound(&[plate, name], LINKS, &Knowledge::default())
+            .unwrap();
         Self {
-            controller: EditorController::new(project),
+            controller: Viewer::new(project),
             compound: folded.compound,
             copy: folded.clips[0],
             plate,
@@ -50,7 +55,7 @@ impl Card {
     }
 
     /// Та же графика, открытая изнутри, со вторым видом. Открыт он.
-    fn with_two_looks() -> (Self, Id) {
+    pub(super) fn with_two_looks() -> (Self, Id) {
         let mut card = Self::new();
         card.enter();
         let look = card.add_look();
@@ -58,7 +63,7 @@ impl Card {
         (card, look)
     }
 
-    fn enter(&mut self) {
+    pub(super) fn enter(&mut self) {
         let inside = SequenceId::Compound(self.compound);
         self.controller.enter_sequence(inside).unwrap();
     }
@@ -268,7 +273,7 @@ fn a_cut_is_made_in_every_look() {
     assert_eq!(base[1].0, seen[1].0, "у половины один номер во всех видах");
     card.controller.undo().unwrap();
     assert_eq!(halves(&card).len(), 1);
-    assert_eq!(card.controller.document().viewpoint().look, Some(light));
+    assert_eq!(card.controller.document().place().look, Some(light));
 }
 
 /// Новый клип появляется во всех видах, а спрятать его можно в одном.
@@ -398,7 +403,7 @@ fn a_drag_inside_a_look_is_one_undo() {
     card.controller.wear_look(None).unwrap();
     assert_eq!(card.plate_knob(ShapeKnob::Corners), 0.0.into());
     card.controller.undo().unwrap();
-    assert_eq!(card.controller.document().viewpoint().look, Some(light));
+    assert_eq!(card.controller.document().place().look, Some(light));
     assert_eq!(card.plate_knob(ShapeKnob::Corners), 0.0.into());
     card.controller.redo().unwrap();
     assert_eq!(card.plate_knob(ShapeKnob::Corners), 20.0.into());
@@ -477,4 +482,176 @@ fn a_clip_can_forget_everything_of_its_own() {
     });
     assert_eq!(card.plate_knob(ShapeKnob::FillColor), usual);
     assert_eq!(card.plate_knob(ShapeKnob::Corners), 0.0.into());
+}
+
+/// Плашка внутри другой графики, а у той второй вид: в нём плашка полупрозрачна.
+struct Nested {
+    card: Card,
+    inner: CompoundId,
+    outer: CompoundId,
+    light: Id,
+}
+
+impl Nested {
+    fn new() -> Self {
+        let mut card = Card::new();
+        let fold = CompoundEdit::Fold {
+            clips: vec![card.copy],
+            links: LINKS,
+            center: None,
+        };
+        let folded = apply_ok(&mut card.controller, EditorCommand::Compound(fold));
+        let DocumentChange::CompoundFolded { clips, .. } = folded else {
+            panic!("{folded:?}");
+        };
+        let document = card.controller.document();
+        let outer = document.clip(clips[0]).unwrap().compound().unwrap();
+        let mut nested = Self {
+            inner: card.compound,
+            card: Card {
+                compound: outer,
+                ..card
+            },
+            outer,
+            light: Id::new("nobody").unwrap(),
+        };
+        nested.card.enter();
+        nested.light = nested.card.add_look();
+        nested.go_to(Some(nested.light));
+        nested.fade(50.0);
+        nested
+    }
+
+    fn go_to(&mut self, look: Option<Id>) {
+        let sequence = SequenceId::Compound(self.outer);
+        let place = Place {
+            look,
+            ..Place::of(sequence)
+        };
+        self.card.controller.go_to(place).unwrap();
+    }
+
+    fn fade(&mut self, percent: f64) {
+        let command = EditorCommand::EditClipStyle {
+            clip: self.card.copy,
+            edits: vec![StyleEdit::Number(StyleParameter::Opacity, percent)],
+        };
+        apply_ok(&mut self.card.controller, command);
+    }
+
+    /// Правка внутри плашки, где бы ни стоял взгляд.
+    fn inside(&mut self, command: EditorCommand) {
+        let place = Place::of(SequenceId::Compound(self.inner));
+        let viewer = &mut self.card.controller;
+        viewer.editor_mut().apply(place, command).unwrap();
+        viewer.look_again();
+    }
+
+    /// Длина плашки во внешней графике, какой её показывает копия с видом `look`.
+    fn shown_length(&self, look: Option<Id>) -> Time {
+        let document = self.card.controller.confirmed_document();
+        let knob = Id::new("look").unwrap();
+        let chosen = look.map(|look| (knob, OutsideValue::Knob(KnobValue::Choice(look))));
+        let chosen: Vec<_> = chosen.into_iter().collect();
+        let stage = document.stage_of(self.outer).unwrap();
+        let shown = stage.dressed(&chosen, None);
+        shown.clip(self.card.copy).unwrap().duration()
+    }
+
+    /// Открытый заново проект тот же самый: ничто не ждёт следующей правки или чтения файла.
+    fn is_whole(&self) -> bool {
+        let document = self.card.controller.confirmed_document();
+        let file = crate::project_file::encode(document).unwrap();
+        crate::project_file::decode(&file).unwrap() == *document
+    }
+}
+
+/// Содержимое стало короче, и ключи за его концом ушли у копии одинаково во всех видах.
+#[test]
+fn a_look_loses_the_same_keys_as_the_base() {
+    let mut nested = Nested::new();
+    let turn = KeyframeParameter::Style(StyleParameter::Rotation);
+    nested.go_to(None);
+    for (at, value) in [(0.0, 0.0), (3.5, 70.0)] {
+        let command = EditorCommand::SetClipKeyframe {
+            clip: nested.card.copy,
+            parameter: turn,
+            at: seconds(at),
+            value: value.into(),
+        };
+        apply_ok(&mut nested.card.controller, command);
+    }
+    let copies = |nested: &Nested| {
+        let document = nested.card.controller.confirmed_document();
+        let base = document.clips_everywhere().chain(document.look_clips());
+        let own = base.filter(|clip| clip.id() == nested.card.copy);
+        let keys = |clip: &Clip| {
+            let keys = clip.keyframe_track(turn).unwrap().keys().into_iter();
+            keys.map(|key| (key.at, key.value)).collect::<Vec<_>>()
+        };
+        own.map(keys).collect::<Vec<_>>()
+    };
+    let before = copies(&nested);
+    for clip in [nested.card.name, nested.card.plate] {
+        nested.inside(cut_to(clip, 2.0));
+    }
+    let after = copies(&nested);
+    assert_eq!((after.len(), after[0] == after[1]), (2, true));
+    assert_ne!(after, before);
+}
+
+fn cut_to(clip: ClipId, length: f64) -> EditorCommand {
+    EditorCommand::TrimClip {
+        clip,
+        edge: ClipEdge::End,
+        at: seconds(length),
+    }
+}
+
+/// Титр внутри плашки стал длиннее, и плашка идёт дольше во всех видах внешней графики сразу, а не после следующей
+/// правки.
+#[test]
+fn a_look_follows_the_length_of_a_nested_graphic() {
+    let mut nested = Nested::new();
+    let light = nested.light;
+    assert_eq!(nested.shown_length(Some(light)), seconds(4.0));
+    for length in [10.0, 3.0] {
+        for clip in [nested.card.name, nested.card.plate] {
+            nested.inside(cut_to(clip, length));
+        }
+        for look in [None, Some(light)] {
+            assert_eq!(nested.shown_length(look), seconds(length), "{look:?}");
+        }
+        assert!(nested.is_whole());
+    }
+}
+
+/// Имя внутри плашки удалили: внешняя графика больше не предлагает его поменять, хотя во втором виде плашка своя.
+#[test]
+fn a_knob_leaves_every_look_with_its_source() {
+    for is_faded in [true, false] {
+        let mut nested = Nested::new();
+        if !is_faded {
+            nested.fade(100.0);
+        }
+        // Во втором виде имя другое. Без него и без прозрачности плашка станет такой же, как в первом.
+        let knob = nested.card.outside_knob("Anna");
+        nested
+            .card
+            .put(knob, OutsideValue::Words("Boris".to_owned()));
+        let offered = |nested: &Nested| {
+            let document = nested.card.controller.confirmed_document();
+            document.compound(nested.outer).unwrap().outside().len()
+        };
+        assert_eq!(offered(&nested), 1);
+        nested.inside(EditorCommand::DeleteClips {
+            clips: vec![nested.card.name],
+            gap: GapPolicy::Keep,
+            links: LINKS,
+        });
+        assert_eq!(offered(&nested), 0, "полупрозрачна: {is_faded}");
+        let document = nested.card.controller.confirmed_document();
+        assert_eq!(document.look_clips().count(), usize::from(is_faded));
+        assert!(nested.is_whole());
+    }
 }

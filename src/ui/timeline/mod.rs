@@ -146,6 +146,7 @@ impl DocumentGesture {
     }
 }
 
+use crate::model::knowledge::KnownProject;
 use egui::{Rect, Ui, Vec2};
 
 use crate::config::AppConfig;
@@ -157,6 +158,7 @@ use crate::model::time::{Time, TimeSpan};
 use crate::state::UiState;
 use crate::state::drag::DragKind;
 use crate::state::player::TransportAction;
+use crate::state::sequence::SequenceTrail;
 use crate::timeline::layout::{
     PanelHeights, PanelSections, TRACK_GUTTER_PX, TimelineFrame, TimelineLayout,
 };
@@ -173,8 +175,8 @@ pub fn show(
     state: &mut UiState,
     // Конфиг с высотами дорожек и цветами клипов.
     config: &AppConfig,
-    // Документ проекта: только чтение.
-    document: &Project,
+    // Документ проекта вместе с посчитанным о нём: только чтение.
+    document: &KnownProject<'_>,
     // Что панели сообщает приложение.
     inputs: TimelineInputs<'_>,
 ) -> Vec<TimelineAction> {
@@ -182,6 +184,7 @@ pub fn show(
         history,
         document_gesture,
         before_drag,
+        trail,
         options,
         visuals,
     } = inputs;
@@ -235,7 +238,7 @@ pub fn show(
         layout,
         PanelHeights {
             toolbar: config.layout.timeline_toolbar_height,
-            path: path_bar::height(state) + ends_height,
+            path: path_bar::height(trail) + ends_height,
             keyframes: keyframes::area_height(state, config),
         },
     );
@@ -288,7 +291,7 @@ pub fn show(
     let (path_area, ends_area) = sections
         .path
         .split_top_bottom_at_y(sections.path.bottom() - ends_height);
-    actions.extend(path_bar::show(ui, path_area, state, document, config));
+    actions.extend(path_bar::show(ui, path_area, trail, document, config));
     // Колесо мыши над телом: горизонтальная прокрутка и зум вокруг курсора.
     handle_wheel(ui, state, frame, project, clips_width);
     // Автопрокрутка: у краёв вида таймлайн сам везёт окно за курсором.
@@ -329,7 +332,7 @@ pub fn show(
         modes,
         visuals,
     ));
-    path_bar::paint_window(ui, frame, view, state, document, config);
+    path_bar::paint_window(ui, frame, view, trail, document, config);
     // Линейка рисуется поверх дорожек: она закреплена по вертикали и не уезжает с прокруткой.
     // Она же обслуживает маркеры: попадание по маркеру забирает клик себе.
     if let Some(range) = state.timeline.range.within(document.content_duration()) {
@@ -450,6 +453,8 @@ pub struct TimelineInputs<'a> {
     pub document_gesture: DocumentGesture,
     /// Документ без предпросмотра перетаскивания; вне жеста — тот же самый.
     pub before_drag: &'a Project,
+    /// Дорога к открытому монтажу.
+    pub trail: &'a SequenceTrail,
     /// Настройки рабочего пространства, которые панель показывает и меняет.
     pub options: TimelineOptions,
     /// Кадры и волны клипов.

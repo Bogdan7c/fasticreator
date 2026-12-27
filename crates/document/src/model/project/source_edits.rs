@@ -9,6 +9,7 @@ use super::{
 };
 use crate::model::clip_style::ClipStyle;
 use crate::model::ids::{ClipId, CompoundId, MediaId, TrackId};
+use crate::model::knowledge::Knowledge;
 use crate::model::time::{Time, TimeRange};
 use std::collections::HashMap;
 
@@ -72,6 +73,7 @@ impl Project {
         edit: SourceEdit,
         at: Time,
         links: LinkPolicy,
+        knowledge: &Knowledge,
     ) -> Result<InsertedMedia, ClipOpError> {
         let whole = self.whole_clip(material, Time::ZERO)?;
         let (kind, duration) = (whole.stream(), whole.timeline.duration());
@@ -107,14 +109,14 @@ impl Project {
         if self.main_track() != Some(home) {
             return self.connect_clip(spec);
         }
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         match edit {
             SourceEdit::Connect | SourceEdit::Append => return self.connect_clip(spec),
             SourceEdit::Insert => self.open_space(home, at, duration, links)?,
-            SourceEdit::Overwrite => self.clear_range(home, spec.timeline, links)?,
+            SourceEdit::Overwrite => self.clear_range(home, spec.timeline, links, knowledge)?,
         }
         let inserted = self.insert_media(spec, MediaPlace::Track(home))?;
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(inserted)
     }
 
@@ -214,6 +216,7 @@ impl Project {
         track: TrackId,
         range: TimeRange,
         links: LinkPolicy,
+        knowledge: &Knowledge,
     ) -> Result<(), ClipOpError> {
         self.cut_track_at(track, range.start(), links)?;
         self.cut_track_at(track, range.end(), links)?;
@@ -223,7 +226,7 @@ impl Project {
             .filter(|clip| range.contains(clip.start()))
             .map(Clip::id)
             .collect();
-        self.delete_clips(&covered, GapPolicy::Keep, links)?;
+        self.delete_clips(&covered, GapPolicy::Keep, links, knowledge)?;
         Ok(())
     }
 

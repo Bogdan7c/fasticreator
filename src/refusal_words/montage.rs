@@ -5,10 +5,13 @@ use crate::{
         error::ModelError,
         marker::MarkerOpError,
         media::MediaOpError,
-        project::{ClipOpError, CompoundOpError},
+        project::{ClipOpError, CompoundOpError, PlaceGone},
         text::TextEditError,
     },
 };
+
+/// Правке нужно место упавшего предмета, выправленный кадр или звук, а расчёт до них ещё не дошёл.
+const NOT_READY: &str = "This is still being calculated. Try again in a moment.";
 
 // Переводим причину отказа команды в короткий текст для служебной полосы.
 pub fn command_error_text(error: &CommandError) -> String {
@@ -21,6 +24,8 @@ pub fn command_error_text(error: &CommandError) -> String {
         // Команда источника отказала по доменной причине.
         CommandError::Compound(cause) => compound_error_text(*cause).to_string(),
         CommandError::Media(cause) => media_error_text(*cause).to_string(),
+        CommandError::PlaceGone(gone) => place_gone_text(*gone).to_owned(),
+        CommandError::NotReady(_) => NOT_READY.to_owned(),
         // Значение документа собрать не удалось: причина приходит от модели.
         CommandError::Model(cause) => model_error_text(*cause).to_string(),
         // Человек сделал одно действие; что внутри оно из частей, ему знать незачем.
@@ -32,7 +37,7 @@ pub fn command_error_text(error: &CommandError) -> String {
 //
 // Предпросмотр переноса показывает ту же причину, что и служебная полоса, поэтому второй словарь не
 // заводится.
-pub fn clip_error_text(error: ClipOpError) -> &'static str {
+pub const fn clip_error_text(error: ClipOpError) -> &'static str {
     // Не сливаем разные ошибки в общий ложный успех.
     match error {
         // Идентификатор дорожки устарел после изменения проекта.
@@ -145,6 +150,8 @@ pub fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::MaskTargetMismatch => "Only a clip with a picture can have a mask.",
         ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",
+        ClipOpError::EffectKnobNotFound { .. } => "This effect has no such control.",
+        ClipOpError::LutExpected => "That effect is not a color table.",
         ClipOpError::EffectPlacementNotFound { .. } => "The effect order target no longer exists.",
         ClipOpError::EffectFolderNotFound => "That folder no longer exists.",
         ClipOpError::TransitionNotFound { .. } => "That transition no longer exists.",
@@ -186,6 +193,15 @@ pub(super) fn marker_error_text(error: MarkerOpError) -> &'static str {
         MarkerOpError::NegativeTime => "The marker cannot stand before the beginning.",
         // Слишком длинное имя перестало бы читаться на линейке.
         MarkerOpError::NameTooLong => "The marker name is too long.",
+    }
+}
+
+/// Правили или открывали то, чего в проекте уже нет.
+pub const fn place_gone_text(gone: PlaceGone) -> &'static str {
+    match gone {
+        PlaceGone::Sequence(_) => compound_error_text(CompoundOpError::NotFound),
+        PlaceGone::Look(_) => clip_error_text(ClipOpError::LookNotFound),
+        PlaceGone::Format(_) => clip_error_text(ClipOpError::FormatNotFound),
     }
 }
 

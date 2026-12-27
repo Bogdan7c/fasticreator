@@ -39,16 +39,27 @@ impl Card {
         let mut card = Self::new();
         // Имя растёт вниз: его верх на месте.
         let hold = TextEdit::Hold(Some(PivotSpot::LEFT.at_top()));
-        card.project.edit_clip_text(card.lines[0], hold).unwrap();
-        let lined = card
-            .project
-            .line_up(&card.lines, LineUp::Column, Time::ZERO);
+        card.project
+            .edit_clip_text(card.lines[0], hold, &Knowledge::default())
+            .unwrap();
+        let lined = card.project.line_up(
+            &card.lines,
+            LineUp::Column,
+            Time::ZERO,
+            &Knowledge::default(),
+        );
         assert_eq!(lined, Ok(EditOutcome::Changed));
         card
     }
 
     fn area(&self, line: usize) -> LaidArea {
-        area_on_frame(&self.project, &[self.lines[line]], Time::ZERO).unwrap()
+        area_on_frame(
+            &self.project,
+            &[self.lines[line]],
+            Time::ZERO,
+            &Knowledge::default(),
+        )
+        .unwrap()
     }
 
     fn gap(&self, upper: usize) -> f32 {
@@ -57,7 +68,9 @@ impl Card {
 
     fn write(&mut self, line: usize, text: &str) {
         let edit = TextEdit::Write(text.to_owned());
-        self.project.edit_clip_text(self.lines[line], edit).unwrap();
+        self.project
+            .edit_clip_text(self.lines[line], edit, &Knowledge::default())
+            .unwrap();
     }
 }
 
@@ -93,11 +106,26 @@ fn a_plate_hugs_the_whole_column() {
     let track = card.project.add_track(TrackKind::Text, "Plate");
     let plate = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), span);
     let plate = card.project.add_clip(track, plate).unwrap();
-    let frames = frames_when_wrapped(&card.project, plate, &card.lines, Time::ZERO).unwrap();
+    let frames = frames_when_wrapped(
+        &card.project,
+        plate,
+        &card.lines,
+        Time::ZERO,
+        &Knowledge::default(),
+    )
+    .unwrap();
     card.project
-        .wrap_titles(plate, &card.lines, frames, Time::ZERO)
+        .wrap_titles(
+            plate,
+            &card.lines,
+            frames,
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
-    let area = |card: &Card| area_on_frame(&card.project, &[plate], Time::ZERO).unwrap();
+    let area = |card: &Card| {
+        area_on_frame(&card.project, &[plate], Time::ZERO, &Knowledge::default()).unwrap()
+    };
     let bottom = |area: LaidArea| area.center.y + area.size.y / 2.0;
     let before = (bottom(area(&card)), bottom(card.area(2)));
     card.write(0, "Anna\nPetrovskaya");
@@ -113,7 +141,7 @@ fn a_released_line_stays_where_it_was_seen() {
     let mut card = Card::column();
     let before = card.area(1);
     card.project
-        .set_clip_beside(card.lines[1], None, Time::ZERO)
+        .set_clip_beside(card.lines[1], None, Time::ZERO, &Knowledge::default())
         .unwrap();
     assert!((card.area(1).center.y - before.center.y).abs() < 0.01);
     card.write(0, "Anna\nPetrovskaya");
@@ -130,7 +158,9 @@ fn nobody_stands_behind_the_one_who_stands_behind_them() {
         side: Side::Below,
         gap: 0.0,
     };
-    let refused = card.project.set_clip_beside(name, Some(beside), Time::ZERO);
+    let refused =
+        card.project
+            .set_clip_beside(name, Some(beside), Time::ZERO, &Knowledge::default());
     assert_eq!(refused, Err(ClipOpError::ParentRejected));
 }
 
@@ -151,7 +181,11 @@ fn copies_and_deletions_keep_the_line_sound() {
     assert!(behind.flatten().all(|piece| copies.contains(&piece)));
     let folded = card
         .project
-        .fold_into_compound(&card.lines, LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &card.lines,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     let content = card
         .project
@@ -160,9 +194,14 @@ fn copies_and_deletions_keep_the_line_sound() {
     assert_eq!(beside(&content, card.lines[1]), Some(vec![card.lines[0]]));
     let mut content = content;
     content
-        .delete_clips(&[card.lines[0]], GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+        .delete_clips(
+            &[card.lines[0]],
+            GapPolicy::Keep,
+            LinkPolicy::IgnoreLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
-    content.tie_together();
+    content.tie_together(&Knowledge::default());
     assert_eq!(beside(&content, card.lines[1]), None);
 }
 
@@ -172,15 +211,20 @@ fn copies_and_deletions_keep_the_line_sound() {
 fn a_dragged_line_changes_its_gap() {
     let mut card = Card::column();
     let (gap, id) = (card.gap(0), card.lines[1]);
-    let sights = card.project.sights_of(id);
+    let sights = card.project.sights_of(id, &Knowledge::default());
     let clip = card.project.clip(id).unwrap();
     let mut wanted = clip.shown_style_at(Time::ZERO, &sights);
     wanted.pos_x += 50.0;
     wanted.pos_y += 30.0;
     let own = clip.knobs_for_shown(&wanted, Time::ZERO, &sights);
-    card.project.set_clip_style(id, own).unwrap();
+    card.project
+        .set_clip_style(id, own, &Knowledge::default())
+        .unwrap();
     let clip = card.project.clip(id).unwrap();
-    let shown = clip.shown_style_at(Time::ZERO, &card.project.sights_of(id));
+    let shown = clip.shown_style_at(
+        Time::ZERO,
+        &card.project.sights_of(id, &Knowledge::default()),
+    );
     assert!((shown.pos_x - wanted.pos_x).abs() < 0.01);
     assert!((shown.pos_y - wanted.pos_y).abs() < 0.01);
     card.write(0, "Anna\nPetrovskaya");
@@ -194,7 +238,9 @@ fn a_scaled_line_keeps_its_gap() {
     let gap = card.gap(0);
     let mut style = card.project.clip(card.lines[1]).unwrap().style().clone();
     crate::model::keyframe::StyleParameter::Scale.write(&mut style, 200.0);
-    card.project.set_clip_style(card.lines[1], style).unwrap();
+    card.project
+        .set_clip_style(card.lines[1], style, &Knowledge::default())
+        .unwrap();
     assert!((card.gap(0) - gap).abs() < 0.01);
 }
 
@@ -207,9 +253,14 @@ fn a_line_closes_over_a_deleted_one() {
     let delete = |card: &mut Card, line: usize| {
         let clips = [card.lines[line]];
         card.project
-            .delete_clips(&clips, GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+            .delete_clips(
+                &clips,
+                GapPolicy::Keep,
+                LinkPolicy::IgnoreLinks,
+                &Knowledge::default(),
+            )
             .unwrap();
-        card.project.tie_together();
+        card.project.tie_together(&Knowledge::default());
     };
     delete(&mut card, 1);
     let now = Side::Below.gap_between(&card.area(0), &card.area(2));
@@ -228,9 +279,16 @@ impl Card {
         let plate = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), span);
         let plate = self.project.add_clip(track, plate).unwrap();
         let titles: Vec<_> = lines.iter().map(|line| self.lines[*line]).collect();
-        let frames = frames_when_wrapped(&self.project, plate, &titles, Time::ZERO).unwrap();
+        let frames = frames_when_wrapped(
+            &self.project,
+            plate,
+            &titles,
+            Time::ZERO,
+            &Knowledge::default(),
+        )
+        .unwrap();
         self.project
-            .wrap_titles(plate, &titles, frames, Time::ZERO)
+            .wrap_titles(plate, &titles, frames, Time::ZERO, &Knowledge::default())
             .unwrap();
         plate
     }
@@ -239,7 +297,9 @@ impl Card {
         let mut style = self.project.clip(clip).unwrap().style().clone();
         style.pos_x += by.0;
         style.pos_y += by.1;
-        self.project.set_clip_style(clip, style).unwrap();
+        self.project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
     }
 }
 
@@ -279,12 +339,18 @@ fn plates_stand_in_a_line_with_what_they_carry() {
     let mut card = Card::new();
     let (first, second) = (card.plate(&[0]), card.plate(&[2]));
     assert_eq!(
-        card.project
-            .line_up(&[first, second], LineUp::Column, Time::ZERO),
+        card.project.line_up(
+            &[first, second],
+            LineUp::Column,
+            Time::ZERO,
+            &Knowledge::default()
+        ),
         Ok(EditOutcome::Changed)
     );
     let plates = |card: &Card| {
-        [first, second].map(|id| area_on_frame(&card.project, &[id], Time::ZERO).unwrap())
+        [first, second].map(|id| {
+            area_on_frame(&card.project, &[id], Time::ZERO, &Knowledge::default()).unwrap()
+        })
     };
     let gap = |card: &Card| {
         let [upper, lower] = plates(card);
@@ -325,9 +391,10 @@ fn a_plate_that_catches_a_stranger_is_not_lined_up() {
     };
     let _ = card
         .project
-        .set_clip_beside(catcher, Some(beside), Time::ZERO);
+        .set_clip_beside(catcher, Some(beside), Time::ZERO, &Knowledge::default());
     let inside = |card: &Card| {
-        let plate = area_on_frame(&card.project, &[catcher], Time::ZERO).unwrap();
+        let plate =
+            area_on_frame(&card.project, &[catcher], Time::ZERO, &Knowledge::default()).unwrap();
         plate.center.minus(card.area(2).center).length()
     };
     assert!(inside(&card) < 1.0);

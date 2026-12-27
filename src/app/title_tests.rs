@@ -270,6 +270,8 @@ fn an_absent_font_does_not_hide_absent_files() {
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
         document,
+        identity: None,
+        view: Default::default(),
         written_at: None,
         unresolved: vec![MediaId::from_value(7)],
     }]);
@@ -412,7 +414,13 @@ fn a_long_title_can_shrink_instead_of_wrapping() {
 fn a_left_aligned_title_grows_to_the_right() {
     let (mut window, clip) = window("Anna");
     let side = |window: &Window, across: f32| {
-        let area = area_on_frame(window.state().document(), &[clip], Time::ZERO).unwrap();
+        let area = area_on_frame(
+            window.state().document(),
+            &[clip],
+            Time::ZERO,
+            window.state().controller.knowledge(),
+        )
+        .unwrap();
         area.center.x + area.size.x * across
     };
     let mut turned = ClipStyle::default();

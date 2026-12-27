@@ -6,7 +6,8 @@
 import json
 import sys
 
-FIELDS = ["open", "clone", "encode", "plan", "command", "undo", "drag", "frame_cpu", "frame", "seek"]
+FIELDS = ["open", "clone", "encode", "plan", "command", "touched", "undo", "drag", "drag_format", "drag_look",
+          "frame_cpu", "frame", "seek"]
 WHOLE = ["first_ms", "rss_mb", "gpu_mb"]
 
 
@@ -19,8 +20,10 @@ def read(names):
                 run = json.loads(line)
                 values = scenes.setdefault(run["scene"], {})
                 for field in FIELDS:
-                    for part in ("p50", "p95", "p99"):
-                        values.setdefault(f"{field}.{part}", []).append(run[field][part])
+                    # Старая сборка новых чисел не знает.
+                    for part, value in run.get(field, {}).items():
+                        if part in ("p50", "p95", "p99"):
+                            values.setdefault(f"{field}.{part}", []).append(value)
                 for field in WHOLE:
                     values.setdefault(field, []).append(run[field])
     return scenes

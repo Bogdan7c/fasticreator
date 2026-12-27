@@ -17,6 +17,9 @@
 
 // Подмодуль действий интерфейса: единый маршрут кнопки, shortcut и меню.
 mod action;
+mod applying;
+// На каких ответах расчётов стоит правка.
+mod basis;
 // Подмодуль типизированных команд монтажа.
 mod command;
 mod compounds;
@@ -27,6 +30,7 @@ mod controller;
 mod error;
 // Подмодуль жеста пользователя: начало, подтверждение и отмена редактирования.
 mod gesture;
+mod ground;
 // Подмодуль истории правок: снимки состояний, Undo/Redo и граница памяти.
 /// Правка цвета прямо на кадре.
 pub mod color_grip;
@@ -49,6 +53,9 @@ pub mod transition_edit;
 pub mod volume_edit;
 // Подмодуль описания изменения документа и ревизии.
 mod outcome;
+mod property_edits;
+mod publish;
+mod rehearsal;
 // Подмодуль контрольной точки сохранения и признака несохранённых правок.
 mod savepoint;
 // Подмодуль тестов контроллера: собирается только для cargo test.
@@ -59,7 +66,7 @@ mod tests;
 pub use action::EditorAction;
 // Отдаём наружу команды и причины отказа команд.
 pub use command::EditorCommand;
-pub use compounds::{CompoundEdit, EnterError};
+pub use compounds::CompoundEdit;
 pub use copies_edit::CopiesEdit;
 pub use family::FamilyEdit;
 pub use particles_edit::ParticlesEdit;
@@ -70,10 +77,13 @@ pub use error::CommandError;
 // Отдаём наружу итоги жеста и причину отказа его начала.
 pub use gesture::{GestureError, GestureOutcome};
 // Отдаём наружу историю правок: итоги Undo/Redo и причину отказа.
-pub use history::{HistoryError, HistoryOutcome};
+pub use history::{HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
 // Отдаём наружу описание изменения и ревизию документа.
 pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.
-pub use savepoint::{DocumentOrigin, SaveState, SaveTicket};
+pub use savepoint::{DocumentOrigin, SaveBegin, SaveState, SaveTarget, SaveTicket};
 // Отдаём наружу владельца документа.
-pub use controller::{EditorController, apply_to};
+pub use basis::{Basis, apply_to};
+pub use controller::EditorController;
+pub use publish::{Edited, Prepared};
+pub use rehearsal::Rehearsal;

@@ -1,6 +1,7 @@
 //! Строки таблицы, которые попадут на диаграмму.
 use super::{ChartKind, ChartOrder, ChartSpec, MOST_PARTS};
 use crate::model::table::Table;
+use crate::model::weight::weighs;
 use sheets::Reading;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,3 +94,10 @@ pub fn usual_columns(table: &Table) -> (String, String) {
     let name_of = |column: usize| sheet.columns().get(column).cloned().unwrap_or_default();
     (name_of(names), name_of(values))
 }
+
+weighs!(ChartRow {
+    heap: [name],
+    lists: [],
+    plain: [value],
+    shared: [],
+});

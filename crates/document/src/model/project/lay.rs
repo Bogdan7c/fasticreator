@@ -4,8 +4,8 @@
 //! Поэтому уложенное дальше правят как всегда.
 use super::{Clip, ClipOpError, EditOutcome, Follower, Project};
 use crate::model::{
-    clip_style::ClipStyle, ids::ClipId, keyframe::StyleParameter, mask::MaskVector, time::Time,
-    tracking::Outline,
+    clip_style::ClipStyle, ids::ClipId, keyframe::StyleParameter, knowledge::Knowledge,
+    mask::MaskVector, time::Time, tracking::Outline,
 };
 
 /// Какую часть поверхности занимает то, что положили внутрь: поля видны, но невелики.
@@ -81,8 +81,9 @@ impl Project {
         laying: Laying,
         area: LaidArea,
         at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
         let place = known
             .carry_at(at, &sights)
@@ -116,6 +117,7 @@ impl Project {
         follower: Follower,
         area: LaidArea,
         at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let Follower::Clip(clip) = follower else {
             // У ручек маски перспективы нет.
@@ -125,7 +127,7 @@ impl Project {
         if let Some(follow) = &mut target.follow {
             follow.surface = true;
         }
-        self.lay_clip(clip, Laying::Inside, area, at)
+        self.lay_clip(clip, Laying::Inside, area, at, knowledge)
     }
 }
 

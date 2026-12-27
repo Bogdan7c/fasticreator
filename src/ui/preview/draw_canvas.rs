@@ -9,13 +9,14 @@ use super::{
     line_canvas::even_turn,
     pen_draft::{self, PenStage},
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
     library::LibraryTab,
     model::{
         mask::MaskVector,
-        project::{LaidArea, Project},
+        project::LaidArea,
         shape::{Shape, ShapeBuild, ShapeKind},
     },
     state::{
@@ -42,7 +43,7 @@ pub(super) fn show(
     placement: &CanvasPlacement,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
     if !is_offered(state) {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     media::MediaKind,
     project::{ClipEdge, ClipSpec, GapPolicy, LinkPolicy, TrackKind},
@@ -55,18 +56,14 @@ fn refusals_leave_the_project_alone() {
 #[test]
 fn forces_run_out_and_their_numbers_come_back() {
     let (mut project, snow, _) = scene();
-    for _ in 0..MOST_FORCES {
-        project
-            .add_particle_force(snow, ForcePush::Attract, HERE)
-            .unwrap();
-    }
+    let add = |project: &mut Project| project.add_particle_force(snow, ForcePush::Attract, HERE);
+    let forces: Vec<_> = (0..MOST_FORCES).map(|_| add(&mut project)).collect();
     let extra = project.add_particle_force(snow, ForcePush::Attract, HERE);
     assert_eq!(extra, Err(ClipOpError::TooManyForces));
-    let first = ForceNumber::new(1).unwrap();
+    let first = forces[0].unwrap();
     project.remove_particle_force(snow, first).unwrap();
-    project
-        .add_particle_force(snow, ForcePush::Attract, HERE)
-        .unwrap();
+    let again = add(&mut project).unwrap();
+    assert!(!forces.contains(&Ok(again)), "номер убранной силы ничей");
 }
 
 /// Источник и картинка — это ссылки: удалённый клип из них уходит, а половины разрезанного остаются обе.
@@ -86,7 +83,12 @@ fn links_follow_the_life_of_a_clip() {
     };
     assert_eq!(pieces(&project), [star, half]);
     project
-        .delete_clips(&[star], GapPolicy::Keep, LinkPolicy::PreserveLinks)
+        .delete_clips(
+            &[star],
+            GapPolicy::Keep,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     // Команда редактора зовёт это после каждой правки.
     project.drop_lost_parents();
@@ -138,7 +140,7 @@ fn what_catches_the_snow_also_hides_it() {
 
     // Удалённый предмет из списков уходит, на себя и на другие частицы сесть нельзя.
     set(&mut project, lands, Some(star));
-    project.delete_clip(star).unwrap();
+    project.delete_clip(star, &Knowledge::default()).unwrap();
     project.drop_lost_parents();
     assert_eq!(met(&project), [vec![], vec![]]);
     let refused = project.set_particle_meeting(snow, lands, Some(snow));

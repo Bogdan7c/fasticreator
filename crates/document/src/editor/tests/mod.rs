@@ -2,6 +2,7 @@
 //! Тесты проверяют поведение команд документа, а не внутреннее устройство контроллера.
 
 use super::*;
+use crate::test_support::Viewer;
 // Импортируем стиль клипа: правка свойств идёт готовым значением.
 use crate::model::clip_style::ClipStyle;
 use crate::model::lut::LutSettings;
@@ -16,15 +17,23 @@ use crate::model::project::{
     ClipContent, ClipEdge, ClipOpError, ClipSpec, Project, Speed, TrackKind, TrackState,
 };
 // Импортируем настройки проекта для проверки команды настроек.
-use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
+use crate::model::settings::{FrameRate, FrameSize, ProjectSettings, SettingsEdit};
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
 // Подмодуль тестов истории правок и жестов: шаг 04.
 mod compounds;
 mod formats;
+mod heavy;
 mod history;
+mod look_numbers;
 mod looks;
+mod numbers;
+mod places;
+mod property_edits;
+mod sharing;
+mod touched;
+mod touched_inside;
 
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {
@@ -41,7 +50,7 @@ fn range(start: f64, end: f64) -> TimeRange {
 // Документ теста: три дорожки со своими клипами и контроллер над ними.
 struct TestDocument {
     // Владелец документа, которым проверяются команды.
-    controller: EditorController,
+    controller: Viewer,
     // Видеодорожка с клипом.
     video_track: TrackId,
     // Аудиодорожка с клипом.
@@ -111,7 +120,7 @@ fn test_document() -> TestDocument {
     // Возвращаем контроллер и идентификаторы объектов, которыми адресуются команды.
     TestDocument {
         // Владелец документа над собранным проектом.
-        controller: EditorController::new(project),
+        controller: Viewer::new(project),
         // Видеодорожка теста.
         video_track,
         // Аудиодорожка теста.
@@ -128,7 +137,7 @@ fn test_document() -> TestDocument {
 }
 
 // Применяем команду, которая обязана пройти, и возвращаем описание изменения.
-fn apply_ok(controller: &mut EditorController, command: EditorCommand) -> DocumentChange {
+fn apply_ok(controller: &mut Viewer, command: EditorCommand) -> DocumentChange {
     // Отказ означает ошибку теста: подготовка состояния обязана быть успешной.
     controller
         .apply(command)
@@ -138,7 +147,7 @@ fn apply_ok(controller: &mut EditorController, command: EditorCommand) -> Docume
 }
 
 // Готовим стиль клипа с изменённой прозрачностью.
-fn edited_style(document: &EditorController, clip: ClipId) -> ClipStyle {
+fn edited_style(document: &Viewer, clip: ClipId) -> ClipStyle {
     // Читаем текущий стиль выбранного клипа.
     let mut style = document
         .document()
@@ -401,8 +410,10 @@ fn repeated_value_does_not_change_document() {
     // Записываем те же настройки проекта.
     let settings_outcome = test
         .controller
-        .apply(EditorCommand::SetProjectSettings {
-            settings: ProjectSettings::default(),
+        .apply(EditorCommand::EditProjectSettings {
+            edits: vec![SettingsEdit::FrameRate(
+                ProjectSettings::default().frame_rate(),
+            )],
         })
         .expect("те же настройки не являются ошибкой");
     // Настройки не изменили документ.
@@ -605,7 +616,7 @@ fn move_to_the_same_place_is_noop() {
 }
 
 // Читаем время маркера из документа по его идентификатору.
-fn marker_time(controller: &EditorController, marker_id: MarkerId) -> Time {
+fn marker_time(controller: &Viewer, marker_id: MarkerId) -> Time {
     // Ищем маркер среди маркеров документа.
     controller
         .document()
@@ -633,7 +644,9 @@ fn project_settings_command_changes_document() {
     // Применяем команду замены настроек.
     let outcome = test
         .controller
-        .apply(EditorCommand::SetProjectSettings { settings: vertical })
+        .apply(EditorCommand::EditProjectSettings {
+            edits: vertical.edits_since(ProjectSettings::default()),
+        })
         .expect("замена настроек проекта должна пройти");
     // Описание изменения говорит о смене настроек.
     assert_eq!(outcome.change(), &DocumentChange::SettingsChanged);

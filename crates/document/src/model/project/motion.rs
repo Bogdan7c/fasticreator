@@ -31,7 +31,7 @@ pub struct SpeedStretch {
 }
 
 impl Clip {
-    pub const fn motion(&self) -> ClipMotion {
+    pub fn motion(&self) -> ClipMotion {
         self.motion
     }
 
@@ -238,16 +238,16 @@ impl Project {
             .with_fresh_ids(&mut self.ids)
             .middle_from(local);
 
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         self.open_space(track, at, duration, links)?;
         let id = frozen.id;
         let track = self
-            .tracks
+            .tracks_mut()
             .iter_mut()
             .find(|existing| existing.id == track)
             .ok_or(ClipOpError::TrackNotFound)?;
         track.insert_clip(frozen);
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         Ok(id)
     }
 }

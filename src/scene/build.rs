@@ -19,7 +19,7 @@ use crate::{
         mask::MaskVector,
         matte::{Matte, MatteReading},
         project::{
-            Clip, ClipSpec, DrawnBox, Follower, LinkPolicy, Material, MotionEdit, Project,
+            Clip, ClipSpec, DrawnBox, Follower, LinkPolicy, Material, MotionEdit, Place, Project,
             TrackFor, TrackingEdit,
         },
         settings::{FrameRate, FrameSize, ProjectSettings},
@@ -283,7 +283,12 @@ impl Builder {
             Some(TextAlignment::Right) => 0.5,
             Some(TextAlignment::Center) | None => return Ok(look),
         };
-        let area = engine::untouched_area(self.document(), title, title.start());
+        let area = engine::untouched_area(
+            self.document(),
+            title,
+            title.start(),
+            self.controller.knowledge(),
+        );
         // У пустого титра букв нет, и держать его не за что.
         let edge = area.map(|area| MaskVector::new(area.center.x + side * area.size.x, 0.0));
         Ok(Look {
@@ -368,7 +373,7 @@ impl Builder {
             .map(Clip::start)
             .max()
             .ok_or("there is nothing to gather")?;
-        let area = engine::area_on_frame(self.document(), &clips, at);
+        let area = engine::area_on_frame(self.document(), &clips, at, self.controller.knowledge());
         let middle = area.map(|area| area.center);
         let change = match into {
             Gathering::Graphic => self.apply(EditorCommand::Compound(CompoundEdit::Fold {
@@ -487,7 +492,13 @@ impl Builder {
             .map(|title| self.clip_id(*title))
             .collect::<Result<_, _>>()?;
         let at = self.clip(plate)?.start();
-        let frames = frames_when_wrapped(self.document(), plate, &titles, at);
+        let frames = frames_when_wrapped(
+            self.document(),
+            plate,
+            &titles,
+            at,
+            self.controller.knowledge(),
+        );
         let frames = frames.ok_or("only a rectangle, an ellipse or a callout can fit a title")?;
         let edit = FamilyEdit::Wrap {
             plate,
@@ -532,7 +543,8 @@ impl Builder {
             size: MaskVector::new(width, height),
         };
         let document = self.document();
-        let place = document.track_place(TrackFor::Clip(clip), at, drawn);
+        let place =
+            document.track_place(TrackFor::Clip(clip), at, drawn, self.controller.knowledge());
         let place = place.ok_or("there is no video under this box at this moment")?;
         let source = document.media_source(place.source);
         let file = source
@@ -577,7 +589,12 @@ impl Builder {
             StepEnd::Finish => LineEnd::Finish,
         });
         let follower = end.map_or(Follower::Clip(clip), |end| Follower::LineEnd { clip, end });
-        let follow = self.document().follow_from_here(follower, object, seen_at);
+        let follow = self.document().follow_from_here(
+            follower,
+            object,
+            seen_at,
+            self.controller.knowledge(),
+        );
         let follow = Some(follow.ok_or("the object is not on screen at this moment")?);
         let edit = match end {
             Some(end) => TrackingEdit::HoldEnd {
@@ -628,7 +645,7 @@ impl Builder {
     }
 
     fn apply(&mut self, command: EditorCommand) -> Result<DocumentChange, Refusal> {
-        let outcome = self.controller.apply(command);
+        let outcome = self.controller.apply(Place::MAIN, command);
         let outcome = outcome.map_err(|error| command_error_text(&error))?;
         Ok(outcome.change().clone())
     }

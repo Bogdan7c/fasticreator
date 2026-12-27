@@ -19,16 +19,15 @@ pub(super) struct Inside {
 }
 
 impl Inside {
-    /// `whole` — монтаж вместе с деталями, уже с телами. `everyone` — все участники мира: поправили одного, и падение
-    /// остальных стало другим.
+    /// `whole` — монтаж вместе с деталями, `around` — его окружение, уже с телами. `everyone` — все участники мира:
+    /// поправили одного, и падение остальных стало другим.
     pub(super) fn of(
         joined: Joined,
         whole: &Surrounded,
         everyone: &[PlaybackClip],
         around: &Surroundings,
     ) -> Self {
-        let mut inside = Surroundings::with_worlds(around.worlds.clone());
-        inside.bodies = around.bodies.clone();
+        let inside = around.of_company();
         let tracks = joined.tracks.iter().enumerate().map(|(height, track)| {
             let (project, neighbours) = (whole.project(), whole.tracks());
             PlaybackTrack::snapshot(project, track, height, neighbours, &inside, &[])

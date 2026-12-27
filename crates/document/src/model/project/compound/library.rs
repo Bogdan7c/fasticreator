@@ -67,10 +67,7 @@ impl Project {
         for sequence in self.sequences_showing(id) {
             self.in_sequence(sequence, |project| {
                 project
-                    .tracks
-                    .iter_mut()
-                    .flat_map(|track| &mut track.clips)
-                    .filter(|clip| clip.compound() == Some(id))
+                    .clips_where(|clip| clip.compound() == Some(id))
                     .for_each(|clip| name.clone_into(&mut clip.name));
             })?;
         }

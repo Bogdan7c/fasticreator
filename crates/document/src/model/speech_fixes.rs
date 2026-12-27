@@ -7,6 +7,7 @@ use super::{
     text::{shared_by_letters, words_of},
     time::Time,
 };
+use crate::model::weight::{Weight, weighs};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 /// Отрезок файла и его верный текст.
@@ -57,11 +58,27 @@ impl SpeechFix {
     }
 }
 
+weighs!(SpeechFix {
+    heap: [text],
+    lists: [],
+    plain: [start, end],
+    shared: [],
+});
+
 /// Все исправления проекта. Копия дешёвая: история правок хранит документ целиком.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpeechFixes(Arc<BTreeMap<MediaId, Vec<SpeechFix>>>);
 
 impl SpeechFixes {
+    /// Байты исправлений, которых у `other` нет.
+    pub(crate) fn weight_apart(&self, other: &Self) -> usize {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            0
+        } else {
+            self.0.heap()
+        }
+    }
+
     /// Исправления файла по порядку, без наложений.
     pub fn of(&self, media: MediaId) -> &[SpeechFix] {
         self.0.get(&media).map_or(&[], Vec::as_slice)

@@ -3,6 +3,7 @@ use super::*;
 use crate::model::{
     clip_style::ClipStyle,
     ids::{ClipId, TrackId},
+    knowledge::Knowledge,
     media::{MediaKind, MediaSourceSpec, MediaStreams},
     project::{ClipSpec, Project, Speed, TrackKind, TrackingEdit, TrackingOutcome},
     settings::FrameSize,
@@ -21,6 +22,8 @@ pub fn seconds(value: f64) -> Time {
 
 pub struct Scene {
     pub project: Project,
+    /// Что о сцене посчитано. Сначала — ничего.
+    pub knowledge: Knowledge,
     pub media: MediaId,
     pub video: TrackId,
     /// Ролик: первые десять секунд файла.
@@ -90,6 +93,7 @@ pub fn object_spec(source: MediaId) -> ObjectSpec {
 impl Scene {
     pub fn new() -> Self {
         let mut project = Project::new(Default::default());
+        let knowledge = Knowledge::default();
         let frame = FrameSize::new(WIDTH as u32, 1080).unwrap();
         project.set_settings(project.settings().with_frame_size(frame));
         let spec = MediaSourceSpec::new(
@@ -108,18 +112,22 @@ impl Scene {
         let clip = project.add_clip(video, clip).unwrap();
         let title = ClipSpec::text("title", "Hello", range);
         let title = project.add_clip(titles, title).unwrap();
-        let added = project.edit_tracking(TrackingEdit::Add {
-            object: Box::new(object_spec(media)),
-            attach: None,
-            at: Time::ZERO,
-            lay: None,
-            when_hidden: crate::model::tracking::WhenHidden::default(),
-        });
+        let added = project.edit_tracking(
+            TrackingEdit::Add {
+                object: Box::new(object_spec(media)),
+                attach: None,
+                at: Time::ZERO,
+                lay: None,
+                when_hidden: crate::model::tracking::WhenHidden::default(),
+            },
+            &knowledge,
+        );
         let Ok(TrackingOutcome::Added(object)) = added else {
             panic!("{added:?}");
         };
         Self {
             project,
+            knowledge,
             media,
             video,
             clip,
@@ -140,7 +148,7 @@ impl Scene {
             path: MotionPath::new(points).unwrap(),
             checked: None,
         };
-        scene.project.edit_tracking(mend).unwrap();
+        scene.project.edit_tracking(mend, &scene.knowledge).unwrap();
         scene
     }
 
@@ -149,7 +157,9 @@ impl Scene {
         use crate::model::project::Follower;
         let follower = Follower::Clip(self.title);
         let at = seconds(at);
-        let follow = self.project.follow_from_here(follower, self.object, at);
+        let follow = self
+            .project
+            .follow_from_here(follower, self.object, at, &self.knowledge);
         let mut follow = follow.unwrap();
         follow.smoothing = 0.0;
         change(&mut follow);
@@ -158,7 +168,7 @@ impl Scene {
             follow: Some(follow),
             seen_at: at,
         };
-        self.project.edit_tracking(edit).unwrap();
+        self.project.edit_tracking(edit, &self.knowledge).unwrap();
     }
 
     /// Стрелка поверх ролика, от левой части кадра к его середине.
@@ -180,7 +190,9 @@ impl Scene {
         use crate::model::project::Follower;
         let at = seconds(at);
         let follower = Follower::LineEnd { clip, end };
-        let follow = self.project.follow_from_here(follower, self.object, at);
+        let follow = self
+            .project
+            .follow_from_here(follower, self.object, at, &self.knowledge);
         let follow = Follow {
             smoothing: 0.0,
             ..follow.unwrap()
@@ -191,12 +203,12 @@ impl Scene {
             follow: Some(follow),
             seen_at: at,
         };
-        self.project.edit_tracking(edit).unwrap();
+        self.project.edit_tracking(edit, &self.knowledge).unwrap();
     }
 
     /// Где конец линии стоит в кадре.
     pub fn end_at(&self, clip: ClipId, end: LineEnd, at: f64) -> MaskVector {
-        let sights = self.project.sights_of(clip);
+        let sights = self.project.sights_of(clip, &self.knowledge);
         let clip = self.project.clip(clip).unwrap();
         let at = seconds(at);
         let own = clip.shape().unwrap().end_at(end, clip.local_time(at));
@@ -207,7 +219,7 @@ impl Scene {
 
     /// Вид титра на экране.
     pub fn title_at(&self, at: f64) -> crate::model::clip_style::ClipStyle {
-        let sights = self.project.sights_of(self.title);
+        let sights = self.project.sights_of(self.title, &self.knowledge);
         let title = self.project.clip(self.title).unwrap();
         title.shown_style_at(seconds(at), &sights)
     }

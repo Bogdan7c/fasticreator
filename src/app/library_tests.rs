@@ -16,7 +16,7 @@ use crate::test_support::DirectEdits;
 // Импортируем конфиг: цвета карточек и подписи берутся из него.
 use crate::config::AppConfig;
 // Импортируем команду и действие монтажа: проверки идут тем же маршрутом, что панель.
-use crate::editor::{EditorAction, EditorCommand};
+use crate::editor::{CompoundEdit, EditorAction, EditorCommand};
 // Импортируем библиотеку: адрес карточки и состояние карточки.
 use crate::library::{CardKey, CardState, resolve_card};
 // Импортируем намерения панели библиотеки: проверки идут тем же маршрутом, что кнопка.
@@ -29,7 +29,7 @@ use crate::media::{MediaService, MockMediaProvider, MockScenario};
 use crate::model::media::{MediaKind, MediaRemovalPolicy};
 use crate::model::project::Seating;
 // Импортируем типы документа: документы тестов собираются настоящими командами.
-use crate::model::project::{ClipSpec, Speed, TrackKind};
+use crate::model::project::{ClipSpec, LinkPolicy, SequenceId, Speed, TrackKind};
 use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 // Импортируем поток работы с файлом и выбор файла: диалог подменяется в тесте.
@@ -849,6 +849,39 @@ fn a_located_file_replaces_the_missing_one_after_analysis() {
     assert_eq!(path(&app), before, "звук не заменяет видео");
     let notice = app.state.last_notice.clone().unwrap();
     assert!(notice.contains("voice.wav cannot replace"), "{notice}");
+}
+
+/// Файл для частиц ещё разбирают, а человек уже зашёл в графику. Картинка встаёт частицам в главном монтаже, и выделенное в
+/// графике остаётся выделенным.
+#[test]
+fn a_late_picture_finds_its_particles_in_another_montage() {
+    let mut app = app_with_media_files(Project::new(Default::default()), &["/pictures/leaf.mp4"]);
+    let context = Context::default();
+    let span = TimeRange::new(Time::ZERO, Time::from_ticks(35_280_000)).unwrap();
+    let title = ClipSpec::text("Name", "Anna", span);
+    app.apply_command(EditorCommand::ConnectClip { spec: title });
+    let title = app.state.selection().clips()[0];
+    let fold = CompoundEdit::Fold {
+        clips: vec![title],
+        links: LinkPolicy::PreserveLinks,
+        center: None,
+    };
+    app.apply_command(EditorCommand::Compound(fold));
+    let graphic = app.document().compounds()[0].id();
+    // Рядом с выделенной графикой частицы легли бы внутрь неё.
+    app.state.set_selection(&[], false);
+    app.create_particles(property::Id::new("picture").unwrap());
+    let clip = app.state.selection().clips()[0];
+    app.ask_for_file(crate::app::file_dialogs::FilePurpose::ParticlePicture(clip));
+    app.open_sequence(SequenceId::Compound(graphic));
+    app.state.select_clip(title);
+    advance(&context, &mut app, PROBE_FRAMES, 0.0);
+    let media = app.document().media_sources()[0].id();
+    let main = app.controller.confirmed_document();
+    let simulation = main.clip(clip).unwrap().simulation().unwrap();
+    let expected = crate::model::simulation::ParticlePicture::Media(media);
+    assert_eq!(simulation.picture(), Some(&expected));
+    assert_eq!(app.state.selection().clips(), [title]);
 }
 
 /// Картинку для частиц берут прямо с диска: файл ввозится, и как только его разобрали, им летит каждая частица.

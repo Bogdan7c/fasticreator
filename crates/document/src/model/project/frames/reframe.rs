@@ -5,6 +5,7 @@ use super::super::{Clip, KnobTake, Project};
 use crate::model::{
     ids::{ClipId, ObjectId},
     keyframe::KeyframeParameter,
+    knowledge::Knowledge,
     mask::MaskVector,
     time::Time,
 };
@@ -23,9 +24,15 @@ impl Project {
 
     /// Места клипа, при которых предмет стоит посередине кадра. `looseness` — насколько ключам можно отойти
     /// от пути, доля высоты кадра: на столько же картинка не доходит до края.
-    pub fn take_keeping(&self, clip: ClipId, object: ObjectId, looseness: f32) -> Option<KnobTake> {
+    pub fn take_keeping(
+        &self,
+        clip: ClipId,
+        object: ObjectId,
+        looseness: f32,
+        knowledge: &Knowledge,
+    ) -> Option<KnobTake> {
         let object = self.tracked_objects().get(object)?;
-        let on_clip = self.object_on_clip(clip, object.path(), object.outline())?;
+        let on_clip = self.object_on_clip(clip, object.path(), object.outline(), knowledge)?;
         let clip = self.clip(clip)?;
         let picture = self.picture_size(clip.media_source()?)?;
         let frame = self.settings().frame_size();

@@ -6,6 +6,7 @@ use super::{
     rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, label_column, section_header_with},
     selection_view::InspectorSelection,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -26,7 +27,7 @@ const NAME_HEIGHT: f32 = 22.0;
 #[derive(Clone, Copy)]
 pub(crate) struct TrackPanel<'a> {
     pub(crate) tool: &'a TrackTool,
-    pub(crate) document: &'a Project,
+    pub(crate) document: &'a KnownProject<'a>,
 }
 
 /// Раздел «Tracks» видеоклипа.

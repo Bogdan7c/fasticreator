@@ -6,12 +6,10 @@ use super::{
     Clip, ClipContent, ClipOpError, GapPolicy, LinkPolicy, Project, compound::TemplateMark,
 };
 use crate::model::{
-    frame_place::Refit,
     ids::{ClipId, CompoundId, MediaId, TableId},
+    knowledge::Knowledge,
     media::MediaRemovalPolicy,
     project::frames::land_in,
-    ruler,
-    settings::FrameSize,
     time::Time,
 };
 
@@ -28,7 +26,7 @@ pub enum Delivery {
 
 impl Project {
     /// Клип `clip` открытого монтажа вместе со всем, что ему нужно. Остального проекта в посылке нет.
-    pub fn parcel_of(&self, clip: ClipId) -> Result<Self, ClipOpError> {
+    pub fn parcel_of(&self, clip: ClipId, knowledge: &Knowledge) -> Result<Self, ClipOpError> {
         let chosen = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
         chosen.compound().ok_or(ClipOpError::CompoundExpected)?;
         let kept = self.with_partners(&[clip], LinkPolicy::PreserveLinks);
@@ -36,22 +34,22 @@ impl Project {
         let mut parcel = self.clone();
         parcel.settings = self.settings();
         parcel.formats = Default::default();
-        parcel.markers.clear();
+        parcel.markers_mut().clear();
         // Замки берегут проект, а здесь его копия.
         parcel
-            .tracks
+            .tracks_mut()
             .iter_mut()
             .for_each(|track| track.locked = false);
-        let others = parcel.tracks.iter().flat_map(|track| track.clips());
+        let others = parcel.tracks().iter().flat_map(|track| track.clips());
         let others: Vec<ClipId> = others
             .map(Clip::id)
             .filter(|id| !kept.contains(id))
             .collect();
         // Соседи уходят обычным удалением: оно же снимает с клипа маски, родителей и ведущих.
-        parcel.delete_clips(&others, GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
-        parcel.transitions.clear();
-        parcel.tracks.retain(|track| !track.clips.is_empty());
-        for track in &mut parcel.tracks {
+        parcel.delete_clips(&others, GapPolicy::Keep, LinkPolicy::IgnoreLinks, knowledge)?;
+        parcel.transitions_mut().clear();
+        parcel.tracks_mut().retain(|track| !track.clips.is_empty());
+        for track in parcel.tracks_mut() {
             track.clips = std::mem::take(&mut track.clips)
                 .into_iter()
                 .map(|clip| clip.shifted_by(-start.ticks()))
@@ -61,7 +59,7 @@ impl Project {
         parcel.become_root();
         parcel.drop_unused();
         parcel.forget_origins();
-        parcel.tie_together();
+        parcel.tie_together(knowledge);
         Ok(parcel)
     }
 
@@ -98,8 +96,15 @@ impl Project {
         self.drop_lost_follows();
     }
 
+    /// Та же посылка без следов чужого компьютера.
+    #[must_use]
+    pub fn without_origins(mut self) -> Self {
+        self.forget_origins();
+        self
+    }
+
     /// Следы чужого компьютера: где лежал рисунок и таблица. Обновлять их из посылки уже не за чем.
-    pub fn forget_origins(&mut self) {
+    fn forget_origins(&mut self) {
         self.forget_drawing_files();
         let tables: Vec<_> = self.tables.iter().map(|table| table.id()).collect();
         for table in tables {
@@ -114,54 +119,22 @@ impl Project {
             .collect()
     }
 
-    /// Номер, начиная с которого в проекте всё свободно.
-    pub fn free_number(&self) -> u64 {
-        self.ids.next()
-    }
-
-    /// Ставит графику посылки посередине кадра `frame` так, чтобы она заняла его долю `share`: на плитке
-    /// маленькую плашку иначе не разглядеть.
-    pub fn show_closer(&mut self, frame: FrameSize, share: f32) {
-        self.settings = self
-            .settings
-            .with_frame_size(frame)
-            .with_material_frame(frame);
-        let mut clips = self.tracks.iter().flat_map(|track| track.clips());
-        let Some(clip) = clips.find(|clip| clip.compound().is_some()) else {
-            return;
-        };
-        let at = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
-        let Some(area) = ruler::content_on_frame(self, clip, at) else {
-            return;
-        };
-        let room = |side: u32, own: f32| side as f32 * share / own.max(1.0);
-        let growth = room(frame.width(), area.size.x).min(room(frame.height(), area.size.y));
-        let closer = Refit {
-            growth,
-            shift: area.center.times(-growth),
-        };
-        let place = closer.place(&clip.placement());
-        let id = clip.id();
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        if let Some(clip) = clips.find(|clip| clip.id == id) {
-            clip.stand(&place);
-        }
-    }
-
     /// Графика, которую посылка несёт.
     pub fn parcel_subject(&self) -> Option<CompoundId> {
-        let mut clips = self.tracks.iter().flat_map(|track| track.clips());
+        let mut clips = self.tracks().iter().flat_map(|track| track.clips());
         clips.find_map(Clip::compound)
     }
 
-    /// Меняет пути файлов. `None` — путь остаётся.
-    pub fn relocate_media(&mut self, place_of: impl Fn(&str) -> Option<String>) {
+    /// Та же посылка, файлы которой лежат в другом месте. `None` — путь остаётся.
+    #[must_use]
+    pub fn with_media_at(mut self, place_of: impl Fn(&str) -> Option<String>) -> Self {
         for source in self.media.sources_mut() {
             let place = source.asset_path().and_then(&place_of);
             if let Some(Err(error)) = place.map(|place| source.relink_asset_path(&place)) {
                 eprintln!("Файл шаблона: {error:?}");
             }
         }
+        self
     }
 
     /// Вливает посылку и отдаёт поставленные клипы. Номера её объектов не должны совпадать с номерами
@@ -171,12 +144,13 @@ impl Project {
         parcel: &Self,
         mark: TemplateMark,
         delivery: Delivery,
+        knowledge: &Knowledge,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let subject = parcel.parcel_subject();
         let subject = subject.ok_or(ClipOpError::CompoundExpected)?;
         // Правка многошаговая: отказ на полпути не должен оставить следа.
         let mut staged = self.clone();
-        staged.ids = staged.ids.max(parcel.ids.clone());
+        staged.ids.skip_to(parcel.ids.next());
         staged.take_belongings(parcel)?;
         let is_renewed = delivery == Delivery::Renew;
         for entry in parcel.compounds() {
@@ -192,8 +166,8 @@ impl Project {
                 vec![clip]
             }
             Delivery::Place { at, links } => {
-                let landed = land_in(parcel, &staged);
-                let clips = landed.tracks.iter().flat_map(|track| track.clips());
+                let landed = land_in(parcel, &staged, knowledge);
+                let clips = landed.tracks().iter().flat_map(|track| track.clips());
                 let clips: Vec<ClipId> = clips.map(Clip::id).collect();
                 let fragment = landed.copy_clip_fragment(&clips)?;
                 staged.paste_clip_fragment(&fragment, at, links)?
@@ -201,7 +175,7 @@ impl Project {
         };
         staged.drop_leftovers(self, parcel);
         staged.follow_compounds();
-        staged.tie_together();
+        staged.tie_together(knowledge);
         *self = staged;
         Ok(placed)
     }
@@ -236,10 +210,7 @@ impl Project {
         let names = [before, compound].map(|id| self.compound(id).map(|it| it.name().to_owned()));
         let [was, now] = names;
         let halves = self.compound_halves(clip)?;
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if !halves.contains(&clip.id) {
-                continue;
-            }
+        for clip in self.clips_where(|clip| halves.contains(&clip.id)) {
             clip.content = ClipContent::Compound(compound);
             // Имя, которое дал человек, остаётся.
             if Some(&clip.name) == was.as_ref()

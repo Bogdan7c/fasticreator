@@ -3,6 +3,7 @@
 //! Каждая деталь помнит, какой её прочитали. Поэтому, когда файл меняется, видно, что в ней тронула
 //! рука, а что — нет: нетронутое берётся из нового файла, своё остаётся.
 use super::{mask::MaskVector, shape::Shape};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 
 /// Прочитанный рисунок. Детали лежат снизу вверх.
@@ -55,3 +56,16 @@ pub struct DrawingUpdate {
     /// Детали, которых в файле больше нет, но которые правила рука: они остались.
     pub orphans: Vec<String>,
 }
+
+weighs!(Origin {
+    heap: [name, values],
+    lists: [],
+    plain: [place],
+    shared: [],
+});
+weighs!(DrawingFile {
+    heap: [path, names],
+    lists: [],
+    plain: [print, is_followed, scale_millionths],
+    shared: [],
+});

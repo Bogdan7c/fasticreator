@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::ClipId,
     project::{ClipSpec, LaidArea, LinkPolicy, TrackKind},
@@ -24,24 +25,38 @@ fn stage(outer: (u32, u32)) -> (Project, CompoundId, ClipId) {
     let words = "The Free City of Bila Tserkva and all its suburbs";
     let title = put(ClipSpec::text("Title", words, span));
     let hold = TextEdit::Hold(Some(crate::model::pivot::PivotSpot::LEFT));
-    project.edit_clip_text(title, hold).unwrap();
+    project
+        .edit_clip_text(title, hold, &Knowledge::default())
+        .unwrap();
     for (clip, x, y) in [(star, -600.0, 300.0), (title, -500.0, 300.0)] {
         let mut style = project.clip(clip).unwrap().style().clone();
         (style.pos_x, style.pos_y) = (x, y);
-        project.set_clip_style(clip, style).unwrap();
+        project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
     }
     let folded = project
-        .fold_into_compound(&[star, title], LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &[star, title],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     project.set_frame_inside(folded.compound, own);
     let outer = FrameSize::new(outer.0, outer.1).unwrap();
     project.set_settings(project.project_settings().with_frame_size(outer));
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     (project, folded.compound, folded.clips[0])
 }
 
 fn area(project: &Project, clips: &[ClipId]) -> LaidArea {
-    ruler::area_on_frame(project, clips, Time::try_from_secs_f64(1.0).unwrap()).unwrap()
+    ruler::area_on_frame(
+        project,
+        clips,
+        Time::try_from_secs_f64(1.0).unwrap(),
+        &Knowledge::default(),
+    )
+    .unwrap()
 }
 
 #[track_caller]
@@ -97,9 +112,9 @@ fn breaking_apart_keeps_the_picture() {
         let (mut project, _, clip) = stage(outer);
         let before = area(&project, &[clip]);
         let parts = project
-            .unfold_compounds(&[clip], LinkPolicy::PreserveLinks)
+            .unfold_compounds(&[clip], LinkPolicy::PreserveLinks, &Knowledge::default())
             .unwrap();
-        project.tie_together();
+        project.tie_together(&Knowledge::default());
         assert_same(area(&project, &parts.clips), before);
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     drawings::is_drawing,
     editor::{EditorCommand, ParticlesEdit},
     library::ImportStatus,
-    model::ids::ClipId,
+    model::{ids::ClipId, project::Place},
     ui::notices,
 };
 use std::path::{Path, PathBuf};
@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub(super) struct AwaitedPicture {
     clip: ClipId,
+    /// Откуда о ней просили: пока файл разбирают, человек может открыть другой монтаж.
+    place: Place,
     file: PathBuf,
 }
 
@@ -32,6 +34,7 @@ impl EditorApp {
         }
         self.awaited_picture = Some(AwaitedPicture {
             clip,
+            place: self.controller.place(),
             file: file.to_owned(),
         });
         self.follow_particle_picture();
@@ -39,19 +42,17 @@ impl EditorApp {
 
     /// Раз в кадр: файл разобрали — он становится картинкой частиц. Отказ объяснил сам ввоз.
     pub(super) fn follow_particle_picture(&mut self) {
-        let Some(AwaitedPicture { clip, file }) = &self.awaited_picture else {
+        let Some(AwaitedPicture { clip, place, file }) = &self.awaited_picture else {
             return;
         };
-        let clip = *clip;
+        let (clip, place) = (*clip, *place);
         if let Some(media) = media_at(self.controller.document(), file) {
             self.awaited_picture = None;
             let edit = ParticlesEdit::Media(media);
             let command = EditorCommand::EditParticles { clip, edit };
             // Файл разобрался сам, а рука тем временем может тянуть что угодно.
-            match self.controller.apply_beside_gesture(command) {
-                Ok(outcome) => self.follow_change(outcome.change()),
-                Err(error) => self.state.notify(notices::command_error_text(&error)),
-            }
+            let done = self.controller.apply_beside_gesture(place, command);
+            self.follow_outcome(done);
             self.sync_playback_plan();
             return;
         }

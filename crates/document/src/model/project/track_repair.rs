@@ -2,6 +2,7 @@
 use super::{Follower, ObjectOnClip, Project, TrackFor, TrackPlace};
 use crate::model::{
     ids::{ClipId, ObjectId},
+    knowledge::Knowledge,
     time::{Time, TimeSpan},
     tracking::{Beginning, MotionPath, Outline, Patch, Pose, Stretch, Trust},
 };
@@ -40,10 +41,11 @@ impl Project {
         object: ObjectId,
         at: Time,
         moved: Option<Pose>,
+        knowledge: &Knowledge,
     ) -> Option<TrackRepair> {
         let stretch = self.stretch_to_repair(clip, object, at)?;
         let known = self.tracked_objects().get(object)?;
-        let shown = self.object_on_clip(clip, known.path(), known.outline())?;
+        let shown = self.object_on_clip(clip, known.path(), known.outline(), knowledge)?;
         let drawn_at = shown.clip().frame_moment_at(at);
         let start = match moved {
             Some(moved) => shown.pose_on_picture(at, &moved),
@@ -158,7 +160,10 @@ mod tests {
         StyleParameter::Scale.write(&mut style, 50.0);
         StyleParameter::ScaleY.write(&mut style, 50.0);
         StyleParameter::PositionX.write(&mut style, 100.0);
-        scene.project.set_clip_style(scene.clip, style).unwrap();
+        scene
+            .project
+            .set_clip_style(scene.clip, style, &Knowledge::default())
+            .unwrap();
         let at = seconds(4.5);
         let known = pose(4.5);
         let on_screen = Pose {
@@ -171,7 +176,13 @@ mod tests {
         };
         let repair = scene
             .project
-            .track_repair(scene.clip, scene.object, at, Some(on_screen))
+            .track_repair(
+                scene.clip,
+                scene.object,
+                at,
+                Some(on_screen),
+                &Knowledge::default(),
+            )
             .unwrap();
         let outline = repair.place.outline;
         let away = outline.center.minus(known.place);
@@ -194,7 +205,13 @@ mod tests {
         };
         let repair = scene
             .project
-            .track_repair(scene.clip, scene.object, at, Some(moved))
+            .track_repair(
+                scene.clip,
+                scene.object,
+                at,
+                Some(moved),
+                &Knowledge::default(),
+            )
             .unwrap();
         let found = (119..152).map(|frame| {
             let at = f64::from(frame) / 30.0;
@@ -218,11 +235,15 @@ mod tests {
         }
         let object = scene.object;
         let remove = super::super::TrackingEdit::Remove { object };
-        scene.project.edit_tracking(remove).unwrap();
-        assert!(scene.project.repaired_path(&repair, &found).is_none());
-        let nothing = scene
+        scene
             .project
-            .track_repair(scene.clip, object, at, Some(moved));
+            .edit_tracking(remove, &Knowledge::default())
+            .unwrap();
+        assert!(scene.project.repaired_path(&repair, &found).is_none());
+        let nothing =
+            scene
+                .project
+                .track_repair(scene.clip, object, at, Some(moved), &Knowledge::default());
         assert!(nothing.is_none());
     }
 

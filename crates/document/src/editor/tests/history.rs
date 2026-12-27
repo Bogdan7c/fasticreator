@@ -11,13 +11,18 @@ use std::time::SystemTime;
 
 // Сохраняем документ так, как это делает настоящая запись файла:
 // начинаем запись, получаем метку и подтверждаем успех в известное время.
-fn simulate_successful_save(controller: &mut EditorController) {
+fn simulate_successful_save(controller: &mut Viewer) {
     // Начинаем запись: контрольная точка делает снимок документа.
     let begin = controller
-        .begin_save()
+        .editor_mut()
+        .begin_save(SaveTarget::OwnFile)
         .expect("запись начинается, если она не идёт");
     // Подтверждаем успех: время приходит от исполнителя записи.
-    assert!(controller.complete_save(begin.ticket, SystemTime::UNIX_EPOCH));
+    assert!(
+        controller
+            .editor_mut()
+            .complete_save(begin.ticket, SystemTime::UNIX_EPOCH)
+    );
 }
 
 // Keyframe command идёт тем же controller/history путём: Undo возвращает постоянное значение.
@@ -68,7 +73,7 @@ fn keyframe_edit_is_undoable_without_changing_another_clip() {
 }
 
 // Готовим стиль клипа с заданной прозрачностью: остальные свойства остаются прежними.
-fn style_with_opacity(controller: &EditorController, clip: ClipId, opacity: f32) -> ClipStyle {
+fn style_with_opacity(controller: &Viewer, clip: ClipId, opacity: f32) -> ClipStyle {
     // Читаем текущий стиль клипа.
     let mut style = controller
         .document()
@@ -83,7 +88,7 @@ fn style_with_opacity(controller: &EditorController, clip: ClipId, opacity: f32)
 }
 
 // Применяем правку прозрачности клипа: значение читается из документа до команды.
-fn apply_opacity(controller: &mut EditorController, clip: ClipId, opacity: f32) -> DocumentChange {
+fn apply_opacity(controller: &mut Viewer, clip: ClipId, opacity: f32) -> DocumentChange {
     // Готовим новое значение стиля отдельно от изменения документа.
     let style = style_with_opacity(controller, clip, opacity);
     // Применяем команду владельца документа.
@@ -730,7 +735,7 @@ fn undo_returns_the_project_format_together_with_the_first_clip() {
     use crate::model::project::{LinkPolicy, SourceEdit};
     use crate::model::settings::{FrameRate, FrameSize};
 
-    let mut controller = EditorController::new(Project::new(ProjectSettings::default()));
+    let mut controller = Viewer::new(Project::new(ProjectSettings::default()));
     let vertical = MediaSourceSpec::new(
         "phone.mp4",
         MediaStreams::only(MediaKind::Video),
@@ -750,7 +755,7 @@ fn undo_returns_the_project_format_together_with_the_first_clip() {
             links: LinkPolicy::PreserveLinks,
         })
         .unwrap();
-    let label = |controller: &EditorController| controller.document().settings().label();
+    let label = |controller: &Viewer| controller.document().settings().label();
     assert_eq!(label(&controller), "1080×1920 60fps");
     controller.undo().unwrap();
     assert_eq!(label(&controller), "1920×1080 30fps");
@@ -763,7 +768,7 @@ fn preview_replaces_the_previous_frame() {
     let document = test_document();
     let mut controller = document.controller;
     let clip = document.video_clip;
-    let start = |controller: &EditorController| controller.document().clip(clip).unwrap().start();
+    let start = |controller: &Viewer| controller.document().clip(clip).unwrap().start();
     let before = controller.document().clone();
     let trim = |at: f64| EditorCommand::TrimClip {
         clip,

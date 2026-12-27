@@ -4,7 +4,9 @@
 //! поведение одними и теми же средствами, а не заводили по своей копии.
 
 mod direct_edits;
+mod viewer;
 pub use direct_edits::{DirectEdits, DirectIds};
+pub use viewer::Viewer;
 
 // Импортируем работу с файлами.
 use std::fs;
@@ -234,6 +236,7 @@ pub fn project_with_asset_path(
     let parts = ProjectRestore {
         formats: Default::default(),
         tables: Vec::new(),
+        next_number: None,
         // Настройки проекта по умолчанию.
         settings: ProjectSettings::default(),
         // Источник с путём к файлу материала.

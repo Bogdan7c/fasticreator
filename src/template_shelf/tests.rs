@@ -1,5 +1,6 @@
 //! Шаблон целиком: сохранить, найти на полке, прочитать в другом проекте.
 use super::{folder::Keeper, *};
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     model::{
@@ -52,12 +53,16 @@ impl Studio {
             clips.push(project.add_clip(track, spec).unwrap());
         }
         let font = TextEdit::Font(FontChange::Family(family));
-        project.edit_clip_text(clips[1], font).unwrap();
+        project
+            .edit_clip_text(clips[1], font, &Knowledge::default())
+            .unwrap();
         let folded = project
             .fold_into_compound(&clips, LinkPolicy::PreserveLinks)
             .unwrap();
-        project.tie_together();
-        project.parcel_of(folded.clips[0]).unwrap()
+        project.tie_together(&Knowledge::default());
+        project
+            .parcel_of(folded.clips[0], &Knowledge::default())
+            .unwrap()
     }
 
     fn save(&mut self, name: &str, parcel: Project) -> Result<TemplateMark, PackError> {
@@ -176,6 +181,19 @@ fn a_new_edition_replaces_the_file() {
     assert_eq!(shelf.len(), 1);
     assert_eq!(shelf[0].path, path);
     assert_eq!(shelf[0].content.as_ref().unwrap().mark, second);
+}
+
+/// Ту же графику сохранили после посторонних правок проекта: издание прежнее, и обновлять по нему нечего.
+#[test]
+fn the_same_graphic_is_the_same_edition() {
+    let mut studio = Studio::new("template-same-edition");
+    let first = studio.save("Plate", studio.plate()).unwrap();
+    let mut later = studio.plate();
+    later.add_track(TrackKind::Text, "");
+    later.remove_all_empty_tracks();
+    assert!(later.free_number() > studio.plate().free_number());
+    let second = studio.save("Plate again", later).unwrap();
+    assert_eq!(second.edition, first.edition);
 }
 
 #[test]

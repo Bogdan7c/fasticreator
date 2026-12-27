@@ -13,7 +13,7 @@ mod path;
 mod role;
 
 pub use limp_line::{LimpCourse, coiled};
-pub use path::{Bodies, BodyBoard, Readiness, Ride, Rings, Strike};
+pub use path::{Bodies, Readiness, Ride, Rings, Strike};
 pub use role::{ForceKind, JointKind, LinkKind, MatterKind, PhysicsRole, RoleGround};
 
 use super::{
@@ -23,6 +23,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
 use std::sync::LazyLock;
@@ -773,6 +774,20 @@ impl Physics {
         self.keyframes = KnobKeyframes::default();
     }
 }
+
+weighs!(Physics {
+    heap: [values, keyframes, grips],
+    lists: [named],
+    plain: [sound, on_keys],
+    shared: [],
+});
+
+weighs!(Grip {
+    heap: [],
+    lists: [pieces],
+    plain: [spot],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests;

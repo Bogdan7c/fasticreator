@@ -1,12 +1,14 @@
 //! Правка под мышью: просмотр показывает её до щелчка. В документ и историю она не попадает.
 use super::blend::BlendPreview;
-use crate::editor::{self, EditorCommand};
+use crate::editor::{EditorCommand, Rehearsal};
 use crate::model::motion::MotionKind;
 use crate::model::{
-    creative::EffectKind,
+    clip_style::StyleEdit,
+    creative::{EffectKind, EffectPlacement},
     ids::ClipId,
+    knowledge::Knowledge,
     media::{MediaContentKey, MediaKind},
-    project::{ClipOpError, Project},
+    project::{Place, Project},
     text::TextEdit,
     time::{Time, TimeRange},
 };
@@ -58,84 +60,87 @@ impl LivePreview {
     }
 
     /// Файлы, которые надо прослушать, чтобы примерка пошла под звук.
-    pub fn unheard_sounds(&self, project: &Project) -> Vec<MediaContentKey> {
+    pub fn unheard_sounds(&self, project: &Project, knowledge: &Knowledge) -> Vec<MediaContentKey> {
         let Self::Motion(parts) = self else {
             return Vec::new();
         };
         let ears = parts
             .iter()
             .filter_map(|(clip, kind, _)| Some((*clip, kind.ear()?)));
-        ears.flat_map(|(clip, ear)| project.unheard_by(clip, ear))
+        ears.flat_map(|(clip, ear)| project.unheard_by(clip, ear, knowledge))
             .collect()
     }
 
-    /// Документ, каким он станет после щелчка.
-    pub fn applied_to(&self, project: &Project) -> Project {
-        let mut project = project.clone();
+    /// Каким документ станет после щелчка, если смотреть из места `place`. Сам он при этом не меняется.
+    pub fn applied_to(&self, document: &Project, place: Place, knowledge: &Knowledge) -> Project {
+        let commands = self.commands(document, place, knowledge);
+        let tried = Rehearsal::of(document, place, commands, knowledge);
+        for refused in tried.refused() {
+            // Запертый клип останется прежним: у него и список закрыт.
+            eprintln!("Preview: {refused:?}");
+        }
+        let seen = tried.seen(knowledge);
+        match self {
+            Self::Motion(parts) => seen.auditioning(parts, knowledge),
+            Self::ForTracking { unmasked, hidden } => seen.unmasked(unmasked, *hidden, knowledge),
+            Self::Revealed { clip, share } => seen.revealing(*clip, *share, knowledge),
+            Self::Blend(_) | Self::Titles(_) | Self::NewEffect { .. } | Self::Edit(_) => seen,
+        }
+    }
+
+    /// Те самые команды, которые отправит щелчок.
+    fn commands(
+        &self,
+        document: &Project,
+        place: Place,
+        knowledge: &Knowledge,
+    ) -> Vec<EditorCommand> {
         match self {
             Self::Blend(preview) => {
-                for id in &preview.clips {
-                    let Some(clip) = project.clip(*id) else {
-                        continue;
-                    };
-                    let mut style = clip.style().clone();
-                    style.blend = preview.mode;
-                    // Запертый клип останется прежним: у него и список закрыт.
-                    if let Err(error) = project.set_clip_style(*id, style) {
-                        eprintln!("Blend preview: {error:?}");
-                    }
-                }
+                let blended = preview
+                    .clips
+                    .iter()
+                    .map(|clip| EditorCommand::EditClipStyle {
+                        clip: *clip,
+                        edits: vec![StyleEdit::Blend(preview.mode)],
+                    });
+                blended.collect()
             }
             Self::Titles(edits) => {
-                for (clip, edit) in edits {
-                    if let Err(error) = project.edit_clip_text(*clip, edit.clone()) {
-                        eprintln!("Title preview: {error:?}");
-                    }
-                }
+                let edits = edits.iter().cloned();
+                let edits = edits.map(|(clip, edit)| EditorCommand::EditClipText { clip, edit });
+                edits.collect()
             }
-            Self::Motion(parts) => {
-                for (clip, kind, ahead) in parts {
-                    project.show_only_motion(*clip, kind.clone(), *ahead);
-                }
+            Self::NewEffect { effect, place: on } => {
+                let command = match document.seen_from(place, knowledge) {
+                    Ok(seen) => on.command(&seen, effect.clone()),
+                    Err(_) => None,
+                };
+                command.into_iter().collect()
             }
-            Self::NewEffect { effect, place } => {
-                if let Err(error) = place.put(&mut project, effect.clone()) {
-                    eprintln!("Effect preview: {error:?}");
-                }
-            }
-            Self::ForTracking { unmasked, hidden } => {
-                for clip in unmasked {
-                    project.unmask_for_preview(*clip);
-                }
-                if let Some(clip) = hidden {
-                    project.hide_for_preview(*clip);
-                }
-            }
-            Self::Revealed { clip, share } => {
-                project.reveal_for_preview(*clip, *share);
-            }
-            Self::Edit(command) => {
-                if let Err(error) = editor::apply_to(&mut project, (**command).clone()) {
-                    eprintln!("Preview: {error:?}");
-                }
-            }
+            Self::Edit(command) => vec![(**command).clone()],
+            Self::Motion(_) | Self::ForTracking { .. } | Self::Revealed { .. } => Vec::new(),
         }
-        project.tie_together();
-        project
     }
 }
 
 impl PreviewPlace {
-    fn put(self, project: &mut Project, effect: EffectKind) -> Result<(), ClipOpError> {
+    fn command(self, document: &Project, effect: EffectKind) -> Option<EditorCommand> {
         match self {
-            Self::Clip(clip) => project.add_clip_effect(clip, effect).map(drop),
+            Self::Clip(clip) => Some(EditorCommand::AddClipEffect {
+                clip,
+                kind: effect,
+                placement: EffectPlacement::Last,
+            }),
             Self::WholePicture => {
                 // У пустого монтажа показывать не на чем.
-                let Ok(range) = TimeRange::new(Time::ZERO, project.content_duration()) else {
-                    return Ok(());
-                };
-                let place = project.layer_place(MediaKind::Video, range, None)?;
-                project.insert_effect_layer(effect, range, place).map(drop)
+                let range = TimeRange::new(Time::ZERO, document.content_duration()).ok()?;
+                let place = document.layer_place(MediaKind::Video, range, None).ok()?;
+                Some(EditorCommand::AddEffectLayer {
+                    effect,
+                    range,
+                    place,
+                })
             }
         }
     }

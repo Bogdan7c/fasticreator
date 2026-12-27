@@ -57,6 +57,7 @@ mod track_fix_canvas;
 mod zones_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
+use crate::model::knowledge::KnownProject;
 use egui::{
     Align, Align2, FontId, Layout, Popup, PopupCloseBehavior, Pos2, Rect, Sense, Ui, Vec2,
     load::SizedTexture,
@@ -69,7 +70,8 @@ use crate::theme::{UNTINTED, fonts};
 // Импортируем документное действие: canvas возвращает транзакции через тот же маршрут, что inspector.
 use crate::editor::EditorAction;
 // Импортируем настройки качества и настоящего соотношения сторон проекта.
-use crate::model::settings::{FrameAspectPreset, FrameSize, PreviewQuality, ProjectSettings};
+use crate::model::settings::{FrameAspectPreset, FrameSize, ProjectSettings};
+use crate::model::window_view::PreviewQuality;
 // Импортируем документ только для read-only проверки selection, active frame и locked track.
 use crate::model::project::Project;
 // Импортируем точное время документа.
@@ -119,6 +121,8 @@ pub struct PreviewSurface {
     pub status: PreviewStatus,
     /// Как расставлены цветовые приборы.
     pub scopes: ScopeSettings,
+    /// В каком размере плеер рисует кадр.
+    pub quality: PreviewQuality,
 }
 
 // Намерения, которые центральная preview-панель отдаёт владельцу приложения.
@@ -128,7 +132,7 @@ pub enum PreviewAction {
     Transport(TransportAction),
     /// Начать запись голоса или закончить её.
     RecordVoice,
-    // Новое сохраняемое качество кадров preview.
+    /// Другой размер кадра плеера. Проекта это не касается, хотя файл его и помнит.
     SetPreviewQuality(PreviewQuality),
     // Новое сохраняемое соотношение сторон кадра проекта.
     SetFrameAspect(FrameAspectPreset),
@@ -187,7 +191,7 @@ pub fn show(
     // Сохраняемые настройки проекта.
     settings: ProjectSettings,
     // Документ нужен canvas только на чтение: background image всё ещё приходит исключительно из surface.
-    document: &Project,
+    document: &KnownProject<'_>,
     // Длина последовательности для подписи транспорта.
     duration: Time,
     // Текущая текстура, её настоящее время и состояние доставки.
@@ -249,24 +253,16 @@ pub fn show(
                 if plan.bar.is_none() {
                     bars.show(menu, document, &offered, BarPlace::Menu, &mut actions);
                 }
-                // Подписываем группу качества проекта.
+                // Подписываем группу качества просмотра.
                 menu_header(menu, "Preview quality", config);
-                // Перебираем все сохраняемые режимы качества.
                 for quality in PreviewQuality::ALL {
-                    // Строка отмечает режим, который записан в проекте.
-                    if menu_marked_row(
-                        menu,
-                        quality.label(),
-                        settings.preview_quality() == quality,
-                        config,
-                    )
-                    .clicked()
+                    // Строка отмечает нынешний режим.
+                    if menu_marked_row(menu, quality.label(), surface.quality == quality, config)
+                        .clicked()
                     {
-                        // Владелец документа применит настройку и запросит новый кадр.
                         actions.push(PreviewAction::SetPreviewQuality(quality));
                     }
                 }
-                // Разделяем настройки document и viewport.
                 menu_separator(menu, config);
                 // Подписываем независимый масштаб viewport.
                 menu_header(menu, "View zoom", config);
@@ -453,7 +449,7 @@ impl<'a> HeaderBars<'a> {
     fn show(
         &self,
         ui: &mut Ui,
-        document: &Project,
+        document: &KnownProject<'_>,
         offered: &FrameFormatSettings,
         place: BarPlace,
         actions: &mut Vec<PreviewAction>,

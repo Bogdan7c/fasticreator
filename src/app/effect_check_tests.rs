@@ -1,5 +1,6 @@
 //! Незнакомый эффект в настоящем окне: до итога пробы в кадре его нет, после — появляется,
 //! а отказ виден словами.
+use crate::test_support::DirectEdits;
 use crate::{
     app::editing_tests::Window,
     effect_trial::{Outcome, Refusal},
@@ -117,6 +118,8 @@ fn an_opened_project_names_its_missing_effects_once() {
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
         document: Box::new(document),
+        identity: None,
+        view: Default::default(),
         written_at: None,
         unresolved: Vec::new(),
     }]);

@@ -309,13 +309,15 @@ fn dashed(stage: &Stage<'_>, points: &[Pos2]) {
     }
 }
 
-fn name_of(hold: ParticleHold) -> String {
+fn name_of(hold: ParticleHold, simulation: &Simulation) -> String {
     match hold {
         ParticleHold::Source => "Source of the particles".to_owned(),
         ParticleHold::SourceEdge => "Source edge".to_owned(),
         ParticleHold::Wind => "Wind".to_owned(),
-        ParticleHold::Force(force) => format!("{} on the picture", force.label()),
-        ParticleHold::ForceEdge(force) => format!("{} edge", force.label()),
+        ParticleHold::Force(force) => {
+            format!("{} on the picture", simulation.force_name(force))
+        }
+        ParticleHold::ForceEdge(force) => format!("{} edge", simulation.force_name(force)),
     }
 }
 
@@ -326,7 +328,8 @@ fn handle(
     (view, hold): (&View, ParticleHold),
     actions: &mut Vec<EditorAction>,
 ) {
-    let Some(place) = view.place_of(hold, stage) else {
+    let (Some(place), Some(simulation)) = (view.place_of(hold, stage), stage.clip.simulation())
+    else {
         return;
     };
     let center = on_screen(stage, place);
@@ -334,7 +337,7 @@ fn handle(
         return;
     }
     let look = &stage.config.layout.motion_path;
-    let name = name_of(hold);
+    let name = name_of(hold, simulation);
     let response = ui.interact(
         Rect::from_center_size(center, Vec2::splat(look.point_reach * 2.0)).intersect(stage.area),
         ui.make_persistent_id(("particles", stage.clip.id().value(), &name)),

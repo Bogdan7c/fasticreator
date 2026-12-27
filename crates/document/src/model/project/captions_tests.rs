@@ -37,7 +37,9 @@ fn captioned() -> Project {
     let manual = ClipSpec::subtitle("Subtitle", "руками", range(0.0, 1.0));
     project.add_clip(track, manual).unwrap();
     let captions = vec![caption("раз", 0.0), caption("два", 1.0)];
-    project.place_captions(captions, &plain()).unwrap();
+    project
+        .place_captions(captions, &plain(), &Knowledge::default())
+        .unwrap();
     project
 }
 
@@ -57,14 +59,20 @@ fn captions_get_their_own_track_above_and_replace_only_themselves() {
     assert_eq!(project.tracks()[0].clips().len(), 2);
     let home = project.tracks()[0].id();
     let again = vec![caption("три", 0.5)];
-    let outcome = project.place_captions(again, &plain()).unwrap();
+    let outcome = project
+        .place_captions(again, &plain(), &Knowledge::default())
+        .unwrap();
     assert_eq!(outcome, EditOutcome::Changed);
     assert_eq!(texts(&project), ["три", "руками"]);
     assert_eq!(project.tracks()[0].id(), home, "дорожка прежняя");
 
-    project.place_captions(Vec::new(), &plain()).unwrap();
+    project
+        .place_captions(Vec::new(), &plain(), &Knowledge::default())
+        .unwrap();
     assert_eq!(texts(&project), ["руками"]);
-    let nothing = project.place_captions(Vec::new(), &plain()).unwrap();
+    let nothing = project
+        .place_captions(Vec::new(), &plain(), &Knowledge::default())
+        .unwrap();
     assert_eq!(nothing, EditOutcome::Unchanged);
 }
 
@@ -82,16 +90,23 @@ fn the_look_of_old_captions_passes_to_the_new_ones() {
             layer: TextLayer::Plate,
             on: true,
         }),
-        CaptionEdit::Place {
-            sample,
-            style: place.clone(),
-        },
+        CaptionEdit::Style(place.edits_since(project.clip(sample).unwrap().style())),
     ];
-    assert_eq!(project.edit_captions(&edits), Ok(EditOutcome::Changed));
-    assert_eq!(project.edit_captions(&edits), Ok(EditOutcome::Unchanged));
+    assert_eq!(
+        project.edit_captions(&edits, &Knowledge::default()),
+        Ok(EditOutcome::Changed)
+    );
+    assert_eq!(
+        project.edit_captions(&edits, &Knowledge::default()),
+        Ok(EditOutcome::Unchanged)
+    );
     let dress = project.caption_dress().unwrap();
     project
-        .place_captions(vec![caption("три", 0.0), caption("ещё", 2.0)], &dress)
+        .place_captions(
+            vec![caption("три", 0.0), caption("ещё", 2.0)],
+            &dress,
+            &Knowledge::default(),
+        )
         .unwrap();
     for clip in project.captions() {
         let look = &clip.text_presentation().unwrap().style().look;
@@ -113,15 +128,21 @@ fn a_common_edit_brings_only_what_was_changed() {
         pos_y: -300.0,
         ..project.clip(ids[1]).unwrap().style().clone()
     };
-    project.set_clip_style(ids[1], aside).unwrap();
+    project
+        .set_clip_style(ids[1], aside, &Knowledge::default())
+        .unwrap();
     // С какого бы субтитра ни начали: место подвинутого не достаётся и остальным.
     for (sample, opacity) in [(ids[0], 50.0), (ids[1], 25.0)] {
+        let before = project.clip(sample).unwrap().style();
         let style = ClipStyle {
             opacity,
-            ..project.clip(sample).unwrap().style().clone()
+            ..before.clone()
         };
-        let edit = CaptionEdit::Place { sample, style };
-        assert_eq!(project.edit_captions(&[edit]), Ok(EditOutcome::Changed));
+        let edit = CaptionEdit::Style(style.edits_since(before));
+        assert_eq!(
+            project.edit_captions(&[edit], &Knowledge::default()),
+            Ok(EditOutcome::Changed)
+        );
         let places = project.captions().map(|clip| clip.style());
         let places: Vec<_> = places.map(|style| (style.pos_y, style.opacity)).collect();
         assert_eq!(places, [(0.0, opacity), (-300.0, opacity)]);
@@ -132,14 +153,21 @@ fn a_common_edit_brings_only_what_was_changed() {
 fn words_and_locked_tracks_are_not_touched_by_a_common_edit() {
     let mut project = captioned();
     let write = CaptionEdit::Text(TextEdit::Write("всем одно".into()));
-    assert_eq!(project.edit_captions(&[write]), Ok(EditOutcome::Unchanged));
+    assert_eq!(
+        project.edit_captions(&[write], &Knowledge::default()),
+        Ok(EditOutcome::Unchanged)
+    );
     let track = project.tracks()[0].id();
     project
         .set_track_state(track, TrackState::Lock(true))
         .unwrap();
     let paint = [CaptionEdit::Text(PAINT)];
-    assert_eq!(project.edit_captions(&paint), Ok(EditOutcome::Unchanged));
-    let replaced = project.place_captions(vec![caption("три", 0.0)], &plain());
+    assert_eq!(
+        project.edit_captions(&paint, &Knowledge::default()),
+        Ok(EditOutcome::Unchanged)
+    );
+    let replaced =
+        project.place_captions(vec![caption("три", 0.0)], &plain(), &Knowledge::default());
     assert_eq!(replaced, Err(ClipOpError::TrackLocked));
 }
 

@@ -10,9 +10,10 @@ use crate::model::{
     belonging::{Belonging, Stance},
     clip_style::ClipStyle,
     creative::Transition,
-    ids::CompoundId,
+    ids::{CompoundId, IdAllocator},
     keyframe::{ClipKeyframes, KeyframeParameter, MotionPath, ParameterTracks, StyleParameter},
-    physics::{BodyBoard, PhysicsRole},
+    knowledge::Knowledge,
+    physics::PhysicsRole,
     project::{Clip, ClipMotion, MontageView},
 };
 use std::{collections::HashSet, fmt};
@@ -127,10 +128,10 @@ impl Project {
     }
 
     /// Графики монтажа, содержимое которых падает вместе с ним, по порядку дорожек.
-    pub fn joined_in(&self, montage: &MontageView<'_>) -> Vec<Joined> {
+    pub fn joined_in(&self, montage: &MontageView<'_>, knowledge: &Knowledge) -> Vec<Joined> {
         // Детали носят свои обычные номера, пока их графика в монтаже одна. Второй её копии нужны другие.
         let mut known: HashSet<CompoundId> = HashSet::new();
-        let mut ids = self.ids.clone();
+        let mut ids = IdAllocator::temporary();
         let mut joined = Vec::new();
         let tracks = montage.tracks().iter().filter(|track| track.visible());
         for clip in tracks.flat_map(Track::clips) {
@@ -141,7 +142,8 @@ impl Project {
                 continue;
             }
             // Что не разворачивается, то падает само по себе: так же, как без этой роли.
-            let Ok(mut contents) = self.shown_part(SequenceId::Compound(compound), clip) else {
+            let Ok(mut contents) = self.shown_part(SequenceId::Compound(compound), clip, knowledge)
+            else {
                 continue;
             };
             if !known.insert(compound) {
@@ -174,7 +176,7 @@ impl Project {
             joined.push(Joined {
                 holder,
                 tracks: contents.tracks,
-                transitions: contents.transitions,
+                transitions: contents.transitions.into_own(),
             });
         }
         joined
@@ -210,11 +212,10 @@ impl Surrounded {
         let whole = own.chain(joined.iter().flat_map(|own| &own.tracks));
         let whole: Vec<Track> = whole.cloned().collect();
         if std::ptr::eq(montage.tracks(), project.tracks()) {
+            let mut surrounded = project.clone();
+            *surrounded.tracks_mut() = whole;
             return Self {
-                project: Project {
-                    tracks: whole,
-                    ..project.clone()
-                },
+                project: surrounded,
                 tracks: None,
             };
         }
@@ -229,14 +230,10 @@ impl Surrounded {
     }
 
     pub fn tracks(&self) -> &[Track] {
-        self.tracks.as_deref().unwrap_or(&self.project.tracks)
-    }
-
-    #[must_use]
-    pub fn with_bodies(&self, bodies: BodyBoard) -> Self {
-        Self {
-            project: self.project.with_bodies(bodies),
-            tracks: self.tracks.clone(),
-        }
+        self.tracks.as_deref().unwrap_or(self.project.tracks())
     }
 }
+
+#[cfg(test)]
+#[path = "together_tests.rs"]
+mod tests;

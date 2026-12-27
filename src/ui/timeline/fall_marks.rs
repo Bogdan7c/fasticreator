@@ -3,10 +3,7 @@
 //! Тонкая полоса снизу тянется от отпускания (у воды, песка и графики, вошедшей в общий мир, — от начала) до конца клипа: светлая часть готова, оранжевая ещё считается. Звёздочка
 //! стоит на каждом ударе.
 use crate::{
-    model::{
-        project::{Clip, Project},
-        time::Time,
-    },
+    model::{knowledge::KnownProject, project::Clip, time::Time},
     theme::AppTheme,
     timeline::{layout::TimelineFrame, view::TimelineView},
 };
@@ -21,7 +18,7 @@ pub(super) fn paint(
     painter: &Painter,
     rect: Rect,
     (frame, view): (TimelineFrame, TimelineView),
-    (document, clip): (&Project, &Clip),
+    (document, clip): (&KnownProject<'_>, &Clip),
     theme: &AppTheme,
 ) {
     let joins = clip.joins_in() && document.kept_apart(clip).is_none();
@@ -29,7 +26,7 @@ pub(super) fn paint(
     let Some(released) = clip.released_at().or(flows) else {
         return;
     };
-    let Some(bodies) = document.body_board().bodies() else {
+    let Some(bodies) = document.knowledge().bodies_of(document.project()) else {
         return;
     };
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));

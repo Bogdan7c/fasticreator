@@ -54,7 +54,8 @@ impl Project {
         let mut montage = self
             .montage(SequenceId::Compound(original))
             .ok_or(ClipOpError::CompoundNotFound)?
-            .to_montage();
+            .to_shared()
+            .into_own();
         let copies = montage.renumber(&mut self.ids, &mut CopiedLinks::default());
         let source = self
             .compound(original)

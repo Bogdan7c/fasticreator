@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     project::{Project, TableEdit},
     table::TableSpec,
@@ -13,7 +14,9 @@ fn table(text: &str) -> Table {
         ..TableSpec::default()
     };
     let mut project = Project::new(Default::default());
-    project.edit_table(TableEdit::Add(spec)).unwrap();
+    project
+        .edit_table(TableEdit::Add(spec), &Knowledge::default())
+        .unwrap();
     let table = project.tables().iter().next().unwrap();
     table.clone()
 }

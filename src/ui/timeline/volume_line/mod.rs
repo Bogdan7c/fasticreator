@@ -10,7 +10,7 @@ use super::clips::ClipsContext;
 use super::gesture::select_with_links;
 use super::grab::edge_grab_width;
 use crate::editor::volume_edit::{
-    VolumeGrip, VolumeShift, dragged_line, with_point_at, without_point,
+    VolumeGrip, VolumeShift, commands_for_line, dragged_line, with_point_at, without_point,
 };
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::{
@@ -271,17 +271,14 @@ impl VolumeLineView<'_> {
             .collect()
     }
 
-    fn command(&self, line: VolumeLine) -> EditorCommand {
-        EditorCommand::SetClipVolumeLine {
-            clip: self.clip.id(),
-            line,
-        }
+    fn command(&self, before: &VolumeLine, line: &VolumeLine) -> EditorCommand {
+        EditorCommand::Group(commands_for_line(self.clip.id(), before, line))
     }
 
     /// Разовая правка: новая точка, пункт меню.
     fn apply(&self, line: VolumeLine, actions: &mut Vec<TimelineAction>) {
         if line != self.line {
-            actions.push(EditorAction::Command(self.command(line)).into());
+            actions.push(EditorAction::Command(self.command(&self.line, &line)).into());
         }
     }
 
@@ -386,7 +383,7 @@ impl VolumeLineView<'_> {
                 let action = if line == before {
                     EditorAction::PreviewNothing
                 } else {
-                    EditorAction::Preview(self.command(line))
+                    EditorAction::Preview(self.command(&before, &line))
                 };
                 actions.push(action.into());
             }

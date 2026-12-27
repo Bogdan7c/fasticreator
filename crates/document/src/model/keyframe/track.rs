@@ -459,6 +459,18 @@ fn minus(later: Time, earlier: Time) -> Time {
     Time::from_ticks(later.ticks().saturating_sub(earlier.ticks()))
 }
 
+impl<V: crate::model::weight::Weight> crate::model::weight::Weight for KeyframeTrack<V> {
+    fn heap(&self) -> usize {
+        self.keys.heap()
+    }
+}
+
+impl<V: crate::model::weight::Weight> crate::model::weight::Weight for Keyframe<V> {
+    fn heap(&self) -> usize {
+        self.value.heap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

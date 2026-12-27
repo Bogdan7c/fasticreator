@@ -1,7 +1,8 @@
 //! «По одному на строку»: проверка строк, показ строки в плеере и сами клипы или видео.
-use super::{EditorApp, file_dialogs::FilePurpose};
+use super::{EditorApp, file_dialogs::FilePurpose, window_controller::SeenVersion};
+use crate::model::knowledge::KnownProject;
 use crate::{
-    editor::{DocumentRevision, EditorAction, EditorCommand},
+    editor::EditorCommand,
     model::{
         ids::{ClipId, MediaId, TableId},
         outside::OutsideValue,
@@ -29,7 +30,7 @@ const CHECK_BUDGET: Duration = Duration::from_millis(4);
 /// Из чего посчитана проверка: стало другим — считаем заново.
 #[derive(Debug, Clone, PartialEq)]
 struct Asked {
-    revision: DocumentRevision,
+    version: SeenVersion,
     table: TableId,
     clip: ClipId,
     chosen: BTreeMap<Id, Option<String>>,
@@ -66,7 +67,7 @@ impl EditorApp {
         let is_fresh = self.rows.known.as_ref().is_some_and(|(known, plan)| {
             *known == asked && !(waits_for_files(plan) && is_stale(&self.rows))
         });
-        let document = self.controller.document();
+        let document = &self.controller.known();
         let Some(table) = document.tables().get(asked.table) else {
             return;
         };
@@ -114,7 +115,7 @@ impl EditorApp {
         let chosen = self.state.rows.chosen(table.id(), clip.id());
         let fields = matched_columns(face, table, &chosen);
         let asked = Asked {
-            revision: self.controller.revision(),
+            version: self.controller.seen_version(),
             table: table.id(),
             clip: clip.id(),
             chosen,
@@ -180,13 +181,12 @@ impl EditorApp {
         if rows.is_empty() {
             return;
         }
-        let before = self.controller.revision();
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::PlaceRows {
+        let placed = self.changed_by(EditorCommand::PlaceRows {
             clip,
             rows,
             links: self.link_policy(),
-        })]);
-        if self.controller.revision() != before {
+        });
+        if placed.is_some() {
             // Дальше смотрят на клипы: таблица уступает место таймлайну.
             self.state.rows.shown = None;
             self.state.tables.close();
@@ -232,7 +232,7 @@ impl EditorApp {
 
 /// Читает строку и добавляет к найденному слова, которые не помещаются.
 fn checked_row(
-    document: &Project,
+    document: &KnownProject<'_>,
     clip: ClipId,
     fields: &[Field],
     table: &Table,
@@ -254,7 +254,7 @@ fn checked_row(
             fill.troubles.push(Trouble::Shrinks { knob, percent });
         }
     }
-    for id in document.words_beyond_frame(copy, &fill.values) {
+    for id in document.words_beyond_frame(copy, &fill.values, document.knowledge()) {
         if let Some(field) = fields.iter().find(|field| field.knob.id == id) {
             let knob = field.knob.name.clone();
             fill.troubles.push(Trouble::BeyondFrame { knob });

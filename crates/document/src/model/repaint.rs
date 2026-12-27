@@ -9,6 +9,7 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick_each};
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
 use std::sync::LazyLock;
@@ -208,6 +209,13 @@ impl Repaint {
         self.keyframes = KnobKeyframes::default();
     }
 }
+
+weighs!(Repaint {
+    heap: [values, keyframes],
+    lists: [],
+    plain: [],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests {

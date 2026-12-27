@@ -1,4 +1,5 @@
 //! Титры в файле: полный вид возвращается без потерь, простой пишется как в первой версии.
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         ids::ClipId,
@@ -79,7 +80,9 @@ fn decorated() -> (Project, ClipId) {
         },
     ];
     for edit in whole_style(unusual_style()).into_iter().chain(edits) {
-        project.edit_clip_text(clip, edit).unwrap();
+        project
+            .edit_clip_text(clip, edit, &Knowledge::default())
+            .unwrap();
     }
     let glow = KeyframeParameter::Text(TextParameter::GlowRadius);
     for (at, value) in [(0.0, 10.0), (2.0, 90.0)] {
@@ -115,7 +118,9 @@ fn a_title_remembers_when_its_words_are_spoken() {
         TextEdit::Spoken(SpokenShape::Plate),
     ];
     for edit in spoken {
-        project.edit_clip_text(clip, edit).unwrap();
+        project
+            .edit_clip_text(clip, edit, &Knowledge::default())
+            .unwrap();
     }
     let opened = decode(&encode(&project).unwrap()).unwrap();
     let title = |project: &Project| project.clip(clip).unwrap().text_presentation().cloned();
@@ -151,7 +156,9 @@ fn a_simple_title_is_written_briefly() {
 fn a_size_with_a_fraction_needs_the_full_record() {
     let (mut project, clip) = titled();
     let edit = TextEdit::Values(vec![(TextParameter::Size, 48.5)]);
-    project.edit_clip_text(clip, edit).unwrap();
+    project
+        .edit_clip_text(clip, edit, &Knowledge::default())
+        .unwrap();
     let opened = decode(&encode(&project).unwrap()).unwrap();
     let title = opened.clip(clip).unwrap().text_presentation().unwrap();
     assert_eq!(title.style().format.size, 48.5);

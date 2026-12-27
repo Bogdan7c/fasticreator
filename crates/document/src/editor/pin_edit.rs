@@ -32,9 +32,11 @@ pub(super) fn run(
     edit: PinEdit,
 ) -> Result<DocumentChange, CommandError> {
     let outcome = match edit {
-        PinEdit::Add { place, at } => document
-            .add_pin(clip, place, at)
-            .map(|_| EditOutcome::Changed),
+        PinEdit::Add { place, at } => {
+            let added = document.add_pin(clip, place, at);
+            let pin = added.map_err(CommandError::Clip)?;
+            return Ok(DocumentChange::PinAdded { clip, pin });
+        }
         PinEdit::Remove(pin) => document.remove_pin(clip, pin),
         PinEdit::Values(values) => document.set_pin_values(clip, &values),
         PinEdit::Clear => document.clear_pins(clip),

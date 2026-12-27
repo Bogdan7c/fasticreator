@@ -9,8 +9,13 @@ use crate::model::ids::{
     ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, ObjectId, TableId, TrackId,
     TransitionId,
 };
+use crate::model::{copies::ZoneNumber, pins::PinNumber, simulation::ForceNumber};
 // Импортируем край клипа: обрезка описывает, какой край сдвинулся.
-use crate::model::project::{ClipEdge, FoldedPicture, LostOnUnfold};
+use crate::model::{
+    difference::{DocumentObject, ObjectChange, Touched},
+    project::{ClipEdge, FoldedPicture, LostOnUnfold, Place, Project},
+};
+use std::{collections::HashSet, fmt};
 
 // Версия документа: растёт только тогда, когда документ действительно изменился.
 // Ревизия нужна превью и статистике сохранения: по ней видно, актуален ли чужой расчёт.
@@ -73,11 +78,26 @@ pub enum DocumentChange {
     ClipPinsChanged {
         clip: ClipId,
     },
+    /// Новая булавка: её сразу и держат.
+    PinAdded {
+        clip: ClipId,
+        pin: PinNumber,
+    },
     ClipCopiesChanged {
         clip: ClipId,
     },
+    /// Новая зона копий: интерфейс открывает её ручки.
+    ZoneAdded {
+        clip: ClipId,
+        zone: ZoneNumber,
+    },
     ClipParticlesChanged {
         clip: ClipId,
+    },
+    /// Новая сила частиц: интерфейс открывает её ручки.
+    ForceAdded {
+        clip: ClipId,
+        force: ForceNumber,
     },
     ClipPhysicsChanged {
         clip: ClipId,
@@ -332,6 +352,17 @@ impl DocumentChange {
         }
     }
 
+    /// Клипы, которые правка и должна была поставить в монтаж, по порядку: главный последний. Половин клипа,
+    /// разрезанного по дороге, здесь нет.
+    pub fn placed_clips(&self) -> Vec<ClipId> {
+        match self {
+            Self::ClipInserted { clip, .. } | Self::FrameFrozen { clip } => vec![*clip],
+            Self::ClipsPasted { clips } | Self::TemplatePlaced { clips } => clips.clone(),
+            Self::Group(parts) => parts.iter().flat_map(Self::placed_clips).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     // Проверяем, остался ли документ прежним.
     pub fn is_unchanged(&self) -> bool {
         // Сравниваем с единственным вариантом, который ничего не меняет.
@@ -361,33 +392,84 @@ impl DocumentChange {
     }
 }
 
-// Результат применённой команды: что изменилось и на какой ревизии стоит документ.
-#[derive(Debug, Clone, PartialEq)]
+/// Результат применённой правки: где она сделана, как называется и чем отличаются документы до и после неё.
+#[derive(Clone, PartialEq)]
 pub struct CommandOutcome {
-    // Ревизия документа после команды.
     revision: DocumentRevision,
-    // Описание изменения: интерфейс и будущая история правок читают его, а не догадываются.
+    /// Где правка сделана: туда возвращается тот, кто её отменил.
+    place: Place,
     change: DocumentChange,
+    snapshots: Box<Snapshots>,
 }
 
-// Реализация создания и чтения результата команды.
+/// Документ до правки и после неё. Неизменённое у них общее.
+#[derive(Clone, PartialEq)]
+pub(super) struct Snapshots {
+    pub(super) before: Project,
+    pub(super) after: Project,
+}
+
 impl CommandOutcome {
-    // Собираем результат внутри контроллера: снаружи его не подделать.
-    pub(super) const fn new(revision: DocumentRevision, change: DocumentChange) -> Self {
-        // Запоминаем ревизию и описание изменения.
-        Self { revision, change }
+    pub(super) fn new(
+        revision: DocumentRevision,
+        place: Place,
+        change: DocumentChange,
+        snapshots: Snapshots,
+    ) -> Self {
+        Self {
+            revision,
+            place,
+            change,
+            snapshots: Box::new(snapshots),
+        }
     }
 
-    // Отдаём ревизию документа после команды: история правок читает её из результата (шаг 04).
-    #[allow(dead_code)]
+    pub const fn place(&self) -> Place {
+        self.place
+    }
+
+    /// Версия подтверждённого документа после правки. Шаг открытого жеста её не меняет.
     pub const fn revision(&self) -> DocumentRevision {
-        // Возвращаем ревизию, на которой стоит документ.
         self.revision
     }
 
-    // Отдаём описание изменения.
+    /// Как правка называет себя сама. О последствиях она может и не знать: их перечисляет [`Self::touched`].
     pub const fn change(&self) -> &DocumentChange {
-        // Возвращаем описание без копирования.
         &self.change
+    }
+
+    /// Правка подтвердила то, что уже было.
+    pub fn is_unchanged(&self) -> bool {
+        self.change.is_unchanged()
+    }
+
+    /// Что в документе стало другим, вместе с последствиями: ушедшими дорожками, подвинутой серединой графики,
+    /// половинами разрезанных клипов. Один клип в разных видах и форматах — это разные строки. Считается сравнением
+    /// документов в тот миг, когда об этом спросили.
+    pub fn touched(&self) -> Vec<Touched> {
+        self.snapshots.after.touched_since(&self.snapshots.before)
+    }
+
+    /// Всё, чего до правки не было. Мест у созданного бывает несколько, а названо оно один раз.
+    pub fn created(&self) -> impl Iterator<Item = DocumentObject> {
+        let touched = self.touched().into_iter();
+        let created = touched.filter(|one| one.change == ObjectChange::Created);
+        let mut named = HashSet::new();
+        created
+            .map(|one| one.object)
+            .filter(move |object| named.insert(*object))
+    }
+}
+
+impl fmt::Debug for CommandOutcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Документы целиком в сообщении об ошибке не прочесть: вместо них — их разница.
+        formatter
+            .debug_struct("CommandOutcome")
+            .field("revision", &self.revision)
+            .field("place", &self.place)
+            .field("change", &self.change)
+            .field("touched", &self.touched())
+            .finish()
     }
 }

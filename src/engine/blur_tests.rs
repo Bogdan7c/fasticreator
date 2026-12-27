@@ -1,5 +1,6 @@
 //! Смаз движения от документа до готового кадра.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::ClipId,
     keyframe::StyleParameter,
@@ -95,7 +96,10 @@ fn a_fast_slide_is_blurred_and_a_standing_title_is_sharp() {
         let clip = montage.project.add_clip(track, spec).unwrap();
         let mut style = montage.project.clip(clip).unwrap().style().clone();
         style.pos_y = height;
-        montage.project.set_clip_style(clip, style).unwrap();
+        montage
+            .project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
         clip
     };
     let (flying, _standing) = (title("FLYING", -270.0), title("STANDING", 270.0));

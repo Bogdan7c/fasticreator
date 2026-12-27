@@ -8,7 +8,7 @@ use crate::{
         ids::ClipId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
-        settings::{FrameRate, FrameSize, ProjectSettings},
+        settings::{FrameRate, FrameSize, ProjectSettings, SettingsEdit},
         speed_curve::FrameFill,
         time::{Time, TimeRange},
     },
@@ -128,12 +128,11 @@ fn a_clip_with_enough_frames_has_nothing_to_choose() {
     let folder = TempDir::new("smooth-choice");
     let (mut window, _) = opened(&folder, 1.0);
     assert!(window.harness.query_by_label("Smooth").is_none());
-    let settings = window.app().document().settings();
-    let settings = settings.with_frame_rate(FrameRate::whole(60).unwrap());
+    let edits = vec![SettingsEdit::FrameRate(FrameRate::whole(60).unwrap())];
     window
         .app()
         .apply_actions(vec![crate::editor::EditorAction::Command(
-            crate::editor::EditorCommand::SetProjectSettings { settings },
+            crate::editor::EditorCommand::EditProjectSettings { edits },
         )]);
     window.settle();
     assert!(window.harness.query_by_label("Blend").is_none());

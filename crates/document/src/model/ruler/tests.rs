@@ -3,6 +3,7 @@
 //!
 //! Титры набраны встроенным шрифтом: от шрифтов компьютера числа не зависят.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     clip_style::{ClipStyle, CropInsets},
     copies::{Copies, CopiesKnob},
@@ -78,20 +79,41 @@ impl Sheet {
 /// Всё, что о клипе спрашивают команды, рамки и курсоры.
 fn measure(sheet: &mut Sheet, name: &str, project: &Project, clip: ClipId, at: Time) {
     let own = project.clip(clip).unwrap();
-    let sights = project.sights_of(clip);
+    let sights = project.sights_of(clip, &Knowledge::default());
     let measured = [
         ("drawn", drawn_area(own, at, &sights)),
-        ("untouched", untouched_area(project, own, at)),
-        ("visible", visible_area(project, own, at)),
-        ("one copy", one_copy_area(project, own, at)),
-        ("resting", resting_area(project, own, at)),
-        ("on frame", area_on_frame(project, &[clip], at)),
-        ("inside", content_on_frame(project, own, at)),
+        (
+            "untouched",
+            untouched_area(project, own, at, &Knowledge::default()),
+        ),
+        (
+            "visible",
+            visible_area(project, own, at, &Knowledge::default()),
+        ),
+        (
+            "one copy",
+            one_copy_area(project, own, at, &Knowledge::default()),
+        ),
+        (
+            "resting",
+            resting_area(project, own, at, &Knowledge::default()),
+        ),
+        (
+            "on frame",
+            area_on_frame(project, &[clip], at, &Knowledge::default()),
+        ),
+        (
+            "inside",
+            content_on_frame(project, own, at, &Knowledge::default()),
+        ),
         ("text", text_area(own, at, &sights)),
     ];
     sheet.areas(name, &measured);
-    sheet.points(&format!("{name}, points"), drawn_points(project, own, at));
-    if let Some(heart) = heart_of_wall(project, own, at) {
+    sheet.points(
+        &format!("{name}, points"),
+        drawn_points(project, own, at, &Knowledge::default()),
+    );
+    if let Some(heart) = heart_of_wall(project, own, at, &Knowledge::default()) {
         sheet.note(&format!("{name}, heart"), &[heart.x, heart.y]);
     }
 }
@@ -150,7 +172,9 @@ fn titles(sheet: &mut Sheet) {
             };
             let clip = project.add_clip(track, spec).unwrap();
             for edit in &edits {
-                project.edit_clip_text(clip, edit.clone()).unwrap();
+                project
+                    .edit_clip_text(clip, edit.clone(), &Knowledge::default())
+                    .unwrap();
             }
             turn(&mut project, clip);
             let kind = if is_subtitle { "subtitle" } else { "title" };
@@ -187,7 +211,9 @@ fn turn(project: &mut Project, clip: ClipId) {
     style.put_middle(MaskVector::new(-130.0, 85.0));
     style.set_scale_axes(80.0, 125.0);
     style.rotation = 24.0;
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
 }
 
 fn put(project: &mut Project, shape: Shape) -> ClipId {
@@ -231,7 +257,9 @@ fn shapes(sheet: &mut Sheet) {
         let clip = put(&mut project, Shape::new(kind));
         let mut style = project.clip(clip).unwrap().style().clone();
         style.set_crop(CropInsets::new(0.45, 0.1, 0.44, 0.2));
-        project.set_clip_style(clip, style).unwrap();
+        project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
         measure(
             sheet,
             &format!("{} cropped", kind.label()),
@@ -257,29 +285,40 @@ fn plates(sheet: &mut Sheet) {
         }
         let plate = put(&mut project, outlined(kind, "outside"));
         let at = seconds(1.0);
-        let frames = frames_when_wrapped(&project, plate, &lines, at).unwrap();
+        let frames =
+            frames_when_wrapped(&project, plate, &lines, at, &Knowledge::default()).unwrap();
         sheet.area(
             &format!("{} before text", kind.label()),
             Some(frames.before),
         );
         sheet.area(&format!("{} around text", kind.label()), Some(frames.after));
-        project.wrap_titles(plate, &lines, frames, at).unwrap();
+        project
+            .wrap_titles(plate, &lines, frames, at, &Knowledge::default())
+            .unwrap();
         let name = format!("{} plate", kind.label());
         measure(sheet, &name, &project, plate, at);
         sheet.area(
             &format!("{name}, frame"),
-            shape_area(project.clip(plate).unwrap(), at, &project.sights_of(plate)),
+            shape_area(
+                project.clip(plate).unwrap(),
+                at,
+                &project.sights_of(plate, &Knowledge::default()),
+            ),
         );
 
         let all = [&[plate][..], &lines].concat();
-        let middle = area_on_frame(&project, &all, at).unwrap().center;
+        let middle = area_on_frame(&project, &all, at, &Knowledge::default())
+            .unwrap()
+            .center;
         let mut grouped = project.clone();
-        let group = grouped.group_clips(&all, middle, at).unwrap();
+        let group = grouped
+            .group_clips(&all, middle, at, &Knowledge::default())
+            .unwrap();
         turn(&mut grouped, group);
         measure(sheet, &format!("{name} in a group"), &grouped, group, at);
 
         let folded = project
-            .fold_into_compound(&all, LinkPolicy::PreserveLinks)
+            .fold_into_compound(&all, LinkPolicy::PreserveLinks, &Knowledge::default())
             .unwrap();
         let graphic = folded.clips[0];
         turn(&mut project, graphic);
@@ -382,9 +421,13 @@ fn walls(sheet: &mut Sheet) {
                 .unwrap();
             let values = values.iter().cloned();
             let values: KnobValues = values.map(|(knob, value)| (knob.id(), value)).collect();
-            project.set_copies_values(clip, &values).unwrap();
+            project
+                .set_copies_values(clip, &values, &Knowledge::default())
+                .unwrap();
             if let Some(guide) = guide {
-                project.set_copies_guide(clip, guide).unwrap();
+                project
+                    .set_copies_guide(clip, guide, &Knowledge::default())
+                    .unwrap();
             }
             let kind = if sign { "titles" } else { "stars" };
             let name = format!("{kind} {name}");
@@ -415,7 +458,7 @@ fn by_formula(project: &mut Project, clip: ClipId) {
         let lead = Lead::by_formula(usual.rewritten(text.to_owned(), Vec::new()));
         project.lead_clip_knob(clip, knob, Some(lead)).unwrap();
     }
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
 }
 
 /// Появление, повторяющееся движение и уход, каждое идёт по копиям одно за другим.
@@ -436,7 +479,7 @@ fn in_waves(project: &mut Project, clip: ClipId) {
         kind.go_by_copies(CopiesMove::InTurn);
         assert_ne!(kind.place(), MotionPlace::Out);
         project
-            .edit_clip_motion(clip, MotionEdit::Add(kind))
+            .edit_clip_motion(clip, MotionEdit::Add(kind), &Knowledge::default())
             .unwrap();
     }
 }
@@ -493,14 +536,16 @@ fn words_are_tried_on_exactly_as_they_will_stand() {
             percent: 180.0,
         },
     ] {
-        project.edit_clip_text(clip, edit).unwrap();
+        project
+            .edit_clip_text(clip, edit, &Knowledge::default())
+            .unwrap();
     }
     let frame = project.settings().frame_size();
     let squeezed = |project: &Project| squeeze_of(NEW, project.clip(clip).unwrap(), frame);
     let tried = squeezed(&project);
     assert!(tried < 1.0, "{tried}");
     project
-        .edit_clip_text(clip, TextEdit::Write(NEW.to_owned()))
+        .edit_clip_text(clip, TextEdit::Write(NEW.to_owned()), &Knowledge::default())
         .unwrap();
     assert_eq!(tried, squeezed(&project));
 }

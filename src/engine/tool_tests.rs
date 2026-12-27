@@ -3,6 +3,7 @@ use super::{
     particles::{assert_same, difference, sharp},
     *,
 };
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     model::{
@@ -46,7 +47,10 @@ impl Bench {
             .unwrap();
         let mut style = montage.project.clip(clip).unwrap().style().clone();
         style.scale = 300.0;
-        montage.project.set_clip_style(clip, style).unwrap();
+        montage
+            .project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
         let effect = montage
             .project
             .add_clip_effect(clip, folder_effect(name))

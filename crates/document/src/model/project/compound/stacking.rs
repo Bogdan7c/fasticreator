@@ -31,7 +31,7 @@ impl Project {
     /// `kind` — дорожки, на которых живёт такой составной клип.
     pub(super) fn picture_seat_for(&self, chosen: &[ClipId], kind: TrackKind) -> PictureSeat {
         let is_chosen = |clip: &Clip| chosen.contains(&clip.id);
-        let rows = || self.tracks.iter().enumerate();
+        let rows = || self.tracks().iter().enumerate();
         // Скрытое тоже переезжает внутрь, поэтому место считается по всем выбранным, а порядок —
         // только по тому, что видно.
         let seats: Vec<usize> = rows()
@@ -65,7 +65,7 @@ impl Project {
             false => FoldedPicture::Changed,
         };
         PictureSeat {
-            beside: kept.or(lowest).map(|row| self.tracks[row].id),
+            beside: kept.or(lowest).map(|row| self.tracks()[row].id),
             picture,
         }
     }

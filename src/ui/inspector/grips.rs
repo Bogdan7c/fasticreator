@@ -4,6 +4,7 @@ use super::{
     rows::{Edits, combo_row},
     selection_view::InspectorSelection,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, PhysicsEdit},
@@ -62,7 +63,8 @@ pub(super) fn show_ends(
         };
         let mut push = |loose: bool, held: Option<&Clip>| {
             let held = held.and_then(|held| {
-                let place = nearest_place(document, clip, (end, held), selection.playhead())?;
+                let place =
+                    nearest_place(&selection.known(), clip, (end, held), selection.playhead())?;
                 Some((held.id(), place))
             });
             let grip = PhysicsEdit::Grip {
@@ -118,17 +120,17 @@ fn is_held_by(grip: Option<&Grip>, holder: ClipId) -> bool {
 
 /// Точка предмета, ближайшая к концу линии: выбранный из списка предмет тянет конец не дальше, чем надо.
 fn nearest_place(
-    document: &Project,
+    document: &KnownProject<'_>,
     clip: &Clip,
     (end, held): (LineEnd, &Clip),
     at: Time,
 ) -> Option<MaskVector> {
-    let sights = document.sights_of(clip.id());
+    let sights = document.sights_of(clip.id(), document.knowledge());
     let shift = clip.held_ends_at(at, &sights).shifts.ends[end as usize];
     let own = clip.shape()?.end_at(end, clip.local_time(at)).plus(shift);
     let from = clip.shown_style_at(at, &sights).on_frame(own);
-    let area = visible_area(document, held, at)?;
-    let look = held.posed_look_at(at, &document.sights_of(held.id()));
+    let area = visible_area(document, held, at, document.knowledge())?;
+    let look = held.posed_look_at(at, &document.sights_of(held.id(), document.knowledge()));
     let spot = look.untouched(from)?.minus(area.center);
     let half = area.size.times(0.5);
     let nearest = MaskVector::new(spot.x.clamp(-half.x, half.x), spot.y.clamp(-half.y, half.y));

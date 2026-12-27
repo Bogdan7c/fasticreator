@@ -7,6 +7,7 @@
 mod round_trip;
 // Подмодуль проверок при чтении файла.
 mod validation;
+mod view;
 // Подмодуль записи и чтения настоящих файлов.
 mod storage;
 mod titles;
@@ -18,8 +19,10 @@ mod knobs;
 mod leads;
 mod looks;
 mod luts;
+mod markers;
 mod mix;
 mod motions;
+mod numbers;
 mod outside;
 mod particles;
 mod physics;

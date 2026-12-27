@@ -3,20 +3,26 @@
 //! Первый вид — само содержимое. Остальные помнят только те клипы, которые в них другие. Состав, порядок и
 //! время клипов у всех видов общие.
 //!
-//! Какой вид сейчас правят — это взгляд на документ, как и открытый монтаж: в файл он не идёт.
+//! Какой вид правят, говорит место (`place.rs`), как и открытый монтаж: в файл он не идёт.
 use super::{Clip, Compound, Project, SequenceId, Track};
+use crate::model::weight::{PartsApart, weighs};
 use crate::model::{
+    difference::compares,
     ids::{ClipId, CompoundId, IdAllocator},
+    knowledge::Knowledge,
     outside::{FaceKnob, OutsideValue},
     project::{ClipOpError, EditOutcome},
     time::Time,
 };
 use property::{Choice, ChoiceOption, Id, Knob, KnobValue};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Имя ручки, которой копия выбирает вид. Имена остальных ручек начинаются с того, что они меняют, поэтому
 /// с ним не совпадут.
 const LOOK_KNOB: &str = "look";
+
+/// Начало имени вида.
+const LOOK: &str = "look";
 
 /// Один вид графики.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +32,8 @@ pub struct Look {
     /// Клипы, какими их видно в этом виде. У первого вида список всегда пуст.
     clips: BTreeMap<ClipId, Clip>,
 }
+
+compares!(Look { name; id, clips });
 
 impl Look {
     pub(in crate::model) const fn restored(
@@ -63,6 +71,16 @@ impl Look {
         }
     }
 
+    /// Клипы, не тронутые со времени `was`, становятся такими, какими лежат в `wanted`.
+    pub(super) fn take_untouched(&mut self, (was, wanted): (&Self, &Self)) {
+        for (id, own) in &mut self.clips {
+            let is_untouched = was.clip(*id).is_some_and(|was| was.is_same(own));
+            if let Some(wanted) = wanted.clip(*id).filter(|_| is_untouched) {
+                *own = wanted.clone();
+            }
+        }
+    }
+
     fn drops_unknown(&mut self, base: &HashMap<ClipId, &Clip>) {
         self.clips.retain(|id, own| {
             base.get(id).is_some_and(|now| {
@@ -84,16 +102,6 @@ pub enum LookEdit {
     Forget { look: Id, clips: Vec<ClipId> },
     /// Копии, которые его показывали, возвращаются к первому.
     Remove(Id),
-}
-
-/// Что и в каком виде сейчас открыто.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Viewpoint {
-    pub sequence: SequenceId,
-    /// `None` — первый вид.
-    pub look: Option<Id>,
-    /// Формат кадра; `None` — основной.
-    pub format: Option<Id>,
 }
 
 impl Compound {
@@ -128,21 +136,11 @@ impl Compound {
         })
     }
 
-    /// Имя нового вида, какого ещё нет.
-    fn fresh_look(&self) -> Option<(Id, String)> {
+    /// Название нового вида, какого ещё нет.
+    fn fresh_look_name(&self) -> Option<String> {
         let next = self.looks.len().max(1) + 1;
-        (next..).find_map(|number| {
-            let (id, name) = (Id::new(&format!("look-{number}")), format!("Look {number}"));
-            // Имя, которое не складывается, не сложится и дальше.
-            let Some(id) = id else {
-                return Some(None);
-            };
-            let is_taken = self
-                .looks
-                .iter()
-                .any(|look| look.id == id || look.name == name);
-            (!is_taken).then_some(Some((id, name)))
-        })?
+        let mut names = (next..).map(|number| format!("Look {number}"));
+        names.find(|name| self.looks.iter().all(|look| look.name != *name))
     }
 }
 
@@ -195,37 +193,38 @@ impl Project {
 
     /// Вид, который сейчас правят, если он не первый.
     pub fn worn_look(&self) -> Option<&Look> {
-        self.open_compound()?.own_look(self.compounds.worn?)
+        self.open_compound()?.own_look(self.standing.place.look?)
     }
 
-    pub fn viewpoint(&self) -> Viewpoint {
-        Viewpoint {
-            sequence: self.open_sequence(),
-            look: self.worn_look().map(Look::id),
-            format: self.chosen_format(),
-        }
+    /// Виды графики, которая открыта в `sequence`. Пусто — вид один.
+    pub(in crate::model::project) fn looks_of(&self, sequence: SequenceId) -> &[Look] {
+        let compound = match sequence {
+            SequenceId::Compound(compound) => self.compound(compound),
+            SequenceId::Root => None,
+        };
+        compound.map_or(&[], Compound::looks)
     }
 
     /// Открывает вид открытой графики. Вид, которого нет, — первый.
-    pub(crate) fn wear_look(&mut self, look: Option<Id>) {
-        self.compounds.worn = look;
-        self.compounds.worn = self.worn_look().map(Look::id);
+    pub(in crate::model::project) fn wear_look(&mut self, look: Option<Id>) {
+        self.standing.place.look = look;
+        self.standing.place.look = self.worn_look().map(Look::id);
     }
 
     /// Документ, каким его видно и правят в открытом виде и формате. `None` — открыты первый вид и основной
     /// кадр, и документ таким уже и показан.
     #[must_use]
-    pub fn seen(&self) -> Option<Self> {
-        if let Some(shown) = self.seen_in_format() {
+    pub(in crate::model) fn seen(&self, knowledge: &Knowledge) -> Option<Self> {
+        if let Some(shown) = self.seen_in_format(knowledge) {
             return Some(shown);
         }
         let look = self.worn_look()?.id;
         let mut seen = self.dressed_in(look);
-        seen.compounds.beneath = Some(self.tracks.clone().into());
+        seen.standing.beneath = Some(self.montage.clone());
         // Правка этой копии виды не трогает: так примеряют эффект под указателем.
-        seen.compounds.is_one_look = true;
-        seen.compounds.worn = Some(look);
-        seen.tie_together();
+        seen.standing.is_one_look = true;
+        seen.standing.place.look = Some(look);
+        seen.tie_together(knowledge);
         Some(seen)
     }
 
@@ -244,26 +243,23 @@ impl Project {
         let Some(own) = own.map(|look| look.clips.clone()) else {
             return;
         };
-        for track in &mut self.tracks {
-            for clip in &mut track.clips {
-                if let Some(own) = own.get(&clip.id) {
-                    *clip = own.clone();
-                }
+        for clip in self.clips_where(|clip| own.contains_key(&clip.id)) {
+            if let Some(own) = own.get(&clip.id) {
+                *clip = own.clone();
             }
-            track.invalidate_clip_intervals();
         }
-        self.compounds.worn = None;
+        self.standing.place.look = None;
     }
 
     /// Этот же клип в первом виде. `None` — открыт первый вид, или такого клипа в нём нет.
     pub fn clip_beneath(&self, clip: ClipId) -> Option<&Clip> {
-        let tracks = self.compounds.beneath.as_deref()?;
-        tracks.iter().find_map(|track| track.clip(clip))
+        let beneath = self.standing.beneath.as_ref()?;
+        beneath.tracks.iter().find_map(|track| track.clip(clip))
     }
 
     /// Запоминает, чем вид `look` отличается: `seen` — документ, каким он в этом виде стал.
     pub(super) fn keep_look(&mut self, look: Id, seen: &Self) {
-        let tracks = self.tracks.iter().zip(&seen.tracks);
+        let tracks = self.tracks().iter().zip(seen.tracks());
         let own = tracks.flat_map(|(base, seen)| base.clips.iter().zip(&seen.clips));
         let own: BTreeMap<ClipId, Clip> = own
             .filter(|(base, seen)| !seen.looks_like(base))
@@ -287,8 +283,14 @@ impl Project {
             .filter(|compound| compound.looks.len() > 1)
             .map(Compound::id)
             .collect();
+        let is_same_list = self.compounds.list.is_same(&before.compounds.list);
         for compound in with_looks {
             let sequence = SequenceId::Compound(compound);
+            let montages = self.montage(sequence).zip(before.montage(sequence));
+            // Ни содержимое, ни сами виды правка не тронула: доводить нечего.
+            if is_same_list && montages.is_some_and(|(now, then)| now.is_same(&then)) {
+                continue;
+            }
             let clips_of = |project: &Self| -> HashMap<ClipId, Clip> {
                 let montage = project.montage(sequence).into_iter();
                 let clips = montage.flat_map(|montage| montage.clips());
@@ -307,6 +309,67 @@ impl Project {
                         *own = own.inherited(then, now);
                     }
                 }
+                look.drops_unknown(&base);
+            }
+        }
+    }
+
+    /// Клипы видов, у которых есть что менять, во всех графиках сразу. Остальные даже не отделяются от соседних снимков.
+    pub(in crate::model::project) fn look_clips_where(
+        &mut self,
+        has_work: impl Fn(&Clip) -> bool + Copy,
+    ) -> impl Iterator<Item = &mut Clip> {
+        let has_any = |entry: &Compound| entry.looks.iter().flat_map(Look::clips).any(has_work);
+        let entries = if self.compounds().iter().any(has_any) {
+            self.compounds.list.as_mut_slice()
+        } else {
+            &mut []
+        };
+        let looks = entries.iter_mut().flat_map(|entry| &mut entry.looks);
+        looks
+            .flat_map(|look| look.clips.values_mut())
+            .filter(move |clip| has_work(clip))
+    }
+
+    pub(in crate::model::project) fn look_clip_mut(
+        &mut self,
+        sequence: SequenceId,
+        look: Id,
+        clip: ClipId,
+    ) -> Option<&mut Clip> {
+        let SequenceId::Compound(compound) = sequence else {
+            return None;
+        };
+        let look = self.compounds.find_mut(compound)?.look_mut(look)?;
+        look.clips.get_mut(&clip)
+    }
+
+    /// Приводит виды графики в согласие с основой: их клипы стоят там же, где её клипы, а ничем от неё не отличающийся
+    /// клип виду не нужен. Основа меняется и сама, без правки вида: ушла вынесенная ручка, запеклась связь.
+    pub(in crate::model::project) fn settle_looks(&mut self, compound: CompoundId) {
+        let looks = self.looks_of(SequenceId::Compound(compound));
+        let mut others = looks.iter().skip(1).peekable();
+        if others.peek().is_none() {
+            return;
+        }
+        let wanted: BTreeSet<ClipId> = others.flat_map(|look| look.clips.keys().copied()).collect();
+        let montage = self.montage(SequenceId::Compound(compound)).into_iter();
+        let clips = montage.flat_map(|montage| montage.clips());
+        let clips = clips.filter(|clip| wanted.contains(&clip.id));
+        let base: HashMap<ClipId, Clip> = clips.map(|clip| (clip.id, clip.clone())).collect();
+        let is_settled = |(id, own): (&ClipId, &Clip)| {
+            base.get(id)
+                .is_some_and(|now| own.is_placed_like(now) && own != now)
+        };
+        if looks[1..]
+            .iter()
+            .all(|look| look.clips.iter().all(is_settled))
+        {
+            return;
+        }
+        let base: HashMap<ClipId, &Clip> = base.iter().map(|(id, clip)| (*id, clip)).collect();
+        if let Some(entry) = self.compounds.find_mut(compound) {
+            for look in entry.looks.iter_mut().skip(1) {
                 look.drops_unknown(&base);
             }
         }
@@ -344,11 +407,12 @@ impl Project {
         match edit {
             LookEdit::Add { like } => {
                 if entry.looks.is_empty() {
-                    let first = Id::new("look-1").ok_or(ClipOpError::LookNotFound)?;
+                    let first = self.ids.name(LOOK).ok_or(ClipOpError::LookNotFound)?;
                     let first = Look::restored(first, "Look 1".to_owned(), BTreeMap::new());
                     entry.looks.push(first);
                 }
-                let (id, name) = entry.fresh_look().ok_or(ClipOpError::LookNotFound)?;
+                let id = self.ids.name(LOOK).ok_or(ClipOpError::LookNotFound)?;
+                let name = entry.fresh_look_name().ok_or(ClipOpError::LookNotFound)?;
                 let clips = like.and_then(|like| entry.own_look(like));
                 let clips = clips.map(|look| look.clips.clone()).unwrap_or_default();
                 entry.looks.push(Look::restored(id, name, clips));
@@ -388,7 +452,7 @@ impl Project {
                 entry.looks.clear();
             }
         }
-        self.wear_look(self.compounds.worn);
+        self.wear_look(self.standing.place.look);
         self.forget_look(compound, look)?;
         Ok(EditOutcome::Changed)
     }
@@ -428,8 +492,7 @@ impl Project {
         let sequences: Vec<_> = self.sequences().map(|(sequence, _)| sequence).collect();
         for sequence in sequences {
             let done = self.in_sequence(sequence, |project| {
-                let clips = project.tracks.iter_mut().flat_map(|track| &mut track.clips);
-                for clip in clips.filter(|clip| clip.compound() == Some(compound)) {
+                for clip in project.clips_where(|clip| clip.compound() == Some(compound)) {
                     let is_shown = |outside: &crate::model::outside::OutsideChoices| {
                         let keys = outside.keyframes().track(knob);
                         let mut keys = keys.into_iter().flat_map(|track| track.keys());
@@ -465,9 +528,35 @@ impl Project {
                     .into_iter()
                     .all(|(own, others)| own.stands_like(others))
         };
-        self.tracks.len() == other.tracks.len()
-            && self.tracks.iter().zip(&other.tracks).all(same_track)
-            && self.markers == other.markers
-            && self.transitions == other.transitions
+        self.tracks().len() == other.tracks().len()
+            && self.tracks().iter().zip(other.tracks()).all(same_track)
+            && self.montage.markers == other.montage.markers
+            && self.montage.transitions == other.montage.transitions
     }
+}
+
+weighs!(Look {
+    heap: [name],
+    lists: [],
+    plain: [id],
+    // Клипы вида у снимков чаще всего общие, поэтому считает их [`clips_apart`].
+    shared: [clips],
+});
+
+/// Байты клипов, которые виды графики держат сами: у `other` этих клипов нет.
+pub(super) fn clips_apart(
+    own: &Compound,
+    other: Option<&Compound>,
+    parts: &mut PartsApart,
+) -> usize {
+    let own = own.looks.iter().flat_map(|look| {
+        let known = other.and_then(|other| other.own_look(look.id));
+        look.clips.values().map(move |clip| {
+            let known = known.and_then(|known| known.clip(clip.id));
+            (clip, known)
+        })
+    });
+    let own =
+        own.map(|(clip, known)| size_of::<(ClipId, Clip)>() + clip.weight_against(known, parts));
+    own.sum()
 }

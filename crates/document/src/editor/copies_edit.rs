@@ -5,6 +5,7 @@ use crate::model::{
     copies::{Copies, ZoneNumber},
     ids::ClipId,
     keyframe::KeyframeParameter,
+    knowledge::Knowledge,
     mask::MaskVector,
     project::{Clip, EditOutcome, Project},
 };
@@ -33,14 +34,19 @@ pub(super) fn run(
     document: &mut Project,
     clip: ClipId,
     edit: CopiesEdit,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     let outcome = match edit {
         CopiesEdit::Add(copies) => document.set_clip_copies(clip, Some(*copies)),
         CopiesEdit::Remove => document.set_clip_copies(clip, None),
-        CopiesEdit::Guide(guide) => document.set_copies_guide(clip, guide),
-        CopiesEdit::AddZone { place, radius } => document.add_copies_zone(clip, place, radius),
+        CopiesEdit::Guide(guide) => document.set_copies_guide(clip, guide, knowledge),
+        CopiesEdit::AddZone { place, radius } => {
+            let added = document.add_copies_zone(clip, place, radius);
+            let zone = added.map_err(CommandError::Clip)?;
+            return Ok(DocumentChange::ZoneAdded { clip, zone });
+        }
         CopiesEdit::RemoveZone(zone) => document.remove_copies_zone(clip, zone),
-        CopiesEdit::Values(values) => document.set_copies_values(clip, &values),
+        CopiesEdit::Values(values) => document.set_copies_values(clip, &values, knowledge),
     };
     match outcome.map_err(CommandError::Clip)? {
         EditOutcome::Changed => Ok(DocumentChange::ClipCopiesChanged { clip }),

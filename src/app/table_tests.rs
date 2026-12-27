@@ -200,7 +200,8 @@ fn a_removed_table_closes_its_panel() {
 fn a_lonely_table_is_seen_in_the_library() {
     let mut studio = Studio::new();
     let empty = crate::model::project::Project::new(Default::default());
-    studio.window.app().controller = crate::editor::EditorController::new(empty);
+    let empty = crate::editor::EditorController::new(empty);
+    studio.window.app().controller = super::window_controller::WindowController::new(empty);
     studio.write(CITIES);
     studio.import();
     let cards = studio

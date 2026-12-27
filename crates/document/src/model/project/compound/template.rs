@@ -1,7 +1,12 @@
 //! Графика, пришедшая из шаблона: откуда она и как её содержимое кладут в проект.
 use super::{Compound, Project, SequenceId};
-use crate::model::{ids::CompoundId, project::ClipOpError};
-use std::sync::Arc;
+use crate::model::{
+    ids::CompoundId,
+    project::{
+        ClipOpError,
+        place::{Place, Standing},
+    },
+};
 
 /// Из какого шаблона пришла графика.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -49,9 +54,9 @@ impl Project {
         let sequence = SequenceId::Compound(id);
         let missing = ClipOpError::CompoundNotFound;
         let entry = parcel.compound(id).ok_or(missing)?;
-        let montage = parcel.montage(sequence).ok_or(missing)?.to_montage();
+        let montage = parcel.montage(sequence).ok_or(missing)?.to_shared();
         let mut entry = entry.clone().with_frame(Some(parcel.frame_inside(id)));
-        let shown = self.compounds.open;
+        let shown = self.open_sequence();
         if shown == sequence {
             self.enter_sequence(SequenceId::Root).map_err(|_| missing)?;
         }
@@ -65,7 +70,7 @@ impl Project {
                 self.compounds.list.push(entry);
             }
         }
-        self.compounds.shelf.insert(sequence, Arc::new(montage));
+        self.compounds.shelf.insert(sequence, montage);
         self.compounds.faces.clear();
         self.enter_sequence(shown).map_err(|_| missing)
     }
@@ -73,17 +78,18 @@ impl Project {
     /// Открытый монтаж становится главным, а прежний главный уходит.
     pub(in crate::model::project) fn become_root(&mut self) {
         let compounds = &mut self.compounds;
-        if compounds.open != SequenceId::Root {
+        if let SequenceId::Compound(open) = self.standing.place.sequence {
             // Составной клип, который был открыт, теперь сам и есть главный монтаж.
-            if let SequenceId::Compound(open) = compounds.open {
-                compounds.list.retain(|entry| entry.id != open);
-            }
+            compounds.list.retain(|entry| entry.id != open);
             compounds.shelf.remove(&SequenceId::Root);
-            compounds.open = SequenceId::Root;
         }
-        compounds.worn = None;
-        compounds.is_one_look = false;
-        compounds.beneath = None;
+        self.standing = Standing {
+            place: Place {
+                format: self.standing.place.format,
+                ..Place::MAIN
+            },
+            ..Standing::default()
+        };
     }
 
     /// Графика больше не помнит файл, из которого пришла.

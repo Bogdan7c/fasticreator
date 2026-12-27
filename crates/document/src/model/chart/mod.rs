@@ -14,6 +14,7 @@ pub(in crate::model) use plan::HOLE;
 pub use plan::{Grown, PartContent, PartRole, PlannedPart, Slot, plan};
 pub use rows::{ChartRow, chart_rows, skipped_rows, usual_columns};
 
+use crate::model::weight::weighs;
 use crate::model::{
     ids::{ClipId, TableId},
     repaint::Shade,
@@ -249,3 +250,26 @@ pub struct Chart {
     /// Деталь → клип внутри графики.
     pub clips: BTreeMap<Slot, ClipId>,
 }
+
+weighs!(Chart {
+    heap: [spec, rows],
+    lists: [clips],
+    plain: [],
+    shared: [],
+});
+weighs!(ChartSpec {
+    heap: [names, values, number, ink],
+    lists: [],
+    plain: [
+        kind, table, order, most, labels, width, height, thickness, gap, text_size, from_zero,
+        growth
+    ],
+    shared: [],
+});
+
+weighs!(ChartInk {
+    heap: [],
+    lists: [series],
+    plain: [axis],
+    shared: [],
+});

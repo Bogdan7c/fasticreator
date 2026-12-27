@@ -52,7 +52,11 @@ pub(super) fn run(
             push,
             place,
             radius,
-        } => document.add_particle_force(clip, push, (place, radius)),
+        } => {
+            let added = document.add_particle_force(clip, push, (place, radius));
+            let force = added.map_err(CommandError::Clip)?;
+            return Ok(DocumentChange::ForceAdded { clip, force });
+        }
         ParticlesEdit::RemoveForce(force) => document.remove_particle_force(clip, force),
     };
     match outcome.map_err(CommandError::Clip)? {

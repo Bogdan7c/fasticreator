@@ -56,6 +56,8 @@ pub mod title_tool;
 pub mod track_tool;
 pub mod zone_desk;
 // Подмодуль выделения клипов: набор по идентификаторам и главный клип.
+/// Куда смотрит окно: место в документе и дорога к нему.
+pub mod client_view;
 pub mod scopes;
 pub mod selection;
 pub mod sequence;

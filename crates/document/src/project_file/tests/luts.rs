@@ -1,5 +1,6 @@
 //! Таблицы цвета внутри файла проекта.
 use crate::model::creative::EffectKind;
+use crate::model::knowledge::Knowledge;
 use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Project, Speed};
@@ -57,7 +58,9 @@ fn project() -> Project {
         project.add_clip_effect(*clip, kind).unwrap();
     }
     let links = LinkPolicy::PreserveLinks;
-    project.fold_into_compound(&clips[1..], links).unwrap();
+    project
+        .fold_into_compound(&clips[1..], links, &Knowledge::default())
+        .unwrap();
     project
 }
 

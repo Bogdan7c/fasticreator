@@ -159,7 +159,7 @@ fn guide_row(
 /// Копии, которые сразу помещаются в кадр: дальше их правят, а не ищут за его краем.
 fn first_copies(selection: &InspectorSelection<'_>, clip: &Clip) -> Copies {
     let (document, at) = (selection.document(), selection.playhead());
-    let Some(area) = one_copy_area(document, clip, at) else {
+    let Some(area) = one_copy_area(document, clip, at, selection.knowledge()) else {
         return Copies::default();
     };
     let frame = document.settings().frame_size();

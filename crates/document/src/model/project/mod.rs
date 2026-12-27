@@ -12,15 +12,13 @@
 
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
-use crate::model::ear::HeardSounds;
 use crate::model::motion_blur::ClipBlur;
-use crate::model::physics::{BodyBoard, Physics};
+use crate::model::physics::Physics;
 use crate::model::shape::Shape;
 use crate::model::simulation::Simulation;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::speech_fixes::SpeechFixes;
-use crate::model::steadiness::{Steadiness, SteadyPictures};
 // Импортируем творческие данные клипа и переходы проекта.
 use crate::model::creative::{EffectStack, Transition};
 use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTimes};
@@ -32,16 +30,14 @@ use crate::model::motion::{ClipMotions, Motion, MotionKind};
 // Импортируем причину отказа модели: производные величины клипа тоже проверяются.
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
-use crate::model::belonging::Belonging;
-use crate::model::beside::Beside;
-use crate::model::copies::Copies;
 use crate::model::ids::{
-    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, Numbers, NumbersTaken,
+    TrackId, TransitionId,
 };
-use crate::model::matte::Matte;
 use crate::model::outside::OutsideChoices;
 use crate::model::pins::Pins;
 use crate::model::repaint::Repaint;
+use crate::model::shared::{Shared, points_to_shared};
 // Импортируем маркер линейки: это содержимое проекта, а не состояние интерфейса.
 use crate::model::marker::Marker;
 // Импортируем реестр медиаисточников и сам источник.
@@ -54,7 +50,7 @@ use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 // Импортируем точную модель времени и полуоткрытые интервалы.
 use crate::model::table::Tables;
 use crate::model::time::{Time, TimeRange};
-use crate::model::tracking::{Follow, TrackedObjects};
+use crate::model::tracking::TrackedObjects;
 
 // Подмодуль монтажных команд: единственные места, где документ меняется.
 mod adjustment;
@@ -69,13 +65,16 @@ mod captions;
 mod clipboard;
 mod tables;
 // Подмодуль типизированных текстовых свойств, effect stack и переходов.
+mod close_up;
 mod creative;
+mod difference;
 // Подмодуль работы с источниками: кто их использует и как они уходят из проекта.
 mod source_color;
 mod source_edits;
 pub(crate) mod sources;
 // Подмодуль проверки места под правку: влезет ли клип сюда и кто ему мешает.
 mod animate;
+mod apart;
 pub(in crate::model) mod ears;
 mod fine_trim;
 mod first_clip;
@@ -114,13 +113,16 @@ mod lay;
 mod outside;
 mod paints;
 mod parcel;
+mod parts;
 mod path_edit;
 mod per_row;
 mod physics;
 mod picture_spot;
+mod place;
 mod seating;
 mod shapes;
 mod shared_effects;
+mod showing;
 mod sights;
 mod simulations;
 mod smear;
@@ -128,6 +130,7 @@ mod speech_edit;
 mod speech_fix;
 mod split;
 mod steady;
+mod ties;
 mod titles;
 mod track_cleanup;
 mod track_effects;
@@ -135,8 +138,10 @@ mod track_repair;
 mod trackable;
 mod tracking;
 mod transitions;
+mod under_sound;
 mod voice_takes;
 mod wraps;
+mod writing;
 // Подмодуль сборки документа из внешнего описания: сюда приходит файл проекта.
 pub mod restore;
 // Подмодуль тестов документа: собирается только для cargo test.
@@ -156,7 +161,7 @@ pub use captions::{Caption, CaptionDress, CaptionEdit};
 pub use compound::FoldedClips;
 pub use compound::{
     Compound, CompoundOpError, Dressing, FoldedPicture, Joined, Look, LookEdit, LostOnUnfold,
-    MontageView, SequenceId, Stage, Surrounded, TemplateMark, Viewpoint,
+    MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind};
@@ -174,6 +179,7 @@ pub use parcel::Delivery;
 pub use path_edit::{PathEdit, PlaceAxes};
 pub use physics::PHYSICS_STEPS;
 pub use picture_spot::PictureSpot;
+pub use place::{Place, PlaceGone};
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use presence::ClipFades;
 pub use recording::{HandCare, KnobTake};
@@ -650,82 +656,12 @@ impl ClipSpec {
     }
 }
 
-// Клип: экземпляр содержимого на таймлайне плюс его внешний вид.
-// Сравнение нужно проверкам: простая отрисовка не должна менять документ.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Clip {
-    // Устойчивый идентификатор: не меняется при разрезе, перемещении и сохранении.
-    id: ClipId,
-    // Человекочитаемая подпись клипа.
-    name: String,
-    // На что ссылается клип: медиаисточник или собственный текст.
-    content: ClipContent,
-    // Назначение и минимальный стиль text-клипа. Media не держит фиктивный текстовый стиль.
-    text_presentation: Option<Box<TextPresentation>>,
-    // Поток источника, который берёт клип: кадры или звук.
-    stream: MediaKind,
-    // Диапазон клипа на таймлайне.
-    timeline: TimeRange,
-    // Точка входа в содержимое.
-    source_start: Time,
-    /// Скорость, привязанная к моментам материала.
-    speed: SpeedCurve,
-    /// Как показывать и озвучивать необычную скорость.
-    speed_rendering: SpeedRendering,
-    /// Направление хода по материалу.
-    motion: ClipMotion,
-    /// Участвует ли клип в готовом монтаже.
-    enabled: bool,
-    /// Плавное появление и исчезновение.
-    fades: ClipFades,
-    /// Движения картинки без ключей.
-    motions: ClipMotions,
-    /// Держатся ли ключи появления и ухода за края клипа.
-    ends: ClipEnds,
-    /// Смазан ли клип, когда он движется по кадру.
-    blur: ClipBlur,
-    voice_care: VoiceCare,
-    // Внешний вид клипа, который крутит инспектор.
-    style: ClipStyle,
-    // Анимируемые значения поверх постоянного style; время ключей всегда clip-local.
-    keyframes: ClipKeyframes,
-    // Сохранённые instances эффектов и фильтров в порядке применения.
-    effects: EffectStack,
-    /// Какая часть клипа видна; у слоя эффектов — где он действует.
-    masks: MaskStack,
-    /// Форма для других: на неё садятся частицы и за неё уходят. Самого клипа не режет.
-    silhouette: MaskStack,
-    /// Предмет, за которым клип едет.
-    follow: Option<Follow>,
-    /// Клип, вместе с которым этот едет, растёт и поворачивается.
-    belonging: Option<Belonging>,
-    /// За кем клип стоит в ряду или столбике.
-    beside: Option<Beside>,
-    /// Чьей картинкой клип вырезан.
-    matte: Option<Matte>,
-    /// Точки, приколотые к картинке. Пусто у всех, кому гнуться незачем.
-    pins: Pins,
-    /// Клип, повторённый много раз. `None` — он один.
-    copies: Option<Copies>,
-    /// Как клип участвует в физике. `None` — никак.
-    physics: Option<Physics>,
-    /// Новые цвета графики. Пусто у всех, кроме составных клипов.
-    repaint: Repaint,
-    /// Что эта копия графики поменяла у себя. Пусто у всех, кроме составных клипов.
-    outside: OutsideChoices,
-    /// Длина собственного содержимого, если копию графики растянули или сжали.
-    content_length: Option<Time>,
-    /// Как убирать тряску камеры. `None` — картинка остаётся как снята.
-    steadiness: Option<Steadiness>,
-    /// Своё место в других форматах кадра.
-    frames: FramePlaces,
-    // Связь с другими экземплярами того же материала.
-    //
-    // Связь — это явная метка группы, а не «сосед по дорожке»: видео и его звук лежат
-    // на разных дорожках и всё равно обязаны двигаться вместе. Клип без связи —
-    // обычный независимый клип.
-    link: Option<LinkGroupId>,
-}
+/// Клип: экземпляр содержимого на таймлайне плюс его внешний вид. Копия клипа — указатель: содержимое у снимков
+/// документа общее, пока один из них его не изменит.
+#[derive(Clone, PartialEq)]
+pub struct Clip(Shared<parts::Clip, ties::AsksOthers>);
+
+points_to_shared!(Clip => parts::Clip);
 
 // Реализация чтения клипа и его времени.
 impl Clip {
@@ -737,7 +673,7 @@ impl Clip {
             .map(|kind| Motion::new(ids.motion(), kind))
             .collect();
         // Переносим поля описания в клип и даём ему нейтральный внешний вид.
-        Self {
+        parts::Clip {
             // Идентификатор пришёл от владельца документа.
             id,
             // Подпись из описания.
@@ -783,10 +719,11 @@ impl Clip {
             // Новый клип ни с чем не связан: связь ставит отдельная команда.
             link: None,
         }
+        .into()
     }
 
     // Отдаём устойчивый идентификатор клипа.
-    pub const fn id(&self) -> ClipId {
+    pub fn id(&self) -> ClipId {
         // Возвращаем идентификатор, выданный документом.
         self.id
     }
@@ -829,12 +766,12 @@ impl Clip {
     }
 
     // Отдаём упорядоченный стек effects и filters только для чтения.
-    pub const fn effects(&self) -> &EffectStack {
+    pub fn effects(&self) -> &EffectStack {
         &self.effects
     }
 
     // Отдаём поток источника, который берёт клип.
-    pub const fn stream(&self) -> MediaKind {
+    pub fn stream(&self) -> MediaKind {
         // Поток выбирается описанием: он же определяет вид материала.
         self.stream
     }
@@ -858,36 +795,36 @@ impl Clip {
     }
 
     // Отдаём диапазон клипа на таймлайне.
-    pub const fn timeline(&self) -> TimeRange {
+    pub fn timeline(&self) -> TimeRange {
         // Возвращаем полуоткрытый интервал клипа.
         self.timeline
     }
 
     // Отдаём начало клипа на таймлайне.
-    pub const fn start(&self) -> Time {
+    pub fn start(&self) -> Time {
         // Начало хранится в диапазоне клипа.
         self.timeline.start()
     }
 
     // Отдаём конец клипа на таймлайне: сам конец в клип не входит.
-    pub const fn end(&self) -> Time {
+    pub fn end(&self) -> Time {
         // Конец хранится в диапазоне клипа.
         self.timeline.end()
     }
 
     // Считаем длительность клипа на таймлайне.
-    pub const fn duration(&self) -> Time {
+    pub fn duration(&self) -> Time {
         // Длительность положительна по построению диапазона.
         self.timeline.duration()
     }
 
     // Отдаём точку входа в содержимое.
-    pub const fn source_start(&self) -> Time {
+    pub fn source_start(&self) -> Time {
         // Возвращаем сохранённую точку входа.
         self.source_start
     }
 
-    pub const fn speed(&self) -> &SpeedCurve {
+    pub fn speed(&self) -> &SpeedCurve {
         &self.speed
     }
 
@@ -896,22 +833,22 @@ impl Clip {
         self.stream == MediaKind::Audio && matches!(self.content, ClipContent::Media(_))
     }
 
-    pub const fn voice_care(&self) -> VoiceCare {
+    pub fn voice_care(&self) -> VoiceCare {
         self.voice_care
     }
 
-    pub const fn speed_rendering(&self) -> SpeedRendering {
+    pub fn speed_rendering(&self) -> SpeedRendering {
         self.speed_rendering
     }
 
     // Отдаём внешний вид клипа.
-    pub const fn style(&self) -> &ClipStyle {
+    pub fn style(&self) -> &ClipStyle {
         // Возвращаем стиль без копирования.
         &self.style
     }
 
     // Отдаём keyframe-дорожки без выдачи доступа на запись внутреннего документа.
-    pub const fn keyframes(&self) -> &ClipKeyframes {
+    pub fn keyframes(&self) -> &ClipKeyframes {
         &self.keyframes
     }
 
@@ -924,7 +861,7 @@ impl Clip {
     }
 
     // Отдаём связь клипа с другими экземплярами того же материала.
-    pub const fn link(&self) -> Option<LinkGroupId> {
+    pub fn link(&self) -> Option<LinkGroupId> {
         // Клип без связи ведёт себя как независимый клип.
         self.link
     }
@@ -1083,6 +1020,12 @@ pub enum ClipOpError {
     EffectNotFound {
         effect: EffectId,
     },
+    /// Такой ручки у эффекта нет, или ей не подходит это значение.
+    EffectKnobNotFound {
+        knob: property::Id,
+    },
+    /// Действие относится к таблице цвета, а выбран другой эффект.
+    LutExpected,
     // Позиция перестановки ссылается на отсутствующий instance того же стека.
     EffectPlacementNotFound {
         effect: EffectId,
@@ -1105,29 +1048,11 @@ pub enum ClipOpError {
     Keyframe(KeyframeError),
 }
 
-// Дорожка: заголовок слева плюс список клипов справа.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Track {
-    // Устойчивый идентификатор дорожки.
-    id: TrackId,
-    // Тип дорожки определяет высоту и цвет.
-    kind: TrackKind,
-    // Подпись дорожки, например "V1" или "A1".
-    name: String,
-    // Клипы в порядке возрастания начала на таймлайне.
-    clips: Vec<Clip>,
-    // Ленивый индекс сбрасывается владельцем при изменении состава или геометрии клипов.
-    clip_intervals: clip_intervals::ClipIntervals,
-    // Видна ли дорожка (глаз в заголовке).
-    visible: bool,
-    // Заблокирована ли дорожка (замок в заголовке).
-    locked: bool,
-    // Приглушена ли дорожка (только для аудио).
-    muted: bool,
-    /// Громкость, баланс и соло. У дорожек без звука всегда обычные.
-    mix: TrackMix,
-    effects: EffectStack,
-}
+/// Дорожка: заголовок слева плюс список клипов справа. Как и клип, копируется указателем.
+#[derive(Clone, PartialEq)]
+pub struct Track(Shared<parts::Track, ties::AsksOthers>);
+
+points_to_shared!(Track => parts::Track);
 
 // Реализация создания и чтения дорожки.
 impl Track {
@@ -1146,7 +1071,7 @@ impl Track {
     // Создаём пустую дорожку заданного типа и имени.
     fn new(id: TrackId, kind: TrackKind, name: &str) -> Self {
         // Собираем структуру с пустым списком клипов.
-        Self {
+        parts::Track {
             // Идентификатор пришёл от владельца документа.
             id,
             // Сохраняем тип дорожки.
@@ -1166,16 +1091,17 @@ impl Track {
             effects: EffectStack::default(),
             mix: TrackMix::default(),
         }
+        .into()
     }
 
     // Отдаём устойчивый идентификатор дорожки.
-    pub const fn id(&self) -> TrackId {
+    pub fn id(&self) -> TrackId {
         // Возвращаем идентификатор, выданный документом.
         self.id
     }
 
     // Отдаём тип дорожки.
-    pub const fn kind(&self) -> TrackKind {
+    pub fn kind(&self) -> TrackKind {
         // Возвращаем тип, определяющий высоту и цвет дорожки.
         self.kind
     }
@@ -1205,24 +1131,24 @@ impl Track {
     }
 
     // Отдаём признак видимости дорожки.
-    pub const fn visible(&self) -> bool {
+    pub fn visible(&self) -> bool {
         // Возвращаем флаг глаза в заголовке.
         self.visible
     }
 
     // Отдаём признак блокировки дорожки.
-    pub const fn locked(&self) -> bool {
+    pub fn locked(&self) -> bool {
         // Возвращаем флаг замка в заголовке.
         self.locked
     }
 
     // Отдаём признак приглушения дорожки.
-    pub const fn muted(&self) -> bool {
+    pub fn muted(&self) -> bool {
         // Возвращаем флаг динамика в заголовке.
         self.muted
     }
 
-    pub const fn mix(&self) -> TrackMix {
+    pub fn mix(&self) -> TrackMix {
         self.mix
     }
 
@@ -1245,13 +1171,12 @@ pub struct Project {
     settings: ProjectSettings,
     // Реестр медиаисточников: клипы ссылаются на них по идентификатору.
     media: MediaLibrary,
-    // Дорожки в порядке отображения сверху вниз.
-    tracks: Vec<Track>,
-    // Маркеры линейки в порядке времени: они принадлежат проекту, а не дорожке.
-    markers: Vec<Marker>,
-    // Переходы между конкретными клипами. Они не живут у дорожки и не адресуются позицией.
-    transitions: Vec<Transition>,
-    /// Составные клипы и закрытые монтажи; дорожки, маркеры и переходы выше — открытый.
+    /// Где стоит эта копия: какой монтаж в ней открыт. Содержимым документа не считается.
+    standing: place::Standing,
+    /// Монтаж, на котором копия стоит: у хранимого документа — главный. Лежит так же, как остальные: под общим
+    /// указателем.
+    montage: Shared<compound::Montage>,
+    /// Составные клипы и остальные монтажи.
     compounds: compound::Compounds,
     /// Другие форматы того же монтажа.
     formats: frames::Formats,
@@ -1260,23 +1185,16 @@ pub struct Project {
     objects: TrackedObjects,
     /// Таблицы, по которым рисуют диаграммы и делают ролики.
     tables: Tables,
-    /// Готовые ответы стабилизации. В файл не идут и при сравнении документов не считаются.
-    steady_pictures: SteadyPictures,
-    /// Что услышано в файлах. Тоже не часть документа.
-    heard: HeardSounds,
-    /// Где сейчас тела открытого монтажа. Тоже не часть документа.
-    bodies: BodyBoard,
-    // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
+    /// Общий со всеми снимками проекта: содержимым документа он не считается.
     ids: IdAllocator,
 }
 
-/// Документы равны, когда равно всё их содержимое. Какой монтаж открыт — это взгляд на документ:
-/// вход в составной клип не делает проект изменённым.
+/// Документы равны, когда равно всё их содержимое. Где стоит копия, значения не имеет: чтение составного клипа равно
+/// документу, из которого его взяли.
 impl PartialEq for Project {
     fn eq(&self, other: &Self) -> bool {
         self.settings == other.settings
             && self.media == other.media
-            && self.ids == other.ids
             && self.speech_fixes == other.speech_fixes
             && self.objects == other.objects
             && self.tables == other.tables
@@ -1285,15 +1203,53 @@ impl PartialEq for Project {
     }
 }
 
-/// Возврат номеров, взятых несостоявшейся правкой.
+/// Номера новых объектов. Пока правку не подтвердили, они в черновике её копии документа.
 impl Project {
-    pub(crate) fn id_checkpoint(&self) -> IdAllocator {
-        self.ids.clone()
+    /// Номер, начиная с которого в проекте всё свободно.
+    pub fn free_number(&self) -> u64 {
+        self.ids.next()
+    }
+
+    /// Начинает правку: всё, что она посчитает по копиям документа, нумеруется с одного места.
+    pub(crate) fn begin_numbering(&mut self) -> IdAllocator {
+        let before = self.ids.clone();
+        self.ids.open_draft();
+        before
     }
 
     /// Только когда правка ничего не изменила: номер, который уже носит объект, вернуть нельзя.
-    pub(crate) fn return_ids(&mut self, checkpoint: IdAllocator) {
-        self.ids = checkpoint;
+    pub(crate) fn return_numbers(&mut self, before: IdAllocator) {
+        self.ids = before;
+    }
+
+    /// Начинает заново правку, которую уже делали: созданное ею получит прежние номера.
+    pub(crate) fn number_again(&mut self, own: &Numbers) {
+        self.ids.draft_again(own);
+    }
+
+    /// Правка открытого жеста показана, и её номера теперь за ним. Отдаёт те, которых у неё раньше не было.
+    pub(crate) fn hold_numbers(&mut self) -> Result<Numbers, NumbersTaken> {
+        self.ids.hold()
+    }
+
+    /// Жест, державший эти номера, закончился ничем.
+    pub(crate) fn give_back_numbers(&self, held: Numbers) {
+        self.ids.give_back(held);
+    }
+
+    /// Правка состоялась, и её номера больше никто не получит. Отказ — их заняла правка соседнего снимка: эту надо
+    /// выполнить заново.
+    pub(crate) fn confirm_numbers(&mut self) -> Result<(), NumbersTaken> {
+        self.ids.confirm()
+    }
+
+    /// Документ открывают как проект: его номера выданы вместе с ним.
+    pub(crate) fn adopt_numbers(&mut self) {
+        self.ids.adopt();
+    }
+
+    pub(crate) const fn has_unconfirmed_numbers(&self) -> bool {
+        self.ids.has_draft()
     }
 }
 
@@ -1307,19 +1263,14 @@ impl Project {
             settings,
             // Реестр источников пуст.
             media: MediaLibrary::default(),
-            // Дорожек в новом документе нет.
-            tracks: Vec::new(),
-            // Маркеров в новом документе нет.
-            markers: Vec::new(),
-            transitions: Vec::new(),
+            standing: place::Standing::default(),
+            // Ни дорожек, ни маркеров в новом документе нет.
+            montage: Shared::default(),
             compounds: compound::Compounds::default(),
             formats: frames::Formats::default(),
             speech_fixes: SpeechFixes::default(),
             objects: TrackedObjects::default(),
             tables: Tables::default(),
-            steady_pictures: SteadyPictures::default(),
-            heard: HeardSounds::default(),
-            bodies: BodyBoard::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }
@@ -1328,30 +1279,30 @@ impl Project {
     // Отдаём дорожки в порядке отображения.
     pub fn tracks(&self) -> &[Track] {
         // Возвращаем срез дорожек без копирования.
-        &self.tracks
+        &self.montage.tracks
     }
 
     // Отдаём маркеры линейки в порядке времени.
     pub fn markers(&self) -> &[Marker] {
         // Возвращаем срез маркеров без копирования.
-        &self.markers
+        &self.montage.markers
     }
 
     // Отдаём переходы документа: панели не могут заменить список напрямую.
     pub fn transitions(&self) -> &[Transition] {
-        &self.transitions
+        &self.montage.transitions
     }
 
     // Находим клип по идентификатору: адресация не зависит от позиции в списках.
     pub fn clip(&self, clip_id: ClipId) -> Option<&Clip> {
         // Ищем клип по всем дорожкам документа.
-        self.tracks.iter().find_map(|track| track.clip(clip_id))
+        self.tracks().iter().find_map(|track| track.clip(clip_id))
     }
 
     // Считаем общее число клипов во всех дорожках.
     pub fn clip_count(&self) -> usize {
         // Суммируем длины списков клипов по дорожкам.
-        self.tracks.iter().map(|track| track.clips.len()).sum()
+        self.tracks().iter().map(|track| track.clips.len()).sum()
     }
 
     // Считаем длительность последовательности.
@@ -1362,7 +1313,7 @@ impl Project {
     // Маркеры длительность не удлиняют: маркер — это пометка, а не содержимое.
     pub fn content_duration(&self) -> Time {
         // Собираем концы всех клипов всех дорожек и берём максимум.
-        self.tracks
+        self.tracks()
             .iter()
             .flat_map(|track| track.clips.iter())
             .map(Clip::end)
@@ -1389,7 +1340,7 @@ impl Project {
     /// Если внутри этого кадра стоит край клипа, правка идёт по нему.
     pub fn edit_point(&self, at: Time) -> Time {
         let frame = self.settings().frame_rate().frame_start_at(at);
-        self.tracks
+        self.tracks()
             .iter()
             .flat_map(|track| track.clips.iter())
             .flat_map(|clip| [clip.start(), clip.end()])

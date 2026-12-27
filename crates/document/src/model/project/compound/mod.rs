@@ -1,23 +1,28 @@
 //! Составные клипы: монтаж, который внутри другого монтажа выглядит одним клипом.
 //!
-//! Проект хранит несколько монтажей: главный и по одному на каждый составной клип. Один из них
-//! **открыт** — его дорожки, маркеры и переходы лежат в самом [`Project`], поэтому все правки
+//! Проект хранит несколько монтажей: главный и по одному на каждый составной клип. В копии, которую читают или правят,
+//! один из них **открыт** — его дорожки, маркеры и переходы лежат в самом [`Project`], поэтому все правки
 //! (подрезка, разрез, магнит, вставка) работают внутри составного клипа без отдельного кода.
 //! Остальные лежат на полке целиком и меняются только через [`Project::in_sequence`].
 //!
-//! Какой монтаж открыт — это взгляд на документ, а не его содержимое: вход в составной клип
-//! не делает проект изменённым.
+//! Какой монтаж открыт, решает место, на котором копия стоит (`place.rs`): хранимый документ всегда стоит в главном.
 
-use super::{Clip, ClipContent, ClipOpError, ClipSpec, EndLengths, Project, Track, TrackCleanup};
+use super::{
+    Clip, ClipContent, ClipOpError, ClipSpec, EndLengths, Project, Track, TrackCleanup,
+    writing::rejoin_montage,
+};
 use crate::model::chart::Chart;
 use crate::model::creative::{EffectInstance, EffectKind, Transition};
+use crate::model::difference::compares;
 use crate::model::drawing::DrawingFile;
 use crate::model::ids::{ClipId, CompoundId, TrackId};
 use crate::model::marker::Marker;
 use crate::model::media::{MediaKind, MediaStreams};
 use crate::model::outside::{Face, FaceKnob, OutsideKnob};
 use crate::model::settings::FrameSize;
+use crate::model::shared::Shared;
 use crate::model::time::{Time, TimeRange};
+use crate::model::weight::{PartsApart, Weight, weighs};
 use property::Id;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -40,6 +45,7 @@ mod stretch;
 mod swap;
 mod template;
 mod together;
+mod twins;
 mod unfold;
 mod worlds;
 
@@ -48,7 +54,7 @@ pub use dress::{Dressing, Stage};
 pub use fold::FoldedClips;
 pub use library::CompoundOpError;
 pub(in crate::model::project) use looks::look_knob_id;
-pub use looks::{Look, LookEdit, Viewpoint};
+pub use looks::{Look, LookEdit};
 pub use stacking::FoldedPicture;
 pub use template::TemplateMark;
 pub use together::{Joined, Surrounded};
@@ -161,35 +167,38 @@ impl Compound {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Montage {
     pub(super) tracks: Vec<Track>,
-    pub(super) markers: Vec<Marker>,
-    pub(super) transitions: Vec<Transition>,
+    pub(super) markers: Shared<Vec<Marker>>,
+    pub(super) transitions: Shared<Vec<Transition>>,
 }
 
 /// Монтаж для чтения: открытый и лежащий на полке выглядят одинаково.
-#[derive(Debug, Clone, Copy)]
-pub struct MontageView<'a> {
-    tracks: &'a [Track],
-    markers: &'a [Marker],
-    transitions: &'a [Transition],
-    /// Адрес на полке: одинаковый адрес означает одинаковое содержимое без сравнения.
-    shelved: Option<&'a Arc<Montage>>,
-}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MontageView<'a>(&'a Shared<Montage>);
 
 impl<'a> MontageView<'a> {
-    pub const fn tracks(&self) -> &'a [Track] {
-        self.tracks
+    pub fn tracks(&self) -> &'a [Track] {
+        &self.0.tracks
     }
 
-    pub const fn markers(&self) -> &'a [Marker] {
-        self.markers
+    pub fn markers(&self) -> &'a [Marker] {
+        &self.0.markers
     }
 
-    pub const fn transitions(&self) -> &'a [Transition] {
-        self.transitions
+    pub fn transitions(&self) -> &'a [Transition] {
+        &self.0.transitions
     }
 
     pub fn clips(&self) -> impl Iterator<Item = &'a Clip> + use<'a> {
-        self.tracks.iter().flat_map(Track::clips)
+        self.tracks().iter().flat_map(Track::clips)
+    }
+
+    /// Клипы вместе с номером дорожки и местом на ней.
+    pub(super) fn placed_clips(&self) -> impl Iterator<Item = (usize, usize, &'a Clip)> + use<'a> {
+        let tracks = self.tracks().iter().enumerate();
+        tracks.flat_map(|(row, track)| {
+            let clips = track.clips().iter().enumerate();
+            clips.map(move |(place, clip)| (row, place, clip))
+        })
     }
 
     /// Конец последнего клипа; у пустого монтажа — ноль.
@@ -209,57 +218,72 @@ impl<'a> MontageView<'a> {
         }
     }
 
-    fn to_montage(self) -> Montage {
-        Montage {
-            tracks: self.tracks.to_vec(),
-            markers: self.markers.to_vec(),
-            transitions: self.transitions.to_vec(),
-        }
+    /// Один ли это монтаж в памяти.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        self.0.is_same(other.0)
     }
-}
 
-impl PartialEq for MontageView<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        if let (Some(own), Some(theirs)) = (self.shelved, other.shelved)
-            && Arc::ptr_eq(own, theirs)
-        {
-            return true;
-        }
-        self.tracks == other.tracks
-            && self.markers == other.markers
-            && self.transitions == other.transitions
+    pub(super) fn has_same_markers(&self, other: &Self) -> bool {
+        self.0.markers.is_same(&other.0.markers)
+    }
+
+    pub(super) fn has_same_transitions(&self, other: &Self) -> bool {
+        self.0.transitions.is_same(&other.0.transitions)
+    }
+
+    /// Байты списков маркеров и переходов, которых у `other` нет.
+    pub(super) fn lists_apart(&self, other: Option<&Self>) -> usize {
+        let has_markers = other.is_some_and(|other| self.has_same_markers(other));
+        let has_transitions = other.is_some_and(|other| self.has_same_transitions(other));
+        let markers = if has_markers {
+            0
+        } else {
+            self.0.markers.heap()
+        };
+        let transitions = if has_transitions {
+            0
+        } else {
+            self.0.transitions.heap()
+        };
+        markers + transitions
+    }
+
+    /// Тот же монтаж для другого документа: копируется указатель.
+    fn to_shared(self) -> Shared<Montage> {
+        self.0.clone()
     }
 }
 
 /// Составные клипы проекта и полка закрытых монтажей.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Compounds {
-    list: Vec<Compound>,
-    /// Все монтажи, кроме открытого. Снимки истории делят их между собой.
-    shelf: BTreeMap<SequenceId, Arc<Montage>>,
-    open: SequenceId,
-    /// Какой вид открытой графики правят. Как и открытый монтаж — не часть документа.
-    worn: Option<Id>,
-    /// Правка идёт в отдельной копии одного вида: до остальных её донесёт тот, кто копию завёл.
-    is_one_look: bool,
-    /// Первый вид под тем, который сейчас показан. Есть только у документа для показа.
-    beneath: Option<Arc<[Track]>>,
+    list: Shared<Vec<Compound>>,
+    /// Все монтажи, кроме открытого.
+    shelf: Shared<BTreeMap<SequenceId, Shared<Montage>>>,
     /// Ручки каждой графики, какими их видно снаружи. Не часть документа: находятся после каждой правки.
-    faces: BTreeMap<(CompoundId, Option<Id>), Face>,
+    faces: Shared<BTreeMap<(CompoundId, Option<Id>), Face>>,
 }
+
+compares!(Compound {
+    name, length, streams, file, outside, ends, chart, frame, template;
+    // Виды — объекты со своими именами.
+    id, looks
+});
 
 impl Compounds {
     pub(super) fn find_mut(&mut self, id: CompoundId) -> Option<&mut Compound> {
         self.list.iter_mut().find(|compound| compound.id == id)
     }
 
-    /// Запоминает, каким открытый монтаж был бы без своего у показанного вида или формата.
-    pub(super) fn show_beneath(&mut self, tracks: Vec<Track>) {
-        self.beneath = Some(tracks.into());
+    pub(super) fn has_same_list(&self, other: &Self) -> bool {
+        self.list.is_same(&other.list)
     }
 
-    pub(super) fn forget_beneath(&mut self) {
-        self.beneath = None;
+    /// Те же ли это списки в памяти. Найденные ручки сюда входят: от услышанного они меняются, а документ — нет.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        self.list.is_same(&other.list)
+            && self.shelf.is_same(&other.shelf)
+            && self.faces.is_same(&other.faces)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -284,19 +308,65 @@ impl Compounds {
     }
 }
 
+impl Compounds {
+    /// Байты списков, которых у `other` нет. Сами монтажи сюда не входят.
+    pub(super) fn weight_apart(&self, other: &Self, parts: &mut PartsApart) -> usize {
+        let shelf = if self.shelf.is_same(&other.shelf) {
+            0
+        } else {
+            self.shelf.len() * size_of::<(SequenceId, Shared<Montage>)>()
+        };
+        let faces = if self.faces.is_same(&other.faces) {
+            0
+        } else {
+            let faces = self.faces.iter();
+            let own = faces.filter(|(id, face)| {
+                let known = other.faces.get(id);
+                !known.is_some_and(|known| Arc::ptr_eq(known, face))
+            });
+            own.map(|(_, face)| size_of_val(&**face)).sum()
+        };
+        let list = if self.list.is_same(&other.list) {
+            0
+        } else {
+            let looks = self.list.iter().map(|entry| {
+                let known = other.list.iter().find(|known| known.id == entry.id);
+                looks::clips_apart(entry, known, parts)
+            });
+            self.list.heap() + looks.sum::<usize>()
+        };
+        shelf + faces + list
+    }
+
+    /// Возвращает общими с `before` монтажи и списки, которые правка скопировала, но не изменила.
+    pub(super) fn rejoin(&mut self, before: &Self) {
+        if !self.shelf.is_same(&before.shelf) {
+            for (sequence, montage) in self.shelf.iter_mut() {
+                if let Some(known) = before.shelf.get(sequence) {
+                    rejoin_montage(montage, known);
+                }
+            }
+            self.shelf.rejoin(&before.shelf);
+        }
+        self.list.rejoin(&before.list);
+        self.faces.rejoin(&before.faces);
+    }
+}
+
 impl Project {
     /// Монтаж, дорожки которого сейчас отдаёт [`Project::tracks`].
     pub const fn open_sequence(&self) -> SequenceId {
-        self.compounds.open
+        self.standing.place.sequence
     }
 
     pub fn has_sequence(&self, sequence: SequenceId) -> bool {
-        sequence == self.compounds.open || self.compounds.shelf.contains_key(&sequence)
+        sequence == self.open_sequence() || self.compounds.shelf.contains_key(&sequence)
     }
 
-    /// Открывает монтаж. Содержимое проекта не меняется.
+    /// Открывает монтаж в этой копии. Содержимое проекта не меняется.
     pub(crate) fn enter_sequence(&mut self, sequence: SequenceId) -> Result<(), CompoundOpError> {
-        if sequence == self.compounds.open {
+        let shown = self.open_sequence();
+        if sequence == shown {
             return Ok(());
         }
         let opened = self
@@ -304,17 +374,10 @@ impl Project {
             .shelf
             .remove(&sequence)
             .ok_or(CompoundOpError::NotFound)?;
-        let opened = Arc::unwrap_or_clone(opened);
-        let closed = Montage {
-            tracks: std::mem::replace(&mut self.tracks, opened.tracks),
-            markers: std::mem::replace(&mut self.markers, opened.markers),
-            transitions: std::mem::replace(&mut self.transitions, opened.transitions),
-        };
-        self.compounds
-            .shelf
-            .insert(self.compounds.open, Arc::new(closed));
-        self.compounds.open = sequence;
-        self.compounds.worn = None;
+        let closed = std::mem::replace(&mut self.montage, opened);
+        self.compounds.shelf.insert(shown, closed);
+        self.standing.place.sequence = sequence;
+        self.standing.place.look = None;
         Ok(())
     }
 
@@ -331,11 +394,11 @@ impl Project {
         sequence: SequenceId,
         edit: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, CompoundOpError> {
-        let (shown, worn) = (self.compounds.open, self.compounds.worn);
+        let shown = self.standing.place;
         self.enter_sequence(sequence)?;
         let result = edit(self);
-        self.enter_sequence(shown)?;
-        self.compounds.worn = worn;
+        self.enter_sequence(shown.sequence)?;
+        self.standing.place.look = shown.look;
         Ok(result)
     }
 
@@ -354,21 +417,10 @@ impl Project {
     }
 
     pub fn montage(&self, sequence: SequenceId) -> Option<MontageView<'_>> {
-        if sequence == self.compounds.open {
-            return Some(MontageView {
-                tracks: &self.tracks,
-                markers: &self.markers,
-                transitions: &self.transitions,
-                shelved: None,
-            });
+        if sequence == self.open_sequence() {
+            return Some(MontageView(&self.montage));
         }
-        let shelved = self.compounds.shelf.get(&sequence)?;
-        Some(MontageView {
-            tracks: &shelved.tracks,
-            markers: &shelved.markers,
-            transitions: &shelved.transitions,
-            shelved: Some(shelved),
-        })
+        self.compounds.shelf.get(&sequence).map(MontageView)
     }
 
     /// Графика ли это: всё, что внутри видно, нарисовал сам редактор. Такой клип держат за рамку вокруг
@@ -404,7 +456,7 @@ impl Project {
         let range = spec.timeline;
         let end = self.content_duration();
         let room = end.ticks() - range.start().ticks();
-        if self.compounds.open == SequenceId::Root || room < LEAST || range.end() <= end {
+        if self.open_sequence() == SequenceId::Root || room < LEAST || range.end() <= end {
             return spec;
         }
         ClipSpec {
@@ -441,13 +493,12 @@ impl Project {
         sequence: SequenceId,
         clip: ClipId,
     ) -> Option<&mut Clip> {
-        let tracks = if sequence == self.compounds.open {
-            &mut self.tracks
-        } else {
-            &mut Arc::make_mut(self.compounds.shelf.get_mut(&sequence)?).tracks
-        };
-        let mut clips = tracks.iter_mut().flat_map(|track| track.clips.iter_mut());
-        clips.find(|known| known.id == clip)
+        if sequence == self.open_sequence() {
+            return self.clip_mut(clip);
+        }
+        // Полка отделяется целиком, поэтому сначала спрашивают, есть ли на ней такой клип.
+        self.clip_in(sequence, clip)?;
+        self.compounds.shelf.get_mut(&sequence)?.clip_mut(clip)
     }
 
     /// Клипы всех монтажей, а не только открытого.
@@ -523,7 +574,7 @@ impl Project {
         if self.compound(id).is_none() {
             return Err(ClipOpError::CompoundNotFound);
         }
-        match self.compounds.open {
+        match self.open_sequence() {
             SequenceId::Compound(open) if self.compound_contains(id, open) => {
                 Err(ClipOpError::CompoundIntoItself)
             }
@@ -535,7 +586,7 @@ impl Project {
     fn add_compound(&mut self, name: String, montage: Montage) -> CompoundId {
         let id = self.ids.compound();
         let sequence = SequenceId::Compound(id);
-        self.compounds.shelf.insert(sequence, Arc::new(montage));
+        self.compounds.shelf.insert(sequence, montage.into());
         let (length, streams) = self
             .montage(sequence)
             .map(|montage| (montage.duration(), montage.streams()))
@@ -548,10 +599,9 @@ impl Project {
 
     /// Заводит пустой составной клип при чтении файла; содержимое кладут следом.
     pub(super) fn restore_compound(&mut self, compound: Compound) {
-        self.compounds.shelf.insert(
-            SequenceId::Compound(compound.id),
-            Arc::new(Montage::default()),
-        );
+        self.compounds
+            .shelf
+            .insert(SequenceId::Compound(compound.id), Shared::default());
         self.compounds.list.push(compound);
     }
 
@@ -567,7 +617,7 @@ impl Project {
 
 impl Clip {
     /// Составной клип, который показывает этот клип.
-    pub const fn compound(&self) -> Option<CompoundId> {
+    pub fn compound(&self) -> Option<CompoundId> {
         match self.content {
             ClipContent::Compound(id) => Some(id),
             ClipContent::Media(_)
@@ -583,7 +633,7 @@ impl Clip {
 
     /// Есть ли у клипа материал со своим временем: файл, составной клип или расчёт. Титр и слой его
     /// не имеют и тянутся на любую длину.
-    pub const fn has_material(&self) -> bool {
+    pub fn has_material(&self) -> bool {
         match self.content {
             ClipContent::Media(_)
             | ClipContent::Compound(_)
@@ -617,6 +667,13 @@ impl Project {
         }
     }
 }
+
+weighs!(Compound {
+    heap: [name, file, outside, looks, chart],
+    lists: [],
+    plain: [id, length, streams, ends, frame, template],
+    shared: [],
+});
 
 #[cfg(test)]
 #[path = "tests.rs"]

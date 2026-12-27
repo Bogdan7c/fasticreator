@@ -63,7 +63,7 @@ impl Project {
             .map(|copied| copied.clip.start())
             .min()
             .expect("непустой clipboard обязан иметь начало");
-        let transitions = self.transitions.iter();
+        let transitions = self.transitions().iter();
         let transitions = transitions
             .filter(|item| item.joint().clips().all(|clip| clips.contains(&clip)))
             .cloned()
@@ -137,12 +137,7 @@ impl Project {
             let effects = sample.effects.with_fresh_ids(&mut self.ids);
             let masks = sample.masks.with_fresh_ids(&mut self.ids);
             let motions = sample.motions.with_fresh_ids(&mut self.ids);
-            let target = self
-                .tracks
-                .iter_mut()
-                .flat_map(|track| &mut track.clips)
-                .find(|clip| clip.id == *clip_id)
-                .ok_or(ClipOpError::ClipNotFound)?;
+            let target = self.clip_mut(*clip_id).ok_or(ClipOpError::ClipNotFound)?;
             target.style = sample.style.clone();
             target.keyframes = sample.keyframes.clone();
             target.effects = effects;
@@ -211,12 +206,7 @@ impl Project {
                 return Err(ClipOpError::TrackLocked);
             }
             let mut effects = copied.with_fresh_ids(&mut self.ids);
-            let target = self
-                .tracks
-                .iter_mut()
-                .flat_map(|track| &mut track.clips)
-                .find(|clip| clip.id == *clip_id)
-                .ok_or(ClipOpError::ClipNotFound)?;
+            let target = self.clip_mut(*clip_id).ok_or(ClipOpError::ClipNotFound)?;
             effects.keep_animation(Time::ZERO, target.duration());
             target.effects = effects.followed_by(&target.effects.only(EffectTarget::Sound));
             outcome = EditOutcome::Changed;
@@ -241,7 +231,7 @@ impl Project {
             }
         }
 
-        let transitions = self.transitions.clone();
+        let transitions = self.remembered_transitions();
         self.open_main_track_for(fragment, at, links)?;
 
         let mut group_remap = BTreeMap::<LinkGroupId, LinkGroupId>::new();
@@ -280,7 +270,7 @@ impl Project {
             let pasted_id = self.insert_prepared_clip(track, duplicated)?;
             pasted.push(pasted_id);
         }
-        self.revive_transitions(transitions);
+        self.revive_transitions(&transitions);
         self.paste_transitions(fragment, &pasted);
         let copies = fragment.clips.iter().map(|copied| copied.clip.clone());
         let copies: Vec<_> = copies.zip(pasted.iter().copied()).collect();
@@ -289,12 +279,10 @@ impl Project {
             let mut known = copies.iter();
             known.find_map(|(own, copy)| (own.id() == parent).then_some(*copy))
         };
-        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
-            if pasted.contains(&clip.id) {
-                clip.move_parents(copy_of);
-                clip.move_matte(copy_of);
-                clip.move_beside(copy_of);
-            }
+        for clip in self.clips_where(|clip| pasted.contains(&clip.id)) {
+            clip.move_parents(copy_of);
+            clip.move_matte(copy_of);
+            clip.move_beside(copy_of);
         }
         Ok(pasted)
     }
@@ -313,7 +301,7 @@ impl Project {
             if let Some(joint) = joint {
                 let (id, duration) = (self.ids.transition(), source.duration());
                 let copy = Transition::new(id, joint, duration, source.kind().clone());
-                self.transitions.push(copy);
+                self.transitions_mut().push(copy);
             }
         }
     }

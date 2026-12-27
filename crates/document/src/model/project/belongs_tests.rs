@@ -48,13 +48,16 @@ impl Scene {
     fn tied() -> Self {
         let mut scene = Self::new();
         let (title, plate) = (scene.title, scene.plate);
-        let tie = scene.project.set_clip_parent(title, Some(plate), secs(0.0));
+        let tie =
+            scene
+                .project
+                .set_clip_parent(title, Some(plate), secs(0.0), &Knowledge::default());
         assert_eq!(tie, Ok(EditOutcome::Changed));
         scene
     }
 
     fn shown(&self, clip: ClipId, seconds: f64) -> ClipStyle {
-        let sights = self.project.sights_of(clip);
+        let sights = self.project.sights_of(clip, &Knowledge::default());
         let clip = self.project.clip(clip).unwrap();
         clip.shown_style_at(secs(seconds), &sights)
     }
@@ -62,7 +65,9 @@ impl Scene {
     fn change(&mut self, clip: ClipId, change: impl FnOnce(&mut ClipStyle)) {
         let mut style = self.project.clip(clip).unwrap().style().clone();
         change(&mut style);
-        self.project.set_clip_style(clip, style).unwrap();
+        self.project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
     }
 }
 
@@ -87,7 +92,7 @@ fn a_title_goes_with_its_plate() {
     // Свои ручки титра при этом прежние, и правка на экране возвращается в них же.
     let clip = scene.project.clip(scene.title).unwrap();
     near(clip.style().middle(), at(130.0, 10.0));
-    let sights = scene.project.sights_of(scene.title);
+    let sights = scene.project.sights_of(scene.title, &Knowledge::default());
     let own = clip.knobs_for_shown(&shown, secs(0.0), &sights);
     near(own.middle(), at(130.0, 10.0));
 }
@@ -100,7 +105,7 @@ fn a_released_title_stays_on_screen() {
     scene.change(plate, |style| style.pos_x += 300.0);
     scene
         .project
-        .set_clip_parent(title, None, secs(1.0))
+        .set_clip_parent(title, None, secs(1.0), &Knowledge::default())
         .unwrap();
     near(scene.shown(title, 1.0).middle(), at(430.0, 10.0));
     scene.change(plate, |style| style.pos_x += 300.0);
@@ -118,7 +123,12 @@ fn edits_of_the_plate_do_not_lose_the_title() {
     near(scene.shown(title, 3.0).middle(), at(130.0, 80.0));
     let mut without = scene.project.clone();
     without
-        .delete_clips(&[plate, right], GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+        .delete_clips(
+            &[plate, right],
+            GapPolicy::Keep,
+            LinkPolicy::IgnoreLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     let clip = without.clip(title).unwrap();
     assert_eq!(clip.belonging(), None);
@@ -134,7 +144,7 @@ fn a_parent_cannot_belong_to_its_child() {
         assert_eq!(
             scene
                 .project
-                .set_clip_parent(child, Some(parent), secs(0.0)),
+                .set_clip_parent(child, Some(parent), secs(0.0), &Knowledge::default()),
             Err(ClipOpError::ParentRejected)
         );
     }
@@ -153,7 +163,7 @@ fn grouped() -> (Scene, ClipId) {
     let middle = at(110.0, 0.0);
     let group = scene
         .project
-        .group_clips(&clips, middle, secs(0.0))
+        .group_clips(&clips, middle, secs(0.0), &Knowledge::default())
         .unwrap();
     (scene, group)
 }
@@ -173,8 +183,11 @@ fn a_group_leads_everything_inside() {
     let movement = MovePreset::Pop.movement(Subject::Picture);
     let edge = Edge::In;
     let pop = MotionEdit::Add(MotionKind::Move { edge, movement });
-    scene.project.edit_clip_motion(group, pop).unwrap();
-    let sights = scene.project.sights_of(scene.title);
+    scene
+        .project
+        .edit_clip_motion(group, pop, &Knowledge::default())
+        .unwrap();
+    let sights = scene.project.sights_of(scene.title, &Knowledge::default());
     let title = scene.project.clip(scene.title).unwrap();
     let start = title.posed_look_at(secs(0.0), &sights);
     assert_eq!((start.scale, start.opacity), ([0.0; 2], 0.0));
@@ -205,7 +218,12 @@ fn a_group_is_copied_and_deleted_whole() {
     assert_eq!(inside, others);
     let deleted = scene
         .project
-        .delete_clips(&[group], GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+        .delete_clips(
+            &[group],
+            GapPolicy::Keep,
+            LinkPolicy::IgnoreLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(deleted.len(), 3);
     assert!(scene.project.clip(scene.title).is_none());
@@ -218,17 +236,23 @@ fn ungrouping_moves_nothing() {
     let (mut scene, inner) = grouped();
     let outer = scene
         .project
-        .group_clips(&[inner], at(0.0, 0.0), secs(0.0))
+        .group_clips(&[inner], at(0.0, 0.0), secs(0.0), &Knowledge::default())
         .unwrap();
     scene.change(inner, |style| style.rotation = 30.0);
     scene.change(outer, |style| style.pos_x = -500.0);
     let before = scene.shown(scene.title, 1.0);
-    scene.project.ungroup_clip(inner, secs(1.0)).unwrap();
+    scene
+        .project
+        .ungroup_clip(inner, secs(1.0), &Knowledge::default())
+        .unwrap();
     let after = scene.shown(scene.title, 1.0);
     near(after.middle(), before.middle());
     assert!((after.rotation - before.rotation).abs() < 0.01);
     assert_eq!(scene.project.members_of(outer).len(), 2);
-    scene.project.ungroup_clip(outer, secs(1.0)).unwrap();
+    scene
+        .project
+        .ungroup_clip(outer, secs(1.0), &Knowledge::default())
+        .unwrap();
     near(scene.shown(scene.title, 1.0).middle(), before.middle());
     assert!(scene.project.clip(outer).is_none());
 }
@@ -239,7 +263,7 @@ fn a_group_survives_folding_into_a_compound_clip() {
     let (mut scene, group) = grouped();
     let folded = scene
         .project
-        .fold_into_compound(&[group], LinkPolicy::IgnoreLinks)
+        .fold_into_compound(&[group], LinkPolicy::IgnoreLinks, &Knowledge::default())
         .unwrap();
     let inside = crate::model::project::SequenceId::Compound(folded.compound);
     scene
@@ -291,7 +315,7 @@ fn keys_of_the_child_add_to_the_parent() {
     near(scene.shown(title, 2.0).middle(), at(230.0, 50.0));
     scene
         .project
-        .set_clip_parent(title, None, secs(2.0))
+        .set_clip_parent(title, None, secs(2.0), &Knowledge::default())
         .unwrap();
     near(scene.shown(title, 0.0).middle(), at(130.0, 50.0));
     let trimmed = scene.project.trim_clip(title, ClipEdge::End, secs(3.0));
@@ -314,7 +338,7 @@ fn a_group_grows_over_what_is_put_inside() {
         .unwrap();
     for (project, end) in [(&mut scene.project, 9.0), (&mut crowded, 6.0)] {
         project
-            .set_clip_parent(late, Some(group), secs(3.0))
+            .set_clip_parent(late, Some(group), secs(3.0), &Knowledge::default())
             .unwrap();
         assert_eq!(project.clip(group).unwrap().end(), secs(end));
     }

@@ -37,9 +37,7 @@ impl Project {
         let is_named_after_file = own.is_some_and(|own| own.name() == known.name);
         let source = self.media_source(media).cloned();
         let source = source.filter(|source| source.streams().has(MediaKind::Video));
-        let mut clips = self.tracks.iter_mut().flat_map(|track| &mut track.clips);
-        let clip = clips.find(|known| known.id() == clip);
-        let (Some(clip), Some(source)) = (clip, source) else {
+        let (Some(clip), Some(source)) = (self.clip_mut(clip), source) else {
             return;
         };
         clip.content = ClipContent::Media(media);

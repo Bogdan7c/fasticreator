@@ -1,5 +1,6 @@
 //! Правка титров: текст и его вид меняются одной командой.
-use super::{Clip, ClipContent, ClipOpError, EditOutcome, MotionEdit, Project};
+use super::{Clip, ClipContent, ClipOpError, EditOutcome, MotionEdit, Project, parts};
+use crate::model::knowledge::Knowledge;
 use crate::model::{ids::ClipId, motion::MotionKind, text::TextEdit};
 
 impl Project {
@@ -22,17 +23,18 @@ impl Project {
     }
 
     /// Правит титр. Неудача и повтор того, что уже есть, документ не трогают.
-    pub fn edit_clip_text(
+    pub(crate) fn edit_clip_text(
         &mut self,
         clip: ClipId,
         edit: TextEdit,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let motions = motions_of(&edit);
         let changed = self.editable_clip_mut(clip)?.edit_text(edit)?;
         match motions {
             None => Ok(changed),
             Some(motions) => {
-                let moved = self.edit_clip_motion(clip, MotionEdit::Replace(motions))?;
+                let moved = self.edit_clip_motion(clip, MotionEdit::Replace(motions), knowledge)?;
                 Ok(changed.or(moved))
             }
         }
@@ -49,8 +51,9 @@ pub(super) fn motions_of(edit: &TextEdit) -> Option<Vec<MotionKind>> {
 
 impl Clip {
     pub(super) fn edit_text(&mut self, edit: TextEdit) -> Result<EditOutcome, ClipOpError> {
+        let clip: &mut parts::Clip = self;
         let (ClipContent::Text { text }, Some(presentation)) =
-            (&mut self.content, &mut self.text_presentation)
+            (&mut clip.content, &mut clip.text_presentation)
         else {
             return Err(ClipOpError::TextContentExpected);
         };

@@ -15,7 +15,7 @@ use crate::{
     },
     ui::inspector::MaskRequest,
 };
-use egui::{Modifiers, Vec2};
+use egui::{Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::cutouts::CutoutProgress;
 use property::{Id, KnobValue};
@@ -206,4 +206,26 @@ fn neighbours_are_picked_by_a_click_on_the_picture() {
     hover(&mut window, on_wall.center());
     click(&mut window, on_wall.center(), Modifiers::NONE);
     assert_eq!(named(&window), [wall]);
+}
+
+/// Новая сила сразу открыта, а отменённая своего номера не возвращает: человек видит прежний счёт.
+#[test]
+fn a_new_force_is_open_at_once() {
+    let (mut window, _, snow) = snowing();
+    let add = |window: &mut Window| {
+        window.harness.get_by_label("Add force").click();
+        window.settle();
+        let clip = clip(window, snow);
+        let open = window.harness.state().state.particles.open_of(clip);
+        let force = open.expect("сила открыта");
+        (force, clip.simulation().unwrap().force_name(force))
+    };
+    let (first, name) = add(&mut window);
+    assert_eq!(name, "Force 1");
+    let (second, name) = add(&mut window);
+    assert_eq!(name, "Force 2");
+    window.press(Modifiers::CTRL, Key::Z);
+    let (again, name) = add(&mut window);
+    assert_eq!(name, "Force 2");
+    assert!(again != first && again != second);
 }

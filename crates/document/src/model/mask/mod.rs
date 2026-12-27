@@ -29,8 +29,10 @@ pub use stack::MaskStack;
 
 use anchor::AnchorChange;
 
+use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle,
+    difference::compares,
     ids::{EffectId, MaskId},
     keyframe::{KeyframeError, KeyframeTrack, ParameterTracks, Retime},
     time::Time,
@@ -309,6 +311,8 @@ pub struct Mask {
     /// Предмет, который вырезан; только у фигуры [`MaskShape::Object`].
     object: Option<MaskObject>,
 }
+
+compares!(Mask { shape, settings, values, contour, keyframes, poses, follow, object; id });
 
 impl Mask {
     pub(crate) fn new(id: MaskId, template: MaskTemplate) -> Self {
@@ -643,6 +647,13 @@ impl Mask {
         self.poses.clear();
     }
 }
+
+weighs!(Mask {
+    heap: [contour, keyframes, poses, object],
+    lists: [],
+    plain: [id, shape, settings, values, follow],
+    shared: [],
+});
 
 #[cfg(test)]
 mod tests;

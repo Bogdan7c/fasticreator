@@ -52,7 +52,11 @@ fn clip(window: &Window, clip: ClipId) -> &Clip {
 /// Где середина клипа видна на экране.
 fn middle(window: &Window, id: ClipId) -> MaskVector {
     let clip = clip(window, id);
-    let sights = window.harness.state().document().sights_of(id);
+    let sights = window
+        .harness
+        .state()
+        .document()
+        .sights_of(id, window.harness.state().controller.knowledge());
     clip.shown_style_at(clip.start(), &sights).middle()
 }
 
@@ -62,7 +66,11 @@ fn labelled(window: &Window, label: &str) -> Rect {
 
 fn width_of(window: &Window, plate: ClipId) -> f32 {
     let clip = clip(window, plate);
-    let sights = window.harness.state().document().sights_of(plate);
+    let sights = window
+        .harness
+        .state()
+        .document()
+        .sights_of(plate, window.harness.state().controller.knowledge());
     shape_area(clip, clip.start(), &sights).unwrap().size.x
 }
 
@@ -181,10 +189,15 @@ fn a_graphic_is_made_by_one_button_and_takes_new_shapes() {
     window.click("Make graphic");
     let graphic = selected(&window)[0];
     let compound = clip(&window, graphic).compound().unwrap();
-    let document = window.app().document();
+    let document = &window.app().controller.known();
     assert_eq!(document.compound(compound).unwrap().name(), "Graphic 1");
     let at = document.clip(graphic).unwrap().start();
-    let area = crate::engine::untouched_area(document, document.clip(graphic).unwrap(), at);
+    let area = crate::engine::untouched_area(
+        document,
+        document.clip(graphic).unwrap(),
+        at,
+        document.knowledge(),
+    );
     let area = area.unwrap();
     assert!(area.size.x < 900.0, "{area:?}");
     let pivot = document.clip(graphic).unwrap().style().pivot;

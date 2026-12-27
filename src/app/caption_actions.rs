@@ -138,10 +138,9 @@ fn without_caption_looks(
             }
             CaptionEdit::Motion { sample: clip, edit }
         }
-        EditorCommand::SetClipStyle { clip, style } if is_caption(clip) => CaptionEdit::Place {
-            sample: clip,
-            style,
-        },
+        EditorCommand::EditClipStyle { clip, edits } if is_caption(clip) => {
+            CaptionEdit::Style(edits)
+        }
         other => return other,
     };
     if !shared.contains(&edit) {

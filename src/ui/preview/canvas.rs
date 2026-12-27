@@ -4,6 +4,7 @@
 //! фигуры в `PreviewPipeline`, поэтому рамка и ручки никогда не попадают в экспорт.
 
 // Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
+use crate::model::knowledge::KnownProject;
 use egui::{
     Align2, CursorIcon, FontId, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
     WidgetInfo, WidgetType,
@@ -276,7 +277,7 @@ pub(super) fn show(
     // UI owner selection, playhead, crop mode и start snapshots.
     state: &mut UiState,
     // Документ только читается: canvas отдаёт команды, но не пишет clip напрямую.
-    document: &Project,
+    document: &KnownProject<'_>,
     // Тема и chrome preview.
     config: &AppConfig,
 ) -> Vec<EditorAction> {
@@ -378,13 +379,13 @@ pub(super) fn show(
         ));
         return actions;
     };
-    let sights = document.sights_of(target.clip.id());
+    let sights = document.sights_of(target.clip.id(), document.knowledge());
     let evaluated_style = target.clip.shown_style_at(at, &sights);
     let viewport = viewport.on_plane(target.clip.laid_at(at, &sights));
     // Масштаб, поворот и место у копий общие, поэтому держат их все разом. Обрезка же идёт до
     // копирования: её рамка стоит на одной картинке.
     let wall = (target.clip.copies().is_some() && state.canvas.mode() == CanvasMode::Transform)
-        .then(|| visible_area(document, target.clip, at))
+        .then(|| visible_area(document, target.clip, at, document.knowledge()))
         .flatten();
     let area = shape_area(target.clip, at, &sights).filter(|_| wall.is_none());
     let held = wall.unwrap_or_else(|| held_area(document, target.clip, at));
@@ -527,12 +528,12 @@ pub(super) fn show(
 // Находим ровно один выбранный клип, совместимый с overlay и доступный на current playhead.
 /// За какой прямоугольник держат клип, пока он не увеличен. У титра это буквы, у группы и графики — их
 /// детали, у остального — весь кадр: по нему отсчитана и обрезка.
-fn held_area(document: &Project, clip: &Clip, at: Time) -> LaidArea {
+fn held_area(document: &KnownProject<'_>, clip: &Clip, at: Time) -> LaidArea {
     let frame = document.settings().material_frame();
     let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
     let is_title = clip.text_presentation().is_some();
     let is_tight = is_title || is_graphic || clip.is_group() || clip.is_force() || clip.is_matter();
-    let inside = is_tight.then(|| untouched_area(document, clip, at));
+    let inside = is_tight.then(|| untouched_area(document, clip, at, document.knowledge()));
     inside.flatten().unwrap_or(LaidArea {
         center: MaskVector::ZERO,
         size: MaskVector::new(frame.width() as f32, frame.height() as f32),
@@ -872,7 +873,7 @@ fn set_cursor_for_hit(
 
 // Считаем очередной document target style и отправляем команду только при настоящем изменении.
 fn update_drag(
-    document: &Project,
+    document: &KnownProject<'_>,
     state: &mut UiState,
     viewport: ViewportTransform,
     pointer: Pos2,
@@ -922,7 +923,7 @@ fn update_drag(
     actions.extend(
         commands_for_shown_look(
             target.clip,
-            &document.sights_of(target.clip.id()),
+            &document.sights_of(target.clip.id(), document.knowledge()),
             EditMoment::new(document, document.shown_time(state.player.playhead()))
                 .bending(state.canvas.new_point_bend),
             &next_style,

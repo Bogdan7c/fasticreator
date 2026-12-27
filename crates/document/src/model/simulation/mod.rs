@@ -21,6 +21,7 @@ pub use past::{PastKeys, PastSpan};
 pub use preset::ParticlePreset;
 
 use super::{
+    difference::{Compare, Property, changed_knobs, compares},
     ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
@@ -28,9 +29,10 @@ use super::{
     time::Time,
 };
 use crate::model::inherit::{Inherit, pick, pick_each};
+use crate::model::marks::Marks;
+use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, holds};
-use std::collections::BTreeSet;
 
 /// Высота кадра, под которую подобраны заводские размеры.
 const USUAL_FRAME: f32 = 1080.0;
@@ -70,8 +72,13 @@ pub struct Simulation {
     /// На кого частицы садятся и кто закрывает собой дальние. Каждый клип — всеми своими кусками.
     lands_on: Vec<ClipId>,
     behind: Vec<ClipId>,
-    forces: BTreeSet<ForceNumber>,
+    forces: Marks<ForceNumber>,
 }
+
+compares!(Simulation {
+    preset, past, source, picture, lands_on, behind;
+    values, keyframes, forces
+});
 
 impl Inherit for Simulation {
     fn inherited(&self, then: &Self, now: &Self) -> Self {
@@ -98,10 +105,23 @@ pub struct SimulationParts {
     pub picture: Option<ParticlePicture>,
     pub lands_on: Vec<ClipId>,
     pub behind: Vec<ClipId>,
-    pub forces: Vec<ForceNumber>,
+    /// Силы вместе с подписями.
+    pub forces: Vec<(ForceNumber, u64)>,
 }
 
 impl Simulation {
+    /// Все отличия от `before`, вместе с ручками. Сами силы сюда не входят.
+    pub(in crate::model) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+        let knobs = changed_knobs(
+            [&before.values, &self.values],
+            [&before.keyframes, &self.keyframes],
+        );
+        self.changed_since(before)
+            .into_iter()
+            .chain(knobs)
+            .collect()
+    }
+
     /// Начало расчёта на шкале материала. Клип можно вытянуть влево дальше того места, где его создали, а время
     /// материала отрицательным не бывает.
     pub const ORIGIN: Time = Time::from_ticks(3_600 * super::time::TICKS_PER_SECOND);
@@ -119,7 +139,7 @@ impl Simulation {
             picture: parts.picture,
             lands_on: parts.lands_on,
             behind: parts.behind,
-            forces: parts.forces.into_iter().take(MOST_FORCES).collect(),
+            forces: Marks::restored(parts.forces, MOST_FORCES),
             ..Self::default()
         };
         for (key, value) in saved {
@@ -134,7 +154,7 @@ impl Simulation {
     pub fn knob(&self, key: Id) -> Option<&'static Knob> {
         ParticleKnob::described(key).or_else(|| {
             let (force, knob) = ForceKnob::from_id(key)?;
-            self.forces.contains(&force).then(|| knob.knob())
+            self.forces.contains(force).then(|| knob.knob())
         })
     }
 
@@ -157,6 +177,18 @@ impl Simulation {
         /// Доля короткой стороны кадра.
         const SHARE: f32 = 0.3;
         frame.width().min(frame.height()) as f32 * SHARE
+    }
+
+    /// Название ручки для списка ключей: там не видно, какой она силы.
+    pub fn knob_label(&self, id: Id) -> Option<String> {
+        if let Some((force, knob)) = ForceKnob::from_id(id) {
+            return Some(format!(
+                "{}: {}",
+                self.force_name(force),
+                knob.knob().name()
+            ));
+        }
+        ParticleKnob::described(id).map(|knob| knob.name().to_owned())
     }
 
     /// Имена всех ручек, видны они сейчас или нет.
@@ -403,6 +435,22 @@ impl Simulation {
 /// Во сколько раз размеры в этом кадре больше заводских.
 pub fn frame_ratio(frame: FrameSize) -> f32 {
     frame.width().min(frame.height()) as f32 / USUAL_FRAME
+}
+
+weighs!(Simulation {
+    heap: [values, keyframes, past, picture, forces],
+    lists: [source, lands_on, behind],
+    plain: [preset],
+    shared: [],
+});
+
+impl crate::model::weight::Weight for ParticlePicture {
+    fn heap(&self) -> usize {
+        match self {
+            Self::Media(_) => 0,
+            Self::Clips(pieces) => pieces.capacity() * size_of::<ClipId>(),
+        }
+    }
 }
 
 #[cfg(test)]

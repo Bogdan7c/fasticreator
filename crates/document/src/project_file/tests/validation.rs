@@ -338,10 +338,10 @@ fn text_track_with_media_clip_is_rejected() {
     );
 }
 
-// Проверяем, что два маркера в одном кадре проекта отклоняются.
+// Проверяем, что два маркера в одной точке отклоняются.
 #[test]
-// Тест занятого кадра маркера.
-fn markers_in_one_frame_are_rejected() {
+// Тест занятого места маркера.
+fn markers_at_one_moment_are_rejected() {
     // Берём готовый файл.
     let mut value = demo_file();
     // Ставим два маркера на одно и то же время.
@@ -351,7 +351,7 @@ fn markers_in_one_frame_are_rejected() {
         // Второй маркер в той же точке.
         { "id": 901, "at_ticks": 0 },
     ]);
-    // Разбор обязан отказать из-за занятого кадра.
+    // Разбор обязан отказать из-за занятого места.
     assert_eq!(
         decode_mutated(&value),
         Err(LoadError::Restore(RestoreError::MarkerRejected(

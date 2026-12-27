@@ -9,6 +9,8 @@
 // Подмодуль устойчивых идентификаторов документа.
 pub mod belonging;
 pub mod beside;
+/// Чем один проект отличается от другого.
+pub mod identity;
 pub mod ids;
 // Подмодуль точного времени и полуоткрытых интервалов.
 pub mod time;
@@ -30,6 +32,8 @@ pub mod clip_style;
 pub mod copies;
 pub mod creative;
 pub mod detail;
+/// Чем снимки документа отличаются друг от друга.
+pub mod difference;
 // Как движение слушает звук.
 pub mod ear;
 // Каталог встроенных эффектов и переходов.
@@ -39,8 +43,12 @@ pub mod frame_place;
 // Подмодуль keyframe-анимации: типизированные дорожки и единый расчёт значений.
 pub(crate) mod inherit;
 pub mod keyframe;
+/// Посчитанное о документе: оно не часть его.
+pub mod knowledge;
 // Описания числовых ручек: названия, единицы и пределы.
 pub mod knobs;
+/// Номера и подписи того, что лежит внутри клипа.
+mod marks;
 // Маски клипов и эффектов.
 pub mod mask;
 pub mod matte;
@@ -58,6 +66,8 @@ pub mod outside;
 /// Перекраска графики снаружи.
 pub mod repaint;
 pub mod shape;
+/// Части документа, которые снимки держат вместе.
+pub mod shared;
 /// Частицы и другие расчёты, которые помнят своё прошлое.
 pub mod simulation;
 pub mod sound_care;
@@ -69,6 +79,9 @@ pub mod steadiness;
 pub mod table;
 pub mod tracking;
 pub mod volume_scale;
+/// Сколько памяти занимают части документа.
+pub(crate) mod weight;
+pub mod window_view;
 // Подмодуль маркеров линейки: отмеченные точки времени внутри проекта.
 pub mod marker;
 // Готовые места точки вращения.
@@ -82,7 +95,10 @@ pub mod motion;
 pub mod motion_blur;
 // Подмодуль проекта: настройки, источники, дорожки, маркеры и клипы.
 pub mod project;
+pub mod readings;
 // Титры: вид, слова со своим видом и анимация букв.
 pub mod text;
 // Подмодуль наборов данных: воспроизводимые демо-проекты для UI-проверок.
 pub mod fixtures;
+#[cfg(test)]
+pub(crate) mod test_support_bodies;

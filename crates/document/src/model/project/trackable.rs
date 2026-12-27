@@ -3,6 +3,7 @@
 use super::{Clip, ClipMotion, ClipSights, Follower, PictureSpot, Project, sights::ShownPicture};
 use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
+    knowledge::Knowledge,
     mask::MaskVector,
     media::MediaKind,
     time::{Time, TimeSpan},
@@ -91,7 +92,7 @@ impl Project {
     /// Клипы, на которых можно искать: сначала ближний слой под тем, кто просит, затем верхние.
     pub fn clips_to_track(&self, subject: TrackFor) -> Vec<&Clip> {
         let own = subject.clip();
-        let mut tracks = self.tracks.iter();
+        let mut tracks = self.tracks().iter();
         let Some(row) = tracks.position(|track| track.clip(own).is_some()) else {
             return Vec::new();
         };
@@ -112,7 +113,7 @@ impl Project {
                 .into_iter()
                 .collect();
         }
-        let (above, below) = self.tracks.split_at(row);
+        let (above, below) = self.tracks().split_at(row);
         let near = asking.timeline();
         below
             .iter()
@@ -184,8 +185,14 @@ impl Project {
     }
 
     /// Рамка на картинке того клипа, который под ней виден. `None` — под рамкой нет видео.
-    pub fn track_place(&self, subject: TrackFor, at: Time, drawn: DrawnBox) -> Option<TrackPlace> {
-        let mut shown = self.pictures_to_track(subject, at).into_iter();
+    pub fn track_place(
+        &self,
+        subject: TrackFor,
+        at: Time,
+        drawn: DrawnBox,
+        knowledge: &Knowledge,
+    ) -> Option<TrackPlace> {
+        let mut shown = self.pictures_to_track(subject, at, knowledge).into_iter();
         let (spot, outline) =
             shown.find_map(|spot| self.outline_on(&spot, drawn).map(|outline| (spot, outline)))?;
         self.place_on(subject, &spot, outline)
@@ -247,11 +254,12 @@ impl Project {
         clip: ClipId,
         path: &MotionPath,
         outline: &Outline,
+        knowledge: &Knowledge,
     ) -> Option<ObjectOnClip<'_>> {
         let clip = self.clip(clip)?;
         Some(ObjectOnClip {
             clip,
-            sights: self.sights_of(clip.id()),
+            sights: self.sights_of(clip.id(), knowledge),
             path: path.clone(),
             outline: *outline,
             picture_width: self.picture_size(clip.media_source()?)?.x,

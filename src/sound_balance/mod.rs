@@ -10,6 +10,7 @@ use crate::editor::{DocumentRevision, EditorCommand};
 use crate::engine::automation::Hearing;
 use crate::engine::shelves::Shelves;
 use crate::model::ids::MediaId;
+use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
 use crate::model::sound_care::LoudnessTarget;
 use media_engine::error::EngineError;
@@ -73,7 +74,9 @@ impl Drop for Job {
 
 /// Монтаж в том виде, в каком он открыт сейчас.
 pub(crate) struct Montage<'a> {
+    /// Хранимый документ, а не то, что видно в окне.
     pub(crate) document: &'a Project,
+    pub(crate) knowledge: &'a Knowledge,
     pub(crate) revision: DocumentRevision,
     pub(crate) hearing: &'a Hearing,
     pub(crate) offline: HashSet<MediaId>,
@@ -90,6 +93,7 @@ impl SoundBalancer {
     pub(crate) fn start(&mut self, target: LoudnessTarget, montage: Montage<'_>) {
         let order = Order {
             document: montage.document.clone(),
+            knowledge: montage.knowledge.clone(),
             hearing: montage.hearing.clone(),
             offline: montage.offline,
             target,

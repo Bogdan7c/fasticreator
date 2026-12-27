@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::model::ids::IdAllocator;
 use crate::model::keyframe::KnobKeyframes;
 use property::Interpolation;
 
@@ -138,10 +139,12 @@ fn a_still_cloud_has_no_past() {
 
 #[test]
 fn forces_come_and_go_with_their_knobs() {
-    let mut own = Simulation::default();
+    let (mut own, mut ids) = (Simulation::default(), IdAllocator::default());
     let place = MaskVector::new(10.4, -20.0);
-    let first = own.add_force(ForcePush::Vortex, place, 200.0).unwrap();
-    let second = own.add_force(ForcePush::Blow, place, 300.0).unwrap();
+    let mut add =
+        |own: &mut Simulation, push, place, radius| own.add_force(ids.force(), push, place, radius);
+    let first = add(&mut own, ForcePush::Vortex, place, 200.0).unwrap();
+    let second = add(&mut own, ForcePush::Blow, place, 300.0).unwrap();
     let force = own.forces_at(Time::ZERO)[0];
     assert_eq!(force.push, ForcePush::Vortex);
     assert_eq!(force.place, MaskVector::new(10.0, -20.0));
@@ -159,24 +162,25 @@ fn forces_come_and_go_with_their_knobs() {
     assert!(own.remove_force(first));
     assert!(!own.remove_force(first));
     assert_eq!(own.keyframes().track(strength), None);
+    let third = add(&mut own, ForcePush::Attract, place, 1.0).unwrap();
     assert_eq!(
-        own.next_force().value(),
-        3,
+        (third.value(), own.force_name(third)),
+        (3, "Force 3".to_owned()),
         "номер убранной силы никому не достаётся"
     );
-    while own.add_force(ForcePush::Attract, place, 1.0).is_some() {}
+    while add(&mut own, ForcePush::Attract, place, 1.0).is_some() {}
     assert_eq!(own.forces().count(), MOST_FORCES);
-    assert_eq!(
-        own.add_force(ForcePush::Attract, MaskVector::new(f32::NAN, 0.0), 1.0),
-        None
-    );
+    let endless = MaskVector::new(f32::NAN, 0.0);
+    let mut empty = Simulation::default();
+    assert_eq!(add(&mut empty, ForcePush::Attract, endless, 1.0), None);
 }
 
 /// Частицы, прочитанные из файла, те же самые, а чужие ручки в них не попадают.
 #[test]
 fn saved_parts_come_back() {
     let mut own = windy();
-    own.add_force(ForcePush::Attract, MaskVector::ZERO, 50.0);
+    let force = ForceNumber::issued(4711);
+    own.add_force(force, ForcePush::Attract, MaskVector::ZERO, 50.0);
     own.remember(secs(1.5));
     *own.picture_mut() = Some(ParticlePicture::Clips(vec![ClipId::from_value(4)]));
     let parts = SimulationParts {
@@ -186,7 +190,7 @@ fn saved_parts_come_back() {
         picture: own.picture().cloned(),
         lands_on: own.met(MeetingKind::LandsOn).to_vec(),
         behind: own.met(MeetingKind::GoesBehind).to_vec(),
-        forces: own.forces().collect(),
+        forces: own.labelled_forces().collect(),
     };
     let mut values = own.values().clone();
     values.insert(Id::new("unknown").unwrap(), KnobValue::Number(1.0));

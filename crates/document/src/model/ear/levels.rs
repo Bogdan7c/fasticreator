@@ -15,11 +15,19 @@ const LEAST_REFERENCE: f32 = 0.35;
 /// С чем сравнивается удар: с тем, что звучало перед ним столько секунд.
 const BEFORE_BEAT: f32 = 0.15;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Levels {
     /// Размах звука через равные доли секунды.
     steps: Vec<f32>,
     per_second: f32,
+}
+
+/// Одну и ту же песню слышат сотни клипов, а сверяют её после каждой правки: сама себе она равна без перебора.
+impl PartialEq for Levels {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+            || self.per_second == other.per_second && self.steps == other.steps
+    }
 }
 
 impl Levels {

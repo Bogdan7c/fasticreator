@@ -150,8 +150,10 @@ fn around(places: &[Pos2]) -> Option<Vec<Pos2>> {
 
 /// Край предмета там, где он сейчас лежит.
 pub(super) fn corners_of(stage: &Stage<'_>, clip: &Clip) -> Option<Vec<Pos2>> {
-    let area = visible_area(stage.document, clip, stage.at)?;
-    let sights = stage.document.sights_of(clip.id());
+    let area = visible_area(stage.document, clip, stage.at, stage.document.knowledge())?;
+    let sights = stage
+        .document
+        .sights_of(clip.id(), stage.document.knowledge());
     let shown = clip.shown_style_at(stage.at, &sights);
     if let Some(rings) = clip.fallen_rings_at(stage.at, &sights) {
         if let ([ring], true) = (&*rings, clip.is_drawn_in_parts()) {

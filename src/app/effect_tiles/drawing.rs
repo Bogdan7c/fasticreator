@@ -1,5 +1,6 @@
 //! Монтаж для плитки рисунка или шаблона: сама графика на ровном сером. На нём видно и белый логотип, и чёрный.
 use super::Shelf;
+use crate::model::knowledge::Knowledge;
 use crate::{
     engine::{
         automation::SoundAutomation, build_timeline, effect_permits::EffectPermits,
@@ -7,8 +8,7 @@ use crate::{
     },
     model::{
         ids::CompoundId,
-        project::{ClipSpec, MediaPlace, NewTrackPlace, Project, SequenceId, Track},
-        settings::FrameSize,
+        project::{ClipSpec, Project},
         shape::{Shape, ShapeEdit, ShapeKind, ShapeKnob},
         time::{Time, TimeRange},
     },
@@ -26,12 +26,12 @@ pub(super) fn timeline_of(
     compound: CompoundId,
     permits: &EffectPermits,
 ) -> Option<Timeline> {
-    let mut document = shelf.document.clone();
-    document.set_frame_inside(compound, shelf.tile);
-    let mut stage = document.opened_at(SequenceId::Compound(compound)).ok()?;
+    let close = (shelf.tile, FILLED);
+    let stage = shelf
+        .document
+        .drawing_close_up(compound, close, &Knowledge::default())?;
     let length = stage.compound(compound)?.length();
     let span = TimeRange::new(Time::ZERO, length).ok()?;
-    fill_the_frame(&mut stage, compound, shelf.tile);
     on_ground(stage, span, shelf, permits)
 }
 
@@ -41,8 +41,7 @@ pub(super) fn template_timeline(
     template: &Project,
     permits: &EffectPermits,
 ) -> Option<(Timeline, MediaTime)> {
-    let mut stage = template.clone();
-    stage.show_closer(shelf.tile, FILLED);
+    let stage = template.graphic_close_up((shelf.tile, FILLED), &Knowledge::default());
     let length = stage.content_duration();
     let span = TimeRange::new(Time::ZERO, length).ok()?;
     let timeline = on_ground(stage, span, shelf, permits)?;
@@ -52,7 +51,7 @@ pub(super) fn template_timeline(
 
 /// Монтаж `stage` на ровном сером.
 fn on_ground(
-    mut stage: Project,
+    stage: Project,
     span: TimeRange,
     shelf: &Shelf<'_>,
     permits: &EffectPermits,
@@ -69,10 +68,7 @@ fn on_ground(
         ]
         .into(),
     ));
-    let beneath = MediaPlace::NewTrack(NewTrackPlace::Bottom);
-    stage
-        .insert_media(ClipSpec::shape(backdrop, span), beneath)
-        .ok()?;
+    let stage = stage.laid_on(ClipSpec::shape(backdrop, span)).ok()?;
     let plan = PlaybackPlan::snapshot(&stage).ok()?;
     Some(build_timeline(
         &plan,
@@ -81,27 +77,4 @@ fn on_ground(
         shelf.shelves,
         permits,
     ))
-}
-
-/// Увеличивает рисунок до размера плитки: в кадре вокруг него обычно много пустого места.
-fn fill_the_frame(stage: &mut Project, compound: CompoundId, frame: FrameSize) {
-    let Some(area) = stage.drawing_area(compound) else {
-        return;
-    };
-    let room = |side: u32, own: f32| side as f32 * FILLED / own.max(1.0);
-    let grown = room(frame.width(), area.size.x).min(room(frame.height(), area.size.y));
-    let parts = stage.tracks().iter().flat_map(Track::clips);
-    let parts: Vec<_> = parts
-        .map(|clip| (clip.id(), clip.style().clone()))
-        .collect();
-    for (clip, mut style) in parts {
-        style.pos_x = (style.pos_x - area.center.x) * grown;
-        style.pos_y = (style.pos_y - area.center.y) * grown;
-        let (across, down) = (style.scale_x() * grown, style.scale_y() * grown);
-        style.set_scale_axes(across, down);
-        if let Err(error) = stage.set_clip_style(clip, style) {
-            // Запертую деталь не подвинуть: на плитке она останется, где была.
-            eprintln!("drawing tile: {error:?}");
-        }
-    }
 }

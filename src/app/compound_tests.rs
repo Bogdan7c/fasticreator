@@ -149,7 +149,7 @@ fn undo_shows_the_place_of_the_change() {
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(open(&mut window), SequenceId::Compound(compound));
     window.assert_pairs(&[(0.0, 4.0)]);
-    assert_eq!(window.app().state.sequences.crumbs().len(), 1);
+    assert_eq!(window.app().controller.view().trail().crumbs().len(), 1);
     assert!(window.app().state.selection().clips().is_empty());
 }
 
@@ -159,7 +159,10 @@ fn the_shown_piece_is_known_inside() {
     let (mut window, clip, _) = with_compound();
     window.press(Modifiers::ALT, Key::ArrowDown);
     let document = window.app().document().clone();
-    assert_eq!(window.app().state.sequences.window(&document), None);
+    assert_eq!(
+        window.app().controller.view().trail().window(&document),
+        None
+    );
     window.press(Modifiers::ALT, Key::ArrowUp);
 
     window.app().state.select_clip(clip);
@@ -168,7 +171,13 @@ fn the_shown_piece_is_known_inside() {
     window.app().state.select_clip(clip);
     window.press(Modifiers::ALT, Key::ArrowDown);
     let document = window.app().document().clone();
-    let shown = window.app().state.sequences.window(&document).unwrap();
+    let shown = window
+        .app()
+        .controller
+        .view()
+        .trail()
+        .window(&document)
+        .unwrap();
     assert_eq!((shown.start(), shown.end()), (seconds(0.0), seconds(3.0)));
 }
 

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 // Импортируем документ проекта: эталон — это его снимок.
+use crate::model::identity::ProjectIdentity;
 use crate::model::project::Project;
 
 // Метка записи: связывает запрос на сохранение с его результатом.
@@ -38,7 +39,18 @@ pub enum DocumentOrigin {
     File {
         // Время последней записи файла.
         written_at: Option<SystemTime>,
+        /// Личность, записанная в файле.
+        identity: Option<ProjectIdentity>,
     },
+}
+
+/// В какой файл пишут проект.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveTarget {
+    /// В свой: первый или прежний.
+    OwnFile,
+    /// В другой. Прежний файл остаётся где был, поэтому новый — уже отдельный проект, и помнит, от кого он.
+    OtherFile,
 }
 
 // Снимок документа, который сейчас записывается на диск.
@@ -48,6 +60,8 @@ struct PendingWrite {
     ticket: SaveTicket,
     // Снимок документа: он станет эталоном только после успешной записи.
     snapshot: Arc<Project>,
+    /// С этой личностью проект ушёл в файл: своей она станет вместе с ним.
+    identity: Option<ProjectIdentity>,
 }
 
 // Начатая запись: метка и снимок документа, который уходит в файл.
@@ -58,6 +72,8 @@ pub struct SaveBegin {
     pub ticket: SaveTicket,
     // Снимок документа: его записывает исполнитель и он же станет эталоном.
     pub snapshot: Arc<Project>,
+    /// Личность, с которой проект записывают.
+    pub identity: Option<ProjectIdentity>,
 }
 
 // Контрольная точка сохранения и кэш признака «есть несохранённые изменения».
@@ -78,6 +94,8 @@ pub struct SavePoint {
     failed: bool,
     // Следующая метка записи.
     next_ticket: u64,
+    /// Личность проекта. Лежит у файла, а не в документе: отмена вернула бы чужую после Save As.
+    identity: Option<ProjectIdentity>,
 }
 
 // Реализация контрольной точки: эталон, отметка сохранения и пересчёт признака.
@@ -100,6 +118,7 @@ impl SavePoint {
             failed: false,
             // Первая метка записи — нулевая.
             next_ticket: 0,
+            identity: None,
         }
     }
 
@@ -121,7 +140,21 @@ impl SavePoint {
             failed: false,
             // Первая метка записи — нулевая.
             next_ticket: 0,
+            identity: None,
         }
+    }
+
+    pub const fn identity(&self) -> Option<ProjectIdentity> {
+        self.identity
+    }
+
+    pub(crate) const fn set_identity(&mut self, identity: Option<ProjectIdentity>) {
+        self.identity = identity;
+    }
+
+    /// Есть ли у проекта файл.
+    pub(crate) const fn has_file(&self) -> bool {
+        self.written
     }
 
     // Начинаем запись снимка документа.
@@ -130,7 +163,12 @@ impl SavePoint {
         clippy::expect_used,
         reason = "счётчик u64 правками не исчерпать, а молчать о повторе номера нельзя"
     )]
-    pub(crate) fn begin_write(&mut self, document: &Project) -> SaveBegin {
+    pub(crate) fn begin_write(
+        &mut self,
+        document: &Project,
+        // Личность, с которой проект ляжет в файл: своей она станет вместе с ним.
+        identity: Option<ProjectIdentity>,
+    ) -> SaveBegin {
         // Снимок делается один раз: он же станет эталоном после успешной записи.
         let snapshot = Arc::new(document.clone());
         // Выдаём метку этой записи.
@@ -146,11 +184,16 @@ impl SavePoint {
             ticket,
             // Снимок, который станет эталоном после успеха.
             snapshot: Arc::clone(&snapshot),
+            identity,
         });
         // Новая попытка снимает прошлый отказ: он относился к прежней записи.
         self.failed = false;
         // Отдаём метку и снимок исполнителю записи.
-        SaveBegin { ticket, snapshot }
+        SaveBegin {
+            ticket,
+            snapshot,
+            identity,
+        }
     }
 
     // Завершаем запись успехом: эталоном становится записанный снимок.
@@ -172,6 +215,7 @@ impl SavePoint {
         // Эталон — именно записанный снимок, а не текущий документ:
         // правки, сделанные во время записи, не должны стать «сохранёнными».
         self.baseline = pending.snapshot;
+        self.identity = pending.identity;
         // Файл теперь содержит содержимое проекта.
         self.written = true;
         // Время сохранения приходит от успешной записи, а не от часов отрисовки.
@@ -332,7 +376,7 @@ mod tests {
         // Документ, который уйдёт в файл.
         let document = empty_project();
         // Начинаем запись.
-        let begin = point.begin_write(&document);
+        let begin = point.begin_write(&document, None);
         // Пока запись идёт, состояние честно говорит об этом.
         assert_eq!(point.state(), SaveState::Saving);
         // Снимок, ушедший исполнителю, совпадает с записанным документом.
@@ -355,7 +399,7 @@ mod tests {
         // Документ, который уходит в файл.
         let written = empty_project();
         // Начинаем запись.
-        let begin = point.begin_write(&written);
+        let begin = point.begin_write(&written, None);
         // Пока запись идёт, документ успевает измениться.
         let mut current = written.clone();
         // Добавляем дорожку: документ ушёл вперёд записанного снимка.
@@ -375,11 +419,11 @@ mod tests {
         // Открываем точку над пустым документом.
         let mut point = SavePoint::new(&empty_project());
         // Первая запись началась: её метка запомнена.
-        let stale = point.begin_write(&empty_project()).ticket;
+        let stale = point.begin_write(&empty_project(), None).ticket;
         // Вторая запись начинается поверх первой: так бывает после открытия другого проекта.
         let current = empty_project();
         // Начинаем запись текущего документа.
-        let ticket = point.begin_write(&current).ticket;
+        let ticket = point.begin_write(&current, None).ticket;
         // Ответ прежней записи не применяется.
         assert!(!point.complete_write(stale, SystemTime::UNIX_EPOCH, &current));
         // Состояние осталось «идёт запись».
@@ -403,7 +447,7 @@ mod tests {
         // Пересчитываем признак от нового содержимого.
         point.refresh(&document);
         // Начинаем запись и получаем отказ.
-        let begin = point.begin_write(&document);
+        let begin = point.begin_write(&document, None);
         // Отказ приходит от исполнителя.
         assert!(point.fail_write(begin.ticket, &document));
         // Состояние говорит об отказе.
@@ -423,7 +467,7 @@ mod tests {
         // Добавляем дорожку в документ.
         document.add_track(TrackKind::Video, "V1");
         // Записываем документ с дорожкой.
-        let begin = point.begin_write(&document);
+        let begin = point.begin_write(&document, None);
         // Успешная запись: эталон — снимок с дорожкой.
         assert!(point.complete_write(begin.ticket, SystemTime::UNIX_EPOCH, &document));
         // Документ совпадает с файлом.

@@ -84,7 +84,7 @@ impl Clip {
 impl Project {
     /// Клипы, ставшие картинками частиц: сами по себе они не видны.
     pub fn particle_clips(&self) -> HashSet<ClipId> {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let pictures = clips.filter_map(|clip| match clip.simulation()?.picture()? {
             ParticlePicture::Clips(pieces) => Some(pieces),
             ParticlePicture::Media(_) => None,
@@ -94,7 +94,7 @@ impl Project {
 
     /// Клипы, на которые садятся частицы.
     pub fn particle_obstacles(&self) -> HashSet<ClipId> {
-        let clips = self.tracks.iter().flat_map(|track| track.clips());
+        let clips = self.tracks().iter().flat_map(|track| track.clips());
         let simulations = clips.filter_map(Clip::simulation);
         simulations
             .flat_map(|own| own.met(MeetingKind::LandsOn))
@@ -207,7 +207,7 @@ impl Project {
         clip: ClipId,
         suits: impl Fn(&Clip, &Clip) -> bool,
     ) -> Vec<&Clip> {
-        let tracks = || self.tracks.iter().enumerate();
+        let tracks = || self.tracks().iter().enumerate();
         let own = tracks().find_map(|(height, track)| Some((height, track.clip(clip)?)));
         let Some((height, own)) = own else {
             return Vec::new();
@@ -334,11 +334,13 @@ impl Project {
         clip: ClipId,
         push: ForcePush,
         (place, radius): (MaskVector, f32),
-    ) -> Result<EditOutcome, ClipOpError> {
-        self.edit_simulation(clip, |simulation| {
-            let added = simulation.add_force(push, place, radius);
-            added.map(|_| ()).ok_or(ClipOpError::TooManyForces)
-        })
+    ) -> Result<ForceNumber, ClipOpError> {
+        let force = self.ids.force();
+        let clip = self.editable_clip_mut(clip)?;
+        let simulation = clip.simulation_mut().ok_or(ClipOpError::NoParticles)?;
+        simulation
+            .add_force(force, push, place, radius)
+            .ok_or(ClipOpError::TooManyForces)
     }
 
     pub(crate) fn remove_particle_force(

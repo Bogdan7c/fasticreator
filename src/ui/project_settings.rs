@@ -7,7 +7,7 @@ use crate::{
     config::AppConfig,
     model::{
         motion_blur::ShutterAngle,
-        settings::{AudioSettings, FrameRate, FrameSize, KeepEnds, ProjectSettings},
+        settings::{AudioSettings, FrameRate, FrameSize, KeepEnds, ProjectSettings, SettingsEdit},
     },
     theme::fonts,
     widgets::{
@@ -48,6 +48,8 @@ pub struct ProjectSettingsWindow {
 /// Введённое. Числа хранятся текстом: недописанное число — нормальное состояние поля.
 #[derive(Debug, Clone)]
 struct Draft {
+    /// Настройки, с которыми окно открыли: применится только то, что с тех пор поменяли в нём.
+    opened: ProjectSettings,
     width: String,
     height: String,
     frame_rate: FrameRate,
@@ -74,6 +76,7 @@ impl Draft {
     fn of(settings: ProjectSettings) -> Self {
         let blur = settings.motion_blur();
         Self {
+            opened: settings,
             width: settings.frame_size().width().to_string(),
             height: settings.frame_size().height().to_string(),
             frame_rate: settings.frame_rate(),
@@ -86,8 +89,9 @@ impl Draft {
         }
     }
 
-    /// Прежние настройки с введёнными значениями. То, чего в окне нет, остаётся как было.
-    fn applied_to(&self, known: ProjectSettings) -> Result<ProjectSettings, String> {
+    /// Что в окне поменяли.
+    fn edits(&self) -> Result<Vec<SettingsEdit>, String> {
+        let opened = self.opened;
         let size = FrameSize::new(
             whole_number("Frame width", &self.width)?,
             whole_number("Frame height", &self.height)?,
@@ -96,19 +100,20 @@ impl Draft {
         let sample_rate = whole_number("Audio sample rate", &self.sample_rate)?;
         let audio = AudioSettings::new(sample_rate, self.channels)
             .map_err(|_| "Audio sample rate must be greater than zero.".to_owned())?;
-        let mut blur = known.motion_blur();
+        let mut blur = opened.motion_blur();
         blur.enabled = self.blurs;
         if self.blurs {
             let degrees = whole_number("Shutter angle", &self.shutter)?;
             // Слишком большой угол `ShutterAngle` сам приводит к своему пределу.
             blur.angle = ShutterAngle::new(u16::try_from(degrees).unwrap_or(u16::MAX));
         }
-        Ok(known
+        let wanted = opened
             .with_frame_size(size)
             .with_frame_rate(self.frame_rate)
-            .with_audio(audio.with_output_of(known.audio()))
+            .with_audio(audio.with_output_of(opened.audio()))
             .with_keep_ends(self.keep_ends)
-            .with_motion_blur(blur))
+            .with_motion_blur(blur);
+        Ok(wanted.edits_since(opened))
     }
 }
 
@@ -117,13 +122,12 @@ fn whole_number(label: &str, text: &str) -> Result<u32, String> {
     number.map_err(|_| format!("{label} must be a whole number."))
 }
 
-/// Рисует окно и отдаёт новые настройки, когда нажали Apply.
+/// Рисует окно и отдаёт правки, когда нажали Apply.
 pub fn show(
     ui: &mut Ui,
     window: &mut ProjectSettingsWindow,
     config: &AppConfig,
-    known: ProjectSettings,
-) -> Option<ProjectSettings> {
+) -> Option<Vec<SettingsEdit>> {
     let draft = window.draft.as_mut()?;
     let mut answer = None;
     let modal = dialog(Id::new("project_settings_window"), config).show(ui.ctx(), |body| {
@@ -148,10 +152,10 @@ pub fn show(
     }
     match answer? {
         Answer::Cancel => window.draft = None,
-        Answer::Apply => match draft.applied_to(known) {
-            Ok(settings) => {
+        Answer::Apply => match draft.edits() {
+            Ok(edits) => {
                 window.draft = None;
-                return Some(settings).filter(|settings| *settings != known);
+                return Some(edits).filter(|edits| !edits.is_empty());
             }
             Err(refusal) => draft.refusal = Some(refusal),
         },

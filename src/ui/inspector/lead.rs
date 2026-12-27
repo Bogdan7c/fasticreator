@@ -613,7 +613,7 @@ impl LeadRows<'_> {
     fn sound(&self, ui: &mut Ui, lead: &Lead, ear: &Ear, changed: &mut Lead, edits: &mut Edits) {
         let rows = EarRows {
             config: self.config,
-            document: self.selection.document(),
+            document: self.selection.known(),
             borders: self.selection.sound().borders,
             availability: self.availability,
         };

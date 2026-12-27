@@ -1,8 +1,10 @@
 //! Форматы кадра через команды: монтаж общий, место у каждого формата своё.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::{
     editor::CompoundEdit,
     model::{
+        clip_style::StyleEdit,
         frame_place::{Fit, PlacePart},
         keyframe::StyleParameter,
         mask::MaskVector,
@@ -10,7 +12,7 @@ use crate::{
         pivot::PivotSpot,
         project::{Clip, ClipContent, FrameEdit, LaidArea, LinkPolicy, SafeZone},
         ruler,
-        settings::{FrameAspectPreset, FrameSize},
+        settings::{FrameAspectPreset, FrameSize, SettingsEdit},
         shape::{Shape, ShapeKind},
     },
 };
@@ -20,7 +22,7 @@ const LINKS: LinkPolicy = LinkPolicy::PreserveLinks;
 
 /// Ролик на весь кадр, над ним имя у левого нижнего края.
 struct Montage {
-    controller: EditorController,
+    controller: Viewer,
     video: ClipId,
     title: ClipId,
 }
@@ -53,7 +55,7 @@ impl Montage {
         let title = ClipSpec::text("Name", "Anna", range(0.0, 10.0)).with_style(style);
         let title = project.add_clip(track, title).unwrap();
         Self {
-            controller: EditorController::new(project),
+            controller: Viewer::new(project),
             video,
             title,
         }
@@ -92,7 +94,13 @@ impl Montage {
 
     /// Прямоугольник клипа на экране.
     fn area(&self, clip: ClipId) -> LaidArea {
-        ruler::area_on_frame(self.controller.document(), &[clip], seconds(5.0)).unwrap()
+        ruler::area_on_frame(
+            self.controller.document(),
+            &[clip],
+            seconds(5.0),
+            &Knowledge::default(),
+        )
+        .unwrap()
     }
 
     fn style(&mut self, clip: ClipId, change: impl FnOnce(&mut ClipStyle)) {
@@ -400,14 +408,11 @@ fn undo_returns_to_the_format_of_the_edit() {
     montage.style(title, |style| style.pos_y = -300.0);
     montage.wear(None);
     montage.controller.undo().unwrap();
-    assert_eq!(
-        montage.controller.document().viewpoint().format,
-        Some(format)
-    );
+    assert_eq!(montage.controller.document().place().format, Some(format));
     assert!(montage.stored(title).frames().is_empty());
     montage.controller.undo().unwrap();
     assert!(montage.controller.document().formats().is_empty());
-    assert_eq!(montage.controller.document().viewpoint().format, None);
+    assert_eq!(montage.controller.document().place().format, None);
 }
 
 /// Размер меняют у того кадра, который на экране.
@@ -415,16 +420,76 @@ fn undo_returns_to_the_format_of_the_edit() {
 fn project_size_belongs_to_the_shown_format() {
     let (mut montage, format) = Montage::vertical();
     let size = FrameSize::new(1080, 1350).unwrap();
-    let settings = montage.controller.document().settings();
-    let settings = settings.with_frame_size(size);
+    let edits = vec![SettingsEdit::FrameSize(size)];
     apply_ok(
         &mut montage.controller,
-        EditorCommand::SetProjectSettings { settings },
+        EditorCommand::EditProjectSettings { edits },
     );
     let stored = montage.controller.confirmed_document();
     assert_eq!(stored.settings().frame_size().width(), 1920);
     assert_eq!(stored.settings().material_frame().width(), 1920);
     assert_eq!(stored.formats().get(format).unwrap().size(), size);
+}
+
+fn opacity(clip: ClipId, percent: f64) -> EditorCommand {
+    EditorCommand::EditClipStyle {
+        clip,
+        edits: vec![StyleEdit::Number(StyleParameter::Opacity, percent)],
+    }
+}
+
+/// Несколько правок одним шагом не раскладывают кадр ещё раз: чужое место в основном кадре остаётся на месте.
+#[test]
+fn a_group_changes_only_what_it_names() {
+    let single = |clip| EditorCommand::Group(vec![opacity(clip, 50.0)]);
+    let nested = |clip| EditorCommand::Group(vec![single(clip), opacity(clip, 40.0)]);
+    let groups: [&dyn Fn(ClipId) -> EditorCommand; 2] = [&single, &nested];
+    for group in groups {
+        let (mut montage, _) = Montage::vertical();
+        let (video, title) = (montage.video, montage.title);
+        let (film, name) = (montage.stored(video).clone(), montage.stored(title).clone());
+        apply_ok(&mut montage.controller, group(title));
+        assert_eq!(*montage.stored(video), film);
+        let now = montage.stored(title);
+        assert!(now.style().opacity < 100.0 && now.frames().is_empty());
+        let place = |clip: &Clip| (clip.style().pos_x, clip.style().pos_y, clip.style().scale);
+        assert_eq!(place(now), place(&name));
+    }
+}
+
+/// Группа — это её части подряд, какими бы разными они ни были: одни правят кадр на экране, другие сам список форматов
+/// или содержимое графики.
+#[test]
+fn a_group_does_what_its_parts_do_in_turn() {
+    let (mut together, format) = Montage::vertical();
+    let (video, title) = (together.video, together.title);
+    // Точно такой же проект со своим счётчиком: у обоих номера идут одинаково.
+    let (mut apart, _) = Montage::vertical();
+    let parts = vec![
+        opacity(video, 70.0),
+        EditorCommand::Frames(FrameEdit::Fit {
+            format,
+            clips: vec![title],
+            fit: Fit::Hold(PivotSpot::RIGHT),
+        }),
+        EditorCommand::EditClipStyle {
+            clip: video,
+            edits: vec![StyleEdit::Number(StyleParameter::PositionY, 80.0)],
+        },
+        EditorCommand::Compound(CompoundEdit::Fold {
+            clips: vec![title],
+            links: LINKS,
+            center: None,
+        }),
+    ];
+    for part in parts.clone() {
+        apply_ok(&mut apart.controller, part);
+    }
+    apply_ok(&mut together.controller, EditorCommand::Group(parts));
+    let (one, other) = (&together.controller, &apart.controller);
+    assert_eq!(one.confirmed_document(), other.confirmed_document());
+    let own = together.stored(video).frames().own(format);
+    assert!(own.is_some_and(|own| own.has(PlacePart::Position)));
 }
 
 /// Сложенное в графику в вертикальном кадре складывается в основном: внутри живёт его размер.

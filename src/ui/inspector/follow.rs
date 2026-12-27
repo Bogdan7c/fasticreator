@@ -262,7 +262,9 @@ impl FollowSubject<'_> {
         edits: &mut Edits,
     ) {
         let document = panel.document;
-        let Some(fresh) = document.follow_from_here(self.follower, object, playhead) else {
+        let Some(fresh) =
+            document.follow_from_here(self.follower, object, playhead, document.knowledge())
+        else {
             return;
         };
         // Что перенимать, человек уже решил: меняется только сам предмет.

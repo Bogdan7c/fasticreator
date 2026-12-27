@@ -1,5 +1,6 @@
 //! Частицы встречают клипы монтажа: от документа до готового кадра.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::MediaId,
     mask::{MaskOwner, MaskParameter, MaskShape, MaskTemplate},
@@ -19,7 +20,10 @@ fn shelf(montage: &mut Montage, at: TimeRange) -> ClipId {
     let shelf = montage.project.add_clip(track, spec).unwrap();
     let mut style = montage.project.clip(shelf).unwrap().style().clone();
     style.set_scale_axes(150.0, 40.0);
-    montage.project.set_clip_style(shelf, style).unwrap();
+    montage
+        .project
+        .set_clip_style(shelf, style, &Knowledge::default())
+        .unwrap();
     shelf
 }
 
@@ -77,7 +81,10 @@ fn rain_stops_at_a_shape() {
     // Полку сдвинули вбок: под ней снова льёт.
     let mut style = montage.project.clip(shelf).unwrap().style().clone();
     style.pos_x = 900.0;
-    montage.project.set_clip_style(shelf, style).unwrap();
+    montage
+        .project
+        .set_clip_style(shelf, style, &Knowledge::default())
+        .unwrap();
     assert!(below(&montage) > 30);
 }
 
@@ -259,7 +266,10 @@ fn a_still_trail_changes_nothing() {
     let mut style = montage.project.clip(sparks).unwrap().style().clone();
     style.set_scale_axes(60.0, 60.0);
     style.pos_x = 200.0;
-    montage.project.set_clip_style(sparks, style).unwrap();
+    montage
+        .project
+        .set_clip_style(sparks, style, &Knowledge::default())
+        .unwrap();
     knob(&mut montage, sparks, ParticleKnob::Flutter, 0.0.into());
     knob(&mut montage, sparks, ParticleKnob::Depth, 0.0.into());
     let with_trail = shoot(&montage, 2.0);

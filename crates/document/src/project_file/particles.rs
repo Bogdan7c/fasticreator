@@ -3,6 +3,7 @@ use super::{
     error::LoadError,
     keyframes::{knob_animation_file, knob_animation_of},
     knobs::{knob_values_file, knob_values_of},
+    labels::{label_of, labels_file},
     schema::{ParticlePictureFile, ParticlesFile, PastSpanFile},
 };
 use crate::model::{
@@ -26,6 +27,11 @@ pub(super) fn particles_file(simulation: &Simulation) -> ParticlesFile {
         lands_on: numbers(simulation.met(MeetingKind::LandsOn)),
         behind: numbers(simulation.met(MeetingKind::GoesBehind)),
         forces: simulation.forces().map(ForceNumber::value).collect(),
+        force_labels: labels_file(
+            simulation
+                .labelled_forces()
+                .map(|(force, label)| (force.value(), label)),
+        ),
         values: knob_values_file(simulation.values()),
         animation: knob_animation_file(simulation.keyframes()),
         past: simulation
@@ -63,8 +69,10 @@ pub(super) fn particles_of(file: &ParticlesFile) -> Result<Simulation, LoadError
         forces: file
             .forces
             .iter()
-            .copied()
-            .filter_map(ForceNumber::new)
+            .filter_map(|number| {
+                let force = ForceNumber::new(*number)?;
+                Some((force, label_of(*number, &file.force_labels)))
+            })
             .collect(),
     };
     Ok(Simulation::restored(

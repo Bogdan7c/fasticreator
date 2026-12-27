@@ -23,11 +23,14 @@ fn stage() -> (Project, ClipId, Id) {
         TextEdit::Overflow(Overflow::Shrink),
         TextEdit::Values(vec![(TextParameter::Longest, 20.0)]),
     ] {
-        project.edit_clip_text(title, edit).unwrap();
+        project
+            .edit_clip_text(title, edit, &Knowledge::default())
+            .unwrap();
     }
-    let folded = project.fold_into_compound(&[title], LinkPolicy::IgnoreLinks);
+    let folded =
+        project.fold_into_compound(&[title], LinkPolicy::IgnoreLinks, &Knowledge::default());
     let folded = folded.unwrap().clips[0];
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let clip = project.clip(folded).unwrap();
     let knob = clip.outside().unwrap().face()[0].id;
     (project, folded, knob)
@@ -51,7 +54,7 @@ fn every_row_is_its_own_clip_one_after_another() {
         .place_rows(clip, rows, LinkPolicy::IgnoreLinks)
         .unwrap();
     assert_eq!(placed[0], clip, "первая строка — сама графика");
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let words = placed.iter().map(|clip| shown(&project, *clip, knob));
     assert_eq!(words.collect::<Vec<_>>(), names);
     let ends: Vec<_> = placed
@@ -72,7 +75,7 @@ fn a_filled_project_leaves_the_original_alone() {
         clip,
         values: row(knob, "Odesa"),
     };
-    let other = project.with_row(&filled).unwrap();
+    let other = project.with_row(&filled, &Knowledge::default()).unwrap();
     assert_eq!(shown(&other, clip, knob), "Odesa");
     assert_eq!(shown(&project, clip, knob), "Kyiv");
 }
@@ -92,7 +95,7 @@ fn words_that_leave_the_frame_are_named() {
     let (mut project, clip, knob) = stage();
     let beyond = |project: &Project, words: &str| {
         let copy = project.clip(clip).unwrap();
-        project.words_beyond_frame(copy, &row(knob, words))
+        project.words_beyond_frame(copy, &row(knob, words), &Knowledge::default())
     };
     let long = "The Free City of Bila Tserkva ".repeat(6);
     assert_eq!(beyond(&project, "Odesa"), []);
@@ -100,14 +103,18 @@ fn words_that_leave_the_frame_are_named() {
     let title = project.compound(inside).unwrap().outside()[0].sockets[0].clip;
     let free = TextEdit::Overflow(Overflow::Free);
     project = project.opened_at(SequenceId::Compound(inside)).unwrap();
-    project.edit_clip_text(title, free).unwrap();
+    project
+        .edit_clip_text(title, free, &Knowledge::default())
+        .unwrap();
     project = project.opened_at(SequenceId::Root).unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     assert_eq!(beyond(&project, "Odesa"), []);
     assert_eq!(beyond(&project, &long), [knob]);
     // Ту же графику уменьшили: теперь длинное имя помещается.
     let mut style = project.clip(clip).unwrap().style().clone();
     style.scale = 5.0;
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     assert_eq!(beyond(&project, &long), []);
 }

@@ -4,6 +4,7 @@ use super::{CommandError, DocumentChange};
 use crate::model::{
     beside::Beside,
     ids::ClipId,
+    knowledge::Knowledge,
     mask::MaskVector,
     matte::Matte,
     project::{EditOutcome, FittedFrames, LineUp, Project},
@@ -63,10 +64,11 @@ pub enum FamilyEdit {
 pub(super) fn run(
     document: &mut Project,
     edit: FamilyEdit,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     // Правки многошаговые: отказ на полпути не должен оставить следа.
     let mut attempt = document.clone();
-    let change = run_steps(&mut attempt, edit).map_err(CommandError::Clip)?;
+    let change = run_steps(&mut attempt, edit, knowledge).map_err(CommandError::Clip)?;
     *document = attempt;
     Ok(change)
 }
@@ -74,29 +76,30 @@ pub(super) fn run(
 fn run_steps(
     document: &mut Project,
     edit: FamilyEdit,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, crate::model::project::ClipOpError> {
     let or_unchanged = |outcome| match outcome {
         EditOutcome::Changed => DocumentChange::FamilyChanged,
         EditOutcome::Unchanged => DocumentChange::Unchanged,
     };
     match edit {
-        FamilyEdit::SetParent { clip, parent, at } => {
-            document.set_clip_parent(clip, parent, at).map(or_unchanged)
-        }
+        FamilyEdit::SetParent { clip, parent, at } => document
+            .set_clip_parent(clip, parent, at, knowledge)
+            .map(or_unchanged),
         FamilyEdit::SetMatte { clip, matte } => {
             document.set_clip_matte(clip, matte).map(or_unchanged)
         }
-        FamilyEdit::StandBeside { clip, beside, at } => {
-            document.set_clip_beside(clip, beside, at).map(or_unchanged)
-        }
-        FamilyEdit::LineUp { clips, way, at } => {
-            document.line_up(&clips, way, at).map(or_unchanged)
-        }
+        FamilyEdit::StandBeside { clip, beside, at } => document
+            .set_clip_beside(clip, beside, at, knowledge)
+            .map(or_unchanged),
+        FamilyEdit::LineUp { clips, way, at } => document
+            .line_up(&clips, way, at, knowledge)
+            .map(or_unchanged),
         FamilyEdit::Group { clips, middle, at } => document
-            .group_clips(&clips, middle, at)
+            .group_clips(&clips, middle, at, knowledge)
             .map(|group| DocumentChange::ClipsGrouped { group }),
         FamilyEdit::Ungroup { group, at } => document
-            .ungroup_clip(group, at)
+            .ungroup_clip(group, at, knowledge)
             .map(|clips| DocumentChange::GroupReleased { clips }),
         FamilyEdit::Fold { group, folded } => document.fold_group(group, folded).map(or_unchanged),
         FamilyEdit::Wrap {
@@ -105,7 +108,7 @@ fn run_steps(
             frames,
             at,
         } => document
-            .wrap_titles(plate, &titles, frames, at)
+            .wrap_titles(plate, &titles, frames, at, knowledge)
             .map(or_unchanged),
     }
 }

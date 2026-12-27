@@ -5,7 +5,14 @@ use crate::{
     editor::EditorCommand,
     export::RunEvent,
     media::MediaPath,
-    model::{ids::ClipId, table::TableSpec, time::Time},
+    model::{
+        clip_style::StyleEdit,
+        ids::ClipId,
+        keyframe::StyleParameter,
+        project::{GapPolicy, LinkPolicy},
+        table::TableSpec,
+        time::Time,
+    },
     project_file::{AtomicProjectWriter, load_document},
     state::{EditorInputZone, canvas::CanvasMode},
     test_support::TempDir,
@@ -21,9 +28,8 @@ fn opacity(window: &mut Window, clip: ClipId) -> f32 {
 
 /// Рука ведёт ползунок непрозрачности.
 fn fade(window: &mut Window, clip: ClipId, opacity: f32) {
-    let mut style = window.app().document().clip(clip).unwrap().style().clone();
-    style.opacity = opacity;
-    let command = EditorCommand::SetClipStyle { clip, style };
+    let edits = vec![StyleEdit::Number(StyleParameter::Opacity, opacity.into())];
+    let command = EditorCommand::EditClipStyle { clip, edits };
     window
         .app()
         .apply_actions(vec![EditorAction::Command(command)]);
@@ -129,7 +135,8 @@ fn a_file_that_arrives_under_a_moving_clip_stays() {
             Time::from_ticks(35_280_000),
         ),
     };
-    app.controller.apply_beside_gesture(command).unwrap();
+    let place = app.controller.place();
+    app.controller.apply_beside_gesture(place, command).unwrap();
     assert_eq!(start(&mut window), Time::from_ticks(3 * 35_280_000));
     window.app().apply_actions(vec![moved_to(5)]);
     assert_eq!(start(&mut window), Time::from_ticks(5 * 35_280_000));
@@ -139,6 +146,42 @@ fn a_file_that_arrives_under_a_moving_clip_stays() {
         .apply_actions(vec![EditorAction::CancelGesture]);
     assert_eq!(start(&mut window), Time::ZERO);
     assert!(has_file(&mut window, "late.mp4"));
+}
+
+/// Пока клип тянут, чужая правка его убрала. Окно говорит об этом, и ни дальнейшее движение мыши, ни отпускание кнопки
+/// клип не возвращают. Следующая правка идёт как обычно.
+#[test]
+fn a_clip_that_left_from_under_the_hand_is_told_about() {
+    let mut window = Window::new();
+    let clip = window.video(0);
+    let faded = |to: f64| {
+        let edits = vec![StyleEdit::Number(StyleParameter::Opacity, to)];
+        EditorCommand::EditClipStyle { clip, edits }
+    };
+    let app = window.app();
+    app.apply_actions(vec![
+        EditorAction::BeginGesture,
+        EditorAction::Preview(faded(70.0)),
+    ]);
+    let delete = EditorCommand::DeleteClips {
+        clips: vec![clip],
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::PreserveLinks,
+    };
+    let place = app.controller.place();
+    app.controller.apply_beside_gesture(place, delete).unwrap();
+    let left = app.controller.confirmed_document().clone();
+    assert!(left.clip(clip).is_none());
+
+    app.state.last_notice = None;
+    app.apply_actions(vec![EditorAction::Preview(faded(40.0))]);
+    assert!(app.state.last_notice.take().is_some());
+    app.apply_actions(vec![EditorAction::CommitGesture]);
+    assert!(app.state.last_notice.is_some(), "жест снят без объяснения");
+    assert!(!app.controller.gesture_active());
+    assert_eq!(*app.controller.confirmed_document(), left);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(opacity(&mut window, clip), UNTOUCHED);
 }
 
 /// Кнопка Export в шапке не проходила мимо обрезки, как клавиша, и ролик уходил с непринятой.
@@ -172,9 +215,13 @@ fn saving_under_a_moving_hand_writes_what_is_settled() {
     let settled = window.app().document().clone();
     window.app().apply_actions(vec![EditorAction::BeginGesture]);
     fade(&mut window, clip, 40.0);
-    let begin = window.app().controller.begin_save().unwrap();
+    let begin = window
+        .app()
+        .controller
+        .begin_save(crate::editor::SaveTarget::OwnFile)
+        .unwrap();
     let writer = AtomicProjectWriter::new();
-    crate::project_file::save_document(&begin.snapshot, &path, &writer).unwrap();
+    crate::project_file::save_document(begin.snapshot.as_ref(), &path, &writer).unwrap();
     window
         .app()
         .controller

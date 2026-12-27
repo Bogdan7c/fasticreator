@@ -5,7 +5,7 @@
 use super::{Clip, ClipOpError, EditOutcome, Project};
 use crate::model::physics::PhysicsKnob;
 use crate::model::{
-    copies::{self, CopiesKnob},
+    copies,
     creative::EffectInstance,
     ids::ClipId,
     keyframe::{
@@ -16,7 +16,6 @@ use crate::model::{
     knobs,
     mask::{MaskOwner, MaskVector},
     outside::OutsideValue,
-    pins::PinKnob,
     repaint::Shade,
     shape::Shape,
     simulation::ParticleKnob,
@@ -290,9 +289,9 @@ impl Clip {
             KeyframeParameter::Shape(key) => Some(self.shape()?.knob(key)?.name().to_owned()),
             // Роль цвета знает только содержимое, поэтому ключи подписаны самим цветом.
             KeyframeParameter::Paint(key) => Some(Shade::from_id(key)?.label()),
-            KeyframeParameter::Pin(key) => Some(PinKnob::from_id(key)?.label()),
-            KeyframeParameter::Copies(key) => CopiesKnob::label(key),
-            KeyframeParameter::Simulation(key) => ParticleKnob::label(key),
+            KeyframeParameter::Pin(key) => self.pins()?.knob_label(key),
+            KeyframeParameter::Copies(key) => self.copies()?.knob_label(key),
+            KeyframeParameter::Simulation(key) => self.simulation()?.knob_label(key),
             KeyframeParameter::Physics(key) => PhysicsKnob::label(key),
             KeyframeParameter::Outside(key) => Some(self.outside()?.find(key)?.name.clone()),
         }

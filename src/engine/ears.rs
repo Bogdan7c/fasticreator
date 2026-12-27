@@ -1,5 +1,5 @@
 //! Звук, под который движутся клипы: редактор слушает его в фоне, а помощники — перед работой.
-use crate::model::{ear::SoundSpectrum, project::Project};
+use crate::model::{ear::SoundSpectrum, knowledge::Knowledge, project::Project};
 use media_engine::{
     analysis::{SoundBands, hear_bands},
     error::EngineError,
@@ -28,15 +28,17 @@ pub(crate) fn spectrum_of(bands: Arc<SoundBands>) -> Arc<dyn SoundSpectrum> {
     Arc::new(HeardBands(bands))
 }
 
-/// Слушает всё, под что в проекте что-то движется. Нужен помощникам: они открывают проект сами и
-/// не знают того, что уже услышал редактор. Нечитаемый файл молчит, как и в редакторе.
+/// Слушает всё, под что в проекте что-то движется, и раздаёт это клипам. Нужен помощникам: они открывают проект сами и
+/// не знают того, что уже услышал редактор. Нечитаемый файл молчит, как и в редакторе. Отвечает проектом под звуком и
+/// `knowledge` вместе с услышанным.
 pub(crate) fn hear_for_motions(
-    project: &mut Project,
+    project: Project,
+    knowledge: &Knowledge,
     cancel: &AtomicBool,
-) -> Result<(), EngineError> {
-    project.tie_together();
-    let mut heard = project.heard().clone();
-    for file in project.unheard_sounds() {
+) -> Result<(Project, Knowledge), EngineError> {
+    let project = knowledge.hear(&project);
+    let mut heard = knowledge.heard().clone();
+    for file in project.unheard_sounds(knowledge) {
         let path = project
             .media_source(file.media())
             .and_then(|source| source.asset_path());
@@ -55,8 +57,8 @@ pub(crate) fn hear_for_motions(
         };
         heard = heard.with(file, sound);
     }
-    project.hear(heard);
-    Ok(())
+    let knowledge = knowledge.with_heard(heard);
+    Ok((knowledge.hear(&project), knowledge))
 }
 
 #[cfg(test)]
@@ -106,9 +108,15 @@ mod tests {
         let edit = MotionEdit::Add(MotionKind::Cycle(pulse));
         project.edit_clip_motion(title, edit).unwrap();
 
-        let stopped = hear_for_motions(&mut project.clone(), &AtomicBool::new(true));
-        assert_eq!(stopped, Err(EngineError::Cancelled));
-        hear_for_motions(&mut project, &AtomicBool::new(false)).unwrap();
+        let stopped = hear_for_motions(
+            project.clone(),
+            &Knowledge::default(),
+            &AtomicBool::new(true),
+        );
+        assert!(matches!(stopped, Err(EngineError::Cancelled)));
+        let nothing = Knowledge::default();
+        let heard = hear_for_motions(project, &nothing, &AtomicBool::new(false));
+        let (project, _) = heard.unwrap();
         let clip = project.clip(title).unwrap();
         let size = |at| {
             let poses = clip

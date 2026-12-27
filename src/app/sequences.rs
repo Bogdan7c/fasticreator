@@ -1,11 +1,12 @@
 //! Переходы между монтажами проекта: войти в составной клип, вернуться, пойти за отменой.
 
 use super::EditorApp;
-use crate::editor::{CompoundEdit, DocumentRevision, EditorCommand, EnterError};
+use super::window_controller::MoveError;
+use crate::editor::{CompoundEdit, EditorCommand};
 use crate::engine;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, ClipOpError, SequenceId};
+use crate::model::project::{Clip, ClipOpError, Place, SequenceId};
 use crate::model::time::Time;
 use crate::state::player::TransportAction;
 use crate::state::sequence::SequencePlace;
@@ -68,7 +69,8 @@ impl EditorApp {
         let clips = self.state.selection().clips().to_vec();
         let at = document.shown_time(self.state.player.playhead());
         let edit = CompoundEdit::Fold {
-            center: engine::area_on_frame(document, &clips, at).map(|area| area.center),
+            center: engine::area_on_frame(document, &clips, at, self.controller.knowledge())
+                .map(|area| area.center),
             clips,
             links: self.link_policy(),
         };
@@ -123,20 +125,19 @@ impl EditorApp {
 
     /// Открывает другой вид открытой графики. Выделение и курсор остаются на месте.
     pub(super) fn wear_look(&mut self, look: Option<Id>) {
-        let worn = self.controller.wear_look(look);
-        self.see_differently(worn);
+        let place = self.controller.place();
+        self.see_differently(Place { look, ..place });
     }
 
     /// Показывает монтаж в другом формате кадра. Выделение и курсор остаются на месте.
     pub(super) fn wear_format(&mut self, format: Option<Id>) {
-        let worn = self.controller.wear_format(format);
-        self.see_differently(worn);
+        let place = self.controller.place();
+        self.see_differently(Place { format, ..place });
     }
 
-    fn see_differently(&mut self, worn: Result<DocumentRevision, EnterError>) {
-        if worn.is_err() {
-            self.state.notify("Finish the current change first.");
-            return;
+    fn see_differently(&mut self, place: Place) {
+        if let Err(error) = self.controller.go_to(place) {
+            return self.explain_move(error);
         }
         // Клип мог быть прежде другим: инструменты открывали его.
         self.state.mask_tool.close();
@@ -148,7 +149,7 @@ impl EditorApp {
 
     /// Возвращается на уровень выше.
     pub(super) fn close_compound(&mut self) {
-        if let Some(parent) = self.state.sequences.parent() {
+        if let Some(parent) = self.controller.view().trail().parent() {
             self.open_sequence(parent);
         }
     }
@@ -163,34 +164,40 @@ impl EditorApp {
         through: Option<ClipId>,
         playhead: Option<Time>,
     ) {
-        if sequence == self.controller.document().open_sequence() {
+        let here = self.controller.place();
+        if sequence == here.sequence {
             return;
         }
         // Дубль принадлежит монтажу, под который говорили.
         self.keep_voice_take_now();
         self.finish_open_crop();
-        let left = self.state.sequences.current();
-        match self.controller.enter_sequence(sequence) {
-            Ok(_) => {}
-            Err(EnterError::GestureOpen) => {
-                return self.state.notify("Finish the current change first.");
-            }
-            Err(EnterError::Compound(error)) => {
-                return self.state.notify(notices::compound_error_text(error));
-            }
+        let left = self.controller.view().trail().current();
+        // Формат внутри составного клипа ничего не меняет и ждёт возвращения.
+        let place = Place {
+            format: here.format,
+            ..Place::of(sequence)
+        };
+        if let Err(error) = self.controller.go_to(place) {
+            return self.explain_move(error);
         }
         if let (Some(clip), SequenceId::Compound(compound)) = (through, sequence) {
-            self.state.sequences.enter_through(clip, compound);
+            let trail = self.controller.view_mut().trail_mut();
+            trail.enter_through(clip, compound);
         }
-        self.state.sequences.follow(self.controller.document());
+        self.controller.catch_up_with_view();
         self.show_sequence_from(left, playhead);
     }
 
-    /// Интерфейс идёт за документом: отмена могла перейти в другой монтаж.
+    fn explain_move(&mut self, error: MoveError) {
+        self.state.notify(match error {
+            MoveError::GestureOpen => "Finish the current change first.",
+            MoveError::Gone(gone) => notices::place_gone_text(gone),
+        });
+    }
+
+    /// Интерфейс идёт за открытым местом: отмена могла перейти в другой монтаж.
     pub(super) fn follow_sequence(&mut self) {
-        let left = self.state.sequences.current();
-        self.state.sequences.follow(self.controller.document());
-        if self.state.sequences.current() != left {
+        if let Some(left) = self.controller.catch_up_with_view() {
             self.show_sequence_from(left, None);
         }
     }
@@ -202,7 +209,7 @@ impl EditorApp {
             timeline: self.state.timeline.place(),
             playhead: self.state.player.playhead(),
         };
-        self.state.sequences.remember(left, place);
+        self.controller.view_mut().trail_mut().remember(left, place);
         // Выделение, инструменты и начатые движения относятся к клипам прежнего монтажа.
         self.state.canvas.reset();
         self.state.mask_tool.close();
@@ -218,7 +225,8 @@ impl EditorApp {
         self.state.clear_selection();
         self.preview = None;
 
-        let known = self.state.sequences.place(self.state.sequences.current());
+        let trail = self.controller.view().trail();
+        let known = trail.place(trail.current());
         let timeline = known.map(|place| place.timeline).unwrap_or_default();
         self.state.timeline.return_to(timeline);
         let playhead = playhead

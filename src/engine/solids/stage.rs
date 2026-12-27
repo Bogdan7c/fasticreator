@@ -9,6 +9,7 @@ use super::{
 };
 use crate::model::{
     ids::{ClipId, EffectId},
+    knowledge::Told,
     mask::MaskVector,
     physics::{Bodies, Readiness, Ride, Rings, Strike},
     project::{Clip, ClipSights},
@@ -247,10 +248,10 @@ impl Fallen {
     }
 
     /// Последний ответ на вопрос. Ждать его нельзя: окно перерисуют, когда он придёт.
-    fn asked(&self, clip: ClipId, topic: Topic, moments: Vec<Time>) -> Option<Answer> {
+    fn asked(&self, clip: ClipId, topic: Topic, moments: Vec<Time>) -> Told<Answer> {
         // Рисованию места на процессоре не нужны: спрашивает о них только окно.
         if self.patience == Patience::Waits {
-            return None;
+            return Told::NotReady;
         }
         let question = Question {
             clip,
@@ -266,35 +267,39 @@ impl Fallen {
 }
 
 impl Bodies for Fallen {
-    fn ride_at(&self, clip: ClipId, at: Time) -> Option<Ride> {
-        match self.asked(clip, Topic::Ride, vec![at])? {
+    fn ride_at(&self, clip: ClipId, at: Time) -> Told<Ride> {
+        let told = self.asked(clip, Topic::Ride, vec![at]);
+        told.and_then(|answer| match answer {
             Answer::Rides(rides) => rides.into_iter().next().flatten(),
             _ => None,
-        }
+        })
     }
 
-    fn rings_at(&self, clip: ClipId, at: Time) -> Option<Rings> {
-        match self.asked(clip, Topic::Rings, vec![at])? {
+    fn rings_at(&self, clip: ClipId, at: Time) -> Told<Rings> {
+        let told = self.asked(clip, Topic::Rings, vec![at]);
+        told.and_then(|answer| match answer {
             Answer::Rings(rings) => Some(rings).filter(|rings| !rings.is_empty()),
             _ => None,
-        }
+        })
     }
 
-    fn ends_at(&self, link: ClipId, at: Time) -> [Option<MaskVector>; 2] {
-        match self.asked(link, Topic::Ends, vec![at]) {
-            Some(Answer::Ends(ends)) => ends,
-            _ => [None; 2],
-        }
+    fn ends_at(&self, link: ClipId, at: Time) -> Told<[Option<MaskVector>; 2]> {
+        let told = self.asked(link, Topic::Ends, vec![at]);
+        told.and_then(|answer| match answer {
+            Answer::Ends(ends) => Some(ends),
+            _ => None,
+        })
     }
 
-    fn way_of(&self, clip: ClipId, moments: &[Time]) -> Vec<Vec<MaskVector>> {
-        match self.asked(clip, Topic::Way, moments.to_vec()) {
-            Some(Answer::Way(way)) => way,
-            _ => Vec::new(),
-        }
+    fn way_of(&self, clip: ClipId, moments: &[Time]) -> Told<Vec<Vec<MaskVector>>> {
+        let told = self.asked(clip, Topic::Way, moments.to_vec());
+        told.and_then(|answer| match answer {
+            Answer::Way(way) => Some(way),
+            _ => None,
+        })
     }
 
-    fn rides_of(&self, clip: ClipId, moments: &[Time]) -> Option<Vec<Ride>> {
+    fn rides_of(&self, clip: ClipId, moments: &[Time]) -> Told<Vec<Ride>> {
         let question = Question {
             clip,
             topic: Topic::Track,
@@ -302,10 +307,11 @@ impl Bodies for Fallen {
         };
         self.course.answers.ask(question.clone());
         self.office.wonder(&self.course);
-        match self.course.answers.wait(&question)? {
+        let told = self.course.answers.wait(&question);
+        told.and_then(|answer| match answer {
             Answer::Rides(rides) => rides.into_iter().collect(),
             _ => None,
-        }
+        })
     }
 
     fn unhurried(&self) -> Arc<dyn Bodies> {

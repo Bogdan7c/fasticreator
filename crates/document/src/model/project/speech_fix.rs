@@ -2,6 +2,7 @@
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, GapPolicy, LinkPolicy, Project};
 use crate::model::{
     ids::{ClipId, MediaId},
+    knowledge::Knowledge,
     speech_fixes::{SpeechFix, SpeechFixes},
     text::TextEdit,
     time::{Time, TimeRange},
@@ -20,11 +21,12 @@ impl Project {
         media: MediaId,
         fix: SpeechFix,
         heard: TimeRange,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         if self.speech_fixes.of(media).contains(&fix) {
             return Ok(EditOutcome::Unchanged);
         }
-        self.fix_captions(&fix, heard)?;
+        self.fix_captions(&fix, heard, knowledge)?;
         self.remember_speech_fix(media, fix)?;
         Ok(EditOutcome::Changed)
     }
@@ -42,7 +44,12 @@ impl Project {
         Ok(())
     }
 
-    fn fix_captions(&mut self, fix: &SpeechFix, heard: TimeRange) -> Result<(), ClipOpError> {
+    fn fix_captions(
+        &mut self,
+        fix: &SpeechFix,
+        heard: TimeRange,
+        knowledge: &Knowledge,
+    ) -> Result<(), ClipOpError> {
         let captions = self.captions().filter_map(|caption| {
             // Запертые субтитры остаются как есть: исправить текст речи это не мешает.
             self.editable_track_of(caption.id()).ok()?;
@@ -59,10 +66,15 @@ impl Project {
                     .is_some_and(|clip| clip.shows_only(&range))
             {
                 // Исправленное короче прежнего, и этому субтитру слов не досталось.
-                self.delete_clips(&[caption], GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
+                self.delete_clips(
+                    &[caption],
+                    GapPolicy::Keep,
+                    LinkPolicy::IgnoreLinks,
+                    knowledge,
+                )?;
                 continue;
             }
-            self.edit_clip_text(caption, TextEdit::Replace { range, with: text })?;
+            self.edit_clip_text(caption, TextEdit::Replace { range, with: text }, knowledge)?;
         }
         Ok(())
     }

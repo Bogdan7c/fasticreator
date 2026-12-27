@@ -48,8 +48,12 @@ impl Scene {
 
     fn wrap(&mut self, titles: &[ClipId]) {
         let at = secs(2.0);
-        let frames = frames_when_wrapped(&self.project, self.plate, titles, at).unwrap();
-        let wrapped = self.project.wrap_titles(self.plate, titles, frames, at);
+        let frames =
+            frames_when_wrapped(&self.project, self.plate, titles, at, &Knowledge::default())
+                .unwrap();
+        let wrapped =
+            self.project
+                .wrap_titles(self.plate, titles, frames, at, &Knowledge::default());
         assert_eq!(wrapped, Ok(EditOutcome::Changed));
     }
 
@@ -62,7 +66,7 @@ impl Scene {
     /// Рамка клипа на экране в кадре проекта: середина и размер.
     fn seen(&self, clip: ClipId, at: f64) -> LaidArea {
         let clip = self.project.clip(clip).unwrap();
-        let sights = self.project.sights_of(clip.id());
+        let sights = self.project.sights_of(clip.id(), &Knowledge::default());
         let area = match clip.shape() {
             Some(_) => shape_area(clip, secs(at), &sights),
             None => letters_box(clip, secs(at), sights.frame()),
@@ -73,7 +77,9 @@ impl Scene {
 
     fn write(&mut self, clip: ClipId, text: &str) {
         let edit = TextEdit::Write(text.to_owned());
-        self.project.edit_clip_text(clip, edit).unwrap();
+        self.project
+            .edit_clip_text(clip, edit, &Knowledge::default())
+            .unwrap();
     }
 
     fn set_padding(&mut self, across: f32, down: f32) {
@@ -146,7 +152,10 @@ fn the_text_goes_with_the_plate_and_still_fits() {
     let mut style = scene.project.clip(scene.plate).unwrap().style().clone();
     style.pos_x += 200.0;
     style.set_scale_axes(150.0, 150.0);
-    scene.project.set_clip_style(scene.plate, style).unwrap();
+    scene
+        .project
+        .set_clip_style(scene.plate, style, &Knowledge::default())
+        .unwrap();
     let (plate, name) = (scene.seen(scene.plate, 2.0), scene.seen(scene.name, 2.0));
     near(plate.size.x, before.size.x * 1.5);
     near(plate.size.x, name.size.x + 52.0 * 1.5);
@@ -162,7 +171,10 @@ fn the_plate_follows_a_moved_title_until_it_is_let_go() {
     scene.wrap_tightly(&[scene.name]);
     let mut style = scene.project.clip(scene.name).unwrap().style().clone();
     style.pos_x += 120.0;
-    scene.project.set_clip_style(scene.name, style).unwrap();
+    scene
+        .project
+        .set_clip_style(scene.name, style, &Knowledge::default())
+        .unwrap();
     let (plate, name) = (scene.seen(scene.plate, 2.0), scene.seen(scene.name, 2.0));
     near(plate.center.x, name.center.x);
     scene.wrap(&[]);
@@ -182,12 +194,24 @@ fn edits_of_the_title_do_not_break_the_plate() {
     scene.wrap_tightly(&[scene.name]);
     let mut without = scene.project.clone();
     without
-        .delete_clips(&[scene.name], GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+        .delete_clips(
+            &[scene.name],
+            GapPolicy::Keep,
+            LinkPolicy::IgnoreLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
-    without.tie_together();
+    without.tie_together(&Knowledge::default());
     let plate = without.clip(scene.plate).unwrap();
     assert!(plate.shape().unwrap().wraps().is_empty());
-    assert!(shape_area(plate, secs(2.0), &without.sights_of(plate.id())).is_some());
+    assert!(
+        shape_area(
+            plate,
+            secs(2.0),
+            &without.sights_of(plate.id(), &Knowledge::default())
+        )
+        .is_some()
+    );
 
     let right = scene.project.split_clip(scene.name, secs(3.0)).unwrap();
     scene.write(right, "Anna Konstantinopolskaya");
@@ -237,7 +261,7 @@ fn a_graphic_is_as_big_as_what_is_inside() {
     let clips = [scene.name, scene.plate];
     let folded = scene
         .project
-        .fold_into_compound(&clips, LinkPolicy::IgnoreLinks)
+        .fold_into_compound(&clips, LinkPolicy::IgnoreLinks, &Knowledge::default())
         .unwrap();
     assert!(scene.project.is_graphic(folded.compound));
     assert_eq!(
@@ -245,7 +269,7 @@ fn a_graphic_is_as_big_as_what_is_inside() {
         "Graphic 1"
     );
     let clip = scene.project.clip(folded.clips[0]).unwrap();
-    let area = untouched_area(&scene.project, clip, secs(2.0)).unwrap();
+    let area = untouched_area(&scene.project, clip, secs(2.0), &Knowledge::default()).unwrap();
     near(area.center.x, plate.center.x);
     near(area.size.x, plate.size.x);
 }
@@ -255,7 +279,10 @@ fn a_graphic_is_as_big_as_what_is_inside() {
 fn the_first_padding_suits_the_size_of_the_letters() {
     let mut scene = Scene::new();
     let size = TextEdit::Values(vec![(TextParameter::Size, 96.0)]);
-    scene.project.edit_clip_text(scene.name, size).unwrap();
+    scene
+        .project
+        .edit_clip_text(scene.name, size, &Knowledge::default())
+        .unwrap();
     let mut chosen = Scene::new();
     chosen.set_padding(5.0, 6.0);
     scene.wrap(&[scene.name]);
@@ -280,7 +307,10 @@ fn a_plate_hugs_a_name_that_had_to_shrink() {
             (TextParameter::Smallest, 30.0),
         ]),
     ] {
-        scene.project.edit_clip_text(scene.name, edit).unwrap();
+        scene
+            .project
+            .edit_clip_text(scene.name, edit, &Knowledge::default())
+            .unwrap();
     }
     let short = scene.seen(scene.name, 2.0);
     scene.write(scene.name, "Alexandra Konstantinopolskaya");

@@ -32,7 +32,9 @@ impl Office {
             sheet: sheets::read_cells(sheet).unwrap().sheet,
             ..TableSpec::default()
         };
-        let Ok(TableOutcome::Added(table)) = project.edit_table(TableEdit::Add(spec)) else {
+        let Ok(TableOutcome::Added(table)) =
+            project.edit_table(TableEdit::Add(spec), &Knowledge::default())
+        else {
             panic!("таблица не завелась");
         };
         let frame = project.settings().frame_size();
@@ -43,8 +45,10 @@ impl Office {
             ..ChartSpec::fitting(kind, frame, ink(&[ORANGE, WHITE]))
         };
         let length = Time::from_ticks(TICKS_PER_SECOND * 4);
-        let chart = project.add_chart("People", spec, length).unwrap();
-        project.tie_together();
+        let chart = project
+            .add_chart("People", spec, length, &Knowledge::default())
+            .unwrap();
+        project.tie_together(&Knowledge::default());
         Self {
             project,
             table,
@@ -55,9 +59,9 @@ impl Office {
     fn cells(&mut self, edit: CellEdit) {
         let table = self.table;
         self.project
-            .edit_table(TableEdit::Cells { table, edit })
+            .edit_table(TableEdit::Cells { table, edit }, &Knowledge::default())
             .unwrap();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
     }
 
     fn write(&mut self, row: usize, column: usize, text: &str) {
@@ -166,7 +170,7 @@ fn a_part_removed_by_hand_does_not_return() {
     office.inside(|project| {
         let links = LinkPolicy::IgnoreLinks;
         project
-            .delete_clips(&[value], GapPolicy::Keep, links)
+            .delete_clips(&[value], GapPolicy::Keep, links, &Knowledge::default())
             .unwrap();
     });
     office.write(2, 1, "30");
@@ -186,7 +190,10 @@ fn settings_rebuild_the_picture() {
         growth: None,
         ..spec(&office)
     };
-    office.project.edit_chart(office.chart, sorted).unwrap();
+    office
+        .project
+        .edit_chart(office.chart, sorted, &Knowledge::default())
+        .unwrap();
     assert_eq!(office.words(PartRole::Name, 0), "Odesa");
     let bar = office.part(PartRole::Bar, 0).unwrap().shape().unwrap();
     assert!(!bar.changes_over_time(), "рост выключен");
@@ -208,7 +215,10 @@ fn settings_rebuild_the_picture() {
                 ..ChartSpec::fitting(kind, office.project.settings().frame_size(), ink(&[ORANGE]))
             }
         };
-        office.project.edit_chart(office.chart, other).unwrap();
+        office
+            .project
+            .edit_chart(office.chart, other, &Knowledge::default())
+            .unwrap();
         assert!(office.part(PartRole::Name, 2).is_some(), "{kind:?}");
     }
     assert!(office.part(PartRole::Bar, 0).is_none());
@@ -240,7 +250,10 @@ fn a_lost_table_leaves_the_last_picture() {
     let montage = office.project.montage(SequenceId::Compound(office.chart));
     assert_eq!(montage.unwrap().clips().count(), 1 + 3);
     let table = office.table;
-    office.project.edit_table(TableEdit::Remove(table)).unwrap();
+    office
+        .project
+        .edit_table(TableEdit::Remove(table), &Knowledge::default())
+        .unwrap();
     assert_eq!(office.words(PartRole::Value, 0), "7");
 }
 
@@ -271,7 +284,10 @@ fn growth_fits_into_a_short_graphic() {
         length: slow,
         step: slow,
     });
-    office.project.edit_chart(office.chart, spec).unwrap();
+    office
+        .project
+        .edit_chart(office.chart, spec, &Knowledge::default())
+        .unwrap();
     let entry = office.project.compound(office.chart).unwrap();
     assert_eq!(entry.ends().unwrap().entrance, length);
 }
@@ -283,7 +299,9 @@ fn another_kind_moves_the_words_and_keeps_their_font() {
     let name = office.part(PartRole::Name, 0).unwrap().id();
     office.inside(|project| {
         let size = TextEdit::Values(vec![(TextParameter::Size, 50.0)]);
-        project.edit_clip_text(name, size).unwrap();
+        project
+            .edit_clip_text(name, size, &Knowledge::default())
+            .unwrap();
     });
     let frame = office.project.settings().frame_size();
     for (kind, alignment) in [
@@ -294,7 +312,10 @@ fn another_kind_moves_the_words_and_keeps_their_font() {
     ] {
         let entry = office.project.compound(office.chart).unwrap();
         let spec = entry.chart().unwrap().spec.clone().turned_into(kind, frame);
-        office.project.edit_chart(office.chart, spec).unwrap();
+        office
+            .project
+            .edit_chart(office.chart, spec, &Knowledge::default())
+            .unwrap();
         let title = office.part(PartRole::Name, 0).unwrap();
         assert_eq!(title.id(), name, "{kind:?}");
         let style = title.text_presentation().unwrap().style();
@@ -305,9 +326,15 @@ fn another_kind_moves_the_words_and_keeps_their_font() {
     let entry = office.project.compound(office.chart).unwrap();
     let spec = entry.chart().unwrap().spec.clone();
     let line = spec.clone().turned_into(ChartKind::Line, frame);
-    office.project.edit_chart(office.chart, line).unwrap();
+    office
+        .project
+        .edit_chart(office.chart, line, &Knowledge::default())
+        .unwrap();
     let donut = spec.turned_into(ChartKind::Donut, frame);
-    office.project.edit_chart(office.chart, donut).unwrap();
+    office
+        .project
+        .edit_chart(office.chart, donut, &Knowledge::default())
+        .unwrap();
     let fill = |role, index| {
         let shape = office.part(role, index).unwrap().shape().unwrap();
         shape.constant(ShapeKnob::FillColor.id()).cloned()

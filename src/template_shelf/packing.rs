@@ -2,7 +2,7 @@
 use super::{ShelfPlaces, free_place, store};
 use crate::{
     model::project::{Project, TemplateMark},
-    project_file::{WriteError, encode},
+    project_file::{ProjectRecord, WriteError, encode},
 };
 use lettering::{FontLuggage, Fonts};
 use std::{
@@ -76,16 +76,15 @@ pub(super) fn pack(
     places: &ShelfPlaces,
     fonts: &Fonts,
 ) -> Result<Packed, PackError> {
-    let mut parcel = draft.parcel;
     let mut enclosures = Vec::new();
     let mut size = 0;
-    let media = take_media(&mut parcel, &mut enclosures, &mut size, places.most_bytes)?;
+    let (parcel, media) = take_media(draft.parcel, &mut enclosures, &mut size, places.most_bytes)?;
     let (attached, left_fonts) = take_fonts(&parcel, fonts, &mut enclosures, &mut size)?;
     if size > places.most_bytes {
         let limit = places.most_bytes;
         return Err(PackError::TooLarge { size, limit });
     }
-    let project = encode(&parcel).map_err(PackError::Project)?;
+    let project = encode(ProjectRecord::excerpt(&parcel)).map_err(PackError::Project)?;
     // Имена картинок сделаны из их содержимого и записаны в монтаже: другая картинка — другое издание.
     let edition = print_of(project.as_slice())?.short();
     let key = match &draft.instead_of {
@@ -120,13 +119,13 @@ fn new_key(edition: u64) -> io::Result<u64> {
     Ok(print_of(salt.as_bytes())?.short())
 }
 
-/// Прикладывает файлы монтажа и меняет их пути на имена внутри шаблона.
+/// Прикладывает файлы монтажа. Отдаёт монтаж, где вместо путей к ним стоят имена внутри шаблона.
 fn take_media(
-    parcel: &mut Project,
+    parcel: Project,
     enclosures: &mut Vec<Enclosure>,
     size: &mut u64,
     limit: u64,
-) -> Result<Vec<AttachedFile>, PackError> {
+) -> Result<(Project, Vec<AttachedFile>), PackError> {
     let mut names: HashMap<String, AttachedFile> = HashMap::new();
     let mut listed: Vec<AttachedFile> = Vec::new();
     for source in parcel.media_sources() {
@@ -157,8 +156,8 @@ fn take_media(
         }
         names.insert(path.to_owned(), file);
     }
-    parcel.relocate_media(|path| Some(names.get(path)?.name().to_owned()));
-    Ok(listed)
+    let packed = parcel.with_media_at(|path| Some(names.get(path)?.name().to_owned()));
+    Ok((packed, listed))
 }
 
 /// Прикладывает шрифты, которые это разрешают, и называет остальные.

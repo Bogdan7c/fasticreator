@@ -12,6 +12,7 @@ use crate::model::{
     media::MediaKind,
     outside::{
         Face, FaceKnob, OutsideChoices, OutsideKnob, OutsideValue, OutsideWhat, Socket, fresh_id,
+        own_words_id,
     },
     text::{TextEdit, TextKind},
     time::Time,
@@ -262,6 +263,8 @@ impl Project {
     /// правки.
     pub(super) fn tie_outside(&mut self) {
         for compound in self.innermost_first() {
+            // Вложенные графики уже отдали сюда свои ручки: по тому, что от них осталось, судят и виды, и список.
+            self.settle_looks(compound);
             self.keep_outside_list(compound);
             let looks = self.compound(compound).into_iter();
             let looks = looks.flat_map(|entry| entry.looks()).skip(1).map(Look::id);
@@ -326,7 +329,7 @@ impl Project {
             self.new_words(sequence, &list)
         };
         for socket in words {
-            let id = fresh_id(socket, &list);
+            let id = own_words_id(socket.clip, &list);
             list.extend(id.map(|id| OutsideKnob::new(id, socket)));
         }
         if list != entry.outside()
@@ -417,43 +420,43 @@ impl Project {
         choice.into_iter().chain(shown).collect()
     }
 
-    /// Отдаёт ручки всем копиям, которые показывают вид `look`. Значения ручек, которых в списке больше нет, копии забывают.
+    /// Отдаёт ручки всем копиям, которые показывают вид `look`, и тем их клипам, что лежат в видах других график.
+    /// Значения ручек, которых в списке больше нет, копии забывают.
     fn show_face(&mut self, compound: CompoundId, look: Option<Id>, face: &Face) {
-        let known: HashSet<Id> = self
-            .compound(compound)
-            .into_iter()
-            .flat_map(|entry| {
-                let choice = look_knob_id().filter(|_| entry.looks().len() > 1);
-                let listed = entry.outside().iter().map(|knob| knob.id);
-                listed.chain(choice)
-            })
-            .collect();
-        let entry = self.compound(compound);
-        let shows = |clip: &Clip| {
-            let chosen = clip.look();
+        let Some(entry) = self.compound(compound) else {
+            return;
+        };
+        let own_looks: Vec<Id> = entry.looks().iter().skip(1).map(Look::id).collect();
+        let choice = look_knob_id().filter(|_| !own_looks.is_empty());
+        let listed = entry.outside().iter().map(|knob| knob.id);
+        let known: HashSet<Id> = listed.chain(choice).collect();
+        let is_behind = |clip: &Clip| {
             // Вид, которого нет, и первый вид выглядят одинаково.
-            chosen.filter(|look| entry.is_some_and(|entry| entry.own_look(*look).is_some())) == look
+            let chosen = clip.look().filter(|chosen| own_looks.contains(chosen));
+            clip.compound() == Some(compound)
+                && chosen == look
+                && clip
+                    .outside()
+                    .is_some_and(|outside| !outside.is_up_to_date(face, &known))
+        };
+        let show = |clip: &mut Clip| {
+            if let Some(outside) = clip.outside_mut() {
+                outside.show_face(Arc::clone(face), &known);
+            }
         };
         let places: Vec<(SequenceId, ClipId)> = self
             .sequences()
             .flat_map(|(sequence, montage)| {
-                let copies = montage.clips();
-                let copies = copies.filter(|clip| clip.compound() == Some(compound) && shows(clip));
-                let behind = copies.filter(|clip| {
-                    clip.outside()
-                        .is_some_and(|outside| !outside.is_up_to_date(face, &known))
-                });
-                behind
-                    .map(move |clip| (sequence, clip.id()))
-                    .collect::<Vec<_>>()
+                let behind = montage.clips().filter(|clip| is_behind(clip));
+                behind.map(move |clip| (sequence, clip.id()))
             })
             .collect();
         for (sequence, clip) in places {
-            let clip = self.clip_in_mut(sequence, clip);
-            if let Some(outside) = clip.and_then(Clip::outside_mut) {
-                outside.show_face(Arc::clone(face), &known);
+            if let Some(clip) = self.clip_in_mut(sequence, clip) {
+                show(clip);
             }
         }
+        self.look_clips_where(is_behind).for_each(show);
     }
 
     /// Правит список ручек, которые графика показывает снаружи.
@@ -464,6 +467,7 @@ impl Project {
     ) -> Result<EditOutcome, ClipOpError> {
         let entry = self.compound(compound);
         let entry = entry.ok_or(ClipOpError::CompoundNotFound)?;
+        let mut ids = self.ids.clone();
         let mut list = entry.outside().to_vec();
         let place_of = |list: &[OutsideKnob], id| {
             let place = list.iter().position(|knob| knob.id == id);
@@ -491,7 +495,8 @@ impl Project {
                         list.push(knob);
                     }
                     None => {
-                        let id = fresh_id(socket, &list).ok_or(ClipOpError::OutsideKnobNotFound)?;
+                        let id = fresh_id(socket, &mut ids);
+                        let id = id.ok_or(ClipOpError::OutsideKnobNotFound)?;
                         list.push(OutsideKnob::new(id, socket));
                     }
                 }
@@ -518,6 +523,7 @@ impl Project {
         if list == entry.outside() {
             return Ok(EditOutcome::Unchanged);
         }
+        self.ids = ids;
         let entry = self.compounds.find_mut(compound);
         entry
             .ok_or(ClipOpError::CompoundNotFound)?

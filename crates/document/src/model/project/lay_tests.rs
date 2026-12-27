@@ -18,7 +18,7 @@ const AREA: LaidArea = LaidArea {
 /// Углы области клипа на экране в момент `at`.
 fn shown(scene: &Scene, at: f64) -> Corners {
     let clip = scene.project.clip(scene.title).unwrap();
-    let sights = scene.project.sights_of(scene.title);
+    let sights = scene.project.sights_of(scene.title, &Knowledge::default());
     let look = clip.shown_style_at(seconds(at), &sights);
     let laid = clip.laid_at(seconds(at), &sights);
     let half = AREA.size.times(0.5);
@@ -50,7 +50,7 @@ fn fitted(at: f64) -> Scene {
         .unwrap()
         .id();
     let shown = project
-        .object_on_clip(host, known.path(), known.outline())
+        .object_on_clip(host, known.path(), known.outline(), &Knowledge::default())
         .unwrap();
     let corners = shown.surface_from_frame(seconds(at), on_frame(tilted_corners(at)));
     let edit = TrackingEdit::Surface {
@@ -60,7 +60,10 @@ fn fitted(at: f64) -> Scene {
             corners: corners.unwrap(),
         },
     };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
     scene
 }
 
@@ -71,7 +74,10 @@ fn lay(scene: &mut Scene, laying: Laying, area: LaidArea) -> Result<(), ClipOpEr
         area,
         at: seconds(2.0),
     };
-    scene.project.edit_tracking(edit).map(|_| ())
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .map(|_| ())
 }
 
 #[test]

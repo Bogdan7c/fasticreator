@@ -43,6 +43,29 @@ fn without_the_magnet_delete_leaves_a_hole_and_shift_delete_closes_it() {
     window.assert_pairs(&[(0.0, 1.0), (1.0, 4.0)]);
 }
 
+/// Вырезать из дыры нечего: окно говорит почему, отрезок остаётся размеченным, курсор стоит, лишнего шага отмены нет.
+#[test]
+fn delete_over_a_hole_changes_nothing() {
+    let mut window = Window::new();
+    window.app().state.timeline.toggle_main_magnet();
+    mark(&mut window, 2.0, 5.0);
+    window.press(Modifiers::NONE, Key::Delete);
+    mark(&mut window, 3.0, 4.0);
+    let marked = range(&mut window);
+    window.seek(1.0);
+    window.press(Modifiers::NONE, Key::Delete);
+    window.assert_pairs(&[(0.0, 2.0), (5.0, 8.0)]);
+    assert!(
+        window.app().state.last_notice.is_some(),
+        "отказ без причины"
+    );
+    assert!(marked.is_some());
+    assert_eq!(range(&mut window), marked);
+    assert_eq!(window.app().state.player.playhead(), seconds(1.0));
+    window.press(Modifiers::CTRL, Key::Z);
+    window.assert_pairs(&[(0.0, 8.0)]);
+}
+
 #[test]
 fn selected_clip_wins_over_the_range() {
     let mut window = Window::new();

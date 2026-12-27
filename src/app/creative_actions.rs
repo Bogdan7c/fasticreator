@@ -8,11 +8,13 @@ use crate::engine::visible_area;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::library::{LibraryTab, Tied, WorldPiece};
 use crate::lut_file::read_lut;
-use crate::model::creative::EffectPlacement;
+use crate::model::creative::{EffectInstance, EffectPlacement};
 use crate::model::creative::{EffectKind, Joint, Transition};
+use crate::model::difference::DocumentObject;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::knowledge::Knowledge;
 use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::mask::MaskVector;
 use crate::model::motion::{Edge, MotionKind};
@@ -115,7 +117,7 @@ impl EditorApp {
         else {
             return false;
         };
-        let Some(tied) = tied_to(document, object) else {
+        let Some(tied) = tied_to(document, object, self.controller.knowledge()) else {
             return false;
         };
         let frame = document.settings().frame_size();
@@ -140,7 +142,8 @@ impl EditorApp {
         true
     }
 
-    pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) {
+    /// Ставит титр, фигуру, частицы или графику. Отдаёт поставленные клипы: при отказе их нет, а причина уже на экране.
+    pub(super) fn create_text(&mut self, entry: CreativeEntry, at: Time) -> Vec<ClipId> {
         match entry {
             CreativeEntry::Chart(kind) => return self.create_chart(kind, at),
             CreativeEntry::Counter => return self.create_counter(at),
@@ -152,7 +155,7 @@ impl EditorApp {
         let range = TimeRange::assume(start, Time::from_ticks(end));
         if let CreativeEntry::Particles(preset) = entry {
             let Some(preset) = ParticlePreset::find(preset) else {
-                return;
+                return Vec::new();
             };
             let document = self.controller.document();
             let simulation = preset.simulation(document.settings().frame_size());
@@ -162,8 +165,7 @@ impl EditorApp {
             } else {
                 self.range_over_montage(start)
             };
-            self.insert_text(ClipSpec::simulation(preset.name(), simulation, range));
-            return;
+            return self.insert_text(ClipSpec::simulation(preset.name(), simulation, range));
         }
         if let CreativeEntry::World(piece) = entry {
             let frame = self.controller.document().settings().frame_size();
@@ -172,24 +174,24 @@ impl EditorApp {
                 WorldPiece::Matter(_) => range,
                 _ => self.range_over_montage(start),
             };
-            self.insert_text(piece.spec(frame, range, None));
-            return;
+            return self.insert_text(piece.spec(frame, range, None));
         }
         if let CreativeEntry::Shape(kind) = entry {
             let frame = self.controller.document().settings().frame_size();
-            self.insert_text(ClipSpec::shape(Shape::fitting(kind, frame), range));
-            return;
+            return self.insert_text(ClipSpec::shape(Shape::fitting(kind, frame), range));
         }
         if let CreativeEntry::Drawing(compound) = entry {
             let whole = self
                 .controller
                 .document()
                 .whole_clip(Material::Compound(compound), start);
-            match whole {
+            return match whole {
                 Ok(spec) => self.insert_text(spec),
-                Err(error) => self.state.notify(notices::clip_error_text(error)),
-            }
-            return;
+                Err(error) => {
+                    self.state.notify(notices::clip_error_text(error));
+                    Vec::new()
+                }
+            };
         }
         let spec = match entry {
             CreativeEntry::Subtitle => ClipSpec::subtitle("Subtitle", "Subtitle", range),
@@ -202,23 +204,18 @@ impl EditorApp {
         {
             spec = spec.with_text_template(template);
         }
-        self.insert_text(spec);
+        self.insert_text(spec)
     }
 
     /// Плитку отпустили на дорожках: те же правки, что и по щелчку, но место назвал указатель.
     pub(super) fn apply_creative_drop(&mut self, drop: CreativeDrop) {
         match drop {
-            CreativeDrop::Text { entry, at } => self.create_text(entry, at),
+            CreativeDrop::Text { entry, at } => {
+                self.create_text(entry, at);
+            }
             CreativeDrop::OnClip { entry, clip, at } => match entry {
-                CreativeEntry::Effect { id, .. } => {
-                    self.put_library_effect(id, EffectDestination::Clips(vec![clip]));
-                }
-                CreativeEntry::LutFile => {
-                    let destination = EffectDestination::Clips(vec![clip]);
-                    self.ask_for_file(FilePurpose::Lut(destination));
-                }
-                CreativeEntry::Lut(key) => {
-                    self.put_library_lut(key, EffectDestination::Clips(vec![clip]));
+                CreativeEntry::Effect { .. } | CreativeEntry::LutFile | CreativeEntry::Lut(_) => {
+                    self.put_effect(entry, EffectDestination::Clips(vec![clip]));
                 }
                 CreativeEntry::Transition(id) => {
                     if let Some(effect) = self.library_effect(id) {
@@ -235,22 +232,25 @@ impl EditorApp {
                 | CreativeEntry::Chart(_)
                 | CreativeEntry::Counter
                 | CreativeEntry::Drawing(_)
-                | CreativeEntry::Template(_) => self.create_text(entry, at),
+                | CreativeEntry::Template(_) => {
+                    self.create_text(entry, at);
+                }
             },
             CreativeDrop::Layer {
                 entry,
                 range,
                 pointed,
-            } => self.put_effect(entry, EffectDestination::Layer { range, pointed }),
+            } => {
+                self.put_effect(entry, EffectDestination::Layer { range, pointed });
+            }
             CreativeDrop::Missed => self.state.notify("Drop it on a clip."),
         }
     }
 
-    fn insert_text(&mut self, spec: ClipSpec) {
+    pub(super) fn insert_text(&mut self, spec: ClipSpec) -> Vec<ClipId> {
         let spec = self.controller.document().fitted_inside(spec);
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::ConnectClip {
-            spec,
-        })]);
+        let done = self.carry_out(EditorCommand::ConnectClip { spec });
+        done.map_or_else(Vec::new, |done| done.change().placed_clips())
     }
 
     /// Щелчок по плитке: эффект получает выделенный клип, а без выделения встаёт слоем.
@@ -259,10 +259,9 @@ impl EditorApp {
         self.put_library_effect(id, destination);
     }
 
-    fn put_library_effect(&mut self, id: Id, destination: EffectDestination) {
-        if let Some(effect) = self.library_effect(id) {
-            self.add_effect_to(destination, EffectKind::from(&effect));
-        }
+    fn put_library_effect(&mut self, id: Id, destination: EffectDestination) -> Option<EffectId> {
+        let effect = self.library_effect(id)?;
+        self.add_effect_to(destination, EffectKind::from(&effect))
     }
 
     /// Эффект по имени плитки. О пропаже говорит сам: папку могли удалить, пока плитку несли.
@@ -312,10 +311,18 @@ impl EditorApp {
         )
     }
 
-    fn put_effect(&mut self, entry: CreativeEntry, destination: EffectDestination) {
+    /// Кладёт эффект плитки. Отдаёт его, если он сразу встал на клип: слой и ещё не выбранный файл — это `None`.
+    pub(super) fn put_effect(
+        &mut self,
+        entry: CreativeEntry,
+        destination: EffectDestination,
+    ) -> Option<EffectId> {
         match entry {
             CreativeEntry::Effect { id, .. } => self.put_library_effect(id, destination),
-            CreativeEntry::LutFile => self.ask_for_file(FilePurpose::Lut(destination)),
+            CreativeEntry::LutFile => {
+                self.ask_for_file(FilePurpose::Lut(destination));
+                None
+            }
             CreativeEntry::Lut(key) => self.put_library_lut(key, destination),
             CreativeEntry::Title
             | CreativeEntry::Subtitle
@@ -327,14 +334,21 @@ impl EditorApp {
             | CreativeEntry::World(_)
             | CreativeEntry::Drawing(_)
             | CreativeEntry::Template(_)
-            | CreativeEntry::Transition(_) => {}
+            | CreativeEntry::Transition(_) => None,
         }
     }
 
-    fn add_effect_to(&mut self, destination: EffectDestination, kind: EffectKind) {
+    fn add_effect_to(
+        &mut self,
+        destination: EffectDestination,
+        kind: EffectKind,
+    ) -> Option<EffectId> {
         match destination {
             EffectDestination::Clips(clips) => self.add_effect(&clips, kind),
-            EffectDestination::Layer { range, pointed } => self.add_layer(kind, range, pointed),
+            EffectDestination::Layer { range, pointed } => {
+                self.add_layer(kind, range, pointed);
+                None
+            }
         }
     }
 
@@ -375,7 +389,7 @@ impl EditorApp {
         }
     }
 
-    fn add_effect(&mut self, selected: &[ClipId], kind: EffectKind) {
+    fn add_effect(&mut self, selected: &[ClipId], kind: EffectKind) -> Option<EffectId> {
         let target = kind.target().unwrap_or(EffectTarget::Picture);
         let Some(clip) = self.controller.document().effect_receiver(selected, target) else {
             self.state.notify(match (selected.is_empty(), target) {
@@ -383,9 +397,9 @@ impl EditorApp {
                 (false, EffectTarget::Picture) => "This clip has no picture.",
                 (false, EffectTarget::Sound) => "This clip has no sound.",
             });
-            return;
+            return None;
         };
-        self.place_effect(clip, kind, EffectPlacement::Last);
+        self.place_effect(clip, kind, EffectPlacement::Last)
     }
 
     /// Ставит эффект на клип и открывает его в инспекторе. `None` — клип его не принял.
@@ -405,19 +419,12 @@ impl EditorApp {
 
     /// Выполняет команду и открывает эффект, который она добавила на `clip`.
     fn open_added(&mut self, command: EditorCommand, clip: ClipId) -> Option<EffectId> {
-        let effects = |app: &Self| -> Vec<EffectId> {
-            let clip = app.controller.document().clip(clip);
-            let instances = clip.into_iter().flat_map(|clip| clip.effects().instances());
-            instances.map(|effect| effect.id()).collect()
-        };
-        let before = effects(self);
-        self.apply_actions(vec![EditorAction::Command(command)]);
-        // На запертой дорожке эффект не появился, и показывать нечего.
-        let added = effects(self).into_iter().find(|id| !before.contains(id));
-        if let Some(added) = added {
-            self.state.reveal_effect(clip, added);
-        }
-        added
+        let created: Vec<_> = self.changed_by(command)?.created().collect();
+        let known = self.controller.document().clip(clip)?;
+        let mut effects = known.effects().instances().iter().map(EffectInstance::id);
+        let added = effects.find(|id| created.contains(&DocumentObject::Effect(*id)))?;
+        self.state.reveal_effect(clip, added);
+        Some(added)
     }
 
     pub(super) fn add_lut_to_selection(&mut self) {
@@ -425,13 +432,17 @@ impl EditorApp {
         self.ask_for_file(FilePurpose::Lut(destination));
     }
 
-    pub(super) fn add_lut(&mut self, destination: EffectDestination, file: std::path::PathBuf) {
+    pub(super) fn add_lut(
+        &mut self,
+        destination: EffectDestination,
+        file: std::path::PathBuf,
+    ) -> Option<EffectId> {
         let table = match read_lut(&file) {
             Ok(table) => table,
             Err(error) => {
                 eprintln!("LUT: {error:?}");
                 self.state.notify(notices::lut_error_text(&error));
-                return;
+                return None;
             }
         };
         let source = match &destination {
@@ -440,7 +451,7 @@ impl EditorApp {
             EffectDestination::Layer { .. } => SourceColor::AsRecorded,
         };
         let input = fitting_input(&table, source);
-        self.add_effect_to(destination, EffectKind::Lut(LutSettings::new(table, input)));
+        self.add_effect_to(destination, EffectKind::Lut(LutSettings::new(table, input)))
     }
 
     /// Таблица из папки пользователя: по щелчку она ложится туда же, куда и эффект.
@@ -449,12 +460,13 @@ impl EditorApp {
         self.put_library_lut(key, destination);
     }
 
-    fn put_library_lut(&mut self, key: LutKey, destination: EffectDestination) {
+    fn put_library_lut(&mut self, key: LutKey, destination: EffectDestination) -> Option<EffectId> {
         let file = self.state.effects.luts().get(key);
-        match file.map(|lut| lut.path().to_owned()) {
-            Some(file) => self.add_lut(destination, file),
-            None => self.state.notify(notices::LUT_IS_GONE),
-        }
+        let Some(file) = file.map(|lut| lut.path().to_owned()) else {
+            self.state.notify(notices::LUT_IS_GONE);
+            return None;
+        };
+        self.add_lut(destination, file)
     }
 
     /// Чем снят тот из клипов, который получит эффект.
@@ -590,17 +602,17 @@ fn transition_command(document: &Project, joint: Joint, effect: &Arc<Effect>) ->
 }
 
 /// За какое место предмета взяться сверху: там, где он стоит, когда его отпускают.
-fn tied_to(document: &Project, object: &Clip) -> Option<Tied> {
+fn tied_to(document: &Project, object: &Clip, knowledge: &Knowledge) -> Option<Tied> {
     let start = object.start();
     let at = object
         .released_at()
         .map_or(start, |released| released.max(start));
-    let area = visible_area(document, object, at)?;
-    let look = object.posed_look_at(at, &document.sights_of(object.id()));
+    let area = visible_area(document, object, at, knowledge)?;
+    let look = object.posed_look_at(at, &document.sights_of(object.id(), knowledge));
     let above = MaskVector::new(0.0, area.size.y / 2.0);
     let top = look.on_frame(area.center.minus(above));
     Some(Tied {
-        grip: document.grip_at(object.id(), top, at).ok()?,
+        grip: document.grip_at(object.id(), top, at, knowledge).ok()?,
         top,
         middle: look.on_frame(area.center),
     })

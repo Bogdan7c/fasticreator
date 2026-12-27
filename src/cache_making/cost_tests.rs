@@ -6,16 +6,21 @@
 use super::frames::timeline_of;
 use super::task::OpenMontage;
 use crate::{
-    editor::{EditorCommand, EditorController},
+    editor::{CommandOutcome, CompoundEdit, DocumentChange, EditorCommand, EditorController},
     engine::{
         plan::PlaybackPlan,
         shelves::{FootageLooks, Shelves},
     },
-    model::project::Project,
+    model::{
+        ids::ClipId,
+        project::{FrameEdit, LinkPolicy, LookEdit, Place, Project, SequenceId},
+        readings::Readings,
+        settings::FrameAspectPreset,
+    },
 };
 use media_engine::render::{FrameRenderer, RenderPace};
 use std::{
-    sync::atomic::AtomicBool,
+    sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -53,6 +58,97 @@ fn resident() -> f64 {
     kilobytes.unwrap_or(f64::NAN) / 1024.0
 }
 
+/// Клиент, который правит документ и сразу читает его со своего места, как окно каждый кадр.
+struct Client {
+    editor: EditorController,
+    place: Place,
+    readings: Readings,
+    seen: Arc<Project>,
+}
+
+impl Client {
+    fn new(project: &Project, place: Place) -> Self {
+        let mut client = Self {
+            editor: EditorController::new(project.clone()),
+            place,
+            readings: Readings::default(),
+            seen: Arc::new(project.clone()),
+        };
+        client.read();
+        client
+    }
+
+    fn read(&mut self) {
+        let (document, knowledge) = (self.editor.document(), self.editor.knowledge());
+        self.seen = self.readings.read(document, self.place, knowledge).unwrap();
+    }
+
+    fn turn(&mut self, clip: ClipId, number: usize) -> CommandOutcome {
+        let mut style = self.seen.clip(clip).unwrap().style().clone();
+        style.opacity = (number % 90) as f32 + 5.0;
+        let command = EditorCommand::SetClipStyle { clip, style };
+        let outcome = self.editor.apply(self.place, command).unwrap();
+        self.read();
+        outcome
+    }
+
+    /// Ползунок под мышью: правка видна, а запись в истории одна.
+    fn dragged(&mut self, clip: ClipId) -> String {
+        self.editor.begin_gesture(self.place).unwrap();
+        let spent = timed(300, |number| drop(self.turn(clip, number)));
+        self.editor.commit_gesture();
+        spent
+    }
+}
+
+/// Тот же монтаж с вертикальным форматом, и показан он.
+fn with_a_format(project: &Project) -> (Project, Place) {
+    let mut editor = EditorController::new(project.clone());
+    let add = FrameEdit::Add {
+        size: FrameAspectPreset::Portrait.frame_size(),
+        name: String::new(),
+    };
+    let added = editor.apply(Place::MAIN, EditorCommand::Frames(add));
+    let DocumentChange::FormatAdded { format } = *added.unwrap().change() else {
+        panic!("формат не появился");
+    };
+    let place = Place {
+        format: Some(format),
+        ..Place::MAIN
+    };
+    (editor.document().clone(), place)
+}
+
+/// Первые клипы каждой дорожки собраны в один составной со вторым видом, и открыт этот вид.
+fn with_a_look(project: &Project) -> (Project, Place) {
+    const FOLDED: usize = 50;
+    let mut editor = EditorController::new(project.clone());
+    let mut apply = |edit| editor.apply(Place::MAIN, EditorCommand::Compound(edit));
+    let tracks = project.tracks().iter();
+    let clips = tracks.flat_map(|track| track.clips().iter().take(FOLDED));
+    let folded = apply(CompoundEdit::Fold {
+        clips: clips.map(|clip| clip.id()).collect(),
+        links: LinkPolicy::IgnoreLinks,
+        center: None,
+    });
+    assert!(folded.is_ok(), "{folded:?}");
+    let compound = editor.document().compounds().last().unwrap().id();
+    let add = LookEdit::Add { like: None };
+    let add = CompoundEdit::Look {
+        compound,
+        edit: add,
+    };
+    let added = editor.apply(Place::MAIN, EditorCommand::Compound(add));
+    let DocumentChange::LookAdded { look } = *added.unwrap().change() else {
+        panic!("вид не появился");
+    };
+    let place = Place {
+        look: Some(look),
+        ..Place::of(SequenceId::Compound(compound))
+    };
+    (editor.document().clone(), place)
+}
+
 #[test]
 #[ignore = "замер, а не проверка"]
 fn scene_cost() {
@@ -82,30 +178,34 @@ fn scene_cost() {
             timed(20, |_| drop(PlaybackPlan::snapshot(&project).unwrap())),
         ),
     ];
-    let mut editor = EditorController::new(project.clone());
-    let turned = |editor: &EditorController, number: usize| {
-        let mut style = editor.document().clip(clip).unwrap().style().clone();
-        style.opacity = (number % 90) as f32 + 5.0;
-        EditorCommand::SetClipStyle { clip, style }
-    };
+    let mut client = Client::new(&project, Place::MAIN);
+    let mut outcomes = Vec::new();
     lines.push((
         "command",
-        timed(200, |number| {
-            let command = turned(&editor, number);
-            editor.apply(command).unwrap();
-        }),
+        timed(200, |number| outcomes.push(client.turn(clip, number))),
     ));
-    lines.push(("undo", timed(100, |_| drop(editor.undo().unwrap()))));
-    // Ползунок под мышью: правка видна, а запись в истории одна.
-    editor.begin_gesture().unwrap();
+    // Список изменённого просят не при каждой правке, поэтому и цена у него своя.
     lines.push((
-        "drag",
-        timed(300, |number| {
-            let command = turned(&editor, number);
-            editor.apply(command).unwrap();
+        "touched",
+        timed(outcomes.len(), |number| {
+            assert_eq!(outcomes[number].touched().len(), 1);
         }),
     ));
-    editor.commit_gesture();
+    drop(outcomes);
+    lines.push((
+        "undo",
+        timed(100, |_| {
+            client.editor.undo().unwrap();
+            client.read();
+        }),
+    ));
+    lines.push(("drag", client.dragged(clip)));
+    let (formatted, vertical) = with_a_format(&project);
+    let mut client = Client::new(&formatted, vertical);
+    lines.push(("drag_format", client.dragged(clip)));
+    let (looked, light) = with_a_look(&project);
+    let mut client = Client::new(&looked, light);
+    lines.push(("drag_look", client.dragged(clip)));
 
     let gpu = media_engine::test_support::gpu();
     let montage = OpenMontage::of(&project, &Shelves::of_system(FootageLooks::usual())).unwrap();

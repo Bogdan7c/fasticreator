@@ -40,7 +40,7 @@ fn a_forgotten_second_is_counted_again_and_is_the_same() {
         let bodies = stage.plan().bodies().unwrap();
         // Кнопка ждёт пару секунд и сдаётся, а человек нажимает ещё раз. Когда рядом идут сотни проверок, сдаётся она часто.
         const PRESSES: usize = 30;
-        let mut answers = (0..PRESSES).filter_map(|_| bodies.rides_of(load, &way));
+        let mut answers = (0..PRESSES).filter_map(|_| bodies.rides_of(load, &way).shown());
         answers.next().unwrap()
     };
     let kept = keys(&stage);
@@ -140,8 +140,8 @@ fn the_processor_hears_as_much_about_a_thousand_bodies_as_about_fifty() {
         let drawn = gpu.told_processor();
         // Окно спрашивает о том же титре: путь и края частей.
         let moments = [seconds(0.5), seconds(0.9)];
-        wait(&|| !window.way_of(title, &moments).is_empty());
-        wait(&|| window.rings_at(title, seconds(0.9)).is_some());
+        wait(&|| window.way_of(title, &moments).shown().is_some());
+        wait(&|| window.rings_at(title, seconds(0.9)).shown().is_some());
         (drawn, gpu.told_processor() - drawn)
     };
     // Рамок в ответе шестнадцать, и на них буквы делятся поровну.

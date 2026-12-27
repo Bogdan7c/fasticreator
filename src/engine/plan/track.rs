@@ -9,6 +9,7 @@ use crate::model::copies::Copies;
 use crate::model::creative::EffectStack;
 use crate::model::ids::{ClipId, EffectId, TrackId};
 use crate::model::keyframe::{ClipKeyframes, StyleParameter};
+use crate::model::knowledge::Knowledge;
 use crate::model::mask::{Mask, MaskLook, MaskStack};
 use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
@@ -139,11 +140,18 @@ impl PlaybackTrack {
                     // Содержимое графики, вошедшей в общий мир, уже стоит на местах монтажа.
                     if let Some(inside) = joined.iter().find(|own| own.holder.id() == clip.id()) {
                         let holder = &inside.holder;
-                        let mut own = PlaybackClip::alone(project, track, neighbours, holder);
+                        let mut own = PlaybackClip::alone(
+                            project,
+                            track,
+                            neighbours,
+                            holder,
+                            &around.knowledge,
+                        );
                         own.inside = Some(inside.content.clone());
                         return own;
                     }
-                    let mut own = PlaybackClip::alone(project, track, neighbours, clip);
+                    let mut own =
+                        PlaybackClip::alone(project, track, neighbours, clip, &around.knowledge);
                     own.wardrobe.clone_from(&around.wardrobe);
                     if around.drives(clip.id()) {
                         own.shutter = own.shutter.or_else(|| shutter_of(clip, project));
@@ -207,25 +215,26 @@ impl PlaybackClip {
         track: &Track,
         neighbours: &[Track],
         clip: &Clip,
+        knowledge: &Knowledge,
     ) -> Self {
         let shutter = shutter_of(clip, project).filter(|_| clip.moves_on_screen());
         Self {
             clip: clip.clone(),
-            sights: project.sights_among(neighbours, clip),
+            sights: project.sights_among(neighbours, clip, knowledge),
             steady: track.steady_order_of(clip),
             shutter,
             inside: None,
             wardrobe: None,
-            card: ParticleCard::of(project, track, neighbours, clip).map(Arc::new),
+            card: ParticleCard::of(project, track, neighbours, clip, knowledge).map(Arc::new),
         }
     }
 
     /// Все клипы открытого монтажа по отдельности.
-    pub(super) fn alone_in(project: &Project) -> Vec<Self> {
+    pub(super) fn alone_in(project: &Project, knowledge: &Knowledge) -> Vec<Self> {
         let tracks = project.tracks();
         let clips = tracks.iter().flat_map(|track| {
             let clips = track.clips().iter();
-            clips.map(move |clip| Self::alone(project, track, tracks, clip))
+            clips.map(move |clip| Self::alone(project, track, tracks, clip, knowledge))
         });
         clips.collect()
     }
@@ -396,7 +405,7 @@ impl PlaybackClip {
         copies_lead_at(&self.clip, project_time, &self.sights)
     }
 
-    pub const fn crowd(&self) -> Crowd {
+    pub fn crowd(&self) -> Crowd {
         self.clip.crowd()
     }
 

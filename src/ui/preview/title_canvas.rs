@@ -9,6 +9,7 @@ use super::{
     },
     title_keys::{self, Intent},
 };
+use crate::model::knowledge::KnownProject;
 use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
@@ -16,7 +17,7 @@ use crate::{
     engine::titles::letters_on_frame,
     model::{
         ids::ClipId,
-        project::{Clip, ClipContent, Project},
+        project::{Clip, ClipContent},
         settings::FrameSize,
         text::{TextEdit, TextPresentation, TextStyle},
         time::Time,
@@ -60,7 +61,12 @@ struct Title {
 }
 
 impl Title {
-    fn new(document: &Project, clip: &Clip, at: Time, viewport: ViewportTransform) -> Option<Self> {
+    fn new(
+        document: &KnownProject<'_>,
+        clip: &Clip,
+        at: Time,
+        viewport: ViewportTransform,
+    ) -> Option<Self> {
         let ClipContent::Text { text } = clip.content() else {
             return None;
         };
@@ -68,7 +74,7 @@ impl Title {
         let style = presentation.style_at(clip.local_time(at));
         let frame = viewport.frame_size();
         // Титр мог уехать за предметом: курсор ставят в те буквы, которые видны.
-        let sights = document.sights_of(clip.id());
+        let sights = document.sights_of(clip.id(), document.knowledge());
         let shown = clip.shown_style_at(at, &sights);
         let viewport = viewport.on_plane(clip.laid_at(at, &sights));
         let geometry = ObjectGeometry::from_style(&shown, frame);
@@ -201,7 +207,7 @@ pub(super) fn start(
     ui: &Ui,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     pointer: Pos2,
     place: TypingPlace,
 ) -> bool {
@@ -251,7 +257,7 @@ pub(super) fn show(
     placement: &CanvasPlacement,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
     let mut writing = *state.title_tool.writing()?;
@@ -519,8 +525,9 @@ fn tell_input_method(ui: &Ui, title: &Title, caret: Rect, moved_away: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::knowledge::Knowledge;
     use crate::model::{
-        project::{ClipSpec, TrackKind},
+        project::{ClipSpec, Project, TrackKind},
         time::TimeRange,
     };
     use crate::test_support::DirectEdits;
@@ -539,11 +546,19 @@ mod tests {
         (style.pos_x, style.pos_y) = (120.0, -80.0);
         style.uniform_scale = false;
         style.set_scale_axes(150.0, 60.0);
-        project.set_clip_style(id, style).unwrap();
+        project
+            .set_clip_style(id, style, &Knowledge::default())
+            .unwrap();
         let frame = project.settings().frame_size();
         let shown = Rect::from_min_size(Pos2::new(40.0, 70.0), Vec2::new(640.0, 360.0));
         let viewport = ViewportTransform::new(shown, frame);
-        Title::new(&project, project.clip(id).unwrap(), Time::ZERO, viewport).unwrap()
+        Title::new(
+            &KnownProject::new(&project, &Knowledge::default()),
+            project.clip(id).unwrap(),
+            Time::ZERO,
+            viewport,
+        )
+        .unwrap()
     }
 
     #[test]
