@@ -9,13 +9,13 @@ use super::{
     conflict::Contested,
     foreseen::{IsSaved, Saved},
     gesture_draft::GestureDraft,
-    history::{Entry, EntryNumber, Published, Superfluous},
+    history::{EntryNumber, Published, Superfluous},
     history_step::note_contested,
     versions::Version,
     weights::{Measured, Weighed},
 };
 use crate::model::project::Project;
-use std::sync::Arc;
+use std::{any::Any, sync::Arc};
 
 /// Одно дело вместе со всем, что для него нужно.
 #[derive(Debug)]
@@ -64,13 +64,11 @@ enum Outcome {
     Compared(IsSaved, Project),
 }
 
-/// То, что больше никому не нужно. Освобождать это — тоже труд, и под замком ему не место.
+/// То, что больше никому не нужно: прежние снимки, отвергнутые правки, забытые шаги. Освобождать это — тоже труд, и под
+/// замком ему не место.
 #[derive(Debug, Default)]
 #[must_use = "лишнее освобождают вне замка"]
-pub struct Leftovers {
-    _version: Option<Arc<Version>>,
-    _entry: Option<Entry>,
-}
+pub struct Leftovers(Vec<Box<dyn Any + Send>>);
 
 impl Chore {
     /// Чей жест пересчитывают. `None` — дело о самом документе.
@@ -173,28 +171,28 @@ impl EditorController {
     }
 
     /// Принимает сделанное. Если тем временем всё изменилось, оно никому не нужно: [`Self::next_chore`] назовёт дело заново.
-    pub fn accept(&mut self, done: Done) -> Leftovers {
-        let mut leftovers = Leftovers::default();
+    pub fn accept(&mut self, done: Done) {
         match done.0 {
             // Жест успели подвинуть: догонит он уже с нового места.
             Outcome::Gesture(draft) => {
-                if self.gestures.contains_key(&draft.author()) {
-                    let _ = self.put_gesture(*draft);
-                }
+                let _ = self.put_gesture(*draft);
             }
             Outcome::Compared(is_saved, document) => {
                 if self.confirmed.is_same(&document) {
                     self.savepoint
                         .refresh_knowing(&self.confirmed, Some(&is_saved));
                 }
+                self.leave((is_saved, document));
             }
             Outcome::Weighed(Chain::History, weighed) => {
                 self.history.weights_mut().weigh(&mut self.memory, &weighed);
+                self.leave(weighed);
             }
             Outcome::Weighed(Chain::Versions, weighed) => {
                 if let Some(weights) = self.versions.weights_mut() {
                     weights.weigh(&mut self.memory, &weighed);
                 }
+                self.leave(weighed);
             }
             Outcome::Forgotten { version, disputes } => {
                 let oldest = self.versions.oldest();
@@ -202,27 +200,41 @@ impl EditorController {
                     for (entry, last, contested) in disputes {
                         self.history.settle(entry, &last, contested);
                     }
-                    leftovers._version = self.versions.forget_oldest(&mut self.memory);
+                    let forgotten = self.versions.forget_oldest(&mut self.memory);
+                    self.leave(forgotten);
                 }
+                self.leave(version);
             }
             Outcome::Closed(rest) => {
                 if self.versions.is_closing() && self.versions.count() == 0 {
                     self.versions.stop_keeping(&mut self.memory, &rest);
                 }
+                self.leave(rest);
             }
             Outcome::Step(step, measured) => {
                 self.memory.expect(measured);
-                leftovers._entry = self.history.forget(step.entry, &mut self.memory);
+                let forgotten = self.history.forget(step.entry, &mut self.memory);
                 self.memory.expect(Measured::default());
+                self.leave((forgotten, step));
             }
         }
-        leftovers
+    }
+
+    /// Откладывает лишнее до того, кто освободит его вне замка.
+    pub(super) fn leave(&mut self, leftover: impl Any + Send) {
+        self.leftovers.0.push(Box::new(leftover));
+    }
+
+    /// Всё, что стало лишним с прошлого раза. Забирают под замком, а освобождают снаружи.
+    pub fn take_leftovers(&mut self) -> Leftovers {
+        std::mem::take(&mut self.leftovers)
     }
 
     /// Делает всё подряд: так работает тот, кто документ ни с кем не делит.
     pub(super) fn finish_chores(&mut self) {
         while let Some(chore) = self.next_chore() {
-            drop(self.accept(chore.work()));
+            self.accept(chore.work());
         }
+        drop(self.take_leftovers());
     }
 }

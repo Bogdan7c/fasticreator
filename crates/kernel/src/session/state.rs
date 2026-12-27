@@ -322,6 +322,7 @@ impl Inside {
             self.editor.end_sharing();
         }
         self.wake_the_keeper();
+        self.spent.push(Box::new(self.editor.take_leftovers()));
         std::mem::take(&mut self.spent)
     }
 

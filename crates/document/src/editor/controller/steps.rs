@@ -82,9 +82,9 @@ impl EditorController {
         step: PreparedStep,
         signature: &Signature,
     ) -> Result<CommandOutcome, Outdated> {
-        let outcome = self.release_step(step, signature)?;
+        let released = self.release_step(step, signature);
         self.finish_chores();
-        Ok(outcome)
+        released
     }
 
     /// То же, но чужие жесты и лишнее прошлое ждут, пока до них дойдут: [`Self::next_chore`].
@@ -95,14 +95,17 @@ impl EditorController {
     ) -> Result<CommandOutcome, Outdated> {
         let is_known = self.history.has(&step.reversal);
         if step.revision != self.revision || step.author != signature.author || !is_known {
+            self.leave(step);
             return Err(Outdated);
         }
         let PreparedStep {
             reversal,
             document,
             foreseen,
+            before: replaced,
             ..
         } = step;
+        self.leave(replaced);
         self.finish_typing_by(signature.author);
         let before = self.confirmed.clone();
         let foreseen = self.expect(foreseen);
@@ -115,12 +118,9 @@ impl EditorController {
         self.memory.expect(Measured::default());
         // Описываем, какое изменение отменено (или повторено) и где его делали.
         let snapshots = Snapshots { before, after };
-        Ok(CommandOutcome::new(
-            self.revision,
-            reversal.place,
-            reversal.change,
-            snapshots,
-        ))
+        let (place, change) = (reversal.place, reversal.change.clone());
+        self.leave(reversal);
+        Ok(CommandOutcome::new(self.revision, place, change, snapshots))
     }
 
     // Есть ли что отменять: открытый жест гасит кнопку, потому что запись ещё не готова.

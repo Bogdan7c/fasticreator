@@ -6,6 +6,7 @@
 //!
 //! Изменить часть можно только через `&mut`: в этот миг она отделяется от соседей. Чтение не отделяет ничего,
 //! поэтому перед записью в цикле по всем клипам сначала спрашивают, есть ли что менять.
+use super::labour::Witness;
 use std::{
     fmt,
     ops::{Deref, DerefMut},
@@ -19,6 +20,7 @@ pub struct Shared<T, N = ()>(Arc<Part<T, N>>);
 struct Part<T, N> {
     value: T,
     notes: N,
+    witness: Witness,
 }
 
 /// Копируют часть только ради записи, а после неё прежние заметки неверны.
@@ -29,6 +31,7 @@ impl<T: Clone, N: Default> Clone for Part<T, N> {
         Self {
             value: self.value.clone(),
             notes: N::default(),
+            witness: self.witness.clone(),
         }
     }
 }
@@ -62,6 +65,7 @@ impl<T, N: Default> Shared<T, N> {
         Self(Arc::new(Part {
             value,
             notes: N::default(),
+            witness: Witness,
         }))
     }
 }

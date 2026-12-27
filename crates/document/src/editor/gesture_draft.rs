@@ -263,13 +263,15 @@ impl EditorController {
     }
 
     /// Кладёт подвинутый жест на место и отдаёт метку того, что теперь видно. Отказ — его двигали и другим путём.
-    pub fn put_gesture(&mut self, draft: GestureDraft) -> Result<GestureStamp, Outdated> {
-        let open = self.gestures.get_mut(&draft.author).ok_or(Outdated)?;
-        if !open.is_still(&draft.gesture, draft.taken_at) {
-            return Err(Outdated);
-        }
-        *open = draft.gesture;
-        Ok(open.stamp())
+    pub fn put_gesture(&mut self, mut draft: GestureDraft) -> Result<GestureStamp, Outdated> {
+        let open = self.gestures.get_mut(&draft.author);
+        let still = open.filter(|open| open.is_still(&draft.gesture, draft.taken_at));
+        let put = still.ok_or(Outdated).map(|open| {
+            std::mem::swap(open, &mut draft.gesture);
+            open.stamp()
+        });
+        self.leave(draft);
+        put
     }
 
     /// Подтверждает жест: всё, что он сделал, становится одной записью истории. Чужие жесты и лишнее прошлое ждут, пока до
@@ -278,27 +280,30 @@ impl EditorController {
     /// Отказ — пока жест готовили, его подвинули, вышла другая версия, пришли другие ответы или заняли номера.
     pub fn release_gesture(
         &mut self,
-        finished: FinishedGesture,
+        mut finished: FinishedGesture,
         signature: &Signature,
     ) -> Result<CommandOutcome, Outdated> {
-        let FinishedGesture {
-            author,
-            gesture,
-            taken_at,
-            revision,
-            knowledge,
-            mut edited,
-            foreseen,
-            ..
-        } = finished;
-        let open = self.gestures.get(&author).ok_or(Outdated)?;
-        let is_current = revision == self.revision && knowledge == self.knowledge.revision();
-        if !is_current || author != signature.author || !open.is_still(&gesture, taken_at) {
+        let author = finished.author;
+        let is_current = finished.revision == self.revision
+            && finished.knowledge == self.knowledge.revision()
+            && author == signature.author;
+        let open = self.gestures.get(&author).filter(|_| is_current);
+        let is_still = open.is_some_and(|open| open.is_still(&finished.gesture, finished.taken_at));
+        if !is_still || finished.edited.document.confirm_numbers().is_err() {
+            self.leave(finished);
             return Err(Outdated);
         }
-        edited.document.confirm_numbers()?;
-        self.gestures.remove(&author);
-        let outcome = self.release_edited(signature, gesture.place(), edited, Entry::Own, foreseen);
+        let FinishedGesture {
+            gesture,
+            edited,
+            foreseen,
+            before,
+            ..
+        } = finished;
+        let place = gesture.place();
+        let open = self.gestures.remove(&author);
+        self.leave((open, gesture, before));
+        let outcome = self.release_edited(signature, place, edited, Entry::Own, foreseen);
         // Жест — законченное действие: дальнейший набор текста начнёт свою запись.
         self.finish_typing_by(author);
         Ok(outcome)

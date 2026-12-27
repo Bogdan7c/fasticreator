@@ -99,10 +99,18 @@ impl Prepared {
     /// Закрепляет за правкой её номера. Отказ — их успела занять соседняя, и готовить надо заново.
     ///
     /// Не вышла ли за это время другая версия документа, правка не знает: это сверяет тот, кто выпускает версии.
-    pub fn confirm(self) -> Result<Edited, NumbersTaken> {
-        let mut edited = self.edited;
-        edited.document.confirm_numbers()?;
-        Ok(edited)
+    pub fn confirm(mut self) -> Result<Edited, NumbersTaken> {
+        self.claim_numbers()?;
+        Ok(self.edited)
+    }
+
+    pub(super) fn claim_numbers(&mut self) -> Result<(), NumbersTaken> {
+        self.edited.document.confirm_numbers()
+    }
+
+    /// Правка, номера которой уже за ней.
+    pub(super) fn into_edited(self) -> Edited {
+        self.edited
     }
 }
 

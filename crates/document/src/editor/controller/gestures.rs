@@ -119,6 +119,7 @@ impl EditorController {
                 }
                 Err(outcome) => {
                     self.cancel_gesture_by(author);
+                    drop(self.take_leftovers());
                     return outcome;
                 }
             }
@@ -127,7 +128,9 @@ impl EditorController {
 
     // Отменяем жест: его снимок выбрасывается, подтверждённый документ лежал рядом нетронутым.
     pub fn cancel_gesture(&mut self) -> GestureOutcome {
-        self.cancel_gesture_by(Author::OWNER)
+        let outcome = self.cancel_gesture_by(Author::OWNER);
+        drop(self.take_leftovers());
+        outcome
     }
 
     pub fn cancel_gesture_by(&mut self, author: Author) -> GestureOutcome {
@@ -148,10 +151,11 @@ impl EditorController {
 
     /// Жест кончился ничем. Номера, которые он держал, возвращаются только у окна: другой клиент мог успеть назвать созданное
     /// жестом в команде, которая ещё идёт, и под этим номером она застала бы чужой объект.
-    fn forget_gesture(&self, author: Author, gesture: OpenGesture) {
+    fn forget_gesture(&mut self, author: Author, gesture: OpenGesture) {
         if author == Author::OWNER {
-            self.confirmed.give_back_numbers(gesture.into_numbers());
+            self.confirmed.give_back_numbers(gesture.held_numbers());
         }
+        self.leave(gesture);
     }
 
     // Открыт ли жест прямо сейчас.

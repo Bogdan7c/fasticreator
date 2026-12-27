@@ -366,6 +366,12 @@ impl SavePoint {
         Saved(Arc::clone(&self.baseline))
     }
 
+    /// Документ, который сейчас пишут.
+    pub(super) fn being_written(&self) -> Option<Arc<Project>> {
+        let pending = self.pending.as_ref()?;
+        Some(Arc::clone(&pending.snapshot))
+    }
+
     /// Документ, который лежит в файле. `None` — файла ещё нет.
     pub(crate) fn in_file(&self) -> Option<&Arc<Project>> {
         self.written.then_some(&self.baseline)

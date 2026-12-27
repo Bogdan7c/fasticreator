@@ -49,9 +49,9 @@ impl EditorController {
         ready: Ready,
         signature: &Signature,
     ) -> Result<CommandOutcome, Outdated> {
-        let outcome = self.release(ready, signature)?;
+        let released = self.release(ready, signature);
         self.finish_chores();
-        Ok(outcome)
+        released
     }
 
     /// То же, но чужие жесты и лишнее прошлое ждут, пока до них дойдут: [`Self::next_chore`]. Так выпускают под замком.
@@ -76,17 +76,19 @@ impl EditorController {
 
     fn release_as(
         &mut self,
-        ready: Ready,
+        mut ready: Ready,
         signature: &Signature,
         entry: Entry,
     ) -> Result<CommandOutcome, Outdated> {
         // Условие 4: ответы те же, что при подготовке. Правке, которой они не понадобились, новые не мешают.
         let has_other_answers =
             ready.leans_on_answers && ready.knowledge != self.knowledge.revision();
-        if ready.revision != self.revision || has_other_answers {
+        let is_current = ready.revision == self.revision && !has_other_answers;
+        if !is_current || ready.prepared.claim_numbers().is_err() {
+            self.leave(ready);
             return Err(Outdated);
         }
-        let edited = ready.prepared.confirm()?;
+        let edited = ready.prepared.into_edited();
         let foreseen = Foreseen {
             claims: Some(ready.claims),
             ..ready.foreseen

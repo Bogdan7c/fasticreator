@@ -37,8 +37,7 @@ impl Session {
             let is_over = share == Share::Own && count >= most;
             let chore = self.within(|inside, _| {
                 if let Some(done) = done.take() {
-                    let leftovers = inside.editor.accept(done);
-                    inside.spent.push(Box::new(leftovers));
+                    inside.editor.accept(done);
                 }
                 // Дело, на котором ядро упало, осталось бы первым навсегда.
                 let is_sound = !inside.is_damaged;

@@ -39,6 +39,7 @@ pub use opening::{Former, Opening};
 use super::{
     Basis, CommandOutcome, DocumentRevision,
     author::{Author, Signature},
+    chores::Leftovers,
     command::EditorCommand,
     error::CommandError,
     foreseen::Foreseen,
@@ -86,6 +87,8 @@ pub struct EditorController {
     pub(super) knowledge: Knowledge,
     /// Откуда берутся личности проектов. `None` — называть их некому: так у сценария и у проверок.
     identities: Option<Box<dyn IdentitySource>>,
+    /// Прежнее, которое осталось освободить.
+    pub(super) leftovers: Leftovers,
 }
 
 /// Куда в истории ложится подтверждённая правка.
@@ -127,6 +130,7 @@ impl EditorController {
             typing: BTreeSet::new(),
             knowledge: Knowledge::default(),
             identities: None,
+            leftovers: Leftovers::default(),
         }
     }
 

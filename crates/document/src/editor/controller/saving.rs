@@ -127,6 +127,8 @@ impl EditorController {
 
     /// То же, но с документом файл сверят потом: [`Self::next_chore`].
     pub fn accept_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
+        // Прежнего содержимого файла больше нет, а держать его могла одна контрольная точка.
+        self.leave(self.savepoint.saved());
         self.savepoint
             .complete_write(ticket, written_at, &self.confirmed)
     }
@@ -141,6 +143,7 @@ impl EditorController {
 
     /// То же, но с документом файл сверят потом: [`Self::next_chore`].
     pub fn refuse_save(&mut self, ticket: SaveTicket) -> bool {
+        self.leave(self.savepoint.being_written());
         self.savepoint.fail_write(ticket, &self.confirmed)
     }
 }

@@ -34,16 +34,19 @@ struct Behind(EditorController);
 impl Behind {
     #[track_caller]
     fn enter<T>(&mut self, quick: impl FnOnce(&mut EditorController) -> T) -> T {
-        let (walks, done) = walks(|| quick(&mut self.0));
+        let (walks, (done, leftovers)) = walks(|| {
+            let done = quick(&mut self.0);
+            (done, self.0.take_leftovers())
+        });
         assert_eq!(walks, 0, "под замком обошли документ");
+        drop(leftovers);
         done
     }
 
     fn finish_chores(&mut self) {
         while let Some(chore) = self.enter(|editor| editor.next_chore()) {
             let done = chore.work();
-            let leftovers = self.enter(|editor| editor.accept(done));
-            drop(leftovers);
+            self.enter(|editor| editor.accept(done));
         }
     }
 
@@ -195,7 +198,7 @@ fn late_chores_change_nothing() {
             }
             while !held.is_empty() && dice.roll(2) == 0 {
                 let done = held.remove(dice.roll(held.len()));
-                drop(lazy.accept(done));
+                lazy.accept(done);
                 late += 1;
             }
             assert_eq!(
@@ -207,7 +210,7 @@ fn late_chores_change_nothing() {
             assert_eq!(lazy.history_size().bytes, lazy.recounted_bytes(), "{told}");
         }
         while let Some(chore) = lazy.next_chore() {
-            drop(lazy.accept(chore.work()));
+            lazy.accept(chore.work());
         }
         for editor in [&mut prompt, &mut lazy] {
             assert_eq!(editor.history_size().bytes, editor.recounted_bytes());

@@ -181,10 +181,10 @@ impl OpenGesture {
     }
 
     /// Номера, которые жест держит. Когда он закончился ничем, их возвращают.
-    pub(crate) fn into_numbers(self) -> Numbers {
-        let mut held = self.preview_numbers;
-        for step in self.steps {
-            held.add(step.numbers);
+    pub(crate) fn held_numbers(&self) -> Numbers {
+        let mut held = self.preview_numbers.clone();
+        for step in &self.steps {
+            held.add(step.numbers.clone());
         }
         held
     }

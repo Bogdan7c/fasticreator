@@ -109,8 +109,9 @@ impl Host {
         let mut editor = EditorController::with_history(blank, settings.history);
         drop(editor.open(Opening::of(document, origin, Some(identity))));
         while let Some(chore) = editor.next_chore() {
-            drop(editor.accept(chore.work()));
+            editor.accept(chore.work());
         }
+        drop(editor.take_leftovers());
         let hub = Hub::new(session, settings.hub);
         let inside = Inside::new(hub, editor, settings.session, name_of(identity)?);
         Ok(Self(Session(Arc::new(Shared {
