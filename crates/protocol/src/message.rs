@@ -221,6 +221,16 @@ pub struct Gap {
     pub resume_after: EventNumber,
 }
 
+/// До этого места клиенту рассказано всё, что ему положено. Приходит вслед за событиями; с этим номером
+/// подписываются заново после обрыва.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Told {
+    pub up_to: EventNumber,
+    /// Сколько мимолётных новостей выброшено с прошлого раза: клиент не успевал их читать.
+    #[serde(default)]
+    pub thinned: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -256,4 +266,5 @@ pub enum ServerMessage {
     },
     Event(Event),
     Gap(Gap),
+    Told(Told),
 }

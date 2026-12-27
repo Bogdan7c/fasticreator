@@ -76,7 +76,7 @@ fn urgent_work_goes_first_but_background_is_not_starved() {
 #[test]
 fn one_client_does_not_hold_the_queue() {
     let mut few = limits();
-    few.jobs.waiting_per_client = 5;
+    few.jobs.waiting_per_connector = 5;
     let mut hub = hub_with(few);
     let grants = || vec![allow(Right::ReadSources)];
     let greedy = join_guest(&mut hub, "greedy", grants(), at(0));
@@ -95,6 +95,42 @@ fn one_client_does_not_hold_the_queue() {
     assert_eq!(next(&mut hub, at(1)).id(), wanted);
     // Идущая место в очереди уже освободила.
     assert!(ask(&mut hub, greedy).is_ok());
+    drop(first);
+}
+
+/// Номер клиента при каждом подключении новый, а предел очереди тот же: переподключением его не обойти, и вперёд
+/// других от него не попасть.
+#[test]
+fn reconnecting_does_not_lengthen_the_queue() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let grants = || vec![allow(Right::Export)];
+    let modest = join_guest(&mut hub, "modest", grants(), at(0));
+    let mut link = join_guest(&mut hub, "restless", grants(), at(0));
+    let need = Need::new(Right::Export);
+    let mut lasting = order(PROBE, Priority::Background);
+    lasting.when_client_leaves = WhenClientLeaves::Finish;
+    let most = hub.limits().jobs.waiting_per_connector;
+    let mut accepted = 0;
+    for _ in 0..100 {
+        while hub.order_job(link, &need, lasting.clone(), at(0)).is_ok() {
+            accepted += 1;
+        }
+        hub.disconnect(link, at(0));
+        link = join_again(&mut hub, "restless", at(0));
+    }
+    assert_eq!(accepted, most);
+    // Очередь держит и число ушедших, которых ядро обязано помнить.
+    let clients = &hub.limits().clients;
+    let most_known = clients.guests + clients.remembered + most + 1;
+    let known = hub.snapshot(owner, at(0)).unwrap().participants.len();
+    assert!(known <= most_known, "{known} участников");
+
+    let first = next(&mut hub, at(1));
+    let wanted = hub.order_job(modest, &need, lasting.clone(), at(1));
+    // Место освободилось, и его занял новый номер того же коннектора.
+    hub.order_job(link, &need, lasting, at(1)).unwrap();
+    assert_eq!(next(&mut hub, at(1)).id(), wanted.unwrap());
     drop(first);
 }
 
@@ -137,6 +173,49 @@ fn work_waits_for_what_it_stands_on() {
     hopeless.after = vec![JobId(999)];
     let refusal = code(hub.order_own_job(hopeless, at(2)));
     assert_eq!(refusal.0, RefusalCode::NotFound);
+}
+
+/// Срочность доходит до основы через все ступени, но только по своим работам: чужую очередь гость не двигает, а о
+/// невидимой ему работе не узнаёт.
+#[test]
+fn a_guest_hurries_only_its_own_work() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let sees = vec![allow(Right::Export), allow(Right::ReadProject)];
+    let viewer = join_guest(&mut hub, "viewer", sees, at(0));
+    let blind = join_guest(&mut hub, "blind", vec![allow(Right::Export)], at(0));
+    let need = Need::new(Right::Export);
+    let standing_on = |after: &[JobId], priority| JobOrder {
+        after: after.to_vec(),
+        ..order(PROBE, priority)
+    };
+    let priority = |hub: &mut Hub, job| hub.job(owner, job, at(0)).unwrap().priority;
+
+    let foreign = own(&mut hub, order(PROXY, Priority::Idle));
+    let urgent = standing_on(&[foreign], Priority::Interactive);
+    let hidden = code(hub.order_job(blind, &need, urgent.clone(), at(0)));
+    let absent = standing_on(&[JobId(999)], Priority::Interactive);
+    assert_eq!(hidden, code(hub.order_job(blind, &need, absent, at(0))));
+    assert_eq!(hidden.0, RefusalCode::NotFound);
+    hub.order_job(viewer, &need, urgent, at(0)).unwrap();
+    assert_eq!(priority(&mut hub, foreign), Priority::Idle);
+
+    let idle = |after: &[JobId]| standing_on(after, Priority::Idle);
+    let base = hub.order_job(viewer, &need, idle(&[foreign]), at(0));
+    let base = base.unwrap();
+    let step = hub.order_job(viewer, &need, idle(&[base]), at(0)).unwrap();
+    let urgent = standing_on(&[step], Priority::Interactive);
+    hub.order_job(viewer, &need, urgent, at(0)).unwrap();
+    assert_eq!(priority(&mut hub, step), Priority::Interactive);
+    assert_eq!(priority(&mut hub, base), Priority::Interactive);
+    assert_eq!(priority(&mut hub, foreign), Priority::Idle);
+
+    // Владелец распоряжается любой работой.
+    let urgent = standing_on(&[base], Priority::Interactive);
+    hub.order_job(owner, &need, urgent, at(0)).unwrap();
+    let direct = standing_on(&[foreign], Priority::Interactive);
+    hub.order_job(owner, &need, direct, at(0)).unwrap();
+    assert_eq!(priority(&mut hub, foreign), Priority::Interactive);
 }
 
 /// Пока считали, файл заменили. Готовый результат уже не о том.
@@ -285,6 +364,40 @@ fn a_lost_executor_is_noticed() {
     assert_eq!(reason, reasons::JOB_DEPENDENCY_FAILED);
 }
 
+/// Упал единственный исполнитель, и за работами больше никто не придёт. Сессия узнаёт об этом сама: её будят, и
+/// ближайший срок уже наступил.
+#[test]
+fn a_lost_executor_is_noticed_without_other_executors() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let maker = join_guest(&mut hub, "maker", vec![allow(Right::Export)], at(0));
+    let mut export = order("export.video", Priority::Background);
+    export.when_client_leaves = WhenClientLeaves::Finish;
+    let need = Need::new(Right::Export);
+    let job = hub.order_job(maker, &need, export, at(0)).unwrap();
+    let run = hub.start_job(job, at(1)).unwrap();
+    let mut after = order(PROBE, Priority::Background);
+    after.after = vec![job];
+    let after = own(&mut hub, after);
+    hub.disconnect(maker, at(2));
+    assert_eq!(hub.next_deadline(), None);
+    let mut ear = hub.ear_for_tick();
+
+    std::thread::scope(|threads| {
+        let sleeping = threads.spawn(|| ear.wait_for_news(Duration::from_secs(60)));
+        drop(run);
+        assert!(sleeping.join().unwrap(), "сессию разбудили");
+    });
+    assert_eq!(hub.next_deadline(), Some(Duration::from_secs(2)));
+    hub.tick(at(3));
+    let reason = reason_of(state(&mut hub, owner, job));
+    assert_eq!(reason, reasons::JOB_EXECUTOR_LOST);
+    let reason = reason_of(state(&mut hub, owner, after));
+    assert_eq!(reason, reasons::JOB_DEPENDENCY_FAILED);
+    // Больше ничто не держит место ушедшего заказчика.
+    assert_eq!(hub.next_deadline(), Some(Duration::from_secs(63)));
+}
+
 #[test]
 fn an_executor_sleeps_until_there_is_work() {
     let hub = std::sync::Mutex::new(hub());
@@ -426,7 +539,7 @@ fn a_result_is_shown_to_those_who_may_read_it() {
 
     // Право, по которому работу заказали, забрали: пути не увидит и заказчик.
     let owner = join_owner(&mut hub, at(0));
-    hub.set_rights(owner, maker.client(), Rights::default(), at(1))
+    hub.set_rights(owner, &connector("maker"), Rights::default(), at(1))
         .unwrap();
     assert_eq!(hub.job(maker, job, at(1)).unwrap().state, bare);
 }

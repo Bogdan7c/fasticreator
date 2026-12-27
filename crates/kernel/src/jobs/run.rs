@@ -47,6 +47,7 @@ pub struct JobRun {
     pub(super) limits: JobLimits,
     pub(super) signal: Arc<Signal>,
     pub(super) for_executors: Bell,
+    pub(super) for_tick: Bell,
     pub(super) is_settled: bool,
 }
 
@@ -85,7 +86,8 @@ impl Drop for JobRun {
     fn drop(&mut self) {
         if !self.is_settled {
             self.signal.lost.store(true, Ordering::Release);
-            // Кто-то из исполнителей проснётся и придёт за следующей: тогда пропажу и заметят.
+            // Пропажу заметит тот, кто первым придёт к ядру: сессия со своим `tick` или другой исполнитель.
+            self.for_tick.ring();
             self.for_executors.ring();
         }
     }

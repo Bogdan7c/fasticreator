@@ -12,7 +12,8 @@ use std::{
     time::Duration,
 };
 
-/// Ни одно важное событие не пропадает без счёта, ни одно закрытое не показано.
+/// Ни одно важное событие и ни одно последнее состояние показа не пропадает без счёта, ни одно закрытое не
+/// показано.
 #[test]
 fn every_event_is_accounted_for() {
     for seed in 1..=200 {
@@ -25,8 +26,11 @@ fn every_event_is_accounted_for() {
         let link = join_guest(&mut hub, "reader", Vec::new(), at(0));
         listen(&mut hub, link, &[Topic::Document, Topic::Playback], at(0));
         let mut open: BTreeSet<u64> = BTreeSet::new();
-        // Вариант каждой правки, которую клиенту положили в очередь.
+        // Вариант каждой новости, которую клиент обязан получить: правки и последнего состояния показа.
         let mut promised: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut latest_playback = 0;
+        // Состояния, после которых пришли новые. Их не обещали, но в счёт разрыва они могли попасть раньше.
+        let mut outdated: BTreeSet<u64> = BTreeSet::new();
         let mut passing = 0;
         let (mut last_heard, mut passing_heard) = (0, 0);
         for step in 0..300 {
@@ -39,15 +43,23 @@ fn every_event_is_accounted_for() {
                     }
                 }
                 6..9 => {
-                    hub.publish(from_kernel(playback(step)), at(0));
-                    passing += u64::from(!open.is_empty());
+                    let number = hub.publish(from_kernel(playback(step)), at(0));
+                    // Показ идёт в первом варианте.
+                    if open.contains(&1) {
+                        if promised.remove(&latest_playback).is_some() {
+                            outdated.insert(latest_playback);
+                        }
+                        promised.insert(number.0, 1);
+                        latest_playback = number.0;
+                        passing += 1;
+                    }
                 }
                 9 => {
                     open = (1..=3).filter(|_| dice.below(2) == 0).collect();
                     let mut grant = allow(Right::ReadProject);
                     grant.scope.variants = open.iter().copied().map(VariantId).collect();
                     let grants = if open.is_empty() { vec![] } else { vec![grant] };
-                    hub.set_rights(owner, link.client(), rights(grants), at(0))
+                    hub.set_rights(owner, &connector("reader"), rights(grants), at(0))
                         .unwrap();
                     // Перемена прав — тоже важное событие и приходит всегда.
                     promised.insert(hub.last_event().0, 0);
@@ -60,7 +72,12 @@ fn every_event_is_accounted_for() {
                         lost = gap.lost.unwrap();
                         let gone = promised.split_off(&(gap.resume_after.0 + 1));
                         let gone = std::mem::replace(&mut promised, gone);
-                        assert_eq!(gone.len() as u64, lost, "зерно {seed}, шаг {step}");
+                        let outdated = outdated.range(..=gap.resume_after.0).count();
+                        let counted = gone.len()..=gone.len() + outdated;
+                        let is_exact = counted.contains(&usize::try_from(lost).unwrap());
+                        assert!(is_exact, "зерно {seed}, шаг {step}: {lost} из {counted:?}");
+                        let is_playback_gone = gone.contains_key(&latest_playback);
+                        assert!(!is_playback_gone || gap.topics.contains(&Topic::Playback));
                         last_heard = gap.resume_after.0;
                     }
                     passing_heard += batch.thinned;
@@ -69,11 +86,13 @@ fn every_event_is_accounted_for() {
                         last_heard = event.number.0;
                         if event.body.can_be_thinned() {
                             passing_heard += 1;
+                            promised.remove(&event.number.0);
                             continue;
                         }
                         let variant = promised.remove(&event.number.0).unwrap();
                         assert!(variant == 0 || open.contains(&variant));
                     }
+                    outdated = outdated.split_off(&(batch.told_up_to.0 + 1));
                     // Всё важное раньше прочитанного либо показано, либо закрыто отзывом права.
                     let ahead = promised.split_off(&(batch.told_up_to.0 + 1));
                     let withheld = std::mem::replace(&mut promised, ahead);
@@ -134,6 +153,8 @@ struct SimpleJob {
     state: Simple,
     after: Vec<JobId>,
     owner: Link,
+    /// Через какой из двух коннекторов заказана.
+    who: usize,
     outlives: bool,
 }
 
@@ -187,10 +208,11 @@ fn jobs_behave_like_the_simple_model() {
         let session = hub.session().clone();
         let owner = join_owner(&mut hub, at(0));
         listen(&mut hub, owner, &[Topic::Jobs], at(0));
-        let export = || vec![allow(Right::Export)];
+        // Видно им всё, поэтому опираться можно и на чужое.
         let mut links = [0, 1].map(|index: usize| {
             let name = format!("client-{index}");
-            join_guest(&mut hub, &name, export(), at(0))
+            let grants = vec![allow(Right::Export), allow(Right::ReadProject)];
+            join_guest(&mut hub, &name, grants, at(0))
         });
         let need = Need::new(Right::Export);
         let mut model = SimpleJobs::default();
@@ -210,9 +232,8 @@ fn jobs_behave_like_the_simple_model() {
                     let after = order.after.clone();
                     let outlives = order.when_client_leaves == WhenClientLeaves::Finish;
                     let is_hopeless = after.iter().any(|id| model.0[id].state == Simple::Over);
-                    let waiting = |job: &SimpleJob| {
-                        job.state == Simple::Waiting && job.owner.client() == link.client()
-                    };
+                    // Место в очереди считается на коннектор: новое подключение старых работ не прячет.
+                    let waiting = |job: &SimpleJob| job.state == Simple::Waiting && job.who == who;
                     let is_full = model.ids(waiting).count() >= 16;
                     match hub.order_job(link, &need, order, at(0)) {
                         Ok(id) => {
@@ -221,6 +242,7 @@ fn jobs_behave_like_the_simple_model() {
                                 state: Simple::Waiting,
                                 after,
                                 owner: link,
+                                who,
                                 outlives,
                             };
                             model.0.insert(id, job);
@@ -294,9 +316,13 @@ fn jobs_behave_like_the_simple_model() {
                 _ => {
                     hub.disconnect(link, at(0));
                     let name = format!("client-{who}");
-                    let again = arrival(&name, guest(&name), rights(export()));
-                    let again = comes_back(again, &session, link.client());
-                    links[who] = hub.connect(again, at(0)).unwrap().link;
+                    let again = arrival(&name, guest(&name));
+                    links[who] = if dice.below(2) == 0 {
+                        let again = comes_back(again, &session, link.client());
+                        hub.connect(again, at(0)).unwrap().link
+                    } else {
+                        hub.connect(again, at(0)).unwrap().link
+                    };
                     let abandoned =
                         model.ids(|job| job.owner.client() == link.client() && !job.outlives);
                     for id in abandoned.collect::<Vec<_>>() {
@@ -373,7 +399,7 @@ fn leases_behave_like_a_plain_list() {
         let mut dice = Dice::new(seed);
         let mut hub = hub();
         let grants = vec![allow(Right::ReadFrames)];
-        let mut link = join_guest(&mut hub, "viewer", grants.clone(), at(0));
+        let mut link = join_guest(&mut hub, "viewer", grants, at(0));
         let mut held: BTreeMap<ResourceId, u64> = BTreeMap::new();
         let mut now = 0;
         for step in 0..100 {
@@ -408,7 +434,7 @@ fn leases_behave_like_a_plain_list() {
                 _ => {
                     hub.disconnect(link, at(now));
                     expected = held.keys().copied().collect();
-                    link = join_guest(&mut hub, "viewer", grants.clone(), at(now));
+                    link = join_again(&mut hub, "viewer", at(now));
                 }
             }
             let late = expired(&held);

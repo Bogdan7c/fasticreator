@@ -65,7 +65,7 @@ fn a_client_cannot_widen_its_own_rights() {
     let link = join_guest(&mut hub, "sly", settings, at(0));
     let everything = Rights::everything();
     let owner_only = (RefusalCode::Forbidden, reasons::OWNER_ONLY.to_owned());
-    let attempt = hub.set_rights(link, link.client(), everything, at(0));
+    let attempt = hub.set_rights(link, &connector("sly"), everything, at(0));
     assert_eq!(code(attempt), owner_only);
     let export = Need::new(Right::Export);
     let asked = hub.authorize(link, &export, at(0)).unwrap_err();
@@ -98,7 +98,7 @@ fn an_expired_right_is_gone_even_before_anyone_cleans_up() {
     let expired = (RefusalCode::Forbidden, reasons::EXPIRED.to_owned());
     assert_eq!(code(hub.lease(link, lease.id, at(10))), expired);
     assert_eq!(code(hub.authorize(link, &frames, at(10))), expired);
-    // Часы, переведённые назад, право не оживляют.
+    // Соседний поток спросил часы раньше, а пришёл позже: право от этого не оживает.
     assert_eq!(code(hub.authorize(link, &frames, at(3))), expired);
 
     hub.tick(at(10));
@@ -136,11 +136,11 @@ fn spent_bytes_stay_spent() {
     hub.release(link, first, at(0)).unwrap();
     assert_eq!(code(take(&mut hub, link, 41, at(0))), spent);
     hub.disconnect(link, at(1));
-    let again = join_guest(&mut hub, "listener", capped(), at(1));
+    let again = join_again(&mut hub, "listener", at(1));
     assert_ne!(again.client(), link.client());
     assert_eq!(code(take(&mut hub, again, 41, at(1))), spent);
     // Перевыдача того же права — тоже не новый счёт.
-    hub.set_rights(owner, again.client(), rights(capped()), at(1))
+    hub.set_rights(owner, &connector("listener"), rights(capped()), at(1))
         .unwrap();
     assert_eq!(code(take(&mut hub, again, 41, at(1))), spent);
     assert!(take(&mut hub, again, 40, at(1)).is_ok());
@@ -211,6 +211,7 @@ fn the_owner_answers_a_question_once() {
         question,
         to: client.client(),
         decision: Decision::Allow,
+        expires_in_ms: Some(20_000),
     };
     assert_eq!(bodies(&heard).last(), Some(&&answered));
 
@@ -224,7 +225,7 @@ fn the_owner_answers_a_question_once() {
     assert_ne!(question_in(&third), question, "один раз — это один раз");
     // Запрет сильнее прежнего «да».
     let nothing = Rights::default();
-    hub.set_rights(owner, client.client(), nothing, at(6))
+    hub.set_rights(owner, &connector("asker"), nothing, at(6))
         .unwrap();
     assert!(hub.confirm(&permit, at(6)).is_err());
 }
@@ -253,6 +254,7 @@ fn no_and_silence_are_both_refusals() {
         question,
         to: client.client(),
         decision: Decision::Deny,
+        expires_in_ms: None,
     };
     assert_eq!(bodies(&heard).last(), Some(&&silent));
     let late = hub.answer(owner, question, Answer::Once, at(52));
@@ -282,7 +284,7 @@ fn a_lasting_yes_lasts_as_long_as_it_was_given() {
     hub.answer(owner, question, hour, at(3601)).unwrap();
     assert!(hub.authorize(client, &need, at(3601)).is_ok());
     let same = rights(vec![grant(Right::Merge, Decision::Ask)]);
-    hub.set_rights(owner, client.client(), same, at(3601))
+    hub.set_rights(owner, &connector("asker"), same, at(3601))
         .unwrap();
     assert!(hub.authorize(client, &need, at(3601)).is_err());
 
@@ -440,8 +442,9 @@ mod folders {
         ];
         let rights = Rights::read(&locked, grants);
         assert_eq!(rights.problems().len(), 2, "владельцу об этом говорят");
-        let arrival = arrival("reader", guest("reader"), rights);
-        let link = hub.connect(arrival, at(0)).unwrap().link;
+        hub.load_rights(&connector("reader"), rights, at(0))
+            .unwrap();
+        let link = join_again(&mut hub, "reader", at(0));
         let film = disk.real("films/day/one.mp4").unwrap();
         let read = Need::new(Right::ReadFiles).at(film.clone());
         assert_eq!(why(&mut hub, link, &read, at(0)).1, Because::Denied);

@@ -5,6 +5,7 @@ pub const VERSION: &str = "connection.version";
 pub const GUESTS_CLOSED: &str = "connection.guests_closed";
 pub const TOO_MANY_CLIENTS: &str = "connection.too_many";
 pub const OWNER_ONLY: &str = "right.owner_only";
+pub const RIGHTS_KNOWN: &str = "right.already_known";
 
 pub const NOT_GRANTED: &str = "right.not_granted";
 pub const DENIED: &str = "right.denied";

@@ -9,18 +9,19 @@ mod work;
 pub use news::{Snapshot, Subscribed};
 
 use crate::{
+    accounts::Accounts,
     bell::{Bell, Ear},
-    clients::{Clients, Standing},
+    clients::{Client, Clients},
     events::Stream,
     jobs::Jobs,
     leases::Leases,
     limits::HubLimits,
     record,
-    rights::Spending,
+    rights::Permit,
     time::Now,
 };
-use protocol::{ClientId, EventNumber, GestureId, ResourceId, SessionId};
-use std::{collections::BTreeMap, time::Duration};
+use protocol::{ClientId, EventNumber, GestureId, Refusal, ResourceId, SessionId};
+use std::time::Duration;
 
 /// Клиенты, права, события, работы, аренды и память об ответах.
 ///
@@ -30,20 +31,22 @@ use std::{collections::BTreeMap, time::Duration};
 /// [`Files`](crate::Files), [`OwnerDecisions`](crate::OwnerDecisions).
 ///
 /// После каждого обращения сессия забирает [`take_cleanup`](Self::take_cleanup) и смотрит
-/// [`next_deadline`](Self::next_deadline): не позже него она зовёт [`tick`](Self::tick).
+/// [`next_deadline`](Self::next_deadline): не позже него она зовёт [`tick`](Self::tick). Между обращениями
+/// исполнитель может пропасть, и срок наступит сразу: пока сессия спит до срока, её будит
+/// [`ear_for_tick`](Self::ear_for_tick).
 pub struct Hub {
     session: SessionId,
     limits: HubLimits,
     now: Now,
     clients: Clients,
-    /// Счёт отданных байт переживает переподключения.
-    spending: BTreeMap<Standing, Spending>,
+    accounts: Accounts,
     stream: Stream,
     jobs: Jobs,
     leases: Leases,
     dropped_gestures: Vec<(ClientId, GestureId)>,
     last_question: u64,
     for_executors: Bell,
+    for_tick: Bell,
 }
 
 /// Что сессия освобождает сама, уже вне замка. Каждый номер приходит сюда ровно один раз, чем бы дело ни
@@ -66,18 +69,20 @@ impl Hub {
     /// `session` — личность этого запуска: у другого запуска она обязана быть другой.
     pub fn new(session: SessionId, limits: HubLimits) -> Self {
         let for_executors = Bell::default();
+        let for_tick = Bell::default();
         Self {
             session,
             limits,
             now: Now::default(),
             clients: Clients::default(),
-            spending: BTreeMap::new(),
+            accounts: Accounts::new(),
             stream: Stream::new(),
-            jobs: Jobs::new(for_executors.clone()),
+            jobs: Jobs::new(for_executors.clone(), for_tick.clone()),
             leases: Leases::default(),
             dropped_gestures: Vec::new(),
             last_question: 0,
             for_executors,
+            for_tick,
         }
     }
 
@@ -104,6 +109,12 @@ impl Hub {
         self.for_executors.ear()
     }
 
+    /// Будит сессию, когда звать [`tick`](Self::tick) пора раньше, чем обещал
+    /// [`next_deadline`](Self::next_deadline): пропал исполнитель работы.
+    pub fn ear_for_tick(&self) -> Ear {
+        self.for_tick.ear()
+    }
+
     pub fn take_cleanup(&mut self) -> Cleanup {
         Cleanup {
             resources: self.leases.take_returned(),
@@ -114,8 +125,6 @@ impl Hub {
     /// Закрывает всё, чему вышел срок. Опоздать не страшно: просроченным нельзя пользоваться и до этого.
     pub fn tick(&mut self, now: Now) {
         let now = self.advance(now);
-        self.drop_expired_rights();
-        self.close_overdue_questions();
         self.leases.end_overdue(now.running);
         self.jobs.check_on_executors(now.running);
         let limits = &self.limits.operations;
@@ -132,8 +141,19 @@ impl Hub {
         self.now
     }
 
+    /// Действует ли ещё разрешение, выданное этому клиенту.
+    fn honours(&self, client: &Client, permit: &Permit) -> Result<(), Refusal> {
+        let rights = &self.accounts.of(&client.standing).rights;
+        rights.honours(permit, self.now.unix_seconds)
+    }
+
     /// Рассказывает о переменах в работах и арендах. Зовётся последним в каждом методе, который их трогал.
+    ///
+    /// Закончившиеся права и ответы закрывает раньше: иначе новость скрылась бы от клиента прежде, чем он узнал,
+    /// что доступа больше нет.
     fn settle_up(&mut self) {
+        self.close_changed_rights();
+        self.close_overdue_questions();
         for (resource, why) in self.leases.take_ended() {
             record::lease_ended(resource, why);
         }
@@ -143,14 +163,8 @@ impl Hub {
     /// Когда выйдет ближайший срок, по счёту [`Now::running`]. `None` — сроков нет.
     pub fn next_deadline(&self) -> Option<Duration> {
         let now = self.now;
-        // Срок права назван в календарном времени, остальные — в ровном.
-        let in_running = |unix: u64| {
-            let left = Duration::from_secs(unix.saturating_sub(now.unix_seconds));
-            now.running.saturating_add(left)
-        };
         let of_clients = self.clients.iter().flat_map(|client| {
             [
-                client.rights.next_expiry().map(in_running),
                 client.questions.next_deadline(),
                 client.operations.next_deadline(),
                 self.forget_at(client),
@@ -158,6 +172,7 @@ impl Hub {
         });
         of_clients
             .chain([
+                self.accounts.next_change(now),
                 self.leases.next_deadline(),
                 self.jobs.next_deadline(now.running),
             ])

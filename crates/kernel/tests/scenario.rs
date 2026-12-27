@@ -69,7 +69,7 @@ fn an_edit_whose_answer_was_lost_is_applied_once() {
     );
     let back = {
         let mut inside = session.lock();
-        let arrival = arrival("painter", guest("painter"), rights(editor()));
+        let arrival = arrival("painter", guest("painter"));
         let id = inside.hub.session().clone();
         let arrival = comes_back(arrival, &id, painter.client());
         let back = inside.hub.connect(arrival, at(5)).unwrap();
@@ -133,7 +133,7 @@ fn a_break_while_publishing_leaves_a_clear_outcome() {
     session.lock().hub.disconnect(painter, at(1));
     session.publish(prepared, at(1)).unwrap();
     let mut inside = session.lock();
-    let again = arrival("painter", guest("painter"), rights(editor()));
+    let again = arrival("painter", guest("painter"));
     let id = inside.hub.session().clone();
     let back = inside
         .hub
@@ -175,8 +175,13 @@ fn revoking_a_right_cuts_everything_that_stood_on_it() {
     let mut left = allow(Right::ReadProject);
     left.scope.variants = vec![VariantId(2)];
     let client = builder.client();
-    hub.set_rights(window, client, rights(vec![left.clone()]), at(2))
-        .unwrap();
+    hub.set_rights(
+        window,
+        &connector("builder"),
+        rights(vec![left.clone()]),
+        at(2),
+    )
+    .unwrap();
 
     assert!(run.should_stop(), "исполнитель видит это без замка");
     let cleanup = hub.take_cleanup();

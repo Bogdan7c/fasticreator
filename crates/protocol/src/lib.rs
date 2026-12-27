@@ -29,7 +29,7 @@ pub use ids::{
 pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priority};
 pub use message::{
     Action, ClientMessage, DocumentState, Gap, GestureStep, Greeting, Limits, Page, PageOf, Read,
-    Request, Resume, ServerMessage, Subscribe, VERSION, Version, Welcome,
+    Request, Resume, ServerMessage, Subscribe, Told, VERSION, Version, Welcome,
 };
 pub use refusal::{Conflict, Refusal, RefusalCode};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};

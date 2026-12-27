@@ -79,7 +79,7 @@ fn edit_with_breaks(stage: &Stage, name: &str, seed: u64) -> u64 {
         if dice.below(4) == 0 {
             let mut inside = stage.session.lock();
             inside.hub.disconnect(link, stage.now());
-            let arrival = arrival(name, guest(name), rights(full_access()));
+            let arrival = arrival(name, guest(name));
             let id = inside.hub.session().clone();
             let back = comes_back(arrival, &id, link.client());
             let back = inside.hub.connect(back, stage.now()).unwrap();
@@ -106,11 +106,13 @@ fn edit_with_breaks(stage: &Stage, name: &str, seed: u64) -> u64 {
 
 /// Держит копию документа по событиям, а после разрыва перечитывает снимок. Отвечает, сколько было разрывов.
 fn mirror(stage: &Stage, name: &str, pause: Duration) -> u64 {
-    let grants = vec![allow(Right::ReadProject)];
-    let arrival = arrival(name, guest(name), rights(grants));
     let mut connected = {
-        let mut inside = stage.session.lock();
-        inside.hub.connect(arrival, stage.now()).unwrap()
+        let hub = &mut stage.session.lock().hub;
+        let reads = rights(vec![allow(Right::ReadProject)]);
+        hub.load_rights(&connector(name), reads, stage.now())
+            .unwrap();
+        hub.connect(arrival(name, guest(name)), stage.now())
+            .unwrap()
     };
     let link = connected.link;
     let read = || {
@@ -248,7 +250,7 @@ fn borrow(stage: &Stage, link: Link, seed: u64) -> Vec<ResourceId> {
     taken
 }
 
-fn change_their_mind(stage: &Stage, owner: Link, subject: Link) {
+fn change_their_mind(stage: &Stage, owner: Link, subject: &str) {
     for step in 0..100 {
         let grants = if step % 2 == 0 {
             Vec::new()
@@ -257,7 +259,7 @@ fn change_their_mind(stage: &Stage, owner: Link, subject: Link) {
         };
         let rights = rights(grants);
         let hub = &mut stage.session.lock().hub;
-        hub.set_rights(owner, subject.client(), rights, stage.now())
+        hub.set_rights(owner, &connector(subject), rights, stage.now())
             .unwrap();
     }
 }
@@ -316,7 +318,7 @@ fn everything_adds_up_after_a_storm() {
             threads.spawn(move || order_and_cancel(stage, name, seed))
         });
         let borrowing = threads.spawn(|| borrow(&stage, borrower, 6));
-        change_their_mind(&stage, owner, borrower);
+        change_their_mind(&stage, owner, "borrower");
         let accepted: u64 = editors.map(|editor| editor.join().unwrap()).iter().sum();
         for customer in customers {
             customer.join().unwrap();

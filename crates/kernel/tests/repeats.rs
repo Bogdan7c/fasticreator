@@ -171,7 +171,7 @@ fn a_repeat_does_not_go_around_a_revoked_right() {
     let done = export("key", json!({}));
     let reply = Reply::Done(json!({"path": "/films/a.mp4"}));
     hub.remember(link, &done, reply, at(0));
-    hub.set_rights(owner, link.client(), Rights::default(), at(1))
+    hub.set_rights(owner, &connector("one"), Rights::default(), at(1))
         .unwrap();
     let refusal = code(hub.recall(link, &need(), &done, at(1)));
     let not_granted = reasons::NOT_GRANTED.to_owned();

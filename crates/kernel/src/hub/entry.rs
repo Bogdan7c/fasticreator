@@ -10,14 +10,12 @@ use crate::{
     rights::Questions,
     time::Now,
 };
-use protocol::{
-    ClientId, Decision, Delivery, EventBody, JobState, Refusal, RefusalCode, VERSION, Version,
-};
+use protocol::{ClientId, Delivery, EventBody, JobState, Refusal, RefusalCode, VERSION, Version};
 use std::{collections::BTreeMap, time::Duration};
 
 impl Hub {
     /// Пускает клиента. Если он уже был здесь и пришёл через тот же коннектор, прежнее место остаётся за ним:
-    /// номер, ответы на операции и работы, которые велено доделать.
+    /// номер, ответы на операции и работы, которые велено доделать. Права у него те, что сейчас у коннектора.
     pub fn connect(&mut self, arrival: Arrival, now: Now) -> Result<Connected, Refusal> {
         self.advance(now);
         self.forget_the_gone();
@@ -29,7 +27,6 @@ impl Hub {
             Some(id) => {
                 self.leave(id);
                 self.seat_again(id, &arrival, &deliveries);
-                self.cut_unpermitted(id);
                 (id, Welcomed::Back)
             }
             None => (self.seat_new(&arrival, &deliveries), Welcomed::Anew),
@@ -120,7 +117,6 @@ impl Hub {
             turn: 1,
             presence: Presence::Here,
             deliveries: deliveries.to_vec(),
-            rights: arrival.rights.clone(),
             questions: Questions::default(),
             mailbox: None,
             operations: Operations::default(),
@@ -139,12 +135,6 @@ impl Hub {
         client.name = arrival.greeting.name.clone();
         client.presence = Presence::Here;
         client.deliveries = deliveries.to_vec();
-        if client.rights != arrival.rights {
-            client.rights = arrival.rights.clone();
-            // Событием, а не только в приветствии: иначе досказанные старые события вернули бы клиенту
-            // прежний список прав.
-            self.announce_rights(id, Cause::kernel());
-        }
     }
 
     /// Всё, что держалось на живой связи.
@@ -157,13 +147,13 @@ impl Hub {
         client.turn += 1;
         client.mailbox = None;
         let gestures = std::mem::take(&mut client.gestures);
-        let unanswered = client.questions.clear();
+        let closed = client.questions.clear();
         // Старый слушатель проснётся и узнает, что его подключения больше нет.
         client.bell.ring();
         self.dropped_gestures
             .extend(gestures.into_keys().map(|gesture| (id, gesture)));
-        for question in unanswered {
-            self.announce_answer(question, id, Decision::Deny, Cause::client(id));
+        for closed in closed {
+            self.announce_closed(closed, id, Cause::client(id));
         }
         self.leases.end_all_of(id);
         self.jobs.stop_where(now, |job| {
@@ -174,26 +164,36 @@ impl Hub {
         self.post(News::new(Cause::client(id), EventBody::ClientLeft));
     }
 
-    /// Когда забыть ушедшего. Пока его работы доделываются, на нём держатся их права.
+    /// Когда забыть ушедшего. Пока его работы доделываются, на нём держатся их права, а потом нужно время, чтобы
+    /// он успел вернуться за итогом.
     pub(super) fn forget_at(&self, client: &Client) -> Option<Duration> {
         let Presence::Away { since } = client.presence else {
             return None;
         };
-        let is_free = !self.jobs.is_client_busy(client.id);
-        is_free.then(|| since.saturating_add(self.limits.clients.remembered_for))
+        let since = since.max(self.jobs.free_since(client.id)?);
+        Some(since.saturating_add(self.limits.clients.remembered_for))
     }
 
-    /// Забывает тех, чей срок вышел, и самых давних, если ушедших слишком много.
+    /// Забывает тех, чей срок вышел, и самых давних, если от одного коннектора ушедших слишком много.
     pub(super) fn forget_the_gone(&mut self) {
-        let gone = self.clients.iter();
-        let gone = gone.filter_map(|client| Some((self.forget_at(client)?, client.id)));
-        let mut gone: Vec<(Duration, ClientId)> = gone.collect();
-        gone.sort();
-        let extra = gone.len().saturating_sub(self.limits.clients.remembered);
-        for (index, (forget_at, id)) in gone.into_iter().enumerate() {
-            if index < extra || forget_at <= self.now.running {
-                self.forget(id);
+        let mut gone: BTreeMap<&Standing, Vec<(Duration, ClientId)>> = BTreeMap::new();
+        for client in self.clients.iter() {
+            if let Some(forget_at) = self.forget_at(client) {
+                let gone = gone.entry(&client.standing).or_default();
+                gone.push((forget_at, client.id));
             }
+        }
+        let mut forgotten = Vec::new();
+        for mut gone in gone.into_values() {
+            gone.sort();
+            let extra = gone.len().saturating_sub(self.limits.clients.remembered);
+            let goes = |(index, (forget_at, id)): (usize, (Duration, ClientId))| {
+                (index < extra || forget_at <= self.now.running).then_some(id)
+            };
+            forgotten.extend(gone.into_iter().enumerate().filter_map(goes));
+        }
+        for id in forgotten {
+            self.forget(id);
         }
     }
 

@@ -11,6 +11,7 @@
 //!    [`Hub::remember`].
 #![forbid(unsafe_code)]
 
+mod accounts;
 mod bell;
 mod clients;
 mod events;

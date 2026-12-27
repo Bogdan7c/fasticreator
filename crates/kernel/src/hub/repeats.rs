@@ -32,8 +32,8 @@ impl Hub {
         }
         record::repeated(link.client, &operation.id);
         let need = need.already_sent();
-        let nothing_spent = Spending::default();
-        let verdict = client.rights.judge(&need, now.unix_seconds, &nothing_spent);
+        let rights = &self.accounts.of(&client.standing).rights;
+        let verdict = rights.judge(&need, now.unix_seconds, &Spending::default());
         if verdict.decision == Decision::Deny {
             let refusal = verdict.refusal(&need);
             self.note_refusal(need.cause(link.client), &refusal);

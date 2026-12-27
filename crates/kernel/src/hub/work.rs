@@ -3,7 +3,7 @@ use super::Hub;
 use crate::{
     clients::Link,
     events::{Cause, News},
-    jobs::{JobOrder, JobRun, Outcome, Report, Settled},
+    jobs::{Customer, JobOrder, JobRun, Outcome, Report, Settled},
     record,
     rights::Need,
     time::Now,
@@ -20,19 +20,30 @@ impl Hub {
         now: Now,
     ) -> Result<JobId, Refusal> {
         let moment = self.advance(now);
-        self.clients.here(link)?;
+        let customer = Customer {
+            client: link.client,
+            standing: self.clients.here(link)?.standing.clone(),
+        };
         // Место и зависимости раньше права: иначе отказ «очередь полна» истратил бы разрешение «один раз».
-        self.jobs.has_room(Some(link.client), &self.limits.jobs)?;
+        self.jobs
+            .has_room(Some(&customer.standing), &self.limits.jobs)?;
+        // Опереться можно только на то, что клиент видит: по другому ответу он узнал бы о чужой работе.
+        for base in &order.after {
+            self.job(link, *base, now)?;
+        }
         let waits_for = self.jobs.unfinished(&order.after)?;
         let need = Need {
             operation: order.operation.clone(),
             ..need.clone()
         };
         let permit = self.authorize(link, &need, now)?;
-        let owner = Some(link.client);
-        let id = self
-            .jobs
-            .add(order, owner, Some(permit), waits_for, moment.running);
+        let id = self.jobs.add(
+            order,
+            Some(customer),
+            Some(permit),
+            waits_for,
+            moment.running,
+        );
         self.settle_up();
         Ok(id)
     }
@@ -102,9 +113,12 @@ impl Hub {
         let now = self.advance(now);
         let id = run.id();
         let had_result = matches!(outcome, Outcome::Done(_));
-        let clients = &self.clients;
+        let (clients, accounts) = (&self.clients, &self.accounts);
         let permitted = |permit: &crate::Permit| match clients.get(permit.client) {
-            Some(client) => client.honours(permit, now),
+            Some(client) => {
+                let rights = &accounts.of(&client.standing).rights;
+                rights.honours(permit, now.unix_seconds)
+            }
             // Заказчика отключили насовсем, и его работы уже остановлены.
             None => Err(Refusal::new(RefusalCode::Forbidden)),
         };
@@ -137,8 +151,9 @@ impl Hub {
         let now = self.advance(now);
         let client = self.clients.here(link)?;
         let found = self.jobs.find(job, now.running)?;
+        let rights = &self.accounts.of(&client.standing).rights;
         client
-            .eyes(now)
+            .eyes(rights, now)
             .job(found)
             .ok_or_else(|| Refusal::new(RefusalCode::NotFound).with("job", job.0))
     }

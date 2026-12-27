@@ -1,5 +1,5 @@
 //! Одна незаконченная работа: состояние и допустимые переходы.
-use super::{JobOrder, JobView, WhenClientLeaves, run::Signal};
+use super::{Customer, JobOrder, JobView, WhenClientLeaves, run::Signal};
 use crate::rights::Permit;
 use protocol::{ClientId, Job, JobCost, JobId, JobState};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
@@ -8,7 +8,7 @@ pub(super) struct Entry {
     pub id: JobId,
     pub order: JobOrder,
     /// `None` — завело само ядро.
-    pub owner: Option<ClientId>,
+    pub customer: Option<Customer>,
     /// По какому праву заказана: отозвали право — остановлена и работа.
     pub permit: Option<Permit>,
     pub stage: Stage,
@@ -58,14 +58,14 @@ impl Entry {
     pub fn new(
         id: JobId,
         order: JobOrder,
-        owner: Option<ClientId>,
+        customer: Option<Customer>,
         permit: Option<Permit>,
         waits_for: BTreeSet<JobId>,
     ) -> Self {
         Self {
             id,
             order,
-            owner,
+            customer,
             permit,
             stage: Stage::Queued,
             waits_for,
@@ -76,6 +76,10 @@ impl Entry {
             memory_bytes: 0,
             told_at: Duration::ZERO,
         }
+    }
+
+    pub fn owner(&self) -> Option<ClientId> {
+        self.customer.as_ref().map(|customer| customer.client)
     }
 
     /// Единственное место, где работа меняет этап.
@@ -140,7 +144,7 @@ impl Entry {
         let job = Job {
             id: self.id,
             kind: order.kind.clone(),
-            owner: self.owner,
+            owner: self.owner(),
             operation: order.operation.clone(),
             input: order.input,
             versions: order.versions.clone(),

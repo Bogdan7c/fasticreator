@@ -8,7 +8,10 @@ pub(crate) use mailbox::Mailbox;
 pub(crate) use sight::Eyes;
 
 use crate::rights::Permit;
-use protocol::{ClientId, Event, EventBody, EventNumber, Gap, OperationId, Right, Topic};
+use protocol::{
+    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, Right, Topic, Value,
+    VariantId,
+};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
@@ -75,7 +78,22 @@ pub(crate) struct Posted {
     pub permit: Option<Permit>,
 }
 
+/// О чём новость, если от каждой такой нужна только последняя.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Subject {
+    Playback(VariantId),
+    Job(JobId),
+}
+
 impl Posted {
+    pub fn subject(&self) -> Option<Subject> {
+        match &self.event.body {
+            EventBody::Playback { variant, .. } => Some(Subject::Playback(*variant)),
+            EventBody::Job { job } => Some(Subject::Job(job.id)),
+            _ => None,
+        }
+    }
+
     /// Доля предела, которую занимает событие.
     pub fn weight(&self) -> usize {
         1 + match &self.event.body {
@@ -87,9 +105,12 @@ impl Posted {
 
 pub(crate) struct Stream {
     last: EventNumber,
-    /// Только важное: мимолётное после обрыва никому не нужно.
+    /// Важное, от старого к новому.
     kept: VecDeque<Posted>,
     kept_weight: usize,
+    /// Нынешнее состояние показа и каждой незаконченной работы. Остальное мимолётное после обрыва никому не
+    /// нужно.
+    latest: BTreeMap<Subject, Posted>,
     /// Последнее выброшенное из памяти по каждой теме.
     forgotten: BTreeMap<Topic, EventNumber>,
 }
@@ -100,6 +121,7 @@ impl Stream {
             last: EventNumber(0),
             kept: VecDeque::new(),
             kept_weight: 0,
+            latest: BTreeMap::new(),
             forgotten: BTreeMap::new(),
         }
     }
@@ -120,9 +142,16 @@ impl Stream {
             also_needs: news.also_needs,
             permit,
         };
+        let subject = posted.subject();
         if !posted.event.body.can_be_thinned() {
             self.kept_weight += posted.weight();
             self.kept.push_back(posted.clone());
+            // Работа закончилась: её прежнее состояние больше не нужно.
+            if let Some(over) = subject {
+                self.latest.remove(&over);
+            }
+        } else if let Some(subject) = subject {
+            self.latest.insert(subject, posted.clone());
         }
         while self.kept_weight > most_kept
             && let Some(old) = self.kept.pop_front()
@@ -134,14 +163,19 @@ impl Stream {
         posted
     }
 
-    /// Важное после `after`, из всех тем сразу: среди чужих может лежать и адресованное самому клиенту. Если
-    /// что-то нужное уже забыто, ничего не досказывает: состояние придётся перечитать целиком, и старые
-    /// события его только запутали бы.
-    pub fn after(
-        &self,
-        after: EventNumber,
-        topics: &[Topic],
-    ) -> Result<impl Iterator<Item = &Posted>, Gap> {
+    /// Показ каждого варианта, каким он был в последней новости.
+    pub fn playback(&self) -> impl Iterator<Item = (VariantId, &Value)> {
+        let latest = self.latest.values();
+        latest.filter_map(|posted| match &posted.event.body {
+            EventBody::Playback { variant, state } => Some((*variant, state)),
+            _ => None,
+        })
+    }
+
+    /// Важное и нынешние состояния после `after`, по порядку и из всех тем сразу: среди чужих может лежать и
+    /// адресованное самому клиенту. Если что-то нужное уже забыто, ничего не досказывает: состояние придётся
+    /// перечитать целиком, и старые события его только запутали бы.
+    pub fn after(&self, after: EventNumber, topics: &[Topic]) -> Result<Vec<&Posted>, Gap> {
         // Номер из будущего бывает у того, кто помнит другой запуск ядра.
         let is_foreign = after > self.last;
         // Перемены в своих правах важны любому, а лежат они среди вестей о клиентах.
@@ -160,7 +194,10 @@ impl Stream {
                 resume_after: self.last,
             });
         }
-        let missed = self.kept.iter();
-        Ok(missed.filter(move |posted| posted.event.number > after))
+        let missed = self.kept.iter().chain(self.latest.values());
+        let missed = missed.filter(|posted| posted.event.number > after);
+        let mut missed: Vec<&Posted> = missed.collect();
+        missed.sort_by_key(|posted| posted.event.number);
+        Ok(missed)
     }
 }

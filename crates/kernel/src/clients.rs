@@ -9,8 +9,8 @@ use crate::{
     time::Now,
 };
 use protocol::{
-    ClientId, ClientKind, ClientName, ConnectorId, Delivery, EventNumber, GestureId, Greeting,
-    Participant, Refusal, RefusalCode, RefusalNote, Version,
+    ClientId, ClientKind, ClientName, ConnectorId, Delivery, EventNumber, GestureId, Grant,
+    Greeting, Participant, Refusal, RefusalCode, RefusalNote, Version,
 };
 use std::{
     collections::BTreeMap,
@@ -26,14 +26,12 @@ pub enum Standing {
     Guest(ConnectorId),
 }
 
-/// Тот, кто пришёл.
+/// Тот, кто пришёл. Прав он с собой не приносит: их ядру говорит владелец, и действуют они на весь коннектор.
 #[derive(Clone, Debug)]
 pub struct Arrival {
     pub greeting: Greeting,
     pub standing: Standing,
     pub kind: ClientKind,
-    /// Нынешние права этого коннектора: при возвращении действуют они, а не прежние.
-    pub rights: Rights,
     /// Какими путями это подключение умеет отдавать кадры и звук.
     pub deliveries: Vec<Delivery>,
 }
@@ -79,7 +77,6 @@ pub(crate) struct Client {
     pub turn: u64,
     pub presence: Presence,
     pub deliveries: Vec<Delivery>,
-    pub rights: Rights,
     pub questions: Questions,
     /// `None` — не подписан.
     pub mailbox: Option<Mailbox>,
@@ -115,21 +112,18 @@ impl Client {
         self.presence == Presence::Here
     }
 
-    pub fn eyes(&self, now: Now) -> Eyes<'_> {
+    /// `rights` — нынешние права его коннектора.
+    pub fn eyes<'a>(&'a self, rights: &'a Rights, now: Now) -> Eyes<'a> {
         Eyes {
             client: self.id,
             is_owner: self.is_owner(),
-            rights: &self.rights,
+            rights,
             questions: &self.questions,
             now,
         }
     }
 
-    pub fn honours(&self, permit: &Permit, now: Now) -> Result<(), Refusal> {
-        self.rights.honours(permit, now.unix_seconds)
-    }
-
-    pub fn participant(&self) -> Participant {
+    pub fn participant(&self, grants: Vec<Grant>) -> Participant {
         Participant {
             id: self.id,
             name: self.name.clone(),
@@ -139,7 +133,7 @@ impl Client {
                 Standing::Guest(connector) => Some(connector.clone()),
             },
             is_here: self.is_here(),
-            grants: self.rights.grants(),
+            grants,
             refusals: self.refusals.notes(),
         }
     }
@@ -237,6 +231,12 @@ impl Clients {
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Client> {
         self.list.values_mut()
+    }
+
+    /// Все, кто пришёл этим путём: и подключённые, и те, кого ещё ждут обратно.
+    pub fn of(&self, standing: &Standing) -> Vec<ClientId> {
+        let his = self.iter().filter(|client| client.standing == *standing);
+        his.map(|client| client.id).collect()
     }
 
     pub fn here(&self, link: Link) -> Result<&Client, Refusal> {

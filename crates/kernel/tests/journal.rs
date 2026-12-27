@@ -28,7 +28,7 @@ fn the_journal_leads_from_a_lost_job_to_its_request() {
     let need = Need::new(Right::Export);
     let job = hub.order_job(link, &need, order, at(0)).unwrap();
     let run = hub.start_next_job(&["export.video"], at(1)).unwrap();
-    hub.set_rights(owner, link.client(), Rights::default(), at(2))
+    hub.set_rights(owner, &connector("maker"), Rights::default(), at(2))
         .unwrap();
     let settled = hub.finish_job(run, Outcome::Done(None), &InputVersions::new(), at(4));
     assert_eq!(settled, Settled::Stopped);

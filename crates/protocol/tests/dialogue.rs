@@ -208,6 +208,14 @@ fn every_answer_survives_the_wire() {
             topics: vec![Topic::Document, Topic::Jobs],
             resume_after: EventNumber(40),
         }),
+        ServerMessage::Told(Told {
+            up_to: EventNumber(43),
+            thinned: 5,
+        }),
+        event(EventBody::Playback {
+            variant: VariantId(1),
+            state: json!({"playing": false, "frame": 120}),
+        }),
         event(EventBody::Job { job: Box::new(job) }),
         event(EventBody::Frame {
             variant: VariantId(1),
@@ -235,6 +243,11 @@ fn every_answer_survives_the_wire() {
             question: QuestionId(3),
             to: ClientId(2),
             decision: Decision::Allow,
+            expires_in_ms: Some(10_000),
+        }),
+        event(EventBody::AnswerEnded {
+            question: QuestionId(3),
+            to: ClientId(2),
         }),
     ];
     for message in messages {
@@ -296,6 +309,11 @@ fn only_passing_news_can_be_thinned() {
         grants: Vec::new(),
     };
     assert!(!new_rights.can_be_thinned());
+    let ended = EventBody::AnswerEnded {
+        question: QuestionId(1),
+        to: ClientId(1),
+    };
+    assert!(!ended.can_be_thinned());
 }
 
 /// Не названное право — запрет, а не вопрос и не разрешение.

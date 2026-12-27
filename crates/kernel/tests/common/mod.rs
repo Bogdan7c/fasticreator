@@ -57,7 +57,7 @@ pub fn limits() -> HubLimits {
             forgotten: 1000,
         },
         jobs: QueueLimits {
-            waiting_per_client: 16,
+            waiting_per_connector: 16,
             waiting_from_kernel: 32,
             finished_kept: 64,
             background_turn: NonZeroU32::new(3).unwrap(),
@@ -79,7 +79,7 @@ pub fn hub_with(limits: HubLimits) -> Hub {
     Hub::new(SessionId::new("run-1").unwrap(), limits)
 }
 
-pub fn arrival(name: &str, standing: Standing, rights: Rights) -> Arrival {
+pub fn arrival(name: &str, standing: Standing) -> Arrival {
     let deliveries = vec![Delivery::Shared, Delivery::Raw];
     Arrival {
         greeting: Greeting {
@@ -90,7 +90,6 @@ pub fn arrival(name: &str, standing: Standing, rights: Rights) -> Arrival {
         },
         standing,
         kind: ClientKind::Program,
-        rights,
         deliveries,
     }
 }
@@ -104,17 +103,29 @@ pub fn comes_back(mut arrival: Arrival, session: &SessionId, client: ClientId) -
     arrival
 }
 
-pub fn guest(connector: &str) -> Standing {
-    Standing::Guest(ConnectorId::new(connector).unwrap())
+pub fn connector(name: &str) -> ConnectorId {
+    ConnectorId::new(name).unwrap()
+}
+
+pub fn guest(name: &str) -> Standing {
+    Standing::Guest(connector(name))
 }
 
 pub fn join_owner(hub: &mut Hub, now: Now) -> Link {
-    let arrival = arrival("Window", Standing::Owner, Rights::everything());
+    let arrival = arrival("Window", Standing::Owner);
     hub.connect(arrival, now).unwrap().link
 }
 
+/// Первый клиент своего коннектора: права владелец записал заранее.
 pub fn join_guest(hub: &mut Hub, name: &str, grants: Vec<Grant>, now: Now) -> Link {
-    let arrival = arrival(name, guest(name), rights(grants));
+    hub.load_rights(&connector(name), rights(grants), now)
+        .unwrap();
+    join_again(hub, name, now)
+}
+
+/// Ещё одно подключение через уже известный коннектор, без ссылки на прежнее место.
+pub fn join_again(hub: &mut Hub, name: &str, now: Now) -> Link {
+    let arrival = arrival(name, guest(name));
     hub.connect(arrival, now).unwrap().link
 }
 
@@ -174,7 +185,17 @@ pub fn edited(variant: u64, revision: u64) -> EventBody {
 
 pub fn playback(position: u64) -> EventBody {
     EventBody::Playback {
+        variant: VariantId(1),
         state: Value::from(position),
+    }
+}
+
+pub fn frame(variant: u64) -> EventBody {
+    EventBody::Frame {
+        variant: VariantId(variant),
+        revision: Revision(1),
+        shown: Shown::OnScreen,
+        late_by_us: None,
     }
 }
 

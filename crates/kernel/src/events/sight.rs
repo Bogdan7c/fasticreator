@@ -30,22 +30,23 @@ enum Sight {
 impl Eyes<'_> {
     fn sight(&self, posted: &Posted) -> Sight {
         let event = &*posted.event;
-        let extra = posted.also_needs.is_none_or(|right| self.sees(right, None));
+        let variant = variant_of(&event.body);
+        let extra = posted
+            .also_needs
+            .is_none_or(|right| self.sees(right, variant));
         if !extra {
             return Sight::Hidden;
         }
         match &event.body {
-            EventBody::Edited { variant, .. }
-            | EventBody::Undone { variant, .. }
-            | EventBody::Saved { variant, .. } => {
-                self.project(Some(*variant), event.client == Some(self.client))
+            EventBody::Edited { .. } | EventBody::Undone { .. } | EventBody::Saved { .. } => {
+                self.project(variant, event.client == Some(self.client))
             }
-            EventBody::VariantsChanged | EventBody::Playback { .. } => self.project(None, false),
+            EventBody::VariantsChanged => self.project(None, false),
+            EventBody::Playback { .. } => self.whole_if(self.sees(Right::ReadProject, variant)),
             EventBody::Job { job } => self.job_sight(job, posted.permit.as_ref()),
-            EventBody::Frame { variant, .. } => {
-                self.whole_if(self.sees(Right::ReadTelemetry, Some(*variant)))
+            EventBody::Frame { .. } | EventBody::Diagnostic { .. } => {
+                self.whole_if(self.sees(Right::ReadTelemetry, variant))
             }
-            EventBody::Diagnostic { .. } => self.whole_if(self.sees(Right::ReadTelemetry, None)),
             body => self.whole_if(self.is_owner || self.is_personal(event, body)),
         }
     }
@@ -63,7 +64,9 @@ impl Eyes<'_> {
         match &event.body {
             EventBody::RightsChanged { of, .. } => *of == self.client,
             EventBody::Asked { question } => question.client == self.client,
-            EventBody::Answered { to, .. } => *to == self.client,
+            EventBody::Answered { to, .. } | EventBody::AnswerEnded { to, .. } => {
+                *to == self.client
+            }
             _ => false,
         }
     }
@@ -96,7 +99,7 @@ impl Eyes<'_> {
 
     fn job_sight(&self, job: &Job, permit: Option<&Permit>) -> Sight {
         if job.owner != Some(self.client) {
-            return self.project(job.input.map(|input| input.variant), false);
+            return self.project(variant_of_job(job), false);
         }
         let still_permitted =
             permit.is_none_or(|permit| self.rights.honours(permit, self.now.unix_seconds).is_ok());
@@ -110,15 +113,24 @@ impl Eyes<'_> {
     /// Темы, из которых клиент сейчас ничего не увидит, кроме своего.
     pub fn closed_topics(&self, topics: &[Topic]) -> Vec<Topic> {
         let is_closed = |topic: &&Topic| match topic {
-            Topic::Document | Topic::Jobs | Topic::Playback => !self.sees(Right::ReadProject, None),
-            Topic::Frames | Topic::Diagnostics => !self.sees(Right::ReadTelemetry, None),
+            Topic::Document | Topic::Jobs | Topic::Playback => {
+                !self.sees_somewhere(Right::ReadProject)
+            }
+            Topic::Frames => !self.sees_somewhere(Right::ReadTelemetry),
+            Topic::Diagnostics => !self.sees(Right::ReadTelemetry, None),
             _ => !self.is_owner,
         };
         topics.iter().filter(is_closed).copied().collect()
     }
 
+    /// О перемене без названного варианта узнаёт всякий, кому открыт хоть один: сам факт ничего не выдаёт.
+    /// Содержимое такой новости может быть откуда угодно, поэтому на него нужно право без ограничений.
     fn project(&self, variant: Option<VariantId>, is_own: bool) -> Sight {
-        if !self.sees(Right::ReadProject, variant) {
+        let is_known = match variant {
+            Some(_) => self.sees(Right::ReadProject, variant),
+            None => self.sees_somewhere(Right::ReadProject),
+        };
+        if !is_known {
             Sight::Hidden
         } else if is_own || self.sees(Right::ReadContent, variant) {
             Sight::Full
@@ -131,28 +143,50 @@ impl Eyes<'_> {
         if is_seen { Sight::Full } else { Sight::Hidden }
     }
 
-    /// Новость без варианта видна тому, кому открыт хоть один.
-    fn sees(&self, right: Right, variant: Option<VariantId>) -> bool {
-        if variant.is_none() && self.rights.allows_somewhere(right, self.now.unix_seconds) {
-            return true;
-        }
-        let need = Need {
+    /// Неназванный вариант на ограниченное право не проходит, как и в любом другом запросе.
+    pub fn sees(&self, right: Right, variant: Option<VariantId>) -> bool {
+        self.allows(&Need {
             variant,
             ..Need::new(right)
-        };
-        let verdict = self
-            .rights
-            .judge(&need, self.now.unix_seconds, &Spending::default());
+        })
+    }
+
+    fn sees_somewhere(&self, right: Right) -> bool {
+        let mut answered = self.questions.lasting(self.now.running);
+        self.rights.allows_somewhere(right, self.now.unix_seconds)
+            || answered.any(|need| need.right == right && self.allows(need))
+    }
+
+    fn allows(&self, need: &Need) -> bool {
+        let unix_seconds = self.now.unix_seconds;
+        let verdict = self.rights.judge(need, unix_seconds, &Spending::default());
         match verdict.decision {
             Decision::Allow => true,
             Decision::Deny => false,
             // Поток событий владельца не спрашивает: разрешение «один раз» его не открывает.
             Decision::Ask => matches!(
-                self.questions.look(&need, self.now.running),
+                self.questions.look(need, self.now.running),
                 Found::AllowedForNow
             ),
         }
     }
+}
+
+/// К какому варианту относится новость. `None` — ни к какому или неизвестно.
+fn variant_of(body: &EventBody) -> Option<VariantId> {
+    match body {
+        EventBody::Edited { variant, .. }
+        | EventBody::Undone { variant, .. }
+        | EventBody::Saved { variant, .. }
+        | EventBody::Playback { variant, .. }
+        | EventBody::Frame { variant, .. } => Some(*variant),
+        EventBody::Job { job } => variant_of_job(job),
+        _ => None,
+    }
+}
+
+fn variant_of_job(job: &Job) -> Option<VariantId> {
+    job.input.map(|input| input.variant)
 }
 
 fn without_content(event: &Event) -> Event {

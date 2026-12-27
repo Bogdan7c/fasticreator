@@ -5,12 +5,14 @@
 mod need;
 mod path;
 mod questions;
+mod spending;
 
 pub use need::{Because, Need, Permit, Verdict};
 pub use path::{DiskFiles, Files, PathProblem, RealPath};
 
 pub(crate) use need::{Basis, forbidden};
-pub(crate) use questions::{Found, Questions};
+pub(crate) use questions::{Closed, Found, Questions};
+pub(crate) use spending::Spending;
 
 use protocol::{Decision, Grant, Refusal, Right, Scope, VariantId};
 use std::path::Path;
@@ -31,7 +33,7 @@ pub struct FolderProblem {
     pub problem: PathProblem,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct Entry {
     grant: Grant,
     folders: Folders,
@@ -52,25 +54,6 @@ enum Fit {
     /// Места не знаем. Разрешению этого мало, запрету и вопросу достаточно.
     Unsure,
     No(Because),
-}
-
-/// Сколько байт уже ушло по каждой выдаче с пределом. Счёт общий на все подключения одного коннектора:
-/// переподключиться и начать сначала нельзя.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Spending(Vec<(Grant, u64)>);
-
-impl Spending {
-    fn by(&self, grant: &Grant) -> u64 {
-        let spent = self.0.iter().find(|(known, _)| known == grant);
-        spent.map_or(0, |(_, bytes)| *bytes)
-    }
-
-    fn add(&mut self, grant: &Grant, bytes: u64) {
-        match self.0.iter_mut().find(|(known, _)| known == grant) {
-            Some((_, spent)) => *spent = spent.saturating_add(bytes),
-            None => self.0.push((grant.clone(), bytes)),
-        }
-    }
 }
 
 impl Rights {
@@ -100,9 +83,11 @@ impl Rights {
         }
     }
 
-    pub fn grants(&self) -> Vec<Grant> {
-        let grants = self.entries.iter().map(|entry| entry.grant.clone());
-        grants.collect()
+    /// Выдачи, срок которых ещё не вышел.
+    pub(crate) fn grants(&self, unix_seconds: u64) -> Vec<Grant> {
+        let entries = self.entries.iter();
+        let current = entries.filter(|entry| !entry.is_expired(unix_seconds));
+        current.map(|entry| entry.grant.clone()).collect()
     }
 
     /// Папки, которые не прочитались: их показывают владельцу.
@@ -180,7 +165,8 @@ impl Rights {
         }
     }
 
-    /// Есть ли право хоть где-то: для новостей, которые ни к какому варианту не относятся.
+    /// Есть ли право хоть где-то. Годится только для вестей без подробностей: место не названо, и к чему они
+    /// относятся, неизвестно.
     pub(crate) fn allows_somewhere(&self, right: Right, unix_seconds: u64) -> bool {
         self.entries
             .iter()
@@ -197,28 +183,20 @@ impl Rights {
         if let Some(entry) = deciding
             && entry.grant.scope.most_bytes.is_some()
         {
-            spent.add(&entry.grant, bytes);
+            spent.add(entry, bytes);
         }
     }
 
-    /// Убирает закончившиеся выдачи. Отвечает, были ли такие.
-    pub(crate) fn drop_expired(&mut self, unix_seconds: u64) -> bool {
-        let before = self.entries.len();
-        self.entries.retain(|entry| !entry.is_expired(unix_seconds));
-        self.entries.len() != before
+    /// Отличаются ли действующие выдачи в эти два мига.
+    pub(crate) fn is_different_at(&self, earlier: u64, later: u64) -> bool {
+        let mut entries = self.entries.iter();
+        entries.any(|entry| entry.is_expired(earlier) != entry.is_expired(later))
     }
 
-    /// Когда закончится ближайшая из выдач.
-    pub(crate) fn next_expiry(&self) -> Option<u64> {
-        let limits = self.entries.iter().map(|entry| entry.grant.scope.until);
-        limits.flatten().min()
-    }
-}
-
-/// Равенство по смыслу: проблемы чтения — примечание, а не право.
-impl PartialEq for Rights {
-    fn eq(&self, other: &Self) -> bool {
-        self.entries == other.entries
+    /// Когда закончится ближайшая из ещё действующих выдач.
+    pub(crate) fn next_expiry(&self, unix_seconds: u64) -> Option<u64> {
+        let ends = self.entries.iter().map(|entry| entry.grant.scope.until);
+        ends.flatten().filter(|until| *until > unix_seconds).min()
     }
 }
 
@@ -277,6 +255,6 @@ impl Entry {
         self.grant
             .scope
             .most_bytes
-            .is_some_and(|most| spent.by(&self.grant).saturating_add(bytes) > most)
+            .is_some_and(|most| spent.by(self).saturating_add(bytes) > most)
     }
 }

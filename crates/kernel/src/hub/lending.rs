@@ -35,7 +35,7 @@ impl Hub {
         let now = self.advance(now);
         let client = self.clients.here(link)?;
         let (lease, permit) = self.leases.find(resource, link.client, now.running)?;
-        client.honours(permit, now)?;
+        self.honours(client, permit)?;
         Ok(lease)
     }
 

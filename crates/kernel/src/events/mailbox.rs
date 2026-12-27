@@ -1,13 +1,20 @@
 //! Очередь одного клиента. Она ограничена, а клиента никто не ждёт.
-use super::{Eyes, Posted};
+use super::{Eyes, Posted, Subject};
 use protocol::{Event, EventNumber, Gap, Topic};
-use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    num::NonZeroUsize,
+    sync::Arc,
+};
 
 pub(crate) struct Mailbox {
     topics: Vec<Topic>,
     important: VecDeque<Posted>,
-    /// Новости, у которых важна только последняя: доля работы, судьба кадра. Уступают место первыми.
-    passing: VecDeque<Posted>,
+    /// Нынешнее состояние показа и каждой работы. Молча его не выбрасывают: следующего может и не быть, и клиент
+    /// навсегда остался бы с прежним.
+    latest: BTreeMap<Subject, Posted>,
+    /// Судьба кадров, замеры и состояния, после которых пришли новые. Уступают место первыми.
+    passing: BTreeMap<EventNumber, Posted>,
     weight: usize,
     thinned: u64,
     /// Всегда старше того, что лежит в очередях.
@@ -20,7 +27,8 @@ pub struct Batch {
     pub gap: Option<Gap>,
     pub events: Vec<Arc<Event>>,
     /// До этого номера клиенту рассказано всё, что ему положено. Если в номерах дырка, а `gap` пуст, то
-    /// пропущенное было не для него или было мимолётным.
+    /// пропущенное было не для него или было мимолётным. Клиенту за каналом это говорит
+    /// [`Told`](protocol::Told).
     pub told_up_to: EventNumber,
     /// Сколько мимолётных новостей выброшено: клиент не успевал.
     pub thinned: u64,
@@ -32,7 +40,8 @@ impl Mailbox {
         Self {
             topics,
             important: VecDeque::new(),
-            passing: VecDeque::new(),
+            latest: BTreeMap::new(),
+            passing: BTreeMap::new(),
             weight: 0,
             thinned: 0,
             gap: None,
@@ -44,7 +53,10 @@ impl Mailbox {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.gap.is_none() && self.important.is_empty() && self.passing.is_empty()
+        self.gap.is_none()
+            && self.important.is_empty()
+            && self.latest.is_empty()
+            && self.passing.is_empty()
     }
 
     /// Клиент подписался с места, которого ядро уже не помнит.
@@ -52,14 +64,18 @@ impl Mailbox {
         self.gap = Some(gap);
     }
 
-    /// Кладёт событие и отвечает, не пришлось ли выбросить важное.
+    /// Кладёт событие и отвечает, не пришлось ли выбросить нужное.
     pub fn put(&mut self, posted: Posted, most: NonZeroUsize) -> Result<(), Gap> {
-        let is_passing = posted.event.body.can_be_thinned();
+        let subject = posted.subject();
+        if let Some(former) = subject.and_then(|subject| self.latest.remove(&subject)) {
+            self.passing.insert(former.event.number, former);
+        }
+        let can_be_thinned = posted.event.body.can_be_thinned();
         while self.weight + posted.weight() > most.get() {
-            if let Some(old) = self.passing.pop_front() {
+            if let Some((_, old)) = self.passing.pop_first() {
                 self.weight -= old.weight();
                 self.thinned += 1;
-            } else if is_passing {
+            } else if can_be_thinned && subject.is_none() {
                 self.thinned += 1;
                 return Ok(());
             } else {
@@ -67,20 +83,26 @@ impl Mailbox {
             }
         }
         self.weight += posted.weight();
-        if is_passing {
-            self.passing.push_back(posted);
-        } else {
-            self.important.push_back(posted);
+        match subject {
+            _ if !can_be_thinned => self.important.push_back(posted),
+            Some(subject) => {
+                self.latest.insert(subject, posted);
+            }
+            None => {
+                self.passing.insert(posted.event.number, posted);
+            }
         }
         Ok(())
     }
 
-    /// Важное не помещается. Досказывать половину нет смысла: клиент перечитает снимок и пойдёт дальше.
+    /// Нужное не помещается. Досказывать половину нет смысла: клиент перечитает снимок и пойдёт дальше.
     fn give_up(&mut self, newest: &Posted) -> Gap {
         self.weight = 0;
         let mut lost = 0;
         let mut topics: Vec<Topic> = Vec::new();
-        for posted in self.important.drain(..).chain([newest.clone()]) {
+        let latest = std::mem::take(&mut self.latest).into_values();
+        let waiting = self.important.drain(..).chain(latest);
+        for posted in waiting.chain([newest.clone()]) {
             lost += 1;
             topics.push(posted.event.body.topic());
         }
@@ -123,16 +145,21 @@ impl Mailbox {
         }
     }
 
+    /// Три очереди читаются как одна, по порядку номеров.
     fn next(&mut self) -> Option<Posted> {
-        let number = |queue: &VecDeque<Posted>| queue.front().map(|posted| posted.event.number);
-        let passing_first = match (number(&self.important), number(&self.passing)) {
-            (Some(important), Some(passing)) => passing < important,
-            (important, _) => important.is_none(),
-        };
-        let next = if passing_first {
-            self.passing.pop_front()
-        } else {
+        let latest = self.latest.iter();
+        let latest = latest.map(|(subject, posted)| (posted.event.number, *subject));
+        let latest = latest.min();
+        let important = self.important.front().map(|posted| posted.event.number);
+        let passing = self.passing.keys().next().copied();
+        let numbers = [important, passing, latest.map(|(number, _)| number)];
+        let first = numbers.into_iter().flatten().min()?;
+        let next = if important == Some(first) {
             self.important.pop_front()
+        } else if passing == Some(first) {
+            self.passing.remove(&first)
+        } else {
+            latest.and_then(|(_, subject)| self.latest.remove(&subject))
         }?;
         self.weight -= next.weight();
         Some(next)

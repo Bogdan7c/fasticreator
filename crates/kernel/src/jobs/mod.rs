@@ -1,10 +1,14 @@
 //! Реестр работ. Он помнит, что заказано и чем кончилось; считают исполнители — столы, помощники, нейросети.
+mod customer;
 mod entry;
 mod run;
 
 pub use run::{JobRun, StopFlag};
 
-use crate::{bell::Bell, limits::QueueLimits, reasons, rights::Permit};
+pub(crate) use customer::Customer;
+
+use crate::{bell::Bell, clients::Standing, limits::QueueLimits, reasons, rights::Permit};
+use customer::Load;
 use entry::{Entry, Stage, WrongStep};
 use protocol::{
     ClientId, InputVersions, Job, JobId, JobInput, JobLimits, JobState, OperationId, Priority,
@@ -99,24 +103,31 @@ pub(crate) struct Jobs {
     active: BTreeMap<JobId, Entry>,
     finished: VecDeque<JobView>,
     last: u64,
-    /// Когда заказчика обслужили в последний раз: сотня работ одного не держит остальных.
-    served: BTreeMap<Option<ClientId>, u64>,
+    /// Когда коннектор обслужили в последний раз: сотня работ одного не держит остальных.
+    served: BTreeMap<Standing, u64>,
+    kernel_served: u64,
     turns: u64,
+    loads: BTreeMap<ClientId, Load>,
     /// О чём ещё не рассказано событием.
     changes: Vec<JobView>,
     for_executors: Bell,
+    for_tick: Bell,
 }
 
 impl Jobs {
-    pub fn new(for_executors: Bell) -> Self {
+    /// `for_tick` будит сессию, когда исполнитель пропал: сам он об этом уже не скажет.
+    pub fn new(for_executors: Bell, for_tick: Bell) -> Self {
         Self {
             active: BTreeMap::new(),
             finished: VecDeque::new(),
             last: 0,
             served: BTreeMap::new(),
+            kernel_served: 0,
             turns: 0,
+            loads: BTreeMap::new(),
             changes: Vec::new(),
             for_executors,
+            for_tick,
         }
     }
 
@@ -151,19 +162,27 @@ impl Jobs {
         .with("job", id.0)
     }
 
-    pub fn is_client_busy(&self, client: ClientId) -> bool {
-        self.active.values().any(|job| job.owner == Some(client))
+    /// С какого времени у клиента нет незаконченных работ. `None` — есть.
+    pub fn free_since(&self, client: ClientId) -> Option<Duration> {
+        match self.loads.get(&client) {
+            None => Some(Duration::ZERO),
+            Some(load) if load.unfinished == 0 => Some(load.last_ended),
+            Some(_) => None,
+        }
     }
 
-    /// Поместится ли ещё одна работа этого заказчика. Общего предела нет: иначе чужие работы вытеснили бы из
-    /// очереди работы окна.
-    pub fn has_room(&self, owner: Option<ClientId>, limits: &QueueLimits) -> Result<(), Refusal> {
-        let most = match owner {
-            Some(_) => limits.waiting_per_client,
+    /// Поместится ли ещё одна работа этого коннектора; `None` — самого ядра. Общего предела нет: иначе чужие
+    /// работы вытеснили бы из очереди работы окна.
+    pub fn has_room(&self, of: Option<&Standing>, limits: &QueueLimits) -> Result<(), Refusal> {
+        let most = match of {
+            Some(_) => limits.waiting_per_connector,
             None => limits.waiting_from_kernel,
         };
-        let waiting = self.active.values();
-        let waiting = waiting.filter(|job| job.owner == owner && job.is_queued());
+        let is_his = |job: &&Entry| {
+            let standing = job.customer.as_ref().map(|customer| &customer.standing);
+            standing == of && job.is_queued()
+        };
+        let waiting = self.active.values().filter(is_his);
         if waiting.count() < most {
             return Ok(());
         }
@@ -192,29 +211,40 @@ impl Jobs {
     pub fn add(
         &mut self,
         order: JobOrder,
-        owner: Option<ClientId>,
+        customer: Option<Customer>,
         permit: Option<Permit>,
         waits_for: BTreeSet<JobId>,
         now: Duration,
     ) -> JobId {
         self.last += 1;
         let id = JobId(self.last);
-        self.hurry(&waits_for, order.priority, now);
-        let entry = Entry::new(id, order, owner, permit, waits_for);
+        self.hurry(&waits_for, order.priority, customer.as_ref(), now);
+        if let Some(customer) = &customer {
+            self.loads.entry(customer.client).or_default().unfinished += 1;
+        }
+        let entry = Entry::new(id, order, customer, permit, waits_for);
         self.changes.push(entry.view(entry.state(), now));
         self.active.insert(id, entry);
         self.for_executors.ring();
         id
     }
 
-    /// Срочная работа не должна ждать, пока до её основы дойдёт очередь фоновых.
-    fn hurry(&mut self, wanted: &BTreeSet<JobId>, priority: Priority, now: Duration) {
+    /// Срочная работа не должна ждать, пока до её основы дойдёт очередь фоновых. Чужую основу гость не торопит:
+    /// порядок чужих работ не его дело.
+    fn hurry(
+        &mut self,
+        wanted: &BTreeSet<JobId>,
+        priority: Priority,
+        by: Option<&Customer>,
+        now: Duration,
+    ) {
         let mut wanted: Vec<JobId> = wanted.iter().copied().collect();
         while let Some(id) = wanted.pop() {
             let Some(entry) = self.active.get_mut(&id) else {
                 continue;
             };
-            if entry.order.priority < priority {
+            let is_allowed = by.is_none_or(|customer| customer.may_hurry(entry.owner()));
+            if is_allowed && entry.order.priority < priority {
                 entry.order.priority = priority;
                 self.changes.push(entry.view(entry.state(), now));
                 wanted.extend(&entry.waits_for);
@@ -240,7 +270,7 @@ impl Jobs {
             .iter()
             .filter(|job| !is_background_turn || is_background(job))
             .min_by_key(|job| {
-                let served = self.served.get(&job.owner).copied().unwrap_or(0);
+                let served = self.last_served(job.customer.as_ref());
                 (std::cmp::Reverse(job.order.priority), served, job.id)
             })?;
         let (chosen, priority) = (chosen.id, chosen.order.priority);
@@ -261,6 +291,13 @@ impl Jobs {
         self.start(chosen, now).ok()
     }
 
+    fn last_served(&self, customer: Option<&Customer>) -> u64 {
+        match customer {
+            Some(customer) => self.served.get(&customer.standing).copied().unwrap_or(0),
+            None => self.kernel_served,
+        }
+    }
+
     pub fn start(&mut self, id: JobId, now: Duration) -> Result<JobRun, Refusal> {
         let Some(entry) = self.active.get_mut(&id) else {
             return Err(self.why_not_active(id));
@@ -275,7 +312,12 @@ impl Jobs {
             .map_err(|WrongStep| wrong_state(id))?;
         entry.told_at = now;
         self.turns += 1;
-        self.served.insert(entry.owner, self.turns);
+        match &entry.customer {
+            Some(customer) => {
+                self.served.insert(customer.standing.clone(), self.turns);
+            }
+            None => self.kernel_served = self.turns,
+        }
         self.changes.push(entry.view(entry.state(), now));
         Ok(JobRun {
             id,
@@ -285,6 +327,7 @@ impl Jobs {
             limits: entry.order.limits,
             signal: Arc::clone(&entry.signal),
             for_executors: self.for_executors.clone(),
+            for_tick: self.for_tick.clone(),
             is_settled: false,
         })
     }
@@ -375,7 +418,7 @@ impl Jobs {
     ) {
         let ending = |entry: &Entry| {
             let stoppable = Stoppable {
-                owner: entry.owner,
+                owner: entry.owner(),
                 when_client_leaves: entry.order.when_client_leaves,
                 permit: entry.permit.as_ref(),
             };
@@ -438,6 +481,11 @@ impl Jobs {
             let Some(entry) = self.active.remove(&id) else {
                 continue;
             };
+            let customer = entry.owner();
+            if let Some(load) = customer.and_then(|client| self.loads.get_mut(&client)) {
+                load.unfinished -= 1;
+                load.last_ended = now;
+            }
             let is_done = matches!(state, JobState::Done { .. });
             let told = entry.view(state, now);
             self.changes.push(told.clone());
@@ -483,12 +531,19 @@ impl Jobs {
     }
 
     pub fn forget_client(&mut self, client: ClientId) {
-        self.served.remove(&Some(client));
+        self.loads.remove(&client);
     }
 
+    /// Пропавшего исполнителя ждать нечего: его работу пора закрыть сейчас же.
     pub fn next_deadline(&self, now: Duration) -> Option<Duration> {
-        let deadlines = self.active.values();
-        deadlines.filter_map(|entry| entry.deadline(now)).min()
+        let deadlines = self.active.values().filter_map(|entry| {
+            if entry.signal.is_lost() {
+                Some(now)
+            } else {
+                entry.deadline(now)
+            }
+        });
+        deadlines.min()
     }
 }
 

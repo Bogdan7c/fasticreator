@@ -63,6 +63,79 @@ fn passing_news_gives_way_to_important_news() {
     assert_eq!(numbers_of(&heard.events), [last.0]);
 }
 
+/// Показ остановили, и следующего состояния не будет. Сотня кадров не вытесняет эту новость: клиент навсегда
+/// остался бы с «играет».
+#[test]
+fn the_last_state_is_not_pushed_out_by_frames() {
+    let mut hub = few_events(4, 100);
+    let topics = [Topic::Playback, Topic::Frames, Topic::Jobs, Topic::Document];
+    let link = reader(&mut hub, &topics);
+    let paused = hub.publish(from_kernel(playback(7)), at(0));
+    let order = JobOrder::new("media.probe", Priority::Background);
+    let job = hub.order_own_job(order, at(0)).unwrap();
+    let run = hub.start_job(job, at(0)).unwrap();
+    let running = hub.last_event();
+    for _ in 0..100 {
+        hub.publish(from_kernel(frame(1)), at(0));
+    }
+    let heard = hear(&mut hub, link, at(0));
+    assert_eq!(heard.gap, None);
+    let last = heard.told_up_to.0;
+    let expected = [paused.0, running.0, last - 1, last];
+    assert_eq!(numbers(&heard), expected, "оба состояния и последние кадры");
+    assert_eq!(heard.thinned, 99, "98 кадров и «в очереди»");
+
+    // Важного столько, что состоянию места нет. Молча его не выбрасывают: это разрыв, и в снимке оно есть.
+    for revision in 1..=4 {
+        hub.publish(from_kernel(edited(1, revision)), at(0));
+    }
+    hub.publish(from_kernel(playback(8)), at(0));
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(gap.topics, [Topic::Document, Topic::Playback]);
+    assert_eq!(gap.lost, Some(5));
+    let snapshot = hub.snapshot(link, at(0)).unwrap();
+    assert_eq!(snapshot.playback[&VariantId(1)], Value::from(8));
+    drop(run);
+}
+
+/// Пока клиента не было, показ остановили, а работа началась. Важным событием это не стало, но состояние у клиента
+/// обязано быть нынешним.
+#[test]
+fn the_current_state_is_told_after_a_break() {
+    let mut hub = few_events(100, 100);
+    let topics = [Topic::Playback, Topic::Jobs, Topic::Document];
+    let link = reader(&mut hub, &topics);
+    hub.publish(from_kernel(playback(1)), at(0));
+    let order = JobOrder::new("media.probe", Priority::Background);
+    let over = hub.order_own_job(order.clone(), at(0)).unwrap();
+    let known = hear(&mut hub, link, at(0)).told_up_to;
+
+    hub.publish(from_kernel(playback(2)), at(1));
+    let edit = hub.publish(from_kernel(edited(1, 1)), at(1));
+    let paused = hub.publish(from_kernel(playback(3)), at(1));
+    let going = hub.order_own_job(order, at(1)).unwrap();
+    let queued = hub.last_event();
+    let run = hub.start_job(over, at(1)).unwrap();
+    let result = Outcome::Done(None);
+    let settled = hub.finish_job(run, result, &InputVersions::new(), at(1));
+    assert_eq!(settled, Settled::Accepted);
+    let done = hub.last_event();
+
+    listen_after(&mut hub, link, &topics, known, at(2));
+    let heard = hear(&mut hub, link, at(2));
+    assert_eq!(heard.gap, None);
+    let expected = [edit.0, paused.0, queued.0, done.0];
+    assert_eq!(numbers(&heard), expected, "по порядку и без лишнего");
+    let states: Vec<(JobId, bool)> = bodies(&heard)
+        .into_iter()
+        .filter_map(|body| match body {
+            EventBody::Job { job } => Some((job.id, job.state.is_over())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states, [(going, false), (over, true)]);
+}
+
 #[test]
 fn a_reader_takes_as_much_as_it_asks_for() {
     let mut hub = few_events(100, 100);
@@ -136,7 +209,7 @@ fn a_missed_change_of_rights_is_never_silent() {
     let sees = || vec![allow(Right::ReadProject)];
     let link = join_guest(&mut hub, "late", sees(), at(0));
     let snapshot = hub.snapshot(link, at(0)).unwrap();
-    hub.set_rights(owner, link.client(), rights(sees()), at(0))
+    hub.set_rights(owner, &connector("late"), rights(sees()), at(0))
         .unwrap();
     listen_after(&mut hub, link, &[Topic::Document], snapshot.event, at(0));
     let heard = hear(&mut hub, link, at(0));
@@ -222,14 +295,8 @@ fn rights_are_checked_again_when_events_are_shown() {
     until.scope.until = Some(START + 5);
     let link = join_guest(&mut hub, "meter", vec![until], at(0));
     listen(&mut hub, link, &[Topic::Frames], at(0));
-    let frame = EventBody::Frame {
-        variant: VariantId(1),
-        revision: Revision(1),
-        shown: Shown::OnScreen,
-        late_by_us: None,
-    };
-    hub.publish(from_kernel(frame.clone()), at(1));
-    let last = hub.publish(from_kernel(frame.clone()), at(1));
+    hub.publish(from_kernel(frame(1)), at(1));
+    let last = hub.publish(from_kernel(frame(1)), at(1));
     let first = hub.read_events(link, 1, at(2)).unwrap();
     assert_eq!((first.events.len(), first.has_more), (1, true));
     let rest = hear(&mut hub, link, at(5));
@@ -282,8 +349,11 @@ fn a_waiting_client_is_woken() {
     let hub = std::sync::Mutex::new(hub());
     let mut connected = {
         let sees = vec![allow(Right::ReadProject)];
-        let arrival = arrival("sleeper", guest("sleeper"), rights(sees));
-        hub.lock().unwrap().connect(arrival, at(0)).unwrap()
+        let arrival = arrival("sleeper", guest("sleeper"));
+        let mut hub = hub.lock().unwrap();
+        hub.load_rights(&connector("sleeper"), rights(sees), at(0))
+            .unwrap();
+        hub.connect(arrival, at(0)).unwrap()
     };
     listen(
         &mut hub.lock().unwrap(),

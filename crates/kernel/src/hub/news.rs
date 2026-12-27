@@ -9,8 +9,9 @@ use crate::{
 };
 use protocol::{
     ClientId, EventBody, EventNumber, Grant, Job, Lease, Participant, Question, Refusal,
-    RefusalCode, RefusalNote, Subscribe, Topic,
+    RefusalCode, RefusalNote, Right, Subscribe, Topic, Value, VariantId,
 };
+use std::collections::BTreeMap;
 
 /// Всё, что ядро знает для этого клиента, и номер события, на котором снимок сделан. Дальше события идут после
 /// `event`. Документ той же версии сессия читает под тем же замком.
@@ -20,6 +21,8 @@ pub struct Snapshot {
     pub grants: Vec<Grant>,
     pub jobs: Vec<Job>,
     pub leases: Vec<Lease>,
+    /// Показ каждого варианта, который клиент видит: последнее из событий о нём.
+    pub playback: BTreeMap<VariantId, Value>,
     /// Вопросы без ответа: владельцу — все, остальным — свои.
     pub questions: Vec<Question>,
     /// В чём этому клиенту отказали.
@@ -40,6 +43,7 @@ impl Hub {
     /// Рассказывает клиентам о том, что только что произошло. Никого из них не ждёт.
     pub fn publish(&mut self, news: News, now: Now) -> EventNumber {
         self.advance(now);
+        self.settle_up();
         self.post(news)
     }
 
@@ -53,7 +57,9 @@ impl Hub {
             let Some(mut mailbox) = client.mailbox.take() else {
                 continue;
             };
-            if client.eyes(self.now).is_for_him(&posted, mailbox.topics()) {
+            let rights = &self.accounts.of(&client.standing).rights;
+            let eyes = client.eyes(rights, self.now);
+            if eyes.is_for_him(&posted, mailbox.topics()) {
                 if let Err(gap) = mailbox.put(posted.clone(), self.limits.events.waiting) {
                     record::events_lost(client.id, &gap);
                 }
@@ -75,7 +81,7 @@ impl Hub {
         let now = self.advance(now);
         let client = self.clients.here_mut(link)?;
         let mut mailbox = Mailbox::new(wanted.topics.clone());
-        let eyes = client.eyes(now);
+        let eyes = client.eyes(&self.accounts.of(&client.standing).rights, now);
         let closed = eyes.closed_topics(&wanted.topics);
         match wanted
             .after
@@ -83,6 +89,7 @@ impl Hub {
         {
             None => {}
             Some(Ok(missed)) => {
+                let missed = missed.into_iter();
                 for posted in missed.filter(|posted| eyes.is_for_him(posted, &wanted.topics)) {
                     if let Err(gap) = mailbox.put(posted.clone(), self.limits.events.waiting) {
                         record::events_lost(link.client, &gap);
@@ -118,7 +125,8 @@ impl Hub {
         let Some(mut mailbox) = client.mailbox.take() else {
             return Err(Refusal::new(RefusalCode::NotFound).because(reasons::NOT_SUBSCRIBED));
         };
-        let batch = mailbox.read(most, &client.eyes(now), last);
+        let eyes = client.eyes(&self.accounts.of(&client.standing).rights, now);
+        let batch = mailbox.read(most, &eyes, last);
         client.mailbox = Some(mailbox);
         Ok(batch)
     }
@@ -127,13 +135,14 @@ impl Hub {
     pub fn snapshot(&mut self, link: Link, now: Now) -> Result<Snapshot, Refusal> {
         let now = self.advance(now);
         let client = self.clients.here(link)?;
-        let eyes = client.eyes(now);
+        let rights = &self.accounts.of(&client.standing).rights;
+        let eyes = client.eyes(rights, now);
         let is_owner = client.is_owner();
         let participants = self.clients.iter().filter(|_| is_owner);
         let questions = self.waiting_questions();
         Ok(Snapshot {
             event: self.stream.last(),
-            grants: client.rights.grants(),
+            grants: rights.grants(now.unix_seconds),
             jobs: self
                 .jobs
                 .all(now.running)
@@ -144,7 +153,18 @@ impl Hub {
                 .filter(|question| is_owner || question.client == client.id)
                 .collect(),
             refusals: client.refusals.notes(),
-            participants: participants.map(|other| other.participant()).collect(),
+            playback: self
+                .stream
+                .playback()
+                .filter(|(variant, _)| eyes.sees(Right::ReadProject, Some(*variant)))
+                .map(|(variant, state)| (variant, state.clone()))
+                .collect(),
+            participants: participants
+                .map(|other| {
+                    let rights = &self.accounts.of(&other.standing).rights;
+                    other.participant(rights.grants(now.unix_seconds))
+                })
+                .collect(),
         })
     }
 

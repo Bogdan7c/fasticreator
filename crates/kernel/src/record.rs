@@ -19,6 +19,8 @@ static ASKED: Label = Label::new(Subsystem::Clients, Level::Events, "clients.ask
     .with_values(&["client", "question"]);
 static ANSWERED: Label = Label::new(Subsystem::Clients, Level::Events, "clients.answered")
     .with_values(&["client", "question", "allowed"]);
+static ANSWER_ENDED: Label = Label::new(Subsystem::Clients, Level::Events, "clients.answer_ended")
+    .with_values(&["client", "question"]);
 static REFUSED: Label = Label::new(Subsystem::Clients, Level::Events, "clients.refused")
     .with_values(&["client", "code"]);
 static GAP: Label = Label::new(Subsystem::Clients, Level::Events, "clients.events_lost")
@@ -82,6 +84,13 @@ pub(crate) fn answered(client: ClientId, question: QuestionId, is_allowed: bool)
         .value(number(client))
         .value(Value::count(question.0))
         .value(Value::code(i64::from(is_allowed)))
+        .send();
+}
+
+pub(crate) fn answer_ended(client: ClientId, question: QuestionId) {
+    trace::event(&ANSWER_ENDED)
+        .value(number(client))
+        .value(Value::count(question.0))
         .send();
 }
 

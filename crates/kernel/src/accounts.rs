@@ -1,0 +1,101 @@
+//! Что владелец выдал каждому коннектору и сколько байт по этим выдачам уже ушло.
+use crate::{
+    clients::Standing,
+    reasons,
+    rights::{Rights, Spending, Verdict},
+    time::Now,
+};
+use protocol::{ConnectorId, Refusal, RefusalCode};
+use std::{collections::BTreeMap, time::Duration};
+
+/// Права принадлежат коннектору, а не подключившемуся, и сам он их не приносит. Поэтому переподключение не
+/// возвращает отозванного и не начинает счёт байт сначала.
+pub(crate) struct Accounts {
+    known: BTreeMap<Standing, Account>,
+    /// Для коннектора, которому владелец ничего не выдавал.
+    nothing: Account,
+}
+
+#[derive(Default)]
+pub(crate) struct Account {
+    pub rights: Rights,
+    pub spending: Spending,
+    /// На какое календарное время клиентам рассказан список их прав.
+    told_at: u64,
+}
+
+impl Accounts {
+    pub fn new() -> Self {
+        let owner = Account {
+            rights: Rights::everything(),
+            ..Account::default()
+        };
+        Self {
+            known: BTreeMap::from([(Standing::Owner, owner)]),
+            nothing: Account::default(),
+        }
+    }
+
+    pub fn of(&self, standing: &Standing) -> &Account {
+        self.known.get(standing).unwrap_or(&self.nothing)
+    }
+
+    pub fn issue(&mut self, connector: &ConnectorId, rights: Rights, now: Now) {
+        let standing = Standing::Guest(connector.clone());
+        let account = self.known.entry(standing).or_default();
+        account.spending.follow(&rights);
+        account.rights = rights;
+        account.told_at = now.unix_seconds;
+    }
+
+    /// Права из файла, который прочитан до замка. Пока его читали, владелец мог решить иначе, и его слово новее.
+    pub fn load(
+        &mut self,
+        connector: &ConnectorId,
+        rights: Rights,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        if self.known.contains_key(&Standing::Guest(connector.clone())) {
+            return Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::RIGHTS_KNOWN));
+        }
+        self.issue(connector, rights, now);
+        Ok(())
+    }
+
+    /// Записывает отданные байты на ту выдачу, которая решила.
+    pub fn spend(&mut self, standing: &Standing, verdict: Verdict, bytes: u64) {
+        if let Some(account) = self.known.get_mut(standing) {
+            account.rights.spend(verdict, bytes, &mut account.spending);
+        }
+    }
+
+    /// У кого с прошлого рассказа сменился список действующих выдач: вышел срок или поправили часы.
+    pub fn take_changed(&mut self, now: Now) -> Vec<Standing> {
+        let mut changed = Vec::new();
+        for (standing, account) in &mut self.known {
+            if account.is_changed_by(now) {
+                account.told_at = now.unix_seconds;
+                changed.push(standing.clone());
+            }
+        }
+        changed
+    }
+
+    /// Когда у кого-нибудь сменится список действующих выдач, по ровному счёту времени.
+    pub fn next_change(&self, now: Now) -> Option<Duration> {
+        let changes = self.known.values().filter_map(|account| {
+            if account.is_changed_by(now) {
+                return Some(now.running);
+            }
+            let left = account.rights.next_expiry(now.unix_seconds)? - now.unix_seconds;
+            Some(now.running.saturating_add(Duration::from_secs(left)))
+        });
+        changes.min()
+    }
+}
+
+impl Account {
+    fn is_changed_by(&self, now: Now) -> bool {
+        self.rights.is_different_at(self.told_at, now.unix_seconds)
+    }
+}

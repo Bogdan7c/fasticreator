@@ -8,11 +8,14 @@ use protocol::*;
 use std::time::Duration;
 
 fn painter() -> Arrival {
-    arrival(
-        "painter",
-        guest("painter"),
-        rights(vec![allow(Right::ReadProject)]),
-    )
+    arrival("painter", guest("painter"))
+}
+
+/// Права художника, записанные владельцем заранее.
+fn let_painter_read(hub: &mut Hub) {
+    let reads = rights(vec![allow(Right::ReadProject)]);
+    hub.load_rights(&connector("painter"), reads, at(0))
+        .unwrap();
 }
 
 #[test]
@@ -30,7 +33,7 @@ fn strangers_stay_outside_until_the_owner_opens_the_door() {
     open.clients.guests = 1;
     hub.set_limits(open);
     let first = hub.connect(painter(), at(0)).unwrap();
-    let second = arrival("second", guest("second"), Rights::default());
+    let second = arrival("second", guest("second"));
     assert_eq!(
         code(hub.connect(second.clone(), at(0))),
         (RefusalCode::Busy, reasons::TOO_MANY_CLIENTS.to_owned())
@@ -75,7 +78,7 @@ fn nobody_takes_another_clients_place() {
     let mut hub = hub();
     let session = hub.session().clone();
     let link = hub.connect(painter(), at(0)).unwrap().link;
-    let thief = arrival("painter", guest("thief"), Rights::default());
+    let thief = arrival("painter", guest("thief"));
     let thief = hub
         .connect(comes_back(thief, &session, link.client()), at(1))
         .unwrap();
@@ -96,6 +99,7 @@ fn nobody_takes_another_clients_place() {
 #[test]
 fn a_link_from_a_closed_session_opens_nothing() {
     let mut former = hub();
+    let_painter_read(&mut former);
     let guest = former.connect(painter(), at(0)).unwrap().link;
     let read = Need::new(Right::ReadProject);
     let permit = former.authorize(guest, &read, at(0)).unwrap();
@@ -108,7 +112,7 @@ fn a_link_from_a_closed_session_opens_nothing() {
     assert_eq!(code(hub.snapshot(guest, at(0))), closed);
     assert_eq!(code(hub.confirm(&permit, at(0))), closed);
     let everything = Rights::everything();
-    let attempt = hub.set_rights(guest, guest.client(), everything, at(0));
+    let attempt = hub.set_rights(guest, &connector("painter"), everything, at(0));
     assert_eq!(code(attempt), closed);
 }
 
@@ -139,11 +143,10 @@ fn a_new_connection_replaces_the_dead_one() {
 #[test]
 fn a_client_returns_with_the_rights_it_has_now() {
     let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
     let session = hub.session().clone();
     let export = Need::new(Right::Export);
-    let mut could = painter();
-    could.rights = rights(vec![allow(Right::Export)]);
-    let link = hub.connect(could, at(0)).unwrap().link;
+    let link = join_guest(&mut hub, "painter", vec![allow(Right::Export)], at(0));
     let mut order = JobOrder::new("export.video", Priority::Background);
     order.when_client_leaves = WhenClientLeaves::Finish;
     hub.order_job(link, &export, order, at(0)).unwrap();
@@ -152,11 +155,14 @@ fn a_client_returns_with_the_rights_it_has_now() {
     assert!(!run.should_stop(), "экспорт велено доделать без клиента");
 
     // Пока его не было, владелец забрал право в настройках.
+    let left = rights(vec![allow(Right::ReadProject)]);
+    hub.set_rights(owner, &connector("painter"), left, at(2))
+        .unwrap();
+    assert!(run.should_stop(), "экспорт держался на этом праве");
     let back = hub
         .connect(comes_back(painter(), &session, link.client()), at(2))
         .unwrap();
     assert_eq!(back.welcomed, Welcomed::Back);
-    assert!(run.should_stop());
     assert_eq!(
         code(hub.authorize(back.link, &export, at(2))).0,
         RefusalCode::Forbidden
@@ -187,41 +193,68 @@ fn the_gone_are_forgotten_in_time() {
     few.clients.remembered = 1;
     let mut hub = hub_with(few);
     let session = hub.session().clone();
-    let busy = hub
-        .connect(
-            arrival("busy", guest("busy"), rights(vec![allow(Right::Export)])),
-            at(0),
-        )
-        .unwrap()
-        .link;
+    let busy = join_guest(&mut hub, "busy", vec![allow(Right::Export)], at(0));
     let mut order = JobOrder::new("export.video", Priority::Background);
     order.when_client_leaves = WhenClientLeaves::Finish;
     let need = Need::new(Right::Export);
     hub.order_job(busy, &need, order, at(0)).unwrap();
     let run = hub.start_next_job(&["export.video"], at(0)).unwrap();
     hub.disconnect(busy, at(0));
-    let idle: Vec<Link> = ["one", "two"]
-        .map(|name| join_guest(&mut hub, name, Vec::new(), at(1)))
-        .into();
-    for link in &idle {
-        hub.disconnect(*link, at(2));
+    let idle = [(); 2].map(|()| join_again(&mut hub, "idle", at(1)));
+    for link in idle {
+        hub.disconnect(link, at(2));
     }
     let returns = |hub: &mut Hub, name: &str, link: Link, now| {
-        let grants = rights(vec![allow(Right::Export)]);
-        let arrival = arrival(name, guest(name), grants);
+        let arrival = arrival(name, guest(name));
         let connected = hub.connect(comes_back(arrival, &session, link.client()), now);
-        connected.unwrap().welcomed
+        connected.unwrap()
     };
-    assert_eq!(returns(&mut hub, "one", idle[0], at(3)), Welcomed::Anew);
-    assert_eq!(returns(&mut hub, "two", idle[1], at(3)), Welcomed::Back);
+    assert_eq!(
+        returns(&mut hub, "idle", idle[0], at(3)).welcomed,
+        Welcomed::Anew
+    );
+    assert_eq!(
+        returns(&mut hub, "idle", idle[1], at(3)).welcomed,
+        Welcomed::Back
+    );
 
-    // Срок памяти давно вышел, но экспорт ещё идёт и держится на праве заказчика.
+    // Экспорт шёл дольше, чем помнят ушедших. Срок считается с его конца: заказчик успеет за итогом.
     hub.tick(at(500));
+    let id = run.id();
     let result = Outcome::Done(None);
-    let settled = hub.finish_job(run, result, &InputVersions::new(), at(500));
+    let settled = hub.finish_job(run, result.clone(), &InputVersions::new(), at(500));
     assert_eq!(settled, Settled::Accepted);
-    hub.tick(at(500));
-    assert_eq!(returns(&mut hub, "busy", busy, at(501)), Welcomed::Anew);
+    hub.tick(at(559));
+    let back = returns(&mut hub, "busy", busy, at(559));
+    assert_eq!(back.welcomed, Welcomed::Back);
+    let done = JobState::Done { result: None };
+    assert_eq!(hub.job(back.link, id, at(559)).unwrap().state, done);
+    hub.disconnect(back.link, at(559));
+    assert_eq!(hub.next_deadline(), Some(Duration::from_secs(619)));
+    hub.tick(at(619));
+    let late = returns(&mut hub, "busy", busy, at(619));
+    assert_eq!(late.welcomed, Welcomed::Anew);
+}
+
+/// Чужой коннектор сколько угодно раз подключается и уходит: места того, кто потерял связь, он не займёт.
+#[test]
+fn strangers_do_not_push_out_someone_who_lost_the_connection() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let session = hub.session().clone();
+    let link = hub.connect(painter(), at(0)).unwrap().link;
+    hub.disconnect(link, at(1));
+    for _ in 0..50 {
+        let restless = join_again(&mut hub, "restless", at(1));
+        hub.disconnect(restless, at(1));
+    }
+    let back = hub
+        .connect(comes_back(painter(), &session, link.client()), at(2))
+        .unwrap();
+    assert_eq!(back.welcomed, Welcomed::Back);
+    // И память о нём самом ограничена: владелец, художник и четверо последних.
+    let seen = hub.snapshot(owner, at(2)).unwrap().participants.len();
+    assert_eq!(seen, 2 + hub.limits().clients.remembered);
 }
 
 #[test]
@@ -260,6 +293,7 @@ fn the_owner_sees_everyone() {
     let mut hub = hub();
     let owner = join_owner(&mut hub, at(0));
     listen(&mut hub, owner, &[Topic::Clients], at(0));
+    let_painter_read(&mut hub);
     let painter = hub.connect(painter(), at(0)).unwrap().link;
     listen(&mut hub, painter, &[Topic::Clients], at(0));
     let other = join_guest(&mut hub, "other", Vec::new(), at(0));
