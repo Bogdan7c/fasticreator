@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::mask::MaskVector;
 use crate::model::{
     keyframe::{Bend, EasingPreset},
@@ -69,7 +70,7 @@ impl Scene {
         self.project
             .lead_clip_knob(reader.clip, reader.knob, Some(lead))
             .unwrap();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
     }
 
     fn number(&self, clip: ClipId, knob: KeyframeParameter, moment: f64) -> f32 {
@@ -132,7 +133,7 @@ fn one_knob_leads_another_through_its_own_range() {
         .project
         .set_clip_keyframe(first, SCALE, seconds(3.0), 150.0)
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     assert_eq!(scene.number(second, OPACITY, 9.0), 75.0);
 }
 
@@ -203,7 +204,7 @@ fn a_chain_passes_the_change_on() {
         .project
         .move_clip(first, scene.track, seconds(3.0))
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     assert_eq!(scene.number(second, ROTATION, 4.0), 0.0);
     assert_eq!(scene.number(second, ROTATION, 5.0), 45.0);
 }
@@ -268,20 +269,23 @@ fn a_cut_does_not_show() {
         .project
         .split_clips(&[first], seconds(2.4), LinkPolicy::IgnoreLinks)
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     close(&scene.course(second, OPACITY), &before, 0.2);
 
     let right = scene
         .project
         .split_clips(&[second], seconds(2.6), LinkPolicy::IgnoreLinks)
         .unwrap()[0];
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let mut both = scene.course(second, OPACITY);
     both.extend(scene.course(right, OPACITY));
     close(&both, &before, 0.2);
     // Один из кусков ведущей удалили: вторым связь ещё жива.
-    scene.project.delete_clip(first).unwrap();
-    scene.project.tie_together();
+    scene
+        .project
+        .delete_clip(first, &Knowledge::default())
+        .unwrap();
+    scene.project.tie_together(&Knowledge::default());
     let lead = scene.project.clip(second).unwrap().lead(OPACITY).unwrap();
     assert_eq!(lead.pieces(), [at(halves[0], SCALE)]);
 }
@@ -294,8 +298,11 @@ fn a_lost_leader_leaves_keys_behind() {
     scene.lead(at(first, SCALE), at(second, OPACITY), |_| {});
     scene.lead(at(first, POSITION), at(second, POSITION), |_| {});
     let before = scene.course(second, OPACITY);
-    scene.project.delete_clip(first).unwrap();
-    scene.project.tie_together();
+    scene
+        .project
+        .delete_clip(first, &Knowledge::default())
+        .unwrap();
+    scene.project.tie_together(&Knowledge::default());
     let clip = scene.project.clip(second).unwrap();
     assert_eq!(clip.leads().count(), 0);
     let keys = clip.keyframe_track(OPACITY).unwrap().keys().len();
@@ -317,7 +324,7 @@ fn copies_follow_copies() {
         .project
         .paste_clip_fragment(&fragment, seconds(20.0), LinkPolicy::IgnoreLinks)
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let copy = pasted.iter().find_map(|id| {
         let clip = scene.project.clip(*id)?;
         Some((clip.id(), clip.lead(OPACITY)?.pieces().to_vec()))
@@ -346,7 +353,7 @@ fn pasted_looks_cannot_close_a_circle() {
         .project
         .paste_clip_attributes(&fragment, &[first])
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let clip = scene.project.clip(first).unwrap();
     assert_eq!(clip.leads().count(), 0);
     assert!(clip.keyframe_track(SCALE).is_some());
@@ -361,9 +368,9 @@ fn a_folded_follower_keeps_its_movement() {
     let before = scene.course(second, OPACITY);
     let folded = scene
         .project
-        .fold_into_compound(&[second], LinkPolicy::IgnoreLinks)
+        .fold_into_compound(&[second], LinkPolicy::IgnoreLinks, &Knowledge::default())
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let inside = SequenceId::Compound(folded.compound);
     scene.project.enter_sequence(inside).unwrap();
     assert_eq!(scene.project.clip(second).unwrap().leads().count(), 0);
@@ -378,9 +385,13 @@ fn a_folded_pair_stays_connected() {
     scene.lead(at(first, SCALE), at(second, OPACITY), |_| {});
     let folded = scene
         .project
-        .fold_into_compound(&[first, second], LinkPolicy::IgnoreLinks)
+        .fold_into_compound(
+            &[first, second],
+            LinkPolicy::IgnoreLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let clip = scene
         .project
         .clip_in(SequenceId::Compound(folded.compound), second)
@@ -405,7 +416,7 @@ fn mutual_leads_do_not_grow() {
             .project
             .set_clip_keyframe(second, ROTATION, seconds(1.0), angle)
             .unwrap();
-        scene.project.tie_together();
+        scene.project.tie_together(&Knowledge::default());
         assert!((scene.number(first, ROTATION, 5.0) - angle).abs() < 1e-3);
     }
     assert!(size(&scene) < usual * 2, "{} и {usual}", size(&scene));
@@ -431,7 +442,7 @@ fn a_knob_on_top_is_edited_by_what_is_seen() {
         .project
         .set_clip_keyframe(second, ROTATION, seconds(7.0), 20.0);
     edited.unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     assert_eq!(scene.number(second, ROTATION, 9.0), 50.0);
 }
 
@@ -522,7 +533,7 @@ fn a_baked_path_has_no_idle_keys() {
     scene.lead(at(first, POSITION), at(second, POSITION), |_| {});
     let before = scene.course(second, POSITION);
     scene.project.bake_clip_lead(second, POSITION).unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let clip = scene.project.clip(second).unwrap();
     let keys = clip.keyframes().path().track().keys().iter();
     let at: Vec<_> = keys.map(|key| key.at.as_secs_f64()).collect();

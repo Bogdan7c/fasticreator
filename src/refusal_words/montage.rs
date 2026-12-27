@@ -10,6 +10,9 @@ use crate::{
     },
 };
 
+/// Правке нужно место упавшего предмета, выправленный кадр или звук, а расчёт до них ещё не дошёл.
+const NOT_READY: &str = "This is still being calculated. Try again in a moment.";
+
 // Переводим причину отказа команды в короткий текст для служебной полосы.
 pub fn command_error_text(error: &CommandError) -> String {
     // Разбираем причину по уровню: домен, маркеры или отклонённая группа.
@@ -21,6 +24,7 @@ pub fn command_error_text(error: &CommandError) -> String {
         // Команда источника отказала по доменной причине.
         CommandError::Compound(cause) => compound_error_text(*cause).to_string(),
         CommandError::Media(cause) => media_error_text(*cause).to_string(),
+        CommandError::NotReady(_) => NOT_READY.to_owned(),
         // Значение документа собрать не удалось: причина приходит от модели.
         CommandError::Model(cause) => model_error_text(*cause).to_string(),
         // Человек сделал одно действие; что внутри оно из частей, ему знать незачем.

@@ -220,7 +220,9 @@ pub(super) fn size_row(
     let (Some(titles), at) = (wanted, selection.playhead()) else {
         return;
     };
-    if let Some(frames) = frames_when_wrapped(document, clip.id(), &titles, at) {
+    if let Some(frames) =
+        frames_when_wrapped(document, clip.id(), &titles, at, selection.knowledge())
+    {
         edits.commands.push(EditorCommand::Family(FamilyEdit::Wrap {
             plate: clip.id(),
             titles,

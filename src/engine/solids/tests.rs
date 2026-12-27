@@ -1,6 +1,8 @@
 //! Физика от документа до мест клипов на экране.
 #![allow(clippy::unwrap_used)]
 use super::{SolidsWorks, Stock, stage_of};
+use crate::model::knowledge::Knowledge;
+use crate::model::knowledge::Told;
 use crate::test_support::DirectEdits;
 use crate::{
     engine::{
@@ -65,7 +67,9 @@ impl Stage {
     ) {
         let mut style = self.project.clip(clip).unwrap().style().clone();
         change(&mut style);
-        self.project.set_clip_style(clip, style).unwrap();
+        self.project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
     }
 
     /// Квадрат сто на сто от нулевой до шестой секунды.
@@ -90,7 +94,12 @@ impl Stage {
     }
 
     pub(super) fn plan(&self) -> PlaybackPlan {
-        PlaybackPlan::snapshot_with(&self.project, Some(self.works.maker(stock()))).unwrap()
+        PlaybackPlan::snapshot_with(
+            &self.project,
+            &Knowledge::default(),
+            Some(self.works.maker(stock())),
+        )
+        .unwrap()
     }
 
     /// Где середина клипа и как он повёрнут.
@@ -388,7 +397,7 @@ fn the_window_never_waits() {
     let _ = unhurried.ride_at(clip, seconds(5.0));
     assert_eq!(
         bodies.ride_at(clip, seconds(5.0)),
-        None,
+        Told::NotReady,
         "рисованию мест не говорят"
     );
     let drawn = look_in(&plan, clip, 5.9).0;
@@ -398,7 +407,7 @@ fn the_window_never_waits() {
     // Окно узнаёт то же место, что увидит рисование, но кадром позже.
     let started = std::time::Instant::now();
     let told = loop {
-        if let Some(ride) = unhurried.ride_at(clip, seconds(5.9)) {
+        if let Some(ride) = unhurried.ride_at(clip, seconds(5.9)).shown() {
             let place = ride.carried(MaskVector::new(0.0, -300.0));
             if place.minus(drawn).length() < 0.01 {
                 break place;

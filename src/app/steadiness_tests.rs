@@ -3,9 +3,15 @@ use super::super::{
     editing_tests::{Window, seconds},
     tracking_desk::tests::{FRAMES, answer, draw_box, objects, opened, sightings},
 };
-use crate::model::{
-    ids::ClipId,
-    steadiness::{Steadiness, SteadyMode},
+use crate::{
+    editor::{Basis, CommandError, EditorCommand, apply_to},
+    model::{
+        ids::ClipId,
+        knowledge::Question,
+        project::{Follower, TrackingEdit},
+        steadiness::{Steadiness, SteadyMode},
+        tracking::scene,
+    },
 };
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
@@ -136,10 +142,10 @@ fn an_object_is_drawn_and_held_in_one_go() {
 
     // Рамка предмета на экране едет вместе с выправленным кадром.
     let middle = |window: &Window| {
-        let document = window.harness.state().document();
+        let document = &window.harness.state().controller.known();
         let known = document.tracked_objects().get(object).unwrap();
         let shown = document
-            .object_on_clip(clip, known.path(), known.outline())
+            .object_on_clip(clip, known.path(), known.outline(), document.knowledge())
             .unwrap();
         shown.pose_at(seconds(1.0)).place.x
     };
@@ -154,4 +160,65 @@ fn an_object_is_drawn_and_held_in_one_go() {
     // Одна отмена убирает и предмет, и стабилизацию.
     window.press(Modifiers::CTRL, Key::Z);
     assert!(steadiness(&window, clip).is_none() && objects(&window).is_empty());
+}
+
+/// Пока считается новый путь камеры, на экране стоит прежний. Окну он годится, как и раньше, а тому, кто правку
+/// подтверждает, отвечают, чего не хватает.
+#[test]
+fn an_earlier_path_is_shown_but_never_confirmed() {
+    let (mut window, clip) = opened();
+    window.click("Smooth");
+    window.app().fake_steady.state().earlier =
+        Some(Arc::new(Steadied::shifted([0.05, 0.0], 1.0, None)));
+    reply(&mut window, SteadyProgress::Working(0.5));
+    let is_shown = {
+        let state = window.app().fake_playback().state();
+        state.timeline.visual_tracks[0].clips[0].steady.is_some()
+    };
+    assert!(is_shown, "прежний путь на экране");
+
+    // Титр сажают на предмет этого ролика: место предмета зависит от пути.
+    let media = window.app().document().media_sources()[0].id();
+    let add = TrackingEdit::Add {
+        object: Box::new(scene::object_spec(media)),
+        attach: None,
+        at: seconds(0.0),
+        lay: None,
+        when_hidden: Default::default(),
+    };
+    window.app().apply_command(EditorCommand::EditTracking(add));
+    window.settle();
+    let object = objects(&window)[0].0;
+    let known = window.harness.state().controller.known();
+    // Над роликом с самого начала лежит титр.
+    let title = known.tracks()[0].clips()[0].id();
+    let at = seconds(1.0);
+    let follow = known.follow_from_here(Follower::Clip(title), object, at, known.knowledge());
+    let command = EditorCommand::EditTracking(TrackingEdit::Follow {
+        clip: title,
+        follow: Some(follow.expect("по прежнему пути место предмета видно")),
+        seen_at: at,
+    });
+    let mut attempt = known.project().clone();
+    let final_basis = Basis::Final(known.knowledge());
+    let refused = apply_to(&mut attempt, command.clone(), final_basis);
+    let order = known.steady_order_of(clip).unwrap();
+    let missing = Question::Camera {
+        source: order.source,
+        span: order.span,
+    };
+    assert_eq!(refused, Err(CommandError::NotReady(vec![missing])));
+    window.app().apply_command(command.clone());
+    window.settle();
+    let followed = |window: &Window| {
+        let document = window.harness.state().document();
+        document.clip(title).unwrap().follow().is_some()
+    };
+    assert!(followed(&window), "окно правит то, что видно");
+
+    window.press(Modifiers::CTRL, Key::Z);
+    reply(&mut window, ready(1.0, None));
+    let known = window.harness.state().controller.known();
+    let mut attempt = known.project().clone();
+    apply_to(&mut attempt, command, Basis::Final(known.knowledge())).unwrap();
 }

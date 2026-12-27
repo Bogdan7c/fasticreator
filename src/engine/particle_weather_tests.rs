@@ -3,6 +3,7 @@ use super::{
     particles::{assert_same, difference, knob, pour, sharp, shoot},
     *,
 };
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::ClipId,
     physics::{ForceKind, PhysicsKnob},
@@ -74,7 +75,9 @@ fn a_turned_cloud_is_blown_the_same_way() {
     let style = project.clip(dust).unwrap().style().clone();
     let mut turned = style;
     turned.rotation = 180.0;
-    project.set_clip_style(dust, turned).unwrap();
+    project
+        .set_clip_style(dust, turned, &Knowledge::default())
+        .unwrap();
     knob(
         &mut montage,
         dust,

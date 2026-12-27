@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::{EasingPreset, StyleParameter},
     mask::MaskVector,
@@ -65,7 +66,7 @@ impl Scene {
         let lead = Some(Lead::by_formula(formula));
         self.project
             .lead_clip_knob(reader.clip, reader.knob, lead)?;
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
         Ok(())
     }
 
@@ -141,12 +142,15 @@ fn a_formula_survives_everything_that_happens_to_its_source() {
         .collect();
     // Имя титра — его слова.
     let renamed = TextEdit::Write("Renamed".to_owned());
-    scene.project.edit_clip_text(scene.first, renamed).unwrap();
+    scene
+        .project
+        .edit_clip_text(scene.first, renamed, &Knowledge::default())
+        .unwrap();
     scene
         .project
         .split_clips(&[scene.first], seconds(2.0), LinkPolicy::IgnoreLinks)
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let after: Vec<f32> = (20..100)
         .map(|frame| scene.number(reader, f64::from(frame) / 10.0))
         .collect();
@@ -165,8 +169,11 @@ fn a_deleted_source_leaves_the_picture_and_the_text() {
     let (source, reader) = (at(scene.first, SCALE), at(scene.second, OPACITY));
     scene.write(reader, "Scale / 4 + value / 10", &[source]);
     let before = scene.number(reader, 2.5);
-    scene.project.delete_clip(scene.first).unwrap();
-    scene.project.tie_together();
+    scene
+        .project
+        .delete_clip(scene.first, &Knowledge::default())
+        .unwrap();
+    scene.project.tie_together(&Knowledge::default());
     assert!((scene.number(reader, 2.5) - before).abs() < 0.2);
     let lead = scene.lead(reader).clone();
     assert!(!lead.is_on && !lead.decides());
@@ -175,7 +182,7 @@ fn a_deleted_source_leaves_the_picture_and_the_text() {
     assert!(formula.links()[0].pieces.is_empty());
     // Ещё одна правка проекта ничего не меняет и второй раз не запекает.
     let known = scene.project.clone();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     assert!(scene.project == known);
     // Включить её, пока связи нет, нельзя.
     let refused = scene.put(reader, formula.clone());
@@ -233,7 +240,7 @@ fn a_baked_formula_comes_back_with_what_was_under_it() {
             .collect();
 
         scene.project.bake_clip_lead(scene.second, knob).unwrap();
-        scene.project.tie_together();
+        scene.project.tie_together(&Knowledge::default());
         let lead = scene.lead(reader).clone();
         assert!(!lead.is_on);
         let keys = scene
@@ -312,7 +319,7 @@ fn copies_shake_like_the_original_and_follow_copies() {
         .project
         .paste_clip_fragment(&fragment, seconds(20.0), LinkPolicy::IgnoreLinks)
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let copy = pasted.iter().find(|id| {
         let clip = scene.project.clip(**id).unwrap();
         clip.lead(ROTATION).is_some()

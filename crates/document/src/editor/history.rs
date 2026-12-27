@@ -304,8 +304,10 @@ pub enum HistoryError {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::editor::Basis;
     use crate::editor::{EditorCommand, apply_to};
     use crate::model::fixtures::{Fixture, FixtureId};
+    use crate::model::knowledge::Knowledge;
     use crate::model::project::{GapPolicy, LinkPolicy};
 
     /// Вес, посчитанный заново по всем записям подряд.
@@ -351,7 +353,12 @@ mod tests {
                     style,
                 }
             };
-            apply_to(&mut document, command).unwrap();
+            apply_to(
+                &mut document,
+                command,
+                Basis::AsShown(&Knowledge::default()),
+            )
+            .unwrap();
             match turn % 5 {
                 0..=2 => history.record(&document, DocumentChange::ProjectMatchedToClip),
                 // После отмены дописывать нечего: правка встаёт новой записью.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::{KeyframeParameter, StyleParameter},
     media::{MediaSourceSpec, MediaStreams},
@@ -212,7 +213,11 @@ fn masks_and_effects_share_the_ends() {
     let template = MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0));
     let owner = MaskOwner::Clip;
     project
-        .edit_clip_mask(clip, MaskEdit::Add { owner, template })
+        .edit_clip_mask(
+            clip,
+            MaskEdit::Add { owner, template },
+            &Knowledge::default(),
+        )
         .unwrap();
     let mask = project.clip(clip).unwrap().masks().masks()[0].id();
     let feather = KeyframeParameter::Mask {

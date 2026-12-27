@@ -1,6 +1,7 @@
 //! Точная подрезка: общая длина не меняется, материал не заканчивается, пары не расходятся.
 
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::{Material, SourceEdit, Speed, TrackKind};
 use crate::model::time::TimeRange;
@@ -27,6 +28,7 @@ fn three_shots() -> (Project, [ClipId; 3]) {
                 SourceEdit::Append,
                 Time::ZERO,
                 PreserveLinks,
+                &Knowledge::default(),
             )
             .unwrap();
         placed.main.clip
@@ -261,7 +263,9 @@ fn sliding_by_the_sound_moves_the_neighbour_of_the_picture() {
     let (mut project, [first, second, _]) = three_shots();
     // Первый кадр немой: рядом со звуком второго клипа никого нет.
     let silent = project.linked_partners(first);
-    project.delete_clip(silent[0]).unwrap();
+    project
+        .delete_clip(silent[0], &Knowledge::default())
+        .unwrap();
     let sound = project.linked_partners(second)[0];
     trim(&mut project, Slide { clip: sound }, -1.0);
     let pictures = spans(&project, TrackKind::Video);

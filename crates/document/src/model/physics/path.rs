@@ -1,14 +1,11 @@
 //! Куда физика увела тело. Клип не знает, кто и как это считает: он только спрашивает.
 use crate::model::{
     ids::ClipId,
+    knowledge::Told,
     mask::MaskVector,
     time::{Time, TimeRange},
 };
-use std::{
-    any::Any,
-    fmt,
-    sync::{Arc, PoisonError, RwLock},
-};
+use std::{any::Any, sync::Arc};
 
 /// Перевод точек кадра: где тело было, когда его отпустили, и где оно сейчас. Отсчёт — от середины кадра.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,22 +36,23 @@ pub type Rings = Arc<[Vec<MaskVector>]>;
 /// Тела одного монтажа.
 ///
 /// Места тел живут в видеопамяти, и рисование читает их там. Здесь — то, что нужно процессору: ответы о названных клипах,
-/// и размер их от числа тел не зависит. Кому ждать нельзя, тот получает прошлый ответ, пока не придёт новый.
+/// и размер их от числа тел не зависит. Кому ждать нельзя, тот получает прошлый ответ, пока не придёт новый, и видит, что
+/// он прошлый.
 pub trait Bodies: Send + Sync {
-    /// Куда уехал клип целиком. `None` — его ещё ведёт анимация, он распался на части или ответа ещё нет.
-    fn ride_at(&self, clip: ClipId, at: Time) -> Option<Ride>;
+    /// Куда уехал клип целиком. Ответ «никуда» — его ещё ведёт анимация или он распался на части.
+    fn ride_at(&self, clip: ClipId, at: Time) -> Told<Ride>;
 
-    /// Края того, что гнётся или распалось. `None` — ответа ещё нет.
-    fn rings_at(&self, clip: ClipId, at: Time) -> Option<Rings>;
+    /// Края того, что гнётся или распалось.
+    fn rings_at(&self, clip: ClipId, at: Time) -> Told<Rings>;
 
     /// Где сейчас то, за что держатся концы верёвки или пружины, от середины кадра. `None` — конец держится не за тело.
-    fn ends_at(&self, link: ClipId, at: Time) -> [Option<MaskVector>; 2];
+    fn ends_at(&self, link: ClipId, at: Time) -> Told<[Option<MaskVector>; 2]>;
 
     /// Где в эти моменты были середины частей клипа: по списку мест на часть.
-    fn way_of(&self, clip: ClipId, moments: &[Time]) -> Vec<Vec<MaskVector>>;
+    fn way_of(&self, clip: ClipId, moments: &[Time]) -> Told<Vec<Vec<MaskVector>>>;
 
     /// Весь путь клипа, который падает целиком. Ждёт ответа: зовут по щелчку, а не каждый кадр.
-    fn rides_of(&self, clip: ClipId, moments: &[Time]) -> Option<Vec<Ride>>;
+    fn rides_of(&self, clip: ClipId, moments: &[Time]) -> Told<Vec<Ride>>;
 
     /// Те же тела для того, кому ждать нельзя: он получает последнее, что известно.
     fn unhurried(&self) -> Arc<dyn Bodies>;
@@ -100,43 +98,4 @@ pub struct Readiness {
     /// До этого момента место тел известно.
     pub ready: Time,
     pub end: Time,
-}
-
-/// Доска, на которой расчёт вывешивает свои тела. Правки документа её не меняют, а на картинку влияют только сами
-/// тела: что считать, решает содержимое клипов. Поэтому все копии документа смотрят на одну доску.
-#[derive(Clone, Default)]
-pub struct BodyBoard(Arc<RwLock<Option<Arc<dyn Bodies>>>>);
-
-impl BodyBoard {
-    /// Доска, на которой уже что-то висит.
-    #[cfg(test)]
-    pub fn with(bodies: Arc<dyn Bodies>) -> Self {
-        Self(Arc::new(RwLock::new(Some(bodies))))
-    }
-
-    pub fn show(&self, bodies: Option<Arc<dyn Bodies>>) {
-        // Паника соседа доску не портит: на ней либо старые тела, либо новые.
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = bodies;
-    }
-
-    pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
-        self.0
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-/// Документы с одинаковыми клипами одинаковы, где бы их ни считали.
-impl PartialEq for BodyBoard {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl fmt::Debug for BodyBoard {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Тела приходят и уходят, а клип от этого другим не становится: по его описанию узнают закреплённый расчёт.
-        formatter.write_str("BodyBoard")
-    }
 }

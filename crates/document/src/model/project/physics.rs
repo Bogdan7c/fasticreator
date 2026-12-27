@@ -8,12 +8,14 @@ use crate::model::{
     clip_style::ClipStyle,
     ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KeyframeParameter, StyleParameter, TrackRef},
+    knowledge::Knowledge,
+    knowledge::Told,
     mask::MaskVector,
     media::MediaKind,
     motion::{Edge, PosedLook},
     physics::{
-        Bodies, BodyBoard, ForceKind, JointKind, LimpCourse, LinkKind, MatterKind, MeetingRule,
-        Physics, PhysicsKnob, PhysicsRole, Pieces, Ride, Rings, RoleGround, Start, coiled,
+        Bodies, ForceKind, JointKind, LimpCourse, LinkKind, MatterKind, MeetingRule, Physics,
+        PhysicsKnob, PhysicsRole, Pieces, Ride, Rings, RoleGround, Start, coiled,
     },
     settings::FrameSize,
     shape::ShapeBuild,
@@ -30,9 +32,19 @@ pub const PHYSICS_STEPS: i64 = 60;
 const STEP: i64 = TICKS_PER_SECOND / PHYSICS_STEPS;
 
 impl ClipSights {
-    /// Расчёт физики монтажа, в котором клип стоит. `None` — там никто не падает.
+    /// Расчёт физики монтажа, в котором клип стоит: его читает рисование. `None` — там никто не падает.
     pub fn bodies(&self) -> Option<Arc<dyn Bodies>> {
-        self.bodies.as_ref().and_then(BodyBoard::bodies)
+        self.bodies.as_ref()?.stage().cloned()
+    }
+
+    /// Что расчёт говорит о клипе `clip` в момент `at`. `None` — клип не падает или ответа ещё нет.
+    pub(in crate::model) fn ask_bodies<T>(
+        &self,
+        clip: ClipId,
+        at: Time,
+        question: impl FnOnce(&dyn Bodies) -> Told<T>,
+    ) -> Option<T> {
+        self.bodies.as_ref()?.ask((clip, at), question)
     }
 }
 
@@ -252,8 +264,7 @@ impl Clip {
         if self.falls_apart() || self.is_limp() {
             return None;
         }
-        let bodies = sights.bodies()?;
-        bodies.ride_at(self.id(), at)
+        sights.ask_bodies(self.id(), at, |bodies| bodies.ride_at(self.id(), at))
     }
 
     /// Гнётся ли сама картинка клипа: тогда её рисуют по узелкам.
@@ -287,7 +298,7 @@ impl Clip {
         if !has_parts || !self.is_let_go_at(at) {
             return None;
         }
-        sights.bodies()?.rings_at(self.id(), at)
+        sights.ask_bodies(self.id(), at, |bodies| bodies.rings_at(self.id(), at))
     }
 
     /// Чьё тело везёт клип в этот момент: его собственное или того, кому он принадлежит. `None` — никто не везёт:
@@ -386,7 +397,9 @@ impl Clip {
         let mut moments: Vec<i64> = moments.take_while(|at| *at < last).collect();
         moments.push(last);
         let times: Vec<Time> = moments.iter().copied().map(Time::from_ticks).collect();
-        let rides = sights.bodies()?.rides_of(self.id(), &times)?;
+        let rides = sights.ask_bodies(self.id(), released, |bodies| {
+            bodies.rides_of(self.id(), &times)
+        })?;
         let led = times.iter().zip(&rides);
         let looks: Vec<ClipStyle> = led
             .map(|(at, ride)| Self::carried_look(self.led_look_at(*at, sights), ride).style)
@@ -412,26 +425,17 @@ impl Clip {
 
     /// Где в эти моменты были середины частей клипа: по списку мест на часть.
     pub fn fallen_way(&self, moments: &[Time], sights: &ClipSights) -> Vec<Vec<MaskVector>> {
-        let bodies = sights.bodies().filter(|_| self.released_at().is_some());
-        bodies.map_or_else(Vec::new, |bodies| bodies.way_of(self.id(), moments))
+        let first = moments.first().filter(|_| self.released_at().is_some());
+        let way = first.and_then(|first| {
+            sights.ask_bodies(self.id(), *first, |bodies| {
+                bodies.way_of(self.id(), moments)
+            })
+        });
+        way.unwrap_or_default()
     }
 }
 
 impl Project {
-    /// Доска, на которой расчёт показывает, где сейчас тела открытого монтажа.
-    pub const fn body_board(&self) -> &BodyBoard {
-        &self.bodies
-    }
-
-    /// Тот же документ, который смотрит на другую доску.
-    #[must_use]
-    pub fn with_bodies(&self, bodies: BodyBoard) -> Self {
-        Self {
-            bodies,
-            ..self.clone()
-        }
-    }
-
     /// Включает физику с такими ручками или выключает её вместе с ключами.
     pub(crate) fn set_clip_physics(
         &mut self,
@@ -596,6 +600,7 @@ impl Project {
         &mut self,
         clip: ClipId,
         particles: Option<ClipSpec>,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let known: Vec<ClipId> = self
             .hit_particles_of(clip)
@@ -608,7 +613,12 @@ impl Project {
         // Старые исчезнут, только если новым нашлось место.
         let mut changed = self.clone();
         if !known.is_empty() {
-            changed.delete_clips(&known, GapPolicy::Keep, LinkPolicy::PreserveLinks)?;
+            changed.delete_clips(
+                &known,
+                GapPolicy::Keep,
+                LinkPolicy::PreserveLinks,
+                knowledge,
+            )?;
         }
         if let Some(spec) = particles {
             changed.connect_clip(spec)?;

@@ -3,6 +3,7 @@ use super::{
     helper::{Failure, Orders},
     task::{FramesShelf, FramesTask, OpenMontage, WeighTask},
 };
+use crate::model::knowledge::Knowledge;
 use crate::{
     effect_trial::{HelperJudge, permits_now},
     engine::{
@@ -15,7 +16,7 @@ use crate::{
         plan::PlaybackPlan,
         shelves::{Shelves, proxy_shelf, steady_shelf},
         solids::{SolidsWorks, Stock},
-        steady_making::{ReadyPaths, needs_of},
+        steady_making::{ReadyPaths, found, needs_of},
     },
     model::ids::MediaId,
     project_file::unresolved_sources,
@@ -115,11 +116,10 @@ pub(super) fn timeline_of(
     let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
     let (paths, _) = steady_known(&steady_shelf(u64::MAX), &needs);
     let ready = wanted.into_iter().zip(paths);
-    let steadied: ReadyPaths = ready
-        .filter_map(|(order, path)| Some((order, path?)))
-        .collect();
-    project.show_steady_pictures(steadied.pictures());
-    hear_for_motions(&mut project, cancel)
+    let steadied: ReadyPaths = ready.map(|(order, path)| (order, found(path))).collect();
+    let knowledge = Knowledge::default();
+    let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
+    let knowledge = hear_for_motions(&mut project, &knowledge, cancel)
         .map_err(|error| format!("The sound cannot be heard: {error}"))?;
     let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
     let shelves = Shelves {
@@ -135,7 +135,7 @@ pub(super) fn timeline_of(
         permits: permits.clone(),
         purpose: crate::engine::plan::Purpose::Final,
     };
-    let plan = PlaybackPlan::snapshot_with(&project, Some(solids.maker(stock)))
+    let plan = PlaybackPlan::snapshot_with(&project, &knowledge, Some(solids.maker(stock)))
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     // Звука в этих роликах нет.
     let automation = SoundAutomation::default();

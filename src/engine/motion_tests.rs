@@ -1,5 +1,6 @@
 //! Движения клипа глазами движка: вид картинки в каждый миг.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     creative::EffectKind,
     effects::BuiltInEffect,
@@ -54,7 +55,9 @@ fn a_slide_adds_to_the_place_of_the_clip() {
     let project = &mut montage.project;
     let mut style = project.clip(clip).unwrap().style().clone();
     (style.pos_x, style.pos_y) = (300.0, 40.0);
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     project
         .edit_clip_motion(clip, moving(Edge::Out, MovePreset::Slide))
         .unwrap();

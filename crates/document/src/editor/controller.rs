@@ -11,12 +11,12 @@
 //! - контрольная точка [`SavePoint`] говорит, отличается ли документ от сохранённого.
 
 // Импортируем системное время: время сохранения приходит от успешной записи файла.
+use crate::model::knowledge::{Knowledge, KnownProject};
 use std::time::SystemTime;
 
 use property::Id;
 
 // Импортируем типы документа, которые нужны применению команд.
-use crate::model::ear::HeardSounds;
 use crate::model::ids::ClipId;
 use crate::model::project::Delivery;
 use crate::model::project::{
@@ -24,7 +24,6 @@ use crate::model::project::{
     InsertedMedia, MaskEdit, Material, Project, SequenceId, TableOutcome, TitleBehind,
     TrackCleanup, TrackingOutcome, Viewpoint,
 };
-use crate::model::steadiness::SteadyPictures;
 
 // Импортируем типизированные команды монтажа.
 use super::command::EditorCommand;
@@ -62,8 +61,11 @@ pub struct EditorController {
     typing: bool,
     // Контрольная точка сохранения: с ней сравнивается документ для признака dirty.
     savepoint: SavePoint,
-    /// Всё, что услышано в файлах проекта.
-    sounds: HeardSounds,
+    /// Посчитанное о документе. Лежит рядом с ним, а не внутри: ни правкой, ни поводом сохраниться не становится.
+    ///
+    /// Контроллер правит то, что видит человек, поэтому берёт ответы как [`Basis::AsShown`](super::Basis::AsShown):
+    /// пока расчёт не дошёл до этого кадра, годится прошлый ответ. Остальным клиентам прошлый не годится.
+    knowledge: Knowledge,
 }
 
 // Реализация владельца документа.
@@ -90,7 +92,7 @@ impl EditorController {
             // Жеста на старте нет.
             gesture: None,
             typing: false,
-            sounds: HeardSounds::default(),
+            knowledge: Knowledge::default(),
         };
         controller.settle();
         controller
@@ -104,25 +106,31 @@ impl EditorController {
         self.seen.as_ref().unwrap_or(&self.document)
     }
 
-    /// Отдаёт документу готовые пути камеры. Ни правкой, ни поводом сохраниться это не становится:
-    /// в файле их нет.
-    pub fn show_steady_pictures(&mut self, pictures: SteadyPictures) {
-        self.document.show_steady_pictures(pictures);
-        self.seen = self.document.seen();
+    /// Что сейчас посчитано о документе: с этим набором его и читают.
+    pub const fn knowledge(&self) -> &Knowledge {
+        &self.knowledge
     }
 
-    /// Отдаёт документу услышанное в файлах: под него движутся клипы. Правкой это не становится, но
-    /// картинка от него меняется.
-    pub fn hear(&mut self, sounds: HeardSounds) {
-        self.sounds = sounds;
-        self.settle();
+    /// Документ вместе с посчитанным о нём: так его показывают.
+    pub fn known(&self) -> KnownProject<'_> {
+        KnownProject::new(self.document(), &self.knowledge)
+    }
+
+    /// Принимает новые ответы служб. Документ, его версия, история и признак сохранности остаются прежними, а картинка
+    /// от ответов меняется.
+    pub fn learn(&mut self, knowledge: Knowledge) {
+        let is_same_sound = self.knowledge.heard() == knowledge.heard();
+        self.knowledge = knowledge;
+        if !is_same_sound {
+            self.settle();
+        }
     }
 
     /// Доводит документ до порядка после любой его перемены: снимок истории и основа жеста помнят
     /// только то, что было услышано к их времени.
     fn settle(&mut self) {
-        self.document.hear(self.sounds.clone());
-        self.seen = self.document.seen();
+        self.document.tie_together(&self.knowledge);
+        self.seen = self.document.seen(&self.knowledge);
     }
 
     // Отдаём текущую ревизию документа: по ней медиасервис проверяет актуальность ответов (шаг 05).
@@ -143,11 +151,16 @@ impl EditorController {
         // Применяем команду к единственному документу владельца.
         let change = match &mut self.gesture {
             Some(gesture) if gesture.base().is_some() => {
-                let change = Self::apply_under_preview(&mut self.document, gesture, command)?;
-                self.base_seen = gesture.base().and_then(Project::seen);
+                let change = Self::apply_under_preview(
+                    &mut self.document,
+                    gesture,
+                    command,
+                    &self.knowledge,
+                )?;
+                self.base_seen = gesture.base().and_then(|base| base.seen(&self.knowledge));
                 change
             }
-            _ => apply_one(&mut self.document, command)?,
+            _ => apply_one(&mut self.document, command, &self.knowledge)?,
         };
         if let (Some(gesture), Some(step)) = (&mut self.gesture, step)
             && !change.is_unchanged()
@@ -174,7 +187,7 @@ impl EditorController {
         let before_command = std::mem::replace(&mut self.document, self.history.current().clone());
         self.keep_open(place);
         self.settle();
-        let applied = apply_one(&mut self.document, command);
+        let applied = apply_one(&mut self.document, command, &self.knowledge);
         let change = match applied {
             Ok(change) if !change.is_unchanged() => change,
             // Документа правка не коснулась: жест продолжается, будто её не было.
@@ -189,10 +202,10 @@ impl EditorController {
         self.typing = false;
         let outcome = self.finish(change);
         self.document = gesture.replay_on(&self.document, |document, command| {
-            apply_one(document, command).ok()
+            apply_one(document, command, &self.knowledge).ok()
         });
         self.settle();
-        self.base_seen = gesture.base().and_then(Project::seen);
+        self.base_seen = gesture.base().and_then(|base| base.seen(&self.knowledge));
         if !hand_moved {
             gesture.restart_at(self.revision);
         }
@@ -223,7 +236,7 @@ impl EditorController {
         if self.revision != since || self.gesture.is_some() {
             return self.apply(command);
         }
-        let change = apply_one(&mut self.document, command)?;
+        let change = apply_one(&mut self.document, command, &self.knowledge)?;
         if change.is_unchanged() {
             return Ok(CommandOutcome::new(self.revision, change));
         }
@@ -241,15 +254,16 @@ impl EditorController {
         document: &mut Project,
         gesture: &mut OpenGesture,
         command: EditorCommand,
+        knowledge: &Knowledge,
     ) -> Result<DocumentChange, CommandError> {
         let shown = gesture.shown_command().cloned();
         let Some(base) = gesture.base_mut() else {
-            return apply_one(document, command);
+            return apply_one(document, command, knowledge);
         };
-        let change = apply_one(base, command)?;
+        let change = apply_one(base, command, knowledge)?;
         *document = base.clone();
         if let Some(shown) = shown {
-            match apply_one(document, shown.clone()) {
+            match apply_one(document, shown.clone(), knowledge) {
                 Ok(change) => gesture.show(shown, change),
                 // Правка убрала то, что тянет рука: показывать больше нечего.
                 Err(_) => gesture.show_nothing(),
@@ -269,7 +283,7 @@ impl EditorController {
             self.base_seen.clone_from(&self.seen);
         }
         let mut shown = gesture.base_or_remember(&self.document).clone();
-        let change = apply_one(&mut shown, command.clone())?;
+        let change = apply_one(&mut shown, command.clone(), &self.knowledge)?;
         gesture.show(command, change.clone());
         if !self.replace_shown(shown) {
             return Ok(CommandOutcome::new(
@@ -328,7 +342,8 @@ impl EditorController {
             // Дорожки не исчезают под рукой: уборка ждёт конца жеста.
             gesture.note(&change);
         } else {
-            self.document.keep_centered(self.history.current());
+            self.document
+                .keep_centered(self.history.current(), &self.knowledge);
             self.document.remove_emptied_tracks(self.history.current());
             // Без жеста каждое изменение — своя запись истории, и только буквы складываются.
             let continues = self.typing && change.is_typing();
@@ -375,7 +390,9 @@ impl EditorController {
             return GestureOutcome::NothingChanged;
         }
         // Собираем описание всего жеста: промежуточные значения в историю не попадают.
-        let centers = self.document.keep_centered(self.history.current());
+        let centers = self
+            .document
+            .keep_centered(self.history.current(), &self.knowledge);
         let cleanup = self.document.remove_emptied_tracks(self.history.current());
         if cleanup == TrackCleanup::Removed || centers == EditOutcome::Changed {
             self.revision = self.revision.advanced();
@@ -459,7 +476,7 @@ impl EditorController {
             return Ok(());
         }
         self.document.enter_sequence(sequence)?;
-        self.seen = self.document.seen();
+        self.seen = self.document.seen(&self.knowledge);
         self.revision = self.revision.advanced();
         Ok(())
     }
@@ -469,7 +486,7 @@ impl EditorController {
         let before = self.document.viewpoint();
         self.document.wear_look(look);
         if self.document.viewpoint() != before {
-            self.seen = self.document.seen();
+            self.seen = self.document.seen(&self.knowledge);
             self.revision = self.revision.advanced();
         }
     }
@@ -479,7 +496,7 @@ impl EditorController {
         let before = self.document.viewpoint();
         self.document.wear_format(format);
         if self.document.viewpoint() != before {
-            self.seen = self.document.seen();
+            self.seen = self.document.seen(&self.knowledge);
             self.revision = self.revision.advanced();
         }
     }
@@ -609,8 +626,9 @@ impl EditorController {
         };
         // Новый документ становится живым.
         self.document = document;
-        // Номера материалов в другом проекте свои: прежний звук к нему не относится.
-        self.hear(HeardSounds::default());
+        // Номера материалов в другом проекте свои: прежние ответы к нему не относятся.
+        self.knowledge = self.knowledge.for_another_project();
+        self.settle();
         // Ревизия растёт, а не начинается сначала: превью не примет снимок старого проекта за новый.
         self.revision = self.revision.advanced();
         // Возвращаем ревизию, на которой стоит открытый документ.
@@ -673,18 +691,14 @@ fn staged(
     Ok(change)
 }
 
-/// Правит отдельный документ, у которого нет истории: так просмотр показывает ещё не сделанное.
-pub fn apply_to(document: &mut Project, command: EditorCommand) -> Result<(), CommandError> {
-    apply_one(document, command).map(drop)
-}
-
 /// Выполняет команду; отказ и пустая правка не оставляют следа даже в счётчике номеров.
 ///
 /// Команда берёт номера раньше, чем узнаёт об отказе. Без возврата живой документ отличался бы
 /// от записанного в истории, хотя на вид они одинаковы.
-fn apply_one(
+pub(super) fn apply_one(
     document: &mut Project,
     command: EditorCommand,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     let checkpoint = document.id_checkpoint();
     let before = document.clone();
@@ -699,25 +713,26 @@ fn apply_one(
                 ..
             },
         )
-        | EditorCommand::Frames(_) => run_command(document, command),
+        | EditorCommand::Frames(_) => run_command(document, command, knowledge),
         // Таблица одна на все виды и форматы, поэтому диаграммы обновляются в основе.
         EditorCommand::EditTable(_)
         | EditorCommand::Compound(
             super::CompoundEdit::AddChart { .. } | super::CompoundEdit::EditChart { .. },
         ) => document.edit_base(
-            |document| run_command(document, command.clone()),
+            |document| run_command(document, command.clone(), knowledge),
             |change| !change.is_unchanged(),
         ),
         // Содержимое составных клипов живёт в основном кадре: собирают и разбирают их тоже в нём.
         EditorCommand::Compound(
             super::CompoundEdit::Fold { .. } | super::CompoundEdit::BreakApart { .. },
         ) => document.edit_seen(
-            |document| run_command(document, command.clone()),
+            |document| run_command(document, command.clone(), knowledge),
             |change| !change.is_unchanged(),
         ),
         command => document.edit_shown(
-            |document| run_command(document, command.clone()),
+            |document| run_command(document, command.clone(), knowledge),
             |change| !change.is_unchanged(),
+            knowledge,
         ),
     };
     if matches!(&result, Ok(change) if !change.is_unchanged()) {
@@ -747,11 +762,12 @@ fn run_command(
     document: &mut Project,
     // Команда монтажа.
     command: EditorCommand,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     // Разбираем команду по видам: каждая описывает одно намерение.
     match command {
         // Группу применяем на копии документа: части не должны расходиться.
-        EditorCommand::Group(parts) => apply_parts(document, parts),
+        EditorCommand::Group(parts) => apply_parts(document, parts, knowledge),
         EditorCommand::Frames(edit) => edit_formats(document, edit),
         EditorCommand::ConnectClip { spec } => document
             .connect_clip(spec)
@@ -766,8 +782,8 @@ fn run_command(
                 .insert_effect_layer(effect, range, place)
                 .map(media_placed)
         }),
-        EditorCommand::Compound(edit) => super::compounds::run(document, edit),
-        EditorCommand::Family(edit) => super::family::run(document, edit),
+        EditorCommand::Compound(edit) => super::compounds::run(document, edit, knowledge),
+        EditorCommand::Family(edit) => super::family::run(document, edit, knowledge),
         EditorCommand::PlaceSource {
             material,
             edit,
@@ -779,7 +795,7 @@ fn run_command(
                 Material::Compound(_) => false,
             };
             document
-                .place_material(material, edit, at, links)
+                .place_material(material, edit, at, links, knowledge)
                 .map(|inserted| first_media_placed(inserted, matched))
         }),
         EditorCommand::InsertMedia { spec, place } => staged(document, |document| {
@@ -816,7 +832,7 @@ fn run_command(
             .map_err(CommandError::Media),
         EditorCommand::DeleteClips { clips, gap, links } => staged(document, |document| {
             document
-                .delete_clips(&clips, gap, links)
+                .delete_clips(&clips, gap, links, knowledge)
                 .map(|clips| DocumentChange::ClipsDeleted { clips })
         }),
         EditorCommand::SplitClips { clips, at, links } => staged(document, |document| {
@@ -865,17 +881,17 @@ fn run_command(
             spared,
         } => staged(document, |document| {
             document
-                .remove_ranges(&ranges, gap, &spared)
+                .remove_ranges(&ranges, gap, &spared, knowledge)
                 .map(|clips| DocumentChange::ClipsDeleted { clips })
         }),
         EditorCommand::FixSpeech { media, fix, heard } => staged(document, |document| {
             document
-                .fix_speech(media, fix, heard)
+                .fix_speech(media, fix, heard, knowledge)
                 .map(|outcome| edited(outcome, DocumentChange::SpeechFixed))
         }),
         EditorCommand::RestoreCuts { places, spared } => staged(document, |document| {
             document
-                .restore_cuts(places, &spared)
+                .restore_cuts(places, &spared, knowledge)
                 .map(|outcome| edited(outcome, DocumentChange::ClipsRearranged))
         }),
         EditorCommand::FineTrim { trim, by } => staged(document, |document| {
@@ -897,7 +913,7 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipFadesChanged))
             .map_err(CommandError::Clip),
         EditorCommand::EditClipMotion { clip, edit } => document
-            .edit_clip_motion(clip, edit)
+            .edit_clip_motion(clip, edit, knowledge)
             .map(|outcome| edited(outcome, DocumentChange::ClipMotionsChanged))
             .map_err(CommandError::Clip),
         EditorCommand::SetClipEnds { clip, ends } => document
@@ -971,7 +987,7 @@ fn run_command(
                 .map_err(CommandError::Clip)
         }
         EditorCommand::ClearSpot { spot, keep, links } => staged(document, |document| {
-            document.clear_spot(spot, &keep, links)?;
+            document.clear_spot(spot, &keep, links, knowledge)?;
             Ok(DocumentChange::SpotCleared)
         }),
         // Обрезка края: описание называет клип и сдвинутый край.
@@ -981,7 +997,7 @@ fn run_command(
             .map_err(CommandError::Clip),
         // Правка свойств клипа: стиль приходит готовым значением.
         EditorCommand::SetClipStyle { clip, style } => document
-            .set_clip_style(clip, style)
+            .set_clip_style(clip, style, knowledge)
             .map(|outcome| edited(outcome, DocumentChange::ClipStyleChanged { clip }))
             .map_err(CommandError::Clip),
         // Ключ добавляется или обновляется в точной clip-local позиции.
@@ -1016,7 +1032,7 @@ fn run_command(
             pivot,
             seen_at,
         } => document
-            .set_clip_pivot(clip, pivot, seen_at)
+            .set_clip_pivot(clip, pivot, seen_at, knowledge)
             .map(|outcome| edited(outcome, DocumentChange::ClipStyleChanged { clip }))
             .map_err(CommandError::Clip),
         EditorCommand::HoldClipInPlace { clip, by } => document
@@ -1110,12 +1126,12 @@ fn run_command(
             .map_err(CommandError::Clip),
         EditorCommand::PlaceCaptions { captions, dress } => staged(document, |document| {
             document
-                .place_captions(captions, &dress)
+                .place_captions(captions, &dress, knowledge)
                 .map(|outcome| edited(outcome, DocumentChange::CaptionsPlaced))
         }),
         EditorCommand::EditCaptions { edits } => staged(document, |document| {
             document
-                .edit_captions(&edits)
+                .edit_captions(&edits, knowledge)
                 .map(|outcome| edited(outcome, DocumentChange::CaptionsRestyled))
         }),
         EditorCommand::EditClipText { clip, edit } => {
@@ -1125,7 +1141,7 @@ fn run_command(
                 DocumentChange::ClipTextStyleChanged { clip }
             };
             document
-                .edit_clip_text(clip, edit)
+                .edit_clip_text(clip, edit, knowledge)
                 .map(|outcome| edited(outcome, change))
                 .map_err(CommandError::Clip)
         }
@@ -1138,8 +1154,12 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipShapeChanged { clip }))
             .map_err(CommandError::Clip),
         EditorCommand::EditPins { clip, edit } => super::pin_edit::run(document, clip, edit),
-        EditorCommand::EditCopies { clip, edit } => super::copies_edit::run(document, clip, edit),
-        EditorCommand::EditPhysics { clip, edit } => super::physics_edit::run(document, clip, edit),
+        EditorCommand::EditCopies { clip, edit } => {
+            super::copies_edit::run(document, clip, edit, knowledge)
+        }
+        EditorCommand::EditPhysics { clip, edit } => {
+            super::physics_edit::run(document, clip, edit, knowledge)
+        }
         EditorCommand::EditParticles { clip, edit } => {
             super::particles_edit::run(document, clip, edit)
         }
@@ -1204,7 +1224,8 @@ fn run_command(
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
         EditorCommand::PutTitleBehind { clip, mask, text } => staged(document, |document| {
-            let TitleBehind { title, object } = document.put_title_behind(clip, mask, &text)?;
+            let TitleBehind { title, object } =
+                document.put_title_behind(clip, mask, &text, knowledge)?;
             // Титр последним: выделение останется на нём.
             let placed = object.into_iter().chain([title]);
             let changes = placed.flat_map(|(track, clip)| {
@@ -1215,20 +1236,24 @@ fn run_command(
             });
             Ok(DocumentChange::Group(changes.collect()))
         }),
-        EditorCommand::EditClipMask { clip, edit } => edit_mask(document, clip, edit),
+        EditorCommand::EditClipMask { clip, edit } => edit_mask(document, clip, edit, knowledge),
         EditorCommand::EditTracking(edit) => staged(document, |document| {
-            document.edit_tracking(edit).map(|outcome| match outcome {
-                TrackingOutcome::Added(object) => DocumentChange::ObjectTracked { object },
-                TrackingOutcome::Edited(outcome) => {
-                    edited(outcome, DocumentChange::TrackingChanged)
-                }
-            })
+            document
+                .edit_tracking(edit, knowledge)
+                .map(|outcome| match outcome {
+                    TrackingOutcome::Added(object) => DocumentChange::ObjectTracked { object },
+                    TrackingOutcome::Edited(outcome) => {
+                        edited(outcome, DocumentChange::TrackingChanged)
+                    }
+                })
         }),
         EditorCommand::EditTable(edit) => staged(document, |document| {
-            document.edit_table(edit).map(|outcome| match outcome {
-                TableOutcome::Added(table) => DocumentChange::TableAdded { table },
-                TableOutcome::Edited(outcome) => edited(outcome, DocumentChange::TableChanged),
-            })
+            document
+                .edit_table(edit, knowledge)
+                .map(|outcome| match outcome {
+                    TableOutcome::Added(table) => DocumentChange::TableAdded { table },
+                    TableOutcome::Edited(outcome) => edited(outcome, DocumentChange::TableChanged),
+                })
         }),
         EditorCommand::MoveClipEffect {
             clip,
@@ -1369,6 +1394,7 @@ fn apply_parts(
     document: &mut Project,
     // Части группы в порядке применения.
     parts: Vec<EditorCommand>,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     // Копия документа отделяет попытку группы от настоящего документа.
     // Копия делается на явную групповую команду, а не на каждый кадр отрисовки.
@@ -1384,7 +1410,7 @@ fn apply_parts(
     // Применяем части по порядку к копии документа.
     for (part, command) in parts.into_iter().enumerate() {
         // Разбираем результат части, называя её номер при отказе.
-        match apply_one(&mut staged, command) {
+        match apply_one(&mut staged, command, knowledge) {
             // Часть применилась: запоминаем её изменение.
             Ok(change) => changes.push(change),
             // Отказ любой части отменяет группу целиком: копия просто выбрасывается.
@@ -1414,13 +1440,14 @@ fn edit_mask(
     document: &mut Project,
     clip: ClipId,
     edit: MaskEdit,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     let added_to = match edit {
         MaskEdit::Add { owner, .. } => Some(owner),
         _ => None,
     };
     let outcome = document
-        .edit_clip_mask(clip, edit)
+        .edit_clip_mask(clip, edit, knowledge)
         .map_err(CommandError::Clip)?;
     // Новая маска встаёт в конец списка своего владельца.
     let added = added_to

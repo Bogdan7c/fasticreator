@@ -263,8 +263,11 @@ impl RealPlayback {
             project,
         };
         playback.bridge.sync(
-            &playback.project,
-            DocumentRevision::INITIAL,
+            Known {
+                project: &playback.project,
+                revision: DocumentRevision::INITIAL,
+                knowledge: &Knowledge::default(),
+            },
             &[],
             Shown::default(),
             &mut SoundKeeper::default(),

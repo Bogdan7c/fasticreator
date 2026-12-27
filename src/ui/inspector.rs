@@ -83,6 +83,7 @@ pub use masks::MaskRequest;
 pub(super) use open_correction::{OpenCorrection, with_open_correction};
 pub use titles::{FontTarget, TitleRequest};
 
+use crate::model::knowledge::KnownProject;
 use egui::Ui;
 
 use crate::model::copies::ZoneNumber;
@@ -243,7 +244,7 @@ pub fn show(
     ui: &mut Ui,
     state: &UiState,
     config: &AppConfig,
-    project: &Project,
+    project: &KnownProject<'_>,
     before_drag: &Project,
 ) -> InspectorOutcome {
     // Read-only view пересобирается на каждый кадр из ID, поэтому не держит stale ссылки.
@@ -251,7 +252,7 @@ pub fn show(
     let at = project.shown_time(state.player.playhead());
     let links = LinkPolicy::of(state.timeline.linked_tracks);
     let selection =
-        selection_view::InspectorSelection::from_project(project, state.selection(), at)
+        selection_view::InspectorSelection::from_project(*project, state.selection(), at)
             .with_path_tools(state.canvas.new_point_bend, state.canvas.pivot_subject())
             .with_document_before_drag(before_drag)
             .with_policies(GapPolicy::of_magnet(state.timeline.main_magnet), links)

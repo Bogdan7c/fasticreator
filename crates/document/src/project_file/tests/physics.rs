@@ -1,4 +1,5 @@
 //! Физика в файле: роли, ручки, ключи, названные соседи, звук удара и падение, которое уже лежит на ключах.
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         ids::ClipId,
@@ -55,7 +56,9 @@ fn physics_comes_back_as_it_was() {
     let sparks = ParticlePreset::find(Id::new("sparks").unwrap()).unwrap();
     let sparks = sparks.at_hits_of(body, project.settings().frame_size());
     let sparks = ClipSpec::simulation("Sparks", sparks, range);
-    project.release_at_hits(body, Some(sparks)).unwrap();
+    project
+        .release_at_hits(body, Some(sparks), &Knowledge::default())
+        .unwrap();
     // Падение второго уже на ключах.
     let baked = put(&mut project, star(PhysicsRole::Solid));
     project
@@ -80,7 +83,9 @@ fn ties_come_back_with_what_they_hold() {
         let tie = put(&mut project, of(ShapeKind::Line, PhysicsRole::Link(link)));
         for (end, held) in [(LineEnd::Start, flag), (LineEnd::Finish, load)] {
             let held = Some((held, MaskVector::new(12.5, -7.0)));
-            project.set_grip(tie, end, held, Time::ZERO).unwrap();
+            project
+                .set_grip(tie, end, held, Time::ZERO, &Knowledge::default())
+                .unwrap();
         }
         let values = [
             (PhysicsKnob::Strands.id(), 6.0.into()),
@@ -91,7 +96,9 @@ fn ties_come_back_with_what_they_hold() {
     for joint in [JointKind::Hinge, JointKind::Motor] {
         let joint = put(&mut project, ClipSpec::joint(joint, range));
         let held = [Some(load), Some(flag)];
-        project.fasten_joint(joint, held, Time::ZERO).unwrap();
+        project
+            .fasten_joint(joint, held, Time::ZERO, &Knowledge::default())
+            .unwrap();
     }
     let restored = decode(&encode(&project).unwrap()).unwrap();
     assert_eq!(restored, project);

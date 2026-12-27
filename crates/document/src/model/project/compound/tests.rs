@@ -5,6 +5,7 @@ use crate::model::creative::EffectKind;
 use crate::model::effects::BuiltInEffect;
 use crate::model::ids::ClipId;
 use crate::model::ids::MediaId;
+use crate::model::knowledge::Knowledge;
 use crate::model::media::MediaSourceSpec;
 use crate::model::project::{
     ClipEdge, ClipSpec, EditOutcome, GapPolicy, LinkPolicy, Material, MediaPlace, MotionEdit,
@@ -48,6 +49,7 @@ fn row_of_clips(count: usize) -> (Project, Vec<ClipId>) {
                     SourceEdit::Append,
                     Time::ZERO,
                     LINKED,
+                    &Knowledge::default(),
                 )
                 .unwrap()
                 .main
@@ -71,7 +73,9 @@ fn span(project: &Project, clip: ClipId) -> (f64, f64) {
 }
 
 fn fold(project: &mut Project, clips: &[ClipId]) -> (SequenceId, Vec<ClipId>) {
-    let folded = project.fold_into_compound(clips, LINKED).unwrap();
+    let folded = project
+        .fold_into_compound(clips, LINKED, &Knowledge::default())
+        .unwrap();
     (SequenceId::Compound(folded.compound), folded.clips)
 }
 
@@ -154,7 +158,12 @@ fn whole_copies_follow_the_length_and_push_their_neighbours() {
     let (inside, folded) = fold(&mut project, &clips[..2]);
     project.enter_sequence(inside).unwrap();
     project
-        .delete_clips(&clips[..1], GapPolicy::CloseOnMainTrack, LINKED)
+        .delete_clips(
+            &clips[..1],
+            GapPolicy::CloseOnMainTrack,
+            LINKED,
+            &Knowledge::default(),
+        )
         .unwrap();
     project.follow_compounds();
     project.enter_sequence(SequenceId::Root).unwrap();
@@ -176,7 +185,12 @@ fn trimmed_copy_keeps_its_length() {
     }
     project.enter_sequence(inside).unwrap();
     project
-        .delete_clips(&clips[..1], GapPolicy::CloseOnMainTrack, LINKED)
+        .delete_clips(
+            &clips[..1],
+            GapPolicy::CloseOnMainTrack,
+            LINKED,
+            &Knowledge::default(),
+        )
         .unwrap();
     project.follow_compounds();
     project.enter_sequence(SequenceId::Root).unwrap();
@@ -200,6 +214,7 @@ fn length_climbs_through_nested_compounds_even_when_a_track_is_locked() {
             SourceEdit::Append,
             Time::ZERO,
             LINKED,
+            &Knowledge::default(),
         )
         .unwrap();
     project.follow_compounds();
@@ -218,7 +233,12 @@ fn emptied_compound_remembers_its_length() {
     let (inside, folded) = fold(&mut project, &clips);
     project.enter_sequence(inside).unwrap();
     project
-        .delete_clips(&clips, GapPolicy::CloseOnMainTrack, LINKED)
+        .delete_clips(
+            &clips,
+            GapPolicy::CloseOnMainTrack,
+            LINKED,
+            &Knowledge::default(),
+        )
         .unwrap();
     project.follow_compounds();
     project.enter_sequence(SequenceId::Root).unwrap();
@@ -246,6 +266,7 @@ fn sound_added_inside_is_heard_outside() {
             SourceEdit::Append,
             Time::ZERO,
             LINKED,
+            &Knowledge::default(),
         )
         .unwrap();
     project.follow_compounds();
@@ -308,7 +329,9 @@ fn breaking_apart_returns_clips_to_their_places() {
     let (mut project, clips) = row_of_clips(3);
     let titled = title(&mut project, 5.0, 7.0);
     let (_, folded) = fold(&mut project, &[clips[0], clips[1], titled]);
-    let unfolded = project.unfold_compounds(&folded[..1], LINKED).unwrap();
+    let unfolded = project
+        .unfold_compounds(&folded[..1], LINKED, &Knowledge::default())
+        .unwrap();
     assert_eq!(unfolded.lost, []);
     let placed = |stream, text: bool| {
         let clips = unfolded.clips.iter().map(|id| project.clip(*id).unwrap());
@@ -347,7 +370,9 @@ fn breaking_apart_shows_only_the_visible_part_and_names_what_is_lost() {
     }
     let tint = EffectKind::from(BuiltInEffect::Tint);
     project.add_clip_effect(folded[0], tint).unwrap();
-    let unfolded = project.unfold_compounds(&folded, LINKED).unwrap();
+    let unfolded = project
+        .unfold_compounds(&folded, LINKED, &Knowledge::default())
+        .unwrap();
     assert_eq!(unfolded.lost, [LostOnUnfold::Effects]);
     let main = project.track(project.main_track().unwrap()).unwrap();
     let spans: Vec<_> = main
@@ -375,11 +400,11 @@ fn retimed_compound_is_not_broken_apart() {
         .unwrap();
     assert_eq!(span(&project, folded[0]), (0.0, 2.0));
     assert_eq!(
-        project.unfold_compounds(&folded, LINKED),
+        project.unfold_compounds(&folded, LINKED, &Knowledge::default()),
         Err(ClipOpError::CompoundRetimed)
     );
     assert_eq!(
-        project.unfold_compounds(&[], LINKED),
+        project.unfold_compounds(&[], LINKED, &Knowledge::default()),
         Err(ClipOpError::CompoundExpected)
     );
 }
@@ -410,7 +435,9 @@ fn transitions_go_inside_or_pass_to_the_compound_and_back() {
         project.montage(inside).unwrap().transitions()[0].id(),
         inner
     );
-    project.unfold_compounds(&folded, LINKED).unwrap();
+    project
+        .unfold_compounds(&folded, LINKED, &Knowledge::default())
+        .unwrap();
     assert_eq!(project.transitions().len(), 2);
     assert!(
         project
@@ -438,16 +465,18 @@ fn clip_edges_go_inside_with_their_clip_and_a_lost_one_is_named() {
         clip.motions().join_at(edge, clip.duration()).is_some()
     };
     project
-        .edit_clip_motion(clips[0], dissolve(Edge::In))
+        .edit_clip_motion(clips[0], dissolve(Edge::In), &Knowledge::default())
         .unwrap();
     let (inside, folded) = fold(&mut project, &clips);
     assert!(!has(&project, folded[0], Edge::In));
     assert!(has(&project.opened_at(inside).unwrap(), clips[0], Edge::In));
 
     project
-        .edit_clip_motion(folded[0], dissolve(Edge::Out))
+        .edit_clip_motion(folded[0], dissolve(Edge::Out), &Knowledge::default())
         .unwrap();
-    let unfolded = project.unfold_compounds(&folded, LINKED).unwrap();
+    let unfolded = project
+        .unfold_compounds(&folded, LINKED, &Knowledge::default())
+        .unwrap();
     assert_eq!(unfolded.lost, [LostOnUnfold::Animation]);
     assert!(has(&project, unfolded.clips[0], Edge::In));
 }
@@ -481,11 +510,18 @@ fn overlapping_overlays_get_an_empty_main_track_inside() {
 #[test]
 fn unused_compound_leaves_the_project_and_a_used_one_stays() {
     let (mut project, clips) = row_of_clips(1);
-    let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+    let folded = project
+        .fold_into_compound(&clips, LINKED, &Knowledge::default())
+        .unwrap();
     let id = folded.compound;
     assert_eq!(project.remove_compound(id), Err(CompoundOpError::InUse));
     project
-        .delete_clips(&folded.clips, GapPolicy::Keep, LINKED)
+        .delete_clips(
+            &folded.clips,
+            GapPolicy::Keep,
+            LINKED,
+            &Knowledge::default(),
+        )
         .unwrap();
     project.enter_sequence(SequenceId::Compound(id)).unwrap();
     assert_eq!(project.remove_compound(id), Err(CompoundOpError::IsOpen));
@@ -529,7 +565,7 @@ fn effect_layer_alone_does_not_become_a_compound() {
         .insert_effect_layer(tint, range(0.0, 2.0), place)
         .unwrap();
     assert_eq!(
-        project.fold_into_compound(&[layer.main.clip], LINKED),
+        project.fold_into_compound(&[layer.main.clip], LINKED, &Knowledge::default()),
         Err(ClipOpError::NothingBeneathLayer)
     );
 }
@@ -563,7 +599,9 @@ fn folding_keeps_the_order_of_layers_or_says_it_could_not() {
         let low = picture_track(&mut project, "low", (0.0, 4.0));
         let between = picture_track(&mut project, "between", middle);
         let high = picture_track(&mut project, "high", (4.0, 8.0));
-        let folded = project.fold_into_compound(&[low, high], LINKED).unwrap();
+        let folded = project
+            .fold_into_compound(&[low, high], LINKED, &Knowledge::default())
+            .unwrap();
         assert_eq!(folded.picture, picture, "{middle:?}");
         let is_above = row_of(&project, folded.clips[0]) < row_of(&project, between);
         assert_eq!(is_above, above, "{middle:?}");
@@ -581,9 +619,13 @@ fn folding_a_layer_away_from_what_it_changed_is_reported() {
     let layer = layer.main.clip;
     let mut whole = project.clone();
     let all = [clips[0], clips[1], layer];
-    let folded = whole.fold_into_compound(&all, LINKED).unwrap();
+    let folded = whole
+        .fold_into_compound(&all, LINKED, &Knowledge::default())
+        .unwrap();
     assert_eq!(folded.picture, FoldedPicture::Same);
-    let folded = project.fold_into_compound(&all[1..], LINKED).unwrap();
+    let folded = project
+        .fold_into_compound(&all[1..], LINKED, &Knowledge::default())
+        .unwrap();
     assert_eq!(folded.picture, FoldedPicture::Changed);
 }
 
@@ -600,12 +642,13 @@ fn copies_broken_apart_together_stay_separate() {
             SourceEdit::Append,
             Time::ZERO,
             LINKED,
+            &Knowledge::default(),
         )
         .unwrap()
         .main
         .clip;
     let unfolded = project
-        .unfold_compounds(&[folded[0], second], LINKED)
+        .unfold_compounds(&[folded[0], second], LINKED, &Knowledge::default())
         .unwrap();
     assert_eq!(unfolded.clips.len(), 4);
     for clip in unfolded.clips {
@@ -679,7 +722,9 @@ fn track_volume_moves_inside_and_comes_back() {
     for state in [TrackState::Volume(quiet), TrackState::Solo(true)] {
         project.set_track_state(track, state).unwrap();
     }
-    let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+    let folded = project
+        .fold_into_compound(&clips, LINKED, &Knowledge::default())
+        .unwrap();
     let inside = project
         .montage(SequenceId::Compound(folded.compound))
         .unwrap();
@@ -699,7 +744,9 @@ fn track_volume_moves_inside_and_comes_back() {
     };
     assert_eq!(holder(&project, folded.clips[1]), (outer, false));
 
-    let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+    let unfolded = project
+        .unfold_compounds(&folded.clips, LINKED, &Knowledge::default())
+        .unwrap();
     let sound = unfolded
         .clips
         .iter()
@@ -733,7 +780,9 @@ fn track_effects_and_role_survive_folding_and_breaking_apart() {
             .unwrap()
             .clone()
     };
-    let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+    let folded = project
+        .fold_into_compound(&clips, LINKED, &Knowledge::default())
+        .unwrap();
     let inside = project
         .montage(SequenceId::Compound(folded.compound))
         .unwrap();
@@ -744,7 +793,9 @@ fn track_effects_and_role_survive_folding_and_breaking_apart() {
     assert_eq!(kinds(inner), std::slice::from_ref(&kind));
     assert_eq!(kinds(&holder(&project, folded.clips[1])), []);
 
-    let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+    let unfolded = project
+        .unfold_compounds(&folded.clips, LINKED, &Knowledge::default())
+        .unwrap();
     let mut clips = unfolded.clips.iter();
     let sound = clips.find(|clip| project.clip(**clip).unwrap().stream() == MediaKind::Audio);
     let back = holder(&project, *sound.unwrap());
@@ -756,7 +807,9 @@ fn track_effects_and_role_survive_folding_and_breaking_apart() {
 #[test]
 fn a_layer_beside_soloed_clips_stays_after_unfolding() {
     let (mut project, clips) = row_of_clips(1);
-    let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+    let folded = project
+        .fold_into_compound(&clips, LINKED, &Knowledge::default())
+        .unwrap();
     project
         .enter_sequence(SequenceId::Compound(folded.compound))
         .unwrap();
@@ -775,7 +828,9 @@ fn a_layer_beside_soloed_clips_stays_after_unfolding() {
         .unwrap();
     project.enter_sequence(SequenceId::Root).unwrap();
 
-    let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+    let unfolded = project
+        .unfold_compounds(&folded.clips, LINKED, &Knowledge::default())
+        .unwrap();
     for clip in unfolded.clips {
         let track = project
             .tracks()
@@ -797,12 +852,16 @@ fn loudness_beyond_the_scale_is_reported_on_unfolding() {
         let volume = |db| TrackState::Volume(Volume::from_db(db));
         let inner = sound_track(&project);
         project.set_track_state(inner, volume(10.0)).unwrap();
-        let folded = project.fold_into_compound(&clips, LINKED).unwrap();
+        let folded = project
+            .fold_into_compound(&clips, LINKED, &Knowledge::default())
+            .unwrap();
         let mut tracks = project.tracks().iter();
         let outer = tracks.find(|track| track.clip(folded.clips[1]).is_some());
         let outer = outer.unwrap().id();
         project.set_track_state(outer, volume(outside)).unwrap();
-        let unfolded = project.unfold_compounds(&folded.clips, LINKED).unwrap();
+        let unfolded = project
+            .unfold_compounds(&folded.clips, LINKED, &Knowledge::default())
+            .unwrap();
         assert_eq!(unfolded.lost, lost);
     }
 }

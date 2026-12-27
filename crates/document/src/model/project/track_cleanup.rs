@@ -88,6 +88,7 @@ fn automatic_number(kind: TrackKind, name: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::knowledge::Knowledge;
     use crate::model::project::{ClipSpec, TrackState};
     use crate::model::time::{Time, TimeRange};
 
@@ -116,7 +117,7 @@ mod tests {
             .map(|clip| clip.id())
             .collect();
         for clip in clips {
-            project.delete_clip(clip).unwrap();
+            project.delete_clip(clip, &Knowledge::default()).unwrap();
         }
     }
 

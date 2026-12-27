@@ -3,12 +3,13 @@
 //! а не наугад.
 use super::rows::{DragLifecycle, Home, NumberRowSpec, combo_row, explain, number_row};
 use super::selection_view::PropertyValue;
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     model::{
         ear::{Ear, EarParameter, EarSource, Hears, PitchBorders, PitchRange},
         media::MediaContentKey,
-        project::{Clip, Project, TrackKind},
+        project::{Clip, TrackKind},
         time::{TICKS_PER_SECOND, Time},
     },
     theme::shape::CONTROL_RADIUS,
@@ -32,7 +33,7 @@ const MOST_LOOKS: i64 = 2_000;
 
 pub(super) struct EarRows<'a> {
     pub(super) config: &'a AppConfig,
-    pub(super) document: &'a Project,
+    pub(super) document: KnownProject<'a>,
     pub(super) borders: PitchBorders,
     pub(super) availability: Availability,
 }
@@ -125,7 +126,9 @@ impl EarRows<'_> {
         let theme = &self.config.theme;
         let size = Vec2::new(ui.available_width(), STRIP_HEIGHT);
         let (place, response) = ui.allocate_exact_size(size, Sense::hover());
-        let trouble = trouble(clip, ear, |file| self.document.heard().knows(file));
+        let trouble = trouble(clip, ear, |file| {
+            self.document.knowledge().heard().knows(file)
+        });
         let told = trouble.unwrap_or("What this clip hears");
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, told));
         let painter = ui.painter().with_clip_rect(place.intersect(ui.clip_rect()));

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::model::{
     ids::ClipId,
+    knowledge::Told,
     mask::MaskVector,
     physics::{Ride, Rings},
     time::Time,
@@ -94,16 +95,18 @@ impl Answers {
         self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Последний ответ и надо ли спросить ещё раз. Тот же вопрос второй раз не задают.
-    pub(super) fn ask(&self, question: Question) -> (Option<Answer>, bool) {
+    /// Последний ответ и надо ли спросить ещё раз. Тот же вопрос второй раз не задают, а ответ на другой не выдают за
+    /// ответ на этот.
+    pub(super) fn ask(&self, question: Question) -> (Told<Answer>, bool) {
         let mut desk = self.desk();
         let key = (question.clip, question.topic);
         let known = desk.known.get(&key);
         let is_settled = known.is_some_and(|known| known.is_final && known.question == question);
         let answer = known.map(|known| known.answer.clone());
         if is_settled {
-            return (answer, false);
+            return (Told::Exact(answer), false);
         }
+        let answer = answer.map_or(Told::NotReady, Told::Rough);
         desk.asked
             .retain(|other| (other.clip, other.topic) != key || *other == question);
         let is_new = !desk.asked.contains(&question) && !desk.in_work.contains(&question);
@@ -113,8 +116,8 @@ impl Answers {
         (answer, is_new)
     }
 
-    /// Ждёт ответа именно на этот вопрос. `None` — расчёт молчит слишком долго.
-    pub(super) fn wait(&self, question: &Question) -> Option<Answer> {
+    /// Ждёт ответа именно на этот вопрос. `NotReady` — расчёт молчит слишком долго.
+    pub(super) fn wait(&self, question: &Question) -> Told<Answer> {
         /// Дольше щелчок по кнопке ждать не заставляют.
         const PATIENCE: Duration = Duration::from_secs(2);
         let started = Instant::now();
@@ -123,9 +126,16 @@ impl Answers {
         loop {
             let known = desk.known.get(&key);
             if let Some(known) = known.filter(|known| known.question == *question) {
-                return Some(known.answer.clone());
+                let answer = known.answer.clone();
+                return if known.is_final {
+                    Told::Exact(Some(answer))
+                } else {
+                    Told::Rough(answer)
+                };
             }
-            let left = PATIENCE.checked_sub(started.elapsed())?;
+            let Some(left) = PATIENCE.checked_sub(started.elapsed()) else {
+                return Told::NotReady;
+            };
             let woken = self.answered.wait_timeout(desk, left);
             desk = woken.unwrap_or_else(PoisonError::into_inner).0;
         }
@@ -443,6 +453,25 @@ mod tests {
         answers.take_asked();
         answers.put(own.clone(), Answer::Nothing, true);
         assert!(!is_new(&own));
+    }
+
+    /// Точным назван только окончательный ответ на этот самый вопрос: ответ о прошлом кадре и ответ недосчитанного мира
+    /// годятся лишь показать.
+    #[test]
+    fn an_answer_about_another_moment_is_only_rough() {
+        let answers = Answers::default();
+        let [own, next] = [0, 5].map(|at| question(Time::from_ticks(at)));
+        let told = |question: &Question| match answers.ask(question.clone()).0 {
+            Told::Exact(_) => "exact",
+            Told::Rough(_) => "rough",
+            Told::NotReady => "not ready",
+        };
+        assert_eq!(told(&own), "not ready");
+        answers.put(own.clone(), Answer::Nothing, false);
+        assert_eq!(told(&own), "rough", "мир ещё не досчитан");
+        answers.put(own.clone(), Answer::Nothing, true);
+        assert_eq!(told(&own), "exact");
+        assert_eq!(told(&next), "rough", "спросили уже о другом кадре");
     }
 
     /// Ошибка вопрос не теряет: его зададут снова.

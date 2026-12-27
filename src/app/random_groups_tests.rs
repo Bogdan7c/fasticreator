@@ -19,7 +19,7 @@ use crate::{
 
 /// Правит родство случайных клипов открытого монтажа. Отказ — тоже ответ: важно, что документ цел.
 pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
-    let document = window.app().document();
+    let document = &window.app().controller.known();
     let clips = document.tracks().iter().flat_map(|track| track.clips());
     let placed: Vec<&Clip> = clips.filter(|clip| clip.has_place()).collect();
     if placed.is_empty() {
@@ -36,7 +36,7 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
     let group = groups.first().copied().unwrap_or(one);
     let edit = match dice.roll(11) {
         8 => {
-            let Some(beside) = document.beside_now(one, other, at) else {
+            let Some(beside) = document.beside_now(one, other, at, document.knowledge()) else {
                 return "family: nothing to stand beside".to_owned();
             };
             let beside = Beside {
@@ -77,7 +77,8 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
         },
         1 => {
             let clips = vec![one, other];
-            let middle = area_on_frame(document, &clips, at).map(|area| area.center);
+            let middle =
+                area_on_frame(document, &clips, at, document.knowledge()).map(|area| area.center);
             FamilyEdit::Group {
                 clips,
                 middle: middle.unwrap_or_default(),
@@ -96,7 +97,9 @@ pub(super) fn edit_family(window: &mut Window, dice: &mut Dice) -> String {
                 .map(|title| title.id())
                 .filter(|_| dice.roll(2) == 0)
                 .collect();
-            let Some(frames) = frames_when_wrapped(document, one, &titles, at) else {
+            let Some(frames) =
+                frames_when_wrapped(document, one, &titles, at, document.knowledge())
+            else {
                 return format!("family: {one:?} is no plate");
             };
             FamilyEdit::Wrap {

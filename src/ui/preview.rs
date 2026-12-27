@@ -57,6 +57,7 @@ mod track_fix_canvas;
 mod zones_canvas;
 
 // Импортируем базовую раскладку, геометрию, ввод и текстуру egui.
+use crate::model::knowledge::KnownProject;
 use egui::{
     Align, Align2, FontId, Layout, Popup, PopupCloseBehavior, Pos2, Rect, Sense, Ui, Vec2,
     load::SizedTexture,
@@ -187,7 +188,7 @@ pub fn show(
     // Сохраняемые настройки проекта.
     settings: ProjectSettings,
     // Документ нужен canvas только на чтение: background image всё ещё приходит исключительно из surface.
-    document: &Project,
+    document: &KnownProject<'_>,
     // Длина последовательности для подписи транспорта.
     duration: Time,
     // Текущая текстура, её настоящее время и состояние доставки.
@@ -453,7 +454,7 @@ impl<'a> HeaderBars<'a> {
     fn show(
         &self,
         ui: &mut Ui,
-        document: &Project,
+        document: &KnownProject<'_>,
         offered: &FrameFormatSettings,
         place: BarPlace,
         actions: &mut Vec<PreviewAction>,

@@ -2,6 +2,7 @@
 use super::track::PlaybackClip;
 use crate::model::{
     ids::ClipId,
+    knowledge::Knowledge,
     mask::MaskVector,
     project::{Clip, LaidArea, Project, Track},
     ruler::place_on_frame,
@@ -30,12 +31,13 @@ impl ParticleCard {
         track: &Track,
         neighbours: &[Track],
         clip: &Clip,
+        knowledge: &Knowledge,
     ) -> Option<Self> {
         match clip.simulation()?.picture()? {
             ParticlePicture::Media(_) => {
                 let own = clip.particle_file_clip()?;
                 let place = project.area_of_file(&own)?;
-                let own = PlaybackClip::alone(project, track, neighbours, &own);
+                let own = PlaybackClip::alone(project, track, neighbours, &own, knowledge);
                 Some(Self {
                     picture: CardPicture::File(Box::new(own)),
                     place,
@@ -44,7 +46,8 @@ impl ParticleCard {
             ParticlePicture::Clips(pieces) => {
                 let clips = neighbours.iter().flat_map(|track| track.clips());
                 let clips = clips.filter(|clip| pieces.contains(&clip.id()));
-                let places = clips.filter_map(|clip| place_on_frame(project, neighbours, clip));
+                let places =
+                    clips.filter_map(|clip| place_on_frame(project, neighbours, clip, knowledge));
                 let corners: Vec<MaskVector> = places.flat_map(LaidArea::corners).collect();
                 Some(Self {
                     picture: CardPicture::Clips(pieces.clone()),

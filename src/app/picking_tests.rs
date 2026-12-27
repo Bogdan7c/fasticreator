@@ -284,8 +284,8 @@ fn a_title_keeps_its_place_when_lines_are_aligned() {
     let edit = TextEdit::Write("A much longer first line\nshort".to_owned());
     scene.apply(EditorCommand::EditClipText { clip, edit });
     let area = |scene: &mut Scene| {
-        let document = scene.window.app().document();
-        crate::engine::area_on_frame(document, &[clip], Time::ZERO).unwrap()
+        let document = &scene.window.app().controller.known();
+        crate::engine::area_on_frame(document, &[clip], Time::ZERO, document.knowledge()).unwrap()
     };
     let before = area(&mut scene);
     scene.click(TITLE, Modifiers::NONE);

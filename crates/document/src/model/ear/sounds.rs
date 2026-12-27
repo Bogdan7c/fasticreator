@@ -1,6 +1,6 @@
 //! Всё, что услышано в файлах проекта, и уровни, посчитанные из этого.
 use super::{Hears, Levels};
-use crate::model::media::MediaContentKey;
+use crate::model::{knowledge::Told, media::MediaContentKey};
 use std::{
     collections::HashMap,
     fmt::Debug,
@@ -57,14 +57,19 @@ impl HeardSounds {
         self.0.files.contains_key(&file)
     }
 
-    /// `None` — файла ещё не слышали, или он не читается.
+    /// Уровни файла между двумя частотами.
     pub(in crate::model) fn levels(
         &self,
         file: MediaContentKey,
         (low, high): (f32, f32),
         hears: Hears,
-    ) -> Option<Arc<Levels>> {
-        let sound = self.0.files.get(&file)?.as_ref()?;
+    ) -> Told<Arc<Levels>> {
+        let sound = match self.0.files.get(&file) {
+            None => return Told::NotReady,
+            // Файл не читается: другого ответа о нём не будет.
+            Some(None) => return Told::Exact(None),
+            Some(Some(sound)) => sound,
+        };
         let key = (file, [low.to_bits(), high.to_bits()], hears);
         // Уровни пересчитываемы: чужая паника их не портит.
         let mut known = self.0.levels.lock().unwrap_or_else(PoisonError::into_inner);
@@ -75,6 +80,6 @@ impl HeardSounds {
             let power = sound.power_between(low, high);
             Arc::new(Levels::new(&power, sound.steps_per_second(), hears))
         });
-        Some(levels.clone())
+        Told::Exact(Some(levels.clone()))
     }
 }

@@ -85,12 +85,18 @@ fn workshop() -> Workshop {
     ] {
         let mut style = project.clip(clip).unwrap().style().clone();
         (style.pos_x, style.pos_y, style.scale) = (x, 380.0, scale);
-        project.set_clip_style(clip, style).unwrap();
+        project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
     }
     let folded = project
-        .fold_into_compound(&[title, star, picture], LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &[title, star, picture],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let list = project.compound(folded.compound).unwrap().outside();
     let words = list.iter().find(|knob| {
         let mut sockets = knob.sockets.iter();
@@ -123,7 +129,9 @@ fn place(home: &mut Project, parcel: &Project, at: f64) -> ClipId {
         at: seconds(at),
         links: LinkPolicy::PreserveLinks,
     };
-    let placed = home.accept_parcel(&parcel, MARK, delivery).unwrap();
+    let placed = home
+        .accept_parcel(&parcel, MARK, delivery, &Knowledge::default())
+        .unwrap();
     // Влитый проект целый: он записывается и читается, все ссылки ведут куда надо.
     let read = crate::project_file::decode(&encode(home).unwrap()).unwrap();
     assert!(read == *home, "проект после вставки не пережил файл");
@@ -133,14 +141,20 @@ fn place(home: &mut Project, parcel: &Project, at: f64) -> ClipId {
 fn area(project: &Project, clip: ClipId) -> LaidArea {
     let middle = project.clip(clip).unwrap().start().ticks() + seconds(1.0).ticks();
     let clip = project.clip(clip).unwrap();
-    ruler::content_on_frame(project, clip, Time::from_ticks(middle)).unwrap()
+    ruler::content_on_frame(
+        project,
+        clip,
+        Time::from_ticks(middle),
+        &Knowledge::default(),
+    )
+    .unwrap()
 }
 
 #[test]
 fn a_parcel_holds_only_what_the_graphic_needs() {
     let Workshop { project, clip, .. } = workshop();
     let before = project.clone();
-    let parcel = project.parcel_of(clip).unwrap();
+    let parcel = project.parcel_of(clip, &Knowledge::default()).unwrap();
     assert!(project == before);
     let paths = parcel.media_sources().iter().map(|it| it.asset_path());
     assert_eq!(paths.collect::<Vec<_>>(), [Some("/home/somebody/own.jpg")]);
@@ -183,9 +197,13 @@ fn a_formula_travels_inside_the_graphic() {
     from.lead_clip_knob(led, rotation, Some(Lead::by_formula(formula)))
         .unwrap();
     let folded = from
-        .fold_into_compound(&[leading, led], LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &[leading, led],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
-    from.tie_together();
+    from.tie_together(&Knowledge::default());
     // Поворот титра внутри первой попавшейся графики проекта.
     let turned = |project: &Project| {
         let inside = SequenceId::Compound(project.compounds()[0].id());
@@ -205,8 +223,14 @@ fn a_formula_travels_inside_the_graphic() {
         TrackKind::Text,
         ClipSpec::text("Here", "Here", span),
     );
-    place(&mut home, &from.parcel_of(folded.clips[0]).unwrap(), 5.0);
-    home.tie_together();
+    place(
+        &mut home,
+        &from
+            .parcel_of(folded.clips[0], &Knowledge::default())
+            .unwrap(),
+        5.0,
+    );
+    home.tie_together(&Knowledge::default());
     assert_eq!(turned(&home), was);
 }
 
@@ -219,7 +243,7 @@ fn a_graphic_moves_into_another_project() {
         words,
     } = workshop();
     let was = area(&from, clip);
-    let parcel = from.parcel_of(clip).unwrap();
+    let parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
     for size in [frame(1920, 1080), frame(3840, 2160), frame(1080, 1920)] {
         let mut home = project(size);
         photo(&mut home, "/home/another/first.jpg");
@@ -274,11 +298,15 @@ fn a_new_edition_keeps_what_copies_own() {
         words,
     } = workshop();
     let mut home = project(frame(1920, 1080));
-    let first = place(&mut home, &from.parcel_of(clip).unwrap(), 0.0);
+    let first = place(
+        &mut home,
+        &from.parcel_of(clip, &Knowledge::default()).unwrap(),
+        0.0,
+    );
     let value = OutsideValue::Words("Maria".to_owned());
     let edit = OutsideEdit::Put(vec![(words, value.clone())]);
     home.edit_outside(first, edit).unwrap();
-    home.tie_together();
+    home.tie_together(&Knowledge::default());
     let kept = home.clip(first).unwrap().clone();
 
     // Автор заменил звезду многоугольником.
@@ -290,11 +318,11 @@ fn a_new_edition_keeps_what_copies_own() {
         .map(Clip::id)
         .next()
         .unwrap();
-    from.delete_clip(star).unwrap();
+    from.delete_clip(star, &Knowledge::default()).unwrap();
     from.enter_sequence(SequenceId::Root).unwrap();
-    from.tie_together();
+    from.tie_together(&Knowledge::default());
 
-    let parcel = from.parcel_of(clip).unwrap();
+    let parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
     let mine = of_template(&home).id();
     let numbers = Renumbering {
         shift: home.free_number(),
@@ -302,7 +330,8 @@ fn a_new_edition_keeps_what_copies_own() {
     };
     let parcel = decode_renumbered(&encode(&parcel).unwrap(), numbers).unwrap();
     let newer = TemplateMark { edition: 2, ..MARK };
-    home.accept_parcel(&parcel, newer, Delivery::Renew).unwrap();
+    home.accept_parcel(&parcel, newer, Delivery::Renew, &Knowledge::default())
+        .unwrap();
     let compound = of_template(&home);
     assert_eq!((compound.id(), compound.template()), (mine, Some(newer)));
     let inside = home.montage(SequenceId::Compound(mine)).unwrap();
@@ -330,7 +359,7 @@ fn the_same_template_again_is_one_more_copy() {
         clip,
         ..
     } = workshop();
-    let parcel = from.parcel_of(clip).unwrap();
+    let parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
     let mut home = project(frame(1920, 1080));
     place(&mut home, &parcel, 0.0);
     let mine = of_template(&home).id();
@@ -341,7 +370,7 @@ fn the_same_template_again_is_one_more_copy() {
         .map(Clip::id)
         .next()
         .unwrap();
-    home.delete_clip(star).unwrap();
+    home.delete_clip(star, &Knowledge::default()).unwrap();
     home.enter_sequence(SequenceId::Root).unwrap();
     let numbers = Renumbering {
         shift: home.free_number(),
@@ -352,7 +381,8 @@ fn the_same_template_again_is_one_more_copy() {
         at: seconds(5.0),
         links: LinkPolicy::PreserveLinks,
     };
-    home.accept_parcel(&again, MARK, delivery).unwrap();
+    home.accept_parcel(&again, MARK, delivery, &Knowledge::default())
+        .unwrap();
     assert_eq!(home.clips_using_compound(mine).len(), 2);
     assert_eq!((home.compounds().len(), home.media_sources().len()), (1, 1));
     let inside = home.montage(SequenceId::Compound(mine)).unwrap();
@@ -367,7 +397,7 @@ fn one_copy_can_take_the_new_edition_alone() {
         clip,
         words,
     } = workshop();
-    let parcel = from.parcel_of(clip).unwrap();
+    let parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
     let mut home = project(frame(1920, 1080));
     let first = place(&mut home, &parcel, 0.0);
     let old = of_template(&home).id();
@@ -377,8 +407,13 @@ fn one_copy_can_take_the_new_edition_alone() {
         .unwrap()[0];
     let newer = TemplateMark { edition: 2, ..MARK };
     let parcel = delivered(&parcel, &home);
-    home.accept_parcel(&parcel, newer, Delivery::Swap { clip: second })
-        .unwrap();
+    home.accept_parcel(
+        &parcel,
+        newer,
+        Delivery::Swap { clip: second },
+        &Knowledge::default(),
+    )
+    .unwrap();
     assert_eq!(home.clip(first).unwrap().compound(), Some(old));
     let new = home.clip(second).unwrap().compound().unwrap();
     assert_ne!(new, old);
@@ -409,13 +444,17 @@ fn a_chart_takes_its_table_along() {
         file: Some(file),
         mark: None,
     };
-    from.edit_table(TableEdit::Add(spec.clone())).unwrap();
-    from.edit_table(TableEdit::Add(spec)).unwrap();
+    from.edit_table(TableEdit::Add(spec.clone()), &Knowledge::default())
+        .unwrap();
+    from.edit_table(TableEdit::Add(spec), &Knowledge::default())
+        .unwrap();
     let table = from.tables().iter().next().unwrap();
     let ink = crate::model::chart::ChartInk::default();
     let chart = crate::model::chart::ChartSpec::fitting(ChartKind::Bars, frame(1920, 1080), ink);
     let chart = chart.reading(table);
-    let compound = from.add_chart("Cities", chart, seconds(4.0)).unwrap();
+    let compound = from
+        .add_chart("Cities", chart, seconds(4.0), &Knowledge::default())
+        .unwrap();
     let spec = from
         .whole_clip(
             crate::model::project::Material::Compound(compound),
@@ -423,7 +462,7 @@ fn a_chart_takes_its_table_along() {
         )
         .unwrap();
     let clip = put(&mut from, TrackKind::Text, spec);
-    let parcel = from.parcel_of(clip).unwrap();
+    let parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
     assert_eq!(parcel.tables().iter().count(), 1);
     assert!(
         !String::from_utf8(encode(&parcel).unwrap())
@@ -438,8 +477,11 @@ fn a_chart_takes_its_table_along() {
         column: 1,
         text: "9".into(),
     };
-    home.edit_table(TableEdit::Cells { table, edit: cell })
-        .unwrap();
+    home.edit_table(
+        TableEdit::Cells { table, edit: cell },
+        &Knowledge::default(),
+    )
+    .unwrap();
     let mut charts = home.compounds().iter().filter_map(|entry| entry.chart());
     assert_eq!(charts.next().unwrap().rows[0].value, 9.0);
 }
@@ -504,11 +546,14 @@ fn any_graphic_is_shown_in_the_middle_of_its_tile() {
             file: None,
             mark: None,
         };
-        from.edit_table(TableEdit::Add(spec)).unwrap();
+        from.edit_table(TableEdit::Add(spec), &Knowledge::default())
+            .unwrap();
         let ink = crate::model::chart::ChartInk::default();
         let chart = crate::model::chart::ChartSpec::fitting(kind, frame(1920, 1080), ink);
         let chart = chart.reading(from.tables().iter().next().unwrap());
-        let compound = from.add_chart("Cities", chart, seconds(4.0)).unwrap();
+        let compound = from
+            .add_chart("Cities", chart, seconds(4.0), &Knowledge::default())
+            .unwrap();
         let material = crate::model::project::Material::Compound(compound);
         let spec = from.whole_clip(material, Time::ZERO).unwrap();
         let clip = put(&mut from, TrackKind::Text, spec);
@@ -516,12 +561,14 @@ fn any_graphic_is_shown_in_the_middle_of_its_tile() {
         style.pivot = MaskVector::new(120.0, -40.0);
         style.pos_y = -600.0;
         style.set_scale_axes(70.0, 70.0);
-        from.set_clip_style(clip, style).unwrap();
-        let mut parcel = from.parcel_of(clip).unwrap();
+        from.set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
+        let mut parcel = from.parcel_of(clip, &Knowledge::default()).unwrap();
         let tile = frame(1920, 1128);
-        parcel.show_closer(tile, 0.8);
+        parcel.show_closer(tile, 0.8, &Knowledge::default());
         let clip = &parcel.tracks()[0].clips()[0];
-        let area = ruler::content_on_frame(&parcel, clip, seconds(2.0)).unwrap();
+        let area =
+            ruler::content_on_frame(&parcel, clip, seconds(2.0), &Knowledge::default()).unwrap();
         assert!(area.center.length() < 2.0, "{kind:?}: {area:?}");
         let shares = [area.size.x / 1920.0, area.size.y / 1128.0];
         assert!(

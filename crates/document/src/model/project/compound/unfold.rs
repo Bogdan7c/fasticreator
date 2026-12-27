@@ -7,6 +7,7 @@ use super::renumber::CopiedLinks;
 use super::seats::{Growth, Newcomers, Presence, suits_main_track};
 use super::{Montage, Project, SequenceId, Track};
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::knowledge::Knowledge;
 use crate::model::media::MediaKind;
 use crate::model::project::{Clip, ClipEdge, ClipMotion, ClipOpError, LinkPolicy, TrackKind};
 use crate::model::time::{Time, TimeRange};
@@ -40,6 +41,7 @@ impl Project {
         &mut self,
         clips: &[ClipId],
         links: LinkPolicy,
+        knowledge: &Knowledge,
     ) -> Result<UnfoldedClips, ClipOpError> {
         let mut halves = self.with_partners(clips, links);
         halves.retain(|clip| self.compound_of(*clip).is_ok());
@@ -70,9 +72,11 @@ impl Project {
                     unfolded.lost.push(lost);
                 }
             }
-            unfolded
-                .clips
-                .extend(self.unfold_half(half, copied_links.entry(instance).or_default())?);
+            unfolded.clips.extend(self.unfold_half(
+                half,
+                copied_links.entry(instance).or_default(),
+                knowledge,
+            )?);
         }
         self.drop_lonely_links(&unfolded.clips);
         Ok(unfolded)
@@ -108,13 +112,14 @@ impl Project {
         &mut self,
         half: ClipId,
         links: &mut CopiedLinks,
+        knowledge: &Knowledge,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let compound = self.compound_of(half)?;
         let outer = self.clip(half).ok_or(ClipOpError::ClipNotFound)?.clone();
         if !outer.speed().is_normal() || outer.motion() != ClipMotion::Forward {
             return Err(ClipOpError::CompoundRetimed);
         }
-        let mut contents = self.shown_part(SequenceId::Compound(compound), &outer)?;
+        let mut contents = self.shown_part(SequenceId::Compound(compound), &outer, knowledge)?;
         contents.renumber(&mut self.ids, links);
         let parts = contents
             .tracks
@@ -123,7 +128,7 @@ impl Project {
         self.grow_parts_of(compound, parts);
         let home = self.editable_track_of(half)?;
         let transitions = self.remembered_transitions();
-        self.delete_clip(half)?;
+        self.delete_clip(half, knowledge)?;
         let placed = self.seat_contents(contents, &outer, home)?;
         self.replace_mattes(&[half], &placed);
         for clip in &placed {
@@ -149,6 +154,7 @@ impl Project {
         &self,
         sequence: SequenceId,
         outer: &Clip,
+        knowledge: &Knowledge,
     ) -> Result<Montage, ClipOpError> {
         let from = outer.source_start();
         let until = outer.source_range().end();
@@ -184,7 +190,7 @@ impl Project {
             let hidden = span.end() <= from || until <= span.start();
             if hidden || inner.keep_between(clip, from, until).is_err() {
                 // Кусок короче кадра отрезать нельзя, но и увидеть его нельзя.
-                inner.delete_clip(clip)?;
+                inner.delete_clip(clip, knowledge)?;
             }
         }
         let is_sound = outer.stream() == MediaKind::Audio;

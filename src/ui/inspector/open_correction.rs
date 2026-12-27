@@ -8,6 +8,7 @@ use super::{
     tool_pages,
     wheels::scope_kind,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     editor::{
         EditorCommand,
@@ -41,11 +42,11 @@ pub(in crate::ui) struct OpenCorrection<'a> {
 pub(in crate::ui) fn with_open_correction<R>(
     context: &Context,
     state: &UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     act: impl FnOnce(&OpenCorrection<'_>) -> R,
 ) -> Option<R> {
     let at = document.shown_time(state.player.playhead());
-    let whole = InspectorSelection::from_project(document, state.selection(), at);
+    let whole = InspectorSelection::from_project(*document, state.selection(), at);
     if tabs::shown(context, &whole) != InspectorTab::Color {
         return None;
     }

@@ -5,6 +5,7 @@
 use super::{Clip, ClipContent, Look, Project, SequenceId, Track};
 use crate::model::{
     ids::{ClipId, CompoundId},
+    knowledge::Knowledge,
     mask::MaskVector,
     project::{EditOutcome, writing::Earlier},
     ruler,
@@ -16,11 +17,11 @@ const IN_THE_MIDDLE: f32 = 0.5;
 
 impl Project {
     /// `before` — документ до правки. На экране при этом ничего не сдвигается.
-    pub(crate) fn keep_centered(&mut self, before: &Self) -> EditOutcome {
+    pub(crate) fn keep_centered(&mut self, before: &Self, knowledge: &Knowledge) -> EditOutcome {
         let mut outcome = EditOutcome::Unchanged;
         let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
         for sequence in sequences {
-            let moved = self.moved_centers(sequence, before);
+            let moved = self.moved_centers(sequence, before, knowledge);
             if moved.is_empty() {
                 continue;
             }
@@ -28,39 +29,47 @@ impl Project {
                 for (clip, pivot) in moved {
                     let start = project.clip(clip).map(Clip::start).unwrap_or_default();
                     // Запертая дорожка бережёт клип от руки, и здесь его тоже не трогают.
-                    if project.set_clip_pivot(clip, pivot, start).is_ok() {
+                    if project
+                        .set_clip_pivot(clip, pivot, start, knowledge)
+                        .is_ok()
+                    {
                         outcome = EditOutcome::Changed;
                     }
                 }
             });
             debug_assert!(done.is_ok(), "монтаж только что перечислен");
         }
-        if self.keep_look_centered(before) == EditOutcome::Changed {
+        if self.keep_look_centered(before, knowledge) == EditOutcome::Changed {
             outcome = EditOutcome::Changed;
         }
         outcome
     }
 
     /// То же в открытом виде графики: середины там свои.
-    fn keep_look_centered(&mut self, before: &Self) -> EditOutcome {
+    fn keep_look_centered(&mut self, before: &Self, knowledge: &Knowledge) -> EditOutcome {
         let sequence = self.open_sequence();
         let look = self.worn_look().map(Look::id);
         let Some(look) = look.filter(|_| before.open_sequence() == sequence) else {
             return EditOutcome::Unchanged;
         };
         let (mut seen, before) = (self.dressed_in(look), before.dressed_in(look));
-        let moved = seen.moved_centers(sequence, &before);
+        let moved = seen.moved_centers(sequence, &before, knowledge);
         for (clip, pivot) in &moved {
             let start = seen.clip(*clip).map(Clip::start).unwrap_or_default();
             // Запертая дорожка бережёт клип от руки, и здесь его тоже не трогают.
-            let _ = seen.set_clip_pivot(*clip, *pivot, start);
+            let _ = seen.set_clip_pivot(*clip, *pivot, start, knowledge);
         }
         self.keep_look(look, &seen);
         EditOutcome::of(!moved.is_empty())
     }
 
     /// Клипы монтажа, у которых середина уехала из-под точки вращения, и где она теперь.
-    fn moved_centers(&self, sequence: SequenceId, before: &Self) -> Vec<(ClipId, MaskVector)> {
+    fn moved_centers(
+        &self,
+        sequence: SequenceId,
+        before: &Self,
+        knowledge: &Knowledge,
+    ) -> Vec<(ClipId, MaskVector)> {
         let (Some(now), Some(then)) = (self.montage(sequence), before.montage(sequence)) else {
             return Vec::new();
         };
@@ -86,21 +95,28 @@ impl Project {
                 if is_touched || !may_move {
                     return None;
                 }
-                let was = before.middle_of(then.tracks(), old)?;
-                let is = self.middle_of(now.tracks(), clip)?;
+                let was = before.middle_of(then.tracks(), old, knowledge)?;
+                let is = self.middle_of(now.tracks(), clip, knowledge)?;
                 let is_centered = pivot.minus(was).length() < IN_THE_MIDDLE;
                 (is_centered && is.minus(was).length() > f32::EPSILON).then_some((clip.id(), is))
             })
             .collect()
     }
 
-    fn middle_of(&self, tracks: &[Track], clip: &Clip) -> Option<MaskVector> {
+    fn middle_of(
+        &self,
+        tracks: &[Track],
+        clip: &Clip,
+        knowledge: &Knowledge,
+    ) -> Option<MaskVector> {
         let at = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
         let area = match clip.compound() {
-            Some(inside) if self.is_graphic(inside) => ruler::graphic_area(self, clip, at),
+            Some(inside) if self.is_graphic(inside) => {
+                ruler::graphic_area(self, clip, at, knowledge)
+            }
             // Составной клип с видео вертится вокруг середины кадра, что бы в нём ни лежало.
             Some(_) => None,
-            None => ruler::drawn_area(clip, at, &self.sights_among(tracks, clip)),
+            None => ruler::drawn_area(clip, at, &self.sights_among(tracks, clip, knowledge)),
         };
         area.map(|area| area.center)
     }

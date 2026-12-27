@@ -1,5 +1,6 @@
 //! «По одному на строку»: проверка строк, показ строки в плеере и сами клипы или видео.
 use super::{EditorApp, file_dialogs::FilePurpose};
+use crate::model::knowledge::KnownProject;
 use crate::{
     editor::{DocumentRevision, EditorAction, EditorCommand},
     model::{
@@ -66,7 +67,7 @@ impl EditorApp {
         let is_fresh = self.rows.known.as_ref().is_some_and(|(known, plan)| {
             *known == asked && !(waits_for_files(plan) && is_stale(&self.rows))
         });
-        let document = self.controller.document();
+        let document = &self.controller.known();
         let Some(table) = document.tables().get(asked.table) else {
             return;
         };
@@ -232,7 +233,7 @@ impl EditorApp {
 
 /// Читает строку и добавляет к найденному слова, которые не помещаются.
 fn checked_row(
-    document: &Project,
+    document: &KnownProject<'_>,
     clip: ClipId,
     fields: &[Field],
     table: &Table,
@@ -254,7 +255,7 @@ fn checked_row(
             fill.troubles.push(Trouble::Shrinks { knob, percent });
         }
     }
-    for id in document.words_beyond_frame(copy, &fill.values) {
+    for id in document.words_beyond_frame(copy, &fill.values, document.knowledge()) {
         if let Some(field) = fields.iter().find(|field| field.knob.id == id) {
             let knob = field.knob.name.clone();
             fill.troubles.push(Trouble::BeyondFrame { knob });

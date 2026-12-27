@@ -4,8 +4,11 @@
 //! по нему титры, маски и ручки на экране едут вместе с выправленным кадром.
 use super::{
     ids::{MediaId, ObjectId},
+    knowledge::Told,
     mask::MaskVector,
+    media::MediaContentKey,
     time::{Time, TimeSpan},
+    tracking::MotionPath,
 };
 use std::sync::Arc;
 
@@ -148,22 +151,35 @@ impl PartialEq for SteadyPicture {
     }
 }
 
-/// Все готовые ответы. Это не часть документа: они не сохраняются и не считаются правкой.
+/// Вопрос к стабилизации вместе с тем, от чего зависит ответ: с другим файлом или с поправленным путём предмета та же
+/// просьба значит другое. Задаёт его [`Project::steady_question`](super::project::Project::steady_question).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SteadyQuestion {
+    pub order: SteadyOrder,
+    pub file: MediaContentKey,
+    /// Путь предмета, который держат на месте.
+    pub held: Option<MotionPath>,
+}
+
+/// Ответы на просьбы монтажа.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct SteadyPictures(Arc<[(SteadyOrder, SteadyPicture)]>);
+pub struct SteadyPictures(Arc<[(SteadyQuestion, Told<SteadyPicture>)]>);
 
 impl SteadyPictures {
-    pub fn get(&self, order: &SteadyOrder) -> Option<&SteadyPicture> {
+    pub fn told(&self, question: &SteadyQuestion) -> Told<SteadyPicture> {
         let mut known = self.0.iter();
         known
-            .find(|(known, _)| known == order)
-            .map(|(_, picture)| picture)
+            .find(|(known, _)| known == question)
+            .map_or(Told::NotReady, |(_, told)| told.clone())
     }
 }
 
-impl FromIterator<(SteadyOrder, SteadyPicture)> for SteadyPictures {
-    fn from_iter<T: IntoIterator<Item = (SteadyOrder, SteadyPicture)>>(ready: T) -> Self {
-        Self(ready.into_iter().collect())
+impl FromIterator<(SteadyQuestion, Told<SteadyPicture>)> for SteadyPictures {
+    fn from_iter<T>(told: T) -> Self
+    where
+        T: IntoIterator<Item = (SteadyQuestion, Told<SteadyPicture>)>,
+    {
+        Self(told.into_iter().collect())
     }
 }
 

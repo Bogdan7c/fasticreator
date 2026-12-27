@@ -1011,13 +1011,19 @@ impl EditorApp {
         let shelves = self.playback.shelves();
         for request in requests {
             // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
-            let filled = match request.row.as_ref().map(|row| project.with_row(row)) {
+            let filled = match request
+                .row
+                .as_ref()
+                .map(|row| project.with_row(row, self.controller.knowledge()))
+            {
                 Some(Err(error)) => return self.state.notify(notices::clip_error_text(error)),
                 Some(Ok(filled)) => Some(filled),
                 None => None,
             };
             let project = filled.as_ref().unwrap_or(&project);
-            let framed = request.frame.and_then(|frame| project.in_format(frame));
+            let framed = request
+                .frame
+                .and_then(|frame| project.in_format(frame, self.controller.knowledge()));
             let project = framed.as_ref().unwrap_or(project);
             if let Err(error) = self.exports.submit(request, project, prepared, shelves) {
                 return self.export_ui.refuse(error);

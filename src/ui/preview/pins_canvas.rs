@@ -6,6 +6,7 @@ use super::{
     },
     hint,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{
@@ -15,7 +16,7 @@ use crate::{
         clip_style::ClipStyle,
         mask::MaskVector,
         pins::{MOST_PINS, PinKnob, PinNumber, PinPlace},
-        project::{Clip, Project},
+        project::Clip,
     },
     state::{UiState, canvas::ProjectPoint, pin_tool::PinGrip},
 };
@@ -30,7 +31,7 @@ pub(super) fn show(
     placement: &CanvasPlacement,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
     let owner = state.pin_tool.clip()?;
@@ -59,7 +60,7 @@ pub(super) fn show(
     if clip_in_sight(document, clip.id(), at).is_none() {
         return Some(Vec::new());
     }
-    let sights = document.sights_of(clip.id());
+    let sights = document.sights_of(clip.id(), document.knowledge());
     let desk = Desk {
         shown: clip.shown_style_at(at, &sights),
         viewport: viewport.on_plane(clip.laid_at(at, &sights)),

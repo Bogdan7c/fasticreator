@@ -1,5 +1,6 @@
 //! Шаблон целиком: сохранить, найти на полке, прочитать в другом проекте.
 use super::{folder::Keeper, *};
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     model::{
@@ -52,12 +53,16 @@ impl Studio {
             clips.push(project.add_clip(track, spec).unwrap());
         }
         let font = TextEdit::Font(FontChange::Family(family));
-        project.edit_clip_text(clips[1], font).unwrap();
+        project
+            .edit_clip_text(clips[1], font, &Knowledge::default())
+            .unwrap();
         let folded = project
             .fold_into_compound(&clips, LinkPolicy::PreserveLinks)
             .unwrap();
-        project.tie_together();
-        project.parcel_of(folded.clips[0]).unwrap()
+        project.tie_together(&Knowledge::default());
+        project
+            .parcel_of(folded.clips[0], &Knowledge::default())
+            .unwrap()
     }
 
     fn save(&mut self, name: &str, parcel: Project) -> Result<TemplateMark, PackError> {

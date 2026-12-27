@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::KeyframeParameter,
     media::{MediaKind, MediaSourceSpec, MediaStreams},
@@ -77,7 +78,7 @@ fn entrances_that_move_count_and_a_fade_does_not() {
         };
         title
             .0
-            .edit_clip_motion(title.1, MotionEdit::Add(kind))
+            .edit_clip_motion(title.1, MotionEdit::Add(kind), &Knowledge::default())
             .unwrap();
         assert_eq!(moves(&title), expected, "{preset:?}");
     }

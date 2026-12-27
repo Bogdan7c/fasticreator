@@ -198,7 +198,12 @@ impl EditorApp {
     fn try_out(&mut self, cuts: Vec<TimeRange>) {
         let document = self.controller.document();
         let (revision, spared) = (self.controller.revision(), self.spared_tracks());
-        match ShortenedMontage::of(document, revision, cuts, spared) {
+        match ShortenedMontage::of(
+            (document, self.controller.knowledge()),
+            revision,
+            cuts,
+            spared,
+        ) {
             Ok(montage) => {
                 self.playback.try_out(montage);
                 self.sync_playback_plan();

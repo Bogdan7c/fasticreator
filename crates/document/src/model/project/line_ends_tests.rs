@@ -40,7 +40,10 @@ fn a_turned_clip_keeps_its_end_on_the_object() {
     let mut style = scene.project.clip(line).unwrap().style().clone();
     style.set_scale_axes(50.0, 50.0);
     style.rotation = 40.0;
-    scene.project.set_clip_style(line, style).unwrap();
+    scene
+        .project
+        .set_clip_style(line, style, &Knowledge::default())
+        .unwrap();
     let held = scene.end_at(line, LineEnd::Finish, 1.0);
     let away = held.minus(pose(1.0).place.times(WIDTH));
     scene.hold_end(line, LineEnd::Finish, 1.0);
@@ -63,7 +66,10 @@ fn a_released_end_stays_where_it_is_seen() {
         follow: None,
         seen_at: seconds(3.0),
     };
-    scene.project.edit_tracking(release).unwrap();
+    scene
+        .project
+        .edit_tracking(release, &Knowledge::default())
+        .unwrap();
     near(scene.end_at(line, LineEnd::Finish, 3.0), seen);
     near(scene.end_at(line, LineEnd::Finish, 7.0), seen);
     near(scene.end_at(line, LineEnd::Start, 3.0), start);
@@ -71,7 +77,10 @@ fn a_released_end_stays_where_it_is_seen() {
     scene.hold_end(line, LineEnd::Start, 1.0);
     let object = scene.object;
     let remove = TrackingEdit::Remove { object };
-    scene.project.edit_tracking(remove).unwrap();
+    scene
+        .project
+        .edit_tracking(remove, &Knowledge::default())
+        .unwrap();
     let shape = scene.project.clip(line).unwrap().shape().unwrap();
     assert_eq!(shape.ties(), &[None, None]);
 }
@@ -83,7 +92,7 @@ fn a_tied_end_can_still_be_moved_by_hand() {
     let line = scene.add_arrow();
     scene.hold_end(line, LineEnd::Finish, 1.0);
     let hand = MaskVector::new(333.0, -120.0);
-    let sights = scene.project.sights_of(line);
+    let sights = scene.project.sights_of(line, &Knowledge::default());
     let clip = scene.project.clip(line).unwrap();
     let place = clip.end_for_shown(LineEnd::Finish, hand, seconds(3.0), &sights);
     let edit = ShapeEdit::Values([(ShapeKnob::To.id(), place.into())].into());
@@ -106,12 +115,17 @@ fn only_a_line_has_ends_to_tie() {
     let follower = Follower::LineEnd { clip, end };
     let at = seconds(1.0);
     assert_eq!(
-        scene.project.follow_from_here(follower, scene.object, at),
+        scene
+            .project
+            .follow_from_here(follower, scene.object, at, &Knowledge::default()),
         None
     );
-    let follow = scene
-        .project
-        .follow_from_here(Follower::Clip(clip), scene.object, at);
+    let follow = scene.project.follow_from_here(
+        Follower::Clip(clip),
+        scene.object,
+        at,
+        &Knowledge::default(),
+    );
     let edit = TrackingEdit::HoldEnd {
         clip,
         end,
@@ -119,7 +133,7 @@ fn only_a_line_has_ends_to_tie() {
         seen_at: at,
     };
     assert_eq!(
-        scene.project.edit_tracking(edit),
+        scene.project.edit_tracking(edit, &Knowledge::default()),
         Err(ClipOpError::ShapeExpected)
     );
 }

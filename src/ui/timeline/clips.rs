@@ -9,6 +9,7 @@
 //! значения жеста и собирает команды. Здесь — только ввод и рисование: этот модуль не меняет
 //! документ и не решает, что попадёт в историю правок.
 
+use crate::model::knowledge::KnownProject;
 use crate::model::project::{NewRow, NewTrackPlace};
 use crate::model::time::Time;
 use crate::state::drag::TimelineDrag;
@@ -91,7 +92,7 @@ pub struct ClipsContext<'a> {
     // Конфиг с высотами дорожек, цветами клипов и размерами заголовка.
     pub config: &'a AppConfig,
     // Документ проекта: только чтение.
-    pub document: &'a Project,
+    pub document: &'a KnownProject<'a>,
     /// Документ без предпросмотра: от него считается перетаскивание.
     pub before_drag: &'a Project,
     // Режимы монтажа кадра: прилипание, магнит и связь клипов.

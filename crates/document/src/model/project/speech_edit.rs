@@ -8,6 +8,7 @@ use super::{
 };
 use crate::model::{
     ids::{ClipId, TrackId},
+    knowledge::Knowledge,
     text::TextEdit,
     time::{Time, TimeRange},
 };
@@ -157,6 +158,7 @@ impl Project {
         &mut self,
         range: TimeRange,
         spared: &[TrackId],
+        knowledge: &Knowledge,
     ) -> Result<ShortenedCaptions, ClipOpError> {
         let touched = self.free_clips(spared, |clip| {
             let knows_words =
@@ -171,7 +173,7 @@ impl Project {
             match self.editable_clip_mut(clip)?.cut_words_out(range)? {
                 EditOutcome::Changed => captions.kept.push(clip),
                 EditOutcome::Unchanged => {
-                    self.delete_clip(clip)?;
+                    self.delete_clip(clip, knowledge)?;
                     captions.gone.push(clip);
                 }
             }
@@ -187,13 +189,14 @@ impl Project {
         &mut self,
         mut places: Vec<CutPlace>,
         spared: &[TrackId],
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         // С конца: возвращённое склеивается с куском после себя, а тот мог бы быть назван
         // в следующем месте.
         places.sort_by_key(|place| self.clip(place.before).map(Clip::start));
         let mut outcome = EditOutcome::Unchanged;
         for place in places.into_iter().rev() {
-            outcome = self.restore_cut(place, spared)?;
+            outcome = self.restore_cut(place, spared, knowledge)?;
         }
         Ok(outcome)
     }
@@ -207,6 +210,7 @@ impl Project {
         &mut self,
         place: CutPlace,
         spared: &[TrackId],
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let transitions = self.remembered_transitions();
         let mut spared = self.unattached_tracks(spared);
@@ -257,7 +261,7 @@ impl Project {
             let moving: Vec<ClipId> = returned.iter().chain(&later).copied().collect();
             self.shift_clips(&all_by(&moving, back))?;
         }
-        self.join_seamless(&returned)?;
+        self.join_seamless(&returned, knowledge)?;
         self.revive_transitions(&transitions);
         Ok(EditOutcome::Changed)
     }
@@ -303,7 +307,11 @@ impl Project {
 
     /// Склеивает куски с их продолжением, если шва больше нет. Связанные склеиваются только все
     /// вместе: иначе у картинки и её звука оказались бы разные края.
-    fn join_seamless(&mut self, clips: &[ClipId]) -> Result<(), ClipOpError> {
+    fn join_seamless(
+        &mut self,
+        clips: &[ClipId],
+        knowledge: &Knowledge,
+    ) -> Result<(), ClipOpError> {
         // Склеенное вместе со своей парой второй раз не трогаем: дальше за ним может стоять
         // разрез, который сделал сам пользователь.
         let mut joined: Vec<ClipId> = Vec::new();
@@ -330,7 +338,7 @@ impl Project {
             }
             for (left, right) in pairs {
                 if let Some(right) = right {
-                    self.join(left, right)?;
+                    self.join(left, right, knowledge)?;
                     joined.push(left);
                 }
             }
@@ -338,12 +346,17 @@ impl Project {
         Ok(())
     }
 
-    fn join(&mut self, left: ClipId, right: ClipId) -> Result<(), ClipOpError> {
+    fn join(
+        &mut self,
+        left: ClipId,
+        right: ClipId,
+        knowledge: &Knowledge,
+    ) -> Result<(), ClipOpError> {
         let next = self.clip(right).ok_or(ClipOpError::ClipNotFound)?;
         let (end, fade_out) = (next.end(), next.fades().fade_out());
         let motions = next.motions.clone();
         self.hand_over_end(right, left);
-        self.delete_clip(right)?;
+        self.delete_clip(right, knowledge)?;
         self.trim_clip(left, ClipEdge::End, end)?;
         let clip = self.editable_clip_mut(left)?;
         clip.fades = super::ClipFades::new(clip.fades().fade_in(), fade_out);

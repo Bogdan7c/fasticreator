@@ -304,7 +304,8 @@ fn a_drawing_stays_as_long_as_needed() {
     studio.import();
     let clip = studio.place();
     let compound = studio.clip(clip).compound().unwrap();
-    let area = engine::area_on_frame(studio.window.app().document(), &[clip], Time::ZERO);
+    let document = &studio.window.app().controller.known();
+    let area = engine::area_on_frame(document, &[clip], Time::ZERO, document.knowledge());
     let area = area.unwrap();
     // Низ гор: он левее и ниже середины рисунка.
     let mountain = MaskVector::new(
@@ -346,8 +347,8 @@ fn thick_lines_fit_into_the_frame() {
     studio.write("#ffffff", shoe);
     studio.import();
     let clip = studio.place();
-    let document = studio.window.app().document();
-    let area = engine::area_on_frame(document, &[clip], Time::ZERO).unwrap();
+    let document = &studio.window.app().controller.known();
+    let area = engine::area_on_frame(document, &[clip], Time::ZERO, document.knowledge()).unwrap();
     let pivot = document.clip(clip).unwrap().style().pivot;
     assert!(
         pivot.minus(area.center).length() < 0.5,

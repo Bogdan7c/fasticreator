@@ -46,7 +46,7 @@ fn dissolve(edge: Edge) -> MotionKind {
 fn add(project: &mut Project, clip: ClipId, kind: MotionKind) -> MotionId {
     let edit = MotionEdit::Add(kind);
     assert_eq!(
-        project.edit_clip_motion(clip, edit),
+        project.edit_clip_motion(clip, edit, &Knowledge::default()),
         Ok(EditOutcome::Changed)
     );
     motions(project, clip).last().unwrap().id()
@@ -69,24 +69,30 @@ fn motions_are_added_changed_switched_and_removed() {
     let id = add(&mut project, clip, moving(Edge::In, MovePreset::Pop));
     assert_eq!(pose(&project, clip, 0.0).scale, 0.0);
     let off = |is_on| MotionEdit::Switch { motion: id, is_on };
-    project.edit_clip_motion(clip, off(false)).unwrap();
+    project
+        .edit_clip_motion(clip, off(false), &Knowledge::default())
+        .unwrap();
     assert_eq!(pose(&project, clip, 0.0).scale, 100.0);
     assert_eq!(
-        project.edit_clip_motion(clip, off(false)),
+        project.edit_clip_motion(clip, off(false), &Knowledge::default()),
         Ok(EditOutcome::Unchanged)
     );
-    project.edit_clip_motion(clip, off(true)).unwrap();
+    project
+        .edit_clip_motion(clip, off(true), &Knowledge::default())
+        .unwrap();
     let change = MotionEdit::Change {
         motion: id,
         kind: moving(Edge::In, MovePreset::Slide),
     };
-    project.edit_clip_motion(clip, change).unwrap();
+    project
+        .edit_clip_motion(clip, change, &Knowledge::default())
+        .unwrap();
     assert_eq!(pose(&project, clip, 0.0).x, -100.0);
     project
-        .edit_clip_motion(clip, MotionEdit::Remove(id))
+        .edit_clip_motion(clip, MotionEdit::Remove(id), &Knowledge::default())
         .unwrap();
     assert!(motions(&project, clip).is_empty());
-    let gone = project.edit_clip_motion(clip, MotionEdit::Remove(id));
+    let gone = project.edit_clip_motion(clip, MotionEdit::Remove(id), &Knowledge::default());
     assert_eq!(gone, Err(ClipOpError::MotionNotFound));
 }
 
@@ -179,7 +185,11 @@ fn a_handle_stretches_the_longest_motion_and_an_empty_edge_gets_a_fade() {
     let (mut project, clip) = filmed();
     let stretch = |project: &mut Project, edge, length| {
         let length = seconds(length);
-        project.edit_clip_motion(clip, MotionEdit::Stretch { edge, length })
+        project.edit_clip_motion(
+            clip,
+            MotionEdit::Stretch { edge, length },
+            &Knowledge::default(),
+        )
     };
     let length = |project: &Project, edge| project.clip(clip).unwrap().edge_motion(edge);
     stretch(&mut project, Edge::Out, 1.5).unwrap();
@@ -224,7 +234,7 @@ fn a_new_transition_replaces_the_one_at_its_edge() {
 fn what_does_not_suit_is_refused_and_nothing_changes() {
     let (mut project, clip) = filmed();
     let endless = moving(Edge::In, MovePreset::Fade).with_length(Time::ZERO);
-    let refused = project.edit_clip_motion(clip, MotionEdit::Add(endless));
+    let refused = project.edit_clip_motion(clip, MotionEdit::Add(endless), &Knowledge::default());
     assert_eq!(refused, Err(ClipOpError::MotionRejected));
     // Эффект клипа картинки не сводит, приводить ею нечего.
     let effect = EffectKind::from(crate::model::effects::BuiltInEffect::GaussianBlur);
@@ -233,7 +243,7 @@ fn what_does_not_suit_is_refused_and_nothing_changes() {
         duration: seconds(1.0),
         effect,
     };
-    let refused = project.edit_clip_motion(clip, MotionEdit::Add(wrong));
+    let refused = project.edit_clip_motion(clip, MotionEdit::Add(wrong), &Knowledge::default());
     assert_eq!(refused, Err(ClipOpError::MotionRejected));
     let fades = ClipFades::new(seconds(1.0), seconds(1.0));
     let refused = project.set_clip_fades(clip, fades);
@@ -243,7 +253,7 @@ fn what_does_not_suit_is_refused_and_nothing_changes() {
         .set_track_state(track, TrackState::Lock(true))
         .unwrap();
     let edit = MotionEdit::Add(moving(Edge::In, MovePreset::Fade));
-    let locked = project.edit_clip_motion(clip, edit);
+    let locked = project.edit_clip_motion(clip, edit, &Knowledge::default());
     assert_eq!(locked, Err(ClipOpError::TrackLocked));
     assert!(motions(&project, clip).is_empty());
 }
@@ -279,7 +289,7 @@ fn only_a_picture_that_fills_the_frame_is_enlarged_to_hide_its_edges() {
             shape(&mut project.editable_clip_mut(clip).unwrap().style);
             // Под мышью в меню клип показан таким же, каким станет.
             let mut audition = project.clone();
-            audition.show_only_motion(clip, kind.clone(), Time::ZERO);
+            audition.show_only_motion(clip, kind.clone(), Time::ZERO, &Knowledge::default());
             add(&mut project, clip, kind);
             for shown in [&project, &audition] {
                 let scale = pose(shown, clip, 2.0).scale;
@@ -303,7 +313,9 @@ fn hide_edges_turned_on_by_hand_stays_on() {
         motion,
         kind: kind.clone(),
     };
-    project.edit_clip_motion(clip, edit).unwrap();
+    project
+        .edit_clip_motion(clip, edit, &Knowledge::default())
+        .unwrap();
     assert_eq!(motions(&project, clip)[0].kind(), &kind);
 }
 
@@ -313,7 +325,12 @@ fn an_audition_runs_ahead_of_the_player() {
     let (mut project, clip) = filmed();
     let slide = moving(Edge::In, MovePreset::Slide);
     // Плеер стоит на пятой секунде, а показать нужно первый миг.
-    project.show_only_motion(clip, slide, Time::from_ticks(-seconds(5.0).ticks()));
+    project.show_only_motion(
+        clip,
+        slide,
+        Time::from_ticks(-seconds(5.0).ticks()),
+        &Knowledge::default(),
+    );
     assert_eq!(pose(&project, clip, 5.0).x, -100.0);
     assert_eq!(pose(&project, clip, 7.0).x, 0.0);
 }

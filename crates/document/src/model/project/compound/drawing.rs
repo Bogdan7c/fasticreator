@@ -6,6 +6,7 @@ use crate::model::{
     drawing::{Drawing, DrawingFile, DrawingUpdate, DrawnPart, Origin},
     ids::{ClipId, CompoundId, IdAllocator},
     keyframe::{KeyframeParameter, StyleParameter},
+    knowledge::Knowledge,
     mask::MaskVector,
     project::{
         Clip, ClipOpError, ClipSpec, EditOutcome, GapPolicy, LaidArea, LinkPolicy, MediaPlace,
@@ -140,6 +141,7 @@ impl Project {
         &mut self,
         id: CompoundId,
         drawing: Drawing,
+        knowledge: &Knowledge,
     ) -> Result<DrawingUpdate, ClipOpError> {
         let known = self.compound(id).ok_or(ClipOpError::CompoundNotFound)?;
         let before = known
@@ -152,13 +154,13 @@ impl Project {
         let Drawing { file, parts, .. } = drawing;
         let old_middle = self.drawing_area(id).map(|area| area.center);
         let done = self.in_sequence(SequenceId::Compound(id), |project| {
-            project.reread_parts(&before, parts, span)
+            project.reread_parts(&before, parts, span, knowledge)
         });
         let update = done.map_err(|_| ClipOpError::CompoundNotFound)??;
         self.set_drawing_file(id, Some(file));
         let new_middle = self.drawing_area(id).map(|area| area.center);
         if let Some((old, new)) = old_middle.zip(new_middle) {
-            self.recenter_pivots(id, old, new)?;
+            self.recenter_pivots(id, old, new, knowledge)?;
         }
         Ok(update)
     }
@@ -170,6 +172,7 @@ impl Project {
         id: CompoundId,
         old: MaskVector,
         new: MaskVector,
+        knowledge: &Knowledge,
     ) -> Result<(), ClipOpError> {
         let was_centered = |clip: &Clip| clip.compound() == Some(id) && clip.style.pivot == old;
         let sequences: Vec<_> = self
@@ -187,7 +190,7 @@ impl Project {
                 // Клип на запертой дорожке остаётся как был: обновлению это не помеха.
                 for (clip, start) in clips {
                     if project.editable_track_of(clip).is_ok() {
-                        project.set_clip_pivot(clip, new, start)?;
+                        project.set_clip_pivot(clip, new, start, knowledge)?;
                     }
                 }
                 Ok(())
@@ -203,6 +206,7 @@ impl Project {
         before: &[String],
         parts: Vec<DrawnPart>,
         span: TimeRange,
+        knowledge: &Knowledge,
     ) -> Result<DrawingUpdate, ClipOpError> {
         let mut update = DrawingUpdate::default();
         let owners = self.part_owners();
@@ -214,7 +218,12 @@ impl Project {
             for clip in clips {
                 if self.clip(*clip).is_some_and(|clip| clip.is_as_read(span)) {
                     emptied.extend(self.track_of_clip(*clip).map(Track::id));
-                    self.delete_clips(&[*clip], GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
+                    self.delete_clips(
+                        &[*clip],
+                        GapPolicy::Keep,
+                        LinkPolicy::IgnoreLinks,
+                        knowledge,
+                    )?;
                     update.removed += 1;
                 } else {
                     update.orphans.push(name.clone());

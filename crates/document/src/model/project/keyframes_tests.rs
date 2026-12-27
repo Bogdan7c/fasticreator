@@ -1,6 +1,7 @@
 //! Анимация любой ручки клипа и её судьба при правках самого клипа.
 use super::super::{ClipEdge, ClipSpec, MaskEdit, Speed, TrackKind, TrackState};
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     creative::EffectKind,
     effects::BuiltInEffect,
@@ -271,6 +272,7 @@ fn no_kind_of_knob_leaves_its_limits_on_the_way() {
                 owner: MaskOwner::Clip,
                 template,
             },
+            &Knowledge::default(),
         )
         .unwrap();
     let mask = project

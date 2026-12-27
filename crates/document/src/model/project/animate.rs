@@ -5,6 +5,7 @@ use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MotionId},
     keyframe::StyleParameter,
+    knowledge::Knowledge,
     motion::{
         Actor, ClipMotions, Crowd, Edge, Motion, MotionKind, MotionPlace, MovePreset, Subject,
     },
@@ -129,6 +130,7 @@ impl Project {
         &mut self,
         id: ClipId,
         edit: MotionEdit,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let new_id = self.ids.motion();
         let taken = Edge::BOTH.map(|edge| self.has_cut_at(id, edge));
@@ -141,7 +143,7 @@ impl Project {
             fresh.extend(kinds.iter().map(|_| self.ids.motion()));
         }
         let edit = match edit {
-            MotionEdit::Add(kind) => MotionEdit::Add(self.suited_to_frame(id, kind)),
+            MotionEdit::Add(kind) => MotionEdit::Add(self.suited_to_frame(id, kind, knowledge)),
             other => other,
         };
         let clip = self.editable_clip_mut(id)?;
@@ -199,8 +201,14 @@ impl Project {
     }
 
     /// Показ под мышью: у клипа одно движение, и оно опережает плеер на `ahead`.
-    pub fn show_only_motion(&mut self, id: ClipId, kind: MotionKind, ahead: Time) {
-        let kind = self.suited_to_frame(id, kind);
+    pub fn show_only_motion(
+        &mut self,
+        id: ClipId,
+        kind: MotionKind,
+        ahead: Time,
+        knowledge: &Knowledge,
+    ) {
+        let kind = self.suited_to_frame(id, kind, knowledge);
         let motion = Motion::new(self.ids.motion(), kind);
         // Запертый клип остаётся прежним: у него и меню закрыто.
         if let Ok(clip) = self.editable_clip_mut(id) {
@@ -210,9 +218,9 @@ impl Project {
 
     /// Новое движение прячет край кадра, только если картинка его закрывала: маленькую оно раздуло
     /// бы без всякой пользы. Дальше переключатель в руках человека.
-    fn suited_to_frame(&self, clip: ClipId, kind: MotionKind) -> MotionKind {
+    fn suited_to_frame(&self, clip: ClipId, kind: MotionKind, knowledge: &Knowledge) -> MotionKind {
         match self.clip(clip) {
-            Some(clip) if !self.fills_frame(clip) => kind.with_bare_edges(),
+            Some(clip) if !self.fills_frame(clip, knowledge) => kind.with_bare_edges(),
             _ => kind,
         }
     }

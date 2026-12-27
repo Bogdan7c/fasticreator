@@ -1,4 +1,5 @@
 //! Таблицы в файле проекта.
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     chart::{ChartInk, ChartKind, ChartSpec},
     ids::TableId,
@@ -28,8 +29,12 @@ fn a_table_comes_back_with_its_file() {
         mark: Some(DecimalMark::Comma),
         ..own.clone()
     };
-    project.edit_table(TableEdit::Add(own)).unwrap();
-    project.edit_table(TableEdit::Add(from_file)).unwrap();
+    project
+        .edit_table(TableEdit::Add(own), &Knowledge::default())
+        .unwrap();
+    project
+        .edit_table(TableEdit::Add(from_file), &Knowledge::default())
+        .unwrap();
     let names: Vec<_> = project.tables().iter().map(|table| table.name()).collect();
     assert_eq!(names, ["Cities", "Cities 2"]);
 
@@ -55,7 +60,9 @@ fn with_chart(kind: ChartKind) -> (Project, TableId) {
             .sheet,
         ..TableSpec::default()
     };
-    let Ok(TableOutcome::Added(table)) = project.edit_table(TableEdit::Add(cities)) else {
+    let Ok(TableOutcome::Added(table)) =
+        project.edit_table(TableEdit::Add(cities), &Knowledge::default())
+    else {
         panic!("таблица не завелась");
     };
     let ink = ChartInk {
@@ -71,8 +78,10 @@ fn with_chart(kind: ChartKind) -> (Project, TableId) {
     spec.number.short = Some(sheets::ShortNames::latin());
     spec.number.after = " people".to_owned();
     let length = Time::from_ticks(TICKS_PER_SECOND * 3);
-    project.add_chart("Cities", spec, length).unwrap();
-    project.tie_together();
+    project
+        .add_chart("Cities", spec, length, &Knowledge::default())
+        .unwrap();
+    project.tie_together(&Knowledge::default());
     (project, table)
 }
 
@@ -82,7 +91,7 @@ fn a_chart_comes_back_and_still_follows_its_table() {
     for kind in ChartKind::ALL {
         let (project, table) = with_chart(kind);
         let mut opened = decode(&encode(&project).unwrap()).unwrap();
-        opened.tie_together();
+        opened.tie_together(&Knowledge::default());
         assert!(opened == project, "{kind:?}");
         let sheet = read_cells("City\tPeople\nKyiv\t10\nLviv\t50")
             .unwrap()
@@ -90,7 +99,7 @@ fn a_chart_comes_back_and_still_follows_its_table() {
         for project in [&mut opened, &mut project.clone()] {
             let sheet = sheet.clone();
             project
-                .edit_table(TableEdit::Refill { table, sheet })
+                .edit_table(TableEdit::Refill { table, sheet }, &Knowledge::default())
                 .unwrap();
         }
         let chart = |project: &Project| project.compounds()[0].chart().unwrap().clone();

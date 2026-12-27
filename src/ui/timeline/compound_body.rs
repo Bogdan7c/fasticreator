@@ -222,6 +222,7 @@ impl<'a> CompoundBody<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::knowledge::Knowledge;
     use crate::model::{
         media::{MediaSourceSpec, MediaStreams},
         outside::{OutsideValue, OutsideWhat, Socket},
@@ -246,7 +247,7 @@ mod tests {
         let folded = project
             .fold_into_compound(&[inside], LinkPolicy::PreserveLinks)
             .unwrap();
-        project.tie_together();
+        project.tie_together(&Knowledge::default());
         let socket = Socket {
             clip: inside,
             what: OutsideWhat::Picture,
@@ -254,7 +255,7 @@ mod tests {
         project
             .edit_outside_list(folded.compound, OutsideListEdit::Show(socket))
             .unwrap();
-        project.tie_together();
+        project.tie_together(&Knowledge::default());
         let copy = folded.clips[0];
         let shown = |project: &Project| {
             let content = Content::of(project, project.clip(copy).unwrap());

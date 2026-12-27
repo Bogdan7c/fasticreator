@@ -31,7 +31,10 @@ impl EditorApp {
     /// Кладёт эффект на клип под рукой. Чем его ограничить, решится, когда о точке всё узнают.
     pub(super) fn drop_effect(&mut self, entry: CreativeEntry, hand: Hand) {
         let moment = self.shown_moment();
-        let under = self.controller.document().picture_under(moment, hand.at);
+        let under =
+            self.controller
+                .document()
+                .picture_under(moment, hand.at, self.controller.knowledge());
         let Some(clip) = under else {
             self.state.notify(NO_CLIP);
             return;

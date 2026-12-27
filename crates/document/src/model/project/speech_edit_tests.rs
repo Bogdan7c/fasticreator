@@ -61,7 +61,7 @@ impl Film {
         let spared = [self.music];
         let range = range(start, end);
         self.project
-            .remove_range(range, GapPolicy::Close, &spared)
+            .remove_range(range, GapPolicy::Close, &spared, &Knowledge::default())
             .unwrap();
     }
 
@@ -71,7 +71,8 @@ impl Film {
             from: seconds(from),
             to: seconds(to),
         };
-        self.project.restore_cut(place, &[self.music])
+        self.project
+            .restore_cut(place, &[self.music], &Knowledge::default())
     }
 
     /// Начало, конец и первая секунда материала каждого клипа дорожки.
@@ -163,7 +164,12 @@ fn a_faster_clip_returns_its_words_at_its_own_speed() {
 fn music_is_cut_too_when_nobody_spares_it() {
     let mut film = film();
     film.project
-        .remove_range(range(4.0, 7.0), GapPolicy::Close, &[])
+        .remove_range(
+            range(4.0, 7.0),
+            GapPolicy::Close,
+            &[],
+            &Knowledge::default(),
+        )
         .unwrap();
     let music = film.project.track(film.music).unwrap().clips();
     assert_eq!(music.len(), 2);
@@ -178,7 +184,12 @@ fn a_track_linked_to_the_picture_is_not_spared() {
     let sound = film.project.tracks()[sound].id();
     let spared = [film.music, sound];
     film.project
-        .remove_range(range(4.0, 7.0), GapPolicy::Close, &spared)
+        .remove_range(
+            range(4.0, 7.0),
+            GapPolicy::Close,
+            &spared,
+            &Knowledge::default(),
+        )
         .unwrap();
     film.assert_talk(&[(0.0, 4.0, 5.0), (4.0, 17.0, 12.0)]);
 }
@@ -234,7 +245,7 @@ fn captions_lose_only_the_words_that_were_cut() {
     let starts = [0.0, 3.0, 5.0, 9.0];
     let captions = all.iter().zip(starts).map(|(text, at)| caption(text, at));
     film.project
-        .place_captions(captions.collect(), &dress)
+        .place_captions(captions.collect(), &dress, &Knowledge::default())
         .unwrap();
     // Уходят «три», «четыре пять» целиком и «шесть».
     film.cut(2.0, 6.0);
@@ -263,7 +274,11 @@ fn captions_lose_only_the_words_that_were_cut() {
     // Вырезанное посередине не делит субтитр, а слова остаются на своём звуке.
     let mut film = self::film();
     film.project
-        .place_captions(vec![caption("раз два три", 0.0)], &dress)
+        .place_captions(
+            vec![caption("раз два три", 0.0)],
+            &dress,
+            &Knowledge::default(),
+        )
         .unwrap();
     film.cut(1.0, 2.0);
     assert_eq!(shown(&film), [("раз три".to_owned(), 0.0, 2.0)]);
@@ -291,7 +306,9 @@ fn a_pair_returns_whole_or_stays_as_it_is() {
         from: Time::ZERO,
         to: seconds(2.0),
     };
-    film.project.restore_cut(place, &[film.music]).unwrap();
+    film.project
+        .restore_cut(place, &[film.music], &Knowledge::default())
+        .unwrap();
     let end = |clip: ClipId| film.project.clip(clip).unwrap().end();
     assert_eq!(end(film.video), seconds(20.0));
     assert_eq!(end(camera.main.clip), seconds(4.0));
@@ -314,7 +331,9 @@ fn a_blade_cut_after_the_restored_words_stays() {
         from: Time::ZERO,
         to: seconds(2.0),
     };
-    film.project.restore_cut(place, &[film.music]).unwrap();
+    film.project
+        .restore_cut(place, &[film.music], &Knowledge::default())
+        .unwrap();
     let spans = |tracks: &[Track]| -> Vec<Vec<TimeRange>> {
         let track = |track: &Track| track.clips().iter().map(Clip::timeline).collect();
         tracks.iter().map(track).collect()

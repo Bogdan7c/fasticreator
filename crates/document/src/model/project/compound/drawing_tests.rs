@@ -97,10 +97,14 @@ fn an_update_keeps_what_the_hand_changed() {
         project.edit_clip_shape(hills, red).unwrap();
         let mut style = project.clip(sun).unwrap().style().clone();
         style.pos_x = 77.0;
-        project.set_clip_style(sun, style).unwrap();
+        project
+            .set_clip_style(sun, style, &Knowledge::default())
+            .unwrap();
     });
     let fresh = drawing(2, &[("Hills", 0.3, -6.0), ("Sun", 0.4, 6.0)]);
-    let update = project.update_drawing(id, fresh).unwrap();
+    let update = project
+        .update_drawing(id, fresh, &Knowledge::default())
+        .unwrap();
     assert_eq!(update, DrawingUpdate::default());
     assert_eq!(
         inside(&project, id),
@@ -112,7 +116,9 @@ fn an_update_keeps_what_the_hand_changed() {
     assert_eq!(project.compound(id).unwrap().file().unwrap().print, 2);
     // Тот же файл ещё раз: своё по-прежнему своё.
     let again = drawing(3, &[("Hills", 0.5, -6.0), ("Sun", 0.4, 6.0)]);
-    project.update_drawing(id, again).unwrap();
+    project
+        .update_drawing(id, again, &Knowledge::default())
+        .unwrap();
     assert_eq!(inside(&project, id)[1].1, color(0.9));
 }
 
@@ -126,7 +132,9 @@ fn parts_come_and_go_with_the_file() {
         project.edit_clip_shape(last, red).unwrap();
     });
     let fresh = drawing(2, &[("A", 0.1, 0.0), ("New", 0.5, 0.0), ("Top", 0.6, 0.0)]);
-    let update = project.update_drawing(id, fresh).unwrap();
+    let update = project
+        .update_drawing(id, fresh, &Knowledge::default())
+        .unwrap();
     assert_eq!((update.added, update.removed), (2, 1));
     assert_eq!(update.orphans, ["C"]);
     let names: Vec<_> = inside(&project, id).into_iter().map(|one| one.0).collect();
@@ -142,10 +150,14 @@ fn a_deleted_part_does_not_come_back() {
     let gone = part(&project, id, "B");
     edit_inside(&mut project, id, |project| {
         let (keep, ignore) = (GapPolicy::Keep, LinkPolicy::IgnoreLinks);
-        project.delete_clips(&[gone], keep, ignore).unwrap();
+        project
+            .delete_clips(&[gone], keep, ignore, &Knowledge::default())
+            .unwrap();
     });
     let fresh = drawing(2, &[("A", 0.3, 0.0), ("B", 0.2, 0.0)]);
-    let update = project.update_drawing(id, fresh).unwrap();
+    let update = project
+        .update_drawing(id, fresh, &Knowledge::default())
+        .unwrap();
     assert_eq!(update, DrawingUpdate::default());
     assert_eq!(inside(&project, id).len(), 1);
 }
@@ -161,7 +173,7 @@ fn keyed_parts_survive() {
             .set_clip_keyframe(clip, key(FILL.id()), Time::ZERO, color(1.0))
             .unwrap();
     });
-    let update = project.update_drawing(id, drawing(2, &[("Z", 0.2, 0.0)]));
+    let update = project.update_drawing(id, drawing(2, &[("Z", 0.2, 0.0)]), &Knowledge::default());
     assert_eq!(update.unwrap().orphans, ["A"]);
     let shown = project.montage(SequenceId::Compound(id)).unwrap();
     let kept = shown.clips().find(|one| one.id() == clip).unwrap();
@@ -186,7 +198,7 @@ fn only_a_graphic_with_a_file_follows_it() {
     project.set_drawing_file(id, None);
     let error = Err(ClipOpError::CompoundNotFound);
     assert_eq!(project.follow_drawing_file(id, true), error);
-    let update = project.update_drawing(id, drawing(2, &[("A", 0.1, 0.0)]));
+    let update = project.update_drawing(id, drawing(2, &[("A", 0.1, 0.0)]), &Knowledge::default());
     assert_eq!(update, Err(ClipOpError::CompoundNotFound));
 }
 
@@ -203,6 +215,7 @@ fn the_pivot_follows_the_middle() {
                 SourceEdit::Connect,
                 Time::ZERO,
                 links,
+                &Knowledge::default(),
             )
             .unwrap();
         let clip = placed.main.clip;
@@ -210,10 +223,12 @@ fn the_pivot_follows_the_middle() {
         assert_eq!(pivot(&project), MaskVector::new(100.0, 0.0));
         if by_hand {
             let corner = MaskVector::new(7.0, 7.0);
-            project.set_clip_pivot(clip, corner, Time::ZERO).unwrap();
+            project
+                .set_clip_pivot(clip, corner, Time::ZERO, &Knowledge::default())
+                .unwrap();
         }
         project
-            .update_drawing(id, drawing(2, &[("A", 0.1, 300.0)]))
+            .update_drawing(id, drawing(2, &[("A", 0.1, 300.0)]), &Knowledge::default())
             .unwrap();
         let wanted = if by_hand { [7.0, 7.0] } else { [300.0, 0.0] };
         assert_eq!([pivot(&project).x, pivot(&project).y], wanted);

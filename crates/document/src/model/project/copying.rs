@@ -5,6 +5,7 @@ use crate::model::{
     copies::{Copies, CopiesKnob, ZoneNumber},
     ids::ClipId,
     keyframe::{KeyframeError, KeyframeParameter, StyleParameter},
+    knowledge::Knowledge,
     mask::MaskVector,
     ruler,
     time::Time,
@@ -171,14 +172,14 @@ impl Project {
     }
 
     /// Середина клипа `of` в кадре, где отсчитано место клипа `clip`.
-    fn center_beside(&self, of: ClipId, clip: ClipId) -> MaskVector {
+    fn center_beside(&self, of: ClipId, clip: ClipId, knowledge: &Knowledge) -> MaskVector {
         let place = || {
             let (of, clip) = (self.clip(of)?, self.clip(clip)?);
-            let sights = self.sights_of(of.id());
+            let sights = self.sights_of(of.id(), knowledge);
             let at = of.start().max(clip.start());
             let area = ruler::drawn_area(of, at, &sights)?;
             let shown = of.shown_style_at(at, &sights).on_frame(area.center);
-            let ride = clip.ride_at(at, &self.sights_of(clip.id()));
+            let ride = clip.ride_at(at, &self.sights_of(clip.id(), knowledge));
             Some(ride.untouched(shown)).filter(|place| place.is_finite())
         };
         // Мерить нечего: стена вертится вокруг середины кадра.
@@ -190,12 +191,13 @@ impl Project {
         &mut self,
         clip: ClipId,
         guide: ClipId,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let is_shape = self.clip(guide).is_some_and(|clip| clip.shape().is_some());
         if guide == clip || !is_shape {
             return Err(ClipOpError::GuideRejected);
         }
-        let center = self.center_beside(guide, clip);
+        let center = self.center_beside(guide, clip, knowledge);
         let clip = self.editable_clip_mut(clip)?;
         let before = clip.clone();
         let copies = clip.copies_mut().ok_or(ClipOpError::CopiesRejected)?;
@@ -249,10 +251,11 @@ impl Project {
         &mut self,
         clip: ClipId,
         values: &KnobValues,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
-        let own_center = self
-            .clip(clip)
-            .and_then(|clip| ruler::drawn_area(clip, clip.start(), &self.sights_of(clip.id())));
+        let own_center = self.clip(clip).and_then(|clip| {
+            ruler::drawn_area(clip, clip.start(), &self.sights_of(clip.id(), knowledge))
+        });
         let own_center = own_center.map_or(MaskVector::ZERO, |area| area.center);
         self.edit_animation(clip, |clip| {
             let copies = clip.keyed_copies()?;

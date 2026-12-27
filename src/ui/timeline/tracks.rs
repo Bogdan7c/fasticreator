@@ -10,6 +10,7 @@
 //! понимает, на какую дорожку попадёт клип.
 
 // Импортируем прямоугольник, границы, прокрутку и контекст панели.
+use crate::model::knowledge::KnownProject;
 use crate::widgets::hand::hand_modifiers;
 use egui::style::ScrollAnimation;
 use egui::{Id, Pos2, Rangef, Rect, ScrollArea, Sense, Ui, Vec2};
@@ -53,7 +54,7 @@ struct TracksInput {
 /// Документ на экране и тот, от которого считается перетаскивание.
 #[derive(Clone, Copy)]
 pub struct Documents<'a> {
-    pub shown: &'a Project,
+    pub shown: &'a KnownProject<'a>,
     pub before_drag: &'a Project,
 }
 
@@ -209,7 +210,7 @@ pub fn show(
 fn object_lanes<'a>(
     ui: &Ui,
     state: &mut UiState,
-    document: &'a Project,
+    document: &'a KnownProject<'a>,
 ) -> Option<ObjectLanes<'a>> {
     if !ui.input(|input| input.pointer.any_down()) {
         let selected = document.sole_subject(state.selection().clips());

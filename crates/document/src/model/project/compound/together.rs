@@ -12,7 +12,8 @@ use crate::model::{
     creative::Transition,
     ids::CompoundId,
     keyframe::{ClipKeyframes, KeyframeParameter, MotionPath, ParameterTracks, StyleParameter},
-    physics::{BodyBoard, PhysicsRole},
+    knowledge::Knowledge,
+    physics::PhysicsRole,
     project::{Clip, ClipMotion, MontageView},
 };
 use std::{collections::HashSet, fmt};
@@ -127,7 +128,7 @@ impl Project {
     }
 
     /// Графики монтажа, содержимое которых падает вместе с ним, по порядку дорожек.
-    pub fn joined_in(&self, montage: &MontageView<'_>) -> Vec<Joined> {
+    pub fn joined_in(&self, montage: &MontageView<'_>, knowledge: &Knowledge) -> Vec<Joined> {
         // Детали носят свои обычные номера, пока их графика в монтаже одна. Второй её копии нужны другие.
         let mut known: HashSet<CompoundId> = HashSet::new();
         let mut ids = self.ids.clone();
@@ -141,7 +142,8 @@ impl Project {
                 continue;
             }
             // Что не разворачивается, то падает само по себе: так же, как без этой роли.
-            let Ok(mut contents) = self.shown_part(SequenceId::Compound(compound), clip) else {
+            let Ok(mut contents) = self.shown_part(SequenceId::Compound(compound), clip, knowledge)
+            else {
                 continue;
             };
             if !known.insert(compound) {
@@ -229,13 +231,5 @@ impl Surrounded {
 
     pub fn tracks(&self) -> &[Track] {
         self.tracks.as_deref().unwrap_or(self.project.tracks())
-    }
-
-    #[must_use]
-    pub fn with_bodies(&self, bodies: BodyBoard) -> Self {
-        Self {
-            project: self.project.with_bodies(bodies),
-            tracks: self.tracks.clone(),
-        }
     }
 }

@@ -103,8 +103,10 @@ fn the_player_shows_a_row_and_the_project_stays() {
     let Some(LivePreview::Edit(command)) = studio.window.app().shown_row() else {
         panic!("строка не показана");
     };
-    let mut seen = studio.window.app().document().clone();
-    crate::editor::apply_to(&mut seen, *command).unwrap();
+    let controller = &studio.window.app().controller;
+    let mut seen = controller.document().clone();
+    let basis = crate::editor::Basis::AsShown(controller.knowledge());
+    crate::editor::apply_to(&mut seen, *command, basis).unwrap();
     let words = seen.clip(studio.graphic).unwrap().outside().unwrap();
     assert_eq!(words.words_of(words.face()[0].id), Some("Odesa"));
     assert!(*studio.window.app().document() == before);

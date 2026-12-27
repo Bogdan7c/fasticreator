@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     project::{ClipSpec, LinkPolicy, TrackKind},
     shape::{Shape, ShapeKind},
@@ -125,11 +126,17 @@ fn a_mask_survives_a_cut_and_leaves_with_its_clip() {
     let mut scene = Scene::cut();
     let right = scene.project.split_clip(scene.title, secs(2.0)).unwrap();
     assert_eq!(scene.pieces(scene.plate), [scene.title, right]);
-    scene.project.delete_clip(scene.title).unwrap();
-    scene.project.tie_together();
+    scene
+        .project
+        .delete_clip(scene.title, &Knowledge::default())
+        .unwrap();
+    scene.project.tie_together(&Knowledge::default());
     assert_eq!(scene.pieces(scene.plate), [right]);
-    scene.project.delete_clip(right).unwrap();
-    scene.project.tie_together();
+    scene
+        .project
+        .delete_clip(right, &Knowledge::default())
+        .unwrap();
+    scene.project.tie_together(&Knowledge::default());
     assert_eq!(scene.project.clip(scene.plate).unwrap().matte(), None);
 }
 
@@ -139,12 +146,20 @@ fn a_mask_goes_into_a_graphic_and_back() {
     let mut scene = Scene::cut();
     let folded = scene
         .project
-        .fold_into_compound(&[scene.plate], LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &[scene.plate],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert!(scene.project.clip(scene.title).is_none(), "титр внутри");
     let released = scene
         .project
-        .unfold_compounds(&folded.clips, LinkPolicy::PreserveLinks)
+        .unfold_compounds(
+            &folded.clips,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     let cut = released.clips.iter().find_map(|clip| {
         let clip = scene.project.clip(*clip)?;
@@ -160,12 +175,20 @@ fn a_folded_mask_still_masks() {
     let mut scene = Scene::cut();
     let folded = scene
         .project
-        .fold_into_compound(&[scene.title], LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &[scene.title],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(scene.pieces(scene.plate), folded.clips);
     let released = scene
         .project
-        .unfold_compounds(&folded.clips, LinkPolicy::PreserveLinks)
+        .unfold_compounds(
+            &folded.clips,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(scene.pieces(scene.plate), released.clips);
 }

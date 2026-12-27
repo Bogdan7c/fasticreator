@@ -95,6 +95,7 @@ pub fn commands_for_mask(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::knowledge::Knowledge;
     use crate::{
         model::{
             fixtures::FixtureId,
@@ -125,7 +126,11 @@ mod tests {
         };
         let owner = MaskOwner::Clip;
         project
-            .edit_clip_mask(clip, MaskEdit::Add { owner, template })
+            .edit_clip_mask(
+                clip,
+                MaskEdit::Add { owner, template },
+                &Knowledge::default(),
+            )
             .unwrap();
         let mask = project.clip(clip).unwrap().masks().masks()[0].id();
         (project, clip, mask)
@@ -190,7 +195,7 @@ mod tests {
         let clip = project.clip(id).unwrap();
         assert_eq!(commands_for_mask(clip, mask, moment, &same), vec![]);
         project
-            .edit_clip_mask(id, MaskEdit::Remove { mask })
+            .edit_clip_mask(id, MaskEdit::Remove { mask }, &Knowledge::default())
             .unwrap();
         let clip = project.clip(id).unwrap();
         let change = MaskChange::value(MaskParameter::Feather, 5.0);

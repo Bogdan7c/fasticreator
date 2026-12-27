@@ -13,7 +13,7 @@ impl<'a> Panel<'_, 'a, '_, '_> {
     pub(super) fn sound(&mut self, ui: &mut Ui, cycle: &Cycle, ear: &Ear) {
         let rows: EarRows<'a> = EarRows {
             config: self.rows.config,
-            document: self.rows.selection.document(),
+            document: self.rows.selection.known(),
             borders: self.rows.panel.sound.borders,
             availability: self.rows.availability,
         };

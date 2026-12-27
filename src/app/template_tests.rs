@@ -335,10 +335,11 @@ fn a_template_dropped_on_the_picture_keeps_its_size() {
     studio.window.settle();
     let clip = studio.selected();
     assert_ne!(clip, clicked);
-    let document = studio.app().document();
+    let document = &studio.app().controller.known();
     let clip = document.clip(clip).unwrap();
     assert!((clip.style().scale - usual).abs() < 0.01);
-    let seen = ruler::area_on_frame(document, &[clip.id()], clip.start()).unwrap();
+    let seen =
+        ruler::area_on_frame(document, &[clip.id()], clip.start(), document.knowledge()).unwrap();
     assert!(seen.center.minus(at).length() < 2.0, "{seen:?}");
 }
 
@@ -402,9 +403,9 @@ fn a_growing_chart_is_dropped_by_its_full_size() {
     });
     studio.window.settle();
     let clip = studio.selected();
-    let document = studio.app().document();
+    let document = &studio.app().controller.known();
     let clip = document.clip(clip).unwrap();
     let middle = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
-    let seen = ruler::content_on_frame(document, clip, middle).unwrap();
+    let seen = ruler::content_on_frame(document, clip, middle, document.knowledge()).unwrap();
     assert!(seen.center.minus(at).length() < 2.0, "{seen:?}");
 }

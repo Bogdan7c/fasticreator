@@ -49,8 +49,8 @@ fn number(window: &Window, id: ClipId, knob: CopiesKnob) -> f32 {
 }
 
 fn width(window: &Window, id: ClipId) -> f32 {
-    let document = window.harness.state().document();
-    let area = visible_area(document, clip(window, id), Time::ZERO).unwrap();
+    let document = &window.harness.state().controller.known();
+    let area = visible_area(document, clip(window, id), Time::ZERO, document.knowledge()).unwrap();
     area.size.x
 }
 
@@ -163,6 +163,7 @@ fn a_formula_gives_every_copy_its_own_value() {
         window.harness.state().document(),
         clip(&window, id),
         Time::ZERO,
+        window.harness.state().controller.knowledge(),
     );
     // Почти у самого угла прямой фигуры: у повёрнутой на 45° там уже пусто.
     let corner = area.unwrap().size.times(0.46);
@@ -196,13 +197,24 @@ fn copies_follow_another_shape() {
     let pivot = window.harness.query_by_label("Pivot on the picture");
     assert!(pivot.is_none());
     let places = |window: &Window| {
-        let document = window.harness.state().document();
-        let points = crate::engine::drawn_points(document, clip(window, star), Time::ZERO);
+        let document = &window.harness.state().controller.known();
+        let points = crate::engine::drawn_points(
+            document,
+            clip(window, star),
+            Time::ZERO,
+            document.knowledge(),
+        );
         points.iter().map(|point| point.x.abs()).fold(0.0, f32::max)
     };
     let edge = {
-        let document = window.harness.state().document();
-        let area = visible_area(document, clip(&window, plate), Time::ZERO).unwrap();
+        let document = &window.harness.state().controller.known();
+        let area = visible_area(
+            document,
+            clip(&window, plate),
+            Time::ZERO,
+            document.knowledge(),
+        )
+        .unwrap();
         area.size.x / 2.0
     };
     assert!(places(&window) >= edge, "{} и {edge}", places(&window));
@@ -251,8 +263,14 @@ fn the_frame_in_the_player_holds_the_whole_wall() {
     press(&mut window, "Add copies");
     assert!(window.harness.query_by_label(CORNER).is_none());
     let wall = {
-        let document = window.harness.state().document();
-        visible_area(document, clip(&window, id), Time::ZERO).unwrap()
+        let document = &window.harness.state().controller.known();
+        visible_area(
+            document,
+            clip(&window, id),
+            Time::ZERO,
+            document.knowledge(),
+        )
+        .unwrap()
     };
     let corner = middle + Vec2::new(wall.size.x, wall.size.y) * points_per_pixel / 2.0;
     super::mask_tests::drag(&mut window, corner, (middle - corner) * 0.2);

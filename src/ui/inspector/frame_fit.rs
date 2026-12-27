@@ -99,7 +99,7 @@ fn fit_row(
             for (object, name) in objects {
                 if menu_row(menu, name, config).clicked() {
                     kept = document
-                        .take_keeping(clip.id(), object, care.looseness)
+                        .take_keeping(clip.id(), object, care.looseness, selection.knowledge())
                         .map(|take| (clip.id(), take));
                 }
             }

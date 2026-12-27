@@ -3,6 +3,7 @@ use super::{Clip, ClipOpError, EditOutcome, Project};
 use crate::model::{
     ids::ClipId,
     keyframe::KeyframeParameter,
+    knowledge::Knowledge,
     mask::MaskVector,
     physics::{Grip, JointKind, PhysicsKnob, PhysicsRole},
     shape::LineEnd,
@@ -25,14 +26,15 @@ impl Project {
         end: LineEnd,
         held: Option<(ClipId, MaskVector)>,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         // Держаться за самого себя нельзя.
         if held.is_some_and(|(held, _)| held == clip) {
             return Err(ClipOpError::PhysicsRejected);
         }
-        let grip = held.map(|(held, place)| self.grip_at(held, place, seen_at));
+        let grip = held.map(|(held, place)| self.grip_at(held, place, seen_at, knowledge));
         let grip = grip.transpose()?;
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         let own = self.editable_clip_mut(clip)?;
         if !own.has_grips() {
             return Err(ClipOpError::PhysicsRejected);
@@ -84,13 +86,16 @@ impl Project {
         joint: ClipId,
         held: [Option<ClipId>; 2],
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let own = self.clip(joint).ok_or(ClipOpError::ClipNotFound)?;
         if own.joint().is_none() {
             return Err(ClipOpError::PhysicsRejected);
         }
-        let place = own.posed_look_at(seen_at, &self.sights_of(joint)).middle;
-        let grip = |held: ClipId| self.grip_at(held, place, seen_at);
+        let place = own
+            .posed_look_at(seen_at, &self.sights_of(joint, knowledge))
+            .middle;
+        let grip = |held: ClipId| self.grip_at(held, place, seen_at, knowledge);
         let [one, other] = held;
         let grips = [one.map(grip).transpose()?, other.map(grip).transpose()?];
         let own = self.editable_clip_mut(joint)?;
@@ -130,10 +135,11 @@ impl Project {
         held: ClipId,
         place: MaskVector,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<Grip, ClipOpError> {
         let clip = self.clip(held);
         let clip = clip.ok_or(ClipOpError::ClipNotFound)?;
-        let look = clip.posed_look_at(seen_at, &self.sights_of(held));
+        let look = clip.posed_look_at(seen_at, &self.sights_of(held, knowledge));
         Ok(Grip {
             pieces: vec![held],
             // Клип, сжатый в точку, держат за середину.

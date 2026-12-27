@@ -7,6 +7,7 @@ use super::super::{Clip, ClipContent, LaidArea, Project};
 use crate::model::{
     frame_place::{Fit, PlacePart, Refit},
     ids::ClipId,
+    knowledge::Knowledge,
     mask::MaskVector,
     ruler,
     settings::FrameSize,
@@ -114,7 +115,13 @@ impl Care {
 }
 
 /// Переезд связки `clips` из кадра `from` в кадр `target`.
-pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care: Care) -> Refit {
+pub(super) fn refit(
+    from: &Project,
+    clips: &[ClipId],
+    target: &Target<'_>,
+    care: Care,
+    knowledge: &Knowledge,
+) -> Refit {
     let members: Vec<&Clip> = clips.iter().filter_map(|id| from.clip(*id)).collect();
     let Some(first) = members.first() else {
         return Refit::NONE;
@@ -155,10 +162,11 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
     let measured = |project: &Project| {
         let end = only(&members).and_then(|clip| free_end(clip, at));
         // Карточку с фото меряют ею самой, а не пустым кадром вокруг неё.
-        let inside = only(&members)
-            .and_then(|clip| ruler::content_on_frame(project, project.clip(clip.id())?, at));
+        let inside = only(&members).and_then(|clip| {
+            ruler::content_on_frame(project, project.clip(clip.id())?, at, knowledge)
+        });
         end.or(inside)
-            .or_else(|| ruler::area_on_frame(project, clips, at))
+            .or_else(|| ruler::area_on_frame(project, clips, at, knowledge))
     };
     let (Some(was), Some(now)) = (measured(from), measured(target.project)) else {
         return Refit {
@@ -237,7 +245,11 @@ pub(super) fn refit(from: &Project, clips: &[ClipId], target: &Target<'_>, care:
 }
 
 /// Монтаж `parcel`, вставший в кадр открытого монтажа `home` по тем же правилам, что и в другой формат.
-pub(in crate::model::project) fn land_in(parcel: &Project, home: &Project) -> Project {
+pub(in crate::model::project) fn land_in(
+    parcel: &Project,
+    home: &Project,
+    knowledge: &Knowledge,
+) -> Project {
     let settings = home.settings();
     let mut moved = parcel.clone();
     let inside: Vec<_> = parcel.compounds().iter().map(|entry| entry.id()).collect();
@@ -251,7 +263,7 @@ pub(in crate::model::project) fn land_in(parcel: &Project, home: &Project) -> Pr
         free: whole(settings.frame_size()),
     };
     for bundle in bundles(parcel) {
-        let refit = refit(parcel, &bundle, &target, Care::Usual);
+        let refit = refit(parcel, &bundle, &target, Care::Usual, knowledge);
         let clips = landed
             .tracks_mut()
             .iter_mut()
@@ -318,6 +330,7 @@ pub(super) fn touched(
     project: &Project,
     bundles: &[Vec<ClipId>],
     (end, at): (MaskVector, Time),
+    knowledge: &Knowledge,
 ) -> Option<ClipId> {
     let frame = whole(project.settings().frame_size());
     let reach = frame.size.x.min(frame.size.y) * TOUCHING;
@@ -329,7 +342,7 @@ pub(super) fn touched(
         if !first.timeline().contains(at) || free_line_end(project, bundle).is_some() {
             continue;
         }
-        let Some(area) = ruler::area_on_frame(project, bundle, at) else {
+        let Some(area) = ruler::area_on_frame(project, bundle, at, knowledge) else {
             continue;
         };
         let away = end.minus(area.center);

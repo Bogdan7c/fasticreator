@@ -44,7 +44,9 @@ pub(super) fn show(
         for neighbour in neighbours {
             let is_current = beside.is_some_and(|own| own.pieces.contains(&neighbour.id()));
             if menu_marked_row(menu, neighbour.title(), is_current, config).clicked() {
-                wanted = document.beside_now(clip.id(), neighbour.id(), at).map(Some);
+                wanted = document
+                    .beside_now(clip.id(), neighbour.id(), at, selection.knowledge())
+                    .map(Some);
             }
         }
         if wanted.is_some() {

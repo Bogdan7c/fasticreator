@@ -1,4 +1,5 @@
 //! Частицы в файле: ручки, ключи, силы, картинка и отрезанное начало возвращаются.
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         ids::ClipId,
@@ -52,7 +53,9 @@ fn particles_come_back_as_they_were() {
         owner: MaskOwner::Silhouette,
         template: MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0)),
     };
-    project.edit_clip_mask(star, silhouette).unwrap();
+    project
+        .edit_clip_mask(star, silhouette, &Knowledge::default())
+        .unwrap();
     let place = (MaskVector::new(40.0, -10.0), 250.0);
     project
         .add_particle_force(snow, ForcePush::Blow, place)

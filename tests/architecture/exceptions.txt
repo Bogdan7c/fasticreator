@@ -25,7 +25,6 @@ bypass | src/app/effect_actions.rs | presets.save | 1 | CORE-04 | личная �
 bypass | src/app/effect_actions.rs | workspace.remember_favorite_effects | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/layout.rs | controller.finish_typing | 1 | CORE-04 | стол окна зовёт контроллер сам: станет запросом сессии
 bypass | src/app/layout.rs | workspace.observe_size | 1 | CORE-04 | потянутый край панели меняет настройки мимо команд: станет операцией сессии
-bypass | src/app/library_media.rs | controller.hear | 1 | CORE-02 | измеренное пишется в документ без версии: переезжает в Knowledge
 bypass | src/app/mod.rs | controller.apply | 2 | CORE-04 | общий маршрут окна зовёт контроллер напрямую: станет запросом сессии
 bypass | src/app/mod.rs | controller.apply_beside_gesture | 1 | CORE-04 | поздний ответ пишется в документ из окна: станет операцией ядра
 bypass | src/app/mod.rs | controller.begin_gesture | 1 | CORE-04 | жест ведёт окно напрямую: станет жестом с владельцем в сессии
@@ -42,8 +41,6 @@ bypass | src/app/mod.rs | workspace.apply | 2 | CORE-04 | настройки м�
 bypass | src/app/mod.rs | workspace.remember_autosave | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/object_fix_desk.rs | workspace.set_object_masks | 3 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/particle_picture.rs | controller.apply_beside_gesture | 1 | CORE-04 | поздний ответ пишется в документ из окна: станет операцией ядра
-bypass | src/app/playback_bridge.rs | body_board.show | 1 | CORE-02 | плеер пишет тела в документ: переезжают в Knowledge
-bypass | src/app/playback_bridge.rs | controller.show_steady_pictures | 1 | CORE-02 | измеренное пишется в документ без версии: переезжает в Knowledge
 bypass | src/app/preview.rs | workspace.toggle_hover_previews | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/preview.rs | workspace.toggle_picture_picking | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/proxy_desk.rs | workspace.set_proxies | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии

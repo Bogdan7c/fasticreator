@@ -68,7 +68,8 @@ impl EditorApp {
         let clips = self.state.selection().clips().to_vec();
         let at = document.shown_time(self.state.player.playhead());
         let edit = CompoundEdit::Fold {
-            center: engine::area_on_frame(document, &clips, at).map(|area| area.center),
+            center: engine::area_on_frame(document, &clips, at, self.controller.knowledge())
+                .map(|area| area.center),
             clips,
             links: self.link_policy(),
         };

@@ -31,7 +31,9 @@ fn cut_out() -> (Window, ClipId) {
 fn show_square(window: &mut Window) {
     let at = window.app().shown_moment();
     let clip = window.app().state.selection().clips()[0];
-    let spot = window.app().document().own_picture(clip, at).unwrap();
+    let document = window.app().controller.known();
+    let spot = document.own_picture(clip, at, document.knowledge());
+    let spot = spot.unwrap();
     let start = to_media_time(spot.moment);
     let end = MediaTime::from_ticks(start.ticks() + 1_000_000);
     let side = 64;

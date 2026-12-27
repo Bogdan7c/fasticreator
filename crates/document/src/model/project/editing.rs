@@ -3,6 +3,7 @@
 //! совместимость вида), и только потом запись. Отказ не оставляет частичных изменений.
 //! Текстов для пользователя здесь нет: причины отказа типизированы и переводятся в UI.
 
+use crate::model::knowledge::Knowledge;
 use crate::model::project::NewTrackPlace;
 // Импортируем стиль клипа: правки свойств приходят готовым значением.
 use crate::model::clip_style::ClipStyle;
@@ -384,7 +385,11 @@ impl Project {
     }
 
     // Удаляем клип по идентификатору и возвращаем его вызывающему коду.
-    pub(crate) fn delete_clip(&mut self, clip_id: ClipId) -> Result<Clip, ClipOpError> {
+    pub(crate) fn delete_clip(
+        &mut self,
+        clip_id: ClipId,
+        knowledge: &Knowledge,
+    ) -> Result<Clip, ClipOpError> {
         // Находим дорожку, которой принадлежит клип.
         let Some(track_index) = self.track_index_of_clip(clip_id) else {
             return Err(ClipOpError::ClipNotFound);
@@ -393,7 +398,7 @@ impl Project {
         if self.tracks()[track_index].locked {
             return Err(ClipOpError::TrackLocked);
         }
-        self.release_children_of(&[clip_id]);
+        self.release_children_of(&[clip_id], knowledge);
         // Забираем клип у дорожки: владелец вернул себе право распорядиться им.
         let removed = self.tracks_mut()[track_index]
             .take_clip(clip_id)
@@ -679,9 +684,10 @@ impl Project {
         &mut self,
         clip_id: ClipId,
         style: ClipStyle,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         // Клип в ряду двигают вдоль ряда: меняется просвет, а не место.
-        let gap = self.gap_after(clip_id, &style);
+        let gap = self.gap_after(clip_id, &style, knowledge);
         // Находим дорожку клипа: на заблокированной дорожке свойства не меняются.
         let track_index = self
             .track_index_of_clip(clip_id)

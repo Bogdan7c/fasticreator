@@ -8,6 +8,7 @@ use super::{Clip, Compound, Project, SequenceId, Track};
 use crate::model::weight::weighs;
 use crate::model::{
     ids::{ClipId, CompoundId, IdAllocator},
+    knowledge::Knowledge,
     outside::{FaceKnob, OutsideValue},
     project::{ClipOpError, EditOutcome},
     time::Time,
@@ -216,8 +217,8 @@ impl Project {
     /// Документ, каким его видно и правят в открытом виде и формате. `None` — открыты первый вид и основной
     /// кадр, и документ таким уже и показан.
     #[must_use]
-    pub fn seen(&self) -> Option<Self> {
-        if let Some(shown) = self.seen_in_format() {
+    pub fn seen(&self, knowledge: &Knowledge) -> Option<Self> {
+        if let Some(shown) = self.seen_in_format(knowledge) {
             return Some(shown);
         }
         let look = self.worn_look()?.id;
@@ -226,7 +227,7 @@ impl Project {
         // Правка этой копии виды не трогает: так примеряют эффект под указателем.
         seen.compounds.is_one_look = true;
         seen.compounds.worn = Some(look);
-        seen.tie_together();
+        seen.tie_together(knowledge);
         Some(seen)
     }
 

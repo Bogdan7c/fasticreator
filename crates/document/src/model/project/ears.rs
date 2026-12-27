@@ -4,9 +4,10 @@
 //! его клипу после каждой правки и после каждого прослушанного файла. Дальше клип отвечает сам.
 use super::{Clip, ClipContent, ClipMotion, Project, SequenceId, Track, TrackKind};
 use crate::model::{
-    ear::{Ear, EarSource, HeardSounds, Levels},
+    ear::{Ear, EarSource, Levels},
     ids::{ClipId, MotionId},
     keyframe::KeyframeParameter,
+    knowledge::{Knowledge, Question, Seen},
     media::{MediaContentKey, MediaKind},
     time::{TICKS_PER_SECOND, Time, TimeSpan},
 };
@@ -43,8 +44,7 @@ struct SoundPiece {
 enum PieceSound {
     File {
         file: MediaContentKey,
-        /// `None` — файл ещё не прослушан или не читается.
-        levels: Option<Arc<Levels>>,
+        levels: Seen<Arc<Levels>>,
         /// Размах сильного удара среди всех кусков этого файла в монтаже. Ноль — в них тишина.
         full: f32,
     },
@@ -129,7 +129,7 @@ impl SoundMontage {
 impl SoundPiece {
     fn files(&self, found: &mut Vec<(MediaContentKey, bool)>) {
         match &self.sound {
-            PieceSound::File { file, levels, .. } => found.push((*file, levels.is_some())),
+            PieceSound::File { file, levels, .. } => found.push((*file, levels.peek().is_some())),
             PieceSound::Montage(inner) => inner.files(found),
         }
     }
@@ -143,7 +143,7 @@ impl SoundPiece {
         }
         let source = clip.source_time_at(at);
         let level = match &self.sound {
-            PieceSound::File { levels, full, .. } => match levels {
+            PieceSound::File { levels, full, .. } => match levels.get() {
                 Some(levels) if *full > 0.0 => (levels.at(source) / full).min(1.0),
                 _ => 0.0,
             },
@@ -256,24 +256,13 @@ impl Listener {
 }
 
 impl Project {
-    /// Запоминает, что услышано в файлах, и раздаёт это движениям. Правкой это не считается: в файл
-    /// проекта не идёт.
-    pub fn hear(&mut self, sounds: HeardSounds) {
-        self.heard = sounds;
-        self.tie_together();
-    }
-
-    pub const fn heard(&self) -> &HeardSounds {
-        &self.heard
-    }
-
     /// Файлы, которые ждёт хоть одно движение и которых ещё никто не слушал.
-    pub fn unheard_sounds(&self) -> Vec<MediaContentKey> {
+    pub fn unheard_sounds(&self, knowledge: &Knowledge) -> Vec<MediaContentKey> {
         let mut wanted = Vec::new();
         for (_, ear) in self.ears() {
             let files = ear.tied().map(|tied| tied.files()).unwrap_or_default();
             for (file, _) in files {
-                if !self.heard.knows(file) && !wanted.contains(&file) {
+                if !knowledge.heard().knows(file) && !wanted.contains(&file) {
                     wanted.push(file);
                 }
             }
@@ -282,11 +271,19 @@ impl Project {
     }
 
     /// Файлы, которых ещё никто не слушал, для движения, которое только примеряют.
-    pub fn unheard_by(&self, clip: ClipId, ear: &Ear) -> Vec<MediaContentKey> {
-        let found = self.sound_for((self.open_sequence(), clip), ear, &mut HashMap::new());
+    pub fn unheard_by(
+        &self,
+        clip: ClipId,
+        ear: &Ear,
+        knowledge: &Knowledge,
+    ) -> Vec<MediaContentKey> {
+        let place = (self.open_sequence(), clip);
+        let found = self.sound_for(place, ear, knowledge, &mut HashMap::new());
         let files = found.map(|sound| sound.files()).unwrap_or_default();
         let files = files.into_iter().map(|(file, _)| file);
-        files.filter(|file| !self.heard.knows(*file)).collect()
+        files
+            .filter(|file| !knowledge.heard().knows(*file))
+            .collect()
     }
 
     /// Чей звук предложить клипу. `music` — дорожки с музыкой: под неё движутся чаще всего. Дальше —
@@ -318,13 +315,14 @@ impl Project {
 
     /// Отдаёт каждому движению под звук его звук: клип с музыкой могли сдвинуть, порезать или
     /// заменить.
-    pub(super) fn tie_ears(&mut self) {
+    pub(super) fn tie_ears(&mut self, knowledge: &Knowledge) {
         let mut known = HashMap::new();
         let found: Vec<(EarPlace, TiedSound)> = self
             .ears()
             .filter_map(|(place, ear)| {
                 let (sequence, clip, _) = place;
-                Some((place, self.sound_for((sequence, clip), ear, &mut known)?))
+                let sound = self.sound_for((sequence, clip), ear, knowledge, &mut known)?;
+                Some((place, sound))
             })
             .collect();
         for ((sequence, clip, listener), sound) in found {
@@ -367,6 +365,7 @@ impl Project {
         &self,
         (sequence, clip): (SequenceId, ClipId),
         ear: &Ear,
+        knowledge: &Knowledge,
         known: &mut HashMap<KnownKey, Arc<SoundMontage>>,
     ) -> Option<TiedSound> {
         let start = self.clip_in(sequence, clip)?.start();
@@ -390,7 +389,9 @@ impl Project {
         let montage = match known.get(&key) {
             Some(montage) => montage.clone(),
             None => {
-                let montage = Arc::new(self.sound_montage(listened, from, ear, &mut Vec::new()));
+                let inside = &mut Vec::new();
+                let montage = self.sound_montage(listened, (from, ear), knowledge, inside);
+                let montage = Arc::new(montage);
                 known.insert(key, montage.clone());
                 montage
             }
@@ -448,8 +449,8 @@ impl Project {
     fn sound_montage(
         &self,
         sequence: SequenceId,
-        from: EarSource,
-        ear: &Ear,
+        (from, ear): (EarSource, &Ear),
+        knowledge: &Knowledge,
         inside: &mut Vec<SequenceId>,
     ) -> SoundMontage {
         let Some(montage) = self.montage(sequence) else {
@@ -470,9 +471,11 @@ impl Project {
                         continue;
                     };
                     let file = source.content_key();
+                    let heard = knowledge.heard();
+                    let told = heard.levels(file, (ear.low, ear.high), ear.hears);
                     PieceSound::File {
                         file,
-                        levels: self.heard.levels(file, (ear.low, ear.high), ear.hears),
+                        levels: knowledge.admit(told, || Question::Sound(file)),
                         full: 0.0,
                     }
                 }
@@ -483,7 +486,8 @@ impl Project {
                     if inside.contains(&inner) {
                         continue;
                     }
-                    let montage = self.sound_montage(inner, EarSource::Everything, ear, inside);
+                    let whole = (EarSource::Everything, ear);
+                    let montage = self.sound_montage(inner, whole, knowledge, inside);
                     PieceSound::Montage(Arc::new(montage))
                 }
                 ClipContent::Text { .. }
@@ -524,8 +528,8 @@ fn weigh(pieces: &mut [SoundPiece]) {
     }
     for piece in pieces {
         if let PieceSound::File { file, levels, full } = &mut piece.sound {
-            let levels = levels.as_ref();
-            let found = levels.and_then(|levels| levels.full_within(parts.get(file)?));
+            let found = levels.peek();
+            let found = found.and_then(|levels| levels.full_within(parts.get(file)?));
             *full = found.unwrap_or(0.0);
         }
     }

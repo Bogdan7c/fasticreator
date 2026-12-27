@@ -12,15 +12,13 @@
 
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
 use crate::model::clip_style::ClipStyle;
-use crate::model::ear::HeardSounds;
 use crate::model::motion_blur::ClipBlur;
-use crate::model::physics::{BodyBoard, Physics};
+use crate::model::physics::Physics;
 use crate::model::shape::Shape;
 use crate::model::simulation::Simulation;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::speech_fixes::SpeechFixes;
-use crate::model::steadiness::SteadyPictures;
 // Импортируем творческие данные клипа и переходы проекта.
 use crate::model::creative::{EffectStack, Transition};
 use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTimes};
@@ -1171,12 +1169,6 @@ pub struct Project {
     objects: TrackedObjects,
     /// Таблицы, по которым рисуют диаграммы и делают ролики.
     tables: Tables,
-    /// Готовые ответы стабилизации. В файл не идут и при сравнении документов не считаются.
-    steady_pictures: SteadyPictures,
-    /// Что услышано в файлах. Тоже не часть документа.
-    heard: HeardSounds,
-    /// Где сейчас тела открытого монтажа. Тоже не часть документа.
-    bodies: BodyBoard,
     // Выдача идентификаторов живёт в документе: значения не повторяются после сохранения.
     ids: IdAllocator,
 }
@@ -1225,9 +1217,6 @@ impl Project {
             speech_fixes: SpeechFixes::default(),
             objects: TrackedObjects::default(),
             tables: Tables::default(),
-            steady_pictures: SteadyPictures::default(),
-            heard: HeardSounds::default(),
-            bodies: BodyBoard::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }

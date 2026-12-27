@@ -61,7 +61,7 @@ impl EditorApp {
         for object in document.forms_around(selected) {
             let is_here = object.timeline().contains(at);
             let Some(spot) = is_here
-                .then(|| document.own_picture(object.id(), at))
+                .then(|| document.own_picture(object.id(), at, self.controller.knowledge()))
                 .flatten()
             else {
                 continue;

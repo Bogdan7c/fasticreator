@@ -13,6 +13,7 @@ use crate::model::{
         MediaId, TrackId, TransitionId,
     },
     keyframe::{Bend, Easing, KeyframeParameter},
+    knowledge::Knowledge,
     marker::MarkerOpError,
     mask::MaskVector,
     media::{MediaKind, MediaOpError, MediaSourceSpec},
@@ -35,17 +36,22 @@ use crate::model::{
 use effect_catalog::KnobValues;
 use property::KnobValue;
 
-/// Трейт, который отдаёт наружу закрытые методы своего хозяина под их же именами.
+/// Трейт, который отдаёт наружу закрытые методы своего хозяина под их же именами. Правки из `knowing nothing` зависят
+/// от ответов служб, а здесь идут так, будто служб ещё не спрашивали: кому нужны ответы, тот правит командой.
 macro_rules! opened_for_tests {
     (
         $(#[$about:meta])*
         trait $opened:ident for $owner:ty {
             $(fn $method:ident(&mut self $(, $argument:ident: $kind:ty)*) $(-> $answer:ty)?;)*
         }
+        $(knowing nothing {
+            $(fn $naive:ident(&mut self $(, $word:ident: $sort:ty)*) $(-> $reply:ty)?;)*
+        })?
     ) => {
         $(#[$about])*
         pub trait $opened {
             $(fn $method(&mut self $(, $argument: $kind)*) $(-> $answer)?;)*
+            $($(fn $naive(&mut self $(, $word: $sort)*) $(-> $reply)?;)*)?
         }
 
         impl $opened for $owner {
@@ -53,6 +59,9 @@ macro_rules! opened_for_tests {
                 // У типа есть свой метод с этим именем, и он важнее метода трейта.
                 <$owner>::$method(self $(, $argument)*)
             })*
+            $($(fn $naive(&mut self $(, $word: $sort)*) $(-> $reply)? {
+                <$owner>::$naive(self $(, $word)*, &Knowledge::default())
+            })*)?
         }
     };
 }
@@ -60,15 +69,10 @@ macro_rules! opened_for_tests {
 opened_for_tests! {
     /// Правки монтажа, которые программа делает только командами.
     trait DirectEdits for Project {
-        fn edit_clip_motion(&mut self, id: ClipId, edit: MotionEdit) -> Result<EditOutcome, ClipOpError>;
-        fn set_clip_parent(&mut self, child: ClipId, parent: Option<ClipId>, seen_at: Time) -> Result<EditOutcome, ClipOpError>;
         fn paste_clip_fragment(&mut self, fragment: &ClipClipboard, at: Time, links: LinkPolicy) -> Result<Vec<ClipId>, ClipOpError>;
-        fn fold_into_compound(&mut self, clips: &[ClipId], links: LinkPolicy) -> Result<FoldedClips, ClipOpError>;
         fn rename_compound(&mut self, id: CompoundId, name: &str) -> Result<EditOutcome, CompoundOpError>;
         fn enter_sequence(&mut self, sequence: SequenceId) -> Result<(), CompoundOpError>;
-        fn set_copies_guide(&mut self, clip: ClipId, guide: ClipId) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_copies(&mut self, clip: ClipId, copies: Option<Copies>) -> Result<EditOutcome, ClipOpError>;
-        fn set_copies_values(&mut self, clip: ClipId, values: &KnobValues) -> Result<EditOutcome, ClipOpError>;
         fn place_clip_effect(&mut self, clip_id: ClipId, kind: EffectKind, placement: EffectPlacement) -> Result<EffectId, ClipOpError>;
         fn set_clip_effect_enabled(&mut self, clip_id: ClipId, effect: EffectId, enabled: bool) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_effect_kind(&mut self, clip_id: ClipId, effect: EffectId, kind: EffectKind) -> Result<EditOutcome, ClipOpError>;
@@ -80,7 +84,6 @@ opened_for_tests! {
         fn add_track(&mut self, kind: TrackKind, name: &str) -> TrackId;
         fn move_clip_to_new_track(&mut self, clip: ClipId, start: Time, place: NewTrackPlace) -> Result<TrackId, ClipOpError>;
         fn add_clip(&mut self, track_id: TrackId, spec: ClipSpec) -> Result<ClipId, ClipOpError>;
-        fn delete_clip(&mut self, clip_id: ClipId) -> Result<Clip, ClipOpError>;
         fn split_clip(&mut self, clip_id: ClipId, at: Time) -> Result<ClipId, ClipOpError>;
         fn move_clip(&mut self, clip_id: ClipId, to_track: TrackId, start: Time) -> Result<EditOutcome, ClipOpError>;
         fn trim_clip(&mut self, clip_id: ClipId, edge: ClipEdge, at: Time) -> Result<EditOutcome, ClipOpError>;
@@ -88,21 +91,16 @@ opened_for_tests! {
         fn set_settings(&mut self, settings: ProjectSettings) -> EditOutcome;
         fn add_marker(&mut self, at: Time) -> Result<MarkerId, MarkerOpError>;
         fn link_clips(&mut self, clips: &[ClipId]) -> Result<(LinkGroupId, EditOutcome), ClipOpError>;
-        fn set_grip(&mut self, clip: ClipId, end: LineEnd, held: Option<(ClipId, MaskVector)>, seen_at: Time) -> Result<EditOutcome, ClipOpError>;
-        fn fasten_joint(&mut self, joint: ClipId, held: [Option<ClipId>; 2], seen_at: Time) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_keyframe(&mut self, clip: ClipId, parameter: KeyframeParameter, at: Time, value: impl Into<KnobValue>) -> Result<EditOutcome, ClipOpError>;
         fn delete_clip_keyframe(&mut self, clip: ClipId, parameter: KeyframeParameter, at: Time) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_keyframe_easing(&mut self, clip: ClipId, parameter: KeyframeParameter, at: Time, easing: Easing) -> Result<EditOutcome, ClipOpError>;
         fn bake_clip_lead(&mut self, clip: ClipId, parameter: KeyframeParameter) -> Result<EditOutcome, ClipOpError>;
-        fn edit_clip_mask(&mut self, clip: ClipId, edit: MaskEdit) -> Result<EditOutcome, ClipOpError>;
         fn set_matter_object(&mut self, clip: ClipId, object: Option<ClipId>) -> Result<EditOutcome, ClipOpError>;
         fn set_clips_reversed(&mut self, clips: &[ClipId], reversed: bool, links: LinkPolicy) -> Result<EditOutcome, ClipOpError>;
         fn freeze_frame(&mut self, clip: ClipId, at: Time, duration: Time, links: LinkPolicy) -> Result<ClipId, ClipOpError>;
-        fn remove_range(&mut self, range: TimeRange, gap: GapPolicy, spared: &[TrackId]) -> Result<Vec<ClipId>, ClipOpError>;
         fn edit_outside_list(&mut self, compound: CompoundId, edit: OutsideListEdit) -> Result<EditOutcome, ClipOpError>;
         fn edit_outside(&mut self, clip: ClipId, edit: OutsideEdit) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_path_point(&mut self, clip: ClipId, at: Time, place: MaskVector, bend: Bend) -> Result<EditOutcome, ClipOpError>;
-        fn set_clip_pivot(&mut self, clip: ClipId, pivot: MaskVector, seen_at: Time) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_physics(&mut self, clip: ClipId, physics: Option<Physics>) -> Result<EditOutcome, ClipOpError>;
         fn set_physics_values(&mut self, clip: ClipId, values: &KnobValues) -> Result<EditOutcome, ClipOpError>;
         fn set_force_kind(&mut self, clip: ClipId, force: ForceKind) -> Result<EditOutcome, ClipOpError>;
@@ -124,13 +122,26 @@ opened_for_tests! {
         fn set_source_color(&mut self, sources: &[MediaId], color: SourceColor) -> Result<EditOutcome, MediaOpError>;
         fn connect_clip(&mut self, spec: ClipSpec) -> Result<InsertedMedia, ClipOpError>;
         fn add_source(&mut self, spec: MediaSourceSpec) -> Result<MediaId, ModelError>;
-        fn fix_speech(&mut self, media: MediaId, fix: SpeechFix, heard: TimeRange) -> Result<EditOutcome, ClipOpError>;
         fn split_clips(&mut self, clips: &[ClipId], at: Time, links: LinkPolicy) -> Result<Vec<ClipId>, ClipOpError>;
         fn remove_all_empty_tracks(&mut self) -> TrackCleanup;
         fn add_drawing(&mut self, drawing: Drawing, length: Time) -> Result<CompoundId, ClipOpError>;
+        fn add_transition(&mut self, joint: Joint, duration: Time, kind: EffectKind) -> Result<TransitionId, ClipOpError>;
+    }
+    knowing nothing {
+        fn edit_clip_motion(&mut self, id: ClipId, edit: MotionEdit) -> Result<EditOutcome, ClipOpError>;
+        fn set_clip_parent(&mut self, child: ClipId, parent: Option<ClipId>, seen_at: Time) -> Result<EditOutcome, ClipOpError>;
+        fn fold_into_compound(&mut self, clips: &[ClipId], links: LinkPolicy) -> Result<FoldedClips, ClipOpError>;
+        fn set_copies_guide(&mut self, clip: ClipId, guide: ClipId) -> Result<EditOutcome, ClipOpError>;
+        fn set_copies_values(&mut self, clip: ClipId, values: &KnobValues) -> Result<EditOutcome, ClipOpError>;
+        fn delete_clip(&mut self, clip_id: ClipId) -> Result<Clip, ClipOpError>;
+        fn set_grip(&mut self, clip: ClipId, end: LineEnd, held: Option<(ClipId, MaskVector)>, seen_at: Time) -> Result<EditOutcome, ClipOpError>;
+        fn fasten_joint(&mut self, joint: ClipId, held: [Option<ClipId>; 2], seen_at: Time) -> Result<EditOutcome, ClipOpError>;
+        fn edit_clip_mask(&mut self, clip: ClipId, edit: MaskEdit) -> Result<EditOutcome, ClipOpError>;
+        fn remove_range(&mut self, range: TimeRange, gap: GapPolicy, spared: &[TrackId]) -> Result<Vec<ClipId>, ClipOpError>;
+        fn set_clip_pivot(&mut self, clip: ClipId, pivot: MaskVector, seen_at: Time) -> Result<EditOutcome, ClipOpError>;
+        fn fix_speech(&mut self, media: MediaId, fix: SpeechFix, heard: TimeRange) -> Result<EditOutcome, ClipOpError>;
         fn place_material(&mut self, material: Material, edit: SourceEdit, at: Time, links: LinkPolicy) -> Result<InsertedMedia, ClipOpError>;
         fn edit_tracking(&mut self, edit: TrackingEdit) -> Result<TrackingOutcome, ClipOpError>;
-        fn add_transition(&mut self, joint: Joint, duration: Time, kind: EffectKind) -> Result<TransitionId, ClipOpError>;
     }
 }
 

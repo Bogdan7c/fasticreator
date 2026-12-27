@@ -10,6 +10,8 @@ use crate::model::marker::MarkerOpError;
 use crate::model::media::MediaOpError;
 // Импортируем причины отказа команд клипов и дорожек.
 use crate::model::project::{ClipOpError, CompoundOpError};
+// Импортируем вопросы к расчётам: ответа на них правка не дождалась.
+use crate::model::knowledge::Question;
 
 // Причина отказа команды монтажа.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +26,8 @@ pub enum CommandError {
     Compound(CompoundOpError),
     // Отказ модели при сборке значения: пустое имя, нулевая длительность, пустой путь.
     Model(ModelError),
+    /// Правке понадобилось то, что ещё не посчитано. Документ прежний, повторить можно, когда расчёт ответит.
+    NotReady(Vec<Question>),
     // Группа команд отклонена целиком: её не применили ни в одной части.
     Group {
         // Номер сломанной части группы: счёт с нуля в порядке применения.

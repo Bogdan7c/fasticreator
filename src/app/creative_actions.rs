@@ -13,6 +13,7 @@ use crate::model::creative::{EffectKind, Joint, Transition};
 use crate::model::effects::EffectTarget;
 use crate::model::ids::EffectId;
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::knowledge::Knowledge;
 use crate::model::lut::{LutSettings, fitting_input};
 use crate::model::mask::MaskVector;
 use crate::model::motion::{Edge, MotionKind};
@@ -115,7 +116,7 @@ impl EditorApp {
         else {
             return false;
         };
-        let Some(tied) = tied_to(document, object) else {
+        let Some(tied) = tied_to(document, object, self.controller.knowledge()) else {
             return false;
         };
         let frame = document.settings().frame_size();
@@ -590,17 +591,17 @@ fn transition_command(document: &Project, joint: Joint, effect: &Arc<Effect>) ->
 }
 
 /// За какое место предмета взяться сверху: там, где он стоит, когда его отпускают.
-fn tied_to(document: &Project, object: &Clip) -> Option<Tied> {
+fn tied_to(document: &Project, object: &Clip, knowledge: &Knowledge) -> Option<Tied> {
     let start = object.start();
     let at = object
         .released_at()
         .map_or(start, |released| released.max(start));
-    let area = visible_area(document, object, at)?;
-    let look = object.posed_look_at(at, &document.sights_of(object.id()));
+    let area = visible_area(document, object, at, knowledge)?;
+    let look = object.posed_look_at(at, &document.sights_of(object.id(), knowledge));
     let above = MaskVector::new(0.0, area.size.y / 2.0);
     let top = look.on_frame(area.center.minus(above));
     Some(Tied {
-        grip: document.grip_at(object.id(), top, at).ok()?,
+        grip: document.grip_at(object.id(), top, at, knowledge).ok()?,
         top,
         middle: look.on_frame(area.center),
     })

@@ -180,18 +180,28 @@ fn a_cleared_spot_leaves_the_rest() {
     };
     let keep = [clips[0][0]];
     project
-        .clear_spot(spot, &keep, LinkPolicy::PreserveLinks)
+        .clear_spot(
+            spot,
+            &keep,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(spans(&project), [range(0.0, 9.0)], "свой клип не трогают");
     project
-        .clear_spot(spot, &[], LinkPolicy::PreserveLinks)
+        .clear_spot(spot, &[], LinkPolicy::PreserveLinks, &Knowledge::default())
         .unwrap();
     assert_eq!(spans(&project), [range(0.0, 3.0), range(5.0, 9.0)]);
     let unknown = TakenSpot {
         track: TrackId::from_value(9_999),
         ..spot
     };
-    let refused = project.clear_spot(unknown, &[], LinkPolicy::PreserveLinks);
+    let refused = project.clear_spot(
+        unknown,
+        &[],
+        LinkPolicy::PreserveLinks,
+        &Knowledge::default(),
+    );
     assert_eq!(refused, Err(ClipOpError::TrackNotFound));
 }
 
@@ -205,7 +215,7 @@ fn clearing_a_sound_spares_its_picture() {
         range: range(0.0, 4.0),
     };
     project
-        .clear_spot(spot, &[], LinkPolicy::PreserveLinks)
+        .clear_spot(spot, &[], LinkPolicy::PreserveLinks, &Knowledge::default())
         .unwrap();
     assert!(project.clip(clips[0][0]).is_some());
     assert!(project.clip(clips[1][0]).is_none());

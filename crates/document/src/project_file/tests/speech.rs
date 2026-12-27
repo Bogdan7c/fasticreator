@@ -1,4 +1,5 @@
 //! Исправления распознанной речи в файле проекта.
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
@@ -28,7 +29,9 @@ fn a_correction_survives_the_file() {
     assert!(plain["project"].get("speech_fixes").is_none());
     let fix = SpeechFix::new(seconds(1.0), seconds(2.0), "Анна Петрова").unwrap();
     let heard = TimeRange::new(seconds(0.0), seconds(1.0)).unwrap();
-    project.fix_speech(media, fix, heard).unwrap();
+    project
+        .fix_speech(media, fix, heard, &Knowledge::default())
+        .unwrap();
     let mut file = file_of(&project);
     let read = |file: &Value| decode(&serde_json::to_vec(file).unwrap());
     assert_eq!(read(&file).unwrap().speech_fixes(), project.speech_fixes());

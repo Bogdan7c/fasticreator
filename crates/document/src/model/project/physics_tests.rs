@@ -5,10 +5,11 @@ use crate::model::{
     keyframe::KeyframeParameter,
     mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
     motion::{Edge, MotionKind, MovePreset},
-    physics::{Bodies, PhysicsKnob, Readiness, Ride, Strike},
+    physics::{PhysicsKnob, Ride},
     project::{GapPolicy, LinkPolicy, MaskEdit, TrackKind},
     shape::{Shape, ShapeKind},
     simulation::ParticlePreset,
+    test_support_bodies::TellsRide,
 };
 use property::KnobValue;
 use std::sync::Arc;
@@ -46,52 +47,14 @@ fn choice(name: &str) -> KnobValue {
 }
 
 /// Тело, которое за секунду уехало вниз на сто точек и повернулось на четверть.
-struct Fallen;
-
-impl Bodies for Fallen {
-    fn ride_at(&self, _: ClipId, _: Time) -> Option<Ride> {
-        Some(Ride {
-            start: MaskVector::ZERO,
-            place: MaskVector::new(0.0, 100.0),
-            turn: 90.0,
-        })
-    }
-
-    fn rings_at(&self, _: ClipId, _: Time) -> Option<Rings> {
-        None
-    }
-
-    fn way_of(&self, _: ClipId, _: &[Time]) -> Vec<Vec<MaskVector>> {
-        Vec::new()
-    }
-
-    fn rides_of(&self, _: ClipId, _: &[Time]) -> Option<Vec<Ride>> {
-        None
-    }
-
-    fn stage(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
-        None
-    }
-
-    fn ends_at(&self, _: ClipId, _: Time) -> [Option<MaskVector>; 2] {
-        [None; 2]
-    }
-
-    fn unhurried(&self) -> Arc<dyn Bodies> {
-        Arc::new(Self)
-    }
-
-    fn readiness(&self) -> Option<Readiness> {
-        None
-    }
-
-    fn is_ready_until(&self, _: Time) -> bool {
-        true
-    }
-
-    fn strikes_of(&self, _: ClipId, _: TimeRange) -> Vec<Strike> {
-        Vec::new()
-    }
+fn fallen(project: &Project) -> Knowledge {
+    let ride = Ride {
+        start: MaskVector::ZERO,
+        place: MaskVector::new(0.0, 100.0),
+        turn: 90.0,
+    };
+    let bodies = TellsRide(Told::Exact(Some(ride)));
+    Knowledge::default().with_bodies(project, Some(Arc::new(bodies)))
 }
 
 /// Отпускают тело, когда оно появилось, и всегда на границе шага расчёта.
@@ -106,7 +69,11 @@ fn a_body_is_let_go_when_it_has_appeared() {
     movement.duration = seconds(0.61);
     let edge = Edge::In;
     project
-        .edit_clip_motion(clip, MotionEdit::Add(MotionKind::Move { edge, movement }))
+        .edit_clip_motion(
+            clip,
+            MotionEdit::Add(MotionKind::Move { edge, movement }),
+            &Knowledge::default(),
+        )
         .unwrap();
     let step = 1.0 / PHYSICS_STEPS as f64;
     let moment = released(&project).unwrap().as_secs_f64();
@@ -133,7 +100,9 @@ fn physics_takes_the_clip_over_from_its_keys() {
     set(&mut project, clip, PhysicsKnob::Starts, choice("at_time"));
     let mut style = project.clip(clip).unwrap().style().clone();
     style.pos_x = 50.0;
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     for (at, place) in [(0.0, 0.0), (1.0, 50.0), (2.0, 400.0)] {
         project
             .set_clip_path_point(
@@ -144,10 +113,10 @@ fn physics_takes_the_clip_over_from_its_keys() {
             )
             .unwrap();
     }
-    let project = project.with_bodies(BodyBoard::with(Arc::new(Fallen)));
+    let knowledge = fallen(&project);
     let look = |at: f64| {
         let own = project.clip(clip).unwrap();
-        own.posed_look_at(seconds(at), &project.sights_of(clip))
+        own.posed_look_at(seconds(at), &project.sights_of(clip, &knowledge))
     };
     assert!((look(1.5).middle.x - 25.0).abs() < 1.0, "ещё ведут ключи");
     // Стоял на пятидесяти справа; четверть поворота вокруг середины кадра — и он внизу.
@@ -155,9 +124,9 @@ fn physics_takes_the_clip_over_from_its_keys() {
     assert!(fallen.middle.minus(MaskVector::new(0.0, 150.0)).length() < 0.01);
     assert_eq!(fallen.style.rotation, 90.0);
     // Без расчёта клип стоит там, где его отпустили.
-    let still = project.with_bodies(BodyBoard::default());
-    let own = still.clip(clip).unwrap();
-    let still = own.posed_look_at(seconds(3.0), &still.sights_of(clip));
+    let own = project.clip(clip).unwrap();
+    let still = project.sights_of(clip, &knowledge.without_bodies());
+    let still = own.posed_look_at(seconds(3.0), &still);
     assert!((still.middle.x - 50.0).abs() < 0.01);
 }
 
@@ -167,16 +136,16 @@ fn a_title_falls_apart_and_its_clip_stays() {
     let mut project = Project::new(Default::default());
     let spec = ClipSpec::text("T", "HI", range(0.0, 4.0)).with_physics(solid());
     let clip = put(&mut project, spec);
-    let project = project.with_bodies(BodyBoard::with(Arc::new(Fallen)));
+    let knowledge = fallen(&project);
     let own = project.clip(clip).unwrap();
     assert!(own.falls_apart());
-    let look = own.posed_look_at(seconds(2.0), &project.sights_of(clip));
+    let look = own.posed_look_at(seconds(2.0), &project.sights_of(clip, &knowledge));
     assert_eq!(look.style.rotation, 0.0);
     let mut whole = project.clone();
     set(&mut whole, clip, PhysicsKnob::Pieces, choice("whole"));
     let own = whole.clip(clip).unwrap();
     assert!(!own.falls_apart());
-    let look = own.posed_look_at(seconds(2.0), &whole.sights_of(clip));
+    let look = own.posed_look_at(seconds(2.0), &whole.sights_of(clip, &knowledge));
     assert_eq!(look.style.rotation, 90.0);
 }
 
@@ -224,7 +193,12 @@ fn a_named_object_stays_named_when_it_is_cut() {
     project.toggle_physics_name(ball, right).unwrap();
     assert_eq!(named(&project), 1);
     project
-        .delete_clips(&[wall], GapPolicy::Keep, LinkPolicy::IgnoreLinks)
+        .delete_clips(
+            &[wall],
+            GapPolicy::Keep,
+            LinkPolicy::IgnoreLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     project.drop_lost_parents_everywhere();
     assert_eq!(named(&project), 0, "убранного не помнят");
@@ -286,12 +260,16 @@ fn hits_release_one_kind_of_particles_at_a_time() {
         ClipSpec::simulation(name, preset.at_hits_of(body, frame), range(1.0, 5.0))
     };
     for name in ["sparks", "dust"] {
-        project.release_at_hits(body, Some(spec(name))).unwrap();
+        project
+            .release_at_hits(body, Some(spec(name)), &Knowledge::default())
+            .unwrap();
         let released = project.hit_particles_of(body);
         assert_eq!(released.len(), 1);
         assert_eq!(released[0].name(), name);
     }
-    project.release_at_hits(body, None).unwrap();
+    project
+        .release_at_hits(body, None, &Knowledge::default())
+        .unwrap();
     assert!(project.hit_particles_of(body).is_empty());
     assert!(project.clip(body).unwrap().physics().is_some());
 }
@@ -304,7 +282,9 @@ fn what_breaks_is_the_picture_and_not_the_hidden_silhouette() {
     for owner in [MaskOwner::Silhouette, MaskOwner::Clip] {
         let template = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
         let edit = MaskEdit::Add { owner, template };
-        project.edit_clip_mask(clip, edit).unwrap();
+        project
+            .edit_clip_mask(clip, edit, &Knowledge::default())
+            .unwrap();
     }
     let shapes = |project: &Project| {
         let own = project.clip(clip).unwrap();

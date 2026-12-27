@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         motion::{Edge, MotionKind},
@@ -94,8 +95,12 @@ fn an_edge_is_not_a_place_for_a_transition() {
 #[test]
 fn a_cut_takes_the_edges_that_met_on_it() {
     let (mut project, clips) = titles(2);
-    project.edit_clip_motion(clips[0], join(Edge::Out)).unwrap();
-    project.edit_clip_motion(clips[1], join(Edge::In)).unwrap();
+    project
+        .edit_clip_motion(clips[0], join(Edge::Out), &Knowledge::default())
+        .unwrap();
+    project
+        .edit_clip_motion(clips[1], join(Edge::In), &Knowledge::default())
+        .unwrap();
     let joined = cut(clips[0], clips[1]);
     project
         .add_transition(joined, seconds(1.0), fade())
@@ -104,10 +109,12 @@ fn a_cut_takes_the_edges_that_met_on_it() {
     for clip in &clips {
         assert!(project.clip(*clip).unwrap().motions().is_empty());
     }
-    let refused = project.edit_clip_motion(clips[0], join(Edge::Out));
+    let refused = project.edit_clip_motion(clips[0], join(Edge::Out), &Knowledge::default());
     assert_eq!(refused, Err(ClipOpError::TransitionPlaceTaken));
     // Другой край свободен, а обычное появление с переходом на склейке уживается.
-    project.edit_clip_motion(clips[0], join(Edge::In)).unwrap();
+    project
+        .edit_clip_motion(clips[0], join(Edge::In), &Knowledge::default())
+        .unwrap();
 }
 
 #[test]

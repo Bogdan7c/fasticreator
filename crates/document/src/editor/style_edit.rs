@@ -293,9 +293,11 @@ pub fn commands_for_reset(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::Basis;
     use crate::model::creative::EffectKind;
     use crate::model::effects::BuiltInEffect;
     use crate::model::fixtures::FixtureId;
+    use crate::model::knowledge::Knowledge;
     use crate::test_support::{fixture_project, knob, tuned};
 
     /// Клип с постоянным X = 17 и ключом X = 0 в начале.
@@ -304,7 +306,9 @@ mod tests {
         let clip = project.tracks()[2].clips()[0].id();
         let mut base = project.clip(clip).unwrap().style().clone();
         base.pos_x = 17.0;
-        project.set_clip_style(clip, base).unwrap();
+        project
+            .set_clip_style(clip, base, &Knowledge::default())
+            .unwrap();
         project
             .set_clip_keyframe(clip, StyleParameter::PositionX.into(), Time::ZERO, 0.0)
             .unwrap();
@@ -338,7 +342,8 @@ mod tests {
         let commands = commands_for_knobs(clip, effect, moment(&project, clip), &values);
         assert_eq!(commands.len(), 2, "{commands:?}");
         for command in commands {
-            crate::editor::apply_to(&mut project, command).unwrap();
+            crate::editor::apply_to(&mut project, command, Basis::AsShown(&Knowledge::default()))
+                .unwrap();
         }
         let clip = project.clip(id).unwrap();
         let instance = clip.effects().instance(effect).unwrap();
@@ -347,7 +352,8 @@ mod tests {
         assert_eq!(shown(knob("mix")), Some(KnobValue::Number(40.0)));
 
         for command in commands_for_effect_reset(clip, effect) {
-            crate::editor::apply_to(&mut project, command).unwrap();
+            crate::editor::apply_to(&mut project, command, Basis::AsShown(&Knowledge::default()))
+                .unwrap();
         }
         let clip = project.clip(id).unwrap();
         assert!(clip.keyframe_track(parameter).is_none());
@@ -463,7 +469,9 @@ mod tests {
                     project.stop_clip_animation(clip, parameter, value).unwrap();
                 }
                 EditorCommand::SetClipStyle { clip, style } => {
-                    project.set_clip_style(clip, style).unwrap();
+                    project
+                        .set_clip_style(clip, style, &Knowledge::default())
+                        .unwrap();
                 }
                 other => panic!("лишняя команда: {other:?}"),
             }

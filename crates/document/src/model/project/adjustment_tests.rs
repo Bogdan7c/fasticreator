@@ -3,6 +3,7 @@
 use super::*;
 use crate::model::creative::{EffectKind, Joint};
 use crate::model::effects::BuiltInEffect;
+use crate::model::knowledge::Knowledge;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::motion::{Edge, MotionKind};
 
@@ -214,7 +215,7 @@ fn layers_are_not_joined_by_transitions() {
             duration: seconds(1.0),
             effect: fade.clone(),
         });
-        let refused = film.edit_clip_motion(clip, entrance);
+        let refused = film.edit_clip_motion(clip, entrance, &Knowledge::default());
         assert_eq!(refused, Err(ClipOpError::MotionRejected));
         let nowhere = film.joint_at(clip, seconds(0.0));
         assert!(!matches!(nowhere, Ok(Joint::Entrance(_))), "{nowhere:?}");
@@ -223,6 +224,7 @@ fn layers_are_not_joined_by_transitions() {
     let edge = Edge::In;
     let length = seconds(0.5);
     let edit = MotionEdit::Stretch { edge, length };
-    film.edit_clip_motion(left, edit).unwrap();
+    film.edit_clip_motion(left, edit, &Knowledge::default())
+        .unwrap();
     assert_eq!(film.clip(left).unwrap().edge_motion(edge), length);
 }

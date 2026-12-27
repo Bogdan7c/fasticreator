@@ -37,7 +37,13 @@ fn the_pivot_stays_in_the_middle_of_the_plate() {
         ..FRAME
     };
     project
-        .wrap_titles(plate, &[title], frames(after), Time::ZERO)
+        .wrap_titles(
+            plate,
+            &[title],
+            frames(after),
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
     let style = project.clip(plate).unwrap().style();
     assert_eq!(style.pivot, after.center);
@@ -50,13 +56,30 @@ fn the_pivot_stays_in_the_middle_of_the_plate() {
 fn a_title_with_a_parent_keeps_it() {
     let (mut project, plate, title) = scene(ShapeKind::Rectangle);
     let group = project
-        .group_clips(&[title], MaskVector::ZERO, Time::ZERO)
+        .group_clips(
+            &[title],
+            MaskVector::ZERO,
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
-    let wrapped = project.wrap_titles(plate, &[title], frames(FRAME), Time::ZERO);
+    let wrapped = project.wrap_titles(
+        plate,
+        &[title],
+        frames(FRAME),
+        Time::ZERO,
+        &Knowledge::default(),
+    );
     assert_eq!(wrapped, Ok(EditOutcome::Changed));
     let own = project.clip(title).unwrap().belonging().unwrap();
     assert_eq!(own.pieces, [group]);
-    let again = project.wrap_titles(plate, &[title], frames(FRAME), Time::ZERO);
+    let again = project.wrap_titles(
+        plate,
+        &[title],
+        frames(FRAME),
+        Time::ZERO,
+        &Knowledge::default(),
+    );
     assert_eq!(again, Ok(EditOutcome::Unchanged));
 }
 
@@ -65,9 +88,21 @@ fn a_title_with_a_parent_keeps_it() {
 fn a_star_does_not_wrap_text() {
     let (mut project, star, title) = scene(ShapeKind::Star);
     let before = project.clone();
-    let refused = project.wrap_titles(star, &[title], frames(FRAME), Time::ZERO);
+    let refused = project.wrap_titles(
+        star,
+        &[title],
+        frames(FRAME),
+        Time::ZERO,
+        &Knowledge::default(),
+    );
     assert_eq!(refused, Err(ClipOpError::ParentRejected));
-    let itself = project.wrap_titles(star, &[star], frames(FRAME), Time::ZERO);
+    let itself = project.wrap_titles(
+        star,
+        &[star],
+        frames(FRAME),
+        Time::ZERO,
+        &Knowledge::default(),
+    );
     assert_eq!(itself, Err(ClipOpError::ParentRejected));
     assert_eq!(project, before);
 }
@@ -77,14 +112,16 @@ fn a_star_does_not_wrap_text() {
 fn children_stay_when_the_side_of_their_parent_is_pulled() {
     let (mut project, plate, title) = scene(ShapeKind::Rectangle);
     project
-        .set_clip_parent(title, Some(plate), Time::ZERO)
+        .set_clip_parent(title, Some(plate), Time::ZERO, &Knowledge::default())
         .unwrap();
     let mut style = project.clip(plate).unwrap().style().clone();
     style.rotation = 40.0;
     style.set_scale_axes(130.0, 130.0);
-    project.set_clip_style(plate, style).unwrap();
+    project
+        .set_clip_style(plate, style, &Knowledge::default())
+        .unwrap();
     let shown = |project: &Project| {
-        let sights = project.sights_of(title);
+        let sights = project.sights_of(title, &Knowledge::default());
         let title = project.clip(title).unwrap();
         title.shown_style_at(Time::ZERO, &sights).middle()
     };
@@ -111,7 +148,13 @@ fn a_plate_drawn_over_its_title_goes_beneath_it() {
     };
     let (title, stranger) = (title(rows[1], "Anna"), title(rows[2], "Other"));
     project
-        .wrap_titles(plate, &[title], frames(FRAME), Time::ZERO)
+        .wrap_titles(
+            plate,
+            &[title],
+            frames(FRAME),
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
     let order = |project: &Project| -> Vec<ClipId> {
         let clips = project.tracks().iter().flat_map(|track| track.clips());
@@ -123,7 +166,13 @@ fn a_plate_drawn_over_its_title_goes_beneath_it() {
     project.move_clip(plate, rows[0], start).unwrap();
     let both = [title, stranger];
     project
-        .wrap_titles(plate, &both, frames(FRAME), Time::ZERO)
+        .wrap_titles(
+            plate,
+            &both,
+            frames(FRAME),
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
     assert_eq!(order(&project), [plate, title, stranger]);
 }

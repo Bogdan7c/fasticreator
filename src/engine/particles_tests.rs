@@ -1,5 +1,6 @@
 //! Частицы от документа до готового кадра.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::ClipId,
     keyframe::KeyframeParameter,
@@ -202,7 +203,10 @@ fn a_shape_is_a_source_and_a_picture() {
     };
     let mut style = montage.project.clip(star).unwrap().style().clone();
     style.pos_x = -500.0;
-    montage.project.set_clip_style(star, style).unwrap();
+    montage
+        .project
+        .set_clip_style(star, style, &Knowledge::default())
+        .unwrap();
     let sparks = pour(&mut montage, "sparks", range(0.0, 4.0));
     let origin = KnobValue::Choice(Id::new("edge").unwrap());
     knob(&mut montage, sparks, ParticleKnob::Origin, origin);
@@ -274,7 +278,9 @@ fn the_cloud_moves_with_its_clip() {
     let project = &mut montage.project;
     let mut style = project.clip(sparks).unwrap().style().clone();
     style.pos_x = 300.0;
-    project.set_clip_style(sparks, style).unwrap();
+    project
+        .set_clip_style(sparks, style, &Knowledge::default())
+        .unwrap();
     let after = middle(&shoot(&montage, 1.0));
     // В кадре 1920 точек проекта на 640 точек картинки.
     assert!((after - before - 100.0).abs() < 12.0, "{before} {after}");

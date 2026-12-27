@@ -357,7 +357,7 @@ fn keys_button(
         return;
     }
     let document = selection.document();
-    let sights = document.sights_of(clip.id());
+    let sights = document.sights_of(clip.id(), selection.knowledge());
     let availability = if !clip.is_fall_known(&sights) && availability.is_enabled() {
         Availability::disabled("The fall is still being computed")
     } else {

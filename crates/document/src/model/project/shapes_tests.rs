@@ -1,3 +1,4 @@
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     clip_style::ClipStyle,
     ids::ClipId,
@@ -57,7 +58,9 @@ fn a_new_size_grows_away_from_the_pivot() {
         pos_y: 40.0,
         ..ClipStyle::default()
     };
-    project.set_clip_style(id, style).unwrap();
+    project
+        .set_clip_style(id, style, &Knowledge::default())
+        .unwrap();
     let before = edge(project.clip(id).unwrap(), 0.0, 1.0);
     assert_eq!(
         project.edit_clip_shape(id, height(500.0)),
@@ -81,7 +84,9 @@ fn keys_of_the_size_keep_the_pivot_still_and_leave_without_a_jump() {
         pivot: MaskVector::new(0.0, 135.0),
         ..ClipStyle::default()
     };
-    project.set_clip_style(id, bottom).unwrap();
+    project
+        .set_clip_style(id, bottom, &Knowledge::default())
+        .unwrap();
     let knob = KeyframeParameter::Shape(ShapeKnob::Height.id());
     project
         .set_clip_keyframe(id, knob, Time::ZERO, 270.0)

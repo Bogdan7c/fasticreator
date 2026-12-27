@@ -2,6 +2,7 @@
 use super::letters::letters_box;
 use crate::model::{
     ids::ClipId,
+    knowledge::Knowledge,
     mask::MaskVector,
     project::{Clip, ClipSights, FittedFrames, LaidArea, Project, WrappedTitle},
     settings::FrameSize,
@@ -60,10 +61,11 @@ pub fn frames_when_wrapped(
     plate: ClipId,
     titles: &[ClipId],
     at: Time,
+    knowledge: &Knowledge,
 ) -> Option<FittedFrames> {
     let area_in = |document: &Project| {
         let clip = document.clip(plate)?;
-        shape_area(clip, at, &document.sights_of(plate))
+        shape_area(clip, at, &document.sights_of(plate, knowledge))
     };
     let before = area_in(document)?;
     let same = FittedFrames {
@@ -72,7 +74,7 @@ pub fn frames_when_wrapped(
     };
     // Примеряем на копии: рамка видна только вместе с привязкой титров.
     let mut tried = document.clone();
-    match tried.wrap_titles(plate, titles, same, at) {
+    match tried.wrap_titles(plate, titles, same, at, knowledge) {
         Ok(_) => Some(FittedFrames {
             before,
             after: area_in(&tried)?,

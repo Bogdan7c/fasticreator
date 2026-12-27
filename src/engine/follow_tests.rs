@@ -1,5 +1,6 @@
 //! Привязанное к предмету доходит до движка каждым кадром, даже если своих ключей у него нет.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     mask::{MaskOwner, MaskParameter, MaskShape, MaskTemplate},
     project::{Follower, MaskEdit, TrackingEdit},
@@ -79,7 +80,7 @@ fn a_followed_mask_moves_in_the_engine() {
     let timeline = timeline(&scene.project);
     let masks = &timeline.visual_tracks[0].clips[0].masks;
     let clip = scene.project.clip(clip).unwrap();
-    let sights = scene.project.sights_of(clip.id());
+    let sights = scene.project.sights_of(clip.id(), &Knowledge::default());
     let known = |at: f64| {
         let look = clip.shown_mask_at(clip.mask(mask).unwrap(), seconds(at), &sights);
         f64::from(look.values.get(MaskParameter::PositionX))

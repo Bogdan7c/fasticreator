@@ -1,4 +1,5 @@
 //! Связи ручек в файле: каждая просьба возвращается без потерь, а потерянная ведущая ничего не ломает.
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         creative::EffectKind,
@@ -86,9 +87,9 @@ fn every_link_survives_the_file() {
     for (parameter, lead) in leads {
         project.lead_clip_knob(led, parameter, Some(lead)).unwrap();
     }
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let mut opened = decode(&encode(&project).unwrap()).unwrap();
-    opened.tie_together();
+    opened.tie_together(&Knowledge::default());
     let [before, after] = [&project, &opened].map(|project| project.clip(led).unwrap());
     let list = |clip: &crate::model::project::Clip| -> Vec<_> {
         let leads = clip.leads();
@@ -114,7 +115,9 @@ fn a_led_mask_survives_the_file() {
     let template = MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0));
     let owner = MaskOwner::Effect(blur);
     let edit = MaskEdit::Add { owner, template };
-    project.edit_clip_mask(led, edit).unwrap();
+    project
+        .edit_clip_mask(led, edit, &Knowledge::default())
+        .unwrap();
     let mask = project
         .clip(led)
         .unwrap()
@@ -169,7 +172,7 @@ fn a_link_to_a_missing_clip_is_forgotten() {
     assert!(text.contains(&known));
     let broken = text.replace(&known, "\"clip\":987654");
     let mut opened = decode(broken.as_bytes()).unwrap();
-    opened.tie_together();
+    opened.tie_together(&Knowledge::default());
     let clip = opened.clip(led).unwrap();
     assert!(clip.lead(OPACITY).is_none() && clip.keyframe_track(OPACITY).is_none());
     assert_eq!(clip.parameter_at(OPACITY, seconds(1.0)), Some(100.0.into()));
@@ -194,11 +197,11 @@ fn a_formula_survives_the_file_awake_and_baked() {
         let lead = Lead::by_formula(formula);
         project.lead_clip_knob(led, knob, Some(lead)).unwrap();
     }
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let mut read = decode(&encode(&project).unwrap()).unwrap();
     assert!(read == project);
     // Ведущие находятся при открытии проекта, как после любой правки.
-    read.tie_together();
+    read.tie_together(&Knowledge::default());
     let at = seconds(2.5);
     let shown = |project: &Project, knob| project.clip(led).unwrap().parameter_at(knob, at);
     assert_eq!(shown(&read, OPACITY), shown(&project, OPACITY));
@@ -206,7 +209,7 @@ fn a_formula_survives_the_file_awake_and_baked() {
     for knob in [OPACITY, KeyframeParameter::Position] {
         project.bake_clip_lead(led, knob).unwrap();
     }
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let read = decode(&encode(&project).unwrap()).unwrap();
     assert!(read == project);
     let lead = read.clip(led).unwrap().lead(OPACITY).unwrap();

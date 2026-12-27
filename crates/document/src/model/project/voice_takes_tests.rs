@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
 use crate::model::project::Clip;
 
@@ -118,7 +119,7 @@ fn takes_out_of_reach_are_found_inside_compounds_and_on_locked_tracks() {
         .unwrap();
     assert!(sounds(&locked, 1.0, 2.0) && !sounds(&locked, 5.0, 6.0));
     project
-        .fold_into_compound(&[take.id()], LinkPolicy::IgnoreLinks)
+        .fold_into_compound(&[take.id()], LinkPolicy::IgnoreLinks, &Knowledge::default())
         .unwrap();
     assert!(sounds(&project, 1.0, 2.0) && !sounds(&project, 5.0, 6.0));
 }

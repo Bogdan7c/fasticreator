@@ -28,7 +28,9 @@ fn an_object_arrives_together_with_what_follows_it() {
         lay: None,
         when_hidden: crate::model::tracking::WhenHidden::default(),
     };
-    let Ok(TrackingOutcome::Added(object)) = scene.project.edit_tracking(edit) else {
+    let Ok(TrackingOutcome::Added(object)) =
+        scene.project.edit_tracking(edit, &Knowledge::default())
+    else {
         panic!("предмет не добавлен");
     };
     let follow = *scene.project.clip(scene.title).unwrap().follow().unwrap();
@@ -44,14 +46,17 @@ fn a_released_title_stays_where_it_was_seen() {
     scene.follow_from(0.0, |follow| follow.size = true);
     let seen = scene.title_at(7.0);
     let edit = follow_edit(scene.title, None, 7.0);
-    scene.project.edit_tracking(edit.clone()).unwrap();
+    scene
+        .project
+        .edit_tracking(edit.clone(), &Knowledge::default())
+        .unwrap();
     for at in [1.0, 7.0] {
         let shown = scene.title_at(at);
         assert!((shown.pos_x - seen.pos_x).abs() < 1e-2);
         assert!((shown.scale_x() - seen.scale_x()).abs() < 1e-2);
         assert_eq!(shown.opacity, 100.0);
     }
-    let again = scene.project.edit_tracking(edit);
+    let again = scene.project.edit_tracking(edit, &Knowledge::default());
     assert_eq!(again, Ok(TrackingOutcome::Edited(EditOutcome::Unchanged)));
 }
 
@@ -63,7 +68,7 @@ fn impossible_links_are_refused() {
     // За предметом на самом себе едет стабилизация, а не привязка.
     let itself = follow_edit(scene.clip, Some(follow), 0.0);
     assert_eq!(
-        scene.project.edit_tracking(itself),
+        scene.project.edit_tracking(itself, &Knowledge::default()),
         Err(ClipOpError::FollowRejected)
     );
     let unknown = Follow {
@@ -72,7 +77,7 @@ fn impossible_links_are_refused() {
     };
     let unknown = follow_edit(scene.title, Some(unknown), 0.0);
     assert_eq!(
-        scene.project.edit_tracking(unknown),
+        scene.project.edit_tracking(unknown, &Knowledge::default()),
         Err(ClipOpError::ObjectNotFound)
     );
     let mut broken = object_spec(scene.media);
@@ -85,7 +90,7 @@ fn impossible_links_are_refused() {
         when_hidden: crate::model::tracking::WhenHidden::default(),
     };
     assert_eq!(
-        scene.project.edit_tracking(broken),
+        scene.project.edit_tracking(broken, &Knowledge::default()),
         Err(ClipOpError::FollowRejected)
     );
 }
@@ -98,7 +103,7 @@ fn removing_the_object_or_its_file_releases_everyone() {
     let object = scene.object;
     scene
         .project
-        .edit_tracking(TrackingEdit::Remove { object })
+        .edit_tracking(TrackingEdit::Remove { object }, &Knowledge::default())
         .unwrap();
     assert!(scene.project.clip(scene.title).unwrap().follow().is_none());
     assert_eq!(scene.project.tracked_objects().iter().count(), 0);
@@ -108,6 +113,7 @@ fn removing_the_object_or_its_file_releases_everyone() {
             &[scene.clip],
             super::super::GapPolicy::Keep,
             LinkPolicy::IgnoreLinks,
+            &Knowledge::default(),
         )
         .unwrap();
     other.remove_media_source(scene.media, policy).unwrap();
@@ -126,11 +132,14 @@ fn tracking_again_keeps_the_links_and_the_name() {
         path: MotionPath::new(points).unwrap(),
         checked: None,
     };
-    scene.project.edit_tracking(retrack).unwrap();
+    scene
+        .project
+        .edit_tracking(retrack, &Knowledge::default())
+        .unwrap();
     let name = "Red car".to_owned();
     scene
         .project
-        .edit_tracking(TrackingEdit::Rename { object, name })
+        .edit_tracking(TrackingEdit::Rename { object, name }, &Knowledge::default())
         .unwrap();
     let known = scene.project.tracked_objects().get(object).unwrap();
     assert_eq!(
@@ -152,7 +161,10 @@ fn moving_to_another_object_does_not_throw_the_title_aside() {
         lay: None,
         when_hidden: crate::model::tracking::WhenHidden::default(),
     };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
     let shown = scene.title_at(7.0);
     assert!((shown.pos_x - seen.pos_x).abs() < 0.1, "{}", shown.pos_x);
     assert!((shown.pos_y - seen.pos_y).abs() < 0.1);

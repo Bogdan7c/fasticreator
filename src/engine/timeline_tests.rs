@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::shelves::Shelves;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     ids::TrackId,
     media::{MediaSourceSpec, MediaStreams},
@@ -301,7 +302,10 @@ fn style_reaches_the_engine_in_its_units_and_follows_keyframes() {
     let clip = montage.add(MediaKind::Video, range(0.0, 4.0), 0.0);
     let mut style = montage.project.clip(clip).unwrap().style().clone();
     style.pos_x = 120.0;
-    montage.project.set_clip_style(clip, style).unwrap();
+    montage
+        .project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     for (at, opacity) in [(0.0, 0.0), (2.0, 100.0)] {
         montage
             .project
@@ -538,7 +542,10 @@ fn masks_and_blending_reach_the_engine() {
     let effect = montage.project.add_clip_effect(id, blur).unwrap();
     let mut style = montage.project.clip(id).unwrap().style().clone();
     style.blend = Blend::Screen;
-    montage.project.set_clip_style(id, style).unwrap();
+    montage
+        .project
+        .set_clip_style(id, style, &Knowledge::default())
+        .unwrap();
     for (owner, shape) in [
         (MaskOwner::Clip, Shape::Rectangle),
         (MaskOwner::Effect(effect), Shape::Ellipse),

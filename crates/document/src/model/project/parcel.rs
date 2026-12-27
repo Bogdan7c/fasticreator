@@ -8,6 +8,7 @@ use super::{
 use crate::model::{
     frame_place::Refit,
     ids::{ClipId, CompoundId, MediaId, TableId},
+    knowledge::Knowledge,
     media::MediaRemovalPolicy,
     project::frames::land_in,
     ruler,
@@ -28,7 +29,7 @@ pub enum Delivery {
 
 impl Project {
     /// Клип `clip` открытого монтажа вместе со всем, что ему нужно. Остального проекта в посылке нет.
-    pub fn parcel_of(&self, clip: ClipId) -> Result<Self, ClipOpError> {
+    pub fn parcel_of(&self, clip: ClipId, knowledge: &Knowledge) -> Result<Self, ClipOpError> {
         let chosen = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
         chosen.compound().ok_or(ClipOpError::CompoundExpected)?;
         let kept = self.with_partners(&[clip], LinkPolicy::PreserveLinks);
@@ -48,7 +49,7 @@ impl Project {
             .filter(|id| !kept.contains(id))
             .collect();
         // Соседи уходят обычным удалением: оно же снимает с клипа маски, родителей и ведущих.
-        parcel.delete_clips(&others, GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
+        parcel.delete_clips(&others, GapPolicy::Keep, LinkPolicy::IgnoreLinks, knowledge)?;
         parcel.transitions_mut().clear();
         parcel.tracks_mut().retain(|track| !track.clips.is_empty());
         for track in parcel.tracks_mut() {
@@ -61,7 +62,7 @@ impl Project {
         parcel.become_root();
         parcel.drop_unused();
         parcel.forget_origins();
-        parcel.tie_together();
+        parcel.tie_together(knowledge);
         Ok(parcel)
     }
 
@@ -121,7 +122,7 @@ impl Project {
 
     /// Ставит графику посылки посередине кадра `frame` так, чтобы она заняла его долю `share`: на плитке
     /// маленькую плашку иначе не разглядеть.
-    pub fn show_closer(&mut self, frame: FrameSize, share: f32) {
+    pub fn show_closer(&mut self, frame: FrameSize, share: f32, knowledge: &Knowledge) {
         self.settings = self
             .settings
             .with_frame_size(frame)
@@ -131,7 +132,7 @@ impl Project {
             return;
         };
         let at = Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2);
-        let Some(area) = ruler::content_on_frame(self, clip, at) else {
+        let Some(area) = ruler::content_on_frame(self, clip, at, knowledge) else {
             return;
         };
         let room = |side: u32, own: f32| side as f32 * share / own.max(1.0);
@@ -170,6 +171,7 @@ impl Project {
         parcel: &Self,
         mark: TemplateMark,
         delivery: Delivery,
+        knowledge: &Knowledge,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let subject = parcel.parcel_subject();
         let subject = subject.ok_or(ClipOpError::CompoundExpected)?;
@@ -191,7 +193,7 @@ impl Project {
                 vec![clip]
             }
             Delivery::Place { at, links } => {
-                let landed = land_in(parcel, &staged);
+                let landed = land_in(parcel, &staged, knowledge);
                 let clips = landed.tracks().iter().flat_map(|track| track.clips());
                 let clips: Vec<ClipId> = clips.map(Clip::id).collect();
                 let fragment = landed.copy_clip_fragment(&clips)?;
@@ -200,7 +202,7 @@ impl Project {
         };
         staged.drop_leftovers(self, parcel);
         staged.follow_compounds();
-        staged.tie_together();
+        staged.tie_together(knowledge);
         *self = staged;
         Ok(placed)
     }

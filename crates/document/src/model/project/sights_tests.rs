@@ -155,7 +155,7 @@ fn cutting_and_removing_pieces_keeps_the_title_on_the_object() {
     let right = project.split_clips(&[scene.clip], seconds(6.0), links);
     let right = right.unwrap()[0];
     project
-        .delete_clips(&[scene.clip], GapPolicy::Keep, links)
+        .delete_clips(&[scene.clip], GapPolicy::Keep, links, &Knowledge::default())
         .unwrap();
     // Первый кусок исчез вместе с предметом, второй показывает его дальше.
     stands(&scene.title_at(8.0), beside(0.0, 8.0));
@@ -177,7 +177,9 @@ fn a_mask_on_the_clip_covers_its_object() {
     let template = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
     let project = &mut scene.project;
     let add = MaskEdit::Add { owner, template };
-    project.edit_clip_mask(scene.clip, add).unwrap();
+    project
+        .edit_clip_mask(scene.clip, add, &Knowledge::default())
+        .unwrap();
     let mask = project.clip(scene.clip).unwrap().masks().masks()[0].id();
     let follower = Follower::Mask {
         clip: scene.clip,
@@ -185,7 +187,7 @@ fn a_mask_on_the_clip_covers_its_object() {
     };
     let at = seconds(1.0);
     let mut follow = project
-        .follow_from_here(follower, scene.object, at)
+        .follow_from_here(follower, scene.object, at, &Knowledge::default())
         .unwrap();
     follow.smoothing = 0.0;
     let edit = |follow, seen_at| MaskEdit::Follow {
@@ -194,11 +196,11 @@ fn a_mask_on_the_clip_covers_its_object() {
         seen_at,
     };
     project
-        .edit_clip_mask(scene.clip, edit(Some(follow), at))
+        .edit_clip_mask(scene.clip, edit(Some(follow), at), &Knowledge::default())
         .unwrap();
     let shown = |project: &Project, at: f64| {
         let clip = project.clip(scene.clip).unwrap();
-        let sights = project.sights_of(scene.clip);
+        let sights = project.sights_of(scene.clip, &Knowledge::default());
         let look = clip.shown_mask_at(clip.mask(mask).unwrap(), seconds(at), &sights);
         let x = look.values.get(MaskParameter::PositionX);
         (x, look.values.get(MaskParameter::Width))
@@ -217,7 +219,7 @@ fn a_mask_on_the_clip_covers_its_object() {
     // Отпущенная маска остаётся там, где её видели.
     let seen = seconds(8.0);
     project
-        .edit_clip_mask(scene.clip, edit(None, seen))
+        .edit_clip_mask(scene.clip, edit(None, seen), &Knowledge::default())
         .unwrap();
     assert!((shown(project, 2.0).0 - x).abs() < 0.05);
 }

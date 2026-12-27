@@ -22,7 +22,10 @@ fn worst(first: Corners, second: Corners) -> f32 {
 
 fn laid(scene: &Scene, at: f64) -> Projection {
     let title = scene.project.clip(scene.title).unwrap();
-    title.laid_at(seconds(at), &scene.project.sights_of(scene.title))
+    title.laid_at(
+        seconds(at),
+        &scene.project.sights_of(scene.title, &Knowledge::default()),
+    )
 }
 
 /// Где на экране середина титра и его точка, отстоящая от неё на `aside`.
@@ -42,7 +45,10 @@ fn switch(scene: &mut Scene, at: f64, change: impl FnOnce(&mut Follow)) {
         follow: Some(follow),
         seen_at: seconds(at),
     };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
 }
 
 #[test]
@@ -120,13 +126,23 @@ fn corners_put_on_the_picture_lay_the_title_along_them() {
     let place = |scene: &Scene, corners| {
         let project = &scene.project;
         let object = project.tracked_objects().get(scene.object).unwrap();
-        let shown = project.object_on_clip(scene.clip, object.path(), object.outline());
+        let shown = project.object_on_clip(
+            scene.clip,
+            object.path(),
+            object.outline(),
+            &Knowledge::default(),
+        );
         shown.unwrap().surface_at(seconds(3.0), corners).unwrap()
     };
     assert!(worst(place(&scene, None), on_frame(tilted_corners(3.0))) < 0.05);
     let shown = scene
         .project
-        .object_on_clip(scene.clip, object.path(), object.outline())
+        .object_on_clip(
+            scene.clip,
+            object.path(),
+            object.outline(),
+            &Knowledge::default(),
+        )
         .unwrap();
     let corners = shown.surface_from_frame(seconds(3.0), label);
     assert!(worst(place(&scene, corners), label) < 0.1);
@@ -139,7 +155,10 @@ fn corners_put_on_the_picture_lay_the_title_along_them() {
             corners: corners.unwrap(),
         },
     };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
     // Прямой титр теперь виден в перспективе: его левый край ближе и крупнее правого.
     let height = |x: f32| {
         let end = |y: f32| shown_at(&scene, MaskVector::new(x, y));
@@ -156,7 +175,7 @@ fn corners_put_on_the_picture_lay_the_title_along_them() {
         },
     };
     assert_eq!(
-        scene.project.edit_tracking(edit),
+        scene.project.edit_tracking(edit, &Knowledge::default()),
         Err(ClipOpError::FollowRejected)
     );
 }
@@ -166,7 +185,12 @@ fn put(scene: &mut Scene, at: f64, on_screen: Corners) {
     let object = scene.project.tracked_objects().get(scene.object).unwrap();
     let shown = scene
         .project
-        .object_on_clip(scene.clip, object.path(), object.outline())
+        .object_on_clip(
+            scene.clip,
+            object.path(),
+            object.outline(),
+            &Knowledge::default(),
+        )
         .unwrap();
     let edit = FitEdit::Put {
         at: seconds(at),
@@ -174,7 +198,10 @@ fn put(scene: &mut Scene, at: f64, on_screen: Corners) {
     };
     let object = scene.object;
     let edit = TrackingEdit::Surface { object, edit };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
 }
 
 #[test]
@@ -222,7 +249,7 @@ fn an_outline_drawn_over_a_laid_picture_is_found_under_the_tilt() {
     // Рамка на картинке, которая сама лежит в перспективе, возвращается на своё место.
     let scene = Scene::tilting();
     let clip = scene.project.clip(scene.clip).unwrap();
-    let sights = scene.project.sights_of(scene.clip);
+    let sights = scene.project.sights_of(scene.clip, &Knowledge::default());
     let mut picture = clip.picture_at(Time::ZERO, &sights, WIDTH);
     let from = on_frame(OUTLINE.corners());
     let to = on_frame(tilted_corners(9.0));

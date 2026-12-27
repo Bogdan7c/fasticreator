@@ -4,6 +4,7 @@ use super::{CommandError, DocumentChange, DocumentRevision, EditorController};
 use crate::model::chart::ChartSpec;
 use crate::model::drawing::Drawing;
 use crate::model::ids::{ClipId, CompoundId};
+use crate::model::knowledge::Knowledge;
 use crate::model::mask::MaskVector;
 use crate::model::project::{
     CompoundOpError, Delivery, EditOutcome, EndLengths, LinkPolicy, LookEdit, Project, SequenceId,
@@ -92,15 +93,20 @@ pub enum CompoundEdit {
 pub(super) fn run(
     document: &mut Project,
     edit: CompoundEdit,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     // Все правки многошаговые: отказ на полпути не должен оставить следа.
     let mut attempt = document.clone();
-    let change = run_steps(&mut attempt, edit)?;
+    let change = run_steps(&mut attempt, edit, knowledge)?;
     *document = attempt;
     Ok(change)
 }
 
-fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChange, CommandError> {
+fn run_steps(
+    document: &mut Project,
+    edit: CompoundEdit,
+    knowledge: &Knowledge,
+) -> Result<DocumentChange, CommandError> {
     let or_unchanged = |outcome, change| match outcome {
         EditOutcome::Changed => change,
         EditOutcome::Unchanged => DocumentChange::Unchanged,
@@ -112,13 +118,13 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             center,
         } => {
             let folded = document
-                .fold_into_compound(&clips, links)
+                .fold_into_compound(&clips, links, knowledge)
                 .map_err(CommandError::Clip)?;
             if let (Some(pivot), Some(clip)) = (center, folded.clips.first())
                 && document.is_graphic(folded.compound)
             {
                 document
-                    .set_clip_pivot(*clip, pivot, Time::ZERO)
+                    .set_clip_pivot(*clip, pivot, Time::ZERO, knowledge)
                     .map_err(CommandError::Clip)?;
             }
             Ok(DocumentChange::CompoundFolded {
@@ -127,7 +133,7 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             })
         }
         CompoundEdit::BreakApart { clips, links } => document
-            .unfold_compounds(&clips, links)
+            .unfold_compounds(&clips, links, knowledge)
             .map(|unfolded| DocumentChange::CompoundBrokenApart {
                 clips: unfolded.clips,
                 lost: unfolded.lost,
@@ -146,7 +152,7 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             .map(|compound| DocumentChange::DrawingAdded { compound })
             .map_err(CommandError::Clip),
         CompoundEdit::AddChart { name, spec, length } => document
-            .add_chart(&name, *spec, length)
+            .add_chart(&name, *spec, length, knowledge)
             .map(|compound| DocumentChange::ChartAdded { compound })
             .map_err(CommandError::Clip),
         CompoundEdit::AcceptTemplate {
@@ -154,7 +160,7 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
             mark,
             delivery,
         } => document
-            .accept_parcel(&parcel, mark, delivery)
+            .accept_parcel(&parcel, mark, delivery, knowledge)
             .map(|clips| match delivery {
                 Delivery::Place { .. } => DocumentChange::TemplatePlaced { clips },
                 Delivery::Renew | Delivery::Swap { .. } => DocumentChange::TemplateUpdated,
@@ -176,12 +182,12 @@ fn run_steps(document: &mut Project, edit: CompoundEdit) -> Result<DocumentChang
                 DocumentChange::ChartChanged
             };
             document
-                .edit_chart(compound, *spec)
+                .edit_chart(compound, *spec, knowledge)
                 .map(|outcome| or_unchanged(outcome, change))
                 .map_err(CommandError::Clip)
         }
         CompoundEdit::UpdateDrawing { compound, drawing } => document
-            .update_drawing(compound, *drawing)
+            .update_drawing(compound, *drawing, knowledge)
             .map(|update| DocumentChange::DrawingUpdated { compound, update })
             .map_err(CommandError::Clip),
         CompoundEdit::FollowFile {

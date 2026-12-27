@@ -4,6 +4,7 @@
 //! Усы видны только у выбранной точки, иначе кадр утонул бы в ручках. Правка возвращается
 //! командами, сам документ здесь не меняется.
 use super::canvas::{ViewportTransform, overlay_name};
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -48,7 +49,7 @@ pub(super) struct Stage<'a> {
     pub(super) clip: &'a Clip,
     pub(super) sights: &'a ClipSights,
     pub(super) at: Time,
-    pub(super) document: &'a Project,
+    pub(super) document: &'a KnownProject<'a>,
     pub(super) config: &'a AppConfig,
 }
 

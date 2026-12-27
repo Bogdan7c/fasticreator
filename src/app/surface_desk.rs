@@ -118,13 +118,15 @@ impl EditorApp {
         let document = self.controller.document();
         let tool = &self.state.track_tool;
         if let Some(subject) = tool.subject() {
-            return document.pictures_to_track(subject, at);
+            return document.pictures_to_track(subject, at, self.controller.knowledge());
         }
         let selected = document.sole_subject(self.state.selection().clips());
         let near = selected.zip(tool.fitted_object());
-        near.and_then(|(clip, object)| document.picture_with(clip.id(), object, at))
-            .into_iter()
-            .collect()
+        near.and_then(|(clip, object)| {
+            document.picture_with(clip.id(), object, at, self.controller.knowledge())
+        })
+        .into_iter()
+        .collect()
     }
 
     /// `None` — нет файла или сети, которая видит рельеф.
@@ -221,7 +223,12 @@ impl EditorApp {
         let host = selected.and_then(|clip| document.host_near(clip.id(), object, at));
         let known = document.tracked_objects().get(object);
         let edit = host.zip(known).and_then(|(host, known)| {
-            let shown = document.object_on_clip(host.id(), known.path(), known.outline())?;
+            let shown = document.object_on_clip(
+                host.id(),
+                known.path(),
+                known.outline(),
+                self.controller.knowledge(),
+            )?;
             Some(FitEdit::Put {
                 at: shown.frame_from(at),
                 corners: shown.surface_from_frame(at, surface.on_frame)?,
@@ -242,7 +249,7 @@ impl EditorApp {
             Some(_) => Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2),
             None => at,
         };
-        engine::untouched_area(document, clip, at)
+        engine::untouched_area(document, clip, at, self.controller.knowledge())
     }
 
     /// Кнопки «Fit inside» и «Fill»: клип встаёт на поверхность, за которой уже едет.

@@ -1,5 +1,6 @@
 //! Форматы кадра через команды: монтаж общий, место у каждого формата своё.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::{
     editor::CompoundEdit,
     model::{
@@ -92,7 +93,13 @@ impl Montage {
 
     /// Прямоугольник клипа на экране.
     fn area(&self, clip: ClipId) -> LaidArea {
-        ruler::area_on_frame(self.controller.document(), &[clip], seconds(5.0)).unwrap()
+        ruler::area_on_frame(
+            self.controller.document(),
+            &[clip],
+            seconds(5.0),
+            &Knowledge::default(),
+        )
+        .unwrap()
     }
 
     fn style(&mut self, clip: ClipId, change: impl FnOnce(&mut ClipStyle)) {

@@ -8,6 +8,7 @@
 use super::{Clip, ClipEdge, ClipOpError, LinkPolicy, Project, speech_edit::ShortenedCaptions};
 use crate::model::creative::Transition;
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::knowledge::Knowledge;
 use crate::model::shared::Shared;
 use crate::model::time::{Time, TimeRange};
 use std::collections::HashMap;
@@ -48,14 +49,15 @@ impl Project {
         clips: &[ClipId],
         gap: GapPolicy,
         links: LinkPolicy,
+        knowledge: &Knowledge,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let clips = self.with_partners(clips, links);
-        self.release_children_of(&clips);
+        self.release_children_of(&clips, knowledge);
         let transitions = self.remembered_transitions();
         let mut freed = Vec::with_capacity(clips.len());
         for clip in &clips {
             let track = self.editable_track_of(*clip)?;
-            let range = self.delete_clip(*clip)?.timeline();
+            let range = self.delete_clip(*clip, knowledge)?.timeline();
             freed.push(Freed { track, range });
         }
         self.close_freed(&freed, gap, links)?;
@@ -111,6 +113,7 @@ impl Project {
         range: TimeRange,
         gap: GapPolicy,
         spared: &[TrackId],
+        knowledge: &Knowledge,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let transitions = self.remembered_transitions();
         let spared = self.unattached_tracks(spared);
@@ -119,7 +122,7 @@ impl Project {
         let captions = match gap {
             GapPolicy::Keep => ShortenedCaptions::default(),
             GapPolicy::CloseOnMainTrack | GapPolicy::Close => {
-                self.shorten_captions(range, &spared)?
+                self.shorten_captions(range, &spared, knowledge)?
             }
         };
         let is_free = |project: &Self, fits: &dyn Fn(&Clip) -> bool| {
@@ -153,7 +156,7 @@ impl Project {
             return Err(ClipOpError::LinkedTrackLocked);
         }
         for clip in &inside {
-            self.delete_clip(*clip)?;
+            self.delete_clip(*clip, knowledge)?;
         }
         self.shift_clips(&shifts)?;
         self.revive_transitions(&transitions);
@@ -167,13 +170,14 @@ impl Project {
         ranges: &[TimeRange],
         gap: GapPolicy,
         spared: &[TrackId],
+        knowledge: &Knowledge,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         debug_assert!(ranges.is_sorted_by(|one, next| one.end() <= next.start()));
         let ranges = merged(ranges, self.settings.frame_rate().frame_duration());
         let mut gone = Vec::new();
         // С конца: вырезанное не сдвигает того, что ещё предстоит вырезать.
         for range in ranges.iter().rev() {
-            gone.extend(self.remove_range(*range, gap, spared)?);
+            gone.extend(self.remove_range(*range, gap, spared, knowledge)?);
         }
         Ok(gone)
     }

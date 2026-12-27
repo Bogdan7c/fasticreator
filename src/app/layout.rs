@@ -149,7 +149,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                     ui,
                     &mut app.state,
                     &app.config,
-                    app.controller.document(),
+                    &app.controller.known(),
                     timeline::TimelineInputs {
                         history,
                         document_gesture,
@@ -291,7 +291,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 state,
                 config,
                 settings,
-                controller.document(),
+                &controller.known(),
                 duration,
                 surface,
             )

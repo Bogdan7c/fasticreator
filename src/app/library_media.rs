@@ -587,9 +587,10 @@ impl EditorApp {
             .filter(|content| is_current(content))
             .map(LibraryMediaRequest::Waveform);
         // Движение под звук слушают уже на примерке: иначе под мышью оно стояло бы.
+        let knowledge = self.controller.knowledge();
         let tried = self.preview.as_ref();
-        let tried = tried.map(|preview| preview.unheard_sounds(document));
-        let bands = document.unheard_sounds().into_iter();
+        let tried = tried.map(|preview| preview.unheard_sounds(document, knowledge));
+        let bands = document.unheard_sounds(knowledge).into_iter();
         let bands = bands.chain(tried.unwrap_or_default());
         let bands = bands.map(LibraryMediaRequest::Bands);
         let mut seen = HashSet::new();
@@ -741,8 +742,9 @@ impl EditorApp {
 
     fn hear_bands(&mut self, content: MediaContentKey, bands: Option<Arc<SoundBands>>) {
         let sound = bands.map(spectrum_of);
-        let heard = self.controller.document().heard().with(content, sound);
-        self.controller.hear(heard);
+        let known = self.controller.knowledge();
+        let heard = known.heard().with(content, sound);
+        self.controller.learn(known.with_heard(heard));
     }
 }
 

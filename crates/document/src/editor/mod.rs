@@ -17,6 +17,8 @@
 
 // Подмодуль действий интерфейса: единый маршрут кнопки, shortcut и меню.
 mod action;
+// На каких ответах расчётов стоит правка.
+mod basis;
 // Подмодуль типизированных команд монтажа.
 mod command;
 mod compounds;
@@ -76,4 +78,5 @@ pub use outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 // Отдаём наружу состояние сохранности документа для интерфейса и метку записи.
 pub use savepoint::{DocumentOrigin, SaveState, SaveTicket};
 // Отдаём наружу владельца документа.
-pub use controller::{EditorController, apply_to};
+pub use basis::{Basis, apply_to};
+pub use controller::EditorController;

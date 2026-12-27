@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::model::{
+    knowledge::Told,
     mask::{MaskOwner, MaskParameter, MaskShape, MaskTemplate, MaskVector},
     project::{DrawnBox, Follower, GapPolicy, LinkPolicy, MaskEdit, TrackFor, TrackingEdit},
     steadiness::SteadyPath,
@@ -40,14 +41,19 @@ fn steadied() -> Scene {
         .project
         .set_clip_steadiness(scene.clip, Some(Steadiness::default()))
         .unwrap();
-    show(&mut scene.project);
+    show(&mut scene, &(Arc::new(Turned) as Arc<dyn SteadyPath>));
     scene
 }
 
-fn show(project: &mut Project) {
-    let orders = project.steady_orders().into_iter();
-    let ready = orders.map(|order| (order, SteadyPicture::new(Arc::new(Turned))));
-    project.show_steady_pictures(ready.collect());
+/// На все просьбы сцены готов один и тот же путь.
+fn show(scene: &mut Scene, path: &Arc<dyn SteadyPath>) {
+    let orders = scene.project.steady_orders().into_iter();
+    let ready = orders.map(|order| {
+        let picture = SteadyPicture::new(path.clone());
+        let question = scene.project.steady_question(order).unwrap();
+        (question, Told::Exact(Some(picture)))
+    });
+    scene.knowledge = scene.knowledge.with_steady_pictures(ready.collect());
 }
 
 /// Где на экране середина предмета, если ролик выправлен.
@@ -81,13 +87,17 @@ fn a_title_and_a_mask_go_with_the_steadied_frame() {
     let template = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
     let owner = MaskOwner::Clip;
     let add = MaskEdit::Add { owner, template };
-    scene.project.edit_clip_mask(scene.clip, add).unwrap();
+    scene
+        .project
+        .edit_clip_mask(scene.clip, add, &scene.knowledge)
+        .unwrap();
     let mask = scene.project.clip(scene.clip).unwrap().masks().masks()[0].id();
     let clip = scene.clip;
     let follower = Follower::Mask { clip, mask };
-    let follow = scene
-        .project
-        .follow_from_here(follower, scene.object, Time::ZERO);
+    let follow =
+        scene
+            .project
+            .follow_from_here(follower, scene.object, Time::ZERO, &scene.knowledge);
     let follow = follow.map(|follow| crate::model::tracking::Follow {
         smoothing: 0.0,
         ..follow
@@ -97,10 +107,13 @@ fn a_title_and_a_mask_go_with_the_steadied_frame() {
         follow,
         seen_at: Time::ZERO,
     };
-    scene.project.edit_clip_mask(clip, edit).unwrap();
+    scene
+        .project
+        .edit_clip_mask(clip, edit, &scene.knowledge)
+        .unwrap();
     let place = |at: f64| {
         let clip = scene.project.clip(clip).unwrap();
-        let sights = scene.project.sights_of(clip.id());
+        let sights = scene.project.sights_of(clip.id(), &scene.knowledge);
         let mask = clip.mask(mask).unwrap();
         let look = clip.shown_mask_at(mask, seconds(at), &sights).values;
         MaskVector::new(
@@ -122,7 +135,7 @@ fn a_box_drawn_on_the_steadied_picture_marks_the_right_place_of_the_file() {
     let subject = TrackFor::Clip(scene.clip);
     let place = scene
         .project
-        .track_place(subject, seconds(2.0), drawn)
+        .track_place(subject, seconds(2.0), drawn, &scene.knowledge)
         .unwrap();
     let there = crate::model::tracking::scene::pose(2.0).place;
     assert!(place.outline.center.minus(there).length() < 1e-4);
@@ -155,7 +168,13 @@ fn pieces_that_stand_together_wait_for_one_answer() {
     let tracks = scene.project.tracks().to_vec();
     for clip in [scene.clip, middle, last] {
         let clip = scene.project.clip(clip).unwrap();
-        assert!(scene.project.steady_picture(&tracks, clip).is_some());
+        assert!(
+            scene
+                .project
+                .steady_picture(&tracks, clip, &scene.knowledge)
+                .get()
+                .is_some()
+        );
     }
 
     // У куска своя сила: дальше он сам по себе, а остальные его через стык не видят.
@@ -171,15 +190,21 @@ fn pieces_that_stand_together_wait_for_one_answer() {
     scene.project.set_clip_steadiness(middle, usual).unwrap();
 
     // Середину вырезали со сдвигом: куски всё ещё вплотную, и приближение у них одно.
-    let delete = scene
-        .project
-        .delete_clips(&[middle], GapPolicy::Close, LinkPolicy::IgnoreLinks);
+    let delete = scene.project.delete_clips(
+        &[middle],
+        GapPolicy::Close,
+        LinkPolicy::IgnoreLinks,
+        &scene.knowledge,
+    );
     delete.unwrap();
     assert_eq!(span(&scene, last), (0.0, 10.0));
     // Последний кусок убрали совсем: то, что было на нём, больше не мешает.
-    let delete = scene
-        .project
-        .delete_clips(&[last], GapPolicy::Keep, LinkPolicy::IgnoreLinks);
+    let delete = scene.project.delete_clips(
+        &[last],
+        GapPolicy::Keep,
+        LinkPolicy::IgnoreLinks,
+        &scene.knowledge,
+    );
     delete.unwrap();
     assert_eq!(span(&scene, scene.clip), (0.0, 4.0));
 }
@@ -205,7 +230,10 @@ fn only_filmed_clips_and_their_own_objects_are_accepted() {
     let remove = TrackingEdit::Remove {
         object: scene.object,
     };
-    scene.project.edit_tracking(remove).unwrap();
+    scene
+        .project
+        .edit_tracking(remove, &scene.knowledge)
+        .unwrap();
     assert!(
         scene
             .project
@@ -218,14 +246,27 @@ fn only_filmed_clips_and_their_own_objects_are_accepted() {
 
 #[test]
 fn a_ready_answer_is_not_an_edit() {
-    let scene = steadied();
-    let mut forgetful = scene.project.clone();
-    forgetful.show_steady_pictures(SteadyPictures::default());
-    assert_eq!(forgetful, scene.project);
+    let mut scene = steadied();
+    let nothing = Knowledge::default();
+    let before = scene.project.clone();
+    show(&mut scene, &(Arc::new(Turned) as Arc<dyn SteadyPath>));
+    assert_eq!(scene.project, before);
     let tracks = scene.project.tracks().to_vec();
     let clip = scene.project.clip(scene.clip).unwrap();
-    assert!(scene.project.steady_picture(&tracks, clip).is_some());
-    assert!(forgetful.steady_picture(&tracks, clip).is_none());
+    assert!(
+        scene
+            .project
+            .steady_picture(&tracks, clip, &scene.knowledge)
+            .get()
+            .is_some()
+    );
+    assert!(
+        scene
+            .project
+            .steady_picture(&tracks, clip, &nothing)
+            .get()
+            .is_none()
+    );
 }
 
 /// Камера дрожит, а стабилизация возвращает каждый кадр ровно на место.
@@ -265,10 +306,8 @@ fn a_smoothed_title_does_not_take_the_removed_shake_back() {
         path: crate::model::tracking::MotionPath::new(points).unwrap(),
         checked: None,
     };
-    scene.project.edit_tracking(mend).unwrap();
-    let orders = scene.project.steady_orders().into_iter();
-    let ready = orders.map(|order| (order, SteadyPicture::new(Arc::new(Unshaken))));
-    scene.project.show_steady_pictures(ready.collect());
+    scene.project.edit_tracking(mend, &scene.knowledge).unwrap();
+    show(&mut scene, &(Arc::new(Unshaken) as Arc<dyn SteadyPath>));
     scene.follow_from(1.0, |follow| follow.smoothing = 10.0);
     // Предмет на выправленном кадре едет ровно: и титр каждый кадр проходит одно и то же.
     let place = |frame: u32| scene.title_at(1.0 + f64::from(frame) / 30.0).pos_x;

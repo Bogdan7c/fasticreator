@@ -1,4 +1,5 @@
 //! Отслеженные предметы и привязки в файле проекта.
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         mask::{MaskOwner, MaskShape, MaskTemplate, MaskVector},
@@ -36,7 +37,10 @@ fn objects_and_links_survive_the_file() {
             corners: Corners([a, b.plus(MaskVector::new(0.0, 0.01)), c, d]),
         },
     };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
     let edit = TrackingEdit::Surface {
         object: scene.object,
         edit: FitEdit::Put {
@@ -44,26 +48,38 @@ fn objects_and_links_survive_the_file() {
             corners: OUTLINE.corners(),
         },
     };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
     let path = scene.project.tracked_objects().get(scene.object).unwrap();
     let edit = TrackingEdit::Mend {
         object: scene.object,
         path: path.path().clone(),
         checked: Some(seconds(4.5)),
     };
-    scene.project.edit_tracking(edit).unwrap();
+    scene
+        .project
+        .edit_tracking(edit, &Knowledge::default())
+        .unwrap();
     let follow = *scene.project.clip(scene.title).unwrap().follow().unwrap();
     let template = MaskTemplate::centered(MaskShape::Ellipse, (100.0, 100.0));
     let owner = MaskOwner::Clip;
     let add = MaskEdit::Add { owner, template };
-    scene.project.edit_clip_mask(scene.clip, add).unwrap();
+    scene
+        .project
+        .edit_clip_mask(scene.clip, add, &Knowledge::default())
+        .unwrap();
     let mask = scene.project.clip(scene.clip).unwrap().masks().masks()[0].id();
     let link = MaskEdit::Follow {
         mask,
         follow: Some(follow),
         seen_at: seconds(1.0),
     };
-    scene.project.edit_clip_mask(scene.clip, link).unwrap();
+    scene
+        .project
+        .edit_clip_mask(scene.clip, link, &Knowledge::default())
+        .unwrap();
     let file = file_of(&scene.project);
     assert_eq!(read(&file).unwrap(), scene.project);
     // Путь лежит одной строкой, а не десятью тысячами.

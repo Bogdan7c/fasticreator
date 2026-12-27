@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::StyleParameter,
     motion::{Cycle, CycleKind, MotionKind, MovePreset, Subject},
@@ -38,7 +39,8 @@ impl Lower {
             let mut movement = MovePreset::Slide.movement(Subject::Picture);
             movement.duration = secs(1.0);
             let kind = MotionKind::Move { edge, movement };
-            let added = project.edit_clip_motion(plate, MotionEdit::Add(kind));
+            let added =
+                project.edit_clip_motion(plate, MotionEdit::Add(kind), &Knowledge::default());
             added.unwrap();
         }
         for (at, value) in [(0.0, 0.0), (1.0, 100.0)] {
@@ -48,9 +50,13 @@ impl Lower {
                 .unwrap();
         }
         let folded = project
-            .fold_into_compound(&[plate, name], LinkPolicy::PreserveLinks)
+            .fold_into_compound(
+                &[plate, name],
+                LinkPolicy::PreserveLinks,
+                &Knowledge::default(),
+            )
             .unwrap();
-        project.tie_together();
+        project.tie_together(&Knowledge::default());
         Self {
             project,
             compound: folded.compound,
@@ -63,7 +69,7 @@ impl Lower {
     fn trim(&mut self, edge: ClipEdge, at: f64) {
         self.project.trim_clip(self.copy, edge, secs(at)).unwrap();
         self.project.follow_compounds();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
     }
 
     fn copy(&self) -> &Clip {
@@ -147,7 +153,7 @@ fn a_cut_copy_is_two_pieces_of_the_same_content() {
     let mut lower = Lower::new();
     lower.trim(ClipEdge::End, 8.0);
     let right = lower.project.split_clip(lower.copy, secs(5.0)).unwrap();
-    lower.project.tie_together();
+    lower.project.tie_together(&Knowledge::default());
     let right = lower.project.clip(right).unwrap();
     assert_eq!(right.content_length(), Some(secs(8.0)));
     assert_eq!(right.source_start(), secs(5.0));
@@ -166,7 +172,7 @@ fn a_pulse_does_not_count_as_an_entrance() {
         .in_sequence(SequenceId::Compound(compound), |project| {
             let pulse = MotionKind::Cycle(Cycle::new(CycleKind::Pulse, Subject::Picture));
             project
-                .edit_clip_motion(plate, MotionEdit::Add(pulse))
+                .edit_clip_motion(plate, MotionEdit::Add(pulse), &Knowledge::default())
                 .unwrap();
         })
         .unwrap();
@@ -179,9 +185,13 @@ fn a_graphic_inside_a_graphic_is_stretched_too() {
     let mut lower = Lower::new();
     let folded = lower
         .project
-        .fold_into_compound(&[lower.copy], LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &[lower.copy],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
-    lower.project.tie_together();
+    lower.project.tie_together(&Knowledge::default());
     let (inner, outer) = (lower.copy, folded.clips[0]);
     lower
         .project
@@ -244,7 +254,11 @@ fn a_stretched_copy_breaks_apart_as_it_was_seen() {
     lower.trim(ClipEdge::End, 8.0);
     let clips = lower
         .project
-        .unfold_compounds(&[lower.copy], LinkPolicy::PreserveLinks)
+        .unfold_compounds(
+            &[lower.copy],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap()
         .clips;
     let mut spans: Vec<_> = clips

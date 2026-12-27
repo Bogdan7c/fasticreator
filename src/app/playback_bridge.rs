@@ -26,7 +26,7 @@ use crate::{
         solids::{
             KeepPlace, KeepReport, KeptShelf, KeptStanding, SolidsWorks, Stock, folder_beside,
         },
-        steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of},
+        steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of, settled},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
         voice_cleaning::VoiceCleaning,
@@ -34,6 +34,7 @@ use crate::{
     model::{
         ear::HeardSounds,
         ids::{ClipId, MediaId, TrackId},
+        knowledge::{Knowledge, Told},
         project::Project,
         steadiness::{SteadyOrder, SteadyPictures},
         time::Time,
@@ -60,13 +61,21 @@ use media_engine::{
     timeline::{PixelSize, Timeline},
 };
 use media_engine::{
-    steady::{EdgePart, SteadyProgress},
+    steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress},
     veils::VeilProgress,
 };
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
 
 /// Быстрее восьмикратной скорости глаз уже ничего не различает.
 const MAX_SHUTTLE_RATE: f64 = 8.0;
+
+/// Документ и то, что о нём посчитано.
+#[derive(Clone, Copy)]
+struct Known<'a> {
+    project: &'a Project,
+    revision: DocumentRevision,
+    knowledge: &'a Knowledge,
+}
 
 /// Что показать вместо документа и рядом с ним.
 #[derive(Default)]
@@ -271,8 +280,9 @@ impl PlaybackBridge {
         self.loaded = None;
     }
 
-    /// Просит пути камеры для этой версии документа. Отдаёт готовые, если с прошлого раза что-то
-    /// могло измениться.
+    /// Просит пути камеры для этой версии документа. Отдаёт ответы, если с прошлого раза что-то
+    /// могло измениться. Пока новый путь считается, на экране стоит прежний: такой ответ помечен, и подтвердить по нему
+    /// правку нельзя.
     fn steady_pictures(
         &mut self,
         project: &Project,
@@ -287,9 +297,20 @@ impl PlaybackBridge {
         self.steady
             .want(needs.iter().map(|(_, need)| need.clone()).collect());
         let shown = needs.into_iter();
-        let ready = shown.filter_map(|(order, need)| Some((order, self.steady.shown(&need)?)));
-        self.shelves.steadied = ready.collect::<ReadyPaths>();
-        Some(self.shelves.steadied.pictures())
+        let told = shown.map(|(order, need)| (order, self.told_of(&need)));
+        self.shelves.steadied = told.collect::<ReadyPaths>();
+        Some(self.shelves.steadied.pictures(project))
+    }
+
+    fn told_of(&self, need: &SteadyNeed) -> Told<Arc<Steadied>> {
+        match self.steady.progress(need) {
+            Some(SteadyProgress::Ready(path)) => settled(Some(path)),
+            Some(SteadyProgress::Failed(_)) => settled(None),
+            Some(SteadyProgress::Working(_)) | None => {
+                let earlier = self.steady.shown(need);
+                earlier.map_or(Told::NotReady, Told::Rough)
+            }
+        }
     }
 
     /// Как идёт работа над клипом. `None`: о ней не просили или файла нет на месте.
@@ -355,16 +376,21 @@ impl PlaybackBridge {
         self.shown_at.map(frame_of) != Some(frame_of(self.position))
     }
 
-    /// Передаёт проигрывателю новую версию монтажа, если она выглядит или звучит иначе.
+    /// Передаёт проигрывателю новую версию монтажа, если она выглядит или звучит иначе. Отдаёт набор ответов вместе с
+    /// телами показанного монтажа, если план пришлось собрать заново.
     fn sync(
         &mut self,
-        project: &Project,
-        revision: DocumentRevision,
+        document: Known<'_>,
         offline: &[MediaId],
         shown: Shown<'_>,
         sound: &mut SoundKeeper,
         player: &mut PlayerState,
-    ) {
+    ) -> Option<Knowledge> {
+        let Known {
+            project,
+            revision,
+            knowledge,
+        } = document;
         let Shown {
             preview,
             looks,
@@ -405,20 +431,18 @@ impl PlaybackBridge {
             && loaded.clean == clean
             && loaded.detailed == detailed
             && loaded.kept_physics == self.kept_physics
-            && loaded.steady == *project.steady_pictures()
-            && loaded.heard == *project.heard()
+            && loaded.steady == *knowledge.steady_pictures()
+            && loaded.heard == *knowledge.heard()
             && !sound.has_news()
             && !self.builder.has_new_hits()
         {
-            return;
+            return None;
         }
         let has_new_hits = self.builder.has_new_hits();
-        let Some(device) = &mut self.device else {
-            return;
-        };
+        let device = self.device.as_mut()?;
         let trial = self.trial.clone();
         let project = trial.as_ref().map_or(project, |trial| trial.project());
-        let previewed = preview.map(|preview| preview.applied_to(project));
+        let previewed = preview.map(|preview| preview.applied_to(project, knowledge));
         let project = previewed.as_ref().unwrap_or(project);
         let stock = || Stock {
             offline: offline.clone(),
@@ -427,19 +451,18 @@ impl PlaybackBridge {
             purpose: crate::engine::plan::Purpose::Editing,
         };
         let worlds = self.solids.as_ref().map(|solids| solids.maker(stock()));
-        let plan = match PlaybackPlan::snapshot_with(project, worlds) {
+        let plan = match PlaybackPlan::snapshot_with(project, knowledge, worlds) {
             Ok(plan) => Arc::new(plan),
             Err(error) => {
                 self.unreported
                     .push(EngineError::InvalidRequest(error.to_string()));
                 player.mark_preview_failed();
-                return;
+                return None;
             }
         };
         // Рамкам и ручкам ждать расчёт нельзя: они берут последнее, что готово.
-        project
-            .body_board()
-            .show(plan.bodies().map(|bodies| bodies.unhurried()));
+        let bodies = plan.bodies().map(|bodies| bodies.unhurried());
+        let told = knowledge.with_bodies(project, bodies);
         self.trials.want(unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
             revision,
@@ -451,8 +474,8 @@ impl PlaybackBridge {
             smooth: smooth.clone(),
             clean: clean.clone(),
             detailed: detailed.clone(),
-            steady: project.steady_pictures().clone(),
-            heard: project.heard().clone(),
+            steady: knowledge.steady_pictures().clone(),
+            heard: knowledge.heard().clone(),
             kept_physics: self.kept_physics,
             preview: preview.cloned(),
             looks: looks.clone(),
@@ -478,12 +501,12 @@ impl PlaybackBridge {
                     && old.plan.has_same_playback_as(&plan)
             });
         if same && !sound.has_news() && !has_new_hits {
-            return;
+            return Some(told);
         }
         // Новый файл мог ничего не изменить: тогда и проигрывателю сообщать нечего.
         let retuned = sound.consider(&plan);
         if same && !retuned && !has_new_hits {
-            return;
+            return Some(told);
         }
         let settings = plan.settings();
         let size = match detail {
@@ -549,6 +572,7 @@ impl PlaybackBridge {
             device.set_muted(!player.monitor_audio);
         }
         self.observe(player);
+        Some(told)
     }
 
     /// Забирает у проигрывателя всё новое. Вызывать можно в любой момент кадра.
@@ -738,7 +762,7 @@ impl PlaybackBridge {
     /// Начинает писать физику открытого монтажа на диск, в том качестве, в каком её увидит экспорт.
     pub(super) fn keep_physics(
         &self,
-        project: &Project,
+        (project, knowledge): (&Project, &Knowledge),
         place: KeepPlace,
     ) -> Result<Arc<KeepReport>, String> {
         let nothing = || "there is nothing to calculate here".to_owned();
@@ -750,7 +774,7 @@ impl PlaybackBridge {
             permits: self.trials.permits().clone(),
             purpose: crate::engine::plan::Purpose::Final,
         };
-        let plan = PlaybackPlan::snapshot_with(project, Some(solids.maker(stock)));
+        let plan = PlaybackPlan::snapshot_with(project, knowledge, Some(solids.maker(stock)));
         let plan = plan.map_err(|error| error.to_string())?;
         let bodies = plan.bodies().ok_or_else(nothing)?;
         let report = solids.keep(&bodies, &self.shelves.physics, place);
@@ -1085,7 +1109,8 @@ impl EditorApp {
         let document = self.controller.document();
         let revision = self.controller.revision();
         if let Some(pictures) = self.playback.steady_pictures(document, revision) {
-            self.controller.show_steady_pictures(pictures);
+            let known = self.controller.knowledge();
+            self.controller.learn(known.with_steady_pictures(pictures));
         }
         self.playback.draw_from(self.picture_sources());
         let detail = if self.checks_originals() {
@@ -1097,9 +1122,12 @@ impl EditorApp {
         let for_picking = self
             .picture_for_tracking()
             .or_else(|| self.picture_for_objects());
-        self.playback.sync(
-            self.controller.document(),
-            self.controller.revision(),
+        let told = self.playback.sync(
+            Known {
+                project: self.controller.document(),
+                revision: self.controller.revision(),
+                knowledge: self.controller.knowledge(),
+            },
             self.save.unresolved_sources(),
             Shown {
                 preview: self.preview.as_ref().or(for_picking.as_ref()),
@@ -1109,6 +1137,9 @@ impl EditorApp {
             &mut self.sound,
             &mut self.state.player,
         );
+        if let Some(told) = told {
+            self.controller.learn(told);
+        }
     }
 }
 

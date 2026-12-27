@@ -1,5 +1,6 @@
 //! Своё значение копии от документа до готового кадра. Файлов здесь нет, поэтому всё идёт и на
 //! программном Vulkan.
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     engine::{
@@ -86,7 +87,7 @@ impl Scene {
             compound: folded.compound,
             copies: [first, second],
         };
-        scene.project.tie_together();
+        scene.project.tie_together(&Knowledge::default());
         scene
     }
 
@@ -96,14 +97,14 @@ impl Scene {
         self.project
             .edit_outside_list(self.compound, OutsideListEdit::Show(Socket { clip, what }))
             .unwrap();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
         self.project.face_of(self.compound).last().unwrap().id
     }
 
     fn put(&mut self, copy: usize, id: Id, value: KnobValue) {
         let edit = OutsideEdit::Put(vec![(id, OutsideValue::Knob(value))]);
         self.project.edit_outside(self.copies[copy], edit).unwrap();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
     }
 
     /// Квадрат едет слева направо за четыре секунды копии: ключи стоят на ней самой.
@@ -115,7 +116,7 @@ impl Scene {
                 .set_clip_keyframe(self.copies[copy], knob, secs(at), place)
                 .unwrap();
         }
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
     }
 
     fn timeline(&self) -> Timeline {
@@ -171,7 +172,7 @@ fn a_copy_is_drawn_with_its_own_values() {
         "вторая копия не уехала: {second}"
     );
     let clip = scene.project.clip(scene.copies[1]).unwrap();
-    let area = untouched_area(&scene.project, clip, secs(5.0)).unwrap();
+    let area = untouched_area(&scene.project, clip, secs(5.0), &Knowledge::default()).unwrap();
     assert!((area.center.x - 480.0).abs() < 2.0, "{area:?}");
 }
 
@@ -191,7 +192,7 @@ fn keys_outside_run_by_the_clock_of_the_copy() {
         .fold_into_compound(&scene.copies, LinkPolicy::PreserveLinks)
         .unwrap();
     assert_eq!(folded.clips.len(), 1);
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let nested = along(&scene);
     for (nested, own) in nested.iter().zip([early, half, late]) {
         assert!((nested - own).abs() < 0.03, "{nested} вместо {own}");
@@ -207,7 +208,7 @@ fn a_knob_shown_through_two_graphics_moves() {
         .project
         .fold_into_compound(&scene.copies, LinkPolicy::PreserveLinks)
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let (outer, clip) = (folded.clips[0], scene.copies[0]);
     let what = OutsideWhat::Knob(KeyframeParameter::Outside(place));
     scene
@@ -217,7 +218,7 @@ fn a_knob_shown_through_two_graphics_moves() {
             OutsideListEdit::Show(Socket { clip, what }),
         )
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let top = scene.project.face_of(folded.compound)[0].id;
     for (at, x) in [(0.0, -700.0), (4.0, 700.0)] {
         let value = KnobValue::Vector2([x, 0.0]);
@@ -226,7 +227,7 @@ fn a_knob_shown_through_two_graphics_moves() {
             .set_clip_keyframe(outer, KeyframeParameter::Outside(top), secs(at), value)
             .unwrap();
     }
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let [early, late] = [0.5, 3.5].map(|at| middle_of(&scene.bright(at)));
     assert!(early < 0.35 && late > 0.65, "{early} и {late}");
     // Вторая копия внутри стоит как стояла.
@@ -298,7 +299,7 @@ fn untouched_copies_keep_their_content() {
         .set_clip_keyframe(square, StyleParameter::Rotation.into(), secs(0.0), 45.0)
         .unwrap();
     scene.project.enter_sequence(SequenceId::Root).unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&Knowledge::default());
     let changed = insides(&scene.project);
     assert!((0..2).all(|copy| !Arc::ptr_eq(&after[copy], &changed[copy])));
 }
@@ -321,7 +322,7 @@ fn hundred_copies_are_measured() {
             .paste_clip_fragment(&copied, at, LinkPolicy::PreserveLinks)
             .unwrap();
         scene.copies[0] = pasted[0];
-        scene.project.tie_together();
+        scene.project.tie_together(&Knowledge::default());
         if copy % 2 == 0 {
             scene.slide(0, place);
         } else {
@@ -336,7 +337,7 @@ fn hundred_copies_are_measured() {
         println!("{name}: {:?}", started.elapsed() / 20);
     };
     timed("порядок после правки", &mut || {
-        scene.project.tie_together()
+        scene.project.tie_together(&Knowledge::default())
     });
     let mut plan = None;
     timed("снимок", &mut || {
@@ -395,7 +396,9 @@ fn a_copy_shows_its_own_picture_in_the_same_place() {
     (style.pos_x, style.pos_y, style.rotation) = (300.0, -120.0, 20.0);
     StyleParameter::Scale.write(&mut style, 50.0);
     style.set_crop(CropInsets::new(0.1, 0.6, 0.2, 0.0));
-    project.set_clip_style(card, style).unwrap();
+    project
+        .set_clip_style(card, style, &Knowledge::default())
+        .unwrap();
     let edit = MaskEdit::Add {
         owner: MaskOwner::Clip,
         template: MaskTemplate::centered(MaskShape::Ellipse, (1920.0, 1080.0)),
@@ -404,20 +407,20 @@ fn a_copy_shows_its_own_picture_in_the_same_place() {
     let folded = project
         .fold_into_compound(&[card], LinkPolicy::PreserveLinks)
         .unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let what = OutsideWhat::Picture;
     let show = OutsideListEdit::Show(Socket { clip: card, what });
     project.edit_outside_list(folded.compound, show).unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let id = project.face_of(folded.compound)[0].id;
     let put = OutsideEdit::Put(vec![(id, OutsideValue::Picture(tall))]);
     project.edit_outside(folded.clips[0], put).unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
 
     let stage = project.stage_of(folded.compound).unwrap();
     let seen = |content: &Project| {
         let clip = content.clip(card).unwrap();
-        let area = visible_area(content, clip, Time::ZERO).unwrap();
+        let area = visible_area(content, clip, Time::ZERO, &Knowledge::default()).unwrap();
         let mask = clip.masks().masks()[0].values();
         let middle = [MaskParameter::PositionX, MaskParameter::PositionY];
         let [x, y] = middle.map(|knob| mask.get(knob));

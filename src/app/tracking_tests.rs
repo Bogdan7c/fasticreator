@@ -156,8 +156,8 @@ pub(in crate::app) fn objects(window: &Window) -> Vec<(ObjectId, String)> {
 }
 
 fn title_x(window: &Window, title: ClipId, at: f64) -> f32 {
-    let document = window.harness.state().document();
-    let sights = document.sights_of(title);
+    let document = &window.harness.state().controller.known();
+    let sights = document.sights_of(title, document.knowledge());
     let title = document.clip(title).unwrap();
     title.shown_style_at(seconds(at), &sights).pos_x
 }
@@ -326,8 +326,11 @@ fn a_found_object_is_named_and_removed() {
 fn masks_on_screen(window: &Window, clip: ClipId) -> usize {
     let app = window.harness.state();
     let shown = app.picture_for_tracking();
-    let document = app.document();
-    let shown = shown.map_or_else(|| document.clone(), |preview| preview.applied_to(document));
+    let document = &app.controller.known();
+    let shown = shown.map_or_else(
+        || document.project().clone(),
+        |preview| preview.applied_to(document, document.knowledge()),
+    );
     shown.clip(clip).unwrap().masks().masks().len()
 }
 
@@ -385,8 +388,8 @@ fn a_mask_follows_an_object_of_its_own_clip() {
     draw_box(&mut window);
     finish(&mut window);
     let shown_x = |at: f64| {
-        let document = window.harness.state().document();
-        let sights = document.sights_of(clip);
+        let document = &window.harness.state().controller.known();
+        let sights = document.sights_of(clip, document.knowledge());
         let clip = document.clip(clip).unwrap();
         let (_, mask) = clip.all_masks().next().expect("маска на месте");
         assert!(mask.follow().is_some(), "маска привязана");

@@ -2,6 +2,7 @@
 use super::{ClipOpError, EditOutcome, Project};
 use crate::model::{
     ids::TableId,
+    knowledge::Knowledge,
     table::{Table, TableFile, TableSpec, Tables},
 };
 use sheets::{DecimalMark, Sheet};
@@ -72,7 +73,11 @@ impl Project {
         &self.tables
     }
 
-    pub(crate) fn edit_table(&mut self, edit: TableEdit) -> Result<TableOutcome, ClipOpError> {
+    pub(crate) fn edit_table(
+        &mut self,
+        edit: TableEdit,
+        knowledge: &Knowledge,
+    ) -> Result<TableOutcome, ClipOpError> {
         let before = self.tables.clone();
         let renamed = self.renamed_column(&edit);
         match edit {
@@ -112,7 +117,7 @@ impl Project {
         }
         let is_changed = self.tables != before;
         if is_changed {
-            self.refresh_charts()?;
+            self.refresh_charts(knowledge)?;
         }
         let outcome = EditOutcome::of(is_changed);
         Ok(TableOutcome::Edited(outcome))

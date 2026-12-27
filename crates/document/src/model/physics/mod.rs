@@ -13,7 +13,7 @@ mod path;
 mod role;
 
 pub use limp_line::{LimpCourse, coiled};
-pub use path::{Bodies, BodyBoard, Readiness, Ride, Rings, Strike};
+pub use path::{Bodies, Readiness, Ride, Rings, Strike};
 pub use role::{ForceKind, JointKind, LinkKind, MatterKind, PhysicsRole, RoleGround};
 
 use super::{

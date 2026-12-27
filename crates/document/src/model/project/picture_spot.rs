@@ -3,6 +3,7 @@ use super::{Clip, Project, TrackFor, TrackKind, TrackPlace, sights::ShownPicture
 use crate::model::{
     clip_style::CropInsets,
     ids::{ClipId, MediaId, ObjectId},
+    knowledge::Knowledge,
     mask::MaskVector,
     time::{Time, TimeSpan},
     tracking::{Corners, Outline, Pose},
@@ -122,29 +123,39 @@ impl PictureSpot {
 
 impl Project {
     /// Картинки, на которых можно искать предмет в момент `at`. Ближняя к тому, кто просит, первая.
-    pub fn pictures_to_track(&self, subject: TrackFor, at: Time) -> Vec<PictureSpot> {
+    pub fn pictures_to_track(
+        &self,
+        subject: TrackFor,
+        at: Time,
+        knowledge: &Knowledge,
+    ) -> Vec<PictureSpot> {
         let shown = self.clips_to_track(subject).into_iter();
         shown
             .filter(|clip| clip.timeline().contains(at))
-            .filter_map(|clip| self.picture_spot(clip, at))
+            .filter_map(|clip| self.picture_spot(clip, at, knowledge))
             .collect()
     }
 
     /// Все видимые картинки из файлов в момент `at`, верхняя первая. По ним выбирают, за чем поедет то, чего в монтаже
     /// ещё нет.
-    pub fn pictures_shown(&self, at: Time) -> Vec<PictureSpot> {
+    pub fn pictures_shown(&self, at: Time, knowledge: &Knowledge) -> Vec<PictureSpot> {
         let tracks = self.tracks().iter().filter(|track| track.visible());
         tracks
             .flat_map(|track| track.clips())
             .filter(|clip| clip.enabled() && clip.timeline().contains(at))
             .filter(|clip| self.is_trackable(clip))
-            .filter_map(|clip| self.picture_spot(clip, at))
+            .filter_map(|clip| self.picture_spot(clip, at, knowledge))
             .collect()
     }
 
     /// Верхний клип с картинкой, который виден в точке `place`. Титры и слои с правками не в счёт: они лежат поверх
     /// всего кадра.
-    pub fn picture_under(&self, at: Time, place: MaskVector) -> Option<ClipId> {
+    pub fn picture_under(
+        &self,
+        at: Time,
+        place: MaskVector,
+        knowledge: &Knowledge,
+    ) -> Option<ClipId> {
         let tracks = self.tracks().iter();
         let mut clips = tracks
             .filter(|track| track.visible() && track.kind() == TrackKind::Video)
@@ -152,13 +163,13 @@ impl Project {
             .filter(|clip| clip.enabled() && !clip.is_adjustment())
             .filter(|clip| clip.timeline().contains(at));
         clips
-            .find(|clip| self.shows(clip, at, place))
+            .find(|clip| self.shows(clip, at, place, knowledge))
             .map(|clip| clip.id())
     }
 
     /// Закрывает ли картинка клипа весь кадр, пока на неё не поставили движение. Вывеске в углу и
     /// вырезанному предмету беречь край кадра незачем: он и так виден вокруг них.
-    pub(super) fn fills_frame(&self, clip: &Clip) -> bool {
+    pub(super) fn fills_frame(&self, clip: &Clip, knowledge: &Knowledge) -> bool {
         // Углы чуть внутри кадра: у картинки ровно в кадр они спорили бы с округлением.
         const NEAR_CORNER: f32 = 0.499;
         let frame = self.settings().frame_size();
@@ -174,16 +185,16 @@ impl Project {
             && clip.style().crop() == CropInsets::NONE
             && corners
                 .into_iter()
-                .all(|corner| self.shows(clip, clip.start(), corner))
+                .all(|corner| self.shows(clip, clip.start(), corner, knowledge))
     }
 
     /// Попадает ли точка кадра в картинку клипа.
-    fn shows(&self, clip: &Clip, at: Time, place: MaskVector) -> bool {
+    fn shows(&self, clip: &Clip, at: Time, place: MaskVector, knowledge: &Knowledge) -> bool {
         let frame = self.settings().material_frame();
         // Составной клип снят в кадре материала.
         let whole = MaskVector::new(frame.width() as f32, frame.height() as f32);
         let own = clip.media_source().and_then(|id| self.picture_size(id));
-        let sights = self.sights_of(clip.id());
+        let sights = self.sights_of(clip.id(), knowledge);
         let shape = clip.shape_area(at, &sights);
         let size = shape.map(|area| area.size).or(own).unwrap_or(whole);
         let shown = clip.picture_at(at, &sights, size.x);
@@ -198,27 +209,38 @@ impl Project {
     }
 
     /// Картинка самого клипа в момент `at`. `None` — клипа там нет или у него нет своего файла.
-    pub fn own_picture(&self, clip: ClipId, at: Time) -> Option<PictureSpot> {
+    pub fn own_picture(
+        &self,
+        clip: ClipId,
+        at: Time,
+        knowledge: &Knowledge,
+    ) -> Option<PictureSpot> {
         let clip = self.clip(clip)?;
         let is_shown = clip.timeline().contains(at);
-        self.picture_spot(clip, at).filter(|_| is_shown)
+        self.picture_spot(clip, at, knowledge).filter(|_| is_shown)
     }
 
     /// Картинка, на которой предмет видно рядом с выделенным клипом.
-    pub fn picture_with(&self, near: ClipId, object: ObjectId, at: Time) -> Option<PictureSpot> {
+    pub fn picture_with(
+        &self,
+        near: ClipId,
+        object: ObjectId,
+        at: Time,
+        knowledge: &Knowledge,
+    ) -> Option<PictureSpot> {
         let host = self.host_near(near, object, at)?;
         let is_shown = host.timeline().contains(at);
-        self.picture_spot(host, at).filter(|_| is_shown)
+        self.picture_spot(host, at, knowledge).filter(|_| is_shown)
     }
 
-    fn picture_spot(&self, clip: &Clip, at: Time) -> Option<PictureSpot> {
+    fn picture_spot(&self, clip: &Clip, at: Time, knowledge: &Knowledge) -> Option<PictureSpot> {
         let source = clip.media_source()?;
         let picture = self.picture_size(source)?;
         Some(PictureSpot {
             clip: clip.id(),
             source,
             moment: clip.frame_moment_at(at),
-            shown: clip.picture_at(at, &self.sights_of(clip.id()), picture.x),
+            shown: clip.picture_at(at, &self.sights_of(clip.id(), knowledge), picture.x),
             aspect: picture.y / picture.x,
         })
     }

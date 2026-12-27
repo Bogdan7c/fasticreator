@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::model::ids::{ClipId, TrackId};
+use crate::model::knowledge::Knowledge;
 use crate::model::media::MediaKind;
 use crate::model::project::{
     ClipEdge, ClipOpError, ClipSpec, EditOutcome, Project, Speed, TrackKind,
@@ -110,7 +111,7 @@ fn search_follows_trim_speed_move_insert_and_delete() {
     project.move_clip(long, destination, seconds(10.0)).unwrap();
     assert!(found(&project, track, 13.0, 14.0).is_empty());
     assert_eq!(found(&project, destination, 13.0, 14.0), vec![long]);
-    project.delete_clip(long).unwrap();
+    project.delete_clip(long, &Knowledge::default()).unwrap();
     assert!(found(&project, destination, 13.0, 14.0).is_empty());
 
     let source = project.media_sources()[0].id();

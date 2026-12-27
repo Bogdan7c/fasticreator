@@ -66,7 +66,10 @@ impl EditorApp {
         // У кисти в настройках вся ширина и проценты, а мазок меряется от середины.
         let (reach, snap) = (settings.brush() / 200.0, settings.snapping() / 100.0);
         let at = self.shown_moment();
-        let spot = self.controller.document().own_picture(subject.clip, at);
+        let spot =
+            self.controller
+                .document()
+                .own_picture(subject.clip, at, self.controller.knowledge());
         let fixing = &mut self.state.mask_tool.fixing;
         fixing.scene.reach = reach;
         fixing.scene.snap = snap;

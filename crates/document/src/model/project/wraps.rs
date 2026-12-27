@@ -10,6 +10,7 @@ use crate::model::{
     clip_style::ClipStyle,
     ids::ClipId,
     keyframe::KeyframeParameter,
+    knowledge::Knowledge,
     mask::MaskVector,
     shape::{Shape, ShapeKnob},
     time::Time,
@@ -145,7 +146,13 @@ impl Project {
     }
 
     /// Отступ под размер букв. `None` — его уже выбрал человек.
-    fn usual_padding(&self, plate: ClipId, titles: &[ClipId], at: Time) -> Option<KnobValue> {
+    fn usual_padding(
+        &self,
+        plate: ClipId,
+        titles: &[ClipId],
+        at: Time,
+        knowledge: &Knowledge,
+    ) -> Option<KnobValue> {
         let clip = self.clip(plate)?;
         let shape = clip.shape()?;
         let knob = ShapeKnob::Padding.id();
@@ -153,7 +160,7 @@ impl Project {
         let is_chosen = shape.constant(knob) != factory.constant(knob)
             || clip.moves(KeyframeParameter::Shape(knob));
         let grown = |clip: &Clip| {
-            clip.shown_style_at(at, &self.sights_of(clip.id()))
+            clip.shown_style_at(at, &self.sights_of(clip.id(), knowledge))
                 .scale_y()
         };
         let sizes = titles.iter().filter_map(|title| {
@@ -198,6 +205,7 @@ impl Project {
         titles: &[ClipId],
         frames: FittedFrames,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         self.editable_track_of(plate)?;
         let known = self.clip(plate).ok_or(ClipOpError::ClipNotFound)?;
@@ -226,7 +234,7 @@ impl Project {
                 .and_then(Clip::belonging)
                 .is_some_and(|own| own.pieces.contains(&plate));
             if is_ours {
-                self.set_clip_parent(title, None, seen_at)?;
+                self.set_clip_parent(title, None, seen_at, knowledge)?;
             }
         }
         // Дальше порядок решает рука: плашку, которую подняли нарочно, никто не опускает.
@@ -235,7 +243,7 @@ impl Project {
         }
         let padding = old
             .is_empty()
-            .then(|| self.usual_padding(plate, titles, seen_at))
+            .then(|| self.usual_padding(plate, titles, seen_at, knowledge))
             .flatten();
         self.change_clip_shape(plate, |clip| {
             let is_free = wraps.is_empty();
@@ -262,7 +270,7 @@ impl Project {
         let goes_whole = self.can_adopt(&nobodys, plate);
         for title in nobodys {
             if goes_whole || self.can_belong(title, plate) {
-                self.give_parent(title, Some(plate), seen_at)?;
+                self.give_parent(title, Some(plate), seen_at, knowledge)?;
             }
         }
         Ok(EditOutcome::Changed)

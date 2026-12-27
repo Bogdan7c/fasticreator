@@ -10,10 +10,11 @@ use crate::engine::{
     plan::{MontagePlan, PlaybackPlan},
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
-    steady_making::{ReadyPaths, needs_of},
+    steady_making::{ReadyPaths, found, needs_of},
 };
 use crate::helper_channel::{HelperFailure, HelperMessage, to_line};
 use crate::model::ids::MediaId;
+use crate::model::knowledge::Knowledge;
 use crate::model::project::{ClipContent, Project};
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
@@ -130,7 +131,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let cancel = &control.cancel;
     let mut project = task.montage()?;
     // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
-    hear_for_motions(&mut project, cancel)?;
+    let knowledge = hear_for_motions(&mut project, &Knowledge::default(), cancel)?;
     let range = TimeRange::new(
         Time::from_ticks(task.start_ticks),
         Time::from_ticks(task.end_ticks),
@@ -157,11 +158,18 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let mut prepared = 0.0;
     let (steadied, spent) = prepare(task, &project, control, &mut report)?;
     prepared += spent;
-    project.show_steady_pictures(steadied.pictures());
+    let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
     let hearing = listen_to(&plan, cancel)?;
     let automation = SoundAutomation::of(&plan, &hearing);
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
-    let (mut timeline, shelves) = assemble(&gpu, task, &project, steadied, &offline, &automation)?;
+    let (mut timeline, shelves) = assemble(
+        &gpu,
+        task,
+        (&project, &knowledge),
+        steadied,
+        &offline,
+        &automation,
+    )?;
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
@@ -215,7 +223,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
 fn assemble(
     gpu: &Gpu,
     task: &ExportTask,
-    project: &Project,
+    (project, knowledge): (&Project, &Knowledge),
     steadied: ReadyPaths,
     offline: &HashSet<MediaId>,
     automation: &SoundAutomation,
@@ -234,7 +242,7 @@ fn assemble(
         permits: permits.clone(),
         purpose: crate::engine::plan::Purpose::Final,
     };
-    let plan = PlaybackPlan::snapshot_with(project, Some(solids.maker(stock)))
+    let plan = PlaybackPlan::snapshot_with(project, knowledge, Some(solids.maker(stock)))
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     let timeline = build_timeline(&plan, offline, automation, &shelves, &permits);
     Ok((timeline, shelves))
@@ -268,7 +276,7 @@ fn prepare(
     let known = || {
         let (paths, lacking) = steady_known(&shelf, &needs);
         let ready = orders.iter().copied().zip(paths);
-        let ready = ready.filter_map(|(order, path)| Some((order, path?)));
+        let ready = ready.map(|(order, path)| (order, found(path)));
         (ready.collect::<ReadyPaths>(), lacking)
     };
     let mut spent = 0.0;
@@ -547,7 +555,8 @@ mod tests {
             let project = heard.montage().unwrap();
             let (steadied, offline) = (ReadyPaths::default(), HashSet::new());
             let automation = SoundAutomation::default();
-            assemble(&gpu, &heard, &project, steadied, &offline, &automation).unwrap()
+            let known = (&project, &Knowledge::default());
+            assemble(&gpu, &heard, known, steadied, &offline, &automation).unwrap()
         });
     }
 

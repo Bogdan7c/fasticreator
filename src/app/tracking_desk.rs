@@ -194,7 +194,12 @@ impl EditorApp {
         let selected = document.sole_subject(self.state.selection().clips());
         let host = selected.and_then(|clip| document.host_near(clip.id(), object, at));
         let shown = host.and_then(|host| {
-            let shown = document.object_on_clip(host.id(), known.path(), known.outline())?;
+            let shown = document.object_on_clip(
+                host.id(),
+                known.path(),
+                known.outline(),
+                self.controller.knowledge(),
+            )?;
             // Спрятанный предмет стоит по догадке: под ним может быть что угодно.
             (shown.trust_at(at)? != Trust::Hidden).then(|| shown.pose_at(at).place)
         });
@@ -338,7 +343,8 @@ impl EditorApp {
     fn order_tracking(&mut self, subject: TrackFor, drawn: DrawnBox) {
         let document = self.controller.document();
         let at = document.shown_time(self.state.player.playhead());
-        let Some(place) = document.track_place(subject, at, drawn) else {
+        let Some(place) = document.track_place(subject, at, drawn, self.controller.knowledge())
+        else {
             self.state.notify(NO_PICTURE);
             return;
         };

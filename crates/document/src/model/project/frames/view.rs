@@ -12,6 +12,7 @@ use crate::model::{
     beside::Beside,
     frame_place::{Fitted, PlacePart, Placement, Refit},
     ids::ClipId,
+    knowledge::Knowledge,
     project::LaidArea,
     ruler,
     settings::FrameSize,
@@ -190,12 +191,12 @@ impl Project {
 
     /// Проект, каким его видно в формате `format`: для показа и экспорта. `None` — такого формата нет.
     #[must_use]
-    pub fn in_format(&self, format: Id) -> Option<Self> {
+    pub fn in_format(&self, format: Id, knowledge: &Knowledge) -> Option<Self> {
         let format = self.formats.get(format)?.clone();
         let mut root = self.clone();
         // Форматы бывают только у главного монтажа.
         root.enter_sequence(SequenceId::Root).ok()?;
-        let mut shown = root.framed(&format);
+        let mut shown = root.framed(&format, knowledge);
         // Это уже самостоятельный проект: других форматов у него нет.
         shown.formats = super::Formats::default();
         shown.compounds.forget_beneath();
@@ -206,7 +207,7 @@ impl Project {
     }
 
     /// Открытый главный монтаж в другом кадре.
-    fn framed(&self, format: &FrameFormat) -> Self {
+    fn framed(&self, format: &FrameFormat, knowledge: &Knowledge) -> Self {
         let mut raw = self.clone();
         let main = self.settings.frame_size();
         raw.settings = self
@@ -236,17 +237,18 @@ impl Project {
         // Линия со свободным концом едет с тем, чего этот конец касается, поэтому считается последней.
         bundles.sort_by_key(|bundle| free_line_end(self, bundle).is_some());
         for bundle in &bundles {
-            let touched = free_line_end(self, bundle).and_then(|end| touched(self, &bundles, end));
+            let touched =
+                free_line_end(self, bundle).and_then(|end| touched(self, &bundles, end, knowledge));
             if let Some(refit) = touched.and_then(|clip| refits.get(&clip).copied()) {
                 refits.extend(bundle.iter().map(|clip| (*clip, refit)));
                 continue;
             }
-            let usual = refit(self, bundle, &target, Care::Fit(format.id));
+            let usual = refit(self, bundle, &target, Care::Fit(format.id), knowledge);
             if let [single] = bundle.as_slice()
                 && raw.has_own_size(*single, format.id)
             {
                 let care = Care::FitAndSize(format.id);
-                resized.insert(*single, refit(self, bundle, &target, care));
+                resized.insert(*single, refit(self, bundle, &target, care, knowledge));
             }
             refits.extend(bundle.iter().map(|clip| (*clip, usual)));
         }
@@ -289,7 +291,7 @@ impl Project {
                 clip.stand(&fitted.shown);
             }
         }
-        shown.tie_together();
+        shown.tie_together(knowledge);
         shown
     }
 
@@ -299,8 +301,8 @@ impl Project {
     }
 
     /// Документ в показанном сейчас формате. `None` — показан основной кадр.
-    pub(in crate::model::project) fn seen_in_format(&self) -> Option<Self> {
-        Some(self.framed(self.worn_format()?))
+    pub(in crate::model::project) fn seen_in_format(&self, knowledge: &Knowledge) -> Option<Self> {
+        Some(self.framed(self.worn_format()?, knowledge))
     }
 
     /// Правка, которую человек делает, глядя на показанный кадр. `did_change` говорит, было ли что
@@ -309,6 +311,7 @@ impl Project {
         &mut self,
         run: impl Fn(&mut Self) -> Result<T, E>,
         did_change: impl Fn(&T) -> bool,
+        knowledge: &Knowledge,
     ) -> Result<T, E> {
         let Some(format) = self.worn_format().cloned() else {
             let told = self.edit_seen(run, did_change)?;
@@ -318,16 +321,16 @@ impl Project {
             }
             return Ok(told);
         };
-        let mut shown = self.framed(&format);
+        let mut shown = self.framed(&format, knowledge);
         let told = shown.edit_seen(run, &did_change)?;
         if did_change(&told) {
-            *self = shown.unframed(self, &format);
+            *self = shown.unframed(self, &format, knowledge);
         }
         Ok(told)
     }
 
     /// Возвращает поправленный документ в основной кадр. `before` — каким он хранился до правки.
-    fn unframed(mut self, before: &Self, format: &FrameFormat) -> Self {
+    fn unframed(mut self, before: &Self, format: &FrameFormat, knowledge: &Knowledge) -> Self {
         let size = self.settings.frame_size();
         self.settings = self
             .settings
@@ -338,17 +341,22 @@ impl Project {
         if let Ok(known) = self.formats.get_mut(format.id) {
             known.size = size;
         }
-        let fresh = self.take_fresh(before, format);
+        let fresh = self.take_fresh(before, format, knowledge);
         for clip in self.clips_mut() {
             clip.settle_place();
         }
-        self.keep_fresh_places(&fresh, format.id);
+        self.keep_fresh_places(&fresh, format.id, knowledge);
         self
     }
 
     /// Ставит в основной кадр клипы, которых до правки не было, и связи, которых у клипов не было. Отдаёт
     /// места новых клипов на экране.
-    fn take_fresh(&mut self, before: &Self, format: &FrameFormat) -> Vec<(ClipId, Placement)> {
+    fn take_fresh(
+        &mut self,
+        before: &Self,
+        format: &FrameFormat,
+        knowledge: &Knowledge,
+    ) -> Vec<(ClipId, Placement)> {
         let refits: HashMap<ClipId, Refit> = self
             .tracks()
             .iter()
@@ -377,13 +385,13 @@ impl Project {
             let back = match known {
                 Some(refit) => refit.back(),
                 None if news.iter().all(|id| seen.is_untouched(*id)) => Refit::NONE,
-                None => refit(&seen, &bundle, &target, Care::Usual),
+                None => refit(&seen, &bundle, &target, Care::Usual, knowledge),
             };
             backs.extend(bundle.iter().map(|clip| (*clip, back)));
             fresh.extend(news);
         }
         let shown_ties: HashMap<ClipId, Clip> = before
-            .framed(format)
+            .framed(format, knowledge)
             .tracks()
             .iter()
             .flat_map(Track::clips)
@@ -422,11 +430,16 @@ impl Project {
 
     /// Новый клип стоит на экране там, куда его положили: если редактор поставил бы его иначе, место
     /// становится своим у формата.
-    fn keep_fresh_places(&mut self, fresh: &[(ClipId, Placement)], format: Id) {
+    fn keep_fresh_places(
+        &mut self,
+        fresh: &[(ClipId, Placement)],
+        format: Id,
+        knowledge: &Knowledge,
+    ) {
         if fresh.is_empty() {
             return;
         }
-        let Some(shown) = self.in_format(format) else {
+        let Some(shown) = self.in_format(format, knowledge) else {
             return;
         };
         for (id, wanted) in fresh {

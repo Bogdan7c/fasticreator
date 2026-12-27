@@ -3,6 +3,7 @@ use super::{Clip, ClipOpError, ClipSights, EditOutcome, Project};
 use crate::model::{
     ids::ClipId,
     keyframe::{Bend, KeyframeError, KeyframeParameter, OtherWhisker, StyleParameter, Whisker},
+    knowledge::Knowledge,
     mask::MaskVector,
     time::Time,
 };
@@ -176,8 +177,9 @@ impl Project {
         clip: ClipId,
         pivot: MaskVector,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         self.edit_animation(clip, |clip| {
             if !(pivot.x.is_finite() && pivot.y.is_finite()) {
                 return Err(KeyframeError::NotFiniteValue);

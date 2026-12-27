@@ -1,5 +1,6 @@
 //! Виды графики через команды: правка остаётся в своём виде, состав общий, копии выбирают вид снаружи.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::{
     editor::CompoundEdit,
     model::{
@@ -39,7 +40,9 @@ impl Card {
         let track = project.add_track(TrackKind::Text, "");
         let name = ClipSpec::text("Name", "Anna", span);
         let name = project.add_clip(track, name).unwrap();
-        let folded = project.fold_into_compound(&[plate, name], LINKS).unwrap();
+        let folded = project
+            .fold_into_compound(&[plate, name], LINKS, &Knowledge::default())
+            .unwrap();
         Self {
             controller: EditorController::new(project),
             compound: folded.compound,

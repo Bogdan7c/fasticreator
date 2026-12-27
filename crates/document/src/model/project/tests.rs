@@ -1,6 +1,7 @@
 //! Тесты документа монтажа: идентификаторы, диапазоны, скорость, маркеры и длительность.
 
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::text::TextEdit;
 use crate::model::time::TimeSpan;
 // Импортируем маркер линейки и его причины отказа: они проверяются вместе с документом.
@@ -306,7 +307,9 @@ fn content_duration_counts_every_track() {
     assert_eq!(project.content_duration(), seconds(10.0));
     // Удаляем второй клип: длительность возвращается к первому.
     let audio_clip = project.tracks()[1].clips()[0].id();
-    project.delete_clip(audio_clip).unwrap();
+    project
+        .delete_clip(audio_clip, &Knowledge::default())
+        .unwrap();
     // Остался только четырёхсекундный клип.
     assert_eq!(project.content_duration(), seconds(4.0));
 }
@@ -447,7 +450,11 @@ fn text_edit_has_its_own_typed_model_boundary() {
 
     assert_eq!(
         project
-            .edit_clip_text(text_clip, TextEdit::Write("After".to_owned()))
+            .edit_clip_text(
+                text_clip,
+                TextEdit::Write("After".to_owned()),
+                &Knowledge::default()
+            )
             .expect("editable text clip accepts text"),
         EditOutcome::Changed
     );
@@ -461,7 +468,11 @@ fn text_edit_has_its_own_typed_model_boundary() {
     assert_eq!(project.clip(text_clip).unwrap().speed(), &original_speed);
     assert_eq!(
         project
-            .edit_clip_text(text_clip, TextEdit::Write("After".to_owned()))
+            .edit_clip_text(
+                text_clip,
+                TextEdit::Write("After".to_owned()),
+                &Knowledge::default()
+            )
             .expect("repeated text is a no-op"),
         EditOutcome::Unchanged
     );
@@ -470,7 +481,11 @@ fn text_edit_has_its_own_typed_model_boundary() {
         .set_track_state(text_track, TrackState::Lock(true))
         .expect("text track can be locked");
     assert_eq!(
-        project.edit_clip_text(text_clip, TextEdit::Write("Blocked".to_owned())),
+        project.edit_clip_text(
+            text_clip,
+            TextEdit::Write("Blocked".to_owned()),
+            &Knowledge::default()
+        ),
         Err(ClipOpError::TrackLocked)
     );
 
@@ -484,7 +499,11 @@ fn text_edit_has_its_own_typed_model_boundary() {
         Speed::NORMAL,
     );
     assert_eq!(
-        media_project.edit_clip_text(media_clip, TextEdit::Write("Not media".to_owned())),
+        media_project.edit_clip_text(
+            media_clip,
+            TextEdit::Write("Not media".to_owned()),
+            &Knowledge::default()
+        ),
         Err(ClipOpError::TextContentExpected)
     );
 }
@@ -577,7 +596,10 @@ fn locked_track_rejects_clip_operations() {
         Err(ClipOpError::TrackLocked)
     );
     // Удаление тоже отклоняется.
-    assert_eq!(project.delete_clip(clip_id), Err(ClipOpError::TrackLocked));
+    assert_eq!(
+        project.delete_clip(clip_id, &Knowledge::default()),
+        Err(ClipOpError::TrackLocked)
+    );
     // Новая вставка на заблокированную дорожку отклоняется.
     let spec = ClipSpec::media(
         "test.mp4",
@@ -609,9 +631,12 @@ fn stale_identifiers_and_boundaries_report_reason() {
         Speed::NORMAL,
     );
     // Удаляем клип и запоминаем его идентификатор.
-    project.delete_clip(clip_id).unwrap();
+    project.delete_clip(clip_id, &Knowledge::default()).unwrap();
     // Повторное удаление сообщает, что клипа больше нет.
-    assert_eq!(project.delete_clip(clip_id), Err(ClipOpError::ClipNotFound));
+    assert_eq!(
+        project.delete_clip(clip_id, &Knowledge::default()),
+        Err(ClipOpError::ClipNotFound)
+    );
     // Собираем идентификатор дорожки, которой в документе точно нет: так выглядит устаревший выбор UI.
     let missing_track = TrackId::from_value(text_track.value() + 1);
     // Вставка на устаревшую дорожку сообщает, что такой дорожки в документе нет.

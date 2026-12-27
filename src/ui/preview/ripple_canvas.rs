@@ -53,7 +53,7 @@ pub(super) fn show_on_layer(
     let Some(clip) = layer else {
         return Vec::new();
     };
-    let sights = document.sights_of(clip.id());
+    let sights = document.sights_of(clip.id(), document.knowledge());
     let stage = Stage {
         painter: picking.painter,
         area,

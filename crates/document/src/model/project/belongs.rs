@@ -12,6 +12,7 @@ use crate::model::{
     clip_style::ClipStyle,
     ids::ClipId,
     keyframe::StyleParameter,
+    knowledge::Knowledge,
     mask::MaskVector,
     media::MediaKind,
     simulation::Simulation,
@@ -193,6 +194,7 @@ impl Project {
         child: ClipId,
         parent: Option<ClipId>,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let known = self.clip(child).ok_or(ClipOpError::ClipNotFound)?;
         if known.belonging().map(|own| own.pieces.as_slice())
@@ -203,7 +205,7 @@ impl Project {
         if parent.is_some_and(|parent| !self.can_belong(child, parent)) {
             return Err(ClipOpError::ParentRejected);
         }
-        self.give_parent(child, parent, seen_at)
+        self.give_parent(child, parent, seen_at, knowledge)
     }
 
     /// То же без проверки на круги: их вызывающий исключил сам, глядя на все переезжающие клипы сразу.
@@ -212,9 +214,11 @@ impl Project {
         child: ClipId,
         parent: Option<ClipId>,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
-        let sights = self.sights_of(child);
-        let home = parent.and_then(|parent| Some((parent, self.stance_of(parent, seen_at)?)));
+        let sights = self.sights_of(child, knowledge);
+        let home =
+            parent.and_then(|parent| Some((parent, self.stance_of(parent, seen_at, knowledge)?)));
         let clip = self.editable_clip_mut(child)?;
         let before = clip.clone();
         clip.leave_parent(seen_at, &sights);
@@ -264,8 +268,8 @@ impl Project {
     }
 
     /// Как клип стоит в кадре без появления и ухода. Привязывают к месту, а не к мигу движения.
-    fn stance_of(&self, clip: ClipId, at: Time) -> Option<Stance> {
-        let sights = self.sights_of(clip);
+    fn stance_of(&self, clip: ClipId, at: Time, knowledge: &Knowledge) -> Option<Stance> {
+        let sights = self.sights_of(clip, knowledge);
         let style = self.clip(clip)?.shown_style_at(at, &sights);
         Some(Stance::of_style(&style)).filter(Stance::is_sound)
     }
@@ -277,6 +281,7 @@ impl Project {
         clips: &[ClipId],
         middle: MaskVector,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<ClipId, ClipOpError> {
         let chosen: Vec<&Clip> = clips
             .iter()
@@ -321,10 +326,10 @@ impl Project {
                     .is_some_and(|clip| clip.timeline().contains(seen_at))
             });
             let shown = shown.or(parent.pieces.first()).copied();
-            self.set_clip_parent(group, shown, seen_at)?;
+            self.set_clip_parent(group, shown, seen_at, knowledge)?;
         }
         for clip in roots {
-            self.set_clip_parent(clip, Some(group), seen_at)?;
+            self.set_clip_parent(clip, Some(group), seen_at, knowledge)?;
         }
         Ok(group)
     }
@@ -334,6 +339,7 @@ impl Project {
         &mut self,
         group: ClipId,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<Vec<ClipId>, ClipOpError> {
         let known = self.clip(group).ok_or(ClipOpError::ClipNotFound)?;
         if !known.is_group() {
@@ -348,9 +354,9 @@ impl Project {
             .map(Clip::id)
             .collect();
         for child in &children {
-            self.set_clip_parent(*child, above, seen_at)?;
+            self.set_clip_parent(*child, above, seen_at, knowledge)?;
         }
-        self.delete_clip(group)?;
+        self.delete_clip(group, knowledge)?;
         Ok(children)
     }
 
@@ -368,8 +374,8 @@ impl Project {
     }
 
     /// Клипы вот-вот уйдут из монтажа: их дети остаются там, где стояли в своём первом кадре.
-    pub(super) fn release_children_of(&mut self, leaving: &[ClipId]) {
-        self.close_lines_without(leaving);
+    pub(super) fn release_children_of(&mut self, leaving: &[ClipId], knowledge: &Knowledge) {
+        self.close_lines_without(leaving, knowledge);
         let clips = self.tracks().iter().flat_map(|track| track.clips());
         let orphans: Vec<(ClipId, Time)> = clips
             .filter(|clip| !leaving.contains(&clip.id()))
@@ -380,7 +386,7 @@ impl Project {
             .map(|clip| (clip.id(), clip.start()))
             .collect();
         for (orphan, start) in orphans {
-            let sights = self.sights_of(orphan);
+            let sights = self.sights_of(orphan, knowledge);
             if let Some(clip) = self.clip_mut(orphan) {
                 clip.leave_parent(start, &sights);
             }

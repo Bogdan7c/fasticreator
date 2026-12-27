@@ -1,4 +1,5 @@
 //! Монтаж, каким он станет без вырезанных мест: его слушают, не меняя документа.
+use crate::model::knowledge::Knowledge;
 use crate::{
     editor::DocumentRevision,
     model::{
@@ -19,13 +20,13 @@ pub(super) struct ShortenedMontage {
 impl ShortenedMontage {
     /// `cuts` идут по порядку и друг на друга не заходят.
     pub(super) fn of(
-        document: &Project,
+        (document, knowledge): (&Project, &Knowledge),
         revision: DocumentRevision,
         cuts: Vec<TimeRange>,
         spared: Vec<TrackId>,
     ) -> Result<Self, ClipOpError> {
         let mut project = document.clone();
-        project.remove_ranges(&cuts, GapPolicy::Close, &spared)?;
+        project.remove_ranges(&cuts, GapPolicy::Close, &spared, knowledge)?;
         Ok(Self {
             cuts,
             spared,
@@ -120,7 +121,13 @@ mod tests {
     fn places_go_there_and_back() {
         let cuts = vec![range(1.0, 2.0), range(5.0, 7.0)];
         let revision = DocumentRevision::INITIAL;
-        let shortened = ShortenedMontage::of(&talk(10.0), revision, cuts, Vec::new()).unwrap();
+        let shortened = ShortenedMontage::of(
+            (&talk(10.0), &Knowledge::default()),
+            revision,
+            cuts,
+            Vec::new(),
+        )
+        .unwrap();
         let pairs = [(0.5, 0.5), (3.0, 2.0), (7.0, 4.0), (10.0, 7.0)];
         for (original, short) in pairs {
             assert_eq!(shortened.shortened_place(seconds(original)), seconds(short));
@@ -141,7 +148,13 @@ mod tests {
             .collect();
         let started = Instant::now();
         let revision = DocumentRevision::INITIAL;
-        let shortened = ShortenedMontage::of(&project, revision, cuts, Vec::new()).unwrap();
+        let shortened = ShortenedMontage::of(
+            (&project, &Knowledge::default()),
+            revision,
+            cuts,
+            Vec::new(),
+        )
+        .unwrap();
         // Обычная сборка успевает за 45 мс, отладочная за секунду: запас — на занятую машину.
         assert!(started.elapsed().as_secs() < 10);
         assert_eq!(shortened.project().content_duration(), seconds(3100.0));

@@ -176,7 +176,7 @@ impl EditorApp {
             return;
         };
         let document = self.controller.document();
-        let parcel = match document.parcel_of(clip) {
+        let parcel = match document.parcel_of(clip, self.controller.knowledge()) {
             Ok(parcel) => parcel,
             Err(error) => return self.state.notify(notices::clip_error_text(error)),
         };

@@ -106,8 +106,9 @@ fn knobs_of(
 /// Новая зона ложится туда, где есть копии: что она делает, видно сразу.
 fn first_zone(selection: &InspectorSelection<'_>, clip: &Clip) -> EditorCommand {
     let (document, at) = (selection.document(), selection.playhead());
-    let place = heart_of_wall(document, clip, at).unwrap_or(MaskVector::ZERO);
-    let area = visible_area(document, clip, at);
+    let place =
+        heart_of_wall(document, clip, at, selection.knowledge()).unwrap_or(MaskVector::ZERO);
+    let area = visible_area(document, clip, at, selection.knowledge());
     let radius = area.map_or(BLIND_REACH, |area| {
         area.size.x.min(area.size.y) * FIRST_REACH
     });

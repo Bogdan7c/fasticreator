@@ -133,7 +133,9 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     look.format.alignment = TextAlignment::Left;
     look.look.color = TextColor::rgba(10, 30, 90, 180);
     for edit in whole_style(look) {
-        project.edit_clip_text(subtitle, edit).unwrap();
+        project
+            .edit_clip_text(subtitle, edit, &Knowledge::default())
+            .unwrap();
     }
     let mut style = project.clip(first).unwrap().style().clone();
     style.set_uniform_scale(false); // Значение старого API: независимые оси.
@@ -143,7 +145,9 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
     style.pos_y = -17.0;
     style.rotation = 13.0;
     style.volume = 0.7;
-    project.set_clip_style(first, style).unwrap();
+    project
+        .set_clip_style(first, style, &Knowledge::default())
+        .unwrap();
     for (index, parameter) in [
         StyleParameter::PositionX.into(),
         StyleParameter::PositionY.into(),

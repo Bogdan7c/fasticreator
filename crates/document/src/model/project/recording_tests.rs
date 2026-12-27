@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     copies::ZoneKnob,
     keyframe::Bend,
@@ -143,10 +144,10 @@ fn a_take_over_a_link_keeps_what_was_seen() {
         to: [0.0, 100.0],
     };
     project.lead_clip_knob(clip, rotation, Some(lead)).unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     let hand = take(rotation, [1.0, 4.0], |at| (at as f32 * -10.0).into());
     project.record_clip_knobs(clip, &[hand], CALM).unwrap();
-    project.tie_together();
+    project.tie_together(&Knowledge::default());
     for at in [1.0, 2.5, 4.0] {
         let shown = number(&project, clip, rotation, at);
         assert!((shown + at as f32 * 10.0).abs() < 1.6, "{at}: {shown}");

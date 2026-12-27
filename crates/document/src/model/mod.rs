@@ -39,6 +39,8 @@ pub mod frame_place;
 // Подмодуль keyframe-анимации: типизированные дорожки и единый расчёт значений.
 pub(crate) mod inherit;
 pub mod keyframe;
+/// Посчитанное о документе: оно не часть его.
+pub mod knowledge;
 // Описания числовых ручек: названия, единицы и пределы.
 pub mod knobs;
 // Маски клипов и эффектов.
@@ -90,3 +92,5 @@ pub mod project;
 pub mod text;
 // Подмодуль наборов данных: воспроизводимые демо-проекты для UI-проверок.
 pub mod fixtures;
+#[cfg(test)]
+pub(crate) mod test_support_bodies;

@@ -17,7 +17,9 @@ fn put(project: &mut Project, spec: ClipSpec, place: [f32; 2]) -> ClipId {
     let clip = project.add_clip(track, spec).unwrap();
     let mut style = project.clip(clip).unwrap().style().clone();
     (style.pos_x, style.pos_y) = (place[0], place[1]);
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
     clip
 }
 
@@ -48,8 +50,15 @@ fn an_end_holds_a_point_of_the_object() {
     let rope = put(&mut project, rope, [0.0; 2]);
     let held = Some((load, MaskVector::new(130.0, 40.0)));
     let end = LineEnd::Finish;
-    assert!(project.set_grip(rope, end, held, Time::ZERO).unwrap() == EditOutcome::Changed);
-    let again = project.set_grip(rope, end, held, Time::ZERO).unwrap();
+    assert!(
+        project
+            .set_grip(rope, end, held, Time::ZERO, &Knowledge::default())
+            .unwrap()
+            == EditOutcome::Changed
+    );
+    let again = project
+        .set_grip(rope, end, held, Time::ZERO, &Knowledge::default())
+        .unwrap();
     assert!(again == EditOutcome::Unchanged, "то же самое — не правка");
     let [start, finish] = grips(&project, rope);
     let finish = finish.unwrap();
@@ -58,13 +67,15 @@ fn an_end_holds_a_point_of_the_object() {
 
     let end_on_frame = |project: &Project| {
         let clip = project.clip(rope).unwrap();
-        let sights = project.sights_of(rope);
+        let sights = project.sights_of(rope, &Knowledge::default());
         let shift = clip.held_ends_at(Time::ZERO, &sights).shifts.ends[1];
         let own = clip.shape().unwrap().end_at(end, Time::ZERO).plus(shift);
         clip.posed_look_at(Time::ZERO, &sights).on_frame(own)
     };
     let before = end_on_frame(&project);
-    project.set_grip(rope, end, None, Time::ZERO).unwrap();
+    project
+        .set_grip(rope, end, None, Time::ZERO, &Knowledge::default())
+        .unwrap();
     let after = end_on_frame(&project);
     assert!(after.minus(before).length() < 1e-2, "{before:?} {after:?}");
     assert_eq!(grips(&project, rope), [None, None]);
@@ -87,7 +98,12 @@ fn impossible_grips_are_refused() {
         [0.0; 2],
     );
     project
-        .delete_clips(&[gone], GapPolicy::Keep, LinkPolicy::PreserveLinks)
+        .delete_clips(
+            &[gone],
+            GapPolicy::Keep,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     let before = project.clone();
     let middle = MaskVector::ZERO;
@@ -98,13 +114,19 @@ fn impossible_grips_are_refused() {
     ] {
         assert!(
             project
-                .set_grip(clip, LineEnd::Start, held, Time::ZERO)
+                .set_grip(
+                    clip,
+                    LineEnd::Start,
+                    held,
+                    Time::ZERO,
+                    &Knowledge::default()
+                )
                 .is_err()
         );
     }
     assert!(
         project
-            .fasten_joint(rope, [Some(load), None], Time::ZERO)
+            .fasten_joint(rope, [Some(load), None], Time::ZERO, &Knowledge::default())
             .is_err()
     );
     assert!(project.set_joint_kind(rope, JointKind::Motor).is_err());
@@ -124,7 +146,12 @@ fn a_joint_holds_what_it_was_told_and_changes_its_kind() {
         [10.0, 20.0],
     );
     project
-        .fasten_joint(joint, [Some(wheel), Some(frame)], Time::ZERO)
+        .fasten_joint(
+            joint,
+            [Some(wheel), Some(frame)],
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
     let spots = grips(&project, joint).map(|grip| grip.unwrap().spot);
     assert!(spots[0].minus(MaskVector::new(10.0, 20.0)).length() < 1e-3);

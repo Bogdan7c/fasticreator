@@ -5,6 +5,7 @@ use crate::model::{
     effects::EffectTarget,
     ids::{ClipId, MaskId},
     keyframe::KeyframeError,
+    knowledge::Knowledge,
     mask::{
         Contour, ContourEdit, Mask, MaskObject, MaskOwner, MaskParameter, MaskSettings, MaskShape,
         MaskStack, MaskTemplate,
@@ -280,17 +281,25 @@ impl Project {
         &mut self,
         clip: ClipId,
         edit: MaskEdit,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let owner = self.clip(clip).and_then(|clip| clip.mask_owner(&edit));
         match owner {
-            Some(MaskOwner::Effect(effect)) => {
-                self.edit_shared(clip, effect, |project| project.edit_own_mask(clip, edit))
+            Some(MaskOwner::Effect(effect)) => self.edit_shared(clip, effect, |project| {
+                project.edit_own_mask(clip, edit, knowledge)
+            }),
+            Some(MaskOwner::Clip | MaskOwner::Silhouette) | None => {
+                self.edit_own_mask(clip, edit, knowledge)
             }
-            Some(MaskOwner::Clip | MaskOwner::Silhouette) | None => self.edit_own_mask(clip, edit),
         }
     }
 
-    fn edit_own_mask(&mut self, clip: ClipId, edit: MaskEdit) -> Result<EditOutcome, ClipOpError> {
+    fn edit_own_mask(
+        &mut self,
+        clip: ClipId,
+        edit: MaskEdit,
+        knowledge: &Knowledge,
+    ) -> Result<EditOutcome, ClipOpError> {
         // Счётчик номеров — часть документа: правка без новой маски не должна его сдвигать.
         let mut ids = self.ids.clone();
         let adds = matches!(edit, MaskEdit::Add { .. });
@@ -302,7 +311,7 @@ impl Project {
         {
             self.ensure_object(follow.object)?;
         }
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         let clip = self.editable_clip_mut(clip)?;
         if !clip.accepts_masks() {
             return Err(ClipOpError::MaskTargetMismatch);

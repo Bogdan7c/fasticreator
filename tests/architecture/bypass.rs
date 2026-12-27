@@ -1,4 +1,4 @@
-//! Правки мимо владельца: кто зовёт запись документа, настроек, доски тел и личных полок напрямую.
+//! Правки мимо владельца: кто зовёт запись документа, настроек и личных полок напрямую.
 //!
 //! Что считается записью, берётся из кода самого владельца: это все его методы `&mut self`. Новый метод
 //! попадает под правило сам, без правки перечня; руками названы только те, что ничего не меняют.
@@ -15,17 +15,9 @@ struct Guarded {
     receivers: &'static [&'static str],
     /// Файл или папка владельца: внутри неё свои методы зовутся свободно.
     owner: &'static str,
-    writes: Writes,
-}
-
-enum Writes {
-    /// Все методы `&mut self` типа, кроме названных здесь с причиной.
-    Mutators {
-        type_name: &'static str,
-        harmless: &'static [(&'static str, &'static str)],
-    },
-    /// Владелец меняется через `&self` (внутренняя изменяемость): имена перечислены руками.
-    Named(&'static [&'static str]),
+    /// Запись — все методы `&mut self` этого типа, кроме названных в `harmless` с причиной.
+    type_name: &'static str,
+    harmless: &'static [(&'static str, &'static str)],
 }
 
 /// Владелец документа.
@@ -35,56 +27,43 @@ const GUARDED: &[Guarded] = &[
     Guarded {
         receivers: &["controller", "controller_mut"],
         owner: EDITOR,
-        writes: Writes::Mutators {
-            type_name: "EditorController",
-            harmless: &[],
-        },
+        type_name: "EditorController",
+        harmless: &[(
+            "learn",
+            "принимает ответы служб: документ, его версия и история остаются прежними",
+        )],
     },
     Guarded {
         receivers: &["workspace", "workspace_mut"],
         owner: "src/workspace/",
-        writes: Writes::Mutators {
-            type_name: "Workspace",
-            harmless: &[
-                (
-                    "take_new_complaint",
-                    "отдаёт сообщение об ошибке, настроек не меняет",
-                ),
-                ("tick", "записывает в файл уже принятое"),
-                ("flush", "записывает в файл уже принятое"),
-                ("apply_scale", "передаёт окну записанный масштаб"),
-            ],
-        },
-    },
-    // Плеер вывешивает тела на доску документа в обход команд.
-    Guarded {
-        receivers: &["body_board"],
-        owner: "crates/document/src/model/",
-        writes: Writes::Named(&["show"]),
+        type_name: "Workspace",
+        harmless: &[
+            (
+                "take_new_complaint",
+                "отдаёт сообщение об ошибке, настроек не меняет",
+            ),
+            ("tick", "записывает в файл уже принятое"),
+            ("flush", "записывает в файл уже принятое"),
+            ("apply_scale", "передаёт окну записанный масштаб"),
+        ],
     },
     Guarded {
         receivers: &["curves"],
         owner: "src/curve_shelf.rs",
-        writes: Writes::Mutators {
-            type_name: "CurveShelf",
-            harmless: &[("take_asked", "забирает просьбы окна, полку не меняет")],
-        },
+        type_name: "CurveShelf",
+        harmless: &[("take_asked", "забирает просьбы окна, полку не меняет")],
     },
     Guarded {
         receivers: &["title_styles"],
         owner: "src/title_styles.rs",
-        writes: Writes::Mutators {
-            type_name: "TitleStyles",
-            harmless: &[],
-        },
+        type_name: "TitleStyles",
+        harmless: &[],
     },
     Guarded {
         receivers: &["presets"],
         owner: "src/effect_presets.rs",
-        writes: Writes::Mutators {
-            type_name: "EffectPresets",
-            harmless: &[],
-        },
+        type_name: "EffectPresets",
+        harmless: &[],
     },
 ];
 
@@ -109,46 +88,31 @@ pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut Ve
 
 impl Watch {
     fn read(guarded: &'static Guarded, code: &[SourceFile], problems: &mut Vec<Problem>) -> Self {
-        let methods = match &guarded.writes {
-            Writes::Named(names) => names.iter().map(|name| (*name).to_owned()).collect(),
-            Writes::Mutators {
-                type_name,
-                harmless,
-            } => {
-                let mut methods = BTreeSet::new();
-                for file in code
-                    .iter()
-                    .filter(|file| file.path.starts_with(guarded.owner))
-                {
-                    mutators(&file.trees, type_name, &mut methods);
-                }
-                // Переименованный тип или перенесённый файл не должны молча выключить правило.
-                if methods.is_empty() {
-                    problems.push(problem(format!(
-                        "в {} нет ни одного метода `&mut self` типа {type_name}: правило смотрит в \
-                         пустоту, поправьте GUARDED в tests/architecture/bypass.rs",
-                        guarded.owner
-                    )));
-                }
-                for (name, _) in *harmless {
-                    if !methods.remove(*name) {
-                        problems.push(problem(format!(
-                            "список устарел: у {type_name} нет метода {name} — уберите его из GUARDED \
-                             в tests/architecture/bypass.rs"
-                        )));
-                    }
-                }
-                methods
-            }
-        };
-        Self { guarded, methods }
-    }
-
-    fn type_name(&self) -> Option<&'static str> {
-        match self.guarded.writes {
-            Writes::Mutators { type_name, .. } => Some(type_name),
-            Writes::Named(_) => None,
+        let type_name = guarded.type_name;
+        let mut methods = BTreeSet::new();
+        for file in code
+            .iter()
+            .filter(|file| file.path.starts_with(guarded.owner))
+        {
+            mutators(&file.trees, type_name, &mut methods);
         }
+        // Переименованный тип или перенесённый файл не должны молча выключить правило.
+        if methods.is_empty() {
+            problems.push(problem(format!(
+                "в {} нет ни одного метода `&mut self` типа {type_name}: правило смотрит в \
+                 пустоту, поправьте GUARDED в tests/architecture/bypass.rs",
+                guarded.owner
+            )));
+        }
+        for (name, _) in guarded.harmless {
+            if !methods.remove(*name) {
+                problems.push(problem(format!(
+                    "список устарел: у {type_name} нет метода {name} — уберите его из GUARDED \
+                     в tests/architecture/bypass.rs"
+                )));
+            }
+        }
+        Self { guarded, methods }
     }
 }
 
@@ -234,7 +198,7 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
                 continue;
             }
             // `EditorController::undo`, переданный как функция, — тоже запись.
-            if watch.type_name() == Some(name.as_str())
+            if watch.guarded.type_name == name.as_str()
                 && trees.get(at + 1).is_some_and(|next| next.is_punct("::"))
                 && let Some(method) = trees.get(at + 2).and_then(Tree::ident)
                 && watch.methods.contains(method)
@@ -244,7 +208,7 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
             if !watch.guarded.receivers.contains(&name.as_str()) {
                 continue;
             }
-            // Получатель бывает полем (`x.controller`) и методом (`x.body_board()`).
+            // Получатель бывает полем (`x.controller`) и методом (`x.controller()`).
             let mut next = at + 1;
             if trees
                 .get(next)

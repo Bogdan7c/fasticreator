@@ -5,6 +5,7 @@ use crate::model::motion::MotionKind;
 use crate::model::{
     creative::EffectKind,
     ids::ClipId,
+    knowledge::Knowledge,
     media::{MediaContentKey, MediaKind},
     project::{ClipOpError, Project},
     text::TextEdit,
@@ -58,19 +59,19 @@ impl LivePreview {
     }
 
     /// Файлы, которые надо прослушать, чтобы примерка пошла под звук.
-    pub fn unheard_sounds(&self, project: &Project) -> Vec<MediaContentKey> {
+    pub fn unheard_sounds(&self, project: &Project, knowledge: &Knowledge) -> Vec<MediaContentKey> {
         let Self::Motion(parts) = self else {
             return Vec::new();
         };
         let ears = parts
             .iter()
             .filter_map(|(clip, kind, _)| Some((*clip, kind.ear()?)));
-        ears.flat_map(|(clip, ear)| project.unheard_by(clip, ear))
+        ears.flat_map(|(clip, ear)| project.unheard_by(clip, ear, knowledge))
             .collect()
     }
 
     /// Документ, каким он станет после щелчка.
-    pub fn applied_to(&self, project: &Project) -> Project {
+    pub fn applied_to(&self, project: &Project, knowledge: &Knowledge) -> Project {
         let mut project = project.clone();
         match self {
             Self::Blend(preview) => {
@@ -81,21 +82,21 @@ impl LivePreview {
                     let mut style = clip.style().clone();
                     style.blend = preview.mode;
                     // Запертый клип останется прежним: у него и список закрыт.
-                    if let Err(error) = project.set_clip_style(*id, style) {
+                    if let Err(error) = project.set_clip_style(*id, style, knowledge) {
                         eprintln!("Blend preview: {error:?}");
                     }
                 }
             }
             Self::Titles(edits) => {
                 for (clip, edit) in edits {
-                    if let Err(error) = project.edit_clip_text(*clip, edit.clone()) {
+                    if let Err(error) = project.edit_clip_text(*clip, edit.clone(), knowledge) {
                         eprintln!("Title preview: {error:?}");
                     }
                 }
             }
             Self::Motion(parts) => {
                 for (clip, kind, ahead) in parts {
-                    project.show_only_motion(*clip, kind.clone(), *ahead);
+                    project.show_only_motion(*clip, kind.clone(), *ahead, knowledge);
                 }
             }
             Self::NewEffect { effect, place } => {
@@ -115,12 +116,13 @@ impl LivePreview {
                 project.reveal_for_preview(*clip, *share);
             }
             Self::Edit(command) => {
-                if let Err(error) = editor::apply_to(&mut project, (**command).clone()) {
+                let basis = editor::Basis::AsShown(knowledge);
+                if let Err(error) = editor::apply_to(&mut project, (**command).clone(), basis) {
                     eprintln!("Preview: {error:?}");
                 }
             }
         }
-        project.tie_together();
+        project.tie_together(knowledge);
         project
     }
 }

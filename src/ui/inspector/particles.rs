@@ -273,7 +273,12 @@ fn first_force(
 ) -> EditorCommand {
     let at = selection.playhead();
     let frame = selection.document().settings().frame_size();
-    let shown = clip.shown_style_at(at, &selection.document().sights_of(clip.id()));
+    let shown = clip.shown_style_at(
+        at,
+        &selection
+            .document()
+            .sights_of(clip.id(), selection.knowledge()),
+    );
     let middle = shown.untouched(MaskVector::ZERO);
     let place = if middle.is_finite() {
         middle

@@ -134,10 +134,10 @@ fn a_click_on_a_surface_tracks_it_and_lays_the_title_there_in_one_undo() {
     let object = objects(&window)[0].0;
     assert!(worst(surface(&window, object).unwrap(), LABEL.into()) < 1e-5);
     // Середина титра — на середине этикетки, а сам он поместился внутрь.
-    let document = window.harness.state().document();
+    let document = &window.harness.state().controller.known();
     let clip = document.clip(title).unwrap();
     assert!(clip.follow().is_some_and(|follow| follow.surface));
-    let sights = document.sights_of(title);
+    let sights = document.sights_of(title, document.knowledge());
     let area = window.harness.state().laid_area(title, Time::ZERO).unwrap();
     let look = clip.shown_style_at(Time::ZERO, &sights);
     let laid = clip.laid_at(Time::ZERO, &sights);
@@ -265,10 +265,10 @@ fn corners_find_the_surface_themselves_and_the_title_fills_it() {
     window.click("Finish fitting corners");
 
     window.click("Fill surface");
-    let document = window.harness.state().document();
+    let document = &window.harness.state().controller.known();
     let clip = document.clip(title).unwrap();
     let at = seconds(1.0);
-    let sights = document.sights_of(title);
+    let sights = document.sights_of(title, document.knowledge());
     let (look, laid) = (clip.shown_style_at(at, &sights), clip.laid_at(at, &sights));
     let area = window.harness.state().laid_area(title, at).unwrap();
     let width = document.settings().frame_size().width() as f32;

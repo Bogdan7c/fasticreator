@@ -1,5 +1,6 @@
 //! Сценарий собирает настоящий проект: он сохраняется, открывается и правится, как собранный руками.
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::{
     model::{
         keyframe::{KeyframeParameter, StyleParameter},
@@ -196,7 +197,8 @@ fn a_bar_grows_from_its_pivot() {
         panic!("столбик не один");
     };
     for (at, tall) in [(0.0, 0.0), (0.5, 100.0), (1.0, 200.0)] {
-        let area = crate::engine::area_on_frame(&project, &[bar.id()], seconds(at));
+        let area =
+            crate::engine::area_on_frame(&project, &[bar.id()], seconds(at), &Knowledge::default());
         let Some(area) = area else {
             // Нулевой столбик ничего не занимает.
             assert_eq!(tall, 0.0);
@@ -222,7 +224,13 @@ fn texts_line_up_by_their_edges() {
     );
     let ids: Vec<_> = clips(&project).iter().map(|clip| clip.id()).collect();
     let edges = |index: usize| {
-        let area = crate::engine::area_on_frame(&project, &[ids[index]], Time::ZERO).unwrap();
+        let area = crate::engine::area_on_frame(
+            &project,
+            &[ids[index]],
+            Time::ZERO,
+            &Knowledge::default(),
+        )
+        .unwrap();
         let half = area.size.x / 2.0;
         (area.center.x - half, area.center.x + half)
     };

@@ -171,10 +171,10 @@ impl EditorApp {
             return;
         }
         self.physics.problem = None;
-        match self
-            .playback
-            .keep_physics(self.controller.document(), place)
-        {
+        match self.playback.keep_physics(
+            (self.controller.document(), self.controller.knowledge()),
+            place,
+        ) {
             Ok(report) => {
                 let outdated = match place {
                     KeepPlace::Cache => Vec::new(),

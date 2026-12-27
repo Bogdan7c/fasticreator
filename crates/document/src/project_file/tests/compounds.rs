@@ -1,6 +1,7 @@
 //! Составные клипы в файле: полный круг, версия и отказ от невозможных ссылок.
 use crate::model::copies::{Copies, CopiesKnob, ZoneKnob};
 use crate::model::keyframe::KeyframeParameter;
+use crate::model::knowledge::Knowledge;
 use crate::model::mask::MaskVector;
 use crate::model::matte::{Matte, MatteReading};
 use crate::model::media::{MediaSourceSpec, MediaStreams};
@@ -37,17 +38,22 @@ fn nested_project() -> (Project, [SequenceId; 2]) {
             SourceEdit::Append,
             Time::ZERO,
             links,
+            &Knowledge::default(),
         )
         .unwrap();
     let inner = project
-        .fold_into_compound(&[placed.main.clip], links)
+        .fold_into_compound(&[placed.main.clip], links, &Knowledge::default())
         .unwrap();
     let range = TimeRange::new(seconds(1.0), seconds(2.0)).unwrap();
     let title = project
         .connect_clip(ClipSpec::text("Title", "Hello", range))
         .unwrap();
     let outer = project
-        .fold_into_compound(&[inner.clips[0], title.main.clip], links)
+        .fold_into_compound(
+            &[inner.clips[0], title.main.clip],
+            links,
+            &Knowledge::default(),
+        )
         .unwrap();
     let ids = [inner.compound, outer.compound].map(SequenceId::Compound);
     project.enter_sequence(ids[1]).unwrap();
@@ -150,15 +156,20 @@ fn families_survive_a_round_trip() {
         after: area,
     };
     project
-        .wrap_titles(plate, &[title], frames, Time::ZERO)
+        .wrap_titles(plate, &[title], frames, Time::ZERO, &Knowledge::default())
         .unwrap();
     let group = project
-        .group_clips(&[title, plate], MaskVector::new(12.0, 3.0), Time::ZERO)
+        .group_clips(
+            &[title, plate],
+            MaskVector::new(12.0, 3.0),
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
     project.fold_group(group, true).unwrap();
     assert_eq!(reopen(&file_of(&project)).unwrap(), project);
     project
-        .fold_into_compound(&[group], LinkPolicy::IgnoreLinks)
+        .fold_into_compound(&[group], LinkPolicy::IgnoreLinks, &Knowledge::default())
         .unwrap();
     assert_eq!(reopen(&file_of(&project)).unwrap(), project);
 }
@@ -233,7 +244,9 @@ fn copies_come_back() {
         (CopiesKnob::Rows.id(), 7.0.into()),
         (CopiesKnob::RandomTurn.id(), 15.0.into()),
     ];
-    project.set_copies_values(clip, &values.into()).unwrap();
+    project
+        .set_copies_values(clip, &values.into(), &Knowledge::default())
+        .unwrap();
     let turn = KeyframeParameter::Copies(CopiesKnob::NextTurn.id());
     for (at, degrees) in [(0.0, 0.0_f32), (1.0, 30.0)] {
         project
@@ -249,7 +262,9 @@ fn copies_come_back() {
             ),
         )
         .unwrap();
-    project.set_copies_guide(clip, line).unwrap();
+    project
+        .set_copies_guide(clip, line, &Knowledge::default())
+        .unwrap();
     for x in [-100.0, 100.0] {
         project
             .add_copies_zone(clip, MaskVector::new(x, 20.0), 90.0)

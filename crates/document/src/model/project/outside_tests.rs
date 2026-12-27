@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     keyframe::KeyframeParameter,
     lead::KnobAddress,
@@ -49,15 +50,19 @@ impl Plates {
         let role = put(ClipSpec::text("Title", "Job title", span), 60.0);
         let name = put(ClipSpec::text("Title", "Name\nsurname", span), -60.0);
         let folded = project
-            .fold_into_compound(&[plate, role, name], LinkPolicy::PreserveLinks)
+            .fold_into_compound(
+                &[plate, role, name],
+                LinkPolicy::PreserveLinks,
+                &Knowledge::default(),
+            )
             .unwrap();
         let first = folded.clips[0];
-        project.tie_together();
+        project.tie_together(&Knowledge::default());
         let copied = project.copy_clip_fragment(&[first]).unwrap();
         let second = project
             .paste_clip_fragment(&copied, secs(5.0), LinkPolicy::PreserveLinks)
             .unwrap()[0];
-        project.tie_together();
+        project.tie_together(&Knowledge::default());
         Self {
             project,
             compound: folded.compound,
@@ -69,12 +74,12 @@ impl Plates {
     /// Правка списка или копии вместе с тем, что редактор делает после любой команды.
     fn list(&mut self, edit: OutsideListEdit) {
         self.project.edit_outside_list(self.compound, edit).unwrap();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
     }
 
     fn edit(&mut self, copy: usize, edit: OutsideEdit) {
         self.project.edit_outside(self.copies[copy], edit).unwrap();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
     }
 
     fn put(&mut self, copy: usize, id: Id, value: OutsideValue) {
@@ -84,7 +89,7 @@ impl Plates {
     fn inside<R>(&mut self, edit: impl FnOnce(&mut Project) -> R) -> R {
         let inside = SequenceId::Compound(self.compound);
         let done = self.project.in_sequence(inside, edit).unwrap();
-        self.project.tie_together();
+        self.project.tie_together(&Knowledge::default());
         done
     }
 
@@ -152,7 +157,11 @@ fn every_copy_carries_its_own_words() {
     let role_clip = plates.parts[2];
     plates.inside(|project| {
         project
-            .edit_clip_text(role_clip, TextEdit::Write("Role".into()))
+            .edit_clip_text(
+                role_clip,
+                TextEdit::Write("Role".into()),
+                &Knowledge::default(),
+            )
             .unwrap()
     });
     assert_eq!(plates.texts(0), ["Anna", "Role"]);
@@ -195,7 +204,7 @@ fn a_knob_shown_outside_moves_by_its_own_keys() {
             .set_clip_keyframe(second, KeyframeParameter::Outside(opacity), secs(at), value)
             .unwrap();
     }
-    plates.project.tie_together();
+    plates.project.tie_together(&Knowledge::default());
     assert_eq!(plates.number_of(1, 0, OPACITY, 1.0), 40.0);
     assert_eq!(plates.number_of(1, 0, OPACITY, 3.0), 80.0);
     let dressing = |copy: usize| {
@@ -319,9 +328,9 @@ fn a_cut_inside_keeps_one_knob_for_both_parts() {
         );
     }
     // Осталась одна часть — осталась и ручка; ушла последняя — ушли и значения.
-    plates.inside(|project| project.delete_clip(name).unwrap());
+    plates.inside(|project| project.delete_clip(name, &Knowledge::default()).unwrap());
     assert_eq!(plates.choices(0).words_of(id), Some("Anna"));
-    plates.inside(|project| project.delete_clip(right).unwrap());
+    plates.inside(|project| project.delete_clip(right, &Knowledge::default()).unwrap());
     assert_eq!(plates.names(), ["Job title"]);
     assert!(plates.choices(0).is_empty());
 }
@@ -333,7 +342,7 @@ fn an_independent_copy_keeps_its_values() {
     let (id, clip) = (plates.id(0), plates.copies[1]);
     plates.put(1, id, words("Boris"));
     plates.project.make_compound_independent(clip).unwrap();
-    plates.project.tie_together();
+    plates.project.tie_together(&Knowledge::default());
     let clip = plates.project.clip(clip).unwrap();
     let own = clip.compound().unwrap();
     assert_ne!(own, plates.compound);
@@ -357,7 +366,11 @@ fn an_unfolded_copy_keeps_its_values() {
     plates.put(0, id, words("Anna"));
     let unfolded = plates
         .project
-        .unfold_compounds(&[plates.copies[0]], LinkPolicy::PreserveLinks)
+        .unfold_compounds(
+            &[plates.copies[0]],
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     let anna = ClipContent::Text {
         text: "Anna".into(),
@@ -372,9 +385,13 @@ fn words_of_a_nested_graphic_reach_the_outer_one() {
     let mut plates = Plates::new();
     let folded = plates
         .project
-        .fold_into_compound(&plates.copies, LinkPolicy::PreserveLinks)
+        .fold_into_compound(
+            &plates.copies,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
-    plates.project.tie_together();
+    plates.project.tie_together(&Knowledge::default());
     let face = plates.project.face_of(folded.compound);
     let names: Vec<_> = face.iter().map(|knob| knob.name.as_str()).collect();
     assert_eq!(

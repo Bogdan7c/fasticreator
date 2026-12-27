@@ -8,6 +8,7 @@ use super::{
     tests::{Stage, choice, range, seconds, stock},
     works::SolidsWorks,
 };
+use crate::model::knowledge::Knowledge;
 use crate::{
     engine::{
         plan::{PlaybackPlan, Purpose},
@@ -95,7 +96,7 @@ impl Desk {
 
     fn plan(&self) -> PlaybackPlan {
         let maker = self.works.maker(self.stock.clone());
-        PlaybackPlan::snapshot_with(&self.project, Some(maker)).unwrap()
+        PlaybackPlan::snapshot_with(&self.project, &Knowledge::default(), Some(maker)).unwrap()
     }
 
     fn frame(&self, at: f64) -> Vec<u8> {

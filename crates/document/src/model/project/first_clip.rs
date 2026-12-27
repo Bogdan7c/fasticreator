@@ -66,6 +66,7 @@ fn project_frame(size: FrameSize) -> Option<FrameSize> {
 mod tests {
     use super::*;
     use crate::model::fixtures::{Fixture, FixtureId};
+    use crate::model::knowledge::Knowledge;
     use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
     use crate::model::project::{LinkPolicy, Material, SourceEdit};
     use crate::model::settings::FrameRate;
@@ -137,6 +138,7 @@ mod tests {
                 SourceEdit::Append,
                 Time::ZERO,
                 LinkPolicy::PreserveLinks,
+                &Knowledge::default(),
             )
             .unwrap();
         let second = project.add_source(video((1080, 1920), (24, 1))).unwrap();

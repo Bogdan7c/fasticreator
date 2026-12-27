@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::knowledge::Knowledge;
 use crate::model::{
     media::MediaKind,
     project::{ClipEdge, ClipSpec, GapPolicy, LinkPolicy, TrackKind},
@@ -86,7 +87,12 @@ fn links_follow_the_life_of_a_clip() {
     };
     assert_eq!(pieces(&project), [star, half]);
     project
-        .delete_clips(&[star], GapPolicy::Keep, LinkPolicy::PreserveLinks)
+        .delete_clips(
+            &[star],
+            GapPolicy::Keep,
+            LinkPolicy::PreserveLinks,
+            &Knowledge::default(),
+        )
         .unwrap();
     // Команда редактора зовёт это после каждой правки.
     project.drop_lost_parents();
@@ -138,7 +144,7 @@ fn what_catches_the_snow_also_hides_it() {
 
     // Удалённый предмет из списков уходит, на себя и на другие частицы сесть нельзя.
     set(&mut project, lands, Some(star));
-    project.delete_clip(star).unwrap();
+    project.delete_clip(star, &Knowledge::default()).unwrap();
     project.drop_lost_parents();
     assert_eq!(met(&project), [vec![], vec![]]);
     let refused = project.set_particle_meeting(snow, lands, Some(snow));

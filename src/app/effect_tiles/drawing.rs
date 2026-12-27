@@ -1,5 +1,6 @@
 //! Монтаж для плитки рисунка или шаблона: сама графика на ровном сером. На нём видно и белый логотип, и чёрный.
 use super::Shelf;
+use crate::model::knowledge::Knowledge;
 use crate::{
     engine::{
         automation::SoundAutomation, build_timeline, effect_permits::EffectPermits,
@@ -42,7 +43,7 @@ pub(super) fn template_timeline(
     permits: &EffectPermits,
 ) -> Option<(Timeline, MediaTime)> {
     let mut stage = template.clone();
-    stage.show_closer(shelf.tile, FILLED);
+    stage.show_closer(shelf.tile, FILLED, &Knowledge::default());
     let length = stage.content_duration();
     let span = TimeRange::new(Time::ZERO, length).ok()?;
     let timeline = on_ground(stage, span, shelf, permits)?;
@@ -99,7 +100,7 @@ fn fill_the_frame(stage: &mut Project, compound: CompoundId, frame: FrameSize) {
         style.pos_y = (style.pos_y - area.center.y) * grown;
         let (across, down) = (style.scale_x() * grown, style.scale_y() * grown);
         style.set_scale_axes(across, down);
-        if let Err(error) = stage.set_clip_style(clip, style) {
+        if let Err(error) = stage.set_clip_style(clip, style, &Knowledge::default()) {
             // Запертую деталь не подвинуть: на плитке она останется, где была.
             eprintln!("drawing tile: {error:?}");
         }

@@ -17,7 +17,8 @@ impl EditorApp {
         let document = self.controller.document();
         let clips = self.state.selection().clips().to_vec();
         let at = document.shown_time(self.state.player.playhead());
-        let Some(area) = engine::area_on_frame(document, &clips, at) else {
+        let Some(area) = engine::area_on_frame(document, &clips, at, self.controller.knowledge())
+        else {
             return self
                 .state
                 .notify(notices::clip_error_text(ClipOpError::NothingToGroup));

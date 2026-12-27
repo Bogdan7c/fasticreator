@@ -6,6 +6,7 @@ use super::{
 use crate::model::{
     clip_style::ClipStyle,
     ids::{ClipId, TrackId},
+    knowledge::Knowledge,
     motion::{ClipMotions, Motion, MotionKind},
     text::{SubtitleOrigin, TextEdit, TextKind, TextPresentation, WordTimes},
     time::TimeRange,
@@ -93,6 +94,7 @@ impl Project {
         &mut self,
         captions: Vec<Caption>,
         dress: &CaptionDress,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let old: Vec<ClipId> = self.captions().map(Clip::id).collect();
         let home = old.first().and_then(|clip| self.track_of_clip(*clip));
@@ -100,7 +102,7 @@ impl Project {
         if captions.is_empty() && old.is_empty() {
             return Ok(EditOutcome::Unchanged);
         }
-        self.delete_clips(&old, GapPolicy::Keep, LinkPolicy::IgnoreLinks)?;
+        self.delete_clips(&old, GapPolicy::Keep, LinkPolicy::IgnoreLinks, knowledge)?;
         if captions.is_empty() {
             return Ok(EditOutcome::Changed);
         }
@@ -139,6 +141,7 @@ impl Project {
     pub(crate) fn edit_captions(
         &mut self,
         edits: &[CaptionEdit],
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let mut outcome = EditOutcome::Unchanged;
         for edit in edits {
@@ -158,7 +161,7 @@ impl Project {
                     }
                 }
                 CaptionEdit::Motion { sample, edit } => {
-                    self.edit_clip_motion(*sample, edit.clone())?;
+                    self.edit_clip_motion(*sample, edit.clone(), knowledge)?;
                     let sample = self.clip(*sample).ok_or(ClipOpError::ClipNotFound)?;
                     let motions = sample.motions.clone();
                     self.move_captions_like(&motions)?

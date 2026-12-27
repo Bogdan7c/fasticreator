@@ -6,6 +6,7 @@ use crate::model::{
     beside::{Beside, GAP_LIMIT, Side},
     clip_style::ClipStyle,
     ids::ClipId,
+    knowledge::Knowledge,
     mask::MaskVector,
     ruler,
     time::Time,
@@ -185,8 +186,17 @@ impl Project {
 
     /// Связь, с которой клип останется там, где он сейчас: сторона та, с которой просвет шире, а просвет —
     /// какой есть. Клипы, лежащие внахлёст, встанут вплотную.
-    pub fn beside_now(&self, clip: ClipId, neighbour: ClipId, at: Time) -> Option<Beside> {
-        let seen = |id| self.clip(id)?.area_in_line(at, &self.sights_of(id));
+    pub fn beside_now(
+        &self,
+        clip: ClipId,
+        neighbour: ClipId,
+        at: Time,
+        knowledge: &Knowledge,
+    ) -> Option<Beside> {
+        let seen = |id| {
+            self.clip(id)?
+                .area_in_line(at, &self.sights_of(id, knowledge))
+        };
         let (mine, their) = (seen(clip)?, seen(neighbour)?);
         let gaps = Side::ALL.map(|side| (side, side.gap_between(&their, &mine)));
         let (side, gap) = gaps
@@ -206,6 +216,7 @@ impl Project {
         clip: ClipId,
         beside: Option<Beside>,
         seen_at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
         if known.beside == beside {
@@ -225,7 +236,7 @@ impl Project {
         let left_at = match &beside {
             Some(_) => MaskVector::ZERO,
             None => {
-                let sights = self.sights_of(clip);
+                let sights = self.sights_of(clip, knowledge);
                 known.line_shift(&known.evaluated_style_at(seen_at), seen_at, &sights)
             }
         };
@@ -242,12 +253,13 @@ impl Project {
         clips: &[ClipId],
         way: LineUp,
         at: Time,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let mut placed: Vec<(ClipId, LaidArea)> = Vec::new();
         for id in clips {
             // Прежние связи не в счёт: важно, где клип видят сейчас.
             let clip = self.clip(*id).ok_or(ClipOpError::ClipNotFound)?;
-            let area = clip.area_in_line(at, &self.sights_of(*id));
+            let area = clip.area_in_line(at, &self.sights_of(*id, knowledge));
             placed.push((*id, area.ok_or(ClipOpError::ParentRejected)?));
         }
         if placed.len() < 2 {
@@ -265,7 +277,7 @@ impl Project {
         let mut outcome = EditOutcome::Unchanged;
         // Старые связи внутри набора могли идти в обратную сторону: сначала все отпускают.
         for (id, _) in &placed {
-            outcome = outcome.or(self.set_clip_beside(*id, None, at)?);
+            outcome = outcome.or(self.set_clip_beside(*id, None, at, knowledge)?);
         }
         for pair in placed.windows(2) {
             let beside = Beside {
@@ -273,14 +285,14 @@ impl Project {
                 side: way.side(),
                 gap,
             };
-            outcome = outcome.or(self.set_clip_beside(pair[1].0, Some(beside), at)?);
+            outcome = outcome.or(self.set_clip_beside(pair[1].0, Some(beside), at, knowledge)?);
         }
         Ok(outcome)
     }
 
     /// Клипы вот-вот уйдут из монтажа. Тот, кто стоял за ушедшим, встаёт за тем, кто был перед ним, а если
     /// перед ним никого не было — остаётся, где стоял в своём первом кадре.
-    pub(super) fn close_lines_without(&mut self, leaving: &[ClipId]) {
+    pub(super) fn close_lines_without(&mut self, leaving: &[ClipId], knowledge: &Knowledge) {
         let clips = self.tracks().iter().flat_map(|track| track.clips());
         let orphans: Vec<(ClipId, Beside, Time)> = clips
             .filter(|clip| !leaving.contains(&clip.id()))
@@ -289,7 +301,7 @@ impl Project {
             .collect();
         for (orphan, own, start) in orphans {
             let ahead = self.first_staying(&own, leaving);
-            let sights = self.sights_of(orphan);
+            let sights = self.sights_of(orphan, knowledge);
             let Some(clip) = self.clip_mut(orphan) else {
                 continue;
             };
@@ -320,14 +332,19 @@ impl Project {
 
     /// Каким станет просвет, если клип в ряду переставить так, как в `style`: ближний к соседу край идёт за
     /// рукой. `None` — клип не в ряду или его место не меняли.
-    pub(super) fn gap_after(&self, clip: ClipId, style: &ClipStyle) -> Option<f32> {
+    pub(super) fn gap_after(
+        &self,
+        clip: ClipId,
+        style: &ClipStyle,
+        knowledge: &Knowledge,
+    ) -> Option<f32> {
         let known = self.clip(clip)?;
         let beside = known.beside()?;
         let is_moved = [style.pos_x, style.pos_y] != [known.style.pos_x, known.style.pos_y];
         if !is_moved {
             return None;
         }
-        let sights = self.sights_of(clip);
+        let sights = self.sights_of(clip, knowledge);
         // Сосед на месте, поэтому считать можно от любой точки.
         let anywhere = LaidArea {
             center: MaskVector::ZERO,

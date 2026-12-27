@@ -1,5 +1,6 @@
 //! Что бывает после удара: искры, звук и ключи вместо расчёта.
 use super::{Stock, tests::*};
+use crate::model::knowledge::Knowledge;
 use crate::test_support::DirectEdits;
 use crate::{
     engine::{
@@ -181,9 +182,10 @@ fn a_fall_becomes_a_few_keys_and_comes_back() {
     while bodies.unhurried().readiness().unwrap().ready < seconds(6.0) {
         std::thread::yield_now();
     }
-    stage.project.body_board().show(Some(bodies.unhurried()));
+    let knowledge = Knowledge::default();
+    let knowledge = knowledge.with_bodies(&stage.project, Some(bodies.unhurried()));
     let frame = stage.project.settings().frame_rate().frame_duration();
-    let sights = stage.project.sights_of(clip);
+    let sights = stage.project.sights_of(clip, &knowledge);
     let own = stage.project.clip(clip).unwrap();
     let (from, takes) = own.fall_takes(&sights, frame).unwrap();
     let project = &mut stage.project;

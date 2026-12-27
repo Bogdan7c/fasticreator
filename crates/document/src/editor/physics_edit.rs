@@ -4,6 +4,7 @@ use super::{CommandError, DocumentChange, EditorCommand, style_edit::EditMoment}
 use crate::model::{
     ids::{ClipId, MediaId},
     keyframe::KeyframeParameter,
+    knowledge::Knowledge,
     mask::MaskVector,
     physics::{ForceKind, JointKind, MatterKind, Physics},
     project::{Clip, ClipSpec, EditOutcome, KnobTake, Project},
@@ -57,6 +58,7 @@ pub(super) fn run(
     document: &mut Project,
     clip: ClipId,
     edit: PhysicsEdit,
+    knowledge: &Knowledge,
 ) -> Result<DocumentChange, CommandError> {
     let outcome = match edit {
         PhysicsEdit::Add(physics) => document.set_clip_physics(clip, Some(*physics)),
@@ -66,14 +68,18 @@ pub(super) fn run(
         PhysicsEdit::Matter(kind) => document.set_matter_kind(clip, kind),
         PhysicsEdit::MatterObject(object) => document.set_matter_object(clip, object),
         PhysicsEdit::Joint(joint) => document.set_joint_kind(clip, joint),
-        PhysicsEdit::Grip { end, held, seen_at } => document.set_grip(clip, end, held, seen_at),
-        PhysicsEdit::Fasten { held, seen_at } => document.fasten_joint(clip, held, seen_at),
+        PhysicsEdit::Grip { end, held, seen_at } => {
+            document.set_grip(clip, end, held, seen_at, knowledge)
+        }
+        PhysicsEdit::Fasten { held, seen_at } => {
+            document.fasten_joint(clip, held, seen_at, knowledge)
+        }
         PhysicsEdit::ToggleName(other) => document.toggle_physics_name(clip, other),
         PhysicsEdit::TurnIntoKeys { from, takes } => {
             document.turn_fall_into_keys(clip, from, &takes)
         }
         PhysicsEdit::Release(particles) => {
-            document.release_at_hits(clip, particles.map(|spec| *spec))
+            document.release_at_hits(clip, particles.map(|spec| *spec), knowledge)
         }
         PhysicsEdit::BackToPhysics => document.bring_fall_back(clip),
         PhysicsEdit::Sound(sound) => document.set_hit_sound(clip, sound),

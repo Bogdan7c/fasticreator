@@ -146,6 +146,7 @@ impl DocumentGesture {
     }
 }
 
+use crate::model::knowledge::KnownProject;
 use egui::{Rect, Ui, Vec2};
 
 use crate::config::AppConfig;
@@ -173,8 +174,8 @@ pub fn show(
     state: &mut UiState,
     // Конфиг с высотами дорожек и цветами клипов.
     config: &AppConfig,
-    // Документ проекта: только чтение.
-    document: &Project,
+    // Документ проекта вместе с посчитанным о нём: только чтение.
+    document: &KnownProject<'_>,
     // Что панели сообщает приложение.
     inputs: TimelineInputs<'_>,
 ) -> Vec<TimelineAction> {

@@ -40,7 +40,7 @@ fn animate(project: &mut Project, clip: ClipId) {
         let movement = preset.movement(Subject::Letters);
         let kind = MotionKind::Move { edge, movement };
         project
-            .edit_clip_motion(clip, MotionEdit::Add(kind))
+            .edit_clip_motion(clip, MotionEdit::Add(kind), &Knowledge::default())
             .unwrap();
     }
 }
@@ -78,13 +78,19 @@ fn a_pasted_look_leaves_the_text_and_its_own_words_alone() {
     animate(&mut project, sample);
     let red = TextColor::rgba(255, 0, 0, 255);
     let part = |range| TextEdit::PartColor { range, color: red };
-    project.edit_clip_text(sample, part(0..13)).unwrap();
-    project.edit_clip_text(target, part(0..2)).unwrap();
+    project
+        .edit_clip_text(sample, part(0..13), &Knowledge::default())
+        .unwrap();
+    project
+        .edit_clip_text(target, part(0..2), &Knowledge::default())
+        .unwrap();
     let outline = TextEdit::Switch {
         layer: TextLayer::Outline,
         on: true,
     };
-    project.edit_clip_text(sample, outline).unwrap();
+    project
+        .edit_clip_text(sample, outline, &Knowledge::default())
+        .unwrap();
     let clipboard = project.copy_clip_fragment(&[sample]).unwrap();
     project
         .paste_clip_attributes(&clipboard, &[target])
@@ -109,11 +115,11 @@ fn a_locked_track_and_a_repeat_change_nothing() {
         color: TextColor::BLACK,
     };
     assert_eq!(
-        project.edit_clip_text(clips[0], edit()),
+        project.edit_clip_text(clips[0], edit(), &Knowledge::default()),
         Ok(EditOutcome::Changed)
     );
     assert_eq!(
-        project.edit_clip_text(clips[0], edit()),
+        project.edit_clip_text(clips[0], edit(), &Knowledge::default()),
         Ok(EditOutcome::Unchanged)
     );
     let track = project.tracks()[0].id();
@@ -121,7 +127,11 @@ fn a_locked_track_and_a_repeat_change_nothing() {
         .set_track_state(track, TrackState::Lock(true))
         .unwrap();
     assert_eq!(
-        project.edit_clip_text(clips[0], TextEdit::Write("Два".to_owned())),
+        project.edit_clip_text(
+            clips[0],
+            TextEdit::Write("Два".to_owned()),
+            &Knowledge::default()
+        ),
         Err(ClipOpError::TrackLocked)
     );
 }

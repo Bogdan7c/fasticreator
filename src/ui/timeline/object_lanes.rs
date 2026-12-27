@@ -5,10 +5,11 @@ use super::{
     clips::ClipsContext,
     repair_bar::{self, RepairBar},
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     model::{
         ids::{ClipId, ObjectId},
-        project::{Clip, ObjectOnClip, Project},
+        project::{Clip, ObjectOnClip},
         time::Time,
         tracking::{TrackedObject, Trust},
     },
@@ -72,7 +73,7 @@ enum LaneKind {
 
 impl<'a> ObjectLanes<'a> {
     /// `None` — у выделенного нет ни предметов, ни поисков.
-    pub(super) fn of(document: &'a Project, state: &UiState) -> Option<Self> {
+    pub(super) fn of(document: &'a KnownProject<'a>, state: &UiState) -> Option<Self> {
         let playhead = document.shown_time(state.player.playhead());
         let selected = document.clip(state.timeline.lanes_owner()?)?;
         let searches: Vec<&Search> = state.track_tool.searches_on(selected.id()).collect();
@@ -98,7 +99,12 @@ impl<'a> ObjectLanes<'a> {
             .filter(|object| !state.track_tool.is_repairing(object.id()))
             .map(|object| Lane {
                 name: object.name().to_owned(),
-                shown: document.object_on_clip(host.id(), object.path(), object.outline()),
+                shown: document.object_on_clip(
+                    host.id(),
+                    object.path(),
+                    object.outline(),
+                    document.knowledge(),
+                ),
                 host: span,
                 kind: LaneKind::Object(object.id()),
                 needs_surface: document.is_surface_used(object.id()),
@@ -110,10 +116,9 @@ impl<'a> ObjectLanes<'a> {
         lanes.extend(searches.map(|search| {
             Lane {
                 name: search.name.clone(),
-                shown: search
-                    .path
-                    .as_ref()
-                    .and_then(|path| document.object_on_clip(host.id(), path, &search.outline)),
+                shown: search.path.as_ref().and_then(|path| {
+                    document.object_on_clip(host.id(), path, &search.outline, document.knowledge())
+                }),
                 host: span,
                 kind: LaneKind::Search {
                     number: search.number,

@@ -36,6 +36,7 @@ fn range(from: f64, to: f64) -> TimeRange {
 /// Титр с четвёртой секунды по десятую и песня с нулевой.
 struct Scene {
     project: Project,
+    knowledge: Knowledge,
     title: ClipId,
     song: ClipId,
     music: TrackId,
@@ -60,6 +61,7 @@ fn scene() -> Scene {
     let song = project.add_clip(music, song).unwrap();
     let mut scene = Scene {
         project,
+        knowledge: Knowledge::default(),
         title,
         song,
         music,
@@ -72,22 +74,29 @@ impl Scene {
     fn listen_to(&mut self, from: EarSource, pitch: (f32, f32)) {
         let pulse = Cycle::new(CycleKind::Pulse, Subject::Letters).heard_by(Ear::new(from, pitch));
         let edit = MotionEdit::Replace(vec![MotionKind::Cycle(pulse)]);
-        self.project.edit_clip_motion(self.title, edit).unwrap();
-        self.project.tie_together();
+        self.project
+            .edit_clip_motion(self.title, edit, &Knowledge::default())
+            .unwrap();
+        self.project.tie_together(&self.knowledge);
     }
 
     fn hear_song(&mut self) {
-        let wanted = self.project.unheard_sounds();
+        let wanted = self.project.unheard_sounds(&self.knowledge);
         assert_eq!(wanted.len(), 1);
-        let heard = self.project.heard().with(wanted[0], Some(Arc::new(Drum)));
-        self.project.hear(heard);
+        self.hear(wanted[0], Some(Arc::new(Drum)));
+    }
+
+    fn hear(&mut self, file: MediaContentKey, sound: Option<Arc<dyn SoundSpectrum>>) {
+        let heard = self.knowledge.heard().with(file, sound);
+        self.knowledge = self.knowledge.with_heard(heard);
+        self.project.tie_together(&self.knowledge);
     }
 
     fn fold(&mut self, clip: ClipId) -> CompoundId {
-        let folded = self
-            .project
-            .fold_into_compound(&[clip], LinkPolicy::IgnoreLinks);
-        self.project.tie_together();
+        let folded =
+            self.project
+                .fold_into_compound(&[clip], LinkPolicy::IgnoreLinks, &self.knowledge);
+        self.project.tie_together(&self.knowledge);
         folded.unwrap().compound
     }
 
@@ -114,7 +123,7 @@ fn a_title_jumps_on_the_beat_and_settles() {
         "пока файл не прослушан, титр стоит"
     );
     scene.hear_song();
-    assert_eq!(scene.project.unheard_sounds(), []);
+    assert_eq!(scene.project.unheard_sounds(&scene.knowledge), []);
     let on_beat = scene.growth(5.0);
     assert!((on_beat - 15.0).abs() < 0.5, "{on_beat}");
     assert!(scene.growth(5.2) < on_beat * 0.6);
@@ -137,7 +146,7 @@ fn the_motion_follows_the_music_as_it_is_now() {
     scene.hear_song();
     let (project, song) = (&mut scene.project, scene.song);
     project.split_clip(song, seconds(6.0)).unwrap();
-    project.tie_together();
+    project.tie_together(&scene.knowledge);
     assert!(scene.growth(7.02) > 10.0, "разрез музыки не слышен");
 
     let right = scene.project.track(scene.music).unwrap().clips()[1].id();
@@ -145,12 +154,15 @@ fn the_motion_follows_the_music_as_it_is_now() {
         .project
         .move_clip(right, scene.music, seconds(6.5))
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&scene.knowledge);
     assert_eq!(scene.growth(8.02), 0.0);
     assert!(scene.growth(8.52) > 10.0, "удары переехали вместе с песней");
 
-    scene.project.delete_clip(right).unwrap();
-    scene.project.tie_together();
+    scene
+        .project
+        .delete_clip(right, &Knowledge::default())
+        .unwrap();
+    scene.project.tie_together(&scene.knowledge);
     assert_eq!(scene.growth(8.52), 0.0, "нет музыки — нет движения");
     assert!(scene.growth(5.02) > 10.0);
 }
@@ -169,7 +181,7 @@ fn volume_and_mute_do_not_change_the_motion() {
         .project
         .set_track_state(scene.music, TrackState::Muted(true))
         .unwrap();
-    scene.project.tie_together();
+    scene.project.tie_together(&scene.knowledge);
     assert!((scene.growth(5.02) - loud).abs() < 1e-3);
 }
 
@@ -208,10 +220,9 @@ fn a_lost_track_falls_back_to_everything() {
 #[test]
 fn an_unreadable_file_is_not_asked_again() {
     let mut scene = scene();
-    let wanted = scene.project.unheard_sounds();
-    let heard = scene.project.heard().with(wanted[0], None);
-    scene.project.hear(heard);
-    assert_eq!(scene.project.unheard_sounds(), []);
+    let wanted = scene.project.unheard_sounds(&scene.knowledge);
+    scene.hear(wanted[0], None);
+    assert_eq!(scene.project.unheard_sounds(&scene.knowledge), []);
     assert_eq!(scene.growth(5.02), 0.0);
 }
 

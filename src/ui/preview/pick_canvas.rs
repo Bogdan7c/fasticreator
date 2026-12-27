@@ -12,13 +12,14 @@ use super::{
     mask_canvas::paint_accent_line,
     met_canvas,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     engine::{untouched_area, visible_area},
     model::{
         ids::ClipId,
         mask::MaskVector,
-        project::{Clip, LaidArea, Project},
+        project::{Clip, LaidArea},
         time::Time,
     },
     state::{
@@ -55,7 +56,7 @@ struct Hit {
 pub(super) struct PickStage<'a> {
     pub(super) painter: &'a Painter,
     pub(super) viewport: ViewportTransform,
-    pub(super) document: &'a Project,
+    pub(super) document: &'a KnownProject<'a>,
     pub(super) at: Time,
     pub(super) config: &'a AppConfig,
 }
@@ -167,7 +168,7 @@ fn is_wordless_title(stage: &PickStage<'_>, selected: &[ClipId]) -> bool {
     let clip = clip.and_then(|clip| clip_in_sight(stage.document, clip.id(), stage.at));
     clip.is_some_and(|clip| {
         clip.text_presentation().is_some()
-            && untouched_area(stage.document, clip, stage.at).is_none()
+            && untouched_area(stage.document, clip, stage.at, stage.document.knowledge()).is_none()
     })
 }
 
@@ -233,7 +234,9 @@ fn piece_reach(clip: &Clip, at: Time) -> f32 {
 
 /// Лежит ли клип под точкой экрана и закрывает ли он при этом весь кадр. `None` — точка мимо него.
 fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
-    let sights = stage.document.sights_of(clip.id());
+    let sights = stage
+        .document
+        .sights_of(clip.id(), stage.document.knowledge());
     let shown = clip.shown_style_at(stage.at, &sights);
     if shown.opacity <= 0.0 {
         return None;
@@ -275,7 +278,7 @@ fn under_hand(stage: &PickStage<'_>, clip: &Clip, at: Pos2) -> Option<bool> {
         let place = MaskVector::new(x, y);
         shown.untouched(ride.map_or(place, |ride| ride.origin(place)))
     };
-    let area = visible_area(stage.document, clip, stage.at)?;
+    let area = visible_area(stage.document, clip, stage.at, stage.document.knowledge())?;
     let is_inside = |place: MaskVector| {
         let away = place.minus(area.center);
         away.x.abs() <= area.size.x / 2.0 && away.y.abs() <= area.size.y / 2.0
@@ -398,14 +401,16 @@ fn outline_offer(ui: &Ui, stage: &PickStage<'_>, at: Pos2, modifiers: Modifiers,
         return;
     };
     let area = if clip.is_group() {
-        untouched_area(stage.document, clip, stage.at)
+        untouched_area(stage.document, clip, stage.at, stage.document.knowledge())
     } else {
-        visible_area(stage.document, clip, stage.at)
+        visible_area(stage.document, clip, stage.at, stage.document.knowledge())
     };
     let Some(area) = area else {
         return;
     };
-    let sights = stage.document.sights_of(clip.id());
+    let sights = stage
+        .document
+        .sights_of(clip.id(), stage.document.knowledge());
     let shown = clip.shown_style_at(stage.at, &sights);
     let viewport = stage.viewport.on_plane(clip.laid_at(stage.at, &sights));
     let corners = area.corners().map(|corner| {

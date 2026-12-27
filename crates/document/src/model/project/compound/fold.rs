@@ -10,6 +10,7 @@ use super::stacking::FoldedPicture;
 use super::{Montage, Project, Track};
 use crate::model::creative::{Joint, Transition};
 use crate::model::ids::{ClipId, CompoundId, TrackId};
+use crate::model::knowledge::Knowledge;
 use crate::model::media::MediaKind;
 use crate::model::project::{
     Clip, ClipContent, ClipOpError, ClipSpec, LinkPolicy, MediaPlace, Speed, TrackKind,
@@ -33,6 +34,7 @@ impl Project {
         &mut self,
         clips: &[ClipId],
         links: LinkPolicy,
+        knowledge: &Knowledge,
     ) -> Result<FoldedClips, ClipOpError> {
         // Маска уходит внутрь вместе с тем, что она вырезает: снаружи её было бы не достать.
         let chosen = self.with_partners(&self.with_mattes(clips), links);
@@ -68,7 +70,7 @@ impl Project {
         let seat = self.picture_seat_for(&chosen, kind);
         let transitions = self.remembered_transitions();
 
-        self.release_children_of(&chosen);
+        self.release_children_of(&chosen, knowledge);
         let mut montage = self.lift_out(&chosen, span.start());
         if ducking.is_on() {
             for track in &mut montage.tracks {

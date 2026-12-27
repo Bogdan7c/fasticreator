@@ -226,12 +226,14 @@ impl EditorApp {
             // Эффект меняет тот самый клип, что под рукой, даже если искать на нём нечего.
             let clip = match dropped {
                 Some(Dropped::Effect { clip, .. }) => Some(clip),
-                _ => document.picture_under(moment, hand.at),
+                _ => document.picture_under(moment, hand.at, self.controller.knowledge()),
             }?;
             let is_moving = document.is_trackable(document.clip(clip)?);
-            return document.own_picture(clip, moment).filter(|_| is_moving);
+            return document
+                .own_picture(clip, moment, self.controller.knowledge())
+                .filter(|_| is_moving);
         }
-        let mut spots = document.pictures_shown(moment);
+        let mut spots = document.pictures_shown(moment, self.controller.knowledge());
         // Только что брошенное лежит выше всех, но целились не в него.
         spots.retain(|spot| Some(Dropped::Clip(spot.clip)) != dropped);
         // Мимо всех картинок — верхняя: лица на ней видно и издалека.
@@ -342,7 +344,11 @@ impl EditorApp {
     /// Ставит титр или клип на таймлайн и на картинку.
     fn drop_clip(&mut self, hand: Hand) {
         let moment = self.shown_moment();
-        let has_picture = !self.controller.document().pictures_shown(moment).is_empty();
+        let has_picture = !self
+            .controller
+            .document()
+            .pictures_shown(moment, self.controller.knowledge())
+            .is_empty();
         let before = self.controller.revision();
         match hand.cargo {
             // Эффект ложится на готовый клип: им занят `drop_effect`.

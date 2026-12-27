@@ -18,7 +18,9 @@ fn scene() -> (Project, ClipId, ClipId) {
             .unwrap();
         let mut style = project.clip(clip).unwrap().style().clone();
         (style.pos_x, style.pos_y) = (place.x, place.y);
-        project.set_clip_style(clip, style).unwrap();
+        project
+            .set_clip_style(clip, style, &Knowledge::default())
+            .unwrap();
         clip
     };
     let guide = put(ShapeKind::Rectangle, MaskVector::new(200.0, 100.0));
@@ -32,16 +34,20 @@ fn scene() -> (Project, ClipId, ClipId) {
 fn arrange(project: &mut Project, clip: ClipId, way: &str) {
     let way = KnobValue::Choice(Id::new(way).unwrap());
     let values = [(CopiesKnob::Arrange.id(), way)];
-    project.set_copies_values(clip, &values.into()).unwrap();
+    project
+        .set_copies_values(clip, &values.into(), &Knowledge::default())
+        .unwrap();
 }
 
 fn follow(project: &mut Project, star: ClipId, guide: ClipId) {
     arrange(project, star, "path");
-    project.set_copies_guide(star, guide).unwrap();
+    project
+        .set_copies_guide(star, guide, &Knowledge::default())
+        .unwrap();
 }
 
 fn seen(project: &Project, clip: ClipId) -> LaidArea {
-    area_on_frame(project, &[clip], Time::ZERO).unwrap()
+    area_on_frame(project, &[clip], Time::ZERO, &Knowledge::default()).unwrap()
 }
 
 fn assert_near(one: MaskVector, other: MaskVector) {
@@ -52,7 +58,9 @@ fn assert_near(one: MaskVector, other: MaskVector) {
 fn restyled(project: &mut Project, clip: ClipId, change: impl FnOnce(&mut ClipStyle)) {
     let mut style = project.clip(clip).unwrap().style().clone();
     change(&mut style);
-    project.set_clip_style(clip, style).unwrap();
+    project
+        .set_clip_style(clip, style, &Knowledge::default())
+        .unwrap();
 }
 
 /// Стена встаёт на фигуру, где бы ни был клип, а потом слушается руки: место, масштаб и поворот двигают её
@@ -65,7 +73,7 @@ fn the_wall_stands_on_the_shape_and_then_moves_as_a_whole() {
     assert_near(on_shape.center, seen(&project, guide).center);
     // Точка вращения — в середине фигуры, и редактор это знает: знак посреди стены не мешает её брать.
     let clip = project.clip(star).unwrap();
-    let rest = resting_area(&project, clip, Time::ZERO).unwrap();
+    let rest = resting_area(&project, clip, Time::ZERO, &Knowledge::default()).unwrap();
     assert!(rest.center.minus(clip.style().pivot).length() < 0.01);
 
     restyled(&mut project, star, |style| style.pos_x = 80.0);
@@ -111,7 +119,12 @@ fn a_group_carries_the_wall_once() {
     let (mut project, star, guide) = scene();
     follow(&mut project, star, guide);
     let group = project
-        .group_clips(&[star, guide], MaskVector::ZERO, Time::ZERO)
+        .group_clips(
+            &[star, guide],
+            MaskVector::ZERO,
+            Time::ZERO,
+            &Knowledge::default(),
+        )
         .unwrap();
     let before = seen(&project, star).center;
     restyled(&mut project, group, |style| style.pos_x += 120.0);
@@ -137,10 +150,10 @@ fn a_grid_stays_where_the_shape_was() {
 #[test]
 fn only_another_shape_leads_copies() {
     let (mut project, star, guide) = scene();
-    let own = project.set_copies_guide(star, star);
+    let own = project.set_copies_guide(star, star, &Knowledge::default());
     assert_eq!(own, Err(ClipOpError::GuideRejected));
     project.set_clip_copies(star, None).unwrap();
-    let alone = project.set_copies_guide(star, guide);
+    let alone = project.set_copies_guide(star, guide, &Knowledge::default());
     assert_eq!(alone, Err(ClipOpError::CopiesRejected));
 }
 

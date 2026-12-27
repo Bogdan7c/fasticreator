@@ -310,6 +310,7 @@ impl Project {
 mod tests {
     use super::*;
     use crate::model::effects::BuiltInEffect;
+    use crate::model::knowledge::Knowledge;
     use crate::model::project::{ClipSpec, Project, TrackKind};
     use crate::model::settings::ProjectSettings;
     use crate::model::time::{Time, TimeRange};
@@ -402,7 +403,9 @@ mod tests {
             )
             .expect("переход на границе");
         assert_eq!(project.transitions()[0].id(), transition);
-        project.delete_clip(left).expect("удаляем исходящий клип");
+        project
+            .delete_clip(left, &Knowledge::default())
+            .expect("удаляем исходящий клип");
         assert!(project.transitions().is_empty());
     }
 

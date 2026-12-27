@@ -8,6 +8,7 @@ use super::{
     surface_canvas::{self, ShownSurface},
     track_fix_canvas,
 };
+use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     editor::EditorAction,
@@ -47,7 +48,7 @@ pub(super) fn show(
     placement: &CanvasPlacement,
     viewport: ViewportTransform,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     config: &AppConfig,
 ) -> Option<Vec<EditorAction>> {
     let brush = Brush {
@@ -85,7 +86,7 @@ fn work_on_open(
     placement: &CanvasPlacement,
     brush: &Brush<'_>,
     state: &mut UiState,
-    document: &Project,
+    document: &KnownProject<'_>,
     at: Time,
 ) -> Option<Vec<EditorAction>> {
     let fitted = state.track_tool.fitted_object();
@@ -125,7 +126,7 @@ fn work_on_open(
 }
 
 /// Углы, которые сейчас ставят. `None` — никаких, или предмета на этом кадре не видно.
-pub(super) fn corners_in_hand(state: &UiState, document: &Project) -> Option<Corners> {
+pub(super) fn corners_in_hand(state: &UiState, document: &KnownProject<'_>) -> Option<Corners> {
     let object = state.track_tool.fitted_object()?;
     let at = document.shown_time(state.player.playhead());
     let shown = open_on_clip(state, document, at)?;
@@ -135,7 +136,11 @@ pub(super) fn corners_in_hand(state: &UiState, document: &Project) -> Option<Cor
 }
 
 /// Открытый предмет на том клипе, который показывает его рядом с выделенным.
-fn open_on_clip<'a>(state: &UiState, document: &'a Project, at: Time) -> Option<ObjectOnClip<'a>> {
+fn open_on_clip<'a>(
+    state: &UiState,
+    document: &'a KnownProject<'a>,
+    at: Time,
+) -> Option<ObjectOnClip<'a>> {
     let selected = document.sole_subject(state.selection().clips())?;
     let object = state.track_tool.open_object()?;
     // Предмет, которого нет ни в полосках, ни в инспекторе выделенного, на кадре был бы загадкой.
@@ -143,7 +148,12 @@ fn open_on_clip<'a>(state: &UiState, document: &'a Project, at: Time) -> Option<
     listed.find(|known| known.id() == object)?;
     let host = document.host_near(selected.id(), object, at)?;
     let known = document.tracked_objects().get(object)?;
-    document.object_on_clip(host.id(), known.path(), known.outline())
+    document.object_on_clip(
+        host.id(),
+        known.path(),
+        known.outline(),
+        document.knowledge(),
+    )
 }
 
 /// Ведёт рамку от нажатия до отпускания.
@@ -237,7 +247,7 @@ fn hint_for(state: &UiState) -> String {
 
 /// Рамки идущих поисков и открытого предмета. Их видно, пока выделен клип, к которому они
 /// относятся: на чужом кадре они только мешали бы.
-fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &Project, at: Time) {
+fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &KnownProject<'_>, at: Time) {
     let Some(selected) = document.sole_subject(state.selection().clips()) else {
         return;
     };
@@ -245,7 +255,8 @@ fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &Project, at: Tim
     for search in tool.searches_on(selected.id()) {
         let path = search.path.as_ref();
         if let Some(path) = path
-            && let Some(shown) = document.object_on_clip(search.clip, path, &search.outline)
+            && let Some(shown) =
+                document.object_on_clip(search.clip, path, &search.outline, document.knowledge())
         {
             // Поправки углов относятся к прежнему пути, а не к тому, который ещё ищут.
             paint_object(brush, document, &shown, &SurfaceFit::default(), at);

@@ -1,5 +1,6 @@
 //! Правка титров: текст и его вид меняются одной командой.
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, MotionEdit, Project, parts};
+use crate::model::knowledge::Knowledge;
 use crate::model::{ids::ClipId, motion::MotionKind, text::TextEdit};
 
 impl Project {
@@ -26,13 +27,14 @@ impl Project {
         &mut self,
         clip: ClipId,
         edit: TextEdit,
+        knowledge: &Knowledge,
     ) -> Result<EditOutcome, ClipOpError> {
         let motions = motions_of(&edit);
         let changed = self.editable_clip_mut(clip)?.edit_text(edit)?;
         match motions {
             None => Ok(changed),
             Some(motions) => {
-                let moved = self.edit_clip_motion(clip, MotionEdit::Replace(motions))?;
+                let moved = self.edit_clip_motion(clip, MotionEdit::Replace(motions), knowledge)?;
                 Ok(changed.or(moved))
             }
         }
