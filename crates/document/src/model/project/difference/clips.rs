@@ -6,7 +6,7 @@ use crate::model::{
     copies::{Copies, ZoneKnob, ZoneNumber},
     creative::{EffectInstance, EffectStack},
     difference::{Detail, DocumentObject, ObjectChange, Property},
-    dispute::Written,
+    dispute::{Unit, Written},
     ids::ClipId,
     inherit::Way,
     mask::{Mask, MaskStack},
@@ -335,20 +335,29 @@ impl Found {
     /// своим это быть перестало; или наоборот. Видно то же самое, а следующая правка основы дойдёт сюда или нет, поэтому и
     /// это запись.
     fn look_ownership(&mut self, place: Place, id: ClipId, sides: Both<Option<[&Clip; 2]>>) {
-        let [had, has] = sides.map(|pair| {
+        let own = sides.map(|pair| -> Vec<(Written, BTreeSet<Unit>)> {
             let mut own = Self::with(self.detail);
             if let Some(pair) = pair {
                 own.look_clip(place, id, pair);
             }
-            let written = own.written.into_iter();
-            written.flat_map(Written::one_by_one).collect::<Vec<_>>()
+            let written = own.written.into_iter().flat_map(Written::one_by_one);
+            written
+                .map(|one| {
+                    let units = one.written_units();
+                    (one, units)
+                })
+                .collect()
         });
-        let lost = had.iter().filter(|one| !has.contains(one));
-        let gained = has.iter().filter(|one| !had.contains(one));
+        let units = own.each_ref().map(|side| -> BTreeSet<Unit> {
+            side.iter().flat_map(|(_, units)| units).copied().collect()
+        });
+        let [had, has] = own;
+        let lost = had.into_iter().filter(|(_, own)| !own.is_subset(&units[1]));
+        let gained = has.into_iter().filter(|(_, own)| !own.is_subset(&units[0]));
         let depth = self.holders.len();
         self.holders.push(DocumentObject::Clip(id));
-        for (object, change) in lost.chain(gained) {
-            self.note(place, *object, change.clone());
+        for (one, _) in lost.chain(gained) {
+            self.note(place, one.object, one.change);
         }
         self.holders.truncate(depth);
     }

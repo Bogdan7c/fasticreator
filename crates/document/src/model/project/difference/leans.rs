@@ -120,24 +120,20 @@ impl Project {
             .map(Clip::id)
     }
 
-    /// Связь — это весь её состав: добавить в неё одного, пока другой из неё выходит, порознь нельзя. А новая связь стоит ещё
-    /// и на том, что её клипы лежат на разных дорожках.
+    /// Связь — это весь её состав: добавить в неё одного, пока другой из неё выходит, порознь нельзя. Что двое из неё не
+    /// лежат на одной дорожке, сверяет правило документа.
     fn lean_on_link(
         &self,
         before: &Self,
         (sequence, clip): (SequenceId, ClipId),
         one: &mut Written,
     ) {
-        for (document, is_result) in [(self, true), (before, false)] {
+        for document in [self, before] {
             let link = document.clip_in(sequence, clip).and_then(Clip::link);
             let montage = document.montage(sequence).filter(|_| link.is_some());
             let members = montage.into_iter().flat_map(|montage| montage.clips());
             for member in members.filter(|member| member.link() == link) {
-                let member = DocumentObject::Clip(member.id());
-                one.lean(member, LINK);
-                if is_result {
-                    one.lean(member, CLIP_PLACE);
-                }
+                one.lean(DocumentObject::Clip(member.id()), LINK);
             }
         }
     }

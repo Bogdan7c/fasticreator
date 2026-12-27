@@ -1,8 +1,11 @@
 //! Жесты двоих: каждый видит только свой, а подтверждает то, что видел.
 use super::{super::pairs::turn, *};
 use crate::{
-    editor::{SaveState, StampError},
-    model::{keyframe::StyleParameter, project::Place},
+    editor::{Direction, SaveState, StampError},
+    model::{
+        keyframe::StyleParameter,
+        project::{Place, Rule},
+    },
 };
 use std::time::SystemTime;
 
@@ -123,4 +126,30 @@ fn a_gesture_over_a_deleted_clip_is_lost() {
     let done = table.editor.commit_previewed(&by(ANN), stamp).unwrap();
     assert!(matches!(done, GestureOutcome::Lost(_)));
     assert!(table.document().clip(title).is_none());
+}
+
+/// Под рукой вещь может накрыть и чужую: она ещё в пути. Отпустить её там нельзя — документ стал бы неверным.
+#[test]
+fn a_gesture_does_not_leave_a_broken_document() {
+    let mut table = table();
+    let main = table.document().track_of_clip(table.scene.video).unwrap();
+    let (track, clips) = (main.id(), main.clips());
+    let (clip, start) = (clips[0].id(), clips[1].start());
+    table.editor.begin_gesture_by(ANN, Place::MAIN).unwrap();
+    let drag = EditorCommand::MoveClip {
+        clip,
+        to_track: track,
+        start,
+    };
+    table.editor.preview_by(ANN, drag).unwrap();
+    let shown = table.editor.document_for(ANN).clip(clip).unwrap();
+    assert_eq!(shown.start(), start);
+    let stamp = table.editor.gesture_stamp(ANN).unwrap();
+    let done = table.editor.commit_previewed(&by(ANN), stamp).unwrap();
+    let GestureOutcome::Lost(CommandError::Broken(breach)) = done else {
+        panic!("два клипа на одном месте: {done:?}");
+    };
+    assert_eq!(breach.rule, Rule::SpotTaken);
+    assert_eq!(*table.document(), table.scene.document);
+    assert!(!table.editor.can_step(ANN, Direction::Back));
 }

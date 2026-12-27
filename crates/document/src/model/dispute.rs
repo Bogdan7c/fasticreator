@@ -14,7 +14,7 @@ use crate::model::{
     time::Time,
 };
 use property::Id;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Часть объекта, о которой спорят.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -112,18 +112,27 @@ pub(crate) struct Written {
 
 impl Written {
     /// Та же перемена по одному свойству. Созданное и убранное — одно и то же: объект есть лишь по одну сторону.
-    pub(crate) fn one_by_one(self) -> impl Iterator<Item = (DocumentObject, ObjectChange)> {
-        let object = self.object;
-        let changes = match self.change {
+    pub(crate) fn one_by_one(self) -> impl Iterator<Item = Self> {
+        let changes = match &self.change {
             ObjectChange::Changed(properties) => {
-                let properties = properties.into_iter();
+                let properties = properties.iter();
                 properties
-                    .map(|property| ObjectChange::Changed(vec![property]))
+                    .map(|property| ObjectChange::Changed(vec![*property]))
                     .collect()
             }
             ObjectChange::Created | ObjectChange::Removed => vec![ObjectChange::Created],
         };
-        changes.into_iter().map(move |change| (object, change))
+        changes.into_iter().map(move |change| Self {
+            change,
+            ..self.clone()
+        })
+    }
+
+    /// Части, которые перемена меняет. Кривая названа целиком: каких ключей в ней не хватает, здесь не важно.
+    pub(crate) fn written_units(&self) -> BTreeSet<Unit> {
+        let claims = self.clone().claims().into_iter();
+        let written = claims.filter(|claim| claim.hold == Hold::Writes);
+        written.map(|claim| claim.unit.curve()).collect()
     }
 
     pub(crate) fn claims(self) -> Vec<Claim> {
@@ -403,15 +412,6 @@ pub struct Claims(Vec<Claim>);
 impl Claims {
     pub(crate) fn of(written: impl IntoIterator<Item = Written>) -> Self {
         Self(written.into_iter().flat_map(Written::claims).collect())
-    }
-
-    /// Занятое двумя перечнями вместе.
-    #[must_use]
-    pub(crate) fn joined(mut self, other: Self) -> Self {
-        let fresh = other.0.into_iter();
-        let fresh: Vec<Claim> = fresh.filter(|claim| !self.0.contains(claim)).collect();
-        self.0.extend(fresh);
-        self
     }
 
     /// Прочитанное, но не тронутое.

@@ -27,10 +27,10 @@ use property::KnobValue;
 pub(super) struct Scene {
     pub(super) document: Project,
     pub(super) video: ClipId,
-    next_video: ClipId,
-    audio: ClipId,
+    pub(super) next_video: ClipId,
+    pub(super) audio: ClipId,
     pub(super) title: ClipId,
-    other_title: ClipId,
+    pub(super) other_title: ClipId,
     text_track: TrackId,
     pub(super) audio_track: TrackId,
     effects: [EffectId; 2],
@@ -665,10 +665,8 @@ fn a_broken_rule_names_both_sides() {
     assert!(named, "{disputes:?}");
 }
 
-/// Правка основы доходит до вида, а своё у вида остаётся.
-#[test]
-fn a_base_and_a_look_are_edited_apart() {
-    let scene = scene();
+/// Титр внутри графики с двумя видами: документ, основа и второй вид.
+pub(super) fn graphic_with_a_look(scene: &Scene) -> (Project, [Place; 2]) {
     let mut controller = Viewer::new(scene.document.clone());
     let fold = EditorCommand::Compound(CompoundEdit::Fold {
         clips: vec![scene.title],
@@ -689,6 +687,14 @@ fn a_base_and_a_look_are_edited_apart() {
         look: Some(look),
         ..base
     };
+    (document, [base, look])
+}
+
+/// Правка основы доходит до вида, а своё у вида остаётся.
+#[test]
+fn a_base_and_a_look_are_edited_apart() {
+    let scene = scene();
+    let (document, [base, look]) = graphic_with_a_look(&scene);
     let merged = met(
         &document,
         [

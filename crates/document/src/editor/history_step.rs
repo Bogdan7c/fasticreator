@@ -35,8 +35,6 @@ pub struct PreparedStep {
     pub(super) reversal: Reversal,
     pub(super) document: Project,
     pub(super) revision: DocumentRevision,
-    /// Что шаг занял. `None` — ровно то, чем документы отличаются.
-    pub(super) claims: Option<Claims>,
 }
 
 impl PreparedStep {
@@ -56,7 +54,6 @@ impl HistoryStep {
     pub fn prepare(self) -> Result<PreparedStep, Box<Conflict>> {
         let [from, to] = self.reversal.ends();
         self.check_foreign_writes(from, to)?;
-        let mut claims = None;
         let document = if self.current.is_same(from) {
             to.clone()
         } else {
@@ -66,22 +63,17 @@ impl HistoryStep {
                 theirs: to,
             };
             let merged = sides.merge(&self.knowledge);
-            let document = merged.map_err(|disputes| {
+            merged.map_err(|disputes| {
                 let contested = disputes.iter().map(|dispute| {
                     let written = self.who_wrote(dispute.ours);
                     Contested::of(dispute, written)
                 });
                 self.conflict(from, to, contested.collect())
-            })?;
-            // Отменённое занимают и там, где видно прежнее: своё у вида убрали, а основа тем временем стала такой же.
-            let intended = to.claims_since(from);
-            claims = Some(intended.joined(document.claims_since(&self.current)));
-            document
+            })?
         };
         Ok(PreparedStep {
             author: self.author,
             document,
-            claims,
             revision: self.revision,
             reversal: self.reversal,
         })

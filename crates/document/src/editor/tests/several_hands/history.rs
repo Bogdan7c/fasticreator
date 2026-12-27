@@ -1,6 +1,6 @@
 //! Записи и отмена, когда авторов двое: каждый отменяет своё, а чужого не трогает и не воскрешает.
 use super::{
-    super::pairs::{parent, text, turn},
+    super::pairs::{graphic_with_a_look, parent, text, turn},
     *,
 };
 use crate::{
@@ -8,6 +8,7 @@ use crate::{
     model::{
         ids::EffectId,
         keyframe::StyleParameter,
+        knowledge::Knowledge,
         project::{Clip, Place, Reason, Rule},
     },
 };
@@ -237,4 +238,83 @@ fn letters_of_two_are_two_entries() {
     };
     assert_eq!(text, "ABC");
     assert!(matches!(table.undo(ANN), HistoryOutcome::Disputed(_)));
+}
+
+/// 6. Прежний проект ещё пишется, а открыли уже другой и тоже пишут. Ответ о прежнем нового не подтверждает.
+#[test]
+fn a_late_answer_about_another_project_confirms_nothing() {
+    let mut table = table();
+    let late = table.editor.begin_save(SaveTarget::OwnFile).unwrap().ticket;
+    let next = scene().document;
+    table.editor.replace_document(next, DocumentOrigin::New);
+    let begin = table.editor.begin_save(SaveTarget::OwnFile).unwrap();
+    assert!(!table.editor.complete_save(late, SystemTime::UNIX_EPOCH));
+    assert!(!table.editor.fail_save(late));
+    assert_eq!(table.editor.save_state(), SaveState::Saving);
+    let is_own = table
+        .editor
+        .complete_save(begin.ticket, SystemTime::UNIX_EPOCH);
+    assert!(is_own);
+}
+
+/// Чужая запись забыта, а своя правка в истории ещё есть: другой много раз отменял и повторял, и каждый раз выходила новая
+/// версия. Не знать — не значит «не писали», поэтому отмена спорит, а не затирает чужой выбор наугад.
+#[test]
+fn undo_does_not_guess_about_forgotten_writes() {
+    let limits = crate::editor::HistoryLimits {
+        states: std::num::NonZeroUsize::new(4).unwrap(),
+        ..Default::default()
+    };
+    let scene = scene();
+    let editor = EditorController::with_history(scene.document.clone(), limits);
+    let mut table = Table { scene, editor };
+    let title = table.scene.title;
+    let opacity = |value| turn(title, StyleParameter::Opacity, value);
+    table.edit(ANN, opacity(50.0));
+    table.edit(BOB, opacity(70.0));
+    table.undo(BOB);
+    table.edit(BOB, EditorCommand::AddMarker { at: seconds(1.0) });
+    for _ in 0..3 {
+        table.undo(BOB);
+        table.redo(BOB);
+    }
+    let part = unit_of_knob(title, StyleParameter::Opacity);
+    let known = table.editor.records().last_write(part);
+    assert!(matches!(known, LastWrite::NotSince(_)), "{known:?}");
+    let HistoryOutcome::Disputed(conflict) = table.undo(ANN) else {
+        panic!("писал ли сюда другой, уже не узнать");
+    };
+    assert_eq!(conflict.contested[0].written, None, "кто писал, забыто");
+    assert_eq!(table.opacity(), 50.0);
+}
+
+/// Анна повторила титр в виде графики, а потом Боб — в её основе. Видно в виде то же самое, но своего там больше нет: повтор
+/// идёт от основы. Это тоже запись Боба, и отмена Анны о ней спорит, а не отвечает «отменено», ничего не поменяв.
+#[test]
+fn a_base_that_caught_up_with_a_look_is_a_write_in_it() {
+    let scene = scene();
+    let (document, [base, look]) = graphic_with_a_look(&scene);
+    let editor = EditorController::new(document);
+    let mut table = Table { scene, editor };
+    let title = table.scene.title;
+    for (author, place) in [(ANN, look), (BOB, base)] {
+        let edit = CopiesEdit::Add(Box::default());
+        let add = EditorCommand::EditCopies { clip: title, edit };
+        table.editor.apply_by(&by(author), place, add).unwrap();
+    }
+    let HistoryOutcome::Disputed(conflict) = table.undo(ANN) else {
+        panic!("повтор в виде теперь от Боба");
+    };
+    let contested = &conflict.contested[0];
+    assert_eq!(
+        (contested.proposed.place, contested.current.place),
+        (look, look)
+    );
+    assert_eq!(contested.written.as_ref().unwrap().author, BOB);
+    assert!(table.undo(BOB).is_restored());
+    let is_repeated = |place| {
+        let seen = table.document().seen_from(place, &Knowledge::default());
+        seen.unwrap().clip(title).unwrap().copies().is_some()
+    };
+    assert_eq!([base, look].map(is_repeated), [false, true]);
 }

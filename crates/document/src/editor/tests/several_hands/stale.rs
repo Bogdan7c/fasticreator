@@ -8,18 +8,19 @@ use super::{
     *,
 };
 use crate::{
-    editor::{Cause, Direction, Outdated, Unprepared},
+    editor::{Batch, Cause, Direction, Outdated, Unprepared},
     model::{
         clip_style::StyleEdit,
         difference::DocumentObject,
         keyframe::{KeyframeParameter, StyleParameter},
-        lead::Lead,
+        lead::{KnobAddress, Lead},
         project::{Clip, LinkPolicy, Place, Reason},
         settings::SettingsEdit,
         sound_mix::{Balance, Volume},
         text::{TextInk, TextParameter},
     },
 };
+use std::cell::{Cell, RefCell};
 
 /// 1.1. Оба видели место свободным, и обе команды прошли бы сами по себе.
 #[test]
@@ -199,40 +200,71 @@ fn independent_edits_from_one_version_are_all_taken() {
     assert_eq!(names.len(), table.document().tracks().len(), "{names:?}");
 }
 
+/// Титр, который крутится случайной формулой: её зерно зависит от его номера.
+fn random_title(batch: &mut Batch) -> Result<(), CommandError> {
+    let spec = ClipSpec::text("New", "New", range(9.0, 10.0));
+    batch.run(EditorCommand::ConnectClip { spec })?;
+    let tracks = batch.document().tracks().iter();
+    let clips = tracks.flat_map(|track| track.clips()).map(Clip::id);
+    let clip = clips.max().unwrap();
+    let knob = KeyframeParameter::from(StyleParameter::Rotation);
+    let formula = batch.document().usual_formula(KnobAddress { clip, knob });
+    let formula = formula.unwrap();
+    let formula = formula.rewritten("rand(1) * 90".to_owned(), Vec::new());
+    batch.run(EditorCommand::LeadClipKnob {
+        clip,
+        parameter: knob,
+        lead: Some(Box::new(Lead::by_formula(formula))),
+    })?;
+    Ok(())
+}
+
 /// 2. Зерно случайной формулы берут от номера клипа. Номер тем временем занял другой, и на двух версиях он всё равно один.
 #[test]
 fn a_formula_on_a_new_clip_does_not_depend_on_the_neighbours_numbers() {
     let mut table = table();
     let seen = table.editor.revision();
-    let title = |start| ClipSpec::text("New", "New", range(start, start + 1.0));
     let marker = EditorCommand::AddMarker { at: seconds(2.0) };
     table.send(BOB, seen, marker).unwrap();
     let stand = table.editor.standpoint(ANN, seen).unwrap();
-    let ready = stand.prepare(Place::MAIN, &[], |batch| {
-        let spec = title(9.0);
-        batch.run(EditorCommand::ConnectClip { spec })?;
-        let clips = batch
-            .document()
-            .tracks()
-            .iter()
-            .flat_map(|track| track.clips());
-        let clip = clips.map(Clip::id).max().unwrap();
-        let knob = KeyframeParameter::from(StyleParameter::Rotation);
-        let address = crate::model::lead::KnobAddress { clip, knob };
-        let formula = batch.document().usual_formula(address).unwrap();
-        let formula = formula.rewritten("rand(1) * 90".to_owned(), Vec::new());
-        batch.run(EditorCommand::LeadClipKnob {
-            clip,
-            parameter: knob,
-            lead: Some(Box::new(Lead::by_formula(formula))),
-        })?;
-        Ok(())
-    });
+    let ready = stand.prepare(Place::MAIN, &[], random_title);
     let ready = ready.unwrap();
     // Пока её готовили, номера снова заняли: выпускать нечего, готовят заново.
     let marker = EditorCommand::AddMarker { at: seconds(3.0) };
     table.edit(BOB, marker);
     assert_eq!(table.editor.publish(ready, &by(ANN)).err(), Some(Outdated));
+}
+
+/// Две пробы одной правки нумеруют созданное одинаково, даже если между ними номера занял другой: иначе разное зерно
+/// выглядело бы спором там, где никто никому не мешал.
+#[test]
+fn both_trials_number_alike_whoever_works_beside() {
+    let Table { scene, mut editor } = table();
+    let seen = editor.revision();
+    let marker = |at| EditorCommand::AddMarker { at: seconds(at) };
+    editor.apply_by(&by(BOB), Place::MAIN, marker(2.0)).unwrap();
+    let stand = editor.standpoint(ANN, seen).unwrap();
+    let (editor, trials) = (RefCell::new(editor), Cell::new(0));
+    let ready = stand.prepare(Place::MAIN, &[], |batch| {
+        random_title(batch)?;
+        trials.set(trials.get() + 1);
+        let at = 3.0 + f64::from(trials.get()) / 2.0;
+        let mut editor = editor.borrow_mut();
+        editor
+            .apply_by(&by(BOB), Place::MAIN, marker(at))
+            .map(|_| ())
+    });
+    assert!(ready.is_ok(), "{:?}", ready.err());
+    assert_eq!(trials.get(), 2);
+    let done = editor.borrow_mut().publish(ready.unwrap(), &by(ANN));
+    assert_eq!(done.err(), Some(Outdated));
+    assert!(
+        editor
+            .borrow()
+            .confirmed_document()
+            .clip(scene.title)
+            .is_some()
+    );
 }
 
 /// Та же команда на нынешней версии сделала бы другое: клип привязывают к родителю там, где тот стоит, а родителя тем

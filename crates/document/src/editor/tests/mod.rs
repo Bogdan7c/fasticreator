@@ -27,6 +27,8 @@ mod dice;
 mod formats;
 mod heavy;
 mod history;
+mod labels;
+mod leans;
 mod look_numbers;
 mod looks;
 mod merging;

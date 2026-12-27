@@ -13,7 +13,7 @@ use crate::{
 use std::collections::BTreeSet;
 
 /// Правка над снимком, номера которой уже закреплены.
-fn edited(base: &Project, place: Place, command: EditorCommand) -> Option<Project> {
+pub(super) fn edited(base: &Project, place: Place, command: EditorCommand) -> Option<Project> {
     let prepared = Prepared::on(base, place, command, Basis::AsShown(&Knowledge::default()));
     Some(prepared.ok()?.confirm().unwrap().document)
 }

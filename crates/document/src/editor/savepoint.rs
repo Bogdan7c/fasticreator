@@ -150,6 +150,15 @@ impl SavePoint {
         }
     }
 
+    /// Метки записи идут дальше, чем у прежнего проекта: иначе запоздавший ответ его записи подтвердил бы запись этого.
+    #[must_use]
+    pub(crate) fn numbered_after(self, previous: &Self) -> Self {
+        Self {
+            next_ticket: previous.next_ticket,
+            ..self
+        }
+    }
+
     pub const fn identity(&self) -> Option<ProjectIdentity> {
         self.identity
     }
@@ -188,9 +197,9 @@ impl SavePoint {
         self.pending = Some(PendingWrite {
             // Метка этой записи.
             ticket,
-            // Снимок, который станет эталоном после успеха.
             // Пишут снимок позже, и счёт к тому времени мог уйти дальше: в файле окажется не меньше этого.
             numbers: snapshot.free_number(),
+            // Снимок, который станет эталоном после успеха.
             snapshot: Arc::clone(&snapshot),
             identity,
         });

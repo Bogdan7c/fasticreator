@@ -262,8 +262,8 @@ impl EditorController {
         }
     }
 
-    /// Делает подготовленную правку новой версией документа; `claims` — см. [`Self::issue`]. Пустая ни версии, ни записи истории не оставляет: иначе
-    /// превью и история обманывались бы.
+    /// Делает подготовленную правку новой версией документа; `claims` — см. [`Self::issue`]. Пустая ни версии, ни записи
+    /// истории не оставляет: иначе превью и история обманывались бы.
     fn confirm(
         &mut self,
         signature: &Signature,
@@ -362,12 +362,13 @@ impl EditorController {
         };
         let identity = known.or_else(|| self.fresh_identity().map(ProjectIdentity::new));
         // Контрольная точка относится к новому документу: файл либо есть, либо его нет.
-        self.savepoint = match origin {
+        let savepoint = match origin {
             // Новый проект ещё не записывали: файла нет.
             DocumentOrigin::New => SavePoint::new(&document),
             // Прочитанный файл: время его записи приходит от файла.
             DocumentOrigin::File { written_at, .. } => SavePoint::from_file(&document, written_at),
         };
+        self.savepoint = savepoint.numbered_after(&self.savepoint);
         self.savepoint.set_identity(identity);
         // Номера материалов в другом проекте свои: прежние ответы к нему не относятся.
         self.knowledge = self.knowledge.for_another_project();

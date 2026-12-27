@@ -82,14 +82,11 @@ impl EditorController {
             return Err(Outdated);
         }
         let PreparedStep {
-            reversal,
-            document,
-            claims,
-            ..
+            reversal, document, ..
         } = step;
         self.finish_typing_by(signature.author);
         let before = self.confirmed.clone();
-        self.issue(signature, document, claims);
+        self.issue(signature, document, None);
         let after = self.confirmed.clone();
         let snapshots = [before.clone(), after.clone()];
         self.history.turn(&reversal, snapshots, self.revision);
