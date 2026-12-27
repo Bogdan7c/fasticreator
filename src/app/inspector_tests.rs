@@ -1,5 +1,6 @@
 //! Сквозные проверки contextual inspector через настоящий headless egui-кадр.
 
+use crate::test_support::DirectEdits;
 use egui::{Color32, Context, Event, Key, Modifiers, Pos2, Shape, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 

@@ -100,10 +100,8 @@ impl WorldPiece {
                 } else {
                     -SOURCE_HEIGHT
                 };
-                let style = ClipStyle {
-                    pos_y: height * place,
-                    ..ClipStyle::default()
-                };
+                let mut style = ClipStyle::default();
+                style.pos_y = height * place;
                 return ClipSpec::matter(matter, frame, range).with_style(style);
             }
             Self::Force(force) => return ClipSpec::force(force, range),
@@ -177,6 +175,7 @@ mod tests {
         settings::ProjectSettings,
         time::Time,
     };
+    use crate::test_support::DirectEdits;
 
     /// Каждая плитка встаёт на дорожку уже рабочей: силы толкают, земля и стена мешают.
     #[test]

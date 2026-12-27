@@ -678,6 +678,7 @@ fn preview_rect(
 mod tests {
     // Импортируем всё из родительского модуля приёма.
     use super::*;
+    use crate::test_support::DirectEdits;
     // Импортируем тип дорожки: сценарии различают видео и звук.
     use crate::model::media::MediaKind;
     // Импортируем настройки проекта: документ теста собирается честно.

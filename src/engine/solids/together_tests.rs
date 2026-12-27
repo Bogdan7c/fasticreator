@@ -3,6 +3,7 @@ use super::{
     matter_tests::seen,
     tests::{Stage, choice, look_of, near, range, seconds},
 };
+use crate::test_support::DirectEdits;
 use crate::{
     engine::plan::{PlaybackPlan, track::PlaybackClip},
     model::{

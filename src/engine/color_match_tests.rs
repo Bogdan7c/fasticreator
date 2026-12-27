@@ -1,6 +1,7 @@
 //! Подгонка от измерения до картинки: найденные ручки обязаны сделать кадр похожим на образец.
 use super::FrameLook;
 use crate::engine::shelves::Shelves;
+use crate::test_support::DirectEdits;
 use crate::{
     editor::color_match::matched_knobs,
     engine::{TimelineBuilder, plan::PlaybackPlan, to_media_time},

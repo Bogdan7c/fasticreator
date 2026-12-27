@@ -8,6 +8,7 @@ use crate::model::{
     shape::{Shape, ShapeKind},
     simulation::{ForceNumber, ForcePush, ParticleKnob, ParticlePreset},
 };
+use crate::test_support::DirectEdits;
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::{Pixels, gpu, read_pixels},

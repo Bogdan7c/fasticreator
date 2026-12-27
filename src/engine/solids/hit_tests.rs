@@ -1,5 +1,6 @@
 //! Что бывает после удара: искры, звук и ключи вместо расчёта.
 use super::{Stock, tests::*};
+use crate::test_support::DirectEdits;
 use crate::{
     engine::{
         automation::SoundAutomation,

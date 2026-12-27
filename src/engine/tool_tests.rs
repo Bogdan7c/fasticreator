@@ -3,6 +3,7 @@ use super::{
     particles::{assert_same, difference, sharp},
     *,
 };
+use crate::test_support::DirectEdits;
 use crate::{
     model::{
         creative::EffectKind,

@@ -1,4 +1,5 @@
 //! Титры в живом окне: шрифт, стиль, выделенные буквы и анимация доходят до документа.
+use crate::test_support::DirectEdits;
 use crate::{
     app::EditorApp,
     config::AppConfig,
@@ -414,11 +415,9 @@ fn a_left_aligned_title_grows_to_the_right() {
         let area = area_on_frame(window.state().document(), &[clip], Time::ZERO).unwrap();
         area.center.x + area.size.x * across
     };
-    let turned = ClipStyle {
-        rotation: 30.0,
-        pos_x: -200.0,
-        ..ClipStyle::default()
-    };
+    let mut turned = ClipStyle::default();
+    turned.rotation = 30.0;
+    turned.pos_x = -200.0;
     let style = EditorCommand::SetClipStyle {
         clip,
         style: turned,
@@ -428,19 +427,10 @@ fn a_left_aligned_title_grows_to_the_right() {
     press(&mut window, Role::Button, "Left");
     let after = (side(&window, -0.5), side(&window, 0.5));
     assert!((before.0 - after.0).abs() < 0.5 && (before.1 - after.1).abs() < 0.5);
-    let still = EditorCommand::SetClipStyle {
-        clip,
-        style: ClipStyle {
-            rotation: 0.0,
-            ..window
-                .state()
-                .document()
-                .clip(clip)
-                .unwrap()
-                .style()
-                .clone()
-        },
-    };
+    let document = window.state().document();
+    let mut style = document.clip(clip).unwrap().style().clone();
+    style.rotation = 0.0;
+    let still = EditorCommand::SetClipStyle { clip, style };
     window.state_mut().apply_command(still);
     let before = (side(&window, -0.5), side(&window, 0.5));
     let longer = TextEdit::Write("Anna Petrovskaya".to_owned());

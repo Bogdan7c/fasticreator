@@ -87,6 +87,7 @@ mod tests {
     use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed};
     use crate::model::speech_fixes::SpeechFixes;
     use crate::model::time::{Time, TimeRange};
+    use crate::test_support::DirectEdits;
     use crate::test_support::TempDir;
     use media_engine::test_support::{gpu, media, tiny_speech_model, tiny_timing_model};
     use std::{

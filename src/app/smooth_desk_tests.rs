@@ -1,5 +1,6 @@
 //! Плавные кадры в настоящем окне: выбрать, дождаться, поменять мнение.
 use super::super::editing_tests::Window;
+use crate::test_support::DirectEdits;
 use crate::{
     cache_making::{CacheEvent, CacheTask, Stop},
     editor::DocumentOrigin,

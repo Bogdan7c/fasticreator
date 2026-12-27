@@ -269,6 +269,7 @@ impl CanvasState {
 mod tests {
     use super::*;
     use crate::model::ids::IdAllocator;
+    use crate::test_support::DirectIds;
 
     #[test]
     fn crop_mode_and_pointer_capture_have_independent_lifecycles() {

@@ -7,6 +7,7 @@ use crate::model::{
     physics::{Physics, PhysicsKnob, PhysicsRole},
     project::{LinkPolicy, MaskEdit},
 };
+use crate::test_support::DirectEdits;
 
 /// Маска-прямоугольник клипа: место середины и стороны в точках кадра.
 fn cut(stage: &mut Stage, clip: ClipId, [x, y]: [f32; 2], sides: [f32; 2]) -> MaskId {

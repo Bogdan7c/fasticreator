@@ -14,6 +14,7 @@ use crate::model::{
     project::{ClipSpec, LinkPolicy},
     shape::{Shape, ShapeKind, ShapeKnob},
 };
+use crate::test_support::DirectEdits;
 use media_engine::test_support::Pixels;
 use property::KnobValue;
 

@@ -331,6 +331,7 @@ impl UiState {
 mod tests {
     // Импортируем счётчик идентификаторов документа.
     use crate::model::ids::IdAllocator;
+    use crate::test_support::DirectIds;
     // Импортируем всё из родительского модуля состояния.
     use super::*;
     // Проверяем выделение и снятие выделения клипа.

@@ -11,6 +11,7 @@ use crate::model::settings::{AudioSettings, FrameRate, FrameSize, PreviewQuality
 use crate::model::text::{TextAlignment, TextColor, TextEdit, TextStyle, whole_style};
 use crate::model::time::TimeRange;
 use crate::state::selection::ClipSelection;
+use crate::test_support::DirectEdits;
 use crate::test_support::tuned;
 
 #[derive(Default)]

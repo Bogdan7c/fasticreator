@@ -8,6 +8,7 @@ use crate::model::{
     project::{ClipSpec, Project, Speed, TrackKind},
     time::{Time, TimeRange},
 };
+use crate::test_support::DirectEdits;
 use crate::workspace::{OccupiedChoice, OccupiedSettings};
 use egui::{Context, Rect, Vec2};
 

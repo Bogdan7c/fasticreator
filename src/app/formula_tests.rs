@@ -10,6 +10,7 @@ use crate::model::{
     lead::{Lead, LeadFormula},
     project::Clip,
 };
+use crate::test_support::DirectEdits;
 use egui::{Event, Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 

@@ -9,6 +9,7 @@ use crate::model::media::MediaKind;
 use crate::model::project::{ClipSpec, NewTrackPlace, Project, Speed, TrackKind};
 use crate::model::settings::ProjectSettings;
 use crate::model::time::{Time, TimeRange};
+use crate::test_support::DirectEdits;
 use egui::{Context, Pos2, Rect, Vec2};
 
 /// Три клипа встык по две секунды, у каждого свой связанный звук.

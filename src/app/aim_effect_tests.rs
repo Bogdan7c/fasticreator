@@ -7,6 +7,7 @@ use super::{
     },
     *,
 };
+use crate::test_support::DirectEdits;
 use crate::{
     library::LibraryTab,
     model::{
@@ -140,7 +141,7 @@ fn on_a_zoomed_clip_the_oval_still_sits_on_the_face() {
     let clip = window.video(0);
     let document = window.harness.state().document();
     let mut style = document.clip(clip).unwrap().style().clone();
-    (style.scale, style.scale_y) = (200.0, 200.0);
+    style.set_scale_axes(200.0, 200.0);
     (style.pos_x, style.pos_y, style.rotation) = (-500.0, 40.0, 0.0);
     let command = EditorCommand::SetClipStyle { clip, style };
     window
@@ -191,7 +192,8 @@ fn the_clip_under_the_hand_gets_the_effect() {
         (below, over)
     };
     let mut style = document.clip(first).unwrap().style().clone();
-    (style.scale, style.scale_y, style.pos_x) = (20.0, 20.0, 700.0);
+    style.set_scale_axes(20.0, 20.0);
+    style.pos_x = 700.0;
     let command = EditorCommand::SetClipStyle { clip: first, style };
     window
         .app()

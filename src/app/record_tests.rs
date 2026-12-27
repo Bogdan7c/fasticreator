@@ -12,6 +12,7 @@ use crate::model::{
     project::Clip,
     sound_mix::Volume,
 };
+use crate::test_support::DirectEdits;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 

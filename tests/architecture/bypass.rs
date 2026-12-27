@@ -3,8 +3,8 @@
 //! Что считается записью, берётся из кода самого владельца: это все его методы `&mut self`. Новый метод
 //! попадает под правило сам, без правки перечня; руками названы только те, что ничего не меняют.
 //! Ловится вызов по имени получателя; переименованная в локальную переменную ссылка ускользнёт. Настоящая
-//! граница — крейт `document` без изменяемого доступа наружу (CORE-02); до неё эта проверка не даёт обходам
-//! множиться.
+//! граница — видимость в крейте `document`: чего он не отдал, того снаружи не позвать. Эта проверка не даёт
+//! множиться обходам через то, что программе пока отдано.
 
 use super::{Problem, lexer::Tree, ratchet::Finding, source::SourceFile};
 use std::collections::BTreeSet;
@@ -28,10 +28,13 @@ enum Writes {
     Named(&'static [&'static str]),
 }
 
+/// Владелец документа.
+const EDITOR: &str = "crates/document/src/editor/";
+
 const GUARDED: &[Guarded] = &[
     Guarded {
         receivers: &["controller", "controller_mut"],
-        owner: "src/editor/",
+        owner: EDITOR,
         writes: Writes::Mutators {
             type_name: "EditorController",
             harmless: &[],
@@ -56,7 +59,7 @@ const GUARDED: &[Guarded] = &[
     // Плеер вывешивает тела на доску документа в обход команд.
     Guarded {
         receivers: &["body_board"],
-        owner: "src/model/",
+        owner: "crates/document/src/model/",
         writes: Writes::Named(&["show"]),
     },
     Guarded {
@@ -94,22 +97,18 @@ struct Watch {
     methods: BTreeSet<String>,
 }
 
-pub fn check(program: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut Vec<Problem>) {
+pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>, problems: &mut Vec<Problem>) {
     let watches: Vec<Watch> = GUARDED
         .iter()
-        .map(|guarded| Watch::read(guarded, program, problems))
+        .map(|guarded| Watch::read(guarded, code, problems))
         .collect();
-    for file in program {
+    for file in code {
         scan(&watches, &file.path, &file.trees, findings);
     }
 }
 
 impl Watch {
-    fn read(
-        guarded: &'static Guarded,
-        program: &[SourceFile],
-        problems: &mut Vec<Problem>,
-    ) -> Self {
+    fn read(guarded: &'static Guarded, code: &[SourceFile], problems: &mut Vec<Problem>) -> Self {
         let methods = match &guarded.writes {
             Writes::Named(names) => names.iter().map(|name| (*name).to_owned()).collect(),
             Writes::Mutators {
@@ -117,7 +116,7 @@ impl Watch {
                 harmless,
             } => {
                 let mut methods = BTreeSet::new();
-                for file in program
+                for file in code
                     .iter()
                     .filter(|file| file.path.starts_with(guarded.owner))
                 {
@@ -222,7 +221,7 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
             });
         };
         if name == APPLY_TO
-            && !file.starts_with("src/editor/")
+            && !file.starts_with(EDITOR)
             && trees
                 .get(at + 1)
                 .is_some_and(|next| next.group('(').is_some())

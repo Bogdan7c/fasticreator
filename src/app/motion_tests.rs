@@ -3,6 +3,7 @@ use super::{
     creative_tests::cut_video_app,
     editing_tests::{Window, seconds},
 };
+use crate::test_support::DirectEdits;
 use crate::{
     editor::{DocumentOrigin, EditorAction, EditorCommand},
     model::{

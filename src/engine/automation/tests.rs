@@ -10,6 +10,7 @@ use crate::model::settings::ProjectSettings;
 use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::Volume;
 use crate::model::time::{Time, TimeRange};
+use crate::test_support::DirectEdits;
 use media_engine::analysis::LoudnessProfile;
 use media_engine::audio::AudioMixer;
 use media_engine::test_support::media;

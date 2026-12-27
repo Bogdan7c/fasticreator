@@ -4,10 +4,9 @@
 use crate::{
     model::text::{TextTemplate, ready_templates},
     personal_file::{KeepError, PersonalFile},
-    project_file::{
-        motions::{MotionKindFile, style_motions_file, style_motions_of},
-        schema::TextStyleFile,
-        text::{TextDesignFile, basic_file, design_file, style_of},
+    project_file::pieces::{
+        MotionKindFile, TextDesignFile, TextStyleFile, basic_file, design_file, style_motions_file,
+        style_motions_of, style_of,
     },
 };
 use serde::{Deserialize, Serialize};

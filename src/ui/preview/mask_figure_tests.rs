@@ -5,6 +5,7 @@ use crate::model::{
     mask::{Contour, MaskAnchor, MaskSettings, MaskValues},
     settings::FrameSize,
 };
+use crate::test_support::DirectIds;
 
 /// Кадр 1920×1080, показанный вдвое мельче.
 fn viewport() -> ViewportTransform {
@@ -37,11 +38,9 @@ fn look(shape: MaskShape) -> MaskLook {
 
 /// Клип повёрнут и растянут неровно: самый трудный случай для ручек.
 fn plane() -> MaskPlane {
-    let mut clip = ClipStyle {
-        pos_y: 60.0,
-        rotation: -20.0,
-        ..ClipStyle::default()
-    };
+    let mut clip = ClipStyle::default();
+    clip.pos_y = 60.0;
+    clip.rotation = -20.0;
     clip.set_uniform_scale(false);
     clip.set_scale_axes(80.0, 120.0);
     MaskPlane::new(MaskAnchor::Clip, &clip)

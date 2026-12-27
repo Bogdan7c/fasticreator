@@ -6,6 +6,7 @@
 use super::*;
 use crate::media::{MockMediaProvider, MockScenario};
 use crate::model::ids::MediaId;
+use crate::test_support::DirectEdits;
 use crate::widgets::timeline_icons::TimelineIconKind;
 // Импортируем помощники кадровых тестов: путь кадра тот же, что у настоящего окна.
 use super::tests::{pointer_events, raw_input, run_frame, run_frame_output, toolbar_button_center};

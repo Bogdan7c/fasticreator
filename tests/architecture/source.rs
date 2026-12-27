@@ -1,4 +1,5 @@
-//! Рабочий код программы: дерево модулей от `src/main.rs`, из которого вырезано всё, что живёт только в тестах.
+//! Рабочий код программы и документа: дерево модулей от корня крейта, из которого вырезано всё, что живёт
+//! только в тестах, в том числе за признаком `test-support`.
 //! Правила направлений и обходов смотрят на это дерево, а не на файлы на диске: файл без `mod` не часть программы.
 
 use super::lexer::{Tree, lex};
@@ -8,22 +9,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Один файл программы.
+/// Один файл крейта.
+#[derive(Clone)]
 pub struct SourceFile {
     /// Путь от корня репозитория через `/`: так он записан и в списке исключений.
     pub path: String,
-    /// Путь модуля от корня крейта; у `main.rs` он пустой.
+    /// Путь модуля от корня крейта; у `main.rs` и `lib.rs` он пустой.
     pub module: Vec<String>,
     /// Лексемы без `#[cfg(test)]` и `#[test]`.
     pub trees: Vec<Tree>,
 }
 
+/// Признак крейта, за которым лежат средства тестов: в обычную сборку они не входят.
+const TEST_SUPPORT: &str = "test-support";
+
 /// Читает программу начиная с `src/main.rs`.
 pub fn load_program(root: &Path) -> Result<Vec<SourceFile>> {
+    load_crate(root, "src", "main.rs")
+}
+
+/// Читает крейт документа.
+pub fn load_document(root: &Path) -> Result<Vec<SourceFile>> {
+    load_crate(root, "crates/document/src", "lib.rs")
+}
+
+fn load_crate(root: &Path, folder: &str, entry: &str) -> Result<Vec<SourceFile>> {
     let mut files = Vec::new();
-    let main = root.join("src/main.rs");
-    let folder = root.join("src");
-    load_file(root, &main, Vec::new(), &folder, &mut files)?;
+    let folder = root.join(folder);
+    load_file(root, &folder.join(entry), Vec::new(), &folder, &mut files)?;
     Ok(files)
 }
 
@@ -166,10 +179,13 @@ fn is_test_attribute(content: &[Tree]) -> bool {
     }
 }
 
-/// `test`, `all(.., test, ..)` и `any(..)`, где тестовые все варианты.
+/// `test`, `feature = "test-support"`, `all(.., test, ..)` и `any(..)`, где тестовые все варианты.
 fn is_test_only(condition: &[Tree]) -> bool {
     match condition {
         [name] => name.is_ident("test"),
+        [name, equals, Tree::Text { value }] => {
+            name.is_ident("feature") && equals.is_punct("=") && value == TEST_SUPPORT
+        }
         [combinator, arguments] => {
             let Some(arguments) = arguments.group('(') else {
                 return false;

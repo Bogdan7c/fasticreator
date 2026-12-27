@@ -9,14 +9,23 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-impl SoundSpectrum for SoundBands {
+/// Звук, который движок разложил по частотам, глазами документа.
+#[derive(Debug)]
+struct HeardBands(Arc<SoundBands>);
+
+impl SoundSpectrum for HeardBands {
     fn steps_per_second(&self) -> u32 {
-        Self::STEPS_PER_SECOND
+        SoundBands::STEPS_PER_SECOND
     }
 
     fn power_between(&self, low: f32, high: f32) -> Vec<f32> {
-        Self::power_between(self, low, high)
+        self.0.power_between(low, high)
     }
+}
+
+/// Прослушанный движком файл в том виде, в каком его держит документ.
+pub(crate) fn spectrum_of(bands: Arc<SoundBands>) -> Arc<dyn SoundSpectrum> {
+    Arc::new(HeardBands(bands))
 }
 
 /// Слушает всё, под что в проекте что-то движется. Нужен помощникам: они открывают проект сами и
@@ -33,7 +42,7 @@ pub(crate) fn hear_for_motions(
             .and_then(|source| source.asset_path());
         let bands = path.map(|path| hear_bands(Path::new(path), cancel));
         let sound = match bands {
-            Some(Ok(bands)) => Some(Arc::new(bands) as Arc<dyn SoundSpectrum>),
+            Some(Ok(bands)) => Some(spectrum_of(Arc::new(bands))),
             Some(Err(EngineError::Cancelled)) => return Err(EngineError::Cancelled),
             Some(Err(error)) => {
                 eprintln!(
@@ -60,6 +69,7 @@ mod tests {
         project::{ClipSpec, MotionEdit, Speed, TrackKind},
         time::{Time, TimeRange},
     };
+    use crate::test_support::DirectEdits;
     use media_engine::test_support::media;
 
     fn seconds(value: f64) -> Time {

@@ -1,5 +1,6 @@
 //! График анимации в живом окне: ключи и усы под мышью доходят до документа.
 use super::editing_tests::{Window, seconds};
+use crate::test_support::DirectEdits;
 use crate::{
     editor::{DocumentOrigin, EditorAction, EditorCommand},
     model::{

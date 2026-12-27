@@ -1,6 +1,7 @@
 //! Склейка, на которой вырезано слово, не щёлкает, а простой разрез не слышен вовсе.
 use super::*;
 use crate::model::project::GapPolicy;
+use crate::test_support::DirectEdits;
 use media_engine::{audio::AudioMixer, test_support};
 
 /// Монтаж из одного ровного тона длиной четыре секунды.

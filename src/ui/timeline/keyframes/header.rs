@@ -309,6 +309,7 @@ mod tests {
     use crate::model::time::Time;
     use crate::state::UiState;
     use crate::state::key_desk::KeyframeSelection;
+    use crate::test_support::DirectEdits;
     use crate::test_support::fixture_project;
 
     fn seconds(value: f64) -> Time {

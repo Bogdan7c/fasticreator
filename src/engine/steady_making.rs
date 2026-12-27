@@ -21,18 +21,28 @@ use std::sync::Arc;
 /// Окно соседей при полной силе, в секундах.
 const WIDEST_WINDOW: f64 = 2.0;
 
-impl SteadyPath for Steadied {
+/// Готовый путь движка глазами документа.
+#[derive(Debug)]
+struct MadePath(Arc<Steadied>);
+
+impl SteadyPath for MadePath {
     fn place(&self, moment: Time, point: MaskVector) -> MaskVector {
-        from_engine(Self::place(self, to_media_time(moment), to_engine(point)))
+        let moved = self.0.place(to_media_time(moment), to_engine(point));
+        from_engine(moved)
     }
 
     fn origin(&self, moment: Time, point: MaskVector) -> MaskVector {
-        from_engine(Self::origin(self, to_media_time(moment), to_engine(point)))
+        let filmed = self.0.origin(to_media_time(moment), to_engine(point));
+        from_engine(filmed)
     }
 
     fn turn(&self, moment: Time) -> (f32, f32) {
-        let (growth, angle) = Self::turn(self, to_media_time(moment));
+        let (growth, angle) = self.0.turn(to_media_time(moment));
         (growth as f32, angle as f32)
+    }
+
+    fn address(&self) -> *const () {
+        Arc::as_ptr(&self.0).cast()
     }
 }
 
@@ -121,7 +131,7 @@ impl ReadyPaths {
     pub(crate) fn pictures(&self) -> SteadyPictures {
         let ready = self.0.iter();
         ready
-            .map(|(order, path)| (*order, SteadyPicture::new(path.clone())))
+            .map(|(order, path)| (*order, SteadyPicture::new(Arc::new(MadePath(path.clone())))))
             .collect()
     }
 }
@@ -250,5 +260,38 @@ pub(crate) mod fake {
         fn edges_arrived(&self, part: &EdgePart) {
             self.state().lacking.retain(|known| known != part);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ids::MediaId, time::TimeSpan};
+
+    /// Плеер спрашивает готовые пути каждый кадр. Те же пути обязаны быть равны прежним, иначе он собирал бы
+    /// монтаж заново без конца; а посчитанный заново путь обязан отличаться, даже если ведёт туда же.
+    #[test]
+    fn the_same_ready_paths_look_the_same_to_the_document() {
+        let order = SteadyOrder {
+            source: MediaId::from_value(1),
+            steadiness: Steadiness::default(),
+            span: TimeSpan::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap()),
+        };
+        let made = || Arc::new(Steadied::shifted([0.05, 0.0], 1.1, None));
+        let path = made();
+        let shown = |path: &Arc<Steadied>| {
+            let ready: ReadyPaths = [(order, path.clone())].into_iter().collect();
+            ready.pictures()
+        };
+        assert_eq!(shown(&path), shown(&path));
+        assert_ne!(shown(&path), shown(&made()));
+
+        // И ведёт путь туда, куда сказал движок.
+        let pictures = shown(&path);
+        let place = pictures.get(&order).unwrap().path();
+        let moved = place.place(Time::ZERO, MaskVector::new(0.0, 0.0));
+        let expected = path.place(to_media_time(Time::ZERO), [0.0; 2]);
+        assert_eq!([moved.x, moved.y], expected.map(|side| side as f32));
+        assert!(moved.x != 0.0);
     }
 }

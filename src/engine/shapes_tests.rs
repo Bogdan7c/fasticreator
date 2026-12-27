@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::DirectEdits;
 use crate::{
     engine::plan::PlaybackPlan,
     model::{
@@ -91,10 +92,8 @@ fn a_moving_scale_makes_the_picture_move_too() {
 #[test]
 fn a_keyed_height_reaches_the_engine_growing_from_the_pivot() {
     let (mut project, clip) = outlined();
-    let bottom = ClipStyle {
-        pivot: MaskVector::new(0.0, 135.0),
-        ..ClipStyle::default()
-    };
+    let mut bottom = ClipStyle::default();
+    bottom.pivot = MaskVector::new(0.0, 135.0);
     project.set_clip_style(clip, bottom).unwrap();
     let height = KeyframeParameter::Shape(ShapeKnob::Height.id());
     project

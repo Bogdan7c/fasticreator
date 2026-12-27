@@ -1,0 +1,393 @@
+//! Результат команды: ревизия документа и структурированное описание изменения.
+//!
+//! Описание изменения — не текст для пользователя, а данные: по нему слой интерфейса решает,
+//! что сделать с выделением, а будущая история правок поймёт, что менять при отмене.
+
+// Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
+use crate::model::drawing::DrawingUpdate;
+use crate::model::ids::{
+    ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, ObjectId, TableId, TrackId,
+    TransitionId,
+};
+// Импортируем край клипа: обрезка описывает, какой край сдвинулся.
+use crate::model::project::{ClipEdge, FoldedPicture, LostOnUnfold};
+
+// Версия документа: растёт только тогда, когда документ действительно изменился.
+// Ревизия нужна превью и статистике сохранения: по ней видно, актуален ли чужой расчёт.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DocumentRevision(u64);
+
+// Реализация чтения и роста ревизии.
+impl DocumentRevision {
+    // Ревизия свежего документа: до первой правки ничего не менялось.
+    pub const INITIAL: Self = Self(0);
+
+    // Отдаём числовое значение: по нему тесты видят, что ревизия выросла.
+    #[cfg(test)]
+    pub const fn value(self) -> u64 {
+        // Возвращаем сохранённое число ревизии.
+        self.0
+    }
+
+    // Следующая ревизия: документ изменился.
+    #[expect(
+        clippy::expect_used,
+        reason = "счётчик u64 правками не исчерпать, а молчать о повторе номера нельзя"
+    )]
+    pub(super) fn advanced(self) -> Self {
+        // Каждая ревизия уникальна: переполнение u64 на правках недостижимо, но молчать нельзя.
+        Self(
+            self.0
+                .checked_add(1)
+                .expect("счётчик ревизий документа исчерпан"),
+        )
+    }
+}
+
+// Структурированное описание того, что изменилось в документе.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DocumentChange {
+    // Документ не изменился: команда подтвердила уже действующее значение.
+    Unchanged,
+    // На дорожке появился клип.
+    ClipInserted {
+        // Дорожка, на которую встал клип.
+        track: TrackId,
+        // Идентификатор нового клипа.
+        clip: ClipId,
+    },
+    /// Клипы удалены: интерфейс убирает их из выделения.
+    ClipsDeleted {
+        clips: Vec<ClipId>,
+    },
+    /// Изменились края или положение нескольких клипов сразу.
+    ClipsRearranged,
+    /// Клипы пошли в другую сторону.
+    ClipsReversed,
+    /// Вставлен стоп-кадр: интерфейс выделяет его.
+    FrameFrozen {
+        clip: ClipId,
+    },
+    /// Клипы включены или выключены.
+    ClipsEnabledChanged,
+    ClipPinsChanged {
+        clip: ClipId,
+    },
+    ClipCopiesChanged {
+        clip: ClipId,
+    },
+    ClipParticlesChanged {
+        clip: ClipId,
+    },
+    ClipPhysicsChanged {
+        clip: ClipId,
+    },
+    ClipFadesChanged,
+    ClipMotionsChanged,
+    ClipVolumeChanged,
+    /// Субтитры из речи встали вместо прежних.
+    CaptionsPlaced,
+    /// С дорожки убрано то, что занимало место под другой клип.
+    SpotCleared,
+    /// Все субтитры из речи сменили вид.
+    CaptionsRestyled,
+    /// Исправлен текст речи.
+    SpeechFixed,
+    /// В файле отслежен новый предмет.
+    ObjectTracked {
+        object: ObjectId,
+    },
+    /// Изменился предмет или привязка к нему.
+    TrackingChanged,
+    TableAdded {
+        table: TableId,
+    },
+    TableChanged,
+    ChartAdded {
+        compound: CompoundId,
+    },
+    ChartChanged,
+    /// Набирают слова вокруг чисел диаграммы.
+    ChartWordsTyped,
+    /// Клипы переняли вид скопированного.
+    AttributesPasted,
+    // Клипы разрезаны: правые половины получили новые идентификаторы.
+    /// Клипы собраны в составной: интерфейс выделяет его.
+    CompoundFolded {
+        clips: Vec<ClipId>,
+        picture: FoldedPicture,
+    },
+    /// Составной клип разобран. `lost` — то, что было назначено ему самому и пропало.
+    CompoundBrokenApart {
+        clips: Vec<ClipId>,
+        lost: Vec<LostOnUnfold>,
+    },
+    /// Клипы собраны в группу: интерфейс выделяет её.
+    ClipsGrouped {
+        group: ClipId,
+    },
+    GroupReleased {
+        clips: Vec<ClipId>,
+    },
+    /// Сменился родитель клипа или то, что облегает плашка.
+    FamilyChanged,
+    CompoundDetached,
+    /// Шаблон встал в монтаж.
+    TemplatePlaced {
+        clips: Vec<ClipId>,
+    },
+    /// Графика приняла новое издание своего шаблона.
+    TemplateUpdated,
+    /// Графика помнит, в какой шаблон её сохранили.
+    TemplateMarked,
+    CompoundRenamed,
+    CompoundRemoved {
+        compound: CompoundId,
+    },
+    /// В библиотеке появилась графика из файла.
+    DrawingAdded {
+        compound: CompoundId,
+    },
+    /// Графика стала такой, как её файл.
+    DrawingUpdated {
+        compound: CompoundId,
+        update: DrawingUpdate,
+    },
+    DrawingFollowed,
+    /// Появление и уход графики поставили по-другому.
+    GraphicEndsChanged,
+    /// У графики появился, переименован или убран вид.
+    LooksChanged,
+    /// Поменялись форматы кадра или то, как в них стоят клипы.
+    FormatsChanged,
+    /// Появился новый формат кадра: его и показывают.
+    FormatAdded {
+        format: property::Id,
+    },
+    /// Появился новый вид графики: его и открывают.
+    LookAdded {
+        look: property::Id,
+    },
+    ClipsSplit {
+        rights: Vec<ClipId>,
+    },
+    // Вставлен модельный clipboard: UI выделяет именно свежие IDs, а не исходные клипы.
+    ClipsPasted {
+        clips: Vec<ClipId>,
+    },
+    // Клип переехал: сменились дорожка, время или и то и другое.
+    ClipMoved {
+        // Идентификатор переехавшего клипа.
+        clip: ClipId,
+        // Дорожка, на которой клип оказался.
+        to_track: TrackId,
+    },
+    // Край клипа обрезан.
+    ClipTrimmed {
+        // Идентификатор обрезанного клипа.
+        clip: ClipId,
+        // Какой край сдвинулся.
+        edge: ClipEdge,
+    },
+    // Изменилась скорость клипа.
+    ClipSpeedChanged {
+        // Идентификатор клипа.
+        clip: ClipId,
+    },
+    // Изменился внешний вид клипа.
+    ClipStyleChanged {
+        // Идентификатор клипа.
+        clip: ClipId,
+    },
+    // Изменилась keyframe-дорожка клипа: preview должен пересчитать snapshot по ревизии.
+    ClipKeyframesChanged {
+        clip: ClipId,
+    },
+    /// Набирают формулу ручки.
+    FormulaTyped {
+        clip: ClipId,
+    },
+    // Изменился собственный текст текстового клипа.
+    ClipTextChanged {
+        // Идентификатор клипа.
+        clip: ClipId,
+    },
+    // Изменился минимальный style текста, но content/range/transform не были затронуты.
+    ClipTextStyleChanged {
+        clip: ClipId,
+    },
+    /// Изменилась фигура: вид, цвет или размер.
+    ClipShapeChanged {
+        clip: ClipId,
+    },
+    /// Изменился список ручек, которые графика показывает снаружи.
+    OutsideListChanged {
+        compound: CompoundId,
+    },
+    // Изменился ordered stack effects/filters одного клипа.
+    ClipEffectsChanged {
+        clip: ClipId,
+    },
+    /// Эффект обновлён во всём проекте.
+    EffectUpdated,
+    /// Новая маска: интерфейс сразу открывает её для правки.
+    MaskAdded {
+        clip: ClipId,
+        mask: MaskId,
+    },
+    ClipMasksChanged {
+        clip: ClipId,
+    },
+    // На конкретной границе появился transition.
+    TransitionAdded {
+        transition: TransitionId,
+    },
+    // Изменилась длительность перехода.
+    TransitionChanged {
+        transition: TransitionId,
+    },
+    // Переход удалён явно или вследствие удаления одного boundary-клипа.
+    TransitionRemoved {
+        transition: TransitionId,
+    },
+    // Изменилось состояние дорожки.
+    TrackStateChanged {
+        // Идентификатор дорожки.
+        track: TrackId,
+    },
+    // В документе появилась новая дорожка.
+    TrackInserted {
+        // Идентификатор новой дорожки: интерфейс рисует её сразу.
+        track: TrackId,
+    },
+    // В документе появился медиаисточник.
+    MediaSourceAdded {
+        // Идентификатор нового источника: библиотека сразу адресует им карточку.
+        media: MediaId,
+    },
+    // Медиаисточник ушёл из документа.
+    MediaSourceRemoved {
+        // Идентификатор удалённого источника.
+        media: MediaId,
+        // Клипы, которые ушли вместе с ним: сегодня их не бывает, но описание честное.
+        clips: Vec<ClipId>,
+    },
+    // Путь конкретного source изменён, а его ID и клипы остались теми же.
+    MediaSourceRelinked {
+        // Источник, который теперь указывает на новый файл.
+        media: MediaId,
+    },
+    /// Файлам назначен профиль цвета.
+    SourceColorSet {
+        sources: Vec<MediaId>,
+    },
+    // Заменены настройки проекта.
+    SettingsChanged,
+    /// Проект взял размер и частоту кадров у первого видео монтажа.
+    ProjectMatchedToClip,
+    // На линейке появился маркер.
+    MarkerAdded {
+        // Идентификатор нового маркера.
+        marker: MarkerId,
+    },
+    // Маркер сдвинулся по линейке.
+    MarkerMoved {
+        // Идентификатор сдвинутого маркера.
+        marker: MarkerId,
+    },
+    // Маркер снят с линейки.
+    MarkerDeleted {
+        // Идентификатор удалённого маркера.
+        marker: MarkerId,
+    },
+    // У маркера появилась или сменилась подпись.
+    MarkerRenamed {
+        // Идентификатор маркера.
+        marker: MarkerId,
+    },
+    // Клипы связаны в одну группу.
+    ClipsLinked {
+        // Метка группы: интерфейс подсвечивает связанные клипы одним цветом.
+        group: LinkGroupId,
+    },
+    // Связь снята с клипов.
+    ClipsUnlinked {
+        // Клипы, у которых снята связь.
+        clips: Vec<ClipId>,
+    },
+    // Группа применилась целиком: части идут в порядке команд.
+    Group(Vec<DocumentChange>),
+}
+
+// Реализация чтения описания изменения.
+impl DocumentChange {
+    /// Набор текста: буквы одной правки складываются в одну запись истории.
+    pub(super) fn is_typing(&self) -> bool {
+        match self {
+            Self::ClipTextChanged { .. } | Self::ChartWordsTyped | Self::FormulaTyped { .. } => {
+                true
+            }
+            Self::Group(parts) => !parts.is_empty() && parts.iter().all(Self::is_typing),
+            _ => false,
+        }
+    }
+
+    // Проверяем, остался ли документ прежним.
+    pub fn is_unchanged(&self) -> bool {
+        // Сравниваем с единственным вариантом, который ничего не меняет.
+        matches!(self, Self::Unchanged)
+    }
+
+    // Собираем описание группы: пустые части отбрасываются, одна часть остаётся собой.
+    pub(super) fn group(changes: Vec<DocumentChange>) -> Self {
+        // Оставляем только части, которые действительно что-то изменили.
+        let mut meaningful = changes.into_iter().filter(|change| !change.is_unchanged());
+        // Разбираем оставшиеся части по их числу.
+        match (meaningful.next(), meaningful.next()) {
+            // Ни одна часть ничего не изменила: группа — no-op.
+            (None, _) => Self::Unchanged,
+            // Единственная настоящая правка описывается собой, без лишней обёртки.
+            (Some(only), None) => only,
+            // Несколько правок остаются группой в порядке команд.
+            (Some(first), Some(second)) => {
+                // Собираем список частей, сохраняя порядок применения.
+                let mut parts = vec![first, second];
+                // Добавляем оставшиеся части группы.
+                parts.extend(meaningful);
+                // Возвращаем описание группы.
+                Self::Group(parts)
+            }
+        }
+    }
+}
+
+// Результат применённой команды: что изменилось и на какой ревизии стоит документ.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandOutcome {
+    // Ревизия документа после команды.
+    revision: DocumentRevision,
+    // Описание изменения: интерфейс и будущая история правок читают его, а не догадываются.
+    change: DocumentChange,
+}
+
+// Реализация создания и чтения результата команды.
+impl CommandOutcome {
+    // Собираем результат внутри контроллера: снаружи его не подделать.
+    pub(super) const fn new(revision: DocumentRevision, change: DocumentChange) -> Self {
+        // Запоминаем ревизию и описание изменения.
+        Self { revision, change }
+    }
+
+    // Отдаём ревизию документа после команды: история правок читает её из результата (шаг 04).
+    #[allow(dead_code)]
+    pub const fn revision(&self) -> DocumentRevision {
+        // Возвращаем ревизию, на которой стоит документ.
+        self.revision
+    }
+
+    // Отдаём описание изменения.
+    pub const fn change(&self) -> &DocumentChange {
+        // Возвращаем описание без копирования.
+        &self.change
+    }
+}

@@ -369,6 +369,7 @@ pub struct SnappedShift {
 mod tests {
     // Импортируем всё из родительского модуля прилипания.
     use super::*;
+    use crate::test_support::DirectEdits;
     // Импортируем клип и описание клипа: документ теста собирается настоящими командами.
     use crate::model::media::MediaKind;
     use crate::model::project::{ClipSpec, TrackKind};

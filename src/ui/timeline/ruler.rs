@@ -609,6 +609,7 @@ fn draw_markers(
 mod tests {
     // Импортируем всё из родительского модуля линейки.
     use super::*;
+    use crate::test_support::DirectEdits;
     // Импортируем документ и его настройки для проверки попадания по маркеру.
     use crate::model::settings::ProjectSettings;
 

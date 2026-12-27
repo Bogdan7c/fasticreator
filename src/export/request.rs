@@ -226,6 +226,7 @@ pub(super) mod tests {
     use crate::model::fixtures::{Fixture, FixtureId};
     use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
     use crate::model::time::Time;
+    use crate::test_support::DirectEdits;
 
     pub(in crate::export) fn demo() -> Project {
         Fixture::load(FixtureId::Demo).into_project()

@@ -38,6 +38,7 @@ const PURE: &[&str] = &[
     "figures",
     "formula",
     "lettering",
+    "measure",
     "model-store",
     "projection",
     "property",

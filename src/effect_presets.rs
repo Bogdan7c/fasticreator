@@ -4,7 +4,7 @@
 //! остались, а чужие значения не потеряет.
 use crate::{
     personal_file::{KeepError, PersonalFile},
-    project_file::knobs::{KnobValuesFile, knob_values_file, knob_values_of},
+    project_file::pieces::{KnobValuesFile, knob_values_file, knob_values_of},
 };
 use effect_catalog::KnobValues;
 use property::Id;

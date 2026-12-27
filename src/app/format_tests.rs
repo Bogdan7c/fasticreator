@@ -22,10 +22,8 @@ fn window_with_title() -> (Window, ClipId) {
     // Высокое окно: все ручки видны без прокрутки.
     window.harness.set_size(egui::vec2(1360.0, 1900.0));
     let span = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
-    let style = ClipStyle {
-        pos_y: 400.0,
-        ..ClipStyle::default()
-    };
+    let mut style = ClipStyle::default();
+    style.pos_y = 400.0;
     let spec = ClipSpec::text("Name", "Anna", span).with_style(style);
     window
         .app()

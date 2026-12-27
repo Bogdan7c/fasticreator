@@ -995,6 +995,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "document"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "color 0.1.0",
+ "effect-catalog",
+ "figures",
+ "formula",
+ "lettering",
+ "measure",
+ "projection",
+ "property",
+ "serde",
+ "serde_json",
+ "sheets",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1241,9 +1260,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ashpd",
- "base64",
  "bytemuck",
  "color 0.1.0",
+ "document",
  "effect-catalog",
  "egui",
  "egui-winit",

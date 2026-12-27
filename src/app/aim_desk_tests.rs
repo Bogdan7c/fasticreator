@@ -7,6 +7,7 @@ use super::{
     },
     *,
 };
+use crate::test_support::DirectEdits;
 use crate::{
     library::{CreativeEntry, LibraryTab},
     model::{

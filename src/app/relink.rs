@@ -146,6 +146,7 @@ mod tests {
     use crate::model::project::{ClipSpec, Speed, TrackKind};
     use crate::model::settings::ProjectSettings;
     use crate::model::time::{Time, TimeRange};
+    use crate::test_support::DirectEdits;
 
     fn seconds(value: f64) -> Time {
         Time::try_from_secs_f64(value).unwrap()

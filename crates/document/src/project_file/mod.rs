@@ -1,0 +1,75 @@
+//! Файл проекта: версионированное описание документа, его чтение и запись.
+//!
+//! Границы слоя:
+//! - формат файла — это контракт (`schema`), а не устройство модели: модель не знает о serde;
+//! - кодирование и разбор — чистые преобразования (`write`, `read`) без обращения к диску;
+//! - на диск файл попадает только через исполнителя записи (`atomic`), который умеет
+//!   безопасно заменить прежний файл;
+//! - состояние интерфейса, история правок, активный жест, сессии медиасервиса и кэши
+//!   в файл не попадают: это не содержимое документа.
+//!
+//! Разбор проверяет файл целиком: имя формата, версию, значения, связи и занятые номера.
+//! Пока проверка не пройдена до конца, документ приложения не меняется.
+
+// Подмодуль атомарной записи: временный файл рядом с целевым и замена одним действием.
+mod atomic;
+mod belonging;
+mod charts;
+mod compounds;
+// Подмодуль причин отказа чтения и записи.
+/// Таблицы цвета.
+mod effects;
+mod error;
+mod formats;
+mod formulas;
+mod keyframes;
+/// Значения ручек эффектов.
+pub(crate) mod knobs;
+mod leads;
+mod luts;
+/// Маски клипов и эффектов.
+mod masks;
+pub(crate) mod motions;
+mod numbers;
+mod outside;
+mod particles;
+// Подмодуль разбора файла в документ.
+mod read;
+// Подмодуль схемы файла: имена полей и версия формата.
+pub(crate) mod schema;
+mod seen_cells;
+// Подмодуль тестов файла проекта: собирается только для cargo test.
+#[cfg(test)]
+mod tests;
+// Подмодуль кодирования документа в байты файла.
+mod detail;
+mod drawings;
+mod speed;
+mod steadiness;
+mod tables;
+pub(crate) mod text;
+mod tracking;
+mod write;
+
+// Отдаём наружу исполнителя записи и сохранение документа.
+pub use atomic::{AtomicProjectWriter, ProjectWriter, save_document};
+// Отдаём наружу причины отказа при работе с файлом.
+pub use error::{LoadError, WriteError};
+// Отдаём наружу чтение проекта с диска.
+pub use read::{load_document, unresolved_sources};
+// Отдаём наружу имя файла по умолчанию и расширение файла проекта.
+pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
+// Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.
+pub use {numbers::Renumbering, read::decode, read::decode_renumbered, write::encode};
+
+/// Куски формата для личных полок: кривая, стиль титра и ручки эффекта лежат там теми же записями, что и
+/// в проекте.
+pub mod pieces {
+    pub use super::{
+        keyframes::{EasingFile, easing_file, easing_of},
+        knobs::{KnobValuesFile, knob_values_file, knob_values_of},
+        motions::{MotionKindFile, style_motions_file, style_motions_of},
+        schema::TextStyleFile,
+        text::{TextDesignFile, basic_file, design_file, style_of},
+    };
+}

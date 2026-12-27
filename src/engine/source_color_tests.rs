@@ -1,6 +1,7 @@
 //! Профиль цвета файла доходит до движка, в том числе внутрь составного клипа.
 use super::*;
 use crate::model::source_color::SourceColor;
+use crate::test_support::DirectEdits;
 use color::Profile;
 
 fn set_profile(montage: &mut Montage, profile: Profile) {

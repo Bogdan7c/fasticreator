@@ -1,5 +1,6 @@
 //! Своё значение копии от документа до готового кадра. Файлов здесь нет, поэтому всё идёт и на
 //! программном Vulkan.
+use crate::test_support::DirectEdits;
 use crate::{
     engine::{
         automation::SoundAutomation,
@@ -10,7 +11,7 @@ use crate::{
         untouched_area, visible_area,
     },
     model::{
-        clip_style::{ClipStyle, CropInsets},
+        clip_style::CropInsets,
         ids::{ClipId, CompoundId},
         keyframe::{KeyframeParameter, StyleParameter},
         mask::{MaskOwner, MaskParameter, MaskShape, MaskTemplate, MaskVector},
@@ -390,12 +391,8 @@ fn a_copy_shows_its_own_picture_in_the_same_place() {
         .unwrap();
     let card = project.add_clip(track, whole).unwrap();
     // Карточка стоит в углу, повёрнута, а от фото оставлен левый кусок.
-    let mut style = ClipStyle {
-        pos_x: 300.0,
-        pos_y: -120.0,
-        rotation: 20.0,
-        ..project.clip(card).unwrap().style().clone()
-    };
+    let mut style = project.clip(card).unwrap().style().clone();
+    (style.pos_x, style.pos_y, style.rotation) = (300.0, -120.0, 20.0);
     StyleParameter::Scale.write(&mut style, 50.0);
     style.set_crop(CropInsets::new(0.1, 0.6, 0.2, 0.0));
     project.set_clip_style(card, style).unwrap();

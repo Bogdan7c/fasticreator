@@ -136,6 +136,7 @@ pub(crate) fn free_space_after(
 mod tests {
     // Импортируем всё из родительского модуля видимой части.
     use super::*;
+    use crate::test_support::DirectEdits;
     // Импортируем конфиг панели: из него берётся постоянная геометрия.
     use crate::config::AppConfig;
     // Импортируем точку и вектор: ими задаётся панель теста.

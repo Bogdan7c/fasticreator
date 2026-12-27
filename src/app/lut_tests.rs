@@ -12,6 +12,7 @@ use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed}
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::{decode, encode};
+use crate::test_support::DirectEdits;
 use crate::test_support::{TempDir, knob};
 use color::{LutInput, Profile};
 use egui::{Key, Modifiers, accesskit::Role};

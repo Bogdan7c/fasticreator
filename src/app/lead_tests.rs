@@ -11,6 +11,7 @@ use crate::model::{
     project::{Clip, ClipSpec, MediaPlace, NewTrackPlace, Speed},
     time::{Time, TimeRange},
 };
+use crate::test_support::DirectEdits;
 use egui::{Key, Modifiers, PointerButton, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 
