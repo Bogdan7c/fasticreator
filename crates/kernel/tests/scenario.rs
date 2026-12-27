@@ -131,7 +131,7 @@ fn a_break_while_publishing_leaves_a_clear_outcome() {
         panic!("такой операции ещё не было");
     };
     session.lock().hub.disconnect(painter, at(1));
-    session.publish(prepared, at(1)).unwrap();
+    session.publish(*prepared, at(1)).unwrap();
     let mut inside = session.lock();
     let again = arrival("painter", guest("painter"));
     let id = inside.hub.session().clone();

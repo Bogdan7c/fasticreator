@@ -42,7 +42,8 @@ impl Behind {
     fn finish_chores(&mut self) {
         while let Some(chore) = self.enter(|editor| editor.next_chore()) {
             let done = chore.work();
-            self.enter(|editor| editor.accept(done));
+            let leftovers = self.enter(|editor| editor.accept(done));
+            drop(leftovers);
         }
     }
 
@@ -194,7 +195,7 @@ fn late_chores_change_nothing() {
             }
             while !held.is_empty() && dice.roll(2) == 0 {
                 let done = held.remove(dice.roll(held.len()));
-                lazy.accept(done);
+                drop(lazy.accept(done));
                 late += 1;
             }
             assert_eq!(
@@ -206,7 +207,7 @@ fn late_chores_change_nothing() {
             assert_eq!(lazy.history_size().bytes, lazy.recounted_bytes(), "{told}");
         }
         while let Some(chore) = lazy.next_chore() {
-            lazy.accept(chore.work());
+            drop(lazy.accept(chore.work()));
         }
         for editor in [&mut prompt, &mut lazy] {
             assert_eq!(editor.history_size().bytes, editor.recounted_bytes());
@@ -355,4 +356,41 @@ fn a_step_names_the_operation_it_reverses() {
         assert_eq!(step.operation().unwrap().as_str(), reversed);
         editor.publish_step(step, &named(own)).unwrap();
     }
+}
+
+/// Файл пишут, пока другой правит дальше. Внутрь входят на миг, а сохранено ли всё, выясняют снаружи: ответ тот же, что у
+/// окна, и до сверки за него не выдают догадку.
+#[test]
+fn what_is_in_the_file_is_found_outside() {
+    use crate::editor::{SaveState, SaveTarget};
+    use std::time::SystemTime;
+    let Table { scene, editor } = table();
+    let mut table = Behind(editor);
+    let write = |table: &mut Behind| {
+        table.enter(|editor| editor.begin_save_naming(SaveTarget::OwnFile, None).unwrap())
+    };
+    let first = write(&mut table);
+    table.send(BOB, &faded(scene.title, 40.0));
+    let done = |table: &mut Behind, ticket| {
+        assert!(table.enter(|editor| editor.accept_save(ticket, SystemTime::UNIX_EPOCH)));
+    };
+    done(&mut table, first.ticket);
+    assert_eq!(table.0.has_unsaved(), None, "ещё не сверяли");
+    table.finish_chores();
+    assert_eq!(table.0.has_unsaved(), Some(true));
+    assert_eq!(**table.0.document_in_file().unwrap(), scene.document);
+
+    let second = write(&mut table);
+    done(&mut table, second.ticket);
+    table.finish_chores();
+    assert_eq!(table.0.has_unsaved(), Some(false));
+    // Увели и вернули: содержимое то же, а части его уже другие. Это тоже видно только сверкой.
+    table.send(ANN, &faded(scene.title, 10.0));
+    table.send(ANN, &faded(scene.title, 40.0));
+    assert_eq!(table.0.has_unsaved(), Some(false));
+    let third = write(&mut table);
+    table.send(ANN, &faded(scene.title, 10.0));
+    assert!(table.enter(|editor| editor.refuse_save(third.ticket)));
+    table.finish_chores();
+    assert_eq!(table.0.save_state(), SaveState::SaveFailed);
 }

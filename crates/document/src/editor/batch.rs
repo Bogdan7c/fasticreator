@@ -100,12 +100,13 @@ impl Batch {
         })
     }
 
-    pub(super) fn keep_commands(&mut self) {
+    /// Дальше пакет помнит свои команды: по ним его подпишут и спросят права. Собирает их тот, кому они нужны.
+    pub fn keep_commands(&mut self) {
         self.kept = Some(Vec::new());
     }
 
     /// Прошедшие команды по порядку, с настоящими номерами вместо ссылок на созданное.
-    pub(super) fn take_commands(&mut self) -> Vec<EditorCommand> {
+    pub fn take_commands(&mut self) -> Vec<EditorCommand> {
         self.kept.take().unwrap_or_default()
     }
 
@@ -142,7 +143,7 @@ impl Batch {
     }
 
     /// Чего не хватило прошедшим командам и той, что отказала.
-    pub(super) fn unanswered(&self) -> Option<CommandError> {
+    pub fn unanswered(&self) -> Option<CommandError> {
         unanswered(&self.knowledge)
     }
 

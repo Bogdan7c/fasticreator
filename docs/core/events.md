@@ -144,6 +144,12 @@
 | `clients.events_lost` | events | событие | client: count, lost: count, resume_after: count | — | — | Клиент не успевал читать |
 | `clients.leased` | telemetry | событие | client: count, resource: count, bytes: bytes | — | — | Клиенту выдан тяжёлый результат |
 | `clients.lease_ended` | telemetry | событие | resource: count, why: code | — | — | Он возвращён |
+| `commands.applied` | events | событие | client: count | revision | operation | Правка клиента вышла новой версией документа |
+| `commands.undone` | events | событие | client: count | revision | operation | Клиент отменил или вернул своё: это тоже новая версия |
+| `commands.crashed` | events | событие | — | — | — | Чужой код упал рядом с документом: подготовка правки, порт программы, расчёт службы |
+| `session.damaged` | events | событие | — | — | — | Само ядро упало под замком: править больше нельзя, читать и сохранять можно |
+| `project.opened` | events | событие | — | revision | — | Открыт другой проект; версия — его первая |
+| `project.saved` | events | событие | — | revision | — | Эта версия лежит в файле |
 | `commands.repeated` | events | событие | client: count | operation | — | Команда пришла второй раз и второй раз не выполнялась |
 | `jobs.changed` | telemetry | событие | state: code, event: count | job | operation, job | Состояние работы изменилось |
 | `jobs.over` | events | событие | state: code, event: count, ran_ms: count, memory: bytes | job | operation, job | Работа закончилась |

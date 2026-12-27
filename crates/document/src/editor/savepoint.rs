@@ -24,7 +24,6 @@ use std::time::SystemTime;
 // Импортируем документ проекта: эталон — это его снимок.
 use super::foreseen::{IsSaved, Saved};
 use crate::model::identity::ProjectIdentity;
-use crate::model::labour;
 use crate::model::project::Project;
 
 // Метка записи: связывает запрос на сохранение с его результатом.
@@ -121,6 +120,8 @@ pub struct SavePoint {
     written: bool,
     // Кэш сравнения: текущий документ отличается от эталона.
     dirty: bool,
+    /// Сверен ли документ с файлом. Нет — признак выше стоит на всякий случай, и сверка ждёт своей очереди.
+    is_compared: bool,
     // Время последней успешной записи: у открытого файла — время самого файла.
     saved_at: Option<SystemTime>,
     // Запись, которая идёт прямо сейчас.
@@ -151,6 +152,7 @@ impl SavePoint {
             written: false,
             // Правок ещё не было.
             dirty: false,
+            is_compared: true,
             // Времени сохранения нет: сохранять было нечего.
             saved_at: None,
             // Записи сейчас не идут.
@@ -176,6 +178,7 @@ impl SavePoint {
             written: true,
             // Прочитанный документ совпадает с файлом по определению.
             dirty: false,
+            is_compared: true,
             // Время записи берётся у файла: выдумывать его нельзя, а отсутствие допустимо.
             saved_at: written_at,
             // Записи сейчас не идут.
@@ -269,6 +272,15 @@ impl SavePoint {
         // Текущий документ: по нему пересчитывается признак несохранённых изменений.
         document: &Project,
     ) -> bool {
+        let is_own = self.accept_write(ticket, written_at);
+        if is_own {
+            self.refresh_knowing(document, None);
+        }
+        is_own
+    }
+
+    /// Файл записан. Что в нём теперь не то же, что в документе, ещё предстоит узнать.
+    fn accept_write(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
         // Время сохранения прежнее: человек сохранял раньше, а дописали сами.
         if let Some(counting) = self.take_count(ticket) {
             self.numbers = counting.reached.max(self.numbers);
@@ -290,8 +302,6 @@ impl SavePoint {
         self.saved_at = Some(written_at);
         // Прежний отказ больше не действует: запись удалась.
         self.failed = false;
-        // Пересчитываем признак: документ мог уйти вперёд, пока шла запись.
-        self.refresh(document);
         // Результат применён.
         true
     }
@@ -317,25 +327,34 @@ impl SavePoint {
         // Запоминаем, что файл не содержит текущий документ.
         self.failed = true;
         // Проверяем содержимое заново: во время записи документ мог измениться.
-        self.refresh(document);
+        self.refresh_knowing(document, None);
         // Результат применён.
         true
     }
 
     // Пересчитываем признак «есть несохранённые изменения» после перехода документа.
+    #[cfg(test)]
     pub(crate) fn refresh(&mut self, document: &Project) {
-        self.refresh_knowing(document, None);
+        let known = self.saved().compare(document);
+        self.refresh_knowing(document, Some(&known));
     }
 
-    /// То же, когда ответ, возможно, уже посчитан заранее.
+    /// То же, но сверять документы здесь не станут: это обход. Ответ приносят готовым, а нет его или он о другом файле —
+    /// документ пока считают несохранённым, и [`Self::waiting_to_compare`] попросит сверить.
     pub(super) fn refresh_knowing(&mut self, document: &Project, known: Option<&IsSaved>) {
         let known = known.and_then(|known| known.about(&self.baseline));
-        // Сравниваем содержимое: счётчики ревизий для этого не годятся.
-        let is_saved = known.unwrap_or_else(|| {
-            labour::note();
-            document == self.baseline.as_ref()
-        });
-        self.dirty = !is_saved;
+        let known = known.or_else(|| document.is_same(&self.baseline).then_some(true));
+        self.dirty = known != Some(true);
+        self.is_compared = known.is_some();
+    }
+
+    /// Файл, с которым документ ещё не сверяли.
+    pub(super) fn waiting_to_compare(&self) -> Option<Saved> {
+        (!self.is_compared).then(|| self.saved())
+    }
+
+    pub(crate) const fn is_compared(&self) -> bool {
+        self.is_compared
     }
 
     /// Отличается ли документ от записанного, что бы сейчас ни происходило с самим файлом.
@@ -384,9 +403,9 @@ impl SavePoint {
         self.counting.is_some()
     }
 
-    /// Лежит ли в файле ровно этот документ.
-    pub fn is_in_file(&self, document: &Project) -> bool {
-        self.written && document == self.baseline.as_ref()
+    /// Лежит ли в файле ровно нынешний документ.
+    pub(crate) const fn is_up_to_date(&self) -> bool {
+        self.written && !self.dirty
     }
 
     // Состояние сохранности для интерфейса: шапка показывает его словами.

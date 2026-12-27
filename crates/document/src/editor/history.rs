@@ -124,7 +124,7 @@ pub(super) struct EntryNumber(u64);
 
 /// Одна правка.
 #[derive(Debug)]
-struct Entry {
+pub(super) struct Entry {
     number: EntryNumber,
     signature: Signature,
     /// Как правка называет себя сама.
@@ -386,16 +386,15 @@ impl History {
         });
     }
 
-    fn drop_entry(&mut self, at: usize, memory: &mut Memory) {
+    fn drop_entry(&mut self, at: usize, memory: &mut Memory) -> Option<Entry> {
         if at == 0 {
-            if let Some(oldest) = self.entries.pop_front() {
-                self.weights.pop_front(memory, &oldest.pair().with);
-            }
-            return;
+            let oldest = self.entries.pop_front()?;
+            self.weights.pop_front(memory, &oldest.pair().with);
+            return Some(oldest);
         }
         let neighbours = neighbours(&self.entries, at);
         self.weights.remove(memory, at, &neighbours);
-        self.entries.remove(at);
+        self.entries.remove(at)
     }
 
     /// Правку `at` выпустили заново, и документы без неё и с нею теперь такие.
@@ -441,10 +440,9 @@ impl History {
     }
 
     /// Забывает запись. Её уже могли забыть и без нас.
-    pub(super) fn forget(&mut self, entry: EntryNumber, memory: &mut Memory) {
-        if let Some(at) = self.position_of(entry) {
-            self.drop_entry(at, memory);
-        }
+    pub(super) fn forget(&mut self, entry: EntryNumber, memory: &mut Memory) -> Option<Entry> {
+        let at = self.position_of(entry)?;
+        self.drop_entry(at, memory)
     }
 
     fn position_of(&self, entry: EntryNumber) -> Option<usize> {

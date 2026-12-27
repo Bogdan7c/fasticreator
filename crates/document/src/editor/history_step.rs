@@ -88,7 +88,7 @@ impl HistoryStep {
         let foreseen = Foreseen {
             claims: None,
             measured: self.reversal.measure(&self.current, &document),
-            is_saved: self.saved.compare(&document),
+            is_saved: Some(self.saved.compare(&document)),
         };
         Ok(PreparedStep {
             author: self.author,

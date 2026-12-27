@@ -131,6 +131,13 @@ impl Hub {
         Ok(batch)
     }
 
+    /// Права, с которыми клиент сейчас работает.
+    pub fn grants(&self, link: Link) -> Result<Vec<Grant>, Refusal> {
+        let client = self.clients.here(link)?;
+        let rights = &self.accounts.of(&client.standing).rights;
+        Ok(rights.grants(self.now.unix_seconds))
+    }
+
     /// Состояние для этого клиента. Снимок документа берут тут же, пока замок не отпущен.
     pub fn snapshot(&mut self, link: Link, now: Now) -> Result<Snapshot, Refusal> {
         let now = self.advance(now);

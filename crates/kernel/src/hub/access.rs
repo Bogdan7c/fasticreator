@@ -42,6 +42,7 @@ impl Hub {
                     client: link.client,
                     need: need.clone(),
                     basis,
+                    also: Vec::new(),
                 })
             }
             Err(refusal) => {
@@ -217,6 +218,13 @@ impl Hub {
             .gestures
             .remove(&gesture)
             .ok_or_else(|| Refusal::new(RefusalCode::NotFound).with("gesture", gesture.0))
+    }
+
+    /// Сессия сняла жест сама: пересчитать его не вышло.
+    pub fn drop_gesture(&mut self, client: ClientId, gesture: GestureId) {
+        if let Some(client) = self.clients.get_mut(client) {
+            client.gestures.remove(&gesture);
+        }
     }
 
     fn ask_owner(&mut self, client: ClientId, need: &Need) -> Refusal {

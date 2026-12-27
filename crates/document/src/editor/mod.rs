@@ -100,7 +100,7 @@ pub use gesture::{GestureError, GestureOutcome, GestureStamp, StampError};
 // Всё, что нужно нескольким клиентам одного документа.
 pub use aside::{Outdated, Ready, Standpoint, Unprepared};
 pub use author::{Author, Operation, Signature};
-pub use chores::{Chore, Done};
+pub use chores::{Chore, Done, Leftovers};
 pub use conflict::{Cause, Conflict, Contested};
 pub use gesture_draft::{FinishedGesture, GestureDraft};
 // Отдаём наружу историю правок: итоги Undo/Redo и причину отказа.

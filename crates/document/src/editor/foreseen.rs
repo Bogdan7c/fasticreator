@@ -3,7 +3,7 @@
 //! Выпуск стоит под замком, а сравнить и взвесить документы стоит обхода. Поэтому всё, что можно узнать по снимкам, узнают
 //! заранее. Это только ускорение: не подошло или не принесли — посчитают на месте, и итог будет тот же.
 use super::weights::Measured;
-use crate::model::{dispute::Claims, project::Project};
+use crate::model::{dispute::Claims, labour, project::Project};
 use std::sync::Arc;
 
 /// Что известно о версии до её выпуска.
@@ -28,11 +28,12 @@ pub(super) struct IsSaved {
 }
 
 impl Saved {
-    pub(super) fn compare(&self, document: &Project) -> Option<IsSaved> {
-        Some(IsSaved {
+    pub(super) fn compare(&self, document: &Project) -> IsSaved {
+        labour::note();
+        IsSaved {
             in_file: Arc::clone(&self.0),
             is_same: document == self.0.as_ref(),
-        })
+        }
     }
 }
 

@@ -1,7 +1,9 @@
-//! Ядро, пока без документа: кто подключён, что ему можно, что произошло, что считается и что отдано на время.
+//! Ядро: сессия одного проекта и всё, что в ней общее у клиентов — кто подключён, что ему можно, что произошло, что
+//! считается и что отдано на время.
 //!
-//! Вход один — [`Hub`]. Сессия держит его под своим коротким замком вместе с документом. Клиент получает
-//! [`Link`] и называет его в каждом обращении; права, очереди и аренды привязаны к нему, а не к словам клиента.
+//! Документ вместе с клиентами держит [`Session`]. Внутри у неё [`Hub`] — то же ядро, но без документа, — и редактор
+//! документа, под одним коротким замком. Клиент получает [`Link`] и называет его в каждом обращении; права, очереди и аренды
+//! привязаны к нему, а не к словам клиента.
 //!
 //! Порядок одной правки:
 //!
@@ -24,6 +26,7 @@ mod owner;
 pub mod reasons;
 mod record;
 mod rights;
+mod session;
 mod time;
 
 pub use bell::Ear;
@@ -33,12 +36,17 @@ pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
 pub use jobs::{JobOrder, JobRun, Outcome, Report, Settled, StopFlag, WhenClientLeaves};
 pub use leases::Offer;
 pub use limits::{
-    ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits, QueueLimits,
+    ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
+    QueueLimits, SessionLimits,
 };
 pub use operations::{Fingerprint, Operation, Recall, Reply};
 pub use owner::{Answer, OwnerDecisions, consult};
 pub use record::operation_number;
 pub use rights::{
     Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
+};
+pub use session::{
+    Acted, Actions, Asked, Frame, Host, Joined, LockCost, NothingHere, Once, Opened, Package,
+    Ports, ProjectTurn, Refused, Resources, Session, Settings, Supply, View,
 };
 pub use time::{Clock, Now, SystemClock};

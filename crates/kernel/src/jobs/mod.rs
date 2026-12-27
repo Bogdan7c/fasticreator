@@ -29,7 +29,7 @@ pub enum WhenClientLeaves {
     Finish,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct JobOrder {
     /// Семантическое имя: «media.probe», «export.video».
     pub kind: String,

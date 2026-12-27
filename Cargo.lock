@@ -2112,6 +2112,8 @@ dependencies = [
 name = "kernel"
 version = "0.1.0"
 dependencies = [
+ "document",
+ "operations",
  "protocol",
  "serde_json",
  "trace",

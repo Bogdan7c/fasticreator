@@ -46,7 +46,7 @@ pub struct Prepared {
 }
 
 pub enum Begun {
-    Ready(Prepared),
+    Ready(Box<Prepared>),
     Repeated(Receipt),
 }
 
@@ -66,7 +66,7 @@ impl Session {
     pub fn edit(&self, link: Link, set: &Set, now: Now) -> Result<Receipt, Refusal> {
         match self.begin(link, set, now)? {
             Begun::Repeated(receipt) => Ok(receipt),
-            Begun::Ready(prepared) => self.publish(prepared, now),
+            Begun::Ready(prepared) => self.publish(*prepared, now),
         }
     }
 
@@ -85,13 +85,13 @@ impl Session {
             return receipt_of(reply).map(Begun::Repeated);
         }
         let permit = inside.hub.authorize(link, &need, now)?;
-        Ok(Begun::Ready(Prepared {
+        Ok(Begun::Ready(Box::new(Prepared {
             link,
             need,
             permit,
             operation,
             set: set.clone(),
-        }))
+        })))
     }
 
     pub fn publish(&self, prepared: Prepared, now: Now) -> Result<Receipt, Refusal> {

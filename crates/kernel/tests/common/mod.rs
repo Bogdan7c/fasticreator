@@ -3,6 +3,7 @@
 // Каждая проверка собирается отдельно и берёт отсюда своё.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod desk;
 pub mod session;
 
 use kernel::*;

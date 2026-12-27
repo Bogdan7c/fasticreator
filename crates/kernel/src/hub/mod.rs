@@ -132,6 +132,11 @@ impl Hub {
         self.clients.here(link).map(|client| client.bell.ear())
     }
 
+    /// Подключён ли этот клиент или ещё может вернуться.
+    pub fn knows(&self, client: ClientId) -> bool {
+        self.clients.get(client).is_some()
+    }
+
     /// Помнят ли ещё хоть одного чужого клиента: пока да, он вправе отменить своё и сослаться на прежнюю версию.
     pub fn remembers_guests(&self) -> bool {
         self.clients.iter().any(|client| !client.is_owner())

@@ -5,9 +5,11 @@
 //! тот и прав: опоздавшее просто выбрасывают. Окно, которое правит документ само, делает то же подряд.
 use super::{
     EditorController,
+    author::Author,
     conflict::Contested,
+    foreseen::{IsSaved, Saved},
     gesture_draft::GestureDraft,
-    history::{EntryNumber, Published, Superfluous},
+    history::{Entry, EntryNumber, Published, Superfluous},
     history_step::note_contested,
     versions::Version,
     weights::{Measured, Weighed},
@@ -34,6 +36,8 @@ enum Kind {
     Close(Project),
     /// Шаг истории, которому в ней больше не место.
     Step(Box<Superfluous>),
+    /// Файл записали, а то же ли в нём, что в документе, не знают.
+    Compare(Saved, Project),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,9 +61,26 @@ enum Outcome {
     },
     Closed(Weighed),
     Step(Box<Superfluous>, Measured),
+    Compared(IsSaved, Project),
+}
+
+/// То, что больше никому не нужно. Освобождать это — тоже труд, и под замком ему не место.
+#[derive(Debug, Default)]
+#[must_use = "лишнее освобождают вне замка"]
+pub struct Leftovers {
+    _version: Option<Arc<Version>>,
+    _entry: Option<Entry>,
 }
 
 impl Chore {
+    /// Чей жест пересчитывают. `None` — дело о самом документе.
+    pub fn gesture_of(&self) -> Option<Author> {
+        match &self.0 {
+            Kind::Gesture(draft) => Some(draft.author()),
+            _ => None,
+        }
+    }
+
     /// Делает долгую часть. Владельцу документа ничто не мешает работать дальше.
     pub fn work(self) -> Done {
         Done(match self.0 {
@@ -77,6 +98,7 @@ impl Chore {
                 let measured = step.measure();
                 Outcome::Step(step, measured)
             }
+            Kind::Compare(saved, document) => Outcome::Compared(saved.compare(&document), document),
         })
     }
 }
@@ -129,7 +151,12 @@ impl EditorController {
             let step = self.history.superfluous(&self.memory);
             step.map(Box::new).map(Kind::Step)
         };
+        let compare = || {
+            let saved = self.savepoint.waiting_to_compare()?;
+            Some(Kind::Compare(saved, self.confirmed.clone()))
+        };
         gesture()
+            .or_else(compare)
             .or_else(weigh)
             .or_else(version)
             .or_else(close)
@@ -146,10 +173,21 @@ impl EditorController {
     }
 
     /// Принимает сделанное. Если тем временем всё изменилось, оно никому не нужно: [`Self::next_chore`] назовёт дело заново.
-    pub fn accept(&mut self, done: Done) {
+    pub fn accept(&mut self, done: Done) -> Leftovers {
+        let mut leftovers = Leftovers::default();
         match done.0 {
             // Жест успели подвинуть: догонит он уже с нового места.
-            Outcome::Gesture(draft) => drop(self.put_gesture(*draft)),
+            Outcome::Gesture(draft) => {
+                if self.gestures.contains_key(&draft.author()) {
+                    let _ = self.put_gesture(*draft);
+                }
+            }
+            Outcome::Compared(is_saved, document) => {
+                if self.confirmed.is_same(&document) {
+                    self.savepoint
+                        .refresh_knowing(&self.confirmed, Some(&is_saved));
+                }
+            }
             Outcome::Weighed(Chain::History, weighed) => {
                 self.history.weights_mut().weigh(&mut self.memory, &weighed);
             }
@@ -164,7 +202,7 @@ impl EditorController {
                     for (entry, last, contested) in disputes {
                         self.history.settle(entry, &last, contested);
                     }
-                    self.versions.forget_oldest(&mut self.memory);
+                    leftovers._version = self.versions.forget_oldest(&mut self.memory);
                 }
             }
             Outcome::Closed(rest) => {
@@ -174,16 +212,17 @@ impl EditorController {
             }
             Outcome::Step(step, measured) => {
                 self.memory.expect(measured);
-                self.history.forget(step.entry, &mut self.memory);
+                leftovers._entry = self.history.forget(step.entry, &mut self.memory);
                 self.memory.expect(Measured::default());
             }
         }
+        leftovers
     }
 
     /// Делает всё подряд: так работает тот, кто документ ни с кем не делит.
     pub(super) fn finish_chores(&mut self) {
         while let Some(chore) = self.next_chore() {
-            self.accept(chore.work());
+            drop(self.accept(chore.work()));
         }
     }
 }

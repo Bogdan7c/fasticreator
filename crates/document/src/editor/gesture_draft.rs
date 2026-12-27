@@ -15,7 +15,7 @@ use super::{
     foreseen::{Foreseen, Saved},
     gesture::{GestureOutcome, GestureStamp, OpenGesture},
     history::Edge,
-    outcome::{CommandOutcome, DocumentChange, DocumentRevision},
+    outcome::{CommandOutcome, DocumentChange, DocumentRevision, Snapshots},
     publish::{Edited, tidy_after},
     rebase::Hand,
 };
@@ -125,6 +125,36 @@ impl GestureDraft {
         }
     }
 
+    /// Пересчитывает жест по нынешним ответам служб, даже если документ под ним прежний: под рукой годились и прошлые.
+    pub fn recount(&mut self) {
+        if self.gesture.laid_on() != self.revision {
+            return self.catch_up();
+        }
+        let confirmed = (&self.confirmed, self.revision);
+        let hand = Hand {
+            place: self.gesture.place(),
+            knowledge: &self.knowledge,
+        };
+        self.gesture.replay_on(confirmed, hand);
+    }
+
+    /// Что жест сделал с документом.
+    pub fn change(&self) -> DocumentChange {
+        self.gesture.clone().take_description()
+    }
+
+    /// Ответ на движение руки: что было видно до него и что теперь.
+    pub fn outcome(&self, before: Project, change: DocumentChange) -> CommandOutcome {
+        let after = self.document().clone();
+        let snapshots = Snapshots { before, after };
+        CommandOutcome::new(self.revision, self.place(), change, snapshots)
+    }
+
+    /// Команды жеста по порядку.
+    pub fn commands(&self) -> Vec<EditorCommand> {
+        self.gesture.commands().cloned().collect()
+    }
+
     /// Правка той же руки: она остаётся в жесте, что бы ни показал следующий кадр.
     pub fn step(&mut self, command: EditorCommand) -> Result<DocumentChange, CommandError> {
         self.catch_up();
@@ -189,7 +219,7 @@ impl GestureDraft {
         let foreseen = Foreseen {
             claims: None,
             measured: self.edge.measure(&self.confirmed, &document),
-            is_saved: self.saved.compare(&document),
+            is_saved: Some(self.saved.compare(&document)),
         };
         Ok(FinishedGesture {
             author: self.author,

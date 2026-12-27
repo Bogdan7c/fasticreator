@@ -196,7 +196,7 @@ impl Standpoint {
         let foreseen = Foreseen {
             claims: None,
             measured: self.edge.measure(&self.current, prepared.document()),
-            is_saved: self.saved.compare(prepared.document()),
+            is_saved: Some(self.saved.compare(prepared.document())),
         };
         let ready = Ready {
             leans_on_answers: prepared.leans_on_answers(),

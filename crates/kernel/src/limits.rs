@@ -14,6 +14,23 @@ pub struct HubLimits {
     pub leases: LeaseLimits,
 }
 
+/// Пределы сессии: то, что касается документа, а не самих клиентов.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionLimits {
+    /// Сколько раз готовить одну правку, если документ каждый раз уходит вперёд. Дальше — честное «занято».
+    pub attempts: NonZeroU32,
+    /// О скольких спорных частях рассказать со значениями. Остальные только посчитаны.
+    pub conflicts_told: usize,
+    /// Сколько просьб одного клиента ждут ответов служб.
+    pub awaited_per_client: usize,
+    /// Сколько общих дел доделывает тот, кто только что правил. Остальное достаётся сторожу или следующему.
+    pub chores_at_once: usize,
+    pub commands_in_edit: u32,
+    /// Эти два ядро лишь называет клиенту, а следит за ними адаптер канала.
+    pub largest_message_bytes: u64,
+    pub requests_at_once: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct ClientLimits {
     /// Сколько чужих клиентов подключено сразу. Ноль — внешний вход закрыт.
