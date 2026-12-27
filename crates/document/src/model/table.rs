@@ -40,6 +40,8 @@ pub struct Table {
 compares!(TableSpec { name, sheet, file, mark; });
 
 impl Compare for Table {
+    const FIELDS: &'static [&'static str] = TableSpec::FIELDS;
+
     fn changed_since(&self, before: &Self) -> Vec<Property> {
         // Прочитанные числа считаются по самим ячейкам.
         self.spec.changed_since(&before.spec)

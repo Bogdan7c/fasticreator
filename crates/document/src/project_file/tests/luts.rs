@@ -3,7 +3,9 @@ use crate::model::creative::EffectKind;
 use crate::model::knowledge::Knowledge;
 use crate::model::lut::LutSettings;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Project, Speed};
+use crate::model::project::{
+    ClipSpec, GapPolicy, LinkPolicy, MediaPlace, NewTrackPlace, Project, ShareTarget, Speed,
+};
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::{LoadError, read::decode, write::encode};
 use crate::test_support::knob;
@@ -94,6 +96,31 @@ fn a_table_is_stored_once_and_returns_to_the_last_bit() {
             Some(&40.0.into())
         );
     }
+}
+
+/// Общую правку файла помнит сам файл. Клипы убрали все до одного, а проект обязан открыться.
+#[test]
+fn a_table_shared_by_the_whole_file_outlives_its_clips() {
+    let mut project = plain();
+    let clips: Vec<_> = project.clips_everywhere().map(|clip| clip.id()).collect();
+    let settings = LutSettings::restored(table(), LutInput::Screen, KnobValues::default());
+    let kind = EffectKind::Lut(settings);
+    project.add_clip_effect(clips[0], kind).unwrap();
+    let effects = project.clip(clips[0]).unwrap().effects().instances();
+    let effect = effects[0].id();
+    project
+        .share_clip_effect(clips[0], effect, ShareTarget::Source)
+        .unwrap();
+    let (gap, links) = (GapPolicy::Keep, LinkPolicy::IgnoreLinks);
+    project
+        .delete_clips(&clips, gap, links, &Knowledge::default())
+        .unwrap();
+    assert_eq!(project.clip_count(), 0);
+    assert_eq!(
+        project.media_sources()[0].corrections().instances().len(),
+        1
+    );
+    assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
 }
 
 /// Без таблиц в файле нет и следа о них.

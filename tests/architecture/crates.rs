@@ -130,8 +130,12 @@ const RULES: &[Rule] = &[
     core("sound", Internal::PureAnd(&["trace"])),
     core("protocol", Internal::Only(&["trace"])),
     core(
-        "kernel",
+        "operations",
         Internal::PureAnd(&["trace", "document", "protocol"]),
+    ),
+    core(
+        "kernel",
+        Internal::PureAnd(&["trace", "document", "protocol", "operations"]),
     ),
     core("client", Internal::Only(&["protocol"])),
     platform("engine", &[WINDOW]),
@@ -163,7 +167,16 @@ const RULES: &[Rule] = &[
 
 /// Крейты, чьё появление ожидается по контрактам.
 const PLANNED: &[&str] = &[
-    "trace", "document", "protocol", "kernel", "recorder", "sound", "client", "engine", "service",
+    "trace",
+    "document",
+    "protocol",
+    "operations",
+    "kernel",
+    "recorder",
+    "sound",
+    "client",
+    "engine",
+    "service",
 ];
 
 /// Чьи зависимости видны проверке.

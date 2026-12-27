@@ -55,11 +55,11 @@ impl Table {
         commands: Vec<EditorCommand>,
     ) -> Result<CommandOutcome, Unprepared> {
         let stand = self.editor.standpoint(author, expected).unwrap();
-        let ready = stand.prepare(Place::MAIN, reads, |batch| {
+        let (ready, ()) = stand.prepare(Place::MAIN, reads, |batch| {
             for command in &commands {
                 batch.run(command.clone())?;
             }
-            Ok(())
+            Ok::<_, CommandError>(())
         })?;
         Ok(self.editor.publish(ready, &by(author)).unwrap())
     }
@@ -87,7 +87,9 @@ impl Table {
             "отказ ничего не меняет"
         );
         match refused {
-            Err(Unprepared::Conflict(conflict)) => *conflict,
+            Err(Unprepared::Conflict(conflict) | Unprepared::Overtaken { conflict, .. }) => {
+                *conflict
+            }
             other => panic!("ждали спора, а вышло {:?}", other.err()),
         }
     }

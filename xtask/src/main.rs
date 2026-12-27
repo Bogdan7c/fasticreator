@@ -1,6 +1,7 @@
 //! `cargo xtask` — задачи репозитория Fasticreator, см. `docs/core/checks.md`.
 
 mod check;
+mod language;
 mod selftest;
 mod suites;
 mod tree;
@@ -11,6 +12,7 @@ mod architecture;
 
 use anyhow::{Context, Result, bail};
 use check::{Profile, Request};
+use language::Purpose;
 use std::{num::NonZeroUsize, path::PathBuf, process::ExitCode};
 
 const USAGE: &str = "\
@@ -20,6 +22,8 @@ cargo xtask check --profile ci-linux              всё на программн
 cargo xtask check --profile portable              переносимые крейты этой системы
 cargo xtask check --profile mobile --target T     переносимые крейты под Android или iOS
 cargo xtask selftest                              намеренные поломки обязаны дать красное
+cargo xtask language                              описание языка совпадает с программой
+cargo xtask language --write                      записать описание языка заново
 
   --jobs N        сколько тестовых процессов идут одновременно (по умолчанию 2)
   --app-parts N   на сколько процессов делить тесты приложения (по умолчанию 4)
@@ -35,6 +39,7 @@ const DEFAULT_APP_PARTS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 enum Task {
     Check(Request),
     Selftest,
+    Language(Purpose),
     Help,
 }
 
@@ -56,6 +61,7 @@ fn run(task: Task) -> Result<()> {
     match task {
         Task::Check(request) => check::run(root, &request),
         Task::Selftest => selftest::run(root),
+        Task::Language(purpose) => language::run(root, purpose),
         Task::Help => {
             print!("{USAGE}");
             Ok(())
@@ -73,6 +79,20 @@ fn parse(arguments: &[String]) -> Result<Task> {
                 bail!("у selftest нет ключей, лишнее: {extra}\n{USAGE}");
             }
             return Ok(Task::Selftest);
+        }
+        Some("language") => {
+            let purpose = match (arguments.next(), arguments.next()) {
+                (None, None) => Purpose::Compare,
+                (Some("--write"), None) => Purpose::Write,
+                (first, second) => {
+                    let extra = [first, second].into_iter().flatten().collect::<Vec<_>>();
+                    bail!(
+                        "у language один ключ --write, а названо: {}\n{USAGE}",
+                        extra.join(" ")
+                    );
+                }
+            };
+            return Ok(Task::Language(purpose));
         }
         Some("check") => {}
         Some(other) => bail!("неизвестная задача {other}\n{USAGE}"),

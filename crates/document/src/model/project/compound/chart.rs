@@ -650,7 +650,8 @@ fn words_spec(
     match longest {
         Some(longest) => {
             style.room.overflow = Overflow::Shrink;
-            style.room.longest = longest_share(longest, frame);
+            // У совсем узкой диаграммы места меньше, чем разрешает ручка: файл всё равно открылся бы с её пределом.
+            TextParameter::Longest.write(&mut style, longest_share(longest, frame));
             style.room.smallest = SMALLEST_TEXT;
             style.room.most_lines = 1.0;
         }

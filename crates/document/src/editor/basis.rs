@@ -1,5 +1,10 @@
 //! На чём стоит правка: на окончательных ответах расчётов или на том, что сейчас показано.
-use super::{CommandError, EditorCommand, outcome::DocumentChange, publish::carry_out};
+use super::{
+    CommandError, EditorCommand,
+    batch::Batch,
+    outcome::DocumentChange,
+    publish::{Edited, Prepared, carry_out},
+};
 use crate::model::{
     knowledge::Knowledge,
     project::{Place, Project},
@@ -26,6 +31,16 @@ pub fn apply_to(
     let edited = carry_out(document, place, command, basis)?;
     *document = edited.document;
     Ok(edited.change)
+}
+
+/// То же для пакета: команды зовёт `commands`, слова отказа и рассказ о пакете у него свои. Снимок остаётся прежним.
+pub fn apply_batch_to<T, E: From<CommandError>>(
+    snapshot: &Project,
+    place: Place,
+    basis: Basis<'_>,
+    commands: impl FnOnce(&mut Batch) -> Result<T, E>,
+) -> Result<(Edited, T), E> {
+    Prepared::rehearsed(snapshot, place, basis, commands)
 }
 
 #[cfg(test)]

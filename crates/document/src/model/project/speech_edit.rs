@@ -267,7 +267,7 @@ impl Project {
     }
 
     /// Сколько вырезано сразу за клипом. Ноль не считается: там просто разрез.
-    fn cut_after(&self, clip: ClipId) -> Option<Time> {
+    pub fn cut_after(&self, clip: ClipId) -> Option<Time> {
         let next = self.next_clip(clip)?;
         let missing = self.clip(clip)?.cut_before(next)?;
         (missing > Time::ZERO).then_some(missing)

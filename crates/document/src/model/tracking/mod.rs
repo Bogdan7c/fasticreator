@@ -102,6 +102,8 @@ pub struct TrackedObject {
 }
 
 impl Compare for TrackedObject {
+    const FIELDS: &'static [&'static str] = ObjectSpec::FIELDS;
+
     fn changed_since(&self, before: &Self) -> Vec<Property> {
         self.spec.changed_since(&before.spec)
     }

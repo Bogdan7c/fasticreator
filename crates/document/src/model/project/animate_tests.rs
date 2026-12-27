@@ -5,7 +5,9 @@ use crate::{
         ids::ClipId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         motion::{Actor, Cycle, CycleKind, Edges, TravelPreset},
-        project::{ClipEdge, ClipFades, ClipSpec, LinkPolicy, Speed, TrackKind, TrackState},
+        project::{
+            ClipEdge, ClipFades, ClipSpec, LinkPolicy, MediaPlace, Speed, TrackKind, TrackState,
+        },
         time::TimeRange,
     },
     test_support::transition,
@@ -330,4 +332,48 @@ fn an_audition_runs_ahead_of_the_player() {
     assert_eq!(pose(&shown, clip, 5.0).x, -100.0);
     assert_eq!(pose(&shown, clip, 7.0).x, 0.0);
     assert!(motions(&project, clip).is_empty());
+}
+
+/// Описание клипа проверяют до вставки теми же правилами, по которым клип потом откроется из файла.
+#[test]
+fn a_new_clip_says_what_does_not_suit_it() {
+    let range = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
+    let title = ClipSpec::text("title", "Привет", range);
+    assert_eq!(title.unfit(), None);
+    let drawing_itself = MotionKind::Move {
+        edge: Edge::In,
+        movement: MovePreset::Draw.movement(Subject::Drawing),
+    };
+    assert!(drawing_itself.is_fit_for(Subject::Drawing));
+    let mut strange = title.clone();
+    strange.motions = vec![drawing_itself];
+    assert_eq!(strange.unfit(), Some(ClipOpError::MotionRejected));
+    let mut moving_title = title;
+    moving_title.motions = vec![MotionKind::Move {
+        edge: Edge::In,
+        movement: MovePreset::Pop.movement(Subject::Letters),
+    }];
+    assert_eq!(moving_title.unfit(), None);
+}
+
+/// Движение картинки не достаётся её звуку: файл его там не хранит.
+#[test]
+fn the_sound_of_a_moving_film_stands_still() {
+    let mut project = Project::new(Default::default());
+    let streams = MediaStreams {
+        video: true,
+        audio: true,
+    };
+    let source = MediaSourceSpec::new("film", streams, seconds(20.0));
+    let source = project.add_source(source).unwrap();
+    let track = project.add_track(TrackKind::Video, "V1");
+    let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
+    let mut spec = ClipSpec::media("film", source, range, Time::ZERO, Speed::NORMAL);
+    spec.motions = vec![moving(Edge::In, MovePreset::Pop)];
+    let placed = project
+        .insert_media(spec, MediaPlace::Track(track))
+        .unwrap();
+    let sound = placed.sound.unwrap().clip;
+    assert_eq!(motions(&project, placed.main.clip).len(), 1);
+    assert_eq!(motions(&project, sound).len(), 0);
 }

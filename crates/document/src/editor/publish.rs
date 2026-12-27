@@ -43,28 +43,33 @@ impl Prepared {
         Self::finished(batch)
     }
 
-    /// Выполняет пакет: `commands` зовёт [`Batch::run`] столько раз, сколько у него команд, и следующую собирает по тому,
-    /// что создали прошлые.
-    pub fn batch(
+    /// Пакет, который никто не выпустит: снимок у него может быть и сам из пробы.
+    pub(super) fn rehearsed<T, E: From<CommandError>>(
         snapshot: &Project,
         place: Place,
         basis: Basis<'_>,
-        commands: impl FnOnce(&mut Batch) -> Result<(), CommandError>,
-    ) -> Result<Self, CommandError> {
-        check_snapshot(snapshot);
-        Self::numbered(snapshot, place, basis, commands)
+        commands: impl FnOnce(&mut Batch) -> Result<T, E>,
+    ) -> Result<(Edited, T), E> {
+        let run = Self::numbered(snapshot, place, basis, commands);
+        let (prepared, told) = run.map_err(Halt::into_cause)?;
+        Ok((prepared.edited, told))
     }
 
-    /// То же над снимком, у которого счёт номеров уже начат: так две пробы одной правки зовут созданное одинаково.
-    pub(super) fn numbered(
+    /// Выполняет пакет: `commands` зовёт [`Batch::run`] столько раз, сколько у него команд, и следующую собирает по тому,
+    /// что создали прошлые. Счёт номеров у снимка может быть уже начат: так две пробы одной правки зовут созданное
+    /// одинаково.
+    pub(super) fn numbered<T, E: From<CommandError>>(
         snapshot: &Project,
         place: Place,
         basis: Basis<'_>,
-        commands: impl FnOnce(&mut Batch) -> Result<(), CommandError>,
-    ) -> Result<Self, CommandError> {
+        commands: impl FnOnce(&mut Batch) -> Result<T, E>,
+    ) -> Result<(Self, T), Halt<E>> {
         let mut batch = Batch::over(snapshot, place, basis)?;
-        commands(&mut batch)?;
-        Self::finished(batch)
+        let told = commands(&mut batch).map_err(|cause| match batch.unanswered() {
+            Some(_) => Halt::Waits(cause),
+            None => Halt::Refused(cause),
+        })?;
+        Ok((Self::finished(batch)?, told))
     }
 
     fn finished(batch: Batch) -> Result<Self, CommandError> {
@@ -98,6 +103,31 @@ impl Prepared {
         let mut edited = self.edited;
         edited.document.confirm_numbers()?;
         Ok(edited)
+    }
+}
+
+/// Почему пакет остановился. Какими словами об этом сказать, решает тот, кто его вёл.
+#[derive(Debug)]
+pub(super) enum Halt<E> {
+    /// Не хватило ответа службы: повторить можно тем же пакетом.
+    Waits(E),
+    Refused(E),
+}
+
+impl<E> Halt<E> {
+    pub(super) fn into_cause(self) -> E {
+        match self {
+            Self::Waits(cause) | Self::Refused(cause) => cause,
+        }
+    }
+}
+
+impl<E: From<CommandError>> From<CommandError> for Halt<E> {
+    fn from(cause: CommandError) -> Self {
+        match cause {
+            CommandError::NotReady(_) => Self::Waits(cause.into()),
+            _ => Self::Refused(cause.into()),
+        }
     }
 }
 

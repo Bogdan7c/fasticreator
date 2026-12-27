@@ -154,6 +154,13 @@ impl<K: Ord + Copy, V: KeyValue> ParameterTracks<K, V> {
         self.leads.get_mut(&parameter)
     }
 
+    /// Те же ключи с такими ведущими: ими собирают движение ручек из описания.
+    #[must_use]
+    pub fn led_by(mut self, leads: impl IntoIterator<Item = (K, Lead)>) -> Self {
+        self.leads.extend(leads);
+        self
+    }
+
     pub(crate) fn set_lead(&mut self, parameter: K, lead: Option<Lead>) {
         match lead {
             Some(lead) => self.leads.insert(parameter, lead),

@@ -22,9 +22,9 @@ pub use client::{ClientKind, Participant, RefusalNote};
 pub use edit::{Change, Command, Consequence, Edit, EditMode, Named, Receipt, Touched};
 pub use event::{Event, EventBody, Topic};
 pub use ids::{
-    ClientId, ClientName, ConnectorId, EventNumber, FormatId, GestureId, JobId, LookId, ObjectId,
-    ObjectKind, OperationId, OutOfRange, Place, ProjectId, QuestionId, RequestId, ResourceId,
-    Revision, Sequence, SessionId, VariantId,
+    BadObjectId, ClientId, ClientName, ConnectorId, EventNumber, FormatId, GestureId, JobId,
+    LookId, ObjectId, ObjectKind, OperationId, OutOfRange, Place, ProjectId, QuestionId, RequestId,
+    ResourceId, Revision, Sequence, SessionId, VariantId,
 };
 pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priority};
 pub use message::{

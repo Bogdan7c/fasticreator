@@ -24,9 +24,11 @@ pub enum FineTrimKind {
 
 /// Как участвует в правке один клип.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
+pub enum Part {
     Edge(ClipEdge),
+    /// Клип целиком.
     Whole,
+    /// Материал внутри клипа.
     Content,
 }
 
@@ -40,6 +42,15 @@ pub struct FineTrim {
 impl FineTrim {
     pub const fn kind(&self) -> FineTrimKind {
         self.kind
+    }
+
+    /// Правка с участниками, которых выбрали раньше: по этому же монтажу или по его прежней версии.
+    pub const fn restored(kind: FineTrimKind, parts: Vec<(ClipId, Part)>) -> Self {
+        Self { kind, parts }
+    }
+
+    pub fn parts(&self) -> &[(ClipId, Part)] {
+        &self.parts
     }
 
     pub fn clips(&self) -> impl Iterator<Item = ClipId> {

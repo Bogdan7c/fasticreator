@@ -99,14 +99,11 @@ fn a_mistake_in_a_message_is_an_error() {
 
 #[test]
 fn every_answer_survives_the_wire() {
-    let clip = ObjectId {
-        kind: ObjectKind::Clip,
-        id: 9,
-    };
+    let clip = ObjectId::Clip(9);
     let operation = OperationId::new("helper-7").unwrap();
     let refusal = Refusal {
         conflicts: vec![Conflict {
-            object: clip,
+            object: clip.clone(),
             property: Some("opacity".to_owned()),
             base: Some(json!(100)),
             current: Some(json!(60)),
@@ -114,7 +111,7 @@ fn every_answer_survives_the_wire() {
             changed_at: Revision(14),
         }],
         ..Refusal::new(RefusalCode::Conflict)
-            .about(clip)
+            .about(clip.clone())
             .in_field("value")
             .with("most", 100)
     };
@@ -169,10 +166,11 @@ fn every_answer_survives_the_wire() {
         mode: EditMode::Apply,
         created: vec![Named {
             name: Some("title".to_owned()),
-            object: clip,
+            object: clip.clone(),
         }],
         touched: vec![Touched {
             object: clip,
+            place: Place::root(VariantId(1)),
             change: Change::Changed,
             properties: vec!["opacity".to_owned()],
         }],

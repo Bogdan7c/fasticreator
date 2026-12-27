@@ -16,7 +16,7 @@ use super::{
     conflict::{Cause, Conflict, Contested},
     history_step::note_contested,
     outcome::{DocumentChange, DocumentRevision},
-    publish::Prepared,
+    publish::{Halt, Prepared},
     versions::Records,
 };
 use crate::model::{
@@ -42,17 +42,13 @@ pub struct Standpoint {
 
 /// Почему правку не подготовить.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Unprepared {
+pub enum Unprepared<E = CommandError> {
     /// Её не выполнить и на той версии, которую клиент видел.
-    Refused(CommandError),
+    Refused(E),
     /// Задела чужую работу.
     Conflict(Box<Conflict>),
-}
-
-impl From<CommandError> for Unprepared {
-    fn from(cause: CommandError) -> Self {
-        Self::Refused(cause)
-    }
+    /// На той версии она выполнима, а на нынешней уже нет.
+    Overtaken { conflict: Box<Conflict>, refusal: E },
 }
 
 /// Готовая правка. Документом она станет, только если тот всё ещё в той же версии.
@@ -103,15 +99,16 @@ impl Standpoint {
     }
 
     /// Готовит пакет: `commands` зовёт [`Batch::run`] столько раз, сколько у него команд. На прежней версии пакет исполняют
-    /// дважды, поэтому собирать его надо по тому, что в пакете, а не по памяти о прошлом разе.
+    /// дважды, поэтому собирать его надо по тому, что в пакете, а не по памяти о прошлом разе. Рассказ о пакете, который
+    /// вернулся вместе с правкой, — о той пробе, что ляжет на нынешнюю версию.
     ///
     /// `reads` — на чём клиент построил решение, хотя сама правка этого не трогает: «выключаю X, потому что Y включён».
-    pub fn prepare(
+    pub fn prepare<T, E: From<CommandError>>(
         &self,
         place: Place,
         reads: &[Unit],
-        commands: impl Fn(&mut Batch) -> Result<(), CommandError>,
-    ) -> Result<Ready, Unprepared> {
+        commands: impl Fn(&mut Batch) -> Result<T, E>,
+    ) -> Result<(Ready, T), Unprepared<E>> {
         let is_fresh = self.expected_revision == self.revision;
         // Обе пробы нумеруют созданное одинаково: иначе их не сравнить, а зерно случайной формулы зависит и от номера.
         let mut current = self.current.clone();
@@ -124,47 +121,54 @@ impl Standpoint {
             None
         } else {
             let expected = self.expected.numbered_like(&current);
-            Some(run(&expected, Basis::AsShown(&self.knowledge))?)
+            let run = run(&expected, Basis::AsShown(&self.knowledge));
+            Some(run.map_err(|halt| Unprepared::Refused(halt.into_cause()))?)
         };
-        let proposed = expected.as_ref().map(Prepared::document);
+        let proposed = expected.as_ref().map(|(proposed, _)| proposed.document());
         if let Some(proposed) = proposed {
-            self.check_writes(proposed, &proposed.claims_since(&self.expected), reads)?;
+            let claims = proposed.claims_since(&self.expected);
+            self.check_writes(proposed, &claims, reads)
+                .map_err(Unprepared::Conflict)?;
         }
         let ready = run(&current, Basis::Final(&self.knowledge));
-        let prepared = match (ready, proposed) {
+        let (prepared, told) = match (ready, proposed) {
             (Ok(prepared), _) => prepared,
             // Ответа ещё нет: спор тут ни при чём, и повторить можно той же правкой.
-            (Err(cause @ CommandError::NotReady(_)), _) | (Err(cause), None) => {
-                return Err(cause.into());
+            (Err(Halt::Waits(cause)), _) | (Err(Halt::Refused(cause)), None) => {
+                return Err(Unprepared::Refused(cause));
             }
-            (Err(cause), Some(proposed)) => {
+            (Err(Halt::Refused(refusal)), Some(proposed)) => {
                 let unit = Unit::of_whole(DocumentObject::Project, place);
-                let cause = Cause::Refused(cause);
-                return Err(self.conflict(proposed, vec![plain(unit, cause)]));
+                let contested = vec![plain(unit, Cause::Refused)];
+                let conflict = self.conflict(proposed, contested);
+                return Err(Unprepared::Overtaken { conflict, refusal });
             }
         };
         let claims = prepared.document().claims_since(&self.current);
         if let Some(proposed) = proposed {
-            self.check_writes(proposed, &claims, reads)?;
+            self.check_writes(proposed, &claims, reads)
+                .map_err(Unprepared::Conflict)?;
             let now = (prepared.document(), &claims);
             if let Err(conflict) = self.check_same_result((&self.expected, proposed), now) {
                 let again = |seen: &Project| {
                     let seen = seen.numbered_like(&current);
-                    run(&seen, Basis::AsShown(&self.knowledge)).ok()
+                    let run = run(&seen, Basis::AsShown(&self.knowledge)).ok();
+                    run.map(|(prepared, _)| prepared)
                 };
                 if !self.is_same_on_new_rows(place.sequence, proposed, now, again) {
-                    return Err(conflict);
+                    return Err(Unprepared::Conflict(conflict));
                 }
             }
         }
-        Ok(Ready {
+        let ready = Ready {
             leans_on_answers: prepared.leans_on_answers(),
             prepared,
             place,
             revision: self.revision,
             claims,
             knowledge: self.knowledge.revision(),
-        })
+        };
+        Ok((ready, told))
     }
 
     /// Вышло бы у клиента то же самое, если бы дорожки, которые тем временем завёл другой, у него уже были. Место клипу на
@@ -193,7 +197,7 @@ impl Standpoint {
         proposed: &Project,
         claims: &Claims,
         reads: &[Unit],
-    ) -> Result<(), Unprepared> {
+    ) -> Result<(), Box<Conflict>> {
         let written = |claims: &Claims| {
             let mut contested = Vec::new();
             for version in self.records.foreign(self.expected_revision, self.author) {
@@ -222,7 +226,7 @@ impl Standpoint {
         &self,
         (seen, proposed): (&Project, &Project),
         (document, claims): (&Project, &Claims),
-    ) -> Result<(), Unprepared> {
+    ) -> Result<(), Box<Conflict>> {
         let written = |claims: &Claims| -> BTreeSet<Unit> {
             let written = claims.iter().filter(|claim| claim.hold.is_write());
             written.map(|claim| claim.unit).collect()
@@ -273,13 +277,13 @@ impl Standpoint {
         contested.collect()
     }
 
-    fn conflict(&self, proposed: &Project, contested: Vec<Contested>) -> Unprepared {
-        Unprepared::Conflict(Box::new(Conflict {
+    fn conflict(&self, proposed: &Project, contested: Vec<Contested>) -> Box<Conflict> {
+        Box::new(Conflict {
             base: self.expected.clone(),
             current: self.current.clone(),
             proposed: proposed.clone(),
             contested,
-        }))
+        })
     }
 }
 

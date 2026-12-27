@@ -8,13 +8,14 @@ use super::{
     *,
 };
 use crate::{
-    editor::{Batch, Cause, Direction, Outdated, Unprepared},
+    editor::{Batch, Cause, Direction, Outdated, Standpoint, Unprepared},
     model::{
         clip_style::StyleEdit,
         difference::DocumentObject,
         keyframe::{KeyframeParameter, StyleParameter},
         lead::{KnobAddress, Lead},
-        project::{Clip, LinkPolicy, Place, Reason},
+        outside::OutsideValue,
+        project::{Clip, LinkPolicy, OutsideEdit, Place, Reason},
         settings::SettingsEdit,
         sound_mix::{Balance, Volume},
         text::{TextInk, TextParameter},
@@ -42,7 +43,7 @@ fn two_clips_do_not_land_on_one_spot() {
     table.send(ANN, seen, to(one, 10.0)).unwrap();
     let conflict = table.conflict(BOB, seen, to(other, 11.0));
     let cause = &conflict.contested[0].cause;
-    assert!(matches!(cause, Cause::Refused(_)), "{cause:?}");
+    assert!(matches!(cause, Cause::Refused), "{cause:?}");
     // На слоях наложение законно, но и там второй клип лёг бы на чужой вслепую.
     let layer = table
         .document()
@@ -204,11 +205,11 @@ fn independent_edits_from_one_version_are_all_taken() {
 fn random_title(batch: &mut Batch) -> Result<(), CommandError> {
     let spec = ClipSpec::text("New", "New", range(9.0, 10.0));
     batch.run(EditorCommand::ConnectClip { spec })?;
-    let tracks = batch.document().tracks().iter();
+    let tracks = batch.document()?.tracks().iter();
     let clips = tracks.flat_map(|track| track.clips()).map(Clip::id);
     let clip = clips.max().unwrap();
     let knob = KeyframeParameter::from(StyleParameter::Rotation);
-    let formula = batch.document().usual_formula(KnobAddress { clip, knob });
+    let formula = batch.document()?.usual_formula(KnobAddress { clip, knob });
     let formula = formula.unwrap();
     let formula = formula.rewritten("rand(1) * 90".to_owned(), Vec::new());
     batch.run(EditorCommand::LeadClipKnob {
@@ -228,7 +229,7 @@ fn a_formula_on_a_new_clip_does_not_depend_on_the_neighbours_numbers() {
     table.send(BOB, seen, marker).unwrap();
     let stand = table.editor.standpoint(ANN, seen).unwrap();
     let ready = stand.prepare(Place::MAIN, &[], random_title);
-    let ready = ready.unwrap();
+    let (ready, ()) = ready.unwrap();
     // Пока её готовили, номера снова заняли: выпускать нечего, готовят заново.
     let marker = EditorCommand::AddMarker { at: seconds(3.0) };
     table.edit(BOB, marker);
@@ -256,7 +257,7 @@ fn both_trials_number_alike_whoever_works_beside() {
     });
     assert!(ready.is_ok(), "{:?}", ready.err());
     assert_eq!(trials.get(), 2);
-    let done = editor.borrow_mut().publish(ready.unwrap(), &by(ANN));
+    let done = editor.borrow_mut().publish(ready.unwrap().0, &by(ANN));
     assert_eq!(done.err(), Some(Outdated));
     assert!(
         editor
@@ -295,7 +296,7 @@ fn what_was_prepared_for_another_version_is_outdated() {
         let ready = stand.prepare(Place::MAIN, &[], |batch| {
             batch.run(opacity.clone()).map(|_| ())
         });
-        ready.unwrap()
+        ready.unwrap().0
     };
     let ready = prepare(&table);
     assert_eq!(ready.document().clip(title).unwrap().style().opacity, 40.0);
@@ -350,7 +351,7 @@ fn a_batch_is_one_step_and_sees_its_own_work() {
         let spec = ClipSpec::text("New", "New", range(9.0, 11.0));
         batch.run(EditorCommand::ConnectClip { spec })?;
         let clips = batch
-            .document()
+            .document()?
             .tracks()
             .iter()
             .flat_map(|track| track.clips());
@@ -358,9 +359,9 @@ fn a_batch_is_one_step_and_sees_its_own_work() {
         batch.run(blurred(clip))?;
         let edits = vec![StyleEdit::Number(StyleParameter::Opacity, 20.0)];
         batch.run(EditorCommand::EditClipStyle { clip, edits })?;
-        Ok(())
+        Ok::<_, CommandError>(())
     });
-    let outcome = table.editor.publish(ready.unwrap(), &by(ANN)).unwrap();
+    let outcome = table.editor.publish(ready.unwrap().0, &by(ANN)).unwrap();
     assert_eq!(table.editor.history_size().states, states + 1);
     let clip = outcome
         .created()
@@ -373,4 +374,80 @@ fn a_batch_is_one_step_and_sees_its_own_work() {
     assert_eq!(clip.style().opacity, 20.0);
     table.undo(ANN);
     assert_eq!(*table.document(), table.scene.document);
+}
+
+/// Слова отказа и рассказ о пакете — у того, кто его ведёт. На нынешней версии пакет уже не выполнить: вместе со спором
+/// возвращаются эти слова, а не их пересказ.
+#[test]
+fn the_one_who_runs_a_batch_speaks_for_it() {
+    #[derive(Debug, PartialEq)]
+    struct Said(String);
+    impl From<CommandError> for Said {
+        fn from(cause: CommandError) -> Self {
+            Self(format!("{cause:?}"))
+        }
+    }
+    let mut table = table();
+    let (title, seen) = (table.scene.title, table.editor.revision());
+    let turned = |stand: &Standpoint| {
+        stand.prepare(Place::MAIN, &[], |batch| {
+            let known = batch.document()?.clip(title).is_some();
+            let opacity = turn(title, StyleParameter::Opacity, 40.0);
+            batch
+                .take(opacity)
+                .map_err(|_| Said("клипа уже нет".to_owned()))?;
+            Ok::<_, Said>(known)
+        })
+    };
+    let stand = table.editor.standpoint(ANN, seen).unwrap();
+    let (_, known) = turned(&stand).unwrap();
+    assert!(known);
+
+    table.edit(BOB, delete(title));
+    let stand = table.editor.standpoint(ANN, seen).unwrap();
+    // Удалённое — чужая запись в занятое: спор находят раньше, чем дойдёт до исполнения.
+    assert!(matches!(turned(&stand), Err(Unprepared::Conflict(_))));
+    let stand = table
+        .editor
+        .standpoint(ANN, table.editor.revision())
+        .unwrap();
+    let refused = turned(&stand).err();
+    let said = Said("клипа уже нет".to_owned());
+    assert_eq!(refused, Some(Unprepared::Refused(said)));
+}
+
+/// Следующая команда опирается и на то, что из прошлой только вытекает: графика показывает текст наружу сама, и подписать
+/// её можно тем же пакетом, которым её свернули.
+#[test]
+fn a_batch_sees_what_follows_from_its_own_work() {
+    let mut table = table();
+    let (title, seen) = (table.scene.title, table.editor.revision());
+    let stand = table.editor.standpoint(ANN, seen).unwrap();
+    let ready = stand.prepare(Place::MAIN, &[], |batch| {
+        let fold = CompoundEdit::Fold {
+            clips: vec![title],
+            links: LinkPolicy::IgnoreLinks,
+            center: None,
+        };
+        batch.run(EditorCommand::Compound(fold))?;
+        let clips = batch
+            .document()?
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips());
+        let graphic = clips
+            .filter(|clip| clip.compound().is_some())
+            .max_by_key(|clip| clip.id())
+            .unwrap();
+        let clip = graphic.id();
+        let words = graphic.outside().unwrap().face()[0].id;
+        let value = OutsideValue::Words("Подписано".to_owned());
+        let edit = OutsideEdit::Put(vec![(words, value)]);
+        batch.run(EditorCommand::EditOutside { clip, edit })?;
+        Ok::<_, CommandError>(clip)
+    });
+    let (ready, clip) = ready.unwrap();
+    table.editor.publish(ready, &by(ANN)).unwrap();
+    let graphic = table.document().clip(clip).unwrap();
+    assert_eq!(graphic.outside().unwrap().own_words(), Some("Подписано"));
 }

@@ -5,6 +5,7 @@ use crate::{
         self, Lockfile,
         crates::{Graph, Reach},
     },
+    language::{self, Purpose},
     suites::{self, Parallel, VideoBlock},
     tree::Snapshot,
 };
@@ -44,6 +45,7 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
 
 fn whole(root: &Path, request: &Request, video_block: VideoBlock) -> Result<()> {
     static_checks(root)?;
+    language::run(root, Purpose::Compare)?;
     let lint = ["clippy", "--workspace", "--locked"];
     cargo(root, lint, &["--all-targets", "--", "-D", "warnings"])?;
     // Тесты включают признаки чтения видеопамяти и прячут мёртвый код обычной сборки.
@@ -84,6 +86,7 @@ fn architecture_rules(root: &Path) -> Result<()> {
 
 fn portable(root: &Path) -> Result<()> {
     static_checks(root)?;
+    language::run(root, Purpose::Compare)?;
     let workspace = architecture::crates::Workspace::read(root, Lockfile::MustMatch)?;
     let windows = cfg!(target_os = "windows");
     let linux = cfg!(target_os = "linux");

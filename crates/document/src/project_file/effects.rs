@@ -70,8 +70,13 @@ fn copy_id(kind: &EffectKind) -> Option<String> {
 
 /// Копии всех эффектов и переходов проекта, включая составные клипы.
 pub(super) fn copy_files(project: &Project) -> Vec<EffectCopyFile> {
-    let used: BTreeMap<String, EffectFiles> = project
-        .effect_kinds_everywhere()
+    copy_files_of(project.effect_kinds_everywhere())
+}
+
+pub(super) fn copy_files_of<'a>(
+    kinds: impl Iterator<Item = &'a EffectKind>,
+) -> Vec<EffectCopyFile> {
+    let used: BTreeMap<String, EffectFiles> = kinds
         .filter_map(files_of)
         .map(|files| (files.fingerprint().to_string(), files))
         .collect();
@@ -137,6 +142,27 @@ fn catalog_effect(
             Some(effect) if effect.role() == role => ready(effect),
             Some(_) | None => unknown(None),
         },
+    }
+}
+
+/// Каким неизвестный эффект откроется из файла. Наш, который эта программа уже знает, станет обычным, а код чужого
+/// файл не хранит.
+pub fn as_opened(effect: UnknownEffect) -> EffectKind {
+    if effect.provider_id != CATALOG_PROVIDER {
+        return EffectKind::Unknown(UnknownEffect {
+            copy: None,
+            ..effect
+        });
+    }
+    let known = match &effect.copy {
+        Some(files) => Effect::from_files(files.as_ref().clone())
+            .ok()
+            .map(Arc::new),
+        None => Id::new(&effect.kind_id).and_then(built_in::effect).cloned(),
+    };
+    match known {
+        Some(known) => EffectKind::Catalog(Settings::restored(known, effect.values)),
+        None => EffectKind::Unknown(effect),
     }
 }
 

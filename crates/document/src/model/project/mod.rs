@@ -20,7 +20,7 @@ use crate::model::sound_care::{Ducking, RoleChoice, VoiceCare};
 use crate::model::sound_mix::{Balance, TrackMix, Volume};
 use crate::model::speech_fixes::SpeechFixes;
 // Импортируем творческие данные клипа и переходы проекта.
-use crate::model::creative::{EffectStack, Transition};
+use crate::model::creative::{EffectInstance, EffectKind, EffectStack, Transition};
 use crate::model::text::{SubtitleOrigin, TextEditError, TextPresentation, WordTimes};
 // Импортируем типизированные keyframe-дорожки и их причины отказа.
 use crate::model::frame_place::FramePlaces;
@@ -167,8 +167,9 @@ pub use compound::{
     Compound, CompoundOpError, Dressing, FoldedPicture, Joined, Look, LookEdit, LostOnUnfold,
     MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
+pub use difference::compared_fields;
 pub use ends::{ClipEnds, EndLengths, EndMarks};
-pub use fine_trim::{FineTrim, FineTrimKind};
+pub use fine_trim::{FineTrim, FineTrimKind, Part as FineTrimPart};
 pub use frames::{Formats, FrameEdit, FrameFormat, SafeZone};
 pub use lay::{LaidArea, Laying};
 pub use magnetic_move::MagneticMove;
@@ -419,8 +420,80 @@ pub struct ClipSpec {
     physics: Option<Box<Physics>>,
 }
 
+/// Описание нового клипа по частям: из него же и собирают, когда клип описали снаружи.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipSpecParts {
+    pub name: String,
+    pub content: ClipContent,
+    /// Есть только у титра.
+    pub text: Option<Box<TextPresentation>>,
+    pub stream: MediaKind,
+    pub timeline: TimeRange,
+    pub source_start: Time,
+    pub speed: Speed,
+    pub motions: Vec<MotionKind>,
+    pub style: Option<Box<ClipStyle>>,
+    pub physics: Option<Box<Physics>>,
+}
+
+impl From<ClipSpecParts> for ClipSpec {
+    fn from(parts: ClipSpecParts) -> Self {
+        let ClipSpecParts {
+            name,
+            content,
+            text: text_presentation,
+            stream,
+            timeline,
+            source_start,
+            speed,
+            motions,
+            style,
+            physics,
+        } = parts;
+        Self {
+            name,
+            content,
+            text_presentation,
+            stream,
+            timeline,
+            source_start,
+            speed,
+            motions,
+            style,
+            physics,
+        }
+    }
+}
+
 // Реализация описаний для двух видов содержимого.
 impl ClipSpec {
+    pub fn parts(&self) -> ClipSpecParts {
+        let Self {
+            name,
+            content,
+            text_presentation,
+            stream,
+            timeline,
+            source_start,
+            speed,
+            motions,
+            style,
+            physics,
+        } = self.clone();
+        ClipSpecParts {
+            name,
+            content,
+            text: text_presentation,
+            stream,
+            timeline,
+            source_start,
+            speed,
+            motions,
+            style,
+            physics,
+        }
+    }
+
     // Описываем медиаклип: экземпляр уже существующего источника.
     pub fn media(
         // Подпись клипа в интерфейсе.
@@ -775,6 +848,13 @@ impl Clip {
     // Отдаём упорядоченный стек effects и filters только для чтения.
     pub fn effects(&self) -> &EffectStack {
         &self.effects
+    }
+
+    /// Виды всех эффектов клипа, вместе с теми, которыми он появляется и уходит.
+    pub(crate) fn effect_kinds(&self) -> impl Iterator<Item = &EffectKind> {
+        let instances = self.effects().instances().iter();
+        let instances = instances.map(EffectInstance::kind);
+        instances.chain(self.motions().effects())
     }
 
     // Отдаём поток источника, который берёт клип.

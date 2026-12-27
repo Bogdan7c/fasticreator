@@ -69,10 +69,12 @@ fn random_hands_never_break_the_document() {
                     let ready =
                         stand.prepare(place, &[], |batch| batch.run(command.clone()).map(|_| ()));
                     match ready {
-                        Ok(ready) => {
+                        Ok((ready, ())) => {
                             editor.publish(ready, &by(author)).unwrap();
                         }
-                        Err(Unprepared::Conflict(conflict)) => {
+                        Err(
+                            Unprepared::Conflict(conflict) | Unprepared::Overtaken { conflict, .. },
+                        ) => {
                             assert!(!conflict.contested.is_empty(), "{told}: спор без причины");
                             stale += 1;
                         }

@@ -1,0 +1,40 @@
+# Язык правок: имя и схема каждой команды и каждого чтения, разбор значений в типы документа и коды причин.
+# Крейт не знает клиентов, прав, сети и движка (docs/core/contracts.md, раздел 1).
+[package]
+name = "operations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Команды и модель, в которые разбирается присланное.
+document = { path = "../document" }
+# Конверты, имена объектов, отказы и описание возможностей.
+protocol = { path = "../protocol" }
+# Профили камер и таблицы цвета.
+color = { path = "../color" }
+# Каталог эффектов: присланное имя эффекта находит здесь своё описание.
+effect-catalog = { path = "../effect-catalog" }
+# Контуры рисунка из файла.
+figures = { path = "../figures" }
+# Виды значений, которые отдаёт формула.
+formula = { path = "../formula" }
+# Ручки: описание, пределы, значения.
+property = { path = "../property" }
+# Ячейки таблиц и вид чисел у диаграммы.
+sheets = { path = "../sheets" }
+serde = { version = "1", features = ["derive"] }
+# Точное чтение дробных чисел: число, прошедшее туда и обратно, обязано остаться собой.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Схема выводится из тех же типов, что и разбор.
+schemars = "1"
+# Числа таблиц цвета и клетки масок: текстом они заняли бы вдвое больше.
+base64 = "0.23"
+
+[dev-dependencies]
+# Готовые монтажи и правки мимо команд.
+document = { path = "../document", features = ["test-support"] }
+
+[lints]
+workspace = true

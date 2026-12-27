@@ -23,13 +23,15 @@ pub(super) fn lut_id(lut: &Lut) -> String {
     format!("{:016x}", lut.print())
 }
 
-/// Все таблицы проекта, включая составные клипы.
+/// Все таблицы проекта: у клипов, внутри графики и её видов и в общих правках файлов. Таблица, которой здесь не
+/// окажется, не даст проекту открыться.
 pub(super) fn lut_files(project: &Project) -> Vec<LutFile> {
-    let effects = project
-        .clips_everywhere()
-        .flat_map(|clip| clip.effects().instances());
-    let used: LutShelf = effects
-        .filter_map(|effect| match effect.kind() {
+    lut_files_of(project.effect_kinds_everywhere())
+}
+
+pub(super) fn lut_files_of<'a>(kinds: impl Iterator<Item = &'a EffectKind>) -> Vec<LutFile> {
+    let used: LutShelf = kinds
+        .filter_map(|kind| match kind {
             EffectKind::Lut(settings) => Some((lut_id(settings.table()), settings.table().clone())),
             EffectKind::Catalog(_) | EffectKind::Unknown(_) => None,
         })

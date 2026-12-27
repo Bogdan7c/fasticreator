@@ -520,6 +520,17 @@ mod tests {
         assert!(crop.top() + crop.bottom() <= MAX_CROP_SUM);
     }
 
+    /// Каждое открытие файла собирает вырез заново: у предела он не должен ползти.
+    #[test]
+    fn a_crop_at_the_limit_stands_still() {
+        for step in 0..=1000 {
+            let first = MAX_CROP_SUM * step as f32 / 1000.0;
+            let once = CropInsets::new(first, MAX_CROP_SUM - first, 0.9, step as f32 / 1000.0);
+            let again = CropInsets::new(once.left(), once.right(), once.top(), once.bottom());
+            assert_eq!(again, once, "{first}");
+        }
+    }
+
     #[test]
     fn uniform_scale_overrides_the_stored_independent_y_axis() {
         let mut style = ClipStyle::default();

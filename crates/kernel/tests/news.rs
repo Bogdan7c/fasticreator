@@ -234,10 +234,8 @@ fn a_huge_event_counts_as_many() {
     let link = reader(&mut hub, &[Topic::Document]);
     let mass = |clips: u64| {
         let touched = (0..clips).map(|id| Touched {
-            object: ObjectId {
-                kind: ObjectKind::Clip,
-                id,
-            },
+            object: ObjectId::Clip(id),
+            place: Place::root(VariantId(1)),
             change: Change::Changed,
             properties: Vec::new(),
         });

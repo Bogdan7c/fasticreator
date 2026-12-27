@@ -1,4 +1,7 @@
 //! Номера. У каждого вида свой тип: ревизию не передать вместо номера работы.
+mod object;
+
+pub use object::{BadObjectId, ObjectId, ObjectKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -115,37 +118,6 @@ words! {
     LookId,
     /// Формат кадра.
     FormatId,
-}
-
-/// Вид объекта документа.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum ObjectKind {
-    Project,
-    Media,
-    Track,
-    Clip,
-    Transition,
-    Marker,
-    Effect,
-    Mask,
-    Compound,
-    Table,
-    /// Предмет, найденный слежением.
-    TrackedObject,
-    LinkGroup,
-}
-
-/// Объект документа. Номер не достаётся другому ни после отмены, ни после открытия файла.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-pub struct ObjectId {
-    pub kind: ObjectKind,
-    pub id: u64,
 }
 
 /// В каком монтаже действует правка.

@@ -1,6 +1,6 @@
 //! Ручки эффектов в файле: значения всех видов и настройки эффекта, которого в программе нет.
 use crate::model::{
-    creative::{EffectInstance, EffectKind, FolderContent, FolderEdit, FolderOrder},
+    creative::{EffectInstance, EffectKind, FolderContent, FolderEdit, FolderOrder, UnknownEffect},
     effect_name::EffectName,
     effects::BuiltInEffect,
     ids::{ClipId, EffectId},
@@ -10,16 +10,18 @@ use crate::model::{
     time::{Time, TimeRange},
 };
 use crate::project_file::{
-    LoadError,
+    LoadError, as_opened,
+    effects::CATALOG_PROVIDER,
     knobs::{KnobValuesFile, knob_values_file, knob_values_of},
     read::decode,
     schema::{EffectKindFile, FORMAT_VERSION},
     write::encode,
 };
 use crate::test_support::{knob, sample_effect, tuned};
-use effect_catalog::KnobValues;
-use property::{Curve, CurveEnds, Gradient, GradientStop, Grid, KnobValue};
+use effect_catalog::{KnobValues, built_in};
+use property::{Curve, CurveEnds, Gradient, GradientStop, Grid, Id, KnobValue};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// Слой эффекта на весь монтаж: ему не нужен файл с картинкой.
 fn project_with(kind: EffectKind) -> (Project, ClipId, EffectId) {
@@ -335,4 +337,35 @@ fn shared_corrections_survive_the_file() {
     // Номер отметки не достаётся никому другому.
     let shared = received.shared().unwrap().id.value();
     assert!(later.value() > shared);
+}
+
+/// Неизвестный эффект в памяти и он же после открытия файла — одно и то же: знакомый узнан, а код чужого не хранят.
+#[test]
+fn an_unknown_effect_is_taken_as_the_file_returns_it() {
+    let vignette = built_in::effect(Id::new("vignette").unwrap()).unwrap();
+    let stranger = UnknownEffect {
+        provider_id: "somebody".to_owned(),
+        kind_id: "glow".to_owned(),
+        values: KnobValues::default(),
+        copy: Some(Arc::new(vignette.files().clone())),
+    };
+    let EffectKind::Unknown(kept) = as_opened(stranger.clone()) else {
+        panic!("чужой эффект узнан");
+    };
+    assert_eq!(
+        kept,
+        UnknownEffect {
+            copy: None,
+            ..stranger.clone()
+        }
+    );
+    let ours = UnknownEffect {
+        provider_id: CATALOG_PROVIDER.to_owned(),
+        kind_id: "vignette".to_owned(),
+        copy: None,
+        ..stranger
+    };
+    assert!(
+        matches!(as_opened(ours), EffectKind::Catalog(known) if known.effect().id().as_str() == "vignette")
+    );
 }

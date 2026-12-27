@@ -527,17 +527,12 @@ impl Project {
 
     /// Эффекты всех клипов и переходов проекта.
     pub fn effect_kinds_everywhere(&self) -> impl Iterator<Item = &EffectKind> {
-        fn of_clip(clip: &Clip) -> impl Iterator<Item = &EffectKind> {
-            let instances = clip.effects().instances().iter();
-            let instances = instances.map(EffectInstance::kind);
-            instances.chain(clip.motions().effects())
-        }
         let joined = self
             .sequences()
             .flat_map(|(_, montage)| montage.transitions());
         self.clips_everywhere()
             .chain(self.look_clips())
-            .flat_map(of_clip)
+            .flat_map(Clip::effect_kinds)
             .chain(joined.map(Transition::kind))
             .chain(self.source_corrections().map(EffectInstance::kind))
     }

@@ -669,7 +669,10 @@ fn text_presentation_of_clip(file: &ClipFile) -> Result<Option<TextPresentation>
     Ok(Some(presentation))
 }
 
-fn transition_of(file: &TransitionFile, shelf: &Shelf) -> Result<TransitionRestore, LoadError> {
+pub(super) fn transition_of(
+    file: &TransitionFile,
+    shelf: &Shelf,
+) -> Result<TransitionRestore, LoadError> {
     let [outgoing, incoming] = [file.outgoing, file.incoming].map(|id| id.map(ClipId::from));
     let joint = match (outgoing, incoming) {
         (Some(outgoing), Some(incoming)) => Joint::Cut { outgoing, incoming },
@@ -826,7 +829,7 @@ fn marker_of(file: &MarkerFile) -> MarkerRestore {
 }
 
 // Превращаем отказ разборщика JSON в причину чтения.
-fn malformed(error: serde_json::Error) -> LoadError {
+pub(super) fn malformed(error: serde_json::Error) -> LoadError {
     // Позицию ошибки разборщик сообщает сам.
     LoadError::Malformed {
         // Номер строки, где разбор остановился.

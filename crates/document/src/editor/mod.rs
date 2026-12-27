@@ -107,7 +107,7 @@ pub use savepoint::{
     SaveTicket,
 };
 // Отдаём наружу владельца документа.
-pub use basis::{Basis, apply_to};
+pub use basis::{Basis, apply_batch_to, apply_to};
 pub use batch::Batch;
 pub use controller::EditorController;
 pub use publish::{Edited, Prepared};

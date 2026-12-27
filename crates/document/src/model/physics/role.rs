@@ -248,7 +248,7 @@ impl PhysicsRole {
         choice(self.name())
     }
 
-    pub(super) fn named(name: &str) -> Self {
+    pub fn named(name: &str) -> Self {
         let mut all = Self::all();
         all.find(|role| role.name() == name).unwrap_or(Self::Solid)
     }

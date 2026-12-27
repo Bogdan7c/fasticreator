@@ -1,5 +1,5 @@
 //! Правки движений клипа: появления, ухода и того, что идёт всё время.
-use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
+use super::{Clip, ClipContent, ClipOpError, ClipSpec, EditOutcome, IdAllocator, Project};
 use crate::model::{
     creative::{EffectKind, Joint},
     effects::EffectTarget,
@@ -120,17 +120,41 @@ impl Clip {
     }
 }
 
-/// Годится ли движение клипу: и тому, что движется, и самому себе.
+impl MotionKind {
+    /// Годится ли движение клипу: и тому, что движется, и самому себе.
+    pub fn is_fit_for(&self, subject: Subject) -> bool {
+        let joins = |effect: &EffectKind| !matches!(effect.role(), Some(Role::Clip));
+        let is_known = match self {
+            Self::Join { effect, .. } => joins(effect),
+            _ => true,
+        };
+        self.suits(subject) && self.is_sound() && is_known
+    }
+}
+
 fn ensure_suits(kind: &MotionKind, subject: Subject) -> Result<(), ClipOpError> {
-    let joins = |effect: &EffectKind| !matches!(effect.role(), Some(Role::Clip));
-    let is_known = match kind {
-        MotionKind::Join { effect, .. } => joins(effect),
-        _ => true,
-    };
-    if kind.suits(subject) && kind.is_sound() && is_known {
-        Ok(())
-    } else {
-        Err(ClipOpError::MotionRejected)
+    let is_fit = kind.is_fit_for(subject);
+    is_fit.then_some(()).ok_or(ClipOpError::MotionRejected)
+}
+
+impl ClipSpec {
+    /// Что из описания новому клипу не подходит: роль в физике или движение. Клипу, который уже стоит, то же самое
+    /// ответили бы его команды. `None` — подходит всё.
+    pub fn unfit(&self) -> Option<ClipOpError> {
+        let clip = Clip::from_spec(&mut IdAllocator::default(), self.clone());
+        let is_taking_part = match clip.physics() {
+            // Сила и вещество без физики — пустой клип.
+            None => !clip.is_force() && !clip.is_matter(),
+            Some(physics) => clip.suits(physics.role()),
+        };
+        if !is_taking_part {
+            return Some(ClipOpError::PhysicsRejected);
+        }
+        let subject = clip.motion_subject();
+        let mut motions = clip.motions().as_slice().iter();
+        let is_moving = motions
+            .all(|motion| subject.is_some_and(|own| ensure_suits(motion.kind(), own).is_ok()));
+        (!is_moving).then_some(ClipOpError::MotionRejected)
     }
 }
 

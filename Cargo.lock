@@ -2895,6 +2895,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "operations"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "color 0.1.0",
+ "document",
+ "effect-catalog",
+ "figures",
+ "formula",
+ "property",
+ "protocol",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sheets",
+]
+
+[[package]]
 name = "orbclient"
 version = "0.3.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"

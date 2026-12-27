@@ -66,6 +66,9 @@ pub struct Batch {
     stored: Project,
     heard: Project,
     steps: Steps,
+    /// Посчитано ли заново всё, что выводится из остального: ведомые ручки, семья клипов, то, что графика показывает
+    /// снаружи. Одной команде это даёт конец пакета, а между командами — [`Self::settle`].
+    is_settled: bool,
 }
 
 impl Batch {
@@ -88,7 +91,16 @@ impl Batch {
             stored: snapshot.clone(),
             heard,
             steps: Steps::over(&standing),
+            is_settled: true,
         })
+    }
+
+    /// Весь проект после прошлых команд, поставленный в начало: таким его сравнивают с другими снимками. Порядка здесь ещё
+    /// нет, его наводит конец пакета.
+    pub fn whole(&self) -> Project {
+        let mut whole = self.steps.staged.clone();
+        whole.stand_back();
+        whole
     }
 
     /// Выполняет следующую команду и говорит, что она сделала. Отказ называет её номер; после него пакет выбрасывают.
@@ -99,19 +111,49 @@ impl Batch {
         Ok(&self.steps.changes[part])
     }
 
-    pub(super) fn take(&mut self, command: EditorCommand) -> Result<(), CommandError> {
+    /// То же, но отказ говорит о самой команде: её номер знает тот, кто ведёт пакет.
+    pub fn take(&mut self, command: EditorCommand) -> Result<&DocumentChange, CommandError> {
+        self.settle()?;
+        let part = self.steps.changes.len();
         let done = self.steps.take(command, &self.knowledge);
         // Отказать команда могла как раз потому, что ответа ещё нет: тогда это и есть причина.
-        done.map_err(|cause| unanswered(&self.knowledge).unwrap_or(cause))
+        done.map_err(|cause| self.unanswered().unwrap_or(cause))?;
+        let change = &self.steps.changes[part];
+        self.is_settled = change.is_unchanged();
+        Ok(change)
     }
 
-    pub(super) const fn knowledge(&self) -> &Knowledge {
+    /// Чего не хватило прошедшим командам и той, что отказала.
+    pub(super) fn unanswered(&self) -> Option<CommandError> {
+        unanswered(&self.knowledge)
+    }
+
+    /// Ответы служб, по которым идёт пакет.
+    pub const fn knowledge(&self) -> &Knowledge {
         &self.knowledge
     }
 
-    /// Документ, каким его оставили прошлые команды: по нему составляют следующую.
-    pub const fn document(&self) -> &Project {
-        &self.steps.staged
+    /// Монтаж, который правят, каким его видят после прошлых команд: по нему составляют следующую. Отказ — прошлая убрала
+    /// само место: вид графики или её саму.
+    pub fn document(&mut self) -> Result<&Project, CommandError> {
+        self.settle()?;
+        Ok(&self.steps.staged)
+    }
+
+    /// Выводит заново то, что держится на сделанном: следующая команда вправе опереться на него так же, как если бы пришла
+    /// отдельной правкой.
+    fn settle(&mut self) -> Result<(), CommandError> {
+        if self.is_settled {
+            return Ok(());
+        }
+        let mut settled = self.whole();
+        settled.tie_together(&self.knowledge);
+        settled
+            .stand_at(self.place)
+            .map_err(CommandError::PlaceGone)?;
+        self.steps.staged = settled;
+        self.is_settled = true;
+        Ok(())
     }
 
     /// Каким документ стал после всех команд. Отказ — ответа, на котором стоит правка, ещё нет или документ стал неверным.
@@ -122,6 +164,7 @@ impl Batch {
             stored,
             heard,
             steps,
+            ..
         } = self;
         let (mut document, change) = steps.finish();
         if !change.is_unchanged() {

@@ -1,5 +1,5 @@
 //! Спор: правку не приняли, потому что документ тем временем изменил кто-то другой.
-use super::{error::CommandError, versions::Write};
+use super::versions::Write;
 use crate::model::{
     dispute::Unit,
     project::{Dispute, Project, Reason},
@@ -50,8 +50,8 @@ pub enum Cause {
     Read,
     /// На нынешнем документе та же правка сделала бы не то, что на прежнем.
     Differs,
-    /// На нынешнем документе её не выполнить.
-    Refused(CommandError),
+    /// На нынешнем документе её не выполнить. Причина — у того, кто готовил правку.
+    Refused,
     /// Сошлись бы обе, но вместе нарушили бы правило или заняли одно место.
     Together(Reason),
 }

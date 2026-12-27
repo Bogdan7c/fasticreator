@@ -406,6 +406,17 @@ impl Inherit for Option<Physics> {
     }
 }
 
+impl PhysicsRole {
+    /// Ручки, у которых эта роль с завода начинает не так, как остальные.
+    pub const fn own_starts(self) -> &'static [PhysicsKnob] {
+        match self {
+            Self::Matter(_) => &PhysicsKnob::OF_MATTER,
+            Self::Force(_) => &[PhysicsKnob::Direction],
+            _ => &[],
+        }
+    }
+}
+
 impl Physics {
     pub fn new(role: PhysicsRole) -> Self {
         let mut fresh = Self::default();
@@ -420,24 +431,25 @@ impl Physics {
     /// Становится другой силой. Направление, которого человек не трогал, меняется вместе с видом: ветер чаще дует
     /// сбоку, а тяжесть тянет вниз.
     pub(crate) fn become_force(&mut self, force: ForceKind) {
-        self.become_role(PhysicsRole::Force(force), &[PhysicsKnob::Direction], USUAL);
+        self.become_role(PhysicsRole::Force(force), USUAL);
     }
 
     /// Становится другим веществом. `ratio` — во сколько раз кадр больше обычного. Цвет, которого человек не трогал, меняется вместе с видом: песок редко бывает синим.
     pub(crate) fn become_matter(&mut self, matter: MatterKind, ratio: f32) {
-        self.become_role(PhysicsRole::Matter(matter), &PhysicsKnob::OF_MATTER, ratio);
+        self.become_role(PhysicsRole::Matter(matter), ratio);
         // Дым внутри предмета не удержать: он идёт от его краёв.
         if matter.is_gas() && self.comes_from() == ComesFrom::Fills {
             self.set_constant(PhysicsKnob::ComesFrom.id(), &choice("object"));
         }
     }
 
-    /// Меняет роль, а вместе с ней те из ручек `own`, которые стояли, как у прежней роли с завода.
-    fn become_role(&mut self, role: PhysicsRole, own: &[PhysicsKnob], ratio: f32) {
+    /// Меняет роль, а вместе с ней те из её собственных ручек, которые стояли, как у прежней роли с завода.
+    fn become_role(&mut self, role: PhysicsRole, ratio: f32) {
         let is_untouched = |knob: &&PhysicsKnob| {
             self.constant(knob.id()) == Some(self.factory(knob.knob(), ratio))
         };
-        let untouched: Vec<PhysicsKnob> = own.iter().filter(is_untouched).copied().collect();
+        let own = role.own_starts().iter();
+        let untouched: Vec<PhysicsKnob> = own.filter(is_untouched).copied().collect();
         self.set_constant(PhysicsKnob::Acts.id(), &role.value());
         for knob in untouched {
             self.set_constant(knob.id(), &self.factory(knob.knob(), ratio));
@@ -619,7 +631,7 @@ impl Physics {
         self.on_keys
     }
 
-    pub(crate) const fn set_on_keys(&mut self, from: Option<Time>) {
+    pub const fn set_on_keys(&mut self, from: Option<Time>) {
         self.on_keys = from;
     }
 
@@ -627,7 +639,7 @@ impl Physics {
         self.sound
     }
 
-    pub(crate) const fn set_sound(&mut self, sound: Option<MediaId>) {
+    pub const fn set_sound(&mut self, sound: Option<MediaId>) {
         self.sound = sound;
     }
 

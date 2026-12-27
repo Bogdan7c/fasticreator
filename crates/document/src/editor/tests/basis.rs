@@ -171,7 +171,7 @@ fn an_edit_prepared_with_other_answers_is_not_published() {
         let ready = stand.prepare(Place::MAIN, &[], |batch| {
             batch.run(command.clone()).map(|_| ())
         });
-        ready.unwrap()
+        ready.unwrap().0
     };
     let hooked = prepare(&editor, scene.hold_on());
     let edits = vec![StyleEdit::Number(StyleParameter::Opacity, 40.0)];

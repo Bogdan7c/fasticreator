@@ -72,8 +72,8 @@ pub struct Refusal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub object: Option<ObjectId>,
-    /// Поле входа, в котором дело.
+    pub object: Option<Box<ObjectId>>,
+    /// Поле входа, в котором дело: «keys[2].at».
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<Box<str>>,
     /// Числа и имена к причине: предел, занятый отрезок, допустимые значения.
@@ -106,7 +106,7 @@ impl Refusal {
     }
 
     pub fn about(mut self, object: ObjectId) -> Self {
-        self.object = Some(object);
+        self.object = Some(Box::new(object));
         self
     }
 
