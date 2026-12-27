@@ -235,10 +235,10 @@ impl Draft {
             master = next;
         }
         let audio = before.audio().with_master(master).with_ceiling(ceiling);
-        let settings = before.with_audio(audio);
-        if settings != before {
+        let edits = before.with_audio(audio).edits_since(before);
+        if !edits.is_empty() {
             self.commands
-                .push(EditorCommand::SetProjectSettings { settings });
+                .push(EditorCommand::EditProjectSettings { edits });
         }
         Ok(loudness)
     }

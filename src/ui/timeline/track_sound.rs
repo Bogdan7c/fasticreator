@@ -7,6 +7,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::{
     ids::TrackId,
     project::{Project, Track, TrackKind, TrackState},
+    settings::SettingsEdit,
     sound_mix::{Balance, Volume},
     volume_scale::{UNITY_SHARE, share_of, volume_at, volume_text},
 };
@@ -61,23 +62,15 @@ fn volume_of(document: &Project, target: FaderTarget) -> Option<Volume> {
 }
 
 /// Команда, которая ставит дорожке или общему выходу эту громкость.
-pub(super) fn volume_command(
-    document: &Project,
-    target: FaderTarget,
-    volume: Volume,
-) -> Option<EditorCommand> {
+pub(super) fn volume_command(target: FaderTarget, volume: Volume) -> Option<EditorCommand> {
     match target {
         FaderTarget::Volume(track) => Some(EditorCommand::SetTrackState {
             track,
             state: TrackState::Volume(volume),
         }),
-        FaderTarget::Master => {
-            let settings = document.project_settings();
-            let audio = settings.audio().with_master(volume);
-            Some(EditorCommand::SetProjectSettings {
-                settings: settings.with_audio(audio),
-            })
-        }
+        FaderTarget::Master => Some(EditorCommand::EditProjectSettings {
+            edits: vec![SettingsEdit::Master(volume)],
+        }),
         FaderTarget::Balance(_) => None,
     }
 }
@@ -110,7 +103,7 @@ pub(super) fn show_volume(
         level: place.level,
     };
     let response = fader(ui, &spec, config);
-    let command = |volume| volume_command(documents.shown, target, volume);
+    let command = |volume| volume_command(target, volume);
     if response.double_clicked() && shown != Volume::UNITY {
         actions.extend(command(Volume::UNITY).map(|command| EditorAction::Command(command).into()));
     }

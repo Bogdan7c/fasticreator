@@ -3,6 +3,7 @@ use super::blend::BlendPreview;
 use crate::editor::{EditorCommand, Rehearsal};
 use crate::model::motion::MotionKind;
 use crate::model::{
+    clip_style::StyleEdit,
     creative::{EffectKind, EffectPlacement},
     ids::ClipId,
     knowledge::Knowledge,
@@ -96,16 +97,13 @@ impl LivePreview {
     ) -> Vec<EditorCommand> {
         match self {
             Self::Blend(preview) => {
-                let Ok(seen) = document.seen_from(place, knowledge) else {
-                    return Vec::new();
-                };
-                let clips = preview.clips.iter().filter_map(|id| seen.clip(*id));
-                let blended = clips.map(|clip| {
-                    let mut style = clip.style().clone();
-                    style.blend = preview.mode;
-                    let clip = clip.id();
-                    EditorCommand::SetClipStyle { clip, style }
-                });
+                let blended = preview
+                    .clips
+                    .iter()
+                    .map(|clip| EditorCommand::EditClipStyle {
+                        clip: *clip,
+                        edits: vec![StyleEdit::Blend(preview.mode)],
+                    });
                 blended.collect()
             }
             Self::Titles(edits) => {

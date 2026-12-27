@@ -175,6 +175,34 @@ pub fn restore_parameters(
     style.set_crop(crop.insets());
 }
 
+/// Значение свойства в единицах ползунка. Двойной точности хватает, чтобы доля подрезки пережила перевод в проценты и
+/// обратно до последнего знака: клип, который потянули и вернули, остаётся точно прежним.
+pub(in crate::model) fn exact_value(parameter: StyleParameter, style: &ClipStyle) -> f64 {
+    match parameter.crop_edge() {
+        Some(edge) => f64::from(style.crop().edge(edge)) * f64::from(PERCENT),
+        None => f64::from(parameter.read(style)),
+    }
+}
+
+/// Ставит свойствам `style` новые числа. Края подрезки и здесь встают вместе.
+pub(in crate::model) fn write_parameters(style: &mut ClipStyle, values: &[(StyleParameter, f64)]) {
+    let mut crop = CropEdges::of(style);
+    let mut is_cropped = false;
+    for (parameter, value) in values {
+        match parameter.crop_edge() {
+            Some(edge) => {
+                crop.set(edge, (value / f64::from(PERCENT)) as f32);
+                is_cropped = true;
+            }
+            None => parameter.write(style, *value as f32),
+        }
+    }
+    // Нетронутую подрезку незачем и пересчитывать: у неё сошлись бы не все знаки.
+    if is_cropped {
+        style.set_crop(crop.insets());
+    }
+}
+
 /// Края подрезки, которые ещё не проверены друг против друга.
 struct CropEdges {
     left: f32,

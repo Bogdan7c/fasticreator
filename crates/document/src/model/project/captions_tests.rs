@@ -90,10 +90,7 @@ fn the_look_of_old_captions_passes_to_the_new_ones() {
             layer: TextLayer::Plate,
             on: true,
         }),
-        CaptionEdit::Place {
-            sample,
-            style: place.clone(),
-        },
+        CaptionEdit::Style(place.edits_since(project.clip(sample).unwrap().style())),
     ];
     assert_eq!(
         project.edit_captions(&edits, &Knowledge::default()),
@@ -136,11 +133,12 @@ fn a_common_edit_brings_only_what_was_changed() {
         .unwrap();
     // С какого бы субтитра ни начали: место подвинутого не достаётся и остальным.
     for (sample, opacity) in [(ids[0], 50.0), (ids[1], 25.0)] {
+        let before = project.clip(sample).unwrap().style();
         let style = ClipStyle {
             opacity,
-            ..project.clip(sample).unwrap().style().clone()
+            ..before.clone()
         };
-        let edit = CaptionEdit::Place { sample, style };
+        let edit = CaptionEdit::Style(style.edits_since(before));
         assert_eq!(
             project.edit_captions(&[edit], &Knowledge::default()),
             Ok(EditOutcome::Changed)

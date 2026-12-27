@@ -444,8 +444,8 @@ impl EditorApp {
             center: area.center.times(own),
             size: area.size.times(own),
         };
-        let style = place(seen).worn_by(style);
-        let command = EditorCommand::SetClipStyle { clip, style };
+        let edits = place(seen).worn_by(style.clone()).edits_since(&style);
+        let command = EditorCommand::EditClipStyle { clip, edits };
         self.complete(since, command)
     }
 

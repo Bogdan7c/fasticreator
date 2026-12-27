@@ -117,12 +117,7 @@ pub fn commands_for_look(
         }
     }
     let mut commands = Vec::new();
-    if constant != *clip.style() {
-        commands.push(EditorCommand::SetClipStyle {
-            clip: clip.id(),
-            style: constant,
-        });
-    }
+    commands.extend(style_command(clip, &constant));
     let changed = animated
         .into_iter()
         .filter(|parameter| parameter.read(wanted) != parameter.read(&shown));
@@ -136,6 +131,32 @@ pub fn commands_for_look(
         commands.extend(own.map(|own| moment.key(clip, KeyframeParameter::Position, own)));
     }
     commands
+}
+
+/// Меняет только то, чем вид `wanted` отличается от нынешнего.
+fn style_command(clip: &Clip, wanted: &ClipStyle) -> Option<EditorCommand> {
+    let edits = wanted.edits_since(clip.style());
+    let clip = clip.id();
+    (!edits.is_empty()).then_some(EditorCommand::EditClipStyle { clip, edits })
+}
+
+/// То же для ручек эффекта. Чего в этой версии эффекта нет, пропускается.
+fn knobs_command(
+    clip: &Clip,
+    effect: EffectId,
+    wanted: impl IntoIterator<Item = (Id, KnobValue)>,
+) -> Option<EditorCommand> {
+    let kind = clip.effects().instance(effect)?.kind();
+    let is_other = |(key, value): &(Id, KnobValue)| {
+        let changed = kind.with_value(*key, value);
+        changed.is_some_and(|changed| changed != *kind)
+    };
+    let values: KnobValues = wanted.into_iter().filter(is_other).collect();
+    (!values.is_empty()).then_some(EditorCommand::SetClipEffectKnobs {
+        clip: clip.id(),
+        effect,
+        values,
+    })
 }
 
 /// Команда, после которой ручка эффекта на курсоре равна `value`. `None` — такой ручки нет.
@@ -156,11 +177,13 @@ pub fn command_for_knob(
             value,
         });
     }
+    // Ручку, стоящую на месте, команда называет тоже: без изменений её отклонит сам документ.
     let kind = clip.effects().instance(effect)?.kind();
-    Some(EditorCommand::SetClipEffectKind {
+    kind.with_value(key, &value)?;
+    Some(EditorCommand::SetClipEffectKnobs {
         clip: clip.id(),
         effect,
-        kind: kind.with_value(key, &value)?,
+        values: KnobValues::from([(key, value)]),
     })
 }
 
@@ -172,9 +195,6 @@ pub fn commands_for_knobs(
     moment: EditMoment,
     values: &KnobValues,
 ) -> Vec<EditorCommand> {
-    let Some(kind) = clip.effects().instance(effect).map(|it| it.kind()) else {
-        return Vec::new();
-    };
     let is_animated = |key: Id| {
         let parameter = KeyframeParameter::Effect { effect, key };
         clip.keyframe_track(parameter).is_some()
@@ -185,21 +205,9 @@ pub fn commands_for_knobs(
         let parameter = KeyframeParameter::Effect { effect, key };
         clip.own_for_shown(parameter, value.clone(), moment.at)
     };
-    let whole = constant
-        .into_iter()
-        .filter_map(|(key, value)| Some((key, own(*key, value)?)))
-        .fold(kind.clone(), |kind, (key, value)| {
-            // Такой ручки в этой версии нет: её значение остаётся в наборе.
-            kind.with_value(*key, &value).unwrap_or(kind)
-        });
-    let mut commands = Vec::new();
-    if whole != *kind {
-        commands.push(EditorCommand::SetClipEffectKind {
-            clip: clip.id(),
-            effect,
-            kind: whole,
-        });
-    }
+    let constant = constant.into_iter();
+    let constant = constant.filter_map(|(key, value)| Some((*key, own(*key, value)?)));
+    let mut commands = Vec::from_iter(knobs_command(clip, effect, constant));
     let keys = animated.into_iter();
     commands.extend(
         keys.filter_map(|(key, value)| command_for_knob(clip, effect, *key, moment, value.clone())),
@@ -239,16 +247,8 @@ pub fn commands_for_effect_reset(clip: &Clip, effect: EffectId) -> Vec<EditorCom
         }
     }
     let factory = settings.effect().knobs().iter();
-    let factory = factory.fold(kind.clone(), |kind, knob| {
-        kind.with_value(knob.id(), &knob.default()).unwrap_or(kind)
-    });
-    if factory != *kind {
-        commands.push(EditorCommand::SetClipEffectKind {
-            clip: clip.id(),
-            effect,
-            kind: factory,
-        });
-    }
+    let factory = factory.map(|knob| (knob.id(), knob.default()));
+    commands.extend(knobs_command(clip, effect, factory));
     commands
 }
 
@@ -281,12 +281,7 @@ pub fn commands_for_reset(
             value: MaskVector::new(initial.pos_x, initial.pos_y).into(),
         });
     }
-    if initial != clip.style() {
-        commands.push(EditorCommand::SetClipStyle {
-            clip: clip.id(),
-            style: initial.clone(),
-        });
-    }
+    commands.extend(style_command(clip, initial));
     commands
 }
 
@@ -294,12 +289,13 @@ pub fn commands_for_reset(
 mod tests {
     use super::*;
     use crate::editor::Basis;
+    use crate::model::clip_style::StyleEdit;
     use crate::model::creative::EffectKind;
     use crate::model::effects::BuiltInEffect;
     use crate::model::fixtures::FixtureId;
     use crate::model::knowledge::Knowledge;
     use crate::model::project::Place;
-    use crate::test_support::{fixture_project, knob, tuned};
+    use crate::test_support::{fixture_project, knob};
 
     /// Клип с постоянным X = 17 и ключом X = 0 в начале.
     fn animated_clip() -> (Project, crate::model::ids::ClipId) {
@@ -399,10 +395,10 @@ mod tests {
             .unwrap();
         let clip = project.clip(id).unwrap();
         let at = moment(&project, clip);
-        let expected = EditorCommand::SetClipEffectKind {
+        let expected = EditorCommand::SetClipEffectKnobs {
             clip: id,
             effect,
-            kind: tuned(BuiltInEffect::GaussianBlur, "radius", 44.0),
+            values: KnobValues::from([(knob("radius"), 44.0.into())]),
         };
         let command = command_for_knob(clip, effect, knob("radius"), at, 44.0.into());
         assert_eq!(command, Some(expected));
@@ -431,12 +427,10 @@ mod tests {
         let mut wanted = clip.evaluated_style_at(clip.start());
         wanted.pos_x = 120.0;
         wanted.opacity = 40.0;
-        let mut constant = clip.style().clone();
-        constant.opacity = 40.0;
         let expected = vec![
-            EditorCommand::SetClipStyle {
+            EditorCommand::EditClipStyle {
                 clip: id,
-                style: constant,
+                edits: vec![StyleEdit::Number(StyleParameter::Opacity, 40.0)],
             },
             EditorCommand::SetClipKeyframe {
                 clip: id,
@@ -479,9 +473,9 @@ mod tests {
                 } => {
                     project.stop_clip_animation(clip, parameter, value).unwrap();
                 }
-                EditorCommand::SetClipStyle { clip, style } => {
+                EditorCommand::EditClipStyle { clip, edits } => {
                     project
-                        .set_clip_style(clip, style, &Knowledge::default())
+                        .edit_clip_style(clip, &edits, &Knowledge::default())
                         .unwrap();
                 }
                 other => panic!("лишняя команда: {other:?}"),

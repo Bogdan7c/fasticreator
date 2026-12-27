@@ -17,7 +17,7 @@ use crate::model::project::{
     ClipContent, ClipEdge, ClipOpError, ClipSpec, Project, Speed, TrackKind, TrackState,
 };
 // Импортируем настройки проекта для проверки команды настроек.
-use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
+use crate::model::settings::{FrameRate, FrameSize, ProjectSettings, SettingsEdit};
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -28,6 +28,7 @@ mod history;
 mod looks;
 mod numbers;
 mod places;
+mod property_edits;
 mod sharing;
 
 // Переводим секунды теста в точное время документа.
@@ -405,8 +406,10 @@ fn repeated_value_does_not_change_document() {
     // Записываем те же настройки проекта.
     let settings_outcome = test
         .controller
-        .apply(EditorCommand::SetProjectSettings {
-            settings: ProjectSettings::default(),
+        .apply(EditorCommand::EditProjectSettings {
+            edits: vec![SettingsEdit::FrameRate(
+                ProjectSettings::default().frame_rate(),
+            )],
         })
         .expect("те же настройки не являются ошибкой");
     // Настройки не изменили документ.
@@ -637,7 +640,9 @@ fn project_settings_command_changes_document() {
     // Применяем команду замены настроек.
     let outcome = test
         .controller
-        .apply(EditorCommand::SetProjectSettings { settings: vertical })
+        .apply(EditorCommand::EditProjectSettings {
+            edits: vertical.edits_since(ProjectSettings::default()),
+        })
         .expect("замена настроек проекта должна пройти");
     // Описание изменения говорит о смене настроек.
     assert_eq!(outcome.change(), &DocumentChange::SettingsChanged);

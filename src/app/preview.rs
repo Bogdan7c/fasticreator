@@ -1,6 +1,7 @@
 //! Действия панели превью: каждое уходит своему владельцу — плееру, документу или истории.
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
+use crate::model::settings::SettingsEdit;
 use crate::state::player::TransportAction;
 use crate::ui::preview::PreviewAction;
 
@@ -42,17 +43,10 @@ impl EditorApp {
                     self.controller.view_mut().draw_in(quality);
                     self.sync_preview();
                 }
-                // Пропорция кадра — тоже сохранённая геометрия проекта.
                 PreviewAction::SetFrameAspect(preset) => {
-                    // Меняем только размер, сохраняя частоту, звук и качество.
-                    let settings = self
-                        .controller
-                        .document()
-                        .project_settings()
-                        .with_frame_size(preset.frame_size());
-                    // Команда становится отдельной исторической правкой документа.
+                    let edits = vec![SettingsEdit::FrameSize(preset.frame_size())];
                     self.apply_actions(vec![EditorAction::Command(
-                        EditorCommand::SetProjectSettings { settings },
+                        EditorCommand::EditProjectSettings { edits },
                     )]);
                     // Новой геометрии соответствует новый кадр preview.
                     self.sync_preview();

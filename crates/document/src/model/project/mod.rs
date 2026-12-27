@@ -1017,6 +1017,12 @@ pub enum ClipOpError {
     EffectNotFound {
         effect: EffectId,
     },
+    /// Такой ручки у эффекта нет, или ей не подходит это значение.
+    EffectKnobNotFound {
+        knob: property::Id,
+    },
+    /// Действие относится к таблице цвета, а выбран другой эффект.
+    LutExpected,
     // Позиция перестановки ссылается на отсутствующий instance того же стека.
     EffectPlacementNotFound {
         effect: EffectId,

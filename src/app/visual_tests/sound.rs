@@ -2,7 +2,10 @@
 
 use super::{Evidence, evidence, harness_with, settle};
 use crate::app::EditorApp;
-use crate::editor::{EditorCommand, volume_edit::with_point_at};
+use crate::editor::{
+    EditorCommand,
+    volume_edit::{commands_for_line, with_point_at},
+};
 use crate::model::creative::EffectKind;
 use crate::model::effects::BuiltInEffect;
 use crate::model::fixtures::FixtureId;
@@ -85,10 +88,11 @@ fn mixed_window(settings: &str) -> Harness<'static, EditorApp> {
     keys.upsert(part(0.45), Volume::from_db(2.0).percent())
         .unwrap();
     let commands = [
-        EditorCommand::SetClipVolumeLine {
-            clip: clip.id(),
-            line: VolumeLine::Keys(keys),
-        },
+        EditorCommand::Group(commands_for_line(
+            clip.id(),
+            &clip.volume_line(),
+            &VolumeLine::Keys(keys),
+        )),
         EditorCommand::SetTrackState {
             track: id,
             state: TrackState::Volume(Volume::from_db(-6.0)),

@@ -25,7 +25,7 @@ use crate::model::{
         Material, MotionEdit, NewTrackPlace, OutsideEdit, OutsideListEdit, Project, SequenceId,
         SourceEdit, TrackCleanup, TrackKind, TrackingEdit, TrackingOutcome,
     },
-    settings::ProjectSettings,
+    settings::{ProjectSettings, SettingsEdit},
     shape::{LineEnd, ShapeEdit},
     simulation::{ForceNumber, ForcePush, MeetingKind},
     source_color::SourceColor,
@@ -89,6 +89,7 @@ opened_for_tests! {
         fn trim_clip(&mut self, clip_id: ClipId, edge: ClipEdge, at: Time) -> Result<EditOutcome, ClipOpError>;
         fn set_clip_speed(&mut self, clip_id: ClipId, speed: SpeedCurve) -> Result<EditOutcome, ClipOpError>;
         fn set_settings(&mut self, settings: ProjectSettings) -> EditOutcome;
+        fn edit_settings(&mut self, edits: &[SettingsEdit]) -> Result<EditOutcome, ModelError>;
         fn add_marker(&mut self, at: Time) -> Result<MarkerId, MarkerOpError>;
         fn link_clips(&mut self, clips: &[ClipId]) -> Result<(LinkGroupId, EditOutcome), ClipOpError>;
         fn set_clip_keyframe(&mut self, clip: ClipId, parameter: KeyframeParameter, at: Time, value: impl Into<KnobValue>) -> Result<EditOutcome, ClipOpError>;

@@ -150,6 +150,8 @@ pub const fn clip_error_text(error: ClipOpError) -> &'static str {
         ClipOpError::MaskTargetMismatch => "Only a clip with a picture can have a mask.",
         ClipOpError::MaskShapeRejected => "A contour needs from 3 to 128 points.",
         ClipOpError::EffectNotFound { .. } => "That effect instance no longer exists.",
+        ClipOpError::EffectKnobNotFound { .. } => "This effect has no such control.",
+        ClipOpError::LutExpected => "That effect is not a color table.",
         ClipOpError::EffectPlacementNotFound { .. } => "The effect order target no longer exists.",
         ClipOpError::EffectFolderNotFound => "That folder no longer exists.",
         ClipOpError::TransitionNotFound { .. } => "That transition no longer exists.",

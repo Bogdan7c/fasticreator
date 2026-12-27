@@ -75,8 +75,8 @@ fn apply(project: &mut Project, balanced: &Balanced) {
             EditorCommand::SetTrackState { track, state } => {
                 project.set_track_state(track, state).unwrap();
             }
-            EditorCommand::SetProjectSettings { settings } => {
-                project.set_settings(settings);
+            EditorCommand::EditProjectSettings { edits } => {
+                project.edit_settings(&edits).unwrap();
             }
             other => panic!("баланс трогает только громкости: {other:?}"),
         }
@@ -157,7 +157,7 @@ fn music_alone_only_gets_the_right_loudness() {
     assert!((answer.loudness() + 16.0).abs() < 0.3);
     assert!(matches!(
         answer.commands[..],
-        [EditorCommand::SetProjectSettings { .. }]
+        [EditorCommand::EditProjectSettings { .. }]
     ));
 }
 

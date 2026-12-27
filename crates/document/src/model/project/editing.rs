@@ -6,7 +6,7 @@
 use crate::model::knowledge::Knowledge;
 use crate::model::project::NewTrackPlace;
 // Импортируем стиль клипа: правки свойств приходят готовым значением.
-use crate::model::clip_style::ClipStyle;
+use crate::model::clip_style::{ClipStyle, StyleEdit};
 // Импортируем типизированные keyframe-параметры: команды не знают о полях хранения дорожки.
 // Импортируем причину отказа модели: добавление источника тоже проверяется.
 use crate::model::error::ModelError;
@@ -17,7 +17,7 @@ use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
 // Импортируем вид материала и описание источника: дорожка принимает только совместимые клипы.
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 // Импортируем настройки проекта: команда может заменить их целиком.
-use crate::model::settings::ProjectSettings;
+use crate::model::settings::{ProjectSettings, SettingsEdit};
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 
@@ -679,7 +679,20 @@ impl Project {
         Ok(EditOutcome::Changed)
     }
 
-    // Заменяем внешний вид клипа целиком: инспектор правит свойства одним значением.
+    /// Меняет названные свойства вида. Остальные остаются такими, какие у клипа сейчас.
+    pub(crate) fn edit_clip_style(
+        &mut self,
+        clip: ClipId,
+        edits: &[StyleEdit],
+        knowledge: &Knowledge,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let known = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        let style = known.style.with_edits(edits);
+        let style = style.map_err(ClipOpError::Keyframe)?;
+        self.set_clip_style(clip, style, knowledge)
+    }
+
+    // Заменяем внешний вид клипа целиком: так его описывает сцена, собранная из текста.
     pub fn set_clip_style(
         &mut self,
         clip_id: ClipId,
@@ -752,6 +765,17 @@ impl Project {
         };
         // Повторное нажатие той же кнопки документ не меняет.
         Ok(changed)
+    }
+
+    /// Меняет названные настройки проекта. Остальные остаются такими, какие в документе сейчас.
+    pub(crate) fn edit_settings(
+        &mut self,
+        edits: &[SettingsEdit],
+    ) -> Result<EditOutcome, ModelError> {
+        let edited = edits
+            .iter()
+            .try_fold(self.settings, |settings, edit| settings.with_edit(*edit));
+        Ok(self.set_settings(edited?))
     }
 
     // Заменяем настройки проекта: размер кадра, частоту кадров и параметры звука.

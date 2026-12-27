@@ -1,6 +1,10 @@
 //! Внешний вид клипа: параметры, которые крутит инспектор.
 //! Стиль не знает про время и идентификаторы: скорость и диапазоны живут в самом клипе.
 
+mod edits;
+
+pub use edits::StyleEdit;
+
 use crate::model::inherit::Inherit;
 use crate::model::project::LaidArea;
 use crate::model::weight::weighs;

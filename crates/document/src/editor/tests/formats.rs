@@ -11,7 +11,7 @@ use crate::{
         pivot::PivotSpot,
         project::{Clip, ClipContent, FrameEdit, LaidArea, LinkPolicy, SafeZone},
         ruler,
-        settings::{FrameAspectPreset, FrameSize},
+        settings::{FrameAspectPreset, FrameSize, SettingsEdit},
         shape::{Shape, ShapeKind},
     },
 };
@@ -419,11 +419,10 @@ fn undo_returns_to_the_format_of_the_edit() {
 fn project_size_belongs_to_the_shown_format() {
     let (mut montage, format) = Montage::vertical();
     let size = FrameSize::new(1080, 1350).unwrap();
-    let settings = montage.controller.document().settings();
-    let settings = settings.with_frame_size(size);
+    let edits = vec![SettingsEdit::FrameSize(size)];
     apply_ok(
         &mut montage.controller,
-        EditorCommand::SetProjectSettings { settings },
+        EditorCommand::EditProjectSettings { edits },
     );
     let stored = montage.controller.confirmed_document();
     assert_eq!(stored.settings().frame_size().width(), 1920);

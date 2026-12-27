@@ -4,7 +4,7 @@ use super::{
     Project, Track, TrackKind, titles::motions_of,
 };
 use crate::model::{
-    clip_style::ClipStyle,
+    clip_style::{ClipStyle, StyleEdit},
     ids::{ClipId, TrackId},
     knowledge::Knowledge,
     motion::{ClipMotions, Motion, MotionKind},
@@ -38,12 +38,8 @@ pub enum CaptionEdit {
         sample: ClipId,
         edit: MotionEdit,
     },
-    /// Субтитр `sample` получает `style`, а остальные — только то, что у него при этом меняется:
-    /// подвинутый отдельно останется на своём месте, когда всем меняют прозрачность.
-    Place {
-        sample: ClipId,
-        style: ClipStyle,
-    },
+    /// Названные свойства вида. Подвинутый отдельно останется на своём месте, когда всем меняют прозрачность.
+    Style(Vec<StyleEdit>),
 }
 
 impl Clip {
@@ -166,13 +162,8 @@ impl Project {
                     let motions = sample.motions.clone();
                     self.move_captions_like(&motions)?
                 }
-                CaptionEdit::Place { sample, style } => {
-                    let before = self.clip(*sample).ok_or(ClipOpError::ClipNotFound)?;
-                    let before = before.style.clone();
-                    if before == *style {
-                        continue;
-                    }
-                    self.change_captions(|clip| Ok(clip.follow_place(&before, style)))?
+                CaptionEdit::Style(edits) => {
+                    self.change_captions(|clip| clip.follow_style(edits))?
                 }
             };
             if changed == EditOutcome::Changed {
@@ -223,13 +214,14 @@ impl Project {
 }
 
 impl Clip {
-    fn follow_place(&mut self, before: &ClipStyle, after: &ClipStyle) -> EditOutcome {
-        let changed = self.style.with_changes(before, after);
+    fn follow_style(&mut self, edits: &[StyleEdit]) -> Result<EditOutcome, ClipOpError> {
+        let changed = self.style.with_edits(edits);
+        let changed = changed.map_err(ClipOpError::Keyframe)?;
         if self.style == changed {
-            return EditOutcome::Unchanged;
+            return Ok(EditOutcome::Unchanged);
         }
         self.style = changed;
-        EditOutcome::Changed
+        Ok(EditOutcome::Changed)
     }
 }
 

@@ -12,9 +12,10 @@ use crate::model::effect_name::EffectName;
 use crate::model::effects::EffectTarget;
 use crate::model::ids::{ClipId, EffectId, FolderId};
 use crate::model::media::MediaKind;
+use color::LutInput;
 
 use super::{Clip, ClipContent, ClipOpError, EditOutcome, Project};
-use effect_catalog::{Effect, Role};
+use effect_catalog::{Effect, KnobValues, Role};
 use std::sync::Arc;
 
 pub(super) fn missing_place(missing: MissingPlace) -> ClipOpError {
@@ -113,6 +114,43 @@ impl Project {
                 EditOutcome::Unchanged
             })
         })
+    }
+
+    /// Ставит названные ручки эффекта. Остальные остаются такими, какие у него сейчас.
+    pub(crate) fn set_clip_effect_knobs(
+        &mut self,
+        clip: ClipId,
+        effect: EffectId,
+        values: &KnobValues,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let mut kind = self.effect_kind(clip, effect)?.clone();
+        for (knob, value) in values {
+            let missing = ClipOpError::EffectKnobNotFound { knob: *knob };
+            kind = kind.with_value(*knob, value).ok_or(missing)?;
+        }
+        self.set_clip_effect_kind(clip, effect, kind)
+    }
+
+    /// Говорит таблице цвета, что ей подают на вход.
+    pub(crate) fn set_clip_lut_input(
+        &mut self,
+        clip: ClipId,
+        effect: EffectId,
+        input: LutInput,
+    ) -> Result<EditOutcome, ClipOpError> {
+        let EffectKind::Lut(settings) = self.effect_kind(clip, effect)? else {
+            return Err(ClipOpError::LutExpected);
+        };
+        let kind = EffectKind::Lut(settings.with_input(input));
+        self.set_clip_effect_kind(clip, effect, kind)
+    }
+
+    fn effect_kind(&self, clip: ClipId, effect: EffectId) -> Result<&EffectKind, ClipOpError> {
+        let clip = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        let known = clip.effects().instance(effect);
+        known
+            .map(|known| known.kind())
+            .ok_or(ClipOpError::EffectNotFound { effect })
     }
 
     /// Заменяем typed parameters одного instance. Unknown kind остаётся отдельным безопасным вариантом.

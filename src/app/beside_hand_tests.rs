@@ -5,7 +5,9 @@ use crate::{
     editor::EditorCommand,
     export::RunEvent,
     media::MediaPath,
-    model::{ids::ClipId, table::TableSpec, time::Time},
+    model::{
+        clip_style::StyleEdit, ids::ClipId, keyframe::StyleParameter, table::TableSpec, time::Time,
+    },
     project_file::{AtomicProjectWriter, load_document},
     state::{EditorInputZone, canvas::CanvasMode},
     test_support::TempDir,
@@ -21,9 +23,8 @@ fn opacity(window: &mut Window, clip: ClipId) -> f32 {
 
 /// Рука ведёт ползунок непрозрачности.
 fn fade(window: &mut Window, clip: ClipId, opacity: f32) {
-    let mut style = window.app().document().clip(clip).unwrap().style().clone();
-    style.opacity = opacity;
-    let command = EditorCommand::SetClipStyle { clip, style };
+    let edits = vec![StyleEdit::Number(StyleParameter::Opacity, opacity.into())];
+    let command = EditorCommand::EditClipStyle { clip, edits };
     window
         .app()
         .apply_actions(vec![EditorAction::Command(command)]);

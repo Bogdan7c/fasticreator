@@ -11,6 +11,7 @@ use crate::editor::{EditorAction, EditorCommand};
 use crate::model::{
     ids::TrackId,
     project::{Project, Track, TrackKind, TrackState},
+    settings::SettingsEdit,
     sound_mix::Volume,
     volume_scale::{share_of_db, volume_text},
 };
@@ -217,7 +218,7 @@ fn show_track(
     );
     if let Some(rect) = parts.value {
         let volume = track.mix().volume;
-        show_value(ui, rect, (documents, target, volume), config, actions);
+        show_value(ui, rect, (target, volume), config, actions);
     }
     if let Some(rect) = parts.buttons {
         show_buttons(ui, rect, config, (track, &name), actions);
@@ -256,7 +257,7 @@ fn show_master(
     );
     if let Some(rect) = parts.value {
         let volume = documents.shown.settings().audio().master();
-        show_value(ui, rect, (documents, target, volume), config, actions);
+        show_value(ui, rect, (target, volume), config, actions);
     }
     if let Some(rect) = parts.buttons {
         show_limiter(ui, rect, (documents.shown, reduction), config, actions);
@@ -323,7 +324,7 @@ fn paint_marks(ui: &Ui, across: Rangef, path: Rect, config: &AppConfig) {
 fn show_value(
     ui: &mut Ui,
     rect: Rect,
-    (documents, target, volume): (SoundDocuments<'_>, FaderTarget, Volume),
+    (target, volume): (FaderTarget, Volume),
     config: &AppConfig,
     actions: &mut Vec<TimelineAction>,
 ) {
@@ -343,7 +344,7 @@ fn show_value(
         actions.push(EditorAction::BeginGesture.into());
     }
     if let NumberEdit::Changed(db) = field.edit {
-        let command = volume_command(documents.shown, target, Volume::from_db(db));
+        let command = volume_command(target, Volume::from_db(db));
         // Вне протяжки показанное сразу становится обычной правкой.
         actions.extend(command.map(|command| EditorAction::Preview(command).into()));
     }
@@ -469,8 +470,8 @@ fn show_limiter(
         } else {
             Volume::UNITY
         };
-        let settings = settings.with_audio(settings.audio().with_ceiling(next));
-        actions.push(EditorAction::Command(EditorCommand::SetProjectSettings { settings }).into());
+        let edits = vec![SettingsEdit::Ceiling(next)];
+        actions.push(EditorAction::Command(EditorCommand::EditProjectSettings { edits }).into());
     }
 }
 

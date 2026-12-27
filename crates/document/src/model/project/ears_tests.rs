@@ -1,11 +1,12 @@
 use super::*;
 use crate::model::{
+    clip_style::StyleEdit,
     ear::{Hears, SoundSpectrum},
     ids::CompoundId,
+    keyframe::StyleParameter,
     media::{MediaSourceSpec, MediaStreams},
     motion::{Cycle, CycleKind, Motion, MotionKind, Subject},
-    project::{ClipSpec, LinkPolicy, MotionEdit, Speed, TrackId, TrackState, VolumeLine},
-    sound_mix::Volume,
+    project::{ClipSpec, LinkPolicy, MotionEdit, Speed, TrackId, TrackState},
     time::TimeRange,
 };
 
@@ -172,10 +173,10 @@ fn volume_and_mute_do_not_change_the_motion() {
     let mut scene = scene();
     scene.hear_song();
     let loud = scene.growth(5.02);
-    let quiet = VolumeLine::Level(Volume::from_percent(20.0));
+    let quiet = [StyleEdit::Number(StyleParameter::Volume, 20.0)];
     scene
         .project
-        .set_clip_volume_line(scene.song, quiet)
+        .edit_clip_style(scene.song, &quiet, &scene.knowledge)
         .unwrap();
     scene
         .project

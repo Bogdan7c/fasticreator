@@ -9,6 +9,8 @@ use crate::{
     },
     engine::{automation::SoundAutomation, build_timeline, plan::PlaybackPlan},
     model::{
+        clip_style::StyleEdit,
+        keyframe::StyleParameter,
         project::{ClipContent, TrackKind},
         settings::FrameSize,
         text::{TextColor, TextEdit, TextInk, TextLayer, TextRange},
@@ -162,9 +164,10 @@ fn a_look_changed_on_one_caption_reaches_all_of_them() {
     assert_eq!(colors(&window), [TextColor::BLACK; 2]);
 
     // Место на кадре тоже общее.
-    let mut style = window.clips(TrackKind::Text)[0].style().clone();
-    style.opacity = 0.5;
-    let fade = EditorCommand::SetClipStyle { clip, style };
+    let fade = EditorCommand::EditClipStyle {
+        clip,
+        edits: vec![StyleEdit::Number(StyleParameter::Opacity, 0.5)],
+    };
     window
         .app()
         .apply_actions(vec![EditorAction::Command(fade)]);

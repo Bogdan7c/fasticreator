@@ -30,7 +30,7 @@ use super::EditorApp;
 use super::editing_tests::{Window, seconds};
 use crate::editor::speed_edit::{GripShift, RampSide, SpeedGrip, dragged_curve};
 use crate::editor::volume_edit::{
-    VolumeGrip, VolumeShift, dragged_line, with_point_at, without_point,
+    VolumeGrip, VolumeShift, commands_for_line, dragged_line, with_point_at, without_point,
 };
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::automation::{Hearing, SoundAutomation};
@@ -53,7 +53,7 @@ use crate::model::project::{
     PathEdit, PlaceAxes, Project, SequenceId, SourceEdit, Speed, TakePlace, Track,
     TrackEffectChange, TrackKind, TrackState,
 };
-use crate::model::settings::FrameRate;
+use crate::model::settings::{FrameRate, SettingsEdit};
 use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::source_color::SourceColor;
@@ -376,8 +376,8 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
         (2, _) => {
             let (frames, seconds) = dice.pick(&[(24_000, 1001), (25, 1), (30, 1), (60, 1)]);
             let rate = FrameRate::new(frames, seconds).unwrap();
-            let settings = window.app().document().settings().with_frame_rate(rate);
-            EditorCommand::SetProjectSettings { settings }
+            let edits = vec![SettingsEdit::FrameRate(rate)];
+            EditorCommand::EditProjectSettings { edits }
         }
         (3 | 4, Some(clip)) => EditorCommand::SetClipKeyframe {
             clip,
@@ -822,10 +822,7 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
     let moment = |share: f32| Time::from_ticks((length.ticks() as f64 * f64::from(share)) as i64);
     let line = clip.volume_line();
     let points = line.keys().len();
-    let shaped = |line| EditorCommand::SetClipVolumeLine {
-        clip: clip.id(),
-        line,
-    };
+    let shaped = |after| EditorCommand::Group(commands_for_line(clip.id(), &line, &after));
     let role = dice.pick(&SoundRole::ALL);
     let care = VoiceCare::default()
         .with_evenness(dice.between(-20.0, 120.0))
@@ -850,10 +847,8 @@ fn sound_step(window: &mut Window, dice: &mut Dice) -> String {
             shaped(dragged_line(&line, grip, shift, (length, frame)))
         }
         5 if points > 0 => shaped(without_point(&line, dice.roll(points))),
-        6 => EditorCommand::SetProjectSettings {
-            settings: document
-                .settings()
-                .with_audio(document.settings().audio().with_master(volume)),
+        6 => EditorCommand::EditProjectSettings {
+            edits: vec![SettingsEdit::Master(volume)],
         },
         5 => EditorCommand::SetTrackState {
             track: dice.pick(&tracks),

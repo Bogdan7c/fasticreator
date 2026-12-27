@@ -1093,10 +1093,9 @@ impl EditorApp {
     }
 
     fn show_project_settings(&mut self, ui: &mut egui::Ui) {
-        let known = self.controller.document().project_settings();
         let window = &mut self.project_settings;
-        if let Some(settings) = project_settings::show(ui, window, &self.config, known) {
-            self.apply_command(EditorCommand::SetProjectSettings { settings });
+        if let Some(edits) = project_settings::show(ui, window, &self.config) {
+            self.apply_command(EditorCommand::EditProjectSettings { edits });
         }
     }
 

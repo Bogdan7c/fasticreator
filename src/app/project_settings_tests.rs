@@ -1,6 +1,12 @@
 //! Настройки проекта глазами человека: как в них попасть, что они меняют и как вернуть всё назад.
 use super::editing_tests::Window;
-use crate::model::settings::{FrameRate, FrameSize, ProjectSettings};
+use crate::{
+    editor::EditorCommand,
+    model::{
+        settings::{FrameRate, FrameSize, ProjectSettings, SettingsEdit},
+        sound_mix::Volume,
+    },
+};
 use egui::{Event, Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 
@@ -66,6 +72,25 @@ fn everything_is_applied_as_one_step() {
     assert_eq!(after.audio(), before.audio());
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(settings(&mut window), before);
+}
+
+/// Пока окно открыто, настройки поменял кто-то ещё. Apply приносит только то, что поменяли в самом окне.
+#[test]
+fn the_window_applies_only_what_was_changed_in_it() {
+    let mut window = opened();
+    let before = settings(&mut window);
+    let quiet = Volume::from_db(-6.0);
+    let rate = FrameRate::common().find(|rate| *rate != before.frame_rate());
+    let rate = rate.unwrap();
+    choose(&mut window, "Full HD 16:9", "Vertical 9:16");
+    let edits = vec![SettingsEdit::Master(quiet), SettingsEdit::FrameRate(rate)];
+    let place = window.app().controller.place();
+    let foreign = EditorCommand::EditProjectSettings { edits };
+    window.app().controller.apply_at(place, foreign).unwrap();
+    window.click("Apply");
+    let after = settings(&mut window);
+    assert_eq!(after.frame_size(), FrameSize::new(1080, 1920).unwrap());
+    assert_eq!((after.audio().master(), after.frame_rate()), (quiet, rate));
 }
 
 /// Свой размер печатают руками. Непонятное число проект не трогает, а окно говорит, что не так.

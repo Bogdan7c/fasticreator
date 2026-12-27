@@ -11,13 +11,7 @@ use effect_catalog::Effect;
 use effect_catalog::KnobValues;
 use std::sync::Arc;
 
-use crate::model::project::{NewRow, TakenSpot};
-use crate::model::shape::ShapeEdit;
-use crate::model::sound_care::VoiceCare;
-use crate::model::speed_curve::SpeedRendering;
-use crate::model::steadiness::Steadiness;
-// Импортируем стиль клипа: правка свойств приходит готовым значением.
-use crate::model::clip_style::ClipStyle;
+use crate::model::clip_style::{ClipStyle, StyleEdit};
 use crate::model::creative::{EffectKind, EffectPlacement, FolderContent, FolderEdit, Joint};
 use crate::model::effect_name::EffectName;
 use crate::model::keyframe::{Bend, Easing, KeyframeParameter, RepeatWay, TimeShift};
@@ -25,7 +19,13 @@ use crate::model::lead::Lead;
 use crate::model::mask::MaskVector;
 use crate::model::project::ShareTarget;
 use crate::model::project::{HandCare, KnobTake};
+use crate::model::project::{NewRow, TakenSpot};
+use crate::model::shape::ShapeEdit;
+use crate::model::sound_care::VoiceCare;
+use crate::model::speed_curve::SpeedRendering;
+use crate::model::steadiness::Steadiness;
 use crate::model::text::TextEdit;
+use color::LutInput;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{
     ClipId, CompoundId, EffectId, FolderId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
@@ -38,10 +38,10 @@ use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
     CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, MotionEdit,
     OutsideEdit, OutsideListEdit, PathEdit, PlaceAxes, SourceEdit, TableEdit, TakePlace,
-    TrackEffectChange, TrackState, TrackingEdit, VolumeLine,
+    TrackEffectChange, TrackState, TrackingEdit,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
-use crate::model::settings::ProjectSettings;
+use crate::model::settings::SettingsEdit;
 use crate::model::source_color::SourceColor;
 use crate::model::speech_fixes::SpeechFix;
 // Импортируем точное время: границы и позиции команд — время документа, а не пиксели.
@@ -203,11 +203,6 @@ pub enum EditorCommand {
         clip: ClipId,
         steadiness: Option<Steadiness>,
     },
-    /// Заменить громкость клипа целиком: число или весь ход по ключам.
-    SetClipVolumeLine {
-        clip: ClipId,
-        line: VolumeLine,
-    },
     /// Перенести на клипы вид, эффекты и ключевые кадры скопированного клипа.
     PasteClipAttributes {
         fragment: ClipClipboard,
@@ -263,11 +258,15 @@ pub enum EditorCommand {
         // Новая позиция края на таймлайне.
         at: Time,
     },
-    // Заменить внешний вид клипа целиком: инспектор правит свойства одним значением.
-    SetClipStyle {
-        // Клип, чьи свойства меняются.
+    /// Поменять названные свойства вида. Остальные остаются такими, какими их застанет правка.
+    EditClipStyle {
         clip: ClipId,
-        // Новое значение стиля: остальные свойства приходят без изменений.
+        edits: Vec<StyleEdit>,
+    },
+    /// Задать вид клипа целиком. Чужую правку соседнего свойства это сотрёт: для отдельных свойств есть
+    /// [`Self::EditClipStyle`].
+    SetClipStyle {
+        clip: ClipId,
         style: ClipStyle,
     },
     // Добавить или обновить ключ параметра в локальном времени клипа.
@@ -460,7 +459,19 @@ pub enum EditorCommand {
         effect: EffectId,
         name: Option<EffectName>,
     },
-    // Заменить typed параметры одного instance.
+    /// Поставить названные ручки эффекта. Остальные остаются такими, какими их застанет правка.
+    SetClipEffectKnobs {
+        clip: ClipId,
+        effect: EffectId,
+        values: KnobValues,
+    },
+    /// Сказать таблице цвета, что ей подают на вход.
+    SetClipLutInput {
+        clip: ClipId,
+        effect: EffectId,
+        input: LutInput,
+    },
+    /// Поставить вместо эффекта другой или этот же, но со всеми ручками сразу. Его ключи и маски остаются.
     SetClipEffectKind {
         clip: ClipId,
         effect: EffectId,
@@ -572,12 +583,9 @@ pub enum EditorCommand {
         // Какое именно состояние и его целевое значение.
         state: TrackState,
     },
-    // Заменить настройки проекта: кадр, частоту кадров и звук.
-    // Команду подключит шаг 08: панель настроек проекта.
-    #[allow(dead_code)]
-    SetProjectSettings {
-        // Новые настройки проекта: они приходят уже проверенными.
-        settings: ProjectSettings,
+    /// Поменять названные настройки проекта: кадр, частоту кадров, звук, смаз.
+    EditProjectSettings {
+        edits: Vec<SettingsEdit>,
     },
     // Поставить маркер на линейке.
     AddMarker {

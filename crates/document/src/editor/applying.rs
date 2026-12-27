@@ -1,5 +1,5 @@
 //! Исполнение одной команды над документом в названном месте. Ревизии, истории и жестов здесь нет: их ведёт владелец документа.
-use super::{command::EditorCommand, error::CommandError, outcome::DocumentChange};
+use super::{command::EditorCommand, error::CommandError, outcome::DocumentChange, property_edits};
 use crate::model::{
     ids::ClipId,
     knowledge::Knowledge,
@@ -311,10 +311,6 @@ fn run_command(
             .set_clip_steadiness(clip, steadiness)
             .map(|outcome| edited(outcome, DocumentChange::TrackingChanged))
             .map_err(CommandError::Clip),
-        EditorCommand::SetClipVolumeLine { clip, line } => document
-            .set_clip_volume_line(clip, line)
-            .map(|outcome| edited(outcome, DocumentChange::ClipVolumeChanged))
-            .map_err(CommandError::Clip),
         EditorCommand::PasteClipAttributes { fragment, clips } => staged(document, |document| {
             document
                 .paste_clip_attributes(&fragment, &clips)
@@ -373,7 +369,9 @@ fn run_command(
             .trim_clip(clip, edge, at)
             .map(|outcome| edited(outcome, DocumentChange::ClipTrimmed { clip, edge }))
             .map_err(CommandError::Clip),
-        // Правка свойств клипа: стиль приходит готовым значением.
+        EditorCommand::EditClipStyle { clip, edits } => {
+            property_edits::clip_style(document, clip, &edits, knowledge)
+        }
         EditorCommand::SetClipStyle { clip, style } => document
             .set_clip_style(clip, style, knowledge)
             .map(|outcome| edited(outcome, DocumentChange::ClipStyleChanged { clip }))
@@ -585,6 +583,16 @@ fn run_command(
             .rename_clip_effect(clip, effect, name)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
             .map_err(CommandError::Clip),
+        EditorCommand::SetClipEffectKnobs {
+            clip,
+            effect,
+            values,
+        } => property_edits::effect_knobs(document, clip, effect, &values),
+        EditorCommand::SetClipLutInput {
+            clip,
+            effect,
+            input,
+        } => property_edits::lut_input(document, clip, effect, input),
         EditorCommand::SetClipEffectKind { clip, effect, kind } => document
             .set_clip_effect_kind(clip, effect, kind)
             .map(|outcome| edited(outcome, DocumentChange::ClipEffectsChanged { clip }))
@@ -715,13 +723,7 @@ fn run_command(
             .set_track_state(track, state)
             .map(|outcome| edited(outcome, DocumentChange::TrackStateChanged { track }))
             .map_err(CommandError::Clip),
-        // Замена настроек проекта: настройки приходят уже проверенными.
-        EditorCommand::SetProjectSettings { settings } => Ok(edited(
-            // Настройки проверяются конструкторами `ProjectSettings`, а не здесь.
-            document.set_settings(settings),
-            // Подпись изменения: настройки проекта заменены.
-            DocumentChange::SettingsChanged,
-        )),
+        EditorCommand::EditProjectSettings { edits } => property_edits::settings(document, &edits),
         // Новый маркер на линейке.
         EditorCommand::AddMarker { at } => document
             .add_marker(at)
@@ -839,7 +841,7 @@ fn edit_mask(
 }
 
 // Превращаем итог правки в описание изменения: no-op остаётся no-op.
-fn edited(
+pub(super) fn edited(
     // Итог правки значения из модели документа.
     outcome: EditOutcome,
     // Описание изменения, если значение действительно поменялось.

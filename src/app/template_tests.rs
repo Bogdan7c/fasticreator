@@ -11,7 +11,7 @@ use crate::{
         outside::{OutsideValue, OutsideWhat},
         project::{ClipSpec, GapPolicy, LinkPolicy, OutsideEdit, SequenceId},
         ruler,
-        settings::FrameSize,
+        settings::{FrameSize, SettingsEdit},
         shape::{Shape, ShapeKind},
         time::{Time, TimeRange},
     },
@@ -317,9 +317,8 @@ fn a_template_dropped_on_the_picture_keeps_its_size() {
     let mut studio = Studio::new("app-template-drop");
     studio.make_plate();
     studio.save();
-    let mut settings = studio.app().document().project_settings();
-    settings = settings.with_frame_size(FrameSize::new(1080, 1920).unwrap());
-    let command = EditorCommand::SetProjectSettings { settings };
+    let edits = vec![SettingsEdit::FrameSize(FrameSize::new(1080, 1920).unwrap())];
+    let command = EditorCommand::EditProjectSettings { edits };
     // Плашка внутри осталась в своём кадре: он приехал вместе с шаблоном.
     studio.app().apply_command(command);
     let clicked = studio.place(20.0);

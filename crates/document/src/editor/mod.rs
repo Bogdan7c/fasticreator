@@ -52,6 +52,7 @@ pub mod transition_edit;
 pub mod volume_edit;
 // Подмодуль описания изменения документа и ревизии.
 mod outcome;
+mod property_edits;
 mod publish;
 mod rehearsal;
 // Подмодуль контрольной точки сохранения и признака несохранённых правок.

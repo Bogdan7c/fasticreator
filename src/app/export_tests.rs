@@ -66,10 +66,10 @@ fn export_button_writes_the_montage_of_that_moment_and_reports_the_file() {
     assert!(stage.sees("Exporting · 42%"));
     // Правка после старта в файл не попадёт: у задачи свой снимок.
     let vertical = crate::model::settings::FrameSize::new(1080, 1920).unwrap();
-    let settings = stage.app.document().settings().with_frame_size(vertical);
+    let edits = vec![crate::model::settings::SettingsEdit::FrameSize(vertical)];
     stage
         .app
-        .apply_command(EditorCommand::SetProjectSettings { settings });
+        .apply_command(EditorCommand::EditProjectSettings { edits });
     assert_ne!(*stage.app.document(), montage);
     {
         let script = stage.app.fake_exports.0.borrow();
@@ -203,10 +203,10 @@ fn unsaved_changes_are_asked_about_after_the_export() {
     let mut stage = Stage::new();
     stage.press("Export video");
     let size = crate::model::settings::FrameSize::new(1080, 1920).unwrap();
-    let settings = stage.app.document().settings().with_frame_size(size);
+    let edits = vec![crate::model::settings::SettingsEdit::FrameSize(size)];
     stage
         .app
-        .apply_command(EditorCommand::SetProjectSettings { settings });
+        .apply_command(EditorCommand::EditProjectSettings { edits });
     stage.press("Close");
     stage.app.request_close();
     stage.press("Stop and Close");
