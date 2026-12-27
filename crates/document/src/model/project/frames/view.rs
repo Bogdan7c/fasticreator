@@ -286,6 +286,7 @@ impl Project {
             }));
         }
         shown.standing.beneath = Some(shown.montage.clone());
+        shown.standing.is_laid_out = true;
         for clip in shown.clips_mut() {
             if let Some(fitted) = clip.frames.fitted.clone() {
                 clip.stand(&fitted.shown);
@@ -302,7 +303,12 @@ impl Project {
 
     /// Документ в показанном сейчас формате. `None` — показан основной кадр.
     pub(in crate::model::project) fn seen_in_format(&self, knowledge: &Knowledge) -> Option<Self> {
-        Some(self.framed(self.worn_format()?, knowledge))
+        Some(self.framed(self.format_to_lay_out()?, knowledge))
+    }
+
+    /// Формат, под который клипы ещё предстоит разложить.
+    fn format_to_lay_out(&self) -> Option<&FrameFormat> {
+        self.worn_format().filter(|_| !self.standing.is_laid_out)
     }
 
     /// Правка, которую человек делает, глядя на показанный кадр. `did_change` говорит, было ли что
@@ -313,7 +319,11 @@ impl Project {
         did_change: impl Fn(&T) -> bool,
         knowledge: &Knowledge,
     ) -> Result<T, E> {
-        let Some(format) = self.worn_format().cloned() else {
+        if self.standing.is_laid_out {
+            // Часть правки, которой документ уже разложили: место в основном кадре вернёт она сама.
+            return self.edit_seen(run, did_change);
+        }
+        let Some(format) = self.format_to_lay_out().cloned() else {
             let told = self.edit_seen(run, did_change)?;
             // Скопированное в другом формате вставили в основной.
             for clip in self.clips_where(|clip| clip.frames.fitted.is_some()) {
@@ -337,6 +347,7 @@ impl Project {
             .with_frame_size(before.settings.frame_size())
             .with_material_frame(before.settings.frame_size());
         self.standing.beneath = None;
+        self.standing.is_laid_out = false;
         // Размер кадра поменяли у того формата, который был на экране.
         if let Ok(known) = self.formats.get_mut(format.id) {
             known.size = size;

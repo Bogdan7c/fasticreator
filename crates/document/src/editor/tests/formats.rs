@@ -4,6 +4,7 @@ use crate::model::knowledge::Knowledge;
 use crate::{
     editor::CompoundEdit,
     model::{
+        clip_style::StyleEdit,
         frame_place::{Fit, PlacePart},
         keyframe::StyleParameter,
         mask::MaskVector,
@@ -428,6 +429,67 @@ fn project_size_belongs_to_the_shown_format() {
     assert_eq!(stored.settings().frame_size().width(), 1920);
     assert_eq!(stored.settings().material_frame().width(), 1920);
     assert_eq!(stored.formats().get(format).unwrap().size(), size);
+}
+
+fn opacity(clip: ClipId, percent: f64) -> EditorCommand {
+    EditorCommand::EditClipStyle {
+        clip,
+        edits: vec![StyleEdit::Number(StyleParameter::Opacity, percent)],
+    }
+}
+
+/// Несколько правок одним шагом не раскладывают кадр ещё раз: чужое место в основном кадре остаётся на месте.
+#[test]
+fn a_group_changes_only_what_it_names() {
+    let single = |clip| EditorCommand::Group(vec![opacity(clip, 50.0)]);
+    let nested = |clip| EditorCommand::Group(vec![single(clip), opacity(clip, 40.0)]);
+    let groups: [&dyn Fn(ClipId) -> EditorCommand; 2] = [&single, &nested];
+    for group in groups {
+        let (mut montage, _) = Montage::vertical();
+        let (video, title) = (montage.video, montage.title);
+        let (film, name) = (montage.stored(video).clone(), montage.stored(title).clone());
+        apply_ok(&mut montage.controller, group(title));
+        assert_eq!(*montage.stored(video), film);
+        let now = montage.stored(title);
+        assert!(now.style().opacity < 100.0 && now.frames().is_empty());
+        let place = |clip: &Clip| (clip.style().pos_x, clip.style().pos_y, clip.style().scale);
+        assert_eq!(place(now), place(&name));
+    }
+}
+
+/// Группа — это её части подряд, какими бы разными они ни были: одни правят кадр на экране, другие сам список форматов
+/// или содержимое графики.
+#[test]
+fn a_group_does_what_its_parts_do_in_turn() {
+    let (mut together, format) = Montage::vertical();
+    let (video, title) = (together.video, together.title);
+    // Точно такой же проект со своим счётчиком: у обоих номера идут одинаково.
+    let (mut apart, _) = Montage::vertical();
+    let parts = vec![
+        opacity(video, 70.0),
+        EditorCommand::Frames(FrameEdit::Fit {
+            format,
+            clips: vec![title],
+            fit: Fit::Hold(PivotSpot::RIGHT),
+        }),
+        EditorCommand::EditClipStyle {
+            clip: video,
+            edits: vec![StyleEdit::Number(StyleParameter::PositionY, 80.0)],
+        },
+        EditorCommand::Compound(CompoundEdit::Fold {
+            clips: vec![title],
+            links: LINKS,
+            center: None,
+        }),
+    ];
+    for part in parts.clone() {
+        apply_ok(&mut apart.controller, part);
+    }
+    apply_ok(&mut together.controller, EditorCommand::Group(parts));
+    let (one, other) = (&together.controller, &apart.controller);
+    assert_eq!(one.confirmed_document(), other.confirmed_document());
+    let own = together.stored(video).frames().own(format);
+    assert!(own.is_some_and(|own| own.has(PlacePart::Position)));
 }
 
 /// Сложенное в графику в вертикальном кадре складывается в основном: внутри живёт его размер.

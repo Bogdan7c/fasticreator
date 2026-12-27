@@ -1,12 +1,14 @@
 //! Исполнение одной команды над документом в названном месте. Ревизии, истории и жестов здесь нет: их ведёт владелец документа.
-use super::{command::EditorCommand, error::CommandError, outcome::DocumentChange, property_edits};
+use super::{
+    command::EditorCommand, error::CommandError, ground::Ground, outcome::DocumentChange,
+    property_edits,
+};
 use crate::model::{
     ids::ClipId,
     knowledge::Knowledge,
     project::{
-        ClipOpError, ClipPace, Delivery, EditOutcome, FrameEdit, FrameFormat, InsertedClip,
-        InsertedMedia, MaskEdit, Material, Place, Project, TableOutcome, TitleBehind,
-        TrackingOutcome,
+        ClipOpError, ClipPace, EditOutcome, FrameEdit, FrameFormat, InsertedClip, InsertedMedia,
+        MaskEdit, Material, Place, Project, TableOutcome, TitleBehind, TrackingOutcome,
     },
 };
 
@@ -79,38 +81,13 @@ fn apply_here(
 ) -> Result<DocumentChange, CommandError> {
     let before = document.clone();
     let numbers = document.begin_numbering();
-    // Списки видов и форматов правят в самом документе, а остальное — так, как это видит человек.
-    let result = match command {
-        // Новое издание шаблона приносит свои виды сразу все.
-        EditorCommand::Compound(
-            super::CompoundEdit::Look { .. }
-            | super::CompoundEdit::MarkTemplate { .. }
-            | super::CompoundEdit::AcceptTemplate {
-                delivery: Delivery::Renew | Delivery::Swap { .. },
-                ..
-            },
-        )
-        | EditorCommand::Frames(_) => run_command(document, command, knowledge),
-        // Таблица одна на все виды и форматы, поэтому диаграммы обновляются в основе.
-        EditorCommand::EditTable(_)
-        | EditorCommand::Compound(
-            super::CompoundEdit::AddChart { .. } | super::CompoundEdit::EditChart { .. },
-        ) => document.edit_base(
-            |document| run_command(document, command.clone(), knowledge),
-            |change| !change.is_unchanged(),
-        ),
-        // Содержимое составных клипов живёт в основном кадре: собирают и разбирают их тоже в нём.
-        EditorCommand::Compound(
-            super::CompoundEdit::Fold { .. } | super::CompoundEdit::BreakApart { .. },
-        ) => document.edit_seen(
-            |document| run_command(document, command.clone(), knowledge),
-            |change| !change.is_unchanged(),
-        ),
-        command => document.edit_shown(
-            |document| run_command(document, command.clone(), knowledge),
-            |change| !change.is_unchanged(),
-            knowledge,
-        ),
+    let run = |document: &mut Project| run_command(document, command.clone(), knowledge);
+    let did_change = |change: &DocumentChange| !change.is_unchanged();
+    let result = match Ground::of(&command) {
+        Ground::Stored | Ground::OfEachPart => run(document),
+        Ground::Base => document.edit_base(run, did_change),
+        Ground::MainFrame => document.edit_seen(run, did_change),
+        Ground::Shown => document.edit_shown(run, did_change, knowledge),
     };
     if matches!(&result, Ok(change) if !change.is_unchanged()) {
         // Правка внутри составного клипа могла изменить его длину: клипы, которые показывают его

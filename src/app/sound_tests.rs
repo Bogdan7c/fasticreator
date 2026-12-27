@@ -69,7 +69,7 @@ pub(super) fn undo(window: &mut Window) {
 }
 
 /// Место на линии громкости в этот момент монтажа.
-fn on_line(window: &Window, at: f64) -> Pos2 {
+pub(super) fn on_line(window: &Window, at: f64) -> Pos2 {
     let x = window.point_at(at).x;
     let pieces = window.harness.get_all_by_label(LINE);
     let piece = pieces
