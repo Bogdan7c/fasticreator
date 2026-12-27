@@ -71,6 +71,7 @@ pub enum Effect {
 /// Код эффекта: описание и шейдеры. Собирает и проверяет их сама программа.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-rights" = ["compile_shaders"]))]
 pub struct EffectCode {
     /// Текст `effect.toml`.
     pub description: String,
@@ -263,6 +264,7 @@ pub enum LutTable {
     /// Отпечаток таблицы проекта.
     Print(String),
     Numbers {
+        #[schemars(extend("x-content" = true))]
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve: Option<LutStage>,
@@ -425,6 +427,7 @@ impl JsonSchema for LutInput {
 
 mirror! {
     /// Куда поставить правку. Место названо соседом: номера сдвигаются.
+    #[derive(Default)]
     enum EffectPlacement = ModelPlacement {
         /// Самой первой, вне папок.
         First,
@@ -435,13 +438,8 @@ mirror! {
         /// Последней внутри папки.
         LastIn(folder: FolderRef),
         /// Самой последней, вне папок.
+        #[default]
         Last,
-    }
-}
-
-impl Default for EffectPlacement {
-    fn default() -> Self {
-        Self::Last
     }
 }
 

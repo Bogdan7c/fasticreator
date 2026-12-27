@@ -229,8 +229,11 @@ fn created_schema() -> Schema {
 
 impl<T: Numbered> JsonSchema for Ref<T> {
     fn schema_name() -> Cow<'static, str> {
-        let word = T::KIND.word();
-        format!("{word}_ref").into()
+        let words = T::KIND.word().split('_').map(|word| {
+            let (first, rest) = word.split_at(1);
+            first.to_uppercase() + rest
+        });
+        format!("{}Ref", words.collect::<String>()).into()
     }
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
@@ -296,6 +299,9 @@ impl Wire for Key {
     }
 }
 
+/// Как выглядит постоянное имя.
+pub(crate) const KEY_PATTERN: &str = "^[a-z][a-z0-9_-]*$";
+
 impl JsonSchema for Key {
     fn schema_name() -> Cow<'static, str> {
         "Key".into()
@@ -304,7 +310,7 @@ impl JsonSchema for Key {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "description": "Постоянное имя ручки, варианта списка, вида или формата.",
-            "type": "string", "pattern": "^[a-z][a-z0-9_-]*$", "maxLength": Id::MAX_LENGTH,
+            "type": "string", "pattern": KEY_PATTERN, "maxLength": Id::MAX_LENGTH,
         })
     }
 }

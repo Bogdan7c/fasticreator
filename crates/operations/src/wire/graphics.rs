@@ -78,7 +78,7 @@ mirror! {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OutsideValue {
-    Words(String),
+    Words(#[schemars(extend("x-content" = true))] String),
     Picture(MediaRef),
     Knob(KnobValue),
 }
@@ -106,6 +106,7 @@ impl Wire for OutsideValue {
 /// Значения вынесенных ручек по их именам.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
+#[schemars(extend("x-knobs" = true))]
 pub struct OutsideValues(pub BTreeMap<Key, OutsideValue>);
 
 impl Wire for OutsideValues {

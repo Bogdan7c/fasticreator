@@ -7,6 +7,8 @@ mod clips;
 mod compounds;
 mod effects;
 mod group;
+#[cfg(test)]
+mod inventory_tests;
 mod keys;
 mod library;
 mod masks;
@@ -169,7 +171,7 @@ impl Operation {
     /// Переводит операцию в команду документа, какой её применит редактор.
     pub fn read(self, around: &Around<'_>) -> Result<EditorCommand, Fault> {
         let command = table::command_of(self.completed(around)?, around)?;
-        checks::check_knobs(&command, around.project)?;
+        checks::check(&command, around.project)?;
         Ok(match command {
             // Свой ли ответ у каждой копии, решает сама ручка: на провод это не едет.
             EditorCommand::LeadClipKnob {

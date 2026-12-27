@@ -4,10 +4,11 @@ use crate::{fault::Fault, reasons};
 use effect_catalog::KnobValues as ModelValues;
 use property::{
     Curve, CurveEnds, Form as ModelForm, FormPoint as ModelPoint, Gradient, GradientStop, Grid, Id,
-    Knob, KnobValue as ModelValue, Passage,
+    Knob, KnobKind, KnobValue as ModelValue, Passage, Unit,
 };
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, json_schema};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Значение одной ручки. Какой вид ей нужен и в каких пределах, говорит её описание в чтении и в списке ручек.
@@ -206,9 +207,55 @@ impl Wire for KnobValue {
     }
 }
 
+/// Единица числа тем же словом, что в пометке `x-unit`.
+pub(crate) const fn unit_word(unit: Unit) -> Option<&'static str> {
+    match unit {
+        Unit::Plain => None,
+        Unit::Percent => Some("percent"),
+        Unit::Pixels => Some("project_pixels"),
+        Unit::Degrees => Some("degrees"),
+        Unit::Seconds => Some("seconds"),
+        Unit::Decibels => Some("decibels"),
+        Unit::Hertz => Some("hertz"),
+        Unit::Ratio => Some("ratio"),
+    }
+}
+
+/// Пределы числовой ручки в схеме. Число за пределом — не отказ: ручка встаёт на край, поэтому это не `minimum`.
+pub(crate) fn describe_limits(schema: &mut Schema, knob: &Knob) {
+    if let KnobKind::Number(number) = knob.kind() {
+        schema.insert("x-minimum".to_owned(), number.limits().least.into());
+        schema.insert("x-maximum".to_owned(), number.limits().most.into());
+    }
+}
+
+/// Схема таблицы, в которой ручки известны заранее: у каждой имя, единица и пределы.
+pub(crate) fn schema_of_numbers<'a>(
+    about: &str,
+    knobs: impl Iterator<Item = (&'static str, &'a Knob)>,
+) -> Schema {
+    let fields = knobs.map(|(name, knob)| {
+        let mut field = json_schema!({ "type": "number" });
+        if let KnobKind::Number(number) = knob.kind()
+            && let Some(unit) = unit_word(number.unit())
+        {
+            field.insert("x-unit".to_owned(), unit.into());
+        }
+        describe_limits(&mut field, knob);
+        (name.to_owned(), Value::from(field))
+    });
+    json_schema!({
+        "description": about,
+        "type": "object",
+        "properties": fields.collect::<Map<_, _>>(),
+        "additionalProperties": false,
+    })
+}
+
 /// Названные ручки и их значения. Неназванные остаются как были.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
+#[schemars(extend("x-knobs" = true))]
 pub struct KnobValues(pub BTreeMap<Key, KnobValue>);
 
 impl KnobValues {

@@ -23,6 +23,11 @@ operations! {
             #[serde(default, skip_serializing_if = "is_default")]
             place: EffectPlacement,
         }
+        refuses [
+            CLIP_NOT_FOUND, EFFECT_UNKNOWN, EFFECT_UNSUPPORTED, KNOB_UNKNOWN, KNOB_VALUE_WRONG, LUT_BROKEN,
+            LUT_UNKNOWN, TRACK_LOCKED,
+        ]
+
         creates [Effect]
         example { "clip": "clip:1", "kind": { "named": { "name": "gaussian_blur", "values": { "radius": 40.0 } } } };
 
@@ -32,6 +37,11 @@ operations! {
             range: Span,
             place: ClipPlace,
         }
+        refuses [
+            EFFECT_UNKNOWN, EFFECT_UNSUPPORTED, LAYER_ON_MAIN_TRACK, LUT_BROKEN, LUT_UNKNOWN, RANGE_EMPTY,
+            TIME_NEGATIVE, TRACK_NOT_FOUND,
+        ]
+
         creates [Clip, Effect, Track]
         example {
             "kind": { "named": { "name": "gaussian_blur" } },
@@ -45,6 +55,7 @@ operations! {
             effect: EffectRef,
             enabled: bool,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "effect": "effect:1", "enabled": false };
 
         /// Даёт правке своё имя. `null` возвращает имя эффекта.
@@ -53,6 +64,7 @@ operations! {
             effect: EffectRef,
             name: Option<EffectName>,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, NAME_EMPTY, TRACK_LOCKED]
         example { "clip": "clip:1", "effect": "effect:1", "name": "Кожа" };
 
         /// Ставит названные ручки эффекта. Остальные остаются.
@@ -61,6 +73,7 @@ operations! {
             effect: EffectRef,
             values: KnobValues,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_KNOB_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "effect": "effect:1", "values": { "radius": 25.0 } };
 
         /// Говорит таблице цвета, что ей подают на вход.
@@ -69,6 +82,8 @@ operations! {
             effect: EffectRef,
             input: LutInput,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, LUT_EXPECTED, TRACK_LOCKED]
+
         example { "clip": "clip:1", "effect": "effect:2", "input": "s_log3" };
 
         /// Ставит вместо эффекта другой или этот же, но со всеми ручками сразу. Ключи и маски остаются.
@@ -77,6 +92,11 @@ operations! {
             effect: EffectRef,
             kind: Effect,
         }
+        refuses [
+            CLIP_NOT_FOUND, EFFECT_NOT_FOUND, EFFECT_UNKNOWN, EFFECT_UNSUPPORTED, LUT_BROKEN, LUT_UNKNOWN,
+            TRACK_LOCKED,
+        ]
+
         example { "clip": "clip:1", "effect": "effect:1", "kind": { "named": { "name": "vignette" } } };
 
         /// Меняет код эффекта. Его ручки, ключи и маски остаются.
@@ -85,6 +105,7 @@ operations! {
             effect: EffectRef,
             code: EffectCode,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_CODE_BROKEN, EFFECT_NOT_FOUND, EFFECT_UNSUPPORTED, TRACK_LOCKED]
         example { "clip": "clip:1", "effect": "effect:1", "code": {
             "description": "format_version = 1\nid = \"flat_red\"\nname = \"Flat red\"\nabout = \"One color\"\ncategory = \"Light\"\ntags = []\n\n[[pass]]\nshader = \"main.wgsl\"\n",
             "shaders": { "main.wgsl": "fn effect(at: vec2f) -> vec4f {\n    return vec4f(1.0, 0.0, 0.0, 1.0);\n}\n" }
@@ -94,6 +115,7 @@ operations! {
         "effect.update_everywhere" UpdateEverywhere {
             code: EffectCode,
         }
+        refuses [EFFECT_CODE_BROKEN]
         example { "code": {
             "description": "format_version = 1\nid = \"flat_red\"\nname = \"Flat red\"\nabout = \"One color\"\ncategory = \"Light\"\ntags = []\n\n[[pass]]\nshader = \"main.wgsl\"\n",
             "shaders": { "main.wgsl": "fn effect(at: vec2f) -> vec4f {\n    return vec4f(1.0, 0.0, 0.0, 1.0);\n}\n" }
@@ -104,6 +126,7 @@ operations! {
             clip: ClipRef,
             effect: EffectRef,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "effect": "effect:1" };
 
         /// Ставит эффект на другое место стопки. Место названо соседом.
@@ -112,6 +135,8 @@ operations! {
             effect: EffectRef,
             place: EffectPlacement,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, EFFECT_PLACE_NOT_FOUND, TRACK_LOCKED]
+
         example { "clip": "clip:1", "effect": "effect:2", "place": "first" };
 
         /// Делает правку общей для нескольких клипов или для всех клипов файла.
@@ -120,6 +145,7 @@ operations! {
             effect: EffectRef,
             with: ShareTarget,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED]
         creates [SharedEffect]
         example { "clip": "clip:1", "effect": "effect:1", "with": { "clips": ["clip:3"] } };
 
@@ -128,6 +154,8 @@ operations! {
             clips: Vec<ClipRef>,
             kind: Effect,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_UNKNOWN, EFFECT_UNSUPPORTED, LUT_BROKEN, LUT_UNKNOWN, TRACK_LOCKED]
+
         creates [Effect, SharedEffect]
         example { "clips": ["clip:1", "clip:3"], "kind": { "named": { "name": "vignette" } } };
 
@@ -136,6 +164,7 @@ operations! {
             clip: ClipRef,
             effect: EffectRef,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:2", "effect": "effect:5" };
 
         /// Убирает общую правку со всех клипов и у файла.
@@ -143,6 +172,7 @@ operations! {
             clip: ClipRef,
             effect: EffectRef,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:2", "effect": "effect:5" };
 
         /// Заводит папку правок с первой правкой внутри.
@@ -150,6 +180,7 @@ operations! {
             clip: ClipRef,
             content: FolderContent,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_NOT_FOUND, TRACK_LOCKED]
         creates [EffectFolder, Effect]
         example { "clip": "clip:1", "content": { "existing": "effect:1" } };
 
@@ -159,6 +190,7 @@ operations! {
             folder: FolderRef,
             name: EffectName,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_FOLDER_NOT_FOUND, NAME_EMPTY, TRACK_LOCKED]
         example { "clip": "clip:1", "folder": "effect_folder:1", "name": "Лицо" };
 
         /// Включает или выключает папку целиком.
@@ -167,6 +199,7 @@ operations! {
             folder: FolderRef,
             enabled: bool,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_FOLDER_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "folder": "effect_folder:1", "enabled": false };
 
         /// Как правки папки видят картинку: по очереди или каждая исходную.
@@ -175,6 +208,7 @@ operations! {
             folder: FolderRef,
             order: FolderOrder,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_UNSUPPORTED, EFFECT_FOLDER_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "folder": "effect_folder:1", "order": "side_by_side" };
 
         /// Переставляет папку.
@@ -183,6 +217,7 @@ operations! {
             folder: FolderRef,
             place: EffectPlacement,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_FOLDER_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "folder": "effect_folder:1", "place": "first" };
 
         /// Убирает папку, а правки оставляет на месте.
@@ -190,6 +225,7 @@ operations! {
             clip: ClipRef,
             folder: FolderRef,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_FOLDER_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "folder": "effect_folder:1" };
 
         /// Убирает папку вместе с правками.
@@ -197,6 +233,7 @@ operations! {
             clip: ClipRef,
             folder: FolderRef,
         }
+        refuses [CLIP_NOT_FOUND, EFFECT_FOLDER_NOT_FOUND, TRACK_LOCKED]
         example { "clip": "clip:1", "folder": "effect_folder:1" };
     }
 }

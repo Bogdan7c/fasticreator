@@ -3,6 +3,7 @@
 //! Разборы исчерпывающие: новая причина документа не соберётся, пока у неё не будет имени на проводе.
 use crate::{
     fault::Fault,
+    reads::{gone, object_in},
     reasons,
     report::name_of_sequence,
     wire::{Wire, time::Moment},
@@ -11,7 +12,7 @@ use document::{
     editor::{CommandError, GestureError, HistoryError},
     model::{
         error::ModelError,
-        ids::{ClipId, IdKind, MediaId, NumbersTaken},
+        ids::{ClipId, IdKind, NumbersTaken, TrackId},
         keyframe::KeyframeError,
         knowledge::Question,
         marker::{MAX_MARKER_NAME_CHARS, MarkerOpError},
@@ -69,7 +70,6 @@ const fn out_of_range(reason: &'static str) -> Fault {
     Fault::with_code(RefusalCode::OutOfRange, reason)
 }
 
-#[expect(clippy::too_many_lines, reason = "это словарь: по строке на причину")]
 pub(crate) fn fault_of_clip(error: ClipOpError) -> Fault {
     use ClipOpError as E;
     match error {
@@ -368,7 +368,10 @@ fn blamed(fault: Fault, scene: Scene<'_>) -> Fault {
     let reason = fault.reason();
     let kind = reason.split_once('.').map(|(kind, _)| kind);
     let own_kind = |object: &ObjectId| Some(object.kind().word()) == kind;
-    let found = if reason.ends_with(".not_found") {
+    let found = if fault.is_about_something() {
+        // Документ сам назвал виноватого: осталось найти, где его назвала команда.
+        guilty(&|object| fault.is_about(object))
+    } else if reason.ends_with(".not_found") {
         guilty(&|object| own_kind(object) && is_gone(object)).or_else(|| guilty(&own_kind))
     } else if reason == reasons::TRACK_LOCKED || reason == reasons::LINK_TRACK_LOCKED {
         guilty(&|object| lock_of(object, scene.project).is_some())
@@ -403,6 +406,7 @@ fn in_usual_field(fault: Fault, scene: Scene<'_>) -> Fault {
         | reasons::CLIP_TRIM_OUTSIDE => &["at", "start", "by", "timeline"],
         reasons::KNOB_NOT_ANIMATED | reasons::EFFECT_KNOB_NOT_FOUND => &["knob", "values"],
         reasons::OUTSIDE_KNOB_NOT_FOUND => &["knob", "socket", "values"],
+        reasons::TABLE_FULL => &["cells"],
         reasons::MARKER_NAME_TOO_LONG | reasons::COMPOUND_NAME_EMPTY => &["name"],
         reasons::MEDIA_PATH_EMPTY => &["path"],
         reasons::SPOT_TAKEN => &["start", "timeline", "to", "at"],
@@ -487,34 +491,51 @@ pub(crate) fn references(input: &Value) -> Vec<(Vec<String>, ObjectId)> {
     found
 }
 
-/// Есть ли такой объект в открытом монтаже. Про виды, которых команда не ищет, ответ — «есть».
-fn exists(object: &ObjectId, project: &Project) -> bool {
-    use document::model::ids::{CompoundId, MarkerId, ObjectId as TrackedId, TableId, TrackId};
-    match object {
-        ObjectId::Clip(number) => project.clip(ClipId::from_value(*number)).is_some(),
-        ObjectId::Track(number) => project.track(TrackId::from_value(*number)).is_some(),
-        ObjectId::Media(number) => project.media_source(MediaId::from_value(*number)).is_some(),
-        ObjectId::Marker(number) => {
-            let marker = MarkerId::from_value(*number);
-            project.markers().iter().any(|own| own.id() == marker)
-        }
-        ObjectId::Compound(number) => project.compound(CompoundId::from_value(*number)).is_some(),
-        ObjectId::Table(number) => project.tables().get(TableId::from_value(*number)).is_some(),
-        ObjectId::TrackedObject(number) => project
-            .tracked_objects()
-            .get(TrackedId::from_value(*number))
-            .is_some(),
-        _ => true,
-    }
+/// Объект, которого просили, но нет нигде в проекте. Часть правок такое молча пропускает: из окна чужой номер прийти не
+/// может, а клиенту со стороны молчание — ложное «готово».
+pub(crate) fn absent_in(input: &Value, project: &Project) -> Option<Fault> {
+    let mut references = references(input).into_iter();
+    let (path, object) = references.find(|(_, object)| !exists_anywhere(object, project))?;
+    Some(gone(&object).at_path(&path))
 }
 
-/// Запертая дорожка, на которую ссылается объект.
+/// Есть ли объект в открытом монтаже или на полках проекта.
+fn exists(object: &ObjectId, project: &Project) -> bool {
+    object_in(project, object).is_some()
+}
+
+/// Клипы и дорожки называют и внутри графики: какой вид их забыл, какой клип внутри держит ручку.
+pub(crate) fn exists_anywhere(object: &ObjectId, project: &Project) -> bool {
+    let inside = match object {
+        ObjectId::Clip(number) => {
+            let mut clips = project.clips_everywhere();
+            clips.any(|clip| clip.id().value() == *number)
+        }
+        ObjectId::Track(number) => {
+            let mut montages = project.sequences();
+            montages.any(|(_, montage)| {
+                let mut tracks = montage.tracks().iter();
+                tracks.any(|track| track.id().value() == *number)
+            })
+        }
+        _ => false,
+    };
+    inside || exists(object, project)
+}
+
+/// Запертая дорожка, на которую ссылается объект: его собственная или та, где лежит связанный с ним клип.
 fn lock_of(object: &ObjectId, project: &Project) -> Option<ObjectId> {
-    use document::model::ids::TrackId;
-    let track = match object {
-        ObjectId::Track(number) => project.track(TrackId::from_value(*number)),
-        ObjectId::Clip(number) => project.track_of_clip(ClipId::from_value(*number)),
-        _ => None,
-    }?;
-    track.locked().then(|| ObjectId::Track(track.id().value()))
+    let tracks: Vec<_> = match object {
+        ObjectId::Track(number) => vec![project.track(TrackId::from_value(*number))],
+        ObjectId::Clip(number) => {
+            let clip = ClipId::from_value(*number);
+            let linked = project.linked_partners(clip).into_iter();
+            let clips = std::iter::once(clip).chain(linked);
+            clips.map(|clip| project.track_of_clip(clip)).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut tracks = tracks.into_iter().flatten();
+    let locked = tracks.find(|track| track.locked())?;
+    Some(ObjectId::Track(locked.id().value()))
 }

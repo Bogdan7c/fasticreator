@@ -74,7 +74,7 @@ pub struct Shift(pub String);
 const MOST_DECIMALS: usize = 6;
 
 /// Секунды словами: десятичной дробью, если она точна и коротка, иначе простой.
-fn text_of(ticks: i64) -> String {
+pub(crate) fn text_of(ticks: i64) -> String {
     let (sign, size) = (if ticks < 0 { "-" } else { "" }, ticks.unsigned_abs());
     let second = TICKS_PER_SECOND.unsigned_abs();
     let mut rest = u128::from(size % second);
@@ -101,7 +101,7 @@ fn common_divisor(mut one: u64, mut other: u64) -> u64 {
 }
 
 /// Число тиков. Доля, которой ровно тика нет, встаёт на ближайший: тик — это 1/35 280 000 секунды.
-fn ticks_of(text: &str) -> Result<i64, Fault> {
+pub(crate) fn ticks_of(text: &str) -> Result<i64, Fault> {
     let broken = || Fault::unreadable("time");
     let seconds = text.strip_suffix('s').ok_or_else(broken)?;
     let (up, down) = parse_fraction(seconds).ok_or_else(broken)?;
@@ -160,7 +160,7 @@ impl Wire for Span {
     fn read(self, around: &Around<'_>) -> Result<TimeRange, Fault> {
         let start = super::field!(around, self.start, "start");
         let end = super::field!(around, self.end, "end");
-        TimeRange::new(start, end).map_err(|error| crate::refusals::fault_of_model(error))
+        TimeRange::new(start, end).map_err(crate::refusals::fault_of_model)
     }
 
     fn write(model: &TimeRange) -> Self {

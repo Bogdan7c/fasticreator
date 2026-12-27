@@ -61,7 +61,7 @@ pub struct Touched {
     pub place: Place,
     pub change: Change,
     /// Изменённые свойства. Пусто у созданного и удалённого. Имя — путь внутри чтения этого объекта: «fades»,
-    /// «knobs.opacity» (постоянное значение ручки), «keys.opacity» (её ключи или то, кто её ведёт).
+    /// «look.opacity» (постоянное значение ручки), «animation.opacity» (её ключи или то, кто её ведёт).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<String>,
 }

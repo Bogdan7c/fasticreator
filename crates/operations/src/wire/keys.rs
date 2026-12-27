@@ -30,6 +30,7 @@ use std::borrow::Cow;
 /// «text.size», «shape.width», «physics.bounce». Ручку эффекта и маски называют объектом: у клипа их бывает много.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
+#[schemars(extend("x-knob" = true))]
 pub enum KnobRef {
     Own(KnobName),
     Effect { effect: EffectRef, knob: Key },
@@ -304,6 +305,7 @@ impl Wire for Repeat {
 /// Ключ ручки. Время — от начала клипа.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "KeyOf{V}")]
 pub struct KeyOf<V> {
     pub at: ClipMoment,
     pub value: V,

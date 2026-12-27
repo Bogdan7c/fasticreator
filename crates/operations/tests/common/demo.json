@@ -77,7 +77,7 @@
   { "op": "effect.add", "as": "effect:1", "input": { "clip": { "$created": "clip:1" },
     "kind": { "named": { "name": "gaussian_blur", "values": { "radius": 30 } } } } },
   { "op": "effect.add", "as": "effect:2", "input": { "clip": { "$created": "clip:1" }, "kind": { "lut": {
-    "table": { "numbers": { "name": "warm", "cube": { "side": 2, "low": [0, 0, 0], "high": [1, 1, 1],
+    "table": { "numbers": { "name": "Тёплая плёнка", "cube": { "side": 2, "low": [0, 0, 0], "high": [1, 1, 1],
       "colors": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD8AAIA/" } } } } } } },
   { "op": "effect.add", "as": "effect:3", "input": { "clip": { "$created": "clip:1" }, "kind": { "named": { "name": "vignette" } } } },
   { "op": "effect_folder.add", "as": "effect_folder:1", "input": {

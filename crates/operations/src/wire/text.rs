@@ -2,7 +2,9 @@
 use super::{
     Around, Wire,
     amounts::{Percent, Plain},
-    field, is_default, mirror,
+    field, is_default,
+    knobs::schema_of_numbers,
+    mirror,
     motions::MotionKind,
     physics::{NumberTracks, tracks_of_numbers},
     time::ClipMoment,
@@ -86,6 +88,7 @@ impl Wire for Color {
 /// Отрезок текста в байтах UTF-8: начало входит, конец — нет. Резать букву пополам нельзя.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-text-range" = true))]
 pub struct TextRange {
     #[schemars(extend("x-unit" = "utf8_bytes"))]
     pub start: usize,
@@ -226,9 +229,21 @@ impl TextKnob {
 }
 
 /// Постоянные значения ручек титра по именам.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TextValues(pub BTreeMap<TextKnob, Plain>);
+
+impl JsonSchema for TextValues {
+    fn schema_name() -> Cow<'static, str> {
+        "TextValues".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        let knobs = TextParameter::ALL.iter();
+        let knobs = knobs.map(|own| (own.key(), own.described().knob()));
+        schema_of_numbers("Постоянные значения ручек титра по именам.", knobs)
+    }
+}
 
 impl Wire for TextValues {
     type Model = Vec<(TextParameter, f32)>;

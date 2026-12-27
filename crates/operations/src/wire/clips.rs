@@ -115,6 +115,7 @@ pub enum Content {
         stream: Stream,
     },
     Text {
+        #[schemars(extend("x-content" = true))]
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         design: Option<Box<TextDesign>>,

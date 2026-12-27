@@ -100,18 +100,68 @@ pub fn object_name(object: DocumentObject) -> ObjectId {
     }
 }
 
-/// Слова пути к свойству: постоянные значения ручек лежат в чтении под `knobs`, ключи и ведущие — под `keys`.
-pub(crate) const KNOBS: &str = "knobs";
-pub(crate) const KEYS: &str = "keys";
+/// Где в чтении лежат постоянные значения ручек и где — ключи вместе с ведущими.
+const VALUES: &str = "values";
+const ANIMATION: &str = "animation";
+/// Вид клипа: его ручки зовутся так же, как поля команды `clip.set_look`.
+const LOOK: &str = "look";
 
-/// Свойство — путь внутри чтения объекта.
-pub fn property_path(property: Property) -> String {
+/// Часть клипа в его чтении.
+fn part_path(part: &str) -> &str {
+    match part {
+        "shape" => "content.shape",
+        "particles" => "content.particles",
+        own => own,
+    }
+}
+
+/// Свойство — путь внутри чтения объекта: по нему клиент находит, что перечитать.
+pub fn property_path(object: DocumentObject, property: Property) -> String {
+    let is_clip = matches!(object, DocumentObject::Clip(_));
     match property {
-        Property::Field(field) => field.to_owned(),
-        Property::Knob(knob) => format!("{KNOBS}.{}", knob.as_str()),
-        Property::Keys(knob) => format!("{KEYS}.{}", knob.as_str()),
-        Property::PartKnob(part, knob) => format!("{KNOBS}.{part}.{}", knob.as_str()),
-        Property::PartKeys(part, knob) => format!("{KEYS}.{part}.{}", knob.as_str()),
+        Property::Field(field) => field_path(object, field),
+        Property::Knob(knob) if is_clip => format!("{LOOK}.{}", knob.as_str()),
+        Property::Knob(knob) => format!("{VALUES}.{}", knob.as_str()),
+        Property::Keys(knob) => format!("{ANIMATION}.{}", knob.as_str()),
+        Property::PartKnob(part, knob) => {
+            format!("{}.{VALUES}.{}", part_path(part), knob.as_str())
+        }
+        Property::PartKeys(part, knob) => {
+            format!("{}.{ANIMATION}.{}", part_path(part), knob.as_str())
+        }
+    }
+}
+
+/// Поле модели в чтении. Чаще всего имя одно и то же.
+pub fn field_path(object: DocumentObject, field: &str) -> String {
+    let inside = |part: &str| format!("{part}.{field}");
+    match (object, field) {
+        (DocumentObject::Clip(_), "text_presentation") => "content.text.design".to_owned(),
+        (DocumentObject::Clip(_), "guide" | "zones") => inside("copies"),
+        (DocumentObject::Clip(_), "pins") => inside("pins"),
+        (
+            DocumentObject::Clip(_),
+            "preset" | "past" | "source" | "picture" | "lands_on" | "behind" | "forces",
+        ) => inside("content.particles"),
+        (DocumentObject::Clip(_), "kind" | "outlines" | "origin" | "ties" | "wraps") => {
+            inside("content.shape")
+        }
+        (
+            DocumentObject::Clip(_),
+            "pivot" | "separate_axes" | "uniform_scale" | "blend" | "stabilize" | "denoise"
+            | "detail" | "auto_reframe",
+        ) => inside(LOOK),
+        (DocumentObject::Clip(_), "fit" | "is_shown" | "room") => inside("format"),
+        (
+            DocumentObject::Project,
+            "frame_size" | "frame_rate" | "sample_rate" | "channels" | "master" | "ceiling"
+            | "keep_ends" | "blurs_motion" | "shutter_angle" | "blur_samples",
+        ) => inside("settings"),
+        // Издание содержимого меняется вместе с файлом, на который указывает путь.
+        (DocumentObject::Media(_), "asset_path" | "revision") => "path".to_owned(),
+        (DocumentObject::Media(_), "still") => "is_still".to_owned(),
+        (DocumentObject::Mask(_), "keyframes") => ANIMATION.to_owned(),
+        (_, same) => same.to_owned(),
     }
 }
 
@@ -126,11 +176,12 @@ fn touched_name(touched: ModelTouched, variant: VariantId) -> Touched {
         ObjectChange::Removed => (Change::Removed, Vec::new()),
         ObjectChange::Changed(properties) => (Change::Changed, properties),
     };
+    let path = |property| property_path(object, property);
     Touched {
         object: object_name(object),
         place: place_name(place, variant),
         change,
-        properties: properties.into_iter().map(property_path).collect(),
+        properties: properties.into_iter().map(path).collect(),
     }
 }
 

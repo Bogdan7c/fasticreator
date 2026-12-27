@@ -396,7 +396,7 @@ impl Clip {
 
     /// Показывает ли клип эту ручку человеку. Вид хранит каждый клип, но у звука нет размера, у
     /// титра — обрезки, а у слоя эффектов — ничего, кроме силы.
-    pub(super) fn has_knob(&self, parameter: KeyframeParameter) -> bool {
+    pub fn has_knob(&self, parameter: KeyframeParameter) -> bool {
         use StyleParameter as Style;
         // Место — одна ручка или две, но не всё сразу.
         let is_apart = self.style.separate_axes;

@@ -5,6 +5,7 @@ use super::{
     field,
     ids::EffectRef,
     is_default,
+    knobs::schema_of_numbers,
     leads::{is_on, on},
     mirror,
     time::SourceMoment,
@@ -15,9 +16,9 @@ use document::model::mask::{
     Contour as ModelContour, ContourPoint as ModelPoint, MaskOwner as ModelOwner, MaskParameter,
     MaskTemplate as ModelTemplate, MaskValues as ModelValues, ObjectFix as ModelFix, SeenCells,
 };
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 mirror! {
     /// Чья это маска.
@@ -101,9 +102,26 @@ impl MaskKnob {
 }
 
 /// Постоянные значения ручек маски по именам: «width», «feather», «opacity».
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct MaskValues(pub BTreeMap<MaskKnob, Plain>);
+
+impl JsonSchema for MaskValues {
+    fn schema_name() -> Cow<'static, str> {
+        "MaskValues".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        // Форма контура — не число: её пишут точками.
+        let knobs = MaskParameter::ALL.iter();
+        let knobs = knobs.filter(|own| **own != MaskParameter::Path);
+        let knobs = knobs.map(|own| (own.key(), own.described().knob()));
+        let about = "Постоянные значения ручек маски по именам. У каждой фигуры ручки свои.";
+        let mut schema = schema_of_numbers(about, knobs);
+        schema.insert("x-knobs".to_owned(), true.into());
+        schema
+    }
+}
 
 impl MaskValues {
     fn is_empty(&self) -> bool {

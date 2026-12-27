@@ -1,0 +1,30 @@
+[
+  { "about": "Клип внутри графики стал длиннее, и вместе с ним графика", "inside": "compound:1",
+    "commands": [ { "op": "clip.trim", "input": { "clip": "clip:19", "edge": "end", "at": "7s" } } ] },
+  { "about": "Внутри графики появился звук", "inside": "compound:1",
+    "commands": [ { "op": "clip.insert", "input": {
+      "new": { "content": { "media": { "media": "media:2", "stream": "audio" } }, "timeline": { "start": "0s", "end": "2s" } },
+      "place": { "new_track": "bottom" } } } ] },
+  { "about": "Графика со своим началом и концом растянулась: содержимое разложилось на новую длину",
+    "prepare": [ { "op": "graphic.set_ends", "input": { "graphic": "compound:1", "ends": { "entrance": "1s", "exit": "1s" } } } ],
+    "commands": [ { "op": "clip.trim", "input": { "clip": "clip:9", "edge": "end", "at": "8s" } } ] },
+  { "about": "Рисунок из файла перечитали: контур другой",
+    "prepare": [ { "op": "graphic.update_drawing", "input": { "graphic": "compound:2", "drawing": {
+      "name": "Логотип", "file": { "path": "/project/logo.svg", "print": "00000000000000a2", "is_followed": true,
+        "scale_millionths": 1000000, "names": ["круг"] },
+      "parts": [ { "name": "круг", "place": { "x": 0, "y": 0 }, "shape": { "kind": "drawing", "outlines": [
+        { "tracks": [ { "knots": [ { "at": [0, 0] }, { "at": [30, 0] }, { "at": [30, 40] } ], "is_closed": true } ] } ] } } ] } } } ],
+    "commands": [ { "op": "graphic.update_drawing", "input": { "graphic": "compound:2", "drawing": {
+      "name": "Логотип", "file": { "path": "/project/logo.svg", "print": "00000000000000a3", "is_followed": true,
+        "scale_millionths": 1000000, "names": ["круг"] },
+      "parts": [ { "name": "круг", "place": { "x": 0, "y": 0 }, "shape": { "kind": "drawing", "outlines": [
+        { "tracks": [ { "knots": [ { "at": [0, 0] }, { "at": [60, 0] }, { "at": [60, 80] } ], "is_closed": true } ] } ] } } ] } } } ] },
+  { "about": "У частиц отрезали начало: ключи до него остались в прошлом",
+    "prepare": [
+      { "op": "key.set", "input": { "clip": "clip:8", "knob": "particles.speed", "at": "0s", "value": 100 } },
+      { "op": "key.set", "input": { "clip": "clip:8", "knob": "particles.speed", "at": "2s", "value": 300 } } ],
+    "commands": [ { "op": "clip.trim", "input": { "clip": "clip:8", "edge": "start", "at": "1s" } } ] },
+  { "about": "Форма маски меняется во времени",
+    "commands": [ { "op": "mask.reshape", "input": { "clip": "clip:1", "mask": "mask:1", "key": "1s", "contour": [
+      { "at": { "x": -90, "y": -90 } }, { "at": { "x": 90, "y": -90 } }, { "at": { "x": 0, "y": 120 } } ] } } ] }
+]

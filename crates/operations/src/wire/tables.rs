@@ -20,8 +20,10 @@ mirror! {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
+    #[schemars(extend("x-content" = true))]
     pub columns: Vec<String>,
     /// Строки ячеек, столько же, сколько колонок.
+    #[schemars(extend("x-content" = true))]
     pub rows: Vec<Vec<String>>,
 }
 
@@ -43,6 +45,7 @@ impl Wire for Sheet {
 mirror! {
     /// Файл, из которого взята таблица.
     struct TableFile = document::model::table::TableFile {
+        #[schemars(extend("x-content" = true, "x-rights" = ["read_files"]))]
         path: String,
         /// Менять ли таблицу вслед за файлом. Пока это так, ячейки руками не правят.
         is_followed: bool,

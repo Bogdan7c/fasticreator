@@ -84,6 +84,7 @@ amounts! {
 /// Место или размер. Меру называет поле, в котором он стоит.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "PointIn{A}")]
 pub struct Point<A> {
     /// Вправо.
     pub x: A,

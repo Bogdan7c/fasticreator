@@ -2,7 +2,10 @@
 use super::{
     Around, Wire,
     amounts::{Degrees, FramePoint, Percent, Pixels},
-    field, mirror,
+    field,
+    keys::style_named,
+    knobs::describe_limits,
+    mirror,
 };
 use crate::{fault::Fault, reasons};
 use document::model::{
@@ -12,6 +15,7 @@ use document::model::{
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::borrow::Cow;
 
 /// Как цвет клипа смешивается с тем, что под ним.
@@ -84,10 +88,22 @@ mirror! {
     }
 }
 
+/// Дописывает числам вида пределы их ручек.
+fn with_limits(schema: &mut Schema) {
+    let fields = schema.get_mut("properties").and_then(Value::as_object_mut);
+    for (name, field) in fields.into_iter().flatten() {
+        let knob = style_named(name).map(|parameter| parameter.described().knob());
+        if let (Some(knob), Ok(field)) = (knob, <&mut Schema>::try_from(field)) {
+            describe_limits(field, knob);
+        }
+    }
+}
+
 /// Вид клипа: место в кадре, размер, подрезка, громкость и смешение. Названо только то, что меняют или что у нового
 /// клипа не как обычно.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(transform = with_limits)]
 pub struct Look {
     /// Место середины клипа от середины кадра: вправо.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,7 +200,7 @@ fn edits_of(look: Look, around: &Around<'_>) -> Result<Vec<StyleEdit>, Fault> {
 }
 
 /// Записывает названные правки. Из двух правок одного свойства действует последняя — она и останется.
-fn look_of(edits: &[StyleEdit]) -> Look {
+pub(crate) fn look_of(edits: &[StyleEdit]) -> Look {
     let mut look = Look::default();
     for edit in edits {
         match *edit {

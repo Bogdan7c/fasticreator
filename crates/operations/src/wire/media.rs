@@ -130,6 +130,7 @@ impl JsonSchema for SourceColor {
 pub struct MediaFile {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-rights" = ["read_files"]))]
     pub path: Option<String>,
     /// Есть ли в файле картинка.
     #[serde(default, skip_serializing_if = "is_default")]
@@ -197,6 +198,7 @@ impl Wire for MediaFile {
 pub struct SpeechFix {
     pub start: SourceMoment,
     pub end: SourceMoment,
+    #[schemars(extend("x-content" = true))]
     pub text: String,
 }
 

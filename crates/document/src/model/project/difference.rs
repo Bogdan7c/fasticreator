@@ -9,15 +9,19 @@ use super::{
     parts, place::Place, writing::Earlier,
 };
 use crate::model::{
-    creative::Transition,
+    copies::Copies,
+    creative::{EffectInstance, Transition},
     difference::{Compare, DocumentObject, ObjectChange, Property, Touched},
     ids::{ClipId, MarkerId, TrackId, TransitionId},
     marker::Marker,
+    mask::Mask,
     media::MediaSource,
+    shape::Shape,
+    simulation::Simulation,
     table::Table,
     tracking::TrackedObject,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Deref};
 
 /// То, что было, и то, что стало.
 type Both<T> = [T; 2];
@@ -169,6 +173,28 @@ impl Found {
         let [was, now] = lists.map(|list| list.iter().map(Look::id));
         !was.eq(now)
     }
+}
+
+/// Поля, о перемене которых скажет [`Project::touched_since`], по видам объектов. По этому списку сверяют чтения: у
+/// каждого названного поля обязано быть место, где его видно.
+pub fn compared_fields() -> Vec<(&'static str, &'static [&'static str])> {
+    vec![
+        ("clip", parts::Clip::FIELDS),
+        ("clip", Copies::FIELDS),
+        ("clip", Simulation::FIELDS),
+        ("clip", Shape::FIELDS),
+        ("track", parts::Track::FIELDS),
+        ("effect", EffectInstance::FIELDS),
+        ("mask", Mask::FIELDS),
+        ("transition", Transition::FIELDS),
+        ("marker", Marker::FIELDS),
+        ("media", <MediaSource as Deref>::Target::FIELDS),
+        ("compound", Compound::FIELDS),
+        ("look", Look::FIELDS),
+        ("format", FrameFormat::FIELDS),
+        ("table", Table::FIELDS),
+        ("tracked_object", TrackedObject::FIELDS),
+    ]
 }
 
 /// Поля, которые поменялись у объекта. У нового и у ушедшего называть их незачем.

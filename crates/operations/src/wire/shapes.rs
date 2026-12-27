@@ -132,6 +132,7 @@ impl Wire for Outlines {
 mirror! {
     /// Какой деталь прочитали из файла в последний раз: по этому видно, что в ней тронула рука.
     struct Origin = ModelOrigin {
+        #[schemars(extend("x-content" = true))]
         name: String,
         /// Ручки, которым значение дал файл.
         values: KnobValues,
@@ -228,6 +229,7 @@ mirror! {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DrawingFile {
+    #[schemars(extend("x-content" = true, "x-rights" = ["read_files"]))]
     pub path: String,
     /// Отпечаток содержимого, прочитанного последним: шестнадцать шестнадцатеричных цифр.
     pub print: Print,
@@ -236,6 +238,7 @@ pub struct DrawingFile {
     /// Во сколько раз рисунок увеличили, чтобы он встал в кадр; в миллионных долях.
     pub scale_millionths: u64,
     /// Имена всех деталей. Детали, которая тут есть, а в графике нет, больше не хотят.
+    #[schemars(extend("x-content" = true))]
     pub names: Vec<String>,
 }
 

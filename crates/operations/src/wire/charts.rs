@@ -84,8 +84,10 @@ pub struct NumberFormat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short: Option<[String; 3]>,
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[schemars(extend("x-content" = true))]
     pub before: String,
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[schemars(extend("x-content" = true))]
     pub after: String,
 }
 
@@ -137,8 +139,10 @@ pub struct ChartSpec {
     /// `null` — таблицу убрали, и диаграмма осталась, какой была.
     pub table: Option<TableRef>,
     /// Колонка с именами.
+    #[schemars(extend("x-content" = true))]
     pub names: String,
     /// Колонка с числами.
+    #[schemars(extend("x-content" = true))]
     pub values: String,
     #[serde(default, skip_serializing_if = "is_default")]
     pub order: ChartOrder,

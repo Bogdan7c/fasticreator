@@ -105,6 +105,10 @@ impl Fault {
         self.object.is_some()
     }
 
+    pub(crate) fn is_about(&self, object: &ObjectId) -> bool {
+        self.object.as_ref() == Some(object)
+    }
+
     /// Поле одной строкой: «keys[2].at».
     fn field(&self) -> Option<String> {
         let mut text = String::new();

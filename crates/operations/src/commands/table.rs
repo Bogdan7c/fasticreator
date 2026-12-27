@@ -79,7 +79,6 @@ macro_rules! both_ways {
         }
 
         #[allow(unused_parens, reason = "скобки держат строку таблицы вместе")]
-        #[expect(clippy::too_many_lines, reason = "это таблица: по строке на команду")]
         pub(super) fn operation_of(command: &Command) -> Operation {
             match command {
                 $($($command => Operation::$area(Box::new($area::$operation {

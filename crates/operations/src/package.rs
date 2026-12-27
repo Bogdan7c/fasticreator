@@ -4,7 +4,7 @@ use crate::{
     fault::Fault,
     names::Names,
     reasons,
-    refusals::{Scene, fault_of_command, fault_of_place, references},
+    refusals::{Scene, absent_in, exists_anywhere, fault_of_command, fault_of_place, references},
     report::{consequences_of, created_by, touched_between},
     wire::Around,
 };
@@ -43,7 +43,7 @@ pub struct Stage<'a> {
 
 impl Stage<'_> {
     /// Ответы служб, по которым видно монтаж.
-    const fn knowledge(&self) -> &Knowledge {
+    pub(crate) const fn knowledge(&self) -> &Knowledge {
         match self.basis {
             Basis::Final(knowledge) | Basis::AsShown(knowledge) => knowledge,
         }
@@ -74,7 +74,11 @@ pub fn perform(stage: Stage<'_>, commands: &[Command]) -> Result<Performed, Refu
             refusal
         })?;
     }
-    performed.created = names.named();
+    // Созданное первой командой могло уйти вместе со следующей: опустевшая дорожка убирается сама.
+    let created = names.named().into_iter();
+    performed.created = created
+        .filter(|named| exists_anywhere(&named.object, &performed.document))
+        .collect();
     performed.touched = touched_between(stage.snapshot, &performed.document, stage.variant);
     Ok(performed)
 }
@@ -110,9 +114,18 @@ fn perform_one(
             input: &input,
             project: &seen,
         };
-        fault_of_command(&error, scene)
+        let fault = fault_of_command(&error, scene);
+        // «Клип не графика» про клип, которого нет, — ответ не о том.
+        let is_precise = fault.reason().ends_with(".not_found");
+        let absent = absent_in(&input, &seen).filter(|_| !is_precise);
+        absent.unwrap_or(fault)
     })?;
     let after = &performed.document;
+    if after.touched_since(&before).is_empty()
+        && let Some(absent) = absent_in(&input, &seen)
+    {
+        return Err(absent);
+    }
     let named: BTreeSet<_> = references(&input)
         .into_iter()
         .map(|(_, object)| object)

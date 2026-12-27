@@ -114,6 +114,9 @@ pub struct Touched {
 
 /// Структура, которая знает, какие её свойства отличаются.
 pub(crate) trait Compare {
+    /// Имена полей, которые [`Property::Field`] может назвать.
+    const FIELDS: &'static [&'static str];
+
     fn changed_since(&self, before: &Self) -> Vec<Property>;
 }
 
@@ -135,6 +138,8 @@ pub(crate) fn changed_knobs(
 macro_rules! compares {
     ($type:ty { $($field:ident),* $(,)? ; $($elsewhere:ident),* $(,)? }) => {
         impl $crate::model::difference::Compare for $type {
+            const FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
+
             fn changed_since(&self, before: &Self) -> Vec<$crate::model::difference::Property> {
                 let Self { $($field: _,)* $($elsewhere: _,)* } = self;
                 let fields = [$(

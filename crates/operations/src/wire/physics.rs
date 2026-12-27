@@ -114,8 +114,17 @@ where
     K: Ord + Copy,
     V: KeyValue,
 {
+    tracks_of(tracks.iter(), tracks.leads(), name)
+}
+
+/// То же из отдельных дорожек и ведущих.
+pub(crate) fn tracks_of<'a, K: Copy, V: KeyValue + 'a>(
+    tracks: impl Iterator<Item = (K, &'a KeyframeTrack<V>)>,
+    leads: impl Iterator<Item = (K, &'a ModelLead)>,
+    name: impl Fn(K) -> &'static str,
+) -> KnobTracks {
     let mut all: BTreeMap<Key, KnobMotion> = BTreeMap::new();
-    for (parameter, track) in tracks.iter() {
+    for (parameter, track) in tracks {
         let keys = track.keys().iter().map(|key| {
             KnobKey::write(&Keyframe {
                 at: key.at,
@@ -127,7 +136,7 @@ where
         motion.keys = keys.collect();
         motion.repeat = Wire::write(&track.repeat());
     }
-    for (parameter, lead) in tracks.leads() {
+    for (parameter, lead) in leads {
         let motion = all.entry(Key(name(parameter).to_owned())).or_default();
         motion.lead = Some(Lead::write(lead));
     }

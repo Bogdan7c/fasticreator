@@ -163,6 +163,7 @@ pub use compound::{
     Compound, CompoundOpError, Dressing, FoldedPicture, Joined, Look, LookEdit, LostOnUnfold,
     MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
+pub use difference::compared_fields;
 pub use ends::{ClipEnds, EndLengths, EndMarks};
 pub use fine_trim::{FineTrim, FineTrimKind, Part as FineTrimPart};
 pub use frames::{Formats, FrameEdit, FrameFormat, SafeZone};

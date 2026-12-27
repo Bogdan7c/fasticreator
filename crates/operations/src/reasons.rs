@@ -80,6 +80,7 @@ reasons! {
     RANGE_EMPTY = "range.empty", "Конец отрезка не позже начала.";
     GAP_NOT_HERE = "gap.not_here", "Под этой точкой дорожки нет пустого места между клипами.";
     CUT_NOT_HERE = "cut.not_here", "После этого клипа ничего не вырезано.";
+    RANGES_OUT_OF_ORDER = "range.out_of_order", "Отрезки идут не по порядку или заходят друг на друга.";
     RANGE_NOTHING_TO_CUT = "range.nothing_to_cut", "В выделенном времени нечего вырезать.";
 
     // Клипы.
@@ -97,6 +98,7 @@ reasons! {
     CLIP_NOT_COMPOUND = "clip.not_compound", "Клип — не графика.";
     CLIPBOARD_EMPTY = "clipboard.empty", "Копировать нечего.";
     CLIPBOARD_NO_EFFECTS = "clipboard.no_effects", "У скопированного клипа нет правок картинки.";
+    LINK_NOT_FOUND = "link_group.not_found", "Связанных между собой клипов с таким номером нет.";
     LINK_NEEDS_TWO = "link.needs_two", "Связывают хотя бы два клипа.";
     LINK_SAME_TRACK = "link.same_track", "Связанные клипы лежат на одной дорожке.";
     LINK_TRIM_UNSUPPORTED = "link.trim_unsupported", "Связанным клипам такую подрезку не сделать.";
@@ -107,11 +109,14 @@ reasons! {
     SHAPE_UNRELATED = "shape.unrelated", "У фигур этих видов нет общих ручек.";
     PARENT_REJECTED = "parent.rejected", "Клип не может принадлежать этому.";
     MATTE_REJECTED = "matte.rejected", "Этой картинкой клип не вырезать.";
+    PIN_NOT_FOUND = "pin.not_found", "Такой булавки у клипа нет.";
+    ZONE_NOT_FOUND = "zone.not_found", "Такой зоны у копий нет.";
+    FORCE_NOT_FOUND = "force.not_found", "Такой силы у частиц нет.";
     PIN_REJECTED = "pin.rejected", "Приколоть нечего, такой булавки нет или их уже слишком много.";
     COPIES_REJECTED = "copies.rejected", "Повторять нечего: своей картинки у клипа нет.";
     COPIES_GUIDE_REJECTED = "copies.guide_rejected", "По этому клипу копии не поставить: он не фигура.";
     COPIES_TOO_MANY_ZONES = "copies.too_many_zones", "Больше зон у копий не бывает.";
-    PHYSICS_REJECTED = "physics.rejected", "Такому клипу физика не подходит.";
+    PHYSICS_REJECTED = "physics.rejected", "Такому клипу физика не подходит, или в этой роли он участвовать не может.";
     PARTICLES_ABSENT = "particles.absent", "У клипа нет частиц.";
     PARTICLES_CLIP_REJECTED = "particles.clip_rejected", "Из этого клипа частицам лететь неоткуда, или он не годится им в картинки.";
     PARTICLES_TOO_MANY_FORCES = "particles.too_many_forces", "Больше сил у частиц не бывает.";
@@ -122,7 +127,7 @@ reasons! {
     // Маски, движения, ручки.
     MASK_NOT_FOUND = "mask.not_found", "Маски с таким номером нет.";
     MASK_NEEDS_PICTURE = "mask.needs_picture", "Маска ограничивает картинку, а у клипа только звук.";
-    MASK_SHAPE_WRONG = "mask.shape_wrong", "Из таких точек контур не построить.";
+    MASK_SHAPE_WRONG = "mask.shape_wrong", "Маске такой фигуры это не подходит: из этих точек контура не построить, или своего места у неё нет.";
     MOTION_NOT_FOUND = "motion.not_found", "Движения с таким номером нет.";
     MOTION_REJECTED = "motion.rejected", "Такое движение клипу не подходит.";
     LEAD_REJECTED = "lead.rejected", "Эта ручка не может вести ту.";
@@ -148,6 +153,7 @@ reasons! {
     CHART_NO_NUMBERS = "chart.no_numbers", "В таблице нет ни одного числа, по которому можно рисовать.";
     TABLE_NOT_FOUND = "table.not_found", "Таблицы с таким номером нет.";
     TABLE_FOLLOWS_FILE = "table.follows_file", "Таблица идёт за файлом: правку руками он затёр бы.";
+    TABLE_CELL_NOT_FOUND = "table.cell_not_found", "Такой строки или колонки в таблице нет.";
     TABLE_FULL = "table.full", "Больше ячеек таблица не вмещает.";
 
     // Переходы и маркеры.

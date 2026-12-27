@@ -13,10 +13,6 @@ use serde::{
 };
 use serde_json::{Map, Value};
 
-pub(crate) fn read<'de, T: Deserialize<'de>>(value: &'de Value) -> Result<T, Fault> {
-    T::deserialize(Reader(value))
-}
-
 /// Собирает вариант перечисления, имя которого пришло отдельно от его полей. В путь к полю имя не попадает.
 pub(crate) fn read_variant<'de, T: Deserialize<'de>>(
     name: &'de str,

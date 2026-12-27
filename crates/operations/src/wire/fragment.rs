@@ -37,6 +37,9 @@ impl JsonSchema for Json {
         json_schema!({
             "description": "Запись в формате файла проекта. Её делает и читает сама программа.",
             "type": "object",
+            // Внутри могут лежать и пути к файлам, и код эффектов, и тексты.
+            "x-content": true,
+            "x-rights": ["read_files", "compile_shaders"],
         })
     }
 }
