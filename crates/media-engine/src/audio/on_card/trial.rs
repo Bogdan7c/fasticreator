@@ -1,8 +1,9 @@
 //! Проба чужого узла до того, как его услышат: собирается ли он, те ли у него входы и что он делает с обычным
 //! звуком. Идёт фоновой полосой и только там, где можно ждать.
 use super::{
+    convoy::{Convoy, Haste},
     failure::{FaultReason, GraphFailure, NodeFault},
-    line::{Answer, CardLine},
+    line::{Answer, CardLine, Cargo},
     places::sample_rate,
     settings::GraphSettings,
     workshop::{Card, PreparedGraph, compile_carrier, compile_passes},
@@ -180,7 +181,8 @@ fn play(graph: &PreparedGraph, hertz: u32, setting: Setting) -> Result<Played, S
         peaks: &|key, knob| score.peak(key, knob),
     };
     let timing = Timing::measure(checked, &request).map_err(Stop::Unfit)?;
-    let mut line = CardLine::new(graph, card, timing, CHANNELS, Lane::Background)?;
+    let mut line = CardLine::new(graph, card, timing, CHANNELS)?;
+    let convoy = Convoy::on_lane(Lane::Background);
     let mut played = Played {
         loudest: 0.0,
         slowest: Duration::ZERO,
@@ -199,8 +201,15 @@ fn play(graph: &PreparedGraph, hertz: u32, setting: Setting) -> Result<Played, S
         first_frame = block.end();
         let entry = test_sound(&block);
         let (began, patience) = (Instant::now(), settings.file.patience);
-        let slot = line.submit(card, &block, &score, &entry, began + patience)?;
-        let answer = slot.map(|slot| line.take(card, slot, patience, &mut told));
+        let cargo = Cargo {
+            block: &block,
+            score: &score,
+            entry: &entry,
+            patience,
+            haste: Haste::Sounding,
+        };
+        let slot = line.submit(card, &convoy, cargo)?;
+        let answer = slot.map(|slot| line.take(card, &convoy, slot, patience, &mut told));
         if answer.transpose()? != Some(Answer::Taken) {
             return Err(Stop::Fault(FaultReason::TooSlow(setting.told().into())));
         }

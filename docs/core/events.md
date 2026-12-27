@@ -96,7 +96,7 @@
 | Метка | Уровень | Вид | Числа | О чём | Из-за чего | Что значит |
 | --- | --- | --- | --- | --- | --- | --- |
 | `sound.block` | telemetry | отрезок | buffered: audio_frames | job | job | Один кусок сведения. `buffered` — сколько ещё было у карты |
-| `sound.clip` | telemetry | отрезок | clip: count | job | job | Звук одного клипа внутри куска: чтение, скорость, эффекты, громкость |
+| `sound.clip` | telemetry | отрезок | clip: count | job | job | Звук одного клипа внутри куска: чтение, скорость, эффекты, громкость. У клипа с графом отрезков бывает два: вход графу подают раньше, чем клип сводят |
 | `sound.late` | events | событие | took: ns, lasts: ns | — | event | Кусок готовился дольше, чем звучит |
 | `sound.thread_away` | telemetry | отрезок | — | job | — | Поток звука не сводил: спал между досыпаниями, ждал замка, открывал карту или ему не дали процессор. Пишется, если карта за это время осталась без звука |
 | `sound.starved` | events | событие | frames: audio_frames, times: count | — | event, job | Карта просила звук, а его не было. Причины — всё, чем поток звука был занят с прошлого куска: время без сведения и сам кусок. Кто из них дольше, тот и виноват |
@@ -107,6 +107,7 @@
 | `sound.card.rerouted` | events | событие | times: count | — | — | Система увела звук на другое устройство |
 | `sound.card.realtime_denied` | events | событие | — | — | — | Поток карты остался без старшинства: пропуски вероятнее |
 | `sound.graph.block` | telemetry | событие | first_frame: audio_frames, waited: ns | job | submission | Видеокарта отдала блок графа |
+| `sound.graph.departed` | telemetry | событие | blocks: count | submission, job | — | Общая отправка блоков всех графов ушла к видеокарте |
 | `sound.graph.late` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Не отдала к сроку |
 | `sound.graph.covered` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Блок посчитал процессорный эталон |
 | `sound.graph.missed` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Прозвучало по аварийной политике |

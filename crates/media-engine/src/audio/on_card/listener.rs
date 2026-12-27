@@ -1,5 +1,5 @@
-//! Кто ждёт звук и сколько времени ради графов на это ещё есть.
-use super::allowance::Allowance;
+//! Кто ждёт звук, сколько времени ради графов на это ещё есть и чем их блоки едут к видеокарте.
+use super::{allowance::Allowance, convoy::Convoy};
 use crate::journal::CurrentWork;
 
 /// Кто ждёт звук.
@@ -12,12 +12,25 @@ pub enum Urgency {
     Live,
 }
 
-/// Получатель звука. Один на всё сведение: копии достаются дорожкам, клипам и вложенным монтажам, а запас времени у
-/// них общий.
-#[derive(Clone, Default)]
+/// Получатель звука. Один на всё сведение: копии достаются дорожкам, клипам и вложенным монтажам, а запас времени и
+/// отправка у них общие.
+#[derive(Clone)]
 pub(in crate::audio) struct Listener {
     pub(in crate::audio) urgency: Urgency,
     pub(in crate::audio) allowance: Allowance,
     /// Внутри какой работы сводят прямо сейчас: по ней журнал связывает клипы и ожидания видеокарты с куском звука.
     pub(in crate::audio) work: CurrentWork,
+    pub(in crate::audio) convoy: Convoy,
+}
+
+impl Default for Listener {
+    fn default() -> Self {
+        let work = CurrentWork::default();
+        Self {
+            urgency: Urgency::default(),
+            allowance: Allowance::default(),
+            convoy: Convoy::for_work(work.clone()),
+            work,
+        }
+    }
 }

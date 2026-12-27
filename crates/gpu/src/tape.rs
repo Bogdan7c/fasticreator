@@ -5,6 +5,7 @@ use crate::{
     buffer::Buffer,
     compute::{BufferUse, Dispatch},
     device::Device,
+    draft::Step,
     error::{GpuError, Result, Stage},
     journal,
     lane::Lane,
@@ -81,56 +82,123 @@ const DRAWING: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::from_raw(
         | vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw(),
 );
 
-/// Кто сейчас работает с буфером.
+/// Что одна команда делает с буфером.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Access {
+pub(crate) enum Access {
     ShaderReads,
     ShaderWrites,
     /// Читает рисование: из буфера расставляют копии и точки.
     DrawReads,
     CopyFrom,
     CopyTo,
-    /// Копирование из одной части буфера в другую.
-    CopyWithin,
 }
 
 impl Access {
-    const fn stage(self) -> vk::PipelineStageFlags2 {
-        match self {
-            Self::ShaderReads | Self::ShaderWrites => vk::PipelineStageFlags2::COMPUTE_SHADER,
-            Self::DrawReads => DRAWING,
-            // Заливка нулями и копирование — разные ступени, но обе относятся к пересылке.
-            Self::CopyFrom | Self::CopyTo | Self::CopyWithin => {
-                vk::PipelineStageFlags2::ALL_TRANSFER
-            }
-        }
-    }
-
-    fn access(self) -> vk::AccessFlags2 {
-        match self {
-            Self::ShaderReads | Self::DrawReads => vk::AccessFlags2::SHADER_STORAGE_READ,
-            Self::ShaderWrites => {
-                vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::SHADER_STORAGE_WRITE
-            }
-            Self::CopyFrom => vk::AccessFlags2::TRANSFER_READ,
-            Self::CopyTo => vk::AccessFlags2::TRANSFER_WRITE,
-            Self::CopyWithin => vk::AccessFlags2::TRANSFER_READ | vk::AccessFlags2::TRANSFER_WRITE,
-        }
-    }
-
-    const fn only_reads(self) -> bool {
+    pub(crate) const fn only_reads(self) -> bool {
         matches!(self, Self::ShaderReads | Self::DrawReads | Self::CopyFrom)
     }
+}
 
-    /// Одно обращение вместо двух, если команда работает с разными местами одной памяти.
-    fn joined(self, other: Self) -> Self {
-        match (self, other) {
-            (own, other) if own == other => own,
-            (Self::CopyFrom | Self::CopyTo, Self::CopyFrom | Self::CopyTo) => Self::CopyWithin,
+/// Кто сейчас работает с памятью буфера. Обращений бывает несколько сразу: разные места одной памяти или одно место,
+/// которое читают и шейдер, и копия. Барьер обязан назвать их все.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Uses {
+    stages: vk::PipelineStageFlags2,
+    accesses: vk::AccessFlags2,
+}
+
+impl From<Access> for Uses {
+    fn from(access: Access) -> Self {
+        use vk::{AccessFlags2 as Kind, PipelineStageFlags2 as Stage};
+        // Заливка нулями и копирование — разные ступени, но обе относятся к пересылке.
+        let (stages, accesses) = match access {
+            Access::ShaderReads => (Stage::COMPUTE_SHADER, Kind::SHADER_STORAGE_READ),
             // Запись шейдера включает и его чтение.
-            _ => Self::ShaderWrites,
+            Access::ShaderWrites => (
+                Stage::COMPUTE_SHADER,
+                Kind::SHADER_STORAGE_READ | Kind::SHADER_STORAGE_WRITE,
+            ),
+            Access::DrawReads => (DRAWING, Kind::SHADER_STORAGE_READ),
+            Access::CopyFrom => (Stage::ALL_TRANSFER, Kind::TRANSFER_READ),
+            Access::CopyTo => (Stage::ALL_TRANSFER, Kind::TRANSFER_WRITE),
+        };
+        Self { stages, accesses }
+    }
+}
+
+impl Uses {
+    fn only_read(self) -> bool {
+        let writes = vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE;
+        !self.accesses.intersects(writes)
+    }
+
+    fn joined(self, other: Self) -> Self {
+        Self {
+            stages: self.stages | other.stages,
+            accesses: self.accesses | other.accesses,
         }
     }
+}
+
+impl From<BufferUse> for Access {
+    fn from(usage: BufferUse) -> Self {
+        match usage {
+            BufferUse::Reads => Self::ShaderReads,
+            BufferUse::Writes => Self::ShaderWrites,
+        }
+    }
+}
+
+/// Какие буферы трогает вычисление. Отказ, если шейдер ждёт других входов или читает место, в которое сам же пишет.
+pub(crate) fn buffers_of<'a>(work: &Dispatch<'a>) -> Result<Vec<(&'a Buffer, Access)>> {
+    let interface = work.pipeline.interface();
+    let fits = work.textures.len() == interface.textures as usize
+        && work.buffers.len() == interface.buffers.len()
+        && work.parameters.len() == interface.parameter_bytes as usize;
+    if !fits {
+        return Err(GpuError::failed(
+            "вычисление",
+            format!(
+                "{}: шейдер ждёт {interface:?}, а получил текстур {}, буферов {}, байтов {}",
+                work.pipeline.label(),
+                work.textures.len(),
+                work.buffers.len(),
+                work.parameters.len()
+            ),
+        ));
+    }
+    let accesses = interface.buffers.iter().map(|usage| Access::from(*usage));
+    let wanted: Vec<_> = work.buffers.iter().copied().zip(accesses).collect();
+    // Одно место на вход и на выход сразу: порядок внутри вычисления не определён.
+    let clash = wanted.iter().enumerate().any(|(index, (buffer, access))| {
+        wanted[..index].iter().any(|(other, usage)| {
+            other.overlaps(buffer) && !(access.only_reads() && usage.only_reads())
+        })
+    });
+    if clash {
+        return Err(GpuError::failed(
+            "вычисление",
+            format!(
+                "{}: вход и выход — одно место буфера",
+                work.pipeline.label()
+            ),
+        ));
+    }
+    Ok(wanted)
+}
+
+/// Отказывает копии, которая не помещается или ложится сама на себя.
+pub(crate) fn check_copy(from: Slice<'_>, to: Slice<'_>, bytes: u64) -> Result<()> {
+    let within = from.buffer.raw() == to.buffer.raw();
+    let inside = from.offset + bytes <= from.buffer.size() && to.offset + bytes <= to.buffer.size();
+    let overlaps = within && from.place().abs_diff(to.place()) < bytes;
+    if inside && !overlaps {
+        return Ok(());
+    }
+    Err(GpuError::failed(
+        "копирование",
+        format!("{bytes} байт не помещаются или ложатся сами на себя"),
+    ))
 }
 
 /// Начатый замер времени.
@@ -142,7 +210,7 @@ pub(crate) struct Tape {
     /// `None` только после отправки.
     commands: Option<Commands>,
     /// Буферы этой записи и последняя работа с каждым.
-    buffers: HashMap<vk::Buffer, (Buffer, Access)>,
+    buffers: HashMap<vk::Buffer, (Buffer, Uses)>,
     resources: Resources,
     /// Чью работу надо дождаться до начала этой.
     after: Vec<Submission>,
@@ -259,13 +327,14 @@ impl Tape {
             vk::PipelineStageFlags2::NONE
         };
         // Барьер ставится на всю память: порядок между её местами по отдельности не ведётся.
-        let mut memories: Vec<(&Buffer, Access)> = Vec::with_capacity(wanted.len());
-        for (buffer, next) in wanted {
+        let mut memories: Vec<(&Buffer, Uses)> = Vec::with_capacity(wanted.len());
+        for (buffer, access) in wanted {
             self.occupy(buffer);
-            let same = |(known, _): &&mut (&Buffer, Access)| known.raw() == buffer.raw();
+            let next = Uses::from(*access);
+            let same = |(known, _): &&mut (&Buffer, Uses)| known.raw() == buffer.raw();
             match memories.iter_mut().find(same) {
-                Some((_, access)) => *access = access.joined(*next),
-                None => memories.push((*buffer, *next)),
+                Some((_, uses)) => *uses = uses.joined(next),
+                None => memories.push((*buffer, next)),
             }
         }
         let mut barriers = Vec::with_capacity(memories.len());
@@ -273,8 +342,8 @@ impl Tape {
             let known = self
                 .buffers
                 .insert(buffer.raw(), (buffer.clone(), next))
-                .map(|(_, access)| access);
-            if known == Some(next) && next.only_reads() {
+                .map(|(_, uses)| uses);
+            if known == Some(next) && next.only_read() {
                 continue;
             }
             // Впервые встреченный буфер могла писать или ещё рисовать прошлая запись той же очереди. Вычислительная
@@ -287,7 +356,7 @@ impl Tape {
                         | drawing,
                     vk::AccessFlags2::SHADER_STORAGE_WRITE | vk::AccessFlags2::TRANSFER_WRITE,
                 ),
-                |previous| (previous.stage(), previous.access()),
+                |previous| (previous.stages, previous.accesses),
             );
             barriers.push(
                 vk::BufferMemoryBarrier2::default()
@@ -297,8 +366,8 @@ impl Tape {
                     .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                     .src_stage_mask(stage)
                     .src_access_mask(access)
-                    .dst_stage_mask(next.stage())
-                    .dst_access_mask(next.access()),
+                    .dst_stage_mask(next.stages)
+                    .dst_access_mask(next.accesses),
             );
         }
         if barriers.is_empty() {
@@ -333,61 +402,59 @@ impl Tape {
     pub(crate) fn is_ready_to_draw(&self, buffer: &Buffer) -> bool {
         self.buffers
             .get(&buffer.raw())
-            .is_some_and(|(_, access)| *access == Access::DrawReads)
+            .is_some_and(|(_, uses)| *uses == Uses::from(Access::DrawReads))
     }
 
     /// Записывает вычисление. Текстуры к этому моменту уже готовы к чтению.
     pub(crate) fn dispatch(&mut self, work: &Dispatch<'_>) -> Result<()> {
-        let interface = work.pipeline.interface();
-        let fits = work.textures.len() == interface.textures as usize
-            && work.buffers.len() == interface.buffers.len()
-            && work.parameters.len() == interface.parameter_bytes as usize;
-        if !fits {
-            return Err(GpuError::failed(
-                "вычисление",
-                format!(
-                    "{}: шейдер ждёт {interface:?}, а получил текстур {}, буферов {}, байтов {}",
-                    work.pipeline.label(),
-                    work.textures.len(),
-                    work.buffers.len(),
-                    work.parameters.len()
-                ),
-            ));
-        }
-        let wanted: Vec<_> = work
-            .buffers
-            .iter()
-            .zip(&interface.buffers)
-            .map(|(buffer, usage)| {
-                let access = match usage {
-                    BufferUse::Reads => Access::ShaderReads,
-                    BufferUse::Writes => Access::ShaderWrites,
-                };
-                (*buffer, access)
-            })
-            .collect();
-        // Одно место на вход и на выход сразу: порядок внутри вычисления не определён.
-        let clash = wanted.iter().enumerate().any(|(index, (buffer, access))| {
-            wanted[..index].iter().any(|(other, usage)| {
-                other.overlaps(buffer) && !(access.only_reads() && usage.only_reads())
-            })
-        });
-        if clash {
-            return Err(GpuError::failed(
-                "вычисление",
-                format!(
-                    "{}: вход и выход — одно место буфера",
-                    work.pipeline.label()
-                ),
-            ));
-        }
+        let wanted = buffers_of(work)?;
         self.prepare(&wanted);
+        self.launch(work);
+        Ok(())
+    }
+
+    /// Запускает вычисление, входы которого проверены и готовы.
+    fn launch(&mut self, work: &Dispatch<'_>) {
         self.bind(work);
         let [x, y, z] = work.groups;
         // SAFETY: конвейер и входы записаны строкой выше и живут до конца выполнения.
         unsafe { self.gpu.device().raw.cmd_dispatch(self.commands(), x, y, z) };
         self.keep(work.pipeline.clone());
-        Ok(())
+    }
+
+    /// Записывает шаги черновиков, которые друг друга не ждут: буферы готовятся всем сразу.
+    pub(crate) fn run_together(&mut self, steps: &[Step]) {
+        let wanted: Vec<_> = steps.iter().flat_map(Step::buffers).collect();
+        self.prepare(&wanted);
+        for step in steps {
+            match step {
+                Step::Dispatch {
+                    pipeline,
+                    buffers,
+                    parameters,
+                    groups,
+                } => {
+                    let buffers: Vec<&Buffer> = buffers.iter().collect();
+                    let span = self.begin_span(pipeline.label());
+                    self.launch(&Dispatch {
+                        pipeline,
+                        textures: &[],
+                        buffers: &buffers,
+                        parameters,
+                        groups: *groups,
+                    });
+                    self.end_span(span);
+                }
+                Step::Copy { from, to, bytes } => {
+                    let [from, to] = [from, to].map(|(buffer, offset)| Slice {
+                        buffer,
+                        offset: *offset,
+                    });
+                    self.write_copy(from, to, *bytes);
+                }
+                Step::Clear(buffer) => self.write_zeros(buffer),
+            }
+        }
     }
 
     fn bind(&self, work: &Dispatch<'_>) {
@@ -455,26 +522,24 @@ impl Tape {
 
     /// Копирует байты из буфера в другой буфер или в другую часть того же.
     pub(crate) fn copy(&mut self, from: Slice<'_>, to: Slice<'_>, bytes: u64) -> Result<()> {
-        let within = from.buffer.raw() == to.buffer.raw();
-        let inside =
-            from.offset + bytes <= from.buffer.size() && to.offset + bytes <= to.buffer.size();
-        let [source, target] = [from, to].map(|slice| slice.buffer.offset() + slice.offset);
-        let overlaps = within && source.abs_diff(target) < bytes;
-        if !inside || overlaps {
-            return Err(GpuError::failed(
-                "копирование",
-                format!("{bytes} байт не помещаются или ложатся сами на себя"),
-            ));
+        check_copy(from, to, bytes)?;
+        if bytes > 0 {
+            self.prepare(&[(from.buffer, Access::CopyFrom), (to.buffer, Access::CopyTo)]);
+            self.write_copy(from, to, bytes);
         }
+        Ok(())
+    }
+
+    /// Записывает копию, границы которой проверены, а буферы готовы.
+    fn write_copy(&mut self, from: Slice<'_>, to: Slice<'_>, bytes: u64) {
         if bytes == 0 {
-            return Ok(());
+            return;
         }
-        self.prepare(&[(from.buffer, Access::CopyFrom), (to.buffer, Access::CopyTo)]);
         let regions = [vk::BufferCopy::default()
-            .src_offset(source)
-            .dst_offset(target)
+            .src_offset(from.place())
+            .dst_offset(to.place())
             .size(bytes)];
-        // SAFETY: границы проверены выше, буферы живут в `buffers`.
+        // SAFETY: границы проверены вызывающим, буферы живут в `buffers`.
         unsafe {
             self.gpu.device().raw.cmd_copy_buffer(
                 self.commands(),
@@ -493,12 +558,16 @@ impl Tape {
             TransferReason::Resource(purpose),
             bytes,
         );
-        Ok(())
     }
 
     /// Заполняет буфер нулями.
     pub(crate) fn clear(&mut self, buffer: &Buffer) {
         self.prepare(&[(buffer, Access::CopyTo)]);
+        self.write_zeros(buffer);
+    }
+
+    /// Записывает заливку буфера, который к ней готов.
+    fn write_zeros(&self, buffer: &Buffer) {
         // SAFETY: буфер живёт в `buffers`, начало и размер всегда кратны четырём.
         unsafe {
             self.gpu.device().raw.cmd_fill_buffer(
@@ -600,4 +669,11 @@ pub struct Slice<'a> {
     pub buffer: &'a Buffer,
     /// В байтах от начала.
     pub offset: u64,
+}
+
+impl Slice<'_> {
+    /// Начало места от начала самой памяти.
+    fn place(&self) -> u64 {
+        self.buffer.offset() + self.offset
+    }
 }

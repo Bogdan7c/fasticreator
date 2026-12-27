@@ -4,19 +4,17 @@
 //! Процессор кладёт вход и по таблице чисел на проход, а потом забирает ответ. Больше копий нет, и это видно в
 //! учёте [`gpu::Gpu::transfers`]: следующий проход читает то самое место, в которое писал прошлый.
 use super::{
+    convoy::{Convoy, Haste, Patience, Shipper, Voyage},
     places::{Places, Room, straight_out},
-    slots::{Owner, Sent, SlotNumber, Slots},
+    slots::{Sent, SlotNumber, Slots},
     workshop::{Card, PreparedGraph},
 };
-use gpu::{Computation, Dispatch, Gpu, HostAccess, Lane, Readiness};
+use gpu::{Dispatch, Draft, Gpu, HostAccess, Readiness};
 use sound::{
     Block, Cursor, Orders, PlayedScore, Source, TimedStep, Timing, input_cursor,
     shader::{Binding, NodeNumbers, write_carrying},
 };
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, rc::Rc, time::Duration};
 use trace::FrameTrace;
 
 /// Чем кончилось ожидание блока.
@@ -28,10 +26,23 @@ pub(super) enum Answer {
     Late,
 }
 
+/// Блок, который отдают видеокарте.
+#[derive(Clone, Copy)]
+pub(super) struct Cargo<'a> {
+    pub(super) block: &'a Block,
+    pub(super) score: &'a PlayedScore,
+    pub(super) entry: &'a [f32],
+    /// Сколько ждать ответа с отправки.
+    pub(super) patience: Duration,
+    pub(super) haste: Haste,
+}
+
 pub(super) struct CardLine {
     graph: PreparedGraph,
-    /// Через неё пишут, отправляют и ждут: она знает, ради какого куска звука.
+    /// Через неё пишут, грузят и ждут: она знает, ради какого куска звука.
     gpu: Gpu,
+    /// Под этим именем блоки графа едут в общей отправке.
+    shipper: Shipper,
     timing: Timing,
     places: Places,
     slots: Slots,
@@ -40,13 +51,14 @@ pub(super) struct CardLine {
     /// Таблица, которую пишут сейчас.
     words: Vec<u32>,
     longest_block: u32,
-    /// Полоса видеокарты: звук идёт своей, а проба чужого узла — фоновой.
-    lane: Lane,
     /// В кольцах лежит чужой звук: следующий блок сначала очистит их.
     is_dirty: bool,
     /// Лишняя копия между проходами: ею проверяют, что учёт её замечает.
     #[cfg(test)]
     pub(super) wastes_a_copy: bool,
+    /// Следующий блок откажет на последнем проходе, когда остальные уже в черновике.
+    #[cfg(test)]
+    pub(super) refuses_next_block: bool,
 }
 
 impl CardLine {
@@ -56,7 +68,6 @@ impl CardLine {
         card: &Card,
         timing: Timing,
         channels: u16,
-        lane: Lane,
     ) -> gpu::Result<Self> {
         let settings = graph.settings();
         let longest_block = settings.longest_block().min(timing.longest_block);
@@ -79,11 +90,13 @@ impl CardLine {
             timing,
             longest_block,
             is_dirty: true,
-            lane,
+            shipper: Shipper::default(),
             graph: graph.clone(),
             gpu: card.gpu.clone(),
             #[cfg(test)]
             wastes_a_copy: false,
+            #[cfg(test)]
+            refuses_next_block: false,
         })
     }
 
@@ -94,14 +107,17 @@ impl CardLine {
         }
     }
 
-    /// Номера блока в журнале: внутри какого куска его ждут и какая отправка его считает.
-    pub(super) fn trace_of(&self, slot: SlotNumber) -> FrameTrace {
-        let submission = match self.slots.owner(slot) {
-            Owner::Card(sent) => Some(self.gpu.numbered(sent.mark)),
-            Owner::Nobody | Owner::Filler => None,
-        };
+    /// Каким рейсом едет блок. Спрашивают до ожидания: забранный блок место уже освободил.
+    pub(super) fn voyage_of(&self, slot: SlotNumber) -> Option<Rc<Voyage>> {
+        self.slots.sent(slot).map(|sent| sent.voyage.clone())
+    }
+
+    /// Номера блока в журнале: внутри какого куска его ждали и какая отправка его считала. Спрашивают после ожидания:
+    /// оно само могло отправить рейс.
+    pub(super) fn trace_of(&self, voyage: Option<&Voyage>) -> FrameTrace {
+        let departed = voyage.and_then(|voyage| voyage.departed().ok().flatten());
         FrameTrace {
-            submission,
+            submission: departed.map(|departed| self.gpu.numbered(departed.mark)),
             ..self.gpu.purpose()
         }
     }
@@ -120,70 +136,52 @@ impl CardLine {
         self.is_dirty = true;
     }
 
-    /// Следующий блок начнёт с тишины. Блоки, которые уже у видеокарты, доделаются и пропадут.
-    pub(super) fn start_over(&mut self) {
+    /// Следующий блок начнёт с тишины. Блоки, которые уже у видеокарты, доделаются и пропадут, а погруженные не уедут.
+    pub(super) fn start_over(&mut self, convoy: &Convoy) {
         self.forget_sound();
-        for slot in 0..self.slots.len() {
-            self.slots.give_up(SlotNumber(slot));
-        }
+        convoy.unload(&self.shipper);
+        self.slots.start_over();
     }
 
-    /// Отдаёт блок видеокарте. `None` — свободных мест нет, ничего не отправлено.
+    /// Грузит блок в общую отправку. `None` — свободных мест нет, ничего не погружено. Отказ оставляет блок здесь:
+    /// соседние графы едут без него.
     pub(super) fn submit(
         &mut self,
         card: &Card,
-        block: &Block,
-        score: &PlayedScore,
-        entry: &[f32],
-        due: Instant,
+        convoy: &Convoy,
+        cargo: Cargo<'_>,
     ) -> gpu::Result<Option<SlotNumber>> {
         self.slots.reclaim(|mark| card.gpu.is_finished(mark))?;
-        // Мест у графа хватает, но полоса одна на все графы: в полную отправка встала бы вместе с потоком звука.
-        if self.lane == Lane::Sound && !card.gpu.has_room(self.lane)? {
-            return Ok(None);
-        }
         let Some(slot) = self.slots.claim() else {
             return Ok(None);
         };
-        let sent = self.fill(card, slot, block, score, entry);
-        match sent {
-            Ok(mark) => {
-                self.is_dirty = false;
-                let is_stale = false;
-                self.slots.send(
-                    slot,
-                    Sent {
-                        block: *block,
-                        due,
-                        mark,
-                        is_stale,
-                    },
-                );
-                Ok(Some(slot))
-            }
-            Err(error) => {
-                self.slots.free(slot);
-                Err(error)
-            }
-        }
+        let draft = self
+            .draft(card, slot, cargo)
+            .inspect_err(|_| self.slots.free(slot))?;
+        self.is_dirty = false;
+        let sent = Sent {
+            block: *cargo.block,
+            patience: cargo.patience,
+            voyage: convoy.load(&self.gpu, &self.shipper, cargo.haste, draft),
+            is_stale: false,
+        };
+        self.slots.send(slot, sent);
+        Ok(Some(slot))
     }
 
-    fn fill(
-        &mut self,
-        card: &Card,
-        slot: SlotNumber,
-        block: &Block,
-        score: &PlayedScore,
-        entry: &[f32],
-    ) -> gpu::Result<gpu::Submission> {
+    /// Кладёт вход и таблицы на место блока и собирает его проходы.
+    fn draft(&mut self, card: &Card, slot: SlotNumber, cargo: Cargo<'_>) -> gpu::Result<Draft> {
+        let Cargo {
+            block,
+            score,
+            entry,
+            ..
+        } = cargo;
         let place = self.places.slots[slot.0].entry.clone();
         if self.graph.checked().hears_entry() {
             self.write(card, place, bytemuck::cast_slice(entry))?;
         }
-        let mut work = match self.lane {
-            Lane::Sound => self.gpu.sound_computation()?,
-            Lane::Picture | Lane::Background => self.gpu.computation()?,
-        };
+        let mut work = Draft::default();
         if self.is_dirty {
             work.clear(&self.places.store);
         }
@@ -192,7 +190,11 @@ impl CardLine {
             self.pass(card, (slot, pass), block, score, &mut work)?;
         }
         self.carry_out(card, slot, block, &mut work)?;
-        work.submit()
+        #[cfg(test)]
+        if std::mem::take(&mut self.refuses_next_block) {
+            return Err(refused("проверка"));
+        }
+        Ok(work)
     }
 
     fn write(&self, card: &Card, place: Range<u64>, bytes: &[u8]) -> gpu::Result<()> {
@@ -214,7 +216,7 @@ impl CardLine {
         (slot, number): (SlotNumber, usize),
         block: &Block,
         score: &PlayedScore,
-        work: &mut Computation,
+        work: &mut Draft,
     ) -> gpu::Result<()> {
         let pass = &card.passes[number];
         let checked = self.graph.checked();
@@ -269,7 +271,6 @@ impl CardLine {
             .map(|binding| self.places.bound(*binding, root, number, slot.0))
             .collect();
         let channels = block.layout.channels() as u32;
-        let span = work.begin_span(&pass.shader.label);
         work.dispatch(&Dispatch {
             pipeline: &pass.pipeline,
             textures: &[],
@@ -277,21 +278,23 @@ impl CardLine {
             parameters: &[],
             groups: pass.shader.groups(block.frames, channels),
         })?;
-        work.end_span(span);
         #[cfg(test)]
         if self.wastes_a_copy {
-            self.waste(root, slot, work)?;
+            self.waste(card, (root, slot), work)?;
         }
         Ok(())
     }
 
     /// Перекладывает ответ прохода туда и обратно: звук не меняется, а копия есть.
     #[cfg(test)]
-    fn waste(&self, root: usize, slot: SlotNumber, work: &mut Computation) -> gpu::Result<()> {
+    fn waste(
+        &self,
+        card: &Card,
+        (root, slot): (usize, SlotNumber),
+        work: &mut Draft,
+    ) -> gpu::Result<()> {
         let from = self.places.bound(Binding::Told, root, 0, slot.0);
-        let spare = work
-            .gpu()
-            .create_storage(gpu::Purpose::Sound, from.size())?;
+        let spare = card.gpu.create_storage(gpu::Purpose::Sound, from.size())?;
         let start = |buffer| gpu::Slice { buffer, offset: 0 };
         work.copy(start(from), start(&spare), from.size())?;
         work.copy(start(&spare), start(from), from.size())
@@ -303,7 +306,7 @@ impl CardLine {
         card: &Card,
         slot: SlotNumber,
         block: &Block,
-        work: &mut Computation,
+        work: &mut Draft,
     ) -> gpu::Result<()> {
         let Some(ring) = &self.places.entry_ring else {
             return Ok(());
@@ -329,7 +332,7 @@ impl CardLine {
         card: &Card,
         slot: SlotNumber,
         block: &Block,
-        work: &mut Computation,
+        work: &mut Draft,
     ) -> gpu::Result<()> {
         let Some(ring) = self.places.exit_ring() else {
             return Ok(());
@@ -348,7 +351,7 @@ impl CardLine {
         (slot, table): (SlotNumber, usize),
         block: &Block,
         [from, to]: [&gpu::Buffer; 2],
-        work: &mut Computation,
+        work: &mut Draft,
     ) -> gpu::Result<()> {
         let words = &self.words[..sound::shader::CARRYING_WORDS];
         let place = self.places.slots[slot.0].tables[table].clone();
@@ -372,21 +375,31 @@ impl CardLine {
     pub(super) fn take(
         &mut self,
         card: &Card,
+        convoy: &Convoy,
         slot: SlotNumber,
         longest_wait: Duration,
         told: &mut Vec<f32>,
     ) -> gpu::Result<Answer> {
-        let Owner::Card(sent) = self.slots.owner(slot) else {
+        let Some(sent) = self.slots.sent(slot) else {
             return Ok(Answer::Late);
         };
-        let left = sent.due.saturating_duration_since(Instant::now());
-        if self.gpu.wait_for(sent.mark, left.min(longest_wait))? == Readiness::Late {
+        let patience = Patience {
+            now: longest_wait,
+            since_departure: Some(sent.patience),
+        };
+        if convoy.wait(&self.gpu, &sent.voyage, patience)? == Readiness::Late {
             return Ok(Answer::Late);
         }
         told.resize(sent.block.samples(), 0.0);
         self.read(card, slot, 0, told)?;
         self.slots.free(slot);
         Ok(Answer::Taken)
+    }
+
+    /// Ещё ли блок ждёт отправки.
+    pub(super) fn is_loading(&self, slot: SlotNumber) -> bool {
+        let sent = self.slots.sent(slot);
+        sent.is_some_and(|sent| sent.voyage.is_loading())
     }
 
     /// Последний отсчёт блока, который опоздал, но уже готов. Место после этого свободно.
@@ -396,13 +409,15 @@ impl CardLine {
         slot: SlotNumber,
         frame: &mut [f32],
     ) -> gpu::Result<bool> {
-        let Owner::Card(sent) = self.slots.owner(slot) else {
+        let Some(sent) = self.slots.sent(slot) else {
             return Ok(false);
         };
-        if !card.gpu.is_finished(sent.mark)? {
-            return Ok(false);
+        let samples = sent.block.samples();
+        match sent.voyage.departed()? {
+            Some(departed) if card.gpu.is_finished(departed.mark)? => {}
+            _ => return Ok(false),
         }
-        self.read(card, slot, sent.block.samples() - frame.len(), frame)?;
+        self.read(card, slot, samples - frame.len(), frame)?;
         self.slots.free(slot);
         Ok(true)
     }
@@ -427,16 +442,20 @@ impl CardLine {
         self.slots.give_up(slot);
     }
 
-    /// Ждёт, пока видеокарта освободит хоть одно место у графа и в самой полосе. Только для файла и прогрева до пуска.
-    pub(super) fn wait_for_a_slot(&mut self, patience: Duration) -> gpu::Result<bool> {
-        let deadline = Instant::now() + patience;
-        if let Some(oldest) = self.slots.oldest()
-            && self.gpu.wait_for(oldest.mark, patience)? == Readiness::Late
-        {
-            return Ok(false);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        Ok(self.gpu.wait_for_room(self.lane, left)? == Readiness::Ready)
+    /// Ждёт, пока видеокарта освободит хоть одно место у графа. Только для файла и прогрева до пуска.
+    pub(super) fn wait_for_a_slot(
+        &mut self,
+        convoy: &Convoy,
+        patience: Duration,
+    ) -> gpu::Result<bool> {
+        let Some(oldest) = self.slots.oldest() else {
+            return Ok(true);
+        };
+        let patience = Patience {
+            now: patience,
+            since_departure: None,
+        };
+        Ok(convoy.wait(&self.gpu, &oldest, patience)? == Readiness::Ready)
     }
 
     /// Какой проход какие места читает и пишет: по этому видно, что между проходами звук никуда не едет.

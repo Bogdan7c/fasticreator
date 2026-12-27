@@ -22,6 +22,7 @@ use strip::Strip;
 
 mod card_report;
 mod effects;
+mod gathering;
 #[cfg(test)]
 pub(crate) mod golden;
 mod handover;
@@ -44,6 +45,7 @@ pub(crate) use loudness::KWeighting;
 pub use loudness::LoudnessMeter;
 #[cfg(test)]
 pub(crate) use master::lookahead;
+pub(crate) use on_card::Tidiness;
 pub use on_card::{
     FaultReason, FilePace, GraphFailure, GraphReport, GraphSettings, LatePolicy, LivePace,
     NodeFault, NodeShelf, NodeTrial, PassRoute, PreparedGraph, SoundPlace, SoundWorkshop, Store,
@@ -72,6 +74,11 @@ struct Scene<'a> {
 impl Scene<'_> {
     fn channels(self) -> usize {
         usize::from(self.format.channels.max(1))
+    }
+
+    fn track(&self, height: usize) -> Option<&AudioTrack> {
+        let mut tracks = self.timeline.audio_tracks.iter();
+        tracks.find(|track| track.height == height)
     }
 
     fn has_clips(self, height: usize) -> bool {
@@ -210,6 +217,13 @@ impl AudioMixer {
             .read(timeline.master, format, start, target, |at, portion| {
                 sound.render(scene, Ceiling::Open, at, portion, faults);
             });
+        self.listener.convoy.depart();
+    }
+
+    /// Звук замолчал. Отдаёт память и замеры последних блоков, которые видеокарта считала для графов: пока звук идёт, это
+    /// делает следующая отправка, а теперь её не будет. Видеокарту не ждёт.
+    pub(crate) fn tidy_up(&self) -> Tidiness {
+        self.listener.convoy.tidy_up()
     }
 
     /// Громкость всего, что сведено с прошлого вопроса.
@@ -349,9 +363,9 @@ impl Stack {
         self.strips
             .retain(|height, _| heights.contains(height) || *height < floor);
         let frames = target.len() / scene.channels();
+        self.gather(scene, &heights, (start, frames), faults);
         for height in heights {
-            let mut tracks = scene.timeline.audio_tracks.iter();
-            let track = tracks.find(|track| track.height == height);
+            let track = scene.track(height);
             let strip = self.strips.entry(height).or_default();
             if strip.skips(track, start, frames) {
                 self.reach.skip_track(height);

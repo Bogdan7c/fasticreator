@@ -4,7 +4,7 @@
 //! сведение служит исходником той же цепочки, что меняет скорость файла: высота остаётся
 //! прежней, и речь можно разобрать.
 use crate::{
-    audio::{AudioMixer, SoftEdge, SoundLevels, Urgency},
+    audio::{AudioMixer, SoftEdge, SoundLevels, Tidiness, Urgency},
     decode::{
         audio::{AudioReader, AudioShape},
         plain_sound::PlainSound,
@@ -193,6 +193,11 @@ impl Soundtrack {
     /// Забывает прошлые сбои: монтаж изменился, пропавший файл мог вернуться.
     pub(super) fn retry_broken(&mut self) {
         self.desk.borrow_mut().mixer.retry_broken();
+    }
+
+    /// Звук замолчал: отдаёт память и замеры последних блоков графов. Видеокарту не ждёт.
+    pub(super) fn tidy_up(&self) -> Tidiness {
+        self.desk.borrow().mixer.tidy_up()
     }
 
     /// Следующий кусок звука; до первого [`Self::start`] и за краем монтажа — тишина.

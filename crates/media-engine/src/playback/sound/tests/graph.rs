@@ -2,9 +2,10 @@
 use super::*;
 use crate::{
     audio::{GraphSettings, PreparedGraph, SoundWorkshop, TrackGraph},
-    test_support::{CANVAS, gpu},
+    test_support::{CANVAS, gpu, own_gpu},
     timeline::{AudioEffect, AudioTrack, Balance, GainCurve},
 };
+use gpu::{Gpu, Lane, TimingFeed};
 use sound::{Graph, Id, Link, NodeKey, Origin, Passage, Score, built_in_node};
 
 const GAIN: NodeKey = NodeKey(1);
@@ -14,7 +15,7 @@ fn id(name: &str) -> Id {
 }
 
 /// Усиление на дорожке: по отсчёту видно и его место, и громкость.
-fn gain() -> PreparedGraph {
+fn gain(gpu: Gpu) -> PreparedGraph {
     let graph = Graph {
         nodes: vec![(GAIN, built_in_node(id("gain")).unwrap().clone())],
         links: vec![Link {
@@ -25,7 +26,7 @@ fn gain() -> PreparedGraph {
         }],
         exit: GAIN,
     };
-    let workshop = SoundWorkshop::on_card(gpu(), GraphSettings::default());
+    let workshop = SoundWorkshop::on_card(gpu, GraphSettings::default());
     workshop.prepare(&graph).unwrap()
 }
 
@@ -49,7 +50,7 @@ fn montage(graph: &PreparedGraph, level: f32) -> Timeline {
 #[test]
 fn the_sound_of_a_graph_reaches_the_card() {
     let card = StandCard::default();
-    let graph = gain();
+    let graph = gain(gpu());
     let player = player_on(&card, montage(&graph, 50.0));
     player.set_soft_edge(SoftEdge::NONE);
     let heard_at = |from: f64, frames: u64| {
@@ -102,4 +103,30 @@ fn the_sound_of_a_graph_reaches_the_card() {
         report.card_blocks > 0 && report.missed_blocks == 0,
         "{report:?}"
     );
+}
+
+/// Пауза, и следующего блока не будет. Замеры последнего поток звука отдаёт сам, а с ними и память: ни новой игры, ни
+/// чужой уборки для этого не нужно. После второй паузы — тоже.
+#[test]
+fn the_last_block_is_cleaned_up_when_the_sound_falls_asleep() {
+    let card = StandCard::default();
+    let gpu = own_gpu();
+    let feed = gpu.watch_lanes(&[Lane::Sound], TimingFeed::USUAL_DEPTH);
+    let player = player_on(&card, montage(&gain(gpu.clone()), 50.0));
+    let mut told = 0;
+    for turn in 1..=2 {
+        player.play(1.0);
+        wait_for(|| {
+            let run = player.card_report().run;
+            run.filter(|run| run.start == turn && run.frames > 2_000)
+        });
+        player.pause();
+        // Поток звука ещё мог доделывать кусок, начатый до паузы: сверяемся, пока не сойдётся.
+        wait_for(|| {
+            told += feed.take().timings.len() as u64;
+            let sent = gpu.progress(Lane::Sound).unwrap().sent;
+            (sent > 0 && told == sent).then_some(())
+        });
+    }
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
 }

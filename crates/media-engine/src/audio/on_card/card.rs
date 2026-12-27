@@ -1,20 +1,22 @@
 //! Видеокарта глазами графа: в каком она состоянии и можно ли отдать ей блок прямо сейчас.
 use super::{
-    allowance::{Allowance, Need, Stage},
+    allowance::{Need, Stage},
+    convoy::{Convoy, Haste},
     failure::GraphFailure,
     history::History,
-    line::{Answer, CardLine},
+    line::{Answer, CardLine, Cargo},
+    listener::Listener,
     slots::SlotNumber,
     workshop::PreparedGraph,
 };
-use gpu::Lane;
 use sound::{Block, PlayedScore, Timing};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use trace::FrameTrace;
 
-/// Куда ушёл блок.
+/// Кому достался блок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sending {
+    /// Видеокарте: он уже у неё или едет к ней общей отправкой.
     Card(SlotNumber),
     /// Видеокарта его не получила.
     Nowhere,
@@ -80,7 +82,7 @@ impl CardSide {
         catch_up: u32,
     ) -> Option<Result<Self, GraphFailure>> {
         let card = graph.card()?;
-        let line = CardLine::new(graph, card, timing.clone(), channels, Lane::Sound);
+        let line = CardLine::new(graph, card, timing.clone(), channels);
         Some(line.map_err(GraphFailure::from).map(|line| Self {
             graph: graph.clone(),
             line,
@@ -99,8 +101,8 @@ impl CardSide {
 
     /// Новое звучание: в памяти графа тишина. Отставшая видеокарта начинает вместе со всеми, и сломавшийся узел тоже:
     /// вчерашнего не-числа в памяти уже нет. Потерянное устройство само не вернётся.
-    pub(super) fn start_over(&mut self) {
-        self.line.start_over();
+    pub(super) fn start_over(&mut self, convoy: &Convoy) {
+        self.line.start_over(convoy);
         self.overdue = None;
         self.returning_since = None;
         if self.is_node_broken() {
@@ -136,24 +138,31 @@ impl CardSide {
         self.failure.as_ref()
     }
 
-    /// Отдаёт блок файла: ждёт места, сколько понадобится, а сбой не прячет.
+    /// Грузит блок файла: ждёт места, сколько понадобится, а сбой не прячет.
     pub(super) fn send_for_file(
         &mut self,
         block: &Block,
         score: &PlayedScore,
         entry: &[f32],
+        convoy: &Convoy,
     ) -> Result<Sending, GraphFailure> {
         let graph = self.graph.clone();
         let patience = graph.settings().file.patience;
         let Some(card) = graph.card() else {
             return Ok(Sending::Nowhere);
         };
+        let cargo = Cargo {
+            block,
+            score,
+            entry,
+            patience,
+            haste: Haste::Sounding,
+        };
         loop {
-            let due = Instant::now() + patience;
-            if let Some(slot) = self.line.submit(card, block, score, entry, due)? {
+            if let Some(slot) = self.line.submit(card, convoy, cargo)? {
                 return Ok(Sending::Card(slot));
             }
-            if !self.line.wait_for_a_slot(patience)? {
+            if !self.line.wait_for_a_slot(convoy, patience)? {
                 return Err(GraphFailure::FileLate);
             }
         }
@@ -163,19 +172,20 @@ impl CardSide {
         &mut self,
         block: &Block,
         sending: Sending,
+        convoy: &Convoy,
         told: &mut Vec<f32>,
     ) -> Result<(), GraphFailure> {
         let graph = self.graph.clone();
         let (Some(card), Sending::Card(slot)) = (graph.card(), sending) else {
             return Err(GraphFailure::FileLate);
         };
-        let trace = self.line.trace_of(slot);
+        let voyage = self.line.voyage_of(slot);
         let began = Instant::now();
-        let answer = self
-            .line
-            .take(card, slot, graph.settings().file.patience, told)?;
+        let patience = graph.settings().file.patience;
+        let answer = self.line.take(card, convoy, slot, patience, told)?;
         let waited = began.elapsed();
         graph.meter().waited(waited);
+        let trace = self.line.trace_of(voyage.as_deref());
         match answer {
             Answer::Taken => {
                 graph.meter().card_answered(block, trace, waited);
@@ -185,9 +195,12 @@ impl CardSide {
         }
     }
 
-    /// Отдаёт блок живого звука, никого не дожидаясь: занято — значит, пропущен. Места ждут только до пуска и на
+    /// Грузит блок живого звука, никого не дожидаясь: занято — значит, пропущен. Места ждут только до пуска и на
     /// прогреве, и то не дольше общего запаса.
-    pub(super) fn send_live(&mut self, offer: Offer<'_>, allowance: &Allowance) -> Sending {
+    pub(super) fn send_live(&mut self, offer: Offer<'_>, listener: &Listener) -> Sending {
+        let Listener {
+            allowance, convoy, ..
+        } = listener;
         let Offer {
             block,
             score,
@@ -203,7 +216,7 @@ impl CardSide {
         if let (State::Behind { until }, Some(history)) = (self.state, history)
             && Instant::now() >= until
         {
-            self.line.start_over();
+            self.line.start_over(convoy);
             self.overdue = None;
             self.returning_since = Some(Instant::now());
             let from = block.first_frame - i64::from(self.catch_up);
@@ -212,28 +225,37 @@ impl CardSide {
             };
         }
         if let State::CatchingUp { next } = self.state {
-            self.catch_up(next, block, score, history);
+            self.catch_up(next, offer, convoy);
         }
         if self.state != State::Working {
             return Sending::Nowhere;
         }
         let stage = allowance.stage();
         let began = Instant::now();
-        let due = began
-            + match stage {
+        let cargo = Cargo {
+            block,
+            score,
+            entry,
+            patience: match stage {
                 Stage::Starting => live.start_patience,
                 Stage::Playing => live.patience,
-            };
-        let mut sent = self.line.submit(card, block, score, entry, due);
+            },
+            haste: if is_warm_up {
+                Haste::CatchingUp
+            } else {
+                Haste::Sounding
+            },
+        };
+        let mut sent = self.line.submit(card, convoy, cargo);
         let may_wait = is_warm_up || stage == Stage::Starting;
         if may_wait && matches!(sent, Ok(None)) {
             // Места ещё заняты прогревом или блоками прошлого звучания, а нового пока никто не слышит.
             let patience = allowance.left(&live, Need::Wait);
-            let freed = self.line.wait_for_a_slot(patience);
+            let freed = self.line.wait_for_a_slot(convoy, patience);
             let waited = began.elapsed();
             allowance.spend(&live, waited);
             graph.meter().waited(waited);
-            sent = freed.and_then(|_| self.line.submit(card, block, score, entry, due));
+            sent = freed.and_then(|_| self.line.submit(card, convoy, cargo));
         }
         match sent {
             Ok(Some(slot)) => Sending::Card(slot),
@@ -256,6 +278,17 @@ impl CardSide {
         }
     }
 
+    /// Следующий блок не запишется: так отказывает испорченная таблица чисел.
+    #[cfg(test)]
+    pub(super) fn refuse_next_block(&mut self) {
+        self.line.refuses_next_block = true;
+    }
+
+    /// Ещё ли блок ждёт общей отправки.
+    pub(super) fn is_loading(&self, sending: Sending) -> bool {
+        matches!(sending, Sending::Card(slot) if self.line.is_loading(slot))
+    }
+
     /// Возвращается ли видеокарта и не слишком ли долго. Срок тот же, что и отдых: занятую карту зовут не чаще, чем
     /// оставляют в покое.
     fn may_go_on_returning(&self) -> bool {
@@ -273,13 +306,13 @@ impl CardSide {
 
     /// Прогоняет через видеокарту недавний вход крупными блоками: столько, сколько есть свободных мест. Догнала —
     /// блок `block` получит уже она.
-    fn catch_up(
-        &mut self,
-        mut next: i64,
-        block: &Block,
-        score: &PlayedScore,
-        history: Option<&History>,
-    ) {
+    fn catch_up(&mut self, mut next: i64, offer: Offer<'_>, convoy: &Convoy) {
+        let Offer {
+            block,
+            score,
+            history,
+            ..
+        } = offer;
         let graph = self.graph.clone();
         let (Some(card), Some(history)) = (graph.card(), history) else {
             return;
@@ -299,7 +332,15 @@ impl CardSide {
             };
             let mut entry = std::mem::take(&mut self.entry);
             history.read(part.places(), &mut entry);
-            let sent = self.line.submit(card, &part, score, &entry, Instant::now());
+            let cargo = Cargo {
+                block: &part,
+                score,
+                entry: &entry,
+                // Ответа никто не ждёт: блок нужен ради состояния.
+                patience: Duration::ZERO,
+                haste: Haste::CatchingUp,
+            };
+            let sent = self.line.submit(card, convoy, cargo);
             self.entry = entry;
             match sent {
                 Ok(Some(slot)) => self.set_overdue(slot),
@@ -329,7 +370,7 @@ impl CardSide {
         &mut self,
         block: &Block,
         sending: Sending,
-        allowance: &Allowance,
+        listener: &Listener,
         told: &mut Vec<f32>,
         before: &mut Vec<f32>,
     ) -> bool {
@@ -338,14 +379,18 @@ impl CardSide {
             before.clear();
             return false;
         };
-        let trace = self.line.trace_of(slot);
+        let voyage = self.line.voyage_of(slot);
         let began = Instant::now();
         let live = graph.settings().live;
+        let Listener {
+            allowance, convoy, ..
+        } = listener;
         let patience = allowance.left(&live, Need::Wait);
-        let answer = self.line.take(card, slot, patience, told);
+        let answer = self.line.take(card, convoy, slot, patience, told);
         let waited = began.elapsed();
         allowance.spend(&live, waited);
         graph.meter().waited(waited);
+        let trace = self.line.trace_of(voyage.as_deref());
         match answer {
             Ok(Answer::Taken) => {
                 graph.meter().card_answered(block, trace, waited);

@@ -22,9 +22,12 @@ use std::{
     ops::Range,
 };
 
+mod feeding;
+pub(super) use feeding::Fed;
+
 /// Сколько отсчётов обрабатывать за раз. Ручки постоянны внутри такого куска, а 128 отсчётов —
 /// меньше трёх миллисекунд: ступенек не слышно.
-const PORTION: usize = 128;
+pub(super) const PORTION: usize = 128;
 /// Секунды звука, которые фильтр вправе накопить, ничего не отдав. Больше — он сломан.
 const PATIENCE_SECONDS: usize = 5;
 
@@ -292,6 +295,8 @@ pub(super) struct EffectRun {
     untouched: Vec<f32>,
     processed: Vec<f32>,
     next_sample: i64,
+    /// Место, ради которого звенья собраны: всё до него — прогрев.
+    heard_from: i64,
 }
 
 impl EffectRun {
@@ -345,14 +350,8 @@ impl EffectRun {
         pull: &mut impl FnMut(i64, &mut [f32]) -> Result<()>,
     ) -> Result<()> {
         let channels = request.channels();
-        let patience = PATIENCE_SECONDS * request.format.sample_rate as usize;
-        let ahead = self.links.iter().map(|link| match link {
-            Link::Filters { .. } => 0,
-            Link::Graph { run, .. } => run.reads_ahead(),
-        });
-        let patience = (patience + ahead.sum::<usize>()) * channels;
         while self.processed.len() < length {
-            if self.untouched.len() > length + patience {
+            if self.is_stuck(request, length) {
                 return Err(EngineError::InvalidRequest(
                     "звуковой эффект не отдаёт звук".into(),
                 ));
@@ -370,6 +369,17 @@ impl EffectRun {
         Ok(())
     }
 
+    /// Прочитано столько, что исправная цепочка `length` значений уже отдала бы.
+    fn is_stuck(&self, request: &Request<'_>, length: usize) -> bool {
+        let patience = PATIENCE_SECONDS * request.format.sample_rate as usize;
+        let ahead = self.links.iter().map(|link| match link {
+            Link::Filters { .. } => 0,
+            Link::Graph { run, .. } => run.reads_ahead(),
+        });
+        let patience = (patience + ahead.sum::<usize>()) * request.channels();
+        self.untouched.len() > length + patience
+    }
+
     /// Отсчёт, до которого звук уже прочитан.
     fn read_sample(&self, channels: usize) -> i64 {
         self.next_sample + (self.untouched.len() / channels) as i64
@@ -379,10 +389,13 @@ impl EffectRun {
     /// раньше места чтения.
     fn prepare(&mut self, request: &Request<'_>) -> Result<()> {
         let format = (request.format, request.listener.urgency);
-        let continues = self.format == Some(format) && self.next_sample == request.start;
+        let is_same_format = self.format == Some(format);
+        // Прогрев к этому месту мог уже начаться.
+        let is_ready = is_same_format && self.next_sample.max(self.heard_from) == request.start;
+        let continues = is_same_format && self.next_sample == request.start;
         let effects = request.effects.at(request.moment(request.start));
         let kinds: Vec<_> = effects.iter().map(discriminant).collect();
-        if continues && self.kinds == kinds {
+        if is_ready && self.kinds == kinds {
             return Ok(());
         }
         self.release_links();
@@ -391,6 +404,7 @@ impl EffectRun {
         self.kinds = kinds;
         self.format = Some(format);
         self.next_sample = request.start;
+        self.heard_from = request.start;
         self.processed.clear();
         let already_read = take(&mut self.untouched);
         let warm_up = self.warm_up();

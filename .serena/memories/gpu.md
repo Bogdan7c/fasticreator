@@ -22,3 +22,9 @@ Human-readable overview: `docs/gpu.md`.
 - New Vulkan code runs first on lavapipe with validation, then on the Radeon with a kernel log check.
 
 Not done yet: timings and memory in the UI, labels per clip, eviction of picture caches, linear colour/ACES.
+
+## Journal (27.12.2026)
+- `crates/gpu/src/journal`, `crates/media-engine/src/journal` write to `crates/trace`; table of labels `docs/core/events.md` is checked against the code (`crates/trace/tests/events_table.rs`). `Gpu::working_for(FrameTrace)` gives a copy that signs submissions, waits and shader builds; `Gpu::numbered` turns a submission into a journal number.
+- Rule: parts write about the inner job number, the whole names that number as its cause. No names or paths in records; `gpu::journal::pass_names()` is content.
+- The program does not install a recorder yet. Outside work: `Programme::planned`, `WindowFrame::carry`, export helper `ExportErrand`.
+- Full telemetry costs 0.14 % of a frame on the Radeon (`--example journal_cost`).

@@ -3,12 +3,13 @@
 //! Место проходит один путь: свободно → заполняется → у видеокарты → прочитано → свободно. Прочитать его можно
 //! только после того, как видеокарта закончила, а занять — только свободное: чужой блок ни затереть, ни
 //! услышать нельзя.
+use super::convoy::Voyage;
 use gpu::Submission;
 use sound::Block;
-use std::time::Instant;
+use std::{rc::Rc, time::Duration};
 
 /// Чьё место сейчас.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) enum Owner {
     Nobody,
     /// Процессор кладёт туда вход и таблицы.
@@ -17,14 +18,14 @@ pub(super) enum Owner {
 }
 
 /// Блок, отданный видеокарте.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct Sent {
     /// Место, формат и поколение блока.
     pub(super) block: Block,
-    /// К этому мигу блок должен быть готов.
-    pub(super) due: Instant,
-    /// Отметка, по которой видно, что видеокарта закончила.
-    pub(super) mark: Submission,
+    /// Сколько его ждать с отправки.
+    pub(super) patience: Duration,
+    /// Рейс, которым он едет.
+    pub(super) voyage: Rc<Voyage>,
     /// Блок никому не нужен: был прыжок или смена плана.
     pub(super) is_stale: bool,
 }
@@ -48,19 +49,19 @@ impl Slots {
         }
     }
 
-    pub(super) fn len(&self) -> usize {
-        self.owners.len()
-    }
-
-    pub(super) fn owner(&self, slot: SlotNumber) -> Owner {
-        self.owners[slot.0]
+    /// Блок, который сейчас занимает место у видеокарты.
+    pub(super) fn sent(&self, slot: SlotNumber) -> Option<&Sent> {
+        match &self.owners[slot.0] {
+            Owner::Card(sent) => Some(sent),
+            Owner::Nobody | Owner::Filler => None,
+        }
     }
 
     /// Занимает свободное место под новый блок. `None` — все места заняты.
     pub(super) fn claim(&mut self) -> Option<SlotNumber> {
         let count = self.owners.len();
         let places = (0..count).map(|step| (self.next + step) % count);
-        let mut free = places.filter(|place| self.owners[*place] == Owner::Nobody);
+        let mut free = places.filter(|place| matches!(self.owners[*place], Owner::Nobody));
         let place = free.next()?;
         self.next = (place + 1) % count;
         self.owners[place] = Owner::Filler;
@@ -82,28 +83,53 @@ impl Slots {
         }
     }
 
+    /// Звучание началось заново: всё, что ещё не уехало, снято с рейса, а остальное доделается и пропадёт.
+    pub(super) fn start_over(&mut self) {
+        for owner in &mut self.owners {
+            if let Owner::Card(sent) = owner {
+                if sent.voyage.is_loading() {
+                    *owner = Owner::Nobody;
+                } else {
+                    sent.is_stale = true;
+                }
+            }
+        }
+    }
+
     /// Возвращает брошенные места, с которыми видеокарта закончила.
     pub(super) fn reclaim(
         &mut self,
         mut is_finished: impl FnMut(Submission) -> gpu::Result<bool>,
     ) -> gpu::Result<()> {
         for owner in &mut self.owners {
-            if let Owner::Card(sent) = owner
-                && sent.is_stale
-                && is_finished(sent.mark)?
-            {
+            let Owner::Card(sent) = owner else { continue };
+            if !sent.is_stale {
+                continue;
+            }
+            let is_over = match sent.voyage.departed() {
+                Ok(Some(departed)) => is_finished(departed.mark)?,
+                Ok(None) => false,
+                // Рейса, который не приняли, видеокарта не видела.
+                Err(_) => true,
+            };
+            if is_over {
                 *owner = Owner::Nobody;
             }
         }
         Ok(())
     }
 
-    /// Блок, который раньше всех освободит место.
-    pub(super) fn oldest(&self) -> Option<Sent> {
+    /// Рейс, который раньше всех освободит место.
+    pub(super) fn oldest(&self) -> Option<Rc<Voyage>> {
         let sent = self.owners.iter().filter_map(|owner| match owner {
-            Owner::Card(sent) => Some(*sent),
+            Owner::Card(sent) => Some(&sent.voyage),
             _ => None,
         });
-        sent.min_by_key(|sent| sent.mark.number())
+        // Кто ещё грузится, уйдёт последним.
+        let number = |voyage: &&Rc<Voyage>| match voyage.departed() {
+            Ok(Some(departed)) => departed.mark.number(),
+            Ok(None) | Err(_) => u64::MAX,
+        };
+        sent.min_by_key(number).cloned()
     }
 }

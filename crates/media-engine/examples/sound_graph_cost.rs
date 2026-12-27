@@ -2,7 +2,7 @@
 //! свободна и занята.
 //!
 //! Мерит тот же путь, которым звук идёт в плеере: дорожка с графом, микшер, блоки по расписанию. Звуковая карта не
-//! нужна, в колонках тихо. Запуск:
+//! нужна, в колонках тихо. Вторая таблица — то же для многих дорожек, у каждой свой граф. Запуск:
 //! `cargo run --release -p media-engine --example sound_graph_cost [секунд на строку] [отсчётов в блоке графа]`.
 //!
 //! «Кадр» и «нейросеть» здесь изображает счёт на соседних полосах. Настоящую нагрузку — 4K-видео, физику, экспорт —
@@ -27,6 +27,7 @@ const RATE: u32 = 48_000;
 const REQUEST: u32 = 512;
 const USUAL_SECONDS: u32 = 3;
 const VOICES: [u32; 4] = [1, 32, 256, 1024];
+const TRACKS: [usize; 4] = [1, 8, 32, 64];
 const WAIT: Duration = Duration::from_secs(20);
 
 /// Нагрузка: нитей столько, что ни один блок видеокарты не простаивает.
@@ -45,6 +46,15 @@ const TOILERS: u32 = 1 << 16;
 enum Engine {
     Processor,
     Card,
+}
+
+impl Engine {
+    const fn told(self) -> &'static str {
+        match self {
+            Self::Processor => "процессор",
+            Self::Card => "видеокарта",
+        }
+    }
 }
 
 /// Чем занята видеокарта.
@@ -186,7 +196,16 @@ fn show(workshop: &SoundWorkshop, voices: u32) -> TrackGraph {
     TrackGraph::new(workshop.prepare(&graph).unwrap(), score).unwrap()
 }
 
-fn montage(show: TrackGraph) -> Timeline {
+/// По дорожке на граф. Вместе они не громче одной.
+fn montage(shows: &[TrackGraph]) -> Timeline {
+    let tracks = shows.iter().enumerate().map(|(height, show)| AudioTrack {
+        id: 1 + height as u64,
+        height,
+        gain: 0.2 / shows.len() as f32,
+        balance: Balance::CENTER,
+        effects: vec![AudioEffect::Graph(show.clone())].into(),
+        automation: GainCurve::default(),
+    });
     let canvas = PixelSize {
         width: 640,
         height: 360,
@@ -206,14 +225,7 @@ fn montage(show: TrackGraph) -> Timeline {
         after_end: AfterEnd::Empty,
         visual_tracks: Vec::new(),
         felt_tracks: Vec::new(),
-        audio_tracks: vec![AudioTrack {
-            id: 1,
-            height: 0,
-            gain: 0.2,
-            balance: Balance::CENTER,
-            effects: vec![AudioEffect::Graph(show)].into(),
-            automation: GainCurve::default(),
-        }],
+        audio_tracks: tracks.collect(),
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
@@ -224,17 +236,46 @@ fn montage(show: TrackGraph) -> Timeline {
 struct Measured {
     /// Сколько поток звука ждал каждый кусок, от быстрых к медленным.
     delays: Vec<Duration>,
-    report: GraphReport,
-    /// Сколько видеокарта считала один блок.
+    queue: Queue,
+    reports: Vec<GraphReport>,
+    /// Сколько видеокарта считала одну отправку.
     card: Option<Duration>,
 }
 
+impl Measured {
+    /// Сколько ждали кусок в `share` случаях из ста, в миллисекундах.
+    fn at(&self, share: usize) -> f64 {
+        milliseconds(self.delays[(self.delays.len() - 1) * share / 100])
+    }
+
+    /// Сколько кусков готовили дольше, чем они звучат.
+    fn slow(&self) -> usize {
+        let slow = self.delays.iter();
+        slow.filter(|delay| **delay > request_length()).count()
+    }
+
+    fn sum(&self, blocks: impl Fn(&GraphReport) -> u64) -> u64 {
+        self.reports.iter().map(blocks).sum()
+    }
+}
+
+/// Что видела очередь звука.
+#[derive(Clone, Copy, Default)]
+struct Queue {
+    /// Сколько отправок ушло за всё время, вместе с пуском.
+    sent: u64,
+    /// Сколько их самое большее было в пути.
+    most_in_flight: u64,
+}
+
 /// Просит звук кусками по расписанию проигрывателя. Возвращает, сколько ждали каждый кусок.
-fn play(gpu: &Gpu, show: &TrackGraph, requests: u32) -> Vec<Duration> {
-    let montage = montage(show.clone());
+fn play(gpu: &Gpu, shows: &[TrackGraph], requests: u32) -> (Vec<Duration>, Queue) {
+    let montage = montage(shows);
     let mut mixer = AudioMixer::new();
     mixer.set_urgency(Urgency::Live);
     let mut block = vec![0.0; REQUEST as usize * 2];
+    let before = gpu.progress(Lane::Sound).unwrap().sent;
+    let mut queue = Queue::default();
     // Первый кусок занимает память и прогревается: в плеере это время до пуска.
     assert_eq!(mixer.mix(&montage, montage.audio, 0, &mut block), vec![]);
     let began = Instant::now();
@@ -245,21 +286,25 @@ fn play(gpu: &Gpu, show: &TrackGraph, requests: u32) -> Vec<Duration> {
             let asked = Instant::now();
             let start = i64::from(request) * i64::from(REQUEST);
             let issues = mixer.mix(&montage, montage.audio, start, &mut block);
+            let delay = asked.elapsed();
             assert_eq!(issues, vec![]);
-            asked.elapsed()
+            let in_flight = gpu.progress(Lane::Sound).unwrap().in_flight();
+            queue.most_in_flight = queue.most_in_flight.max(in_flight);
+            delay
         })
         .collect();
     gpu.wait_idle(WAIT).unwrap();
     gpu.tidy_sound();
-    delays
+    queue.sent = gpu.progress(Lane::Sound).unwrap().sent - before;
+    (delays, queue)
 }
 
-/// Сколько видеокарта считает обычный блок. Отдельным прогоном: чтение отметок времени у некоторых драйверов ждёт
+/// Сколько видеокарта считает обычную отправку. Отдельным прогоном: чтение отметок времени у некоторых драйверов ждёт
 /// всю очередь и испортило бы замер сроков.
-fn shader_time(gpu: &Gpu, show: &TrackGraph) -> Option<Duration> {
+fn shader_time(gpu: &Gpu, shows: &[TrackGraph]) -> Option<Duration> {
     const REQUESTS: u32 = 20;
     let feed = gpu.watch_lanes(&[Lane::Sound], TimingFeed::USUAL_DEPTH);
-    play(gpu, show, REQUESTS);
+    play(gpu, shows, REQUESTS);
     let timings = feed.take().timings;
     let mut own: Vec<Duration> = timings.iter().map(|timing| timing.busy()).collect();
     own.sort_unstable();
@@ -270,7 +315,7 @@ fn measure(
     gpu: &Gpu,
     toiler: &Toiler<'_>,
     load: Load,
-    show: &TrackGraph,
+    shows: &[TrackGraph],
     requests: u32,
 ) -> Measured {
     let enough = AtomicBool::new(false);
@@ -281,14 +326,15 @@ fn measure(
         }
         // Нагрузка успевает встать в очередь раньше первого блока.
         thread::sleep(Duration::from_millis(100));
-        let mut delays = play(gpu, show, requests);
+        let (mut delays, queue) = play(gpu, shows, requests);
         delays.sort_unstable();
-        let report = show.graph().report();
-        let card = shader_time(gpu, show);
+        let reports = shows.iter().map(|show| show.graph().report()).collect();
+        let card = shader_time(gpu, shows);
         enough.store(true, Ordering::Relaxed);
         Measured {
             delays,
-            report,
+            queue,
+            reports,
             card,
         }
     })
@@ -324,58 +370,126 @@ fn main() {
         settings.live.blocks_ahead,
         milliseconds(settings.live.patience),
     );
-    println!(
-        "| Считает | Голосов | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | Опоздало блоков | \
-         Подхватил процессор | Не посчитал никто | Шейдеры на блок, мс |"
-    );
-    println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
-    for engine in [Engine::Processor, Engine::Card] {
-        for voices in VOICES {
-            for load in [Load::Nothing, Load::PictureAndNetwork] {
-                if engine == Engine::Processor && load != Load::Nothing {
-                    continue;
-                }
-                let (name, workshop) = match engine {
-                    Engine::Processor => ("процессор", SoundWorkshop::on_processor(settings)),
-                    Engine::Card => ("видеокарта", SoundWorkshop::on_card(gpu.clone(), settings)),
-                };
-                let show = show(&workshop, voices);
-                let told = measure(&gpu, &toiler, load, &show, requests);
-                let at =
-                    |share: usize| milliseconds(told.delays[(told.delays.len() - 1) * share / 100]);
-                let slow = told
-                    .delays
-                    .iter()
-                    .filter(|delay| **delay > request_length());
-                let covered = match engine {
-                    Engine::Processor => 0,
-                    Engine::Card => told.report.reference_blocks,
-                };
+    let bench = Bench {
+        gpu: &gpu,
+        toiler: &toiler,
+        settings,
+        requests,
+    };
+    bench.print_voices();
+    bench.print_tracks();
+    print_route(&gpu, settings);
+    assert_eq!(gpu.complaints(), Vec::<String>::new());
+}
+
+struct Bench<'a> {
+    gpu: &'a Gpu,
+    toiler: &'a Toiler<'a>,
+    settings: GraphSettings,
+    requests: u32,
+}
+
+impl Bench<'_> {
+    fn workshop(&self, engine: Engine) -> SoundWorkshop {
+        match engine {
+            Engine::Processor => SoundWorkshop::on_processor(self.settings),
+            Engine::Card => SoundWorkshop::on_card(self.gpu.clone(), self.settings),
+        }
+    }
+
+    /// Один граф, а голосов в нём всё больше.
+    fn print_voices(&self) {
+        println!(
+            "| Считает | Голосов | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | Опоздало блоков | \
+             Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс |"
+        );
+        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        for (engine, load) in runs() {
+            for voices in VOICES {
+                let shows = [show(&self.workshop(engine), voices)];
+                let told = measure(self.gpu, self.toiler, load, &shows, self.requests);
                 println!(
-                    "| {name} | {voices} | {} | {:.3} | {:.3} | {:.3} | {:.3} | {} из {requests} | {} | {covered} | {} | {} |",
+                    "| {} | {voices} | {} | {} | {} |",
+                    engine.told(),
                     load.told(),
-                    at(50),
-                    at(95),
-                    at(99),
-                    at(100),
-                    slow.count(),
-                    told.report.late_blocks,
-                    told.report.missed_blocks,
-                    told.card
-                        .map_or("—".into(), |time| format!("{:.3}", milliseconds(time))),
+                    self.waits(&told),
+                    blocks(engine, &told),
                 );
             }
         }
     }
-    print_route(&gpu, settings);
-    assert_eq!(gpu.complaints(), Vec::<String>::new());
+
+    /// Дорожек с графами всё больше, а отправок столько же.
+    fn print_tracks(&self) {
+        /// Голосов у каждой дорожки: столько бывает у обычного синтезатора.
+        const VOICES_EACH: u32 = 8;
+        println!(
+            "\n| Считает | Дорожек с графами | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | \
+             Опоздало блоков | Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс | Отправок на кусок | \
+             Самое большее в пути |"
+        );
+        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        for (engine, load) in runs() {
+            for count in TRACKS {
+                let workshop = self.workshop(engine);
+                let shows: Vec<TrackGraph> =
+                    (0..count).map(|_| show(&workshop, VOICES_EACH)).collect();
+                let told = measure(self.gpu, self.toiler, load, &shows, self.requests);
+                println!(
+                    "| {} | {count} | {} | {} | {} | {:.2} | {} |",
+                    engine.told(),
+                    load.told(),
+                    self.waits(&told),
+                    blocks(engine, &told),
+                    told.queue.sent as f64 / f64::from(self.requests + 1),
+                    told.queue.most_in_flight,
+                );
+            }
+        }
+    }
+
+    fn waits(&self, told: &Measured) -> String {
+        format!(
+            "{:.3} | {:.3} | {:.3} | {:.3} | {} из {}",
+            told.at(50),
+            told.at(95),
+            told.at(99),
+            told.at(100),
+            told.slow(),
+            self.requests,
+        )
+    }
+}
+
+/// Процессору чужая работа видеокарты не мешает: его меряют один раз.
+fn runs() -> [(Engine, Load); 3] {
+    [
+        (Engine::Processor, Load::Nothing),
+        (Engine::Card, Load::Nothing),
+        (Engine::Card, Load::PictureAndNetwork),
+    ]
+}
+
+fn blocks(engine: Engine, told: &Measured) -> String {
+    let covered = match engine {
+        // У него эталон считает всё: подхватывать не у кого.
+        Engine::Processor => 0,
+        Engine::Card => told.sum(|report| report.reference_blocks),
+    };
+    format!(
+        "{} | {covered} | {} | {}",
+        told.sum(|report| report.late_blocks),
+        told.sum(|report| report.missed_blocks),
+        told.card
+            .map_or("—".into(), |time| format!("{:.3}", milliseconds(time))),
+    )
 }
 
 /// Путь одной секунды звука: что откуда куда переехало и какие места читал каждый проход.
 fn print_route(gpu: &Gpu, settings: GraphSettings) {
     let show = show(&SoundWorkshop::on_card(gpu.clone(), settings), 1);
     let before = gpu.transfers();
-    let montage = montage(show.clone());
+    let montage = montage(std::slice::from_ref(&show));
     let mut second = vec![0.0; RATE as usize * 2];
     let mut mixer = AudioMixer::new();
     assert_eq!(mixer.mix(&montage, montage.audio, 0, &mut second), vec![]);
