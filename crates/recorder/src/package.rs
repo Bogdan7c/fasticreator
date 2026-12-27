@@ -102,6 +102,8 @@ pub struct Offer {
     pub format: String,
     /// Расширение файла: буквы и цифры.
     pub extension: String,
+    /// Пусто — вид содержимого не назван. Такой кусок выключен, что бы ни разрешали настройки: включить его
+    /// может только человек, поимённо.
     pub sensitivity: BTreeSet<Sensitivity>,
     pub size: Size,
 }

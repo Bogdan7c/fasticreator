@@ -7,8 +7,8 @@ use common::{
     WORKER, on_disk, quiet, stand, steps, wait_until, write_steps,
 };
 use recorder::{
-    FlightRecorder, FragmentNotReady, FragmentState, PinRefused, Ports, Reading, Signal, Sink,
-    Storage, Storages, StoredFile, TriggerKind,
+    Claim, FlightRecorder, FragmentNotReady, FragmentState, PinRefused, Ports, Reading, Signal,
+    Sink, Storage, Storages, StoredFile, TriggerKind,
 };
 use std::{
     io::{self, Read, Write},
@@ -268,6 +268,10 @@ impl Sink for ChattyFile {
 }
 
 impl Storage for ChattyFolder {
+    fn claim(&mut self) -> io::Result<Claim> {
+        self.0.claim()
+    }
+
     fn files(&mut self) -> io::Result<Vec<StoredFile>> {
         self.0.files()
     }

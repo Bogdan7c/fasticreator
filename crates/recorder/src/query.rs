@@ -2,11 +2,15 @@
 //! Ответ приходит страницами и говорит, чего в нём не хватает.
 use crate::{
     entry::{Entry, IdText, Loss, Period, ProcessorTime},
+    explain::SubsystemName,
     story::Story,
 };
 use serde::Serialize;
-use std::{collections::HashSet, num::NonZeroUsize};
-use trace::{EventId, Id, Moment, Subsystem};
+use std::{
+    collections::{BTreeSet, HashSet},
+    num::NonZeroUsize,
+};
+use trace::{EventId, Id, Level, Moment, Subsystem};
 
 /// Кого касаются записи.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +58,9 @@ pub struct Query {
     /// Имена меток. Пусто — любые.
     pub names: Vec<String>,
     pub during: Period,
+    /// До какой подробности нужна уверенность: о записях глубже неё полнота ответа не говорит ничего. Причины
+    /// и последствия требуют рабочей телеметрии, а названная метка — своего уровня, даже если здесь меньше.
+    pub depth: Level,
     pub page: Page,
 }
 
@@ -65,6 +72,7 @@ impl Query {
             subsystems: Vec::new(),
             names: Vec::new(),
             during: Period::ALWAYS,
+            depth: Level::Events,
             page,
         }
     }
@@ -94,7 +102,12 @@ pub struct Answer<'a> {
     pub untimed: usize,
     /// Причины или следствия, на которые записи ссылаются, а рассказать о них нечего.
     pub unknown: Vec<IdText>,
-    /// Доказано ли, что подошедших записей больше не было. `false` — отсутствие записи ничего не значит.
+    /// Подсистемы, которые хотя бы часть этого времени не записывали того, о чём спросили.
+    pub blind: Vec<SubsystemName>,
+    /// Записи, в которые поместились не все предметы и причины: среди пропавших мог быть и нужный.
+    pub cut: Vec<IdText>,
+    /// Доказано ли, что подошедших записей не глубже [`Query::depth`] больше не было. `false` — отсутствие
+    /// записи ничего не значит.
     pub is_complete: bool,
 }
 
@@ -140,6 +153,8 @@ impl Story {
                 from: period.from.max(query.during.from),
                 to: period.to.min(query.during.to),
             });
+        let blind = self.blind_for(query, covered.unwrap_or(query.during));
+        let cut = self.cut_for(query.scope, &scope);
         Answer {
             next,
             matched,
@@ -153,11 +168,65 @@ impl Story {
             rows,
             is_complete: losses.is_empty()
                 && scope.unknown.is_empty()
+                && blind.is_empty()
+                && cut.is_empty()
                 && (query.during == Period::ALWAYS || covered == Some(query.during)),
             covered,
             losses,
             unknown: scope.unknown,
+            blind,
+            cut,
         }
+    }
+
+    /// Кто не записывал того, о чём спросили.
+    fn blind_for(&self, query: &Query, during: Period) -> Vec<SubsystemName> {
+        let is_asked = |subsystem: &Subsystem| {
+            query.subsystems.is_empty() || query.subsystems.contains(subsystem)
+        };
+        let mut blind = BTreeSet::new();
+        // Цепочка причин идёт через любые подсистемы, даже если показать просят не все.
+        let is_of_causes = match query.scope {
+            Scope::OriginsOf(_) | Scope::ConsequencesOf(_) => true,
+            Scope::Everything | Scope::About(_) => false,
+        };
+        if is_of_causes {
+            blind.extend(self.blind_below(query.depth.max(Level::Telemetry), during));
+        }
+        let of_asked = |level| {
+            let below = self.blind_below(level, during);
+            below.into_iter().filter(is_asked)
+        };
+        if query.names.is_empty() {
+            blind.extend(of_asked(query.depth));
+        }
+        for name in &query.names {
+            let mut entries = self.entries().iter();
+            // Ни одной такой записи нет — неизвестно и то, на каком уровне её пишут.
+            match entries.find(|entry| entry.name() == name) {
+                None => blind.extend(of_asked(Level::Trace)),
+                Some(entry) => {
+                    let below = self.blind_below(entry.kind.level, during);
+                    let own = |subsystem: &Subsystem| entry.kind.subsystem == Some(*subsystem);
+                    blind.extend(below.into_iter().filter(own));
+                }
+            }
+        }
+        blind.into_iter().map(SubsystemName).collect()
+    }
+
+    /// Записи, чьи пропавшие номера могли бы изменить ответ.
+    fn cut_for(&self, scope: Scope, reached: &Reached) -> Vec<IdText> {
+        let cut = self.entries().iter().filter(|entry| entry.misses_links());
+        let matters = cut.filter(|entry| match scope {
+            // Всем подряд номера не нужны.
+            Scope::Everything => false,
+            // Назад по причинам ведут только сами дошедшие записи.
+            Scope::OriginsOf(_) => reached.contains(entry),
+            // А «не сказано, о ком ещё» и «из-за кого ещё» задевает любого.
+            Scope::About(_) | Scope::ConsequencesOf(_) => true,
+        });
+        matters.map(|entry| IdText(event_id(entry.id))).collect()
     }
 
     /// Он сам и всё, из-за чего он появился, ближнее раньше дальнего.

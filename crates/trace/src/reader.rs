@@ -255,9 +255,9 @@ impl Reader {
         start..first_since(rings, kept, self.bounds.to.next()).position
     }
 
-    /// До какого момента журнал прочитан: всё, что положено не позже, отдано, названо потерянным или ещё
-    /// [не положено](Self::is_settled).
-    pub(crate) fn read_until(&self) -> Moment {
+    /// До какого момента журнал прочитан: всё, что положено не позже, отдано или названо потерянным. Запись,
+    /// начатая к этому мигу, но ещё не положенная, придёт со следующим чтением.
+    pub fn read_until(&self) -> Moment {
         self.read_until
     }
 

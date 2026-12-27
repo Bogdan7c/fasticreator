@@ -6,7 +6,9 @@ use common::{
     FOLDER, FakeStorages, PATIENCE, all_on_one_page, on_disk, stand, stand_on, steps, wait_until,
     write_steps,
 };
-use recorder::{DiskState, LossReason, LostRecords, Settings, Settled, Story, WhyUnavailable};
+use recorder::{
+    DiskState, LossReason, LostRecords, Settings, Settled, Story, Survival, WhyUnavailable,
+};
 use std::time::{Duration, Instant};
 
 /// Блоки и очередь поменьше: беды наступают быстро.
@@ -118,6 +120,55 @@ fn a_full_disk_is_a_state_and_recording_goes_on_when_room_appears() {
     assert_eq!(lost_or_cut(&story), 55);
     assert_eq!(checks.len(), 2, "после обрыва пишут в новый файл");
     assert_eq!(checks[0].faults.len(), 1, "оборванный хвост узнан");
+}
+
+/// Носитель полон с самого начала и надолго: попытки идут, а пустые файлы за ними не остаются.
+#[test]
+fn failed_attempts_leave_no_files_behind() {
+    let stand = stand(tight());
+    let writer = stand.writer();
+    let attempts = |stand: &common::Stand, room: usize, from: u64| {
+        stand.storages.set_capacity(Some(room));
+        for step in from..from + 10 {
+            write_steps(&writer, step..step + 1);
+            stand.flight.flush(PATIENCE);
+            assert_eq!(stand.flight.status().disk.state, DiskState::StorageFull);
+            assert_eq!(stand.storages.names(FOLDER), Vec::<String>::new());
+            std::thread::sleep(Duration::from_millis(12));
+        }
+    };
+    attempts(&stand, 0, 0);
+    // Начало файла помещается, а первая глава — уже нет.
+    attempts(&stand, 70, 10);
+    stand.storages.set_capacity(None);
+    write_steps(&writer, 20..25);
+    stand.flight.flush(PATIENCE);
+    assert_eq!(stand.storages.names(FOLDER).len(), 1);
+    let (story, _) = stand.read_disk();
+    assert_eq!(steps(&story), (20..25).collect::<Vec<_>>());
+    // Удалённых пустых файлов рассказ не оплакивает: в них ничего не было.
+    let reasons: Vec<_> = story.losses().iter().map(|loss| loss.reason).collect();
+    assert_eq!(reasons, [LossReason::StorageFailed]);
+    assert_eq!(lost(&story, LossReason::StorageFailed), 20);
+}
+
+#[test]
+fn blocks_wait_for_the_medium_only_when_asked() {
+    let unsettled = |survives: Survival| {
+        let mut settings = tight();
+        settings.disk.survives = survives;
+        let stand = stand(settings);
+        for step in 0..3 {
+            write_steps(&stand.writer(), step..step + 1);
+            stand.flight.flush(PATIENCE);
+        }
+        (
+            stand.storages.settles(),
+            stand.storages.unsettled(FOLDER).len(),
+        )
+    };
+    assert_eq!(unsettled(Survival::ProcessCrash), (0, 1));
+    assert_eq!(unsettled(Survival::PowerLoss), (3, 0));
 }
 
 /// Посчитанные потери рядом с оборванным хвостом, о котором счёта нет.

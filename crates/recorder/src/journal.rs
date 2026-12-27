@@ -2,7 +2,8 @@
 use crate::{
     block::{BlockKind, Fault, Part, parts},
     chapter::{Chapter, Opening},
-    disk::is_journal_file,
+    coverage::{Beginning, Coverage},
+    disk::{is_journal_file, run_and_number},
     entry::{Loss, LossReason, LostRecords, Period},
     storage::{Storage, Storages, StoredFile},
     story::Story,
@@ -85,7 +86,7 @@ impl Journal {
             if !is_journal_file(&file.name) {
                 continue;
             }
-            let run = file.name.rsplit_once('-').map_or("", |(run, _)| run);
+            let run = run_and_number(&file.name).map_or(&*file.name, |(run, _)| run);
             sessions.entry(run.to_owned()).or_default().push(file);
         }
         let ordered = sessions.into_iter().map(|(name, mut files)| {
@@ -96,7 +97,8 @@ impl Journal {
     }
 
     /// Записи одного запуска за время `during`, не больше `most` последних. Файлы читаются с конца, пока
-    /// записей не хватит: весь журнал в память не поднимается.
+    /// записей не хватит: весь журнал в память не поднимается. О времени, за которое глав не нашлось, рассказ
+    /// говорит потерями: файл удалён, приёмник был выключен.
     pub fn read(
         &mut self,
         session: &Session,
@@ -105,42 +107,61 @@ impl Journal {
     ) -> io::Result<(Story, Vec<FileCheck>)> {
         let mut story = Story::default();
         let mut checks = Vec::new();
+        let mut coverage = Coverage::default();
+        let mut beginning = Beginning::Reached;
         for file in session.files.iter().rev() {
+            let number = run_and_number(&file.name).map(|(_, number)| number);
             if story.entries().len() >= most.get() {
-                lose_older(&mut story, LossReason::ReadLimit);
+                lose_older(&mut story);
+                beginning = Beginning::LeftUnread;
                 break;
             }
             let mut bytes = Vec::new();
             match self.storage.open(&file.name) {
                 Ok(mut content) => content.read_to_end(&mut bytes)?,
                 // Журнал читают, не останавливая записи: старый файл мог уйти по квоте после перечисления.
-                // Удаляют с самых старых, поэтому дальше искать нечего.
+                // За ним могут лежать закреплённые, поэтому чтение идёт дальше.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    lose_older(&mut story, LossReason::Removed);
-                    break;
+                    if let Some(number) = number {
+                        coverage.vanish(number);
+                    }
+                    continue;
                 }
                 Err(error) => return Err(error),
             };
-            checks.push(read_file(&bytes, &file.name, during, &mut story));
+            let read = read_file(&bytes, &file.name, during, &mut story);
+            checks.push(read.check);
+            if let Some(number) = number {
+                coverage.add(number, read.chapters);
+            }
         }
+        let holes = coverage.holes(&story.losses, beginning);
+        story.losses.extend(holes);
         checks.reverse();
         Ok((story.finish(during, most.get()), checks))
     }
 }
 
 /// Всё старше уже прочитанного в рассказ не вошло.
-fn lose_older(story: &mut Story, reason: LossReason) {
+fn lose_older(story: &mut Story) {
     let read = story.period();
     let during = Period {
         from: Period::ALWAYS.from,
         to: read.map_or(Period::ALWAYS.to, |read| read.from),
     };
-    let loss = Loss::of_many(reason, LostRecords::Unknown, during);
+    let loss = Loss::of_many(LossReason::ReadLimit, LostRecords::Unknown, during);
     story.losses.push(loss);
 }
 
+/// Прочитанный файл.
+pub(crate) struct ReadFile {
+    pub check: FileCheck,
+    /// О каком времени его целые главы, в том числе не вошедшие в рассказ.
+    pub chapters: Vec<Period>,
+}
+
 /// Складывает целые главы файла в рассказ, а испорченные и оборванные места — в его потери.
-pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Story) -> FileCheck {
+pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Story) -> ReadFile {
     let mut check = FileCheck {
         name: name.to_owned(),
         chapters: 0,
@@ -148,6 +169,7 @@ pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Sto
         faults: Vec::new(),
     };
     let mut gaps = Gaps::default();
+    let mut chapters = Vec::new();
     for part in parts(file) {
         let fault = match part {
             Part::Fault { fault, bytes } => Some((fault, bytes)),
@@ -167,6 +189,7 @@ pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Sto
                     BlockKind::Chapter => Chapter::decoded(&content).map(|chapter| {
                         check.chapters += 1;
                         gaps.pass(chapter.period);
+                        chapters.push(chapter.period);
                         if chapter.period.overlaps(during) {
                             story.add(chapter);
                         }
@@ -186,7 +209,7 @@ pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Sto
         }
     }
     story.losses.extend(gaps.found);
-    check
+    ReadFile { check, chapters }
 }
 
 /// Когда случилось пропавшее: между соседними целыми главами.
@@ -219,6 +242,6 @@ impl Gaps {
             gap.during.to = chapter.from.max(gap.during.from);
         }
         self.unbounded = 0;
-        self.last = Some(chapter.to);
+        self.last = self.last.max(Some(chapter.to));
     }
 }

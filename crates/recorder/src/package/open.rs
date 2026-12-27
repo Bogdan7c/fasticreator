@@ -224,8 +224,8 @@ impl Package {
         };
         let bytes = read_whole(&mut *self.storage, &file.name, file.bytes)?;
         let mut story = Story::default();
-        let check = journal::read_file(&bytes, &file.name, Period::ALWAYS, &mut story);
-        Ok(Some((story.finish(Period::ALWAYS, most.get()), check)))
+        let read = journal::read_file(&bytes, &file.name, Period::ALWAYS, &mut story);
+        Ok(Some((story.finish(Period::ALWAYS, most.get()), read.check)))
     }
 
     /// Содержимое файла. Испорченное не отдаётся.

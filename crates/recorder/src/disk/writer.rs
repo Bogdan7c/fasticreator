@@ -4,9 +4,11 @@ use super::{Desk, DiskState, Parcel, Run};
 use crate::{
     block::{BlockKind, SIGNATURE, sealed},
     chapter::ChapterWriter,
+    coverage::FileNumber,
     entry::{Loss, LossReason, LostRecords, Period},
+    fragments::Holds,
     settings::{Disk, Levels, Survival},
-    storage::{Sink, Storage, is_flat},
+    storage::{Claim, Sink, Storage, is_flat},
 };
 use std::{
     collections::BTreeSet,
@@ -27,6 +29,18 @@ pub(crate) fn is_journal_file(name: &str) -> bool {
             .is_some_and(|name| !name.is_empty())
 }
 
+/// Имя файла запуска: по алфавиту файлы идут по порядку.
+fn file_name(run: &str, number: FileNumber) -> String {
+    let FileNumber(number) = number;
+    format!("{run}-{number:06}{EXTENSION}")
+}
+
+/// Запуск и номер файла в нём. `None` — имя придумано не здесь.
+pub(crate) fn run_and_number(name: &str) -> Option<(&str, FileNumber)> {
+    let (run, number) = name.strip_suffix(EXTENSION)?.rsplit_once('-')?;
+    Some((run, FileNumber(number.parse().ok()?)))
+}
+
 /// Файл, который уже лежит в папке.
 struct Kept {
     name: String,
@@ -36,10 +50,19 @@ struct Kept {
     period: Option<Period>,
 }
 
+/// Папка, занятая этим потоком: пока он не кончится, другие в неё не пишут.
+struct Claimed {
+    storage: Box<dyn Storage>,
+    _claim: Box<dyn Send>,
+}
+
 struct Current {
     name: String,
+    number: u64,
     sink: Box<dyn Sink>,
     bytes: u64,
+    /// Дошла ли до файла целиком хоть одна глава.
+    has_chapter: bool,
     period: Option<Period>,
     opened: Instant,
 }
@@ -48,6 +71,8 @@ struct Current {
 enum Trouble {
     /// Освободить место под неё нечем.
     QuotaHeld,
+    /// В папку пишет другая программа.
+    FolderBusy,
     Storage(io::Error),
 }
 
@@ -61,11 +86,13 @@ pub(super) struct Writer {
     folder: PathBuf,
     settings: Disk,
     run: Run,
-    storage: Option<Box<dyn Storage>>,
+    storage: Option<Claimed>,
     kept: Vec<Kept>,
     current: Option<Current>,
     /// После отказа хранилища новых попыток до этого мига нет.
     rests_until: Option<Instant>,
+    /// Что назвать причиной пропусков, пока поток отдыхает.
+    rests_because: LossReason,
     /// Потери, о которых ещё не сказано в файле.
     untold: Vec<Loss>,
     removed_files: u64,
@@ -102,6 +129,7 @@ impl Writer {
             kept: Vec::new(),
             current: None,
             rests_until: None,
+            rests_because: LossReason::StorageFailed,
             untold: Vec::new(),
             removed_files: 0,
             stuck: BTreeSet::new(),
@@ -119,7 +147,7 @@ impl Writer {
                 Errand::Write(parcel) => self.deliver(parcel, desk),
                 Errand::Clear => {
                     let removed = self.clear();
-                    self.report(desk, removed.err().map(Trouble::Storage));
+                    self.report(desk, removed.err());
                 }
                 Errand::Rest => {
                     if self.has_outlived_its_length() {
@@ -198,13 +226,14 @@ impl Writer {
         self.take_skipped(desk);
         let bytes = parcel.content.len();
         let (written, trouble) = if self.is_resting() {
-            (Err(LossReason::StorageFailed), None)
+            (Err(self.rests_because), None)
         } else {
             match self.write(Some(&parcel)) {
                 Ok(written) => (Ok(written), None),
                 Err(trouble) => {
                     let reason = match &trouble {
                         Trouble::QuotaHeld => LossReason::QuotaReached,
+                        Trouble::FolderBusy => LossReason::FolderBusy,
                         Trouble::Storage(_) => LossReason::StorageFailed,
                     };
                     (Err(reason), Some(trouble))
@@ -262,13 +291,24 @@ impl Writer {
     ) -> io::Result<()> {
         if let Some(opening) = opening {
             let number = self.run.next_file.fetch_add(1, Ordering::Relaxed);
-            let name = format!("{}-{number:06}{EXTENSION}", self.run.name);
-            let storage = self.storage.as_mut().ok_or_else(not_opened)?;
-            let sink = storage.create(&name)?;
+            let name = file_name(&self.run.name, FileNumber(number));
+            let claimed = self.storage.as_mut().ok_or_else(not_opened)?;
+            let sink = match claimed.storage.create(&name) {
+                Ok(sink) => sink,
+                Err(error) => {
+                    // Занятое имя не освободится, сколько ни пробуй: дальше пойдёт следующий номер.
+                    if error.kind() != io::ErrorKind::AlreadyExists {
+                        self.return_number(number);
+                    }
+                    return Err(error);
+                }
+            };
             let current = self.current.insert(Current {
                 name,
+                number,
                 sink,
                 bytes: 0,
+                has_chapter: false,
                 period: None,
                 opened: Instant::now(),
             });
@@ -282,6 +322,7 @@ impl Writer {
         if self.settings.survives == Survival::PowerLoss {
             current.sink.settle()?;
         }
+        current.has_chapter = true;
         current.period = match (current.period, period) {
             (Some(known), Some(period)) => Some(known.joined(period)),
             (known, period) => known.or(period),
@@ -331,14 +372,30 @@ impl Writer {
         self.untold = merged;
     }
 
-    fn open_storage(&mut self) -> io::Result<()> {
+    fn open_storage(&mut self) -> Result<(), Trouble> {
         if self.storage.is_none() {
             let mut storage = self.run.storages.folder(&self.folder)?;
+            let Claim::Ours(claim) = storage.claim()? else {
+                return Err(Trouble::FolderBusy);
+            };
             self.kept = kept_files(&mut *storage)?;
-            self.storage = Some(storage);
+            self.storage = Some(Claimed {
+                storage,
+                _claim: claim,
+            });
             self.remove_expired();
         }
         Ok(())
+    }
+
+    /// Файла с этим номером не осталось. Номер достаётся следующему: пропуск в нумерации значит, что файл с
+    /// записями удалён.
+    fn return_number(&self, number: u64) {
+        let next = &self.run.next_file;
+        // Не вышло — номер уже взял другой приёмник этого запуска: читатель лишний раз скажет о пропаже, но не
+        // промолчит о настоящей.
+        let _taken_by_other =
+            next.compare_exchange(number + 1, number, Ordering::Relaxed, Ordering::Relaxed);
     }
 
     fn close_if_full(&mut self, more: u64) -> io::Result<()> {
@@ -374,19 +431,29 @@ impl Writer {
     }
 
     fn abandon_current(&mut self) {
+        // Без единой главы файл не расскажет ничего, а место в папке занял бы: на полном диске такие
+        // копились бы с каждой попыткой.
+        let mut empty = None;
         if let Some(current) = self.current.take() {
+            empty = (!current.has_chapter).then(|| (current.name.clone(), current.number));
             self.keep(current);
         }
         // Сколько легло на диск на самом деле, знает только хранилище. Не скажет — остаётся свой счёт,
         // он не меньше настоящего.
-        if let Some(storage) = &mut self.storage
-            && let Ok(mut files) = kept_files(&mut **storage)
+        if let Some(claimed) = &mut self.storage
+            && let Ok(mut files) = kept_files(&mut *claimed.storage)
         {
             for file in &mut files {
                 let known = self.kept.iter().find(|known| known.name == file.name);
                 file.period = known.and_then(|known| known.period);
             }
             self.kept = files;
+        }
+        if let Some((name, number)) = empty {
+            let place = self.kept.iter().position(|file| file.name == name);
+            if place.is_none_or(|place| self.remove(place)) {
+                self.return_number(number);
+            }
         }
     }
 
@@ -403,16 +470,27 @@ impl Writer {
         self.kept.iter().map(|file| file.bytes).sum()
     }
 
-    /// Освобождает место под столько байт: удаляет самые старые файлы, кроме закреплённых.
+    /// Освобождает место под столько байт: удаляет самые старые файлы, кроме закреплённых. Если иначе не
+    /// хватает, уступают и файлы фрагментов, закреплённых самим рекордером: ради них запись не встаёт.
     fn free_room(&mut self, more: u64) -> Result<(), Trouble> {
         let current = self.current.as_ref().map_or(0, |current| current.bytes);
-        let mut index = 0;
-        while self.used() + current + more > self.settings.quota_bytes {
-            let file = self.kept.get(index).ok_or(Trouble::QuotaHeld)?;
-            // Не удалился — следующий по старшинству может оказаться сговорчивее.
-            if self.is_held(file) || !self.remove(index) {
-                index += 1;
+        let most = self.settings.quota_bytes;
+        let holds = self.run.holds.clone();
+        for is_held in [Holds::covers, Holds::keeps] {
+            let mut index = 0;
+            while self.used() + current + more > most {
+                let Some(file) = self.kept.get(index) else {
+                    break;
+                };
+                let is_held = file.period.is_some_and(|period| is_held(&holds, period));
+                // Не удалился — следующий по старшинству может оказаться сговорчивее.
+                if is_held || !self.remove(index) {
+                    index += 1;
+                }
             }
+        }
+        if self.used() + current + more > most {
+            return Err(Trouble::QuotaHeld);
         }
         Ok(())
     }
@@ -424,11 +502,11 @@ impl Writer {
 
     /// `false` — файл держит кто-то другой, и он остаётся в счёте: место он занимает.
     fn remove(&mut self, index: usize) -> bool {
-        let Some(storage) = &mut self.storage else {
+        let Some(claimed) = &mut self.storage else {
             return false;
         };
         let name = &self.kept[index].name;
-        if storage.remove(name).is_err() {
+        if claimed.storage.remove(name).is_err() {
             self.stuck.insert(name.clone());
             return false;
         }
@@ -449,7 +527,11 @@ impl Writer {
         });
     }
 
-    fn clear(&mut self) -> io::Result<()> {
+    fn clear(&mut self) -> Result<(), Trouble> {
+        // Стирать нечего — и папку ради этого не заводят.
+        if self.storage.is_none() && self.run.storages.folder(&self.folder)?.files()?.is_empty() {
+            return Ok(());
+        }
         self.open_storage()?;
         self.remove_where(|_| true);
         Ok(())
@@ -477,7 +559,7 @@ impl Writer {
         let free_bytes = self
             .storage
             .as_mut()
-            .and_then(|storage| storage.free_bytes());
+            .and_then(|claimed| claimed.storage.free_bytes());
         let mut line = desk.line();
         let line = &mut *line;
         let is_caught_up = line.skipped.is_none();
@@ -505,6 +587,11 @@ impl Writer {
         match trouble {
             None => {}
             Some(Trouble::QuotaHeld) => status.state = DiskState::QuotaHeld,
+            Some(Trouble::FolderBusy) => {
+                status.state = DiskState::FolderBusy;
+                self.rests_because = LossReason::FolderBusy;
+                self.rests_until = Some(Instant::now() + self.settings.retry_after);
+            }
             Some(Trouble::Storage(error)) => {
                 status.state = match error.kind() {
                     io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
@@ -514,6 +601,7 @@ impl Writer {
                 };
                 // Только вид: текст ошибки называет полный путь.
                 status.last_failure = Some(error.kind().to_string());
+                self.rests_because = LossReason::StorageFailed;
                 self.rests_until = Some(Instant::now() + self.settings.retry_after);
             }
         }

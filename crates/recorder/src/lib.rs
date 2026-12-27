@@ -41,6 +41,12 @@
 //! законченные блоки ([`Journal`]). Записи идут к диску через те же кольца, поэтому подробности ради диска
 //! укорачивают память: сколько она помнит, говорит [`MemoryStatus::remembers_ms`].
 //!
+//! **У папки журнала один пишущий.** Второй — другая программа или другой рекордер — ждёт, пока папка
+//! освободится, и говорит об этом ([`DiskState::FolderBusy`]). Кому нужны два журнала сразу, называет две папки.
+//!
+//! **Место под фрагменты.** Закреплённое человеком лежит до освобождения. Заведённое самим рекордером может
+//! уступить место новой беде, если та не легче, и просьбе человека: [`WhenFull`], [`FlightRecorder::keep`].
+//!
 //! **Никто не ждёт.** Пишущие потоки о рекордере не знают. Собирающий поток складывает готовое в
 //! ограниченную очередь, и только пишущий поток ждёт диск. Медленный или полный диск — это пропуски,
 //! посчитанные в [`Status`] и названные в самом журнале, а не остановка.
@@ -49,13 +55,15 @@
 //! сделало чужое хранилище, видны, но не заводят ни фрагмента, ни новой записи на диск.
 //!
 //! **Честность.** Рассказ ([`Story`]) и ответ ([`Answer`]) называют потери, погрешность часов и то, чего
-//! записи не знают. «Этого не было» верно, только если [`Answer::is_complete`].
+//! записи не знают. «Этого не было» верно, только если [`Answer::is_complete`], и только до подробности
+//! [`Query::depth`]: чего не записывали, того молчание не опровергает.
 #![forbid(unsafe_code)]
 
 mod block;
 mod captures;
 mod chapter;
 mod collector;
+mod coverage;
 mod disk;
 mod entry;
 mod explain;
@@ -93,9 +101,9 @@ pub use package::{
 pub use query::{Answer, Page, Place, Query, Row, Scope};
 pub use settings::{
     Captures, Correction, Disk, LengthTrigger, Levels, Memory, Occurrence, Pace,
-    Package as PackageSettings, Settings, ShareTrigger, Survival, Triggers,
+    Package as PackageSettings, Settings, ShareTrigger, Survival, Triggers, WhenFull,
 };
 pub use status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable};
-pub use storage::{Folders, Sink, Storage, Storages, StoredFile};
+pub use storage::{Claim, Folders, Sink, Storage, Storages, StoredFile};
 pub use story::Story;
 pub use trigger::{Fired, Reading, Signal, TriggerKind};

@@ -66,6 +66,8 @@ struct Outbox {
     waiting_since: Option<Moment>,
     /// Последняя отправленная сверка каждых часов.
     clocks: HashMap<ClockId, i64>,
+    /// Приёмник уже получил от нас хоть одну главу.
+    has_sent: bool,
 }
 
 impl Collector {
@@ -106,6 +108,7 @@ impl Collector {
         }
         self.set_ring_levels();
         self.place_reader();
+        self.outbox = Outbox::starting_at(self.read_until);
     }
 
     pub fn apply(&mut self, settings: Arc<Settings>) {
@@ -113,6 +116,11 @@ impl Collector {
         // от правки чужой ручки.
         let is_same_disk = self.settings.disk == settings.disk;
         if !is_same_disk {
+            // Прежняя запись кончается, а новая начинается одним и тем же мигом. К нему в кольца уже пишут
+            // всё, что нужно обеим, поэтому ни щели, ни лишнего обещания между ними нет.
+            let both = self.settings.ring_levels().joined(&settings.ring_levels());
+            self.write_to_rings(both);
+            self.read();
             // Собранное по прежним настройкам дописывает прежний приёмник, и его никто не ждёт.
             self.close_disk(DiskState::Off);
         }
@@ -122,6 +130,9 @@ impl Collector {
         }
         self.set_ring_levels();
         self.place_reader();
+        if !is_same_disk {
+            self.outbox = Outbox::starting_at(self.read_until);
+        }
     }
 
     /// Ставит читателя, если записи нужны диску или триггерам, и убирает, если никому. Ответ — ищут ли в
@@ -133,8 +144,8 @@ impl Collector {
         if self.disk.is_none() && !is_watching {
             self.reader = None;
         } else if self.reader.is_none() {
-            self.read_until = self.recorder.now();
             self.reader = Some(self.recorder.reader(Start::Now));
+            self.read_until = self.recorder.now();
         }
         is_watching
     }
@@ -150,10 +161,8 @@ impl Collector {
             .map(|(_, watching)| watching.clone());
         match DiskSink::start(folder, &self.settings, self.run.clone(), predecessor) {
             Ok(sink) => {
-                let now = self.recorder.now();
-                self.disk_since = now;
+                self.disk_since = self.recorder.now();
                 self.displaced_from_disk = 0;
-                self.outbox = Outbox::starting_at(now);
                 self.disk = Some(sink);
             }
             Err(error) => {
@@ -166,8 +175,12 @@ impl Collector {
     }
 
     fn close_disk(&mut self, state: DiskState) {
-        self.send_chapter();
         if let Some(disk) = self.disk.take() {
+            // Последняя глава нужна и пустая: без неё тишина перед выключением сошла бы за пропуск.
+            if self.outbox.has_sent || !self.outbox.chapter.is_empty() {
+                self.outbox
+                    .send(&disk, &self.settings, &self.recorder, self.read_until);
+            }
             disk.ask_to_close();
             let folder = self.settings.disk.folder.clone();
             self.previous_disk = folder.map(|folder| (folder, disk.watching()));
@@ -187,6 +200,10 @@ impl Collector {
             None if self.settings.memory.enabled => self.settings.memory.levels.clone(),
             None => Levels::everywhere(Level::Off),
         };
+        self.write_to_rings(levels);
+    }
+
+    fn write_to_rings(&mut self, levels: Levels) {
         for subsystem in Subsystem::ALL {
             self.recorder.set_level(*subsystem, levels.of(*subsystem));
         }
@@ -255,11 +272,11 @@ impl Collector {
                     outbox.waiting_since.get_or_insert(record.written);
                 }
                 if outbox.chapter.bytes() as u64 >= settings.disk.block_bytes {
-                    outbox.send(disk, settings, recorder);
+                    outbox.send(disk, settings, recorder, recorder.now());
                 }
             }
         });
-        let now = recorder.now();
+        let now = reader.read_until();
         if disk.is_some() {
             let during = Period {
                 from: self.read_until,
@@ -330,7 +347,8 @@ impl Collector {
         if let Some(disk) = &self.disk
             && !self.outbox.chapter.is_empty()
         {
-            self.outbox.send(disk, &self.settings, &self.recorder);
+            self.outbox
+                .send(disk, &self.settings, &self.recorder, self.read_until);
         }
     }
 
@@ -451,6 +469,7 @@ impl Collector {
             fragments: self.shelf.infos(now),
             refused_fragments: self.shelf.refused,
             last_refusal: self.shelf.last_refusal,
+            replaced_fragments: self.shelf.replaced,
             merged_requests: requests.merged(),
             cost: Cost {
                 disk_permille: disk.busy_permille,
@@ -471,14 +490,16 @@ impl Outbox {
             oldest: Period::ALWAYS.to,
             waiting_since: None,
             clocks: HashMap::new(),
+            has_sent: false,
         }
     }
 
-    fn send(&mut self, disk: &DiskSink, settings: &Settings, recorder: &Recorder) {
-        let now = recorder.now();
+    /// `until` — до какого мига кольца уже прочитаны: глава ручается за всё это время.
+    fn send(&mut self, disk: &DiskSink, settings: &Settings, recorder: &Recorder, until: Moment) {
+        let until = until.max(self.since);
         let period = Period {
             from: self.since.min(self.oldest),
-            to: now,
+            to: until,
         };
         let clocks = self.new_samples(recorder);
         let records = self.chapter.entries();
@@ -495,7 +516,8 @@ impl Outbox {
                 }
             }
         }
-        self.since = now;
+        self.has_sent = true;
+        self.since = until;
         self.oldest = Period::ALWAYS.to;
         self.waiting_since = None;
     }

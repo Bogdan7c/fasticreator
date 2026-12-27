@@ -28,9 +28,17 @@ pub struct Item {
     pub kind: PieceKind,
     pub title: String,
     pub format: String,
+    /// Пусто — вид содержимого не назван: сам такой кусок в пакет не входит.
     pub sensitivity: BTreeSet<Sensitivity>,
     pub size: Size,
     pub is_included: bool,
+}
+
+impl Item {
+    /// Пустое множество входит в любое, поэтому неназванное проверяется отдельно.
+    fn may_be_shared(&self, share: &BTreeSet<Sensitivity>) -> bool {
+        !self.sensitivity.is_empty() && self.sensitivity.is_subset(share)
+    }
 }
 
 /// Цена выбранного.
@@ -146,7 +154,7 @@ impl Draft {
         }
         draft.name_missing();
         for piece in &mut draft.pieces {
-            piece.item.is_included = piece.item.sensitivity.is_subset(&settings.share);
+            piece.item.is_included = piece.item.may_be_shared(&settings.share);
         }
         Ok(draft)
     }
@@ -166,10 +174,11 @@ impl Draft {
         is_found
     }
 
-    /// Убирает всё, где есть содержимое такого вида.
+    /// Убирает всё, где есть содержимое такого вида или где вид не назван: там может быть и оно.
     pub fn exclude_every(&mut self, sensitivity: Sensitivity) {
         for piece in &mut self.pieces {
-            if piece.item.sensitivity.contains(&sensitivity) {
+            let named = &piece.item.sensitivity;
+            if named.is_empty() || named.contains(&sensitivity) {
                 piece.item.is_included = false;
             }
         }

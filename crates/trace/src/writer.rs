@@ -45,6 +45,18 @@ impl Writer {
         Event::new(label, self.recorder.admits(label).then_some(self))
     }
 
+    /// Кладёт запись и застревает посреди укладки, пока идёт `meanwhile`: так проверяют того, кто читает
+    /// журнал рядом с остановленным потоком. Работающей программе это не нужно.
+    #[doc(hidden)]
+    pub fn stuck_while(&self, label: &'static Label, meanwhile: impl FnOnce()) -> EventId {
+        let role = self.role.get();
+        self.tenure.push(&mut RawRecord::new(label), role, || {
+            let written = self.recorder.now();
+            meanwhile();
+            written
+        })
+    }
+
     pub(crate) fn name(&self, role: Option<&'static Label>) {
         if self.role.get() != role {
             self.role.set(role);

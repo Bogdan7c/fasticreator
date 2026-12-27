@@ -113,11 +113,25 @@ pub struct Triggers {
     pub pause: Duration,
     /// Больше фрагментов сразу не закрепляется: каждый держит память и файлы журнала до освобождения.
     pub most_fragments: u32,
+    /// Что делать, когда места под новый фрагмент нет.
+    pub when_full: WhenFull,
     pub error: Occurrence,
     pub long_frame: LengthTrigger,
     pub desynchronization: LengthTrigger,
     pub memory_shortage: ShareTrigger,
     pub device_lost: Occurrence,
+}
+
+crate::forms::named_kinds! {
+    /// Чем рекордер жертвует, когда фрагментов или памяти под них больше нельзя. Закреплённое человеком не
+    /// уступает никогда.
+    pub enum WhenFull {
+        /// Старым фрагментом, который завёл сам, если новая беда не легче. Иначе мелкие подтормаживания за день
+        /// заняли бы всё место, и потерю устройства закрепить было бы некуда.
+        ReplaceAutomatic = "replace_automatic",
+        /// Новым: заведённое раньше лежит, пока его не освободят.
+        KeepAll = "keep_all",
+    }
 }
 
 /// Срабатывает от самого события.
@@ -231,6 +245,7 @@ impl Default for Triggers {
             after: Duration::from_secs(5),
             pause: Duration::from_secs(30),
             most_fragments: 8,
+            when_full: WhenFull::ReplaceAutomatic,
             error: Occurrence { enabled: true },
             long_frame: LengthTrigger {
                 enabled: true,

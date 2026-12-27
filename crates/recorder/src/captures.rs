@@ -34,6 +34,8 @@ named_kinds! {
     pub enum CaptureRefused {
         /// Захват выключен.
         Off = "off",
+        /// Не сказано, содержимое каких видов в куске: разрешить такое нельзя.
+        Unlabelled = "unlabelled",
         /// Содержимое такого вида захватывать не разрешено.
         NotAllowed = "not_allowed",
         /// Кусок больше предела или предел занят закреплёнными фрагментами.
@@ -45,6 +47,7 @@ impl fmt::Display for CaptureRefused {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Off => "захват выключен",
+            Self::Unlabelled => "не сказано, что за содержимое в куске",
             Self::NotAllowed => "содержимое такого вида захватывать не разрешено",
             Self::NoRoom => "для захваченного нет места",
         })
@@ -114,6 +117,9 @@ impl CaptureStore {
     pub fn keep(&self, piece: Captured) -> Result<(), CaptureRefused> {
         if !self.is_on() {
             return Err(CaptureRefused::Off);
+        }
+        if piece.sensitivity.is_empty() {
+            return Err(CaptureRefused::Unlabelled);
         }
         let mut kept = self.kept();
         if !piece.sensitivity.is_subset(&kept.settings.contents) {

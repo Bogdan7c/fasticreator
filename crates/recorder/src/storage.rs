@@ -1,7 +1,7 @@
 //! Куда ложатся файлы. Порт нужен, чтобы полный, медленный или отключённый диск проверялся без него, а
 //! платформа со своим хранилищем приносила своё.
 use std::{
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -21,8 +21,19 @@ pub trait Sink: Write + Send {
     fn settle(&mut self) -> io::Result<()>;
 }
 
+/// Можно ли писать в папку.
+pub enum Claim {
+    /// Папка наша, пока жива отметка. Гибель программы её тоже снимает.
+    Ours(Box<dyn Send>),
+    /// В неё пишет кто-то другой: другая программа или другой рекордер.
+    Busy,
+}
+
 /// Одна папка. Имена файлов плоские: без разделителей пути.
 pub trait Storage: Send {
+    /// Занимает папку для записи. У журнала один пишущий: только так квота верна, а очистка не стирает файл,
+    /// в который кто-то ещё пишет. Не ждёт. Чтению папка не нужна и занятая.
+    fn claim(&mut self) -> io::Result<Claim>;
     /// Папки ещё нет — пусто, а не ошибка.
     fn files(&mut self) -> io::Result<Vec<StoredFile>>;
     /// Заводит новый файл и, если надо, саму папку. Существующий файл не затирает.
@@ -87,7 +98,28 @@ impl Sink for File {
     }
 }
 
+/// Файл, замок на котором означает «сюда пишут». Сам он пуст и остаётся в папке: удалить его, не подставив
+/// того, кто открывает его в этот миг, нельзя.
+const LOCK: &str = "recorder.lock";
+
 impl Storage for Folder {
+    fn claim(&mut self) -> io::Result<Claim> {
+        fs::create_dir_all(&self.0)?;
+        let mut options = File::options();
+        options.write(true).create(true).truncate(false);
+        let lock = options.open(self.0.join(LOCK))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Claim::Ours(Box::new(lock))),
+            Err(TryLockError::WouldBlock) => Ok(Claim::Busy),
+            // Система или носитель замков не знают вовсе. Отказать значило бы не писать там никогда, поэтому
+            // за единственность пишущего отвечает тот, кто назвал папку.
+            Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {
+                Ok(Claim::Ours(Box::new(lock)))
+            }
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+
     fn files(&mut self) -> io::Result<Vec<StoredFile>> {
         let Some(folder) = if_missing(fs::read_dir(&self.0).map(Some), None)? else {
             return Ok(Vec::new());

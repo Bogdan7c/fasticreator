@@ -252,6 +252,9 @@ pub struct Record {
 }
 
 impl Record {
+    /// Больше номеров в запись не помещается: лишние отмечены в [`is_truncated`](Self::is_truncated).
+    pub const MOST_LINKS: usize = LINKS;
+
     pub fn is(&self, label: &'static Label) -> bool {
         self.label == label
     }

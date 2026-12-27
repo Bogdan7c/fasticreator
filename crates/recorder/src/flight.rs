@@ -3,6 +3,7 @@ use crate::{
     captures::{CaptureRefused, CaptureStore, Captured},
     chapter::Opening,
     collector::{Collector, Rest},
+    coverage::FileNumber,
     disk::{DiskSink, Run, Watching},
     entry::Period,
     fragments::{FragmentId, FragmentNotReady, Holds, PinRefused},
@@ -120,7 +121,7 @@ impl FlightRecorder {
         let run = Run {
             storages: ports.storages,
             name: session.clone(),
-            next_file: Arc::new(AtomicU64::new(1)),
+            next_file: Arc::new(AtomicU64::new(FileNumber::FIRST.0)),
             opening,
             holds: holds.clone(),
         };
@@ -206,6 +207,12 @@ impl FlightRecorder {
         let pinned = self.shared.act(|collector| collector.pin(window));
         self.collector.unpark();
         pinned
+    }
+
+    /// Оставляет фрагмент до освобождения, даже если его завёл сам рекордер: место другому он больше не
+    /// уступит. `false` — такого уже нет.
+    pub fn keep(&self, id: FragmentId) -> bool {
+        self.shared.act(|collector| collector.shelf.keep(id))
     }
 
     /// Освобождает фрагмент. `false` — такого уже нет.

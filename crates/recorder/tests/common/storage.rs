@@ -1,7 +1,7 @@
 //! Хранилище в памяти с управляемыми бедами.
-use recorder::{Sink, Storage, Storages, StoredFile};
+use recorder::{Claim, Sink, Storage, Storages, StoredFile};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
@@ -22,6 +22,10 @@ struct Inner {
     undeletable: Vec<String>,
     /// Обращения любого рода.
     calls: usize,
+    /// Папки, в которые сейчас пишут.
+    claimed: BTreeSet<PathBuf>,
+    /// Сколько раз дожидались носителя.
+    settles: usize,
     /// Наибольший размер папки за всё время.
     peak: BTreeMap<PathBuf, usize>,
 }
@@ -29,6 +33,8 @@ struct Inner {
 #[derive(Clone)]
 struct File {
     bytes: Vec<u8>,
+    /// Столько байт пережило бы пропажу питания.
+    settled: usize,
     modified: SystemTime,
 }
 
@@ -73,13 +79,37 @@ impl FakeStorages {
         self.change(|inner| inner.calls)
     }
 
+    pub fn settles(&self) -> usize {
+        self.change(|inner| inner.settles)
+    }
+
+    /// Файлы, которые пропажа питания оборвала бы.
+    pub fn unsettled(&self, folder: &str) -> Vec<String> {
+        self.change(|inner| {
+            let files = inner.folders.get(Path::new(folder)).into_iter().flatten();
+            let unsettled = files.filter(|(_, file)| file.settled < file.bytes.len());
+            unsettled.map(|(name, _)| name.clone()).collect()
+        })
+    }
+
+    pub fn delete(&self, folder: &str, name: &str) {
+        self.change(|inner| {
+            let folder = inner.folders.get_mut(Path::new(folder));
+            assert!(folder.is_some_and(|folder| folder.remove(name).is_some()));
+        });
+    }
+
     pub fn peak(&self, folder: &str) -> usize {
         let folder = Path::new(folder);
         self.change(|inner| inner.peak.get(folder).copied().unwrap_or_default())
     }
 
     pub fn put(&self, folder: &str, name: &str, bytes: Vec<u8>, modified: SystemTime) {
-        let file = File { bytes, modified };
+        let file = File {
+            settled: bytes.len(),
+            bytes,
+            modified,
+        };
         self.change(|inner| {
             let folder = inner.folders.entry(folder.into()).or_default();
             folder.insert(name.to_owned(), file.clone());
@@ -179,11 +209,44 @@ impl Write for OpenFile {
 
 impl Sink for OpenFile {
     fn settle(&mut self) -> io::Result<()> {
-        self.storages.call(&mut |_| Ok(()))
+        self.storages.call(&mut |inner| {
+            inner.settles += 1;
+            let folder = inner.folders.get_mut(&self.folder).ok_or_else(not_found)?;
+            let file = folder.get_mut(&self.name).ok_or_else(not_found)?;
+            file.settled = file.bytes.len();
+            Ok(())
+        })
+    }
+}
+
+/// Отметка о занятой папке: гибель пишущего её снимает.
+struct Claimed {
+    storages: FakeStorages,
+    folder: PathBuf,
+}
+
+impl Drop for Claimed {
+    fn drop(&mut self) {
+        self.storages
+            .change(|inner| inner.claimed.remove(&self.folder));
     }
 }
 
 impl Storage for Folder {
+    fn claim(&mut self) -> io::Result<Claim> {
+        let is_ours = self
+            .storages
+            .call(&mut |inner| Ok(inner.claimed.insert(self.path.clone())))?;
+        Ok(if is_ours {
+            Claim::Ours(Box::new(Claimed {
+                storages: self.storages.clone(),
+                folder: self.path.clone(),
+            }))
+        } else {
+            Claim::Busy
+        })
+    }
+
     fn files(&mut self) -> io::Result<Vec<StoredFile>> {
         self.storages.call(&mut |inner| {
             let files = inner.folders.get(&self.path).into_iter().flatten();
@@ -204,6 +267,7 @@ impl Storage for Folder {
             }
             let file = File {
                 bytes: Vec::new(),
+                settled: 0,
                 modified: SystemTime::now(),
             };
             folder.insert(name.to_owned(), file);

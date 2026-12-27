@@ -46,6 +46,10 @@ pub(crate) fn just_before(change: Moment) -> Moment {
     Moment::from_nanoseconds(change.nanoseconds().saturating_sub(1))
 }
 
+pub(crate) fn just_after(moment: Moment) -> Moment {
+    Moment::from_nanoseconds(moment.nanoseconds().saturating_add(1))
+}
+
 /// Прибавляет время с такими уровнями; продолжение прошлого сливается с ним.
 pub(crate) fn add(stretches: &mut Vec<Stretch>, period: Period, levels: Levels) {
     match stretches.last_mut() {

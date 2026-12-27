@@ -1,6 +1,10 @@
 //! Какие выводы по пакету сделать нельзя и из-за чего.
 use super::PieceKind;
-use crate::{entry::Period, forms::named_kinds, story::Story};
+use crate::{
+    entry::{Entry, Period},
+    forms::named_kinds,
+    story::Story,
+};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use trace::Level;
@@ -88,7 +92,10 @@ fn is_in_doubt(conclusion: Conclusion, story: &Story) -> bool {
             !story.losses().is_empty() || !story.blind_below(Level::Events, during).is_empty()
         }
         Conclusion::TheCause => {
-            !story.losses().is_empty() || !story.blind_below(Level::Telemetry, during).is_empty()
+            let mut entries = story.entries().iter();
+            entries.any(Entry::misses_links)
+                || !story.losses().is_empty()
+                || !story.blind_below(Level::Telemetry, during).is_empty()
         }
         Conclusion::CardAgainstProcessor => {
             let mut entries = story.entries().iter();

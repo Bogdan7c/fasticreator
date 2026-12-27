@@ -23,6 +23,29 @@ named_kinds! {
     }
 }
 
+/// Насколько беда тяжела. Когда места под фрагменты нет, лёгкая тяжёлую не вытесняет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Severity {
+    /// Подтормаживание: бывает по многу раз за день.
+    Passing,
+    Failure,
+    /// Дальше работать может быть уже нечему.
+    Fatal,
+    /// Просьбу человека взвешивать не нам.
+    Asked,
+}
+
+impl TriggerKind {
+    pub(crate) const fn severity(self) -> Severity {
+        match self {
+            Self::LongFrame | Self::Desynchronization => Severity::Passing,
+            Self::Error => Severity::Failure,
+            Self::MemoryShortage | Self::DeviceLost => Severity::Fatal,
+            Self::Manual => Severity::Asked,
+        }
+    }
+}
+
 /// Сработавший триггер.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fired {

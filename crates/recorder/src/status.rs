@@ -15,6 +15,8 @@ pub struct Status {
     /// Сколько срабатываний осталось без фрагмента и почему — у последнего.
     pub refused_fragments: u64,
     pub last_refusal: Option<PinRefused>,
+    /// Сколько фрагментов рекордер завёл сам и сам же отпустил, чтобы нашлось место новым.
+    pub replaced_fragments: u64,
     /// Просьбы закрепить, слившиеся с такой же ещё не обслуженной.
     pub merged_requests: u64,
     pub cost: Cost,

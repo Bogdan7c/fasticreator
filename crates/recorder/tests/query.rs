@@ -4,8 +4,8 @@ mod common;
 
 use common::{PATIENCE, STEP, Stand, all_on_one_page, on_disk, stand, write_steps};
 use recorder::{
-    Cancel, Draft, Evidence, Fact, LossReason, Missing, Offer, Package, Page, Period, Query, Scope,
-    Settings, Story,
+    Cancel, Draft, Evidence, Fact, Levels, LossReason, Missing, Offer, Package, Page, Period,
+    Query, Scope, Settings, Story,
 };
 use std::{
     io::{self, Write},
@@ -267,6 +267,100 @@ fn an_answer_says_what_it_does_not_know() {
         assert_eq!(json["rows"][0]["entry"]["about"][0], "frame:1");
         assert_eq!(json["rows"][0]["entry"]["causes"][0], "job:404");
     }
+}
+
+/// Подсистему не записывали, и пустой ответ о ней не доказывает ничего.
+#[test]
+fn silence_of_a_subsystem_that_was_not_recorded_proves_nothing() {
+    let mut settings = on_disk();
+    let levels = Levels::everywhere(Level::Events).with(Subsystem::Physics, Level::Off);
+    settings.memory.levels = levels.clone();
+    settings.disk.levels = levels;
+    let stand = stand(settings);
+    let writer = stand.writer();
+    writer.event(&WORK).about(JobId::new(7)).send();
+    writer
+        .event(&SHOWN)
+        .about(FrameId::new(1))
+        .caused_by(RevisionId::new(1))
+        .send();
+    writer.event(&COMMAND).about(RevisionId::new(1)).send();
+    for (place, story) in from_everywhere(&stand) {
+        let told = |query: Query| {
+            let answer = story.answer(&query);
+            assert_eq!(answer.is_complete, answer.blind.is_empty(), "{place}");
+            let blind = answer.blind.iter().map(|name| name.0);
+            (answer.matched, blind.collect::<Vec<_>>())
+        };
+        let of = |subsystem| Query {
+            subsystems: vec![subsystem],
+            ..all_on_one_page()
+        };
+        assert_eq!(told(of(Subsystem::Physics)), (0, vec![Subsystem::Physics]));
+        assert_eq!(told(of(Subsystem::Playback)), (1, vec![]), "{place}");
+        assert_eq!(told(all_on_one_page()), (2, vec![Subsystem::Physics]));
+        let deeper = Query {
+            depth: Level::Trace,
+            ..of(Subsystem::Playback)
+        };
+        assert_eq!(told(deeper), (1, vec![Subsystem::Playback]));
+        // Причины прячутся в телеметрии, а её не писал никто.
+        let origins = Query {
+            scope: Scope::OriginsOf(FrameId::new(1).into()),
+            ..of(Subsystem::Playback)
+        };
+        assert_eq!(told(origins).1, Subsystem::ALL);
+        // Метка, которой нет ни разу: на каком уровне её пишут, неизвестно, и обещать нечего.
+        let named = |name: &str| Query {
+            names: vec![name.to_owned()],
+            ..all_on_one_page()
+        };
+        assert_eq!(told(named(WORK.name())).1, Subsystem::ALL);
+        assert_eq!(told(named(SHOWN.name())), (1, vec![]));
+    }
+}
+
+/// Сверка часов осталась в удалённом файле, а новые записи перевести всё равно есть чем.
+#[test]
+fn device_time_is_known_even_when_the_file_with_the_comparison_is_gone() {
+    let stand = stand(detailed());
+    let mut clock = stand
+        .journal
+        .device_clock(DeviceClockSpec {
+            name: &CARD,
+            drift_parts_per_million: 50,
+            samples_kept: NonZeroUsize::new(8).unwrap(),
+        })
+        .unwrap();
+    clock
+        .compare(ClockSample {
+            device_nanoseconds: 1_000_000,
+            processor: stand.journal.now(),
+            error: Duration::from_micros(3),
+        })
+        .unwrap();
+    write_steps(&stand.writer(), 0..1);
+    stand.flight.flush(PATIENCE);
+    let first = stand.storages.names(common::FOLDER).remove(0);
+    // Новый файл того же включения: прежний закрыт по сроку.
+    let mut settings = detailed();
+    settings.disk.segment_length = Duration::from_secs(1);
+    stand.flight.apply(settings);
+    let pass = || {
+        let stamp = clock.id().stamp(1_500_000);
+        stand.writer().event(&PASS).at(stamp).send();
+        stand.flight.flush(PATIENCE);
+    };
+    pass();
+    let second = stand.storages.names(common::FOLDER).remove(1);
+    std::thread::sleep(Duration::from_millis(1100));
+    pass();
+    for file in [first, second] {
+        stand.storages.delete(common::FOLDER, &file);
+    }
+    let (story, checks) = stand.read_disk();
+    assert_eq!((checks.len(), story.entries().len()), (1, 1));
+    assert!(story.on_processor(story.entries()[0].at).is_some());
 }
 
 #[test]

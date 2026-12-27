@@ -4,7 +4,7 @@ mod common;
 
 use common::{DETAIL, STEP, quiet, stand, steps, write_steps};
 use recorder::{Levels, Settings};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use trace::{Level, Subsystem};
 
 #[test]
@@ -161,4 +161,43 @@ fn memory_does_not_show_what_was_written_only_for_the_disk() {
     let remembered = stand.flight.remembered(Duration::from_secs(60)).unwrap();
     assert_eq!(steps(&remembered), [0]);
     assert_eq!(remembered.entries().len(), 1);
+}
+
+#[test]
+fn the_disk_does_not_get_what_was_written_only_for_memory() {
+    let mut settings = common::on_disk();
+    settings.memory.levels = common::everything();
+    let stand = stand(settings);
+    let writer = stand.writer();
+    write_steps(&writer, 0..1);
+    writer.event(&DETAIL).send();
+    stand.flight.flush(common::PATIENCE);
+    let (on_disk, _) = stand.read_disk();
+    assert_eq!((steps(&on_disk), on_disk.entries().len()), (vec![0], 1));
+    let remembered = stand.flight.remembered(Duration::from_secs(60)).unwrap();
+    assert_eq!(remembered.entries().len(), 2);
+}
+
+/// Событие уходит на диск само, но не раньше назначенного срока.
+#[test]
+fn records_reach_the_disk_within_the_asked_time() {
+    let starts = |flush_every: Duration| {
+        let mut settings = common::on_disk();
+        settings.pace.collect_every = Duration::from_millis(5);
+        settings.disk.flush_every = flush_every;
+        let stand = stand(settings);
+        write_steps(&stand.writer(), 0..3);
+        stand
+    };
+    let began = Instant::now();
+    let quick = starts(Duration::from_millis(10));
+    common::wait_until("записи дошли сами", || {
+        quick.flight.status().disk.written_records == 3
+    });
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let slow = starts(Duration::from_secs(60));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(slow.storages.names(common::FOLDER), Vec::<String>::new());
+    slow.flight.flush(common::PATIENCE);
+    assert_eq!(steps(&slow.read_disk().0), [0, 1, 2]);
 }

@@ -266,6 +266,11 @@ fn a_package_is_read_and_judged_without_the_session() {
     assert!(check.is_whole(), "{check:?}");
     assert_eq!(package.fired()[0].kind, TriggerKind::Error);
     assert!(package.facts().iter().any(|fact| fact.value == "Mesa 25"));
+    assert_eq!(
+        storages.unsettled(TARGET),
+        Vec::<String>::new(),
+        "готовым пакет назван, когда лёг на носитель"
+    );
     let (story, _) = package.story(NonZeroUsize::MAX).unwrap().unwrap();
     assert_eq!(story.entries(), original);
     assert!(story.answer(&all_on_one_page()).is_complete);
@@ -611,6 +616,66 @@ fn capture_costs_nothing_while_off_and_obeys_its_limits() {
     flight.release(id);
     flight.apply(settings);
     assert_eq!(flight.status().memory.captured_bytes, 0);
+}
+
+/// Свидетельства, забывшие сказать, что внутри.
+struct Forgetful;
+
+impl Evidence for Forgetful {
+    fn facts(&self) -> Vec<Fact> {
+        Vec::new()
+    }
+
+    fn offers(&self, _period: Period) -> Vec<Offer> {
+        let (key, title) = ("document", "wedding");
+        vec![offer(key, PieceKind::Document, title, &[], Size::Unknown)]
+    }
+
+    fn missing(&self) -> Vec<Missing> {
+        Vec::new()
+    }
+
+    fn write(&self, _key: &str, to: &mut dyn Write, _cancel: &Cancel) -> io::Result<()> {
+        to.write_all(SECRET_TEXT.as_bytes())
+    }
+}
+
+#[test]
+fn a_piece_that_does_not_say_what_is_inside_stays_out() {
+    for share in [&[][..], Sensitivity::ALL] {
+        let mut settings = deep();
+        settings.package.share = share.iter().copied().collect();
+        let stand = stand(settings.clone());
+        write_steps(&stand.writer(), 0..1);
+        let story = stand.flight.remembered(Duration::from_secs(60)).unwrap();
+        let draft = Draft::new(story, Vec::new(), Arc::new(Forgetful), &settings.package);
+        let mut draft = draft.unwrap();
+        assert!(!item(&draft, PieceKind::Document).is_included);
+        draft
+            .export(Path::new(TARGET), &stand.storages, &Cancel::new())
+            .unwrap();
+        for bytes in files_of(&stand.storages, TARGET).values() {
+            assert!(!String::from_utf8_lossy(bytes).contains(SECRET_TEXT));
+        }
+        // Человек видит его в списке и может взять, а отказ от любого вида задевает и его.
+        let id = item(&draft, PieceKind::Document).id;
+        assert!(draft.set_included(id, Choice::Include));
+        assert!(item(&draft, PieceKind::Document).is_included);
+        draft.exclude_every(Sensitivity::Sound);
+        assert!(!item(&draft, PieceKind::Document).is_included);
+
+        let captured = Captured {
+            kind: PieceKind::Buffer,
+            title: String::new(),
+            format: String::new(),
+            sensitivity: BTreeSet::new(),
+            frame: None,
+            at: stand.journal.now(),
+            content: vec![0].into(),
+        };
+        let kept = stand.flight.keep_captured(captured);
+        assert_eq!(kept, Err(CaptureRefused::Unlabelled));
+    }
 }
 
 /// Настоящая папка на настоящем диске: переименование, имена и чтение одинаковы везде.

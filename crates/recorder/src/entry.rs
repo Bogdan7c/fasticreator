@@ -99,6 +99,12 @@ impl Entry {
         })
     }
 
+    /// Часть предметов или причин не поместилась в запись, и о ком она ещё, узнать нельзя. Если не хватило
+    /// места только числам, номера здесь все.
+    pub fn misses_links(&self) -> bool {
+        self.is_truncated && self.links.len() >= Record::MOST_LINKS
+    }
+
     /// Число по имени из метки.
     pub fn value(&self, name: &str) -> Option<Value> {
         let mut names = self.kind.value_names.iter();
@@ -201,8 +207,12 @@ named_kinds! {
         Damaged = "damaged",
         /// Файл оборван: сколько было после обрыва, узнать нельзя.
         CutOff = "cut_off",
-        /// Файл удалили по квоте или сроку, пока журнал читали.
+        /// Файла здесь нет: его удалили по квоте или сроку, или запуск писал тогда в другую папку.
         Removed = "removed",
+        /// Приёмник в это время не писал: был выключен или остановился.
+        NotRecorded = "not_recorded",
+        /// Папку журнала занимала другая программа.
+        FolderBusy = "folder_busy",
         /// Читающий попросил не больше стольких записей.
         ReadLimit = "read_limit",
     }

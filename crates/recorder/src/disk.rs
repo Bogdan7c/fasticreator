@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use writer::Writer;
-pub(crate) use writer::is_journal_file;
+pub(crate) use writer::{is_journal_file, run_and_number};
 
 /// Готовая глава на пути к диску.
 pub(crate) struct Parcel {
@@ -48,6 +48,8 @@ named_kinds! {
         Behind = "behind",
         /// Квота занята закреплёнными фрагментами: новое пропускается, пока их не освободят.
         QuotaHeld = "quota_held",
+        /// В папку пишет другая программа. Запись пробует снова: та может и закончить.
+        FolderBusy = "folder_busy",
         /// На носителе кончилось место.
         StorageFull = "storage_full",
         /// Хранилище отказало. Запись пробует снова.
@@ -290,9 +292,12 @@ impl DiskState {
     pub fn is_active(self) -> bool {
         match self {
             Self::Off | Self::NoFolder | Self::Finished => false,
-            Self::Writing | Self::Behind | Self::QuotaHeld | Self::StorageFull | Self::Failed => {
-                true
-            }
+            Self::Writing
+            | Self::Behind
+            | Self::QuotaHeld
+            | Self::FolderBusy
+            | Self::StorageFull
+            | Self::Failed => true,
         }
     }
 }

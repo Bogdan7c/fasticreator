@@ -2,6 +2,8 @@
 //!
 //! Отрезки идут одновременно, поэтому их не складывают. У каждого названо своё время: без того, что он сам
 //! прождал другую причину. Ожидание работы в 40 мс, внутри которой 38 мс читался файл, указывает на чтение.
+mod waiting;
+
 use crate::{
     entry::{Entry, IdText, Loss, Period},
     forms::by_name,
@@ -10,6 +12,7 @@ use crate::{
 use serde::Serialize;
 use std::{cmp::Reverse, collections::BTreeMap};
 use trace::{EventId, Id, Level, Moment, Phase, Subsystem};
+use waiting::{Naming, Timed, Wait, is_work, wait};
 
 /// Отрезок среди причин.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -46,6 +49,11 @@ pub struct Explanation<'a> {
     pub untimed: Vec<&'a Entry>,
     /// На кого причины ссылаются, а записей о них нет.
     pub unknown: Vec<IdText>,
+    /// Не все их причины поместились в запись: какие ещё, узнать нельзя.
+    pub cut: Vec<&'a Entry>,
+    /// Причины, о которых не видно, ждали их или нет: они надолго пережили того, кто на них сослался. Их
+    /// время ни из чьего не вычтено.
+    pub unclear: Vec<&'a Entry>,
     pub losses: Vec<&'a Loss>,
     /// Подсистемы, которые не писали длительностей: причина может прятаться в них.
     pub blind: Vec<SubsystemName>,
@@ -53,17 +61,32 @@ pub struct Explanation<'a> {
 
 impl Explanation<'_> {
     /// Можно ли утверждать, что виноват первый из [`delays`](Self::delays). Нет — среди потерь, слепых
-    /// подсистем и неизвестного могла остаться причина важнее.
+    /// подсистем и неизвестного могла остаться причина важнее, или его отрыв меньше ошибки часов.
     pub fn is_certain(&self) -> bool {
         !self.delays.is_empty()
             && self.unfinished.is_empty()
             && self.untimed.is_empty()
             && self.unknown.is_empty()
+            && self.cut.is_empty()
+            && self.unclear.is_empty()
             && self.losses.is_empty()
             && self.blind.is_empty()
+            && self.is_lead_beyond_errors()
+    }
+
+    /// Больше ли отрыв первого, чем могли соврать часы. Неверным может быть каждый край отрезка.
+    fn is_lead_beyond_errors(&self) -> bool {
+        let of = |place: usize| {
+            let delay = self.delays.get(place);
+            delay.map_or((0, 0), |delay| (delay.own_ns, delay.error_ns))
+        };
+        let ((first, first_error), (second, second_error)) = (of(0), of(1));
+        let error = first_error.saturating_add(second_error).saturating_mul(2);
+        first > second.saturating_add(error)
     }
 }
 
+#[derive(Clone, Copy)]
 struct Stretch<'a> {
     begin: Option<&'a Entry>,
     end: Option<&'a Entry>,
@@ -80,6 +103,21 @@ impl<'a> Stretch<'a> {
             .into_iter()
             .flatten()
             .flat_map(Entry::causes)
+    }
+
+    /// Как этот отрезок назвал тот своей причиной. `None` — не назвал.
+    fn naming_of(&self, other: &Self) -> Option<Naming> {
+        let is_other = |id: Id| {
+            let mut records = [other.begin, other.end].into_iter().flatten();
+            records.any(|entry| id == entry.id.into() || entry.is_about(id))
+        };
+        let mut named = self.causes().filter(|cause| is_other(*cause)).peekable();
+        named.peek()?;
+        let mut at_end = self.end.into_iter().flat_map(Entry::causes);
+        Some(Naming {
+            is_work: named.any(is_work),
+            is_at_end: at_end.any(is_other),
+        })
     }
 }
 
@@ -102,6 +140,9 @@ impl Story {
         events.sort_unstable();
         events.dedup();
         let entries = events.into_iter().filter_map(|event| self.entry(event));
+        let entries: Vec<&Entry> = entries.collect();
+        let mut cut = entries.clone();
+        cut.retain(|entry| entry.misses_links());
         for entry in entries {
             match entry.phase {
                 Phase::Begin => self.open(&mut stretches, entry.id).begin = Some(entry),
@@ -119,7 +160,7 @@ impl Story {
         points.retain(|entry| is_in_time(self.happened(entry)));
         points.sort_by_key(|entry| (entry.written, entry.id));
 
-        let mut timed = BTreeMap::new();
+        let mut timed = BTreeMap::<EventId, Timed>::new();
         let (mut unfinished, mut untimed) = (Vec::new(), Vec::new());
         for (opening, stretch) in &stretches {
             let Some(entry) = stretch.entry() else {
@@ -137,29 +178,44 @@ impl Story {
                         from: from.at,
                         to: to.at.max(from.at),
                     };
-                    timed.insert(*opening, (period, from.error_ns.max(to.error_ns)));
+                    timed.insert(
+                        *opening,
+                        Timed {
+                            stretch: *stretch,
+                            period,
+                            error_ns: from.error_ns.max(to.error_ns),
+                        },
+                    );
                 }
                 _ => untimed.push(entry),
             }
         }
         let mut delays: Vec<Delay> = Vec::new();
+        let mut unclear = BTreeMap::new();
         let in_time = timed
             .iter()
-            .filter(|(_, (period, _))| is_in_time(period.from));
-        for (opening, (period, error_ns)) in in_time {
-            let Some(stretch) = stretches.get(opening) else {
+            .filter(|(_, timed)| is_in_time(timed.period.from));
+        for (opening, waiter) in in_time {
+            let Some(entry) = waiter.stretch.entry() else {
                 continue;
             };
-            let Some(entry) = stretch.entry() else {
-                continue;
-            };
-            let waited = self.finished_causes(stretch, *opening, *period, &timed);
+            let mut waited = Vec::new();
+            for (cause, naming) in self.named_stretches(&waiter.stretch, *opening) {
+                let Some(cause) = timed.get(&cause) else {
+                    continue;
+                };
+                match wait(waiter, cause, naming) {
+                    Wait::Waited(together) => waited.push(together),
+                    Wait::NotWaited => {}
+                    Wait::Unclear => unclear.extend(cause.stretch.entry().map(|one| (one.id, one))),
+                }
+            }
             delays.push(Delay {
                 entry,
-                period: *period,
-                length_ns: length(*period),
-                own_ns: own_time(*period, lived, waited),
-                error_ns: *error_ns,
+                period: waiter.period,
+                length_ns: length(waiter.period),
+                own_ns: own_time(waiter.period, lived, waited),
+                error_ns: waiter.error_ns,
             });
         }
         delays.sort_by_key(|delay| (Reverse(delay.own_ns), delay.entry.id));
@@ -180,6 +236,8 @@ impl Story {
             unfinished,
             untimed,
             unknown,
+            cut,
+            unclear: unclear.into_values().collect(),
             losses: self
                 .losses()
                 .iter()
@@ -219,18 +277,21 @@ impl Story {
         })
     }
 
-    /// Когда отрезок ждал свои причины. Ждать можно только то, что закончилось раньше него: обратная
-    /// ссылка от работы к заказавшему её кадру ожиданием не считается.
-    fn finished_causes(
-        &self,
-        stretch: &Stretch,
-        opening: EventId,
-        period: Period,
-        timed: &BTreeMap<EventId, (Period, u64)>,
-    ) -> Vec<Period> {
+    /// Отрезки, которые этот назвал своими причинами, и как он их назвал. Один и тот же бывает назван дважды:
+    /// номером работы в начале и её записью в конце.
+    fn named_stretches(&self, stretch: &Stretch, own: EventId) -> BTreeMap<EventId, Naming> {
         let graph = self.graph();
-        let mut waited = Vec::new();
-        for cause in stretch.causes() {
+        let mut named = BTreeMap::<EventId, Naming>::new();
+        let of_record = |entry: Option<&Entry>, is_at_end: bool| {
+            let causes = entry.into_iter().flat_map(Entry::causes);
+            causes
+                .map(move |cause| (cause, is_at_end))
+                .collect::<Vec<_>>()
+        };
+        let causes = of_record(stretch.begin, false)
+            .into_iter()
+            .chain(of_record(stretch.end, true));
+        for (cause, is_at_end) in causes {
             let events = match &cause {
                 Id::Event(event) => std::slice::from_ref(event),
                 cause => graph.events(*cause),
@@ -239,15 +300,14 @@ impl Story {
                 // Причиной бывает и конец отрезка: время у него то же.
                 let begun = self.entry(*event).and_then(Entry::opening);
                 let begun = begun.unwrap_or(*event);
-                if let Some((cause, _)) = timed.get(&begun)
-                    && begun != opening
-                    && cause.to <= period.to
-                {
-                    waited.push(*cause);
+                if begun != own {
+                    let naming = named.entry(begun).or_default();
+                    naming.is_work |= is_work(cause);
+                    naming.is_at_end |= is_at_end;
                 }
             }
         }
-        waited
+        named
     }
 }
 
