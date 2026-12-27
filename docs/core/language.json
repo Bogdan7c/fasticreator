@@ -8856,7 +8856,7 @@
         "outlines": {
           "anyOf": [{"$ref":"#/input_types/Outlines"},{"type":"null"}],
           "default": null,
-          "description": "Контуры есть только у рисунка из файла: у фигуры другого вида это отказ."
+          "description": "Контуры есть только у рисунка из файла: ему они обязательны, а у фигуры другого вида это отказ."
         },
         "values": {"$ref":"#/input_types/KnobValues","default":{}}
       },
@@ -19173,7 +19173,7 @@
         "outlines": {
           "anyOf": [{"$ref":"#/output_types/Outlines"},{"type":"null"}],
           "default": null,
-          "description": "Контуры есть только у рисунка из файла: у фигуры другого вида это отказ."
+          "description": "Контуры есть только у рисунка из файла: ему они обязательны, а у фигуры другого вида это отказ."
         },
         "ties": {
           "description": "Предметы, за которыми едут начало и конец линии: их ставит `tracking.hold_line_end`.",

@@ -181,7 +181,7 @@ pub struct Shape {
     #[serde(default, skip_serializing_if = "KnobTracks::is_empty")]
     #[schemars(skip_serializing_if = "crate::wire::always_named")]
     pub animation: KnobTracks,
-    /// Контуры есть только у рисунка из файла: у фигуры другого вида это отказ.
+    /// Контуры есть только у рисунка из файла: ему они обязательны, а у фигуры другого вида это отказ.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outlines: Option<Outlines>,
     /// Какой деталь пришла из файла. Помнит это сама графика рисунка, новой фигуре её не дают.

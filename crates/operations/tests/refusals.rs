@@ -371,7 +371,10 @@ fn what_is_malformed_does_not_fit_the_schema() {
     let met = met.values().flatten().filter_map(|(command, refusal)| {
         let reason = refusal.reason.as_deref()?;
         let reason = by_schema.iter().find(|own| **own == reason)?;
-        Some((command.clone(), *reason))
+        // Контуры обязательны только у рисунка: зависимость от соседнего поля схема передаёт словами.
+        let field = refusal.field.as_deref().unwrap_or_default();
+        let is_conditional = *reason == reasons::FIELD_MISSING && field.ends_with(".outlines");
+        (!is_conditional).then(|| (command.clone(), *reason))
     });
     for (command, reason) in on_purpose.chain(met) {
         seen.insert(reason);
