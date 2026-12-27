@@ -169,6 +169,7 @@ impl WindowController {
     }
 
     /// Применяет команду там, куда смотрит окно.
+    #[cfg(test)]
     pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
         self.apply_at(self.place(), command)
     }

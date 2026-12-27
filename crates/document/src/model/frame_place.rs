@@ -4,7 +4,8 @@
 //! человек поправил руками.
 use crate::model::weight::weighs;
 use crate::model::{
-    clip_style::ClipStyle,
+    clip_style::{ClipStyle, StyleEdit},
+    difference::Property,
     keyframe::{ClipKeyframes, StyleParameter},
     mask::MaskVector,
     pivot::PivotSpot,
@@ -28,6 +29,19 @@ pub enum PlacePart {
 }
 
 impl PlacePart {
+    /// Чем часть называется, когда она стала своей или снова общей.
+    fn properties(self) -> Vec<Property> {
+        match self {
+            Self::Shown => vec![Property::Field("is_shown")],
+            Self::Room => vec![Property::Field("room")],
+            Self::Position | Self::Size | Self::Rotation | Self::Crop => {
+                let knobs = self.parameters().iter();
+                knobs
+                    .map(|parameter| Property::Knob(parameter.described().knob().id()))
+                    .collect()
+            }
+        }
+    }
     pub const ALL: [Self; 6] = [
         Self::Position,
         Self::Size,
@@ -147,6 +161,22 @@ pub struct OwnPlace {
 }
 
 impl OwnPlace {
+    /// Что своё стало другим. Часть, которую взяли в руки или вернули на посчитанное место, названа всеми своими
+    /// ручками: посчитанного места здесь не знают.
+    fn changed_since(&self, before: &Self) -> BTreeSet<Property> {
+        let Self { fit, parts, place } = self;
+        let retaken = parts.symmetric_difference(&before.parts);
+        let mut changed: BTreeSet<_> = retaken.flat_map(|part| part.properties()).collect();
+        changed.extend((*fit != before.fit).then_some(Property::Field("fit")));
+        let looks = place.style.edits_since(&before.place.style);
+        changed.extend(looks.iter().map(StyleEdit::property));
+        changed.extend(place.keyframes.changed_since(&before.place.keyframes));
+        let shown = (place.is_shown != before.place.is_shown).then_some(PlacePart::Shown);
+        let room = (place.room != before.place.room).then_some(PlacePart::Room);
+        let rest = shown.into_iter().chain(room);
+        changed.extend(rest.flat_map(PlacePart::properties));
+        changed
+    }
     /// Своё место из файла проекта.
     pub(crate) fn restored(fit: Fit, parts: BTreeSet<PlacePart>, place: &Placement) -> Self {
         let mut own = Self {
@@ -209,6 +239,16 @@ pub struct FramePlaces {
 }
 
 impl FramePlaces {
+    /// Что у клипа стало другим в каждом из форматов.
+    pub(crate) fn changed_since(&self, before: &Self) -> Vec<(Id, Vec<Property>)> {
+        let formats: BTreeSet<Id> = self.own.keys().chain(before.own.keys()).copied().collect();
+        let nothing = OwnPlace::default();
+        let changed = formats.into_iter().map(|format| {
+            let [now, was] = [self, before].map(|places| places.own(format).unwrap_or(&nothing));
+            (format, now.changed_since(was).into_iter().collect())
+        });
+        changed.collect()
+    }
     pub(crate) fn restored(own: BTreeMap<Id, OwnPlace>) -> Self {
         Self { own, fitted: None }
     }

@@ -133,7 +133,6 @@ pub struct Track {
 
 compares!(Clip {
     name,
-    content,
     text_presentation,
     stream,
     timeline,
@@ -151,17 +150,15 @@ compares!(Clip {
     belonging,
     beside,
     matte,
-    pins,
-    copies,
     physics,
     repaint,
     outside,
     content_length,
     steadiness,
-    frames,
     link;
-    // Вид и ключи называются по ручкам, а эффекты и маски — объекты со своими номерами.
-    id, style, keyframes, effects, masks, silhouette
+    // Вид, ключи и содержимое называются по ручкам; эффекты, маски, булавки, зоны и силы — объекты со своими номерами;
+    // своё в других форматах названо вместе с форматом.
+    id, style, keyframes, content, effects, masks, silhouette, pins, copies, frames
 });
 
 compares!(Track {

@@ -17,6 +17,7 @@ pub use look::{EndShifts, LineEnd, ShapeFill, ShapeForm, ShapeKnob, ShapeLineInk
 pub use pen::PenPath;
 
 use super::{
+    difference::{Compare, Property, changed_knobs, compares},
     drawing::Origin,
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_smoothly},
@@ -53,6 +54,8 @@ pub struct Shape {
     wraps: Vec<Vec<ClipId>>,
 }
 
+compares!(Shape { kind, outlines, origin, ties, wraps; values, keyframes });
+
 impl Inherit for Shape {
     fn inherited(&self, then: &Self, now: &Self) -> Self {
         Self {
@@ -79,6 +82,18 @@ pub enum ShapeEdit {
 }
 
 impl Shape {
+    /// Все отличия от `before`, вместе с ручками.
+    pub(in crate::model) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+        let knobs = changed_knobs(
+            [&before.values, &self.values],
+            [&before.keyframes, &self.keyframes],
+        );
+        self.changed_since(before)
+            .into_iter()
+            .chain(knobs)
+            .collect()
+    }
+
     pub fn new(kind: ShapeKind) -> Self {
         Self::restored(kind, KnobValues::new(), KnobKeyframes::default())
     }

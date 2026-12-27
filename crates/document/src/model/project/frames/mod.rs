@@ -12,6 +12,7 @@ pub(super) use fit::land_in;
 use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId, Track};
 use crate::model::weight::{Weight, weighs};
 use crate::model::{
+    difference::{Property, compares},
     frame_place::{Fit, PlacePart},
     ids::ClipId,
     settings::FrameSize,
@@ -51,6 +52,8 @@ pub struct FrameFormat {
     size: FrameSize,
     zone: Option<SafeZone>,
 }
+
+compares!(FrameFormat { name, size, zone; id });
 
 impl FrameFormat {
     pub(crate) const fn restored(
@@ -122,6 +125,18 @@ pub enum FrameEdit {
 }
 
 impl Formats {
+    /// Что поменялось помимо самих форматов: их список и края основного кадра.
+    pub(super) fn own_changes_since(&self, before: &Self) -> Vec<Property> {
+        let Self { main_zone, list: _ } = self;
+        let list = !self
+            .iter()
+            .map(FrameFormat::id)
+            .eq(before.iter().map(FrameFormat::id));
+        let zone = (*main_zone != before.main_zone).then_some("main_zone");
+        let changed = list.then_some("formats").into_iter().chain(zone);
+        changed.map(Property::Field).collect()
+    }
+
     pub(super) fn weight(&self) -> usize {
         self.main_zone.heap() + self.list.heap()
     }

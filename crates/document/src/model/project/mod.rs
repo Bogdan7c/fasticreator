@@ -31,8 +31,8 @@ use crate::model::motion::{ClipMotions, Motion, MotionKind};
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы документа.
 use crate::model::ids::{
-    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, Numbers, NumbersTaken, TrackId,
-    TransitionId,
+    ClipId, CompoundId, EffectId, IdAllocator, LinkGroupId, MediaId, Numbers, NumbersTaken,
+    TrackId, TransitionId,
 };
 use crate::model::outside::OutsideChoices;
 use crate::model::pins::Pins;

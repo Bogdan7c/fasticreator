@@ -33,8 +33,8 @@ use super::history::{
     History, HistoryError, HistoryLimits, HistoryOutcome, HistorySize, HistorySnapshot,
 };
 // Импортируем описание изменения документа.
-use super::outcome::{DocumentChange, Snapshots};
 use super::basis::Basis;
+use super::outcome::{DocumentChange, Snapshots};
 use super::publish::{Edited, Prepared, carry_out_in_hand, tidy_after};
 // Импортируем контрольную точку сохранения и её состояние для интерфейса.
 use super::savepoint::{DocumentOrigin, SaveBegin, SavePoint, SaveState, SaveTarget, SaveTicket};

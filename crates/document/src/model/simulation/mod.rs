@@ -21,6 +21,7 @@ pub use past::{PastKeys, PastSpan};
 pub use preset::ParticlePreset;
 
 use super::{
+    difference::{Compare, Property, changed_knobs, compares},
     ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
@@ -74,6 +75,11 @@ pub struct Simulation {
     forces: Marks<ForceNumber>,
 }
 
+compares!(Simulation {
+    preset, past, source, picture, lands_on, behind;
+    values, keyframes, forces
+});
+
 impl Inherit for Simulation {
     fn inherited(&self, then: &Self, now: &Self) -> Self {
         Self {
@@ -104,6 +110,18 @@ pub struct SimulationParts {
 }
 
 impl Simulation {
+    /// Все отличия от `before`, вместе с ручками. Сами силы сюда не входят.
+    pub(in crate::model) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+        let knobs = changed_knobs(
+            [&before.values, &self.values],
+            [&before.keyframes, &self.keyframes],
+        );
+        self.changed_since(before)
+            .into_iter()
+            .chain(knobs)
+            .collect()
+    }
+
     /// Начало расчёта на шкале материала. Клип можно вытянуть влево дальше того места, где его создали, а время
     /// материала отрицательным не бывает.
     pub const ORIGIN: Time = Time::from_ticks(3_600 * super::time::TICKS_PER_SECOND);

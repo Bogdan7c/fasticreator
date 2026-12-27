@@ -6,7 +6,7 @@
 import json
 import sys
 
-FIELDS = ["open", "clone", "encode", "plan", "command", "undo", "drag", "drag_format", "drag_look",
+FIELDS = ["open", "clone", "encode", "plan", "command", "touched", "undo", "drag", "drag_format", "drag_look",
           "frame_cpu", "frame", "seek"]
 WHOLE = ["first_ms", "rss_mb", "gpu_mb"]
 

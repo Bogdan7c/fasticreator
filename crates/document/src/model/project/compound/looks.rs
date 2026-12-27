@@ -7,6 +7,7 @@
 use super::{Clip, Compound, Project, SequenceId, Track};
 use crate::model::weight::weighs;
 use crate::model::{
+    difference::compares,
     ids::{ClipId, CompoundId, IdAllocator},
     knowledge::Knowledge,
     outside::{FaceKnob, OutsideValue},
@@ -31,6 +32,8 @@ pub struct Look {
     /// Клипы, какими их видно в этом виде. У первого вида список всегда пуст.
     clips: BTreeMap<ClipId, Clip>,
 }
+
+compares!(Look { name; id, clips });
 
 impl Look {
     pub(in crate::model) const fn restored(

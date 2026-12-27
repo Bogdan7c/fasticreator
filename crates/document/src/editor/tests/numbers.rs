@@ -31,19 +31,19 @@ const LINKS: LinkPolicy = LinkPolicy::PreserveLinks;
 const HERE: MaskVector = MaskVector::ZERO;
 
 /// Стена копий, снег и графика с плашкой внутри: в них есть всё, что нумеруют.
-struct Stage {
-    controller: Viewer,
-    wall: ClipId,
-    snow: ClipId,
-    compound: CompoundId,
-    plate: ClipId,
+pub(super) struct Stage {
+    pub(super) controller: Viewer,
+    pub(super) wall: ClipId,
+    pub(super) snow: ClipId,
+    pub(super) compound: CompoundId,
+    pub(super) plate: ClipId,
 }
 
 /// Создаёт вещь одного вида и отдаёт её имя.
 type Issue = fn(&mut Stage) -> String;
 
 impl Stage {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut project = Project::new(Default::default());
         let frame = project.settings().frame_size();
         let star = || ClipSpec::shape(Shape::new(ShapeKind::Star), range(0.0, 4.0));
@@ -330,10 +330,13 @@ fn look_of(document: &Project, clip: ClipId) -> (f32, f32) {
 #[test]
 fn a_gesture_never_loses_what_it_created() {
     let foreign: [(&str, fn(&mut Stage, &mut Viewer) -> ClipId); 2] = [
-        ("чужая правка этого же проекта", |stage, _| {
-            let done = stage.controller.apply_beside_gesture(title()).unwrap();
-            only_clip(&done)
-        }),
+        (
+            "чужая правка этого же проекта",
+            |stage, _| {
+                let done = stage.controller.apply_beside_gesture(title()).unwrap();
+                only_clip(&done)
+            },
+        ),
         ("соседняя копия", |_, neighbour| {
             only_clip(&neighbour.apply(title()).unwrap())
         }),
@@ -343,7 +346,10 @@ fn a_gesture_never_loses_what_it_created() {
         let mut neighbour = Viewer::new(stage.controller.document().clone());
         stage.controller.begin_gesture().unwrap();
         let mine = only_clip(&stage.controller.apply(title()).unwrap());
-        apply_ok(&mut stage.controller, turned(mine, StyleParameter::Opacity, 20.0));
+        apply_ok(
+            &mut stage.controller,
+            turned(mine, StyleParameter::Opacity, 20.0),
+        );
         let other = add(&mut stage, &mut neighbour);
         assert_ne!(mine, other, "{who}");
         let turn = turned(mine, StyleParameter::Rotation, 33.0);
@@ -382,7 +388,10 @@ fn a_gesture_that_no_longer_fits_is_dropped_with_a_reason() {
     // Номера берут два разных шага: вернуть надо все.
     apply_ok(&mut stage.controller, title());
     apply_ok(&mut stage.controller, title());
-    apply_ok(&mut stage.controller, turned(snow, StyleParameter::Rotation, 10.0));
+    apply_ok(
+        &mut stage.controller,
+        turned(snow, StyleParameter::Rotation, 10.0),
+    );
     let turn = |angle| turned(wall, StyleParameter::Rotation, angle);
     stage.controller.preview(turn(15.0)).unwrap();
     let delete = EditorCommand::DeleteClips {

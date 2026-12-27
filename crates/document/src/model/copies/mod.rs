@@ -8,6 +8,7 @@ use zones::MOST_ZONES;
 pub use zones::{Zone, ZoneKnob, ZoneNumber, ZoneShape};
 
 use super::{
+    difference::{Compare, Property, changed_knobs, compares},
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, settled},
     lead::PerCopy,
@@ -143,6 +144,8 @@ pub struct Copies {
     zones: Marks<ZoneNumber>,
 }
 
+compares!(Copies { guide; values, keyframes, zones });
+
 impl Inherit for Copies {
     fn inherited(&self, then: &Self, now: &Self) -> Self {
         Self {
@@ -173,6 +176,18 @@ const FULL_FRAME_SIDE: f32 = 3.0;
 const FILLED_SHARE: f32 = 0.8;
 
 impl Copies {
+    /// Все отличия от `before`, вместе с ручками. Сами зоны сюда не входят.
+    pub(in crate::model) fn all_changes_since(&self, before: &Self) -> Vec<Property> {
+        let knobs = changed_knobs(
+            [&before.values, &self.values],
+            [&before.keyframes, &self.keyframes],
+        );
+        self.changed_since(before)
+            .into_iter()
+            .chain(knobs)
+            .collect()
+    }
+
     /// Копии картинки размером `picture` так, чтобы все поместились в `frame`. Оба размера — в точках
     /// клипа.
     pub fn fitting(picture: MaskVector, frame: MaskVector) -> Self {

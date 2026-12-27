@@ -8,7 +8,7 @@ use crate::model::{knowledge::Knowledge, shared::Shared};
 use property::Id;
 
 /// Адрес правки и чтения. Ветка документа добавится сюда же.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Place {
     pub sequence: SequenceId,
     /// Вид графики, которая открыта в `sequence`. `None` — первый; назвать его по номеру тоже можно.

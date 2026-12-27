@@ -223,11 +223,18 @@ impl<'a> MontageView<'a> {
         self.0.is_same(other.0)
     }
 
+    pub(super) fn has_same_markers(&self, other: &Self) -> bool {
+        self.0.markers.is_same(&other.0.markers)
+    }
+
+    pub(super) fn has_same_transitions(&self, other: &Self) -> bool {
+        self.0.transitions.is_same(&other.0.transitions)
+    }
+
     /// Байты списков маркеров и переходов, которых у `other` нет.
     pub(super) fn lists_apart(&self, other: Option<&Self>) -> usize {
-        let has_markers = other.is_some_and(|other| self.0.markers.is_same(&other.0.markers));
-        let has_transitions =
-            other.is_some_and(|other| self.0.transitions.is_same(&other.0.transitions));
+        let has_markers = other.is_some_and(|other| self.has_same_markers(other));
+        let has_transitions = other.is_some_and(|other| self.has_same_transitions(other));
         let markers = if has_markers {
             0
         } else {
@@ -258,8 +265,9 @@ pub(super) struct Compounds {
 }
 
 compares!(Compound {
-    name, length, streams, file, outside, ends, looks, chart, frame, template;
-    id
+    name, length, streams, file, outside, ends, chart, frame, template;
+    // Виды — объекты со своими именами.
+    id, looks
 });
 
 impl Compounds {

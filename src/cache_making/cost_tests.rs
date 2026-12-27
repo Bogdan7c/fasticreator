@@ -6,7 +6,7 @@
 use super::frames::timeline_of;
 use super::task::OpenMontage;
 use crate::{
-    editor::{CompoundEdit, DocumentChange, EditorCommand, EditorController},
+    editor::{CommandOutcome, CompoundEdit, DocumentChange, EditorCommand, EditorController},
     engine::{
         plan::PlaybackPlan,
         shelves::{FootageLooks, Shelves},
@@ -83,18 +83,19 @@ impl Client {
         self.seen = self.readings.read(document, self.place, knowledge).unwrap();
     }
 
-    fn turn(&mut self, clip: ClipId, number: usize) {
+    fn turn(&mut self, clip: ClipId, number: usize) -> CommandOutcome {
         let mut style = self.seen.clip(clip).unwrap().style().clone();
         style.opacity = (number % 90) as f32 + 5.0;
         let command = EditorCommand::SetClipStyle { clip, style };
-        self.editor.apply(self.place, command).unwrap();
+        let outcome = self.editor.apply(self.place, command).unwrap();
         self.read();
+        outcome
     }
 
     /// Ползунок под мышью: правка видна, а запись в истории одна.
     fn dragged(&mut self, clip: ClipId) -> String {
         self.editor.begin_gesture(self.place).unwrap();
-        let spent = timed(300, |number| self.turn(clip, number));
+        let spent = timed(300, |number| drop(self.turn(clip, number)));
         self.editor.commit_gesture();
         spent
     }
@@ -178,7 +179,19 @@ fn scene_cost() {
         ),
     ];
     let mut client = Client::new(&project, Place::MAIN);
-    lines.push(("command", timed(200, |number| client.turn(clip, number))));
+    let mut outcomes = Vec::new();
+    lines.push((
+        "command",
+        timed(200, |number| outcomes.push(client.turn(clip, number))),
+    ));
+    // Список изменённого просят не при каждой правке, поэтому и цена у него своя.
+    lines.push((
+        "touched",
+        timed(outcomes.len(), |number| {
+            assert_eq!(outcomes[number].touched().len(), 1);
+        }),
+    ));
+    drop(outcomes);
     lines.push((
         "undo",
         timed(100, |_| {

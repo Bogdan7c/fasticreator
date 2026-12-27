@@ -3,6 +3,7 @@
 //! Булавка помнит своё место на несогнутой картинке, а ручка хранит, насколько её от него увели.
 //! Поэтому сброс ручки возвращает картинку, какой она была, а ключи не зависят от того, куда приколото.
 use super::{
+    difference::{Property, changed_knobs},
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
     time::Time,
@@ -170,6 +171,14 @@ impl Inherit for Pins {
 }
 
 impl Pins {
+    /// Какие ручки стали другими: и у самих булавок, и общие.
+    pub(in crate::model) fn changed_knobs_since(&self, before: &Self) -> Vec<Property> {
+        changed_knobs(
+            [&before.values, &self.values],
+            [&before.keyframes, &self.keyframes],
+        )
+    }
+
     /// Булавки из файла. Лишние, чужие и бесконечные не остаются.
     pub fn restored(
         pins: impl IntoIterator<Item = PinRecord>,

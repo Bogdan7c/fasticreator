@@ -15,7 +15,7 @@ use crate::model::{
     difference::{DocumentObject, ObjectChange, Touched},
     project::{ClipEdge, FoldedPicture, LostOnUnfold, Place, Project},
 };
-use std::fmt;
+use std::{collections::HashSet, fmt};
 
 // Версия документа: растёт только тогда, когда документ действительно изменился.
 // Ревизия нужна превью и статистике сохранения: по ней видно, актуален ли чужой расчёт.
@@ -444,16 +444,20 @@ impl CommandOutcome {
     }
 
     /// Что в документе стало другим, вместе с последствиями: ушедшими дорожками, подвинутой серединой графики,
-    /// половинами разрезанных клипов. Считается сравнением документов в тот миг, когда об этом спросили.
+    /// половинами разрезанных клипов. Один клип в разных видах и форматах — это разные строки. Считается сравнением
+    /// документов в тот миг, когда об этом спросили.
     pub fn touched(&self) -> Vec<Touched> {
         self.snapshots.after.touched_since(&self.snapshots.before)
     }
 
-    /// Всё, чего до правки не было.
+    /// Всё, чего до правки не было. Мест у созданного бывает несколько, а названо оно один раз.
     pub fn created(&self) -> impl Iterator<Item = DocumentObject> {
         let touched = self.touched().into_iter();
         let created = touched.filter(|one| one.change == ObjectChange::Created);
-        created.map(|one| one.object)
+        let mut named = HashSet::new();
+        created
+            .map(|one| one.object)
+            .filter(move |object| named.insert(*object))
     }
 }
 

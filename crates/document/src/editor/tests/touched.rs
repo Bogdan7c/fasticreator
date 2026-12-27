@@ -21,14 +21,28 @@ fn done(test: &mut TestDocument, command: EditorCommand) -> CommandOutcome {
     test.controller.apply(command).expect("правка проходит")
 }
 
-fn changed(object: DocumentObject, properties: &[Property]) -> Touched {
-    let change = ObjectChange::Changed(properties.to_vec());
-    Touched { object, change }
+const fn at(place: Place, object: DocumentObject, change: ObjectChange) -> Touched {
+    Touched {
+        object,
+        place,
+        change,
+    }
+}
+
+pub(super) fn changed(object: DocumentObject, properties: &[Property]) -> Touched {
+    changed_at(Place::MAIN, object, properties)
+}
+
+pub(super) fn changed_at(place: Place, object: DocumentObject, properties: &[Property]) -> Touched {
+    at(place, object, ObjectChange::Changed(properties.to_vec()))
 }
 
 const fn removed(object: DocumentObject) -> Touched {
-    let change = ObjectChange::Removed;
-    Touched { object, change }
+    at(Place::MAIN, object, ObjectChange::Removed)
+}
+
+pub(super) const fn appeared(object: DocumentObject) -> Touched {
+    at(Place::MAIN, object, ObjectChange::Created)
 }
 
 fn faded(clip: ClipId, opacity: f64) -> EditorCommand {
@@ -138,10 +152,7 @@ fn an_edit_names_the_very_property_it_changed() {
         panic!("маска встала: {masked:?}");
     };
     let expected = [
-        Touched {
-            object: DocumentObject::Mask(mask),
-            change: ObjectChange::Created,
-        },
+        appeared(DocumentObject::Mask(mask)),
         changed(of_effect, &[Property::Field("masks")]),
     ];
     assert_eq!(masked.touched(), expected);
