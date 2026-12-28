@@ -4238,7 +4238,7 @@
           "type": "object"
         },
         "refusals": ["track.not_found","track.wrong_kind"],
-        "summary": "Отмечает дорожку для сольного прослушивания: пока такие отметки есть, слышно только их."
+        "summary": "Отмечает дорожку для сольного прослушивания: пока такие отметки есть, слышно только их. Дорожка, где звучать нечему, никого\nне глушит: отметка на ней ждёт звука."
       },
       "track.set_visible": {
         "creates": [],
@@ -21946,6 +21946,10 @@
         "clips": {"format":"uint","minimum":0,"type":"integer"},
         "effects": {"$ref":"#/output_types/StackView"},
         "is_main": {"description":"Главная ли это дорожка: остальные держатся за её клипы.","type":"boolean"},
+        "is_silenced": {
+          "description": "Молчат ли её клипы: дорожка выключена или слушают соло других. Соло там, где звучать нечему, никого не глушит.",
+          "type": "boolean"
+        },
         "kind": {"$ref":"#/output_types/TrackKind"},
         "locked": {"type":"boolean"},
         "mix": {"$ref":"#/output_types/MixView"},
@@ -21954,7 +21958,7 @@
         "track": {"$ref":"#/output_types/ObjectId"},
         "visible": {"type":"boolean"}
       },
-      "required": ["track","kind","name","is_main","visible","locked","muted","mix","clips"],
+      "required": ["track","kind","name","is_main","visible","locked","muted","is_silenced","mix","clips"],
       "type": "object"
     },
     "TrackedObjectRef": {"pattern":"^tracked_object:[0-9]+$","type":"string","x-object":"tracked_object"},

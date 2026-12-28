@@ -820,7 +820,7 @@
           },
           "with_at": {
             "anyOf": [{"$ref":"#/$defs/Revision"},{"type":"null"}],
-            "description": "В какой её версии. `None` — в нынешней. Её называет ответ, и следующие страницы просят о ней же: иначе сравнение\nразъехалось бы посередине."
+            "description": "В какой её версии. `None` — в нынешней. Её называет ответ, а следующие страницы и без просьбы о ней же."
           }
         },
         "title": "CompareVariants",
@@ -933,7 +933,7 @@
         "title": "Array_of_Difference",
         "type": "array"
       },
-      "refusals": ["variant.not_found","variant.same","revision.forgotten","revision.unknown"],
+      "refusals": ["variant.not_found","variant.same","revision.forgotten","revision.unknown","page.moved"],
       "rights": ["read_project"],
       "summary": "Чем ветка из места чтения отличается от той, откуда выросла: по объектам и свойствам, со значениями с обеих сторон и до расхождения. Споры первыми."
     },
@@ -2601,7 +2601,10 @@
         "Page": {
           "additionalProperties": false,
           "properties": {
-            "after": {"description":"Откуда продолжать: значение `next` прошлого ответа.","type":["string","null"]},
+            "after": {
+              "description": "Откуда продолжать: значение `next` прошлого ответа, как есть. Оно помнит и о чём был список, поэтому версии называть не\nнужно. Прежнего списка больше нет — отказ `page.moved`, и читают сначала.",
+              "type": ["string","null"]
+            },
             "most": {"format":"uint32","minimum":0,"type":"integer"}
           },
           "required": ["most"],
@@ -3100,6 +3103,7 @@
     "package.refused_by_author": "Код программы, который собирал пакет, сам от него отказался.",
     "package.too_large": "Команд в пакете больше, чем разрешил владелец.",
     "page.broken": "Продолжение списка не разобралось.",
+    "page.moved": "Между страницами список стал другим, а прежнего уже нет. Читать надо сначала.",
     "parent.rejected": "Клип не может принадлежать этому.",
     "part.unknown": "У объекта такого вида нет части с таким именем.",
     "particles.absent": "У клипа нет частиц.",
