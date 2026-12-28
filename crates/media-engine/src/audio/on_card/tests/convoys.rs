@@ -558,7 +558,8 @@ fn a_refused_voyage_tells_everyone_aboard() {
             patience: Duration::ZERO,
             voyage: voyages[1].clone(),
             is_stale: false,
-            clears_memory: false,
+            opening: None,
+            snapshot: None,
         },
     );
     assert!(slots.claim().is_none());

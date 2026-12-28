@@ -210,6 +210,7 @@ fn play(graph: &PreparedGraph, hertz: u32, setting: Setting) -> Result<Played, S
             entry: &entry,
             patience,
             haste: Haste::Sounding,
+            snapshot: None,
         };
         let slot = line.submit(card, &convoy, cargo)?;
         let answer = slot.map(|slot| line.take(card, &convoy, slot, patience, &mut told));

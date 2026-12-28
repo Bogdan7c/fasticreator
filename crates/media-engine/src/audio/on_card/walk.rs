@@ -4,14 +4,16 @@ use super::{
     convoy::{Convoy, Haste, Patience, Voyage},
     history::History,
     line::{Answer, CardLine, Cargo},
+    report::GraphMeter,
     slots::SlotNumber,
+    snapshots::Snapshots,
     speed::CardSpeed,
     warmth::Origin,
     workshop::Card,
 };
-use gpu::Readiness;
+use gpu::{Buffer, Readiness};
 use sound::{Block, Onset, PlayedScore};
-use std::{rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Кусок прогрева, который сейчас у видеокарты или едет к ней. У хода он один: следующий ждёт его возвращения, и чужой
 /// кадр успевает между ними.
@@ -31,6 +33,8 @@ pub(super) struct Ground<'a> {
     pub(super) known_from: i64,
     /// Откуда начать заново, чтобы к этому отсчёту звучать точно, насколько позволяет память.
     pub(super) origin_before: &'a dyn Fn(i64) -> Origin,
+    pub(super) snapshots: &'a RefCell<Snapshots>,
+    pub(super) meter: &'a GraphMeter,
 }
 
 pub(super) struct Walk {
@@ -69,9 +73,9 @@ impl Walk {
         }
     }
 
-    /// Начинает с чистой памятью. `serial` у каждого начала свой.
+    /// Начинает заново. `serial` у каждого начала свой.
     pub(super) fn start(&mut self, origin: Origin, serial: u32, convoy: &Convoy) {
-        self.line.start_over(convoy);
+        self.line.start_over(origin.memory, convoy);
         self.slice = None;
         self.overdue = None;
         self.last_end = None;
@@ -240,6 +244,9 @@ impl Walk {
         (patience, haste): (Duration, Haste),
         convoy: &Convoy,
     ) -> gpu::Result<Option<SlotNumber>> {
+        if !self.line.has_room(card)? {
+            return Ok(None);
+        }
         let mut entry = std::mem::take(&mut self.entry);
         ground.history.read(block.places(), &mut entry);
         let block = &Block {
@@ -247,20 +254,49 @@ impl Walk {
             ..*block
         };
         raise(&mut entry, block);
+        let place = block.first_frame;
+        let snapshot = (self.exact_from <= place).then(|| {
+            let mut snapshots = ground.snapshots.borrow_mut();
+            snapshots.claim(card, self.line.state(), place, ground.meter)
+        });
+        let snapshot = snapshot.flatten();
         let cargo = Cargo {
             block,
             score: ground.score,
             entry: &entry,
             patience,
             haste,
+            snapshot: snapshot.as_ref(),
         };
         let sent = self.line.submit(card, convoy, cargo);
         self.entry = entry;
         let sent = sent?;
+        if let Some(buffer) = snapshot {
+            self.keep_snapshot(buffer, place, sent, ground);
+        }
         if sent.is_some() {
             self.next = block.end();
         }
         Ok(sent)
+    }
+
+    /// Запоминает снимок, который едет вместе с блоком `sent`. Блок не погрузили — снимка нет.
+    fn keep_snapshot(
+        &self,
+        buffer: Buffer,
+        place: i64,
+        sent: Option<SlotNumber>,
+        ground: Ground<'_>,
+    ) {
+        let voyage = sent.and_then(|slot| self.line.voyage_of(slot));
+        let delivery = sent.and_then(|slot| self.line.snapshot_of(slot));
+        let mut snapshots = ground.snapshots.borrow_mut();
+        if let (Some(voyage), Some(delivery)) = (voyage, delivery) {
+            snapshots.keep(place, buffer, voyage, delivery);
+            ground.meter.snapshot_taken();
+        } else {
+            snapshots.give_back(buffer);
+        }
     }
 
     pub(super) fn set_overdue(&mut self, slot: SlotNumber) {

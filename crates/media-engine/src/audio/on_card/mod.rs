@@ -29,6 +29,7 @@ mod run;
 mod seam;
 mod settings;
 mod slots;
+mod snapshots;
 mod speed;
 mod standby;
 mod trial;

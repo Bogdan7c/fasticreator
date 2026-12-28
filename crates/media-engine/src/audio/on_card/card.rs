@@ -10,7 +10,7 @@ use super::{
     failure::GraphFailure,
     line::{Answer, CardLine, Cargo},
     listener::Listener,
-    slots::SlotNumber,
+    slots::{Memory, SlotNumber},
     speed::CardSpeed,
     walk::{Ground, Walk},
     warmth::Origin,
@@ -111,9 +111,10 @@ impl CardSide {
     /// вместе со всеми, и сломавшийся узел тоже: вчерашнего не-числа в памяти уже нет. Потерянное устройство само не
     /// вернётся.
     pub(super) fn start_over(&mut self, origin: Origin, convoy: &Convoy) {
+        self.note_recall(&origin);
         for walk in &mut self.walks {
             self.starts = self.starts.wrapping_add(1);
-            walk.start(origin, self.starts, convoy);
+            walk.start(origin.clone(), self.starts, convoy);
         }
         self.leader = 0;
         self.chase = None;
@@ -124,6 +125,17 @@ impl CardSide {
             self.failure = None;
             self.graph.meter().card_returned();
         }
+    }
+
+    fn note_recall(&self, origin: &Origin) {
+        if matches!(origin.memory, Memory::Snapshot(_)) {
+            self.graph.meter().snapshot_recalled();
+        }
+    }
+
+    /// Сколько байтов занимает состояние графа.
+    pub(super) fn state_bytes(&self) -> u64 {
+        self.walks[self.leader].line.state().size()
     }
 
     /// Видеокарту не зовут из-за узла: сама она в порядке.
@@ -175,6 +187,7 @@ impl CardSide {
             entry,
             patience,
             haste: Haste::Sounding,
+            snapshot: None,
         };
         let line = &mut self.walks[self.leader].line;
         loop {

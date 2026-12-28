@@ -12,6 +12,7 @@ mod instruments;
 mod lateness;
 mod montages;
 mod pressure;
+mod returning;
 mod sketch;
 mod toil;
 mod underway;
@@ -184,7 +185,7 @@ impl Bench {
     /// Пускает звучание с отсчёта `start`, прогрев считается сам.
     pub(super) fn begin(&mut self, start: i64, entry: impl Fn(i64, usize) -> f32) {
         self.listener.allowance.start(1.0);
-        let from = start.saturating_sub(self.run.warm_up()).max(0);
+        let from = start.saturating_sub(self.run.warm_up_before(start)).max(0);
         self.run.begin(from, start);
         self.fed = from;
         self.ready.clear();

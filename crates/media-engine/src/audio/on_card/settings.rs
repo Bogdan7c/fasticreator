@@ -24,6 +24,10 @@ pub struct LivePace {
     /// Сколько видеокарта вправе подряд заниматься прогревом. Столько самое большее подождёт из-за него кадр или соседний
     /// звук; прогрев подлиннее едет кусками. Больше — граф с долгим хвостом скорее звучит точно.
     pub warm_up_slice: Duration,
+    /// Как часто снимать состояние графа с долгим хвостом. По снимку прыжок назад и повторный пуск сразу звучат точно.
+    pub snapshot_every: Duration,
+    /// Сколько видеопамяти отдать снимкам одного графа, в мебибайтах. Ноль — не снимать.
+    pub snapshot_mebibytes: u32,
 }
 
 /// Как граф считается для файла: крупными блоками и без часов.
@@ -80,6 +84,8 @@ impl Default for GraphSettings {
                 start_patience: Duration::from_millis(500),
                 return_after: Duration::from_secs(1),
                 warm_up_slice: Duration::from_millis(4),
+                snapshot_every: Duration::from_secs(2),
+                snapshot_mebibytes: 32,
             },
             file: FilePace {
                 block_frames: 4096,
@@ -127,6 +133,10 @@ impl GraphSettings {
         live.warm_up_slice = live
             .warm_up_slice
             .clamp(shortest_slice, Duration::from_secs(10));
+        live.snapshot_every = live
+            .snapshot_every
+            .clamp(Duration::from_millis(100), Duration::from_secs(60));
+        live.snapshot_mebibytes = live.snapshot_mebibytes.min(4096);
         let file = &mut self.file;
         file.block_frames = file.block_frames.clamp(SHORTEST_BLOCK, LONGEST_BLOCK);
         file.blocks_ahead = file.blocks_ahead.clamp(1, MOST_AHEAD);
@@ -187,6 +197,8 @@ mod tests {
         settings.live.catch_up_patience = Duration::from_secs(1000);
         settings.live.waiting_share = 7.0;
         settings.live.warm_up_slice = Duration::ZERO;
+        settings.live.snapshot_every = Duration::ZERO;
+        settings.live.snapshot_mebibytes = u32::MAX;
         settings.handover = Duration::from_secs(1000);
         let sane = settings.within_reason();
         assert_eq!((sane.live.block_frames, sane.live.blocks_ahead), (64, 1));
@@ -196,6 +208,8 @@ mod tests {
         assert_eq!(sane.live.catch_up_patience, Duration::from_secs(1));
         assert_eq!(sane.live.waiting_share, 0.95);
         assert_eq!(sane.live.warm_up_slice, Duration::from_micros(100));
+        assert_eq!(sane.live.snapshot_every, Duration::from_millis(100));
+        assert_eq!(sane.live.snapshot_mebibytes, 4096);
         assert_eq!(sane.handover, Duration::from_secs(5));
     }
 }

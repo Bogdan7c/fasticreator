@@ -151,6 +151,7 @@ impl CardSide {
     }
 
     fn restart(&mut self, walk: WalkNumber, origin: Origin, convoy: &Convoy) {
+        self.note_recall(&origin);
         self.starts = self.starts.wrapping_add(1);
         self.walks[walk].start(origin, self.starts, convoy);
     }
@@ -213,6 +214,7 @@ impl CardSide {
         let length = (length * f64::from(self.timing.rate.hertz())).round() as i64;
         let from = std::mem::replace(&mut self.leader, to);
         self.chase = None;
+        self.graph.meter().handed_over();
         // Прежний ход уступает плавно, если сам не отстал.
         let is_in_step = self.walks[from].next() == place && length > 0;
         self.handover = is_in_step.then_some(Handover {
@@ -256,6 +258,7 @@ impl CardSide {
             return Ok(false);
         }
         let room = speed.frames_in(room).unwrap_or(TRIAL_FRAMES);
+        let until = ground.snapshots.borrow().stop_before(own.next(), until);
         let loaded = own.catch_up(card, until, room.max(LEAST_FRAMES), ground, convoy)?;
         // Пока скорость неизвестна, считается, что карта не быстрее самого звука: лишний раз соседей не займут.
         let unknown = Duration::from_secs(1) * loaded / ground.shape.rate.hertz();

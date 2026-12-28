@@ -6,6 +6,7 @@ use super::{
     listener::Urgency,
     places::sample_rate,
     settings::{GraphSettings, SHORTEST_BLOCK, frames_of},
+    slots::Memory,
     workshop::TrackGraph,
 };
 use crate::timeline::AudioFormat;
@@ -95,10 +96,24 @@ impl Depth {
     }
 }
 
-/// Откуда начать с чистой памятью и с какого отсчёта такой звук станет точным.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Откуда начать, с какой памятью и с какого отсчёта такой звук станет точным.
+#[derive(Clone)]
 pub(super) struct Origin {
     pub(super) from: i64,
     pub(super) exact_from: i64,
     pub(super) onset: Onset,
+    /// Что граф помнит на отсчёте `from`.
+    pub(super) memory: Memory,
+}
+
+impl Origin {
+    /// Начало, звук после которого не отличить от сплошной игры с отсчёта `exact_from`.
+    pub(super) fn exact(from: i64, exact_from: i64, memory: Memory) -> Self {
+        Self {
+            from,
+            exact_from,
+            onset: Onset::default(),
+            memory,
+        }
+    }
 }
