@@ -62,13 +62,15 @@ fn grid(window: &Window) -> Rect {
 
 /// Середина строки `row` снизу в этой четверти такта от начала клипа.
 fn place(window: &Window, quarter: f64, row: usize) -> Pos2 {
-    const ROWS: f32 = 9.0;
     let grid = grid(window);
     let clip = instrument_clip(window);
     let at = clip.start().as_secs_f64() + quarter * 0.5;
     let project = window.harness.state().document().content_duration();
     let x = grid.left() + grid.width() * (at / project.as_secs_f64()) as f32;
-    let y = grid.bottom() - grid.height() * (row as f32 + 0.5) / ROWS;
+    // Строки занимают сетку целиком, поэтому они чуть выше заданного.
+    let least = window.harness.state().config.layout.notes.row;
+    let height = grid.height() / (grid.height() / least).floor();
+    let y = grid.bottom() - height * (row as f32 + 0.5);
     Pos2::new(x, y)
 }
 
@@ -421,4 +423,45 @@ fn a_bass_opens_its_own_octave() {
     let at = place(&window, 0.1, 0);
     window.click_at(at, PRIMARY, NONE);
     assert_eq!(score(&window), [(0.0, 0.5, 36.0)]);
+}
+
+/// Нота встаёт в строку под указателем, как бы события мыши ни легли по кадрам.
+#[test]
+fn quick_clicks_land_on_their_own_rows() {
+    let clicks = [(0.1, 5), (1.6, 3), (3.1, 4), (4.1, 3), (5.6, 1), (7.1, 2)];
+    let wanted = [
+        (0.0, 72.0),
+        (1.5, 67.0),
+        (3.0, 70.0),
+        (4.0, 67.0),
+        (5.5, 63.0),
+        (7.0, 65.0),
+    ];
+    // Сколько событий приходит за один кадр: от одного до целого щелчка с переходом к следующему.
+    for at_once in 1..=7 {
+        let mut window = window_with("Bell");
+        let mut events = Vec::new();
+        for (quarter, row) in clicks {
+            let pos = place(&window, quarter, row);
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: PRIMARY,
+                pressed,
+                modifiers: NONE,
+            };
+            events.extend([egui::Event::PointerMoved(pos), press(true), press(false)]);
+        }
+        for frame in events.chunks(at_once) {
+            for event in frame {
+                window.harness.event(event.clone());
+            }
+            window.harness.step();
+        }
+        window.settle();
+        let placed: Vec<_> = score(&window)
+            .iter()
+            .map(|(from, _, pitch)| (*from, *pitch))
+            .collect();
+        assert_eq!(placed, wanted, "событий за кадр: {at_once}");
+    }
 }
