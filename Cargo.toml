@@ -16,6 +16,8 @@ gpu = { path = "crates/gpu" }
 trace = { path = "crates/trace" }
 recorder = { path = "crates/recorder" }
 kernel = { path = "crates/kernel" }
+# Дверь для чужих программ: локальный канал, stdin и веб-канал.
+channel = { path = "crates/channel" }
 protocol = { path = "crates/protocol" }
 operations = { path = "crates/operations" }
 # Вершины и пиксели интерфейса уходят на видеокарту байтами без ручных преобразований.
@@ -95,7 +97,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/color", "crates/document", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]

@@ -1,0 +1,31 @@
+# Дверь для чужих программ: локальный канал, stdin/stdout и веб-канал поверх сессии ядра. Правил ядра здесь нет: канал решает,
+# чьё это подключение и где кончается сообщение, а остальное отдаёт `kernel::Session`.
+[package]
+name = "channel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+kernel = { path = "../kernel" }
+protocol = { path = "../protocol" }
+trace = { path = "../trace" }
+# Отпечаток секрета: сам секрет редактор не хранит. Обе библиотеки уже приходят вместе с другими.
+sha2 = "0.11"
+# Сверка отпечатков, по времени которой ничего не узнать.
+subtle = { version = "2.6", default-features = false }
+serde_json = "1"
+thiserror.workspace = true
+# WebSocket без TLS и без своего исполнителя: дверь слушает только этот компьютер.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[target.'cfg(unix)'.dependencies]
+# Чей это процесс на том конце сокета и чья папка, в которой он лежит.
+rustix = { version = "1.1", default-features = false, features = ["std", "net", "process"] }
+
+[dev-dependencies]
+document = { path = "../document", features = ["test-support"] }
+
+[lints]
+workspace = true

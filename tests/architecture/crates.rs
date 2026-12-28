@@ -138,6 +138,13 @@ const RULES: &[Rule] = &[
         Internal::PureAnd(&["trace", "document", "protocol", "operations"]),
     ),
     core("client", Internal::Only(&["protocol"])),
+    // Каналы для чужих программ. На телефоне ядро встраивают, а не открывают дверью: там он не проверялся.
+    Rule {
+        name: "channel",
+        banned: HEADLESS,
+        internal: Internal::Only(&["trace", "protocol", "kernel"]),
+        reach: Reach::Desktop,
+    },
     platform("engine", &[WINDOW]),
     platform("service", &[NO_INTERFACE]),
     platform("gpu", &[WINDOW]),
@@ -175,6 +182,7 @@ const PLANNED: &[&str] = &[
     "recorder",
     "sound",
     "client",
+    "channel",
     "engine",
     "service",
 ];

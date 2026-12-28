@@ -12,6 +12,8 @@ mod edit;
 mod event;
 mod ids;
 mod job;
+mod knock;
+pub mod lines;
 mod message;
 mod refusal;
 mod resource;
@@ -27,6 +29,7 @@ pub use ids::{
     ResourceId, Revision, Sequence, SessionId, VariantId,
 };
 pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priority};
+pub use knock::{BadSecret, Knock, Secret};
 pub use message::{
     Action, Ask, ClientMessage, DocumentState, FileState, Gap, GestureStep, Greeting, Limits,
     OpenGesture, Page, PageOf, PlaybackOf, Read, Request, Resume, ServerMessage, Situation,
