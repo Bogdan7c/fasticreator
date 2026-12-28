@@ -9,12 +9,15 @@ use std::path::Path;
 /// Помощник, который прочитал задание и дальше ведёт себя по сценарию.
 fn queue(script: &str) -> ExportQueue {
     let script = format!("read -r task\n{script}");
-    ExportQueue::new(Box::new(HelperProcess {
-        program: "sh".into(),
-        arguments: vec!["-c".into(), script.into()],
-        wake: Arc::new(|| {}),
-        cancel_patience: Duration::from_millis(200),
-    }))
+    ExportQueue::new(
+        Box::new(HelperProcess {
+            program: "sh".into(),
+            arguments: vec!["-c".into(), script.into()],
+            wake: Arc::new(|| {}),
+            cancel_patience: Duration::from_millis(200),
+        }),
+        100,
+    )
 }
 
 fn folder(name: &str) -> PathBuf {
@@ -153,12 +156,15 @@ fn hung_helper_is_killed_after_cancel_wherever_it_hangs() {
 #[test]
 fn missing_program_is_reported_instead_of_waiting_forever() {
     let folder = folder("export-missing");
-    let mut queue = ExportQueue::new(Box::new(HelperProcess {
-        program: "/nonexistent/fasticreator".into(),
-        arguments: Vec::new(),
-        wake: Arc::new(|| {}),
-        cancel_patience: Duration::from_millis(200),
-    }));
+    let mut queue = ExportQueue::new(
+        Box::new(HelperProcess {
+            program: "/nonexistent/fasticreator".into(),
+            arguments: Vec::new(),
+            wake: Arc::new(|| {}),
+            cancel_patience: Duration::from_millis(200),
+        }),
+        100,
+    );
     submit(&mut queue, &folder.join("movie.mp4"));
     assert!(matches!(&queue.poll()[..], [ExportNews::Failed { .. }]));
     assert!(!queue.has_work());

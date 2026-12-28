@@ -33,7 +33,7 @@ impl EnginePorts {
         Self {
             resources: Arc::new(resources),
             exports: Arc::new(exports),
-            diagnostics: Arc::new(Diagnostics::new(workshop)),
+            diagnostics: Arc::new(Diagnostics::new(workshop, limits.of_diagnostics())),
             desk,
             worker: None,
         }
@@ -41,14 +41,15 @@ impl EnginePorts {
 
     /// Порты программы, которая ничего не считает: список коннекторов правят и без движка.
     pub fn absent() -> Self {
-        let desk = ExportDesk::new(Box::new(HelperProcess::new(Arc::new(|| ()))));
-        Self::new(Arc::new(NoEngine), desk, &ClientSettings::default())
+        let limits = ClientSettings::default();
+        let runner = HelperProcess::new(Arc::new(|| ()));
+        let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+        Self::new(Arc::new(NoEngine), desk, &limits)
     }
 
     /// Сессия появляется позже своих портов.
     pub(super) fn serve(&self, host: &Host) {
         self.exports.serve(host);
-        self.diagnostics.serve(host);
     }
 
     /// Начинает нести экспорты клиентов в общую очередь.
@@ -67,7 +68,20 @@ impl EnginePorts {
         self.exports.has_orders()
     }
 
-    /// Отменяет экспорты клиентов, доделывает начатый кадр и отпускает видеокарту. Дальше на любую просьбу — отказ.
+    /// Сколько раз помощники экспорта подали голос. Число стоит на месте — экспорт молчит.
+    pub fn exports_heard(&self) -> u64 {
+        self.desk.queue().heard()
+    }
+
+    /// Двигает очередь экспорта, как это делало бы окно, и отвечает, осталась ли в ней работа. Без этого после
+    /// [`close`](Self::close) некому добить помощника, который не слышит отмены.
+    pub fn is_export_running(&self) -> bool {
+        let mut queue = self.desk.queue();
+        queue.advance();
+        queue.has_work()
+    }
+
+    /// Отменяет экспорты клиентов, бросает начатый кадр и отпускает видеокарту. Дальше на любую просьбу — отказ.
     pub fn close(&mut self) {
         self.worker = None;
         self.resources.close();

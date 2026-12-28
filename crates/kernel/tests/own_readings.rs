@@ -9,7 +9,7 @@ use protocol::*;
 use serde_json::json;
 use std::sync::{
     Arc,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
 const LOG: &str = "test.log";
@@ -19,6 +19,8 @@ const BROKEN: &str = "test.broken";
 #[derive(Default)]
 struct Log {
     read: AtomicUsize,
+    /// По какой версии документа спросили в последний раз.
+    revision: AtomicU64,
 }
 
 fn described(id: &str, right: Right) -> Capability {
@@ -50,10 +52,13 @@ impl Readings for Log {
         }
     }
 
-    fn read(&self, query: &str, _: &Value, page: Option<&Page>) -> Result<Reading, Refusal> {
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        let ReadingAsked { query, page, .. } = *asked;
         assert!(!is_under_lock());
         assert_ne!(query, BROKEN, "упала намеренно");
         self.read.fetch_add(1, Ordering::SeqCst);
+        self.revision
+            .store(asked.frozen.revision.0, Ordering::SeqCst);
         let from: usize = page
             .and_then(|page| page.after.as_deref())
             .map_or(0, |after| after.parse().unwrap());
@@ -136,7 +141,7 @@ fn readings_and_resources_are_listed_and_say_whether_they_are_ready() {
             Err(Refusal::new(RefusalCode::Unavailable))
         }
 
-        fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
+        fn prepare<'a>(&'a self, _: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
             Err(Refusal::new(RefusalCode::Unavailable))
         }
     }
@@ -182,4 +187,37 @@ fn a_reading_that_crashes_is_a_refusal() {
     assert!(read(&ann, BROKEN, None).is_err());
     assert!(!desk.host.is_damaged());
     assert!(read(&ann, LOG, None).is_ok());
+}
+
+/// Программа отвечает по тому же снимку, по которому проверили права, и чужого адреса ответу не приписывает.
+#[test]
+fn a_reading_of_the_program_is_about_one_version_and_the_root() {
+    let log = Arc::<Log>::default();
+    let desk = desk(&log);
+    let ann = desk.editor("ann");
+    let reading = |change: fn(&mut Read)| {
+        let mut read = Read {
+            query: LOG.to_owned(),
+            input: json!({}),
+            place: Place::root(MAIN),
+            state: DocumentState::Confirmed,
+            at: None,
+            page: None,
+        };
+        change(&mut read);
+        ann.ask(Request::Read(read))
+    };
+    let ServerMessage::Page { page, .. } = reading(|_| {}) else {
+        panic!("ждали страницы");
+    };
+    assert_eq!(log.revision.load(Ordering::SeqCst), page.revision.0);
+    let reason = |answer| match answer {
+        ServerMessage::Refused { refusal, .. } => refusal.reason.unwrap(),
+        other => panic!("ждали отказа: {other:?}"),
+    };
+    let elsewhere = reading(|read| read.place.sequence = Sequence::Compound(1));
+    assert_eq!(*reason(elsewhere), *reasons::ONLY_ROOT);
+    let saved = reading(|read| read.state = DocumentState::Saved);
+    assert_eq!(*reason(saved), *reasons::ONLY_CONFIRMED);
+    assert_eq!(log.read.load(Ordering::SeqCst), 1);
 }

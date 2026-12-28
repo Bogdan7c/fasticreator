@@ -14,6 +14,7 @@
 //! (`abort`), а вместе с редактором пропали бы несохранённые правки.
 mod audio;
 pub(crate) mod muxer;
+mod place;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stand;
 pub(crate) mod video;
@@ -30,8 +31,10 @@ use crate::{
     timeline::{PixelSize, Timeline},
 };
 use muxer::{Muxer, drain};
+pub(crate) use place::UnfinishedFile;
+pub use place::{FolderMark, IfTaken, Publishing, unfinished_path};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
 use trace::{Causes, JobId};
@@ -72,6 +75,8 @@ pub enum SoundTrack {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportSettings {
     pub path: PathBuf,
+    /// На каких условиях готовый файл встаёт на это место.
+    pub publishing: Publishing,
     /// Кусок монтажа, который попадёт в файл.
     pub range: MediaRange,
     pub size: PixelSize,
@@ -91,46 +96,6 @@ impl Container {
             Self::Mov => "mov",
             Self::Mkv => "matroska",
         }
-    }
-}
-
-/// Временный файл рядом с целью. Если его не довели до конца, удаляется сам.
-pub(crate) struct UnfinishedFile {
-    pub(crate) temporary: PathBuf,
-    target: PathBuf,
-}
-
-/// Куда процесс `process_id` пишет, пока файл `target` не готов. Нужно и тому, кто убирает
-/// за упавшим процессом. `None` — в пути нет имени файла.
-pub fn unfinished_path(target: &Path, process_id: u32) -> Option<PathBuf> {
-    let mut hidden = std::ffi::OsString::from(".");
-    hidden.push(target.file_name()?);
-    hidden.push(format!(".{process_id}.part"));
-    Some(target.with_file_name(hidden))
-}
-
-impl UnfinishedFile {
-    pub(crate) fn new(target: &Path) -> Result<Self> {
-        let temporary = unfinished_path(target, std::process::id())
-            .ok_or_else(|| EngineError::InvalidRequest("в пути экспорта нет имени файла".into()))?;
-        Ok(Self {
-            temporary,
-            target: target.to_owned(),
-        })
-    }
-
-    pub(crate) fn publish(self) -> Result<()> {
-        std::fs::rename(&self.temporary, &self.target).map_err(|error| EngineError::Output {
-            path: self.target.clone(),
-            reason: error.to_string(),
-        })
-    }
-}
-
-impl Drop for UnfinishedFile {
-    fn drop(&mut self) {
-        // После успешного переименования файла уже нет; других ошибок здесь не исправить.
-        let _ = std::fs::remove_file(&self.temporary);
     }
 }
 
@@ -215,7 +180,7 @@ fn export_by<Picture: PictureTrack>(
     let mut story = ExportStory::begin(&errand, frames);
     let outcome = is_valid.and_then(|()| {
         crate::ff::ensure_initialized()?;
-        let unfinished = UnfinishedFile::new(&settings.path)?;
+        let unfinished = UnfinishedFile::on(&settings.path, &settings.publishing)?;
         let mut muxer = Muxer::create(&unfinished.temporary, settings.container, &settings.path)?;
         let picture = open_picture(&mut muxer)?;
         write_file(source, &mut story, muxer, picture, cancel, progress)?;

@@ -199,6 +199,8 @@ impl ExportDraft {
         let chosen = self.chosen();
         let whole = ExportRequest {
             output: output.clone(),
+            // Согласие заменить готовый файл окно спрашивает само, вторым нажатием.
+            publishing: Default::default(),
             range,
             row: None,
             frame: chosen.first().and_then(|frame| frame.id),
@@ -313,6 +315,8 @@ pub(super) fn refusal_text(error: ExportValidationError) -> String {
         ExportValidationError::AlreadyExporting => {
             "This file is already being exported. Choose another name."
         }
+        ExportValidationError::PlaceTaken => "This file already exists. Choose another name.",
+        ExportValidationError::FolderChanged => "The folder for this file was moved or replaced.",
     }
     .to_owned()
 }

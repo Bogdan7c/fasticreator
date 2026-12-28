@@ -78,12 +78,15 @@ pub fn frame(bytes: u64, keep_for: Duration) -> Request {
 }
 
 impl Resources for Frames {
-    fn supply(&self, Wanted { input, .. }: &Wanted<'_>) -> Result<Supply, Refusal> {
-        self.0.given.fetch_add(1, Ordering::SeqCst);
+    fn prepare<'a>(&'a self, Wanted { input, .. }: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
         let keep_for = Duration::from_micros(input["keep_for"].as_u64().unwrap());
-        Ok(Supply {
-            offer: picture(input["bytes"].as_u64().unwrap(), keep_for),
-            resource: Arc::new(Held(self.0.clone())),
-        })
+        let bytes = input["bytes"].as_u64().unwrap();
+        Ok(Prepared::new(bytes, move |_| {
+            self.0.given.fetch_add(1, Ordering::SeqCst);
+            Ok(Supply {
+                offer: picture(bytes, keep_for),
+                resource: Arc::new(Held(self.0.clone())),
+            })
+        }))
     }
 }

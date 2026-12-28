@@ -3,7 +3,10 @@ use crate::model::per_row::FilledRow;
 use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::time::TimeRange;
-use media_engine::reshape::SpareSpace;
+use media_engine::{
+    export::{FolderMark, IfTaken, Publishing},
+    reshape::SpareSpace,
+};
 use property::Id;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -168,6 +171,8 @@ pub enum ExportAudio {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportRequest {
     pub output: PathBuf,
+    /// Можно ли заменить то, что там лежит, и какую папку разрешили.
+    pub publishing: Publishing,
     pub range: TimeRange,
     pub frame_size: FrameSize,
     pub frame_rate: FrameRate,
@@ -194,6 +199,10 @@ pub enum ExportValidationError {
     WouldReplaceSource,
     /// Другая задача ещё пишет или вот-вот начнёт писать этот же файл.
     AlreadyExporting,
+    /// Такой файл уже есть, а заменять его не разрешали.
+    PlaceTaken,
+    /// На месте папки, в которую разрешили писать, теперь другая.
+    FolderChanged,
 }
 
 impl ExportRequest {
@@ -212,10 +221,20 @@ impl ExportRequest {
         Ok(())
     }
 
-    /// Проверка места на диске: папка есть, и исходники проекта останутся целы.
+    /// Проверка места на диске: папка есть и та самая, чужой файл и исходники проекта останутся целы. Последнее слово всё равно
+    /// за публикацией: пока экспорт ждёт и пишет, место могут занять.
     pub(crate) fn check_destination(&self, project: &Project) -> Result<(), ExportValidationError> {
         if !self.output.parent().is_some_and(Path::is_dir) {
             return Err(ExportValidationError::MissingFolder);
+        }
+        if let (Some(allowed), Some(folder)) = (self.publishing.folder, self.output.parent())
+            && !FolderMark::of(folder).is_ok_and(|now| now == allowed)
+        {
+            return Err(ExportValidationError::FolderChanged);
+        }
+        // Ссылка в никуда тоже занимает имя.
+        if self.publishing.if_taken == IfTaken::Refuse && self.output.symlink_metadata().is_ok() {
+            return Err(ExportValidationError::PlaceTaken);
         }
         // Файла ещё нет — заменять нечего. Ссылки раскрываются: имя другое, а файл может быть тот же.
         let Ok(existing) = self.output.canonicalize() else {
@@ -270,6 +289,7 @@ pub(super) mod tests {
             frame: None,
             row: None,
             output: PathBuf::from(output),
+            publishing: Publishing::default(),
             range: TimeRange::new(Time::ZERO, project.content_duration()).unwrap(),
             frame_size: FrameSize::new(1920, 1080).unwrap(),
             frame_rate: FrameRate::new(30, 1).unwrap(),

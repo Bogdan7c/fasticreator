@@ -4,8 +4,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::{borrow::Cow, fmt, ops::Deref, sync::Arc};
 
-/// Кусок ресурса. Внутри программы это ссылка на ту же память, а копия значения стоит указателя. В тексте сообщения — base64,
-/// и пишется он сразу в строку канала: промежуточной копии нет.
+/// Кусок ресурса. Копия значения стоит указателя. В тексте сообщения — base64, и пишется он сразу в строку канала:
+/// промежуточной копии нет.
 #[derive(Clone)]
 pub struct Bytes {
     whole: Arc<[u8]>,
@@ -15,12 +15,19 @@ pub struct Bytes {
 
 impl Bytes {
     /// Кусок `whole` с байта `from`, не длиннее `most`. Начало за краем даёт пустой кусок.
+    ///
+    /// Кусок длиной хотя бы в половину целого смотрит в ту же память, меньший берёт свою. Непрочитанный ответ живёт, сколько
+    /// медлит клиент, и дольше аренды: так он держит памяти не больше двух своих длин, а не весь ресурс.
     pub fn piece_of(whole: &Arc<[u8]>, from: usize, most: usize) -> Self {
         let from = from.min(whole.len());
+        let to = from.saturating_add(most).min(whole.len());
+        if (to - from) < whole.len().div_ceil(2) {
+            return Self::from(whole[from..to].to_vec());
+        }
         Self {
             whole: Arc::clone(whole),
             from,
-            to: from.saturating_add(most).min(whole.len()),
+            to,
         }
     }
 
@@ -92,10 +99,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_piece_looks_into_the_same_memory_and_survives_the_text() {
+    fn a_piece_survives_the_text() {
         let whole: Arc<[u8]> = (0..=255).collect::<Vec<u8>>().into();
         let piece = Bytes::piece_of(&whole, 250, 100);
-        assert!(piece.is_from(&whole));
         assert_eq!(*piece, [250, 251, 252, 253, 254, 255]);
         assert!(Bytes::piece_of(&whole, 256, 1).is_empty());
         assert!(Bytes::piece_of(&whole, 9_999, 1).is_empty());
@@ -104,6 +110,19 @@ mod tests {
         let back: Bytes = serde_json::from_str(&text).unwrap();
         assert_eq!(back, piece);
         assert!(!back.is_from(&whole));
+    }
+
+    /// Большой кусок копии не стоит, а маленький не держит за собой весь ресурс.
+    #[test]
+    fn a_piece_holds_no_more_than_twice_its_length() {
+        let whole: Arc<[u8]> = vec![7; 1000].into();
+        assert!(Bytes::piece_of(&whole, 0, 1000).is_from(&whole));
+        assert!(Bytes::piece_of(&whole, 500, 500).is_from(&whole));
+        let small = Bytes::piece_of(&whole, 0, 499);
+        assert_eq!(small.len(), 499);
+        let held = Arc::downgrade(&whole);
+        drop(whole);
+        assert!(held.upgrade().is_none(), "кусок удержал весь ресурс");
     }
 
     #[test]

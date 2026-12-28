@@ -523,7 +523,7 @@ impl EditorApp {
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
-        let exports = ExportDesk::new(services.exports);
+        let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
         let engine_ports = EnginePorts::new(lent_card.clone(), exports.clone(), &clients);
         let opened = Opened::new(document);

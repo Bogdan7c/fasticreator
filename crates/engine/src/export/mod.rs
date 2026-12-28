@@ -20,8 +20,9 @@ mod request;
 
 pub use desk::ExportDesk;
 pub use helper::run as run_helper;
-pub use process::HelperProcess;
+pub use process::{HELPER_LEAVES_WITHIN, HelperProcess};
 pub use protocol::HELPER_FLAG;
+pub(crate) use queue::Attempt;
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::RunEvent;
 #[cfg(any(test, feature = "test-support"))]

@@ -23,6 +23,8 @@ use std::{
 const THIS_PROGRAM: &str = "/proc/self/exe";
 /// Сколько ждать, что помощник остановится сам. Зависшую видеокарту он не дождётся никогда.
 const CANCEL_PATIENCE: Duration = Duration::from_secs(8);
+/// За это время после отмены помощника уже точно нет: терпение, а за ним — выход убитого.
+pub const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(10);
 const EXIT_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 
 /// Запускает помощника на каждый экспорт: свежий процесс не наследует ничего от прошлого.

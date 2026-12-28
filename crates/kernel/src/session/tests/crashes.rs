@@ -173,8 +173,8 @@ fn a_crash_under_the_lock_keeps_the_document() {
 fn a_crashed_supply_lends_nothing() {
     struct NoFrame;
     impl Resources for NoFrame {
-        fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
-            panic!("рендер упал");
+        fn prepare<'a>(&'a self, _: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
+            Ok(Prepared::new(16, |_| panic!("рендер упал")))
         }
     }
     let limits = HistoryLimits::default();

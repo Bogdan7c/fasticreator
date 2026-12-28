@@ -286,6 +286,20 @@ impl Clip {
         motions.chain(leads)
     }
 
+    /// Звуки, под которые клип живёт, пока он на экране: их слушают его движения и связи, а ещё клипы, чьи ручки его ведут.
+    pub fn listened_sounds(&self) -> Vec<SoundKey> {
+        if !self.asks_others() {
+            return Vec::new();
+        }
+        let length = self.timeline().duration();
+        let own = self.ears().filter_map(|(_, ear)| ear.tied());
+        let own = own.flat_map(|sound| sound.files_within(length));
+        let own = own.map(|(sound, _)| sound);
+        let leading = self.leads().flat_map(|(_, lead)| lead.tied());
+        let leading = leading.flat_map(|knob| knob.clips());
+        own.chain(leading.flat_map(Self::listened_sounds)).collect()
+    }
+
     /// Держат ли связи клипа хоть один ответ о звуке, свой или ведущей ручки.
     pub(super) fn keeps_heard(&self) -> bool {
         self.asks_others()

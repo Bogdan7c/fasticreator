@@ -5,7 +5,8 @@ mod common;
 use client::{Client, OwnerDecides, Settings, Web, protocol::*};
 use common::*;
 use kernel::{
-    Acted, Actions, Answer, Asked, JobOrder, Offer, Outcome, Report, Resources, Supply, Wanted,
+    Acted, Actions, Answer, Asked, JobOrder, Offer, Outcome, Prepared, Report, Resources, Supply,
+    Wanted,
 };
 use serde_json::json;
 use std::{
@@ -32,12 +33,19 @@ impl Drop for Picture {
 }
 
 impl Resources for Program {
-    fn supply(&self, wanted: &Wanted<'_>) -> Result<Supply, Refusal> {
+    fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
+        let revision = wanted.frozen.revision;
+        Ok(Prepared::new(0, move |_| self.make(revision)))
+    }
+}
+
+impl Program {
+    fn make(&self, revision: Revision) -> Result<Supply, Refusal> {
         self.lent.fetch_add(1, Ordering::SeqCst);
         Ok(Supply {
             offer: Offer {
                 variant: VariantId(1),
-                revision: wanted.frozen.revision,
+                revision,
                 shape: ResourceShape::Buffer {
                     bytes: 1024,
                     stride: 4,

@@ -4,6 +4,7 @@ use super::{
     files::plain,
     host::{Learned, ProjectTurn},
     lock::shielded,
+    ports::ReadingAsked,
     state::{Inside, Released, named, sight_rights, told},
 };
 use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
@@ -193,12 +194,12 @@ impl Inside {
         link: Link,
         (rights, variant): (&[Right], VariantId),
         now: Now,
-    ) -> Result<(Revision, EventNumber), Refusal> {
+    ) -> Result<(Frozen, EventNumber), Refusal> {
         for right in rights {
             let need = Need::new(*right).in_variant(variant);
             let _permit = self.hub.authorize(link, &need, now)?;
         }
-        Ok((self.revision(), self.hub.last_event()))
+        Ok((self.frozen(), self.hub.last_event()))
     }
 
     fn situation(&mut self, link: Link, now: Now) -> Result<Situation, Refusal> {
@@ -305,11 +306,28 @@ impl Session {
                 .because(reasons::REVISION_NOT_HERE)
                 .in_field("at"));
         }
-        let (revision, event) = self
+        if read.state != DocumentState::Confirmed {
+            return Err(Refusal::new(RefusalCode::Malformed)
+                .because(reasons::ONLY_CONFIRMED)
+                .in_field("state"));
+        }
+        // Ответ возвращает адрес просьбы. Чтению, у которого места нет, чужой адрес приписывать нельзя.
+        if read.place != protocol::Place::root(read.place.variant) {
+            return Err(Refusal::new(RefusalCode::Malformed)
+                .because(reasons::ONLY_ROOT)
+                .in_field("place"));
+        }
+        let (frozen, event) = self
             .within(|inside, now| inside.admit_reading(link, (rights, read.place.variant), now))?;
+        let revision = frozen.revision;
         let port = &self.0.ports.readings;
-        let page = read.page.as_ref();
-        let answer = shielded(|| port.read(&read.query, &read.input, page))??;
+        let asked = ReadingAsked {
+            query: &read.query,
+            input: &read.input,
+            page: read.page.as_ref(),
+            frozen,
+        };
+        let answer = shielded(|| port.read(&asked))??;
         Ok(PageOf {
             place: read.place.clone(),
             revision,

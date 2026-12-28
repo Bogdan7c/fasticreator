@@ -8,7 +8,7 @@ use crate::{
         format_trials::FormatTrials,
         ports::{OwnCard, exports::Finished},
     },
-    export::{ExportDesk, ExportRunner, HelperProcess},
+    export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
     personal_home::Home,
     project_file::{AtomicProjectWriter, FILE_EXTENSION, ProjectRecord, save_document},
@@ -57,6 +57,10 @@ pub(super) struct Service {
     pub(super) desk: DoorDesk,
     /// Сколько ждать начатого в конце.
     pub(super) patience: Duration,
+    /// Сколько ждать экспорт, который молчит.
+    pub(super) silence: Duration,
+    /// Сколько ждать помощника, которому велели остановиться.
+    pub(super) helper_leaves_within: Duration,
     /// Куда класть работу, которой нет места в файле. `None` — личной папки у пользователя нет.
     pub(super) aside: Option<PathBuf>,
     /// Без него не вышли бы сроки у жестов, вопросов и ушедших клиентов.
@@ -98,7 +102,7 @@ impl Service {
         let replaces = Arc::new(ReplacesItself::new(home.clone()));
         let actions = Arc::new(ProjectActions::new(home.clone(), replaces.clone()));
         let history = settings.history.limits();
-        let desk = ExportDesk::new(runner);
+        let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let mut engine = EnginePorts::new(Arc::new(own_card(settings)), desk, &settings.clients);
         let host = crate::session::start(opened, &settings.clients, history, actions, &engine)?;
         replaces.serve(&host);
@@ -110,6 +114,8 @@ impl Service {
             home,
             engine,
             patience: STARTED_WORK_TAKES,
+            silence: settings.clients.silent_export(),
+            helper_leaves_within: HELPER_LEAVES_WITHIN,
             aside: Home::Own.folder().map(|own| own.join(UNSAVED_FOLDER)),
         })
     }
@@ -176,6 +182,7 @@ impl Service {
             self.finish_exports(stop);
         }
         self.engine.close();
+        self.wait_for_helper(stop);
         saved?;
         match ending {
             Ending::Asked | Ending::LeftAlone => Ok(()),
@@ -200,10 +207,32 @@ impl Service {
     }
 
     /// Запустивший нас ушёл, а видео просил дописать и без него. Остальные его экспорты ядро уже остановило. Система просит
-    /// закончить — ждать перестают: недописанное уберёт помощник.
+    /// закончить — ждать перестают: недописанное уберёт помощник. Перестают и тогда, когда помощник слишком долго молчит: сам
+    /// по себе зависший не кончится никогда.
     fn finish_exports(&self, stop: &Stop) {
+        let (mut heard, mut since) = (self.engine.exports_heard(), Instant::now());
         while self.engine.has_exports() {
             if stop.within(EXPORT_LOOKS_EVERY).is_some() {
+                return;
+            }
+            let now_heard = self.engine.exports_heard();
+            if now_heard != heard {
+                (heard, since) = (now_heard, Instant::now());
+            } else if since.elapsed() >= self.silence {
+                eprintln!(
+                    "The export said nothing for {} s, so it was stopped",
+                    self.silence.as_secs()
+                );
+                return;
+            }
+        }
+    }
+
+    /// Помощнику велели остановиться: ждёт, пока он уберёт недописанное. Кто не слышит, того за это время добивают.
+    fn wait_for_helper(&self, stop: &Stop) {
+        let until = Instant::now() + self.helper_leaves_within;
+        while self.engine.is_export_running() && Instant::now() < until {
+            if stop.within(LOOKS_EVERY).is_some() {
                 return;
             }
         }

@@ -45,20 +45,6 @@ pub(super) fn no_names() -> Names {
 
 /// Отказ движка. Имён файлов в нём нет: права на содержимое у просившего может не быть.
 pub(super) fn engine_failed(error: &EngineError) -> Refusal {
-    failed_because(&EngineRefusal::from(error))
-}
-
-pub(super) fn failed_because(why: &EngineRefusal) -> Refusal {
     let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
-    refusal.with("why", word_of(why))
-}
-
-/// Постоянное имя отказа: «graphics_card», «cannot_decode».
-pub(super) fn word_of(why: &EngineRefusal) -> String {
-    match serde_json::to_value(why) {
-        Ok(Value::String(word)) => Some(word),
-        Ok(Value::Object(table)) => table.into_iter().next().map(|(word, _)| word),
-        _ => None,
-    }
-    .unwrap_or_default()
+    refusal.with("why", EngineRefusal::from(error).name())
 }

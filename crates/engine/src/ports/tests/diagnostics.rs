@@ -134,6 +134,27 @@ fn records_need_a_deeper_right_than_numbers() {
     assert_eq!(refused.unwrap_err().code, RefusalCode::Forbidden);
 }
 
+/// Пока считали ответ, документ ушёл вперёд. Версия в ответе — та, по которой проверили права, а не та, что вышла позже.
+#[test]
+fn physics_is_told_of_the_version_the_rights_were_checked_for() {
+    let bench = Bench::without_card(drawn_film());
+    let program = bench.program("doctor", &DEEP);
+    let frozen = bench.host.frozen(VariantId(1)).unwrap();
+    let seen = frozen.revision;
+    let editor = bench.program("editor", &[Right::ReadProject, Right::EditDirectly]);
+    editor.edit("mark", "marker.add", json!({ "at": "2s" }));
+    let told = bench.diagnostics.read(&ReadingAsked {
+        query: "engine.physics",
+        input: &json!({}),
+        page: None,
+        frozen,
+    });
+    assert_eq!(told.unwrap().items["revision"], json!(seen));
+    let now = program.read("engine.physics", json!({}), None).unwrap();
+    assert_eq!(now.items["revision"], json!(now.revision));
+    assert_ne!(now.revision, seen);
+}
+
 #[test]
 fn a_black_box_that_is_off_says_so() {
     let bench = Bench::without_card(counting_film());

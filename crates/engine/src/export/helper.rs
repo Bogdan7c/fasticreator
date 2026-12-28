@@ -19,7 +19,7 @@ use crate::{
     sound_graphs::SoundGraphs,
     steady_making::{ReadyPaths, found, needs_of},
     timeline::build_timeline,
-    whole_montage::sources_within,
+    whole_montage::{Side, sources_within},
 };
 use media_engine::{
     Gpu, Neural, Validation,
@@ -445,7 +445,7 @@ pub(crate) fn lost_sources(
     offline: &HashSet<MediaId>,
 ) -> Vec<String> {
     let mut lost = Vec::new();
-    sources_within(plan, plan.montage(), range, &mut |source| {
+    sources_within(plan, plan.montage(), range, Side::Both, &mut |source| {
         if !offline.contains(&source) {
             return;
         }
@@ -462,6 +462,7 @@ pub(crate) fn lost_sources(
 fn settings(task: &ExportTask) -> ExportSettings {
     ExportSettings {
         path: task.output.clone(),
+        publishing: task.publishing,
         range: MediaRange::new(
             MediaTime::from_ticks(task.start_ticks),
             MediaTime::from_ticks(task.end_ticks),
@@ -519,7 +520,7 @@ mod tests {
     fn the_film_is_improved_the_way_the_window_shows_it() {
         let gpu = media_engine::test_support::gpu();
         every_choice_reaches_the_helper("export-looks", |project, window| {
-            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()));
+            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
             let request = request(project, "/tmp/movie.mp4");
             queue
                 .submit(request, project, FilmStyle::default(), window)

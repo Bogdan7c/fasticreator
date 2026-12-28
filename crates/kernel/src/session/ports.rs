@@ -11,7 +11,10 @@ use operations::Access;
 use protocol::{
     Capability, ClientId, Delivery, OperationId, Page, Refusal, RefusalCode, Right, Value,
 };
-use std::{any::Any, sync::Arc};
+use std::{
+    any::Any,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 /// Всё, что сессии даёт программа.
 #[derive(Clone)]
@@ -85,6 +88,30 @@ pub struct Supply {
 /// Байты, которые клиент читает по кускам просьбой `fetch`. Куски смотрят в эту же память.
 pub struct LentBytes(pub Arc<[u8]>);
 
+/// Просьба, которую программа разобрала: цена уже известна, а делать ещё не начали. Место под результат ядро занимает раньше,
+/// чем зовёт [`Self::make`], поэтому лишняя просьба не стоит ничего.
+pub struct Prepared<'a> {
+    pub(super) bytes: u64,
+    pub(super) make: Make<'a>,
+}
+
+type Make<'a> = Box<dyn FnOnce(&Arc<AtomicBool>) -> Result<Supply, Refusal> + 'a>;
+
+impl<'a> Prepared<'a> {
+    /// `bytes` — сколько ресурс займёт самое большее; выйдет больше — его не отдадут. `make` делает его. Поднятый флаг говорит,
+    /// что результата больше не ждут: клиент ушёл, лишился права или открыли другой проект. Смотреть на него стоит перед каждым
+    /// дорогим шагом.
+    pub fn new(
+        bytes: u64,
+        make: impl FnOnce(&Arc<AtomicBool>) -> Result<Supply, Refusal> + 'a,
+    ) -> Self {
+        Self {
+            bytes,
+            make: Box::new(make),
+        }
+    }
+}
+
 /// Какой ресурс просят и по какой версии документа его считать.
 pub struct Wanted<'a> {
     pub client: ClientId,
@@ -117,10 +144,20 @@ pub trait Resources: Send + Sync {
         Right::ReadFrames
     }
 
-    fn supply(&self, wanted: &Wanted<'_>) -> Result<Supply, Refusal>;
+    /// Разбирает просьбу и называет её цену. Ничего дорогого здесь не делают: места под результат ещё нет.
+    fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal>;
 }
 
-/// Страница чтения, на которое отвечает программа.
+/// Чтение, на которое отвечает программа.
+pub struct ReadingAsked<'a> {
+    pub query: &'a str,
+    pub input: &'a Value,
+    pub page: Option<&'a Page>,
+    /// Документ на тот миг, когда проверили права. Ответ, которому он нужен, берут отсюда: версия в ответе — его.
+    pub frozen: Frozen,
+}
+
+/// Страница такого чтения.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
     pub items: Value,
@@ -128,7 +165,8 @@ pub struct Reading {
     pub next: Option<String>,
 }
 
-/// Чтения о том, чего в документе нет: журнал, происшествия, память, кеш. Просят их той же просьбой, что и чтения документа.
+/// Чтения о том, чего в документе нет: журнал, происшествия, память, кеш. Просят их той же просьбой, что и чтения документа, но
+/// места в монтаже и чужого состояния у них нет: адресуют их корню и подтверждённому.
 pub trait Readings: Send + Sync {
     /// Список не меняется, как и у действий.
     fn list(&self) -> Vec<Capability>;
@@ -139,7 +177,7 @@ pub trait Readings: Send + Sync {
     }
 
     /// Права уже проверены.
-    fn read(&self, query: &str, input: &Value, page: Option<&Page>) -> Result<Reading, Refusal>;
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal>;
 }
 
 /// Программа ничего этого не умеет. Клиент получает честный отказ, а не молчание.
@@ -157,7 +195,7 @@ impl Actions for NothingHere {
 }
 
 impl Resources for NothingHere {
-    fn supply(&self, wanted: &Wanted<'_>) -> Result<Supply, Refusal> {
+    fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
         let refusal = not_available(crate::reasons::RESOURCE_NOT_AVAILABLE);
         Err(refusal.with("resource", wanted.resource))
     }
@@ -168,8 +206,8 @@ impl Readings for NothingHere {
         Vec::new()
     }
 
-    fn read(&self, query: &str, _: &Value, _: Option<&Page>) -> Result<Reading, Refusal> {
-        Err(Refusal::new(RefusalCode::UnknownOperation).with("got", query))
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        Err(Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))
     }
 }
 

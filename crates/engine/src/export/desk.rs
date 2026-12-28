@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub struct ExportDesk(Arc<Mutex<ExportQueue>>);
 
 impl ExportDesk {
-    pub fn new(runner: Box<dyn ExportRunner>) -> Self {
-        Self(Arc::new(Mutex::new(ExportQueue::new(runner))))
+    /// `kept` — сколько законченных экспортов помнить: каждый держит снимок своего проекта.
+    pub fn new(runner: Box<dyn ExportRunner>, kept: usize) -> Self {
+        Self(Arc::new(Mutex::new(ExportQueue::new(runner, kept))))
     }
 
     /// Очередь под замком. Держат его мгновение: кодирует помощник, а здесь только список и снимки.

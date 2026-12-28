@@ -95,6 +95,7 @@ fn hub_limits() -> HubLimits {
         leases: LeaseLimits {
             per_client: 4,
             bytes_per_client: 1 << 20,
+            bytes_in_all: u64::MAX,
             longest: Duration::from_secs(5),
         },
     }

@@ -1,6 +1,6 @@
 //! Кадр картинкой, участок звука и вывод видео в файл — каждое одним вызовом.
-use crate::{Client, Error, Leased};
-use protocol::{JobId, Lease, Place, ResourceShape, Value};
+use crate::{Client, Error, Leased, lease::RGBA8};
+use protocol::{Delivery, JobId, Lease, Place, ResourceShape, Value};
 use std::ops::Deref;
 
 /// Имена, под которыми редактор это отдаёт. Их же называет список возможностей.
@@ -35,11 +35,17 @@ impl Client {
     /// Кадр картинкой. `input` — вход ресурса `project.frame`: `{"at": "1.5s"}`, а ещё размер, качество и вид.
     pub fn picture(&self, input: Value, place: Place) -> Result<Picture, Error> {
         let (lease, pixels) = self.read_whole(FRAME, input, place)?;
-        let ResourceShape::Picture { width, height, .. } = lease.shape else {
+        // Другого вида пикселей эта библиотека не поймёт и врать о нём не станет. Что их ровно столько, проверено при чтении.
+        let ResourceShape::Picture {
+            width,
+            height,
+            ref pixel,
+            ..
+        } = lease.shape
+        else {
             return Err(Error::Unexpected);
         };
-        // Другого вида пикселей эта библиотека не поймёт и врать о нём не станет.
-        if pixels.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+        if pixel != RGBA8 {
             return Err(Error::Unexpected);
         }
         Ok(Picture {
@@ -62,7 +68,10 @@ impl Client {
         else {
             return Err(Error::Unexpected);
         };
-        let samples = bytes.as_chunks().0;
+        let (samples, cut_off) = bytes.as_chunks();
+        if !cut_off.is_empty() {
+            return Err(Error::Mismatched);
+        }
         Ok(Sound {
             first_frame,
             rate,
@@ -88,6 +97,10 @@ impl Client {
         place: Place,
     ) -> Result<(Lease, Vec<u8>), Error> {
         let leased: Leased = self.lease(resource, input, place)?;
+        // Сжатое или память видеокарты за числа не выдают.
+        if leased.delivery != Delivery::Raw {
+            return Err(Error::Unexpected);
+        }
         let bytes = leased.bytes()?;
         Ok((leased.deref().clone(), bytes))
     }

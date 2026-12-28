@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     export::{
-        ExportAudio, ExportCodec, ExportDesk, ExportFormat, ExportJobId, ExportPhase,
+        Attempt, ExportAudio, ExportCodec, ExportDesk, ExportFormat, ExportJobId, ExportPhase,
         ExportQuality, ExportRequest, ExportValidationError, NoSuchFormat, lost_sources,
     },
     helper_channel::HelperFailure,
@@ -20,12 +20,16 @@ use crate::{
     },
     plan::PlaybackPlan,
     project_file::unresolved_sources,
+    refusal::EngineRefusal,
 };
 use kernel::{
     Acted, Actions, Asked, Errand, Host, JobOrder, JobRun, Outcome, Report, ResultIs, Waker,
     WeakHost, WhenClientLeaves, reasons,
 };
-use media_engine::reshape::SpareSpace;
+use media_engine::{
+    export::{FolderMark, IfTaken, Publishing},
+    reshape::SpareSpace,
+};
 use operations::{
     Access,
     wire::{
@@ -55,8 +59,9 @@ use std::{
 
 pub const EXPORT: &str = "export.video";
 
-/// Как часто смотреть на идущий экспорт. Не настройка: ход клиенты узнают не чаще, чем велит раздел `[clients]`, а человек
-/// такой задержки отмены не замечает.
+/// Как часто смотреть на идущий экспорт. Не настройка: это задержка между словом помощника и рассказом о нём. Как часто клиентам
+/// говорят о ходе, решает `progress_milliseconds` раздела `[clients]`, а такой задержки отмены человек не замечает. Каждый взгляд —
+/// чтение одного канала под коротким замком.
 const LOOKS_EVERY: Duration = Duration::from_millis(50);
 /// Сколько ждать звонка ядра, когда экспортов нет. Новая работа будит раньше.
 const ASLEEP: Duration = Duration::from_secs(3_600);
@@ -177,9 +182,13 @@ impl ExportActions {
     fn order(&self, asked: &Asked, input: ExportInput) -> Result<JobOrder, Refusal> {
         let output = asked.real(&input.path).map(kernel::RealPath::as_path);
         let output = output.ok_or_else(|| Refusal::new(RefusalCode::Forbidden).in_field("path"))?;
-        if input.if_exists == IfExists::Refuse && output.exists() {
-            return Err(not_here(reasons::FILE_EXISTS).in_field("path"));
-        }
+        let publishing = Publishing {
+            if_taken: match input.if_exists {
+                IfExists::Refuse => IfTaken::Refuse,
+                IfExists::Replace => IfTaken::Replace,
+            },
+            folder: Some(folder_of(output)?),
+        };
         let host = self.host.get().and_then(WeakHost::upgrade);
         let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
         let frozen = host.frozen(input.variant)?;
@@ -189,7 +198,7 @@ impl ExportActions {
         let root = root.map_err(|_| Refusal::new(RefusalCode::NotFound))?;
         let names = input::no_names();
         let around = Around::new(&root, &names, &frozen.knowledge);
-        let request = request_of(output, input, &around)?;
+        let request = request_of((output, publishing), input, &around)?;
         let project = match request.frame {
             Some(frame) => root.in_format(frame, &frozen.knowledge),
             None => Some(root),
@@ -222,8 +231,21 @@ impl ExportActions {
     }
 }
 
+/// Папка, в которую ядро разрешило писать, какой она была в миг просьбы. Пока видео ждёт своей очереди и пишется, на её месте
+/// может оказаться другая.
+fn folder_of(output: &Path) -> Result<FolderMark, Refusal> {
+    let folder = output.parent().unwrap_or(output);
+    FolderMark::of(folder).map_err(|error| {
+        let reason = match error.kind() {
+            std::io::ErrorKind::NotFound => reasons::EXPORT_NO_FOLDER,
+            _ => reasons::EXPORT_FOLDER_CHANGED,
+        };
+        not_here(reason).in_field("path")
+    })
+}
+
 fn request_of(
-    output: &Path,
+    (output, publishing): (&Path, Publishing),
     input: ExportInput,
     around: &Around<'_>,
 ) -> Result<ExportRequest, Refusal> {
@@ -258,6 +280,7 @@ fn request_of(
     };
     Ok(ExportRequest {
         output: output.to_owned(),
+        publishing,
         range,
         frame_size,
         frame_rate,
@@ -315,6 +338,7 @@ impl Actions for ExportActions {
                 reasons::EXPORT_OUTSIDE,
                 reasons::EXPORT_ODD_SIZE,
                 reasons::EXPORT_NO_FOLDER,
+                reasons::EXPORT_FOLDER_CHANGED,
                 reasons::EXPORT_OVER_SOURCE,
                 reasons::EXPORT_SAME_FILE,
                 reasons::EXPORT_FAILED,
@@ -367,6 +391,10 @@ fn not_startable(error: &ExportValidationError) -> Refusal {
         }
         ExportValidationError::AlreadyExporting => {
             not_here(reasons::EXPORT_SAME_FILE).in_field("path")
+        }
+        ExportValidationError::PlaceTaken => not_here(reasons::FILE_EXISTS).in_field("path"),
+        ExportValidationError::FolderChanged => {
+            not_here(reasons::EXPORT_FOLDER_CHANGED).in_field("path")
         }
     }
 }
@@ -435,6 +463,8 @@ impl Drop for ExportWorker {
 struct Carried {
     run: JobRun,
     export: ExportJobId,
+    /// Именно та попытка, которую заказал клиент: в окне задачу могут запустить снова.
+    attempt: Attempt,
     revision: Revision,
     _underway: Underway,
 }
@@ -467,17 +497,16 @@ impl Carrier {
             self.begin(&host, run);
             return Some(Duration::ZERO);
         };
-        let phase = {
+        {
             let mut queue = self.desk.queue();
             if carried.run.should_stop() {
-                queue.cancel(carried.export);
+                queue.cancel_attempt(&carried.attempt);
             }
             queue.advance();
-            queue.phase(carried.export).cloned()
-        };
-        let outcome = match phase {
-            Some(ExportPhase::Queued | ExportPhase::Cancelling) => None,
-            Some(ExportPhase::Running { progress }) => {
+        }
+        let outcome = match carried.attempt.phase() {
+            ExportPhase::Queued | ExportPhase::Cancelling => None,
+            ExportPhase::Running { progress } => {
                 let report = Report {
                     progress: Some(progress),
                     memory_bytes: 0,
@@ -485,12 +514,15 @@ impl Carrier {
                 host.report_job(&carried.run, report);
                 None
             }
-            Some(ExportPhase::Succeeded) => {
+            ExportPhase::Succeeded => {
                 let output = json!({ "revision": carried.revision });
                 Some(Outcome::Done(Some(output)))
             }
-            Some(ExportPhase::Failed(reason)) => Some(Outcome::Failed(not_written(&reason))),
-            Some(ExportPhase::Cancelled) | None => Some(Outcome::Stopped),
+            ExportPhase::Failed(reason) => {
+                self.tell_the_owner(&reason);
+                Some(Outcome::Failed(not_written(&reason)))
+            }
+            ExportPhase::Cancelled => Some(Outcome::Stopped),
         };
         let Some(outcome) = outcome else {
             self.carried = Some(carried);
@@ -498,24 +530,29 @@ impl Carrier {
         };
         if self.finished == Finished::IsForgotten {
             self.desk.queue().forget(carried.export);
-            // Помощник пишет в свой журнал: о провале в общем списке происшествий говорит хозяин очереди.
-            if matches!(outcome, Outcome::Failed(_)) {
-                trace::event(&media_engine::journal::EXPORT_FAILED)
-                    .about(trace::JobId::fresh())
-                    .send();
-            }
         }
         // Файл уже лежит на месте, и опоздать этому итогу некуда.
         let _ = host.finish_job(carried.run, outcome, &InputVersions::new());
         Some(Duration::ZERO)
     }
 
+    /// Подробности провала — владельцу, а не заказчику: в них бывают пути и имена чужих файлов. У окна для этого есть список, а
+    /// служба пишет в свой терминал и в чёрный ящик: журнал помощника туда не попадает.
+    fn tell_the_owner(&self, reason: &HelperFailure) {
+        if self.finished != Finished::IsForgotten {
+            return;
+        }
+        eprintln!("Видео для клиента не записалось: {reason:?}");
+        trace::event(&media_engine::journal::EXPORT_FAILED)
+            .about(trace::JobId::fresh())
+            .send();
+    }
+
     fn begin(&mut self, host: &Host, mut run: JobRun) {
         let errand = run.take_errand().and_then(Errand::open::<VideoErrand>);
         let Some(errand) = errand else {
             // Такую работу завёл не [`ExportActions`]: писать нечего.
-            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::EXPORT_FAILED);
-            let _ = host.finish_job(run, Outcome::Failed(refusal), &InputVersions::new());
+            let _ = host.finish_job(run, Outcome::Failed(failed()), &InputVersions::new());
             return;
         };
         let VideoErrand {
@@ -525,16 +562,21 @@ impl Carrier {
             revision,
             underway,
         } = &*errand;
-        let shelves = &kit.shelves;
-        let submitted = self
-            .desk
-            .queue()
-            .submit(request.clone(), project, kit.prepared, shelves);
+        if run.should_stop() {
+            // Право отозвали или работу отменили, пока её доставали из очереди.
+            let _ = host.finish_job(run, Outcome::Stopped, &InputVersions::new());
+            return;
+        }
+        let submitted =
+            self.desk
+                .queue()
+                .submit_watched(request.clone(), project, kit.prepared, &kit.shelves);
         match submitted {
-            Ok(export) => {
+            Ok((export, attempt)) => {
                 self.carried = Some(Carried {
                     run,
                     export,
+                    attempt,
                     revision: *revision,
                     _underway: underway.clone(),
                 });
@@ -549,17 +591,25 @@ impl Carrier {
 
     fn drop_everything(&mut self) {
         if let Some(carried) = self.carried.take() {
-            self.desk.queue().cancel(carried.export);
+            self.desk.queue().cancel_attempt(&carried.attempt);
         }
     }
 }
 
+/// Чем ответить заказчику. Слова помощника наружу не идут: в них пути, имена исходников и подробности системы.
 fn not_written(reason: &HelperFailure) -> Refusal {
-    let why = match reason {
-        HelperFailure::Engine(refusal) => input::word_of(refusal),
-        HelperFailure::Told(words) => words.clone(),
-    };
-    Refusal::new(RefusalCode::Failed)
-        .because(reasons::EXPORT_FAILED)
-        .with("why", why)
+    match reason {
+        HelperFailure::Engine(EngineRefusal::PlaceTaken { .. }) => {
+            not_startable(&ExportValidationError::PlaceTaken)
+        }
+        HelperFailure::Engine(EngineRefusal::FolderChanged) => {
+            not_startable(&ExportValidationError::FolderChanged)
+        }
+        HelperFailure::Engine(refusal) => failed().with("why", refusal.name()),
+        HelperFailure::Told(_) => failed(),
+    }
+}
+
+fn failed() -> Refusal {
+    Refusal::new(RefusalCode::Failed).because(reasons::EXPORT_FAILED)
 }

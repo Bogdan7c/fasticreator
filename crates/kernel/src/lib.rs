@@ -40,7 +40,7 @@ pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
 pub use jobs::{
     Errand, JobOrder, JobRun, Outcome, Report, ResultIs, Settled, StopFlag, WhenClientLeaves,
 };
-pub use leases::Offer;
+pub use leases::{Offer, Reserved};
 pub use limits::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
     QueueLimits, SessionLimits,
@@ -53,8 +53,8 @@ pub use rights::{
 };
 pub use session::{
     Acted, Actions, AllowedFile, Asked, Frame, Frozen, Host, Joined, Learned, LentBytes, LockCost,
-    MayLose, NothingHere, Once, OnceKey, Opened, Package, Piece, Ports, ProjectTurn, Reading,
-    Readings, Refused, Resources, Session, Settings, Supply, View, Wanted, WeakHost, is_under_lock,
-    own_actions,
+    MayLose, NothingHere, Once, OnceKey, Opened, Package, Piece, Ports, Prepared, ProjectTurn,
+    Reading, ReadingAsked, Readings, Refused, Resources, Session, Settings, Supply, View, Wanted,
+    WeakHost, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

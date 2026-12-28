@@ -30,26 +30,29 @@ impl Shelf {
 }
 
 impl Resources for Shelf {
-    fn supply(&self, wanted: &Wanted<'_>) -> Result<Supply, Refusal> {
+    fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
         let own = (wanted.frozen.revision, wanted.deliveries.to_vec());
         self.asked.lock().unwrap().push(own);
         let is_shared = wanted.input["shared"] == true;
-        let picture = picture(self.whole.len() as u64, Duration::from_secs(5));
-        Ok(Supply {
-            offer: Offer {
-                delivery: if is_shared {
-                    Delivery::Shared
-                } else {
-                    Delivery::Raw
+        let bytes = self.whole.len() as u64;
+        Ok(Prepared::new(bytes, move |_| {
+            let picture = picture(bytes, Duration::from_secs(5));
+            Ok(Supply {
+                offer: Offer {
+                    delivery: if is_shared {
+                        Delivery::Shared
+                    } else {
+                        Delivery::Raw
+                    },
+                    ..picture
                 },
-                ..picture
-            },
-            resource: if is_shared {
-                Arc::new("память видеокарты")
-            } else {
-                Arc::new(LentBytes(Arc::clone(&self.whole)))
-            },
-        })
+                resource: if is_shared {
+                    Arc::new("память видеокарты")
+                } else {
+                    Arc::new(LentBytes(Arc::clone(&self.whole)))
+                },
+            })
+        }))
     }
 }
 
@@ -122,16 +125,26 @@ fn a_resource_is_read_whole_in_pieces_no_larger_than_allowed() {
     assert_eq!(code(fetch(&ann, resource, 2500)), beyond);
 }
 
-/// Внутри программы кусок — та же память, сколько бы раз его ни прочитали.
+/// Ресурс, который уходит одним куском, не копируют. Кусок большого — своя память: пока его не дочитали, ресурс уже свободен.
 #[test]
-fn a_piece_is_not_a_copy() {
-    let shelf = Shelf::of(2500);
-    let desk = desk(&shelf);
+fn an_unread_piece_does_not_hold_the_whole_resource() {
+    let small = Shelf::of(1000);
+    let own_desk = desk(&small);
+    let ann = own_desk.editor("ann");
+    let resource = take(&ann, json!({}));
+    let piece = own_desk.session.fetch(ann.link, resource, 0).unwrap();
+    assert!(piece.bytes.is_from(&small.whole));
+
+    let large = Shelf::of(2500);
+    let desk = desk(&large);
     let ann = desk.editor("ann");
     let resource = take(&ann, json!({}));
+    let holders = Arc::strong_count(&large.whole);
     let piece = desk.session.fetch(ann.link, resource, 1000).unwrap();
-    assert!(piece.bytes.is_from(&shelf.whole));
     assert_eq!((piece.offset, piece.total), (1000, 2500));
+    ann.ask(Request::Release { resource });
+    assert_eq!(Arc::strong_count(&large.whole), holders - 1, "ресурс занят");
+    assert_eq!(*piece.bytes, large.whole[1000..2000]);
 }
 
 #[test]

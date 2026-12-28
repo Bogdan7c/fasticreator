@@ -142,6 +142,8 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::NothingToTrack => 11,
         EngineError::SurfaceChanges => 12,
         EngineError::Cancelled => 13,
+        EngineError::PlaceTaken(_) => 15,
+        EngineError::FolderChanged(_) => 16,
         EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
             // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
             error

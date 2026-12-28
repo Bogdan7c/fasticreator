@@ -126,6 +126,8 @@ impl Bench {
         let service = Service::open_with(home, writes, Some(film.clone()), &settings, None);
         let mut service = service.unwrap();
         service.aside = Some(folder.file("aside"));
+        // Помощник проверок отмену слышит, но о конце сам не говорит.
+        service.helper_leaves_within = Duration::from_millis(200);
         let door = DoorSettings {
             local: true,
             folder: Some(folder.file("run")),
@@ -251,6 +253,56 @@ fn a_service_left_alone_finishes_the_video() {
     assert!(is_written.load(Ordering::SeqCst), "видео бросили");
     assert_eq!(bench.runner.script().cancelled, 0);
     writing.join().unwrap();
+}
+
+/// Помощник завис: ни хода, ни конца. Служба ждёт его столько, сколько велено, а потом отменяет и уходит. Пока он подаёт
+/// голос, срок идёт заново.
+#[test]
+fn a_silent_export_does_not_hold_the_service_forever() {
+    let mut bench = Bench::with(titled());
+    bench.disk.change(|disk| disk.is_free = true);
+    bench.leaves_an_export();
+    bench.service.silence = Duration::from_millis(600);
+    let runner = bench.runner.clone();
+    let talking = std::thread::spawn(move || {
+        for step in 1..=4 {
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(runner.script().cancelled, 0, "живой экспорт отменили");
+            runner.send(RunEvent::Progress(step as f32 / 10.0));
+        }
+    });
+    let stop = Stop::on(stream::pending()).unwrap();
+    stop.another().send(Ending::LeftAlone).unwrap();
+    let began = Instant::now();
+    bench.service.serve_until(&stop, NO_AUTOSAVE).unwrap();
+    talking.join().unwrap();
+    assert_eq!(bench.runner.script().cancelled, 1);
+    assert!(began.elapsed() < PATIENCE);
+}
+
+/// После отмены служба ещё двигает очередь: иначе зависшего помощника некому добить, и он пережил бы её.
+#[test]
+fn the_service_leaves_after_its_helper() {
+    let mut bench = Bench::with(titled());
+    bench.disk.change(|disk| disk.is_free = true);
+    bench.leaves_an_export();
+    bench.service.helper_leaves_within = PATIENCE;
+    let runner = bench.runner.clone();
+    let is_gone = Arc::<AtomicBool>::default();
+    let leaving = std::thread::spawn({
+        let is_gone = Arc::clone(&is_gone);
+        move || {
+            while runner.script().cancelled == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            is_gone.store(true, Ordering::SeqCst);
+            runner.send(RunEvent::Cancelled);
+        }
+    });
+    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
+    assert!(is_gone.load(Ordering::SeqCst), "служба ушла раньше");
+    leaving.join().unwrap();
 }
 
 /// Закончить просит система: видео не ждут, а отменяют, и помощник уберёт недописанное.

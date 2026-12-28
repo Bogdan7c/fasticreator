@@ -56,6 +56,8 @@ operations::reasons! {
     VARIANT_NOT_FOUND = "variant.not_found", "Такого варианта у проекта нет.";
     REVISION_FORGOTTEN = "revision.forgotten", "Версию, от которой правят или которую читают, ядро уже не помнит. Документ надо перечитать.";
     REVISION_UNKNOWN = "revision.unknown", "Такой версии ещё не было.";
+    ONLY_CONFIRMED = "read.only_confirmed", "Это чтение рассказывает о программе: у него нет ни пробы, ни состояния в файле.";
+    ONLY_ROOT = "read.only_root", "Это чтение рассказывает о программе, а не о месте в монтаже: адресуют его корню.";
     REVISION_NOT_HERE = "revision.not_here", "Прежнюю версию читают только у подтверждённого.";
     PROJECT_REPLACED = "project.replaced", "Открыт другой проект. Номера объектов и версий прежнего к нему не относятся.";
     DOCUMENT_MOVES_ON = "document.moves_on", "Документ всё время уходит вперёд: правку готовили столько раз, сколько велено.";
@@ -91,6 +93,8 @@ operations::reasons! {
     // Кадры, звук и видео.
     ENGINE_NOT_HERE = "engine.not_available_here", "Кадры, звук и видео эта программа не считает. Документ, история и чтения работают.";
     ENGINE_FAILED = "engine.failed", "Движок не справился. Почему, сказано в why.";
+    ENGINE_BUSY = "engine.busy", "Просьб о кадрах или звуке ждёт столько, сколько разрешено. Повторить немного позже.";
+    ENGINE_CLOSING = "engine.closing", "Редактор закрывается: ни кадров, ни звука он больше не делает.";
     CARD_NOT_OPENED = "card.not_opened", "Видеокарта не открылась, и считать не на чем. Почему, сказано в why.";
     MOMENT_OUTSIDE = "moment.outside", "Этого места в монтаже нет: оно раньше начала или позже конца.";
     PICTURE_TOO_LARGE = "picture.too_large", "Такую большую картинку здесь не отдают. Предел стороны — в most.";
@@ -103,7 +107,8 @@ operations::reasons! {
     EXPORT_NO_FOLDER = "export.no_folder", "Такой папки нет.";
     EXPORT_OVER_SOURCE = "export.over_source", "Это исходник самого проекта: видео его бы затёрло.";
     EXPORT_SAME_FILE = "export.same_file", "Этот файл уже пишет другая работа.";
-    EXPORT_FAILED = "export.failed", "Видео не записалось. Почему, сказано в why.";
+    EXPORT_FOLDER_CHANGED = "export.folder_changed", "Папку для видео подменили или перенесли, пока работа ждала: разрешали не её.";
+    EXPORT_FAILED = "export.failed", "Видео не записалось. Вид беды, если он известен, сказан в why; подробности видит владелец.";
 
     // Чёрный ящик.
     RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";
@@ -137,6 +142,8 @@ operations::reasons! {
     LEASE_DELIVERY = "lease.delivery", "Этим путём подключение ресурсов не отдаёт.";
     LEASE_TOO_MANY = "lease.too_many", "Клиент держит столько ресурсов, сколько можно.";
     LEASE_TOO_LARGE = "lease.too_large", "Ресурс не помещается в память, которую клиенту дали.";
+    LEASE_ROOM_TAKEN = "lease.room_taken", "Память, которую владелец отвёл всем клиентам вместе, занята.";
+    LEASE_LARGER_THAN_TOLD = "lease.larger_than_told", "Ресурс вышел больше, чем программа обещала, и отдавать его нельзя.";
     LEASE_OVER = "lease.over", "Такой аренды у клиента нет или она закончилась.";
 }
 

@@ -57,6 +57,20 @@ fn silly_limits_from_the_file_are_clamped() {
     assert_eq!((tiny.picture_side.get(), tiny.sound.as_secs()), (16, 1));
     let huge: ClientSettings = toml::from_str("engine_rest_seconds = 4294967295").unwrap();
     assert_eq!(huge.of_engine().rest_after.as_secs(), 3_600);
+    let none = "all_leases_megabytes = 0\nengine_waiting = 0\nexports_kept = 0\n\
+                silent_export_seconds = 0\nstory_rows = 0\nstory_rows_most = 0\nstory_seconds = 0";
+    let none: ClientSettings = toml::from_str(none).unwrap();
+    assert_eq!(none.of_clients().leases.bytes_in_all, 1 << 20);
+    assert_eq!(none.of_engine().waiting.get(), 1);
+    assert_eq!(none.exports_kept(), 1);
+    assert_eq!(none.silent_export().as_secs(), 10);
+    let told = none.of_diagnostics();
+    let told = (told.rows.get(), told.most_rows.get(), told.seconds.get());
+    assert_eq!(told, (1, 1, 1));
+    // Страница помещается в сообщение, какой бы длинной её ни просили.
+    let tight = "message_megabytes = 1\nstory_rows_most = 10000";
+    let tight: ClientSettings = toml::from_str(tight).unwrap();
+    assert_eq!(tight.of_diagnostics().most_rows.get(), 512);
     assert!(toml::from_str::<ClientSettings>("guest = 1").is_err());
 }
 

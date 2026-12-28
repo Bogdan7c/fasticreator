@@ -2,7 +2,7 @@
 use super::{
     ServingLimits, input,
     montages::{Lacking, Montages, Need},
-    studio::Craft,
+    studio::{Craft, go_on},
     workshop::Kit,
 };
 use crate::{
@@ -212,8 +212,12 @@ enum Handing {
     Bytes { side: u32 },
 }
 
-/// Разбирает просьбу в потоке клиента: ошибка в ней мастера не отвлекает.
-pub(super) fn order(wanted: &Wanted<'_>, limits: &ServingLimits) -> Result<FrameOrder, Refusal> {
+/// Разбирает просьбу в потоке клиента: ошибка в ней мастера не отвлекает. Первым отвечает, сколько байт кадр займёт самое
+/// большее.
+pub(super) fn order(
+    wanted: &Wanted<'_>,
+    limits: &ServingLimits,
+) -> Result<(u64, FrameOrder), Refusal> {
     let input: FrameInput = input::read(wanted.input)?;
     let handing = wanted
         .deliveries
@@ -230,15 +234,11 @@ pub(super) fn order(wanted: &Wanted<'_>, limits: &ServingLimits) -> Result<Frame
     let (document, knowledge) = (&wanted.frozen.document, &wanted.frozen.knowledge);
     let names = input::no_names();
     let at = input::field(input.at, &Around::new(document, &names, knowledge), "at")?;
-    let look = match input.look {
-        Look::Finished => FrameLook::Finished,
-        // Клипы называют в том монтаже, о котором просьба.
-        look => {
-            let seen = standing_at(document, wanted.place)?;
-            look.read(&Around::new(&seen, &names, knowledge))?
-        }
-    };
-    Ok(FrameOrder {
+    // Клипы называют в том монтаже, о котором просьба, и кадр у него может быть свой.
+    let seen = standing_at(document, wanted.place)?;
+    let look = input.look.read(&Around::new(&seen, &names, knowledge))?;
+    let bytes = most_bytes(&seen, wanted.place, (input.within, handing))?;
+    let order = FrameOrder {
         need: Need {
             frozen: wanted.frozen.clone(),
             place: wanted.place,
@@ -250,7 +250,36 @@ pub(super) fn order(wanted: &Wanted<'_>, limits: &ServingLimits) -> Result<Frame
         quality: input.quality,
         if_lacking: input.if_lacking,
         handing,
-    })
+    };
+    Ok((bytes, order))
+}
+
+/// Больше этого готовый кадр не займёт. Настоящий размер скажет собранный монтаж, а собирать его ради цены незачем: кадр у
+/// него — проекта, материала или названного формата.
+fn most_bytes(
+    seen: &Project,
+    place: Place,
+    (within, handing): (Option<Room>, Handing),
+) -> Result<u64, Refusal> {
+    let settings = seen.settings();
+    let format = place.format.and_then(|format| seen.formats().get(format));
+    let mut frames = vec![settings.frame_size(), settings.material_frame()];
+    frames.extend(format.map(|format| format.size()));
+    let sizes = frames.into_iter().map(|frame| {
+        let canvas = PixelSize {
+            width: frame.width(),
+            height: frame.height(),
+        };
+        size_of(canvas, within, handing).map(bytes_of)
+    });
+    let sizes: Vec<_> = sizes.collect();
+    let largest = sizes.iter().flatten().max().copied();
+    // Не влезает ни один — отказ у них общий.
+    largest.map_or_else(|| sizes.into_iter().next().unwrap_or(Ok(0)), Ok)
+}
+
+fn bytes_of(size: PixelSize) -> u64 {
+    u64::from(size.width) * u64::from(size.height) * POINT
 }
 
 fn standing_at(document: &Project, place: Place) -> Result<Project, Refusal> {
@@ -285,14 +314,9 @@ impl FrameCraft {
 impl Craft for FrameCraft {
     type Order = FrameOrder;
 
-    fn make(
-        &mut self,
-        order: FrameOrder,
-        kit: Kit,
-        cancel: &AtomicBool,
-    ) -> Result<Supply, Refusal> {
+    fn make(&mut self, order: FrameOrder, kit: Kit, stop: &AtomicBool) -> Result<Supply, Refusal> {
         let (variant, revision) = (order.need.frozen.variant, order.need.frozen.revision);
-        let montage = self.montages.ready(order.need, &kit, cancel)?;
+        let montage = self.montages.ready(order.need, &kit, stop)?;
         let timeline = &montage.timeline;
         let shown = frame_around(timeline, order.at)?;
         let print = FramePrint::of(timeline, shown.start);
@@ -309,15 +333,17 @@ impl Craft for FrameCraft {
             tools.renderer.close_sources();
         }
         order.if_lacking.check(&lacking)?;
+        go_on(stop)?;
         let frame = tools.renderer.render(timeline, shown.start, size);
         let frame = frame.map_err(|error| input::engine_failed(&error))?;
         // Клип, который не нарисовался, кадра не отменяет, но промолчать о нём нельзя.
         for issue in &frame.issues {
             eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);
         }
-        lacking.note(!frame.issues.is_empty(), Lacking::SOURCE);
+        let is_whole = frame.issues.is_empty();
+        lacking.note(!is_whole, Lacking::SOURCE);
         order.if_lacking.check(&lacking)?;
-        let bytes = u64::from(size.width) * u64::from(size.height) * POINT;
+        let bytes = bytes_of(size);
         let offer = Offer {
             variant,
             revision,
@@ -333,7 +359,13 @@ impl Craft for FrameCraft {
                 ..CopyCost::default()
             },
             is_draft: order.quality == Quality::Draft || !lacking.is_empty(),
-            inputs: print_of(&print, size, order.quality, &lacking),
+            // Который из клипов не нарисовался, отпечаток не знает: в другой раз это мог бы быть другой. Такому кадру
+            // отпечатка не дают, и за прежний его не примут.
+            inputs: if is_whole {
+                print_of(&print, size, order.quality, &lacking)
+            } else {
+                String::new()
+            },
             lacking: lacking.names(),
             // Дольше общего предела ядро всё равно не отдаст.
             keep_for: Duration::MAX,
@@ -344,6 +376,7 @@ impl Craft for FrameCraft {
                 resource: Arc::new(SharedFrame(frame)),
             });
         };
+        go_on(stop)?;
         let handout = match &tools.handout {
             Some(ready) => ready,
             None => {

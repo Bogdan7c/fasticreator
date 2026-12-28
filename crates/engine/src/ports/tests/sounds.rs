@@ -6,13 +6,22 @@ use media_engine::{
     timeline::{AudioFormat, Timeline},
 };
 
-const TO_HEAR: [Right; 2] = [Right::ReadProject, Right::ReadSound];
+pub(super) const TO_HEAR: [Right; 2] = [Right::ReadProject, Right::ReadSound];
 
 /// Две секунды ровного тона.
 fn tone() -> Project {
-    let arguments = "-f lavfi -i sine=frequency=440:duration=2:sample_rate=48000 -c:a pcm_s16le";
-    let path = media("ports-tone.wav", arguments);
-    film_of(&path, MediaStreams::only(MediaKind::Audio), 2.0)
+    tone_of(2)
+}
+
+pub(super) fn tone_of(length: u32) -> Project {
+    let sine = format!("sine=frequency=440:duration={length}:sample_rate=48000");
+    let arguments = format!("-f lavfi -i {sine} -c:a pcm_s16le");
+    let path = media(&format!("ports-tone-{length}.wav"), &arguments);
+    film_of(
+        &path,
+        MediaStreams::only(MediaKind::Audio),
+        f64::from(length),
+    )
 }
 
 fn samples(program: &Program, lease: &Lease) -> Vec<f32> {
@@ -118,4 +127,19 @@ fn sound_needs_its_own_right() {
     let blind = bench.program("watcher", &[Right::ReadProject, Right::ReadFrames]);
     let refused = blind.lease("project.sound", json!({ "frames": 10 }));
     assert_eq!(refused.unwrap_err().code, RefusalCode::Forbidden);
+}
+
+/// Звуку нет дела до потерянного кадра: отсчёты те же, и черновиком их не зовут.
+#[test]
+fn a_lost_picture_does_not_spoil_the_sound() {
+    let whole = Bench::new(tone());
+    let lost = Bench::new(with_a_lost_file(tone(), MediaKind::Video));
+    let input = json!({ "first_frame": 4_800, "frames": 9_600, "if_lacking": "refuse" });
+    let [expected, own] = [&whole, &lost].map(|bench| {
+        let program = bench.program("listener", &TO_HEAR);
+        let lease = program.lease("project.sound", input.clone()).unwrap();
+        assert!(!lease.is_draft);
+        samples(&program, &lease)
+    });
+    assert_eq!(own, expected);
 }

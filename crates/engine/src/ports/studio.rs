@@ -1,13 +1,18 @@
-//! Поток, в котором делают кадры или звук. Просьбы идут по одной, в порядке прихода: у одного клиента в дороге не бывает двух,
-//! поэтому клиенты чередуются сами.
+//! Поток, в котором делают кадры или звук. Просьбы идут по одной, в порядке прихода, и ждать их может немного: лишним сразу
+//! отвечают «занято».
+//!
+//! Уходя, студия никого не доделывает: ждущим отказ в тот же миг, а начатому велят перестать.
 use super::workshop::Kit;
 use kernel::{Supply, reasons};
 use protocol::{Refusal, RefusalCode};
 use std::{
+    collections::VecDeque,
+    num::NonZeroUsize,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel},
+        mpsc::{SyncSender, sync_channel},
     },
     thread::JoinHandle,
     time::Duration,
@@ -17,114 +22,145 @@ use std::{
 pub(super) trait Craft: 'static {
     type Order: Send + 'static;
 
-    /// `cancel` поднимают, когда программа закрывается.
-    fn make(
-        &mut self,
-        order: Self::Order,
-        kit: Kit,
-        cancel: &AtomicBool,
-    ) -> Result<Supply, Refusal>;
+    /// `stop` поднимают, когда результата больше не ждут: клиент ушёл, лишился права, открыли другой проект или программа
+    /// закрывается. Смотрят на него перед каждым дорогим шагом: [`go_on`].
+    fn make(&mut self, order: Self::Order, kit: Kit, stop: &AtomicBool) -> Result<Supply, Refusal>;
 
     /// Давно ничего не просили: закрыть файлы и отдать память.
     fn rest(&mut self);
 }
 
+/// Стоит ли продолжать. Настоящую причину просившему назовёт ядро: оно и велело перестать.
+pub(super) fn go_on(stop: &AtomicBool) -> Result<(), Refusal> {
+    if stop.load(Ordering::Acquire) {
+        return Err(closing());
+    }
+    Ok(())
+}
+
 struct Errand<Order> {
     order: Order,
     kit: Kit,
+    stop: Arc<AtomicBool>,
     answer: SyncSender<Result<Supply, Refusal>>,
 }
 
-enum Desk<Order> {
-    /// Ещё не просили, или мастер упал: следующая просьба наймёт нового.
-    Empty,
-    Working {
-        errands: Sender<Errand<Order>>,
-        thread: JoinHandle<()>,
-    },
-    Closed,
+/// Чего ждут и что делают.
+struct Desk<Order> {
+    waiting: VecDeque<Errand<Order>>,
+    /// Флаг того, что делают сейчас.
+    making: Option<Arc<AtomicBool>>,
+    thread: Option<JoinHandle<()>>,
+    is_closed: bool,
+}
+
+struct Shared<Order> {
+    desk: Mutex<Desk<Order>>,
+    moved: Condvar,
+}
+
+impl<Order> Shared<Order> {
+    fn desk(&self) -> MutexGuard<'_, Desk<Order>> {
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub(super) struct Studio<C: Craft> {
     name: &'static str,
-    rest_after: Duration,
+    terms: Terms,
     hire: fn() -> C,
-    desk: Mutex<Desk<C::Order>>,
-    is_closing: Arc<AtomicBool>,
+    shared: Arc<Shared<C::Order>>,
+}
+
+/// Сколько просьб ждут своей очереди и когда мастеру пора отдохнуть.
+#[derive(Clone, Copy)]
+pub(super) struct Terms {
+    pub waiting: NonZeroUsize,
+    pub rest_after: Duration,
 }
 
 impl<C: Craft> Studio<C> {
-    pub fn new(name: &'static str, rest_after: Duration, hire: fn() -> C) -> Self {
+    pub fn new(name: &'static str, terms: Terms, hire: fn() -> C) -> Self {
         Self {
             name,
-            rest_after,
+            terms,
             hire,
-            desk: Mutex::new(Desk::Empty),
-            is_closing: Arc::default(),
+            shared: Arc::new(Shared {
+                desk: Mutex::new(Desk {
+                    waiting: VecDeque::new(),
+                    making: None,
+                    thread: None,
+                    is_closed: false,
+                }),
+                moved: Condvar::new(),
+            }),
         }
     }
 
     /// Ждёт, пока сделают. Зовут из потока клиента.
-    pub fn make(&self, order: C::Order, kit: Kit) -> Result<Supply, Refusal> {
+    pub fn make(
+        &self,
+        order: C::Order,
+        kit: Kit,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<Supply, Refusal> {
         let (answer, made) = sync_channel(1);
-        let errand = Errand { order, kit, answer };
-        // Мастер мог упасть на прошлой просьбе: тогда поручение возвращается, и его получит новый.
-        if let Err(errand) = self.errands()?.send(errand).map_err(|lost| lost.0) {
-            self.forget_the_fallen();
-            self.errands()?.send(errand).map_err(|_| fell())?;
-        }
-        made.recv().unwrap_or_else(|_| {
-            self.forget_the_fallen();
-            Err(fell())
-        })
-    }
-
-    fn desk(&self) -> MutexGuard<'_, Desk<C::Order>> {
-        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn errands(&self) -> Result<Sender<Errand<C::Order>>, Refusal> {
-        let mut desk = self.desk();
-        match &*desk {
-            Desk::Working { errands, .. } => return Ok(errands.clone()),
-            Desk::Closed => return Err(Refusal::new(RefusalCode::Unavailable)),
-            Desk::Empty => {}
-        }
-        let (errands, asked) = channel();
-        let (hire, rest_after) = (self.hire, self.rest_after);
-        let is_closing = Arc::clone(&self.is_closing);
-        let thread = std::thread::Builder::new()
-            .name(self.name.to_owned())
-            .spawn(move || work(&mut hire(), &asked, rest_after, &is_closing))
-            .map_err(|error| {
-                let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
-                refusal.with("why", error.to_string())
-            })?;
-        *desk = Desk::Working {
-            errands: errands.clone(),
-            thread,
-        };
-        Ok(errands)
-    }
-
-    /// Освобождает место упавшего. Живого не трогает: его уже мог нанять другой клиент.
-    fn forget_the_fallen(&self) {
-        let mut desk = self.desk();
-        if let Desk::Working { thread, .. } = &*desk
-            && thread.is_finished()
         {
-            *desk = Desk::Empty;
+            let mut desk = self.shared.desk();
+            if desk.is_closed {
+                return Err(closing());
+            }
+            if desk.waiting.len() >= self.terms.waiting.get() {
+                return Err(Refusal::new(RefusalCode::Busy)
+                    .because(reasons::ENGINE_BUSY)
+                    .with("most", self.terms.waiting.get()));
+            }
+            if desk.thread.as_ref().is_none_or(JoinHandle::is_finished) {
+                desk.thread = Some(self.start()?);
+            }
+            desk.waiting.push_back(Errand {
+                order,
+                kit,
+                stop: Arc::clone(stop),
+                answer,
+            });
         }
+        self.shared.moved.notify_all();
+        // Поток, который пропал, ответа не оставил.
+        made.recv().unwrap_or_else(|_| Err(fell()))
     }
 
+    fn start(&self) -> Result<JoinHandle<()>, Refusal> {
+        let (hire, rest_after) = (self.hire, self.terms.rest_after);
+        let shared = Arc::clone(&self.shared);
+        std::thread::Builder::new()
+            .name(self.name.to_owned())
+            .spawn(move || work(hire, &shared, rest_after))
+            .map_err(|error| {
+                eprintln!("{}: поток не завёлся: {error}", self.name);
+                fell()
+            })
+    }
+
+    /// Больше ничего не делать. Ждущим отказ сразу, начатому — просьба перестать; дожидаются только его.
     pub fn close(&self) {
-        self.is_closing.store(true, Ordering::Relaxed);
-        let former = std::mem::replace(&mut *self.desk(), Desk::Closed);
-        if let Desk::Working { errands, thread } = former {
-            drop(errands);
-            if thread.join().is_err() {
-                eprintln!("{}: поток упал", self.name);
+        let (left, thread) = {
+            let mut desk = self.shared.desk();
+            desk.is_closed = true;
+            if let Some(making) = &desk.making {
+                making.store(true, Ordering::Release);
             }
+            (std::mem::take(&mut desk.waiting), desk.thread.take())
+        };
+        self.shared.moved.notify_all();
+        for errand in left {
+            // Просивший мог уйти сам.
+            let _ = errand.answer.send(Err(closing()));
+        }
+        if let Some(thread) = thread
+            && thread.join().is_err()
+        {
+            eprintln!("{}: поток упал", self.name);
         }
     }
 }
@@ -135,32 +171,92 @@ impl<C: Craft> Drop for Studio<C> {
     }
 }
 
-fn work<C: Craft>(
-    craft: &mut C,
-    asked: &Receiver<Errand<C::Order>>,
-    rest_after: Duration,
-    cancel: &AtomicBool,
-) {
+/// Поток уходит — ждать его больше некому: сам он или упал, просьбы без ответа не остаются.
+struct Leaves<'a, Order>(&'a Shared<Order>);
+
+impl<Order> Drop for Leaves<'_, Order> {
+    fn drop(&mut self) {
+        let left = {
+            let mut desk = self.0.desk();
+            desk.making = None;
+            std::mem::take(&mut desk.waiting)
+        };
+        drop(left);
+    }
+}
+
+fn work<C: Craft>(hire: fn() -> C, shared: &Shared<C::Order>, rest_after: Duration) {
+    let _leaves = Leaves(shared);
+    let mut craft = hire();
     let mut is_resting = true;
     loop {
-        let errand = if is_resting {
-            asked.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            asked.recv_timeout(rest_after)
-        };
-        match errand {
-            Ok(Errand { order, kit, answer }) => {
-                is_resting = false;
-                // Просивший мог уйти: тогда сделанное тут же освобождается.
-                let _ = answer.send(craft.make(order, kit, cancel));
-            }
-            Err(RecvTimeoutError::Timeout) => {
+        let errand = match next_errand(shared, (!is_resting).then_some(rest_after)) {
+            Next::Make(errand) => errand,
+            Next::Rest => {
                 craft.rest();
                 is_resting = true;
+                continue;
             }
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
+            Next::Leave => return,
+        };
+        is_resting = false;
+        let Errand {
+            order,
+            kit,
+            stop,
+            answer,
+        } = *errand;
+        let made = catch_unwind(AssertUnwindSafe(|| {
+            // Пока просьба ждала, её могли и отменить.
+            go_on(&stop)?;
+            craft.make(order, kit, &stop)
+        }));
+        shared.desk().making = None;
+        let made = made.unwrap_or_else(|_| {
+            // Что осталось внутри упавшего, неизвестно: дальше работает новый.
+            craft = hire();
+            Err(fell())
+        });
+        // Просивший мог уйти: тогда сделанное тут же освобождается.
+        let _ = answer.send(made);
     }
+}
+
+/// Что мастеру делать дальше.
+enum Next<Order> {
+    Make(Box<Errand<Order>>),
+    /// За это время ничего не попросили.
+    Rest,
+    /// Студию закрыли.
+    Leave,
+}
+
+/// Ждёт просьбы. `at_most` — сколько ждать, прежде чем отдохнуть; уже отдыхающий ждёт сколько угодно.
+fn next_errand<Order>(shared: &Shared<Order>, at_most: Option<Duration>) -> Next<Order> {
+    let is_idle = |desk: &mut Desk<Order>| desk.waiting.is_empty() && !desk.is_closed;
+    let desk = shared.desk();
+    let mut desk = match at_most {
+        Some(at_most) => {
+            let waited = shared.moved.wait_timeout_while(desk, at_most, is_idle);
+            waited.unwrap_or_else(PoisonError::into_inner).0
+        }
+        None => {
+            let waited = shared.moved.wait_while(desk, is_idle);
+            waited.unwrap_or_else(PoisonError::into_inner)
+        }
+    };
+    if desk.is_closed {
+        return Next::Leave;
+    }
+    let Some(errand) = desk.waiting.pop_front() else {
+        return Next::Rest;
+    };
+    desk.making = Some(Arc::clone(&errand.stop));
+    Next::Make(Box::new(errand))
+}
+
+fn closing() -> Refusal {
+    Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_CLOSING)
 }
 
 fn fell() -> Refusal {
@@ -174,7 +270,38 @@ mod tests {
     use super::*;
     use crate::shelves::Shelves;
     use media_engine::films::FilmStyle;
-    use std::sync::atomic::AtomicUsize;
+    use std::{sync::atomic::AtomicUsize, time::Instant};
+
+    /// Дольше этого не ждут: проверка обязана упасть, а не зависнуть.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    fn kit() -> Kit {
+        Kit {
+            gpu: media_engine::test_support::gpu(),
+            shelves: Shelves::within("/nonexistent"),
+            prepared: FilmStyle::default(),
+        }
+    }
+
+    fn terms(waiting: usize) -> Terms {
+        Terms {
+            waiting: NonZeroUsize::new(waiting).unwrap(),
+            rest_after: Duration::from_millis(5),
+        }
+    }
+
+    fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+        let until = Instant::now() + PATIENCE;
+        while !ready() {
+            assert!(Instant::now() < until, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn reason(made: Result<Supply, Refusal>) -> (RefusalCode, Option<String>) {
+        let refusal = made.map(drop).unwrap_err();
+        (refusal.code, refusal.reason.map(String::from))
+    }
 
     /// Сколько мастеров наняли, сколько раз они отдохнули и сколько ушло.
     static HIRED: AtomicUsize = AtomicUsize::new(0);
@@ -205,39 +332,27 @@ mod tests {
     /// Мастер падает один раз, а просьбы после этого исполняет новый. Без дела он отдыхает, закрытый — не нанимается.
     #[test]
     fn a_fallen_craftsman_is_replaced_and_a_closed_studio_hires_nobody() {
-        let kit = Kit {
-            gpu: media_engine::test_support::gpu(),
-            shelves: Shelves::within("/nonexistent"),
-            prepared: FilmStyle::default(),
-        };
+        let kit = kit();
         let hire = || {
             HIRED.fetch_add(1, Ordering::SeqCst);
             Clumsy
         };
-        let studio = Studio::new("test-studio", Duration::from_millis(5), hire);
+        let studio = Studio::new("test-studio", terms(4), hire);
         assert_eq!(
             HIRED.load(Ordering::SeqCst),
             0,
             "без просьб никого не нанимают"
         );
-        let ask = |order| {
-            let refusal = studio.make(order, kit.clone()).map(drop).unwrap_err();
-            (refusal.code, refusal.reason.map(String::from))
-        };
+        let ask = |order| reason(studio.make(order, kit.clone(), &Arc::default()));
         let answered = (RefusalCode::NotFound, None);
         assert_eq!(ask("one"), answered);
         let fell = Some(reasons::ENGINE_FAILED.to_owned());
         assert_eq!(ask("break"), (RefusalCode::Failed, fell));
-        // Поток падает не мгновенно: просьба, пришедшая в этот миг, узнаёт то же, а следующая — уже нет.
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while ask("two") != answered {
-            assert!(std::time::Instant::now() < until, "нового так и не наняли");
-        }
+        assert_eq!(ask("two"), answered);
         assert_eq!(HIRED.load(Ordering::SeqCst), 2);
-        while RESTED.load(Ordering::SeqCst) == 0 {
-            assert!(std::time::Instant::now() < until, "мастер не отдыхает");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        wait_until("мастер отдыхает", || {
+            RESTED.load(Ordering::SeqCst) > 0
+        });
         assert_eq!(ask("three"), answered, "после отдыха работает прежний");
         studio.close();
         assert_eq!(
@@ -245,7 +360,113 @@ mod tests {
             2,
             "закрытая студия дождалась ухода"
         );
-        assert_eq!(ask("late").0, RefusalCode::Unavailable);
+        let closing = (
+            RefusalCode::Unavailable,
+            Some(reasons::ENGINE_CLOSING.to_owned()),
+        );
+        assert_eq!(ask("late"), closing);
         assert_eq!(HIRED.load(Ordering::SeqCst), 2);
+    }
+
+    /// Мастер, который делает, пока ему не велят перестать. Считает, что начал, у каждой проверки своё.
+    struct Patient;
+
+    impl Craft for Patient {
+        type Order = &'static AtomicUsize;
+
+        fn make(
+            &mut self,
+            begun: &'static AtomicUsize,
+            _: Kit,
+            stop: &AtomicBool,
+        ) -> Result<Supply, Refusal> {
+            begun.fetch_add(1, Ordering::SeqCst);
+            let until = Instant::now() + PATIENCE;
+            loop {
+                go_on(stop)?;
+                assert!(Instant::now() < until, "перестать так и не велели");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        fn rest(&mut self) {}
+    }
+
+    fn waiting(studio: &Studio<Patient>) -> usize {
+        studio.shared.desk().waiting.len()
+    }
+
+    /// Один кадр рисуют, другие ждут, а окно закрывают. Ждущим отказано, следующий не начат, начатый прерван.
+    #[test]
+    fn closing_waits_for_nothing_that_has_not_begun() {
+        static BEGUN: AtomicUsize = AtomicUsize::new(0);
+        let kit = kit();
+        let studio = Studio::new("test-closing", terms(8), || Patient);
+        std::thread::scope(|scope| {
+            let ask = || reason(studio.make(&BEGUN, kit.clone(), &Arc::default()));
+            let asked: Vec<_> = (0..4).map(|_| scope.spawn(ask)).collect();
+            wait_until("одного начали, трое ждут", || {
+                BEGUN.load(Ordering::SeqCst) == 1 && waiting(&studio) == 3
+            });
+            studio.close();
+            for asked in asked {
+                let closing = Some(reasons::ENGINE_CLOSING.to_owned());
+                assert_eq!(asked.join().unwrap(), (RefusalCode::Unavailable, closing));
+            }
+        });
+        assert_eq!(BEGUN.load(Ordering::SeqCst), 1, "начали следующий");
+    }
+
+    /// Ждать может немного: лишнему сразу говорят «занято», и повторить он может позже.
+    #[test]
+    fn the_queue_is_short_and_says_so() {
+        static BEGUN: AtomicUsize = AtomicUsize::new(0);
+        let kit = kit();
+        let studio = Studio::new("test-queue", terms(1), || Patient);
+        std::thread::scope(|scope| {
+            let ask = || reason(studio.make(&BEGUN, kit.clone(), &Arc::default()));
+            let first = scope.spawn(ask);
+            wait_until("первого начали", || {
+                BEGUN.load(Ordering::SeqCst) == 1
+            });
+            let second = scope.spawn(ask);
+            wait_until("второй ждёт", || waiting(&studio) == 1);
+            let busy = Some(reasons::ENGINE_BUSY.to_owned());
+            assert_eq!(ask(), (RefusalCode::Busy, busy));
+            studio.close();
+            drop((first.join().unwrap(), second.join().unwrap()));
+        });
+    }
+
+    /// Клиент ушёл: то, что он просил, прерывают, а то, до чего очередь не дошла, не начинают. Следующий своё получает.
+    #[test]
+    fn what_nobody_waits_for_is_not_made() {
+        static GONE: AtomicUsize = AtomicUsize::new(0);
+        static OTHER: AtomicUsize = AtomicUsize::new(0);
+        let kit = kit();
+        let studio = Studio::new("test-leaving", terms(8), || Patient);
+        let (gone, other) = (Arc::<AtomicBool>::default(), Arc::<AtomicBool>::default());
+        std::thread::scope(|scope| {
+            let ask = |begun, stop| {
+                let (studio, kit) = (&studio, kit.clone());
+                scope.spawn(move || reason(studio.make(begun, kit, stop)))
+            };
+            let first = ask(&GONE, &gone);
+            wait_until("первого начали", || {
+                GONE.load(Ordering::SeqCst) == 1
+            });
+            let second = ask(&GONE, &gone);
+            wait_until("второй ждёт", || waiting(&studio) == 1);
+            let last = ask(&OTHER, &other);
+            wait_until("ждут двое", || waiting(&studio) == 2);
+            gone.store(true, Ordering::SeqCst);
+            wait_until("дошли до чужого", || {
+                OTHER.load(Ordering::SeqCst) == 1
+            });
+            drop((first.join().unwrap(), second.join().unwrap()));
+            assert_eq!(GONE.load(Ordering::SeqCst), 1, "ушедшему делали дальше");
+            other.store(true, Ordering::SeqCst);
+            drop(last.join().unwrap());
+        });
     }
 }

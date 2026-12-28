@@ -1,5 +1,5 @@
 //! Монтаж одной версии для кадров и звука: собран как для файла и помнится до следующей.
-use super::{input, workshop::Kit};
+use super::{input, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
     model::{knowledge::KnowledgeRevision, project::Place, time::TimeRange},
@@ -80,8 +80,9 @@ impl Montages {
         &mut self,
         need: Need,
         kit: &Kit,
-        cancel: &AtomicBool,
+        stop: &AtomicBool,
     ) -> Result<Arc<WholeMontage>, Refusal> {
+        go_on(stop)?;
         let key = Key {
             project: need.frozen.project,
             variant: need.frozen.variant,
@@ -117,7 +118,7 @@ impl Montages {
             solids: &solids,
             purpose: need.purpose,
             show: need.show,
-            cancel,
+            cancel: stop,
         });
         let montage = Arc::new(montage.map_err(|error| not_assembled(&error))?);
         self.last = Some((key, Arc::clone(&montage)));
@@ -139,8 +140,10 @@ impl Montages {
 
 fn own_physics(kit: &Kit) -> Result<SolidsWorks, Refusal> {
     SolidsWorks::new(kit.gpu.clone(), Arc::new(|| {})).map_err(|error| {
+        // Слова драйвера — владельцу, а клиенту вид беды.
+        eprintln!("Физика для клиентов не завелась: {error}");
         let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
-        refusal.with("why", error.to_string())
+        refusal.with("why", "physics")
     })
 }
 

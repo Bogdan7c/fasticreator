@@ -2,7 +2,9 @@
 mod diagnostics;
 mod exports;
 mod frames;
+mod prices;
 mod sounds;
+mod waiting;
 
 use super::*;
 use crate::{
@@ -16,7 +18,7 @@ use crate::{
         time::{Time, TimeRange},
     },
     ports::{
-        diagnostics::Diagnostics,
+        diagnostics::{Diagnostics, TellingLimits},
         exports::{ExportActions, ExportWorker, Finished},
     },
     test_support::{DirectEdits, TempDir},
@@ -83,6 +85,15 @@ fn serving() -> ServingLimits {
         picture_side: NonZeroU32::new(320).unwrap(),
         sound: Duration::from_secs(5),
         rest_after: Duration::from_secs(30),
+        waiting: NonZeroUsize::new(16).unwrap(),
+    }
+}
+
+fn telling() -> TellingLimits {
+    TellingLimits {
+        rows: NonZeroUsize::new(100).unwrap(),
+        most_rows: NonZeroUsize::new(1_000).unwrap(),
+        seconds: NonZeroU32::new(10).unwrap(),
     }
 }
 
@@ -96,21 +107,28 @@ impl Bench {
             shelves,
             prepared: FilmStyle::default(),
         };
-        Self::with(project, Some(kit), folder)
+        Self::with(project, Some(kit), folder, settings())
+    }
+
+    /// Стол, где на всё, что отдано одному клиенту, отведено столько памяти, а карты нет: до неё дело дойти не должно.
+    fn tight(project: Project, bytes: u64) -> Self {
+        let mut settings = settings();
+        settings.hub.leases.bytes_per_client = bytes;
+        Self::with(project, None, TempDir::new("ports"), settings)
     }
 
     /// Стол, на котором видеокарты нет.
     fn without_card(project: Project) -> Self {
-        Self::with(project, None, TempDir::new("ports"))
+        Self::with(project, None, TempDir::new("ports"), settings())
     }
 
-    fn with(project: Project, kit: Option<Kit>, folder: TempDir) -> Self {
+    fn with(project: Project, kit: Option<Kit>, folder: TempDir, settings: Settings) -> Self {
         let shop: Arc<dyn Workshop> = Arc::new(TestShop { kit });
         let runner = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(runner.clone()));
+        let desk = ExportDesk::new(Box::new(runner.clone()), 100);
         let resources = Arc::new(MediaResources::new(Arc::clone(&shop), serving()));
         let exports = Arc::new(ExportActions::new(Arc::clone(&shop), desk.clone()));
-        let diagnostics = Arc::new(Diagnostics::new(shop));
+        let diagnostics = Arc::new(Diagnostics::new(shop, telling()));
         let ports = Ports {
             clock: Arc::new(SystemClock::started_now()),
             files: Arc::new(DiskFiles),
@@ -124,9 +142,8 @@ impl Bench {
             origin: DocumentOrigin::New,
         };
         let name = SessionId::new("run-1").unwrap();
-        let host = Host::open_session(name, opened, settings(), ports).unwrap();
+        let host = Host::open_session(name, opened, settings, ports).unwrap();
         exports.serve(&host);
-        diagnostics.serve(&host);
         let worker = ExportWorker::start(&host, desk.clone(), Finished::StaysListed).unwrap();
         Self {
             host,
@@ -320,6 +337,20 @@ fn film_of(path: &Path, streams: MediaStreams, length: f64) -> Project {
     project
 }
 
+/// Прибавляет клип файла, которого нет на месте.
+fn with_a_lost_file(mut project: Project, stream: MediaKind) -> Project {
+    let streams = MediaStreams::only(stream);
+    let lost = MediaSourceSpec::new("lost", streams, seconds(2.0)).with_path("/nonexistent/lost");
+    let lost = project.add_source(lost).unwrap();
+    let range = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
+    let clip = ClipSpec::media("lost", lost, range, Time::ZERO, Speed::NORMAL);
+    let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    project
+        .insert_media(clip.with_stream(stream), place)
+        .unwrap();
+    project
+}
+
 /// Сколько видно прямоугольника в каждой трети [`drawn_film`], в процентах.
 const SHARES: [f32; 3] = [100.0, 50.0, 20.0];
 
@@ -384,6 +415,7 @@ fn settings() -> Settings {
             leases: LeaseLimits {
                 per_client: 4,
                 bytes_per_client: 64 << 20,
+                bytes_in_all: u64::MAX,
                 longest: PATIENCE,
             },
         },

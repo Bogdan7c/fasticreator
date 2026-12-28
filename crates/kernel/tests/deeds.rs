@@ -103,8 +103,8 @@ fn a_frame_of_the_former_project_is_not_lent() {
     let (desk, cut) = desk_with_cuts(film(), settings(), |own| Ports { resources, ..own });
     let ann = desk.editor("ann");
     let host = desk.host.clone();
-    // Кадр уже нарисован, осталось его отдать.
-    cut.before_entry(3, move || {
+    // Права сверили, место заняли, кадр нарисовали: осталось его отдать.
+    cut.before_entry(4, move || {
         host.open(opened(film())).unwrap();
     });
     let answer = ann.ask(frame(16, Duration::from_secs(5)));
@@ -135,12 +135,15 @@ impl Drop for Talkative {
 struct Lends;
 
 impl Resources for Lends {
-    fn supply(&self, Wanted { input, .. }: &Wanted<'_>) -> Result<Supply, Refusal> {
+    fn prepare<'a>(&'a self, Wanted { input, .. }: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
         let bytes = input["bytes"].as_u64().unwrap();
-        Ok(Supply {
-            offer: picture(bytes, Duration::from_secs(5)),
-            resource: Arc::new(Talkative),
-        })
+        let told = input["told"].as_u64().unwrap_or(bytes);
+        Ok(Prepared::new(told, move |_| {
+            Ok(Supply {
+                offer: picture(bytes, Duration::from_secs(5)),
+                resource: Arc::new(Talkative),
+            })
+        }))
     }
 }
 
@@ -156,11 +159,13 @@ impl Drop for Fragile {
 struct LendsFragile;
 
 impl Resources for LendsFragile {
-    fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
-        Ok(Supply {
-            offer: picture(16, Duration::from_secs(5)),
-            resource: Arc::new(Fragile),
-        })
+    fn prepare<'a>(&'a self, _: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
+        Ok(Prepared::new(16, |_| {
+            Ok(Supply {
+                offer: picture(16, Duration::from_secs(5)),
+                resource: Arc::new(Fragile),
+            })
+        }))
     }
 }
 
@@ -199,7 +204,20 @@ fn what_was_lent_is_freed_outside_the_lock() {
     };
     let too_large = ann.ask(frame(1 << 40, Duration::from_secs(5)));
     assert!(matches!(too_large, ServerMessage::Refused { .. }));
-    returned(1, "отказали");
+    returned(0, "места нет, и делать не начали");
+    let larger_than_told = ann.ask(Request::Acquire {
+        resource: "frame".to_owned(),
+        input: json!({ "bytes": 17, "told": 16 }),
+        place: Place::root(common::desk::MAIN),
+    });
+    let ServerMessage::Refused { refusal, .. } = larger_than_told else {
+        panic!("отдали больше обещанного: {larger_than_told:?}");
+    };
+    assert_eq!(
+        refusal.reason.as_deref(),
+        Some(reasons::LEASE_LARGER_THAN_TOLD)
+    );
+    returned(1, "сделали больше обещанного");
     let resource = take();
     ann.ask(Request::Release { resource });
     returned(1, "вернул сам");

@@ -1,5 +1,10 @@
 //! Кадр: тот же, что ляжет в файл, той версии, о которой просили, и с названными недостатками.
 use super::*;
+use crate::model::{
+    ear::{Ear, EarSource},
+    motion::{Cycle, CycleKind, MotionKind, Subject},
+    project::MotionEdit,
+};
 use crate::{
     ports::frames::SharedFrame,
     whole_montage::{Assembly, Show, WholeMontage},
@@ -10,7 +15,7 @@ use media_engine::{
     timeline::PixelSize,
 };
 
-const TO_SEE: [Right; 3] = [Right::ReadProject, Right::ReadFrames, Right::EditDirectly];
+pub(super) const TO_SEE: [Right; 3] = [Right::ReadProject, Right::ReadFrames, Right::EditDirectly];
 
 /// Яркость середины картинки.
 fn gray(lease: &Lease, pixels: &[u8]) -> f64 {
@@ -195,6 +200,50 @@ fn a_frame_that_lacks_something_says_what() {
     assert_eq!(refused.code, RefusalCode::NotReady);
     assert_eq!(reason(&refused), reasons::RESOURCE_LACKING);
     assert_eq!(refused.details["lacking"], json!(["source"]));
+}
+
+/// Картинке нет дела до потерянной музыки, пока под неё ничего не движется.
+#[test]
+fn a_lost_sound_spoils_only_the_picture_that_follows_it() {
+    let input = json!({ "at": "1s", "if_lacking": "refuse" });
+    let silent = with_a_lost_file(drawn_film(), MediaKind::Audio);
+    let bench = Bench::new(silent.clone());
+    let program = bench.program("watcher", &TO_SEE);
+    let lease = program.lease("project.frame", input.clone()).unwrap();
+    assert!(!lease.is_draft);
+    assert_eq!(lease.lacking, Vec::<String>::new());
+
+    let mut moving = silent;
+    let ear = Ear::new(EarSource::Everything, (20.0, 150.0));
+    let pulse = Cycle::new(CycleKind::Pulse, Subject::Drawing).heard_by(ear);
+    let clip = moving.tracks().iter().flat_map(|track| track.clips());
+    let clip = clip
+        .clone()
+        .find(|clip| clip.shape().is_some())
+        .unwrap()
+        .id();
+    let edit = MotionEdit::Replace(vec![MotionKind::Cycle(pulse)]);
+    moving.edit_clip_motion(clip, edit).unwrap();
+    let bench = Bench::new(moving);
+    let program = bench.program("watcher", &TO_SEE);
+    let refused = program.lease("project.frame", input).unwrap_err();
+    assert_eq!(refused.details["lacking"], json!(["source"]));
+}
+
+/// Файл на месте, а прочитать его нельзя. Который из клипов не нарисовался, отпечаток не скажет, поэтому его и нет: по нему
+/// такой кадр не примут за целый и не оставят насовсем.
+#[test]
+fn a_frame_that_was_not_drawn_whole_has_no_print() {
+    let folder = TempDir::new("ports-broken");
+    let broken = folder.file("broken.mp4");
+    std::fs::write(&broken, "это не видео").unwrap();
+    let film = film_of(&broken, MediaStreams::only(MediaKind::Video), 2.0);
+    let bench = Bench::new(film);
+    let program = bench.program("watcher", &TO_SEE);
+    let at = json!({ "at": "1s" });
+    let lease = program.lease("project.frame", at).unwrap();
+    assert_eq!(lease.lacking, ["source"]);
+    assert_eq!(lease.inputs, "");
 }
 
 #[test]

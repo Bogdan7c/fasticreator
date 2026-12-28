@@ -273,7 +273,7 @@ impl Resources for Listens {
         Right::ReadFrames
     }
 
-    fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
+    fn prepare<'a>(&'a self, _: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
         self.note();
         Err(Refusal::new(RefusalCode::Unavailable))
     }

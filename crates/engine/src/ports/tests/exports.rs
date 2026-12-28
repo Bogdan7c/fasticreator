@@ -1,25 +1,25 @@
 //! Экспорт работой ядра: закреплённая версия, ход, отмена, итог и общая с окном очередь.
 use super::*;
 use crate::export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent};
-use media_engine::reshape::SpareSpace;
+use media_engine::{error::EngineError, export::IfTaken, reshape::SpareSpace};
 
-const TO_EXPORT: [Right; 4] = [
+pub(super) const TO_EXPORT: [Right; 4] = [
     Right::ReadProject,
     Right::EditDirectly,
     Right::Export,
     Right::WriteFiles,
 ];
 
-fn target(bench: &Bench, name: &str) -> String {
+pub(super) fn target(bench: &Bench, name: &str) -> String {
     bench.folder.path().join(name).to_str().unwrap().to_owned()
 }
 
-fn job_of(output: &Value) -> u64 {
+pub(super) fn job_of(output: &Value) -> u64 {
     output["job"].as_u64().unwrap()
 }
 
 /// Ждёт, пока помощнику дадут задание.
-fn wait_for_start(bench: &Bench, count: usize) {
+pub(super) fn wait_for_start(bench: &Bench, count: usize) {
     let deadline = Instant::now() + PATIENCE;
     while bench.runner.script().started.len() < count {
         assert!(Instant::now() < deadline, "экспорт не начался");
@@ -28,8 +28,9 @@ fn wait_for_start(bench: &Bench, count: usize) {
 }
 
 /// Тот же запрос, что соберёт окно экспорта, если в нём ничего не менять.
-fn as_from_the_window(project: &Project, output: &str) -> ExportRequest {
+pub(super) fn as_from_the_window(project: &Project, output: &str) -> ExportRequest {
     ExportRequest {
+        publishing: Default::default(),
         output: output.into(),
         range: TimeRange::new(Time::ZERO, project.content_duration()).unwrap(),
         frame_size: project.settings().material_frame(),
@@ -58,8 +59,13 @@ fn a_program_exports_one_revision_and_follows_it_to_the_end() {
     {
         let script = bench.runner.script();
         assert_eq!(script.started[0].project(), &project);
-        let expected = as_from_the_window(&project, &path);
-        assert_eq!(script.started[0].request(), &expected);
+        // Чужое программа заменять не просила, и папка у неё закреплена; в остальном это та же просьба, что у окна.
+        let ordered = script.started[0].clone();
+        let publishing = ordered.request().publishing;
+        assert_eq!(publishing.if_taken, IfTaken::Refuse);
+        assert!(publishing.folder.is_some());
+        let ordered = ordered.ordered_from_the_window(Path::new(&path));
+        assert_eq!(ordered.request(), &as_from_the_window(&project, &path));
     }
     let input = Some(JobInput {
         variant: VariantId(1),
@@ -205,14 +211,33 @@ fn a_failed_export_says_why() {
     let input = json!({ "path": target(&bench, "film.mp4") });
     let job = job_of(&program.act("one", "export.video", input).unwrap());
     wait_for_start(&bench, 1);
-    let why = "The video encoder failed: no memory".to_owned();
-    bench.runner.send(RunEvent::Failed(why.clone().into()));
-    let failed = program.wait_for_job(job, JobState::is_over);
-    let JobState::Failed { refusal } = failed.state else {
-        panic!("ждали срыва: {failed:?}");
-    };
+    let why = "Missing files: /home/anna/secret.mov".to_owned();
+    bench.runner.send(RunEvent::Failed(why.into()));
+    // Слова помощника — владельцу: в них пути и имена, а заказчику хватает причины.
+    let refusal = refusal_of(&program, job);
     assert_eq!(reason(&refusal), reasons::EXPORT_FAILED);
-    assert_eq!(refusal.details["why"], why);
+    assert_eq!(refusal.details, Default::default());
+
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("two", "export.video", input).unwrap());
+    wait_for_start(&bench, 2);
+    let decode = EngineError::Decode {
+        path: "/home/anna/secret.mov".into(),
+        reason: "no such codec".to_owned(),
+    };
+    bench.runner.send(RunEvent::Failed((&decode).into()));
+    let refusal = refusal_of(&program, job);
+    assert_eq!(refusal.details["why"], "cannot_decode");
+    assert!(!format!("{refusal:?}").contains("secret"));
+}
+
+/// Чем сорвалась работа.
+pub(super) fn refusal_of(program: &Program, job: u64) -> Refusal {
+    let failed = program.wait_for_job(job, JobState::is_over);
+    match failed.state {
+        JobState::Failed { refusal } => refusal,
+        other => panic!("ждали срыва: {other:?}"),
+    }
 }
 
 #[test]

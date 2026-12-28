@@ -76,10 +76,10 @@ fn a_neighbours_export_is_the_one_the_window_would_make() {
         let [ordered, pressed] = &script.started[..] else {
             panic!("ждали двух экспортов");
         };
-        // Отличается только имя файла: монтаж, размер, кодек, качество, полки и способ писать недостающее — те же.
+        // Отличаются имя файла и то, что чужое программа заменять не вправе: монтаж, размер, кодек, качество, полки и способ писать недостающее — те же.
         assert_eq!(ordered.request().output, path);
         assert_eq!(pressed.request().output, own);
-        assert_eq!(ordered.clone().written_to(&own), *pressed);
+        assert_eq!(ordered.clone().ordered_from_the_window(&own), *pressed);
     }
     // Человек видит чужой экспорт в своём списке и узнаёт, чем он кончился.
     let queue = window.app().exports.queue();

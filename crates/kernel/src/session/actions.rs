@@ -5,7 +5,7 @@ use super::{
     host::name_inputs,
     lock::shielded,
     package::{Case, Halt},
-    ports::{Acted, Asked, LentBytes, Supply, Wanted, not_available},
+    ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
     reads::address,
     state::Inside,
 };
@@ -13,6 +13,7 @@ use crate::{
     clients::Link,
     detail::ToldRefusal,
     events::News,
+    leases::Reserved,
     operations::Kept,
     reasons, record,
     rights::{Need, Permit},
@@ -20,8 +21,8 @@ use crate::{
 };
 use operations::Access;
 use protocol::{
-    Action, Bytes, Capability, CapabilityKind, EditMode, EventBody, HistoryEffect, JobId, Lease,
-    Place, Refusal, RefusalCode, ResourceId, Value,
+    Action, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, HistoryEffect, JobId,
+    Lease, Place, Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
@@ -178,17 +179,33 @@ impl Inside {
         done
     }
 
+    /// Почему ресурса больше не ждут. `None` — ждут, и причина отказа своя.
+    fn why_unwanted(&mut self, link: Link, need: &Need, world: u64, now: Now) -> Option<Refusal> {
+        let is_open = self.hub.standing(link).map(drop);
+        let is_same = is_open.and_then(|()| self.check_world(world));
+        let verdict = is_same.and_then(|()| self.hub.explain(link, need, now));
+        match verdict {
+            Ok(verdict) => (verdict.decision == Decision::Deny).then(|| verdict.refusal(need)),
+            Err(refusal) => Some(refusal),
+        }
+    }
+
     fn lend(
         &mut self,
         link: Link,
-        (need, world): (&Need, u64),
+        (reserved, world): (Reserved, u64),
         supply: Supply,
         now: Now,
     ) -> Result<Lease, Refusal> {
         let Supply { offer, resource } = supply;
         // Кадр прежнего проекта новому не принадлежит.
-        let checked = self.check_world(world);
-        let lent = checked.and_then(|()| self.hub.lend(link, need, offer, now));
+        let lent = match self.check_world(world) {
+            Ok(()) => self.hub.lend_reserved(link, reserved, offer, now),
+            Err(refusal) => {
+                self.hub.give_up(reserved, now);
+                Err(refusal)
+            }
+        };
         match lent {
             Ok(lease) => {
                 self.lent.insert(lease.id, resource);
@@ -290,8 +307,24 @@ impl Session {
             deliveries: &deliveries,
             frozen,
         };
-        let supply = shielded(|| port.supply(&wanted))??;
-        self.within(|inside, now| inside.lend(link, (&need, world), supply, now))
+        let prepared = shielded(|| port.prepare(&wanted))??;
+        let Prepared { bytes, make } = prepared;
+        // Места нет — до рисовальщика и микшера просьба не дойдёт.
+        let reserved = self.within(|inside, now| {
+            inside.check_world(world)?;
+            inside.hub.reserve(link, &need, bytes, now)
+        })?;
+        let made = shielded(|| make(reserved.stop()));
+        match made.and_then(|made| made) {
+            Ok(supply) => {
+                self.within(|inside, now| inside.lend(link, (reserved, world), supply, now))
+            }
+            Err(refusal) => Err(self.within(|inside, now| {
+                inside.hub.give_up(reserved, now);
+                let unwanted = inside.why_unwanted(link, &need, world, now);
+                unwanted.unwrap_or(refusal)
+            })),
+        }
     }
 
     /// Сам ресурс под этой арендой: адаптер отдаёт из него байты. Спрашивают перед каждой выдачей — срок мог выйти.
@@ -308,7 +341,7 @@ impl Session {
     }
 
     /// Кусок байтов аренды с места `offset`. Под замком только проверяют срок и право и берут указатель: медленный клиент никого
-    /// не держит, а сам кусок смотрит в память аренды и живёт, пока его не дослали.
+    /// не держит. Аренда кончилась, а кусок ещё в дороге — он доедет, но всего ресурса за собой не удержит: [`Bytes::piece_of`].
     pub fn fetch(&self, link: Link, resource: ResourceId, offset: u64) -> Result<Piece, Refusal> {
         let lent = self.resource(link, resource)?;
         let most = self.within(|inside, _| inside.limits.largest_piece_bytes);

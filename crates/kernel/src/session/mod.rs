@@ -46,8 +46,8 @@ pub use files::AllowedFile;
 pub use host::{Host, Learned, MayLose, Opened, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};
 pub use ports::{
-    Acted, Actions, Asked, LentBytes, NothingHere, Ports, Reading, Readings, Resources, Supply,
-    Wanted,
+    Acted, Actions, Asked, LentBytes, NothingHere, Ports, Prepared, Reading, ReadingAsked,
+    Readings, Resources, Supply, Wanted,
 };
 pub use reads::{Frozen, View};
 pub use typed::{Frame, Once, OnceKey, Package, Refused};

@@ -43,11 +43,13 @@ impl Actions for Counter {
 struct Frames;
 
 impl Resources for Frames {
-    fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
-        Ok(Supply {
-            offer: common::picture(16, common::desk::moment(5)),
-            resource: Arc::new(vec![0_u8; 16]),
-        })
+    fn prepare<'a>(&'a self, _: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
+        Ok(Prepared::new(16, |_| {
+            Ok(Supply {
+                offer: common::picture(16, common::desk::moment(5)),
+                resource: Arc::new(vec![0_u8; 16]),
+            })
+        }))
     }
 }
 

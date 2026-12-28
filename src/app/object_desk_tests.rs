@@ -332,6 +332,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
         frame: None,
         row: None,
         output: folder.path().join("film.mp4"),
+        publishing: Default::default(),
         range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
         frame_size: document.settings().frame_size(),
         frame_rate: document.settings().frame_rate(),

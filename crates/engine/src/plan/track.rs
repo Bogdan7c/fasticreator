@@ -7,7 +7,8 @@ use crate::copies_guide::{LedGuide, copies_lead_at, particle_guide_at};
 use crate::model::clip_style::ClipStyle;
 use crate::model::copies::Copies;
 use crate::model::creative::EffectStack;
-use crate::model::ids::{ClipId, EffectId, TrackId};
+use crate::model::ear::SoundKey;
+use crate::model::ids::{ClipId, EffectId, MediaId, TrackId};
 use crate::model::keyframe::{ClipKeyframes, StyleParameter};
 use crate::model::knowledge::Knowledge;
 use crate::model::mask::{Mask, MaskLook, MaskStack};
@@ -360,6 +361,15 @@ impl PlaybackClip {
     /// Просьба убрать тряску. `None` — картинка остаётся как снята.
     pub fn steady_order(&self) -> Option<SteadyOrder> {
         self.steady
+    }
+    /// Файлы, под звук которых клип живёт: их нет — и картинка у него другая.
+    pub(crate) fn listened_files(&self) -> impl Iterator<Item = MediaId> {
+        let sounds = self.clip.listened_sounds().into_iter();
+        sounds.filter_map(|sound| match sound {
+            SoundKey::File(file) => Some(file.media()),
+            // Инструмент играет без файлов.
+            SoundKey::Played(_) => None,
+        })
     }
     /// Каким инструментом клип играет и как стоят его ручки. `None` — он не инструмент.
     pub fn performance(&self) -> Option<&Performance> {

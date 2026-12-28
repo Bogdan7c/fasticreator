@@ -9,7 +9,10 @@ use crate::{
     sound_graphs::SoundChoices,
 };
 use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Кто умеет выполнить экспорт. Настоящий исполнитель — процесс-помощник.
 pub trait ExportRunner: Send {
@@ -62,11 +65,13 @@ impl ExportSnapshot {
         &self.project
     }
 
-    /// Тот же заказ, но в другой файл: проверкам есть с чем сравнить.
+    /// Тот же заказ, каким его сделала бы кнопка в окне: в этот файл, который человек согласился заменить. Проверкам есть с
+    /// чем сравнить.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
-    pub fn written_to(mut self, output: &Path) -> Self {
+    pub fn ordered_from_the_window(mut self, output: &Path) -> Self {
         output.clone_into(&mut self.request.output);
+        self.request.publishing = Default::default();
         self
     }
 
@@ -119,12 +124,34 @@ impl ExportPhase {
     }
 }
 
+/// Одна попытка записать файл. Итог у неё один и навсегда: повтор той же задачи — уже другая попытка, и чужой судьбы он не
+/// меняет.
+#[derive(Clone)]
+pub struct Attempt(Arc<Mutex<ExportPhase>>);
+
+impl Attempt {
+    fn begin() -> Self {
+        Self(Arc::new(Mutex::new(ExportPhase::Queued)))
+    }
+
+    pub fn phase(&self) -> ExportPhase {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 pub struct ExportJob {
     id: ExportJobId,
     snapshot: ExportSnapshot,
     phase: ExportPhase,
-    /// Итог, о котором человеку ещё не сказали.
-    news: Option<ExportNews>,
+    /// Нынешняя попытка: о ней знает и тот, кто её заказал.
+    attempt: Attempt,
 }
 
 impl ExportJob {
@@ -139,6 +166,15 @@ impl ExportJob {
     pub const fn phase(&self) -> &ExportPhase {
         &self.phase
     }
+
+    fn enter(&mut self, phase: ExportPhase) {
+        self.phase.clone_from(&phase);
+        *self
+            .attempt
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = phase;
+    }
 }
 
 /// Чем закончилась задача: приложение говорит об этом пользователю.
@@ -151,18 +187,32 @@ pub enum ExportNews {
 pub struct ExportQueue {
     runner: Box<dyn ExportRunner>,
     jobs: Vec<ExportJob>,
+    /// Итоги, о которых человеку ещё не сказали.
+    news: Vec<ExportNews>,
+    /// Сколько законченных задач помнить. Каждая держит снимок своего проекта: без него её не повторить.
+    kept: usize,
     active: Option<(ExportJobId, Box<dyn ExportRun>)>,
     next_id: u64,
+    /// Сколько раз исполнители подали голос.
+    heard: u64,
 }
 
 impl ExportQueue {
-    pub fn new(runner: Box<dyn ExportRunner>) -> Self {
+    pub fn new(runner: Box<dyn ExportRunner>, kept: usize) -> Self {
         Self {
             runner,
             jobs: Vec::new(),
+            news: Vec::new(),
+            kept,
             active: None,
             next_id: 1,
+            heard: 0,
         }
+    }
+
+    /// Растёт с каждым словом исполнителя. Число стоит на месте — экспорт молчит, и живой ли он, не узнать.
+    pub const fn heard(&self) -> u64 {
+        self.heard
     }
 
     pub fn jobs(&self) -> &[ExportJob] {
@@ -188,9 +238,22 @@ impl ExportQueue {
         prepared: FilmStyle,
         shelves: &Shelves,
     ) -> Result<ExportJobId, ExportValidationError> {
+        let begun = self.submit_watched(request, project, prepared, shelves)?;
+        Ok(begun.0)
+    }
+
+    /// То же для того, кто ждёт итога: по попытке он узнает его, что бы с задачей ни делали потом.
+    pub(crate) fn submit_watched(
+        &mut self,
+        request: ExportRequest,
+        project: &Project,
+        prepared: FilmStyle,
+        shelves: &Shelves,
+    ) -> Result<(ExportJobId, Attempt), ExportValidationError> {
         self.check(&request, project)?;
         let id = ExportJobId(self.next_id);
         self.next_id += 1;
+        let attempt = Attempt::begin();
         self.jobs.push(ExportJob {
             id,
             snapshot: ExportSnapshot {
@@ -205,9 +268,17 @@ impl ExportQueue {
                 kept_physics: shelves.physics.beside_project.clone(),
             },
             phase: ExportPhase::Queued,
-            news: None,
+            attempt: attempt.clone(),
         });
-        Ok(id)
+        Ok((id, attempt))
+    }
+
+    /// Отменяет именно эту попытку. Она уже кончилась, а задачу запустили снова — новой это не касается.
+    pub fn cancel_attempt(&mut self, attempt: &Attempt) {
+        let job = self.jobs.iter().find(|job| job.attempt.is(attempt));
+        if let Some(id) = job.map(ExportJob::id) {
+            self.cancel(id);
+        }
     }
 
     /// Повторяет неудачный или отменённый экспорт с тем же снимком монтажа.
@@ -224,8 +295,9 @@ impl ExportQueue {
         request.check_destination(project)?;
         self.check_free(request)?;
         let job = &mut self.jobs[place];
-        job.phase = ExportPhase::Queued;
-        job.news = None;
+        // Прежняя попытка остаётся при своём итоге.
+        job.attempt = Attempt::begin();
+        job.enter(ExportPhase::Queued);
         Ok(())
     }
 
@@ -245,14 +317,29 @@ impl ExportQueue {
             return;
         };
         match (&job.phase, &mut self.active) {
-            (ExportPhase::Queued, _) => job.phase = ExportPhase::Cancelled,
+            (ExportPhase::Queued, _) => job.enter(ExportPhase::Cancelled),
             (ExportPhase::Running { .. }, Some((active, run))) if *active == id => {
-                job.phase = ExportPhase::Cancelling;
+                job.enter(ExportPhase::Cancelling);
                 run.cancel();
             }
             // Остановленную задачу отменять незачем.
             _ => {}
         }
+        self.forget_the_oldest();
+    }
+
+    /// Держит столько законченных, сколько велено: каждая помнит целый проект.
+    fn forget_the_oldest(&mut self) {
+        let finished = self.jobs.iter().filter(|job| !job.phase.is_unfinished());
+        let mut extra = finished.count().saturating_sub(self.kept);
+        self.jobs.retain(|job| {
+            let goes = extra > 0 && !job.phase.is_unfinished();
+            extra -= usize::from(goes);
+            !goes
+        });
+        // Рассказать об итогах некому, пока окно свёрнуто: копить их без конца тоже незачем.
+        let old = self.news.len().saturating_sub(self.kept);
+        self.news.drain(..old);
     }
 
     pub fn has_work(&self) -> bool {
@@ -262,14 +349,7 @@ impl ExportQueue {
     /// [`Self::advance`] и итоги, о которых человеку ещё не сказали.
     pub fn poll(&mut self) -> Vec<ExportNews> {
         self.advance();
-        let jobs = self.jobs.iter_mut();
-        jobs.filter_map(|job| job.news.take()).collect()
-    }
-
-    /// Чем кончилась или как идёт эта задача. `None` — её уже забыли.
-    pub fn phase(&self, id: ExportJobId) -> Option<&ExportPhase> {
-        let job = self.jobs.iter().find(|job| job.id == id);
-        job.map(ExportJob::phase)
+        std::mem::take(&mut self.news)
     }
 
     /// Забывает законченную задачу: в списке её никто не увидит.
@@ -298,7 +378,7 @@ impl ExportQueue {
             };
             match self.runner.start(&job.snapshot) {
                 Ok(run) => {
-                    job.phase = ExportPhase::Running { progress: 0.0 };
+                    job.enter(ExportPhase::Running { progress: 0.0 });
                     self.active = Some((job.id, run));
                 }
                 Err(reason) => {
@@ -310,6 +390,7 @@ impl ExportQueue {
     }
 
     fn follow(&mut self, id: ExportJobId, event: RunEvent) {
+        self.heard += 1;
         let Some(job) = self.job_mut(id) else {
             return;
         };
@@ -326,8 +407,9 @@ impl ExportQueue {
                 Some(ExportNews::Failed { file, reason }),
             ),
         };
-        job.phase = phase;
-        job.news = news;
+        job.enter(phase);
+        self.news.extend(news);
+        self.forget_the_oldest();
     }
 
     fn job_mut(&mut self, id: ExportJobId) -> Option<&mut ExportJob> {
@@ -405,7 +487,7 @@ mod tests {
 
     fn queue() -> (ExportQueue, FakeRunner) {
         let runner = FakeRunner::default();
-        (ExportQueue::new(Box::new(runner.clone())), runner)
+        (ExportQueue::new(Box::new(runner.clone()), 100), runner)
     }
 
     #[test]
@@ -541,5 +623,55 @@ mod tests {
             *queue.jobs()[1].phase(),
             ExportPhase::Running { progress: 0.0 }
         );
+    }
+    /// Законченные держат снимки проектов, поэтому их помнят не больше, чем велено. Идущего и ждущего предел не касается.
+    #[test]
+    fn finished_exports_do_not_keep_their_projects_forever() {
+        let runner = FakeRunner::default();
+        let mut queue = ExportQueue::new(Box::new(runner.clone()), 2);
+        let project = demo();
+        for number in 0..6 {
+            let request = request(&project, &format!("/tmp/{number}.mp4"));
+            let style = FilmStyle::default();
+            queue.submit(request, &project, style, &shelves()).unwrap();
+        }
+        queue.advance();
+        for _ in 0..4 {
+            runner.send(RunEvent::Finished);
+            queue.advance();
+        }
+        let left: Vec<String> = queue
+            .jobs()
+            .iter()
+            .map(|job| file_label(job.snapshot().request()))
+            .collect();
+        assert_eq!(left, ["2.mp4", "3.mp4", "4.mp4", "5.mp4"]);
+        // Непрочитанных итогов тоже не больше.
+        assert_eq!(queue.poll().len(), 2);
+    }
+
+    /// Попытка провалилась, человек запустил задачу снова. Тот, кто заказал первую, узнаёт о провале, а не о чужом успехе, и
+    /// отменить чужую не может.
+    #[test]
+    fn a_retry_does_not_change_the_fate_of_the_former_attempt() {
+        let (mut queue, runner) = queue();
+        let project = demo();
+        let request = request(&project, "/tmp/a.mp4");
+        let style = FilmStyle::default();
+        let begun = queue.submit_watched(request, &project, style, &shelves());
+        let (id, first) = begun.unwrap();
+        queue.poll();
+        runner.send(RunEvent::Failed("no memory".to_owned().into()));
+        queue.poll();
+        queue.retry(id).unwrap();
+        queue.poll();
+        let failed = ExportPhase::Failed("no memory".to_owned().into());
+        assert_eq!(first.phase(), failed);
+        queue.cancel_attempt(&first);
+        assert_eq!(runner.script().cancelled, 0, "остановили чужую попытку");
+        runner.send(RunEvent::Finished);
+        queue.poll();
+        assert_eq!(first.phase(), failed);
+        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);
     }
 }

@@ -9,9 +9,9 @@ use crate::{
     cache_folder::cache_home,
     model::project::Place,
 };
-use kernel::{Host, Reading, Readings, WeakHost, reasons};
+use kernel::{Frozen, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
-    Capability, CapabilityKind, HistoryEffect, Page, Refusal, RefusalCode, Right, Value, VariantId,
+    Capability, CapabilityKind, HistoryEffect, Page, Refusal, RefusalCode, Right, Value,
 };
 use recorder::Scope;
 use schemars::JsonSchema;
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     num::{NonZeroU32, NonZeroUsize},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 use trace::{Id, Level, Subsystem};
@@ -33,12 +33,16 @@ const MEMORY: &str = "engine.memory";
 const CACHE: &str = "engine.cache";
 const PHYSICS: &str = "engine.physics";
 
-/// Записей на странице, если клиент не сказал сколько.
-const USUAL_ROWS: usize = 100;
-/// Больше записей на одной странице не бывает: сообщение вышло бы на мегабайты, а продолжить можно с любого места.
-const MOST_ROWS: usize = 1_000;
-/// Столько последних секунд читают, если время не названо.
-const USUAL_SECONDS: u32 = 10;
+/// Сколько рассказывать за раз.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TellingLimits {
+    /// Записей на странице, если клиент не сказал сколько.
+    pub rows: NonZeroUsize,
+    /// Больше на одной странице не бывает: продолжить можно с любого места, а сообщение не бесконечно.
+    pub most_rows: NonZeroUsize,
+    /// Столько последних секунд читают, если время не названо.
+    pub seconds: NonZeroU32,
+}
 
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -95,24 +99,35 @@ struct ExplainInput {
 
 /// Чтения движка: порт, которого ядро просит о них.
 pub struct Diagnostics {
-    /// Порт живёт внутри сессии, поэтому держать её сам не может.
-    host: OnceLock<WeakHost>,
     workshop: Arc<dyn Workshop>,
+    limits: TellingLimits,
     witness: Mutex<Option<Witness>>,
 }
 
 impl Diagnostics {
-    pub fn new(workshop: Arc<dyn Workshop>) -> Self {
+    pub fn new(workshop: Arc<dyn Workshop>, limits: TellingLimits) -> Self {
         Self {
-            host: OnceLock::new(),
             workshop,
+            limits,
             witness: Mutex::default(),
         }
     }
 
-    pub fn serve(&self, host: &Host) {
-        // Второй сессии у порта не бывает.
-        let _ = self.host.set(host.weak());
+    fn rows_of(&self, page: Option<&Page>) -> NonZeroUsize {
+        let asked = page.and_then(|page| NonZeroUsize::new(page.most as usize));
+        asked.unwrap_or(self.limits.rows).min(self.limits.most_rows)
+    }
+
+    fn when(&self, seconds: Option<NonZeroU32>, incident: Option<u64>) -> Result<When, Refusal> {
+        match (seconds, incident) {
+            // Два времени сразу: которое из них имели в виду, гадать не станем.
+            (Some(_), Some(_)) => Err(malformed("incident")),
+            (_, Some(incident)) => Ok(When::Around(FragmentId(incident))),
+            (seconds, None) => {
+                let seconds = seconds.unwrap_or(self.limits.seconds).get();
+                Ok(When::Last(Duration::from_secs(seconds.into())))
+            }
+        }
     }
 
     /// О каком чёрном ящике рассказывать: он появляется позже сессии. Держать его порт не станет.
@@ -131,7 +146,7 @@ impl Diagnostics {
     fn status(&self) -> Result<Value, Refusal> {
         let status = self.witness()?.status().map_err(told)?;
         let is_recording = status.is_recording();
-        let mut told = valued(&status);
+        let mut told = valued(&status)?;
         if let Some(told) = told.as_object_mut() {
             told.insert("is_recording".to_owned(), is_recording.into());
             // Происшествия читают отдельно, а где у человека лежит журнал, чужой программе знать незачем.
@@ -154,11 +169,11 @@ impl Diagnostics {
             }
         };
         let shown = &incidents[start..];
-        let shown = &shown[..rows_of(page).get().min(shown.len())];
+        let shown = &shown[..self.rows_of(page).get().min(shown.len())];
         let is_all = start + shown.len() == incidents.len();
         let last = shown.last().filter(|_| !is_all);
         Ok(Reading {
-            items: valued(&shown),
+            items: valued(&shown)?,
             next: last.map(|own| own.id.0.to_string()),
         })
     }
@@ -171,16 +186,16 @@ impl Diagnostics {
         let mut incidents = witness.incidents().map_err(told)?.into_iter();
         let about = subject_of(&story, fired);
         Ok(json!({
-            "incident": valued(&incidents.find(|own| own.id == id)),
+            "incident": valued(&incidents.find(|own| own.id == id))?,
             "program": {
                 "version": env!("CARGO_PKG_VERSION"),
                 "os": std::env::consts::OS,
                 "processor": std::env::consts::ARCH,
             },
-            "period": valued(&story.period()),
+            "period": valued(&story.period())?,
             "records": story.entries().len(),
-            "losses": valued(&story.losses()),
-            "explanation": about.map(|about| valued(&story.explain(about))),
+            "losses": valued(&story.losses())?,
+            "explanation": about.map(|about| valued(&story.explain(about))).transpose()?,
         }))
     }
 
@@ -202,7 +217,7 @@ impl Diagnostics {
                 .ok_or_else(|| unknown_name("depth", Level::ALL.iter().map(|own| own.name())))?,
         };
         let question = JournalQuestion {
-            when: when(input.seconds, input.incident)?,
+            when: self.when(input.seconds, input.incident)?,
             scope,
             subsystems: subsystems.collect::<Result<_, _>>()?,
             names: input.names.clone(),
@@ -211,12 +226,13 @@ impl Diagnostics {
                 None => None,
                 Some(place) => Some(serde_json::from_str(place).map_err(|_| broken_page())?),
             },
-            most: rows_of(page),
+            most: self.rows_of(page),
         };
         let story = self.witness()?.story(question.when).map_err(told)?;
         let answer = story.answer(&question.query());
-        let next = answer.next.map(|place| valued(&place).to_string());
-        let mut items = valued(&answer);
+        let next = answer.next.map(|place| valued(&place)).transpose()?;
+        let next = next.map(|place| place.to_string());
+        let mut items = valued(&answer)?;
         if let Some(items) = items.as_object_mut() {
             // Продолжение у всех страниц лежит на одном месте: рядом с ними.
             items.remove("next");
@@ -226,11 +242,11 @@ impl Diagnostics {
 
     fn explain(&self, input: &ExplainInput) -> Result<Value, Refusal> {
         let about = subject(&input.about)?;
-        let when = when(input.seconds, input.incident)?;
+        let when = self.when(input.seconds, input.incident)?;
         let story = self.witness()?.story(when).map_err(told)?;
         let explanation = story.explain(about);
         let is_certain = explanation.is_certain();
-        let mut told = valued(&explanation);
+        let mut told = valued(&explanation)?;
         if let Some(told) = told.as_object_mut() {
             told.insert("is_certain".to_owned(), is_certain.into());
         }
@@ -256,11 +272,9 @@ impl Diagnostics {
         }))
     }
 
-    /// Докуда посчитана физика главного монтажа. Знает это программа, которая его показывает.
-    fn physics(&self) -> Result<Value, Refusal> {
-        let host = self.host.get().and_then(WeakHost::upgrade);
-        let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
-        let frozen = host.frozen(VariantId(1))?;
+    /// Докуда посчитана физика главного монтажа. Знает это программа, которая его показывает. `frozen` — тот же снимок, по
+    /// которому ядро проверило права: версия в ответе одна.
+    fn physics(frozen: &Frozen) -> Result<Value, Refusal> {
         let seen = frozen.document.seen_from(Place::MAIN, &frozen.knowledge);
         let seen = seen.map_err(|gone| Refusal::from(operations::fault_of_place(gone)))?;
         let bodies = frozen.knowledge.bodies_of(&seen);
@@ -347,7 +361,10 @@ impl Readings for Diagnostics {
         }
     }
 
-    fn read(&self, query: &str, input: &Value, page: Option<&Page>) -> Result<Reading, Refusal> {
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        let ReadingAsked {
+            query, input, page, ..
+        } = *asked;
         let whole = |items: Value| Reading { items, next: None };
         let bare = || input::read::<Nothing>(input);
         match query {
@@ -358,7 +375,7 @@ impl Readings for Diagnostics {
             EXPLAIN => self.explain(&input::read(input)?).map(whole),
             MEMORY => bare().and_then(|_| self.memory()).map(whole),
             CACHE => bare().map(|_| whole(cache())),
-            PHYSICS => bare().and_then(|_| self.physics()).map(whole),
+            PHYSICS => bare().and_then(|_| Self::physics(&asked.frozen)).map(whole),
             other => Err(Refusal::new(RefusalCode::UnknownOperation).with("got", other)),
         }
     }
@@ -390,18 +407,6 @@ fn described(id: &str, summary: &str, input: Value, right: Right) -> Capability 
     }
 }
 
-fn when(seconds: Option<NonZeroU32>, incident: Option<u64>) -> Result<When, Refusal> {
-    match (seconds, incident) {
-        // Два времени сразу: которое из них имели в виду, гадать не станем.
-        (Some(_), Some(_)) => Err(malformed("incident")),
-        (_, Some(incident)) => Ok(When::Around(FragmentId(incident))),
-        (seconds, None) => {
-            let seconds = seconds.map_or(USUAL_SECONDS, NonZeroU32::get);
-            Ok(When::Last(Duration::from_secs(seconds.into())))
-        }
-    }
-}
-
 fn subject(text: &str) -> Result<Id, Refusal> {
     text.parse().map_err(|_| malformed("about"))
 }
@@ -426,11 +431,6 @@ fn after(page: Option<&Page>) -> Result<Option<u64>, Refusal> {
     place.transpose()
 }
 
-fn rows_of(page: Option<&Page>) -> NonZeroUsize {
-    let most = page.map_or(USUAL_ROWS, |page| page.most as usize);
-    NonZeroUsize::new(most.min(MOST_ROWS)).unwrap_or(NonZeroUsize::MIN)
-}
-
 fn told(why: NoAnswer) -> Refusal {
     let (code, reason) = match why {
         NoAnswer::IsOff => (RefusalCode::Unavailable, reasons::RECORDING_OFF),
@@ -441,7 +441,12 @@ fn told(why: NoAnswer) -> Refusal {
     Refusal::new(code).because(reason)
 }
 
-/// Числа и имена чёрного ящика в значение переводятся всегда: ключей не-строк в них нет.
-fn valued(answer: &impl Serialize) -> Value {
-    serde_json::to_value(answer).unwrap_or_default()
+/// Ответ чёрного ящика значением. Не перевёлся — это сбой, а не пустой ответ.
+fn valued(answer: &impl Serialize) -> Result<Value, Refusal> {
+    serde_json::to_value(answer).map_err(|error| {
+        eprintln!("Ответ чёрного ящика не перевёлся: {error}");
+        Refusal::new(RefusalCode::Failed)
+            .because(reasons::ENGINE_FAILED)
+            .with("why", "unreadable_answer")
+    })
 }

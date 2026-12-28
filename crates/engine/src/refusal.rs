@@ -35,10 +35,42 @@ pub enum EngineRefusal {
     NeuralNetwork,
     Filter,
     NotWritten,
+    /// Файл с этим именем уже есть, а заменять его не разрешали.
+    PlaceTaken {
+        file: String,
+    },
+    /// На месте разрешённой папки теперь другая.
+    FolderChanged,
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
     Cancelled,
+}
+
+impl EngineRefusal {
+    /// Постоянное имя отказа без имён файлов: то же, под которым он идёт в сообщении помощника.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::FileMissing { .. } => "file_missing",
+            Self::CannotOpen { .. } => "cannot_open",
+            Self::NoPicture { .. } => "no_picture",
+            Self::NoSound { .. } => "no_sound",
+            Self::CannotDecode { .. } => "cannot_decode",
+            Self::NoSoundOutput => "no_sound_output",
+            Self::NoMicrophone => "no_microphone",
+            Self::BrokenEffect { .. } => "broken_effect",
+            Self::GraphicsCard => "graphics_card",
+            Self::NeuralNetwork => "neural_network",
+            Self::Filter => "filter",
+            Self::NotWritten => "not_written",
+            Self::PlaceTaken { .. } => "place_taken",
+            Self::FolderChanged => "folder_changed",
+            Self::NotPlayable => "not_playable",
+            Self::NothingToTrack => "nothing_to_track",
+            Self::SurfaceChanges => "surface_changes",
+            Self::Cancelled => "cancelled",
+        }
+    }
 }
 
 impl From<&EngineError> for EngineRefusal {
@@ -67,10 +99,51 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::Neural(_) => Self::NeuralNetwork,
             EngineError::Filter { .. } => Self::Filter,
             EngineError::Encode(_) | EngineError::Output { .. } => Self::NotWritten,
+            EngineError::PlaceTaken(path) => Self::PlaceTaken { file: name(path) },
+            EngineError::FolderChanged(_) => Self::FolderChanged,
             EngineError::InvalidRequest(_) => Self::NotPlayable,
             EngineError::NothingToTrack => Self::NothingToTrack,
             EngineError::SurfaceChanges => Self::SurfaceChanges,
             EngineError::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Имя, которое слышит клиент, и имя в сообщении помощника — одно, а имени файла в нём нет.
+    #[test]
+    fn a_refusal_is_named_the_same_everywhere() {
+        let file = || "secret.mov".to_owned();
+        let all = [
+            EngineRefusal::FileMissing { file: file() },
+            EngineRefusal::CannotOpen { file: file() },
+            EngineRefusal::NoPicture { file: file() },
+            EngineRefusal::NoSound { file: file() },
+            EngineRefusal::CannotDecode { file: file() },
+            EngineRefusal::NoSoundOutput,
+            EngineRefusal::NoMicrophone,
+            EngineRefusal::BrokenEffect { effect: file() },
+            EngineRefusal::GraphicsCard,
+            EngineRefusal::NeuralNetwork,
+            EngineRefusal::Filter,
+            EngineRefusal::NotWritten,
+            EngineRefusal::PlaceTaken { file: file() },
+            EngineRefusal::FolderChanged,
+            EngineRefusal::NotPlayable,
+            EngineRefusal::NothingToTrack,
+            EngineRefusal::SurfaceChanges,
+            EngineRefusal::Cancelled,
+        ];
+        for refusal in all {
+            let written = serde_json::to_string(&refusal).unwrap();
+            assert!(
+                written.contains(&format!("\"{}\"", refusal.name())),
+                "{written}"
+            );
+            assert!(!refusal.name().contains("secret"));
         }
     }
 }

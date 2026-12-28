@@ -37,6 +37,7 @@ fn exported(
 ) -> (JobId, PathBuf, Result<()>) {
     let path = std::env::temp_dir().join(format!("fasticreator-{name}-{}.mkv", std::process::id()));
     let settings = ExportSettings {
+        publishing: Default::default(),
         path: path.clone(),
         range: range(0.0, f64::from(FRAMES) / FRAME_RATE),
         size: CANVAS,

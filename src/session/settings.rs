@@ -1,6 +1,6 @@
 //! Сколько чего ядро держит для своих клиентов: раздел `[clients]` файла настроек. Своих полей в окне нет: обычному человеку
 //! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
-use crate::engine::ports::ServingLimits;
+use crate::engine::ports::{ServingLimits, diagnostics::TellingLimits};
 use kernel::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
     QueueLimits, SessionLimits,
@@ -13,6 +13,8 @@ use std::{
 
 const KILOBYTE: u64 = 1 << 10;
 const MEGABYTE: u64 = 1 << 20;
+/// Столько места в сообщении оставляют под одну запись журнала. Не настройка: обычная запись вчетверо короче.
+const ROW_BYTES: u64 = KILOBYTE;
 
 /// Описывает раздел один раз: имя, пределы и умолчание стоят рядом, и разойтись им негде.
 macro_rules! limits {
@@ -81,6 +83,8 @@ limits! {
     leases: (1..=10_000), 16;
     /// Сколько памяти они занимают вместе.
     lease_megabytes: (1..=65_536), 512;
+    /// Сколько памяти занимают отданные кадры, звуки и буферы всех клиентов вместе.
+    all_leases_megabytes: (1..=65_536), 1_024;
     /// Дольше этого ничего на время не отдают.
     lease_seconds: (1..=3_600), 30;
     /// Сколько раз готовить одну правку, если документ каждый раз уходит вперёд.
@@ -105,6 +109,18 @@ limits! {
     sound_seconds: (1..=3_600), 60;
     /// Через сколько после последней просьбы о кадре или звуке закрыть файлы и отдать память.
     engine_rest_seconds: (1..=3_600), 20;
+    /// Сколько просьб о кадрах ждут своей очереди, и столько же — о звуке. Лишней сразу отвечают «занято».
+    engine_waiting: (1..=1_024), 16;
+    /// Сколько законченных экспортов помнить, своих и чужих. Каждый держит проект, каким он был: иначе его не повторить.
+    exports_kept: (1..=10_000), 50;
+    /// Сколько секунд экспорт может молчать, прежде чем служба, которой пора закончить, перестанет его ждать.
+    silent_export_seconds: (10..=86_400), 900;
+    /// Записей журнала или происшествий на странице, если программа не сказала сколько.
+    story_rows: (1..=10_000), 100;
+    /// Больше на одной странице не бывает. Предел и в половине самого большого сообщения: дальше читают следующей страницей.
+    story_rows_most: (1..=10_000), 1_000;
+    /// Столько последних секунд журнала читают, если время не названо.
+    story_seconds: (1..=86_400), 10;
     /// Просьб одного клиента, которые делаются разом.
     requests_at_once: (1..=1_024), 16;
 }
@@ -127,7 +143,7 @@ impl ClientSettings {
                 same_refusal_after: seconds(own.same_refusal_seconds),
             },
             events: EventLimits {
-                waiting: NonZeroUsize::new(count(own.events_waiting)).unwrap_or(NonZeroUsize::MIN),
+                waiting: some(own.events_waiting),
                 kept: count(own.events_kept),
             },
             questions: QuestionLimits {
@@ -150,6 +166,7 @@ impl ClientSettings {
             leases: LeaseLimits {
                 per_client: count(own.leases),
                 bytes_per_client: u64::from(own.lease_megabytes) * MEGABYTE,
+                bytes_in_all: u64::from(own.all_leases_megabytes) * MEGABYTE,
                 longest: seconds(own.lease_seconds),
             },
         }
@@ -162,7 +179,30 @@ impl ClientSettings {
             picture_side: at_least_one(own.picture_side),
             sound: seconds(own.sound_seconds),
             rest_after: seconds(own.engine_rest_seconds),
+            waiting: some(own.engine_waiting),
         }
+    }
+
+    /// Сколько диагностика рассказывает за раз.
+    pub fn of_diagnostics(&self) -> TellingLimits {
+        let own = self.within_reason();
+        let fits = u64::from(own.message_megabytes) * MEGABYTE / 2 / ROW_BYTES;
+        let fits = u32::try_from(fits).unwrap_or(u32::MAX);
+        TellingLimits {
+            rows: some(own.story_rows),
+            most_rows: some(own.story_rows_most.min(fits)),
+            seconds: at_least_one(own.story_seconds),
+        }
+    }
+
+    /// Сколько законченных экспортов помнит очередь.
+    pub fn exports_kept(&self) -> usize {
+        count(self.within_reason().exports_kept)
+    }
+
+    /// Дольше этого служба не ждёт экспорт, который молчит.
+    pub fn silent_export(&self) -> Duration {
+        seconds(self.within_reason().silent_export_seconds)
     }
 
     /// Пределы того, что касается самого документа.
@@ -190,6 +230,10 @@ fn count(number: u32) -> usize {
 
 fn seconds(number: u32) -> Duration {
     Duration::from_secs(number.into())
+}
+
+fn some(number: u32) -> NonZeroUsize {
+    NonZeroUsize::new(count(number)).unwrap_or(NonZeroUsize::MIN)
 }
 
 fn at_least_one(number: u32) -> NonZeroU32 {

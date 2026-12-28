@@ -12,7 +12,7 @@ pub use path::{DiskFiles, Files, PathProblem, RealPath};
 
 pub(crate) use need::{Basis, forbidden};
 pub(crate) use questions::{Closed, Found, Questions};
-pub(crate) use spending::Spending;
+pub(crate) use spending::{Spending, Toll};
 
 use protocol::{Decision, Grant, Refusal, Right, Scope, VariantId};
 use std::path::Path;

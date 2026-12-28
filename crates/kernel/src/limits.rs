@@ -99,5 +99,7 @@ pub struct LeaseLimits {
     /// Считаются и те, что отобраны, но ещё не забраны службой: память занята.
     pub per_client: usize,
     pub bytes_per_client: u64,
+    /// Сколько памяти держат все вместе.
+    pub bytes_in_all: u64,
     pub longest: Duration,
 }

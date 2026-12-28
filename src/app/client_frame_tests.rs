@@ -87,7 +87,8 @@ fn a_client_gets_the_very_frame_the_window_shows() {
     card.lend(&gpu(), &shelves, media_engine::films::FilmStyle::default());
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
-    let engine = EnginePorts::new(card, ExportDesk::new(Box::new(runner)), &limits);
+    let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+    let engine = EnginePorts::new(card, desk, &limits);
     let actions = ProjectActions::new(
         Default::default(),
         Arc::<crate::session::project::Errands>::default(),

@@ -100,6 +100,7 @@ pub fn hub_limits() -> HubLimits {
         leases: LeaseLimits {
             per_client: 8,
             bytes_per_client: 1 << 20,
+            bytes_in_all: u64::MAX,
             longest: PATIENCE,
         },
     }
@@ -180,7 +181,11 @@ impl Bench {
         let is_over = Arc::new(AtomicBool::new(false));
         let keeper = keep(host.clone(), Arc::clone(&is_over));
         Self {
-            door: Door::new(session.clone(), setting.door, vec![Delivery::Encoded]),
+            door: Door::new(
+                session.clone(),
+                setting.door,
+                vec![Delivery::Raw, Delivery::Encoded],
+            ),
             host,
             session,
             window,

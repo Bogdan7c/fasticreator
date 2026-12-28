@@ -46,10 +46,31 @@ pub(crate) enum Show {
     Sound,
 }
 
+/// От чего зависит то, что просили: картинке нет дела до потерянной музыки, а звуку — до потерянного кадра.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// То, что видно, и звуки, под которые оно движется.
+    Picture,
+    /// То, что слышно, и картинка, на удары которой отвечают инструменты.
+    Sound,
+    /// Готовый ролик: и то, и другое.
+    Both,
+}
+
+impl Show {
+    const fn side(&self) -> Side {
+        match self {
+            Self::Picture(_) => Side::Picture,
+            Self::Sound => Side::Sound,
+        }
+    }
+}
+
 /// Собранный монтаж.
 pub(crate) struct WholeMontage {
     pub plan: PlaybackPlan,
     pub timeline: Timeline,
+    side: Side,
     /// Чьих файлов нет на месте.
     offline: HashSet<MediaId>,
     /// Чей путь камеры ещё не посчитан: такой клип показан, как он снят.
@@ -100,6 +121,7 @@ impl WholeMontage {
         };
         let worlds = Some(solids.maker(stock));
         let plan = PlaybackPlan::snapshot_with(&project, &knowledge, worlds)?;
+        let side = show.side();
         let timeline = match show {
             Show::Picture(look) => build_timeline_in(look, &plan, &offline, &shelves, &permits),
             Show::Sound => {
@@ -110,25 +132,27 @@ impl WholeMontage {
         Ok(Self {
             plan,
             timeline,
+            side,
             offline,
             unsteady,
         })
     }
 
-    /// Есть ли в отрезке клип, файла которого нет на месте.
+    /// Нет ли на месте файла, от которого этот отрезок зависит.
     pub fn misses_files(&self, within: TimeRange) -> bool {
         self.uses(within, &self.offline)
     }
 
-    /// Есть ли в отрезке клип, которому ещё не посчитали путь камеры.
+    /// Есть ли в отрезке клип, которому ещё не посчитали путь камеры. На звук он не влияет.
     pub fn is_unsteady(&self, within: TimeRange) -> bool {
-        self.uses(within, &self.unsteady)
+        self.side != Side::Sound && self.uses(within, &self.unsteady)
     }
 
     fn uses(&self, within: TimeRange, sources: &HashSet<MediaId>) -> bool {
         let mut is_used = false;
         if !sources.is_empty() {
-            sources_within(&self.plan, self.plan.montage(), within, &mut |source| {
+            let montage = self.plan.montage();
+            sources_within(&self.plan, montage, within, self.side, &mut |source| {
                 is_used |= sources.contains(&source);
             });
         }
@@ -136,21 +160,36 @@ impl WholeMontage {
     }
 }
 
-/// Называет каждый материал отрезка, спускаясь и в составные клипы. Внутри составного
-/// смотрим всё содержимое: переход и смена скорости заглядывают и за показанный кусок.
+/// Называет каждый материал отрезка, от которого зависит эта сторона монтажа, спускаясь и в составные клипы. Внутри
+/// составного смотрим всё содержимое: переход и смена скорости заглядывают и за показанный кусок.
 pub(crate) fn sources_within(
     plan: &PlaybackPlan,
     montage: &MontagePlan,
     range: TimeRange,
-    visit: &mut impl FnMut(MediaId),
+    side: Side,
+    visit: &mut dyn FnMut(MediaId),
 ) {
-    let clips = [montage.visual(), montage.audio()]
+    let visual = (side != Side::Sound).then(|| montage.visual());
+    let audio = (side != Side::Picture).then(|| montage.audio());
+    let clips = visual
         .into_iter()
+        .chain(audio)
         .flat_map(|branch| branch.tracks())
         .filter(|track| track.contributes_to_output())
         .flat_map(|track| track.clips())
         .filter(|clip| clip.enabled() && clip.timeline().intersects(range));
     for clip in clips {
+        // О готовом ролике спрашивают иначе: в нём звук, под который движутся, и так слышен.
+        if side != Side::Both {
+            clip.listened_files().for_each(&mut *visit);
+        }
+        let answers_hits = clip.performance().is_some_and(|own| own.hits().is_some());
+        if side == Side::Sound && answers_hits {
+            // Удары считает физика, и началась она раньше отрезка.
+            if let Ok(before) = TimeRange::new(Time::ZERO, range.end()) {
+                sources_within(plan, montage, before, Side::Picture, visit);
+            }
+        }
         match clip.content() {
             ClipContent::Media(source) => visit(*source),
             ClipContent::Compound(compound) => {
@@ -159,7 +198,7 @@ pub(crate) fn sources_within(
                 };
                 // У пустого содержимого нет и материалов.
                 if let Ok(whole) = TimeRange::new(Time::ZERO, inner.duration()) {
-                    sources_within(plan, inner, whole, visit);
+                    sources_within(plan, inner, whole, side, visit);
                 }
             }
             // Картинку частицы держит сам клип: больше её взять негде.
