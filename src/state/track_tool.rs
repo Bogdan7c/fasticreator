@@ -5,7 +5,7 @@ use super::surface_search::SurfaceSearch;
 use crate::model::{
     ids::{ClipId, ObjectId},
     mask::MaskVector,
-    project::{DrawnBox, TrackFor},
+    project::{DrawnBox, Follower, TrackFor},
     time::Time,
     tracking::{Corners, MotionPath, Outline, Pose},
 };
@@ -153,6 +153,21 @@ impl TrackTool {
         self.corner = None;
         self.fixing = None;
         self.fitting = None;
+    }
+
+    /// Клип, картинку которого сейчас прячут: его кладут на поверхность, и пока её выбирают и ищут,
+    /// он бы сам её закрывал. Спрятанный клип не берут и мышью: рамки и ручек у него нет.
+    pub fn covering_clip(&self) -> Option<ClipId> {
+        let mut laying = self.searches.iter().filter(|search| search.is_laying);
+        let laid = self.subject.or_else(|| Some(laying.next()?.subject));
+        match laid.and_then(TrackFor::follower) {
+            Some(Follower::Clip(clip)) => Some(clip),
+            // Маску и предмет для стабилизации обводят на картинке самого клипа, а линия предмету
+            // не помеха: видно, какой её конец он поведёт.
+            Some(Follower::Mask { .. } | Follower::LineEnd { .. } | Follower::Frame(_)) | None => {
+                None
+            }
+        }
     }
 
     /// Убирает инструмент с кадра. Идущие поиски продолжаются.

@@ -341,7 +341,10 @@ pub(super) fn show(
         return actions;
     }
     // Сначала обслуживаем crop toolbar: Cancel остаётся доступен даже если selection успел исчезнуть.
-    let target = editable_target(document, state);
+    // Спрятанный на время поиска клип не виден, и его ручки висели бы в пустоте.
+    let covered = state.track_tool.covering_clip();
+    let target =
+        editable_target(document, state).filter(|target| Some(target.clip.id()) != covered);
     // Клип обрезки ушёл из кадра или выделен другой: сделанное остаётся, режим закрывается.
     if let Some(subject) = state.canvas.crop_subject()
         && target.as_ref().map(|target| target.clip.id()) != Some(subject)
