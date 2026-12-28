@@ -16,8 +16,19 @@ use std::{
 pub enum OpenError {
     #[error("another program already listens there")]
     Taken,
-    /// В папку, куда есть вход чужим, сокет не кладут.
-    #[error("the folder {} is open to other users of this computer", .0.display())]
+    /// В папку, куда есть вход чужим, канал не кладут. В Windows прав произвольной папки не узнать, и верят там одной личной.
+    #[cfg_attr(
+        not(windows),
+        error("the folder {} is open to other users of this computer", .0.display())
+    )]
+    #[cfg_attr(
+        windows,
+        error(
+            "the folder {} may be open to other users of this computer: choose one inside your \
+             personal folder, %LOCALAPPDATA%",
+            .0.display()
+        )
+    )]
     NotPrivate(PathBuf),
     /// Имя сокета длиннее, чем берёт система. Лечит это папка покороче.
     #[error(

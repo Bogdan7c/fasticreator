@@ -2,10 +2,6 @@
 mod bytes;
 mod inside;
 mod launch;
-#[cfg(unix)]
-mod local;
-#[cfg(not(unix))]
-#[path = "local_elsewhere.rs"]
 mod local;
 mod web;
 

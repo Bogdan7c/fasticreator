@@ -1,20 +1,14 @@
-//! Локальный канал: сокет Unix в личной папке. Чужому пользователю компьютера в неё нет входа, а кто именно из своих программ
-//! пришёл, решает секрет.
+//! Сокет Unix в личной папке: чужому пользователю компьютера в неё нет входа.
+use super::{LocalPlace, seating};
 use crate::{
-    book::{Call, Way},
-    bytes,
-    conversation::Conversation,
-    door::{self, Shared},
-    greeting::Trust,
+    book::Way,
+    door::Shared,
     listener::{Listening, OpenError},
     turned::Why,
 };
-use kernel::reasons;
-use protocol::{Refusal, RefusalCode, ServerMessage, lines::write_line};
 use std::{
     fs,
-    io::{self, ErrorKind},
-    net::Shutdown,
+    io::ErrorKind,
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
         net::{SocketAddr, UnixListener, UnixStream},
@@ -24,8 +18,9 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
 };
+
+pub(super) const EXTENSION: &str = "sock";
 
 /// Права на папку и на сам сокет: только владельцу.
 const PRIVATE_FOLDER: u32 = 0o700;
@@ -38,13 +33,6 @@ const OTHERS: u32 = 0o077;
 const LONGEST_PATH: usize = 107;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 const LONGEST_PATH: usize = 103;
-
-/// Где лежит сокет. Папка обязана принадлежать этому пользователю и быть закрытой для других; если её нет, она появится.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalPlace {
-    pub folder: PathBuf,
-    pub name: String,
-}
 
 /// Открытый локальный канал. Отпустили — сокета больше нет, а пришедшие через него отключены.
 pub struct LocalDoor {
@@ -150,9 +138,7 @@ fn welcome(door: &Arc<Shared>, socket: UnixStream) {
         door.turn_away(Why::ForeignUser, Way::Local, None, None);
         return;
     }
-    if let Err(error) = seat(door, socket) {
-        eprintln!("С локальной программой не вышло поговорить: {error}");
-    }
+    seating::seat(door, socket);
 }
 
 /// Папка чужих и так не пускает. Но права на неё человек мог и поменять, пока дверь открыта.
@@ -166,24 +152,4 @@ fn is_same_user(socket: &UnixStream) -> bool {
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn is_same_user(_: &UnixStream) -> bool {
     true
-}
-
-fn seat(door: &Arc<Shared>, mut socket: UnixStream) -> io::Result<()> {
-    let limits = door.limits();
-    let call = Call::new(bytes::hangup_of(&socket)?);
-    let Ok(seat) = door.seat(Way::Local, call) else {
-        // В буфер нового сокета короткая строка помещается целиком: ждать собеседника не придётся.
-        let refusal = Refusal::new(RefusalCode::Busy).because(reasons::DOOR_CROWDED);
-        write_line(&mut socket, &ServerMessage::Refused { id: None, refusal })?;
-        return socket.shutdown(Shutdown::Both);
-    };
-    let pipe = bytes::over_socket(socket, limits.stalled_after)?;
-    let conversation = Conversation {
-        door: Arc::clone(door),
-        seat,
-        way: Way::Local,
-        trust: Trust::Secret { page: None },
-        until: Instant::now() + limits.greet_within,
-    };
-    door::start(conversation, pipe)
 }
