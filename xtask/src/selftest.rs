@@ -86,38 +86,38 @@ const CASES: &[Case] = &[
         title: "обходы через методы записи",
         changes: &[Change::Append(
             "src/app/preview.rs",
-            "\nfn probe(app: &mut EditorApp) {\n    app.workspace_mut().set_proxies(proxies);\n    \
-             app.workspace.set_storage(storage);\n    app.state.curves.save(curve);\n}\n",
+            "\nfn probe(app: &mut EditorApp) {\n    app.settings.change_as_owner(patch);\n    \
+             app.state.curves.save(curve);\n    app.state.title_styles.forget(name);\n}\n",
         )],
         expected: &[
-            "bypass | src/app/preview.rs | workspace.set_proxies",
-            "bypass | src/app/preview.rs | workspace.set_storage",
+            "bypass | src/app/preview.rs | change_as_owner",
             "bypass | src/app/preview.rs | curves.save",
+            "bypass | src/app/preview.rs | title_styles.forget",
         ],
     },
     Case {
-        title: "новый метод записи у настроек сразу под охраной",
+        title: "новый метод записи у полки сразу под охраной",
         changes: &[
             Change::After(
-                "src/workspace/mod.rs",
-                "impl Workspace {",
+                "src/curve_shelf.rs",
+                "impl CurveShelf {",
                 "    pub fn selftest_write<F: Fn(u8) -> u8>(&mut self, _: F) {}",
             ),
             Change::Append(
                 "src/app/preview.rs",
-                "\nfn probe(app: &mut EditorApp) { app.workspace.selftest_write(same); }\n",
+                "\nfn probe(app: &mut EditorApp) { app.state.curves.selftest_write(same); }\n",
             ),
         ],
-        expected: &["bypass | src/app/preview.rs | workspace.selftest_write"],
+        expected: &["bypass | src/app/preview.rs | curves.selftest_write"],
     },
     Case {
         title: "рабочий код после тестового `const fn`",
         changes: &[Change::Append(
             "crates/document/src/model/ids.rs",
             "\nstruct Probe;\nimpl Probe {\n    #[cfg(test)]\n    const fn absent() {}\n    \
-             fn follow(app: &mut App) { app.workspace.set_proxies(proxies); }\n}\n",
+             fn follow(app: &mut App) { app.settings.change_as_owner(patch); }\n}\n",
         )],
-        expected: &["bypass | crates/document/src/model/ids.rs | workspace.set_proxies"],
+        expected: &["bypass | crates/document/src/model/ids.rs | change_as_owner"],
     },
     Case {
         title: "корень программы звёздочкой",
@@ -187,11 +187,11 @@ const CASES: &[Case] = &[
         title: "нижний модуль движка называет верхний и правит настройки окна",
         changes: &[Change::Append(
             "crates/engine/src/cache_folder.rs",
-            "\nfn probe(app: &mut App) -> Option<crate::export::ExportJobId> { app.workspace.set_proxies(proxies); None }\n",
+            "\nfn probe(app: &mut App) -> Option<crate::export::ExportJobId> { app.settings.change_as_owner(patch); None }\n",
         )],
         expected: &[
             "новое нарушение: direction | crates/engine/src/cache_folder.rs | export",
-            "bypass | crates/engine/src/cache_folder.rs | workspace.set_proxies",
+            "bypass | crates/engine/src/cache_folder.rs | change_as_owner",
         ],
     },
     Case {
