@@ -4,7 +4,7 @@
 //! по нему титры, маски и ручки на экране едут вместе с выправленным кадром.
 use super::{
     ids::{MediaId, ObjectId},
-    knowledge::Told,
+    knowledge::{Joining, Told},
     mask::MaskVector,
     media::MediaContentKey,
     time::{Time, TimeSpan},
@@ -174,6 +174,16 @@ impl SteadyPictures {
         known
             .find(|(known, _)| known == question)
             .map_or(Told::NotReady, |(_, told)| told.clone())
+    }
+
+    /// Эти ответы вместе с тем, что выяснила служба, глядя на `seen`: принесла она `told`. `None` — нового ничего.
+    pub(in crate::model) fn joined_by(&self, seen: &Self, told: &Self) -> Option<Self> {
+        let joining = Joining {
+            now: &self.0,
+            seen: &seen.0,
+            told: &told.0,
+        };
+        Some(Self(joining.joined(Told::eq)?.into()))
     }
 }
 

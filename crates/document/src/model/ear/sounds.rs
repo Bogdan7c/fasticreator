@@ -1,6 +1,9 @@
 //! Всё, что услышано в файлах проекта, и уровни, посчитанные из этого.
 use super::{Hears, Levels};
-use crate::model::{knowledge::Told, media::MediaContentKey};
+use crate::model::{
+    knowledge::{Joining, Told},
+    media::MediaContentKey,
+};
 use std::{
     collections::HashMap,
     fmt::Debug,
@@ -50,6 +53,30 @@ impl HeardSounds {
             files,
             levels: Mutex::default(),
         }))
+    }
+
+    /// Услышанное здесь вместе с тем, что выяснила служба, глядя на `seen`: принесла она `told`. `None` — нового ничего.
+    pub(in crate::model) fn joined_by(&self, seen: &Self, told: &Self) -> Option<Self> {
+        let listed = |own: &Self| -> Vec<(MediaContentKey, Option<Arc<dyn SoundSpectrum>>)> {
+            let files = own.0.files.iter();
+            files.map(|(file, sound)| (*file, sound.clone())).collect()
+        };
+        let [now, seen, told] = [self, seen, told].map(listed);
+        let joining = Joining {
+            now: &now,
+            seen: &seen,
+            told: &told,
+        };
+        let is_same = |one: &Option<_>, other: &Option<_>| match (one, other) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (None, None) => true,
+            _ => false,
+        };
+        let files = joining.joined(is_same)?.into_iter().collect();
+        Some(Self(Arc::new(Shelf {
+            files,
+            levels: Mutex::default(),
+        })))
     }
 
     /// Пробовали ли уже этот файл прослушать.
