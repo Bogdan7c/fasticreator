@@ -379,6 +379,34 @@ fn a_title_does_not_cover_the_surface_it_is_about_to_lie_on() {
     assert!(drawn(&mut window).contains(&title.value()), "лёг и виден");
 }
 
+/// Пока титр ищет свою поверхность, его самого не видно, и ручки тоже не висят.
+#[test]
+fn the_handles_of_a_hidden_title_are_hidden_while_the_search_runs() {
+    let (mut window, _) = ready();
+    window.settle();
+    assert!(handles(&window) > 0, "у выделенного титра есть ручки");
+    choose(&mut window, NOTHING, "Track an object…");
+    wait(&mut window);
+    let middle = middle(&window);
+    click(&mut window, middle);
+    window.settle();
+    assert_eq!(handles(&window), 0, "идёт поиск, титра не видно");
+    finish(&mut window);
+    window.settle();
+    assert!(handles(&window) > 0, "лёг, виден и снова берётся рукой");
+}
+
+/// Белые квадраты ручек масштаба на картинке.
+fn handles(window: &Window) -> usize {
+    let fill = window.harness.state().config.theme.overlay_text;
+    let shapes = window.harness.output().shapes.iter();
+    let is_handle = |shape: &egui::Shape| {
+        matches!(shape, egui::Shape::Rect(rect)
+            if rect.fill == fill && rect.rect.size() == egui::Vec2::splat(12.0))
+    };
+    shapes.filter(|clipped| is_handle(&clipped.shape)).count()
+}
+
 #[test]
 fn a_title_can_match_the_footage_without_going_behind() {
     let (mut window, title) = ready();

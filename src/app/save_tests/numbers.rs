@@ -81,7 +81,7 @@ fn a_file_changed_by_another_program_is_left_alone() {
             } else {
                 fs::write(&path, &foreign).unwrap();
             }
-            app.apply_file_choice(choice, 0.0);
+            app.apply_file_choice(choice.clone(), 0.0);
             wait_for_save(&mut app);
             app.request_close();
             wait_for_save(&mut app);

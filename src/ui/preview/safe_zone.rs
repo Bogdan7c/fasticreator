@@ -1,5 +1,6 @@
 //! Что закроет площадка: рамка свободного места в кадре и выбор зоны.
 use super::PreviewAction;
+use crate::widgets::number_field::parse_value;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -92,6 +93,8 @@ pub(super) fn menu(
                     let field = DragValue::new(&mut percent)
                         .range(0.0..=80.0)
                         .max_decimals(1)
+                        // Разбор общий с остальными числовыми полями.
+                        .custom_parser(parse_value)
                         .suffix(" %");
                     if right.add(field).changed() {
                         *edge = percent / 100.0;

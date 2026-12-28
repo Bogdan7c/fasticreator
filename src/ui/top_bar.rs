@@ -60,6 +60,8 @@ pub struct FileStatus<'a> {
     pub saved_at: Option<SystemTime>,
     // Включено ли автоматическое сохранение.
     pub autosave: bool,
+    /// Проекты для `Open recent`.
+    pub recent: &'a [std::path::PathBuf],
 }
 
 // Что шапка просит у приложения.
@@ -128,7 +130,7 @@ pub fn show(
             logo(row, config);
             row.add_space(GROUP_GAP);
             // Меню File: New, Open, Save, Save As и автоматическое сохранение.
-            let menu = file_menu::show(row, config, file.autosave);
+            let menu = file_menu::show(row, config, file.autosave, file.recent);
             // Подпись говорит правду о проекте: файла ещё нет, есть правки или он записан.
             let label = row.colored_label(
                 config.theme.text_secondary,
@@ -324,6 +326,7 @@ mod tests {
                         saved_at: None,
                         // Автоматическое сохранение выключено.
                         autosave: false,
+                        recent: &[],
                     };
                     // Запоминаем действия кадра.
                     actions = show(

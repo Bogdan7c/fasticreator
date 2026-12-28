@@ -705,3 +705,19 @@ fn a_quick_ctrl_click_adds_to_the_selection() {
         "первый остался выделенным"
     );
 }
+
+/// Щелчок по линейке у самого конца монтажа ставит курсор в конец, а не за кадр до него.
+#[test]
+fn a_click_on_the_ruler_next_to_the_end_lands_on_the_end() {
+    let (project, _, _) = project_with_clip((0.0, 4.0), 0.0, 4.0, 1.0);
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    let context = Context::default();
+    let chip = video_chips(&context, &mut app)[0];
+    let shapes = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.1)).shapes;
+    let (_, _, middle) = ruler_band(&shapes, &app.config).unwrap();
+    let near = Pos2::new(chip.right() - 2.0, middle);
+    run_frame(&context, &mut app, pointer_events(near, true), 0.2);
+    run_frame(&context, &mut app, pointer_events(near, false), 0.3);
+    run_frame(&context, &mut app, Vec::new(), 0.4);
+    assert_eq!(app.state.player.playhead(), secs(4.0));
+}

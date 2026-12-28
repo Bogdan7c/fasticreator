@@ -2,10 +2,12 @@
 
 use super::gesture_tests::{drag_from_to, project_with_clip, secs, video_chips};
 use super::library_tests::card_rects;
+use super::tests::{clip_chip_rects, pointer_events, raw_input, run_frame, run_frame_output};
 use super::*;
-use crate::model::time::{Time, TimeSpan};
+use crate::model::project::{ClipSpec, Speed, TrackKind};
+use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::test_support::DirectEdits;
-use egui::{Context, Pos2};
+use egui::{Context, Event, MouseWheelUnit, Pos2, TouchPhase};
 
 /// На дорожке стоит клип от нуля до четырёх секунд, в библиотеке — его тридцать секунд.
 struct Scene {
@@ -97,7 +99,7 @@ fn an_edge_dragged_past_the_material_stops_exactly_at_its_end() {
 /// «Replace» затирает то, что там лежало.
 #[test]
 fn a_drop_on_a_taken_place_above_the_montage_hides_nobody() {
-    use crate::{model::project::TrackKind, workspace::*};
+    use crate::workspace::*;
     for choice in OccupiedChoice::ALL {
         let (mut project, _, _) = project_with_clip((0.0, 4.0), 0.0, 2.0, 0.5);
         project.add_track(TrackKind::Video, "V0");
@@ -133,4 +135,82 @@ fn a_drop_on_a_taken_place_above_the_montage_hides_nobody() {
         app.apply_actions(vec![EditorAction::Undo]);
         assert_eq!(app.document().clip_count(), 1, "бросок — одна отмена");
     }
+}
+
+/// Линейка лежит вплотную над верхней дорожкой: брошенное туда встаёт на новую дорожку сверху, а не
+/// пропадает и не лезет в верхнюю.
+#[test]
+fn a_drop_above_the_top_track_makes_a_new_one() {
+    for above in [6.0_f32, 14.0] {
+        let mut scene = Scene::new();
+        let x = scene.chip.left() + scene.chip.width() / 4.0;
+        let to = Pos2::new(x, scene.chip.top() - above);
+        drag_from_to(&scene.context, &mut scene.app, scene.card, to);
+        let tracks = scene.app.document().tracks();
+        let clips: Vec<_> = tracks.iter().map(|track| track.clips().len()).collect();
+        assert_eq!(clips, [1, 1], "на {above} точек выше плашки");
+        assert_eq!(tracks[0].clips()[0].start(), secs(1.0));
+    }
+}
+
+/// Дорожки прокручены: файл встаёт на ту дорожку, над которой его отпустили.
+#[test]
+fn a_drop_on_scrolled_tracks_lands_under_the_pointer() {
+    let (mut project, _, _) = project_with_clip((0.0, 2.0), 0.0, 2.0, 1.0);
+    let source = project.media_sources()[0].id();
+    for number in 2..=14 {
+        let track = project.add_track(TrackKind::Video, &format!("V{number}"));
+        let range = TimeRange::new(secs(0.0), secs(2.0)).unwrap();
+        let spec = ClipSpec::media("Shot", source, range, secs(0.0), Speed::NORMAL);
+        project.add_clip(track, spec).unwrap();
+    }
+    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
+    let context = Context::default();
+    video_chips(&context, &mut app);
+    // Отдаляем: справа от клипов нужно пустое место.
+    for _ in 0..3 {
+        let whole = TimeSpan::of_project(app.document().content_duration());
+        app.state.timeline.zoom_out(0.0, whole, 1000.0);
+    }
+    let chip = video_chips(&context, &mut app)[0];
+    let card = card_rects(&context, &mut app, 0.01)[0].center();
+    // Крутим дорожки вниз и даём прокрутке остановиться.
+    let wheel = vec![
+        Event::PointerMoved(chip.center()),
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: egui::Vec2::new(0.0, -150.0),
+            phase: TouchPhase::Move,
+            modifiers: Default::default(),
+        },
+    ];
+    run_frame(&context, &mut app, wheel.clone(), 1.0);
+    for step in 1..30 {
+        run_frame(&context, &mut app, Vec::new(), 1.0 + f64::from(step) * 0.1);
+    }
+    let shapes = run_frame_output(&context, &mut app, raw_input(Vec::new(), 5.0)).shapes;
+    let chips = clip_chip_rects(&shapes, app.config.theme.clip_video);
+    assert_ne!(chips[0], chip, "дорожки прокрутились");
+    let target = chips
+        .iter()
+        .filter(|seen| seen.height() > chip.height() / 2.0)
+        .nth(2)
+        .copied()
+        .unwrap();
+    let to = Pos2::new(target.left() + target.width() * 1.5, target.center().y);
+    // Время идёт дальше: общий помощник протяжки начинает его с нуля.
+    let steps = [
+        pointer_events(card, true),
+        vec![Event::PointerMoved(card.lerp(to, 0.5))],
+        vec![Event::PointerMoved(to)],
+        pointer_events(to, false),
+    ];
+    for (step, events) in steps.into_iter().enumerate() {
+        run_frame(&context, &mut app, events, 10.0 + step as f64 * 0.1);
+    }
+    let shapes = run_frame_output(&context, &mut app, raw_input(Vec::new(), 11.0)).shapes;
+    let row = clip_chip_rects(&shapes, app.config.theme.clip_video)
+        .into_iter()
+        .filter(|seen| (seen.center().y - target.center().y).abs() < 1.0);
+    assert_eq!(row.count(), 2, "новый клип стоит на дорожке под указателем");
 }

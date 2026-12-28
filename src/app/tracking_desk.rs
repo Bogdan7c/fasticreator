@@ -240,17 +240,7 @@ impl EditorApp {
             clips.retain(|clip| clip.id() == subject.clip());
             clips
         });
-        // Клип кладут на поверхность: пока её выбирают и ищут, он бы сам её закрывал.
-        let mut laid = tool.searches.iter().filter(|search| search.is_laying);
-        let laid = tool.subject().or_else(|| Some(laid.next()?.subject));
-        let hidden = match laid.and_then(TrackFor::follower) {
-            Some(Follower::Clip(clip)) => Some(clip),
-            // Маску и предмет для стабилизации обводят на картинке самого клипа, а линия предмету
-            // не помеха: видно, какой её конец он поведёт.
-            Some(Follower::Mask { .. } | Follower::LineEnd { .. } | Follower::Frame(_)) | None => {
-                None
-            }
-        };
+        let hidden = tool.covering_clip();
         let fixed = tool.fixed_object().or(tool.fitted_object());
         let source =
             fixed.and_then(|object| Some(document.tracked_objects().get(object)?.source()));

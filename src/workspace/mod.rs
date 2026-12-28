@@ -24,6 +24,7 @@ pub mod settings;
 pub mod originals;
 /// Лёгкие копии тяжёлых файлов.
 pub mod proxies;
+pub mod recent;
 pub mod storage;
 pub mod store;
 // Как искать предметы.
@@ -58,6 +59,8 @@ pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;
 pub use settings::{KeyPanelSettings, PanelId, UiScale, WorkspaceSettings};
+use std::path::Path;
+use std::path::PathBuf;
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use crate::preferences::{
     DetailSettings, FrameFormatSettings, FrameSnapSettings, KeepCare, ProxyWish, RecordingSettings,
@@ -287,6 +290,23 @@ impl Workspace {
     /// Выбор автосохранения переживает перезапуск. Запись уходит на ближайшем кадре.
     pub fn remember_autosave(&mut self, enabled: bool, now: f64) {
         self.settings.autosave = enabled;
+        self.pending_at = Some(now);
+    }
+
+    /// Проекты, которые предлагает `Open recent`, самый новый первым.
+    pub fn recent_projects(&self) -> &[PathBuf] {
+        self.settings.recent.listed()
+    }
+
+    /// Открытый или впервые записанный проект встаёт первым. Запись уходит на ближайшем кадре.
+    pub fn remember_project(&mut self, path: &Path) {
+        if self.settings.recent.note(path) {
+            self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+        }
+    }
+
+    pub fn clear_recent_projects(&mut self, now: f64) {
+        self.settings.recent.clear();
         self.pending_at = Some(now);
     }
 
@@ -600,6 +620,7 @@ impl Workspace {
             clients: self.settings.clients,
             door: self.settings.door.clone(),
             occupied: self.settings.occupied,
+            recent: std::mem::take(&mut self.settings.recent),
             proxies: std::mem::take(&mut self.settings.proxies),
             // Библиотека возвращается на место, а выбор приборов остаётся.
             scopes: scopes::ScopeSettings {

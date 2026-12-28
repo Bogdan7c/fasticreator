@@ -3,15 +3,14 @@
 //! Место — одна строка с двумя числами: ключ у неё один, поэтому между ключами получается путь.
 //! Развести её на две строки можно правой кнопкой. Точка вращения выбирается одним щелчком из
 //! девяти готовых мест, а на картинке её двигает тот, кому этого мало.
+use super::columns::label_width;
+use super::knobs::NARROWEST_FIELD;
 use super::{
     PivotRequest,
     keys::keyframe_controls,
     lead,
     outside::offer_row,
-    rows::{
-        Edits, FIELD_WIDTH, LABEL_WIDTH, RIGHT_MARGIN, ROW_HEIGHT, combo_row, key_slot,
-        label_column, reset_beside,
-    },
+    rows::{Edits, RIGHT_MARGIN, ROW_HEIGHT, combo_row, key_slot, label_column, reset_beside},
     sections::{clip_spec, show_clip_number},
     selection_view::{InspectorSelection, PropertyValue},
 };
@@ -81,7 +80,7 @@ pub(super) fn position_row(
                 .range(f64::from(limits.least)..=f64::from(limits.most))
                 .step(1.0)
                 .decimals(0)
-                .width(width.max(FIELD_WIDTH));
+                .width(width.max(NARROWEST_FIELD));
             let value = match part {
                 PropertyValue::Single(part) => NumberValue::Single(f64::from(part)),
                 PropertyValue::Mixed => NumberValue::Mixed,
@@ -107,9 +106,10 @@ pub(super) fn position_row(
     }
     let parameter = KeyframeParameter::Position;
     keyframe_controls(ui, config, selection, parameter, slot, availability, edits);
+    let name_width = label_width(ui, line.response.rect.width(), config);
     let label = Rect::from_center_size(
-        Pos2::new(left + LABEL_WIDTH / 2.0, slot.center().y),
-        Vec2::new(LABEL_WIDTH, ROW_HEIGHT),
+        Pos2::new(left + name_width / 2.0, slot.center().y),
+        Vec2::new(name_width, ROW_HEIGHT),
     );
     let named = (label, parameter);
     axes_menu(ui, config, named, PlaceAxes::Apart, selection, edits);
@@ -133,8 +133,9 @@ pub(super) fn axis_rows(
         let mut spec = clip_spec(parameter);
         spec.range = -half..=half;
         let top = ui.cursor().min;
+        let name_width = label_width(ui, ui.available_width(), config);
         show_clip_number(ui, config, selection, parameter, spec, availability, edits);
-        let label = Rect::from_min_size(top, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
+        let label = Rect::from_min_size(top, Vec2::new(name_width, ROW_HEIGHT));
         let named = (label, parameter.into());
         axes_menu(ui, config, named, PlaceAxes::Together, selection, edits);
     }
@@ -231,7 +232,8 @@ pub(super) fn pivot_row(
             _ => Some(PivotRequest::Hide),
         };
     }
-    let place = Rect::from_min_size(row.min, Vec2::new(LABEL_WIDTH, row.height()));
+    let width = label_width(ui, ui.available_width(), config);
+    let place = Rect::from_min_size(row.min, Vec2::new(width, row.height()));
     ui.interact(place, ui.make_persistent_id("pivot-about"), Sense::hover())
         .on_hover_text("The point the clip grows and turns around. Moving it never moves the clip");
 }

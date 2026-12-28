@@ -10,11 +10,18 @@ use super::tests::{
     text_center, text_centers,
 };
 // Импортируем production config, документные действия и цвет фигур для поиска handles.
+use super::DocumentOrigin;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::keyframe::StyleParameter;
+use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::project::Speed;
+use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project};
+use crate::model::settings::FrameSize;
 use crate::model::time::Time;
+use crate::model::time::TimeRange;
 use crate::state::canvas::CanvasMode;
+use crate::test_support::DirectEdits;
 use egui::{Context, Event, Key, Pos2, Rect, Shape, Vec2};
 
 // Собираем приложение с одним выбранным активным видеоклипом fixture.
@@ -441,4 +448,42 @@ fn a_crop_side_moves_only_its_own_edge() {
     let crop = app.document().clip(clip).unwrap().style().crop();
     assert!(crop.right() > 0.05, "{crop:?}");
     assert_eq!((crop.left(), crop.top(), crop.bottom()), (0.0, 0.0, 0.0));
+}
+
+/// Рамка выделения идёт по самой картинке, какой бы формы она ни была, а не по всему кадру.
+#[test]
+fn the_selection_frame_follows_a_square_picture() {
+    let mut app = EditorApp::for_tests(AppConfig::default());
+    let mut document = Project::new(Default::default());
+    let streams = MediaStreams {
+        video: true,
+        audio: false,
+    };
+    let square = FrameSize::new(1000, 1000).unwrap();
+    let length = Time::try_from_secs_f64(5.0).unwrap();
+    let source = MediaSourceSpec::new("photo.png", streams, length)
+        .into_still_image()
+        .with_video_frame_size(square)
+        .with_path("/tmp/photo.png");
+    let media = document.add_source(source).unwrap();
+    let range = TimeRange::new(Time::ZERO, length).unwrap();
+    let spec = ClipSpec::media("photo.png", media, range, Time::ZERO, Speed::NORMAL);
+    document
+        .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
+        .unwrap();
+    app.replace_document(document, DocumentOrigin::New);
+    let clip = app
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips());
+    let clip = clip.map(|clip| clip.id()).next().unwrap();
+    app.state.select_clip(clip);
+    let context = Context::default();
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
+    let output = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.1));
+    let handles = scale_handles(&output, &app);
+    let corners = handles.iter().copied().reduce(Rect::union).unwrap();
+    let ratio = (corners.width() - 12.0) / (corners.height() - 12.0);
+    assert!((ratio - 1.0).abs() < 0.02, "рамка {corners:?}");
 }

@@ -12,7 +12,7 @@
 //! Тексты для пользователя живут в `ui::notices`.
 
 // Импортируем геометрию и прокрутку содержимого панели.
-use egui::{Align, Layout, Popup, ScrollArea, Sense, Ui, Vec2};
+use egui::{Align, Layout, ScrollArea, Ui, Vec2};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -21,10 +21,7 @@ use crate::media::payload::Waveform;
 // Импортируем frame texture handle: панель рисует заимствованный ресурс, не владея им.
 use egui::load::SizedTexture;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
-use crate::library::{
-    AudioShelf, CardFilter, CardSort, CardView, EffectShelf, LibraryTab, collect_cards,
-    resolve_card,
-};
+use crate::library::{AudioShelf, CardView, EffectShelf, LibraryTab, collect_cards, resolve_card};
 // Импортируем очередь импорта и путь материала: файлы ждут разбора в ней.
 use crate::library::ImportQueue;
 // Импортируем идентификатор источника: по нему панель отмечает недоступные файлы.
@@ -35,12 +32,9 @@ use crate::model::media::PictureKey;
 use crate::model::project::Project;
 use crate::state::UiState;
 // Импортируем надписи и общие контролы панели.
-use crate::theme::shape::{ICON_BUTTON, SMALL_ICON, SMALL_RADIUS};
 use crate::ui::notices;
-use crate::widgets::button::{ButtonLook, labelled_button};
-use crate::widgets::chrome::{draw_focus_ring, icon_button, search_field};
-use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
-use crate::widgets::icons::{IconKind, draw_icon};
+use crate::widgets::chrome::search_field;
+use crate::widgets::control::{Availability, Selection};
 use crate::widgets::overflow::overflow_bar;
 use crate::widgets::segmented::segmented;
 
@@ -61,6 +55,10 @@ mod sound_art;
 mod tabs;
 mod templates;
 mod tile_art;
+// Строка действий над списком: ввоз, фильтр, порядок и вид.
+mod toolbar;
+#[cfg(test)]
+mod toolbar_tests;
 // Подмодуль карточек: сетка, список и действия на карточке.
 pub use tile_art::paint_effect;
 
@@ -72,6 +70,7 @@ pub use actions::{EffectPlace, GapsAction, LibraryAction, SpeechCorrection, Tran
 // Импортируем данные карточки: панель собирает ряды по ним.
 use cards::{CardRow, grid_card, grid_row_height, list_row, list_row_height};
 use tabs::tab_button;
+use toolbar::{labelled_icon_button, library_actions_row};
 
 /// Что панель библиотеки сделала за кадр.
 ///
@@ -272,187 +271,6 @@ pub fn show(
     );
     // Отдаём приложению и намерения, и то, что действительно было на экране.
     LibraryFrame { actions, visible }
-}
-
-// Рисуем строку действий библиотеки: ввоз файлов, фильтр, порядок и вид списка.
-fn library_actions_row(
-    // Место отрисовки строки.
-    ui: &mut Ui,
-    // Состояние интерфейса: запрос показа правится методами состояния.
-    state: &mut UiState,
-    // Конфиг темы и размеров.
-    config: &AppConfig,
-    // Доступен ли разбор файлов: без него ввоз файлов невозможен.
-    analysis: Availability,
-    // Намерения, собранные за кадр.
-    actions: &mut Vec<LibraryAction>,
-) {
-    // Строка идёт слева направо: кнопка ввоза, затем настройки списка.
-    ui.horizontal(|row| {
-        // Расстояние между группами строки.
-        row.spacing_mut().item_spacing.x = 8.0;
-        // Ввоз файлов: кнопка выключается, если разбор недоступен, и объясняет причину.
-        let import = labelled_button(
-            row,
-            Some(IconKind::Plus),
-            notices::LIBRARY_IMPORT_LABEL,
-            ButtonLook::Contrast,
-            analysis,
-            config,
-        );
-        // Нажатие просит приложение открыть диалог выбора файлов.
-        if import.clicked() {
-            // Диалог открывает приложение: панель не знает про системные окна.
-            actions.push(LibraryAction::ImportFiles);
-        }
-        // Настройки списка прижаты к правому краю полосы.
-        row.with_layout(Layout::right_to_left(Align::Center), |right| {
-            // Расстояние между кнопками настроек.
-            right.spacing_mut().item_spacing.x = 4.0;
-            // Вид списка: сетка или список. Кнопка действительно переключает вид.
-            view_button(right, state, config);
-            // Порядок карточек: меню с тремя вариантами.
-            sort_button(right, state, config);
-            // Фильтр по типу материала: меню с тремя вариантами.
-            if state.library.tab.mixes_kinds() {
-                filter_button(right, state, config);
-            }
-        });
-    });
-}
-
-// Рисуем кнопку вида списка и переключаем вид по нажатию.
-fn view_button(
-    // Место отрисовки кнопки.
-    ui: &mut Ui,
-    // Состояние интерфейса: вид списка живёт в нём.
-    state: &mut UiState,
-    // Конфиг темы.
-    config: &AppConfig,
-) {
-    // Значок показывает текущий вид: сетка или список.
-    let kind = match state.library.view() {
-        // В сетке кнопка предлагает список.
-        CardView::Grid => IconKind::List,
-        // В списке кнопка предлагает сетку.
-        CardView::List => IconKind::Grid,
-    };
-    // Значковая кнопка с подписью текущего действия.
-    let response = icon_button(
-        ui,
-        ICON_BUTTON,
-        kind,
-        config.theme.text_secondary,
-        Selection::Normal,
-        notices::LIBRARY_VIEW_LABEL,
-        config,
-    );
-    // Нажатие переключает вид списка.
-    if response.clicked() {
-        // Вид меняется только у состояния интерфейса: документ тут ни при чём.
-        state.library.toggle_view();
-    }
-}
-
-// Рисуем кнопку фильтра с меню выбора типа материала.
-fn filter_button(
-    // Место отрисовки кнопки.
-    ui: &mut Ui,
-    // Состояние интерфейса: фильтр живёт в нём.
-    state: &mut UiState,
-    // Конфиг темы.
-    config: &AppConfig,
-) {
-    // Кнопка показывает подпись действующего фильтра: видно, что список сужен.
-    let response = labelled_icon_button(
-        ui,
-        IconKind::Filter,
-        state.library.query.filter.label(),
-        config,
-    );
-    // Меню открывается нажатием и закрывается само.
-    Popup::menu(&response).show(|menu| {
-        // Перебираем варианты фильтра.
-        for filter in CardFilter::ALL {
-            // Отметка стоит у действующего варианта.
-            let marked = state.library.query.filter == filter;
-            // Строка меню с отметкой действующего фильтра.
-            if crate::widgets::menu::menu_marked_row(menu, filter.label(), marked, config).clicked()
-            {
-                // Выбор меняет фильтр; выделение карточки адресовано значением и остаётся.
-                state.library.set_filter(filter);
-            }
-        }
-    });
-}
-
-// Рисуем кнопку порядка с меню выбора сортировки.
-fn sort_button(
-    // Место отрисовки кнопки.
-    ui: &mut Ui,
-    // Состояние интерфейса: порядок живёт в нём.
-    state: &mut UiState,
-    // Конфиг темы.
-    config: &AppConfig,
-) {
-    // Кнопка показывает подпись действующего порядка.
-    let response =
-        labelled_icon_button(ui, IconKind::Sort, state.library.query.sort.label(), config);
-    // Меню открывается нажатием и закрывается само.
-    Popup::menu(&response).show(|menu| {
-        // Перебираем варианты порядка.
-        for sort in CardSort::ALL {
-            // Отметка стоит у действующего варианта.
-            let marked = state.library.query.sort == sort;
-            // Строка меню с отметкой действующего порядка.
-            if crate::widgets::menu::menu_marked_row(menu, sort.label(), marked, config).clicked() {
-                // Выбор меняет порядок; выделение карточки остаётся прежним.
-                state.library.set_sort(sort);
-            }
-        }
-    });
-}
-
-/// Кнопка строки действий: значок и текущее значение, подложка только под курсором.
-fn labelled_icon_button(
-    ui: &mut Ui,
-    kind: IconKind,
-    label: &str,
-    config: &AppConfig,
-) -> egui::Response {
-    const INSET: f32 = 6.0;
-    const GAP: f32 = 4.0;
-    let theme = &config.theme;
-    let font = egui::FontId::proportional(11.5);
-    let text = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, theme.text_secondary);
-    let width = (INSET * 2.0 + SMALL_ICON + GAP + text.size().x).ceil();
-    let response = crate::widgets::control::allocate_control(
-        ui,
-        Vec2::new(width, ICON_BUTTON),
-        Sense::click(),
-        Availability::enabled(),
-    );
-    let rect = response.rect;
-    let painter = ui.painter_at(rect);
-    let state = ControlState::of(&response, Selection::Normal, Availability::enabled());
-    let style = ControlStyle::tool(theme);
-    painter.rect_filled(rect, SMALL_RADIUS, style.fill(state));
-    let icon = egui::Rect::from_center_size(
-        egui::Pos2::new(rect.left() + INSET + SMALL_ICON / 2.0, rect.center().y),
-        Vec2::splat(SMALL_ICON),
-    );
-    let ink = style.text(state);
-    draw_icon(&painter, icon, kind, ink);
-    painter.galley_with_override_text_color(
-        egui::Pos2::new(icon.right() + GAP, rect.center().y - text.size().y / 2.0),
-        text,
-        ink,
-    );
-    draw_focus_ring(ui, rect, SMALL_RADIUS, state, config);
-    crate::widgets::chrome::report_button_accessibility(&response, Availability::enabled(), label);
-    response
 }
 
 // Рисуем список карточек или честное пустое состояние.

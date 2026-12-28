@@ -22,6 +22,7 @@ use egui::{
 };
 
 use crate::config::AppConfig;
+use crate::state::typed_number::is_decimal_mark;
 use crate::widgets::control::{
     Availability, ControlState, Focus, InteractionPhase, Selection, allocate_control_with_id,
     focus_stroke,
@@ -697,8 +698,8 @@ pub(crate) fn parse_value(text: &str) -> Option<f64> {
         .map(|symbol| match symbol {
             // Юникодный минус — тот же минус.
             '−' => '-',
-            // На многих раскладках дробь набирают через запятую.
-            ',' => '.',
+            // Запятая, а при русской раскладке «ю» на клавише точки — та же точка.
+            mark if is_decimal_mark(mark) => '.',
             other => other,
         })
         .collect();
@@ -1008,5 +1009,47 @@ mod tests {
             show(Vec::new(), false);
             assert_eq!(value, 200.0, "{typed_by_frame:?}");
         }
+    }
+
+    /// При русской раскладке клавиша точки даёт «ю»: набранное с ней число принимается.
+    #[test]
+    fn russian_layout_decimal_point_is_accepted() {
+        let config = AppConfig::default();
+        let context = Context::default();
+        let mut value = 1.0;
+        let enter = Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let typed = |text: &str| Event::Text(text.to_owned());
+        let frames = [
+            Vec::new(),
+            vec![typed("0"), typed("ю"), typed("5"), enter],
+            Vec::new(),
+        ];
+        for (number, events) in frames.into_iter().enumerate() {
+            let input = RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = context.run_ui(input, |ui| {
+                let spec = speed_spec();
+                if number == 0 {
+                    let id = ui.make_persistent_id(spec.id_salt);
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                }
+                let shown = NumberField::new(spec, NumberValue::Single(value), &config)
+                    .show(ui, Availability::enabled());
+                if let NumberEdit::Changed(next) = shown.edit {
+                    value = next;
+                }
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(value, 0.5);
+        assert_eq!(parse_value("-2Ю25"), Some(-2.25));
     }
 }

@@ -55,6 +55,18 @@ pub struct LayoutConfig {
     pub motion_path: MotionPathLayout,
     pub curves: CurvesLayout,
     pub notes: NotesLayout,
+    pub inspector_rows: InspectorRowsLayout,
+}
+
+/// Как сжимаются ряды инспектора в узкой панели.
+#[derive(Debug, Clone)]
+pub struct InspectorRowsLayout {
+    /// Ползунок такой длины ещё не заставляет названия ужиматься.
+    pub roomy_slider: f32,
+    /// Короче этого ползунок не рисуется: остаётся одно число.
+    pub shortest_slider: f32,
+    /// Уже этого столбец названий не делается.
+    pub narrowest_label: f32,
 }
 
 /// Сетка нот под дорожками.
@@ -253,6 +265,11 @@ impl Default for LayoutConfig {
                 row: 18.0,
                 edge: 7.0,
                 least_step: 7.0,
+            },
+            inspector_rows: InspectorRowsLayout {
+                roomy_slider: 56.0,
+                shortest_slider: 24.0,
+                narrowest_label: 60.0,
             },
         }
     }

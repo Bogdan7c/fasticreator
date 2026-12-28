@@ -1,6 +1,7 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
 use super::anchor::note_heading;
+use super::columns::{label_width, slider_width};
 use super::effect_list::EffectListRequest;
 use super::effect_presets::PresetRequest;
 use super::live_preview::LivePreview;
@@ -35,7 +36,7 @@ use egui::{
 use property::{Knob, NumberKnob};
 use std::ops::RangeInclusive;
 
-/// Подписи занимают столбец одной ширины: ползунки соседних строк стоят друг под другом.
+/// Подписи занимают столбец одной ширины (в узкой панели он уже, см. `columns`): ползунки соседних строк стоят друг под другом.
 pub(super) const LABEL_WIDTH: f32 = 92.0;
 pub(super) const ROW_HEIGHT: f32 = 22.0;
 /// Строка со списком или кнопкой: они выше ползунка.
@@ -44,8 +45,9 @@ pub(super) const TALL_ROW_HEIGHT: f32 = 26.0;
 const LIST_HEIGHT: f32 = 460.0;
 /// Кнопка сброса секции у правого края её заголовка.
 const RESET_BUTTON: f32 = 20.0;
-/// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка.
-const SLIDER_WIDTH: RangeInclusive<f32> = 56.0..=320.0;
+/// Ползунок занимает место между подписью и числом: чем он длиннее, тем точнее правка,
+/// но длиннее этого он уже неудобен.
+const WIDEST_SLIDER: f32 = 320.0;
 /// Поле между числом и полосой прокрутки панели: здесь сброс, ромбик ключа и стрелки по его бокам.
 pub(super) const RIGHT_MARGIN: f32 = 64.0;
 /// Поле справа от того, что тянется на всю панель: кругов, графиков, переключателей.
@@ -62,11 +64,12 @@ pub(super) const FIELD_WIDTH: f32 = 58.0;
 /// Подпись строки в общем столбце; длинная обрезается многоточием.
 pub(super) fn label_column(ui: &mut Ui, label: &str, config: &AppConfig) {
     let text = RichText::new(label).color(config.theme.text_secondary);
+    let width = label_width(ui, ui.available_width(), config);
     ui.allocate_ui_with_layout(
-        Vec2::new(LABEL_WIDTH, ROW_HEIGHT),
+        Vec2::new(width, ROW_HEIGHT),
         Layout::left_to_right(Align::Center),
         |column| {
-            column.set_min_width(LABEL_WIDTH);
+            column.set_min_width(width);
             // Выделяемая надпись забирала бы наведение себе, и подсказка строки не появлялась бы.
             column.add(Label::new(text).truncate().selectable(false));
         },
@@ -90,9 +93,10 @@ pub(super) fn details_open(ui: &mut Ui, part: &'static str, config: &AppConfig) 
 }
 
 /// Подсказка над названием ручки: что изменится на картинке.
-pub(super) fn explain(ui: &Ui, knob: &Knob, left_middle: Pos2) {
-    let center = left_middle + Vec2::new(LABEL_WIDTH / 2.0, 0.0);
-    let place = Rect::from_center_size(center, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
+pub(super) fn explain(ui: &Ui, knob: &Knob, left_middle: Pos2, config: &AppConfig) {
+    let width = label_width(ui, ui.available_width(), config);
+    let center = left_middle + Vec2::new(width / 2.0, 0.0);
+    let place = Rect::from_center_size(center, Vec2::new(width, ROW_HEIGHT));
     let id = ui.make_persistent_id(("knob-about", knob.id().as_str()));
     ui.interact(place, id, Sense::hover())
         .on_hover_text(knob.about());
@@ -420,37 +424,40 @@ pub(super) fn number_row_on(
             .width(FIELD_WIDTH);
         let original = value.single().copied();
         let taken = FIELD_WIDTH + line.spacing().item_spacing.x + RIGHT_MARGIN;
-        let slider_width =
-            (line.available_width() - taken).clamp(*SLIDER_WIDTH.start(), *SLIDER_WIDTH.end());
+        let slider_room = slider_width(line.available_width() - taken, WIDEST_SLIDER, config);
         let mut edited = false;
         let mut edited_with = NumberEditor::Slider;
         let mut is_dragged = false;
         let mut current = match value {
             PropertyValue::Single(mut value) => {
-                let before = value;
-                let name = SliderName {
-                    id: line.make_persistent_id((row.id_salt, "slider")),
-                    label: row.label,
-                    scale: row.scale,
-                    track,
-                };
-                let response = track_slider_with(
-                    line,
-                    name,
-                    &mut value,
-                    row.range,
-                    slider_width,
-                    availability,
-                    config,
-                );
-                drag.follow(&response);
-                is_dragged = response.is_pointer_button_down_on();
-                edited = value != before;
+                if let Some(width) = slider_room {
+                    let before = value;
+                    let name = SliderName {
+                        id: line.make_persistent_id((row.id_salt, "slider")),
+                        label: row.label,
+                        scale: row.scale,
+                        track,
+                    };
+                    let response = track_slider_with(
+                        line,
+                        name,
+                        &mut value,
+                        row.range,
+                        width,
+                        availability,
+                        config,
+                    );
+                    drag.follow(&response);
+                    is_dragged = response.is_pointer_button_down_on();
+                    edited = value != before;
+                }
                 NumberValue::Single(f64::from(value))
             }
             PropertyValue::Mixed => {
                 // У mixed нет честной позиции ручки: оставляем место и показываем явно `Mixed` в поле.
-                line.add_sized(Vec2::new(slider_width, 18.0), Label::new("Mixed"));
+                if let Some(width) = slider_room {
+                    line.add_sized(Vec2::new(width, 18.0), Label::new("Mixed"));
+                }
                 NumberValue::Mixed
             }
         };

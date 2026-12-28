@@ -341,7 +341,10 @@ pub(super) fn show(
         return actions;
     }
     // Сначала обслуживаем crop toolbar: Cancel остаётся доступен даже если selection успел исчезнуть.
-    let target = editable_target(document, state);
+    // Спрятанный на время поиска клип не виден, и его ручки висели бы в пустоте.
+    let covered = state.track_tool.covering_clip();
+    let target =
+        editable_target(document, state).filter(|target| Some(target.clip.id()) != covered);
     // Клип обрезки ушёл из кадра или выделен другой: сделанное остаётся, режим закрывается.
     if let Some(subject) = state.canvas.crop_subject()
         && target.as_ref().map(|target| target.clip.id()) != Some(subject)
@@ -388,7 +391,7 @@ pub(super) fn show(
         .then(|| visible_area(document, target.clip, at, document.knowledge()))
         .flatten();
     let area = shape_area(target.clip, at, &sights).filter(|_| wall.is_none());
-    let held = wall.unwrap_or_else(|| held_area(document, target.clip, at));
+    let held = wall.unwrap_or_else(|| held_area(document, target.clip, at, state.canvas.mode()));
     let course = match wall {
         Some(_) => Course::default(),
         None => Course::of(target.clip, at, &sights, viewport),
@@ -527,12 +530,19 @@ pub(super) fn show(
 
 // Находим ровно один выбранный клип, совместимый с overlay и доступный на current playhead.
 /// За какой прямоугольник держат клип, пока он не увеличен. У титра это буквы, у группы и графики — их
-/// детали, у остального — весь кадр: по нему отсчитана и обрезка.
-fn held_area(document: &KnownProject<'_>, clip: &Clip, at: Time) -> LaidArea {
+/// детали, у картинки из файла — она сама, какой бы формы ни была. При обрезке это весь кадр: от его
+/// краёв она и отсчитана.
+fn held_area(document: &KnownProject<'_>, clip: &Clip, at: Time, mode: CanvasMode) -> LaidArea {
     let frame = document.settings().material_frame();
     let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
     let is_title = clip.text_presentation().is_some();
-    let is_tight = is_title || is_graphic || clip.is_group() || clip.is_force() || clip.is_matter();
+    let is_picture = mode == CanvasMode::Transform && clip.media_source().is_some();
+    let is_tight = is_picture
+        || is_title
+        || is_graphic
+        || clip.is_group()
+        || clip.is_force()
+        || clip.is_matter();
     let inside = is_tight.then(|| untouched_area(document, clip, at, document.knowledge()));
     inside.flatten().unwrap_or(LaidArea {
         center: MaskVector::ZERO,

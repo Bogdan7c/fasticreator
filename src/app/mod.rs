@@ -100,6 +100,7 @@ mod particle_silhouettes;
 mod physics_desk;
 mod picker;
 mod proxy_desk;
+mod recent_desk;
 mod record_desk;
 mod relink;
 mod smooth_desk;
@@ -186,6 +187,7 @@ use save_flow::SaveFlow;
 use crate::project_file::AtomicProjectWriter;
 // Импортируем меню файла и подтверждение потери правок.
 use crate::ui::{confirm, file_menu::FileMenuChoice};
+use recent_desk::RecentDesk;
 // Импортируем ответ пользователя в подтверждении.
 use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
@@ -341,6 +343,8 @@ pub struct EditorApp {
     relinks: relink::Relinks,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
+    /// Проект, выбранный в `Open recent`, и что уже попало в список.
+    recent: RecentDesk,
     // Поток работы с файлом проекта: путь, фоновая запись, autosave и вопросы пользователю.
     save: SaveFlow,
     // Буфер событий файла кадра: переиспользуется, чтобы не выделять память на каждый кадр.
@@ -501,10 +505,11 @@ impl EditorApp {
         let black_box = BlackBox::absent(black_box_desk::recorder_settings(
             &workspace.settings().black_box,
         ));
+        let recent_desk = RecentDesk::default();
         // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
         let save = SaveFlow::new(
             Box::new(AtomicProjectWriter::new()),
-            Box::new(SystemFilePicker::default()),
+            recent_desk.picker(Box::new(SystemFilePicker::default())),
         );
         let home = ProjectHome::default();
         let save = save.with_autosave(workspace.settings().autosave);
@@ -644,6 +649,7 @@ impl EditorApp {
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
             save,
+            recent: recent_desk,
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
@@ -778,7 +784,7 @@ impl EditorApp {
     /// Привязывает системные диалоги к окну: они остаются поверх редактора.
     pub(crate) fn show_dialogs_over(&mut self, window: std::sync::Arc<winit::window::Window>) {
         self.save
-            .use_picker(Box::new(SystemFilePicker::over(window)));
+            .use_picker(self.recent.picker(Box::new(SystemFilePicker::over(window))));
     }
 
     // Отдаём проигрыватель проверок: по нему видно команды и время.
@@ -1246,7 +1252,12 @@ impl EditorApp {
     fn apply_file_choice(&mut self, choice: FileMenuChoice, frame_time: f64) {
         // Имя проекта нужно только для предложенного имени файла.
         let project_name = self.state.project_name.clone();
-        if matches!(choice, FileMenuChoice::New | FileMenuChoice::Open) {
+        if matches!(
+            choice,
+            FileMenuChoice::New | FileMenuChoice::Open | FileMenuChoice::OpenRecent(_)
+        ) {
+            // Прошлый выбор из списка мог остаться после отказа на вопрос о несохранённом.
+            self.recent.forget_choice();
             // Дубль должен попасть в проект до вопроса о несохранённых правках.
             self.keep_voice_take_now();
         }
@@ -1260,6 +1271,12 @@ impl EditorApp {
             FileMenuChoice::Open => self
                 .save
                 .request_open(&mut self.controller, &mut self.save_events),
+            FileMenuChoice::OpenRecent(path) => {
+                self.recent.choose(path);
+                self.save
+                    .request_open(&mut self.controller, &mut self.save_events)
+            }
+            FileMenuChoice::ClearRecent => self.workspace.clear_recent_projects(frame_time),
             // Сохранение по известному пути или с выбором имени файла.
             FileMenuChoice::Save => {
                 self.save
@@ -1385,6 +1402,7 @@ impl EditorApp {
                 may_lose,
             } => {
                 let name = picker::project_name_from_path(&path);
+                let opened_from = path.clone();
                 let file = ProjectFile {
                     path,
                     document: *document,
@@ -1394,6 +1412,7 @@ impl EditorApp {
                     unresolved,
                 };
                 self.replace_project(Next::File(Box::new(file)), may_lose)?;
+                self.workspace.remember_project(&opened_from);
                 self.physics.is_other_document = true;
                 // Шапка показывает имя открытого файла, а не прежнее название.
                 self.state.set_project_name(name);
@@ -1421,6 +1440,7 @@ impl EditorApp {
             }
             // Успешная запись могла сохранить проект под новым именем файла.
             SaveEvent::Saved { path, .. } => {
+                self.workspace.remember_project(&path);
                 // Шапка следует за именем файла: так проект не выглядит безымянным после Save As.
                 self.state
                     .set_project_name(picker::project_name_from_path(&path));
@@ -2352,6 +2372,8 @@ mod look_tests;
 mod lut_tests;
 #[cfg(test)]
 mod matte_tests;
+#[cfg(test)]
+mod narrow_inspector_tests;
 #[cfg(test)]
 mod outside_tests;
 #[cfg(test)]

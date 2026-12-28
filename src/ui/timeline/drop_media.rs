@@ -18,7 +18,7 @@
 
 // Импортируем геометрию, живописца и отклик приёмника.
 use crate::config::AppTheme;
-use egui::{FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{DragAndDrop, FontId, Pos2, Rect, Stroke, StrokeKind, Ui};
 
 // Импортируем переносимый материал библиотеки.
 use crate::library::DraggedMaterial;
@@ -143,31 +143,23 @@ pub(super) fn show(
     // Действия кадра: панель собирает их, а применяет владелец документа.
     actions: &mut Vec<TimelineAction>,
 ) {
-    // Область приёма: область времени по всей высоте содержимого прокрутки.
-    let area = drop_area(ctx.frame, ctx.rows);
-    // Пустая область (схлопнутая панель) ввод не принимает.
-    if area.width() <= 0.0 || area.height() <= 0.0 {
-        return;
-    }
-    // Приёмник реагирует на положение курсора и отпускание кнопки.
-    let response = ui.interact(
-        area,
-        ui.make_persistent_id("timeline_media_drop"),
-        Sense::hover(),
-    );
+    // Линейка лежит вплотную над верхней дорожкой: бросок на неё — это бросок «над дорожками».
+    // Она вне области прокрутки, поэтому место указателя сверяется с геометрией напрямую.
+    let area = ctx.frame.clips().union(ctx.frame.ruler_clips());
     // Материал, который держат над таймлайном: чужие payload сюда не доходят.
-    let Some(dragged) = response.dnd_hover_payload::<DraggedMaterial>() else {
+    let Some(dragged) = DragAndDrop::payload::<DraggedMaterial>(ui.ctx()) else {
         // Ничего не тянут: приёмник молчит.
+        return;
+    };
+    // Указатель вне дорожек и линейки: бросок не наш.
+    let Some(pointer) = ui
+        .input(|input| input.pointer.latest_pos())
+        .filter(|pointer| area.is_positive() && area.contains(*pointer))
+    else {
         return;
     };
     // Источник материала обязан быть в документе: карточка переносит только его адрес.
     let Some(source) = Dragged::find(ctx.document, dragged.0) else {
-        return;
-    };
-    // Положение курсора берётся из ввода, а не у отклика: пока тянут карточку, `hovered`
-    // у приёмника ложно, и координату отклик не отдаёт.
-    let Some(pointer) = pointer_in_content(ui, ctx.frame, ctx.rows) else {
-        // Курсора нет (ввод с клавиатуры): предпросмотр не рисуется.
         return;
     };
     // Считаем, что перенос даст на таймлайне.
@@ -175,10 +167,11 @@ pub(super) fn show(
     // Рисуем предпросмотр: он показывает время, дорожку и вердикт.
     draw_preview(ui, &ctx, pointer, &source, &target);
     // Отпускание кнопки — единственный момент, когда перенос меняет документ.
-    if response.dnd_release_payload::<DraggedMaterial>().is_none() {
+    if !ui.input(|input| input.pointer.any_released()) {
         // Материал ещё держат: документ не меняется.
         return;
     }
+    DragAndDrop::clear_payload(ui.ctx());
     // Собираем описание нового клипа: имя источника, его материал и скорость обычная.
     // Место за концом времени описать нельзя: такой бросок ничего не ставит.
     let Some(spec) = clip_spec(ctx.document, &source, &target) else {
@@ -232,46 +225,6 @@ pub(super) fn show(
         // Перенос отклонён: панель уже показала причину, а документ не меняется.
         DropTarget::Refused(_) => {}
     }
-}
-
-// Считаем положение курсора в координатах содержимого прокрутки дорожек.
-//
-// Курсор приходит в экранных точках, а строки дорожек живут в координатах содержимого:
-// первая строка начинается от `rows.span(0).min`, а не от кромки панели. Разница между ними
-// и есть смещение прокрутки, поэтому она прибавляется к экранной вертикали. Горизонталь
-// совпадает: дорожки прокручиваются только по вертикали.
-fn pointer_in_content(
-    // Место отрисовки: у него берётся контекст ввода.
-    ui: &Ui,
-    // Области кадра: по ним считается смещение прокрутки.
-    frame: TimelineFrame,
-    // Раскладка строк: по ней берётся верх содержимого.
-    rows: TrackRows<'_>,
-) -> Option<Pos2> {
-    // Экранное положение курсора: оно есть и во время перетаскивания.
-    let screen = ui.ctx().input(|input| input.pointer.hover_pos())?;
-    // Верх содержимого прокрутки в его собственных координатах.
-    let content_top = rows
-        .span(0)
-        .map(|span| span.min)
-        .unwrap_or(frame.tracks().min.y);
-    // Смещение прокрутки: разница между содержимым и экраном.
-    let offset = content_top - frame.tracks().min.y;
-    // Переводим экранную вертикаль в координаты содержимого.
-    Some(Pos2::new(screen.x, screen.y + offset))
-}
-
-// Считаем область приёма: область времени по всей высоте содержимого прокрутки.
-fn drop_area(frame: TimelineFrame, rows: TrackRows<'_>) -> Rect {
-    // Верх берём у первой строки, а если дорожек нет — у верха области дорожек.
-    let top = rows
-        .span(0)
-        .map(|span| span.min)
-        .unwrap_or(frame.tracks().min.y);
-    // Низ не короче видимой части панели: перенос работает и ниже последней дорожки.
-    let bottom = (frame.tracks().min.y + rows.total_height()).max(frame.tracks().max.y);
-    // Область времени идёт от верхней кромки до нижней.
-    Rect::from_x_y_ranges(frame.clips_x(), egui::Rangef::new(top, bottom))
 }
 
 // Считаем цель переноса по положению курсора.
@@ -666,8 +619,11 @@ fn preview_rect(
             // Границы плашки внутри строки.
             egui::Rangef::new(span.min + inset, span.max - inset)
         }
-        // Строки нет: плашка рисуется у курсора узкой полосой.
-        None => egui::Rangef::new(pointer.y - 12.0, pointer.y + 12.0),
+        // Строки нет: плашка рисуется у курсора узкой полосой, а над дорожками — у их верха.
+        None => {
+            let middle = pointer.y.max(ctx.frame.tracks().min.y + 12.0);
+            egui::Rangef::new(middle - 12.0, middle + 12.0)
+        }
     };
     // Собираем прямоугольник плашки предпросмотра.
     Some(Rect::from_x_y_ranges(x, y))
