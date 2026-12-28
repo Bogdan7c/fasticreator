@@ -139,7 +139,8 @@ impl PassShader {
         let over = steps.last().map_or(Over::Frames, |step| step.node.over());
         wgsl += &declarations(&bindings);
         wgsl += &words::common();
-        wgsl += &words::main(over, &prefix(nodes.len().saturating_sub(1)));
+        let prefixes: Vec<String> = (0..nodes.len()).map(prefix).collect();
+        wgsl += &words::main(over, &prefixes);
         let names: Vec<&str> = steps.iter().map(|step| step.node.id().as_str()).collect();
         Ok(Self {
             label: names.join(" + "),
@@ -203,7 +204,7 @@ pub fn carrying_shader() -> String {
 {common}@compute @workgroup_size({FRAMES_AT_ONCE}) fn main(@builtin(global_invocation_id) id: vec3u) {{
     host_begin();
     if id.x >= host_frames || id.y >= host_channels {{ return; }}
-    let place = host_place({cursor}u, i32(id.x));
+    let place = host_place(host_cursor({cursor}u), i32(id.x));
     host_put(id.x, id.y, host_heard[place * host_channels + id.y]);
 }}
 ",

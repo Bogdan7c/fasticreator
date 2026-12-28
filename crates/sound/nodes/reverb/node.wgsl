@@ -64,18 +64,46 @@ fn run(channel: u32) {
     var low = cells(LOW, channel);
     var spread = cells(SPREAD, channel);
     let settling = approach(0.6);
+    var turns: array<u32, 8>;
+    for (var line = 0u; line < LINES; line++) { turns[line] = slow_step(0.09 + 0.06 * f32(line)); }
     for (var frame = 0u; frame < frames; frame++) {
         let now = i32(frame);
         // Размер меняется плавно: линии при этом подтягивают высоту, как лента, но не щёлкают.
         let wanted = 0.25 + 0.75 * size(frame);
         spread = select(nearer(spread, wanted, settling, 1e-6), wanted, spread == 0.0);
+        // Сначала всё, что читают из памяти, потом счёт, а запись в конце. Ждать память видеокарте дольше, чем считать, и
+        // так она ждёт один раз на отсчёт, а не на каждую задержку. Самая короткая из них длиннее сотни отсчётов, поэтому
+        // ничего из записанного здесь же в прочитанном нет; только ожидание начала бывает нулевым.
         let dry = input(frame, channel);
-        let both = dry * 0.7 + input(frame, partner) * 0.3;
+        let beside = input(frame, partner);
+        let waits = i32(round(delay(frame) * rate));
+        let waited = tank(now - waits, WAITING, channel);
+        let blurred = vec4f(
+            tank(now - i32(blur_lengths.x * rate), LINES, channel),
+            tank(now - i32(blur_lengths.y * rate), LINES + 1u, channel),
+            tank(now - i32(blur_lengths.z * rate), LINES + 2u, channel),
+            tank(now - i32(blur_lengths.w * rate), LINES + 3u, channel),
+        );
+        let turned = moment(frame);
+        var parts: array<f32, 8>;
+        var near: array<f32, 8>;
+        var far: array<f32, 8>;
+        for (var line = 0u; line < LINES; line++) {
+            // Длина каждой линии чуть гуляет: иначе эхо звенело бы на собственных нотах.
+            let turning = turns[line] * turned + line * 0x2f5a1d37u;
+            let back = lengths[line] * spread * rate + 0.0006 * rate * sine(turning);
+            let whole = floor(back);
+            parts[line] = back - whole;
+            near[line] = tank(now - i32(whole), line, channel);
+            far[line] = tank(now - i32(whole) - 1, line, channel);
+        }
+        let both = dry * 0.7 + beside * 0.3;
         low = quieted(low + (both - low) * follow(low_cut(frame)));
-        set_tank(now, WAITING, channel, both - low);
-        var fresh = tank(now - i32(round(delay(frame) * rate)), WAITING, channel);
+        let entered = both - low;
+        set_tank(now, WAITING, channel, entered);
+        var fresh = select(waited, entered, waits == 0);
         for (var blur = 0u; blur < BLURS; blur++) {
-            let past = tank(now - i32(blur_lengths[blur] * rate), LINES + blur, channel);
+            let past = blurred[blur];
             let kept = quieted(fresh + past * blur_shares[blur]);
             set_tank(now, LINES + blur, channel, kept);
             fresh = past - kept * blur_shares[blur];
@@ -85,16 +113,9 @@ fn run(channel: u32) {
         var heard: array<f32, 8>;
         var mixed: array<f32, 8>;
         for (var line = 0u; line < LINES; line++) {
-            let length = lengths[line] * spread;
-            // Длина каждой линии чуть гуляет: иначе эхо звенело бы на собственных нотах.
-            let turning = slow_step(0.09 + 0.06 * f32(line)) * moment(frame) + line * 0x2f5a1d37u;
-            let back = length * rate + 0.0006 * rate * sine(turning);
-            let whole = floor(back);
-            let near = tank(now - i32(whole), line, channel);
-            let far = tank(now - i32(whole) - 1, line, channel);
-            heard[line] = near + (far - near) * (back - whole);
+            heard[line] = near[line] + (far[line] - near[line]) * parts[line];
             dull[line] = quieted(dull[line] + (heard[line] - dull[line]) * bright);
-            mixed[line] = dull[line] * fall(6.907755 * length / seconds);
+            mixed[line] = dull[line] * fall(6.907755 * (lengths[line] * spread) / seconds);
         }
         let first = vec4f(mixed[0], mixed[1], mixed[2], mixed[3]);
         let second = vec4f(mixed[4], mixed[5], mixed[6], mixed[7]);

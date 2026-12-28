@@ -110,22 +110,26 @@ pub(super) fn common() -> String {
 var<private> host_channels: u32;
 var<private> host_rate: f32;
 var<private> host_turns: i32;
+var<private> host_out: vec4u;
+var<private> host_broken: u32;
 fn host_begin() {{
     host_frames = host_table[{frames}];
     host_channels = host_table[{channels}];
     host_rate = f32(host_table[{rate}]);
     host_turns = i32(host_table[{turns}]);
+    host_out = vec4u(host_table[{place}], host_table[{length}], host_table[{frame_step}], host_table[{channel_step}]);
+    host_broken = host_table[{broken}];
 }}
 fn host_spent() -> bool {{ host_turns -= 1; return host_turns < 0; }}
 fn host_put(frame: u32, channel: u32, value: f32) {{
     if frame >= host_frames || channel >= host_channels {{ return; }}
-    let place = (host_table[{place}] + frame) % host_table[{length}];
-    let at = place * host_table[{frame_step}] + channel * host_table[{channel_step}];
-    host_told[at] = select(value, bitcast<f32>(host_table[{broken}]), host_turns < 0);
+    let at = host_place(host_out.xy, i32(frame)) * host_out.z + channel * host_out.w;
+    host_told[at] = select(value, bitcast<f32>(host_broken), host_turns < 0);
 }}
-fn host_place(cursor: u32, frame: i32) -> u32 {{
-    let length = host_table[cursor + 1u];
-    let place = i32(host_table[cursor]) + frame;
+fn host_cursor(at: u32) -> vec2u {{ return vec2u(host_table[at], host_table[at + 1u]); }}
+fn host_place(cursor: vec2u, frame: i32) -> u32 {{
+    let length = cursor.y;
+    let place = i32(cursor.x) + frame;
     let ahead = select(place, place + i32(length), place < 0);
     let near = u32(select(ahead, ahead - i32(length), ahead >= i32(length)));
     // Дальше круга от блока заглядывает только узел с ошибкой: деление по кругу дорого, и остальные за него не платят.
@@ -143,21 +147,44 @@ fn host_segment(run: u32, frame: i32) -> u32 {{
     }}
     return first + low * {segment}u;
 }}
-fn host_value(run: u32, frame: i32) -> f32 {{
-    let at = host_segment(run, frame);
-    let length = host_table[at + 2u];
-    let before = bitcast<f32>(host_table[at + 3u]);
-    if length == 0u {{ return before; }}
-    let passed = f32(frame - bitcast<i32>(host_table[at + 1u]));
-    return before + (bitcast<f32>(host_table[at + 4u]) - before) * (passed / f32(length));
+struct HostStretch {{
+    begins: i32,
+    until: i32,
+    line_start: i32,
+    line_length: f32,
+    before: f32,
+    rise: f32,
+    phase: u32,
+    phase_step: u32,
+    phase_ramp: f32,
 }}
-fn host_phase(run: u32, frame: i32) -> u32 {{
+fn host_stretch(run: u32, frame: i32) -> HostStretch {{
     let at = host_segment(run, frame);
-    let passed = u32(frame - bitcast<i32>(host_table[at]));
-    let steady = host_table[at + 5u] + host_table[at + 6u] * passed;
-    let ramp = bitcast<f32>(host_table[at + 7u]);
-    if ramp == 0.0 {{ return steady; }}
-    let extra = ramp * f32(passed) * (f32(passed) - 1.0) * 0.5;
+    let next = at + {segment}u;
+    let is_last = next >= host_table[run] + host_table[run + 1u] * {segment}u;
+    let before = bitcast<f32>(host_table[at + 3u]);
+    return HostStretch(
+        bitcast<i32>(host_table[at]),
+        select(bitcast<i32>(host_table[select(next, at, is_last)]), 2147483647, is_last),
+        bitcast<i32>(host_table[at + 1u]),
+        f32(host_table[at + 2u]),
+        before,
+        bitcast<f32>(host_table[at + 4u]) - before,
+        host_table[at + 5u],
+        host_table[at + 6u],
+        bitcast<f32>(host_table[at + 7u]),
+    );
+}}
+fn host_value(stretch: HostStretch, frame: i32) -> f32 {{
+    if stretch.line_length == 0.0 {{ return stretch.before; }}
+    let passed = f32(frame - stretch.line_start);
+    return stretch.before + stretch.rise * (passed / stretch.line_length);
+}}
+fn host_phase(stretch: HostStretch, frame: i32) -> u32 {{
+    let passed = u32(frame - stretch.begins);
+    let steady = stretch.phase + stretch.phase_step * passed;
+    if stretch.phase_ramp == 0.0 {{ return steady; }}
+    let extra = stretch.phase_ramp * f32(passed) * (f32(passed) - 1.0) * 0.5;
     return steady + u32((extra - floor(extra)) * 4294967296.0);
 }}
 fn host_pairs(count: u32) -> u32 {{
@@ -184,6 +211,9 @@ pub(super) fn renamed(word: &str, prefix: &str) -> String {
 }
 
 /// Функции за словами узла. `prefix` — приставка его имён, `heard` — источники входов, `kept` — буферы памяти.
+///
+/// Всё, что за блок не меняется, шейдер читает из таблицы один раз, в `host_begin` узла, и держит у себя. Обращение к памяти
+/// видеокарты стоит сотен действий, а узел, который идёт по отсчётам подряд, повторял бы его тысячи раз за блок.
 pub(super) fn functions(
     node: &Node,
     prefix: &str,
@@ -192,31 +222,47 @@ pub(super) fn functions(
     kept: &[String],
 ) -> String {
     let mut text = String::new();
+    let mut begin = String::new();
     // Запись в строку не бывает неудачной.
-    let _ = own_words(&mut text, node, prefix, table);
+    let _ = own_words(&mut text, &mut begin, node, prefix, table);
     for (index, knob) in node.knobs().iter().enumerate() {
         let (name, run) = (knob.field(), table.knob(index));
+        // Кусок кривой ищут заново, только когда прошлый кончился.
+        let held = format!("{prefix}host_held_{index}");
         let _ = writeln!(
             text,
-            "fn {prefix}{name}(frame: u32) -> f32 {{ return host_value({run}u, i32(frame)); }}"
+            "var<private> {held}: HostStretch;
+fn {held}_at(frame: i32) {{
+    if frame >= {held}.until || frame < {held}.begins {{ {held} = host_stretch({run}u, frame); }}
+}}
+fn {prefix}{name}(frame: u32) -> f32 {{ {held}_at(i32(frame)); return host_value({held}, i32(frame)); }}"
         );
         if node.accumulates(knob.id()) {
             let _ = writeln!(
                 text,
-                "fn {prefix}{name}_phase(frame: u32) -> u32 {{ return host_phase({run}u, i32(frame)); }}"
+                "fn {prefix}{name}_phase(frame: u32) -> u32 {{ {held}_at(i32(frame)); return host_phase({held}, i32(frame)); }}"
             );
         }
     }
+    let mut cursor_of = |text: &mut String, kind: &str, index: usize, at: u32| {
+        let name = format!("{prefix}host_{kind}_{index}");
+        let _ = writeln!(text, "var<private> {name}: vec2u;");
+        let _ = writeln!(begin, "    {name} = host_cursor({at}u);");
+        name
+    };
     for (index, (port, source)) in node.inputs().iter().zip(heard).enumerate() {
-        let (name, cursor) = (field(port.id), table.input(index));
+        let name = field(port.id);
         let body = match source {
             Heard::Silence => "return 0.0;".to_owned(),
             Heard::Neighbour(neighbour) => {
                 format!("return {neighbour}sound(u32(frame), channel);")
             }
-            Heard::Ring(buffer) => format!(
-                "return {buffer}[host_place({cursor}u, frame) * host_channels + min(channel, host_channels - 1u)];"
-            ),
+            Heard::Ring(buffer) => {
+                let cursor = cursor_of(&mut text, "input", index, table.input(index));
+                format!(
+                    "return {buffer}[host_place({cursor}, frame) * host_channels + min(channel, host_channels - 1u)];"
+                )
+            }
         };
         let _ = writeln!(
             text,
@@ -225,11 +271,12 @@ fn {prefix}{name}(frame: u32, channel: u32) -> f32 {{ return {prefix}{name}_at(i
         );
     }
     for (index, (memory, buffer)) in node.memories().iter().zip(kept).enumerate() {
-        let (name, cursor) = (field(memory.id), table.memory(index));
+        let name = field(memory.id);
+        let cursor = cursor_of(&mut text, "memory", index, table.memory(index));
         // У кольца место — номер отсчёта, у ячеек — их собственный номер.
         let (kind, place) = match memory.shape {
-            MemoryShape::Ring(_) => ("i32", format!("host_place({cursor}u, at)")),
-            MemoryShape::Cells(_) => ("u32", format!("min(at, host_table[{cursor} + 1u] - 1u)")),
+            MemoryShape::Ring(_) => ("i32", format!("host_place({cursor}, at)")),
+            MemoryShape::Cells(_) => ("u32", format!("min(at, {cursor}.y - 1u)")),
         };
         let (lane, place) = match memory.lanes {
             1 => ("", place),
@@ -245,15 +292,27 @@ fn {prefix}{name}(frame: u32, channel: u32) -> f32 {{ return {prefix}{name}_at(i
 fn {prefix}set_{name}(at: {kind}, {lane}channel: u32, value: f32) {{ {buffer}[{index}] = value; }}"
         );
     }
+    let _ = writeln!(text, "fn {prefix}host_begin() {{\n{begin}}}");
     text
 }
 
-fn own_words(text: &mut String, node: &Node, prefix: &str, table: &NodeTable) -> std::fmt::Result {
+fn own_words(
+    text: &mut String,
+    begin: &mut String,
+    node: &Node,
+    prefix: &str,
+    table: &NodeTable,
+) -> std::fmt::Result {
     let (seed, moment) = (table.seed(), table.moment());
     writeln!(
         text,
-        "fn {prefix}seed() -> u32 {{ return host_table[{seed}]; }}
-fn {prefix}moment(frame: u32) -> u32 {{ return host_table[{moment}] + frame; }}"
+        "var<private> {prefix}host_own: vec2u;
+fn {prefix}seed() -> u32 {{ return {prefix}host_own.x; }}
+fn {prefix}moment(frame: u32) -> u32 {{ return {prefix}host_own.y + frame; }}"
+    )?;
+    writeln!(
+        begin,
+        "    {prefix}host_own = vec2u(host_table[{seed}], host_table[{moment}]);"
     )?;
     let vocabulary = node.vocabulary();
     let hits = VoiceWords {
@@ -264,7 +323,7 @@ fn {prefix}moment(frame: u32) -> u32 {{ return host_table[{moment}] + frame; }}"
         own_words: table::HIT_WORDS,
         carried: vocabulary.hits,
     };
-    hits.write(text, prefix)?;
+    hits.write(text, begin, prefix)?;
     let notes = VoiceWords {
         name: "note",
         list: table.notes(),
@@ -273,7 +332,7 @@ fn {prefix}moment(frame: u32) -> u32 {{ return host_table[{moment}] + frame; }}"
         own_words: table::NOTE_WORDS,
         carried: vocabulary.notes,
     };
-    notes.write(text, prefix)?;
+    notes.write(text, begin, prefix)?;
     write!(
         text,
         "fn {prefix}hit_fade(index: u32, frame: u32) -> f32 {{ return 1.0 - {prefix}host_hit_edge(index, 4u, frame); }}
@@ -318,7 +377,7 @@ struct VoiceWords<'a> {
 }
 
 impl VoiceWords<'_> {
-    fn write(&self, text: &mut String, prefix: &str) -> std::fmt::Result {
+    fn write(&self, text: &mut String, begin: &mut String, prefix: &str) -> std::fmt::Result {
         let Self {
             name,
             list,
@@ -329,8 +388,9 @@ impl VoiceWords<'_> {
         } = self;
         write!(
             text,
-            "fn {prefix}{name}s() -> u32 {{ return host_table[{count}]; }}
-fn {prefix}host_{name}(index: u32, word: u32) -> u32 {{ return host_table[host_table[{list}] + index * {stride}u + word]; }}
+            "var<private> {prefix}host_{name}s: vec2u;
+fn {prefix}{name}s() -> u32 {{ return {prefix}host_{name}s.y; }}
+fn {prefix}host_{name}(index: u32, word: u32) -> u32 {{ return host_table[{prefix}host_{name}s.x + index * {stride}u + word]; }}
 fn {prefix}{name}_age(index: u32, frame: u32) -> i32 {{
     let began = bitcast<i32>({prefix}host_{name}(index, 0u));
     let until = bitcast<i32>({prefix}host_{name}(index, 1u));
@@ -345,6 +405,10 @@ fn {prefix}host_{name}_edge(index: u32, word: u32, frame: u32) -> f32 {{
     return clamp(passed / f32(length), 0.0, 1.0);
 }}
 "
+        )?;
+        writeln!(
+            begin,
+            "    {prefix}host_{name}s = vec2u(host_table[{list}], host_table[{count}]);"
         )?;
         for number in *carried {
             let (own, place) = (field(number.id), own_words + number.place);
@@ -364,13 +428,18 @@ fn {prefix}host_{name}_edge(index: u32, word: u32, frame: u32) -> f32 {{
     }
 }
 
-/// Главная функция прохода. `prefix` — приставка узла, который отдаёт звук наружу.
-pub(super) fn main(over: Over, prefix: &str) -> String {
+/// Главная функция прохода. `prefixes` — приставки узлов по порядку счёта; последний отдаёт звук наружу.
+pub(super) fn main(over: Over, prefixes: &[String]) -> String {
+    let begin: String = prefixes
+        .iter()
+        .map(|prefix| format!("    {prefix}host_begin();\n"))
+        .collect();
+    let root = prefixes.last().map_or("", String::as_str);
     match over {
         Over::Frames => format!(
             "@compute @workgroup_size({}) fn main(@builtin(global_invocation_id) id: vec3u) {{
     host_begin();
-    if id.x < host_frames && id.y < host_channels {{ host_put(id.x, id.y, {prefix}sound(id.x, id.y)); }}
+{begin}    if id.x < host_frames && id.y < host_channels {{ host_put(id.x, id.y, {root}sound(id.x, id.y)); }}
 }}
 ",
             super::FRAMES_AT_ONCE
@@ -378,7 +447,7 @@ pub(super) fn main(over: Over, prefix: &str) -> String {
         Over::Channels => format!(
             "@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) {{
     host_begin();
-    if id.x < host_channels {{ {prefix}run(id.x); }}
+{begin}    if id.x < host_channels {{ {root}run(id.x); }}
 }}
 "
         ),

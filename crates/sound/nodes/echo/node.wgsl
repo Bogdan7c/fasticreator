@@ -37,11 +37,11 @@ fn run(channel: u32) {
         let bright = follow(18000.0 * fall(3.0 * damping(frame)));
         let near = vec2f(line(now - i32(whole), 0u, channel), line(now - i32(whole), 1u, channel));
         let far = vec2f(line(now - i32(whole) - 1, 0u, channel), line(now - i32(whole) - 1, 1u, channel));
+        let first = input(frame, left);
+        let second = input(frame, right);
         let past = near + (far - near) * part;
         dull = dull + (past - dull) * bright;
         dull = vec2f(quieted(dull.x), quieted(dull.y));
-        let first = input(frame, left);
-        let second = input(frame, right);
         let middle = (first + second) * 0.70710677;
         let entering = vec2f(first + (middle - first) * across, second * (1.0 - across));
         let returned = dull + (dull.yx - dull) * across;
