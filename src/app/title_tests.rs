@@ -274,6 +274,7 @@ fn an_absent_font_does_not_hide_absent_files() {
         view: Default::default(),
         written_at: None,
         unresolved: vec![MediaId::from_value(7)],
+        may_lose: kernel::MayLose::Anything,
     }]);
     let notice = app.state.last_notice.clone().unwrap();
     assert!(

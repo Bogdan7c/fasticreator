@@ -33,6 +33,15 @@ const EDITOR_HOLDERS: &[&str] = &[
     "src/scene/",
 ];
 
+/// Методы ядра, которые меняют открытый проект или его сохранность. Документ и место файла меняются вместе, под одним замком,
+/// поэтому зовёт их один владелец обоих: иначе один проект однажды записали бы в файл другого.
+const PROJECT_FILE_CALLS: &[&str] = &["open_losing", "complete_save", "fail_save"];
+const PROJECT_FILE_HOLDERS: &[&str] = &[
+    "crates/document/src/",
+    "crates/kernel/src/",
+    "src/session/project/home.rs",
+];
+
 const GUARDED: &[Guarded] = &[
     Guarded {
         receivers: &["workspace", "workspace_mut"],
@@ -203,6 +212,15 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
         }
         if name == EDITOR_TYPE && !EDITOR_HOLDERS.iter().any(|place| file.starts_with(place)) {
             note(EDITOR_TYPE.to_owned());
+        }
+        if PROJECT_FILE_CALLS.contains(&name.as_str())
+            && at > 0
+            && trees[at - 1].is_punct(".")
+            && !PROJECT_FILE_HOLDERS
+                .iter()
+                .any(|place| file.starts_with(place))
+        {
+            note(name.clone());
         }
         for watch in watches {
             if watch.guarded.owns(file) {

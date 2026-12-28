@@ -5,28 +5,24 @@ use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
     black_box::{BlackBox, FragmentId, Settings},
     config::AppConfig,
-    personal_home::Home,
     ui::settings::{
         SettingsAction,
         diagnostics::{DiagnosticsAction, DiagnosticsView, words},
     },
-    workspace::{BlackBoxSettings, WorkspaceAction, store::WorkspaceStore},
+    workspace::{
+        BlackBoxSettings, WorkspaceAction, store::WorkspaceStore, usual_diagnostics_folder,
+    },
 };
 use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-/// Папка журнала внутри личной папки программы и внутри выбранной человеком. Не настройка: папку выбирают
-/// целиком, а имя внутри неё только отделяет файлы журнала от чужих.
-const USUAL_FOLDER: &str = "diagnostics";
+/// Папка журнала внутри выбранной человеком. Не настройка: папку выбирают целиком, а имя внутри неё только отделяет
+/// файлы журнала от чужих.
 const CHOSEN_FOLDER: &str = "fasticreator-diagnostics";
 /// Имя, которое диалог предлагает отчёту: его меняет человек.
 const REPORT_NAME: &str = "Fasticreator report";
-
-fn usual_folder() -> Option<PathBuf> {
-    Home::Own.folder().map(|own| own.join(USUAL_FOLDER))
-}
 
 /// Заводит журнал всей программы по настройкам из файла. Зовут раньше движка и видеокарты: всё, что
 /// случится при их запуске, уже записано. Непринятый файл настроек даёт значения по умолчанию — о нём скажет
@@ -45,7 +41,7 @@ pub(crate) fn black_box_settings(config: &AppConfig, workspace_path: Option<&Pat
 
 /// Настройки рекордера по настройкам окна.
 pub(super) fn recorder_settings(settings: &BlackBoxSettings) -> Settings {
-    settings.recorder(usual_folder())
+    settings.recorder(usual_diagnostics_folder())
 }
 
 impl EditorApp {

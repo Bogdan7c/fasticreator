@@ -4,9 +4,13 @@
 //! | --- | --- |
 //! | `settings` | Раздел `[clients]` файла настроек: сколько чего держать для окна и чужих клиентов |
 //! | `keeper` | Потоки, которые ждут новостей и сроков вместо окна |
+//! | [`project`] | Файл проекта для чужих программ: сохранить, открыть, начать новый |
+//! | [`door`] | Дверь: каналы, коннекторы, их права и секреты |
 //!
 //! Документом владеет сессия. Окно — такой же её клиент, как и любой другой: [`crate::app`] держит связь владельца.
+pub mod door;
 mod keeper;
+pub mod project;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -14,31 +18,41 @@ mod tests;
 pub use keeper::Keeper;
 pub use settings::ClientSettings;
 
-use crate::{
-    editor::{DocumentOrigin, HistoryLimits},
-    identity::SystemIdentities,
-    model::{identity::IdentitySource, project::Project},
-};
+#[cfg(test)]
+use crate::model::project::Project;
+use crate::{editor::HistoryLimits, identity::SystemIdentities, model::identity::IdentitySource};
 use kernel::{
-    Arrival, DiskFiles, Host, Joined, NothingHere, Opened, Ports, Session, Settings, Standing,
-    SystemClock,
+    Actions, Arrival, DiskFiles, Host, Joined, NothingHere, Opened, Ports, Session, Settings,
+    Standing, SystemClock,
 };
+use project::ProjectActions;
+#[cfg(test)]
+use project::ProjectHome;
 use protocol::{ClientKind, ClientName, Greeting, Refusal, RequestId, SessionId, Subscribe, Topic};
 use std::sync::Arc;
 
 /// Как окно представляется ядру: это имя владелец видит среди подключённых.
 const WINDOW_NAME: &str = "Fasticreator";
 
-/// Заводит сессию с новым проектом.
+/// Заводит сессию с новым проектом, который не умеет ни сохраняться, ни меняться на другой по просьбе чужой программы.
+#[cfg(test)]
 pub fn open(
     document: Project,
     limits: &ClientSettings,
     history: HistoryLimits,
 ) -> anyhow::Result<Host> {
-    let opened = Opened {
-        document,
-        origin: DocumentOrigin::New,
-    };
+    let errands = Arc::<project::Errands>::default();
+    let actions = ProjectActions::new(ProjectHome::default(), errands);
+    start(Opened::new(document), limits, history, Arc::new(actions))
+}
+
+/// Заводит сессию. `actions` — что программа умеет делать с файлом проекта.
+pub fn start(
+    opened: Opened,
+    limits: &ClientSettings,
+    history: HistoryLimits,
+    actions: Arc<ProjectActions>,
+) -> anyhow::Result<Host> {
     let settings = Settings {
         hub: limits.of_clients(),
         session: limits.of_session(),
@@ -51,16 +65,33 @@ pub fn open(
         clock: Arc::new(SystemClock::started_now()),
         files: Arc::new(DiskFiles),
         identities: Arc::new(SystemIdentities),
-        // Действия и кадры чужим клиентам отдаст программа, когда у них появится дверь.
-        actions: Arc::new(NothingHere),
+        actions: Arc::clone(&actions) as Arc<dyn Actions>,
+        // Кадры и звук чужим программам пока считать некому: движок служит одному окну.
         resources: Arc::new(NothingHere),
     };
-    Host::open_session(name, opened, settings, ports).map_err(told)
+    let host = Host::open_session(name, opened, settings, ports).map_err(told)?;
+    actions.serve(&host);
+    Ok(host)
 }
 
 /// Подключает окно владельца и просит рассказывать ему о переменах в документе.
 pub fn connect_window(session: &Session) -> anyhow::Result<Joined> {
-    let name = ClientName::new(WINDOW_NAME).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    connect_owner(
+        session,
+        WINDOW_NAME,
+        ClientKind::Window,
+        vec![Topic::Document],
+    )
+}
+
+/// Подключает самого владельца: его окно или часть программы, которая действует от его имени.
+fn connect_owner(
+    session: &Session,
+    name: &str,
+    kind: ClientKind,
+    topics: Vec<Topic>,
+) -> anyhow::Result<Joined> {
+    let name = ClientName::new(name).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let joined = session
         .connect(Arrival {
             greeting: Greeting {
@@ -70,11 +101,10 @@ pub fn connect_window(session: &Session) -> anyhow::Result<Joined> {
                 deliveries: Vec::new(),
             },
             standing: Standing::Owner,
-            kind: ClientKind::Window,
+            kind,
             deliveries: Vec::new(),
         })
         .map_err(told)?;
-    let topics = vec![Topic::Document];
     let subscribe = protocol::Request::Subscribe(Subscribe {
         topics,
         after: None,

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<!-- Стенд для проверки двери из браузера. Одна страница, без библиотек: всё, что она умеет, — язык сообщений ядра.
+     Секрет живёт в поле ввода и уходит первым сообщением по каналу. Ни в адрес, ни в хранилище браузера он не попадает. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Fasticreator web bench</title>
+<style>
+  :root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 20%, transparent); }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1.5rem; }
+  h1 { font-size: 1.3rem; }
+  h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  form, .buttons { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+  label { display: grid; gap: .25rem; flex: 1 1 14rem; }
+  input, button { font: inherit; padding: .4rem .6rem; }
+  main { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); margin-top: 1rem; }
+  section { border: 1px solid var(--line); border-radius: .5rem; padding: 1rem; min-width: 0; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem 1rem; margin: 0; }
+  dt { opacity: .7; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  ol { margin: 0; padding-left: 1.5rem; max-height: 20rem; overflow: auto; }
+  #status { margin: 1rem 0 0; }
+</style>
+</head>
+<body>
+<h1>Fasticreator web bench</h1>
+<form id="entrance">
+  <label>Channel <input id="address" value="ws://127.0.0.1:47810/" required></label>
+  <label>Connector <input id="connector" autocomplete="off" spellcheck="false" required></label>
+  <label>Secret <input id="secret" type="password" autocomplete="off" required></label>
+  <button id="connect">Connect</button>
+  <button id="disconnect" type="button" disabled>Disconnect</button>
+</form>
+<p id="status" role="status">Not connected.</p>
+<main>
+  <section>
+    <h2>Project</h2>
+    <dl>
+      <dt>Version</dt><dd id="revision">—</dd>
+      <dt>File</dt><dd id="file">—</dd>
+      <dt>Duration</dt><dd id="duration">—</dd>
+      <dt>Clips</dt><dd id="clips">—</dd>
+      <dt>Markers</dt><dd id="markers">—</dd>
+      <dt>My rights</dt><dd id="rights">—</dd>
+    </dl>
+  </section>
+  <section>
+    <h2>Actions</h2>
+    <div class="buttons">
+      <button id="mark" disabled>Add a marker</button>
+      <button id="undo" disabled>Undo my last change</button>
+      <button id="forbidden" disabled>Try to write a file</button>
+    </div>
+    <p id="answer" role="status"></p>
+  </section>
+  <section>
+    <h2>Events</h2>
+    <ol id="events"></ol>
+  </section>
+</main>
+<script>
+"use strict";
+const VERSION = { major: 0, minor: 1 };
+const PLACE = { variant: 1 };
+const byId = (id) => document.getElementById(id);
+const show = (id, text) => { byId(id).textContent = text; };
+
+/** Связь с редактором: просьбы по номерам, события — отдельно. */
+class Editor {
+  constructor(address, connector, secret, resume, told) {
+    this.waiting = new Map();
+    this.last = 0;
+    this.told = told;
+    this.welcome = new Promise((resolve, reject) => { this.greeted = { resolve, reject }; });
+    this.socket = new WebSocket(address);
+    this.isOpen = false;
+    this.socket.onopen = () => {
+      this.isOpen = true;
+      this.say({ type: "knock", connector, secret });
+      this.say({ type: "hello", version: VERSION, name: "Web bench", ...(resume && { resume }) });
+    };
+    this.socket.onmessage = ({ data }) => this.hear(JSON.parse(data));
+    this.socket.onclose = () => this.end();
+  }
+  say(message) { this.socket.send(JSON.stringify(message)); }
+  ask(what, request) {
+    return new Promise((resolve, reject) => {
+      const id = ++this.last;
+      this.waiting.set(id, { resolve, reject });
+      this.say({ type: "request", id, do: what, ...request });
+    });
+  }
+  hear(message) {
+    if (message.type === "welcome") return this.greeted.resolve(message);
+    if (message.type === "refused" && message.id === undefined) return this.greeted.reject(message.refusal);
+    const asked = this.waiting.get(message.id);
+    if (!asked) return this.told(message);
+    this.waiting.delete(message.id);
+    if (message.type === "refused") asked.reject(message.refusal); else asked.resolve(message);
+  }
+  end() {
+    // Почему не открылось, браузер странице не говорит.
+    const reason = this.isOpen ? "the connection is over" : "nobody answers there, or this page is not let in";
+    const gone = { code: "unavailable", reason };
+    this.greeted.reject(gone);
+    for (const asked of this.waiting.values()) asked.reject(gone);
+    this.waiting.clear();
+    this.told({ type: "closed", by: this });
+  }
+}
+
+/** Причина отказа: постоянное имя, а чего не хватило — рядом. */
+const words = (refusal) =>
+  [refusal.reason ?? refusal.code, refusal.missing_right && `(needs ${refusal.missing_right})`].filter(Boolean).join(" ");
+
+let editor = null;
+/** Прежнее место и последнее услышанное: с ними обрыв не теряет ни клиента, ни событий. */
+let place = null;
+let heard = 0;
+/** Версия, которую человек видит на странице: от неё он и правит. */
+let revision = 0;
+let isReading = false;
+let isStale = false;
+
+async function read() {
+  const { situation } = await editor.ask("situation", {});
+  revision = situation.revision;
+  show("revision", revision);
+  show("file", situation.file.replaceAll("_", " "));
+  show("rights", situation.grants.filter((one) => one.decision !== "deny").map((one) => one.right).join(", ") || "none");
+  heard = Math.max(heard, situation.event);
+  const { page } = await editor.ask("read", { query: "project.get", place: PLACE });
+  show("duration", page.items.duration);
+  show("clips", page.items.counts.clips);
+  show("markers", page.items.counts.markers);
+  return situation;
+}
+
+/**
+ * Событий бывает много разом, а перечитать достаточно один раз после последнего. Событие, пришедшее посреди чтения, ответ мог
+ * ещё не застать: после него читают снова.
+ */
+async function readSoon() {
+  isStale = true;
+  if (isReading) return;
+  isReading = true;
+  try {
+    while (isStale) {
+      isStale = false;
+      await read();
+    }
+  } catch (refusal) {
+    show("answer", words(refusal));
+  } finally {
+    isReading = false;
+  }
+}
+
+function told(message) {
+  if (message.type === "closed") {
+    // Не вошедшему уже сказали, почему, а прежняя связь нынешней не касается.
+    if (message.by !== editor) return;
+    show("status", "Disconnected.");
+    for (const id of ["mark", "undo", "forbidden", "disconnect"]) byId(id).disabled = true;
+    byId("connect").disabled = false;
+    editor = null;
+    return;
+  }
+  if (message.type === "told") { heard = Math.max(heard, message.up_to); return; }
+  const line = document.createElement("li");
+  if (message.type === "gap") {
+    line.textContent = "some events were missed, reading again";
+  } else if (message.type === "event") {
+    heard = Math.max(heard, message.number);
+    const who = message.client === place?.client ? "me" : "someone else";
+    line.textContent = `${message.event} by ${who}${message.label ? `: ${message.label}` : ""}`;
+  } else return;
+  byId("events").append(line);
+  line.scrollIntoView({ block: "nearest" });
+  readSoon();
+}
+
+byId("entrance").addEventListener("submit", async (submitted) => {
+  submitted.preventDefault();
+  byId("connect").disabled = true;
+  show("status", "Connecting…");
+  const next = new Editor(byId("address").value, byId("connector").value.trim(), byId("secret").value.trim(), place, told);
+  try {
+    const welcome = await next.welcome;
+    editor = next;
+    // Другой номер значит другое место: прежние события к нему не относятся.
+    if (welcome.session !== place?.session || welcome.client !== place?.client) heard = 0;
+    place = { session: welcome.session, client: welcome.client };
+    const missed = heard;
+    const now = await read();
+    await editor.ask("subscribe", { topics: ["document"], after: missed || now.event });
+    show("status", `Connected as client ${welcome.client}.`);
+    for (const id of ["mark", "undo", "forbidden", "disconnect"]) byId(id).disabled = false;
+  } catch (refusal) {
+    show("status", `Not connected: ${words(refusal)}`);
+    byId("connect").disabled = false;
+    next.socket.close();
+  }
+});
+byId("disconnect").addEventListener("click", () => editor?.socket.close());
+
+/** Каждая просьба со своим ключом: повтор с ним же не сделает дела второй раз. */
+async function act(what, request, done) {
+  try {
+    const answer = await editor.ask(what, { operation: crypto.randomUUID(), ...request });
+    show("answer", done(answer));
+  } catch (refusal) {
+    show("answer", `Refused: ${words(refusal)}`);
+  }
+}
+byId("mark").addEventListener("click", () => act("edit", {
+  place: PLACE, expected: revision, label: "Marker from the web",
+  commands: [{ op: "marker.add", input: { at: `${byId("events").children.length + 1}s` } }],
+}, (answer) => `Done: version ${answer.receipt.revision}`));
+byId("undo").addEventListener("click", () => act("undo", { variant: 1, expected: revision },
+  (answer) => `Undone: version ${answer.receipt.revision}`));
+byId("forbidden").addEventListener("click", () => act("act", {
+  seen: heard, action: "project.save_as", input: { path: "/fasticreator-web-bench.fcreator" },
+}, () => "Saved: this page may write files"));
+</script>
+</body>
+</html>

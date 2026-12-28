@@ -6,6 +6,7 @@
 
 use crate::black_box::FragmentId;
 use crate::model::ids::ClipId;
+use protocol::ConnectorId;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -64,6 +65,8 @@ pub enum FilePurpose {
     },
     /// Где держать журнал того, что помнит редактор.
     DiagnosticsFolder,
+    /// Папка, где чужой программе можно читать и писать.
+    DoorFolder(ConnectorId),
     /// Куда записать отчёт о происшествии.
     SaveReport {
         id: FragmentId,
@@ -167,6 +170,7 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         }
         FilePurpose::CacheFolder
         | FilePurpose::DiagnosticsFolder
+        | FilePurpose::DoorFolder(_)
         | FilePurpose::ExportFolder
         | FilePurpose::ExportEffect { .. } => picker.pick_folder().into_iter().collect(),
         FilePurpose::SaveReport { suggested, .. } => {

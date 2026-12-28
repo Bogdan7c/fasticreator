@@ -11,7 +11,7 @@ mod object_masks;
 mod playback;
 mod proxies;
 mod render_cache;
-mod rows;
+pub(in crate::ui) mod rows;
 mod smooth_motion;
 pub(crate) mod storage;
 mod timeline;
@@ -20,12 +20,16 @@ mod tracking;
 use crate::{
     config::AppConfig,
     engine::{cache_care::CacheKind, format_trials::FormatTrials},
+    session::door::DoorView,
     state::{
         settings_window::{Measuring, RecipeCheck, SettingsPage, SettingsWindow},
         track_tool::NetworkView,
     },
     theme::{fonts, shape::CONTROL_RADIUS},
-    ui::inspector::TrackRequest,
+    ui::{
+        connections::{self, ConnectionsAction},
+        inspector::TrackRequest,
+    },
     widgets::dialog::dialog,
     workspace::{
         DetailSettings, NoiseSettings, ObjectMaskSettings, OccupiedSettings, OriginalsSettings,
@@ -77,6 +81,7 @@ pub enum SettingsAction {
     /// Пробовать запись копий, какой её описали.
     CheckProxyFormat(FilmRecipe),
     Diagnostics(diagnostics::DiagnosticsAction),
+    Connections(ConnectionsAction),
 }
 
 /// Что окно читает в одном кадре.
@@ -95,6 +100,8 @@ pub struct SettingsView<'a> {
     pub next_cache_home: &'a Path,
     /// Только когда открыта страница «Diagnostics».
     pub diagnostics: Option<&'a diagnostics::DiagnosticsView>,
+    /// Только когда открыта страница «Connections».
+    pub door: Option<&'a DoorView>,
 }
 
 /// Рисует окно поверх редактора и возвращает его просьбы.
@@ -146,6 +153,13 @@ pub fn show(
                     smooth_motion::show(list, config, view, &mut actions);
                 }
                 SettingsPage::Diagnostics => diagnostics::show(list, config, view, &mut actions),
+                SettingsPage::Connections => {
+                    if let Some(door) = view.door {
+                        let settings = &view.settings.door;
+                        let page = &mut window.connections;
+                        actions.extend(connections::show(list, config, settings, door, page));
+                    }
+                }
                 SettingsPage::Storage => {
                     storage::show(list, config, view, window.cache, &mut actions);
                 }

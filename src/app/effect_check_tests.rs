@@ -122,6 +122,7 @@ fn an_opened_project_names_its_missing_effects_once() {
         view: Default::default(),
         written_at: None,
         unresolved: Vec::new(),
+        may_lose: kernel::MayLose::Anything,
     }]);
     let notice = app.state.last_notice.clone().unwrap();
     assert!(

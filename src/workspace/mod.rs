@@ -52,7 +52,8 @@ mod branding_tests;
 // Отдаём наружу геометрию компоновки: её применяют панели окна.
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
-pub use black_box::{BlackBoxSettings, Detail};
+use crate::session::door::DoorSettings;
+pub use black_box::{BlackBoxSettings, Detail, usual_folder as usual_diagnostics_folder};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;
@@ -107,6 +108,8 @@ pub enum WorkspaceAction {
     SetScopes(scopes::ScopeSettings),
     /// Что редактор помнит о себе.
     SetBlackBox(Box<BlackBoxSettings>),
+    /// Кого пускать снаружи: каналы, адрес и пределы.
+    SetDoor(Box<DoorSettings>),
 }
 
 // Что панель получает от владельца настроек на этот кадр.
@@ -230,6 +233,10 @@ impl Workspace {
     pub fn apply(&mut self, action: WorkspaceAction, ctx: &Context, layout: &LayoutConfig) {
         // Разбираем, что именно попросил пользователь.
         match action {
+            WorkspaceAction::SetDoor(door) => {
+                self.settings.door = *door;
+                self.mark_pending(ctx);
+            }
             WorkspaceAction::SetBlackBox(black_box) => {
                 self.settings.black_box = *black_box;
                 self.mark_pending(ctx);
@@ -591,6 +598,7 @@ impl Workspace {
             originals: self.settings.originals,
             history: self.settings.history,
             clients: self.settings.clients,
+            door: self.settings.door.clone(),
             occupied: self.settings.occupied,
             proxies: std::mem::take(&mut self.settings.proxies),
             // Библиотека возвращается на место, а выбор приборов остаётся.

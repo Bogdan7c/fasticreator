@@ -51,6 +51,8 @@ const ORDER: &[&str] = &[
     "workspace",
     "state",
     "widgets",
+    // Служба без окна: берёт у программы одни настройки.
+    "serve",
     "ui",
     "app",
     "shell",

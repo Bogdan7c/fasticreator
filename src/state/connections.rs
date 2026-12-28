@@ -1,0 +1,24 @@
+//! Что открыто на странице «Connections». К проекту и к правам это не относится: закрыли окно настроек — забыли.
+use crate::session::door::Profile;
+use protocol::{ConnectorId, Secret};
+
+#[derive(Debug, Clone, Default)]
+pub struct ConnectionsPage {
+    /// Раскрытая карточка.
+    pub open: Option<ConnectorId>,
+    /// Кого заводят, пока форма открыта.
+    pub adding: Option<Profile>,
+    pub name: String,
+    /// Набранный адрес страницы.
+    pub address: String,
+    /// Секрет, который ещё не забрали. Показывают его один раз.
+    pub secret: Option<NewSecret>,
+    /// Почему последняя просьба не прошла.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSecret {
+    pub connector: ConnectorId,
+    pub secret: Secret,
+}

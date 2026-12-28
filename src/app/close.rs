@@ -58,6 +58,14 @@ impl EditorApp {
         if !self.save.take_close_approval() {
             return false;
         }
+        // После этого править больше некому. Правка, успевшая раньше, без спроса не пропадёт.
+        self.errands.give_up();
+        self.door.close();
+        self.follow_others();
+        if self.save.has_new_work(&self.controller) {
+            self.request_close();
+            return false;
+        }
         self.frames.clear();
         // Дожидается потоков проигрывателя: дорисовать остаётся не больше одного кадра.
         self.playback.shutdown();

@@ -8,8 +8,8 @@
 //! Чужую правку оно видит, когда её увидит ([`WindowController::catch_up`]).
 
 use crate::editor::{
-    AutosaveBegin, AutosaveScope, Batch, CommandOutcome, DocumentOrigin, DocumentRevision,
-    EditorCommand, GestureOutcome, HistoryOutcome, SaveBegin, SaveState, SaveTarget, SaveTicket,
+    AutosaveScope, Batch, CommandOutcome, DocumentRevision, EditorCommand, GestureOutcome,
+    HistoryOutcome, SaveState, SaveTicket,
 };
 use crate::model::{
     knowledge::{Knowledge, KnownProject},
@@ -17,8 +17,9 @@ use crate::model::{
     readings::Readings,
     window_view::WindowView,
 };
+use crate::session::project::{Destination, Next, NotBegun, ProjectHome, Saving, StoreError};
 use crate::state::client_view::ClientView;
-use kernel::{Cause, Ear, Host, Link, Opened, Package, Refused, Session, View};
+use kernel::{Cause, Ear, Host, Link, MayLose, Package, Refused, Session, View};
 use protocol::Refusal;
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
@@ -63,11 +64,13 @@ pub struct WindowController {
     /// запишет следующее сохранение, а если оно само по себе не понадобится — автосохранение.
     kept_view: WindowView,
     writing_view: Option<(SaveTicket, WindowView)>,
+    /// Файл проекта. Место у него одно на программу, и меняется оно вместе с документом.
+    home: ProjectHome,
 }
 
 impl WindowController {
     /// Подключает окно к сессии.
-    pub fn new(host: Host) -> anyhow::Result<Self> {
+    pub fn new(host: Host, home: ProjectHome) -> anyhow::Result<Self> {
         let session = host.session();
         let joined = crate::session::connect_window(&session)?;
         let sight = session.view(joined.link);
@@ -88,6 +91,7 @@ impl WindowController {
             hand_is_ahead: false,
             kept_view: WindowView::USUAL,
             writing_view: None,
+            home,
         };
         controller.read_again();
         Ok(controller)
@@ -96,11 +100,15 @@ impl WindowController {
     #[cfg(test)]
     pub fn of(document: Project) -> Self {
         let host = crate::session::open(document, &Default::default(), Default::default());
-        Self::new(host.unwrap()).unwrap()
+        Self::new(host.unwrap(), ProjectHome::default()).unwrap()
     }
 
     pub(super) const fn host(&self) -> &Host {
         &self.host
+    }
+
+    pub(super) const fn home(&self) -> &ProjectHome {
+        &self.home
     }
 
     /// Новое ухо на те же новости: им ждут в стороне от окна.
@@ -140,6 +148,11 @@ impl WindowController {
 
     pub fn revision(&self) -> DocumentRevision {
         self.sight.revision
+    }
+
+    /// То же, как её называет ядро. Чужая программа могла тем временем выпустить и следующую.
+    pub(super) fn known_version(&self) -> protocol::Revision {
+        self.sight.version()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -395,14 +408,14 @@ impl WindowController {
         self.follow();
     }
 
-    /// Открывает другой проект. Смотреть на него начинают с начала, а остальное — как помнит его файл.
-    pub(super) fn replace_document(
-        &mut self,
-        document: Project,
-        origin: DocumentOrigin,
-        view: WindowView,
-    ) -> Result<(), Refusal> {
-        self.host.open(Opened { document, origin })?;
+    /// Открывает другой проект, если в нынешнем не потеряется больше разрешённого. Смотреть на него начинают с начала, а
+    /// остальное — как помнит его файл. Отказали — в окне всё по-прежнему.
+    pub(super) fn replace_project(&mut self, next: Next, may_lose: MayLose) -> Result<(), Refusal> {
+        let view = match &next {
+            Next::File(file) => file.view,
+            Next::New(_) => WindowView::USUAL,
+        };
+        self.home.replace(&self.host, next, may_lose)?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
         self.kept_view = view;
@@ -425,40 +438,43 @@ impl WindowController {
         self.view.kept() != self.kept_view
     }
 
-    pub(super) fn begin_save(&mut self, target: SaveTarget) -> Option<SaveBegin> {
-        self.begin_save_for(target, Cause::client(self.link.client()))
+    pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
+        self.begin_save_for(to, Cause::client(self.link.client()))
     }
 
-    fn begin_save_for(&mut self, target: SaveTarget, cause: Cause) -> Option<SaveBegin> {
-        let begin = self.host.begin_save(target, cause)?;
+    fn begin_save_for(&mut self, to: Destination<'_>, cause: Cause) -> Result<Saving, NotBegun> {
+        let view = self.view.kept();
+        let saving = self.home.begin_save(&self.host, to, Some(view), cause)?;
         self.look();
-        self.writing_view = Some((begin.ticket, self.view.kept()));
-        Some(begin)
+        self.writing_view = Some((saving.ticket(), view));
+        Ok(saving)
     }
 
     /// То же без просьбы человека. Документ мог и не измениться: тогда пишут ради одного взгляда или одного счёта номеров.
-    pub(super) fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<AutosaveBegin> {
+    pub(super) fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<Saving> {
         if scope == AutosaveScope::Everything && self.has_unkept_view() {
-            let begin = self.begin_save_for(SaveTarget::OwnFile, Cause::kernel());
-            return begin.map(AutosaveBegin::Project);
+            let begun = self.begin_save_for(Destination::OwnFile, Cause::kernel());
+            return begun.ok();
         }
-        let begin = self.host.begin_autosave(scope);
+        let saving = self.home.begin_autosave(&self.host, scope);
         self.look();
-        begin
+        saving
     }
 
-    pub(super) fn complete_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
+    /// Принимает конец записи. `false` — документ уже принадлежит другому проекту.
+    pub(super) fn finish_save(
+        &mut self,
+        saving: &Saving,
+        stored: &Result<SystemTime, StoreError>,
+    ) -> bool {
+        let ticket = saving.ticket();
         let written = self.writing_view.take_if(|(known, _)| *known == ticket);
-        if let Some((_, view)) = written {
+        if let Some((_, view)) = written
+            && stored.is_ok()
+        {
             self.kept_view = view;
         }
-        let is_own = self.host.complete_save(ticket, written_at);
-        self.look();
-        is_own
-    }
-
-    pub(super) fn fail_save(&mut self, ticket: SaveTicket) -> bool {
-        let is_own = self.host.fail_save(ticket);
+        let is_own = self.home.finish(&self.host, saving, stored);
         self.look();
         is_own
     }

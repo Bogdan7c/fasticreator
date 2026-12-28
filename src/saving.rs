@@ -6,7 +6,14 @@ use crate::{
     model::{ids::MediaId, project::Project, window_view::WindowView},
     project_file::{LoadError, WriteError},
 };
-use std::{path::PathBuf, time::SystemTime};
+use kernel::MayLose;
+use std::{
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
+
+/// Как часто программа сохраняет сама, пока есть что сохранять. Включает это человек.
+pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 // Отложенное действие: New, Open или закрытие окна ждут ответа про несохранённые правки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +83,8 @@ pub enum SaveEvent {
         written_at: Option<SystemTime>,
         // Источники, файлы которых недоступны: из документа они не выбрасываются.
         unresolved: Vec<MediaId>,
+        /// Что из нынешнего проекта можно потерять.
+        may_lose: MayLose,
     },
     // Прочитать файл не удалось: документ приложения остался прежним.
     OpenFailed {
@@ -88,5 +97,6 @@ pub enum SaveEvent {
     ProjectCreated {
         // Новый документ с настройками по умолчанию.
         document: Box<Project>,
+        may_lose: MayLose,
     },
 }

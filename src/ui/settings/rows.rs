@@ -15,7 +15,7 @@ const HEIGHT: f32 = 32.0;
 const NUMBER_WIDTH: f32 = 84.0;
 
 /// Строка с ручкой, которую рисует вызывающий.
-pub(super) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: impl FnOnce(&mut Ui)) {
+pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: impl FnOnce(&mut Ui)) {
     let line = Layout::left_to_right(Align::Center);
     let size = Vec2::new(ui.available_width(), HEIGHT);
     ui.allocate_ui_with_layout(size, line, |row| {
@@ -27,8 +27,14 @@ pub(super) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: impl FnOnc
     });
 }
 
+/// Строка во всю ширину, где подписи и кнопки разной высоты стоят по одной середине.
+pub(in crate::ui) fn line(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let size = Vec2::new(ui.available_width(), HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), content);
+}
+
 /// Пояснение под ручкой.
-pub(super) fn hint(ui: &mut Ui, config: &AppConfig, text: &str) {
+pub(in crate::ui) fn hint(ui: &mut Ui, config: &AppConfig, text: &str) {
     ui.horizontal(|line| {
         line.add_space(LABEL_WIDTH + line.spacing().item_spacing.x);
         line.vertical(|text_column| {
@@ -39,7 +45,7 @@ pub(super) fn hint(ui: &mut Ui, config: &AppConfig, text: &str) {
 }
 
 /// Строка с тумблером. Отвечает, щёлкнули ли по нему.
-pub(super) fn switch(ui: &mut Ui, config: &AppConfig, label: &str, is_on: bool) -> bool {
+pub(in crate::ui) fn switch(ui: &mut Ui, config: &AppConfig, label: &str, is_on: bool) -> bool {
     let mut is_clicked = false;
     row(ui, config, label, |knob| {
         let on = Selection::of(is_on);
@@ -50,7 +56,7 @@ pub(super) fn switch(ui: &mut Ui, config: &AppConfig, label: &str, is_on: bool) 
 }
 
 /// Поле с целым числом. Границы держит оно само.
-pub(super) fn number(
+pub(in crate::ui) fn number(
     ui: &mut Ui,
     config: &AppConfig,
     label: &'static str,
@@ -70,7 +76,7 @@ pub(super) fn number(
 }
 
 /// Ручка заданной ширины: сегменты сами занимают всё место, которое им дали.
-pub(super) fn wide(ui: &mut Ui, width: f32, knob: impl FnOnce(&mut Ui)) {
+pub(in crate::ui) fn wide(ui: &mut Ui, width: f32, knob: impl FnOnce(&mut Ui)) {
     let size = Vec2::new(width.min(ui.available_width()), HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |place| {
         place.set_max_width(size.x);

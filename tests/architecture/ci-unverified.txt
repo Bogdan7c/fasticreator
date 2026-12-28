@@ -5,7 +5,7 @@
 #   видеоблок          нужен VAAPI; падение прощается, а прошедший тест роняет прогон;
 #   программная-карта  результат расходится на lavapipe; правила те же;
 #   звук               нужно звуковое устройство; правила те же;
-#   случайность        без видеоблока проходит или падает по случаю; не проверен при любом исходе;
+#   случайность        проходит или падает по случаю или по тому, что есть в образе; не проверен при любом исходе;
 #   нагрузка           не прощается: после всех перезапускается один и обязан пройти.
 # `пакет::*` и `пакет::модуль::*` — все тесты пакета или модуля, только с видом «нагрузка».
 # Исчезнувший тест из списка тоже роняет прогон, так что список может только следовать правде.
@@ -75,6 +75,8 @@ media-engine::steady::hard_tests::compressed_grain_in_the_dark_is_not_taken_for_
 media-engine::steady::rim_tests::edges_are_shown_around_the_frame_and_may_disappear | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::tracking::tests::frames_from_the_hardware_decoder_are_followed | видеоблок | кадры из файла декодируются только через VAAPI
 
+fasticreator::the_web_bench_works_in_a_real_browser | случайность | нужен Chromium: в образе CI его может не быть, а под запретом песочниц он не запускается
+fasticreator::a_page_from_another_address_is_turned_away | случайность | нужен Chromium: в образе CI его может не быть, а под запретом песочниц он не запускается
 fasticreator::app::visual_tests::control_states_raster_regressions | случайность | эталон окна снят на Radeon: lavapipe рисует две точки иначе, и не в каждой своей версии
 fasticreator::app::visual_tests::editing_states_raster_regressions | случайность | эталон окна снят на Radeon: lavapipe рисует две точки иначе, и не в каждой своей версии
 fasticreator::app::visual_tests::fixed_size_and_zoom_raster_regressions | случайность | эталон окна снят на Radeon: lavapipe рисует две точки иначе, и не в каждой своей версии

@@ -27,7 +27,7 @@ use crate::preferences::{
     DetailSettings, DrawingSettings, FrameFormatSettings, FrameSnapSettings, RecordingSettings,
     scopes::ScopeSettings,
 };
-use crate::session::ClientSettings;
+use crate::session::{ClientSettings, door::DoorSettings};
 use crate::spoken::gaps::GapRules;
 use crate::theme::ThemeChoice;
 
@@ -350,6 +350,9 @@ pub struct WorkspaceSettings {
     /// Сколько ядро держит для окна и других программ, которые правят проект.
     #[serde(default, skip_serializing_if = "ClientSettings::is_usual")]
     pub clients: ClientSettings,
+    /// Кого пускать к редактору снаружи. По умолчанию — никого.
+    #[serde(default, skip_serializing_if = "DoorSettings::is_usual")]
+    pub door: DoorSettings,
     /// Что делать с клипом, который ведут на занятое место.
     #[serde(default)]
     pub occupied: OccupiedSettings,
@@ -507,6 +510,7 @@ impl WorkspaceSettings {
             originals: OriginalsSettings::default(),
             history: HistorySettings::default(),
             clients: ClientSettings::default(),
+            door: DoorSettings::default(),
             occupied: OccupiedSettings::default(),
             proxies: ProxySettings::default(),
         }

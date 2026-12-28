@@ -1,0 +1,175 @@
+//! Описание действий с файлом проекта: их имена, входы и права.
+use crate::project_file::{LoadError, WriteError};
+use kernel::reasons;
+use protocol::{Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::json;
+
+pub(super) const SAVE: &str = "project.save";
+pub(super) const SAVE_AS: &str = "project.save_as";
+pub(super) const OPEN: &str = "project.open";
+pub(super) const NEW: &str = "project.new";
+/// Движок чужим программам пока не служит. Действие названо, чтобы они узнали об этом причиной, а не догадкой.
+pub(super) const EXPORT: &str = "export.video";
+
+/// Что делать с работой, которой нет в файле.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unsaved {
+    #[default]
+    Refuse,
+    Discard,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum IfExists {
+    #[default]
+    Refuse,
+    Replace,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SaveAsInput {
+    pub path: String,
+    #[serde(default)]
+    pub if_exists: IfExists,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OpenInput {
+    pub path: String,
+    #[serde(default)]
+    pub unsaved: Unsaved,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct NewInput {
+    pub unsaved: Unsaved,
+}
+
+/// Вход действия. Действию без условий входа не присылают.
+pub(super) fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
+    let nothing = json!({});
+    let input = if input.is_null() { &nothing } else { input };
+    T::deserialize(input).map_err(|error| {
+        let refusal = Refusal::new(RefusalCode::Malformed).because(reasons::MESSAGE_MALFORMED);
+        refusal.in_field("input").with("why", error.to_string())
+    })
+}
+
+pub(super) fn all() -> Vec<Capability> {
+    let unsaved = json!({
+        "enum": ["refuse", "discard"],
+        "default": "refuse",
+        "description": "Что делать с работой, которой нет в файле.",
+    });
+    let path = json!({ "type": "string", "description": "Полный путь к файлу .fcreator." });
+    vec![
+        action(
+            SAVE,
+            "Записывает проект в его файл.",
+            json!({}),
+            &[],
+            &[Right::SaveProject],
+            &[
+                reasons::PROJECT_NOT_NAMED,
+                reasons::FILE_BUSY,
+                reasons::FILE_NOT_WRITTEN,
+            ],
+        ),
+        action(
+            SAVE_AS,
+            "Записывает проект в другой файл, и дальше он живёт там.",
+            json!({
+                "path": path.clone(),
+                "if_exists": { "enum": ["refuse", "replace"], "default": "refuse" },
+            }),
+            &["path"],
+            &[Right::SaveProject, Right::WriteFiles],
+            &[
+                reasons::FILE_WRONG_NAME,
+                reasons::FILE_EXISTS,
+                reasons::FILE_BUSY,
+                reasons::FILE_NOT_WRITTEN,
+            ],
+        ),
+        action(
+            OPEN,
+            "Открывает другой проект вместо нынешнего.",
+            json!({ "path": path, "unsaved": unsaved.clone() }),
+            &["path"],
+            &[Right::EditDirectly, Right::ReadFiles],
+            &[
+                reasons::PROJECT_UNSAVED,
+                reasons::FILE_NOT_READ,
+                reasons::WINDOW_BUSY,
+            ],
+        ),
+        action(
+            NEW,
+            "Начинает новый проект вместо нынешнего.",
+            json!({ "unsaved": unsaved }),
+            &[],
+            &[Right::EditDirectly],
+            &[reasons::PROJECT_UNSAVED, reasons::WINDOW_BUSY],
+        ),
+        action(
+            EXPORT,
+            "Выводит видео в файл. Чужим программам пока недоступно.",
+            json!({}),
+            &[],
+            &[Right::Export],
+            &[reasons::ENGINE_NOT_HERE],
+        ),
+    ]
+}
+
+fn action(
+    id: &str,
+    summary: &str,
+    properties: Value,
+    required: &[&str],
+    rights: &[Right],
+    refusals: &[&str],
+) -> Capability {
+    Capability {
+        id: id.to_owned(),
+        kind: CapabilityKind::Action,
+        summary: summary.to_owned(),
+        input: json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false,
+        }),
+        output: json!({ "type": "null" }),
+        rights: rights.to_vec(),
+        history: HistoryEffect::None,
+        can_cancel: false,
+        refusals: refusals.iter().map(|name| (*name).to_owned()).collect(),
+    }
+}
+
+/// Слова для того, кто пишет клиента: свои для человека подбирает окно.
+pub(super) fn why_not_written(error: &WriteError) -> String {
+    match error {
+        WriteError::Write { kind, .. } => kind.to_string(),
+        WriteError::NotSerializable { message } => message.clone(),
+    }
+}
+
+pub(super) fn why_not_read(error: &LoadError) -> String {
+    match error {
+        LoadError::Read { kind, .. } => kind.to_string(),
+        LoadError::Malformed { line, column, .. } => format!("broken at {line}:{column}"),
+        LoadError::NotAProjectFile { .. } => "not a project file".to_owned(),
+        LoadError::UnsupportedVersion { found, supported } => {
+            format!("version {found}, this program reads up to {supported}")
+        }
+        _ => "the project inside is damaged".to_owned(),
+    }
+}

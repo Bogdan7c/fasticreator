@@ -1,8 +1,9 @@
 //! Конверты: что клиент шлёт ядру и что получает.
 use crate::{
     Availability, Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber, GestureId,
-    Grant, Job, Lease, ObjectId, OperationId, Participant, Place, Preview, ProjectId, Question,
-    Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId, Topic, VariantId,
+    Grant, Job, Knock, Lease, ObjectId, OperationId, Participant, Place, Preview, ProjectId,
+    Question, Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId, Topic,
+    VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -288,6 +289,8 @@ pub enum Request {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
+    /// Чьё это подключение. Первым шлёт его тот, кто пришёл снаружи; ядро этого сообщения не видит.
+    Knock(Knock),
     Hello(Greeting),
     Request {
         id: RequestId,

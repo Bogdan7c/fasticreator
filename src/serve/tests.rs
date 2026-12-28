@@ -1,0 +1,265 @@
+//! Последние мгновения службы: работа доходит до файла или ложится в стороне, что бы ни случилось с диском, с чужой записью и
+//! с самими сигналами.
+use super::{
+    channels,
+    service::Service,
+    stop::{Ending, Stop},
+};
+use crate::{
+    config::AppConfig,
+    model::fixtures::{Fixture, FixtureId},
+    project_file::{AtomicProjectWriter, ProjectWriter, WriteError, load_document, save_document},
+    session::{
+        ClientSettings,
+        door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
+        project::ProjectHome,
+    },
+    test_support::TempDir,
+    workspace::WorkspaceSettings,
+};
+use channel::LocalChannel;
+use client::{
+    Client, Entrance, Error, Local, Settings,
+    protocol::{Place, Receipt, Value, VariantId},
+};
+use futures_util::stream;
+use serde_json::json;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, PoisonError},
+    thread::JoinHandle,
+    time::{Duration, SystemTime},
+};
+
+/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Диск, который завис на записи и ждёт, пока его отпустят.
+#[derive(Default)]
+struct StuckDisk {
+    state: Mutex<Disk>,
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct Disk {
+    is_reached: bool,
+    is_free: bool,
+}
+
+impl StuckDisk {
+    fn change(&self, how: impl FnOnce(&mut Disk)) {
+        how(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner));
+        self.moved.notify_all();
+    }
+
+    fn wait(&self, ready: impl Fn(&Disk) -> bool) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let waited = self
+            .moved
+            .wait_timeout_while(state, PATIENCE, |state| !ready(state));
+        let (state, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+        drop(state);
+        assert!(!waited.timed_out(), "диск так и не дождались");
+    }
+}
+
+impl ProjectWriter for StuckDisk {
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<SystemTime, WriteError> {
+        self.change(|disk| disk.is_reached = true);
+        self.wait(|disk| disk.is_free);
+        AtomicProjectWriter::new().write(path, bytes)
+    }
+}
+
+/// Отпускает диск, чем бы проверка ни кончилась: иначе за ним повис бы чужой поток.
+struct Frees(Arc<StuckDisk>);
+
+impl Drop for Frees {
+    fn drop(&mut self) {
+        self.0.change(|disk| disk.is_free = true);
+    }
+}
+
+struct Bench {
+    folder: TempDir,
+    film: PathBuf,
+    disk: Arc<StuckDisk>,
+    service: Service,
+    address: String,
+    entrance: Entrance,
+}
+
+impl Bench {
+    /// Служба с проектом на этом диске и коннектор, которому можно править и сохранять.
+    fn new() -> Self {
+        let folder = TempDir::new("serve-end");
+        let film = folder.file("film.fcreator");
+        let project = Fixture::load(FixtureId::MixedMedia).into_project();
+        save_document(&project, &film, &AtomicProjectWriter::new()).unwrap();
+        let disk = Arc::<StuckDisk>::default();
+        let home = ProjectHome::written_by(disk.clone());
+        let settings = WorkspaceSettings::from_layout(&AppConfig::default().layout);
+        let service = Service::open_at(home, Some(film.clone()), &settings, None);
+        let mut service = service.unwrap();
+        service.aside = Some(folder.file("aside"));
+        let door = DoorSettings {
+            local: true,
+            folder: Some(folder.file("run")),
+            ..DoorSettings::default()
+        };
+        let addresses = service.open_door(&door, &ClientSettings::default());
+        let name = "Helper".to_owned();
+        let profile = Profile::LocalProgram;
+        let added = service.desk.carry_out(DoorAction::Add { name, profile });
+        let Ok(DoorAnswer::Secret { connector, secret }) = added else {
+            panic!("коннектор не заведён: {added:?}");
+        };
+        let grants = Access::usual(Level::Edit).grants();
+        let entrance = Entrance::knock(connector.as_str(), secret.reveal()).unwrap();
+        let set = DoorAction::SetGrants { connector, grants };
+        service.desk.carry_out(set).unwrap();
+        Self {
+            address: addresses.unwrap().remove(0),
+            folder,
+            film,
+            disk,
+            service,
+            entrance,
+        }
+    }
+
+    fn connect(&self) -> Client {
+        let settings = Settings {
+            answer_within: PATIENCE,
+            reconnect_for: Duration::ZERO,
+            ..Settings::named("Helper").unwrap()
+        };
+        let local = Local::at(&self.address);
+        Client::connect(local, self.entrance.clone(), settings).unwrap()
+    }
+
+    /// Программа сохраняет проект, и запись застревает. Уже после этого выходит ещё одна правка, с квитанцией.
+    fn stuck_while_saving(&self) -> JoinHandle<Result<Value, Error>> {
+        let saving = self.connect();
+        mark(&saving, "1s").unwrap();
+        let saving = std::thread::spawn(move || saving.act("project.save", json!({})));
+        self.disk.wait(|disk| disk.is_reached);
+        mark(&self.connect(), "2s").unwrap();
+        saving
+    }
+}
+
+/// Единственная копия, лежащая в стороне.
+fn kept_in(folder: &TempDir) -> PathBuf {
+    let mut kept = std::fs::read_dir(folder.file("aside")).unwrap();
+    let only = kept.next().unwrap().unwrap().path();
+    assert!(kept.next().is_none());
+    only
+}
+
+fn mark(client: &Client, at: &str) -> Result<Receipt, Error> {
+    let revision = client.situation()?.revision;
+    let edit = client.edit(Place::root(VariantId(1)), revision);
+    edit.command("marker.add", json!({ "at": at })).send()
+}
+
+fn markers_in(path: &Path) -> usize {
+    load_document(path).unwrap().document.markers().len()
+}
+
+/// Просьба закончить, пришедшая столько раз.
+fn asked(times: usize) -> Stop {
+    let stop = Stop::on(stream::pending()).unwrap();
+    for _ in 0..times {
+        stop.another().send(Ending::Asked).unwrap();
+    }
+    stop
+}
+
+/// Чужая запись застряла насовсем. Вся работа, вместе с правкой после неё, лежит в стороне, и сказано где.
+#[test]
+fn a_stuck_write_does_not_take_the_confirmed_work_with_it() {
+    let bench = Bench::new();
+    let before = markers_in(&bench.film);
+    let frees = Frees(Arc::clone(&bench.disk));
+    let saving = bench.stuck_while_saving();
+    // Второй раз просят того, кто слишком долго заканчивает: ждать он перестаёт.
+    let lost = bench.service.serve_until(&asked(2), false).unwrap_err();
+    let kept = kept_in(&bench.folder);
+    assert_eq!(markers_in(&kept), before + 2, "в стороне лежит всё");
+    assert_eq!(markers_in(&bench.film), before, "файл прежний, но целый");
+    let said = lost.to_string();
+    assert!(said.contains(&kept.display().to_string()), "{said}");
+    drop(frees);
+    assert!(saving.join().unwrap().is_err(), "ответить уже некому");
+}
+
+/// Диск медленный, но живой. Служба дожидается чужой записи и дописывает то, что вышло после неё, в тот же файл.
+#[test]
+fn a_slow_write_is_waited_for_and_the_rest_is_saved_after_it() {
+    let bench = Bench::new();
+    let before = markers_in(&bench.film);
+    let frees = Frees(Arc::clone(&bench.disk));
+    let watching = bench.connect();
+    let saving = bench.stuck_while_saving();
+    // Диск оживает, когда дверь уже закрыта: служба к этому времени ждёт.
+    let freeing = std::thread::spawn(move || {
+        while watching.situation().is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(frees);
+    });
+    bench.service.serve_until(&asked(1), false).unwrap();
+    assert_eq!(markers_in(&bench.film), before + 2);
+    assert!(
+        !bench.folder.file("aside").exists(),
+        "копия не понадобилась"
+    );
+    freeing.join().unwrap();
+    drop(saving.join().unwrap());
+}
+
+/// Сигналы системы больше не слышны. Служба не остаётся глухой навсегда: сохраняет проект и уходит, назвав причину.
+#[test]
+fn a_service_that_cannot_hear_signals_saves_and_leaves() {
+    let broken = || Err(io::Error::other("the pipe is broken"));
+    type Signals = stream::Iter<std::vec::IntoIter<io::Result<async_signal::Signal>>>;
+    let cases: [(Signals, &str); 2] = [
+        (stream::iter(vec![broken()]), "the pipe is broken"),
+        (stream::iter(Vec::new()), "stopped sending"),
+    ];
+    for (signals, why) in cases {
+        let bench = Bench::new();
+        let before = markers_in(&bench.film);
+        bench.disk.change(|disk| disk.is_free = true);
+        mark(&bench.connect(), "1s").unwrap();
+        let stop = Stop::on(signals).unwrap();
+        let ended = bench.service.serve_until(&stop, false).unwrap_err();
+        assert!(ended.to_string().contains(why), "{ended}");
+        assert_eq!(markers_in(&bench.film), before + 1);
+    }
+}
+
+/// Локальный канал есть не на всякой системе. Где его нет, служба обходится веб-каналом, а без обоих сразу говорит почему.
+#[test]
+fn the_service_opens_the_channels_this_system_has() {
+    let of = |web| DoorSettings {
+        web,
+        ..DoorSettings::default()
+    };
+    let open = |web, local| {
+        let door = channels(&of(web), local);
+        door.map(|door| (door.local, door.web))
+    };
+    assert_eq!(open(false, LocalChannel::Here), Ok((true, false)));
+    assert_eq!(open(true, LocalChannel::Here), Ok((true, true)));
+    let elsewhere = LocalChannel::NotOnThisSystem;
+    assert_eq!(open(true, elsewhere), Ok((false, true)));
+    let why = open(false, elsewhere).unwrap_err();
+    assert!(
+        why.contains("web = true") && why.contains("--stdin"),
+        "{why}"
+    );
+}

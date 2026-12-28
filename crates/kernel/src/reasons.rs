@@ -9,6 +9,15 @@ operations::reasons! {
     VERSION = "connection.version", "Клиент говорит на другой версии языка сообщений.";
     GUESTS_CLOSED = "connection.guests_closed", "Внешний вход выключен.";
     TOO_MANY_CLIENTS = "connection.too_many", "Чужих клиентов подключено столько, сколько разрешил владелец.";
+    /// Которое из двух не сошлось, не говорят: по ответу подбирали бы имена.
+    NOT_ADMITTED = "connection.not_admitted", "Такого коннектора нет или секрет не тот.";
+    GREETING_FIRST = "connection.greeting_first", "Подключение начинают с knock, если этому каналу он нужен, и hello.";
+    GREETING_LATE = "connection.greeting_late", "Подключение не представилось вовремя.";
+    DOOR_CROWDED = "connection.crowded", "Подключений сейчас столько, сколько дверь выдерживает.";
+
+    // Сообщения.
+    MESSAGE_TOO_LARGE = "message.too_large", "Сообщение больше предела. Его не разбирали, а связь закончена.";
+    MESSAGE_MALFORMED = "message.malformed", "Это не сообщение языка. Что с ним не так, сказано в why.";
 
     // Права.
     OWNER_ONLY = "right.owner_only", "Это может только владелец.";
@@ -75,6 +84,17 @@ operations::reasons! {
     ACTION_UNKNOWN = "action.unknown", "Действия с таким именем нет.";
     ACTION_CRASHED = "action.crashed", "Действие упало на полпути. Что из него успело выполниться, неизвестно.";
     RESOURCE_NOT_AVAILABLE = "resource.not_available_here", "Эта программа таких ресурсов не отдаёт.";
+    ENGINE_NOT_HERE = "engine.not_available_here", "Кадры и видео чужим программам здесь пока не считают. Документ, история и чтения работают.";
+
+    // Файл проекта.
+    PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.";
+    PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";
+    FILE_BUSY = "file.busy", "Файл проекта сейчас пишут.";
+    FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace.";
+    FILE_WRONG_NAME = "file.wrong_name", "Имя файла проекта кончается на .fcreator.";
+    FILE_NOT_WRITTEN = "file.not_written", "Файл не записался. Прежний цел.";
+    FILE_NOT_READ = "file.not_read", "Файл не прочитался. Открытый проект прежний.";
+    WINDOW_BUSY = "window.busy", "Окно редактора не взялось за просьбу вовремя. Ничего не сделано.";
 
     // Работы.
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";

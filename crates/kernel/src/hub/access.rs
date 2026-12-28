@@ -119,6 +119,13 @@ impl Hub {
         Ok(())
     }
 
+    /// То же от имени самой программы: у неё есть вся власть над сессией, и подключение владельца ей для этого не нужно.
+    pub fn set_rights_by_program(&mut self, connector: &ConnectorId, rights: Rights, now: Now) {
+        let now = self.advance(now);
+        self.accounts.issue(connector, rights, now);
+        self.apply_rights(connector, &Cause::kernel());
+    }
+
     /// У коннектора новые права: они действуют на всех, кто через него пришёл.
     fn apply_rights(&mut self, connector: &ConnectorId, cause: &Cause) {
         for id in self.clients.of(&Standing::Guest(connector.clone())) {

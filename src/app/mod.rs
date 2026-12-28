@@ -30,7 +30,7 @@ use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
 use crate::editor::{
-    CommandOutcome, DocumentChange, DocumentOrigin, DocumentRevision, EditorAction, GestureOutcome,
+    CommandOutcome, DocumentChange, DocumentRevision, EditorAction, GestureOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
 use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
@@ -52,8 +52,9 @@ use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::project::{ClipClipboard, Place, Project};
-use crate::model::window_view::WindowView;
 use crate::state::UiState;
+#[cfg(test)]
+use crate::{editor::DocumentOrigin, model::window_view::WindowView};
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
 use crate::ui::{export as export_ui, notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
@@ -138,6 +139,9 @@ mod aim_effect;
 mod color_hand;
 mod color_probe;
 mod cutout_work;
+mod door_desk;
+#[cfg(test)]
+mod door_tests;
 mod draw_keys;
 /// Маска: клавиши и открытие из инспектора.
 mod mask_actions;
@@ -175,7 +179,7 @@ mod window_controller;
 use file_dialogs::FilePurpose;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
-use crate::saving::{SaveEvent, UnsavedChoice};
+use crate::saving::{PendingIntent, SaveEvent, UnsavedChoice};
 use save_flow::SaveFlow;
 // Импортируем кодирование файла проекта: запись идёт через исполнителя.
 use crate::project_file::AtomicProjectWriter;
@@ -192,9 +196,14 @@ use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
 
-use crate::session::Keeper;
-use kernel::Refused;
+use crate::session::{
+    Keeper,
+    door::{DoorDesk, OwnerIs},
+    project::{Errands, Next, ProjectActions, ProjectFile, ProjectHome},
+};
+use kernel::{MayLose, Opened, Refused, reasons};
 use protocol::Refusal;
+use std::sync::Arc;
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -275,6 +284,9 @@ pub struct EditorApp {
     controller: WindowController,
     /// Сроки ядра и новости других клиентов. В проверках его нет: там время и кадры ведёт сама проверка.
     keeper: Option<Keeper>,
+    /// Дверь для чужих программ и их просьбы, которые может исполнить только окно.
+    door: DoorDesk,
+    errands: Arc<Errands>,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -409,6 +421,14 @@ impl EditorApp {
         let host = app.controller.host().clone();
         let ear = app.controller.another_ear();
         let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
+        app.door.wake_by({
+            let wake = wake.clone();
+            move || wake()
+        });
+        app.errands.wake_by({
+            let wake = wake.clone();
+            move || wake()
+        });
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
@@ -473,6 +493,7 @@ impl EditorApp {
     ) -> anyhow::Result<Self> {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
+        let connectors_folder = store.folder();
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
         let workspace = Workspace::load(store, &config.layout);
         let history = workspace.settings().history.limits();
@@ -484,13 +505,21 @@ impl EditorApp {
             Box::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
         );
+        let home = ProjectHome::default();
         let save = save.with_autosave(workspace.settings().autosave);
         // Документ монтажа вместе с ревизией живёт у контроллера.
         let clients = workspace.settings().clients;
-        let host = crate::session::open(document, &clients, history)?;
-        let controller = WindowController::new(host)?;
+        let errands = Arc::<Errands>::default();
+        let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
+        let host = crate::session::start(Opened::new(document), &clients, history, actions)?;
+        // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
+        let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
+        let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
+        let controller = WindowController::new(host, home)?;
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
+            door,
+            errands,
             keeper: None,
             close: close::CloseState::Open,
             #[cfg(test)]
@@ -631,21 +660,36 @@ impl EditorApp {
             is_clearing_cache: false,
         })
     }
-    // Открываем другой проект: документ, история и медиасессия начинаются заново.
-    // Документ заменяется только целиком: частично разобранный файл документом не становится.
+    /// Ставит на место проекта готовый документ, что бы в прежнем ни было.
+    #[cfg(test)]
     pub fn replace_document(&mut self, document: Project, origin: DocumentOrigin) {
-        self.open_document(document, origin, WindowView::USUAL);
+        let next = match origin {
+            DocumentOrigin::New => Next::New(Box::new(document)),
+            DocumentOrigin::File {
+                written_at,
+                identity,
+            } => Next::File(Box::new(ProjectFile {
+                // Записать сюда нельзя: такой папки нет.
+                path: "/no-such-folder/opened.fcreator".into(),
+                document,
+                identity,
+                view: WindowView::USUAL,
+                written_at,
+                unresolved: Vec::new(),
+            })),
+        };
+        self.replace_project(next, MayLose::Anything).unwrap();
     }
 
-    fn open_document(
-        &mut self,
-        // Документ, который становится живым.
-        document: Project,
-        // Откуда документ пришёл: у нового проекта файла нет.
-        origin: DocumentOrigin,
-        // Как на него смотрели в прошлый раз.
-        view: WindowView,
-    ) {
+    /// Открывает другой проект: документ, история и медиасессия начинаются заново. Документ заменяется целиком или не
+    /// заменяется вовсе, и пока ядро не согласилось, в окне не меняется ничего.
+    fn replace_project(&mut self, next: Next, may_lose: MayLose) -> Result<(), Refusal> {
+        let unresolved = match &next {
+            Next::File(file) => file.unresolved.clone(),
+            Next::New(_) => Vec::new(),
+        };
+        self.controller.replace_project(next, may_lose)?;
+        self.save.is_settled(&self.controller, unresolved);
         self.playback.replace_document();
         self.cache_desk.forget();
         self.clean.forget();
@@ -666,11 +710,7 @@ impl EditorApp {
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
         self.state.voice = None;
-        // Документ, история и контрольная точка заменяются владельцем документа.
         self.forget_saving_templates();
-        if let Err(refusal) = self.controller.replace_document(document, origin, view) {
-            self.state.notify(notices::core_refusal_text(&refusal));
-        }
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
         self.state.mask_tool.close();
@@ -718,6 +758,7 @@ impl EditorApp {
         self.state.timeline.cancel_interaction();
         // Перетаскивание маркера и поле имени тоже относятся к прежнему документу.
         self.state.marker.cancel_interaction();
+        Ok(())
     }
 
     /// Новый кадр превью, который уйдёт на экран вместе с этим кадром окна: по его метке в журнале
@@ -824,6 +865,7 @@ impl EditorApp {
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
+        self.follow_door();
         self.pump_media(ui);
         // Файлы, брошенные в окно снаружи, попадают в очередь импорта до отрисовки библиотеки.
         self.follow_dropped_files(ui);
@@ -930,6 +972,7 @@ impl EditorApp {
         self.show_project_settings(ui);
         self.show_effect_source(ui);
         self.show_dialog_wait(ui);
+        self.show_door_question(ui);
         self.show_drop_hint(ui);
         // Правки панелей уже в документе: видно, куда увела ручку рука.
         self.follow_recording(ui.ctx());
@@ -1305,66 +1348,87 @@ impl EditorApp {
     fn apply_save_events(&mut self, events: &mut Vec<SaveEvent>) {
         // Разбираем события по одному.
         for event in events.drain(..) {
-            // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
-            let text = notices::save_event_text(&event);
-            // Часть событий меняет документ целиком.
-            match event {
-                // Прочитанный файл заменяет документ: он уже проверен целиком.
-                SaveEvent::ProjectOpened {
+            let intent = match &event {
+                SaveEvent::ProjectCreated { .. } => PendingIntent::NewProject,
+                _ => PendingIntent::OpenProject,
+            };
+            let Err(refusal) = self.apply_save_event(event) else {
+                continue;
+            };
+            if refusal.reason.as_deref() == Some(reasons::PROJECT_UNSAVED) {
+                self.save.ask_again(intent);
+            } else {
+                self.state.notify(notices::core_refusal_text(&refusal));
+            }
+        }
+    }
+
+    /// Отказать может только замена проекта: тогда в окне всё по-прежнему.
+    fn apply_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
+        // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
+        let text = notices::save_event_text(&event);
+        // Часть событий меняет документ целиком.
+        match event {
+            // Прочитанный файл заменяет документ: он уже проверен целиком.
+            SaveEvent::ProjectOpened {
+                path,
+                document,
+                identity,
+                view,
+                written_at,
+                unresolved,
+                may_lose,
+            } => {
+                let name = picker::project_name_from_path(&path);
+                let file = ProjectFile {
                     path,
-                    document,
+                    document: *document,
                     identity,
                     view,
                     written_at,
-                    ..
-                } => {
-                    // Документ меняется целиком: приложение не собирает его по частям.
-                    let origin = DocumentOrigin::File {
-                        written_at,
-                        identity,
-                    };
-                    self.open_document(*document, origin, view);
-                    self.physics.is_other_document = true;
-                    // Шапка показывает имя открытого файла, а не прежнее название.
-                    self.state
-                        .set_project_name(picker::project_name_from_path(&path));
-                    let missing = title_actions::missing_fonts(self.controller.document());
-                    let fonts = notices::missing_fonts_text(&missing);
-                    let unreadable = effect_checks::missing_effects(self.controller.document());
-                    let effects = notices::missing_effects_text(&unreadable);
-                    let losses: Vec<_> = fonts.into_iter().chain(effects).collect();
-                    if !losses.is_empty() {
-                        // Строка сообщений одна: о потерянных файлах, шрифтах и эффектах она
-                        // говорит сразу.
-                        let opened = text.unwrap_or_default();
-                        let opened = opened.trim_end_matches('.');
-                        self.state.notify(format!("{opened}. {}", losses.join(" ")));
-                        continue;
-                    }
+                    unresolved,
+                };
+                self.replace_project(Next::File(Box::new(file)), may_lose)?;
+                self.physics.is_other_document = true;
+                // Шапка показывает имя открытого файла, а не прежнее название.
+                self.state.set_project_name(name);
+                let missing = title_actions::missing_fonts(self.controller.document());
+                let fonts = notices::missing_fonts_text(&missing);
+                let unreadable = effect_checks::missing_effects(self.controller.document());
+                let effects = notices::missing_effects_text(&unreadable);
+                let losses: Vec<_> = fonts.into_iter().chain(effects).collect();
+                if !losses.is_empty() {
+                    // Строка сообщений одна: о потерянных файлах, шрифтах и эффектах она
+                    // говорит сразу.
+                    let opened = text.unwrap_or_default();
+                    let opened = opened.trim_end_matches('.');
+                    self.state.notify(format!("{opened}. {}", losses.join(" ")));
+                    return Ok(());
                 }
-                // Новый проект тоже заменяет документ: файла у него нет.
-                SaveEvent::ProjectCreated { document } => {
-                    // Документ появляется с настройками по умолчанию.
-                    self.replace_document(*document, DocumentOrigin::New);
-                    // У нового проекта имени файла нет: возвращаем название по умолчанию.
-                    self.state
-                        .set_project_name(self.config.copy.project_name.clone());
-                }
-                // Успешная запись могла сохранить проект под новым именем файла.
-                SaveEvent::Saved { path, .. } => {
-                    // Шапка следует за именем файла: так проект не выглядит безымянным после Save As.
-                    self.state
-                        .set_project_name(picker::project_name_from_path(&path));
-                }
-                // Остальные события документ не меняют.
-                _ => {}
             }
-            // Показываем итог, если о нём есть что сказать.
-            if let Some(text) = text {
-                // Служебная полоса объясняет итог работы с файлом.
-                self.state.notify(text);
+            // Новый проект тоже заменяет документ: файла у него нет.
+            SaveEvent::ProjectCreated { document, may_lose } => {
+                // Документ появляется с настройками по умолчанию.
+                self.replace_project(Next::New(document), may_lose)?;
+                // У нового проекта имени файла нет: возвращаем название по умолчанию.
+                self.state
+                    .set_project_name(self.config.copy.project_name.clone());
             }
+            // Успешная запись могла сохранить проект под новым именем файла.
+            SaveEvent::Saved { path, .. } => {
+                // Шапка следует за именем файла: так проект не выглядит безымянным после Save As.
+                self.state
+                    .set_project_name(picker::project_name_from_path(&path));
+            }
+            // Остальные события документ не меняют.
+            _ => {}
         }
+        // Показываем итог, если о нём есть что сказать.
+        if let Some(text) = text {
+            // Служебная полоса объясняет итог работы с файлом.
+            self.state.notify(text);
+        }
+        Ok(())
     }
 
     // Применяем события файла, собранные обработчиками кадра.

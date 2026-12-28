@@ -1,0 +1,252 @@
+//! Что делают подключённые: последнее дело каждого коннектора и когда его видели. Поток слушает новости ядра от имени владельца
+//! и живёт, только пока дверь открыта.
+use super::admission::Admission;
+use crate::session::connect_owner;
+use kernel::{Answer, Ear, Link, Session, Waker};
+use protocol::{
+    ClientId, ClientKind, ConnectorId, Event, EventBody, Request, RequestId, Revision,
+    ServerMessage, Topic,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
+    time::{Duration, SystemTime},
+};
+
+/// Как сторож представляется ядру.
+const NAME: &str = "Door keeper";
+
+/// Сколько новостей брать за раз. Не настройка: очередь всё равно вычитывают до конца.
+const NEWS_AT_ONCE: usize = 256;
+
+/// Как часто смотреть, не поменял ли список коннекторов другой редактор. Не настройка: столько отключённая в одном окне
+/// программа продержится в другом, и дольше ей там делать нечего.
+const LOOKS_AT_THE_LIST: Duration = Duration::from_secs(1);
+
+/// Кто отвечает на вопросы ядра.
+#[derive(Clone)]
+pub enum OwnerIs {
+    /// Человек у окна. Вызов будит окно: в двери что-то переменилось.
+    AtTheWindow(Arc<dyn Fn() + Send + Sync>),
+    /// Окна нет, и спросить некого: ответ — нет, и сразу, а не когда выйдет срок.
+    Away,
+}
+
+/// Последнее, что сделал коннектор.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deed {
+    pub client: ClientId,
+    pub what: What,
+    pub at: SystemTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum What {
+    /// Правка: как её зовут в истории и скольких объектов она коснулась.
+    Edited {
+        label: String,
+        objects: usize,
+        revision: Revision,
+    },
+    /// Отменил или вернул своё.
+    SteppedBack { objects: usize, revision: Revision },
+    /// Действие вне документа: «project.save».
+    Acted(String),
+}
+
+#[derive(Default)]
+struct Known {
+    /// Чей это клиент. Ушедших не забывают: последнее дело остаётся на виду.
+    clients: BTreeMap<ClientId, ConnectorId>,
+    deeds: BTreeMap<ConnectorId, Deed>,
+    seen: BTreeMap<ConnectorId, SystemTime>,
+}
+
+pub(super) struct Watch {
+    session: Session,
+    pub owner: Link,
+    known: Arc<Mutex<Known>>,
+    is_over: Arc<AtomicBool>,
+    waker: Waker,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Watch {
+    pub fn start(
+        session: &Session,
+        admission: &Arc<Admission>,
+        owner_is: OwnerIs,
+    ) -> anyhow::Result<Self> {
+        let topics = vec![Topic::Document, Topic::Clients];
+        let joined = connect_owner(session, NAME, ClientKind::Program, topics)?;
+        let known = Arc::<Mutex<Known>>::default();
+        let is_over = Arc::new(AtomicBool::new(false));
+        let waker = joined.ear.waker();
+        let watcher = Watcher {
+            session: session.clone(),
+            owner: joined.link,
+            known: Arc::clone(&known),
+            admission: Arc::clone(admission),
+            owner_is,
+        };
+        let over = Arc::clone(&is_over);
+        let ear = joined.ear;
+        let thread = std::thread::Builder::new()
+            .name("door-keeper".to_owned())
+            .spawn(move || watcher.watch(ear, &over))?;
+        Ok(Self {
+            session: session.clone(),
+            owner: joined.link,
+            known,
+            is_over,
+            waker,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn deed(&self, connector: &ConnectorId) -> Option<Deed> {
+        lock(&self.known).deeds.get(connector).cloned()
+    }
+
+    /// Когда коннекторы подключались с тех пор, как дверь открыли.
+    pub fn seen(&self) -> BTreeMap<ConnectorId, SystemTime> {
+        lock(&self.known).seen.clone()
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Release);
+        self.waker.wake();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            eprintln!("Сторож двери упал раньше, чем его остановили");
+        }
+        self.session.disconnect(self.owner);
+    }
+}
+
+fn lock(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
+    known.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Watcher {
+    session: Session,
+    owner: Link,
+    known: Arc<Mutex<Known>>,
+    admission: Arc<Admission>,
+    owner_is: OwnerIs,
+}
+
+impl Watcher {
+    fn watch(&self, mut ear: Ear, is_over: &AtomicBool) {
+        while !is_over.load(Ordering::Acquire) {
+            if let Err(refusal) = self.hear() {
+                eprintln!("Новости двери не прочитались: {:?}", refusal.reason);
+            }
+            ear.wait_for_news(LOOKS_AT_THE_LIST);
+            if self.admission.refresh() {
+                self.wake_window();
+            }
+        }
+    }
+
+    fn wake_window(&self) {
+        if let OwnerIs::AtTheWindow(wake) = &self.owner_is {
+            wake();
+        }
+    }
+
+    /// Вычитывает всё, что накопилось.
+    fn hear(&self) -> Result<(), protocol::Refusal> {
+        loop {
+            let batch = self.session.read_events(self.owner, NEWS_AT_ONCE)?;
+            // После разрыва кто здесь, спрашивают заново; пропущенные дела показывать уже поздно.
+            if batch.gap.is_some() {
+                self.learn_who_is_here();
+            }
+            let has_changed = batch.events.iter().filter(|event| self.take(event)).count() > 0;
+            if has_changed || batch.gap.is_some() {
+                self.wake_window();
+            }
+            if !batch.has_more {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Отвечает, есть ли окну что показать нового.
+    fn take(&self, event: &Event) -> bool {
+        let what = match &event.body {
+            EventBody::ClientJoined { .. } => {
+                self.learn_who_is_here();
+                return true;
+            }
+            EventBody::Asked { question } => {
+                if matches!(self.owner_is, OwnerIs::Away) {
+                    let refused = self.session.answer(self.owner, question.id, Answer::No);
+                    // Вопрос мог закрыться сам.
+                    drop(refused);
+                }
+                return true;
+            }
+            EventBody::ClientLeft | EventBody::Refused { .. } => return true,
+            EventBody::Edited {
+                label,
+                touched,
+                revision,
+                ..
+            } => What::Edited {
+                label: label.clone(),
+                objects: touched.len(),
+                revision: *revision,
+            },
+            EventBody::Undone {
+                touched, revision, ..
+            } => What::SteppedBack {
+                objects: touched.len(),
+                revision: *revision,
+            },
+            EventBody::Acted { action, .. } => What::Acted(action.clone()),
+            _ => return false,
+        };
+        self.note(event.client, what)
+    }
+
+    /// Дело владельца и самого ядра здесь ни при чём.
+    fn note(&self, client: Option<ClientId>, what: What) -> bool {
+        let mut known = lock(&self.known);
+        let by = client.and_then(|client| Some((client, known.clients.get(&client)?.clone())));
+        let Some((client, connector)) = by else {
+            return false;
+        };
+        let deed = Deed {
+            client,
+            what,
+            at: SystemTime::now(),
+        };
+        known.deeds.insert(connector, deed);
+        true
+    }
+
+    fn learn_who_is_here(&self) {
+        let answer = self
+            .session
+            .handle(self.owner, RequestId(0), Request::Situation);
+        let ServerMessage::Situation { situation, .. } = answer else {
+            return;
+        };
+        let mut known = lock(&self.known);
+        for participant in situation.participants {
+            if let Some(connector) = participant.connector.filter(|_| participant.is_here) {
+                known.seen.insert(connector.clone(), SystemTime::now());
+                known.clients.insert(participant.id, connector);
+            }
+        }
+    }
+}

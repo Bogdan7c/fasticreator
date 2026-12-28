@@ -1,0 +1,442 @@
+//! Файл проекта по просьбе чужой программы: настоящая сессия, настоящие папки, гость со своими правами.
+use super::*;
+use crate::{
+    editor::{EditorCommand, HistoryLimits},
+    model::{
+        fixtures::{Fixture, FixtureId},
+        project::Place,
+        time::Time,
+        window_view::{PreviewQuality, WindowView},
+    },
+    session::{ClientSettings, connect_window},
+    test_support::TempDir,
+};
+use crate::{
+    model::settings::FrameSize,
+    project_file::{AtomicProjectWriter, save_document},
+};
+use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Session, Standing};
+use protocol::{
+    Action, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, OperationId, Request,
+    RequestId, Scope, ServerMessage,
+};
+use serde_json::json;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::Duration,
+};
+
+/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+struct Desk {
+    folder: TempDir,
+    host: Host,
+    session: Session,
+    home: ProjectHome,
+    owner: Link,
+    guest: Link,
+    asked: AtomicU64,
+}
+
+impl Desk {
+    /// Служба без окна: проект она меняет сама. Гостю можно всё, но файлы — только внутри одной папки.
+    fn of_service() -> Self {
+        let home = ProjectHome::default();
+        let replaces = Arc::new(ReplacesItself::new(home.clone()));
+        let desk = Self::with(home, replaces.clone());
+        replaces.serve(&desk.host);
+        desk
+    }
+
+    fn with(home: ProjectHome, replaces: Arc<dyn ReplacesProject>) -> Self {
+        let folder = TempDir::new("project-actions");
+        std::fs::create_dir(folder.file("allowed")).unwrap();
+        let actions = Arc::new(ProjectActions::new(home.clone(), replaces));
+        let film = Opened::new(Fixture::load(FixtureId::MixedMedia).into_project());
+        let limits = ClientSettings::default();
+        let host = crate::session::start(film, &limits, HistoryLimits::default(), actions).unwrap();
+        let session = host.session();
+        let owner = connect_window(&session).unwrap().link;
+        let connector = ConnectorId::new("helper").unwrap();
+        let allowed = folder.file("allowed").display().to_string();
+        let grant = |right, folders: &[String]| Grant {
+            right,
+            decision: Decision::Allow,
+            scope: Scope {
+                folders: folders.to_vec(),
+                ..Scope::default()
+            },
+        };
+        let inside = std::slice::from_ref(&allowed);
+        let grants = vec![
+            grant(Right::ReadProject, &[]),
+            grant(Right::EditDirectly, &[]),
+            grant(Right::SaveProject, &[]),
+            grant(Right::Export, &[]),
+            grant(Right::ReadFiles, inside),
+            grant(Right::WriteFiles, inside),
+        ];
+        host.set_rights(&connector, Rights::read(&DiskFiles, grants));
+        let guest = session.connect(Arrival {
+            greeting: Greeting {
+                version: protocol::VERSION,
+                name: ClientName::new("Helper").unwrap(),
+                resume: None,
+                deliveries: Vec::new(),
+            },
+            standing: Standing::Guest(connector),
+            kind: ClientKind::Program,
+            deliveries: Vec::new(),
+        });
+        Self {
+            guest: guest.unwrap().link,
+            folder,
+            session,
+            home,
+            owner,
+            host,
+            asked: AtomicU64::new(0),
+        }
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.folder.file(&format!("allowed/{name}"))
+    }
+
+    fn act(&self, action: &str, input: Value) -> Result<Value, Refusal> {
+        let number = self.asked.fetch_add(1, Ordering::Relaxed);
+        // Просьбу, посланную раньше, чем клиент узнал о смене проекта, ядро не исполнит.
+        let answer = self
+            .session
+            .handle(self.guest, RequestId(number), Request::Situation);
+        let ServerMessage::Situation { situation, .. } = answer else {
+            panic!("ответ не об обстановке: {answer:?}");
+        };
+        let request = Request::Act(Action {
+            operation: OperationId::new(format!("act-{number}")).unwrap(),
+            seen: situation.event,
+            action: action.to_owned(),
+            input,
+        });
+        match self.session.handle(self.guest, RequestId(number), request) {
+            ServerMessage::Done { output, .. } => Ok(output),
+            ServerMessage::Refused { refusal, .. } => Err(refusal),
+            other => panic!("ответ не о действии: {other:?}"),
+        }
+    }
+
+    fn refused(&self, action: &str, input: Value) -> String {
+        self.act(action, input)
+            .unwrap_err()
+            .reason
+            .unwrap()
+            .to_string()
+    }
+
+    /// Владелец поставил метку: в файле её ещё нет.
+    fn mark(&self, seconds: f64) {
+        let at = Time::try_from_secs_f64(seconds).unwrap();
+        let marker = EditorCommand::AddMarker { at };
+        self.session.apply(self.owner, Place::MAIN, marker).unwrap();
+    }
+
+    fn markers(&self) -> usize {
+        let view = self.session.view(self.owner).unwrap();
+        view.confirmed.markers().len()
+    }
+}
+
+struct SetOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+fn markers_in(path: &Path) -> usize {
+    let file = ProjectFile::read(path.to_owned()).unwrap();
+    file.document.markers().len()
+}
+
+#[test]
+fn a_program_saves_the_project_and_moves_it_to_another_file() {
+    let desk = Desk::of_service();
+    desk.mark(1.0);
+    let marks = desk.markers();
+    // Файла у проекта ещё нет, и сам себе он места не выберет.
+    assert_eq!(desk.refused(SAVE, Value::Null), reasons::PROJECT_NOT_NAMED);
+    let first = desk.file("first.fcreator");
+    desk.act(SAVE_AS, json!({ "path": first })).unwrap();
+    assert_eq!(markers_in(&first), marks);
+    assert_eq!(desk.host.file_state(), FileState::Saved);
+
+    desk.mark(2.0);
+    desk.act(SAVE, json!({})).unwrap();
+    assert_eq!(markers_in(&first), marks + 1);
+
+    // Дальше проект живёт в другом файле, а прежний остаётся каким был.
+    let second = desk.file("second.fcreator");
+    desk.act(SAVE_AS, json!({ "path": second })).unwrap();
+    desk.mark(3.0);
+    desk.act(SAVE, json!({})).unwrap();
+    assert_eq!(
+        (markers_in(&first), markers_in(&second)),
+        (marks + 1, marks + 2)
+    );
+    assert_eq!(desk.home.path().unwrap(), second);
+}
+
+#[test]
+fn a_file_is_written_only_where_and_how_it_was_allowed() {
+    let desk = Desk::of_service();
+    let outside = desk.folder.file("outside.fcreator");
+    let refusal = desk.act(SAVE_AS, json!({ "path": outside })).unwrap_err();
+    assert_eq!(refusal.missing_right, Some(Right::WriteFiles));
+    assert!(!outside.exists());
+    // Чужое имя файла диалог Open потом не показал бы.
+    let wrong = desk.file("film.txt");
+    let reason = desk.refused(SAVE_AS, json!({ "path": wrong }));
+    assert_eq!(reason, reasons::FILE_WRONG_NAME);
+    assert!(!wrong.exists());
+    // Существующий файл без спроса не заменяют.
+    let taken = desk.file("taken.fcreator");
+    std::fs::write(&taken, "someone's work").unwrap();
+    let reason = desk.refused(SAVE_AS, json!({ "path": taken }));
+    assert_eq!(reason, reasons::FILE_EXISTS);
+    assert_eq!(std::fs::read(&taken).unwrap(), b"someone's work");
+    let replace = json!({ "path": taken, "if_exists": "replace" });
+    desk.act(SAVE_AS, replace).unwrap();
+    assert_eq!(markers_in(&taken), desk.markers());
+    // В свой же файл пишут без оговорок.
+    desk.act(SAVE_AS, json!({ "path": taken })).unwrap();
+    // Непонятный вход — отказ с названием поля, а не догадка.
+    let odd = desk.act(SAVE_AS, json!({ "path": taken, "force": true }));
+    assert_eq!(odd.unwrap_err().code, RefusalCode::Malformed);
+}
+
+#[test]
+fn a_failed_write_leaves_the_project_unsaved_and_says_why() {
+    let desk = Desk::of_service();
+    desk.mark(1.0);
+    // На месте файла — папка: записать поверх неё нельзя.
+    let folder = desk.file("folder.fcreator");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("inside"), "").unwrap();
+    let input = json!({ "path": folder, "if_exists": "replace" });
+    let refusal = desk.act(SAVE_AS, input).unwrap_err();
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::FILE_NOT_WRITTEN));
+    assert_eq!(desk.host.file_state(), FileState::Failed);
+    assert_eq!(
+        desk.home.path(),
+        None,
+        "места, куда не записали, у проекта нет"
+    );
+    // Неудача не держит запись занятой.
+    let path = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": path })).unwrap();
+    assert_eq!(desk.host.file_state(), FileState::Saved);
+}
+
+#[test]
+fn another_project_is_opened_only_when_nothing_is_lost() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    let marks = desk.markers();
+    desk.mark(1.0);
+    for (action, input) in [(OPEN, json!({ "path": film })), (NEW, json!({}))] {
+        assert_eq!(desk.refused(action, input), reasons::PROJECT_UNSAVED);
+        assert_eq!(desk.markers(), marks + 1);
+    }
+    let open = json!({ "path": film, "unsaved": "discard" });
+    desk.act(OPEN, open).unwrap();
+    assert_eq!(desk.markers(), marks);
+    assert_eq!(desk.host.file_state(), FileState::Saved);
+
+    // Непрочитанный файл открытого проекта не трогает.
+    let broken = desk.file("broken.fcreator");
+    std::fs::write(&broken, "{").unwrap();
+    let reason = desk.refused(OPEN, json!({ "path": broken }));
+    assert_eq!(reason, reasons::FILE_NOT_READ);
+    assert_eq!(desk.home.path().unwrap(), film);
+    // И чужой папки тоже: права на чтение даны на одну.
+    let outside = desk.folder.file("outside.fcreator");
+    std::fs::copy(&film, &outside).unwrap();
+    let refusal = desk.act(OPEN, json!({ "path": outside })).unwrap_err();
+    assert_eq!(refusal.missing_right, Some(Right::ReadFiles));
+
+    desk.act(NEW, json!({})).unwrap();
+    assert_eq!((desk.markers(), desk.home.path()), (0, None));
+    // У нового проекта файла нет: прежний он не затрёт.
+    assert_eq!(desk.refused(SAVE, json!({})), reasons::PROJECT_NOT_NAMED);
+}
+
+/// Экспорт пока не для чужих программ, и сказано это причиной, а не молчанием.
+#[test]
+fn what_cannot_be_done_here_is_told_with_its_reason() {
+    let desk = Desk::of_service();
+    assert_eq!(desk.refused(EXPORT, json!({})), reasons::ENGINE_NOT_HERE);
+    let named: Vec<String> = described::all().into_iter().map(|one| one.id).collect();
+    assert_eq!(named, [SAVE, SAVE_AS, OPEN, NEW, EXPORT]);
+    // Каждое названо и в описании для чужих разработчиков, вместе со всем, что оно принимает.
+    let guide = include_str!("../../../docs/core/clients.md");
+    for action in described::all() {
+        let start = format!("| `{}` |", action.id);
+        let row = guide.lines().find(|line| line.starts_with(&start));
+        let row = row.unwrap_or_else(|| panic!("в описании нет {}", action.id));
+        let properties = action.input["properties"].as_object().unwrap();
+        for field in properties.keys() {
+            assert!(row.contains(&format!("`{field}`")), "нет {field} в: {row}");
+        }
+    }
+}
+
+/// Кто записал проект сам, меняет только место: взгляд человека в файле остаётся прежним.
+#[test]
+fn a_program_does_not_change_how_the_project_is_looked_at() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    // Окно записало проект вместе со своим взглядом.
+    let view = WindowView {
+        preview_quality: PreviewQuality::Draft,
+    };
+    let to = Destination::File(&film);
+    let saving = desk
+        .home
+        .begin_save(&desk.host, to, Some(view), Cause::kernel());
+    let saving = saving.ok().unwrap();
+    let stored = saving.store(&AtomicProjectWriter::new());
+    assert!(desk.home.finish(&desk.host, &saving, &stored));
+    desk.mark(1.0);
+    desk.act(SAVE, json!({})).unwrap();
+    assert_eq!(ProjectFile::read(film).unwrap().view, view);
+}
+
+/// Запись начали, а проект сменили раньше, чем до файла дошла очередь. В файле прежнего — его же содержимое, места нынешнего
+/// она не трогает. А занял нынешний этот самый файл — запоздалая запись его не затирает.
+#[test]
+fn a_late_write_belongs_to_its_own_project() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.mark(1.0);
+    let marks = desk.markers();
+    let late = |home: &ProjectHome| {
+        let saving = home.begin_save(&desk.host, Destination::OwnFile, None, Cause::kernel());
+        saving.ok().unwrap()
+    };
+    let first = late(&desk.home);
+    let discard = json!({ "unsaved": "discard" });
+    desk.act(NEW, discard.clone()).unwrap();
+    let stored = first.store(&AtomicProjectWriter::new());
+    assert!(stored.is_ok());
+    assert!(!desk.home.finish(&desk.host, &first, &stored));
+    assert_eq!(markers_in(&film), marks, "файл прежнего полон");
+    assert_eq!(desk.home.path(), None, "места ему не досталось");
+
+    let other = desk.file("other.fcreator");
+    desk.act(SAVE_AS, json!({ "path": other })).unwrap();
+    let second = late(&desk.home);
+    desk.act(NEW, discard).unwrap();
+    for seconds in [1.0, 2.0, 3.0] {
+        desk.mark(seconds);
+    }
+    let replace = json!({ "path": other, "if_exists": "replace" });
+    desk.act(SAVE_AS, replace).unwrap();
+    let stored = second.store(&AtomicProjectWriter::new());
+    assert!(matches!(stored, Err(StoreError::Superseded)));
+    assert_eq!(markers_in(&other), 3, "новое цело");
+}
+
+/// Каждый проект пишется только в свой файл, как бы ни сошлись смена проекта, чужая правка и автосохранение. Проекты узнают по размеру
+/// кадра: его никто не правит.
+#[test]
+fn a_project_is_never_written_over_the_file_of_another() {
+    let desk = Desk::of_service();
+    let sizes = [("one.fcreator", 1000), ("two.fcreator", 500)];
+    let files = sizes.map(|(name, width)| {
+        let path = desk.file(name);
+        let usual = ProjectSettings::default();
+        let size = FrameSize::new(width, width).unwrap();
+        let settings = ProjectSettings::new(size, usual.frame_rate(), usual.audio());
+        let project = Project::new(settings);
+        save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
+        (path, width)
+    });
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // Упавшая проверка тоже отпускает соседние потоки.
+        let _end = SetOnDrop(&is_over);
+        scope.spawn(|| {
+            while !is_over.load(Ordering::Acquire) {
+                // Сменили посреди записи — тоже ответ, а не ошибка проверки.
+                let _ = autosave(&desk.host, &desk.home);
+            }
+        });
+        scope.spawn(|| {
+            for number in 0.. {
+                if is_over.load(Ordering::Acquire) {
+                    return;
+                }
+                let at = Time::try_from_secs_f64(1000.0 + f64::from(number)).unwrap();
+                let marker = EditorCommand::AddMarker { at };
+                // Проект сменили раньше, чем правка до него дошла, — тоже ответ.
+                let _ = desk.session.apply(desk.owner, Place::MAIN, marker);
+                // Чаще незачем: важно лишь, чтобы у каждого проекта была своя работа, которой нет в файле.
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        });
+        for round in 0..200 {
+            let (path, width) = &files[round % 2];
+            let open = json!({ "path": path, "unsaved": "discard" });
+            desk.act(OPEN, open).unwrap();
+            desk.mark(1.0 + round as f64);
+            let now = desk.session.view(desk.owner).unwrap().confirmed;
+            assert_eq!(now.settings().frame_size().width(), *width);
+        }
+    });
+    for (path, width) in files {
+        let kept = ProjectFile::read(path.clone()).unwrap().document;
+        assert_eq!(kept.settings().frame_size().width(), width, "{path:?}");
+    }
+}
+
+/// Окно взялось за просьбу, спросило человека и отказало: отказ доходит до того, кто просил.
+#[test]
+fn the_window_answers_the_one_who_asked() {
+    let errands = Arc::<Errands>::default();
+    let (woken, wakes) = std::sync::mpsc::channel();
+    errands.wake_by(move || {
+        let _ = woken.send(());
+    });
+    let desk = Desk::with(ProjectHome::default(), errands.clone());
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
+        wakes.recv_timeout(PATIENCE).unwrap();
+        let errand = errands.take().unwrap();
+        assert_eq!(errand.unsaved, Unsaved::Discard);
+        assert!(matches!(errand.next, Next::New(_)));
+        let refusal = Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
+        errand.answer.give(Err(refusal.clone()));
+        assert_eq!(asking.join().unwrap(), Err(refusal));
+        // Бросили, не ответив, — это тоже отказ, а не вечное ожидание.
+        let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
+        wakes.recv_timeout(PATIENCE).unwrap();
+        errands.give_up();
+        let reason = asking.join().unwrap().unwrap_err().reason;
+        assert_eq!(reason.as_deref(), Some(reasons::WINDOW_BUSY));
+    });
+}
+
+/// Окно спрятано и не просыпается: просьбу забирают назад, и потом она не исполнится неожиданно.
+#[test]
+fn an_errand_nobody_took_is_taken_back() {
+    let errands = Arc::new(Errands::taken_within(Duration::from_millis(1)));
+    let desk = Desk::with(ProjectHome::default(), errands.clone());
+    let reason = desk.refused(NEW, json!({ "unsaved": "discard" }));
+    assert_eq!(reason, reasons::WINDOW_BUSY);
+    assert!(errands.take().is_none());
+}

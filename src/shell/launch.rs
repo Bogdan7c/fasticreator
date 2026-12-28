@@ -33,6 +33,8 @@ pub fn usage() -> String {
     let mut text = String::from(
         // Строка запуска перечисляет ключи разработки и справку.
         "Fasticreator\nUsage: fasticreator [<project file>] [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
+         \x20      fasticreator --serve [<project file>]   without a window, for other programs (--serve --help)\n\
+         \x20      fasticreator --connectors               who may connect (--connectors --help)\n\
          \x20      fasticreator --list-fixtures\n\
          Fixtures:\n",
     );

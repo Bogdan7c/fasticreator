@@ -7,8 +7,9 @@ use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::Project;
 use crate::model::settings::ProjectSettings;
 use crate::model::time::Time;
+use crate::session::project::Destination;
 use egui::Context;
-use std::time::SystemTime;
+use std::{path::Path, time::SystemTime};
 
 fn content_of(app: &EditorApp, media: MediaId) -> PictureKey {
     app.document().media_source(media).unwrap().picture_key()
@@ -71,13 +72,11 @@ fn relinking_back_to_the_saved_path_restores_saved_state() {
     };
     app.apply_actions(vec![relink("/review/saved.mp4")]);
     let saved_content = content_of(&app, media);
-    let begin = app
-        .controller
-        .begin_save(crate::editor::SaveTarget::OwnFile)
-        .unwrap();
+    let file = Destination::File(Path::new("/review/film.fcreator"));
+    let saving = app.controller.begin_save(file).ok().unwrap();
     assert!(
         app.controller
-            .complete_save(begin.ticket, SystemTime::UNIX_EPOCH)
+            .finish_save(&saving, &Ok(SystemTime::UNIX_EPOCH))
     );
     app.apply_actions(vec![relink("/review/other.mp4")]);
     assert_eq!(app.controller.save_state(), crate::editor::SaveState::Dirty);
