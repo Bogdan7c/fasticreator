@@ -4,7 +4,7 @@
 mod common;
 
 use client::{
-    Client, Entrance, Error, Line, News, Return, Settings, Web,
+    Client, Dial, Entrance, Error, Line, News, Return, Settings, Web,
     line::{Incoming, NotSent, Outgoing},
     protocol::*,
 };
@@ -80,9 +80,14 @@ fn a_forgotten_client_is_told_that_the_outcome_is_unknown() {
     bench.connector("helper", allow(&TO_EDIT));
     let web = bench.open_web();
     let is_due = Arc::new(AtomicBool::new(true));
-    let dial = through(Web::at(web.address()), move |line| {
-        losing_a_receipt(line, &is_due)
-    });
+    let (door, at) = (bench.door.clone(), Web::at(web.address()));
+    let dial = move || {
+        // Вернись клиент раньше, чем дверь заметит обрыв, ядро отдало бы ему место, с которого он ещё не ушёл.
+        wait("прежняя связь закончилась", || {
+            door.connections().is_empty()
+        });
+        at.dial().map(|line| losing_a_receipt(line, &is_due))
+    };
     let helper = Client::connect(dial, entrance("helper"), settings("helper")).unwrap();
     let (id, before) = (helper.id(), bench.markers());
     let unknown = mark(&helper, "2s");
