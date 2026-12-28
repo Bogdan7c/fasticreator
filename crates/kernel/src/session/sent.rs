@@ -6,9 +6,9 @@ use super::{
     files::access_of_all,
     gestures::{Begin, Show},
     hands::lost,
-    history::{Disputed, Turn},
+    history::{Disputed, Seeing, Turn},
     package::{Case, Closing, Entry, Halt, Means, Order, Since, Unready},
-    state::edit_right,
+    state::Where,
     waiting::{Awaited, Wanted},
 };
 use crate::{
@@ -76,7 +76,7 @@ impl Session {
         mut edit: Edit,
         fingerprint: Fingerprint,
     ) -> Result<Receipt, Refusal> {
-        let based_on = Since::Seen(BasedOn::Revision(edit.expected));
+        let based_on = Since::Seen(BasedOn::Revision(edit.place.variant, edit.expected));
         let mut case = Case::sent(link, &edit.operation, fingerprint, based_on);
         if edit.mode == EditMode::DryRun {
             case.is_trial = true;
@@ -93,16 +93,18 @@ impl Session {
         edit: &mut Edit,
     ) -> Result<Receipt, Halt<Unready<Box<Faulty>>>> {
         let access = access_of_all(&edit.commands);
-        self.within(|inside, now| {
+        let variant = edit.place.variant;
+        let site = self.within(|inside, now| {
             let rights = access.iter().map(|one| one.right);
-            inside.look_first(case, &edit.commands, rights, now)
+            inside.look_first(case, variant, &edit.commands, rights, now)
         })?;
         let place = super::reads::address(&edit.place)?;
-        let demands = self.demands_of_edit(access)?;
+        let demands = self.demands_of_edit(site, access)?;
         demands.settle(&mut edit.commands);
         let edit = &*edit;
         let order = Order {
             case: case.clone(),
+            variant: Where::Named(variant),
             place,
             expected: Some(edit.expected),
             mode: edit.mode,
@@ -121,9 +123,9 @@ impl Session {
                 reads.collect()
             },
             |batch| run_sent(batch, &edit.commands),
-            |stand, ready, account| {
+            |stand, ready, account, variant| {
                 let snapshots = (stand.current(), ready.document());
-                let report = account.report(snapshots, ready.change(), super::MAIN);
+                let report = account.report(snapshots, ready.change(), variant);
                 match edit.mode {
                     EditMode::Apply => report,
                     EditMode::DryRun => Unborn::in_trial(ready.document()).report(report),
@@ -139,13 +141,13 @@ impl Session {
         step: Step,
         fingerprint: Fingerprint,
     ) -> Result<Receipt, Refusal> {
-        let based_on = Since::Seen(BasedOn::Revision(step.expected));
+        let based_on = Since::Seen(BasedOn::Revision(step.variant, step.expected));
         let turn = Turn {
             case: Case::sent(link, &step.operation, fingerprint, based_on),
-            variant: step.variant,
+            variant: Where::Named(step.variant),
             expected: Some(step.expected),
             direction: step.direction,
-            needs: vec![edit_right()],
+            seeing: Seeing::ReceiptOnly,
         };
         let done = self.conclude(&turn.case, self.turn(&turn), |disputed| {
             let Disputed {
@@ -275,7 +277,8 @@ fn close_unready(case: &Case, edit: &Edit, unready: Unready<Box<Faulty>>) -> Clo
                 place,
                 commands: edit.commands.clone(),
             };
-            let awaited = waits.then(|| Awaited::new(case, wanted(), questions));
+            let awaited =
+                waits.then(|| Awaited::new(case, edit.place.variant, wanted(), questions));
             Closing {
                 awaited: awaited.flatten(),
                 ..Closing::on(needs, refusal)

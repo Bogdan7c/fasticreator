@@ -4,7 +4,7 @@ use super::{
     Session,
     lock::shielded,
     package::Halt,
-    state::{Inside, edit_right},
+    state::{Inside, Site},
 };
 use crate::{
     clients::Link,
@@ -44,14 +44,6 @@ pub(super) fn access_of_all(commands: &[Command]) -> Vec<Access> {
     all.sort();
     all.dedup();
     all
-}
-
-/// Какой вариант правят, решает место правки, а не команда.
-pub(super) const fn plain(right: Right) -> Right {
-    match right {
-        Right::EditOwnVariant => Right::EditDirectly,
-        own => own,
-    }
 }
 
 /// Просьбу не пустили.
@@ -125,13 +117,13 @@ impl Inside {
     /// Отказывает тому, у кого нет права ни на одно место. Зовут раньше похода на диск, в документ и к программе.
     pub fn check_rights_at_all(
         &mut self,
-        link: Link,
+        (link, site): (Link, Site),
         operation: Option<&OperationId>,
         rights: impl IntoIterator<Item = Right>,
         now: Now,
     ) -> Result<(), Barred> {
-        let rights = rights.into_iter().map(plain);
-        match self.hub.lacks(link, rights, super::MAIN, now)? {
+        let rights = rights.into_iter().map(|right| site.plain(right));
+        match self.hub.lacks(link, rights, site.variant, now)? {
             Some((need, _)) => self.deny(link, &need, operation, now),
             None => Ok(()),
         }
@@ -188,16 +180,17 @@ impl Session {
     /// [`check_rights_at_all`](Inside::check_rights_at_all).
     pub(super) fn demands_of(
         &self,
+        site: Site,
         access: impl IntoIterator<Item = Access>,
     ) -> Result<Demands, Refusal> {
         let mut demands = Demands::default();
         for Access { right, path } in access {
-            let right = plain(right);
+            let right = site.plain(right);
             let need = Need::new(right);
             let Some(sent) = path else {
                 demands.needs.push(match right {
                     Right::ReadFiles | Right::WriteFiles => need,
-                    _ => need.in_variant(super::MAIN),
+                    _ => need.in_variant(site.variant),
                 });
                 continue;
             };
@@ -220,8 +213,12 @@ impl Session {
     }
 
     /// Права правки: на неё саму и на всё, чего требуют команды.
-    pub(super) fn demands_of_edit(&self, access: Vec<Access>) -> Result<Demands, Refusal> {
-        let mut demands = self.demands_of(access)?;
+    pub(super) fn demands_of_edit(
+        &self,
+        site: Site,
+        access: Vec<Access>,
+    ) -> Result<Demands, Refusal> {
+        let mut demands = self.demands_of(site, access)?;
         // Путь, который не записать текстом, в документ не положить.
         for file in &demands.files {
             if file.real.as_path().to_str().is_none() {
@@ -231,8 +228,8 @@ impl Session {
                 demands.unreadable.push((need, refusal));
             }
         }
-        demands.needs.retain(|need| *need != edit_right());
-        demands.needs.insert(0, edit_right());
+        demands.needs.retain(|need| *need != site.editing());
+        demands.needs.insert(0, site.editing());
         Ok(demands)
     }
 }

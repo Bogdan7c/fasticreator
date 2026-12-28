@@ -1,7 +1,8 @@
 //! События. Поток один и пронумерован; клиент видит те, на которые подписан и имеет право.
 use crate::{
     ClientId, ClientKind, ClientName, Decision, EventNumber, GestureId, Grant, Job, JobId,
-    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, Shown, Touched, VariantId,
+    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, Shown, Touched, VariantChange,
+    VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,9 @@ pub enum EventBody {
         revision: Revision,
         label: String,
         touched: Vec<Touched>,
+        /// Из какой ветки эту работу приняли. `None` — её сделали здесь.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_variant: Option<VariantId>,
     },
     /// Правку сняли или вернули. Это новая версия, а не возврат номера.
     Undone {
@@ -53,7 +57,22 @@ pub enum EventBody {
         undone: OperationId,
         touched: Vec<Touched>,
     },
-    VariantsChanged,
+    /// Отменили работу, не спрашивая её автора: он узнаёт об этом отсюда.
+    Reverted {
+        variant: VariantId,
+        revision: Revision,
+        /// Чья она была. `None` — того клиента ядро уже не помнит.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<ClientId>,
+        /// От последней к первой.
+        undone: Vec<OperationId>,
+        touched: Vec<Touched>,
+    },
+    /// Список веток стал другим. Как ветку зовут, говорит чтение `variant.list`: право на названия сверяют там.
+    VariantsChanged {
+        variant: VariantId,
+        change: VariantChange,
+    },
     /// Эта версия лежит в файле. Следующие могли и не попасть: о них скажет [`Unsaved`](Self::Unsaved).
     Saved {
         variant: VariantId,
@@ -149,7 +168,8 @@ impl EventBody {
         match self {
             Self::Edited { .. }
             | Self::Undone { .. }
-            | Self::VariantsChanged
+            | Self::Reverted { .. }
+            | Self::VariantsChanged { .. }
             | Self::Saved { .. }
             | Self::Unsaved { .. }
             | Self::GestureLost { .. }

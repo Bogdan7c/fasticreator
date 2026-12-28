@@ -13,7 +13,7 @@ use document::{
     model::project::Place,
 };
 use operations::{Account, PackageFault, fault_of_gesture};
-use protocol::{ClientId, EventBody, GestureId, Refusal, RefusalCode};
+use protocol::{ClientId, EventBody, GestureId, Refusal, RefusalCode, VariantId};
 use std::sync::Arc;
 
 /// Открытый жест. Сам он лежит у документа, а здесь — то, что о нём знает хозяин.
@@ -21,6 +21,8 @@ use std::sync::Arc;
 pub(super) struct Hand {
     pub client: ClientId,
     pub gesture: GestureId,
+    /// Ветка, документ которой под рукой.
+    pub variant: VariantId,
     pub place: Place,
     pub kind: HandKind,
     /// Номер последней показанной пробы. Ноль — показывать ещё нечего.
@@ -37,6 +39,7 @@ pub(super) struct NewHand {
     pub link: Link,
     /// Как его назвал клиент. `None` — своих номеров у жестов окна нет: берут счёт документа, один на всех.
     pub gesture: Option<GestureId>,
+    pub variant: VariantId,
     pub place: Place,
     pub kind: HandKind,
 }
@@ -110,7 +113,7 @@ impl Inside {
 
     /// Не ведёт ли этот автор жест уже. Зовут раньше, чем спросят право: согласие «один раз» тут же пропало бы.
     pub fn check_hand_is_free(&self, author: Author) -> Result<(), Refusal> {
-        if self.editor.gesture_stamp(author).is_none() {
+        if !self.hands.contains_key(&author) {
             return Ok(());
         }
         Err(fault_of_gesture(GestureError::AlreadyOpen).into())
@@ -123,17 +126,20 @@ impl Inside {
         permit: Permit,
         now: Now,
     ) -> Result<GestureStamp, Refusal> {
-        let opened = self.editor.begin_gesture_by(author, new.place);
+        let editor = self.editor(new.variant)?;
+        let opened = editor.begin_gesture_by(author, new.place);
         let stamp = opened.map_err(|error| Refusal::from(fault_of_gesture(error)))?;
         let gesture = new.gesture.unwrap_or(GestureId(stamp.gesture));
         let known = self.hub.begin_gesture(gesture, permit, now);
-        let draft = known.and_then(|()| self.draft_of(author));
+        let editor = self.editor(new.variant)?;
+        let draft = known.and_then(|()| editor.gesture_draft(author).ok_or_else(gesture_over));
         let draft = draft.inspect_err(|_| {
-            self.editor.cancel_gesture_by(author);
+            editor.cancel_gesture_by(author);
         })?;
         let hand = Hand {
             client: new.link.client(),
             gesture,
+            variant: new.variant,
             place: new.place,
             kind: new.kind,
             number: 0,
@@ -147,14 +153,19 @@ impl Inside {
     }
 
     pub fn draft_of(&self, author: Author) -> Result<GestureDraft, Refusal> {
-        self.editor.gesture_draft(author).ok_or_else(gesture_over)
+        let hand = self.hands.get(&author).ok_or_else(gesture_over)?;
+        let editor = &self.branch(hand.variant)?.editor;
+        editor.gesture_draft(author).ok_or_else(gesture_over)
     }
 
     /// Жест закончен: ни у документа, ни у ядра его больше нет.
     pub fn drop_hand(&mut self, author: Author) {
         if let Some(hand) = self.hands.remove(&author) {
             self.hub.drop_gesture(hand.client, hand.gesture);
-            self.editor.cancel_gesture_by(author);
+            // Ветку могли убрать вместе с жестом: тогда снимать у документа уже нечего.
+            if let Some(branch) = self.branches.get_mut(hand.variant) {
+                branch.editor.cancel_gesture_by(author);
+            }
             self.spent.leave(hand);
         }
     }
@@ -198,9 +209,13 @@ impl Inside {
 
     /// Тот же ли это жест, что у копии, и лежит ли он на том же документе.
     pub fn is_still_over(&self, author: Author, draft: &GestureDraft) -> bool {
-        let open = self.editor.gesture_stamp(author);
+        let hand = self.hands.get(&author);
+        let Some(branch) = hand.and_then(|hand| self.branches.get(hand.variant)) else {
+            return false;
+        };
+        let open = branch.editor.gesture_stamp(author);
         let is_same = open.is_some_and(|open| open.gesture == draft.stamp().gesture);
-        is_same && draft.revision() == self.editor.revision()
+        is_same && draft.revision() == branch.editor.revision()
     }
 }
 

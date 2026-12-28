@@ -92,6 +92,9 @@ impl News {
 fn weight_of(body: &EventBody) -> usize {
     1 + match body {
         EventBody::Edited { touched, .. } | EventBody::Undone { touched, .. } => touched.len(),
+        EventBody::Reverted {
+            touched, undone, ..
+        } => touched.len() + undone.len(),
         _ => 0,
     }
 }
@@ -220,6 +223,11 @@ impl Stream {
             EventBody::Playback { variant, state } => Some((*variant, state)),
             _ => None,
         })
+    }
+
+    /// Показывать эту ветку больше нечего.
+    pub fn forget_playback(&mut self, variant: VariantId) {
+        self.latest.remove(&Subject::Playback(variant));
     }
 
     /// Важное и нынешние состояния после `after`, по порядку и из всех тем сразу: среди чужих может лежать и

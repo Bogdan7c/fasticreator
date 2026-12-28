@@ -5,6 +5,7 @@ use document::editor::{CommandError, EditorCommand, HistoryOutcome, SaveTarget};
 use document::model::project::LinkPolicy;
 use protocol::{
     Action, Capability, CapabilityKind, ClientId, HistoryEffect, Refusal, RefusalCode, Value,
+    VariantId,
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -154,11 +155,7 @@ fn a_crash_under_the_lock_keeps_the_document() {
             .complete_save(begin.ticket, SystemTime::UNIX_EPOCH)
     );
 
-    let again = Opened {
-        document: before,
-        origin: DocumentOrigin::New,
-    };
-    table.host.open(again).unwrap();
+    table.host.open(Opened::new(before)).unwrap();
     assert!(!table.host.is_damaged());
     let answer = table.edit(guest, "again", vec![fade(&clips[0], 50.0)]);
     assert!(
@@ -166,7 +163,9 @@ fn a_crash_under_the_lock_keeps_the_document() {
         "{answer:?}"
     );
     table.host.tick();
-    let rest = table.session.within(|inside, _| inside.editor.next_chore());
+    let rest = table
+        .session
+        .within(|inside, _| inside.branches.main().editor.next_chore());
     assert!(rest.is_none(), "общие дела снова делают: {rest:?}");
 }
 
@@ -188,7 +187,7 @@ fn a_crashed_supply_lends_nothing() {
     let frame = Request::Acquire {
         resource: "frame".to_owned(),
         input: Value::Null,
-        place: Place::root(MAIN),
+        place: Place::root(VariantId::MAIN),
     };
     let refusal = refusal(table.ask(guest, frame));
     assert_eq!(reason(&refusal), reasons::CRASHED);

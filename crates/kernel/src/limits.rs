@@ -26,6 +26,8 @@ pub struct SessionLimits {
     /// Сколько общих дел доделывает тот, кто только что правил. Остальное достаётся сторожу или следующему.
     pub chores_at_once: usize,
     pub commands_in_edit: u32,
+    /// Рабочих веток у проекта, кроме главной.
+    pub variants: usize,
     /// Эти два ядро лишь называет клиенту, а следит за ними адаптер канала.
     pub largest_message_bytes: u64,
     pub requests_at_once: u32,

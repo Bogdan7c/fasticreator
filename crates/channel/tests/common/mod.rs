@@ -9,7 +9,7 @@ use channel::{
     Door, DoorLimits, LocalDoor, LocalPlace, Loopback, Origin, Pass, SecretPrint, WebDoor, WebPlace,
 };
 use document::{
-    editor::{DocumentOrigin, EditorCommand, HistoryLimits},
+    editor::{EditorCommand, HistoryLimits},
     model::{
         fixtures::{Fixture, FixtureId},
         identity::{IdentitySource, ProjectId},
@@ -139,13 +139,11 @@ impl Bench {
             awaited_per_client: 8,
             chores_at_once: 8,
             commands_in_edit: 10_000,
+            variants: 16,
             largest_message_bytes: setting.door.largest_message_bytes as u64,
             requests_at_once: 8,
         };
-        let opened = Opened {
-            document: Fixture::load(FixtureId::MixedMedia).into_project(),
-            origin: DocumentOrigin::New,
-        };
+        let opened = Opened::new(Fixture::load(FixtureId::MixedMedia).into_project());
         let settings = Settings {
             hub: setting.hub,
             session,

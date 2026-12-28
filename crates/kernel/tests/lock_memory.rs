@@ -3,7 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use common::desk::{Client, Desk, clips, command, mark, package, session_limits, settings, turn};
+use common::{
+    branch::everything_of,
+    desk::{Client, Desk, clips, command, mark, package, session_limits, settings, turn},
+};
 use document::model::fixtures::{Fixture, FixtureId};
 use kernel::*;
 use protocol::*;
@@ -74,6 +77,7 @@ fn weigh(count: usize) -> Vec<(&'static str, usize)> {
     let mut roomy = settings();
     // Чтобы большие ответы дожили до того дня, когда их забудут все сразу.
     roomy.hub.operations.answers = 1_000_000;
+    roomy.session.commands_in_edit = u32::try_from(count).unwrap();
     let desk = Desk::with(film, roomy, Arc::new(NothingHere));
     let clips: Vec<String> = clips(&desk.document()).into_iter().take(count).collect();
     assert_eq!(clips.len(), count);
@@ -124,6 +128,10 @@ fn weigh(count: usize) -> Vec<(&'static str, usize)> {
         let gesture = GestureId(2);
         bob.ask(Request::Gesture(GestureStep::Cancel { gesture }));
     });
+    let made = told_of_branches(&desk, &ann, &clips, &mut note);
+    note("убранная ветка", &mut || {
+        ann.drop_branch("drop", made).unwrap();
+    });
     note("забытые ответы и новости", &mut || {
         let mut hub = settings().hub;
         hub.operations.answers = 1;
@@ -138,6 +146,42 @@ fn weigh(count: usize) -> Vec<(&'static str, usize)> {
         desk.session.expel(desk.window, bob.id()).unwrap();
     });
     told
+}
+
+/// То же о ветке, в которой правкой тронули все эти клипы.
+fn told_of_branches(
+    desk: &Desk,
+    ann: &Client,
+    clips: &[String],
+    note: &mut impl FnMut(&'static str, &mut dyn FnMut()),
+) -> VariantId {
+    let mut made = None;
+    note("ветка", &mut || made = Some(ann.branch("bright")));
+    let made = made.unwrap();
+    let turned: Vec<_> = clips.iter().map(|clip| turn(clip, 9.0)).collect();
+    let mut edit = package("in the branch", desk.revision(), turned);
+    edit.place = Place::root(made);
+    ann.edit(edit).unwrap();
+    note("сравнение", &mut || {
+        let how = CompareVariants::default();
+        let found = desk.session.compare_variants(desk.window, made, &how);
+        assert_eq!(found.unwrap().len(), clips.len());
+    });
+    note("принятие", &mut || {
+        let work = everything_of(made);
+        desk.session.accept_work(desk.window, &work).unwrap();
+    });
+    note("отмена принятого", &mut || {
+        let past = desk.session.past_of(desk.window, VariantId::MAIN).unwrap();
+        let work = RevertWork {
+            variant: VariantId::MAIN,
+            edit: past[0].revision,
+            reach: Reach::ThisEdit,
+            mode: EditMode::Apply,
+        };
+        desk.session.revert_work(desk.window, work).unwrap();
+    });
+    made
 }
 
 /// Правка трёх тысяч клипов держит замок так же недолго, как правка тридцати.

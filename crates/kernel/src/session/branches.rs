@@ -1,0 +1,320 @@
+//! Ветки открытого проекта: чей каждая документ, от чего выросла и что о ней уже рассказали.
+//!
+//! У каждой ветки свой владелец документа: своя история, версии, жесты и сохранность. Общее у них — счёт номеров объектов и
+//! версий, ответы служб и неизменённые части самого документа, поэтому ветка стоит столько, сколько в ней сделали.
+//!
+//! Главная ветка есть всегда и потому лежит отдельно: искать её и не найти нельзя.
+use super::{
+    bases::Base,
+    state::{Released, named, told},
+};
+use crate::reasons;
+use document::{
+    editor::{EditorController, HistoryLimits},
+    project_file::Variants,
+};
+use protocol::{ConnectorId, EventNumber, Refusal, RefusalCode, Revision, VariantId};
+use std::{collections::BTreeMap, time::SystemTime};
+
+/// Документ одной ветки и всё, что о нём рассказывают.
+pub(super) struct Branch {
+    pub editor: EditorController,
+    /// Первая его версия: раньшей в этой ветке не было ни у кого.
+    pub first: Released,
+    /// Какая версия лежит в файле.
+    pub in_file: Option<Released>,
+    /// После какого события появилась каждая из версий, которые ещё помнят.
+    released: BTreeMap<Revision, EventNumber>,
+    /// Из каких веток пришла принятая работа — по версии, которой она вышла в последний раз.
+    accepted: BTreeMap<Revision, VariantId>,
+    /// Что клиентам сказано о файле. `None` — ещё ничего.
+    pub told_unsaved: Option<bool>,
+}
+
+impl Branch {
+    pub fn new(editor: EditorController, event: EventNumber) -> Self {
+        let first = Released {
+            revision: told(editor.revision()),
+            event,
+        };
+        Self {
+            in_file: editor.document_in_file().map(|_| first),
+            editor,
+            first,
+            released: BTreeMap::new(),
+            accepted: BTreeMap::new(),
+            told_unsaved: None,
+        }
+    }
+
+    pub fn revision(&self) -> Revision {
+        told(self.editor.revision())
+    }
+
+    /// Нынешняя версия и событие, которым о ней рассказали.
+    pub fn current(&self) -> Released {
+        self.released_as(self.revision())
+    }
+
+    /// То же о прежней версии. У первой своего события нет: её принесло само появление ветки.
+    pub fn released_as(&self, revision: Revision) -> Released {
+        let event = self.released.get(&revision).copied();
+        Released {
+            revision,
+            event: event.unwrap_or(self.first.event),
+        }
+    }
+
+    /// О версии рассказали событием. Забытым версиям память не нужна.
+    pub fn note(&mut self, revision: Revision, event: EventNumber) {
+        self.released.insert(revision, event);
+        let oldest = told(self.editor.oldest_revision());
+        while let Some(first) = self.released.first_entry()
+            && *first.key() < oldest
+        {
+            first.remove();
+        }
+    }
+
+    /// Работа из ветки `from` принята этой версией.
+    pub fn note_accepted(&mut self, revision: Revision, from: VariantId) {
+        self.accepted.insert(revision, from);
+        let past: Vec<_> = self.editor.past().map(|edit| edit.revision).collect();
+        self.accepted
+            .retain(|revision, _| past.contains(&named(*revision)));
+    }
+
+    /// Правку, вышедшую версией `was`, обратили версией `now`: в истории она теперь под новой.
+    pub fn renumber(&mut self, was: Revision, now: Revision) {
+        if let Some(from) = self.accepted.remove(&was) {
+            self.accepted.insert(now, from);
+        }
+    }
+
+    /// Ветки, работу которых сюда принимали.
+    pub fn sources(&self) -> impl Iterator<Item = VariantId> {
+        self.accepted.values().copied()
+    }
+
+    pub fn accepted_from(&self, revision: Revision) -> Option<VariantId> {
+        self.accepted.get(&revision).copied()
+    }
+
+    /// Другой документ в той же ветке: так на место прежнего проекта встаёт новый.
+    pub fn starts_again(&mut self, event: EventNumber) {
+        self.first = Released {
+            revision: self.revision(),
+            event,
+        };
+        self.in_file = self.editor.document_in_file().map(|_| self.first);
+        self.released.clear();
+        self.accepted.clear();
+        self.told_unsaved = None;
+    }
+}
+
+/// Выросшая ветка: документ и то, откуда он взялся.
+pub(super) struct Grown {
+    pub branch: Branch,
+    pub name: String,
+    pub parent: VariantId,
+    /// Коннектор, который её завёл. `None` — человек.
+    pub made_by: Option<ConnectorId>,
+    pub base: Base,
+}
+
+/// Все ветки проекта.
+pub(super) struct Branches {
+    main: Branch,
+    grown: BTreeMap<VariantId, Grown>,
+    /// Номер, который получит следующая. Прежние не возвращаются: по ним помнят ответы, ссылки и права.
+    next: u64,
+    /// Какую показывает человек.
+    pub shown: VariantId,
+    /// Сколько раз менялось то, что лежит рядом с документами: список веток, их имена и начала.
+    changes: u64,
+    /// При каком счёте это лежит в файле.
+    pub changes_in_file: u64,
+    /// Последняя запись файла не удалась.
+    pub has_failed: bool,
+    /// Сколько прошлого держать на весь проект.
+    past: HistoryLimits,
+}
+
+pub(super) fn no_such(variant: VariantId) -> Refusal {
+    Refusal::new(RefusalCode::NotFound)
+        .because(reasons::VARIANT_NOT_FOUND)
+        .in_field("variant")
+        .with("variant", variant.0)
+}
+
+impl Branches {
+    pub fn new(main: Branch, past: HistoryLimits) -> Self {
+        Self {
+            main,
+            past,
+            grown: BTreeMap::new(),
+            next: Variants::default().next,
+            shown: VariantId::MAIN,
+            changes: 0,
+            changes_in_file: 0,
+            has_failed: false,
+        }
+    }
+
+    pub const fn main(&self) -> &Branch {
+        &self.main
+    }
+
+    pub const fn main_mut(&mut self) -> &mut Branch {
+        &mut self.main
+    }
+
+    pub fn get(&self, variant: VariantId) -> Option<&Branch> {
+        if variant == VariantId::MAIN {
+            return Some(&self.main);
+        }
+        Some(&self.grown.get(&variant)?.branch)
+    }
+
+    pub fn get_mut(&mut self, variant: VariantId) -> Option<&mut Branch> {
+        if variant == VariantId::MAIN {
+            return Some(&mut self.main);
+        }
+        Some(&mut self.grown.get_mut(&variant)?.branch)
+    }
+
+    /// Откуда ветка выросла. `None` — это главная, или такой нет.
+    pub fn grown(&self, variant: VariantId) -> Option<&Grown> {
+        self.grown.get(&variant)
+    }
+
+    pub fn grown_mut(&mut self, variant: VariantId) -> Option<&mut Grown> {
+        self.grown.get_mut(&variant)
+    }
+
+    /// Все ветки, главная первой, дальше по порядку появления.
+    pub fn each(&self) -> impl Iterator<Item = (VariantId, &Branch)> {
+        let grown = self.grown.iter();
+        let grown = grown.map(|(variant, grown)| (*variant, &grown.branch));
+        std::iter::once((VariantId::MAIN, &self.main)).chain(grown)
+    }
+
+    pub fn each_mut(&mut self) -> impl Iterator<Item = (VariantId, &mut Branch)> {
+        let grown = self.grown.iter_mut();
+        let grown = grown.map(|(variant, grown)| (*variant, &mut grown.branch));
+        std::iter::once((VariantId::MAIN, &mut self.main)).chain(grown)
+    }
+
+    pub fn each_grown(&self) -> impl Iterator<Item = (VariantId, &Grown)> {
+        let grown = self.grown.iter();
+        grown.map(|(variant, grown)| (*variant, grown))
+    }
+
+    pub fn each_grown_mut(&mut self) -> impl Iterator<Item = (VariantId, &mut Grown)> {
+        let grown = self.grown.iter_mut();
+        grown.map(|(variant, grown)| (*variant, grown))
+    }
+
+    /// Ставит на место прежних ветки, прочитанные из файла, а прежние отдаёт. Главная к этому мигу уже новая.
+    pub fn plant(
+        &mut self,
+        variants: Variants,
+        written_at: Option<SystemTime>,
+        event: EventNumber,
+    ) -> Vec<Grown> {
+        let former = std::mem::take(&mut self.grown).into_values().collect();
+        self.next = variants.next;
+        self.shown = VariantId(variants.shown);
+        let is_shared = self.main.editor.is_shared();
+        for saved in variants.list {
+            let sprout = self.main.editor.sprout_from(saved.document);
+            let mut editor = sprout.grow_from_file(written_at);
+            if is_shared {
+                editor.begin_sharing();
+            }
+            let branch = Branch::new(editor, event);
+            let parent = VariantId(saved.parent);
+            let parents = self.get(parent).unwrap_or(&self.main).revision();
+            let grown = Grown {
+                base: Base::new(saved.base, branch.revision(), parents),
+                branch,
+                name: saved.name,
+                parent,
+                made_by: saved.made_by.and_then(|name| ConnectorId::new(name).ok()),
+            };
+            self.grown.insert(VariantId(saved.id), grown);
+        }
+        self.share_the_past();
+        self.changes_in_file = self.changes;
+        self.has_failed = false;
+        former
+    }
+
+    pub const fn next(&self) -> u64 {
+        self.next
+    }
+
+    /// Сколько веток, кроме главной.
+    pub fn count(&self) -> usize {
+        self.grown.len()
+    }
+
+    /// Ставит новую ветку под следующим номером.
+    pub fn add(&mut self, grown: Grown) -> VariantId {
+        let variant = VariantId(self.next);
+        self.next += 1;
+        self.grown.insert(variant, grown);
+        self.share_the_past();
+        self.touch();
+        variant
+    }
+
+    pub fn remove(&mut self, variant: VariantId) -> Option<Grown> {
+        let gone = self.grown.remove(&variant)?;
+        if self.shown == variant {
+            self.shown = gone.parent;
+        }
+        self.share_the_past();
+        self.touch();
+        Some(gone)
+    }
+
+    /// Ветки, которые выросли из этой.
+    pub fn children_of(&self, parent: VariantId) -> impl Iterator<Item = VariantId> {
+        let grown = self.grown.iter();
+        let grown = grown.filter(move |(_, grown)| grown.parent == parent);
+        grown.map(|(variant, _)| *variant)
+    }
+
+    /// Список веток, имя или начало стало другим: в файле этого ещё нет.
+    pub const fn touch(&mut self) {
+        self.changes += 1;
+    }
+
+    pub const fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Самая поздняя версия проекта, в какой бы ветке она ни вышла.
+    pub fn latest(&self) -> Revision {
+        let all = self.each().map(|(_, branch)| branch.revision());
+        all.max().unwrap_or(self.main.revision())
+    }
+
+    /// Предел памяти на прошлое — один на проект. Половина его — главной: сколько бы веток рядом ни завели, шаги отмены у
+    /// человека не кончаются. Вторую половину остальные делят поровну.
+    fn share_the_past(&mut self) {
+        let count = self.grown.len();
+        let mains = if count == 0 { 1 } else { 2 };
+        let share = |parts: usize| HistoryLimits {
+            bytes: self.past.bytes / parts,
+            ..self.past
+        };
+        let (mains, others) = (share(mains), share(2 * count.max(1)));
+        self.main.editor.set_history_limits(mains);
+        for (_, grown) in self.each_grown_mut() {
+            grown.branch.editor.set_history_limits(others);
+        }
+    }
+}

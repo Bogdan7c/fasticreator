@@ -29,7 +29,7 @@ pub use names::Names;
 pub use package::{
     Account, PackageFault, Performed, Report, Stage, label_of, perform, record, run,
 };
-pub use reads::{Answer, Query, Shelf, answer};
+pub use reads::{Answer, Query, Shelf, answer, page_of, title_of};
 pub use refusals::{
     fault_of_gesture, fault_of_history, fault_of_numbers, fault_of_place, fault_of_waiting,
 };
@@ -38,3 +38,4 @@ pub use report::{
 };
 pub use unborn::Unborn;
 pub use units::{Content, unit_name, unit_of, value_of_unit};
+pub use wire::ids::object_of;

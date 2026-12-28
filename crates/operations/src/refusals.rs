@@ -366,6 +366,7 @@ pub(crate) fn fault_of_load(error: &LoadError) -> Fault {
         LoadError::BrokenSpeechFix => broken("speech_fix"),
         LoadError::BrokenTable => broken("table"),
         LoadError::BrokenMusic => broken("music"),
+        LoadError::BrokenVariant { name } => broken("variant").with("got", name.as_str()),
         LoadError::BrokenTrackedObject { name } => {
             broken("tracked_object").with("got", name.as_str())
         }

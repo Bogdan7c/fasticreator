@@ -1,7 +1,7 @@
-//! Другой проект под теми же клиентами.
+//! Другой проект под теми же клиентами и ветка, которой больше нет.
 use super::Hub;
-use crate::{leases::LeaseEnd, time::Now};
-use protocol::{EventNumber, ProjectId};
+use crate::{leases::LeaseEnd, reasons, time::Now};
+use protocol::{EventNumber, JobState, ProjectId, Refusal, RefusalCode, VariantId};
 
 impl Hub {
     /// Открыт другой проект. Подключения, права и работы остаются, а всё, что держалось на прежнем документе, кончается:
@@ -29,5 +29,21 @@ impl Hub {
         // Работы остались, и их состояние подписчики узнают заново: прежние новости о них выброшены.
         self.settle_up();
         number
+    }
+
+    /// Ветку убрали. Кончается всё, что держалось на её документе: аренды, работы для неё и её показ. Права остаются: номер
+    /// ветки второй раз не выдают, и открыть ими нечего.
+    pub fn drop_variant(&mut self, variant: VariantId, now: Now) {
+        let now = self.advance(now);
+        self.leases.end_all_from(variant);
+        self.stream.forget_playback(variant);
+        self.jobs.stop_where(now.running, |job| {
+            job.input.filter(|input| input.variant == variant)?;
+            let refusal = Refusal::new(RefusalCode::NotFound).because(reasons::VARIANT_NOT_FOUND);
+            Some(JobState::Failed {
+                refusal: refusal.with("variant", variant.0),
+            })
+        });
+        self.settle_up();
     }
 }

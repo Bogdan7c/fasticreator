@@ -1,10 +1,9 @@
 //! Чтение: снимок берут под замком вместе с номером события, а разбирают снаружи.
 use super::{
     Session,
-    files::plain,
     host::{Learned, ProjectTurn},
     lock::shielded,
-    state::{Inside, Released, named, sight_rights, told},
+    state::{Inside, Released, Where, forgotten, named, told},
 };
 use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
 use document::{
@@ -18,7 +17,7 @@ use document::{
 use operations::{Aim, Content, Shelf, Stage, Unborn};
 use protocol::{
     Ask, Availability, CapabilityKind, DocumentState, EventNumber, OpenGesture, PageOf, PlaybackOf,
-    Read, Refusal, RefusalCode, Revision, Right, Situation,
+    Read, Refusal, RefusalCode, Revision, Right, Situation, VariantId,
 };
 use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
@@ -32,6 +31,10 @@ pub struct View {
     pub base: Project,
     pub revision: DocumentRevision,
     pub knowledge: Knowledge,
+    /// Какая это ветка.
+    pub variant: VariantId,
+    /// Самая поздняя версия проекта к этому мигу, в какой бы ветке она ни вышла.
+    pub latest: Revision,
     /// Который это проект: с ним возвращают ответы, посчитанные по снимку.
     pub project: ProjectTurn,
     /// Снимок сделан сразу после этого события.
@@ -40,6 +43,7 @@ pub struct View {
     pub gesture: Option<GestureStamp>,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// Лежит ли в файле весь проект, со всеми ветками.
     pub file: SaveState,
     pub saved_at: Option<SystemTime>,
     /// Кто этот проект и чья он копия. `None` — его ещё не назвали.
@@ -87,7 +91,6 @@ struct Taken {
 
 /// Адрес на проводе — адрес документа.
 pub(super) fn address(place: &protocol::Place) -> Result<Place, Refusal> {
-    super::check_variant(place.variant)?;
     operations::place_of(place).map_err(|fault| Refusal::from(fault).in_field("place"))
 }
 
@@ -96,21 +99,22 @@ type Asked = (Arc<Project>, Released);
 
 impl Inside {
     fn take(&mut self, link: Link, read: &Read, now: Now) -> Result<Taken, Refusal> {
-        let need = Need::new(Right::ReadProject).in_variant(super::MAIN);
+        let variant = read.place.variant;
+        let need = Need::new(Right::ReadProject).in_variant(variant);
         // Разрешение на чтение дальше этого замка не живёт: снимок уже снят.
         let _permit = self.hub.authorize(link, &need, now)?;
         let author = self.author_of(link)?;
         let (document, version) = self.document_for(author, read)?;
         let hand = match read.state {
-            DocumentState::WithMyPreview => self.in_hand(link)?,
+            DocumentState::WithMyPreview => self.in_hand(link, variant)?,
             DocumentState::Confirmed | DocumentState::Saved => None,
         };
-        let detail = self.detail_for(link, now)?;
+        let detail = self.detail_for(link, variant, now)?;
         Ok(Taken {
             document,
             hand,
             revision: version.revision,
-            knowledge: self.editor.knowledge().clone(),
+            knowledge: self.branch(variant)?.editor.knowledge().clone(),
             event: version.event,
             content: if detail == Detail::Content {
                 Content::Shown
@@ -120,8 +124,10 @@ impl Inside {
         })
     }
 
-    fn in_hand(&mut self, link: Link) -> Result<Option<InHand>, Refusal> {
-        let Some((author, hand)) = self.open_hand(link)? else {
+    /// Свой жест, если он ведёт документ этой ветки.
+    fn in_hand(&mut self, link: Link, variant: VariantId) -> Result<Option<InHand>, Refusal> {
+        let hand = self.open_hand(link)?;
+        let Some((author, hand)) = hand.filter(|(_, hand)| hand.variant == variant) else {
             return Ok(None);
         };
         let named = OpenGesture {
@@ -133,31 +139,33 @@ impl Inside {
     }
 
     fn document_for(&self, author: Author, read: &Read) -> Result<Asked, Refusal> {
+        let variant = read.place.variant;
+        let branch = self.branch(variant)?;
         if let Some(at) = read.at {
             if read.state != DocumentState::Confirmed {
                 return Err(Refusal::new(RefusalCode::Malformed)
                     .because(reasons::REVISION_NOT_HERE)
                     .in_field("at"));
             }
-            self.check_seen(at)
+            self.check_seen(variant, at)
                 .map_err(|refusal| refusal.in_field("at"))?;
-            let stand = self.editor.standpoint(author, named(at));
-            let stand = stand.ok_or_else(|| self.forgotten("at"))?;
+            let stand = branch.editor.standpoint(author, named(at));
+            let stand = stand.ok_or_else(|| forgotten("at", branch.revision()))?;
             let document = Arc::new(stand.document().clone());
-            return Ok((document, self.released_as(at)));
+            return Ok((document, branch.released_as(at)));
         }
         match read.state {
             DocumentState::Confirmed | DocumentState::WithMyPreview => {
-                let document = Arc::new(self.editor.confirmed_document().clone());
+                let document = Arc::new(branch.editor.confirmed_document().clone());
                 // О нынешней версии рассказано всё, что вообще было: пересылать клиенту знакомое незачем.
                 let version = Released {
-                    revision: self.revision(),
+                    revision: branch.revision(),
                     event: self.hub.last_event(),
                 };
                 Ok((document, version))
             }
             DocumentState::Saved => {
-                let in_file = self.editor.document_in_file().zip(self.in_file);
+                let in_file = branch.editor.document_in_file().zip(branch.in_file);
                 let (document, version) = in_file.ok_or_else(|| {
                     Refusal::new(RefusalCode::NotFound).because(reasons::NEVER_SAVED)
                 })?;
@@ -168,20 +176,22 @@ impl Inside {
 
     fn situation(&mut self, link: Link, now: Now) -> Result<Situation, Refusal> {
         let author = self.author_of(link)?;
+        let variant = self.chosen_by(link);
         let snapshot = self.hub.snapshot(link, now)?;
         let hand = self.open_hand(link)?.map(|(_, hand)| OpenGesture {
             gesture: hand.gesture,
             number: hand.number,
         });
         let playback = snapshot.playback.into_iter();
+        let branch = self.branch(variant)?;
         Ok(Situation {
             project: self.world.project.clone(),
-            variant: super::MAIN,
-            revision: self.revision(),
+            variant,
+            revision: branch.revision(),
             event: snapshot.event,
             file: self.file_state(),
-            can_undo: self.editor.can_step(author, Direction::Back),
-            can_redo: self.editor.can_step(author, Direction::Forward),
+            can_undo: branch.editor.can_step(author, Direction::Back),
+            can_redo: branch.editor.can_step(author, Direction::Forward),
             gesture: hand,
             grants: snapshot.grants,
             jobs: snapshot.jobs,
@@ -195,13 +205,24 @@ impl Inside {
         })
     }
 
-    fn view(&mut self, link: Link, now: Now) -> Result<(View, Option<GestureDraft>), Refusal> {
-        for need in sight_rights() {
+    fn view(
+        &mut self,
+        link: Link,
+        place: Where,
+        now: Now,
+    ) -> Result<(View, Option<GestureDraft>), Refusal> {
+        let variant = match place {
+            Where::Named(variant) => variant,
+            Where::Chosen => self.chosen_by(link),
+        };
+        for need in self.site(link, variant, now)?.seeing() {
             let _permit = self.hub.authorize(link, &need, now)?;
         }
-        let hand = self.in_hand(link)?;
+        let hand = self.in_hand(link, variant)?;
         let author = self.author_of(link)?;
-        let editor = &self.editor;
+        let editor = &self.branch(variant)?.editor;
+        // Файл у проекта один, и пишет его главная ветка: чем кончилась запись, знает она.
+        let main = &self.branches.main().editor;
         let confirmed = editor.confirmed_document().clone();
         let view = View {
             shown: confirmed.clone(),
@@ -209,18 +230,23 @@ impl Inside {
             confirmed,
             revision: editor.revision(),
             knowledge: editor.knowledge().clone(),
+            variant,
+            latest: self.branches.latest(),
             project: ProjectTurn(self.world.number),
             event: self.hub.last_event(),
             gesture: None,
             can_undo: editor.can_step(author, Direction::Back),
             can_redo: editor.can_step(author, Direction::Forward),
-            file: editor.save_state(),
-            saved_at: editor.saved_at(),
-            identity: editor.identity(),
-            is_writing: editor.save_in_progress(),
-            is_counting: editor.is_counting(),
-            has_unkept_numbers: editor.has_unkept_numbers(),
+            file: self.save_state(),
+            saved_at: main.saved_at(),
+            identity: main.identity(),
+            is_writing: main.save_in_progress(),
+            is_counting: main.is_counting(),
+            has_unkept_numbers: main.has_unkept_numbers(),
         };
+        if place == Where::Chosen {
+            self.stand_in(link, variant);
+        }
         Ok((view, hand.map(|hand| hand.draft)))
     }
 }
@@ -229,7 +255,16 @@ impl Session {
     /// Документ целиком, без перевода в текст. Для своего кода внутри программы: тексты и названия здесь видны, поэтому
     /// право на содержимое нужно и ему.
     pub fn view(&self, link: Link) -> Result<View, Refusal> {
-        let (view, draft) = self.within(|inside, now| inside.view(link, now))?;
+        self.look_at(link, Where::Chosen)
+    }
+
+    /// То же о названной ветке, какую бы клиент ни показывал.
+    pub fn view_in(&self, link: Link, variant: VariantId) -> Result<View, Refusal> {
+        self.look_at(link, Where::Named(variant))
+    }
+
+    fn look_at(&self, link: Link, place: Where) -> Result<View, Refusal> {
+        let (view, draft) = self.within(|inside, now| inside.view(link, place, now))?;
         let Some(mut draft) = draft else {
             return Ok(view);
         };
@@ -244,7 +279,9 @@ impl Session {
     }
 
     pub(super) fn read(&self, link: Link, read: &Read) -> Result<PageOf, Refusal> {
-        super::check_variant(read.place.variant)?;
+        if super::variants::is_own_query(&read.query) {
+            return self.answer_own(link, read);
+        }
         let mut taken = self.within(|inside, now| inside.take(link, read, now))?;
         shielded(|| {
             if let Some(hand) = &mut taken.hand {
@@ -286,12 +323,15 @@ impl Session {
         } else {
             ask.operations.clone()
         };
+        let variant = ask.place.variant;
         let mut said = self.within(|inside, now| {
+            let site = inside.site(link, variant, now)?;
             let mut said = BTreeMap::new();
             for name in &names {
                 let rights = known.get(name.as_str()).map(|own| own.rights.as_slice());
-                let rights = rights.unwrap_or_default().iter().copied().map(plain);
-                let lacking = inside.hub.lacks(link, rights, super::MAIN, now)?;
+                let rights = rights.unwrap_or_default().iter().copied();
+                let rights = rights.map(|right| site.plain(right));
+                let lacking = inside.hub.lacks(link, rights, variant, now)?;
                 if let Some((need, verdict)) = lacking {
                     let refusal = verdict.refusal(&need);
                     said.insert(name.clone(), Availability::Refused(refusal));
@@ -302,7 +342,7 @@ impl Session {
         let stage = Stage {
             snapshot: &taken.document,
             place,
-            variant: super::MAIN,
+            variant,
             basis: Basis::Final(&taken.knowledge),
         };
         let own_to_program: Vec<&str> = {

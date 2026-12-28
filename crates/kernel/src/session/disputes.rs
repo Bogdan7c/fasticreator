@@ -5,12 +5,14 @@ use document::{
     model::project::{Project, Reason},
 };
 use operations::{Content, Unborn, object_name, place_name, unit_name, value_of_unit};
-use protocol::{ClientId, Dispute, OperationId, Refusal, RefusalCode, Value, Written};
+use protocol::{ClientId, Dispute, OperationId, Refusal, RefusalCode, Value, VariantId, Written};
 use std::collections::BTreeMap;
 
 /// Глазами кого рассказывают.
 #[derive(Clone, Debug)]
 pub(super) struct Sight {
+    /// Ветка, в которой спорят.
+    pub variant: VariantId,
     pub detail: Detail,
     pub people: BTreeMap<Author, ClientId>,
     /// О скольких частях рассказывать подробно.
@@ -72,7 +74,8 @@ fn describe(
         };
         value_of_unit(project, own, content, unborn)
     };
-    let because_of = (contested.current != own).then(|| unit_name(contested.current, super::MAIN));
+    let because_of =
+        (contested.current != own).then(|| unit_name(contested.current, sight.variant));
     let changed = contested.written.as_ref().map(|write| {
         let operation = write.operation.as_ref();
         let written = Written {
@@ -84,8 +87,8 @@ fn describe(
     });
     protocol::Conflict {
         object: object_name(own.object),
-        place: place_name(own.place, super::MAIN),
-        part: unit_name(own, super::MAIN).part,
+        place: place_name(own.place, sight.variant),
+        part: unit_name(own, sight.variant).part,
         why,
         rule,
         because_of,

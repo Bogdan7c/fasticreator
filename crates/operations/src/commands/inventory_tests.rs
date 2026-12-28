@@ -43,6 +43,14 @@ const DONE_OTHERWISE: &[(&str, &str)] = &[
         "table.rows.picture.locate",
         "работа поиска файла; кладёт media.add и graphic.place_rows",
     ),
+    (
+        "variant.work.accept",
+        "ветки ведёт ядро: действие variant.accept",
+    ),
+    (
+        "variant.past.revert",
+        "историю ведёт ядро: действие history.revert",
+    ),
 ];
 
 fn inventory() -> Vec<Value> {

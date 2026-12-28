@@ -439,6 +439,7 @@ impl Jobs {
                 owner: entry.owner(),
                 when_client_leaves: entry.order.when_client_leaves,
                 permit: entry.permit.as_ref(),
+                input: entry.order.input,
             };
             which(&stoppable).map(|then| (entry.id, then))
         };
@@ -575,6 +576,8 @@ pub(crate) struct Stoppable<'a> {
     pub owner: Option<ClientId>,
     pub when_client_leaves: WhenClientLeaves,
     pub permit: Option<&'a Permit>,
+    /// Документ, для которого она считает.
+    pub input: Option<JobInput>,
 }
 
 fn wrong_state(id: JobId) -> Refusal {

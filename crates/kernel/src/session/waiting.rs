@@ -1,5 +1,5 @@
 //! Просьбы, которым не хватило ответов служб: чего они ждут и когда об этом сказать.
-use super::{MAIN, Session, lock::shielded, package::Case, state::Inside};
+use super::{Session, lock::shielded, package::Case, state::Inside};
 use crate::events::{Cause, News};
 use document::{
     editor::{Basis, CommandError, EditorCommand, GestureDraft, apply_batch_to},
@@ -9,13 +9,15 @@ use document::{
     },
 };
 use operations::Stage;
-use protocol::{ClientId, Command, EventBody, GestureId, OperationId, RefusalCode};
+use protocol::{ClientId, Command, EventBody, GestureId, OperationId, RefusalCode, VariantId};
 use std::sync::Arc;
 
 /// Просьба клиента, которой не хватило ответов.
 pub(super) struct Awaited {
     pub client: ClientId,
     pub operation: OperationId,
+    /// Ветка, о которой она.
+    variant: VariantId,
     wanted: Wanted,
     questions: Vec<Question>,
 }
@@ -37,10 +39,16 @@ pub(super) enum Wanted {
 
 impl Awaited {
     /// `None` — ждать нечего.
-    pub fn new(case: &Case, wanted: Wanted, questions: Vec<Question>) -> Option<Self> {
+    pub fn new(
+        case: &Case,
+        variant: VariantId,
+        wanted: Wanted,
+        questions: Vec<Question>,
+    ) -> Option<Self> {
         (!questions.is_empty()).then(|| Self {
             client: case.link.client(),
             operation: case.operation.clone(),
+            variant,
             wanted,
             questions,
         })
@@ -62,7 +70,7 @@ impl Awaited {
                 let stage = Stage {
                     snapshot: document,
                     place: *place,
-                    variant: MAIN,
+                    variant: self.variant,
                     basis: Basis::Final(knowledge),
                 };
                 let done = operations::perform(stage, commands);
@@ -110,7 +118,7 @@ impl Inside {
 
     /// Клиента забыли или жеста уже нет: ждать некому или нечего.
     pub fn forget_who_waits_no_more(&mut self) {
-        let (hub, hands) = (&self.hub, &self.hands);
+        let (hub, hands, branches) = (&self.hub, &self.hands, &self.branches);
         let gone = self.awaited.extract_if(.., |one| {
             let is_open = match one.wanted {
                 Wanted::Sent { .. } | Wanted::Own { .. } => true,
@@ -119,7 +127,8 @@ impl Inside {
                     hands.any(|hand| hand.client == one.client && hand.gesture == gesture)
                 }
             };
-            !(is_open && hub.knows(one.client))
+            let is_there = branches.get(one.variant).is_some();
+            !(is_open && is_there && hub.knows(one.client))
         });
         let gone: Vec<_> = gone.collect();
         self.spent.leave_all(gone);
@@ -143,7 +152,7 @@ impl Inside {
         let mut hands = self.hands.iter();
         let (author, _) =
             hands.find(|(_, hand)| hand.client == awaited.client && hand.gesture == gesture)?;
-        self.editor.gesture_draft(*author)
+        self.draft_of(*author).ok()
     }
 }
 
@@ -156,15 +165,19 @@ impl Session {
 
     pub(super) fn tell_those(&self, waiting: Vec<Arc<Awaited>>) {
         for one in waiting {
-            let (hand, document, knowledge) = self.within(|inside, _| {
-                let editor = &inside.editor;
+            let taken = self.within(|inside, _| {
+                let editor = &inside.branches.get(one.variant)?.editor;
                 let document = editor.confirmed_document().clone();
-                (
+                Some((
                     inside.awaited_draft(&one),
                     document,
                     editor.knowledge().clone(),
-                )
+                ))
             });
+            // Ветки, о которой просили, больше нет: ждать нечего.
+            let Some((hand, document, knowledge)) = taken else {
+                continue;
+            };
             let is_ready = shielded(|| one.is_ready((&document, &knowledge), hand.as_ref()));
             // Упала проба — упадёт и сама просьба: пусть клиент узнает об этом от неё.
             if !is_ready.unwrap_or(true) {

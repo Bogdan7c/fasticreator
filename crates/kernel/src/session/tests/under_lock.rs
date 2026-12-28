@@ -3,7 +3,9 @@
 use super::*;
 use document::editor::{Direction, EditorCommand, SaveTarget};
 use document::model::{ids::ClipId, project::LinkPolicy};
-use protocol::{Ask, DocumentState, GestureId, GestureStep, Read, Subscribe, Topic, Unit};
+use protocol::{
+    Ask, DocumentState, GestureId, GestureStep, Read, Subscribe, Topic, Unit, VariantId,
+};
 use std::time::SystemTime;
 
 /// Три тысячи клипов, восемь клиентов, полная история, жесты поверх чужих правок, споры, чтения, отмены, сохранение, уход
@@ -46,7 +48,7 @@ fn nothing_long_happens_under_the_lock() {
         );
         own.reads = vec![Unit {
             object: clips[turn % 40].parse().unwrap(),
-            place: Place::root(MAIN),
+            place: Place::root(VariantId::MAIN),
             part: Some("fades".to_owned()),
         }];
         match table.ask(link, Request::Edit(own)) {
@@ -60,7 +62,7 @@ fn nothing_long_happens_under_the_lock() {
         if turn % 6 == 2 {
             let step = |operation| Request::Undo {
                 operation,
-                variant: MAIN,
+                variant: VariantId::MAIN,
                 expected: table.host.revision(),
             };
             let answer = table.ask(link, step(operation(&format!("undo-{turn}"))));
@@ -74,7 +76,7 @@ fn nothing_long_happens_under_the_lock() {
         step(GestureStep::Begin {
             gesture,
             expected: table.host.revision(),
-            place: Place::root(MAIN),
+            place: Place::root(VariantId::MAIN),
         });
         let commands = vec![fade(&clips[100 + at], 5.0)];
         let shown = step(GestureStep::Show {
@@ -147,7 +149,7 @@ fn nothing_long_happens_under_the_lock() {
         let read = Read {
             query: "clip.list".to_owned(),
             input: json!({}),
-            place: Place::root(MAIN),
+            place: Place::root(VariantId::MAIN),
             state,
             at: None,
             page: None,
@@ -156,7 +158,7 @@ fn nothing_long_happens_under_the_lock() {
         assert!(matches!(page, ServerMessage::Page { .. }), "{page:?}");
     }
     let ask = Ask {
-        place: Place::root(MAIN),
+        place: Place::root(VariantId::MAIN),
         operations: vec!["clip.delete".to_owned()],
         objects: vec![clips[0].parse().unwrap()],
         at: None,
@@ -181,7 +183,11 @@ fn nothing_long_happens_under_the_lock() {
     table.session.undo(table.window).unwrap();
     let step = table.session.within(|inside, _| {
         let author = inside.author_of(table.window).unwrap();
-        inside.editor.can_step(author, Direction::Forward)
+        inside
+            .branches
+            .main()
+            .editor
+            .can_step(author, Direction::Forward)
     });
     assert!(step, "повтор на месте");
 }
@@ -192,7 +198,7 @@ fn nothing_long_happens_under_the_lock() {
 fn a_walk_under_the_lock_is_noticed() {
     let table = Table::small();
     table.session.within(|inside, _| {
-        let document = inside.editor.confirmed_document();
+        let document = inside.branches.main().editor.confirmed_document();
         document.touched_since(document)
     });
 }

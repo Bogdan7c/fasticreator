@@ -29,6 +29,8 @@ pub(crate) enum LeaseEnd {
     RightLost = 4,
     /// Открыли другой проект.
     OtherProject = 5,
+    /// Ветку, из которой это отдали, убрали.
+    VariantGone = 6,
 }
 
 #[derive(Default)]
@@ -130,6 +132,16 @@ impl Leases {
 
     pub fn end_all(&mut self, why: LeaseEnd) {
         self.end_where(why, |_, _, _| true);
+    }
+
+    /// Кончается всё, что отдали из этой ветки, кто бы это ни держал.
+    pub fn end_all_from(&mut self, variant: VariantId) {
+        let gone = self.held.iter();
+        let gone = gone.filter(|(_, held)| held.offer.variant == variant);
+        let gone: Vec<ResourceId> = gone.map(|(id, _)| *id).collect();
+        for id in gone {
+            self.end(id, LeaseEnd::VariantGone);
+        }
     }
 
     pub fn end_without_right(

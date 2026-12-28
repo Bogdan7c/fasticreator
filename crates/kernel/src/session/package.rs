@@ -10,9 +10,9 @@
 use super::{
     Session,
     disputes::Sight,
-    files::{Demands, access_of_all, plain},
+    files::{Demands, access_of_all},
     lock::shielded,
-    state::{Inside, edit_right, sight_rights, told},
+    state::{Inside, Site, Where, told},
     waiting::Awaited,
 };
 use crate::{
@@ -37,9 +37,9 @@ use document::{
 use operations::{Report, Unborn, label_of, touched_between};
 use protocol::{
     Change, Command, EditMode, EventBody, GestureId, Named as Created, OperationId, Receipt,
-    Refusal, RefusalCode, Revision, Right, Touched,
+    Refusal, RefusalCode, Revision, Right, Touched, VariantId,
 };
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, convert::Infallible, sync::Arc};
 
 /// Чья это просьба и как её узнать, если пришлют ещё раз.
 #[derive(Clone, Debug)]
@@ -96,6 +96,16 @@ impl Case {
         }
     }
 
+    /// Та же просьба, но пробному прогону ключ не нужен: под ним ещё придёт она сама.
+    pub fn in_mode(&self, mode: EditMode) -> Self {
+        let is_trial = mode == EditMode::DryRun;
+        Self {
+            is_trial,
+            key: self.key.filter(|_| !is_trial),
+            ..self.clone()
+        }
+    }
+
     pub fn cause(&self) -> Cause {
         Cause::operation(self.link.client(), self.operation.clone())
     }
@@ -104,6 +114,7 @@ impl Case {
 /// Просьба, которую надо выполнить: кто, где, от какой версии и на каких правах.
 pub(super) struct Order {
     pub case: Case,
+    pub variant: Where,
     pub place: Place,
     /// Версия, которую видел клиент. `None` — нынешняя: окно правит то, что показывает.
     pub expected: Option<Revision>,
@@ -121,13 +132,6 @@ pub(super) enum Means {
     /// Команды собирает код внутри программы. Он видит документ целиком, поэтому и прав ему нужно столько же, сколько
     /// снимку, а чего требуют сами команды, видно, когда пакет исполнен.
     OwnCode,
-}
-
-/// Права кода внутри программы, который правит документ.
-pub(super) fn own_code_needs() -> Vec<Need> {
-    let mut needs = vec![edit_right()];
-    needs.extend(sight_rights());
-    needs
 }
 
 /// Куда правка ляжет в истории.
@@ -155,6 +159,34 @@ pub(super) enum Halt<F> {
     Failed(Box<F>),
 }
 
+impl Halt<Infallible> {
+    /// Тот же отказ там, где бывают и другие.
+    pub fn widened<F>(self) -> Halt<F> {
+        match self {
+            Self::Repeated(reply) => Halt::Repeated(reply),
+            Self::Told(refusal) => Halt::Told(refusal),
+            Self::Refused(told) => Halt::Refused(told),
+            Self::Failed(never) => match *never {},
+        }
+    }
+}
+
+impl<F> Halt<F> {
+    /// О неудаче, подробности которой знает только тот, кто дело готовил, рассказывают здесь: `close` запоминает её и отдаёт
+    /// отказ — или прежний ответ, если та же просьба успела пройти соседним путём.
+    pub fn settled(self, close: impl FnOnce(F) -> Result<Arc<Refusal>, Reply>) -> Halt<Infallible> {
+        match self {
+            Self::Repeated(reply) => Halt::Repeated(reply),
+            Self::Told(refusal) => Halt::Told(refusal),
+            Self::Refused(told) => Halt::Refused(told),
+            Self::Failed(why) => match close(*why) {
+                Ok(refusal) => Halt::Told(Arc::unwrap_or_clone(refusal)),
+                Err(reply) => Halt::Repeated(reply),
+            },
+        }
+    }
+}
+
 impl<F> From<Refusal> for Halt<F> {
     fn from(refusal: Refusal) -> Self {
         Self::Refused(refusal.into())
@@ -177,6 +209,7 @@ pub(super) struct Unready<E> {
 
 /// Клиента пустили к документу.
 struct Admitted {
+    site: Site,
     author: Author,
     permits: Vec<Permit>,
     stand: Standpoint,
@@ -193,18 +226,21 @@ pub(super) struct Composed {
     /// Для клиента.
     pub receipt: Receipt,
     /// Для памяти о повторах.
-    pub kept: Receipt,
-    /// На чём ответ держится.
-    pub needs: Vec<Need>,
+    pub kept: Kept,
 }
 
 impl Composed {
     pub fn of(receipt: Receipt, permits: &[Permit]) -> Self {
+        let kept = Kept::from(receipt.clone());
+        Self::remembering(receipt, kept, permits)
+    }
+
+    /// То же, когда повтору отвечают не квитанцией, а ответом действия.
+    pub fn remembering(receipt: Receipt, kept: Kept, permits: &[Permit]) -> Self {
         Self {
             touched: receipt.touched.clone(),
-            kept: receipt.clone(),
+            kept: kept.on(permits.iter().flat_map(Permit::needs).collect()),
             receipt,
-            needs: permits.iter().flat_map(Permit::needs).collect(),
         }
     }
 }
@@ -231,15 +267,19 @@ impl Inside {
     pub fn look_first<F>(
         &mut self,
         case: &Case,
+        variant: VariantId,
         commands: &[Command],
         rights: impl IntoIterator<Item = Right>,
         now: Now,
-    ) -> Result<(), Halt<F>> {
+    ) -> Result<Site, Halt<F>> {
         self.recall(case, now)?;
         self.check_here(case.link)?;
         check_size(commands, self.limits.commands_in_edit)?;
-        self.check_rights_at_all(case.link, Some(&case.operation), rights, now)?;
-        Ok(())
+        let site = self.site(case.link, variant, now)?;
+        self.check_rights_at_all((case.link, site), Some(&case.operation), rights, now)?;
+        // Есть ли такая ветка, узнаёт только тот, кому можно в неё заглянуть.
+        self.branch(variant)?;
+        Ok(site)
     }
 
     fn admit<F>(&mut self, order: &Order, now: Now) -> Result<Admitted, Halt<F>> {
@@ -248,26 +288,31 @@ impl Inside {
         self.check_here(link)?;
         let author = self.author_of(link)?;
         self.check_sound()?;
+        let variant = self.variant_at(link, order.variant)?;
+        let site = self.site(link, variant, now)?;
         let operation = Some(&order.case.operation);
         let permits = match &order.means {
             Means::Sent(demands) => self.permit(link, demands, operation, order.mode, now)?,
             Means::OwnCode => {
-                let demands = Demands::of(own_code_needs());
+                let demands = Demands::of(site.own_code());
                 self.permit(link, &demands, operation, order.mode, now)?
             }
         };
-        if let Some(Since::Seen(BasedOn::Revision(seen))) = order.case.key.map(|key| key.based_on) {
+        if let Some(Since::Seen(BasedOn::Revision(_, seen))) =
+            order.case.key.map(|key| key.based_on)
+        {
             // Решали, глядя на прежний проект: в новом это была бы другая правка, даже если споров с ней не искать.
-            self.check_seen(seen)
+            self.check_seen(variant, seen)
                 .map_err(|refusal| refusal.in_field("expected"))?;
         }
         Ok(Admitted {
+            site,
             author,
             permits,
-            stand: self.standpoint(author, order.expected)?,
+            stand: self.standpoint(author, variant, order.expected)?,
             world: self.world.number,
             attempts: self.limits.attempts.get(),
-            sight: self.sight_of(link, now)?,
+            sight: self.sight_of(link, variant, now)?,
             is_owner: self.is_owner(link),
         })
     }
@@ -300,32 +345,36 @@ impl Inside {
         } = self.keep_if(checked, release)?;
         let case = &order.case;
         let signature = Signature::named(admitted.author, Named::new(case.operation.as_str()));
-        let before = self.revision();
+        let signature = signature.labelled(&label);
+        let variant = admitted.site.variant;
+        let before = self.revision(variant)?;
         // Условие то же, что у окна: за это время не было ни чужой правки, ни своего жеста.
         let completes = matches!(order.entry, Entry::Completes(since) if since == before)
             && !self.hands.contains_key(&admitted.author);
+        let editor = self.editor(variant)?;
         let released = if completes {
-            self.editor.release_completing(ready, &signature)
+            editor.release_completing(ready, &signature)
         } else {
-            self.editor.release(ready, &signature)
+            editor.release(ready, &signature)
         };
         let Ok(outcome) = released else {
             self.spent.leave(composed);
-            let stand = self.standpoint(admitted.author, order.expected)?;
+            let stand = self.standpoint(admitted.author, variant, order.expected)?;
             return Ok(Step::Again(Box::new(stand)));
         };
         let revision = told(outcome.revision());
         // Пустая правка документа не меняет: рассказывать другим не о чем.
         let body = (revision != before).then_some(move |touched| EventBody::Edited {
-            variant: super::MAIN,
+            variant,
             revision,
             label,
             touched,
+            from_variant: None,
         });
         if body.is_some() {
             record::applied(case.link.client(), &case.operation, revision);
         }
-        let receipt = self.announce(case, revision, composed, body, now);
+        let receipt = self.announce(case, (variant, revision), composed, body, now);
         self.no_longer_waits(case.link.client(), &case.operation);
         Ok(Step::Released(Box::new(outcome), receipt))
     }
@@ -335,7 +384,7 @@ impl Inside {
     pub fn announce(
         &mut self,
         case: &Case,
-        revision: Revision,
+        (variant, revision): (VariantId, Revision),
         composed: Composed,
         body: Option<impl FnOnce(Vec<Touched>) -> EventBody>,
         now: Now,
@@ -344,18 +393,14 @@ impl Inside {
             touched,
             receipt,
             kept,
-            needs,
         } = composed;
         match body {
-            Some(body) => self.tell_version(case, revision, body(touched), now),
+            Some(body) => self.tell_version(case, (variant, revision), body(touched), now),
             None => self.spent.leave(touched),
         }
-        let kept = Receipt { revision, ..kept };
+        let kept = kept.released_as(revision);
         match self.memo_of(case) {
-            Some(memo) => {
-                let kept = Kept::from(kept).on(needs);
-                self.hub.remember(case.link, &memo, kept, now);
-            }
+            Some(memo) => self.hub.remember(case.link, &memo, kept, now),
             None => self.spent.leave(kept),
         }
         Receipt {
@@ -376,7 +421,7 @@ impl Session {
         order: &Order,
         reads: impl FnOnce(&Standpoint) -> Result<Vec<Unit>, Refusal>,
         commands: impl Fn(&mut Batch) -> Result<T, E>,
-        report: impl Fn(&Standpoint, &Ready, &T) -> Report,
+        report: impl Fn(&Standpoint, &Ready, &T, VariantId) -> Report,
     ) -> Result<Carried<T>, Halt<Unready<E>>> {
         let mut admitted = self.within(|inside, now| inside.admit(order, now))?;
         let reads = reads(&admitted.stand)?;
@@ -407,7 +452,7 @@ impl Session {
                     ran: ran.take(),
                 }))
             })?;
-            let report = report(&admitted.stand, &ready, &told);
+            let report = report(&admitted.stand, &ready, &told, admitted.site.variant);
             let receipt = receipt(order, &admitted.stand, report);
             if order.mode == EditMode::DryRun {
                 return Ok(Carried {
@@ -448,7 +493,8 @@ impl Session {
         if admitted.is_owner || !matches!(order.means, Means::OwnCode) {
             return Ok(());
         }
-        let more = self.permit_own_commands(&order.case, commands, &admitted.permits)?;
+        let more =
+            self.permit_own_commands(&order.case, admitted.site, commands, &admitted.permits)?;
         admitted.permits.extend(more);
         Ok(())
     }
@@ -457,12 +503,13 @@ impl Session {
     pub(super) fn permit_own_commands<F>(
         &self,
         case: &Case,
+        site: Site,
         commands: &[EditorCommand],
         held: &[Permit],
     ) -> Result<Vec<Permit>, Halt<F>> {
         let is_held = |right: Right| {
             let mut held = held.iter().flat_map(Permit::needs);
-            held.any(|need| need.right == plain(right) && need.path.is_none())
+            held.any(|need| need.right == site.plain(right) && need.path.is_none())
         };
         let mut access = access_of_all(&operations::record(commands));
         access.retain(|one| one.path.is_some() || !is_held(one.right));
@@ -471,8 +518,10 @@ impl Session {
         }
         let rights: Vec<_> = access.iter().map(|one| one.right).collect();
         let (link, operation) = (case.link, Some(&case.operation));
-        self.within(|inside, now| inside.check_rights_at_all(link, operation, rights, now))?;
-        let mut demands = self.demands_of_edit(access)?;
+        self.within(|inside, now| {
+            inside.check_rights_at_all((link, site), operation, rights, now)
+        })?;
+        let mut demands = self.demands_of_edit(site, access)?;
         // Второй раз о том же не спрашивают: согласие «один раз» уже потрачено.
         demands.needs.retain(|need| {
             let mut held = held.iter();
@@ -612,8 +661,8 @@ fn receipt(order: &Order, stand: &Standpoint, report: Report) -> Receipt {
 }
 
 /// Рассказ о правке, команд которой в тексте не было: что стало другим, видно по самим снимкам.
-pub(super) fn report_by_snapshots(before: &Project, after: &Project) -> Report {
-    let touched = touched_between(before, after, super::MAIN);
+pub(super) fn report_by_snapshots(before: &Project, after: &Project, variant: VariantId) -> Report {
+    let touched = touched_between(before, after, variant);
     let created = touched.iter();
     let created = created.filter(|one| one.change == Change::Created);
     Report {

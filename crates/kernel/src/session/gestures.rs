@@ -10,7 +10,7 @@ use super::{
     lock::shielded,
     package::{check_size, moves_on},
     sent::run_sent,
-    state::{Inside, edit_right, told},
+    state::{Inside, Site, told},
 };
 use crate::{clients::Link, operations::Fingerprint, reasons, time::Now};
 use document::{
@@ -21,7 +21,7 @@ use document::{
     },
 };
 use operations::{Access, Account, Report, Unborn};
-use protocol::{Command, EditMode, GestureId, Preview, Refusal, RefusalCode, Revision};
+use protocol::{Command, EditMode, GestureId, Preview, Refusal, RefusalCode, Revision, VariantId};
 use std::sync::Arc;
 
 /// Клиент нажал.
@@ -52,28 +52,33 @@ struct Shown {
 struct Ground {
     document: Project,
     knowledge: Knowledge,
+    site: Site,
     world: u64,
 }
 
 /// Что сказать о пробе, которую прислали.
 enum Look {
     /// Новая: сколько раз её пробовать положить.
-    Fresh(u32),
+    Fresh(u32, Site),
     /// Та же, что уже показана: ответ на неё не дошёл.
-    Again(Box<GestureDraft>, Arc<Account>),
+    Again(Box<GestureDraft>, Arc<Account>, VariantId),
 }
 
 impl Inside {
     /// Права и версию сверяют раньше, чем ищут место в документе: по ответу «такого места нет» посторонний узнал бы, что в нём
     /// есть.
-    fn may_begin(&mut self, link: Link, expected: Revision, now: Now) -> Result<Ground, Refusal> {
+    fn may_begin(&mut self, link: Link, begin: &Begin<'_>, now: Now) -> Result<Ground, Refusal> {
         self.hub.standing(link)?;
-        self.hub.foresee_all(link, &[edit_right()], now)?;
-        self.check_seen(expected)
+        let variant = begin.place.variant;
+        let site = self.site(link, variant, now)?;
+        self.hub.foresee_all(link, &[site.editing()], now)?;
+        self.check_seen(variant, begin.expected)
             .map_err(|refusal| refusal.in_field("expected"))?;
+        let editor = &self.branch(variant)?.editor;
         Ok(Ground {
-            document: self.editor.confirmed_document().clone(),
-            knowledge: self.editor.knowledge().clone(),
+            document: editor.confirmed_document().clone(),
+            knowledge: editor.knowledge().clone(),
+            site,
             world: self.world.number,
         })
     }
@@ -82,15 +87,17 @@ impl Inside {
         &mut self,
         link: Link,
         begin: &Begin<'_>,
-        (address, world): (Place, u64),
+        address: Place,
+        (site, world): (Site, u64),
         now: Now,
     ) -> Result<Preview, Refusal> {
         self.check_world(world)?;
         let author = self.author_of(link)?;
-        let empty = empty_preview(begin.gesture, self.revision());
+        let empty = empty_preview(begin.gesture, self.revision(site.variant)?);
         let is_same = self.hands.get(&author).is_some_and(|open| {
             let is_own = open.gesture == begin.gesture && open.client == link.client();
-            is_own && open.number == 0 && open.place == address
+            let is_there = open.variant == site.variant && open.place == address;
+            is_own && is_there && open.number == 0
         });
         if is_same {
             // Ответ на прошлую такую же просьбу не дошёл.
@@ -98,10 +105,11 @@ impl Inside {
         }
         self.check_hand_is_free(author)?;
         self.check_sound()?;
-        let permit = self.hub.authorize(link, &edit_right(), now)?;
+        let permit = self.hub.authorize(link, &site.editing(), now)?;
         let new = NewHand {
             link,
             gesture: Some(begin.gesture),
+            variant: site.variant,
             place: address,
             kind: HandKind::Sent,
         };
@@ -122,13 +130,17 @@ impl Inside {
         let (author, hand) = self.hand_of(link, show.gesture)?;
         if hand.number == show.number && hand.shown == Some(show.fingerprint) {
             let names = Arc::clone(&hand.names);
-            return Ok(Look::Again(Box::new(self.draft_of(author)?), names));
+            let variant = hand.variant;
+            let draft = Box::new(self.draft_of(author)?);
+            return Ok(Look::Again(draft, names, variant));
         }
         check_number(hand, show)?;
         check_size(&show.commands, most)?;
+        let variant = hand.variant;
+        let site = self.site(link, variant, now)?;
         let rights = access.iter().map(|one| one.right);
-        self.check_rights_at_all(link, None, rights, now)?;
-        Ok(Look::Fresh(attempts))
+        self.check_rights_at_all((link, site), None, rights, now)?;
+        Ok(Look::Fresh(attempts, site))
     }
 
     /// Кладёт пробу на место. `None` — жест за это время подвинули другим путём, и её готовят заново.
@@ -148,7 +160,9 @@ impl Inside {
             names,
             preview,
         } = self.keep_if(checked, shown)?;
-        if self.editor.put_gesture(draft).is_err() {
+        let (_, hand) = self.hand_of(link, show.gesture)?;
+        let variant = hand.variant;
+        if self.editor(variant)?.put_gesture(draft).is_err() {
             self.spent.leave((told, names, preview));
             return Ok(None);
         }
@@ -189,11 +203,12 @@ const fn empty_preview(gesture: GestureId, revision: Revision) -> Preview {
 /// Что под рукой стало другим. Созданное названо именами пробы.
 pub(super) fn preview_of(
     (gesture, number): (GestureId, u64),
+    variant: VariantId,
     draft: &GestureDraft,
     names: &Account,
 ) -> Preview {
     let snapshots = (draft.confirmed(), draft.document());
-    let report = names.report(snapshots, &draft.change(), super::MAIN);
+    let report = names.report(snapshots, &draft.change(), variant);
     let Report {
         created,
         touched,
@@ -219,27 +234,28 @@ impl Session {
         let Ground {
             document,
             knowledge,
+            site,
             world,
-        } = self.within(|inside, now| inside.may_begin(link, begin.expected, now))?;
+        } = self.within(|inside, now| inside.may_begin(link, begin, now))?;
         // Есть ли такое место, узнают снаружи: это обход документа.
         shielded(|| document.seen_from(address, &knowledge).map(drop))?
             .map_err(|gone| Refusal::from(operations::fault_of_place(gone)))?;
-        self.within(|inside, now| inside.begin_hand(link, begin, (address, world), now))
+        self.within(|inside, now| inside.begin_hand(link, begin, address, (site, world), now))
     }
 
     pub(super) fn show_gesture(&self, link: Link, mut show: Show) -> Result<Preview, Refusal> {
         let name = (show.gesture, show.number);
         let access = access_of_all(&show.commands);
         let look = self.within(|inside, now| inside.look_at_show(link, &show, &access, now))?;
-        let attempts = match look {
-            Look::Fresh(attempts) => attempts,
-            Look::Again(draft, names) => {
-                return shielded(|| preview_of(name, &draft, &names));
+        let (attempts, site) = match look {
+            Look::Fresh(attempts, site) => (attempts, site),
+            Look::Again(draft, names, variant) => {
+                return shielded(|| preview_of(name, variant, &draft, &names));
             }
         };
         // Право на саму правку клиент получил, когда нажал: из-за каждой пробы владельца заново не спрашивают.
-        let mut demands = self.demands_of(access)?;
-        demands.needs.retain(|need| *need != edit_right());
+        let mut demands = self.demands_of(site, access)?;
+        demands.needs.retain(|need| *need != site.editing());
         if !demands.is_empty() {
             // Прав проба не тратит: спросят их, когда жест подтвердят.
             self.within(|inside, now| inside.permit(link, &demands, None, EditMode::DryRun, now))?;
@@ -250,7 +266,7 @@ impl Session {
                 let (author, _) = inside.hand_of(link, show.gesture)?;
                 inside.draft_of(author)
             })?;
-            let shown = shielded(|| show.run_over(draft))?;
+            let shown = shielded(|| show.run_over(draft, site.variant))?;
             let shown = shown.map_err(|unshown| self.refuse_show(link, *unshown))?;
             if let Some(preview) = self.within(|inside, _| inside.put_shown(link, &show, shown))? {
                 return Ok(preview);
@@ -286,7 +302,7 @@ struct Unshown {
 }
 
 impl Show {
-    fn run_over(&self, mut draft: GestureDraft) -> Result<Shown, Box<Unshown>> {
+    fn run_over(&self, mut draft: GestureDraft, variant: VariantId) -> Result<Shown, Box<Unshown>> {
         // Отказ может назвать и то, что жест уже держит, и то, что эта проба только собиралась создать.
         let unborn = Unborn::numbered(draft.numbers()).and_beyond(draft.confirmed());
         let done = draft.show(|batch| run_sent(batch, &self.commands));
@@ -300,7 +316,7 @@ impl Show {
                 return Err(Box::new(Unshown { draft, refusal }));
             }
         };
-        let preview = preview_of((self.gesture, self.number), &draft, &names);
+        let preview = preview_of((self.gesture, self.number), variant, &draft, &names);
         Ok(Shown {
             told: Told::of(&draft),
             names: Arc::new(names),

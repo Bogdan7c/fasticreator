@@ -7,9 +7,10 @@ use crate::{
 };
 use protocol::{
     EventNumber, OperationId, ProjectId, Receipt, Refusal, RefusalCode, Request, Revision, Value,
+    VariantId,
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
     time::Duration,
@@ -44,8 +45,8 @@ impl Fingerprint {
 /// По чему поздний повтор отличают от новой просьбы, когда не помнят уже ни ответа, ни ключа.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BasedOn {
-    /// Версия документа, которую клиент видел.
-    Revision(Revision),
+    /// Версия этой ветки, которую клиент видел. Номера версий у веток общие, а идёт каждая сама: по чужой давность не судят.
+    Revision(VariantId, Revision),
     /// Последнее событие, которое клиент видел. У действий вне документа версии нет, зато каждое оставляет событие.
     Event(EventNumber),
     /// Что дело ещё не сделано, видно по нему самому: жест, который просят подтвердить, открыт.
@@ -106,7 +107,26 @@ pub struct Kept {
     weight: usize,
 }
 
+/// Где в ответе действия, которое правит документ, лежит версия: сама квитанция у него — поле `receipt`.
+const RELEASED_IN_OUTPUT: &str = "/receipt/revision";
+const REPEATED_IN_OUTPUT: &str = "/receipt/repeated";
+
 impl Kept {
+    /// Правка вышла этой версией. Ответ составляли раньше, чем её узнали; место под неё в нём уже есть.
+    #[must_use]
+    pub(crate) fn released_as(mut self, revision: Revision) -> Self {
+        match &mut self.reply {
+            Reply::Receipt(receipt) => Arc::make_mut(receipt).revision = revision,
+            Reply::Done(output) => {
+                if let Some(place) = Arc::make_mut(output).pointer_mut(RELEASED_IN_OUTPUT) {
+                    *place = revision.0.into();
+                }
+            }
+            Reply::Refused(_) => {}
+        }
+        self
+    }
+
     /// Просят ли повторить ту же просьбу: значит, она ничего не сделала.
     pub(crate) fn asks_to_retry(&self) -> bool {
         matches!(&self.reply, Reply::Refused(refusal) if refusal.may_retry())
@@ -195,30 +215,40 @@ struct Stored {
     until: Duration,
     /// Последнее событие к этому времени.
     event: EventNumber,
+    /// Ветка, которую правили. `None` — операцию узнают не по версии.
+    variant: Option<VariantId>,
 }
 
 /// Операция, от которой осталась одна отметка.
 #[derive(Clone, Copy)]
 struct Forgotten {
     key: u64,
-    released: Option<Revision>,
+    released: Option<(VariantId, Revision)>,
     acted: Option<EventNumber>,
+    /// Она что-то сделала, а не была отказом.
+    has_done: bool,
 }
 
 /// Докуда не помнят уже ничего. Просьба, которая смотрела на время раньше этого, могла быть уже выполнена.
 #[derive(Default)]
 struct Lost {
-    released: Option<Revision>,
+    /// Последняя забытая версия каждой ветки.
+    released: BTreeMap<VariantId, Revision>,
     acted: Option<EventNumber>,
+    /// Забыто хоть что-то сделанное.
+    has_any: bool,
 }
 
 impl Lost {
     fn could_be_done(&self, based_on: BasedOn) -> bool {
         match based_on {
-            BasedOn::Revision(seen) => self.released.is_some_and(|edge| seen < edge),
+            BasedOn::Revision(variant, seen) => {
+                let edge = self.released.get(&variant);
+                edge.is_some_and(|edge| seen < *edge)
+            }
             BasedOn::Event(seen) => self.acted.is_some_and(|edge| seen < edge),
             BasedOn::StillOpen => false,
-            BasedOn::Nothing => self.released.is_some() || self.acted.is_some(),
+            BasedOn::Nothing => self.has_any,
         }
     }
 }
@@ -288,6 +318,10 @@ impl Operations {
             kept: as_repeated(kept),
             until: moment.now.saturating_add(limits.kept_for),
             event: moment.event,
+            variant: match operation.based_on {
+                BasedOn::Revision(variant, _) => Some(variant),
+                BasedOn::Event(_) | BasedOn::StillOpen | BasedOn::Nothing => None,
+            },
         });
         let key = (operation.id.clone(), operation.project.clone());
         self.order.push_back(key);
@@ -310,14 +344,17 @@ impl Operations {
                 key: short(&id),
                 released: None,
                 acted: None,
+                has_done: false,
             };
             if let Some(same) = self.answers.get_mut(&id) {
                 for gone in same.extract_if(.., |one| one.project == project) {
                     let reply = &gone.kept.reply;
                     if let Reply::Receipt(receipt) = reply {
-                        mark.released = Some(receipt.revision);
+                        mark.released = gone.variant.map(|variant| (variant, receipt.revision));
+                        mark.has_done = true;
                     }
                     mark.acted = reply.acted_by(gone.event);
+                    mark.has_done |= mark.acted.is_some();
                     self.weight -= gone.kept.weight;
                     spent.push(gone.kept);
                 }
@@ -337,8 +374,12 @@ impl Operations {
         while self.forgotten_order.len() > most {
             if let Some(old) = self.forgotten_order.pop_front() {
                 self.forgotten.remove(&old.key);
-                self.lost.released = self.lost.released.max(old.released);
+                if let Some((variant, revision)) = old.released {
+                    let edge = self.lost.released.entry(variant).or_insert(revision);
+                    *edge = revision.max(*edge);
+                }
                 self.lost.acted = self.lost.acted.max(old.acted);
+                self.lost.has_any |= old.has_done;
             }
         }
     }
@@ -354,8 +395,17 @@ impl Operations {
 /// Отдадут этот ответ только повтору, и отметку об этом ставят сразу: копировать квитанцию ради неё потом не придётся.
 fn as_repeated(kept: Kept) -> Kept {
     let mut kept = kept;
-    if let Reply::Receipt(receipt) = &mut kept.reply {
-        Arc::make_mut(receipt).repeated = true;
+    match &mut kept.reply {
+        Reply::Receipt(receipt) => Arc::make_mut(receipt).repeated = true,
+        Reply::Done(output) => {
+            // У действия, которое правит документ, квитанция лежит внутри ответа. У остальных её нет.
+            if output.pointer(REPEATED_IN_OUTPUT).is_some()
+                && let Some(place) = Arc::make_mut(output).pointer_mut(REPEATED_IN_OUTPUT)
+            {
+                *place = true.into();
+            }
+        }
+        Reply::Refused(_) => {}
     }
     kept
 }

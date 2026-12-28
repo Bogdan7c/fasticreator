@@ -1,7 +1,7 @@
 //! Настоящая сессия на столе у проверки: часы в руках, порты подставные, проект маленький и понятный.
 use super::{allow, connector, guest, limits};
 use document::{
-    editor::{DocumentOrigin, HistoryLimits},
+    editor::HistoryLimits,
     model::{
         fixtures::{Fixture, FixtureId},
         identity::{IdentitySource, ProjectId as Identity},
@@ -140,6 +140,7 @@ pub fn session_limits() -> SessionLimits {
         awaited_per_client: 4,
         chores_at_once: 8,
         commands_in_edit: 100,
+        variants: 16,
         largest_message_bytes: 1 << 20,
         requests_at_once: 8,
     }
@@ -168,10 +169,7 @@ pub fn film() -> Project {
 }
 
 pub fn opened(document: Project) -> Opened {
-    Opened {
-        document,
-        origin: DocumentOrigin::New,
-    }
+    Opened::new(document)
 }
 
 impl Desk {
@@ -188,6 +186,11 @@ impl Desk {
     }
 
     pub fn on(document: Project, settings: Settings, ports: impl FnOnce(Ports) -> Ports) -> Self {
+        Self::opening(opened(document), settings, ports)
+    }
+
+    /// Сессия, которая начинается с этого проекта, каким бы он ни был: новым или прочитанным из файла.
+    pub fn opening(opened: Opened, settings: Settings, ports: impl FnOnce(Ports) -> Ports) -> Self {
         let clock = Arc::new(Hands::default());
         let ports = ports(Ports {
             clock: clock.clone(),
@@ -197,7 +200,7 @@ impl Desk {
             resources: Arc::new(NothingHere),
         });
         let name = SessionId::new("run-1").unwrap();
-        let host = Host::open_session(name, opened(document), settings, ports).unwrap();
+        let host = Host::open_session(name, opened, settings, ports).unwrap();
         let session = host.session();
         let window = super::arrival("Window", Standing::Owner);
         let window = session.connect(window).unwrap().link;

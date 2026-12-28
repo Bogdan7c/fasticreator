@@ -195,9 +195,19 @@ impl Numbered for Format {
 
 /// Объект документа под этим именем. Папки, движения, связи и общие правки — части клипов: о них по отдельности не спорят.
 pub(crate) fn document_object(name: &Name, around: &Around<'_>) -> Result<DocumentObject, Fault> {
-    fn there<T: Numbered>(name: &Name, around: &Around<'_>) -> Result<T, Fault> {
-        let own = T::of_name(name).filter(|own| own.is_there(around));
-        own.ok_or_else(|| gone(name))
+    object_under(name, Some(around))
+}
+
+/// То же, когда места не назвали: есть ли такой объект и где он лежит, скажет тот, кому имя передадут.
+pub fn object_of(name: &Name) -> Result<DocumentObject, Fault> {
+    object_under(name, None)
+}
+
+/// `around` — где объект обязан быть. `None` — не проверять.
+fn object_under(name: &Name, around: Option<&Around<'_>>) -> Result<DocumentObject, Fault> {
+    fn there<T: Numbered>(name: &Name, around: Option<&Around<'_>>) -> Result<T, Fault> {
+        let is_here = |own: &T| around.is_none_or(|around| own.is_there(around));
+        T::of_name(name).filter(is_here).ok_or_else(|| gone(name))
     }
     use DocumentObject as Object;
     Ok(match name.kind() {

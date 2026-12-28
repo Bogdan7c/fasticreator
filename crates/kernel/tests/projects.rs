@@ -8,7 +8,7 @@ use common::{
     falling::{Crashes, Falling},
 };
 use document::{
-    editor::{AutosaveBegin, AutosaveScope, DocumentOrigin, SaveState, SaveTarget},
+    editor::{AutosaveScope, DocumentOrigin, SaveState, SaveTarget},
     project_file::{decode, encode},
 };
 use kernel::*;
@@ -220,6 +220,7 @@ fn a_save_writes_what_was_confirmed() {
             written_at: Some(WRITTEN),
             identity: begin.identity,
         },
+        variants: begin.variants.clone(),
     };
     let project = ann.situation().project;
     assert_eq!(
@@ -317,7 +318,7 @@ fn an_autosave_does_not_take_what_is_in_hand() {
     ann.send("fade", vec![fade(&clips[0], 40.0)]).unwrap();
     ann.begin(1).unwrap();
     ann.show(1, 1, vec![mark(0.5)]).unwrap();
-    let Some(AutosaveBegin::Project(begin)) = desk.host.begin_autosave(AutosaveScope::Everything)
+    let Some(AutosaveStart::Project(begin)) = desk.host.begin_autosave(AutosaveScope::Everything)
     else {
         panic!("есть что записать");
     };

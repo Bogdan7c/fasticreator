@@ -4,15 +4,15 @@ use super::{
     Session,
     commits::{Commit, Trust},
     disputes::refusal_of,
-    hands::{HandKind, NewHand, Told},
-    history::{Disputed, Turn},
+    hands::{Hand, HandKind, NewHand, Told},
+    history::{Disputed, Seeing, Turn},
     lock::shielded,
     package::{
         Carried, Case, Closing, Entry, Halt, Means, Order, Since, Unready, moves_on,
-        own_code_needs, report_by_snapshots,
+        report_by_snapshots,
     },
     sent::{mismatch, questions_of},
-    state::{Inside, told},
+    state::{Inside, Where, told},
     waiting::{Awaited, Wanted},
 };
 use crate::{
@@ -31,12 +31,14 @@ use document::{
     model::{dispute::Unit, project::Place},
 };
 use operations::{PackageFault, Unborn};
-use protocol::{EditMode, OperationId, Receipt, Refusal, RefusalCode};
+use protocol::{EditMode, OperationId, Receipt, Refusal, RefusalCode, VariantId};
 use std::sync::Arc;
 
 /// Правка своими типами.
 #[derive(Clone, Debug, Default)]
 pub struct Package {
+    /// `None` — та, которую клиент показывает, когда правит.
+    variant: Option<VariantId>,
     place: Place,
     seen: Option<DocumentRevision>,
     reads: Vec<Unit>,
@@ -49,6 +51,13 @@ impl Package {
             place,
             ..Self::default()
         }
+    }
+
+    /// Правит эту ветку, какую бы клиент сейчас ни показывал: ответ службы относится к той, по которой её спросили.
+    #[must_use]
+    pub fn in_variant(mut self, variant: VariantId) -> Self {
+        self.variant = Some(variant);
+        self
     }
 
     /// Решение принимали по этой версии. Не названа — по нынешней: чужих правок между ними не ищут.
@@ -144,8 +153,10 @@ impl Session {
         command: EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
         let is_in_hand = self.within(|inside, _| {
+            let variant = inside.variant_at(link, Where::Chosen)?;
             let hand = inside.open_hand(link)?;
-            Ok::<_, Refusal>(hand.is_some_and(|(_, hand)| hand.place == place))
+            let is_here = |hand: &Hand| hand.variant == variant && hand.place == place;
+            Ok::<_, Refusal>(hand.is_some_and(|(_, hand)| is_here(hand)))
         })?;
         if is_in_hand {
             return self.step_in_hand(link, command);
@@ -183,7 +194,10 @@ impl Session {
         package: &Package,
         commands: impl Fn(&mut Batch) -> Result<T, E>,
     ) -> Result<Once<T>, Refused<E>> {
-        let based_on = Since::Seen(BasedOn::Revision(told(key.seen)));
+        let place = package.variant.map_or(Where::Chosen, Where::Named);
+        let variant = self.within(|inside, _| inside.variant_at(link, place))?;
+        let package = &package.clone().in_variant(variant);
+        let based_on = Since::Seen(BasedOn::Revision(variant, told(key.seen)));
         let case = Case::sent(link, &key.operation, key.fingerprint, based_on);
         self.run_case(case, package, commands)
     }
@@ -197,6 +211,7 @@ impl Session {
         let completes = package.completes.map(|since| Entry::Completes(told(since)));
         let order = Order {
             case,
+            variant: package.variant.map_or(Where::Chosen, Where::Named),
             place: package.place,
             expected: package.seen.map(told),
             mode: EditMode::Apply,
@@ -216,7 +231,9 @@ impl Session {
                     }
                 })
             },
-            |stand, ready, _| report_by_snapshots(stand.current(), ready.document()),
+            |stand, ready, _, variant| {
+                report_by_snapshots(stand.current(), ready.document(), variant)
+            },
         );
         match done {
             Ok(Carried {
@@ -261,7 +278,12 @@ impl Session {
                     commands: ran,
                 };
                 let closing = Closing {
-                    awaited: Awaited::new(case, wanted, questions_of(cause.as_ref())),
+                    awaited: Awaited::new(
+                        case,
+                        sight.variant,
+                        wanted,
+                        questions_of(cause.as_ref()),
+                    ),
                     ..Closing::on(needs, refusal)
                 };
                 (closing, Refused::ByDocument(own))
@@ -291,11 +313,10 @@ impl Session {
     ) -> Result<HistoryOutcome, Refusal> {
         let turn = Turn {
             case: Case::unnamed(link, self.name_an_operation()?),
-            variant: super::MAIN,
+            variant: Where::Chosen,
             expected: None,
             direction,
-            // Итог шага показывает документ целиком, как и всякий ответ своему коду.
-            needs: own_code_needs(),
+            seeing: Seeing::WholeDocument,
         };
         let mut disputed = None;
         let done = match self.turn(&turn) {
@@ -330,7 +351,9 @@ impl Session {
     pub fn finish_typing(&self, link: Link) -> Result<(), Refusal> {
         self.within(|inside, _| {
             let author = inside.author_of(link)?;
-            inside.editor.finish_typing_by(author);
+            for (_, branch) in inside.branches.each_mut() {
+                branch.editor.finish_typing_by(author);
+            }
             Ok(())
         })
     }
@@ -470,11 +493,14 @@ impl Inside {
         let author = self.author_of(link)?;
         self.check_hand_is_free(author)?;
         // Пробу собирает код, который видит документ целиком, и держится она на всех этих правах сразу.
-        let permits = self.hub.authorize_all(link, &own_code_needs(), now)?;
+        let variant = self.variant_at(link, Where::Chosen)?;
+        let site = self.site(link, variant, now)?;
+        let permits = self.hub.authorize_all(link, &site.own_code(), now)?;
         let permit = Permit::of_all(permits).ok_or_else(unexpected)?;
         let new = NewHand {
             link,
             gesture: None,
+            variant,
             place,
             kind: HandKind::Own,
         };
@@ -490,7 +516,13 @@ impl Inside {
     ) -> Result<Option<GestureStamp>, Refusal> {
         let is_open = self.open_hand(link).map(|hand| hand.is_some());
         let draft = self.keep_if(is_open.map(drop), draft)?;
-        let Ok(stamp) = self.editor.put_gesture(draft) else {
+        let hand = self.hands.get(&author);
+        let branch = hand.and_then(|hand| self.branches.get_mut(hand.variant));
+        let Some(branch) = branch else {
+            self.spent.leave((draft, told));
+            return Ok(None);
+        };
+        let Ok(stamp) = branch.editor.put_gesture(draft) else {
             self.spent.leave(told);
             return Ok(None);
         };

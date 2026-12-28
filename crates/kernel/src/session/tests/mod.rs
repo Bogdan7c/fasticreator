@@ -13,7 +13,7 @@ use crate::{
     OperationLimits, QuestionLimits, QueueLimits, Rights, SessionLimits, Standing,
 };
 use document::{
-    editor::{DocumentOrigin, HistoryLimits},
+    editor::HistoryLimits,
     model::{
         fixtures::{Fixture, FixtureId},
         identity::{IdentitySource, ProjectId as Identity},
@@ -23,7 +23,7 @@ use document::{
 use protocol::{
     ClientKind, ClientName, Command, ConnectorId, Decision, Delivery, Edit, EditMode, EventNumber,
     Grant, Greeting, OperationId, Place, Request, RequestId, Revision, Right, Scope, ServerMessage,
-    SessionId, VERSION,
+    SessionId, VERSION, VariantId,
 };
 use serde_json::json;
 use std::{
@@ -114,6 +114,7 @@ impl Table {
                 awaited_per_client: 4,
                 chores_at_once: 4,
                 commands_in_edit: 100,
+                variants: 16,
                 largest_message_bytes: 1 << 20,
                 requests_at_once: 8,
             },
@@ -181,10 +182,7 @@ impl Table {
 }
 
 fn opened(fixture: FixtureId) -> Opened {
-    Opened {
-        document: Fixture::load(fixture).into_project(),
-        origin: DocumentOrigin::New,
-    }
+    Opened::new(Fixture::load(fixture).into_project())
 }
 
 fn arrival(name: &str, standing: Standing) -> Arrival {
@@ -204,7 +202,7 @@ fn arrival(name: &str, standing: Standing) -> Arrival {
 fn edit(key: &str, expected: Revision, commands: Vec<Command>) -> Edit {
     Edit {
         operation: operation(key),
-        place: Place::root(MAIN),
+        place: Place::root(VariantId::MAIN),
         expected,
         reads: Vec::new(),
         commands,

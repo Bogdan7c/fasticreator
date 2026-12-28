@@ -8,7 +8,7 @@ use super::{
     hands::{HandKind, Told, lost},
     lock::shielded,
     package::{Case, Closing, Composed, Halt, moves_on},
-    state::{Inside, told},
+    state::{Inside, Site, told},
     waiting::{Awaited, Wanted},
 };
 use crate::{detail::ToldRefusal, operations::Kept, reasons, record, rights::Permit, time::Now};
@@ -48,6 +48,7 @@ struct Begun {
     told: Told,
     names: Arc<Account>,
     records: Records,
+    site: Site,
     /// Разрешение, по которому жест начали.
     held: Permit,
     /// У владельца есть все права, и файл он вправе назвать через ссылку.
@@ -83,6 +84,7 @@ impl Inside {
         self.check_here(link)?;
         self.check_sound()?;
         let (author, hand) = self.hand_of(link, commit.gesture)?;
+        let variant = hand.variant;
         if hand.number != commit.number {
             return Err(Refusal::new(RefusalCode::Conflict)
                 .because(reasons::GESTURE_OTHER_NUMBER)
@@ -91,6 +93,7 @@ impl Inside {
                 .into());
         }
         let (told, names) = (hand.told.clone(), Arc::clone(&hand.names));
+        let site = self.site(link, variant, now)?;
         let held = self.hub.permit_of_gesture(link, commit.gesture).cloned();
         let gone = || Refusal::new(RefusalCode::NotFound).because(reasons::GESTURE_OVER);
         Ok(Begun {
@@ -98,7 +101,8 @@ impl Inside {
             draft: self.draft_of(author)?,
             told,
             names,
-            records: self.editor.records(),
+            records: self.branch(variant)?.editor.records(),
+            site,
             held: held.ok_or_else(gone)?,
             is_owner: self.is_owner(link),
             world: self.world.number,
@@ -149,20 +153,24 @@ impl Inside {
         } = release;
         let case = &commit.case;
         let signature = Signature::named(begun.author, Named::new(case.operation.as_str()));
-        let Ok(outcome) = self.editor.release_gesture(finished, &signature) else {
+        let signature = signature.labelled(&label);
+        let variant = begun.site.variant;
+        let released = self.editor(variant)?.release_gesture(finished, &signature);
+        let Ok(outcome) = released else {
             self.spent.leave(composed);
             return Ok(None);
         };
         self.drop_hand(begun.author);
         let revision = told(outcome.revision());
         let body = move |touched| EventBody::Edited {
-            variant: super::MAIN,
+            variant,
             revision,
             label,
             touched,
+            from_variant: None,
         };
         record::applied(case.link.client(), &case.operation, revision);
-        let receipt = self.announce(case, revision, composed, Some(body), now);
+        let receipt = self.announce(case, (variant, revision), composed, Some(body), now);
         Ok(Some((receipt, Some(outcome))))
     }
 
@@ -189,7 +197,7 @@ impl Inside {
             kept,
             public,
         } = recounted;
-        if self.editor.put_gesture(draft).is_err() {
+        if self.editor(begun.site.variant)?.put_gesture(draft).is_err() {
             self.spent.leave((told, refusal, kept, public));
             return Ok(false);
         }
@@ -218,8 +226,9 @@ impl Inside {
         let empty = empty_receipt(commit);
         let composed = Composed::of(empty, std::slice::from_ref(&begun.held));
         let nothing_to_tell = None::<fn(_) -> EventBody>;
-        let revision = self.revision();
-        let receipt = self.announce(&commit.case, revision, composed, nothing_to_tell, now);
+        let variant = begun.site.variant;
+        let version = (variant, self.revision(variant)?);
+        let receipt = self.announce(&commit.case, version, composed, nothing_to_tell, now);
         Ok(Some((receipt, None)))
     }
 
@@ -272,7 +281,8 @@ impl Session {
             // этом сейчас, и заново, если под рукой уже другие команды.
             if !begun.is_owner && permitted != Some(begun.told.stamp) {
                 let commands = begun.draft.commands();
-                let more = self.permit_own_commands(&commit.case, &commands, &permits)?;
+                let more =
+                    self.permit_own_commands(&commit.case, begun.site, &commands, &permits)?;
                 permits.extend(more);
                 permitted = Some(begun.told.stamp);
             }
@@ -321,7 +331,7 @@ impl Session {
         };
         let refusal = Refusal::from(fault_of_waiting(&questions));
         let wanted = Wanted::Gesture(commit.gesture);
-        let awaited = Awaited::new(&commit.case, wanted, questions);
+        let awaited = Awaited::new(&commit.case, begun.site.variant, wanted, questions);
         let needs = begun.held.needs();
         let closing = Closing {
             awaited,
@@ -347,7 +357,7 @@ impl Session {
             let snapshots = finished.snapshots();
             let report = begun
                 .names
-                .report(snapshots, finished.change(), super::MAIN);
+                .report(snapshots, finished.change(), begun.site.variant);
             Ok::<_, GestureOutcome>((finished, report))
         })?;
         let (finished, report) = match finished {
@@ -391,7 +401,8 @@ impl Recounted {
         let public = Refusal::new(RefusalCode::Conflict)
             .because(reasons::GESTURE_RECOUNTED)
             .with("shown", commit.number);
-        let preview = preview_of((commit.gesture, commit.number), &draft, &begun.names);
+        let name = (commit.gesture, commit.number);
+        let preview = preview_of(name, begun.site.variant, &draft, &begun.names);
         // Проба состоит из имён и чисел: в текст она переводится всегда.
         let preview = serde_json::to_value(preview).unwrap_or_default();
         let refusal = public.clone().with("preview", preview);

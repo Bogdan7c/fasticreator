@@ -227,7 +227,7 @@ fn an_edit_from_a_forgotten_time_is_never_new() {
     let mut hub = hub_with(few);
     let link = client(&mut hub, "one");
     let edit = |index: u64| Operation {
-        based_on: BasedOn::Revision(Revision(index)),
+        based_on: BasedOn::Revision(VariantId::MAIN, Revision(index)),
         ..export(&format!("edit-{index}"), json!({}))
     };
     for index in 0..10 {

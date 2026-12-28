@@ -5,11 +5,11 @@ use super::{
     Session, Shared,
     lock::{Lock, LockCost},
     ports::Ports,
-    state::{Inside, Writing, told},
+    state::{Inside, Planted},
 };
 use crate::{
     bell::Ear,
-    events::{Cause, News},
+    events::News,
     hub::Hub,
     jobs::{JobOrder, JobRun, Outcome, Report, Settled},
     limits::{HubLimits, SessionLimits},
@@ -18,15 +18,13 @@ use crate::{
     time::Now,
 };
 use document::{
-    editor::{
-        AutosaveBegin, AutosaveScope, DocumentOrigin, EditorController, HistoryLimits, Opening,
-        SaveBegin, SaveTarget, SaveTicket,
-    },
+    editor::{DocumentOrigin, EditorController, HistoryLimits, Opening, Sprout},
     model::{
         identity::ProjectIdentity,
         knowledge::{Knowledge, KnowledgeRevision, Question},
         project::Project,
     },
+    project_file::{SavedVariant, Variants},
 };
 use protocol::{
     ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
@@ -34,7 +32,7 @@ use protocol::{
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 /// Полная власть над сессией. Есть она только у программы, которая сессию завела.
@@ -55,8 +53,10 @@ impl WeakHost {
 /// Проект, с которым сессия начинает или на который переходит.
 #[derive(Debug)]
 pub struct Opened {
+    /// Главная ветка.
     pub document: Project,
     pub origin: DocumentOrigin,
+    pub variants: Variants,
 }
 
 impl Opened {
@@ -65,6 +65,7 @@ impl Opened {
         Self {
             document,
             origin: DocumentOrigin::New,
+            variants: Variants::NONE,
         }
     }
 }
@@ -73,7 +74,8 @@ impl Opened {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MayLose {
     Nothing,
-    /// Ту, что была в этой версии: о ней человека спросили. Вышла следующая — о ней он ещё не знает.
+    /// Ту, что была к этой версии, в какой бы ветке её ни сделали: о ней человека спросили ([`Host::revision`]). Вышла
+    /// следующая — о ней он ещё не знает.
     Version(Revision),
     Anything,
 }
@@ -113,37 +115,38 @@ pub(super) fn name_inputs(order: &mut JobOrder, project: u64) {
 }
 
 impl Inside {
-    fn replace(&mut self, opening: Opening, project: ProjectId, now: Now) {
-        let former = self.editor.open(opening);
+    fn replace(&mut self, (opening, planted): (Opening, Planted), project: ProjectId, now: Now) {
+        let main = self.branches.main_mut();
+        let former = main.editor.open(opening);
         self.spent.leave(former);
-        self.enter_world(project, now);
-        record::opened(self.revision());
+        self.enter_world(project, planted, now);
+        record::opened(self.branches.main().revision());
     }
 
     /// Нынешний набор ответов. `None` — проект, о котором спрашивают, уже закрыт.
     fn known_about(&self, about: ProjectTurn) -> Option<Knowledge> {
         let is_current = self.world.number == about.0;
-        is_current.then(|| self.editor.knowledge().clone())
+        is_current.then(|| self.branches.main().editor.knowledge().clone())
     }
 
     /// Не сменился ли набор с тех пор, как его видели с версией `seen`.
     fn knows_as_of(&self, about: ProjectTurn, seen: KnowledgeRevision) -> bool {
-        self.world.number == about.0 && self.editor.knowledge().revision() == seen
+        let known = self.branches.main().editor.knowledge();
+        self.world.number == about.0 && known.revision() == seen
     }
 
     fn learn(&mut self, knowledge: Knowledge) {
-        let former = self.editor.knowledge().clone();
-        self.editor.learn(knowledge);
-        self.spent.leave(former);
-    }
-
-    fn begin_writing(&mut self, ticket: SaveTicket, cause: Cause) {
-        let version = self.current();
-        self.writing.insert(ticket, Writing { version, cause });
+        // Файлы, песни и лица у веток одни и те же, и номера у них общие: ответ о них годится всем.
+        for (_, branch) in self.branches.each_mut() {
+            let former = branch.editor.knowledge().clone();
+            branch.editor.learn(knowledge.clone());
+            self.spent.leave(former);
+        }
+        self.spent.leave(knowledge);
     }
 }
 
-fn name_of(identity: ProjectIdentity) -> Result<ProjectId, Refusal> {
+pub(super) fn name_of(identity: ProjectIdentity) -> Result<ProjectId, Refusal> {
     let name = ProjectId::new(identity.id.to_string());
     name.map_err(|_| Refusal::new(RefusalCode::Malformed))
 }
@@ -156,8 +159,13 @@ impl Host {
         settings: Settings,
         ports: Ports,
     ) -> Result<Self, Refusal> {
-        let Opened { document, origin } = opened;
+        let Opened {
+            document,
+            origin,
+            variants,
+        } = opened;
         let identity = identity_of(&origin, &ports);
+        let planted = planted(variants, &origin);
         let blank = Project::new(document.settings());
         let mut editor = EditorController::with_history(blank, settings.history);
         drop(editor.open(Opening::of(document, origin, Some(identity))));
@@ -166,7 +174,19 @@ impl Host {
         }
         drop(editor.take_leftovers());
         let hub = Hub::new(session, settings.hub);
-        let inside = Inside::new(hub, editor, settings.session, name_of(identity)?);
+        let mut inside = Inside::new(
+            hub,
+            (editor, settings.history),
+            settings.session,
+            name_of(identity)?,
+        );
+        let first = inside.world.first.event;
+        // Заменять здесь ещё нечего.
+        drop(
+            inside
+                .branches
+                .plant(planted.variants, planted.written_at, first),
+        );
         Ok(Self(Session(Arc::new(Shared {
             lock: Lock::new(inside),
             ports,
@@ -196,7 +216,7 @@ impl Host {
             );
             match may_lose {
                 MayLose::Nothing => is_kept,
-                MayLose::Version(known) => is_kept || inside.revision() == known,
+                MayLose::Version(known) => is_kept || inside.branches.latest() == known,
                 MayLose::Anything => true,
             }
         })
@@ -207,12 +227,17 @@ impl Host {
         opened: Opened,
         may_replace: impl FnOnce(&Inside) -> bool,
     ) -> Result<ProjectId, Refusal> {
-        let Opened { document, origin } = opened;
+        let Opened {
+            document,
+            origin,
+            variants,
+        } = opened;
         let identity = identity_of(&origin, &self.0.0.ports);
+        let planted = planted(variants, &origin);
         let project = name_of(identity)?;
         let name = project.clone();
         // Не открыли — непригодившийся документ отпустят здесь, а не под замком.
-        let mut opening = Some(Opening::of(document, origin, Some(identity)));
+        let mut opening = Some((Opening::of(document, origin, Some(identity)), planted));
         let is_open = self.0.within(|inside, now| {
             let opening = opening.take_if(|_| may_replace(inside));
             let is_open = opening.is_some();
@@ -228,12 +253,6 @@ impl Host {
         Ok(project)
     }
 
-    /// Подтверждённый документ, каков он сейчас. Записи этим не начинают: так берут копию на крайний случай.
-    pub fn confirmed(&self) -> Project {
-        self.0
-            .within(|inside, _| inside.editor.confirmed_document().clone())
-    }
-
     /// Лежит ли проект в файле таким, какой он сейчас.
     pub fn file_state(&self) -> FileState {
         self.0.within(|inside, _| inside.file_state())
@@ -242,57 +261,6 @@ impl Host {
     /// Рукоятка, которая сессию не держит: порту программы, который сам живёт внутри неё.
     pub fn weak(&self) -> WeakHost {
         WeakHost(Arc::downgrade(&self.0.0))
-    }
-
-    /// Начинает запись в файл: пишут подтверждённое, без чьих-либо жестов. `None` — запись уже идёт. `cause` — кто попросил:
-    /// его назовут, когда файл запишут.
-    pub fn begin_save(&self, target: SaveTarget, cause: Cause) -> Option<SaveBegin> {
-        // Личность для копии берут заранее: под замком порт не спрашивают. Не понадобилась — не жалко.
-        let copy = self.0.0.ports.identities.fresh();
-        self.0.within(|inside, _| {
-            let begin = inside.editor.begin_save_naming(target, Some(copy))?;
-            inside.begin_writing(begin.ticket, cause);
-            Some(begin)
-        })
-    }
-
-    pub fn begin_autosave(&self, scope: AutosaveScope) -> Option<AutosaveBegin> {
-        self.0.within(|inside, _| {
-            let begin = inside.editor.begin_autosave(scope)?;
-            if let AutosaveBegin::Project(begin) = &begin {
-                inside.begin_writing(begin.ticket, Cause::kernel());
-            }
-            Some(begin)
-        })
-    }
-
-    /// Файл записан. `false` — запись была не о том: проект уже другой или её успели отменить.
-    pub fn complete_save(&self, ticket: SaveTicket, written_at: SystemTime) -> bool {
-        let is_own = self.0.within(|inside, now| {
-            let is_own = inside.editor.accept_save(ticket, written_at);
-            // Счёт номеров дописывают молча: человек сохранял раньше.
-            if let Some(written) = inside.writing.remove(&ticket).filter(|_| is_own) {
-                let identity = inside.editor.identity();
-                if let Some(Ok(project)) = identity.map(name_of) {
-                    inside.world.project = project;
-                }
-                let Writing { version, cause } = written;
-                record::saved(version.revision, &cause);
-                inside.tell_saved(version, cause, now);
-            }
-            is_own
-        });
-        self.0.tidy();
-        is_own
-    }
-
-    pub fn fail_save(&self, ticket: SaveTicket) -> bool {
-        let is_own = self.0.within(|inside, _| {
-            inside.writing.remove(&ticket);
-            inside.editor.refuse_save(ticket)
-        });
-        self.0.tidy();
-        is_own
     }
 
     /// Пришли ответы служб. Тот, чьей просьбе их не хватало, узнаёт, когда дождался всех. `false` — они о проекте, которого
@@ -476,8 +444,36 @@ impl Host {
         self.0.within(|inside, _| inside.cost.clone())
     }
 
+    /// Самая поздняя версия проекта, в какой бы ветке она ни вышла.
     pub fn revision(&self) -> Revision {
-        self.0.within(|inside, _| told(inside.editor.revision()))
+        self.0.within(|inside, _| inside.branches.latest())
+    }
+
+    pub(super) fn inside<T>(&self, quick: impl FnOnce(&mut Inside) -> T) -> T {
+        self.0.within(|inside, _| quick(inside))
+    }
+
+    pub(super) fn fresh_identity(&self) -> document::model::identity::ProjectId {
+        self.0.0.ports.identities.fresh()
+    }
+}
+
+/// Приводит в порядок ветки, прочитанные из файла. Это обход документов: зовут вне замка.
+fn planted(variants: Variants, origin: &DocumentOrigin) -> Planted {
+    let list = variants.list.into_iter().map(|own| SavedVariant {
+        base: Sprout::tidied(own.base),
+        document: Sprout::tidied(own.document),
+        ..own
+    });
+    Planted {
+        variants: Variants {
+            list: list.collect(),
+            ..variants
+        },
+        written_at: match origin {
+            DocumentOrigin::File { written_at, .. } => *written_at,
+            DocumentOrigin::New => None,
+        },
     }
 }
 

@@ -63,6 +63,7 @@ use protocol::{ObjectId, ObjectKind, Page, Refusal, RefusalCode};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
+use std::ops::Range;
 
 /// Откуда читают: хранимый документ одной версии и место в нём.
 #[derive(Clone, Copy)]
@@ -155,8 +156,8 @@ pub fn answer(
     Ok(query.run(&seen, shelf.knowledge, page)?)
 }
 
-/// Страница списка.
-fn paged<T: Serialize>(items: Vec<T>, page: Option<&Page>) -> Result<Answer, Fault> {
+/// Какая часть списка из `count` строк ложится на страницу и откуда продолжать. `None` — дальше ничего нет.
+pub fn page_of(count: usize, page: Option<&Page>) -> Result<(Range<usize>, Option<String>), Fault> {
     let broken = || Fault::new(reasons::PAGE_BROKEN).inside("after");
     let start = match page.and_then(|page| page.after.as_deref()) {
         Some(after) => after.parse::<usize>().map_err(|_| broken())?,
@@ -164,13 +165,19 @@ fn paged<T: Serialize>(items: Vec<T>, page: Option<&Page>) -> Result<Answer, Fau
     };
     let most = page.map_or(USUAL_PAGE, |page| page.most as usize);
     let most = most.clamp(1, LARGEST_PAGE);
-    if start > items.len() {
-        return Err(broken().with("count", items.len()));
+    if start > count {
+        return Err(broken().with("count", count));
     }
-    let end = (start + most).min(items.len());
+    let end = (start + most).min(count);
+    Ok((start..end, (end < count).then(|| end.to_string())))
+}
+
+/// Страница списка.
+fn paged<T: Serialize>(items: Vec<T>, page: Option<&Page>) -> Result<Answer, Fault> {
+    let (shown, next) = page_of(items.len(), page)?;
     Ok(Answer {
-        items: value_of(&&items[start..end]),
-        next: (end < items.len()).then(|| end.to_string()),
+        items: value_of(&&items[shown]),
+        next,
     })
 }
 
@@ -592,6 +599,16 @@ pub(crate) fn object_in(project: &Project, object: &ObjectId) -> Option<Value> {
     object_view(project, object)
         .ok()
         .map(|view| value_of(&view))
+}
+
+/// Под какими полями чтения объекты держат своё имя.
+const NAMES: [&str; 2] = ["name", "title"];
+
+/// Имя объекта, каким его видит человек. `None` — своего у него нет или такого объекта здесь нет.
+pub fn title_of(project: &Project, object: &ObjectId) -> Option<String> {
+    let view = object_in(project, object)?;
+    let named = NAMES.iter().find_map(|field| view.get(field)?.as_str());
+    named.map(str::to_owned)
 }
 
 fn mark(view: MarkView) -> ObjectView {

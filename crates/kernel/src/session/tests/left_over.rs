@@ -2,7 +2,7 @@
 //! вне замка. За этим следит сам [`Session::within`]: освобождение он считает той же долгой работой, что и обход.
 use super::*;
 use crate::reasons;
-use protocol::{GestureId, GestureStep, Refusal};
+use protocol::{GestureId, GestureStep, Refusal, VariantId};
 use std::sync::Mutex;
 
 type Deed = Box<dyn FnOnce() + Send>;
@@ -66,7 +66,7 @@ impl Scene {
         scene.gesture(GestureStep::Begin {
             gesture: GESTURE,
             expected: scene.seen,
-            place: Place::root(MAIN),
+            place: Place::root(VariantId::MAIN),
         });
         scene.show(1, 10.0);
         Arc::new(scene)
@@ -94,7 +94,7 @@ impl Scene {
             Asks::Undo => {
                 let undo = Request::Undo {
                     operation: operation("same"),
-                    variant: MAIN,
+                    variant: VariantId::MAIN,
                     expected: self.seen,
                 };
                 self.table.ask(self.ann, undo)

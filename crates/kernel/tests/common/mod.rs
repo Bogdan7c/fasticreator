@@ -3,6 +3,7 @@
 // Каждая проверка собирается отдельно и берёт отсюда своё.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod branch;
 pub mod cut;
 pub mod desk;
 pub mod falling;
@@ -185,6 +186,7 @@ pub fn edited(variant: u64, revision: u64) -> EventBody {
         revision: Revision(revision),
         label: format!("Rename to secret {revision}"),
         touched: Vec::new(),
+        from_variant: None,
     }
 }
 

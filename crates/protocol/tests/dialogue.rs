@@ -390,6 +390,7 @@ fn only_passing_news_can_be_thinned() {
         revision: Revision(2),
         label: "Move".to_owned(),
         touched: Vec::new(),
+        from_variant: None,
     };
     assert!(!edited.can_be_thinned());
     let new_rights = EventBody::RightsChanged {

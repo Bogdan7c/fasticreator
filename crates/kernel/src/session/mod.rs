@@ -4,12 +4,15 @@
 //! | --- | --- |
 //! | [`lock`] | Замок, уборка после него и защита от чужих падений |
 //! | [`state`] | Что лежит под замком |
+//! | [`branches`], [`bases`] | Ветки проекта и начала, от которых отсчитана их работа |
 //! | [`package`] | Правка: повтор, права, подготовка снаружи, выпуск, новость, память |
 //! | [`history`] | Отмена и повтор |
 //! | [`files`] | Файлы, которые называет просьба, и права на них |
 //! | [`gestures`], [`hands`], [`commits`] | Живая правка под рукой: проба, чей это жест и как его подтверждают |
 //! | [`reads`] | Чтения по снимку |
 //! | [`actions`] | Действия вне документа и ресурсы на время |
+//! | [`variants`] | Ветки: завести, сравнить, принять работу, отменить чужую |
+//! | [`saving`] | Запись в файл: все ветки одним снимком |
 //! | [`disputes`] | Спор словами клиента |
 //! | [`wire`] | Вход чужого клиента: подключение и разбор просьбы |
 //! | [`sent`] | Присланная правка, отмена, жест и действие |
@@ -21,6 +24,8 @@
 //!
 //! Входа два, а путь один: адаптеры отличаются только разбором просьбы и видом ответа.
 mod actions;
+mod bases;
+mod branches;
 mod chores;
 mod commits;
 mod disputes;
@@ -33,11 +38,13 @@ mod lock;
 mod package;
 mod ports;
 mod reads;
+mod saving;
 mod sent;
 mod state;
 #[cfg(test)]
 mod tests;
 mod typed;
+mod variants;
 mod waiting;
 mod wire;
 
@@ -47,12 +54,13 @@ pub use host::{Host, Learned, MayLose, Opened, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};
 pub use ports::{Acted, Actions, Asked, NothingHere, Ports, Resources, Supply};
 pub use reads::View;
+pub use saving::{AutosaveStart, ProjectSave, Whole};
 pub use typed::{Frame, Once, OnceKey, Package, Refused};
 pub use wire::Joined;
 
-use crate::{operations::Fingerprint, reasons};
+use crate::operations::Fingerprint;
 use lock::Lock;
-use protocol::{Capability, OperationId, Refusal, RefusalCode, VariantId};
+use protocol::{Capability, OperationId, Refusal, RefusalCode};
 use std::sync::{
     Arc, LazyLock, OnceLock,
     atomic::{AtomicU64, Ordering},
@@ -93,21 +101,8 @@ fn print_of(list: &[Capability]) -> Fingerprint {
     Fingerprint::of_typed(&serde_json::to_value(list).unwrap_or_default())
 }
 
-/// Главный вариант проекта. Пока он один; остальные придут вместе с ветками.
-const MAIN: VariantId = VariantId(1);
-
 /// Начало имён, которые сессия даёт операциям без имени.
 const OWN_OPERATIONS: &str = "kernel";
-
-fn check_variant(variant: VariantId) -> Result<(), Refusal> {
-    if variant == MAIN {
-        return Ok(());
-    }
-    Err(Refusal::new(RefusalCode::NotFound)
-        .because(reasons::VARIANT_NOT_FOUND)
-        .in_field("variant")
-        .with("variant", variant.0))
-}
 
 impl Session {
     /// Имя операции, которую клиент не назвал: по нему её отменяют и находят в журнале.

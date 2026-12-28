@@ -57,9 +57,10 @@ impl Eyes<'_> {
         match &event.body {
             EventBody::Edited { .. }
             | EventBody::Undone { .. }
+            | EventBody::Reverted { .. }
+            | EventBody::VariantsChanged { .. }
             | EventBody::Saved { .. }
             | EventBody::Unsaved { .. } => self.project(variant, event.client == Some(self.client)),
-            EventBody::VariantsChanged => self.project(None, false),
             EventBody::Playback { .. } => self.whole_if(self.sees(Right::ReadProject, variant)),
             EventBody::Job { job } => self.job_sight(job, posted.permit.as_ref()),
             EventBody::Frame { .. } | EventBody::Diagnostic { .. } => {
@@ -121,6 +122,19 @@ impl Eyes<'_> {
                     body: EventBody::Refused { refusal: seen },
                 });
             }
+        }
+        if let EventBody::Edited {
+            from_variant: Some(from),
+            ..
+        } = &posted.event.body
+            && !self.sees(Right::ReadProject, Some(*from))
+        {
+            // О ветке, которая от него закрыта, он не узнаёт и того, что она есть.
+            let mut told = Event::clone(&posted.event);
+            if let EventBody::Edited { from_variant, .. } = &mut told.body {
+                *from_variant = None;
+            }
+            return Arc::new(told);
         }
         Arc::clone(&posted.event)
     }
@@ -218,6 +232,8 @@ fn variant_of(body: &EventBody) -> Option<VariantId> {
     match body {
         EventBody::Edited { variant, .. }
         | EventBody::Undone { variant, .. }
+        | EventBody::Reverted { variant, .. }
+        | EventBody::VariantsChanged { variant, .. }
         | EventBody::Saved { variant, .. }
         | EventBody::Unsaved { variant, .. }
         | EventBody::Playback { variant, .. }

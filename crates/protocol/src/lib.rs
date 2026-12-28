@@ -18,6 +18,7 @@ mod message;
 mod refusal;
 mod resource;
 mod rights;
+mod variant;
 
 pub use capability::{Availability, Capability, CapabilityKind, HistoryEffect};
 pub use client::{ClientKind, Participant, RefusalNote};
@@ -38,6 +39,11 @@ pub use message::{
 pub use refusal::{Conflict, Dispute, Refusal, RefusalCode, Unit, Written};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};
 pub use rights::{Decision, Grant, Question, Right, Scope};
+pub use variant::{
+    AcceptWork, AcceptedWork, Choice, CompareVariants, Difference, MakeVariant, NoInput,
+    OneVariant, PastEdit, Pick, Pulled, Reach, RenameVariant, RevertWork, RevertedWork, Side,
+    Variant, VariantChange, input_schema, output_schema,
+};
 
 pub use serde_json::Value;
 

@@ -244,6 +244,7 @@ fn a_huge_event_counts_as_many() {
             revision: Revision(1),
             label: String::new(),
             touched: touched.collect(),
+            from_variant: None,
         })
     };
     let first = hub.publish(mass(4), at(0));

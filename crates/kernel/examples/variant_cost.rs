@@ -1,0 +1,162 @@
+//! Чего стоит рабочая ветка проекта из трёх тысяч клипов: сколько она занимает памяти, сколько считаются сравнение, принятие и
+//! отмена и сколько из этого времени держат замок.
+//!
+//! ```text
+//! cargo run --release -p kernel --example variant_cost
+//! ```
+//!
+//! Память считает распределитель программы: всё взятое минус всё отданное.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout
+)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+use common::{
+    branch::everything_of,
+    desk::{Desk, clips, fade, settings, turn},
+};
+use document::{
+    model::fixtures::{Fixture, FixtureId},
+    project_file::{ProjectRecord, encode},
+};
+use kernel::*;
+use protocol::*;
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    sync::{
+        Arc,
+        atomic::{AtomicIsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+static HELD: AtomicIsize = AtomicIsize::new(0);
+
+struct Weighing;
+
+fn note(bytes: usize, sign: isize) {
+    HELD.fetch_add(sign * bytes.cast_signed(), Ordering::Relaxed);
+}
+
+// SAFETY: вся работа отдана системному распределителю, счётчик памяти не касается.
+unsafe impl GlobalAlloc for Weighing {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note(layout.size(), 1);
+        // SAFETY: условия те же, что у вызвавшего.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        note(layout.size(), -1);
+        // SAFETY: условия те же, что у вызвавшего.
+        unsafe { System.dealloc(block, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Weighing = Weighing;
+
+fn held() -> isize {
+    HELD.load(Ordering::Relaxed)
+}
+
+fn main() {
+    println!("правок в ветке: память ветки, время (из него под замком)");
+    for edited in [0, 1, 30, 300, 3000] {
+        measure(edited);
+    }
+}
+
+fn big_desk() -> Desk {
+    let film = Fixture::load(FixtureId::ManyClips).into_project();
+    let mut roomy = settings();
+    roomy.session.commands_in_edit = 10_000;
+    Desk::on(film, roomy, |ports| Ports {
+        clock: Arc::new(SystemClock::started_now()),
+        ..ports
+    })
+}
+
+/// Сколько длилось дело и сколько из этого держали замок.
+fn timed<T>(desk: &Desk, deed: impl FnOnce() -> T) -> (T, String) {
+    let before = desk.host.lock_cost().total;
+    let started = Instant::now();
+    let done = deed();
+    let took = started.elapsed();
+    let locked: Duration = desk.host.lock_cost().total - before;
+    (done, format!("{took:.2?} ({locked:.1?})"))
+}
+
+fn turned(clips: &[String], by: f64) -> Vec<Command> {
+    clips.iter().map(|clip| turn(clip, by)).collect()
+}
+
+fn measure(edited: usize) {
+    let desk = big_desk();
+    let client = desk.owner();
+    let all = clips(&desk.document());
+    let some = &all[..edited.min(all.len())];
+    // Знания и чтения прогреты: дальше растёт только то, что принесла ветка.
+    client.list();
+    let before = held();
+    let (made, making) = timed(&desk, || client.branch("first"));
+    let empty = held() - before;
+    if edited == 0 {
+        let more = held();
+        for number in 0..9 {
+            client.branch(&format!("more-{number}"));
+        }
+        let each = (held() - more) / 9;
+        println!("пустая ветка: {empty} Б, следующие по {each} Б, завести — {making}");
+        let (alone, together) = (file_of(&desk, false), file_of(&desk, true));
+        println!(
+            "файл без веток {alone} Б, десять пустых прибавили {} Б",
+            together - alone
+        );
+        return;
+    }
+    client.send_in(made, "work", turned(some, 7.0)).unwrap();
+    let worked = held() - before;
+    // Главная тем временем тоже правлена: сравнивать есть что с обеих сторон.
+    let last = &all[all.len() - 1];
+    client.send("own", vec![fade(last, 50.0)]).unwrap();
+    let (found, comparing) = timed(&desk, || {
+        let how = CompareVariants::default();
+        desk.session.compare_variants(desk.window, made, &how)
+    });
+    let found = found.unwrap().len();
+    let (_, accepting) = timed(&desk, || {
+        let work = everything_of(made);
+        desk.session.accept_work(desk.window, &work).unwrap()
+    });
+    let past = desk.session.past_of(desk.window, VariantId::MAIN).unwrap();
+    let (_, reverting) = timed(&desk, || {
+        let work = RevertWork {
+            variant: VariantId::MAIN,
+            edit: past[0].revision,
+            reach: Reach::ThisEdit,
+            mode: EditMode::Apply,
+        };
+        desk.session.revert_work(desk.window, work).unwrap()
+    });
+    println!(
+        "{edited:>5}: {:.1} КБ; сравнить {comparing}, отличий {found}; принять {accepting}; отменить {reverting}",
+        worked as f64 / 1024.0
+    );
+}
+
+/// Сколько байт занимает проект в файле.
+fn file_of(desk: &Desk, with_branches: bool) -> usize {
+    let whole = desk.host.whole();
+    let record = ProjectRecord::of_project(&whole.document, None);
+    let record = if with_branches {
+        record.with_variants(&whole.variants)
+    } else {
+        record
+    };
+    encode(record).unwrap().len()
+}

@@ -1,0 +1,343 @@
+//! Список веток: завести, назвать иначе, убрать, выбрать.
+use super::{Halted, Session};
+use crate::{
+    clients::{Link, Standing},
+    detail::Detail,
+    reasons,
+    rights::{Need, Permit},
+    session::{
+        bases::Base,
+        branches::{Branch, Grown, no_such},
+        hands::HandKind,
+        package::Case,
+        state::{Inside, named},
+    },
+    time::Now,
+};
+use operations::fault_of_gesture;
+use protocol::{
+    Decision, EventBody, MakeVariant, PageOf, Read, Refusal, RefusalCode, RenameVariant, Right,
+    Variant, VariantChange, VariantId,
+};
+use std::sync::Arc;
+
+/// Длиннее имя не поместится ни в одном списке, а лежит оно в каждом. Предел защищает память и чужие экраны, поэтому не
+/// настройка; тот же он у всех имён языка сообщений.
+const LONGEST_NAME: usize = 128;
+
+/// Имя без пробелов по краям.
+fn checked_name(name: &str) -> Result<String, Refusal> {
+    let name = name.trim();
+    let fits = (1..=LONGEST_NAME).contains(&name.chars().count());
+    if fits && !name.chars().any(char::is_control) {
+        return Ok(name.to_owned());
+    }
+    Err(Refusal::new(RefusalCode::OutOfRange)
+        .because(reasons::VARIANT_NAME)
+        .in_field("name"))
+}
+
+fn not_main(variant: VariantId) -> Result<(), Refusal> {
+    if variant != VariantId::MAIN {
+        return Ok(());
+    }
+    Err(Refusal::new(RefusalCode::NotAllowedHere)
+        .because(reasons::VARIANT_IS_MAIN)
+        .in_field("variant"))
+}
+
+impl Inside {
+    /// Ветка глазами клиента. Видно ли её вообще, решают раньше.
+    fn describe_variant(
+        &mut self,
+        link: Link,
+        variant: VariantId,
+        now: Now,
+    ) -> Result<Variant, Refusal> {
+        let sees_names = self.detail_for(link, variant, now)? == Detail::Content;
+        let (is_yours, is_chosen) = (self.is_own(link, variant), self.chosen_by(link) == variant);
+        let branch = self.branch(variant)?;
+        let grown = self.branches.grown(variant);
+        Ok(Variant {
+            id: variant,
+            name: grown.filter(|_| sees_names).map(|grown| grown.name.clone()),
+            parent: grown.map(|grown| grown.parent),
+            made_by: grown.and_then(|grown| grown.made_by.clone()),
+            is_yours,
+            revision: branch.revision(),
+            is_unsaved: match grown {
+                Some(grown) => grown.is_unsaved(),
+                None => branch.editor.has_unsaved(),
+            },
+            is_chosen,
+        })
+    }
+
+    /// Ветки, читать которые клиенту можно. О прочих он не узнаёт и того, что они есть.
+    pub(super) fn variants_for(&mut self, link: Link, now: Now) -> Result<Vec<Variant>, Refusal> {
+        self.hub.standing(link)?;
+        let all: Vec<VariantId> = self.branches.each().map(|(variant, _)| variant).collect();
+        let mut seen = Vec::with_capacity(all.len());
+        for variant in all {
+            if self.detail_for(link, variant, now)? > Detail::Nothing {
+                seen.push(self.describe_variant(link, variant, now)?);
+            }
+        }
+        Ok(seen)
+    }
+
+    /// Право, с которым заводят ветку. Номера у неё ещё нет, поэтому выданное на одни готовые ветки не годится.
+    fn need_to_make(&mut self, link: Link, now: Now) -> Result<Need, Refusal> {
+        let [own, direct] = [Right::EditOwnVariant, Right::EditDirectly].map(Need::new);
+        let mut is_denied = |need: &Need| -> Result<bool, Refusal> {
+            Ok(self.hub.explain(link, need, now)?.decision == Decision::Deny)
+        };
+        let is_only_direct = is_denied(&own)? && !is_denied(&direct)?;
+        Ok(if is_only_direct { direct } else { own })
+    }
+
+    fn make(
+        &mut self,
+        case: &Case,
+        wanted: &MakeVariant,
+        name: String,
+        now: Now,
+    ) -> Result<Variant, Halted> {
+        let link = case.link;
+        self.begin_deed(case, now)?;
+        let parent = wanted.parent;
+        let read = Need::new(Right::ReadProject).in_variant(parent);
+        let needs = [self.need_to_make(link, now)?, read]
+            .map(|need| need.for_operation(case.operation.clone()));
+        // Есть ли такая ветка, говорят только тому, кому можно в неё заглянуть. А согласие «один раз» на отказ не тратят.
+        self.hub
+            .foresee_all(link, &needs, now)
+            .map_err(Halted::Told)?;
+        let branch = self
+            .branch(parent)
+            .map_err(|refusal| refusal.in_field("parent"))?;
+        let at = wanted.at.unwrap_or_else(|| branch.revision());
+        self.check_seen(parent, at)
+            .map_err(|refusal| refusal.in_field("at"))?;
+        if self.branches.count() >= self.limits.variants {
+            return Err(Refusal::new(RefusalCode::Busy)
+                .because(reasons::TOO_MANY_VARIANTS)
+                .with("most", self.limits.variants)
+                .into());
+        }
+        let branch = self.branch(parent)?;
+        let sprout = branch.editor.sprout(named(at));
+        let sprout =
+            sprout.ok_or_else(|| crate::session::state::forgotten("at", branch.revision()))?;
+        let is_shared = branch.editor.is_shared();
+        let permits = self.hub.authorize_all(link, &needs, now);
+        let permits = permits.map_err(Halted::Told)?;
+        let base = sprout.document().clone();
+        let mut editor = sprout.grow();
+        if is_shared {
+            editor.begin_sharing();
+        }
+        let branch = Branch::new(editor, self.hub.last_event());
+        let made_by = match self.hub.standing(link)? {
+            Standing::Owner => None,
+            Standing::Guest(connector) => Some(connector.clone()),
+        };
+        let variant = self.branches.add(Grown {
+            name,
+            parent,
+            made_by,
+            base: Base::new(base, branch.revision(), at),
+            branch,
+        });
+        let made = self.describe_variant(link, variant, now)?;
+        let body = EventBody::VariantsChanged {
+            variant,
+            change: VariantChange::Made,
+        };
+        self.end_deed(case, &permits, &made, body, now);
+        Ok(made)
+    }
+
+    fn rename(
+        &mut self,
+        case: &Case,
+        variant: VariantId,
+        name: String,
+        now: Now,
+    ) -> Result<(), Halted> {
+        self.begin_deed(case, now)?;
+        let permits = self.permit_on(case, variant, now)?;
+        let grown = self.branches.grown_mut(variant);
+        let grown = grown.ok_or_else(|| no_such(variant))?;
+        let former = std::mem::replace(&mut grown.name, name);
+        self.spent.leave(former);
+        self.branches.touch();
+        let body = EventBody::VariantsChanged {
+            variant,
+            change: VariantChange::Renamed,
+        };
+        self.end_deed(case, &permits, &(), body, now);
+        Ok(())
+    }
+
+    /// Право на саму ветку: у своей и у чужой оно разное.
+    fn permit_on(
+        &mut self,
+        case: &Case,
+        variant: VariantId,
+        now: Now,
+    ) -> Result<Vec<Permit>, Halted> {
+        let site = self.site(case.link, variant, now)?;
+        let need = site.editing().for_operation(case.operation.clone());
+        let needs = std::slice::from_ref(&need);
+        let foreseen = self.hub.foresee_all(case.link, needs, now);
+        foreseen.map_err(Halted::Told)?;
+        not_main(variant)?;
+        self.branch(variant)?;
+        let permits = self.hub.authorize_all(case.link, needs, now);
+        permits.map_err(Halted::Told)
+    }
+
+    fn remove(&mut self, case: &Case, variant: VariantId, now: Now) -> Result<(), Halted> {
+        self.begin_deed(case, now)?;
+        let link = case.link;
+        let is_owner = self.is_owner(link);
+        // Правку чужой ветки ещё можно отменить, а убранную не вернуть: права править её для этого мало.
+        if !is_owner && self.branches.grown(variant).is_some() && !self.is_own(link, variant) {
+            let site = self.site(link, variant, now)?;
+            let needs = [site.editing()];
+            self.hub
+                .foresee_all(link, &needs, now)
+                .map_err(Halted::Told)?;
+            return Err(Refusal::new(RefusalCode::Forbidden)
+                .because(reasons::VARIANT_NOT_YOURS)
+                .in_field("variant")
+                .into());
+        }
+        let children: Vec<_> = self.branches.children_of(variant).collect();
+        let permits = self.permit_on(case, variant, now)?;
+        if let Some(child) = children.first() {
+            return Err(Refusal::new(RefusalCode::NotAllowedHere)
+                .because(reasons::VARIANT_HAS_CHILDREN)
+                .in_field("variant")
+                .with("variant", child.0)
+                .into());
+        }
+        self.check_no_own_hand_in(variant)?;
+        self.end_gestures_in(variant, now);
+        let Some(gone) = self.branches.remove(variant) else {
+            return Err(no_such(variant).into());
+        };
+        self.move_out_of(variant, gone.parent);
+        self.spent.leave((gone.branch.editor, gone.base.document));
+        self.hub.drop_variant(variant, now);
+        let body = EventBody::VariantsChanged {
+            variant,
+            change: VariantChange::Removed,
+        };
+        self.end_deed(case, &permits, &(), body, now);
+        Ok(())
+    }
+
+    /// Рука окна о чужих делах не узнаёт: осталась бы без жеста — следующий её шаг лёг бы отдельной правкой в другую ветку.
+    /// Поэтому ветку убирают, когда рука отпустит.
+    fn check_no_own_hand_in(&self, variant: VariantId) -> Result<(), Refusal> {
+        let mut hands = self.hands.values();
+        if hands.any(|hand| hand.variant == variant && hand.kind == HandKind::Own) {
+            return Err(Refusal::new(RefusalCode::Busy)
+                .because(reasons::VARIANT_IN_HAND)
+                .in_field("variant"));
+        }
+        Ok(())
+    }
+
+    /// Жесты на документе, которого больше не будет. Хозяевам говорят почему.
+    fn end_gestures_in(&mut self, variant: VariantId, now: Now) {
+        let hands = self.hands.iter();
+        let hands = hands.filter(|(_, hand)| hand.variant == variant);
+        let authors: Vec<_> = hands.map(|(author, _)| *author).collect();
+        let refusal = Arc::new(
+            Refusal::new(RefusalCode::Conflict)
+                .because(reasons::GESTURE_LOST)
+                .with("why", reasons::VARIANT_NOT_FOUND),
+        );
+        for author in authors {
+            self.lose_hand(author, Arc::clone(&refusal), now);
+        }
+    }
+
+    fn choose(
+        &mut self,
+        case: &Case,
+        action: &str,
+        variant: VariantId,
+        now: Now,
+    ) -> Result<(), Halted> {
+        let link = case.link;
+        self.begin_deed(case, now)?;
+        let need = Need::new(Right::ReadProject).in_variant(variant);
+        let need = need.for_operation(case.operation.clone());
+        let permit = self.hub.authorize(link, &need, now);
+        let permit = permit.map_err(Halted::Told)?;
+        self.branch(variant)?;
+        let hand = self.open_hand(link)?;
+        if hand.is_some_and(|(_, hand)| hand.kind == HandKind::Own && hand.variant != variant) {
+            // Рука ведёт вещь этой ветки: переход бросил бы её на полпути.
+            let open = document::editor::GestureError::AlreadyOpen;
+            return Err(Refusal::from(fault_of_gesture(open)).into());
+        }
+        self.stand_in(link, variant);
+        if self.is_owner(link) {
+            self.branches.shown = variant;
+        }
+        let body = EventBody::Acted {
+            action: action.to_owned(),
+            job: None,
+        };
+        self.end_deed(case, &[permit], &(), body, now);
+        Ok(())
+    }
+}
+
+impl Session {
+    pub(super) fn make(&self, case: &Case, wanted: &MakeVariant) -> Result<Variant, Halted> {
+        let name = checked_name(&wanted.name)?;
+        let made = self.within(|inside, now| inside.make(case, wanted, name, now))?;
+        // Сколько весит документ новой ветки, ещё предстоит узнать.
+        self.tidy();
+        Ok(made)
+    }
+
+    pub(super) fn rename(&self, case: &Case, wanted: &RenameVariant) -> Result<(), Halted> {
+        let name = checked_name(&wanted.name)?;
+        self.within(|inside, now| inside.rename(case, wanted.variant, name, now))
+    }
+
+    pub(super) fn remove(&self, case: &Case, variant: VariantId) -> Result<(), Halted> {
+        self.within(|inside, now| inside.remove(case, variant, now))
+    }
+
+    pub(super) fn choose(&self, case: &Case, variant: VariantId) -> Result<(), Halted> {
+        self.within(|inside, now| inside.choose(case, super::CHOOSE, variant, now))
+    }
+
+    pub(super) fn list_page(&self, link: Link, read: &Read) -> Result<PageOf, Refusal> {
+        let variant = read.place.variant;
+        let (all, revision, event) = self.within(|inside, now| {
+            let need = Need::new(Right::ReadProject).in_variant(variant);
+            let _permit = inside.hub.authorize(link, &need, now)?;
+            let revision = inside.revision(variant)?;
+            let event = inside.hub.last_event();
+            Ok::<_, Refusal>((inside.variants_for(link, now)?, revision, event))
+        })?;
+        let (shown, next) = operations::page_of(all.len(), read.page.as_ref())?;
+        Ok(PageOf {
+            place: read.place.clone(),
+            revision,
+            event,
+            preview: None,
+            items: super::printed(&&all[shown]),
+            next,
+        })
+    }
+}

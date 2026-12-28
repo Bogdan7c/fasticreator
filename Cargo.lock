@@ -666,6 +666,7 @@ dependencies = [
  "document",
  "kernel",
  "protocol",
+ "serde",
  "serde_json",
  "thiserror 2.0.20",
  "tungstenite",
@@ -2204,6 +2205,7 @@ dependencies = [
  "document",
  "operations",
  "protocol",
+ "serde",
  "serde_json",
  "trace",
 ]

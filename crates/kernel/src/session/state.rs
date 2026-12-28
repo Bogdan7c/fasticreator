@@ -1,5 +1,6 @@
 //! То, что лежит под замком: ядро клиентов, документ и связь между ними.
 use super::{
+    branches::{Branch, Branches, no_such},
     disputes::Sight,
     hands::{Fallen, Hand},
     lock::LockCost,
@@ -17,23 +18,30 @@ use crate::{
     rights::Need,
     time::Now,
 };
-use document::editor::{
-    Author, DocumentRevision, EditorController, SaveState, SaveTicket, Standpoint,
+use document::{
+    editor::{
+        Author, DocumentRevision, EditorController, HistoryLimits, SaveState, SaveTicket,
+        Standpoint,
+    },
+    model::project::Project,
+    project_file::Variants,
 };
 use protocol::{
     ClientId, Decision, EventBody, EventNumber, FileState, OperationId, ProjectId, Refusal,
-    RefusalCode, ResourceId, Revision, Right,
+    RefusalCode, ResourceId, Revision, Right, VariantId,
 };
 use std::{
     any::Any,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 pub(super) struct Inside {
     pub hub: Hub,
-    pub editor: EditorController,
+    pub branches: Branches,
+    /// Какую ветку показывает каждый клиент. Ещё не смотрел — главную, а окно владельца — ту, что показывали последней.
+    pub chosen: BTreeMap<ClientId, Chosen>,
     pub limits: SessionLimits,
     pub world: World,
     pub people: People,
@@ -46,9 +54,8 @@ pub(super) struct Inside {
     pub awaited: Vec<Arc<Awaited>>,
     /// Отданное в аренду. Ресурс живёт, пока жива аренда.
     pub lent: BTreeMap<ResourceId, Arc<dyn Any + Send + Sync>>,
-    /// Какие версии сейчас пишут в файл и какая в нём лежит.
+    /// Что сейчас пишут в файл.
     pub writing: BTreeMap<SaveTicket, Writing>,
-    pub in_file: Option<Released>,
     /// Падение под замком: править больше нельзя.
     pub is_damaged: bool,
     /// Кто-то уже разбирает общие дела.
@@ -56,10 +63,6 @@ pub(super) struct Inside {
     pub cost: LockCost,
     /// То, что под замком стало лишним.
     pub spent: Spent,
-    /// После какого события появилась каждая из версий, которые ещё помнят.
-    released: BTreeMap<Revision, EventNumber>,
-    /// Что клиентам сказано о файле. `None` — ещё ничего.
-    told_unsaved: Option<bool>,
     /// Срок, до которого сторож обещал спать.
     pub promised: Option<Duration>,
 }
@@ -71,11 +74,22 @@ pub(super) struct Released {
     pub event: EventNumber,
 }
 
-/// Версия, которую пишут в файл, и из-за кого.
+/// Проект, который пишут в файл: все ветки одним снимком.
 #[derive(Clone, Debug)]
 pub(super) struct Writing {
-    pub version: Released,
     pub cause: Cause,
+    /// Ветки, их метки записи и версии. Главной здесь нет: по её метке запись и находят.
+    pub grown: Vec<(VariantId, SaveTicket, Released)>,
+    pub main: Released,
+    /// При каком счёте перемен записан список веток.
+    pub changes: u64,
+}
+
+/// Ветки, которые открывают вместе с проектом, и когда их файл записали.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Planted {
+    pub variants: Variants,
+    pub written_at: Option<SystemTime>,
 }
 
 /// Открытый проект. После смены это уже другой мир, даже если файл открыли тот же самый: номера объектов и версий прежнего к
@@ -133,30 +147,82 @@ pub(super) const fn named(revision: Revision) -> DocumentRevision {
     DocumentRevision::numbered(revision.0)
 }
 
-pub(super) fn edit_right() -> Need {
-    Need::new(Right::EditDirectly).in_variant(super::MAIN)
+/// Ветка, которую показывает клиент.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Chosen {
+    Here(VariantId),
+    /// Ту, что он видел, убрали. Пока он не взглянул снова, правки его не принимают: сделаны они были не для той, где он
+    /// теперь оказался.
+    Moved {
+        gone: VariantId,
+        to: VariantId,
+    },
 }
 
-/// Права, с которыми документ видят целиком, вместе с текстами и путями.
-pub(super) fn sight_rights() -> [Need; 2] {
-    [Right::ReadProject, Right::ReadContent].map(|right| Need::new(right).in_variant(super::MAIN))
+impl Chosen {
+    const fn variant(self) -> VariantId {
+        match self {
+            Self::Here(variant) | Self::Moved { to: variant, .. } => variant,
+        }
+    }
+}
+
+/// Какую ветку имеют в виду.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Where {
+    Named(VariantId),
+    /// Ту, которую клиент показывает. Которая она, узнают под тем же замком, что и права.
+    Chosen,
+}
+
+/// Ветка, с которой работают, и право, которого требует её правка: у ветки, которую клиент завёл сам, оно своё.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Site {
+    pub variant: VariantId,
+    edit: Right,
+}
+
+impl Site {
+    /// Право править здесь.
+    pub fn editing(self) -> Need {
+        Need::new(self.edit).in_variant(self.variant)
+    }
+
+    /// Права, с которыми документ видят целиком, вместе с текстами и путями.
+    pub fn seeing(self) -> [Need; 2] {
+        [Right::ReadProject, Right::ReadContent]
+            .map(|right| Need::new(right).in_variant(self.variant))
+    }
+
+    /// Права кода внутри программы, который здесь правит: он видит документ целиком.
+    pub fn own_code(self) -> Vec<Need> {
+        let mut needs = vec![self.editing()];
+        needs.extend(self.seeing());
+        needs
+    }
+
+    /// Которым из прав на правку обходятся, решает место, а не команда.
+    pub const fn plain(self, right: Right) -> Right {
+        match right {
+            Right::EditOwnVariant | Right::EditDirectly => self.edit,
+            own => own,
+        }
+    }
 }
 
 impl Inside {
     pub fn new(
         hub: Hub,
-        editor: EditorController,
+        (editor, past): (EditorController, HistoryLimits),
         limits: SessionLimits,
         project: ProjectId,
     ) -> Self {
-        let first = Released {
-            revision: told(editor.revision()),
-            event: hub.last_event(),
-        };
-        let in_file = editor.document_in_file().map(|_| first);
+        let main = Branch::new(editor, hub.last_event());
+        let first = main.first;
         Self {
             hub,
-            editor,
+            branches: Branches::new(main, past),
+            chosen: BTreeMap::new(),
             limits,
             world: World {
                 project,
@@ -170,19 +236,102 @@ impl Inside {
             awaited: Vec::new(),
             lent: BTreeMap::new(),
             writing: BTreeMap::new(),
-            in_file,
             is_damaged: false,
             is_tidying: false,
             cost: LockCost::default(),
             spent: Spent::default(),
-            released: BTreeMap::new(),
-            told_unsaved: None,
             promised: None,
         }
     }
 
-    pub fn revision(&self) -> Revision {
-        told(self.editor.revision())
+    pub fn branch(&self, variant: VariantId) -> Result<&Branch, Refusal> {
+        self.branches.get(variant).ok_or_else(|| no_such(variant))
+    }
+
+    pub fn branch_mut(&mut self, variant: VariantId) -> Result<&mut Branch, Refusal> {
+        self.branches
+            .get_mut(variant)
+            .ok_or_else(|| no_such(variant))
+    }
+
+    /// Документ этой ветки.
+    pub fn editor(&mut self, variant: VariantId) -> Result<&mut EditorController, Refusal> {
+        Ok(&mut self.branch_mut(variant)?.editor)
+    }
+
+    pub fn revision(&self, variant: VariantId) -> Result<Revision, Refusal> {
+        Ok(self.branch(variant)?.revision())
+    }
+
+    /// Какую ветку клиент показывает.
+    pub fn chosen_by(&self, link: Link) -> VariantId {
+        let chosen = self.chosen.get(&link.client());
+        let usual = if self.is_owner(link) {
+            self.branches.shown
+        } else {
+            VariantId::MAIN
+        };
+        chosen.map_or(usual, |chosen| chosen.variant())
+    }
+
+    /// Какую ветку клиент правит. Отказ — ту, что он видел, уже убрали: молча лечь в другую его правка не должна.
+    pub fn variant_at(&self, link: Link, place: Where) -> Result<VariantId, Refusal> {
+        match (place, self.chosen.get(&link.client())) {
+            (Where::Named(variant), _) => Ok(variant),
+            (Where::Chosen, Some(Chosen::Moved { gone, .. })) => Err(no_such(*gone)),
+            (Where::Chosen, _) => Ok(self.chosen_by(link)),
+        }
+    }
+
+    /// Клиент взглянул на эту ветку: с неё он дальше и правит, какую бы ни показали в соседнем окне.
+    pub fn stand_in(&mut self, link: Link, variant: VariantId) {
+        self.chosen.insert(link.client(), Chosen::Here(variant));
+    }
+
+    /// Ветку убрали: кто её показывал, видит теперь ту, откуда она выросла.
+    pub fn move_out_of(&mut self, gone: VariantId, to: VariantId) {
+        for chosen in self.chosen.values_mut() {
+            *chosen = match *chosen {
+                Chosen::Here(variant) if variant == gone => Chosen::Moved { gone, to },
+                Chosen::Moved {
+                    gone: first,
+                    to: next,
+                } if next == gone => Chosen::Moved { gone: first, to },
+                other => other,
+            };
+        }
+    }
+
+    /// Завёл ли эту ветку тот же, кто просит. У коннектора своя ветка остаётся своей и после обрыва.
+    pub fn is_own(&self, link: Link, variant: VariantId) -> bool {
+        let made_by = self.branches.grown(variant).map(|grown| &grown.made_by);
+        match (self.hub.standing(link), made_by) {
+            (Ok(Standing::Owner), Some(None)) => true,
+            (Ok(Standing::Guest(own)), Some(Some(maker))) => own == maker,
+            _ => false,
+        }
+    }
+
+    /// Где клиент работает и какого права это требует. Есть ли такая ветка, здесь не говорят: об этом узнаёт только тот, у
+    /// кого право уже есть.
+    pub fn site(&mut self, link: Link, variant: VariantId, now: Now) -> Result<Site, Refusal> {
+        let direct = Site {
+            variant,
+            edit: Right::EditDirectly,
+        };
+        if self.is_owner(link) || !self.is_own(link, variant) {
+            return Ok(direct);
+        }
+        let own = Site {
+            variant,
+            edit: Right::EditOwnVariant,
+        };
+        let mut is_denied = |need: &Need| -> Result<bool, Refusal> {
+            Ok(self.hub.explain(link, need, now)?.decision == Decision::Deny)
+        };
+        // Кому доверили править и чужое, тот правит и своё. Нет ни того, ни другого — в отказе названо меньшее из двух.
+        let is_only_direct = is_denied(&own.editing())? && !is_denied(&direct.editing())?;
+        Ok(if is_only_direct { direct } else { own })
     }
 
     /// Живо ли ещё это подключение. Об отказе здесь не рассказывают и не помнят его: просьба дойдёт через следующее.
@@ -193,6 +342,11 @@ impl Inside {
     pub fn author_of(&mut self, link: Link) -> Result<Author, Refusal> {
         let standing = self.hub.standing(link)?;
         Ok(self.people.author_of(link.client(), standing))
+    }
+
+    /// Клиенты по именам, под которыми они правят. Окна владельца делят одно имя, и названо одно из них.
+    pub fn people_by_author(&self) -> BTreeMap<Author, ClientId> {
+        self.people.by_author()
     }
 
     pub fn is_owner(&self, link: Link) -> bool {
@@ -259,7 +413,7 @@ impl Inside {
         Refusal::new(RefusalCode::Conflict)
             .because(reasons::PROJECT_REPLACED)
             .with("project", self.world.project.as_str())
-            .with("revision", self.revision().0)
+            .with("revision", self.branches.main().revision().0)
             .with("event", self.hub.last_event().0)
     }
 
@@ -267,23 +421,34 @@ impl Inside {
     pub fn standpoint(
         &self,
         author: Author,
+        variant: VariantId,
         expected: Option<Revision>,
     ) -> Result<Standpoint, Refusal> {
-        let expected = expected.unwrap_or_else(|| self.revision());
-        self.check_seen(expected)
+        let branch = self.branch(variant)?;
+        let expected = expected.unwrap_or_else(|| branch.revision());
+        self.check_seen(variant, expected)
             .map_err(|refusal| refusal.in_field("expected"))?;
-        let stand = self.editor.standpoint(author, named(expected));
-        stand.ok_or_else(|| self.forgotten("expected"))
+        let stand = branch.editor.standpoint(author, named(expected));
+        stand.ok_or_else(|| forgotten("expected", branch.revision()))
     }
 
-    /// Могла ли такая версия быть у этого проекта.
-    pub fn check_seen(&self, seen: Revision) -> Result<(), Refusal> {
-        let is_older = seen < self.world.first.revision;
-        if is_older && self.world.number > FIRST_WORLD {
+    /// Документ этой ветки, каким он был с версией `at`.
+    pub fn document_at(&self, variant: VariantId, at: Revision) -> Result<Project, Refusal> {
+        let branch = self.branch(variant)?;
+        self.check_seen(variant, at)
+            .map_err(|refusal| refusal.in_field("at"))?;
+        let document = branch.editor.document_at(named(at));
+        document.ok_or_else(|| forgotten("at", branch.revision()))
+    }
+
+    /// Могла ли такая версия быть у этой ветки этого проекта.
+    pub fn check_seen(&self, variant: VariantId, seen: Revision) -> Result<(), Refusal> {
+        if seen < self.world.first.revision && self.world.number > FIRST_WORLD {
             return Err(self.replaced());
         }
-        let now = self.revision();
-        if is_older || seen > now {
+        let branch = self.branch(variant)?;
+        let now = branch.revision();
+        if seen < branch.first.revision || seen > now {
             return Err(Refusal::new(RefusalCode::Malformed)
                 .because(reasons::REVISION_UNKNOWN)
                 .with("revision", now.0));
@@ -306,20 +471,22 @@ impl Inside {
         Ok(())
     }
 
-    pub fn forgotten(&self, field: &str) -> Refusal {
-        Refusal::new(RefusalCode::Conflict)
-            .because(reasons::REVISION_FORGOTTEN)
-            .in_field(field)
-            .with("revision", self.revision().0)
-    }
-
-    /// Сколько документа клиенту видно.
-    pub fn detail_for(&mut self, link: Link, now: Now) -> Result<Detail, Refusal> {
+    /// Сколько документа этой ветки клиенту видно.
+    pub fn detail_for(
+        &mut self,
+        link: Link,
+        variant: VariantId,
+        now: Now,
+    ) -> Result<Detail, Refusal> {
         let mut sees = |need: &Need| -> Result<bool, Refusal> {
             let verdict = self.hub.explain(link, need, now)?;
             Ok(verdict.decision == Decision::Allow)
         };
-        let [project, content] = sight_rights();
+        let site = Site {
+            variant,
+            edit: Right::EditDirectly,
+        };
+        let [project, content] = site.seeing();
         let [project, content] = [sees(&project)?, sees(&content)?];
         Ok(Detail::allowed(|right| match right {
             Right::ReadProject => project,
@@ -328,16 +495,17 @@ impl Inside {
     }
 
     /// Глазами кого рассказывать о споре.
-    pub fn sight_of(&mut self, link: Link, now: Now) -> Result<Sight, Refusal> {
+    pub fn sight_of(&mut self, link: Link, variant: VariantId, now: Now) -> Result<Sight, Refusal> {
         Ok(Sight {
-            detail: self.detail_for(link, now)?,
-            people: self.people.by_author(),
+            variant,
+            detail: self.detail_for(link, variant, now)?,
+            people: self.people_by_author(),
             most: self.limits.conflicts_told,
         })
     }
 
     pub fn file_state(&self) -> FileState {
-        match self.editor.save_state() {
+        match self.save_state() {
             SaveState::NeverSaved => FileState::NeverSaved,
             SaveState::Dirty => FileState::Unsaved,
             SaveState::Saving => FileState::Saving,
@@ -346,29 +514,17 @@ impl Inside {
         }
     }
 
-    /// Вышла версия `revision`: рассказывает о ней и запоминает, после какого события она появилась.
-    pub fn tell_version(&mut self, case: &Case, revision: Revision, body: EventBody, now: Now) {
+    /// Вышла версия `revision` этой ветки: рассказывает о ней и запоминает, после какого события она появилась.
+    pub fn tell_version(
+        &mut self,
+        case: &Case,
+        (variant, revision): (VariantId, Revision),
+        body: EventBody,
+        now: Now,
+    ) {
         let event = self.hub.publish(News::new(case.cause(), body), now);
-        self.released.insert(revision, event);
-        let oldest = told(self.editor.oldest_revision());
-        while let Some(first) = self.released.first_entry()
-            && *first.key() < oldest
-        {
-            first.remove();
-        }
-    }
-
-    /// Нынешняя версия и событие, которым о ней рассказали.
-    pub fn current(&self) -> Released {
-        self.released_as(self.revision())
-    }
-
-    /// То же о прежней версии. У первой своего события нет: её принесла сама смена проекта.
-    pub fn released_as(&self, revision: Revision) -> Released {
-        let event = self.released.get(&revision).copied();
-        Released {
-            revision,
-            event: event.unwrap_or(self.world.first.event),
+        if let Some(branch) = self.branches.get_mut(variant) {
+            branch.note(revision, event);
         }
     }
 
@@ -405,13 +561,19 @@ impl Inside {
         let hub = &self.hub;
         self.people.authors.retain(|client, _| hub.knows(*client));
         self.fallen.retain(|client, _| hub.knows(*client));
+        self.chosen.retain(|client, _| hub.knows(*client));
         self.forget_who_waits_no_more();
         let has_guests = self.hub.remembers_guests();
-        if self.editor.is_shared() && !has_guests {
-            self.editor.end_sharing();
+        for (_, branch) in self.branches.each_mut() {
+            if branch.editor.is_shared() && !has_guests {
+                branch.editor.end_sharing();
+            }
+            let leftovers = branch.editor.take_leftovers();
+            if !leftovers.is_empty() {
+                self.spent.leave(leftovers);
+            }
         }
         self.wake_the_keeper();
-        self.spent.leave(self.editor.take_leftovers());
         [std::mem::take(&mut self.spent), self.hub.take_spent()]
     }
 
@@ -426,58 +588,34 @@ impl Inside {
         }
     }
 
-    /// Рассказывает, что документ разошёлся с файлом или снова с ним совпал.
-    fn tell_about_the_file(&mut self, now: Now) {
-        let Some(is_unsaved) = self.editor.has_unsaved() else {
-            return;
-        };
-        if self.told_unsaved.unwrap_or_default() == is_unsaved {
-            return;
-        }
-        self.told_unsaved = Some(is_unsaved);
-        if is_unsaved {
-            let body = EventBody::Unsaved {
-                variant: super::MAIN,
-                revision: self.revision(),
-            };
-            self.hub.publish(News::new(Cause::kernel(), body), now);
-        } else if self.editor.document_in_file().is_some() {
-            self.tell_saved(self.current(), Cause::kernel(), now);
-        }
-    }
-
-    /// Эта версия лежит в файле. Всё, что новее, ещё предстоит сверить.
-    pub fn tell_saved(&mut self, version: Released, cause: Cause, now: Now) {
-        self.in_file = Some(version);
-        self.told_unsaved = Some(false);
-        let body = EventBody::Saved {
-            variant: super::MAIN,
-            revision: version.revision,
-            project: self.world.project.clone(),
-        };
-        self.hub.publish(News::new(cause, body), now);
-    }
-
     /// Открыт другой проект.
-    pub fn enter_world(&mut self, project: ProjectId, now: Now) {
+    pub fn enter_world(&mut self, project: ProjectId, planted: Planted, now: Now) {
         let event = self.hub.replace_project(&project, now);
-        let first = Released {
-            revision: self.revision(),
-            event,
-        };
+        self.branches.main_mut().starts_again(event);
+        let Planted {
+            variants,
+            written_at,
+        } = planted;
+        let former = self.branches.plant(variants, written_at, event);
+        self.spent.leave_all(former);
         self.world = World {
             project,
             number: self.world.number + 1,
-            first,
+            first: self.branches.main().first,
         };
-        self.in_file = self.editor.document_in_file().map(|_| first);
-        self.released.clear();
+        self.chosen.clear();
         self.spent.leave(std::mem::take(&mut self.awaited));
         self.writing.clear();
         self.fallen.clear();
-        self.told_unsaved = None;
         self.is_damaged = false;
         // Упавший посреди общих дел отметку за собой не снял. Живой её снимет сам, а двоим там не тесно.
         self.is_tidying = false;
     }
+}
+
+pub(super) fn forgotten(field: &str, now: Revision) -> Refusal {
+    Refusal::new(RefusalCode::Conflict)
+        .because(reasons::REVISION_FORGOTTEN)
+        .in_field(field)
+        .with("revision", now.0)
 }

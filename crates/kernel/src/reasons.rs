@@ -53,7 +53,6 @@ operations::reasons! {
     CRASHED = "kernel.crashed", "Расчёт или часть программы упали посреди дела. Документ цел.";
 
     // Версии и проект.
-    VARIANT_NOT_FOUND = "variant.not_found", "Такого варианта у проекта нет.";
     REVISION_FORGOTTEN = "revision.forgotten", "Версию, от которой правят или которую читают, ядро уже не помнит. Документ надо перечитать.";
     REVISION_UNKNOWN = "revision.unknown", "Такой версии ещё не было.";
     REVISION_NOT_HERE = "revision.not_here", "Прежнюю версию читают только у подтверждённого.";
@@ -66,7 +65,27 @@ operations::reasons! {
     REFUSED_BY_AUTHOR = "package.refused_by_author", "Код программы, который собирал пакет, сам от него отказался.";
     NEVER_SAVED = "file.never_saved", "Проект ещё не записывали в файл.";
 
+    // Ветки.
+    VARIANT_NOT_FOUND = "variant.not_found", "Такой ветки у проекта нет.";
+    VARIANT_NAME = "variant.bad_name", "Имя ветки — от одного до 128 печатных знаков.";
+    VARIANT_IS_MAIN = "variant.is_main", "Главную ветку не называют иначе и не убирают.";
+    VARIANT_HAS_CHILDREN = "variant.has_children", "Из этой ветки выросла другая: сначала убирают её.";
+    VARIANT_IN_HAND = "variant.in_hand", "В этой ветке рука владельца ведёт вещь. Убирают её, когда он закончит.";
+    VARIANT_NOT_YOURS = "variant.not_yours", "Чужую ветку убирает только владелец: вернуть её было бы нечем.";
+    TOO_MANY_VARIANTS = "variant.too_many", "Веток у проекта столько, сколько разрешил владелец.";
+    VARIANT_NOT_RELATED = "variant.not_related", "Работу принимают между веткой и той, из которой она выросла.";
+    VARIANT_SAME = "variant.same", "Ветку не сравнивают с ней самой.";
+    VARIANT_NOT_YOUR_DISPUTE = "variant.not_your_dispute", "Спор с чужой работой решает владелец.";
+    VARIANT_WORK_MOVED_ON = "variant.work_moved_on", "Часть этой работы уже приняли после названной версии. Сравнить надо заново.";
+    VARIANT_NOTHING_TO_ACCEPT = "variant.nothing_to_accept", "Принимать нечего: в названном ветки не расходятся.";
+    /// Рядом — чего именно: `pick`.
+    VARIANT_PICK_NOT_CHANGED = "variant.pick_not_changed", "Названного среди перемен этой ветки нет.";
+    /// Правило рядом, в `rule`, а в `because_of` — объекты, на которых оно ломается.
+    VARIANT_CANNOT_PART = "variant.cannot_part", "Взятое отдельно от остального сломало бы документ.";
+
     // Отмена и повтор.
+    HISTORY_NO_SUCH_EDIT = "history.no_such_edit", "Такой правки в этой ветке история не помнит, или её уже отменили.";
+    HISTORY_NOT_YOURS = "history.not_yours", "Чужую работу отменяет только владелец.";
     HISTORY_ENDED = "history.nothing_left", "Отменять или повторять нечего.";
     HISTORY_MOVED_ON = "history.moved_on", "После названной версии клиент правил ещё: снять пришлось бы не то, о чём он просил.";
 

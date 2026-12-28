@@ -37,7 +37,9 @@ impl Session {
             inside.author_of(link)?;
             if !inside.is_owner(link) {
                 // С этого мига у документа есть чужие: прежние версии и записи кому-то нужны.
-                inside.editor.begin_sharing();
+                for (_, branch) in inside.branches.each_mut() {
+                    branch.editor.begin_sharing();
+                }
             }
             let hub = inside.hub.limits();
             let limits = Limits {

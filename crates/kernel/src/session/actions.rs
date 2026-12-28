@@ -25,12 +25,13 @@ use protocol::{
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
 
-/// Отменить работу: единственное действие, которое сессия делает сама. Реестр работ у неё.
+/// Отменить работу. Делает это сама сессия: реестр работ у неё.
 const CANCEL_JOB: &str = "job.cancel";
 
 /// Действия самой сессии.
 pub fn own_actions() -> Vec<Capability> {
-    vec![Capability {
+    let mut all = super::variants::capabilities();
+    all.push(Capability {
         id: CANCEL_JOB.to_owned(),
         kind: CapabilityKind::Action,
         summary: "Отменяет свою работу. Владелец отменяет любую.".to_owned(),
@@ -51,7 +52,8 @@ pub fn own_actions() -> Vec<Capability> {
         ]
         .map(str::to_owned)
         .to_vec(),
-    }]
+    });
+    all
 }
 
 type Halted = Halt<Infallible>;
@@ -174,8 +176,12 @@ impl Inside {
         now: Now,
     ) -> Result<Lease, Refusal> {
         let Supply { offer, resource } = supply;
-        // Кадр прежнего проекта новому не принадлежит.
+        // Кадр прежнего проекта новому не принадлежит, а убранной ветки — никому.
         let checked = self.check_world(world);
+        let checked = checked.and_then(|()| match need.variant {
+            Some(variant) => self.branch(variant).map(drop),
+            None => Ok(()),
+        });
         let lent = checked.and_then(|()| self.hub.lend(link, need, offer, now));
         match lent {
             Ok(lease) => {
@@ -194,13 +200,18 @@ impl Inside {
 impl Session {
     pub(super) fn act(&self, case: &Case, action: &Action) -> Result<Arc<Value>, Halted> {
         let id = action.action.as_str();
+        if super::variants::is_own_action(id) {
+            return self.act_on_variants(case, action);
+        }
         let known = self.actions();
         let capability = known.iter().find(|own| own.id == id);
         let rights = capability.map(|own| own.rights.as_slice());
-        self.within(|inside, now| {
+        let site = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
-            inside.look_first(case, &[], rights, now)?;
-            Ok::<_, Halted>(inside.check_event(action.seen)?)
+            let variant = inside.chosen_by(case.link);
+            let site = inside.look_first(case, variant, &[], rights, now)?;
+            inside.check_event(action.seen)?;
+            Ok::<_, Halted>(site)
         })?;
         if id == CANCEL_JOB {
             return self.cancel_by_action(case, action);
@@ -218,7 +229,8 @@ impl Session {
         shielded(|| port.ready(id))??;
         let more = shielded(|| port.access(id, &action.input))??;
         let rights = capability.rights.iter();
-        let mut demands = self.demands_of(rights.map(|right| Access::from(*right)).chain(more))?;
+        let mut demands =
+            self.demands_of(site, rights.map(|right| Access::from(*right)).chain(more))?;
         // Право на файл без имени файла ничего не разрешает: названо и оно, и сам файл — хватит второго.
         let named: Vec<_> = demands.files.iter().map(|file| file.right).collect();
         demands
@@ -258,7 +270,6 @@ impl Session {
         input: &Value,
         place: &Place,
     ) -> Result<Lease, Refusal> {
-        super::check_variant(place.variant)?;
         self.within(|inside, _| inside.hub.standing(link).map(drop))?;
         let port = &self.0.ports.resources;
         let right = shielded(|| port.right(resource))?;
@@ -267,9 +278,12 @@ impl Session {
         let world = self.within(|inside, now| {
             let needs = std::slice::from_ref(&need);
             inside.hub.foresee_all(link, needs, now)?;
+            inside.branch(place.variant)?;
             Ok::<_, Refusal>(inside.world.number)
         })?;
-        let supply = shielded(|| port.supply(link.client(), resource, input, place))??;
+        let mut supply = shielded(|| port.supply(link.client(), resource, input, place))??;
+        // Из какой ветки ресурс, решает просьба: на неё и давали право.
+        supply.offer.variant = place.variant;
         self.within(|inside, now| inside.lend(link, (&need, world), supply, now))
     }
 
