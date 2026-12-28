@@ -35,6 +35,10 @@ impl Drop for FreeInTheEnd<'_> {
     }
 }
 
+/// Дольше одна отправка карту не держит. На настоящей драйвер через две секунды счёл бы её зависшей и сбросил всю очередь вместе
+/// с соседями по машине, поэтому долгую занятость набирают из коротких.
+const LONGEST_JOB: Duration = Duration::from_millis(400);
+
 const NUMBERS: u32 = 1024;
 const TOIL: &str = "
 @group(0) @binding(0) var<storage, read_write> numbers: array<u32>;
@@ -89,12 +93,14 @@ impl Toil {
         work.submit().unwrap()
     }
 
-    /// Занимает очередь звука на столько, а на занятой машине и дольше.
+    /// Занимает очередь звука на столько, а на занятой машине и дольше. Отдаёт последнюю отправку: с нею очередь и освободится.
     pub(super) fn occupy(&self, gpu: &Gpu, length: Duration) -> gpu::Submission {
-        self.send(
-            gpu,
-            self.rounds_a_millisecond * length.as_secs_f64() * 1000.0,
-        )
+        let jobs = length.as_secs_f64() / LONGEST_JOB.as_secs_f64();
+        let jobs = jobs.ceil().max(1.0);
+        let milliseconds = length.as_secs_f64() * 1000.0 / jobs;
+        let sent =
+            (0..jobs as u32).map(|_| self.send(gpu, self.rounds_a_millisecond * milliseconds));
+        sent.last().unwrap()
     }
 
     /// Держит очередь полной отправками по `length`, пока идёт `work`: перед каждым блоком стоит чужая работа.
