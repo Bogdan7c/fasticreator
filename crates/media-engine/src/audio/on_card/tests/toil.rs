@@ -98,9 +98,12 @@ impl Toil {
         let jobs = length.as_secs_f64() / LONGEST_JOB.as_secs_f64();
         let jobs = jobs.ceil().max(1.0);
         let milliseconds = length.as_secs_f64() * 1000.0 / jobs;
-        let sent =
-            (0..jobs as u32).map(|_| self.send(gpu, self.rounds_a_millisecond * milliseconds));
-        sent.last().unwrap()
+        let rounds = self.rounds_a_millisecond * milliseconds;
+        let mut last = self.send(gpu, rounds);
+        for _ in 1..jobs as u32 {
+            last = self.send(gpu, rounds);
+        }
+        last
     }
 
     /// Держит очередь полной отправками по `length`, пока идёт `work`: перед каждым блоком стоит чужая работа.
