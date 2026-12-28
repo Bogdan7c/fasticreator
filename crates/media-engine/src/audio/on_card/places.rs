@@ -121,7 +121,8 @@ impl Places {
                 let own = step.node.memories().iter().map(|memory| {
                     let length =
                         memory_length(&memory.shape, &step.node, timing.rate, longest_block);
-                    (layout.take(samples(length)), length)
+                    let lanes = u64::from(memory.lanes);
+                    (layout.take(samples(length) * lanes), length)
                 });
                 own.collect()
             })

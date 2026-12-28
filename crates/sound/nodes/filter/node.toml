@@ -1,0 +1,51 @@
+# Фильтр с резонансом. Ручку среза можно вести как угодно быстро: накопители считаются точным интегралом и не срываются.
+format_version = 1
+id = "filter"
+version = 1
+name = "Filter"
+about = "Keeps the lows, the highs or a band in between"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "channels"
+on_silence = "sleeps"
+warm_up = { seconds = 0.5 }
+tail = { seconds = 0.5 }
+
+[[input]]
+id = "input"
+
+[[memory]]
+id = "cells"
+cells = 6
+
+[[knob]]
+id = "kind"
+name = "Type"
+about = "What the filter lets through"
+type = "enum"
+default = "low"
+options = [
+    { id = "low", name = "Lows" },
+    { id = "high", name = "Highs" },
+    { id = "band", name = "Band" },
+]
+
+[[knob]]
+id = "cutoff"
+name = "Cutoff"
+about = "Where the filter begins to work"
+type = "float"
+unit = "hertz"
+default = 1200
+slider = [40, 16000]
+limits = [20, 20000]
+
+[[knob]]
+id = "resonance"
+name = "Resonance"
+about = "How much the sound rings at the cutoff"
+type = "float"
+unit = "percent"
+default = 15
+slider = [0, 100]

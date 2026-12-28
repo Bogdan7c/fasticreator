@@ -1,0 +1,112 @@
+# Мягкий протяжный звук. Волна складывается из гармоник по одной: ни одна не выше половины частоты звука, поэтому на верхних
+# нотах нет ложных призвуков. Памяти нет, и с любого места нота звучит так же, как с начала.
+format_version = 1
+id = "pad"
+version = 1
+name = "Pad"
+about = "A soft, slowly breathing chord: several slightly detuned voices for every note"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+tail = { knob = "release" }
+
+[notes]
+reach = { knob = "release" }
+most = 12
+fade = { seconds = 0.02 }
+keeps = ["attack", "release", "detune", "voices"]
+
+[[notes.expression]]
+id = "pan"
+name = "Pan"
+about = "Where this note stands between the left and the right"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[notes.expression]]
+id = "slide"
+name = "Slide"
+about = "How much of the note, counted from its end, glides to the next one"
+type = "float"
+unit = "percent"
+default = 0
+slider = [0, 100]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of a note of usual strength"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [0, 400]
+
+[[knob]]
+id = "brightness"
+name = "Brightness"
+about = "How much of the highs is heard. Automate it to open the sound up"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+
+[[knob]]
+id = "motion"
+name = "Motion"
+about = "How much the voices breathe on their own"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How far apart the voices stand"
+type = "float"
+unit = "percent"
+default = 70
+slider = [0, 100]
+
+[[knob]]
+id = "attack"
+name = "Attack"
+about = "How slowly a note comes in"
+type = "float"
+unit = "seconds"
+default = 0.8
+slider = [0.01, 4]
+limits = [0.002, 20]
+
+[[knob]]
+id = "release"
+name = "Release"
+about = "How long a note fades after it is let go"
+type = "float"
+unit = "seconds"
+default = 1.5
+slider = [0.02, 6]
+limits = [0.005, 30]
+
+[[knob]]
+id = "detune"
+name = "Detune"
+about = "How far the voices of one note drift apart in pitch"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+
+[[knob]]
+id = "voices"
+name = "Voices"
+about = "How many voices sing every note"
+type = "integer"
+default = 5
+slider = [1, 7]
+animate = "step"

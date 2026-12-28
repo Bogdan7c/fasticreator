@@ -15,7 +15,7 @@ use super::report;
 use crate::journal::CurrentWork;
 use gpu::{Draft, Gpu, GpuError, Lane, Readiness, Submission};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -62,16 +62,28 @@ enum Progress {
 
 /// Один рейс. Его держат все блоки, которые на нём едут.
 #[derive(Debug)]
-pub(super) struct Voyage(RefCell<Progress>);
+pub(super) struct Voyage {
+    progress: RefCell<Progress>,
+    /// Сколько графов на нём едет.
+    crew: Cell<u32>,
+}
 
 impl Voyage {
     fn new() -> Rc<Self> {
-        Rc::new(Self(RefCell::new(Progress::Loading)))
+        Rc::new(Self {
+            progress: RefCell::new(Progress::Loading),
+            crew: Cell::new(0),
+        })
+    }
+
+    /// Сколько графов ехало этим рейсом: время в пути у них общее.
+    pub(super) fn crew(&self) -> u32 {
+        self.crew.get().max(1)
     }
 
     /// `None` — рейс ещё грузится.
     pub(super) fn departed(&self) -> gpu::Result<Option<Departed>> {
-        match &*self.0.borrow() {
+        match &*self.progress.borrow() {
             Progress::Loading => Ok(None),
             Progress::Departed(departed) => Ok(Some(*departed)),
             Progress::Failed(error) => Err(error.clone()),
@@ -79,11 +91,11 @@ impl Voyage {
     }
 
     pub(super) fn is_loading(&self) -> bool {
-        matches!(&*self.0.borrow(), Progress::Loading)
+        matches!(&*self.progress.borrow(), Progress::Loading)
     }
 
     pub(super) fn settle(&self, outcome: gpu::Result<Departed>) {
-        *self.0.borrow_mut() = match outcome {
+        *self.progress.borrow_mut() = match outcome {
             Ok(departed) => Progress::Departed(departed),
             Err(error) => Progress::Failed(error),
         };
@@ -120,12 +132,49 @@ struct Underway {
     gpu: Gpu,
     mark: Submission,
     reason: Reason,
+    haste: Haste,
+}
+
+/// Погоня берёт только свободное время видеокарты. Опоздал звук — она замирает у всех графов сведения, и каждый раз вдвое
+/// дольше: мешать соседям может любой из них. Прошла пауза, и столько же времени никто не опаздывал — счёт начинается
+/// сначала.
+#[derive(Clone, Copy, Debug, Default)]
+struct Restraint {
+    until: Option<Instant>,
+    length: Duration,
+}
+
+impl Restraint {
+    /// Во столько раз пауза самое большее длиннее первой: к этому времени и короткий ход становится точным сам.
+    const MOST: u32 = 32;
+
+    fn is_over(self, now: Instant) -> bool {
+        self.until.is_none_or(|until| now >= until)
+    }
+
+    fn hold(&mut self, rest: Duration, now: Instant) {
+        if !self.is_over(now) {
+            return;
+        }
+        let was_calm = self.until.is_none_or(|until| now >= until + self.length);
+        self.length = if was_calm {
+            rest
+        } else {
+            (self.length * 2).min(rest * Self::MOST)
+        };
+        self.until = Some(now + self.length);
+    }
 }
 
 struct Dock {
     lane: Lane,
     /// По порядку отправления: звучащее раньше догоняющего.
     loads: Vec<Load>,
+    /// Сколько времени видеокарта займёт прогрев, который уже погружен. Едет он одним рейсом, сколько бы графов ни
+    /// прогревалось.
+    catching_up: Duration,
+    /// Из-за погони точных ходов опаздывал сам звук.
+    chasing: Restraint,
     /// По порядку отправления. Вернувшихся забывают перед новым рейсом и при уборке.
     underway: Vec<Underway>,
     /// Ради какого куска звука едет рейс. Груз в нём от разных клипов, поэтому в журнале он числится за тем, что сводят
@@ -165,6 +214,14 @@ impl Dock {
             return Ok(Readiness::Late);
         }
         gpu.wait_for_room(self.lane, left())
+    }
+
+    /// Прогрев уехал или снят: следующему снова отдано всё время.
+    fn forget_cost_of_nothing(&mut self) {
+        let mut loads = self.loads.iter();
+        if !loads.any(|load| load.haste == Haste::CatchingUp) {
+            self.catching_up = Duration::ZERO;
+        }
     }
 
     /// Забывает рейсы, которые вернулись, и отдаёт их память и замеры.
@@ -222,6 +279,8 @@ impl Convoy {
         Self(Rc::new(RefCell::new(Dock {
             lane,
             loads: Vec::new(),
+            catching_up: Duration::ZERO,
+            chasing: Restraint::default(),
             underway: Vec::new(),
             work,
         })))
@@ -259,8 +318,56 @@ impl Convoy {
             place
         });
         let load = &mut dock.loads[place];
+        if !load.drafts.iter().any(|(loaded, _)| loaded == shipper) {
+            load.voyage.crew.set(load.voyage.crew.get() + 1);
+        }
         load.drafts.push((shipper.clone(), draft));
         load.voyage.clone()
+    }
+
+    /// Сколько ещё времени видеокарты можно занять прогревом. Все графы вместе занимают её не дольше `slice` подряд, а
+    /// следующий рейс прогрева уходит, когда вернулся прошлый: чужой кадр в очереди успевает между ними.
+    pub(super) fn room_for_catching_up(&self, slice: Duration) -> gpu::Result<Duration> {
+        let dock = self.0.borrow();
+        for voyage in &dock.underway {
+            if voyage.haste == Haste::CatchingUp && !voyage.gpu.is_finished(voyage.mark)? {
+                return Ok(Duration::ZERO);
+            }
+        }
+        Ok(slice.saturating_sub(dock.catching_up))
+    }
+
+    /// Погружен прогрев, который займёт видеокарту на `cost`.
+    pub(super) fn count_catching_up(&self, cost: Duration) {
+        self.0.borrow_mut().catching_up += cost;
+    }
+
+    /// Можно ли сейчас догонять ради точности.
+    pub(super) fn may_chase(&self) -> bool {
+        self.0.borrow().chasing.is_over(Instant::now())
+    }
+
+    /// Звук опоздал, пока кто-то догонял: погоня замирает на `rest`, а в следующий раз дольше.
+    pub(super) fn hold_chases(&self, rest: Duration) {
+        self.0.borrow_mut().chasing.hold(rest, Instant::now());
+    }
+
+    /// Ждёт ли прогрев отправки, чей бы он ни был.
+    pub(super) fn is_catching_up_ashore(&self) -> bool {
+        let dock = self.0.borrow();
+        let mut loads = dock.loads.iter();
+        loads.any(|load| load.haste == Haste::CatchingUp)
+    }
+
+    /// Ждёт прогрев, который уже в пути, чей бы он ни был: без него своему нет места.
+    pub(super) fn wait_for_catching_up(&self, patience: Duration) -> gpu::Result<Readiness> {
+        let dock = self.0.borrow();
+        let mut underway = dock.underway.iter().rev();
+        let last = underway.find(|voyage| voyage.haste == Haste::CatchingUp);
+        last.map_or(Ok(Readiness::Ready), |voyage| {
+            dock.for_journal(&voyage.gpu)
+                .wait_for(voyage.mark, patience)
+        })
     }
 
     /// Снимает с рейса всё, что этот граф погрузил: звучание началось заново.
@@ -270,6 +377,7 @@ impl Convoy {
             load.drafts.retain(|(loaded, _)| loaded != shipper);
         }
         dock.loads.retain(|load| !load.drafts.is_empty());
+        dock.forget_cost_of_nothing();
     }
 
     /// Кусок звука сведён: погруженное уезжает. Никого не ждёт. Уехать нельзя — останется до следующего раза, и блоки,
@@ -316,11 +424,13 @@ impl Convoy {
                     gpu: load.gpu,
                     mark: departed.mark,
                     reason,
+                    haste: load.haste,
                 });
             }
             load.voyage.settle(outcome);
         }
         dock.loads = left_behind;
+        dock.forget_cost_of_nothing();
         if dock.loads.is_empty() {
             Departure::Left
         } else {
@@ -376,4 +486,30 @@ fn send(gpu: &Gpu, lane: Lane, drafts: Vec<(Shipper, Draft)>) -> gpu::Result<Dep
     let mark = work.submit()?;
     report::departed(gpu.numbered(mark), gpu.purpose(), blocks);
     Ok(Departed { mark, at })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Опоздания подряд удлиняют паузу до предела, а спокойное время возвращает её к началу.
+    #[test]
+    fn a_chase_that_harms_the_sound_waits_longer_every_time() {
+        const REST: Duration = Duration::from_secs(1);
+        let mut restraint = Restraint::default();
+        let mut now = Instant::now();
+        assert!(restraint.is_over(now), "сначала догонять можно");
+        for seconds in [1, 2, 4, 8, 16, 32, 32] {
+            restraint.hold(REST, now);
+            // Опоздания во время паузы ни при чём: никто не догоняет.
+            restraint.hold(REST, now);
+            let length = REST * seconds;
+            assert!(!restraint.is_over(now + length - REST / 2), "{seconds}");
+            now += length;
+            assert!(restraint.is_over(now), "{seconds}");
+        }
+        now += REST * 32;
+        restraint.hold(REST, now);
+        assert!(restraint.is_over(now + REST), "долго было спокойно");
+    }
 }

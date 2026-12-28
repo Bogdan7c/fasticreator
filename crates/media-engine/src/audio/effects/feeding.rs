@@ -1,5 +1,5 @@
 //! Вход вперёд: граф получает звук раньше, чем у него спросят ответ, и его блоки уезжают вместе с чужими.
-use super::{EffectRun, Link, PORTION, Request};
+use super::{EffectRun, Link, PORTION, Pace, Request};
 use crate::error::Result;
 
 /// На чём остановилась подача входа.
@@ -24,8 +24,13 @@ impl EffectRun {
     ) -> Result<Fed> {
         self.prepare(request)?;
         let channels = request.channels();
+        // Графы, которые ждали общей отправки, продолжают с того же места: читать дальше им пока незачем.
+        if self.links.iter().any(Link::is_held) {
+            self.accept(request, &[], Pace::Together)?;
+        }
         loop {
             self.drop_warm_up(request.start, channels);
+            self.skips_warm_up(request);
             let is_warm = self.next_sample == request.start;
             // О звене, которое не отдаёт звук вовсе, скажет `read`.
             let is_enough = is_warm && self.processed.len() >= request.length;
@@ -41,14 +46,17 @@ impl EffectRun {
             }
             let mut portion = vec![0.0; PORTION * channels];
             pull(from, &mut portion)?;
-            self.accept(request, &portion)?;
+            self.accept(request, &portion, Pace::Together)?;
         }
     }
 
-    fn needs_departure(&self) -> bool {
-        self.links
-            .iter()
-            .any(|link| matches!(link, Link::Graph { run, .. } if run.needs_departure()))
+    fn needs_departure(&mut self) -> bool {
+        // Спрашивают каждого: спрошенный заодно грузит всё, что может.
+        let needs = self.links.iter_mut().map(|link| match link {
+            Link::Graph { run, .. } => run.needs_departure(),
+            Link::Filters { .. } => false,
+        });
+        needs.fold(false, |any, needs| any | needs)
     }
 
     /// Выбрасывает готовый прогрев: его никто не услышит.

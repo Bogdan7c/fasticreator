@@ -7,7 +7,7 @@ use std::time::Instant;
 const PORTION: usize = 512;
 
 /// Настройки, при которых видеокарте дают совсем мало времени.
-fn impatient() -> GraphSettings {
+pub(super) fn impatient() -> GraphSettings {
     let mut settings = settings();
     settings.live.patience = Duration::from_millis(3);
     settings.live.return_after = Duration::from_millis(30);
@@ -49,7 +49,11 @@ fn play_until(
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut portions = 0;
     while !is_enough(portions) {
-        assert!(Instant::now() < deadline, "не дождались");
+        assert!(
+            Instant::now() < deadline,
+            "не дождались: {:?}",
+            bench.report()
+        );
         let began = Instant::now();
         told.extend(bench.take(PORTION, 128, entry));
         slowest = slowest.max(began.elapsed());
@@ -113,7 +117,9 @@ fn catching_up_through_every_slot_still_brings_the_card_back() {
     settings.live.return_after = RETURN_AFTER;
     let remembered = {
         let show = on_card(&gpu, settings, &nodes, score.clone());
-        Bench::new(&show, STEREO, Urgency::Live).run.warm_up()
+        Bench::new(&show, STEREO, Urgency::Live)
+            .run
+            .longest_warm_up()
     };
     // Пропущенное делится ровно на столько кусков, сколько у графа мест.
     settings.file.block_frames = (remembered as u32).div_ceil(settings.slots() as u32);
@@ -378,7 +384,7 @@ fn a_loop_repeats_itself_exactly() {
     };
     let untouched = turn(&mut Bench::new(&show, STEREO, Urgency::Live));
     let mut bench = Bench::new(&show, STEREO, Urgency::Live);
-    let warmed_from = 40_000 - bench.run.warm_up();
+    let warmed_from = 40_000 - bench.run.longest_warm_up();
     assert!((2_400..20_000).contains(&warmed_from), "{warmed_from}");
     bench.begin(0, hiss);
     bench.take(20_000, 128, hiss);

@@ -3,13 +3,13 @@
 //! Место проходит один путь: свободно → заполняется → у видеокарты → прочитано → свободно. Прочитать его можно
 //! только после того, как видеокарта закончила, а занять — только свободное: чужой блок ни затереть, ни
 //! услышать нельзя.
-use super::convoy::Voyage;
-use gpu::Submission;
+use super::{convoy::Voyage, snapshots::Delivery};
+use gpu::{Buffer, Submission};
 use sound::Block;
 use std::{rc::Rc, time::Duration};
 
 /// Чьё место сейчас.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) enum Owner {
     Nobody,
     /// Процессор кладёт туда вход и таблицы.
@@ -18,7 +18,7 @@ pub(super) enum Owner {
 }
 
 /// Блок, отданный видеокарте.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct Sent {
     /// Место, формат и поколение блока.
     pub(super) block: Block,
@@ -28,13 +28,35 @@ pub(super) struct Sent {
     pub(super) voyage: Rc<Voyage>,
     /// Блок никому не нужен: был прыжок или смена плана.
     pub(super) is_stale: bool,
+    /// С чего начинается память графа перед блоком. `None` — с того, на чём кончил прошлый.
+    pub(super) opening: Option<Memory>,
+    /// Снимок, который делают вместе с блоком.
+    pub(super) snapshot: Option<Delivery>,
+}
+
+/// Какой становится память графа, когда звук начинается не с прошлого блока.
+#[derive(Clone)]
+pub(super) enum Memory {
+    /// Раньше ничего не звучало.
+    Silence,
+    /// Состояние снято, когда граф был здесь в прошлый раз.
+    Snapshot(Rc<Buffer>),
+}
+
+impl Sent {
+    /// Блок не уехал и уже не уедет.
+    fn unload(self) -> Self {
+        if let Some(snapshot) = &self.snapshot {
+            snapshot.is_lost();
+        }
+        self
+    }
 }
 
 /// Номер места в кольце.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SlotNumber(pub(super) usize);
 
-#[derive(Debug)]
 pub(super) struct Slots {
     owners: Vec<Owner>,
     /// С какого места искать свободное: так они занимаются по кругу.
@@ -55,6 +77,11 @@ impl Slots {
             Owner::Card(sent) => Some(sent),
             Owner::Nobody | Owner::Filler => None,
         }
+    }
+
+    pub(super) fn is_full(&self) -> bool {
+        let is_free = |owner: &Owner| matches!(owner, Owner::Nobody);
+        !self.owners.iter().any(is_free)
     }
 
     /// Занимает свободное место под новый блок. `None` — все места заняты.
@@ -83,15 +110,25 @@ impl Slots {
         }
     }
 
+    /// Снимает с рейса блоки, которые ещё не уехали, и освобождает их места. Отвечает, какие это были блоки.
+    pub(super) fn unload(&mut self) -> Vec<Sent> {
+        let mut unloaded = Vec::new();
+        for owner in &mut self.owners {
+            if matches!(owner, Owner::Card(sent) if sent.voyage.is_loading())
+                && let Owner::Card(sent) = std::mem::replace(owner, Owner::Nobody)
+            {
+                unloaded.push(sent.unload());
+            }
+        }
+        unloaded
+    }
+
     /// Звучание началось заново: всё, что ещё не уехало, снято с рейса, а остальное доделается и пропадёт.
     pub(super) fn start_over(&mut self) {
+        self.unload();
         for owner in &mut self.owners {
             if let Owner::Card(sent) = owner {
-                if sent.voyage.is_loading() {
-                    *owner = Owner::Nobody;
-                } else {
-                    sent.is_stale = true;
-                }
+                sent.is_stale = true;
             }
         }
     }

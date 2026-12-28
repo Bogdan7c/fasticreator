@@ -7,8 +7,9 @@
 //! | `places`, `slots`, `line` | Видеопамять, кольцо мест и запись блока |
 //! | `convoy` | Одна отправка на блоки всех графов |
 //! | `listener`, `allowance` | Кто ждёт звук и общий на всё сведение запас времени |
-//! | `card`, `standby` | Видеокарта в работе и процессорный эталон наготове |
-//! | `run`, `history` | Граф внутри микшера: нарезка на блоки, прогрев, смена плана |
+//! | `card`, `walk`, `speed` | Видеокарта в работе: точный и короткий ход, скорость и куски прогрева |
+//! | `standby` | Процессорный эталон наготове |
+//! | `run`, `history`, `warmth` | Граф внутри микшера: нарезка на блоки, глубина прогрева, смена плана |
 //! | `outlet`, `seam` | Выдача: каждый отсчёт один раз, стык без щелчка |
 //! | `report` | Счётчики и записи журнала |
 //!
@@ -28,8 +29,12 @@ mod run;
 mod seam;
 mod settings;
 mod slots;
+mod snapshots;
+mod speed;
 mod standby;
 mod trial;
+mod walk;
+mod warmth;
 mod workshop;
 
 #[cfg(test)]
@@ -42,7 +47,7 @@ pub use line::{PassRoute, SoundPlace, Store};
 pub(super) use listener::Listener;
 pub use listener::Urgency;
 pub use report::GraphReport;
-pub(super) use run::GraphRun;
+pub(super) use run::{GraphRun, Start};
 pub use settings::{FilePace, GraphSettings, LatePolicy, LivePace};
 pub use trial::NodeTrial;
 pub use workshop::{NodeShelf, PreparedGraph, SoundWorkshop, TrackGraph};

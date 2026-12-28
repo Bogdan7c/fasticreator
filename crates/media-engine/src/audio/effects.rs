@@ -5,7 +5,7 @@
 //!
 //! Фильтры FFmpeg считает процессор, граф — видеокарта. Между ними звук каждый раз копируется, поэтому узлы,
 //! которым нужно идти без копий, складывают в один граф.
-use super::on_card::{GraphRun, Listener, Urgency};
+use super::on_card::{GraphRun, Listener, Start, Urgency};
 use crate::{
     decode::audio::channel_layout,
     error::{EngineError, Result},
@@ -20,10 +20,12 @@ use ffmpeg_next::{
 use std::{
     mem::{Discriminant, discriminant, take},
     ops::Range,
+    time::Instant,
 };
 
 mod feeding;
 pub(super) use feeding::Fed;
+mod starting;
 
 /// Сколько отсчётов обрабатывать за раз. Ручки постоянны внутри такого куска, а 128 отсчётов —
 /// меньше трёх миллисекунд: ступенек не слышно.
@@ -240,6 +242,15 @@ pub(super) struct Heard {
     pub(super) processed: Vec<f32>,
 }
 
+/// Кто отправляет блоки графов к видеокарте, когда без ответа дальше нельзя.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pace {
+    /// Сами графы, и тут же ждут.
+    Alone,
+    /// Сведение, когда погрузят все соседи.
+    Together,
+}
+
 /// Звено цепочки: стоящие подряд фильтры или один граф.
 enum Link {
     Filters {
@@ -258,7 +269,7 @@ impl Link {
     fn process(
         &mut self,
         effects: &[AudioEffect],
-        sound: &[f32],
+        (sound, pace): (&[f32], Pace),
         ready: &mut Vec<f32>,
     ) -> Result<()> {
         match self {
@@ -273,9 +284,18 @@ impl Link {
                 if let Some(AudioEffect::Graph(show)) = effects.get(*effect) {
                     run.show(show, ready)?;
                 }
-                Ok(run.process(sound, ready)?)
+                match pace {
+                    Pace::Alone => run.process(sound, ready)?,
+                    Pace::Together => run.feed(sound, ready)?,
+                }
+                Ok(())
             }
         }
+    }
+
+    /// Остановился ли граф на полпути: дальше ему нужна была общая отправка.
+    fn is_held(&self) -> bool {
+        matches!(self, Self::Graph { run, .. } if run.is_held())
     }
 }
 
@@ -297,6 +317,8 @@ pub(super) struct EffectRun {
     next_sample: i64,
     /// Место, ради которого звенья собраны: всё до него — прогрев.
     heard_from: i64,
+    /// До этого мига прогрев ещё читают. Потом звук начинается с того, что есть: человек уже ждёт.
+    hurries_at: Option<Instant>,
 }
 
 impl EffectRun {
@@ -327,6 +349,9 @@ impl EffectRun {
         let channels = request.channels();
         self.prepare(request)?;
         while self.next_sample < request.start {
+            if self.skips_warm_up(request) {
+                break;
+            }
             let frames = (request.start - self.next_sample).min(WARM_UP_FRAMES);
             let length = frames as usize * channels;
             self.fill(request, length, &mut pull)?;
@@ -364,7 +389,7 @@ impl EffectRun {
             };
             let mut portion = vec![0.0; portion];
             pull(self.read_sample(channels), &mut portion)?;
-            self.accept(request, &portion)?;
+            self.accept(request, &portion, Pace::Alone)?;
         }
         Ok(())
     }
@@ -403,29 +428,17 @@ impl EffectRun {
         self.idle.clear();
         self.kinds = kinds;
         self.format = Some(format);
-        self.next_sample = request.start;
         self.heard_from = request.start;
         self.processed.clear();
         let already_read = take(&mut self.untouched);
-        let warm_up = self.warm_up();
+        let warm_up = self.begin_links(request);
         // Память графов новая и пустая. Где она на что-то влияет, место перечитывают с прогревом, как после прыжка:
         // иначе эхо, которое ещё звучит, оборвалось бы на полуслове.
-        let continues = continues && warm_up == 0;
-        if !continues {
-            // До нуля звука нет: ни у монтажа, ни у клипа.
-            let from = request.start.saturating_sub(warm_up).max(0);
-            self.next_sample = from.min(request.start);
-        }
-        let origin = request.origin.to_samples(request.format.sample_rate);
-        for link in &mut self.links {
-            if let Link::Graph { run, .. } = link {
-                run.begin(origin + self.next_sample, origin + request.start);
-            }
-        }
-        if continues && !already_read.is_empty() {
+        self.next_sample = request.start - warm_up;
+        if continues && warm_up == 0 && !already_read.is_empty() {
             // Сменились только эффекты: прочитанное вперёд проходит через новые,
             // и файлы не приходится перематывать.
-            self.accept(request, &already_read)?;
+            self.accept(request, &already_read, Pace::Alone)?;
         }
         Ok(())
     }
@@ -451,15 +464,6 @@ impl EffectRun {
         Ok(links)
     }
 
-    /// Сколько отсчётов надо прочитать до места пуска, чтобы все графы вошли в ход.
-    fn warm_up(&self) -> i64 {
-        let runs = self.links.iter().map(|link| match link {
-            Link::Filters { .. } => 0,
-            Link::Graph { run, .. } => run.warm_up(),
-        });
-        runs.fold(0, i64::saturating_add)
-    }
-
     /// Причины, по которым новые версии графов не завелись. Прежние продолжают звучать.
     pub(super) fn take_complaints(&mut self) -> Vec<EngineError> {
         let runs = self.links.iter_mut().filter_map(|link| match link {
@@ -469,28 +473,23 @@ impl EffectRun {
         runs.map(EngineError::from).collect()
     }
 
-    fn accept(&mut self, request: &Request<'_>, samples: &[f32]) -> Result<()> {
+    /// Пропускает кусок через все звенья. Пустой кусок будит только те графы, которые остановились на полпути.
+    fn accept(&mut self, request: &Request<'_>, samples: &[f32], pace: Pace) -> Result<()> {
         if self.links.is_empty() {
             self.processed.extend_from_slice(samples);
         } else {
             let first = self.read_sample(request.channels());
             let effects = request.effects.at(request.moment(first));
-            let last = self.links.len() - 1;
-            let mut passed = Vec::new();
-            for (index, link) in self.links.iter_mut().enumerate() {
-                let sound = if index == 0 { samples } else { &passed };
-                if sound.is_empty() {
-                    // Звено выше ещё копит звук вперёд: нижним работать не над чем.
-                    break;
+            let mut passed = samples.to_vec();
+            for link in &mut self.links {
+                let mut ready = Vec::new();
+                // Звено выше ещё копит звук вперёд: этому работать не над чем.
+                if !passed.is_empty() || link.is_held() {
+                    link.process(&effects, (&passed, pace), &mut ready)?;
                 }
-                if index == last {
-                    link.process(&effects, sound, &mut self.processed)?;
-                } else {
-                    let mut ready = Vec::new();
-                    link.process(&effects, sound, &mut ready)?;
-                    passed = ready;
-                }
+                passed = ready;
             }
+            self.processed.extend_from_slice(&passed);
         }
         self.untouched.extend_from_slice(samples);
         Ok(())

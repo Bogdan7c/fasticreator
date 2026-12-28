@@ -47,6 +47,7 @@ struct Player {
     machine: Machine,
     score: PlayedScore,
     rate: SampleRate,
+    onset: crate::Onset,
 }
 
 impl Player {
@@ -67,6 +68,7 @@ impl Player {
             machine: Machine::new(checked, timing, 2, LONGEST).unwrap(),
             score: played,
             rate,
+            onset: crate::Onset::default(),
         }
     }
 
@@ -88,6 +90,7 @@ impl Player {
                 layout: Layout::new(2, Arrangement::Interleaved).unwrap(),
                 direction: Direction::Forward,
                 generation: Generation::default(),
+                onset: self.onset,
             };
             let sound: Vec<f32> = block
                 .places()
@@ -127,6 +130,29 @@ fn echo_score(rate: SampleRate, struck: i64) -> Score {
         .with_knob(NodeKey(2), id("time"), 0.01)
         .with_knob(NodeKey(2), id("feedback"), 50.0)
         .with_knob(NodeKey(2), id("mix"), 50.0)
+}
+
+/// Звук, взятый с середины, нарастает у самого генератора: повторы в эхе уже плавные. Обработка сама ничего не глушит, а
+/// тому, что началось давно, нарастать незачем.
+#[test]
+fn a_generator_rises_when_the_sound_is_taken_from_the_middle() {
+    let hertz = 48_000;
+    let rate = SampleRate::new(hertz).unwrap();
+    let score = echo_score(rate, 700)
+        .with_strikes(NodeKey(1), vec![strike(1, rate, 700), strike(2, rate, 900)]);
+    let whole = Player::new(&echo(), &score, hertz).play(700, 1000, &VARIOUS, |_| 0.25);
+    let onset = |at| crate::Onset { at, frames: 100 };
+    let mut player = Player::new(&echo(), &score, hertz);
+    player.onset = onset(700);
+    let risen = player.play(700, 1000, &VARIOUS, |_| 0.25);
+    // Вход глушит тот, кто его читает, а не граф.
+    let quiet = |frame: usize| (whole[frame] - risen[frame]) / (whole[frame] - 0.25);
+    assert!((quiet(0) - 0.99).abs() < 1e-4, "{}", quiet(0));
+    assert!((quiet(480) - 0.99).abs() < 1e-4, "повтор первого удара");
+    assert_eq!(risen[200], whole[200], "второй удар уже в полную силу");
+    let mut player = Player::new(&echo(), &score, hertz);
+    player.onset = onset(700 - 100);
+    assert_eq!(player.play(700, 1000, &VARIOUS, |_| 0.25), whole);
 }
 
 /// Импульс и каждый его повтор стоят точно на своих отсчётах и на 44,1, и на 48 кГц.

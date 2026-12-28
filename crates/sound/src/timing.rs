@@ -6,13 +6,15 @@
 //! звук прошлого на `delay` отсчётов раньше.
 use crate::{
     graph::{CheckedGraph, NodeKey, Passage, Source, Step, Wire},
-    node::{Lasting, Length, MemoryShape, Node, RingLength, greatest_signal},
+    node::{Extent, Lasting, Length, MemoryShape, Node, RingLength, greatest_signal},
+    score::PlayedScore,
+    settling::Settling,
     time::SampleRate,
 };
 use property::Id;
 use thiserror::Error;
 
-/// Наибольшие значения ручек узла за всё звучание.
+/// Наибольшие значения ручек узла за всё звучание или за нужную его часть.
 pub type GraphPeaks<'a> = &'a dyn Fn(NodeKey, Id) -> f32;
 
 /// Время одного узла в отсчётах.
@@ -72,17 +74,17 @@ pub struct TimingRequest<'a> {
 }
 
 /// Что накопилось на выходе узла.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Reached {
     latency: u32,
-    warm_up: Lasting,
-    tail: Lasting,
+    warm_up: Settling,
+    tail: Settling,
 }
 
 const ENTRY: Reached = Reached {
     latency: 0,
-    warm_up: Lasting::NONE,
-    tail: Lasting::NONE,
+    warm_up: Settling::NONE,
+    tail: Settling::NONE,
 };
 
 impl Timing {
@@ -116,16 +118,53 @@ impl Timing {
             }
             steps.push(own);
         }
-        let exit = reached[graph.exit()];
+        let exit = &reached[graph.exit()];
         let settles = settles_in(graph, request.rate);
         Ok(Self {
             rate: request.rate,
             steps,
             latency: exit.latency,
-            warm_up: exit.warm_up.plus(settles),
-            tail: exit.tail.plus(settles),
+            warm_up: exit.warm_up.lasting(request.quiet).plus(settles),
+            tail: exit.tail.lasting(request.quiet).plus(settles),
             longest_block,
         })
+    }
+
+    /// Прогрев до отсчёта `place` по тем значениям ручек, которые стоят перед ним, а не по самым большим за весь проект.
+    /// Долгое эхо, которое было минуту назад, сюда уже не доходит. Длиннее [`Self::warm_up`] ответ не бывает.
+    pub fn warm_up_before(
+        &self,
+        graph: &CheckedGraph,
+        score: &PlayedScore,
+        quiet: f32,
+        place: i64,
+    ) -> Lasting {
+        let needed = |within: Lasting| {
+            let latency = i64::from(self.latency);
+            let from = within.frames().map_or(0, |frames| {
+                place - i64::try_from(frames).unwrap_or(i64::MAX).min(place) - latency
+            });
+            let places = from.min(place)..=place;
+            let request = TimingRequest {
+                rate: self.rate,
+                channels: 1,
+                shortest_block: 1,
+                quiet,
+                peaks: &|key, knob| score.peak_within(key, knob, &places),
+            };
+            warm_up_of(graph, &request).unwrap_or(self.warm_up)
+        };
+        // Чем длиннее прогрев, тем больше ручек в него попадает, и он вправе вырасти ещё. Годится первая длина, которой
+        // хватает самой себе: ручки внутри неё ни разу не выше тех, по которым она посчитана.
+        let mut known = needed(Lasting::NONE);
+        for _ in 0..LENGTHENINGS {
+            let longer = needed(known);
+            if longer <= known {
+                return known.min(self.warm_up);
+            }
+            known = longer;
+        }
+        self.warm_up
     }
 
     /// Сколько отсчётов выхода узла обязано лежать в памяти, чтобы их застали все читатели.
@@ -140,6 +179,20 @@ impl Timing {
         });
         block + kept.max().unwrap_or(0)
     }
+}
+
+/// Столько раз прогрев вправе вырасти, пока ищут его длину. Дальше проще взять самый длинный.
+const LENGTHENINGS: usize = 16;
+
+fn warm_up_of(graph: &CheckedGraph, request: &TimingRequest<'_>) -> Option<Lasting> {
+    let mut reached: Vec<Reached> = Vec::with_capacity(graph.steps().len());
+    for step in graph.steps() {
+        let (_, own) = reach(step, &reached, request).ok()?;
+        reached.push(own);
+    }
+    let settles = settles_in(graph, request.rate);
+    let own = &reached[graph.exit()].warm_up;
+    Some(own.lasting(request.quiet).plus(settles))
 }
 
 fn check_format(step: &Step, request: &TimingRequest<'_>) -> Result<(), TimingError> {
@@ -169,24 +222,24 @@ fn reach(
     let instant = instant.filter(|wire| wire.passage == Passage::Instant);
     let sources = instant.map(|wire| match wire.source {
         Source::Entry => ENTRY,
-        Source::Step(place) => reached[place],
+        Source::Step(place) => reached[place].clone(),
     });
     let arrived = sources.fold(ENTRY, |latest, own| Reached {
         latency: latest.latency.max(own.latency),
-        warm_up: latest.warm_up.max(own.warm_up),
-        tail: latest.tail.max(own.tail),
+        warm_up: latest.warm_up.beside(own.warm_up),
+        tail: latest.tail.beside(own.tail),
     });
     let peaks = |knob| (request.peaks)(step.key, knob);
-    let lasting =
-        |extent: &crate::node::Extent| extent.lasting(request.rate, &peaks, request.quiet);
+    let lasting = |extent: &Extent| extent.lasting(request.rate, &peaks, request.quiet);
+    let settling = |extent: &Extent| extent.settling(request.rate, &peaks, request.quiet);
     let own = lasting(step.node.latency()).plus(lasting(step.node.lookahead()));
     let latency = Lasting::Frames(u64::from(arrived.latency)).plus(own);
     Ok((
         arrived.latency,
         Reached {
             latency: bounded(latency, step.key)?,
-            warm_up: arrived.warm_up.plus(lasting(step.node.warm_up())),
-            tail: arrived.tail.plus(lasting(step.node.tail())),
+            warm_up: arrived.warm_up.then(settling(step.node.warm_up())),
+            tail: arrived.tail.then(settling(step.node.tail())),
         },
     ))
 }
@@ -206,7 +259,7 @@ fn measured(
     request: &TimingRequest<'_>,
 ) -> Result<StepTiming, TimingError> {
     let peaks = |knob| (request.peaks)(step.key, knob);
-    let frames = |extent: &crate::node::Extent| {
+    let frames = |extent: &Extent| {
         bounded(
             extent.lasting(request.rate, &peaks, request.quiet),
             step.key,

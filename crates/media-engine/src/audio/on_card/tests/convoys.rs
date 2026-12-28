@@ -95,9 +95,16 @@ fn any_number_of_tracks_rides_in_one_departure() {
             &format!("дорожек {count}"),
         );
     }
-    // Прогрев длиннее запаса блоков: ответа ждут несколько раз, но все дорожки разом.
-    assert_eq!(openings, vec![openings[0]; CROWDS.len()]);
+    assert_openings_do_not_grow(&openings);
     assert_lawful(&gpu);
+}
+
+/// Прогрев едет несколькими отправками, но все графы разом. Кусок прогрева выбирают по скорости видеокарты, поэтому число
+/// отправок у двух прогонов чуть разное, а вот от числа графов оно не зависит: по одной на граф было бы вшестеро больше.
+fn assert_openings_do_not_grow(openings: &[u64]) {
+    let least = openings.iter().min().unwrap();
+    let most = openings.iter().max().unwrap();
+    assert!(*most < least * 2, "отправок до первого звука: {openings:?}");
 }
 
 /// То же для файла и для длинного куска, которому нужны ответы на блоки из него же самого: отправок столько, сколько
@@ -218,7 +225,7 @@ fn chains_clips_and_layers_share_the_departure_in_the_right_order() {
         assert!(loudest(&expected) > 0.05);
         assert_close(&listening.told, &expected, WARMED, &format!("рядов {rows}"));
     }
-    assert_eq!(openings[0], openings[1], "вступление рядов не считает");
+    assert_openings_do_not_grow(&openings);
     assert_lawful(&gpu);
 }
 
@@ -546,10 +553,13 @@ fn a_refused_voyage_tells_everyone_aboard() {
                 layout: sound::Layout::interleaved(2),
                 direction: sound::Direction::Forward,
                 generation: sound::Generation::default(),
+                onset: sound::Onset::default(),
             },
             patience: Duration::ZERO,
             voyage: voyages[1].clone(),
             is_stale: false,
+            opening: None,
+            snapshot: None,
         },
     );
     assert!(slots.claim().is_none());

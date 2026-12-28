@@ -18,13 +18,26 @@ macro_rules! folder {
     };
 }
 
-const FOLDERS: [(&str, &str, KernelKind); 6] = [
+const FOLDERS: [(&str, &str, KernelKind); 19] = [
     folder!("sine", Sine),
     folder!("impulses", Impulses),
     folder!("gain", Gain),
     folder!("delay", Delay),
     folder!("soften", Soften),
     folder!("mixer", Mixer),
+    folder!("pad", Pad),
+    folder!("bass", Bass),
+    folder!("bell", Bell),
+    folder!("drum", Drum),
+    folder!("impact", Impact),
+    folder!("wind", Wind),
+    folder!("filter", Filter),
+    folder!("reverb", Reverb),
+    folder!("echo", Echo),
+    folder!("chorus", Chorus),
+    folder!("saturate", Saturate),
+    folder!("stereo", Stereo),
+    folder!("duck", Duck),
 ];
 
 static NODES: LazyLock<Vec<Node>> = LazyLock::new(|| {

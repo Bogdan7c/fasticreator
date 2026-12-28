@@ -32,13 +32,21 @@ impl Folder {
     pub fn link(&self, name: &str, to: &str) -> String {
         let link = self.0.join(name);
         let _ = fs::remove_file(&link);
-        std::os::unix::fs::symlink(self.0.join(to), &link).unwrap();
+        link_to(&self.0.join(to), &link);
         self.path(name)
     }
 
     pub fn remove(&self, name: &str) {
         fs::remove_file(self.0.join(name)).unwrap();
     }
+}
+
+/// Ссылка на файл. Windows различает ссылки на файлы и на папки и заводит их своей дорогой.
+pub fn link_to(file: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(file, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(file, link).unwrap();
 }
 
 impl Drop for Folder {

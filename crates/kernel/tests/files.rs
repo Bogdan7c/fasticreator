@@ -6,7 +6,7 @@ use common::{
     code,
     cut::desk_with_cuts,
     desk::{Client, Desk, capability, command, film, package, settings},
-    folder::Folder,
+    folder::{Folder, link_to},
 };
 use document::{
     editor::{Basis, Batch, CommandError, EditorCommand, GestureOutcome},
@@ -64,7 +64,7 @@ fn the_document_gets_the_path_the_right_was_given_for() {
         let (place, sent) = (folder.place().to_path_buf(), link.clone());
         cut.before_entry(entry, move || {
             std::fs::remove_file(&sent).unwrap();
-            std::os::unix::fs::symlink(place.join("diary.mp4"), &sent).unwrap();
+            link_to(&place.join("diary.mp4"), Path::new(&sent));
         });
         let receipt = ann.edit(edit.clone()).unwrap();
         assert!(cut.has_happened());

@@ -22,6 +22,16 @@ static MISSED: Label = Label::new(Subsystem::Sound, Level::Events, "sound.graph.
 static CARD_FAILED: Label = Label::new(Subsystem::Sound, Level::Events, "sound.graph.card_failed");
 static CARD_RETURNED: Label =
     Label::new(Subsystem::Sound, Level::Events, "sound.graph.card_returned");
+static ROUGH: Label =
+    Label::new(Subsystem::Sound, Level::Events, "sound.graph.rough").with_values(&["first_frame"]);
+static EXACT: Label = Label::new(Subsystem::Sound, Level::Events, "sound.graph.exact")
+    .with_values(&["first_frame", "after"]);
+static CHASE_GIVEN_UP: Label = Label::new(
+    Subsystem::Sound,
+    Level::Events,
+    "sound.graph.chase_given_up",
+)
+.with_values(&["first_frame"]);
 static TOO_LOUD: Label = Label::new(Subsystem::Sound, Level::Events, "sound.graph.too_loud")
     .with_values(&["first_frame", "samples"]);
 
@@ -35,6 +45,9 @@ pub(super) fn declare_labels() {
         &MISSED,
         &CARD_FAILED,
         &CARD_RETURNED,
+        &ROUGH,
+        &EXACT,
+        &CHASE_GIVEN_UP,
         &TOO_LOUD,
     ]);
 }
@@ -50,6 +63,20 @@ pub struct GraphReport {
     pub reference_blocks: u64,
     /// Сколько блоков прозвучало по аварийной политике: ни видеокарта, ни эталон их не посчитали.
     pub missed_blocks: u64,
+    /// Сколько блоков прозвучало без хвостов того, что играло до пуска: полный прогрев к сроку не успевал. Сами по себе они
+    /// верны, а хвосты проступают, когда точный ход догонит.
+    pub rough_blocks: u64,
+    /// Сколько раз такой звук стал точным.
+    pub exact_returns: u64,
+    /// Сколько раз точный ход догнал короткий и сменил его. Остальные стали точными сами, со временем.
+    pub handovers: u64,
+    /// Сколько раз точный ход бросил погоню: видеокарта считает граф медленнее, чем он играет.
+    pub chases_given_up: u64,
+    /// Сколько снимков состояния сделано и сколько раз звук со снимка продолжили.
+    pub snapshots_taken: u64,
+    pub snapshots_recalled: u64,
+    /// Видеокарта не дала памяти под снимок: дальше граф обходится без них.
+    pub snapshots_refused: u64,
     /// Сколько уже отправленных блоков выбросили из-за прыжка или смены плана.
     pub stale_blocks: u64,
     /// Сколько отсчётов пришлось прижать к пределу громкости.
@@ -70,6 +97,13 @@ pub(super) struct GraphMeter {
     late_blocks: AtomicU64,
     reference_blocks: AtomicU64,
     missed_blocks: AtomicU64,
+    rough_blocks: AtomicU64,
+    exact_returns: AtomicU64,
+    handovers: AtomicU64,
+    chases_given_up: AtomicU64,
+    snapshots_taken: AtomicU64,
+    snapshots_recalled: AtomicU64,
+    snapshots_refused: AtomicU64,
     stale_blocks: AtomicU64,
     clamped_samples: AtomicU64,
     card_returns: AtomicU64,
@@ -113,6 +147,13 @@ impl GraphMeter {
             late_blocks: read(&self.late_blocks),
             reference_blocks: read(&self.reference_blocks),
             missed_blocks: read(&self.missed_blocks),
+            rough_blocks: read(&self.rough_blocks),
+            exact_returns: read(&self.exact_returns),
+            handovers: read(&self.handovers),
+            chases_given_up: read(&self.chases_given_up),
+            snapshots_taken: read(&self.snapshots_taken),
+            snapshots_recalled: read(&self.snapshots_recalled),
+            snapshots_refused: read(&self.snapshots_refused),
             stale_blocks: read(&self.stale_blocks),
             clamped_samples: read(&self.clamped_samples),
             card_returns: read(&self.card_returns),
@@ -153,6 +194,47 @@ impl GraphMeter {
     pub(super) fn nobody_answered(&self, block: &Block, trace: FrameTrace) {
         add(&self.missed_blocks, 1);
         tell(&MISSED, block, trace);
+    }
+
+    /// Блок прозвучал без старых хвостов. В журнал попадает только первый из них.
+    pub(super) fn sounded_roughly(&self, block: &Block, is_first: bool) {
+        add(&self.rough_blocks, 1);
+        if is_first {
+            let first_frame = Value::audio_frames(block.first_frame);
+            trace::event(&ROUGH).value(first_frame).send();
+        }
+    }
+
+    /// Звук снова точен. `after` — сколько отсчётов подряд он таким не был.
+    pub(super) fn became_exact(&self, block: &Block, after: i64) {
+        add(&self.exact_returns, 1);
+        trace::event(&EXACT)
+            .value(Value::audio_frames(block.first_frame))
+            .value(Value::audio_frames(after))
+            .send();
+    }
+
+    pub(super) fn handed_over(&self) {
+        add(&self.handovers, 1);
+    }
+
+    pub(super) fn chase_given_up(&self, first_frame: i64) {
+        add(&self.chases_given_up, 1);
+        trace::event(&CHASE_GIVEN_UP)
+            .value(Value::audio_frames(first_frame))
+            .send();
+    }
+
+    pub(super) fn snapshot_taken(&self) {
+        add(&self.snapshots_taken, 1);
+    }
+
+    pub(super) fn snapshot_recalled(&self) {
+        add(&self.snapshots_recalled, 1);
+    }
+
+    pub(super) fn snapshot_refused(&self) {
+        add(&self.snapshots_refused, 1);
     }
 
     pub(super) fn threw_away(&self, blocks: usize) {

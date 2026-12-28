@@ -10,7 +10,7 @@ pub use table::{CARRYING_WORDS, NodeNumbers, Table, TableOverflow, Told, write_c
 
 use crate::{
     graph::{CheckedGraph, Source, Step},
-    node::Over,
+    node::{NodeKind, Over},
 };
 use thiserror::Error;
 use words::Heard;
@@ -100,7 +100,10 @@ impl PassShader {
                     Heard::Ring("host_told".into())
                 }
                 Some(wire) => match neighbour(wire.source, &nodes[..index]) {
-                    Some(at) => Heard::Neighbour(prefix(at)),
+                    Some(at) => Heard::Neighbour {
+                        prefix: prefix(at),
+                        rises: makes_sound(steps[at]),
+                    },
                     None => {
                         let binding = Binding::Heard(wire.source);
                         let known = bindings.iter().position(|known| *known == binding);
@@ -120,7 +123,7 @@ impl PassShader {
         // Текст автора идёт первым: у прохода из одного узла номера строк в ошибках — это строки его файла.
         for (index, step, _) in &texts {
             let node = &step.node;
-            let words = words::of_node(node);
+            let words = words::of(&node.vocabulary());
             wgsl += &source::rewritten(node.shader(), &prefix(*index), &words, node.over())?;
         }
         for (index, step, heard) in &texts {
@@ -139,7 +142,9 @@ impl PassShader {
         let over = steps.last().map_or(Over::Frames, |step| step.node.over());
         wgsl += &declarations(&bindings);
         wgsl += &words::common();
-        wgsl += &words::main(over, &prefix(nodes.len().saturating_sub(1)));
+        let prefixes: Vec<String> = (0..nodes.len()).map(prefix).collect();
+        let rises = steps.last().is_some_and(|step| makes_sound(step));
+        wgsl += &words::main(over, &prefixes, rises);
         let names: Vec<&str> = steps.iter().map(|step| step.node.id().as_str()).collect();
         Ok(Self {
             label: names.join(" + "),
@@ -161,6 +166,11 @@ impl PassShader {
             Over::Channels => [channels, 1, 1],
         }
     }
+}
+
+/// Делает ли узел звук сам: такой в начале звучания нарастает.
+fn makes_sound(step: &Step) -> bool {
+    step.node.kind() == NodeKind::Generator
 }
 
 fn prefix(index: usize) -> String {
@@ -203,7 +213,7 @@ pub fn carrying_shader() -> String {
 {common}@compute @workgroup_size({FRAMES_AT_ONCE}) fn main(@builtin(global_invocation_id) id: vec3u) {{
     host_begin();
     if id.x >= host_frames || id.y >= host_channels {{ return; }}
-    let place = host_place({cursor}u, i32(id.x));
+    let place = host_place(host_cursor({cursor}u), i32(id.x));
     host_put(id.x, id.y, host_heard[place * host_channels + id.y]);
 }}
 ",

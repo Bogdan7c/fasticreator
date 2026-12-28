@@ -1,0 +1,73 @@
+# Ветер: один и тот же шум идёт через две подвижные полосы и низкий гул. Гуляет он сам, но по номеру отсчёта, поэтому с
+# любого места гуляет одинаково.
+format_version = 1
+id = "wind"
+version = 1
+name = "Wind"
+about = "Wind that rises, wanders and howls. Automate the gust to lead it"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "channels"
+on_silence = "runs"
+warm_up = { seconds = 0.4 }
+
+[[memory]]
+id = "swings"
+cells = 7
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of the wind at full strength"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [0, 400]
+
+[[knob]]
+id = "gust"
+name = "Gust"
+about = "How strong the wind is. Stronger wind is louder and higher"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+limits = [0, 150]
+
+[[knob]]
+id = "wander"
+name = "Wander"
+about = "How much the strength changes on its own"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]
+
+[[knob]]
+id = "brightness"
+name = "Brightness"
+about = "Low wind in the trees or high wind in the wires"
+type = "float"
+unit = "percent"
+default = 45
+slider = [0, 100]
+
+[[knob]]
+id = "howl"
+name = "Howl"
+about = "How close the wind is to a whistle"
+type = "float"
+unit = "percent"
+default = 35
+slider = [0, 100]
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How different the wind is on the left and on the right"
+type = "float"
+unit = "percent"
+default = 80
+slider = [0, 100]

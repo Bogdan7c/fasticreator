@@ -6,7 +6,8 @@
 use super::{
     convoy::{Convoy, Haste, Patience, Shipper, Voyage},
     places::{Places, Room, straight_out},
-    slots::{Sent, SlotNumber, Slots},
+    slots::{Memory, Sent, SlotNumber, Slots},
+    snapshots::Delivery,
     workshop::{Card, PreparedGraph},
 };
 use gpu::{Dispatch, Draft, Gpu, HostAccess, Readiness};
@@ -35,6 +36,8 @@ pub(super) struct Cargo<'a> {
     /// Сколько ждать ответа с отправки.
     pub(super) patience: Duration,
     pub(super) haste: Haste,
+    /// Куда снять состояние графа перед блоком.
+    pub(super) snapshot: Option<&'a gpu::Buffer>,
 }
 
 pub(super) struct CardLine {
@@ -52,7 +55,8 @@ pub(super) struct CardLine {
     words: Vec<u32>,
     longest_block: u32,
     /// В кольцах лежит чужой звук: следующий блок сначала очистит их.
-    is_dirty: bool,
+    /// С чего начнётся память перед следующим блоком. `None` — с того, на чём кончил прошлый.
+    opening: Option<Memory>,
     /// Лишняя копия между проходами: ею проверяют, что учёт её замечает.
     #[cfg(test)]
     pub(super) wastes_a_copy: bool,
@@ -89,7 +93,7 @@ impl CardLine {
             places,
             timing,
             longest_block,
-            is_dirty: true,
+            opening: Some(Memory::Silence),
             shipper: Shipper::default(),
             graph: graph.clone(),
             gpu: card.gpu.clone(),
@@ -107,9 +111,35 @@ impl CardLine {
         }
     }
 
+    /// Есть ли место под следующий блок. Места, с которыми видеокарта уже закончила, заодно освобождаются.
+    pub(super) fn has_room(&mut self, card: &Card) -> gpu::Result<bool> {
+        self.slots.reclaim(|mark| card.gpu.is_finished(mark))?;
+        Ok(!self.slots.is_full())
+    }
+
+    /// Заняты ли все места.
+    pub(super) fn is_full(&self) -> bool {
+        self.slots.is_full()
+    }
+
+    /// Какой блок занимает это место.
+    pub(super) fn block_of(&self, slot: SlotNumber) -> Option<Block> {
+        self.slots.sent(slot).map(|sent| sent.block)
+    }
+
     /// Каким рейсом едет блок. Спрашивают до ожидания: забранный блок место уже освободил.
     pub(super) fn voyage_of(&self, slot: SlotNumber) -> Option<Rc<Voyage>> {
         self.slots.sent(slot).map(|sent| sent.voyage.clone())
+    }
+
+    /// Снимок, который делают вместе с этим блоком.
+    pub(super) fn snapshot_of(&self, slot: SlotNumber) -> Option<Delivery> {
+        self.slots.sent(slot)?.snapshot.clone()
+    }
+
+    /// Всё, что граф помнит между блоками.
+    pub(super) const fn state(&self) -> &gpu::Buffer {
+        &self.places.store
     }
 
     /// Номера блока в журнале: внутри какого куска его ждали и какая отправка его считала. Спрашивают после ожидания:
@@ -133,14 +163,25 @@ impl CardLine {
     /// Следующий блок сначала очистит память графа. Блоков, которые уже у видеокарты, это не касается: очередь
     /// идёт по порядку.
     pub(super) fn forget_sound(&mut self) {
-        self.is_dirty = true;
+        self.opening = Some(Memory::Silence);
     }
 
-    /// Следующий блок начнёт с тишины. Блоки, которые уже у видеокарты, доделаются и пропадут, а погруженные не уедут.
-    pub(super) fn start_over(&mut self, convoy: &Convoy) {
-        self.forget_sound();
+    /// Следующий блок начнёт с `memory`. Блоки, которые уже у видеокарты, доделаются и пропадут, а погруженные не уедут.
+    pub(super) fn start_over(&mut self, memory: Memory, convoy: &Convoy) {
+        self.opening = Some(memory);
         convoy.unload(&self.shipper);
         self.slots.start_over();
+    }
+
+    /// Снимает с рейса всё, что ещё не уехало: состояние графа в видеопамяти останется таким, как до этих блоков. Отвечает,
+    /// с какого отсчёта продолжать; `None` — на берегу ничего не было.
+    pub(super) fn take_ashore(&mut self, convoy: &Convoy) -> Option<i64> {
+        convoy.unload(&self.shipper);
+        let unloaded = self.slots.unload();
+        let not_opened = unloaded.iter().find_map(|sent| sent.opening.clone());
+        self.opening = self.opening.take().or(not_opened);
+        let places = unloaded.iter().map(|sent| sent.block.first_frame);
+        places.min()
     }
 
     /// Грузит блок в общую отправку. `None` — свободных мест нет, ничего не погружено. Отказ оставляет блок здесь:
@@ -151,19 +192,23 @@ impl CardLine {
         convoy: &Convoy,
         cargo: Cargo<'_>,
     ) -> gpu::Result<Option<SlotNumber>> {
-        self.slots.reclaim(|mark| card.gpu.is_finished(mark))?;
+        if !self.has_room(card)? {
+            return Ok(None);
+        }
         let Some(slot) = self.slots.claim() else {
             return Ok(None);
         };
         let draft = self
             .draft(card, slot, cargo)
             .inspect_err(|_| self.slots.free(slot))?;
-        self.is_dirty = false;
+        let snapshot = cargo.snapshot.map(|_| Delivery::default());
         let sent = Sent {
             block: *cargo.block,
             patience: cargo.patience,
             voyage: convoy.load(&self.gpu, &self.shipper, cargo.haste, draft),
             is_stale: false,
+            opening: self.opening.take(),
+            snapshot,
         };
         self.slots.send(slot, sent);
         Ok(Some(slot))
@@ -182,8 +227,15 @@ impl CardLine {
             self.write(card, place, bytemuck::cast_slice(entry))?;
         }
         let mut work = Draft::default();
-        if self.is_dirty {
-            work.clear(&self.places.store);
+        let store = |buffer| gpu::Slice { buffer, offset: 0 };
+        let state = &self.places.store;
+        match &self.opening {
+            None => {}
+            Some(Memory::Silence) => work.clear(state),
+            Some(Memory::Snapshot(from)) => work.copy(store(from), store(state), state.size())?,
+        }
+        if let Some(to) = cargo.snapshot {
+            work.copy(store(state), store(to), state.size())?;
         }
         self.carry_in(card, slot, block, &mut work)?;
         for pass in 0..card.passes.len() {
