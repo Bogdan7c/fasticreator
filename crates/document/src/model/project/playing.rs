@@ -25,7 +25,8 @@ pub use edits::{
 };
 pub use placing::{Placing, PlayedNote};
 pub use print::PlayedKey;
-use std::sync::Arc;
+use property::Id;
+use std::{collections::BTreeSet, sync::Arc};
 
 impl ClipSpec {
     /// Описывает клип с инструментом.
@@ -198,6 +199,34 @@ impl Project {
     /// Клипы, которые звучат этим инструментом или играют этот паттерн.
     pub fn clips_playing(&self, instrument: InstrumentId) -> Vec<ClipId> {
         self.players(|performance| performance.instrument() == instrument)
+    }
+
+    /// Чего инструмент не знает: ручки, которые ему записаны, и свойства его нот. Они лежат в проекте, а в звуке их нет.
+    /// Незнакомый инструмент молчит целиком, и перечислять у него нечего.
+    pub fn not_understood_by(&self, instrument: InstrumentId) -> BTreeSet<Id> {
+        let own = self.instruments().get(instrument);
+        let Some((own, node)) = own.and_then(|own| Some((own, own.node()?))) else {
+            return BTreeSet::new();
+        };
+        let montages = self
+            .sequences()
+            .flat_map(|(_, montage)| montage.asking_clips());
+        let players = montages.filter_map(Clip::performance);
+        let players = players.filter(|played| played.instrument() == instrument);
+        let knobs = own.values().keys().copied();
+        let knobs = knobs.chain(players.flat_map(|played| played.keyframes().moving()));
+        let known = |id: &Id| {
+            node.notes()
+                .is_some_and(|port| port.expression.iter().any(|it| it.id() == *id))
+        };
+        let parts = self.patterns().iter();
+        let parts = parts.filter_map(|(_, pattern)| pattern.part(instrument));
+        let named = parts.flat_map(|part| part.iter().flat_map(|(_, note)| note.expression.keys()));
+        let named = named.copied().filter(|id| !known(id));
+        knobs
+            .filter(|id| node.knob(*id).is_none())
+            .chain(named)
+            .collect()
     }
 
     pub fn clips_with_pattern(&self, pattern: PatternId) -> Vec<ClipId> {

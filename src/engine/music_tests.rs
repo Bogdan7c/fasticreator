@@ -327,6 +327,65 @@ fn a_cut_through_a_held_note_is_not_heard() {
     assert!(heard(&timeline, 6.0) == expected);
 }
 
+/// По колоколу второй раз не бьют: в разрезанном клипе он звенит дальше, и ни один отсчёт не меняется.
+#[test]
+fn a_cut_through_a_ringing_bell_is_not_heard() {
+    let whole = opened(song());
+    let expected = heard(&timeline(&whole), 4.0);
+    let clip = wire(clip_named(&whole, "Колокол"));
+    // Разрез посреди первой ноты: вторая и третья остаются в правой половине.
+    let cut = after(
+        &whole,
+        json!([{"op": "clip.split", "input": {"clips": [clip], "at": "0.5s"}}]),
+    );
+    assert!(heard(&timeline(&cut), 4.0) == expected);
+    // Левой половины не стало: колокол, по которому ударили в ней, молчит, а не звенит с середины.
+    let rest = after(
+        &cut,
+        json!([{"op": "clip.delete", "input": {"clips": [clip]}}]),
+    );
+    let rest = heard(&timeline(&rest), 4.0);
+    assert_eq!(loudest(piece(&rest, 0.0, 1.24)), 0.0);
+    assert!(loudest(piece(&rest, 1.3, 1.5)) > 0.01);
+}
+
+/// Ноту поправили внутри графики: снаружи слышен новый звук, хотя сама графика осталась на месте.
+#[test]
+fn an_edited_note_is_heard_through_a_compound_clip() {
+    let project = opened(song());
+    let clip = clip_named(&project, "Колокол");
+    let own = project.clip(clip).unwrap();
+    let note = project.played_notes(own)[0].note;
+    let (pattern, _) = own.performance().unwrap().pattern().unwrap();
+    let folded = after(
+        &project,
+        json!([{"op": "graphic.fold", "input": {"clips": [wire(clip)]}}]),
+    );
+    let edited = after(
+        &folded,
+        json!([{"op": "pattern.edit_notes", "input": {
+            "pattern": ObjectId::Pattern(pattern.value()).to_string(),
+            "notes": [{"change": {"note": ObjectId::Note(note.value()).to_string(),
+                "change": {"strength": 0}}}]}}]),
+    );
+    let mut builder = TimelineBuilder::default();
+    let shelves = shelves();
+    let mut listen = |project: &Project| {
+        let plan = Arc::new(PlaybackPlan::snapshot(project).unwrap());
+        let empty = Arc::default();
+        let montage = builder.build(
+            &plan,
+            &HashSet::new(),
+            &empty,
+            &shelves,
+            &Default::default(),
+        );
+        loudest(piece(&heard(&montage, 1.0), 0.0, 0.5))
+    };
+    assert!(listen(&folded) > 0.05);
+    assert!(listen(&edited) < 1e-3);
+}
+
 /// Половину убрали: нота обрывается вместе с клипом, но не щелчком, а своим хвостом и залом.
 #[test]
 fn a_note_is_let_go_with_its_clip_and_rings_out() {
@@ -385,6 +444,27 @@ fn the_room_of_a_file_rings_after_its_clip() {
     assert!(loudest(piece(&sound, 1.05, 1.3)) > 0.01);
     // Продолжения файла под хвостом нет: зал затихает.
     assert!(loudest(piece(&sound, 2.8, 3.0)) < loudest(piece(&sound, 1.05, 1.3)) * 0.5);
+}
+
+/// Хвост не длиннее, чем разрешила настройка.
+#[test]
+fn the_longest_tail_is_a_choice() {
+    let project = pad();
+    let tail = |longest: u64| {
+        let choices = SoundChoices {
+            longest_tail: std::time::Duration::from_secs(longest),
+            ..SoundChoices::default()
+        };
+        let shelves = Shelves {
+            sounds: SoundGraphs::on_processor(choices),
+            ..shelves()
+        };
+        timeline_on(&project, &shelves).audio_clips[0]
+            .tail
+            .as_secs_f64()
+    };
+    assert_eq!((tail(0), tail(1)), (0.0, 1.0));
+    assert!(tail(300) > 1.5 && tail(300) < 30.0, "зал стихает сам");
 }
 
 /// Прежний проект идёт прежней дорогой: ни мастерской, ни графов, ни хвостов.
@@ -477,6 +557,10 @@ fn wind_blows_within_its_clip_and_a_stranger_is_silent() {
     assert_eq!(loudest(piece(&sound, 0.0, 1.0)), 0.0);
     assert!(loudest(piece(&sound, 1.2, 1.8)) > 0.01);
     assert_eq!(loudest(piece(&sound, 2.0, 3.0)), 0.0);
+    // Края не щёлкают: порыв начинается и кончается за четыре миллисекунды.
+    let usual = loudest(piece(&sound, 1.2, 1.8));
+    assert!(loudest(piece(&sound, 1.0, 1.0002)) < 0.2 * usual);
+    assert!(loudest(piece(&sound, 1.9998, 2.0)) < 0.2 * usual);
     assert_eq!(timeline.audio_clips.len(), 1);
     assert!(project.clip(clip_named(&project, "Чужой")).is_some());
 }
@@ -613,6 +697,16 @@ fn a_fallen_body_is_heard_once_and_at_its_own_sample() {
         expected
     };
     let expected = single("Барабан", "drum", drum);
+    // Клип барабана разрезан раньше удара: слышит его одна половина.
+    let drums = wire(clip_named(&project, "Барабан"));
+    let cut = after(
+        &project,
+        json!([{"op": "clip.split", "input": {"clips": [drums], "at": "0.3s"}}]),
+    );
+    let (mut cut, _) = fallen(&cut);
+    let drums = clip_named(&project, "Барабан").value();
+    cut.audio_clips.retain(|own| own.id == drums);
+    assert!(heard(&cut, 4.0) == expected);
     single("Капель", "bell", bell);
     let first = expected.iter().position(|value| *value != 0.0).unwrap() / 2;
     let sample = SampleRate::new(RATE).unwrap().frame_at(when) as usize;
@@ -620,6 +714,14 @@ fn a_fallen_body_is_heard_once_and_at_its_own_sample() {
         (sample..sample + 4).contains(&first),
         "{first} вместо {sample}"
     );
+    // Клип, который начинается после удара, о нём не знает.
+    let late = after(
+        &project,
+        json!([{"op": "clip.trim_to", "input": {"clips": [wire(clip_named(&project, "Барабан"))],
+            "edge": "start", "at": "1.5s"}}]),
+    );
+    let (late, _) = fallen(&late);
+    assert!(late.audio_clips.iter().all(|own| own.id != drums));
     // Пуск сразу после удара его не повторяет, а продолжает.
     let later = (sample + 480) as f64 / f64::from(RATE);
     let rest = heard_from(&timeline, later, 1.0);
@@ -667,4 +769,155 @@ fn an_instrument_sounds_inside_a_compound_clip() {
         Material::Montage(_)
     ));
     assert_close(&heard(&folded, 2.0), &expected, 1e-5);
+}
+
+/// Зал на дорожке звучит как зал на её единственном клипе.
+#[test]
+fn a_room_on_the_track_is_the_room_on_its_clip() {
+    let on_clip = pad();
+    let clip = clip_named(&on_clip, "Подклад");
+    let room = on_clip.clip(clip).unwrap().effects().instances()[0].id();
+    let track = on_clip.track_of_clip(clip).unwrap().id();
+    let on_track = after(
+        &on_clip,
+        json!([
+            {"op": "effect.remove", "input": {"clip": wire(clip),
+                "effect": ObjectId::Effect(room.value()).to_string()}},
+            {"op": "track.add_effect", "input": {
+                "track": ObjectId::Track(track.value()).to_string(),
+                "kind": {"named": {"name": "reverb"}}}},
+        ]),
+    );
+    let on_track = timeline(&on_track);
+    assert_eq!(
+        on_track.audio_tracks[0].effects.at(MediaTime::ZERO).len(),
+        1
+    );
+    assert_close(
+        &heard(&on_track, 4.0),
+        &heard(&timeline(&on_clip), 4.0),
+        1e-5,
+    );
+}
+
+/// Один граф играет клипы, пока звук между ними не прерывают: затухание и другие обработки делят их.
+#[test]
+fn a_fade_between_clips_divides_their_graph() {
+    let whole = pad();
+    let first = clip_named(&whole, "Подклад");
+    let cut = after(
+        &whole,
+        json!([{"op": "clip.split", "input": {"clips": [wire(first)], "at": "2s"}}]),
+    );
+    let clips = cut.track_of_clip(first).unwrap().clips();
+    let second = clips.iter().find(|clip| clip.id() != first).unwrap().id();
+    let graphs = |project: &Project| timeline(project).audio_clips.len();
+    assert_eq!(graphs(&cut), 1);
+    let fade = |clip: ClipId, fade_in: &str, fade_out: &str| {
+        json!([{"op": "clip.set_fades", "input": {"clip": wire(clip),
+            "fades": {"fade_in": fade_in, "fade_out": fade_out}}}])
+    };
+    assert_eq!(graphs(&after(&cut, fade(second, "0.1s", "0s"))), 2);
+    assert_eq!(graphs(&after(&cut, fade(first, "0s", "0.1s"))), 2);
+    // Спад в самом начале и в самом конце клипов не разделяет.
+    assert_eq!(graphs(&after(&cut, fade(first, "0.1s", "0s"))), 1);
+    assert_eq!(graphs(&after(&cut, fade(second, "0s", "0.1s"))), 1);
+    let filtered = json!([{"op": "effect.add", "input": {"clip": wire(second),
+        "kind": {"named": {"name": "low_pass"}}}}]);
+    assert_eq!(graphs(&after(&cut, filtered)), 2);
+    // Дальше самого долгого хвоста вспоминать нечего.
+    let track = ObjectId::Track(cut.track_of_clip(first).unwrap().id().value()).to_string();
+    let away = |start: &str| {
+        let start = json!([{"op": "clip.move", "input": {
+            "clip": wire(second), "to": track, "start": start}}]);
+        graphs(&after(&cut, start))
+    };
+    assert_eq!((away("20s"), away("40s")), (1, 2));
+}
+
+/// Окно играет эталоном, пока видеокарта собирает шейдеры, а потом берёт её граф и внутрь составного клипа.
+#[test]
+fn a_window_takes_the_graph_of_the_card_when_it_is_ready() {
+    let project = opened(song());
+    let clip = wire(clip_named(&project, "Колокол"));
+    let folded = after(
+        &project,
+        json!([{"op": "graphic.fold", "input": {"clips": [clip]}}]),
+    );
+    let (told, news) = std::sync::mpsc::channel();
+    let told = std::sync::Mutex::new(told);
+    let wake = Arc::new(move || told.lock().unwrap().send(()).unwrap());
+    let shelves = Shelves {
+        sounds: SoundGraphs::of_window(gpu(), wake, SoundChoices::default()),
+        ..shelves()
+    };
+    let plan = Arc::new(PlaybackPlan::snapshot(&folded).unwrap());
+    let mut builder = TimelineBuilder::default();
+    let empty = Arc::default();
+    let build = |builder: &mut TimelineBuilder| {
+        builder.build(
+            &plan,
+            &HashSet::new(),
+            &empty,
+            &shelves,
+            &Default::default(),
+        )
+    };
+    let first = build(&mut builder);
+    news.recv_timeout(std::time::Duration::from_secs(60))
+        .unwrap();
+    let graph = |montage: &Timeline| {
+        let Material::Montage(inside) = &montage.audio_clips[0].segment.material else {
+            panic!("ждали составной клип");
+        };
+        let effects = inside.audio_clips[0]
+            .effects
+            .at(MediaTime::ZERO)
+            .into_owned();
+        let AudioEffect::Graph(graph) = effects[0].clone() else {
+            panic!("ждали граф");
+        };
+        graph
+    };
+    assert!(builder.is_outdated(&shelves), "сборку пора повторить");
+    let second = build(&mut builder);
+    assert!(!builder.is_outdated(&shelves));
+    assert_ne!(graph(&first), graph(&second), "граф теперь с видеокарты");
+    let third = build(&mut builder);
+    assert_eq!(graph(&second), graph(&third));
+    let expected = heard(&first, 2.0);
+    assert_close(&heard(&third, 2.0), &expected, CLOSE);
+}
+
+/// Замер: сколько стоит правка большой песни. Запускать отдельно:
+/// `cargo test --release --bin fasticreator -- --ignored --nocapture a_long_song_is_rebuilt`.
+#[test]
+#[ignore = "замер скорости: cargo test --release --bin fasticreator -- --ignored --nocapture a_long_song_is_rebuilt"]
+fn a_long_song_is_rebuilt() {
+    let notes: Vec<Value> = (0..10_000)
+        .map(|number| {
+            json!({"from": format!("{number}/8q"), "to": format!("{}/8q", number + 1), "pitch": 48 + number % 36})
+        })
+        .collect();
+    let project = opened(json!([
+        bell(json!(notes), json!({"start": "0s", "end": "900s"})),
+        {"op": "effect.add", "input": {"clip": {"$created": "bell"},
+            "kind": {"named": {"name": "reverb"}}}},
+        {"op": "key.set", "input": {"clip": {"$created": "bell"}, "knob": "instrument.level",
+            "at": "0s", "value": 20}},
+        {"op": "key.set", "input": {"clip": {"$created": "bell"}, "knob": "instrument.level",
+            "at": "900s", "value": 80}},
+    ]));
+    let shelves = shelves();
+    let measure = |name: &str, work: &mut dyn FnMut()| {
+        let start = std::time::Instant::now();
+        (0..10).for_each(|_| work());
+        println!("{name}: {:.2} мс", start.elapsed().as_secs_f64() * 100.0);
+    };
+    measure("снимок плана", &mut || {
+        PlaybackPlan::snapshot(&project).unwrap();
+    });
+    measure("снимок и таймлайн", &mut || {
+        assert_eq!(timeline_on(&project, &shelves).audio_clips.len(), 1);
+    });
 }

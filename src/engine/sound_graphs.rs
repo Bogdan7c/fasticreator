@@ -8,7 +8,7 @@
 //! потока.
 use media_engine::{
     Gpu,
-    audio::{GraphFailure, GraphSettings, LatePolicy, PreparedGraph, SoundWorkshop},
+    audio::{GraphFailure, GraphSettings, PreparedGraph, SoundWorkshop},
     playback::Wake,
 };
 use property::Id;
@@ -25,64 +25,21 @@ use std::{
     time::Duration,
 };
 
-/// Что из настроек графа звука выбирает человек; остальное решает движок. Хранит выбор файл настроек, а помощникам он
-/// приезжает вместе с заданием.
+/// Как программа считает графы звука. Хранит это файл настроек, а помощникам оно приезжает вместе с заданием.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SoundChoices {
-    /// Отсчётов в одном блоке, пока слушают.
-    pub(crate) live_block: u32,
-    pub(crate) live_blocks_ahead: u32,
-    /// Сколько ждать опоздавший блок.
-    pub(crate) patience: Duration,
-    /// Сколько ждать первый звук после пуска.
-    pub(crate) start_patience: Duration,
-    /// Сколько прошлого звука вспоминать при пуске с середины.
-    pub(crate) longest_catch_up: Duration,
-    /// Отсчётов в одном блоке, когда пишут файл.
-    pub(crate) file_block: u32,
-    /// Тише этого звука уже не слышно: по нему отмеряют хвосты.
-    pub(crate) quiet_db: f32,
-    /// Слышен ли звук без обработки там, где обработанного не дождались.
-    pub(crate) late_is_heard: bool,
+    pub(crate) graph: GraphSettings,
     /// Сколько самое большее звучит хвост за концом клипа: эхо без затухания не кончилось бы никогда.
     pub(crate) longest_tail: Duration,
 }
 
 impl Default for SoundChoices {
     fn default() -> Self {
-        let graph = GraphSettings::default();
         Self {
-            live_block: graph.live.block_frames,
-            live_blocks_ahead: graph.live.blocks_ahead,
-            patience: graph.live.patience,
-            start_patience: graph.live.start_patience,
-            longest_catch_up: graph.longest_catch_up,
-            file_block: graph.file.block_frames,
-            quiet_db: graph.quiet_db,
-            late_is_heard: graph.late == LatePolicy::Unprocessed,
+            graph: GraphSettings::default(),
             // Длиннее самого большого зала каталога.
             longest_tail: Duration::from_secs(30),
         }
-    }
-}
-
-impl SoundChoices {
-    /// Настройки движка. Нелепые числа он прижимает к своим пределам.
-    pub(crate) fn graph(&self) -> GraphSettings {
-        let mut graph = GraphSettings::default();
-        graph.live.block_frames = self.live_block;
-        graph.live.blocks_ahead = self.live_blocks_ahead;
-        graph.live.patience = self.patience;
-        graph.live.start_patience = self.start_patience;
-        graph.longest_catch_up = self.longest_catch_up;
-        graph.file.block_frames = self.file_block;
-        graph.quiet_db = self.quiet_db;
-        graph.late = if self.late_is_heard {
-            LatePolicy::Unprocessed
-        } else {
-            LatePolicy::Silence
-        };
-        graph.within_reason()
     }
 }
 
@@ -177,8 +134,7 @@ impl SoundGraphs {
             return known.best.clone();
         }
         let choices = &self.0.choices;
-        let on_processor =
-            || SoundWorkshop::on_processor(choices.graph()).prepare(&graph_of(chain));
+        let on_processor = || SoundWorkshop::on_processor(choices.graph).prepare(&graph_of(chain));
         let best = match &self.0.card {
             None => on_processor(),
             Some(card) => match &card.haste {
@@ -267,7 +223,7 @@ impl Card {
     }
 
     fn prepare(&self, choices: &SoundChoices, chain: &[Id]) -> Result<PreparedGraph, GraphFailure> {
-        let make = || SoundWorkshop::on_card(self.gpu.clone(), choices.graph());
+        let make = || SoundWorkshop::on_card(self.gpu.clone(), choices.graph);
         self.workshop.get_or_init(make).prepare(&graph_of(chain))
     }
 }

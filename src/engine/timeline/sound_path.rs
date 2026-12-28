@@ -10,6 +10,7 @@ use crate::{
     },
     model::{
         creative::{EffectInstance, EffectStack, StackPart},
+        keyframe::KeyframeTrack,
         performance::Performance,
         sound_nodes,
         time::{TICKS_PER_SECOND, Time, TimeRange},
@@ -148,18 +149,26 @@ impl Knobs<'_> {
             Self::Played(performance) => performance.keyframes(),
             Self::Applied(effect) => effect.keyframes(),
         };
-        let keys = keyframes.track(id).map(|track| track.keys());
-        if keys.is_none() && keyframes.lead(id).is_none() {
+        let track = keyframes.track(id);
+        let is_led = keyframes.lead(id).is_some();
+        if track.is_none() && !is_led {
             return vec![Time::ZERO];
         }
+        // Ведомую ручку спрашивают всё время, а идущую по ключам — там, где её ход не прямой.
+        let bends = track.into_iter().flat_map(KeyframeTrack::bends);
+        let whole = is_led.then_some((Time::ZERO, None));
+        let steps = bends.chain(whole).flat_map(|(from, to)| {
+            let from = from.ticks().max(0);
+            let to = to.map_or(length, |to| to.min(length)).ticks();
+            (from / SAMPLED.ticks()..=to / SAMPLED.ticks()).map(|step| step * SAMPLED.ticks())
+        });
         // Сами ключи спрашиваются отдельно: скачок обязан случиться в свой отсчёт.
-        let keys = keys.unwrap_or_default().iter().map(|key| key.at);
-        let keys = keys.filter(|at| *at >= Time::ZERO && *at < length);
-        let steps = (0..=length.ticks() / SAMPLED.ticks()).map(|step| step * SAMPLED.ticks());
+        let keys = track.into_iter().flat_map(KeyframeTrack::keys);
         let mut moments: Vec<Time> = steps
             .map(Time::from_ticks)
-            .chain(keys)
-            .chain([length])
+            .chain(keys.map(|key| key.at))
+            .filter(|at| *at >= Time::ZERO && *at <= length)
+            .chain([Time::ZERO, length])
             .collect();
         moments.sort_unstable();
         moments.dedup();
@@ -439,5 +448,90 @@ impl EffectSource<AudioEffect> for PathEffects {
             Stage::Nodes(_) => None,
         });
         self.passed(&filters.collect::<Vec<_>>(), moment.local)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::music_tests::{clip_named, opened};
+    use crate::engine::plan::PlaybackPlan;
+    use serde_json::json;
+
+    /// Значение кривой так, как его ведёт граф.
+    fn course_at(points: &[Point], at: i64) -> f32 {
+        let next = points.partition_point(|point| point.at.ticks() <= at);
+        let Some(before) = next.checked_sub(1).map(|index| points[index]) else {
+            return points[0].value;
+        };
+        match points.get(next) {
+            Some(after) if before.course == Course::Line => {
+                let passed = (at - before.at.ticks()) as f32;
+                let length = (after.at.ticks() - before.at.ticks()) as f32;
+                before.value + (after.value - before.value) * passed / length
+            }
+            _ => before.value,
+        }
+    }
+
+    /// Партитура ведёт ручку туда же, куда документ: по прямой, по плавной кривой и скачком, — и прямую не дробит.
+    #[test]
+    fn the_score_leads_a_knob_the_way_the_document_does() {
+        let key = |at: &str, value: f64| {
+            json!({"op": "key.set", "input": {"clip": {"$created": "pad"},
+                "knob": "instrument.brightness", "at": at, "value": value}})
+        };
+        let ease = |at: &str, easing: &str| {
+            json!({"op": "key.set_easing", "input": {"clip": {"$created": "pad"},
+                "knob": "instrument.brightness", "at": at, "easing": easing}})
+        };
+        let project = opened(json!([
+            {"op": "instrument.place", "as": "pad", "input": {"new": {
+                "name": "Подклад", "sound": {"name": "pad"}, "timeline": {"start": "1s", "end": "601s"}}}},
+            key("2s", 10.0),
+            key("300s", 90.0),
+            key("302s", 20.0),
+            key("303s", 70.0),
+            ease("300s", "smooth_both"),
+            ease("302s", "hold"),
+        ]));
+        let plan = PlaybackPlan::snapshot(&project).unwrap();
+        let id = clip_named(&project, "Подклад");
+        let clip = plan.montage().clips().find(|clip| clip.id() == id).unwrap();
+        let performance = clip.performance().unwrap();
+        let knob = performance
+            .found()
+            .unwrap()
+            .knob(Id::new("brightness").unwrap());
+        let knob = knob.unwrap();
+        let within = clip.timeline();
+        let points = curve(knob, &[(within, Knobs::Played(performance))]);
+        assert!((200..320).contains(&points.len()), "точек {}", points.len());
+        for step in 0..6_000 {
+            let local = Time::from_ticks(step * TICKS_PER_SECOND / 10 + 1);
+            let shown = performance.value_at(knob.id(), local).unwrap();
+            let shown = shown.number().unwrap();
+            let led = course_at(&points, within.start().ticks() + local.ticks());
+            // Перед самым скачком кривая десять миллисекунд идёт к нему.
+            let track = performance.keyframes().track(knob.id()).unwrap();
+            let next = track.next(local).map(|key| key.at.ticks() - local.ticks());
+            let is_jump = next.is_some_and(|left| left < SAMPLED.ticks());
+            assert!(
+                is_jump || (shown - led).abs() < 0.05,
+                "{local:?}: {shown} и {led}"
+            );
+        }
+    }
+
+    /// Там, где клип сменяется другим, ручка уже стоит на его значении: нота первого же отсчёта звучит верно.
+    #[test]
+    fn a_knob_reaches_the_next_clip_in_time() {
+        let mut points = Vec::new();
+        push(&mut points, 0, 10.0);
+        lead_to(&mut points, TICKS_PER_SECOND, 80.0);
+        push(&mut points, TICKS_PER_SECOND, 80.0);
+        assert_eq!(course_at(&points, TICKS_PER_SECOND), 80.0);
+        assert_eq!(course_at(&points, TICKS_PER_SECOND / 2), 10.0);
+        assert_eq!(course_at(&points, TICKS_PER_SECOND - JOINED.ticks()), 10.0);
     }
 }
