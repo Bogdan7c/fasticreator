@@ -110,10 +110,11 @@ mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
 mod save_flow;
 // Подмодуль фоновой записи файла проекта.
-mod save_worker;
 // Подмодуль компоновки окна: панели собираются по плану настроек рабочего пространства.
 mod close;
+mod ending;
 mod inspector_panel;
+mod kept_work;
 mod layout;
 #[cfg(test)]
 mod platform_input_tests;
@@ -180,12 +181,18 @@ mod window_controller;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use file_dialogs::FilePurpose;
+#[cfg(test)]
+use picker::FilePicker;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
+use crate::ending::Aside;
+use crate::project_file::FileTrouble;
 use crate::saving::{Autosaving, SaveEvent, UnsavedChoice};
 use save_flow::{Replacement, SaveFlow};
 // Импортируем кодирование файла проекта: запись идёт через исполнителя.
 use crate::project_file::AtomicProjectWriter;
+#[cfg(test)]
+use crate::project_file::{OwnFile, ProjectWriter};
 // Импортируем меню файла и подтверждение потери правок.
 use crate::ui::{confirm, file_menu::FileMenuChoice};
 // Импортируем ответ пользователя в подтверждении.
@@ -212,6 +219,10 @@ use std::sync::Arc;
 
 pub struct EditorApp {
     close: close::CloseState,
+    /// Последняя запись, если закроет окно система.
+    last_work: ending::LastWork,
+    /// Копии работы, оставшиеся с прошлых запусков: о них человеку ещё не сказали.
+    kept_copies: Vec<std::path::PathBuf>,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
     #[cfg(test)]
     fake_playback: Option<crate::engine::fake::FakePlayback>,
@@ -421,6 +432,10 @@ impl EditorApp {
         let favorites = app.workspace.settings().favorite_effects.iter();
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
+        if let Some(aside) = Aside::usual() {
+            app.look_for_copies(&aside);
+            app.last_work.keep_copies_in(aside);
+        }
         app.state.effect_presets = EffectPresets::load(settings_folder.clone());
         app.state.curves = CurveShelf::load(settings_folder.clone());
         app.state.title_styles = TitleStyles::load(settings_folder);
@@ -513,13 +528,7 @@ impl EditorApp {
         let black_box = BlackBox::absent(black_box_desk::recorder_settings(
             &workspace.settings().black_box,
         ));
-        // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
-        let save = SaveFlow::new(
-            Box::new(AtomicProjectWriter::new()),
-            Box::new(SystemFilePicker::default()),
-        );
         let home = ProjectHome::default();
-        let save = save.with_autosaving(workspace.settings().autosaving());
         // Документ монтажа вместе с ревизией живёт у контроллера.
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
@@ -532,6 +541,14 @@ impl EditorApp {
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
+        // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
+        let save = SaveFlow::new(
+            &host,
+            &home,
+            Box::new(AtomicProjectWriter::new()),
+            Box::new(SystemFilePicker::default()),
+        )?;
+        save.save_itself(workspace.settings().autosaving());
         let controller = WindowController::new(host, home)?;
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
@@ -539,6 +556,12 @@ impl EditorApp {
             errands,
             keeper: None,
             close: close::CloseState::Open,
+            last_work: ending::LastWork::of(
+                controller.host().clone(),
+                controller.home().clone(),
+                exports.clone(),
+            ),
+            kept_copies: Vec::new(),
             #[cfg(test)]
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(
@@ -691,6 +714,7 @@ impl EditorApp {
             } => Next::File(Box::new(ProjectFile {
                 // Записать сюда нельзя: такой папки нет.
                 path: "/no-such-folder/opened.fcreator".into(),
+                place: OwnFile::at("/no-such-folder/opened.fcreator".as_ref()).into(),
                 document,
                 identity,
                 view: WindowView::USUAL,
@@ -789,9 +813,18 @@ impl EditorApp {
 
     // Подставляем свой поток работы с файлом: тесты не открывают системных диалогов.
     #[cfg(test)]
-    pub fn attach_save_flow(&mut self, flow: SaveFlow) {
-        // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста.
-        self.save = flow;
+    pub fn attach_save_flow(
+        &mut self,
+        writer: Box<dyn ProjectWriter>,
+        picker: Box<dyn FilePicker>,
+    ) {
+        // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
+        let (host, home) = (self.controller.host(), self.controller.home());
+        self.save = SaveFlow::new(host, home, writer, picker).unwrap();
+        self.save.save_itself(Autosaving {
+            is_on: false,
+            ..self.workspace.settings().autosaving()
+        });
     }
 
     /// Привязывает системные диалоги к окну: они остаются поверх редактора.
@@ -982,6 +1015,8 @@ impl EditorApp {
         }
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
+        self.show_file_question(ui);
+        self.show_copy_question(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
         self.show_export_dialog(ui);
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
@@ -998,12 +1033,6 @@ impl EditorApp {
         self.follow_recording(ui.ctx());
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
-        // Автоматическое сохранение срабатывает по часам кадра, но пишет настоящий файл.
-        self.save
-            .tick_autosave(frame_time, &mut self.controller, &mut self.save_events);
-        if let Some(left) = self.save.autosave_wakes_in(frame_time, &self.controller) {
-            ui.ctx().request_repaint_after(left);
-        }
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
         // Настройки компоновки уходят на диск, когда правки устоялись.
@@ -1012,7 +1041,10 @@ impl EditorApp {
             ui.ctx().request_repaint_after(left);
         }
         // Результат file worker должен дойти до UI без нового пользовательского ввода.
-        if self.controller.save_in_progress() || self.controller.is_counting() {
+        if self.controller.save_in_progress()
+            || self.controller.is_counting()
+            || self.save.is_waiting()
+        {
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
         }
@@ -1284,7 +1316,7 @@ impl EditorApp {
 
     /// Автосохранение меняют из меню File и из настроек: выбор сразу действует и переживает перезапуск.
     fn set_autosaving(&mut self, wanted: Autosaving, now: f64) {
-        self.save.set_autosaving(wanted, now);
+        self.save.save_itself(wanted);
         self.workspace.remember_autosave(wanted, now);
     }
 
@@ -1431,6 +1463,7 @@ impl EditorApp {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
             SaveEvent::ProjectOpened {
                 path,
+                place,
                 document,
                 identity,
                 view,
@@ -1442,6 +1475,7 @@ impl EditorApp {
                 let opened_from = path.clone();
                 let file = ProjectFile {
                     path,
+                    place,
                     document: *document,
                     identity,
                     view,
@@ -1457,9 +1491,12 @@ impl EditorApp {
                 let fonts = notices::missing_fonts_text(&missing);
                 let unreadable = effect_checks::missing_effects(self.controller.document());
                 let effects = notices::missing_effects_text(&unreadable);
-                let losses: Vec<_> = fonts.into_iter().chain(effects).collect();
+                let elsewhere =
+                    self.controller.home().trouble() == Some(FileTrouble::OpenElsewhere);
+                let elsewhere = elsewhere.then(|| notices::OPEN_ELSEWHERE_TITLE.to_owned());
+                let losses: Vec<_> = elsewhere.into_iter().chain(fonts).chain(effects).collect();
                 if !losses.is_empty() {
-                    // Строка сообщений одна: о потерянных файлах, шрифтах и эффектах она
+                    // Строка сообщений одна: о чужом окне, потерянных файлах, шрифтах и эффектах она
                     // говорит сразу.
                     let opened = text.unwrap_or_default();
                     let opened = opened.trim_end_matches('.');

@@ -20,6 +20,8 @@ const ORDER: &[&str] = &[
     "personal_file",
     "file_watch",
     "refusal_words",
+    // Конец работы одинаков у окна и у службы.
+    "ending",
     "desktop",
     "font_shelf",
     "curve_shelf",

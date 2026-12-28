@@ -111,5 +111,7 @@ pub(crate) fn write_error_text(
         WriteError::NotSerializable { .. } => "the document cannot be written".to_string(),
         // Запись не удалась: называем вид отказа ввода-вывода.
         WriteError::Write { kind, .. } => read_error_text(*kind).to_string(),
+        WriteError::Changed { .. } => "it was changed by another program".to_string(),
+        WriteError::PlaceTaken { .. } => "a file with this name already exists".to_string(),
     }
 }

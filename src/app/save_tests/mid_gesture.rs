@@ -44,6 +44,7 @@ fn autosave_under_a_moving_hand_writes_only_what_is_settled() {
     put(&mut app, clip.style().pos_x + 300.0);
     // Срок автосохранения вышел, пока рука ещё держит клип.
     let _ = run_frame(&context, &mut app, Vec::new(), 131.0);
+    app.save_flow().time_is_up();
     assert!(app.controller.gesture_active());
     wait_for_save(&mut app);
     let in_file = || load_document(&path).unwrap().document;
@@ -59,7 +60,7 @@ fn autosave_under_a_moving_hand_writes_only_what_is_settled() {
     app.apply_actions(vec![EditorAction::BeginGesture]);
     put(&mut app, clip.style().pos_x + 300.0);
     app.apply_actions(vec![EditorAction::CommitGesture]);
-    let _ = run_frame(&context, &mut app, Vec::new(), 170.0);
+    app.save_flow().time_is_up();
     wait_for_save(&mut app);
     assert_eq!(in_file(), *app.document());
 }

@@ -60,6 +60,8 @@ pub(super) struct Inside {
     released: BTreeMap<Revision, EventNumber>,
     /// Что клиентам сказано о файле. `None` — ещё ничего.
     told_unsaved: Option<bool>,
+    /// Почему в файл сейчас не записать. Знает об этом программа: диска ядро не касается.
+    pub file_trouble: Option<&'static str>,
     /// Срок, до которого сторож обещал спать.
     pub promised: Option<Duration>,
 }
@@ -177,6 +179,7 @@ impl Inside {
             spent: Spent::default(),
             released: BTreeMap::new(),
             told_unsaved: None,
+            file_trouble: None,
             promised: None,
         }
     }
@@ -446,6 +449,20 @@ impl Inside {
         }
     }
 
+    /// В файл не записать, или снова можно. О той же беде второй раз не говорят.
+    pub fn tell_file_trouble(&mut self, reason: Option<&'static str>, now: Now) {
+        if self.file_trouble == reason {
+            return;
+        }
+        self.file_trouble = reason;
+        crate::record::file_trouble(reason);
+        let body = EventBody::FileTrouble {
+            variant: super::MAIN,
+            reason: reason.map(str::to_owned),
+        };
+        self.hub.publish(News::new(Cause::kernel(), body), now);
+    }
+
     /// Эта версия лежит в файле. Всё, что новее, ещё предстоит сверить.
     pub fn tell_saved(&mut self, version: Released, cause: Cause, now: Now) {
         self.in_file = Some(version);
@@ -476,6 +493,8 @@ impl Inside {
         self.writing.clear();
         self.fallen.clear();
         self.told_unsaved = None;
+        // О файле прежнего проекта: клиенты начинают со снимка, и события о конце беды не нужно.
+        self.file_trouble = None;
         self.is_damaged = false;
         // Упавший посреди общих дел отметку за собой не снял. Живой её снимет сам, а двоим там не тесно.
         self.is_tidying = false;

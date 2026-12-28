@@ -7,6 +7,7 @@ use std::io;
 // Импортируем путь: причина отказа обязана называть файл, с которым работали.
 use std::path::PathBuf;
 
+use super::print::FilePrint;
 // Импортируем причину отказа модели: размер кадра, частота, звук и время проверяются моделью.
 use crate::model::error::ModelError;
 use crate::model::keyframe::KeyframeError;
@@ -107,4 +108,12 @@ pub enum WriteError {
         // Вид отказа ввода-вывода.
         kind: io::ErrorKind,
     },
+    /// На месте файла не то, что мы там оставили: его изменила другая программа. Он цел.
+    Changed {
+        path: PathBuf,
+        /// Что там лежит теперь.
+        found: FilePrint,
+    },
+    /// Место просили свободное, а на нём уже есть файл.
+    PlaceTaken { path: PathBuf },
 }

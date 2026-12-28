@@ -166,8 +166,10 @@ impl ProjectWriter for GatedWriter {
         &self,
         path: &std::path::Path,
         bytes: &[u8],
+        over: Over,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
-        self.started.send(()).unwrap();
+        // Кому-то важно лишь, что запись стоит, а не когда она началась.
+        let _ = self.started.send(());
         // Panic/disconnected test не зависает в SaveWorker::Drop.
         self.proceed
             .recv_timeout(Duration::from_secs(5))
@@ -175,7 +177,7 @@ impl ProjectWriter for GatedWriter {
                 path: path.to_owned(),
                 kind: std::io::ErrorKind::TimedOut,
             })?;
-        AtomicProjectWriter::new().write(path, bytes)
+        AtomicProjectWriter::new().write(path, bytes, over)
     }
 }
 
@@ -293,7 +295,14 @@ fn close_right_after_saving_asks_only_about_what_came_later() {
     for later in [None, Some(3.0)] {
         let directory = TempDir::new("close-after-save");
         let path = directory.file("project.fcreator");
-        let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
+        let (started, writes) = mpsc::channel();
+        let (proceed, permission) = mpsc::channel();
+        let writer = GatedWriter {
+            started,
+            proceed: permission,
+        };
+        proceed.send(()).unwrap();
+        let mut app = saved_and_edited(&path, Box::new(writer));
         app.apply_file_choice(FileMenuChoice::Save, 0.1);
         assert_eq!(app.controller.save_state(), SaveState::Saving);
         if let Some(at) = later {
@@ -301,6 +310,8 @@ fn close_right_after_saving_asks_only_about_what_came_later() {
         }
         app.request_close();
         assert_eq!(app.save.question(), None, "запись ещё идёт");
+        drop(writes);
+        proceed.send(()).unwrap();
         wait_for_save(&mut app);
         if later.is_some() {
             assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));

@@ -18,6 +18,7 @@ use super::music::{instruments_of, music_of, patterns_of, performance_of};
 use super::numbers::Renumbering;
 use super::outside::choices_of;
 use super::particles::particles_of;
+use super::print::FilePrint;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile, MotionBlurFile};
 use super::schema::{ClipMotionFile, PhysicsFile};
 use super::speed::speed_curve_of;
@@ -113,16 +114,19 @@ pub struct LoadedProject {
     pub written_at: Option<SystemTime>,
     // Источники, файлы которых недоступны: из документа они не выбрасываются.
     pub unresolved_sources: Vec<MediaId>,
+    /// Что лежало в файле: по этому его потом узнают.
+    pub print: FilePrint,
 }
 
 // Читаем проект с диска.
 pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
+    let (decoded, print) = read_record(path)?;
     let Decoded {
         document,
         identity,
         view,
         is_current_version: _,
-    } = read_record(path)?;
+    } = decoded;
     // Время сохранения берём у самого файла.
     // Если метаданные недоступны, время остаётся неизвестным: выдумывать его нельзя.
     let written_at = fs::metadata(path)
@@ -142,11 +146,13 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         written_at,
         // Источники без доступного файла.
         unresolved_sources,
+        print,
     })
 }
 
 /// То же без фактов окружения.
-pub(super) fn read_record(path: &Path) -> Result<Decoded, LoadError> {
+/// Отпечаток снят с тех же байтов, из которых собран документ: второе чтение застало бы уже другие.
+pub(super) fn read_record(path: &Path) -> Result<(Decoded, FilePrint), LoadError> {
     // Читаем файл целиком: разбор целого текста даёт точные позиции ошибок.
     let bytes = fs::read(path)
         // Причина отказа чтения остаётся типизированной: интерфейс сам подберёт слова.
@@ -157,7 +163,7 @@ pub(super) fn read_record(path: &Path) -> Result<Decoded, LoadError> {
             kind: error.kind(),
         })?;
     // Разбираем документ без обращения к диску.
-    decode_record(&bytes)
+    Ok((decode_record(&bytes)?, FilePrint::of(&bytes)))
 }
 
 /// Разбирает файл, у которого все номера заменены по правилу `numbers`: такой документ можно влить в

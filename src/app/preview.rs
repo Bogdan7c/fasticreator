@@ -40,7 +40,7 @@ impl EditorApp {
                 // Canvas возвращает обычные команды и границы жеста: история остаётся владельцем controller.
                 PreviewAction::Editor(action) => self.apply_actions(vec![*action]),
                 PreviewAction::SetPreviewQuality(quality) => {
-                    self.controller.view_mut().draw_in(quality);
+                    self.controller.draw_in(quality);
                     self.sync_preview();
                 }
                 PreviewAction::SetFrameAspect(preset) => {

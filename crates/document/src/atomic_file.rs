@@ -19,9 +19,30 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // Импортируем системное время: им отмечается момент, когда файл действительно заменён.
 use std::time::SystemTime;
 
+/// Почему файл прежний.
+#[derive(Debug)]
+pub enum ReplaceError<Why> {
+    Disk(std::io::Error),
+    /// Заменять не разрешили.
+    Refused(Why),
+}
+
 // Заменяем файл новым содержимым и сообщаем время успешной замены.
 // Отказ приходит видом ошибки ввода-вывода: путь и его смысл знает вызывающий код.
 pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
+    let agreed = || Ok::<(), std::convert::Infallible>(());
+    replace_if(path, bytes, agreed).map_err(|refused| match refused {
+        ReplaceError::Disk(error) => error,
+        ReplaceError::Refused(never) => match never {},
+    })
+}
+
+/// То же, но перед самой заменой спрашивает, можно ли: новое содержимое к этому мигу уже на диске.
+pub fn replace_if<Why>(
+    path: &Path,
+    bytes: &[u8],
+    may_replace: impl FnOnce() -> Result<(), Why>,
+) -> Result<SystemTime, ReplaceError<Why>> {
     // Временный файл лежит рядом с целевым:
     // замена в одном каталоге не пересекает границу файловых систем и потому атомарна.
     let temporary = temporary_path(path);
@@ -30,14 +51,18 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
         // Убираем следы неудачной записи.
         discard_temporary(&temporary);
         // Сообщаем причину отказа вызывающему коду.
-        return Err(error);
+        return Err(ReplaceError::Disk(error));
+    }
+    if let Err(why) = may_replace() {
+        discard_temporary(&temporary);
+        return Err(ReplaceError::Refused(why));
     }
     // Заменяем целевой файл одним действием: читатель видит либо прежний файл, либо новый.
     if let Err(error) = fs::rename(&temporary, path) {
         // Временный файл после неудачной замены не нужен.
         discard_temporary(&temporary);
         // Сообщаем причину отказа вызывающему коду.
-        return Err(error);
+        return Err(ReplaceError::Disk(error));
     }
     // Время записи берётся здесь: это момент, когда файл действительно заменён.
     Ok(SystemTime::now())

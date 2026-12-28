@@ -2,7 +2,6 @@
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::{
-    app::save_flow::SaveFlow,
     config::AppConfig,
     project_file::AtomicProjectWriter,
     saving::{PendingIntent, UnsavedChoice},
@@ -434,9 +433,8 @@ fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
             chosen: film,
             meanwhile: Arc::default(),
         };
-        let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
         let app = bench.window.app();
-        app.attach_save_flow(flow);
+        app.attach_save_flow(Box::new(AtomicProjectWriter::new()), Box::new(picker));
         let (controller, events) = (&mut app.controller, &mut app.save_events);
         match intent {
             PendingIntent::OpenProject => app.save.request_open(controller, events),
@@ -519,9 +517,8 @@ fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
         chosen: film,
         meanwhile: Arc::new(Mutex::new(Some(helper))),
     };
-    let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
     let app = bench.window.app();
-    app.attach_save_flow(flow);
+    app.attach_save_flow(Box::new(AtomicProjectWriter::new()), Box::new(picker));
     let before = app.document().markers().len();
     app.save
         .request_open(&mut app.controller, &mut app.save_events);

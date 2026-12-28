@@ -1,0 +1,280 @@
+//! У открытого файла один пишущий, и чужой работы он не затирает: замок и сверка на настоящем диске.
+use crate::{
+    model::{fixtures::FixtureId, project::Project, time::Time},
+    project_file::{
+        AtomicProjectWriter, Consent, FileTrouble, NotStored, OwnFile, WriteError, encode,
+        load_document, save_document,
+    },
+    test_support::{TempDir, fixture_project},
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const WRITER: AtomicProjectWriter = AtomicProjectWriter::new();
+
+/// Проект с таким числом меток.
+fn film(markers: u32) -> Project {
+    let mut project = fixture_project(FixtureId::MixedMedia);
+    for second in 1..=markers {
+        let at = Time::try_from_secs_f64(second.into()).unwrap();
+        project.add_marker(at).unwrap();
+    }
+    project
+}
+
+fn written(folder: &TempDir, project: &Project) -> PathBuf {
+    let path = folder.file("film.fcreator");
+    save_document(project, &path, &WRITER).unwrap();
+    path
+}
+
+fn opened(path: &Path) -> OwnFile {
+    OwnFile::read(path, None).unwrap().1
+}
+
+fn save(file: &OwnFile, project: &Project) -> Result<(), NotStored> {
+    let saved = file.save(project.into(), Consent::OwnWork, &WRITER);
+    saved.map(drop)
+}
+
+fn is_changed(refused: Result<(), NotStored>) -> bool {
+    let trouble = refused.unwrap_err().trouble();
+    trouble == Some(FileTrouble::ChangedOutside)
+}
+
+fn markers_in(path: &Path) -> usize {
+    load_document(path).unwrap().document.markers().len()
+}
+
+#[test]
+fn work_of_another_program_is_never_written_over() {
+    let folder = TempDir::new("own-file-foreign");
+    let path = written(&folder, &film(0));
+    let file = opened(&path);
+    save(&file, &film(1)).unwrap();
+    save(&file, &film(2)).unwrap();
+    assert_eq!(markers_in(&path), 2, "свои записи друг другу не помеха");
+
+    fs::write(&path, "someone's work").unwrap();
+    for _ in 0..2 {
+        assert!(is_changed(save(&file, &film(3))));
+        assert_eq!(file.trouble(), Some(FileTrouble::ChangedOutside));
+        assert_eq!(fs::read(&path).unwrap(), b"someone's work");
+    }
+    assert_eq!(
+        folder.entries(),
+        [".film.fcreator.lock", "film.fcreator"],
+        "временных файлов не осталось"
+    );
+    // Чужое убрали и вернули как было: беда прошла сама.
+    fs::write(&path, encode(&film(2)).unwrap()).unwrap();
+    assert_eq!(file.look_again(), None);
+    save(&file, &film(3)).unwrap();
+    assert_eq!(markers_in(&path), 3);
+}
+
+/// Чужая запись того же размера, и время у неё прежнее: так бывает после копирования и в облачной папке.
+#[test]
+fn a_change_of_the_same_size_and_time_is_seen() {
+    let folder = TempDir::new("own-file-same-size");
+    let path = written(&folder, &film(1));
+    let file = opened(&path);
+    let before = fs::metadata(&path).unwrap();
+    let mut foreign = fs::read(&path).unwrap();
+    let digit = foreign.iter().rposition(u8::is_ascii_digit).unwrap();
+    foreign[digit] = if foreign[digit] == b'1' { b'2' } else { b'1' };
+    fs::write(&path, &foreign).unwrap();
+    let handle = fs::File::options().write(true).open(&path).unwrap();
+    handle.set_modified(before.modified().unwrap()).unwrap();
+    let after = fs::metadata(&path).unwrap();
+    assert_eq!(
+        (after.len(), after.modified().unwrap()),
+        (before.len(), before.modified().unwrap())
+    );
+    assert!(is_changed(save(&file, &film(2))));
+    assert_eq!(fs::read(&path).unwrap(), foreign);
+}
+
+/// Файл заменили точно таким же: ничьей работы в нём нет, и спрашивать не о чем.
+#[test]
+fn the_same_content_under_a_new_file_is_not_a_change() {
+    let folder = TempDir::new("own-file-same-content");
+    let path = written(&folder, &film(1));
+    let file = opened(&path);
+    let copy = folder.file("copy");
+    fs::copy(&path, &copy).unwrap();
+    fs::rename(&copy, &path).unwrap();
+    save(&file, &film(2)).unwrap();
+    assert_eq!(markers_in(&path), 2);
+}
+
+/// Файл убрали. Затирать некого, а работа без файла осталась бы в одной памяти: его пишут заново.
+#[test]
+fn a_file_that_is_gone_is_written_again() {
+    let folder = TempDir::new("own-file-gone");
+    let path = written(&folder, &film(0));
+    let file = opened(&path);
+    fs::remove_file(&path).unwrap();
+    save(&file, &film(1)).unwrap();
+    assert_eq!(markers_in(&path), 1);
+    // Исчезла вся папка: заводить её за человека не станут, и это уже беда с диском.
+    fs::remove_dir_all(folder.path()).unwrap();
+    let lost = save(&file, &film(2)).unwrap_err();
+    assert!(matches!(lost, NotStored::File(WriteError::Write { .. })));
+    assert!(!folder.path().exists());
+}
+
+/// Человек согласился заменить ту запись, о которой ему сказали. Пока он решал, файл изменился ещё раз — это уже другая.
+#[test]
+fn consent_covers_only_the_version_it_was_given_for() {
+    let folder = TempDir::new("own-file-consent");
+    let path = written(&folder, &film(0));
+    let file = opened(&path);
+    fs::write(&path, "first").unwrap();
+    assert!(is_changed(save(&file, &film(1))));
+    file.agree_to_replace();
+    fs::write(&path, "second").unwrap();
+    assert!(is_changed(save(&file, &film(1))));
+    assert_eq!(fs::read(&path).unwrap(), b"second");
+    file.agree_to_replace();
+    save(&file, &film(1)).unwrap();
+    assert_eq!(markers_in(&path), 1);
+}
+
+#[test]
+fn the_second_writes_only_after_the_first_leaves_and_changed_nothing() {
+    for first_saves in [false, true] {
+        let folder = TempDir::new("own-file-two");
+        let path = written(&folder, &film(0));
+        let first = opened(&path);
+        let second = opened(&path);
+        assert_eq!(second.trouble(), Some(FileTrouble::OpenElsewhere));
+        assert_eq!(save(&second, &film(5)), Err(NotStored::OpenElsewhere));
+        assert_eq!(second.look_again(), Some(FileTrouble::OpenElsewhere));
+        if first_saves {
+            save(&first, &film(1)).unwrap();
+        }
+        drop(first);
+        if first_saves {
+            assert!(is_changed(save(&second, &film(5))));
+            assert_eq!(markers_in(&path), 1);
+        } else {
+            assert_eq!(second.look_again(), None);
+            save(&second, &film(5)).unwrap();
+            assert_eq!(markers_in(&path), 5);
+        }
+        drop(second);
+        assert_eq!(folder.entries(), ["film.fcreator"]);
+    }
+}
+
+/// Программа открывает заново файл, который сама и держит. Себе она не чужая.
+#[test]
+fn a_program_is_not_a_stranger_to_itself() {
+    let folder = TempDir::new("own-file-again");
+    let path = written(&folder, &film(0));
+    let former = opened(&path);
+    let (_, again) = OwnFile::read(&path, Some(&former)).unwrap();
+    former.let_go();
+    drop(former);
+    assert_eq!(again.trouble(), None);
+    assert_eq!(
+        opened(&path).trouble(),
+        Some(FileTrouble::OpenElsewhere),
+        "замок остался"
+    );
+    save(&again, &film(1)).unwrap();
+}
+
+#[test]
+fn a_free_place_is_not_taken_from_anyone() {
+    let folder = TempDir::new("own-file-free");
+    let path = folder.file("new.fcreator");
+    let file = OwnFile::at(&path);
+    let put = |consent| file.save((&film(1)).into(), consent, &WRITER);
+    fs::write(&path, "someone's work").unwrap();
+    let refused = put(Consent::FreePlace).unwrap_err();
+    assert!(matches!(
+        refused,
+        NotStored::File(WriteError::PlaceTaken { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"someone's work");
+    put(Consent::Anything).unwrap();
+    assert_eq!(markers_in(&path), 1);
+    // Занятое другим окном не отдадут и с согласия.
+    drop(file);
+    let elsewhere = opened(&path);
+    let taken = OwnFile::at(&path).save((&film(2)).into(), Consent::Anything, &WRITER);
+    assert_eq!(taken, Err(NotStored::OpenElsewhere));
+    drop(elsewhere);
+}
+
+/// Проект открыли по ссылке. Пишут в сам файл, а ссылка остаётся ссылкой; и под обоими именами это один и тот же проект.
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_leads_to_the_file_itself() {
+    let folder = TempDir::new("own-file-symlink");
+    let path = written(&folder, &film(0));
+    fs::create_dir(folder.file("desk")).unwrap();
+    let link = folder.file("desk/shortcut.fcreator");
+    std::os::unix::fs::symlink("../film.fcreator", &link).unwrap();
+    let file = opened(&link);
+    assert!(file.is_at(&path) && file.is_at(&link));
+    assert_eq!(
+        opened(&path).trouble(),
+        Some(FileTrouble::OpenElsewhere),
+        "по имени самого файла он тоже занят"
+    );
+    save(&file, &film(1)).unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!((markers_in(&path), markers_in(&link)), (1, 1));
+}
+
+/// Жёсткие ссылки — два имени одного содержимого, и главного среди них нет. Первая же запись их разводит, как и у любой программы,
+/// которая заменяет файл целиком. Дальше у каждого имени своя работа, и ни одна не пропадает.
+#[cfg(unix)]
+#[test]
+fn hard_links_part_and_nobody_loses_work() {
+    let folder = TempDir::new("own-file-hard-link");
+    let path = written(&folder, &film(0));
+    let twin = folder.file("twin.fcreator");
+    fs::hard_link(&path, &twin).unwrap();
+    let (first, second) = (opened(&path), opened(&twin));
+    save(&first, &film(1)).unwrap();
+    assert_eq!((markers_in(&path), markers_in(&twin)), (1, 0));
+    save(&second, &film(2)).unwrap();
+    save(&first, &film(3)).unwrap();
+    assert_eq!((markers_in(&path), markers_in(&twin)), (3, 2));
+}
+
+/// В папке только для чтения замка не поставить. Проект открывается, отказ в записи честный, а когда писать разрешили, пишет он как
+/// обычно и чужого не трогает.
+#[cfg(unix)]
+#[test]
+fn a_read_only_folder_opens_and_is_guarded_by_the_print() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = TempDir::new("own-file-read-only");
+    let path = written(&folder, &film(0));
+    let allow = |mode| fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode));
+    allow(0o500).unwrap();
+    let file = opened(&path);
+    assert_eq!(file.trouble(), None);
+    let refused = save(&file, &film(1)).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            NotStored::File(WriteError::Write {
+                kind: std::io::ErrorKind::PermissionDenied,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(markers_in(&path), 0);
+    allow(0o700).unwrap();
+    fs::write(&path, "someone's work").unwrap();
+    assert!(is_changed(save(&file, &film(1))));
+    assert_eq!(fs::read(&path).unwrap(), b"someone's work");
+}

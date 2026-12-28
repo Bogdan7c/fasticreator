@@ -17,7 +17,7 @@ pub struct Version {
     pub minor: u16,
 }
 
-pub const VERSION: Version = Version { major: 0, minor: 2 };
+pub const VERSION: Version = Version { major: 0, minor: 3 };
 
 impl Version {
     /// Поймут ли друг друга две стороны. До первой заморозки язык меняется и в младшем числе.
@@ -170,6 +170,9 @@ pub struct Situation {
     /// Событие, после которого подписка ничего не упустит.
     pub event: EventNumber,
     pub file: FileState,
+    /// Почему в файл сейчас не записать: имя из общего словаря, как в событии `file_trouble`. `None` — ничто не мешает.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_trouble: Option<String>,
     /// Есть ли этому клиенту что отменить и что повторить.
     pub can_undo: bool,
     pub can_redo: bool,

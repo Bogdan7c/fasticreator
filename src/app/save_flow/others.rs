@@ -49,6 +49,7 @@ impl SaveFlow {
     pub(super) fn opened(&self, file: ProjectFile, may_lose: MayLose) -> SaveEvent {
         SaveEvent::ProjectOpened {
             path: file.path,
+            place: file.place,
             document: Box::new(file.document),
             identity: file.identity,
             view: file.view,
@@ -63,7 +64,8 @@ impl SaveFlow {
     pub fn is_settled(&mut self, controller: &WindowController, unresolved: Vec<MediaId>) {
         self.location = controller.home().path();
         self.chosen = None;
-        self.write_reason = None;
+        self.late = None;
+        self.stuck = None;
         self.unresolved = unresolved;
     }
 }

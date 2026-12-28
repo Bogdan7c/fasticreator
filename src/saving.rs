@@ -4,11 +4,12 @@
 use crate::{
     model::identity::ProjectIdentity,
     model::{ids::MediaId, project::Project, window_view::WindowView},
-    project_file::{LoadError, WriteError},
+    project_file::{LoadError, OwnFile, WriteError},
 };
 use kernel::MayLose;
 use std::{
     path::PathBuf,
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -28,6 +29,19 @@ pub enum PendingIntent {
     OpenProject,
     // Закрыть окно приложения.
     CloseWindow,
+}
+
+/// Что делать с проектом, которого в его файл не записать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChoice {
+    /// Записать под другим именем.
+    SaveAs,
+    /// Записать поверх чужой записи — той, о которой сказали.
+    Replace,
+    /// Взять то, что лежит в файле, а своё оставить.
+    OpenTheirs,
+    /// Решить потом.
+    Later,
 }
 
 // Ответ пользователя на вопрос о несохранённых изменениях.
@@ -81,6 +95,8 @@ pub enum SaveEvent {
         view: WindowView,
         // Путь файла проекта.
         path: PathBuf,
+        /// Сам файл и замок на нём.
+        place: Arc<OwnFile>,
         // Прочитанный документ: он уже проверен целиком.
         document: Box<Project>,
         // Время последней записи файла, если оно известно.

@@ -310,6 +310,36 @@ fn a_failed_or_foreign_save_saves_nothing() {
     assert_eq!(ann.situation().file, FileState::Unsaved);
 }
 
+/// Почему в файл не записать, клиент узнаёт событием, один раз на беду, а пришедший позже — из обстановки. К другому проекту
+/// прежняя беда не относится.
+#[test]
+fn a_trouble_with_the_file_is_told_once() {
+    let (desk, ann, _) = one();
+    ann.listen(&[Topic::Document]);
+    let told = |ann: &Client| -> Vec<Option<String>> {
+        let news = ann.news().into_iter();
+        news.filter_map(|body| match body {
+            EventBody::FileTrouble { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .collect()
+    };
+    let trouble = Some(reasons::FILE_CHANGED_OUTSIDE.to_owned());
+    for _ in 0..2 {
+        desk.host
+            .tell_file_trouble(Some(reasons::FILE_CHANGED_OUTSIDE));
+    }
+    assert_eq!(told(&ann), std::slice::from_ref(&trouble));
+    assert_eq!(ann.situation().file_trouble, trouble);
+    desk.host.tell_file_trouble(None);
+    assert_eq!(told(&ann), [None]);
+    assert_eq!(ann.situation().file_trouble, None);
+    desk.host
+        .tell_file_trouble(Some(reasons::FILE_OPEN_ELSEWHERE));
+    desk.host.open(opened(film())).unwrap();
+    assert_eq!(ann.situation().file_trouble, None);
+}
+
 /// Автосохранение случается посреди чужого жеста и пишет без него.
 #[test]
 fn an_autosave_does_not_take_what_is_in_hand() {

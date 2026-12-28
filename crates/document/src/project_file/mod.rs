@@ -37,7 +37,11 @@ mod masks;
 pub(crate) mod motions;
 mod numbers;
 mod outside;
+/// Открытый файл: замок на нём и то, что мы в нём оставили.
+mod own_file;
 mod particles;
+/// Отпечаток файла.
+mod print;
 // Подмодуль разбора файла в документ.
 mod read;
 // Подмодуль схемы файла: имена полей и версия формата.
@@ -60,14 +64,16 @@ mod view;
 mod write;
 
 // Отдаём наружу исполнителя записи и сохранение документа.
-pub use atomic::{AtomicProjectWriter, ProjectWriter, save_document};
+pub use atomic::{AtomicProjectWriter, Over, ProjectWriter, SavedFile, save_document, save_over};
 pub use counter::{CounterError, raise_counter};
 /// Язык правок сверяет с файлом эффекты, которых программа не знает.
 pub use effects::as_opened;
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
+pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, real_place};
+pub use print::FilePrint;
 // Отдаём наружу чтение проекта с диска.
-pub use read::{load_document, unresolved_sources};
+pub use read::{LoadedProject, load_document, unresolved_sources};
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
 // Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.

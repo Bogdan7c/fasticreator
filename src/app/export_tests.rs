@@ -1,7 +1,7 @@
 //! Экспорт от кнопки в шапке до сообщения о готовом файле. Кодирует управляемый исполнитель.
 use super::acceptance_tests::{Interaction, labels};
 use super::*;
-use super::{file_dialogs::FilePurpose, picker::FilePicker, save_flow::SaveFlow};
+use super::{file_dialogs::FilePurpose, picker::FilePicker};
 use crate::config::AppConfig;
 use crate::export::{ExportPhase, RunEvent};
 use crate::project_file::AtomicProjectWriter;
@@ -141,8 +141,9 @@ fn a_name_that_was_free_in_the_dialog_is_no_consent() {
     for was_there in [false, true] {
         let mut stage = Stage::new();
         let picker = Box::new(VideoPicker(stage.file()));
-        let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), picker);
-        stage.app.attach_save_flow(flow);
+        stage
+            .app
+            .attach_save_flow(Box::new(AtomicProjectWriter::new()), picker);
         if was_there {
             std::fs::write(stage.file(), "прежний ролик").unwrap();
         }

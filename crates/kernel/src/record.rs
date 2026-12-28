@@ -1,6 +1,6 @@
 //! Что ядро пишет в общий журнал. Номер операции в журнале считается из клиента и ключа, поэтому любой слой
 //! получит тот же номер сам.
-use crate::{events::Cause, leases::LeaseEnd};
+use crate::{events::Cause, leases::LeaseEnd, reasons};
 use protocol::{
     ClientId, EventNumber, Gap, Job, JobState, OperationId, QuestionId, Refusal, ResourceId,
     Revision,
@@ -42,6 +42,8 @@ static CRASHED: Label = Label::new(Subsystem::Commands, Level::Events, "commands
 static DAMAGED: Label = Label::new(Subsystem::Commands, Level::Events, "session.damaged");
 static OPENED: Label = Label::new(Subsystem::Files, Level::Events, "project.opened");
 static SAVED: Label = Label::new(Subsystem::Files, Level::Events, "project.saved");
+static FILE_TROUBLE: Label =
+    Label::new(Subsystem::Files, Level::Events, "project.file_trouble").with_values(&["why"]);
 static JOB: Label =
     Label::new(Subsystem::Jobs, Level::Telemetry, "jobs.changed").with_values(&["state", "event"]);
 static JOB_OVER: Label = Label::new(Subsystem::Jobs, Level::Events, "jobs.over")
@@ -188,6 +190,17 @@ pub(crate) fn saved(revision: Revision, cause: &Cause) {
         .about(trace::RevisionId::new(revision.0))
         .caused_by(origin(cause.client, cause.operation.as_ref()))
         .send();
+}
+
+pub(crate) fn file_trouble(reason: Option<&str>) {
+    // Старые номера не переставляют: по ним читают прежние записи.
+    let why = match reason {
+        None => 0,
+        Some(reasons::FILE_CHANGED_OUTSIDE) => 1,
+        Some(reasons::FILE_OPEN_ELSEWHERE) => 2,
+        Some(_) => 3,
+    };
+    trace::event(&FILE_TROUBLE).value(Value::code(why)).send();
 }
 
 pub(crate) fn job_changed(job: &Job, event: EventNumber) {

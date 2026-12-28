@@ -216,6 +216,7 @@ impl Inside {
             revision: self.revision(),
             event: snapshot.event,
             file: self.file_state(),
+            file_trouble: self.file_trouble.map(str::to_owned),
             can_undo: self.editor.can_step(author, Direction::Back),
             can_redo: self.editor.can_step(author, Direction::Forward),
             gesture: hand,

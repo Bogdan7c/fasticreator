@@ -51,19 +51,4 @@ impl SaveFlow {
             self.run_intent(intent, controller, events);
         }
     }
-
-    /// Счёт в файле или остаётся прежним — человека это не держит.
-    pub(super) fn continue_after_counter(
-        &mut self,
-        controller: &mut WindowController,
-        events: &mut Vec<SaveEvent>,
-    ) {
-        // Пока счёт дописывался, человек мог сохранить и сам: дальше пойдут после его записи.
-        if controller.save_in_progress() {
-            return;
-        }
-        if let Some(waiting) = self.after_write.take() {
-            self.request(waiting.intent, controller, events);
-        }
-    }
 }

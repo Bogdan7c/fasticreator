@@ -170,8 +170,13 @@ impl ExportRun for HelperRun {
     }
 
     fn cancel(&mut self) {
+        self.cancel_within(self.cancel_patience);
+    }
+
+    fn cancel_within(&mut self, patience: Duration) {
         self.link.cancel();
-        self.kill_at = Some(Instant::now() + self.cancel_patience);
+        let at = Instant::now() + patience;
+        self.kill_at = Some(self.kill_at.map_or(at, |planned| planned.min(at)));
     }
 }
 

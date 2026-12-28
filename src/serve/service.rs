@@ -1,50 +1,43 @@
 //! Сама служба: сессия с проектом, дверь и забота о том, чтобы работа не пропала.
-use super::{
-    args::Launcher,
-    stop::{Ending, Stop},
-};
+use super::args::Launcher;
 use crate::{
+    ending::{
+        Aside, AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LOOKS_EVERY, LastSave, Stop, WhyAside,
+    },
     engine::{
         format_trials::FormatTrials,
         ports::{OwnCard, exports::Finished},
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
-    personal_home::Home,
-    project_file::{AtomicProjectWriter, FILE_EXTENSION, ProjectRecord, save_document},
+    project_file::{AtomicProjectWriter, FileTrouble},
     refusal_words::{load_error_text, write_error_text},
     saving::Autosaving,
     session::{
         ClientSettings, EnginePorts, Keeper,
         door::{DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
-            Destination, NotWritten, ProjectActions, ProjectFile, ProjectHome, ReplacesItself,
-            autosave, has_nothing_to_lose, write,
+            Ended, NotWritten, ProjectActions, ProjectHome, ReplacesItself, Scribe, StoreError,
+            Told,
         },
     },
     workspace::WorkspaceSettings,
 };
 use anyhow::Context as _;
-use kernel::{Cause, Host, Opened};
+use kernel::{Host, Opened};
 use protocol::{ConnectorId, FileState};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 /// Кем ядро знает программу, которая нас запустила.
 const LAUNCHER: &str = "launcher";
 
-/// Где лежит работа, для которой так и не назвали файла.
-const UNSAVED_FOLDER: &str = "Unsaved projects";
-
-/// Сколько ждать начатого чужими программами, прежде чем беречь работу в стороне. Не настройка: просьбы исполняются мгновения,
-/// а дольше системная служба ждать не станет и убьёт нас.
+/// Сколько ждать начатого чужими программами. Не настройка: просьбы исполняются мгновения. Подтверждённое к этому времени уже
+/// сбережено, и если система ждать не станет, пропадёт только то, на что ещё никто не получил квитанции.
 const STARTED_WORK_TAKES: Duration = Duration::from_secs(20);
-
-/// Как часто смотреть, закончилось ли начатое.
-const LOOKS_EVERY: Duration = Duration::from_millis(5);
 
 /// Как часто смотреть, дописалось ли видео. Не настройка: заканчивать службе некуда спешить, а человек этого не видит.
 const EXPORT_LOOKS_EVERY: Duration = Duration::from_millis(100);
@@ -61,8 +54,9 @@ pub(super) struct Service {
     pub(super) silence: Duration,
     /// Сколько ждать помощника, которому велели остановиться.
     pub(super) helper_leaves_within: Duration,
-    /// Куда класть работу, которой нет места в файле. `None` — личной папки у пользователя нет.
-    pub(super) aside: Option<PathBuf>,
+    pub(super) last_save: LastSave,
+    /// Сколько ждать диска в последний раз.
+    pub(super) disk_answers_within: Duration,
     /// Без него не вышли бы сроки у жестов, вопросов и ушедших клиентов.
     _keeper: Keeper,
 }
@@ -90,7 +84,7 @@ impl Service {
         // рассчитывать.
         let opened = match project {
             Some(path) => {
-                let file = ProjectFile::read(path.clone());
+                let file = home.read(path.clone());
                 let file = file.map_err(|error| anyhow::anyhow!(load_error_text(&error)));
                 let file = file.with_context(|| format!("{} cannot be opened", path.display()))?;
                 let (opened, at) = file.split();
@@ -107,6 +101,15 @@ impl Service {
         let host = crate::session::start(opened, &settings.clients, history, actions, &engine)?;
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
+        home.tell_trouble(&host);
+        if home.trouble() == Some(FileTrouble::OpenElsewhere) {
+            eprintln!(
+                "The project is already open in another window, so nothing is written to its file \
+                 while that window has it"
+            );
+        }
+        let mut last_save = LastSave::new(host.clone(), home.clone(), AtTheEnd::SaveTheFile);
+        last_save.keep_copies_in(Aside::usual());
         Ok(Self {
             _keeper: Keeper::of_dues(host.clone())?,
             desk: DoorDesk::closed(&host, folder, OwnerIs::Away),
@@ -116,7 +119,8 @@ impl Service {
             patience: STARTED_WORK_TAKES,
             silence: settings.clients.silent_export(),
             helper_leaves_within: HELPER_LEAVES_WITHIN,
-            aside: Home::Own.folder().map(|own| own.join(UNSAVED_FOLDER)),
+            last_save,
+            disk_answers_within: DISK_ANSWERS_WITHIN,
         })
     }
 
@@ -164,28 +168,27 @@ impl Service {
 
     /// Служит, пока не попросят закончить, и сохраняет проект.
     pub fn serve_until(mut self, stop: &Stop, autosaving: Autosaving) -> anyhow::Result<()> {
-        let ending = loop {
-            if let Some(ending) = stop.within(autosaving.every) {
-                break ending;
-            }
-            if autosaving.is_on
-                && let Err(why) = autosave(&self.host, &self.home)
-            {
-                eprintln!("The project was not saved: {}", words(&why));
-            }
-        };
+        let writer = Box::new(AtomicProjectWriter::new());
+        let scribe = Scribe::start(self.host.clone(), self.home.clone(), writer, tell)?;
+        scribe.save_itself(autosaving);
+        let ending = stop.wait();
         // Кадров и звука ждать уже незачем, а дальше уходят гости: на правку, которая выйдет после этого, квитанции никто не
         // получит.
         self.engine.pause();
         self.desk.shut();
+        // Сначала то, что подтверждено уже сейчас: сколько система будет ждать, неизвестно. О неудаче скажет последняя запись.
+        drop(self.save(stop));
         self.wait_for_started_work(stop);
-        let saved = self.save_for_the_last_time();
+        let saved = self.save(stop);
         if ending == Ending::LeftAlone {
             self.finish_exports(stop);
         }
         self.engine.close();
         self.wait_for_helper(stop);
-        saved?;
+        // Файл отпускают последним: до этого мига его могли ещё дописывать.
+        self.home.let_go();
+        scribe.leave();
+        self.explain(saved?)?;
         match ending {
             Ending::Asked | Ending::LeftAlone => Ok(()),
             Ending::Deaf(why) => {
@@ -197,14 +200,38 @@ impl Service {
         }
     }
 
+    fn save(&mut self, stop: &Stop) -> anyhow::Result<Kept> {
+        let is_hurried = || stop.is_asked_again();
+        let kept = self.last_save.keep(self.disk_answers_within, &is_hurried);
+        kept.context("the project is lost")
+    }
+
+    /// Говорит, где теперь лежит работа. Копия вместо своего файла — ошибка, если файл у проекта есть.
+    fn explain(&self, kept: Kept) -> anyhow::Result<()> {
+        let Kept::Aside { copy, why } = kept else {
+            return Ok(());
+        };
+        let copy = copy.display();
+        let Some(own) = self.home.path() else {
+            eprintln!("The project is kept in {copy}");
+            return Ok(());
+        };
+        let why = match &why {
+            WhyAside::NotWritten(why) => words(why),
+            why => why.to_string(),
+        };
+        anyhow::bail!(
+            "{} does not have the last changes: {why}. The whole project is kept in {copy}",
+            own.display(),
+        )
+    }
+
     /// Ждёт, пока доделают правки и записи, начатые до закрытия двери. Попросили закончить второй раз — ждать перестают.
     fn wait_for_started_work(&self, stop: &Stop) {
         let until = Instant::now() + self.patience;
         let is_busy = || !self.desk.is_empty() || self.host.file_state() == FileState::Saving;
-        while is_busy() && Instant::now() < until {
-            if stop.within(LOOKS_EVERY).is_some() {
-                return;
-            }
+        while is_busy() && Instant::now() < until && !stop.is_asked_again() {
+            std::thread::sleep(LOOKS_EVERY);
         }
     }
 
@@ -213,10 +240,8 @@ impl Service {
     /// по себе зависший не кончится никогда.
     fn finish_exports(&self, stop: &Stop) {
         let (mut heard, mut since) = (self.engine.exports_heard(), Instant::now());
-        while self.engine.has_exports() {
-            if stop.within(EXPORT_LOOKS_EVERY).is_some() {
-                return;
-            }
+        while self.engine.has_exports() && !stop.is_asked_again() {
+            std::thread::sleep(EXPORT_LOOKS_EVERY);
             let now_heard = self.engine.exports_heard();
             if now_heard != heard {
                 (heard, since) = (now_heard, Instant::now());
@@ -233,63 +258,24 @@ impl Service {
     /// Помощнику велели остановиться: ждёт, пока он уберёт недописанное. Кто не слышит, того за это время добивают.
     fn wait_for_helper(&self, stop: &Stop) {
         let until = Instant::now() + self.helper_leaves_within;
-        while self.engine.is_export_running() && Instant::now() < until {
-            if stop.within(LOOKS_EVERY).is_some() {
-                return;
-            }
+        while self.engine.is_export_running() && Instant::now() < until && !stop.is_asked_again() {
+            std::thread::sleep(LOOKS_EVERY);
         }
     }
+}
 
-    fn save_for_the_last_time(&self) -> anyhow::Result<()> {
-        if has_nothing_to_lose(self.host.file_state()) {
-            // Работа человека в файле; остаться мог один счёт номеров.
-            if let Err(why) = autosave(&self.host, &self.home) {
-                eprintln!("The counter of numbers was not saved: {}", words(&why));
-            }
-            return Ok(());
-        }
-        let done = write(
-            &self.host,
-            &self.home,
-            Destination::OwnFile,
-            Cause::kernel(),
-        );
-        let why = match done {
-            // Файла так и не назвали: работа ляжет в личную папку, и это не ошибка.
-            Err(NotWritten::NoFile) => {
-                let kept = self.save_aside()?;
-                eprintln!("The project is kept in {}", kept.display());
-                return Ok(());
-            }
-            Ok(()) if has_nothing_to_lose(self.host.file_state()) => return Ok(()),
-            Ok(()) => "it was changed while it was being saved".to_owned(),
-            Err(why) => words(&why),
-        };
-        let own = self.home.path().unwrap_or_default();
-        let kept = self.save_aside().context("the project is lost")?;
-        anyhow::bail!(
-            "{} does not have the last changes: {why}. The whole project is kept in {}",
-            own.display(),
-            kept.display()
-        )
-    }
-
-    /// Кладёт копию в личную папку. Ни идущей записи, ни её исполнителя она не касается: занятый или зависший диск проекта ей
-    /// не помеха.
-    fn save_aside(&self) -> anyhow::Result<PathBuf> {
-        let folder = self.aside.as_deref();
-        let folder = folder.context("there is no personal folder")?;
-        std::fs::create_dir_all(folder)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let name = format!("{now}-{}.{FILE_EXTENSION}", std::process::id());
-        let path = folder.join(name);
-        let document = self.host.confirmed();
-        // Личности у копии нет: она появится, когда копию откроют, и с прежним проектом её не спутают.
-        let record = ProjectRecord::of_project(&document, None);
-        let saved = save_document(record, &path, &AtomicProjectWriter::new());
-        saved.map_err(|error| anyhow::anyhow!(write_error_text(&error)))?;
-        Ok(path)
-    }
+/// Рассказывает о неудавшемся автосохранении тому, кто читает терминал. Удачное молчит.
+fn tell(told: Told) {
+    let why = match told {
+        Told::Ended(Ended {
+            stored: Err(StoreError::NotStored(why)),
+            is_counter: false,
+            ..
+        }) => StoreError::NotStored(why).into(),
+        Told::Stuck(trouble) => NotWritten::NotOurs(trouble),
+        Told::Ended(_) => return,
+    };
+    eprintln!("The project was not saved: {}", words(&why));
 }
 
 /// Видеокарта службы: улучшать кадры, считать звук и писать недостающее просят те же настройки, что у окна.

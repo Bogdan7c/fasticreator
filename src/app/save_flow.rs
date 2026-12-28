@@ -5,8 +5,7 @@
 //!
 //! Правила, которые держит этот модуль:
 //! - путь проекта знает только он; панели о файлах ничего не решают;
-//! - запись идёт в фоне, а её результат применяется по метке записи, поэтому запоздалый ответ
-//!   не отмечает сохранённым более свежий документ;
+//! - запись идёт в потоке писаря ([`Scribe`]): он же считает срок автосохранения, и кадров окна для этого не нужно;
 //! - документ заменяется целиком: сначала файл читается и проверяется, и только потом
 //!   приложение получает новый документ;
 //! - New, Open и закрытие окна при несохранённых правках сначала спрашивают пользователя.
@@ -17,15 +16,18 @@ mod numbers;
 mod others;
 /// Когда о несохранённом спрашивают, а когда его просто записывают.
 mod parting;
+/// Что делать, когда в свой файл не записать.
+mod stuck;
 
 use numbers::Purpose;
 pub(super) use parting::Replacement;
-use parting::{Leftover, Waiting};
+use parting::Waiting;
+use stuck::Stuck;
+pub(super) use stuck::Urgency;
 
 // Импортируем путь файла проекта.
 use std::path::{Path, PathBuf};
-// Импортируем длительность интервала автоматического сохранения.
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, channel};
 
 // Импортируем владельца документа и состояние сохранности.
 use super::window_controller::WindowController;
@@ -37,66 +39,44 @@ use crate::model::project::Project;
 // Импортируем настройки проекта для нового документа.
 use crate::model::settings::ProjectSettings;
 // Импортируем чтение файла и причину отказа чтения.
-use crate::project_file::ProjectWriter;
+use crate::project_file::{NotStored, ProjectWriter};
 // События этого потока и просьбы, которые он откладывает: их объясняет интерфейс.
 use crate::saving::{Autosaving, PendingIntent, SaveEvent, SaveReason, UnsavedChoice};
-use crate::session::project::{Destination, ProjectFile, StoreError};
+use crate::session::project::{
+    ChosenFile, Destination, Ended, NotBegun, ProjectHome, Scribe, StoreError, Told,
+};
+use kernel::Host;
 
 // Импортируем выбор файла проекта.
 use super::file_dialogs::{FileAnswer, FileDialogs, FilePurpose};
 use super::picker::{FilePicker, suggested_file_name};
-// Импортируем фоновую запись и её отказы.
-use super::save_worker::{NotTaken, SaveWorker, WriteOutcome};
-
-// Автоматическое сохранение: включено ли оно и когда срабатывало последний раз.
-#[derive(Debug, Clone, Copy)]
-struct Autosave {
-    wanted: Autosaving,
-    // Время последнего срабатывания в секундах часов интерфейса.
-    last_run: Option<f64>,
-}
-
-// Реализация автоматического сохранения.
-impl Autosave {
-    // Пора ли сохранять документ.
-    fn due(&self, now: f64) -> bool {
-        // Выключенное сохранение не срабатывает никогда.
-        if !self.wanted.is_on {
-            return false;
-        }
-        // Первое срабатывание отсчитывается от момента включения.
-        match self.last_run {
-            // Ждём полный интервал после прошлой записи.
-            Some(last) => now - last >= self.wanted.every.as_secs_f64(),
-            // Счётчик ещё не начинался: сохраняем сразу.
-            None => true,
-        }
-    }
-}
 
 // Поток работы с файлом проекта: путь, запись, чтение и вопросы пользователю.
 pub struct SaveFlow {
     // Путь файла проекта, если он уже известен: каким окно видело его в последний раз. Хозяин места — `ProjectHome`, там его
     // меняют и чужие программы.
     location: Option<PathBuf>,
-    /// Файл, который человек выбрал ещё не записанному проекту. Первая запись могла и не удаться: повтор пойдёт сюда же.
-    chosen: Option<PathBuf>,
-    // Фоновая запись файла.
-    worker: SaveWorker,
+    /// Место, которое человек выбрал ещё не записанному проекту, каким окно видело его в последний раз. Хозяин у него тот же.
+    chosen: Option<ChosenFile>,
+    /// Место выбрали, пока шла другая запись: эта начнётся сразу после неё.
+    late: Option<ChosenFile>,
+    home: ProjectHome,
+    /// Пишет файл и считает срок автосохранения.
+    scribe: Scribe,
+    /// Что писарь рассказал с прошлого кадра.
+    told: Receiver<Told>,
     /// Системные диалоги: ответ приходит в одном из следующих кадров.
     dialogs: FileDialogs,
     /// Файлы, выбранные не для проекта: их ждёт приложение.
     picked: Option<FileAnswer>,
-    // Автоматическое сохранение.
-    autosave: Autosave,
     // Вопрос о несохранённых правках, ожидающий ответа пользователя.
     question: Option<PendingIntent>,
+    /// Вопрос о файле, в который не записать.
+    stuck: Option<Stuck>,
     // Действие, которое ждёт окончания записи.
     after_write: Option<Waiting>,
     /// Проект, который откроют, когда несохранённое будет в безопасности. `None` — файл спросят у человека.
     to_open: Option<PathBuf>,
-    // Причина идущей записи: подтверждение словами зависит от неё.
-    write_reason: Option<SaveReason>,
     // Разрешение закрыть окно: его забирает приложение.
     close_approved: bool,
     /// Версия, с которой человек согласился расстаться.
@@ -107,46 +87,40 @@ pub struct SaveFlow {
 
 // Реализация потока работы с файлом проекта.
 impl SaveFlow {
-    // Собираем поток: исполнитель записи и выбор файла приходят снаружи.
-    pub fn new(writer: Box<dyn ProjectWriter>, picker: Box<dyn FilePicker>) -> Self {
-        // Собираем поток без пути и без вопросов: файла ещё нет.
-        Self {
-            // Файла проекта ещё нет.
+    /// `writer` пишет файл, `picker` спрашивает его у человека.
+    pub fn new(
+        host: &Host,
+        home: &ProjectHome,
+        writer: Box<dyn ProjectWriter>,
+        picker: Box<dyn FilePicker>,
+    ) -> std::io::Result<Self> {
+        let (tell, told) = channel();
+        // Окно закрылось — рассказывать некому.
+        let tell = move |news| drop(tell.send(news));
+        Ok(Self {
             location: None,
             chosen: None,
-            // Фоновая запись запускается сразу: поток живёт вместе с приложением.
-            worker: SaveWorker::start(writer),
+            late: None,
+            home: home.clone(),
+            scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
+            told,
             dialogs: FileDialogs::new(picker),
             picked: None,
-            // Автосохранение выключено по умолчанию.
-            autosave: Autosave {
-                // Включает его человек, а срок приходит из настроек вместе с этим выбором.
-                wanted: Autosaving {
-                    is_on: false,
-                    every: Duration::MAX,
-                },
-                // Счётчик интервала ещё не начат.
-                last_run: None,
-            },
-            // Вопросов к пользователю нет.
             question: None,
-            // Отложенных действий нет.
+            stuck: None,
             after_write: None,
             to_open: None,
-            // Записи сейчас нет.
-            write_reason: None,
-            // Закрывать окно пока нельзя.
             close_approved: false,
             parted_at: None,
-            // Открытого проекта нет: недоступных источников тоже.
             unresolved: Vec::new(),
-        }
+        })
     }
 
     // Отдаём путь файла проекта, если он известен.
     pub fn location(&self) -> Option<&Path> {
         // Путь нужен подсказке и подписи сохранения.
-        self.location.as_deref().or(self.chosen.as_deref())
+        let chosen = self.chosen.as_ref().map(ChosenFile::path);
+        self.location.as_deref().or(chosen)
     }
 
     // Отдаём источники открытого проекта, файлы которых недоступны.
@@ -202,45 +176,28 @@ impl SaveFlow {
     // Включено ли автоматическое сохранение.
     pub fn autosave_enabled(&self) -> bool {
         // Пункт меню показывает текущее состояние.
-        self.autosave.wanted.is_on
+        self.home.autosaving().is_on
     }
 
     /// Выбор человека: сохранять ли самому и как часто.
-    pub fn set_autosaving(&mut self, wanted: Autosaving, now: f64) {
-        // После включения ждём полный срок: сохранять сразу после щелчка не нужно.
-        if wanted.is_on && !self.autosave.wanted.is_on {
-            self.autosave.last_run = Some(now);
-        }
-        self.autosave.wanted = wanted;
+    pub fn save_itself(&self, wanted: Autosaving) {
+        self.scribe.save_itself(wanted);
     }
 
-    /// Начальный выбор приходит из настроек рабочего пространства.
-    pub fn with_autosaving(mut self, wanted: Autosaving) -> Self {
-        self.autosave.wanted = wanted;
-        self
+    /// Срок автосохранения вышел: ждать настоящего проверкам некогда.
+    #[cfg(test)]
+    pub fn time_is_up(&self) {
+        self.scribe.time_is_up();
     }
 
-    /// Через сколько автосохранению понадобится кадр. Окно без ввода не рисуется, и без этой
-    /// просьбы правки человека, отошедшего от компьютера, остались бы только в памяти.
-    pub fn autosave_wakes_in(&self, now: f64, controller: &WindowController) -> Option<Duration> {
-        if !self.autosave.wanted.is_on || !self.autosave_has_work(controller) {
-            return None;
-        }
-        let passed = self.autosave.last_run.map_or(f64::MAX, |last| now - last);
-        let left = (self.autosave.wanted.every.as_secs_f64() - passed).max(0.0);
-        Some(Duration::from_secs_f64(left))
+    /// Пишут ли сейчас что-нибудь и рассказано ли, чем это кончилось.
+    pub fn is_writing(&self) -> bool {
+        self.scribe.is_busy()
     }
 
-    /// Есть ли что записать и можно ли писать прямо сейчас. Неудачную запись автосохранение
-    /// повторяет, иначе работа так и осталась бы в памяти.
-    fn autosave_has_work(&self, controller: &WindowController) -> bool {
-        let changed = matches!(
-            controller.save_state(),
-            SaveState::Dirty | SaveState::SaveFailed
-        ) || controller.has_unkept_view()
-            || controller.has_unkept_numbers() && !controller.is_counting();
-        // Открытый диалог файла занят человеком: фоновая запись заняла бы его место.
-        changed && self.has_file() && !self.dialogs.is_open() && !controller.save_in_progress()
+    /// Нужен ли окну следующий кадр: просьба ждёт конца записи.
+    pub fn is_waiting(&self) -> bool {
+        self.after_write.is_some() || self.late.is_some() || self.is_writing()
     }
 
     /// Есть ли куда сохранять самому: у нового проекта файла ещё нет.
@@ -397,120 +354,63 @@ impl SaveFlow {
         }
     }
 
-    // Автоматическое сохранение: если оно включено, документ действительно записывается.
-    pub fn tick_autosave(
-        &mut self,
-        // Время кадра в секундах: по нему отсчитывается интервал.
-        now: f64,
-        // Владелец документа.
-        controller: &mut WindowController,
-        // События для интерфейса.
-        events: &mut Vec<SaveEvent>,
-    ) {
-        if !self.autosave_has_work(controller) {
-            return;
+    /// Разбирает, что случилось с файлом с прошлого кадра.
+    pub fn pump(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
+        // Спрашивают раньше, чем читают: у свободного писаря рассказано уже всё.
+        let is_writing = self.is_writing();
+        while let Ok(told) = self.told.try_recv() {
+            controller.look();
+            self.chosen = self.home.chosen();
+            match told {
+                Told::Ended(ended) => self.follow_ended(ended, controller, events),
+                Told::Stuck(trouble) => self.is_stuck(trouble, SaveReason::Autosave),
+            }
         }
-        // Интервал ещё не истёк.
-        if !self.autosave.due(now) {
-            return;
-        }
-        // Отмечаем срабатывание и пишем документ.
-        self.autosave.last_run = Some(now);
-        // Запись помечается автоматической: подтверждение словами ей не нужно.
-        self.start_write(controller, events, Purpose::Autosave);
-    }
-
-    // Забираем ответы фоновой записи.
-    pub fn pump(
-        &mut self,
-        // Владелец документа.
-        controller: &mut WindowController,
-        // События для интерфейса.
-        events: &mut Vec<SaveEvent>,
-    ) {
-        self.follow_home(controller, events);
-        // Ответов немного: забираем все, что успели прийти.
-        while let Some(outcome) = self.worker.poll() {
-            // Применяем ответ к владельцу документа.
-            self.apply_outcome(outcome, controller, events);
+        if !is_writing {
+            self.follow_home(controller, events);
+            self.write_late(controller, events);
+            self.follow_waiting(controller, events);
         }
         self.drop_settled_question(controller, events);
+        self.follow_stuck(controller, events);
         self.follow_dialog(controller, events);
     }
 
-    // Применяем ответ фоновой записи.
-    fn apply_outcome(
+    /// Запись кончилась, и ядро об этом уже знает.
+    fn follow_ended(
         &mut self,
-        // Ответ исполнителя записи.
-        outcome: WriteOutcome,
-        // Владелец документа.
-        controller: &mut WindowController,
-        // События для интерфейса.
+        ended: Ended,
+        controller: &WindowController,
         events: &mut Vec<SaveEvent>,
     ) {
-        let WriteOutcome { saving, stored } = outcome;
-        // Владелец документа принимает результат только своей записи.
-        if !controller.finish_save(&saving, &stored) {
-            // Ответ устарел: документ уже принадлежит другому проекту.
-            return;
-        }
-        let path = saving.path().to_owned();
-        match stored {
-            Ok(_) if saving.is_counter() => self.continue_after_counter(controller, events),
-            Ok(_) => {
-                // Причина записи относится к ответу именно этой записи.
-                let reason = self.write_reason.take().unwrap_or(SaveReason::User);
-                // Путь проекта теперь известен.
+        let Ended {
+            path,
+            reason,
+            is_counter,
+            stored,
+        } = ended;
+        let why = match stored {
+            // О счёте номеров человек не просил и не слышит. А проект за это время могли сменить: его файл — уже не наш.
+            Ok(()) if is_counter || controller.home().path().as_ref() != Some(&path) => return,
+            Ok(()) => {
                 self.location = Some(path.clone());
-                self.chosen = None;
-                // Сообщаем интерфейсу об успешной записи.
                 events.push(SaveEvent::Saved { path, reason });
-                // Продолжаем отложенное действие, если оно ждало записи.
-                self.continue_after_write(controller, events);
-            }
-            Err(StoreError::Counter(reason)) => {
-                eprintln!("Счёт номеров в {} не записан: {reason:?}", path.display());
-                self.continue_after_counter(controller, events);
-            }
-            Err(StoreError::File(error)) => {
-                self.write_reason = None;
-                // Сообщаем интерфейсу причину отказа.
-                events.push(SaveEvent::WriteFailed { path, error });
-                // Вопрос о несохранённых правках возвращается: документ записан не был.
-                self.return_to_question();
-            }
-            // Файл занял другой проект — значит, и наш уже не открыт: такой ответ отброшен выше.
-            Err(StoreError::Superseded) => self.write_reason = None,
-        }
-    }
-
-    // Продолжаем отложенное действие после успешной записи.
-    fn continue_after_write(
-        &mut self,
-        // Владелец документа.
-        controller: &mut WindowController,
-        // События для интерфейса.
-        events: &mut Vec<SaveEvent>,
-    ) {
-        // Ждём ли мы окончания записи ради отложенного действия.
-        let Some(Waiting { intent, leftover }) = self.after_write else {
-            return;
-        };
-        // Документ успел измениться: записываем ещё раз,
-        // иначе пользователь потерял бы правки, сделанные во время записи.
-        if matches!(controller.save_state(), SaveState::Dirty) {
-            if leftover == Leftover::Ask {
-                self.return_to_question();
                 return;
             }
-            // Новая запись идёт по тому же пути.
-            self.start_write(controller, events, Purpose::User);
+            // Проекта, который писали, больше нет.
+            Err(StoreError::Superseded) => return,
+            Err(StoreError::NotStored(why)) => why,
+        };
+        if is_counter {
+            eprintln!("Счёт номеров в {} не записан: {why:?}", path.display());
             return;
         }
-        // Файл содержит текущий документ: выполняем отложенное действие.
-        self.after_write = None;
-        // New, Open или закрытие окна.
-        self.run_intent(intent, controller, events);
+        let trouble = why.trouble();
+        match (trouble, why) {
+            (Some(trouble), _) => self.is_stuck_at(path, trouble, reason),
+            (None, NotStored::File(error)) => events.push(SaveEvent::WriteFailed { path, error }),
+            (None, NotStored::Counter(_) | NotStored::OpenElsewhere) => {}
+        }
     }
 
     // Выполняем отложенное действие.
@@ -536,15 +436,11 @@ impl SaveFlow {
         }
     }
 
-    // Начинаем запись документа по известному пути.
-    // Возвращаем признак того, что запись действительно началась.
+    /// Начинает запись туда, где проект живёт. `false` — не началась, и почему, сказано событием.
     fn start_write(
         &mut self,
-        // Владелец документа.
         controller: &mut WindowController,
-        // События для интерфейса.
         events: &mut Vec<SaveEvent>,
-        // Причина записи.
         purpose: Purpose,
     ) -> bool {
         self.follow_home(controller, events);
@@ -557,11 +453,10 @@ impl SaveFlow {
             events.push(SaveEvent::SaveUnavailable);
             return false;
         };
-        self.start_write_to(Destination::File(&chosen), controller, events, purpose)
+        self.start_write_to(chosen.destination(), controller, events, purpose)
     }
 
     /// Пишет документ сюда. Сорвавшийся Save As не уводит проект с прежнего места: файл станет своим после удачной записи.
-    /// У ещё не записанного проекта прежнего места нет, поэтому повтор пойдёт в уже выбранный файл без нового вопроса.
     fn start_write_to(
         &mut self,
         to: Destination<'_>,
@@ -569,45 +464,54 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
         purpose: Purpose,
     ) -> bool {
-        if let (None, Destination::File(path)) = (&self.location, to) {
-            self.chosen = Some(path.to_owned());
-        }
-        // Владелец документа даёт снимок вместе с местом: он же станет эталоном сохранности.
-        let begun = match (purpose, purpose.autosave_scope(), to) {
-            (_, Some(scope), Destination::OwnFile) => controller.begin_autosave(scope),
+        let begun = match (purpose.autosave_scope(), to) {
+            (Some(scope), Destination::OwnFile) => controller.begin_autosave(scope),
             // Файла ещё нет, и счёту отставать не от чего.
-            (Purpose::Counter, _, Destination::File(_)) => None,
-            _ => controller.begin_save(to).ok(),
-        };
-        let Some(saving) = begun else {
-            // Человеку отвечаем, что запись уже идёт. Автосохранению писать пока нечего: рука ещё
-            // держит вещь, и следующая попытка будет через обычный срок.
-            if purpose == Purpose::User {
-                events.push(SaveEvent::AlreadySaving);
-            }
-            return false;
-        };
-        let is_counter = saving.is_counter();
-        // Отдаём задание фоновой записи.
-        match self.worker.submit(saving) {
-            // Задание принято: запись идёт.
-            Ok(()) => {
-                if !is_counter {
-                    // Запоминаем причину записи для подтверждения.
-                    self.write_reason = Some(purpose.reason());
+            _ if purpose == Purpose::Counter => None,
+            _ => match controller.begin_save(to) {
+                Ok(saving) => Some(saving),
+                Err(NotBegun::Busy) if purpose == Purpose::User => {
+                    events.push(SaveEvent::AlreadySaving);
+                    None
                 }
-                true
-            }
-            // Очередь занята или поток закрыт: запись не началась.
-            Err(NotTaken(saving)) => {
-                // Снимаем начатую запись владельца, чтобы документ не остался «в записи» навсегда.
-                controller.finish_save(&saving, &Err(StoreError::Superseded));
-                if !is_counter {
-                    // Интерфейс сообщит, что записать прямо сейчас нельзя.
-                    events.push(SaveEvent::SaveUnavailable);
-                }
-                false
-            }
+                Err(NotBegun::Busy | NotBegun::NoFile) => None,
+            },
+        };
+        let is_begun = begun.is_some();
+        if let Some(saving) = begun {
+            self.scribe.write(saving, purpose.reason());
+        }
+        is_begun
+    }
+
+    /// Человек выбрал место. Идёт другая запись — эта начнётся сразу за ней: выбирать второй раз его не просят.
+    fn write_to_chosen(
+        &mut self,
+        chosen: ChosenFile,
+        controller: &mut WindowController,
+        events: &mut Vec<SaveEvent>,
+    ) {
+        controller.look();
+        if controller.save_in_progress() {
+            self.late = Some(chosen);
+            return;
+        }
+        if self.location.is_none() {
+            // Прежнего места у проекта нет, поэтому и повтор пойдёт сюда, без нового вопроса.
+            self.home.choose(chosen.clone());
+            self.chosen = Some(chosen.clone());
+        }
+        let to = chosen.destination();
+        if !self.start_write_to(to, controller, events, Purpose::User) {
+            self.return_to_question();
+        }
+    }
+
+    fn write_late(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
+        if !controller.save_in_progress()
+            && let Some(chosen) = self.late.take()
+        {
+            self.write_to_chosen(chosen, controller, events);
         }
     }
 
@@ -640,10 +544,7 @@ impl SaveFlow {
             (FilePurpose::OpenProject, Some(path)) => self.open_file(path, events),
             (FilePurpose::OpenProject, None) => {}
             (FilePurpose::SaveProject { .. }, Some(path)) => {
-                let to = Destination::File(&path);
-                if !self.start_write_to(to, controller, events, Purpose::User) {
-                    self.return_to_question();
-                }
+                self.write_to_chosen(ChosenFile::of(path), controller, events);
             }
             // Отказ выбрать файл не равен согласию потерять правки.
             (FilePurpose::SaveProject { .. }, None) => self.return_to_question(),
@@ -670,7 +571,7 @@ impl SaveFlow {
     /// Читает проект по известному пути: из диалога или из командной строки.
     pub fn open_file(&mut self, path: std::path::PathBuf, events: &mut Vec<SaveEvent>) {
         // Читаем и проверяем файл целиком: документ меняется только при полном успехе.
-        match ProjectFile::read(path.clone()) {
+        match self.home.read(path.clone()) {
             Ok(file) => events.push(self.opened(file, self.agreed_to_lose())),
             // Файл не прочитался: документ приложения остаётся прежним.
             Err(error) => events.push(SaveEvent::OpenFailed { path, error }),

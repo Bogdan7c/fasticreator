@@ -4,6 +4,7 @@ use super::{Purpose, SaveFlow, WindowController};
 use crate::{
     editor::SaveState,
     saving::{PendingIntent, SaveEvent},
+    session::project::has_nothing_to_lose,
 };
 use std::path::PathBuf;
 
@@ -59,19 +60,47 @@ impl SaveFlow {
         let state = controller.save_state();
         if !needs_warning(state) {
             self.finish_with_project(intent, controller, events);
-        } else if self.keeps_itself() {
-            let is_kept = controller.save_in_progress()
-                || self.start_write(controller, events, Purpose::Autosave);
-            if is_kept {
-                self.after_write = Some(Waiting::writing(intent));
-            } else {
-                self.question = Some(intent);
-            }
         } else if state == SaveState::Saving {
-            // Человек только что сохранил сам. Спрашивать рано: возможно, терять уже нечего.
-            self.after_write = Some(Waiting::asking(intent));
+            // Спрашивать рано: возможно, терять уже нечего.
+            self.after_write = Some(match self.keeps_itself() {
+                true => Waiting::writing(intent),
+                false => Waiting::asking(intent),
+            });
+        } else if self.keeps_itself() && self.start_write(controller, events, Purpose::Autosave) {
+            self.after_write = Some(Waiting::writing(intent));
         } else {
             self.question = Some(intent);
+        }
+    }
+
+    /// Запись, которой ждала просьба, кончилась — чья бы она ни была: окна, самого автосохранения или чужой программы.
+    pub(super) fn follow_waiting(
+        &mut self,
+        controller: &mut WindowController,
+        events: &mut Vec<SaveEvent>,
+    ) {
+        let Some(waiting) = self.after_write else {
+            return;
+        };
+        let is_writing = controller.save_in_progress() || controller.is_counting();
+        if is_writing || self.late.is_some() || self.dialogs.is_open() {
+            return;
+        }
+        // Чего нет в файле, кроме недотянутого рукой: его не записать, сколько ни пиши.
+        let has_work = !has_nothing_to_lose(controller.host().file_state());
+        match controller.save_state() {
+            SaveState::Saving => {}
+            SaveState::Saved | SaveState::NeverSaved => {
+                self.after_write = None;
+                self.request(waiting.intent, controller, events);
+            }
+            // Документ успел измениться: без ещё одной записи пропали бы правки, сделанные во время этой.
+            SaveState::Dirty if has_work && waiting.leftover == Leftover::Write => {
+                if !self.start_write(controller, events, Purpose::User) {
+                    self.return_to_question();
+                }
+            }
+            SaveState::Dirty | SaveState::SaveFailed => self.return_to_question(),
         }
     }
 
@@ -89,9 +118,9 @@ impl SaveFlow {
         }
     }
 
-    /// Записывает ли проект себя сам: включено автосохранение и есть куда писать.
+    /// Записывает ли проект себя сам: включено автосохранение, есть куда писать и писать туда можно.
     fn keeps_itself(&self) -> bool {
-        self.autosave.wanted.is_on && self.has_file()
+        self.autosave_enabled() && self.has_file() && self.home.trouble().is_none()
     }
 
     /// Проект не сменился: в нём появилась работа, о которой человек не знал. Её берегут, как любую другую, а выбранный

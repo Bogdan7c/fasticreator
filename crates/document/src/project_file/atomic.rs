@@ -13,8 +13,10 @@ use std::time::SystemTime;
 
 // Импортируем причину отказа записи.
 use super::error::WriteError;
+use super::print::FilePrint;
 // Импортируем кодирование документа в байты файла.
 use super::write::{ProjectRecord, encode};
+use crate::atomic_file::ReplaceError;
 
 // Результат успешной записи файла проекта.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,14 +27,58 @@ pub struct SavedFile {
     pub written_at: SystemTime,
     // Сколько байтов записано: нужно отчёту и проверкам.
     pub bytes: usize,
+    /// Что теперь лежит в файле.
+    pub print: FilePrint,
+}
+
+/// Что разрешили заменить на месте файла.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// Всё, что бы там ни лежало.
+    Anything,
+    /// Только то, что оставили там сами. Файла нет вовсе — его пишут заново: ничьей работы это не затрёт, а своя, которую
+    /// человек считает сохранённой, без файла осталась бы в одной памяти.
+    Known(FilePrint),
+    /// Ничего: место должно быть свободно.
+    Nothing,
+}
+
+impl Over {
+    /// Можно ли занять это место сейчас.
+    fn check(self, path: &Path) -> Result<(), WriteError> {
+        match self {
+            Self::Anything => Ok(()),
+            Self::Known(known) => match FilePrint::on_disk(path) {
+                Ok(Some(found)) if found != known => Err(WriteError::Changed {
+                    path: path.to_owned(),
+                    found,
+                }),
+                Ok(_) => Ok(()),
+                // Сверить не с чем — не заменяют: там могла лежать чужая работа.
+                Err(error) => Err(not_written(path, &error)),
+            },
+            // Ссылка в никуда тоже занимает имя.
+            Self::Nothing if path.symlink_metadata().is_ok() => Err(WriteError::PlaceTaken {
+                path: path.to_owned(),
+            }),
+            Self::Nothing => Ok(()),
+        }
+    }
+}
+
+fn not_written(path: &Path, error: &std::io::Error) -> WriteError {
+    WriteError::Write {
+        path: path.to_owned(),
+        kind: error.kind(),
+    }
 }
 
 // Исполнитель записи файла проекта.
 // Типаж нужен приложению и тестам: фоновая запись принимает любого исполнителя,
 // а настоящая атомарная замена файла остаётся в одном месте.
 pub trait ProjectWriter: Send {
-    // Кладём готовые байты файла по пути и сообщаем время успешной записи.
-    fn write(&self, path: &Path, bytes: &[u8]) -> Result<SystemTime, WriteError>;
+    /// Кладёт готовые байты файла по пути и сообщает время успешной записи. `over` сверяют перед самой заменой.
+    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError>;
 }
 
 // Настоящая запись файла проекта: временный файл рядом с целевым и атомарная замена.
@@ -50,41 +96,51 @@ impl AtomicProjectWriter {
 
 // Реализация типажа записи для настоящего файла.
 impl ProjectWriter for AtomicProjectWriter {
-    // Заменяем файл проекта новым содержимым.
-    fn write(&self, path: &Path, bytes: &[u8]) -> Result<SystemTime, WriteError> {
-        // Замену файла делает общий модуль: временный файл рядом, сброс на диск, переименование.
-        crate::atomic_file::replace(path, bytes).map_err(|error| {
-            // Ошибку ввода-вывода переводим в язык ошибок файла проекта, называя целевой путь.
-            WriteError::Write {
-                // Путь, по которому не удалось заменить файл.
-                path: path.to_path_buf(),
-                // Вид отказа ввода-вывода.
-                kind: error.kind(),
+    /// Байты сначала целиком ложатся во временный файл и на диск, и только потом смотрят, что лежит на месте: между взглядом и
+    /// заменой остаётся одно переименование.
+    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+        crate::atomic_file::replace_if(path, bytes, || over.check(path)).map_err(|refused| {
+            match refused {
+                ReplaceError::Disk(error) => not_written(path, &error),
+                ReplaceError::Refused(why) => why,
             }
         })
     }
 }
 
-// Сохраняем документ по пути через заданного исполнителя.
+/// Сохраняет документ по пути, что бы там ни лежало: место выбрал тот, кто зовёт.
 pub fn save_document<'a>(
-    // Документ, который сохраняется, и личность проекта.
     record: impl Into<ProjectRecord<'a>>,
-    // Путь файла проекта.
     path: &Path,
-    // Исполнитель записи: настоящий файл или подставной в тестах.
+    writer: &dyn ProjectWriter,
+) -> Result<SavedFile, WriteError> {
+    save_over(record, path, Over::Anything, writer)
+}
+
+/// Сохраняет документ, если на этом месте лежит то, что разрешили заменить.
+pub fn save_over<'a>(
+    record: impl Into<ProjectRecord<'a>>,
+    path: &Path,
+    over: Over,
     writer: &dyn ProjectWriter,
 ) -> Result<SavedFile, WriteError> {
     // Сначала превращаем документ в текст файла: ошибка кодирования не трогает диск.
     let bytes = encode(record)?;
-    // Затем просим исполнителя заменить файл.
-    let written_at = writer.write(path, &bytes)?;
-    // Отдаём результат успешной записи.
+    put(&bytes, path, over, writer)
+}
+
+/// Кладёт готовый текст файла.
+pub(super) fn put(
+    bytes: &[u8],
+    path: &Path,
+    over: Over,
+    writer: &dyn ProjectWriter,
+) -> Result<SavedFile, WriteError> {
+    let written_at = writer.write(path, bytes, over)?;
     Ok(SavedFile {
-        // Путь, по которому лежит файл проекта.
         path: path.to_path_buf(),
-        // Время успешной записи.
         written_at,
-        // Размер записанного файла.
         bytes: bytes.len(),
+        print: FilePrint::of(bytes),
     })
 }

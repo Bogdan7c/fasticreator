@@ -4,12 +4,14 @@
 
 mod drawings;
 mod effects;
+mod kept_work;
 mod speech;
 mod tables;
 mod templates;
 
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
+pub(crate) use kept_work::*;
 pub(crate) use speech::*;
 pub(crate) use tables::*;
 pub(crate) use templates::*;

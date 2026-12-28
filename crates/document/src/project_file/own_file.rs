@@ -1,0 +1,271 @@
+//! Файл, в котором живёт открытый проект: где он лежит на самом деле, наш ли на нём замок и что мы в нём оставили.
+//!
+//! Пишет в него один. Обещают это двое, и каждый прикрывает другого: замок не пускает второе окно и службу, а сверка отпечатка
+//! перед заменой — всех остальных, кто о замке не знает: текстовый редактор, облачную папку, прежнюю сборку, программу на другом
+//! компьютере. Где замков не бывает, хватает и сверки: открыть и сохранить проект это не мешает.
+//!
+//! Читает и пишет диск тот поток, который попросил. Двое сразу один файл не пишут: очередь держит хозяин проекта.
+use super::{
+    CounterError, LoadError, LoadedProject, ProjectRecord, ProjectWriter, SavedFile, WriteError,
+    atomic::{Over, save_over},
+    load_document,
+    print::FilePrint,
+    raise_counter,
+};
+use crate::{
+    file_lock::{FileLock, NoLock},
+    model::project::Project,
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
+};
+
+/// Почему в свой файл сейчас не записать, хотя диск исправен.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileTrouble {
+    /// С тех пор, как мы его прочли или записали, файл изменила другая программа.
+    ChangedOutside,
+    /// Проект открыт ещё где-то: в другом окне или в службе. Писать будет он.
+    OpenElsewhere,
+}
+
+/// Что разрешили заменить.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consent {
+    /// Свою же прежнюю запись.
+    OwnWork,
+    /// Всё, что лежит на этом месте.
+    Anything,
+    /// Ничего: место должно быть свободно.
+    FreePlace,
+}
+
+/// Почему файл прежний.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotStored {
+    OpenElsewhere,
+    File(WriteError),
+    /// Не дописан один счёт номеров. Работа человека в файле лежит.
+    Counter(CounterError),
+}
+
+impl NotStored {
+    /// Чужая ли это работа на месте файла, а не беда с диском.
+    pub const fn trouble(&self) -> Option<FileTrouble> {
+        match self {
+            Self::OpenElsewhere => Some(FileTrouble::OpenElsewhere),
+            Self::File(WriteError::Changed { .. }) => Some(FileTrouble::ChangedOutside),
+            Self::File(_) | Self::Counter(_) => None,
+        }
+    }
+
+    /// Лежит ли на этом месте чужое, что бы это ни было.
+    pub const fn is_place_taken(&self) -> bool {
+        self.trouble().is_some() || matches!(self, Self::File(WriteError::PlaceTaken { .. }))
+    }
+}
+
+#[derive(Debug)]
+pub struct OwnFile {
+    /// Ссылки раскрыты. Пишут сюда: замена по имени ссылки оставила бы сам файл прежним.
+    real: PathBuf,
+    state: Mutex<State>,
+}
+
+#[derive(Debug)]
+struct State {
+    guard: Guard,
+    /// Что мы оставили в файле. `None` — ещё ничего.
+    left: Option<FilePrint>,
+    /// Чужое на месте нашего.
+    foreign: Option<FilePrint>,
+}
+
+#[derive(Debug, Clone)]
+enum Guard {
+    Held(Arc<FileLock>),
+    Elsewhere,
+    /// Ещё не запирали, или замков здесь не бывает.
+    None,
+}
+
+impl OwnFile {
+    /// Открывает проект. Занятый файл тоже открывается: смотреть и править можно, а писать будет тот, кто занял его раньше.
+    ///
+    /// Запирают раньше, чем читают: прочитанное уже никто из своих не заменит. `now_open` — файл, который эта программа держит
+    /// сейчас: открыть его же заново ей ничто не мешает.
+    pub fn read(path: &Path, now_open: Option<&Self>) -> Result<(LoadedProject, Self), LoadError> {
+        // Файла нет — запирать нечего. Почему, скажет само чтение.
+        let guard = path
+            .is_file()
+            .then(|| Guard::of(&real_place(path), now_open));
+        let loaded = load_document(path)?;
+        let own = Self {
+            real: real_place(path),
+            state: Mutex::new(State {
+                guard: guard.unwrap_or(Guard::None),
+                left: Some(loaded.print),
+                foreign: None,
+            }),
+        };
+        Ok((loaded, own))
+    }
+
+    /// Место, куда проект ещё только запишут.
+    pub fn at(path: &Path) -> Self {
+        Self {
+            real: real_place(path),
+            state: Mutex::new(State {
+                guard: Guard::None,
+                left: None,
+                foreign: None,
+            }),
+        }
+    }
+
+    pub fn real(&self) -> &Path {
+        &self.real
+    }
+
+    /// Тот ли это файл. Имя другое, а файл может быть тот же.
+    pub fn is_at(&self, path: &Path) -> bool {
+        real_place(path) == self.real
+    }
+
+    /// Что мешало писать в последний раз. Диска не касается.
+    pub fn trouble(&self) -> Option<FileTrouble> {
+        self.state().trouble()
+    }
+
+    /// Смотрит, не прошла ли беда: тот, кто держал файл, мог уйти, а чужую запись — отменить.
+    pub fn look_again(&self) -> Option<FileTrouble> {
+        if self.hold().is_ok() {
+            let on_disk = FilePrint::on_disk(&self.real);
+            let mut state = self.state();
+            // Файл не прочитался — о беде с диском скажет сама запись.
+            let found = on_disk.ok().flatten();
+            state.foreign = found.filter(|found| Some(*found) != state.left);
+        }
+        self.trouble()
+    }
+
+    /// Человек согласился заменить чужую запись — ту, о которой ему сказали. Поменялась она и после этого — спросят снова.
+    pub fn agree_to_replace(&self) {
+        let mut state = self.state();
+        if let Some(foreign) = state.foreign.take() {
+            state.left = Some(foreign);
+        }
+    }
+
+    /// Отпускает файл: проект из него ушёл. Запоздавшая запись запрёт его заново сама.
+    pub fn let_go(&self) {
+        let former = std::mem::replace(&mut self.state().guard, Guard::None);
+        // Соседний файл убирают уже без своего замка.
+        drop(former);
+    }
+
+    pub fn save(
+        &self,
+        record: ProjectRecord<'_>,
+        consent: Consent,
+        writer: &dyn ProjectWriter,
+    ) -> Result<SystemTime, NotStored> {
+        self.hold()?;
+        let over = match consent {
+            Consent::Anything => Over::Anything,
+            Consent::FreePlace => Over::Nothing,
+            // Своего там ещё не было — значит, и заменять нечего.
+            Consent::OwnWork => self.state().left.map_or(Over::Nothing, Over::Known),
+        };
+        let saved = save_over(record, &self.real, over, writer);
+        if let Err(WriteError::Changed { found, .. }) = &saved {
+            self.state().foreign = Some(*found);
+        }
+        Ok(self.now_holds(&saved.map_err(NotStored::File)?))
+    }
+
+    /// Дописывает счёт номеров. `known` и число — как у [`raise_counter`].
+    pub fn count(
+        &self,
+        known: (&Project, u64),
+        writer: &dyn ProjectWriter,
+    ) -> Result<SystemTime, NotStored> {
+        self.hold()?;
+        let saved = raise_counter(&self.real, known, writer).map_err(NotStored::Counter)?;
+        Ok(self.now_holds(&saved))
+    }
+
+    fn now_holds(&self, saved: &SavedFile) -> SystemTime {
+        let mut state = self.state();
+        state.left = Some(saved.print);
+        state.foreign = None;
+        saved.written_at
+    }
+
+    /// Берёт замок, если его ещё нет. Замков здесь не бывает — тоже успех: остаётся сверка.
+    fn hold(&self) -> Result<(), NotStored> {
+        let guard = self.state().guard.clone();
+        if matches!(&guard, Guard::Held(lock) if lock.is_held()) {
+            return Ok(());
+        }
+        let guard = Guard::of(&self.real, None);
+        let is_elsewhere = matches!(guard, Guard::Elsewhere);
+        // Прежний замок отпускают уже без своего.
+        let former = std::mem::replace(&mut self.state().guard, guard);
+        drop(former);
+        if is_elsewhere {
+            return Err(NotStored::OpenElsewhere);
+        }
+        Ok(())
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        // Под этим замком лишь переставляют готовое: упавший поток оставил после себя целое.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    fn trouble(&self) -> Option<FileTrouble> {
+        if matches!(self.guard, Guard::Elsewhere) {
+            return Some(FileTrouble::OpenElsewhere);
+        }
+        self.foreign.map(|_| FileTrouble::ChangedOutside)
+    }
+}
+
+impl Guard {
+    fn of(real: &Path, now_open: Option<&OwnFile>) -> Self {
+        // Свой же замок второй раз не взять: система не знает, что просит тот же самый.
+        if let Some(own) = now_open.filter(|own| own.real == real)
+            && let guard @ Self::Held(_) = own.state().guard.clone()
+        {
+            return guard;
+        }
+        match FileLock::take(real) {
+            Ok(lock) => Self::Held(Arc::new(lock)),
+            Err(NoLock::Taken) => Self::Elsewhere,
+            Err(NoLock::Unavailable(_)) => Self::None,
+        }
+    }
+}
+
+/// Куда ведёт путь на самом деле. Файла ещё нет — раскрывают его папку.
+pub fn real_place(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    let (folder, name) = (path.parent(), path.file_name());
+    // У имени без папки она — нынешняя.
+    let folder = folder.map(|folder| match folder.as_os_str().is_empty() {
+        true => Path::new("."),
+        false => folder,
+    });
+    let folder = folder.and_then(|folder| folder.canonicalize().ok());
+    match (folder, name) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => path.to_owned(),
+    }
+}

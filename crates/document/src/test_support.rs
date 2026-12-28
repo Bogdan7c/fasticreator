@@ -41,7 +41,7 @@ use crate::model::settings::ProjectSettings;
 // Импортируем точное время и полуоткрытые интервалы.
 use crate::model::time::{Time, TimeRange};
 // Импортируем причину отказа записи и типаж исполнителя записи.
-use crate::project_file::{ProjectWriter, WriteError};
+use crate::project_file::{Over, ProjectWriter, WriteError};
 
 // Временный каталог теста: он исчезает вместе с тестом.
 pub struct TempDir {
@@ -168,7 +168,7 @@ impl FakeWriter {
 // Реализация типажа записи для подставного исполнителя.
 impl ProjectWriter for FakeWriter {
     // Выполняем запись или отказываем.
-    fn write(&self, path: &Path, _bytes: &[u8]) -> Result<SystemTime, WriteError> {
+    fn write(&self, path: &Path, _bytes: &[u8], _over: Over) -> Result<SystemTime, WriteError> {
         // Отказ возвращается без обращения к диску.
         if let Some(kind) = self.failure {
             return Err(WriteError::Write {
@@ -208,7 +208,7 @@ impl FlakyWriter {
 // Реализация типажа записи: первый вызов отказывает, дальше запись проходит.
 impl ProjectWriter for FlakyWriter {
     // Выполняем запись или отказываем.
-    fn write(&self, path: &Path, bytes: &[u8]) -> Result<SystemTime, WriteError> {
+    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
         // Отказ отдаётся ровно один раз.
         if self.fail_next.swap(false, Ordering::Relaxed) {
             return Err(WriteError::Write {
@@ -219,7 +219,7 @@ impl ProjectWriter for FlakyWriter {
             });
         }
         // Следующая попытка действительно записывает файл.
-        self.atomic.write(path, bytes)
+        self.atomic.write(path, bytes, over)
     }
 }
 

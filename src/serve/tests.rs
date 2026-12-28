@@ -1,19 +1,18 @@
 //! Последние мгновения службы: работа доходит до файла или ложится в стороне, что бы ни случилось с диском, с чужой записью и
 //! с самими сигналами.
-use super::{
-    channels,
-    service::Service,
-    stop::{Ending, Stop},
-};
+use super::{channels, service::Service};
 use crate::{
     config::AppConfig,
+    ending::{Aside, Ending, Stop},
     export::{RunEvent, fake::FakeRunner},
     model::{
         fixtures::{Fixture, FixtureId},
         project::{ClipSpec, Project, TrackKind},
         time::{Time, TimeRange},
     },
-    project_file::{AtomicProjectWriter, ProjectWriter, WriteError, load_document, save_document},
+    project_file::{
+        AtomicProjectWriter, Over, ProjectWriter, WriteError, load_document, save_document,
+    },
     saving::Autosaving,
     session::{
         ClientSettings,
@@ -81,10 +80,10 @@ impl StuckDisk {
 }
 
 impl ProjectWriter for StuckDisk {
-    fn write(&self, path: &Path, bytes: &[u8]) -> Result<SystemTime, WriteError> {
+    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
         self.change(|disk| disk.is_reached = true);
         self.wait(|disk| disk.is_free);
-        AtomicProjectWriter::new().write(path, bytes)
+        AtomicProjectWriter::new().write(path, bytes, over)
     }
 }
 
@@ -125,7 +124,8 @@ impl Bench {
         let writes = Box::new(runner.clone());
         let service = Service::open_with(home, writes, Some(film.clone()), &settings, None);
         let mut service = service.unwrap();
-        service.aside = Some(folder.file("aside"));
+        let aside = Aside::within(folder.path());
+        service.last_save.keep_copies_in(Some(aside));
         // Помощник проверок отмену слышит, но о конце сам не говорит.
         service.helper_leaves_within = Duration::from_millis(200);
         let door = DoorSettings {
@@ -193,12 +193,9 @@ impl Bench {
     }
 }
 
-/// Единственная копия, лежащая в стороне.
-fn kept_in(folder: &TempDir) -> PathBuf {
-    let mut kept = std::fs::read_dir(folder.file("aside")).unwrap();
-    let only = kept.next().unwrap().unwrap().path();
-    assert!(kept.next().is_none());
-    only
+/// Копии, лежащие в стороне. О каждой скажут при следующем запуске окна.
+fn kept_in(folder: &TempDir) -> Vec<PathBuf> {
+    Aside::within(folder.path()).untold()
 }
 
 fn mark(client: &Client, at: &str) -> Result<Receipt, Error> {
@@ -328,7 +325,10 @@ fn a_stuck_write_does_not_take_the_confirmed_work_with_it() {
         .serve_until(&asked(2), NO_AUTOSAVE)
         .unwrap_err();
     let kept = kept_in(&bench.folder);
-    assert_eq!(markers_in(&kept), before + 2, "в стороне лежит всё");
+    let [kept] = &kept[..] else {
+        panic!("копия одна: {kept:?}");
+    };
+    assert_eq!(markers_in(kept), before + 2, "в стороне лежит всё");
     assert_eq!(markers_in(&bench.film), before, "файл прежний, но целый");
     let said = lost.to_string();
     assert!(said.contains(&kept.display().to_string()), "{said}");
@@ -353,10 +353,7 @@ fn a_slow_write_is_waited_for_and_the_rest_is_saved_after_it() {
     });
     bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
     assert_eq!(markers_in(&bench.film), before + 2);
-    assert!(
-        !bench.folder.file("aside").exists(),
-        "копия не понадобилась"
-    );
+    assert!(kept_in(&bench.folder).is_empty(), "копия не понадобилась");
     freeing.join().unwrap();
     drop(saving.join().unwrap());
 }

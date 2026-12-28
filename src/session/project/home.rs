@@ -3,21 +3,27 @@
 //! Документ принадлежит сессии, а место файла — программе. Порознь их менять нельзя: взять место одного проекта и снимок
 //! другого — значит записать второй поверх первого. Поэтому сменить проект, начать запись и принять её можно только отсюда, под
 //! одним замком. Берут его раньше замка сессии и никогда не наоборот: ядро зовёт порты программы без своего замка.
+//!
+//! Можно ли писать в сам файл, решает [`OwnFile`]: диска он касается без этого замка.
 use super::{
     file::ProjectFile,
+    has_nothing_to_lose,
+    names::ChosenFile,
+    reason_of,
     saving::{Saving, StoreError, What},
 };
 use crate::{
     editor::{AutosaveBegin, AutosaveScope, SaveTarget},
     model::{project::Project, window_view::WindowView},
-    project_file::{AtomicProjectWriter, FILE_EXTENSION, FORMER_FILE_EXTENSIONS, ProjectWriter},
+    project_file::{AtomicProjectWriter, Consent, FileTrouble, LoadError, OwnFile, ProjectWriter},
+    saving::Autosaving,
 };
-use kernel::{Cause, Host, MayLose, Opened};
+use kernel::{Cause, Host, MayLose, Opened, reasons};
 use protocol::Refusal;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 /// Копия стоит указателя.
@@ -30,18 +36,39 @@ struct Home {
     written_now: Mutex<Vec<PathBuf>>,
     freed: Condvar,
     writer: Arc<dyn ProjectWriter + Sync>,
+    /// Пишет ли проект себя сам. По этому же выбору решают, трогать ли его файл в самом конце.
+    autosaving: Mutex<Autosaving>,
 }
 
 #[derive(Debug, Default)]
 struct Place {
     /// `None` — у проекта ещё нет файла.
-    path: Option<PathBuf>,
+    own: Option<Own>,
+    /// Файл, который человек выбрал ещё не записанному проекту. Первая запись могла и не удаться: повтор пойдёт сюда же.
+    chosen: Option<ChosenFile>,
     /// Взгляд, записанный в файле: чужая запись его не меняет.
     view: WindowView,
+    /// Как смотрит окно сейчас. `None` — окна нет.
+    seen_as: Option<WindowView>,
     /// Который это проект по счёту.
     turn: u64,
     /// Файл, в который нынешний проект пишут, пока запись не принята.
     claimed: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+struct Own {
+    /// Имя, под которым файл знает человек.
+    path: PathBuf,
+    file: Arc<OwnFile>,
+}
+
+/// Место прочитанного файла и взгляд, записанный в нём.
+#[derive(Debug)]
+pub struct At {
+    pub path: PathBuf,
+    pub file: Arc<OwnFile>,
+    pub view: WindowView,
 }
 
 /// На что меняют открытый проект.
@@ -55,7 +82,10 @@ pub enum Next {
 pub enum Destination<'a> {
     /// Туда, где проект лежит сейчас. Место узнают вместе со снимком: заранее взятое могло стать чужим.
     OwnFile,
+    /// Сюда, что бы здесь ни лежало: место выбрал человек, и о замене его спросили.
     File(&'a Path),
+    /// Сюда, если место свободно или файл и так свой.
+    FreeFile(&'a Path),
 }
 
 /// Почему запись не началась.
@@ -81,11 +111,16 @@ fn whole<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 impl ProjectHome {
     /// `writer` пишет файл, когда его просит не окно: у окна исполнитель свой.
     pub fn written_by(writer: Arc<dyn ProjectWriter + Sync>) -> Self {
+        let never = Autosaving {
+            is_on: false,
+            every: Duration::MAX,
+        };
         Self(Arc::new(Home {
             place: Mutex::default(),
             written_now: Mutex::default(),
             freed: Condvar::new(),
             writer,
+            autosaving: Mutex::new(never),
         }))
     }
 
@@ -93,19 +128,79 @@ impl ProjectHome {
         &*self.0.writer
     }
 
+    /// Имя, под которым файл знает человек.
     pub fn path(&self) -> Option<PathBuf> {
-        whole(&self.0.place).path.clone()
+        whole(&self.0.place)
+            .own
+            .as_ref()
+            .map(|own| own.path.clone())
+    }
+
+    /// Место, выбранное ещё не записанному проекту.
+    pub fn chosen(&self) -> Option<ChosenFile> {
+        whole(&self.0.place).chosen.clone()
+    }
+
+    /// Человек выбрал место. Пока проект туда не лёг, своим оно не становится.
+    pub fn choose(&self, chosen: ChosenFile) {
+        let mut place = whole(&self.0.place);
+        if place.own.is_none() {
+            place.chosen = Some(chosen);
+        }
+    }
+
+    fn own_file(&self) -> Option<Arc<OwnFile>> {
+        whole(&self.0.place)
+            .own
+            .as_ref()
+            .map(|own| own.file.clone())
     }
 
     /// Тот ли это файл, в котором проект лежит. Ссылки раскрываются: имя другое, а файл может быть тот же.
     pub fn is_at(&self, path: &Path) -> bool {
-        self.path().is_some_and(|own| is_same_file(&own, path))
+        self.own_file().is_some_and(|own| own.is_at(path))
+    }
+
+    /// Почему в свой файл сейчас не записать: так вышло в прошлый раз.
+    pub fn trouble(&self) -> Option<FileTrouble> {
+        self.own_file().and_then(|own| own.trouble())
+    }
+
+    /// Человек согласился заменить чужую запись, о которой ему сказали.
+    pub fn agree_to_replace(&self) {
+        if let Some(own) = self.own_file() {
+            own.agree_to_replace();
+        }
+    }
+
+    pub fn autosaving(&self) -> Autosaving {
+        *whole(&self.0.autosaving)
+    }
+
+    pub(super) fn set_autosaving(&self, wanted: Autosaving) {
+        *whole(&self.0.autosaving) = wanted;
+    }
+
+    /// Как на проект смотрят в окне. В файл это попадёт со следующей записью.
+    pub fn look_as(&self, view: WindowView) {
+        whole(&self.0.place).seen_as = Some(view);
+    }
+
+    /// Смотрят не так, как записано в файле.
+    pub fn has_unkept_view(&self) -> bool {
+        whole(&self.0.place).has_unkept_view()
+    }
+
+    /// Читает проект с диска. Открытым он ещё не становится, но его файл уже наш, если его не занял другой.
+    pub fn read(&self, path: PathBuf) -> Result<ProjectFile, LoadError> {
+        ProjectFile::read(path, self.own_file().as_deref())
     }
 
     /// С какого файла сессия начнёт. Документ этого файла ей отдадут при рождении: пока её нет, разойтись им не с чем.
-    pub fn begin_at(&self, (path, view): (PathBuf, WindowView)) {
+    pub fn begin_at(&self, at: At) {
+        let (own, view) = at.split();
         *whole(&self.0.place) = Place {
-            path: Some(path),
+            own: Some(own),
             view,
             ..Place::default()
         };
@@ -120,16 +215,50 @@ impl ProjectHome {
             }
             Next::New(document) => (Opened::new(*document), None),
         };
-        let (path, view) = at.unzip();
-        let mut place = whole(&self.0.place);
-        host.open_losing(opened, may_lose)?;
-        *place = Place {
-            path,
-            view: view.unwrap_or_default(),
-            turn: place.turn + 1,
-            claimed: None,
+        let (own, view) = at.map(At::split).unzip();
+        let former = {
+            let mut place = whole(&self.0.place);
+            host.open_losing(opened, may_lose)?;
+            let turn = place.turn + 1;
+            let next = Place {
+                own,
+                view: view.unwrap_or_default(),
+                turn,
+                ..Place::default()
+            };
+            let former = std::mem::replace(&mut *place, next);
+            place.tell_trouble(host);
+            former
         };
+        // Диска под замком не касаются. Прежний файл отпускают сразу, даже если его ещё допишут: ждать его могут уже сейчас.
+        if let Some(own) = former.own {
+            own.file.let_go();
+        }
         Ok(())
+    }
+
+    /// Программа закрывается: файл отпускают, и другое окно сможет в него писать.
+    pub fn let_go(&self) {
+        if let Some(own) = self.own_file() {
+            own.let_go();
+        }
+    }
+
+    /// Рассказывает клиентам, что в файл не записать. Сессия узнаёт об этом сама, кроме одного раза: когда родилась позже файла.
+    pub fn tell_trouble(&self, host: &Host) {
+        whole(&self.0.place).tell_trouble(host);
+    }
+
+    /// Смотрит, не прошла ли беда с файлом. Не было её — диска не касается.
+    pub(super) fn look_again(&self, host: &Host) -> Option<FileTrouble> {
+        let own = self.own_file()?;
+        own.trouble()?;
+        let trouble = {
+            let _turn = self.take_turn(own.real());
+            own.look_again()
+        };
+        self.tell_trouble(host);
+        trouble
     }
 
     /// Начинает запись: снимок, место и проект, которому они принадлежат, берутся вместе. `view` — как на проект смотрят;
@@ -144,51 +273,68 @@ impl ProjectHome {
         loop {
             let (own, turn) = {
                 let place = whole(&self.0.place);
-                (place.path.clone(), place.turn)
-            };
-            let path = match to {
-                Destination::OwnFile => own.clone().ok_or(NotBegun::NoFile)?,
-                Destination::File(path) => path.to_owned(),
+                (place.own.clone(), place.turn)
             };
             // Файлы сличают без замка: диск бывает и медленным. Место за это время сменилось — сличают заново.
-            let target = target_of(own.as_deref(), &path);
+            let target = Target::of(own.as_ref(), to)?;
             let mut place = whole(&self.0.place);
-            if (place.turn, &place.path) != (turn, &own) {
+            if place.turn != turn || !place.is_at_home(own.as_ref()) {
                 continue;
             }
-            let begin = host.begin_save(target, cause).ok_or(NotBegun::Busy)?;
-            place.claimed = Some(path.clone());
+            let begin = host.begin_save(target.kind, cause).ok_or(NotBegun::Busy)?;
+            place.claimed = Some(target.own.file.real().to_owned());
             let view = view.unwrap_or(place.view);
-            return Ok(self.saving(turn, path, What::Project { begin, view }));
+            let what = What::Project { begin, view };
+            return Ok(self.saving(turn, target.own, target.consent, what));
         }
     }
 
-    /// То же без просьбы: работа, которой нет в файле, или один счёт номеров. `None` — писать нечего или некуда.
+    /// То же без просьбы: работа, которой нет в файле, новый взгляд или один счёт номеров. `None` — писать нечего, некуда или
+    /// нельзя: файл сейчас не наш.
     pub fn begin_autosave(&self, host: &Host, scope: AutosaveScope) -> Option<Saving> {
         let mut place = whole(&self.0.place);
-        let path = place.path.clone()?;
-        let what = match host.begin_autosave(scope)? {
+        let view = place.seen_as.unwrap_or(place.view);
+        let Some(own) = place.own.clone() else {
+            let chosen = place.chosen.clone()?;
+            drop(place);
+            // Файла ещё нет: счёту номеров отставать не от чего, а повторяют только неудавшуюся запись.
+            let is_wanted = scope == AutosaveScope::Everything && self.has_work(host);
+            let to = is_wanted.then(|| chosen.destination())?;
+            return self.begin_save(host, to, Some(view), Cause::kernel()).ok();
+        };
+        if own.file.trouble().is_some() {
+            return None;
+        }
+        let begun = match scope {
+            // Документ мог и не измениться: тогда пишут ради одного взгляда.
+            AutosaveScope::Everything if place.has_unkept_view() => host
+                .begin_save(SaveTarget::OwnFile, Cause::kernel())
+                .map(AutosaveBegin::Project),
+            _ => host.begin_autosave(scope),
+        };
+        let what = match begun? {
             AutosaveBegin::Project(begin) => {
-                place.claimed = Some(path.clone());
-                let view = place.view;
+                place.claimed = Some(own.file.real().to_owned());
                 What::Project { begin, view }
             }
             AutosaveBegin::Counter(begin) => What::Counter(begin),
         };
-        Some(self.saving(place.turn, path, what))
+        Some(self.saving(place.turn, own, Consent::OwnWork, what))
     }
 
-    fn saving(&self, turn: u64, path: PathBuf, what: What) -> Saving {
+    fn saving(&self, turn: u64, own: Own, consent: Consent, what: What) -> Saving {
         Saving {
             home: self.clone(),
             turn,
-            path,
+            path: own.path,
+            file: own.file,
+            consent,
             what,
         }
     }
 
     /// Принимает конец записи. `false` — проект уже другой: файл прежнего цел, а нынешнего это не касается.
-    pub fn finish(
+    pub(super) fn finish(
         &self,
         host: &Host,
         saving: &Saving,
@@ -199,40 +345,152 @@ impl ProjectHome {
             Ok(written_at) => host.complete_save(saving.ticket(), *written_at),
             Err(_) => host.fail_save(saving.ticket()),
         };
-        if let What::Project { view, .. } = &saving.what
-            && is_own
-        {
+        if !is_own {
+            return false;
+        }
+        let mut former = None;
+        if let What::Project { view, .. } = &saving.what {
             place.claimed = None;
+            // Место занято не нами: повтор туда же ничего не изменит, и в следующий раз о месте спросят снова.
+            let is_taken =
+                matches!(stored, Err(StoreError::NotStored(why)) if why.is_place_taken());
+            if stored.is_ok() || is_taken {
+                place.chosen = None;
+            }
             if stored.is_ok() {
-                place.path = Some(saving.path.clone());
+                former = place.own.replace(Own {
+                    path: saving.path.clone(),
+                    file: saving.file.clone(),
+                });
                 place.view = *view;
             }
         }
-        is_own
+        match stored {
+            Err(StoreError::NotStored(why))
+                if place.is_in(&saving.file) && !saving.is_counter() =>
+            {
+                // Беда с диском — тоже ответ на вопрос, почему файл отстал.
+                let reason = why.trouble().map_or(reasons::FILE_NOT_WRITTEN, reason_of);
+                host.tell_file_trouble(Some(reason));
+            }
+            _ => place.tell_trouble(host),
+        }
+        drop(place);
+        // Проект переехал в другой файл: прежний отпускают уже без замка.
+        if let Some(former) = former.filter(|former| !Arc::ptr_eq(&former.file, &saving.file)) {
+            former.file.let_go();
+        }
+        true
     }
 
     /// Занял ли этот файл другой проект, пока запись ждала очереди. Тогда она уже ничья и новое не затирает.
     pub(super) fn is_taken_from(&self, saving: &Saving) -> bool {
-        let (turn, held) = {
-            let place = whole(&self.0.place);
-            (place.turn, [place.path.clone(), place.claimed.clone()])
-        };
-        let mut held = held.into_iter().flatten();
-        turn != saving.turn && held.any(|path| is_same_file(&path, &saving.path))
+        let place = whole(&self.0.place);
+        let own = place.own.as_ref().map(|own| own.file.real());
+        let mut held = [own, place.claimed.as_deref()].into_iter().flatten();
+        place.turn != saving.turn && held.any(|path| path == saving.file.real())
+    }
+
+    /// Который это проект по счёту.
+    pub(super) fn turn(&self) -> u64 {
+        whole(&self.0.place).turn
     }
 
     /// Ждёт, пока этот файл допишут, и занимает его.
-    pub(super) fn take_turn(&self, path: &Path) -> Turn<'_> {
-        // Под разными именами бывает один файл. Не раскрылось — файла ещё нет, и другого имени у него тоже.
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        let is_busy = |paths: &mut Vec<PathBuf>| paths.contains(&path);
+    pub(super) fn take_turn(&self, real: &Path) -> Turn<'_> {
+        let is_busy = |paths: &mut Vec<PathBuf>| paths.iter().any(|path| path == real);
         let waited = self.0.freed.wait_while(whole(&self.0.written_now), is_busy);
         let mut paths = waited.unwrap_or_else(PoisonError::into_inner);
-        paths.push(path.clone());
+        paths.push(real.to_owned());
         Turn {
             home: &self.0,
-            path,
+            path: real.to_owned(),
         }
+    }
+
+    /// Есть ли работа, которой нет в файле.
+    pub(super) fn has_work(&self, host: &Host) -> bool {
+        !has_nothing_to_lose(host.file_state())
+    }
+}
+
+impl At {
+    fn split(self) -> (Own, WindowView) {
+        let own = Own {
+            path: self.path,
+            file: self.file,
+        };
+        (own, self.view)
+    }
+}
+
+impl Place {
+    fn has_unkept_view(&self) -> bool {
+        self.seen_as.is_some_and(|seen| seen != self.view)
+    }
+
+    fn is_in(&self, file: &Arc<OwnFile>) -> bool {
+        self.own
+            .as_ref()
+            .is_some_and(|own| Arc::ptr_eq(&own.file, file))
+    }
+
+    /// Там ли проект, где его видели.
+    fn is_at_home(&self, seen: Option<&Own>) -> bool {
+        match seen {
+            Some(seen) => self.is_in(&seen.file),
+            None => self.own.is_none(),
+        }
+    }
+
+    fn tell_trouble(&self, host: &Host) {
+        let trouble = self.own.as_ref().and_then(|own| own.file.trouble());
+        host.tell_file_trouble(trouble.map(reason_of));
+    }
+}
+
+/// Чем станет запись: своим файлом или копией, и что при этом можно заменить.
+struct Target {
+    own: Own,
+    kind: SaveTarget,
+    consent: Consent,
+}
+
+impl Target {
+    fn of(own: Option<&Own>, to: Destination<'_>) -> Result<Self, NotBegun> {
+        let (path, consent) = match to {
+            Destination::OwnFile => {
+                return Ok(Self {
+                    own: own.ok_or(NotBegun::NoFile)?.clone(),
+                    kind: SaveTarget::OwnFile,
+                    consent: Consent::OwnWork,
+                });
+            }
+            Destination::File(path) => (path, Consent::Anything),
+            Destination::FreeFile(path) => (path, Consent::FreePlace),
+        };
+        let is_same = own.filter(|own| own.file.is_at(path));
+        let consent = match consent {
+            // В своём файле лежит своя же работа.
+            Consent::FreePlace if is_same.is_some() => Consent::OwnWork,
+            other => other,
+        };
+        let file = match is_same {
+            Some(own) => own.file.clone(),
+            None => Arc::new(OwnFile::at(path)),
+        };
+        Ok(Self {
+            // У ещё не записанного проекта любой файл — свой.
+            kind: match own {
+                Some(_) if is_same.is_none() => SaveTarget::OtherFile,
+                _ => SaveTarget::OwnFile,
+            },
+            own: Own {
+                path: path.to_owned(),
+                file,
+            },
+            consent,
+        })
     }
 }
 
@@ -247,24 +505,4 @@ impl Drop for Turn<'_> {
         whole(&self.home.written_now).retain(|busy| *busy != self.path);
         self.home.freed.notify_all();
     }
-}
-
-/// Чем станет запись по этому пути: своим файлом или копией. У ещё не записанного проекта любой файл — свой.
-fn target_of(own: Option<&Path>, path: &Path) -> SaveTarget {
-    match own {
-        Some(own) if !is_same_file(own, path) => SaveTarget::OtherFile,
-        _ => SaveTarget::OwnFile,
-    }
-}
-
-fn is_same_file(own: &Path, chosen: &Path) -> bool {
-    own == chosen
-        || matches!((own.canonicalize(), chosen.canonicalize()), (Ok(own), Ok(chosen)) if own == chosen)
-}
-
-/// Называется ли файл как проект. Другое имя не нашёл бы диалог Open.
-pub fn is_project_name(path: &Path) -> bool {
-    let mut known = std::iter::once(FILE_EXTENSION).chain(FORMER_FILE_EXTENSIONS);
-    let extension = path.extension();
-    extension.is_some_and(|extension| known.any(|own| extension.eq_ignore_ascii_case(own)))
 }

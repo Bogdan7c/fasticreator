@@ -25,6 +25,7 @@ impl EditorApp {
     // Проверяем, перекрывает ли верхний слой документные shortcuts и Escape жеста.
     pub(super) fn modal_blocks_editor_input(&self) -> bool {
         self.save.question().is_some()
+            || self.save.asks_now()
             || self.save.dialog_open()
             || self.close == super::close::CloseState::AsksAboutExport
             || self.export_ui.is_open()

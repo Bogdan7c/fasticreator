@@ -34,7 +34,6 @@ use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::{Time, TimeRange};
 // Импортируем поток работы с файлом и выбор файла: диалог подменяется в тесте.
 use crate::app::picker::FilePicker;
-use crate::app::save_flow::SaveFlow;
 use crate::project_file::AtomicProjectWriter;
 use egui::{Context, Event, Pos2, Rect, Vec2};
 // Импортируем владельца документа для сборки документов теста.
@@ -115,7 +114,7 @@ fn app_with_media_files(project: Project, files: &[&str]) -> EditorApp {
     // Приложение из документа теста.
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     // Подставляем поток работы с файлом: системные диалоги не открываются.
-    app.attach_save_flow(SaveFlow::new(
+    app.attach_save_flow(
         // Запись проекта в этих тестах не проверяется.
         Box::new(AtomicProjectWriter::new()),
         // Выбор файлов материала приходит от теста.
@@ -123,7 +122,7 @@ fn app_with_media_files(project: Project, files: &[&str]) -> EditorApp {
             // Пути файлов заданы именами сценария.
             files: files.iter().map(std::path::PathBuf::from).collect(),
         }),
-    ));
+    );
     // Отдаём готовое приложение.
     app
 }

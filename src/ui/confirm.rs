@@ -9,6 +9,7 @@ use egui::{Id, Ui};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
+use crate::saving::FileChoice;
 use crate::theme::fonts;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
@@ -101,6 +102,90 @@ pub fn show_export_close(ui: &mut Ui, config: &AppConfig) -> Option<ExportCloseA
             ),
         ],
         ExportCloseAnswer::KeepExporting,
+    )
+}
+
+/// Файл изменила другая программа. Главная кнопка — та, при которой не теряется ничья работа.
+pub fn show_changed_outside(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice> {
+    let texts = (
+        notices::CHANGED_OUTSIDE_TITLE,
+        notices::CHANGED_OUTSIDE_QUESTION,
+    );
+    ask(
+        ui,
+        config,
+        Id::new("file_changed_outside"),
+        texts,
+        &[
+            (notices::SAVE_AS, ButtonRole::Main, FileChoice::SaveAs),
+            (
+                notices::REPLACE_FILE,
+                ButtonRole::Secondary,
+                FileChoice::Replace,
+            ),
+            (
+                notices::OPEN_THAT_VERSION,
+                ButtonRole::Secondary,
+                FileChoice::OpenTheirs,
+            ),
+        ],
+        FileChoice::Later,
+    )
+}
+
+/// Проект открыт ещё где-то, и писать в его файл не нам.
+pub fn show_open_elsewhere(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice> {
+    let texts = (
+        notices::OPEN_ELSEWHERE_TITLE,
+        notices::OPEN_ELSEWHERE_QUESTION,
+    );
+    ask(
+        ui,
+        config,
+        Id::new("file_open_elsewhere"),
+        texts,
+        &[
+            (notices::SAVE_AS, ButtonRole::Main, FileChoice::SaveAs),
+            (
+                notices::UNSAVED_CANCEL,
+                ButtonRole::Secondary,
+                FileChoice::Later,
+            ),
+        ],
+        FileChoice::Later,
+    )
+}
+
+/// Что делать с копией работы, оставшейся с прошлого раза.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyAnswer {
+    /// Открыть самую свежую.
+    Open,
+    ShowInFolder,
+    /// Спросить в следующий раз.
+    Later,
+}
+
+/// `copies` — от самой свежей.
+pub fn show_kept_copy(
+    ui: &mut Ui,
+    config: &AppConfig,
+    copies: &[std::path::PathBuf],
+) -> Option<CopyAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("kept_copy"),
+        (notices::KEPT_COPY_TITLE, &notices::kept_copy_text(copies)),
+        &[
+            (notices::OPEN_COPY, ButtonRole::Main, CopyAnswer::Open),
+            (
+                notices::SHOW_IN_FOLDER,
+                ButtonRole::Secondary,
+                CopyAnswer::ShowInFolder,
+            ),
+        ],
+        CopyAnswer::Later,
     )
 }
 

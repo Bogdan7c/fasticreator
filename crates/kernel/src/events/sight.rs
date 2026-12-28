@@ -58,7 +58,10 @@ impl Eyes<'_> {
             EventBody::Edited { .. }
             | EventBody::Undone { .. }
             | EventBody::Saved { .. }
-            | EventBody::Unsaved { .. } => self.project(variant, event.client == Some(self.client)),
+            | EventBody::Unsaved { .. }
+            | EventBody::FileTrouble { .. } => {
+                self.project(variant, event.client == Some(self.client))
+            }
             EventBody::VariantsChanged => self.project(None, false),
             EventBody::Playback { .. } => self.whole_if(self.sees(Right::ReadProject, variant)),
             EventBody::Job { job } => self.job_sight(job, posted.permit.as_ref()),
@@ -220,6 +223,7 @@ fn variant_of(body: &EventBody) -> Option<VariantId> {
         | EventBody::Undone { variant, .. }
         | EventBody::Saved { variant, .. }
         | EventBody::Unsaved { variant, .. }
+        | EventBody::FileTrouble { variant, .. }
         | EventBody::Playback { variant, .. }
         | EventBody::Frame { variant, .. } => Some(*variant),
         EventBody::Job { job } => variant_of_job(job),

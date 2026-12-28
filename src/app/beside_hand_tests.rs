@@ -221,9 +221,11 @@ fn saving_under_a_moving_hand_writes_what_is_settled() {
         .begin_save(Destination::File(&path))
         .ok()
         .unwrap();
-    let stored = saving.store(&AtomicProjectWriter::new());
-    assert!(stored.is_ok());
-    assert!(controller.finish_save(&saving, &stored));
+    let host = controller.host().clone();
+    saving
+        .carry_out(&host, &AtomicProjectWriter::new())
+        .unwrap();
+    controller.look();
     assert_eq!(load_document(&path).unwrap().document, settled);
     let state = window.app().controller.save_state();
     assert_eq!(state, crate::editor::SaveState::Dirty);

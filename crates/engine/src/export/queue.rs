@@ -14,6 +14,7 @@ use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 /// Кто умеет выполнить экспорт. Настоящий исполнитель — процесс-помощник.
@@ -27,6 +28,8 @@ pub trait ExportRun: Send {
     fn poll(&mut self) -> Option<RunEvent>;
     /// Просит остановиться. Конец работы придёт событием.
     fn cancel(&mut self);
+    /// Отменяет и ждёт не дольше `patience`: зависшего останавливают силой.
+    fn cancel_within(&mut self, patience: Duration);
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -333,6 +336,18 @@ impl ExportQueue {
         self.forget_the_oldest();
     }
 
+    /// Программу заканчивает система: в очереди не остаётся ничего, а идущему помощнику дают `patience`, чтобы убрал за собой.
+    /// Не послушается — его остановит [`Self::advance`], который для этого зовут и дальше.
+    pub fn stop_all(&mut self, patience: Duration) {
+        let unfinished = self.jobs.iter().filter(|job| job.phase.is_unfinished());
+        for id in unfinished.map(ExportJob::id).collect::<Vec<_>>() {
+            self.cancel(id);
+        }
+        if let Some((_, run)) = &mut self.active {
+            run.cancel_within(patience);
+        }
+    }
+
     /// Держит столько законченных, сколько велено: каждая помнит целый проект.
     fn forget_the_oldest(&mut self) {
         let finished = self.jobs.iter().filter(|job| !job.phase.is_unfinished());
@@ -477,6 +492,8 @@ pub mod fake {
         fn cancel(&mut self) {
             self.script().cancelled += 1;
         }
+
+        fn cancel_within(&mut self, _: Duration) {}
     }
 }
 

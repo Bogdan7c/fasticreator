@@ -9,15 +9,15 @@
 
 use crate::editor::{
     AutosaveScope, Batch, CommandOutcome, DocumentRevision, EditorCommand, GestureOutcome,
-    HistoryOutcome, SaveState, SaveTicket,
+    HistoryOutcome, SaveState,
 };
 use crate::model::{
     knowledge::{Knowledge, KnownProject},
     project::{Place, PlaceGone, Project, SequenceId},
     readings::Readings,
-    window_view::WindowView,
+    window_view::{PreviewQuality, WindowView},
 };
-use crate::session::project::{Destination, Next, NotBegun, ProjectHome, Saving, StoreError};
+use crate::session::project::{Destination, Next, NotBegun, ProjectHome, Saving};
 use crate::state::client_view::ClientView;
 use kernel::{Cause, Ear, Host, Link, MayLose, Package, Refused, Session, View};
 use protocol::Refusal;
@@ -60,10 +60,6 @@ pub struct WindowController {
     version: SeenVersion,
     /// На экране недотянутое: рука ведёт вещь, и подтверждённый документ с увиденным расходится.
     hand_is_ahead: bool,
-    /// Какой взгляд записан в файле проекта и какой пишется сейчас. Сохранности проекта это не касается: разницу
-    /// запишет следующее сохранение, а если оно само по себе не понадобится — автосохранение.
-    kept_view: WindowView,
-    writing_view: Option<(SaveTicket, WindowView)>,
     /// Файл проекта. Место у него одно на программу, и меняется оно вместе с документом.
     home: ProjectHome,
 }
@@ -89,8 +85,6 @@ impl WindowController {
             before_preview: nothing,
             version: SeenVersion::default(),
             hand_is_ahead: false,
-            kept_view: WindowView::USUAL,
-            writing_view: None,
             home,
         };
         controller.read_again();
@@ -417,9 +411,7 @@ impl WindowController {
         };
         self.home.replace(&self.host, next, may_lose)?;
         self.view = ClientView::default();
-        self.view.draw_in(view.preview_quality);
-        self.kept_view = view;
-        self.writing_view = None;
+        self.draw_in(view.preview_quality);
         self.follow();
         Ok(())
     }
@@ -433,49 +425,30 @@ impl WindowController {
         }
     }
 
-    /// Смотрят не так, как записано в файле проекта.
+    /// Качество просмотра. В документе его нет, а в файл проекта оно ложится вместе с ним: автосохранению о новом взгляде
+    /// говорят сразу, кадра окна оно не ждёт.
+    pub(super) fn draw_in(&mut self, quality: PreviewQuality) {
+        self.view.draw_in(quality);
+        self.home.look_as(self.view.kept());
+    }
+
+    /// Смотрят не так, как записано в файле проекта. Сохранности проекта это не касается: разницу запишет следующее
+    /// сохранение, а если оно само по себе не понадобится — автосохранение.
     pub(super) fn has_unkept_view(&self) -> bool {
-        self.view.kept() != self.kept_view
+        self.home.has_unkept_view()
     }
 
     pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
-        self.begin_save_for(to, Cause::client(self.link.client()))
-    }
-
-    fn begin_save_for(&mut self, to: Destination<'_>, cause: Cause) -> Result<Saving, NotBegun> {
-        let view = self.view.kept();
+        let (view, cause) = (self.view.kept(), Cause::client(self.link.client()));
         let saving = self.home.begin_save(&self.host, to, Some(view), cause)?;
         self.look();
-        self.writing_view = Some((saving.ticket(), view));
         Ok(saving)
     }
 
-    /// То же без просьбы человека. Документ мог и не измениться: тогда пишут ради одного взгляда или одного счёта номеров.
+    /// То же без просьбы человека.
     pub(super) fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<Saving> {
-        if scope == AutosaveScope::Everything && self.has_unkept_view() {
-            let begun = self.begin_save_for(Destination::OwnFile, Cause::kernel());
-            return begun.ok();
-        }
         let saving = self.home.begin_autosave(&self.host, scope);
         self.look();
         saving
-    }
-
-    /// Принимает конец записи. `false` — документ уже принадлежит другому проекту.
-    pub(super) fn finish_save(
-        &mut self,
-        saving: &Saving,
-        stored: &Result<SystemTime, StoreError>,
-    ) -> bool {
-        let ticket = saving.ticket();
-        let written = self.writing_view.take_if(|(known, _)| *known == ticket);
-        if let Some((_, view)) = written
-            && stored.is_ok()
-        {
-            self.kept_view = view;
-        }
-        let is_own = self.home.finish(&self.host, saving, stored);
-        self.look();
-        is_own
     }
 }

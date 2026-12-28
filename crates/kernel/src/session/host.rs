@@ -294,6 +294,13 @@ impl Host {
         is_own
     }
 
+    /// Программа увидела, что в файл проекта сейчас не записать, или что беда прошла (`None`). `reason` — имя из словаря
+    /// причин. Клиенты узнают об этом событием, а кто пришёл позже — из обстановки.
+    pub fn tell_file_trouble(&self, reason: Option<&'static str>) {
+        self.0
+            .within(|inside, now| inside.tell_file_trouble(reason, now));
+    }
+
     pub fn fail_save(&self, ticket: SaveTicket) -> bool {
         let is_own = self.0.within(|inside, _| {
             inside.writing.remove(&ticket);

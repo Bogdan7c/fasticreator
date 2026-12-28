@@ -66,6 +66,13 @@ pub enum EventBody {
         variant: VariantId,
         revision: Revision,
     },
+    /// В файл проекта сейчас не записать, и вот почему: причина — имя из общего словаря. Работа при этом цела и остаётся в
+    /// памяти. `None` — беда прошла.
+    FileTrouble {
+        variant: VariantId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Жест снят не его хозяином: другой убрал то, что тот правил, или упал расчёт. Приходит хозяину; дальше он правит
     /// заново, другим жестом.
     GestureLost {
@@ -152,6 +159,7 @@ impl EventBody {
             | Self::VariantsChanged
             | Self::Saved { .. }
             | Self::Unsaved { .. }
+            | Self::FileTrouble { .. }
             | Self::GestureLost { .. }
             | Self::AnswersReady { .. } => Topic::Document,
             Self::Job { .. } => Topic::Jobs,

@@ -1055,6 +1055,7 @@ dependencies = [
  "property",
  "serde",
  "serde_json",
+ "sha2",
  "sheets",
  "sound",
  "toml 0.9.12+spec-1.1.0",

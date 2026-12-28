@@ -14,6 +14,8 @@ mod curve_shelf;
 mod drawings;
 mod effect_library;
 mod effect_presets;
+/// Конец работы, о котором просит система: последняя запись и копия в стороне.
+mod ending;
 /// Таблица цвета из файла.
 mod lut_file;
 // Показ папки средствами рабочего стола.

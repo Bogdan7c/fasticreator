@@ -246,7 +246,8 @@ fn an_issued_number_reaches_the_file_without_a_word() {
     table.undo(ANN);
     let begin = begin_count(&mut table.editor).unwrap();
     let raised = raise_counter(&path, (&begin.in_file, begin.reached), &writer);
-    assert!(table.editor.complete_save(begin.ticket, raised.unwrap()));
+    let written_at = raised.unwrap().written_at;
+    assert!(table.editor.complete_save(begin.ticket, written_at));
     assert!(is_quiet(&table.editor), "время сохранения прежнее");
     assert!(!table.editor.has_unkept_numbers());
     let mut editor = EditorController::new(load_document(&path).unwrap().document);

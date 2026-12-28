@@ -1,6 +1,11 @@
 //! Файл проекта по просьбе чужой программы: настоящая сессия, настоящие папки, гость со своими правами.
 use super::*;
 use crate::{
+    editor::AutosaveScope,
+    model::settings::FrameSize,
+    project_file::{AtomicProjectWriter, load_document, save_document},
+};
+use crate::{
     editor::{EditorCommand, HistoryLimits},
     model::{
         fixtures::{Fixture, FixtureId},
@@ -10,10 +15,6 @@ use crate::{
     },
     session::{ClientSettings, EnginePorts, connect_window},
     test_support::TempDir,
-};
-use crate::{
-    model::settings::FrameSize,
-    project_file::{AtomicProjectWriter, save_document},
 };
 use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Session, Standing};
 use protocol::{
@@ -164,8 +165,7 @@ impl Drop for SetOnDrop<'_> {
 }
 
 fn markers_in(path: &Path) -> usize {
-    let file = ProjectFile::read(path.to_owned()).unwrap();
-    file.document.markers().len()
+    load_document(path).unwrap().document.markers().len()
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
     assert!(desk.home.finish(&desk.host, &saving, &stored));
     desk.mark(1.0);
     desk.act(SAVE, json!({})).unwrap();
-    assert_eq!(ProjectFile::read(film).unwrap().view, view);
+    assert_eq!(load_document(&film).unwrap().view, view);
 }
 
 /// Запись начали, а проект сменили раньше, чем до файла дошла очередь. В файле прежнего — его же содержимое, места нынешнего
@@ -359,8 +359,12 @@ fn a_project_is_never_written_over_the_file_of_another() {
         let _end = SetOnDrop(&is_over);
         scope.spawn(|| {
             while !is_over.load(Ordering::Acquire) {
+                let scope = AutosaveScope::Everything;
+                let Some(saving) = desk.home.begin_autosave(&desk.host, scope) else {
+                    continue;
+                };
                 // Сменили посреди записи — тоже ответ, а не ошибка проверки.
-                let _ = autosave(&desk.host, &desk.home);
+                let _ = saving.carry_out(&desk.host, &AtomicProjectWriter::new());
             }
         });
         scope.spawn(|| {
@@ -386,7 +390,7 @@ fn a_project_is_never_written_over_the_file_of_another() {
         }
     });
     for (path, width) in files {
-        let kept = ProjectFile::read(path.clone()).unwrap().document;
+        let kept = load_document(&path).unwrap().document;
         assert_eq!(kept.settings().frame_size().width(), width, "{path:?}");
     }
 }

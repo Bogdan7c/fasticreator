@@ -505,7 +505,7 @@ fn empty_primary_import_reaches_document_and_rendered_thumbnail() {
         Vec2::new(1360.0, 780.0),
         UiScale::Percent100,
     );
-    ui.state_mut().save = super::save_flow::SaveFlow::new(
+    ui.state_mut().attach_save_flow(
         Box::new(crate::project_file::AtomicProjectWriter),
         Box::new(ImportPicker),
     );
@@ -641,7 +641,7 @@ fn unavailable_primary_import_preserves_document_and_history() {
         Vec2::new(1200.0, 640.0),
         UiScale::Percent150,
     );
-    ui.state_mut().save = super::save_flow::SaveFlow::new(
+    ui.state_mut().attach_save_flow(
         Box::new(crate::project_file::AtomicProjectWriter),
         Box::new(ImportPicker),
     );
@@ -685,7 +685,7 @@ fn failed_primary_import_keeps_a_live_retry_control() {
         Vec2::new(1360.0, 780.0),
         UiScale::Percent100,
     );
-    ui.state_mut().save = super::save_flow::SaveFlow::new(
+    ui.state_mut().attach_save_flow(
         Box::new(crate::project_file::AtomicProjectWriter),
         Box::new(ImportPicker),
     );
