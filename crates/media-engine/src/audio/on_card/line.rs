@@ -107,6 +107,16 @@ impl CardLine {
         }
     }
 
+    /// Заняты ли все места.
+    pub(super) fn is_full(&self) -> bool {
+        self.slots.is_full()
+    }
+
+    /// Какой блок занимает это место.
+    pub(super) fn block_of(&self, slot: SlotNumber) -> Option<Block> {
+        self.slots.sent(slot).map(|sent| sent.block)
+    }
+
     /// Каким рейсом едет блок. Спрашивают до ожидания: забранный блок место уже освободил.
     pub(super) fn voyage_of(&self, slot: SlotNumber) -> Option<Rc<Voyage>> {
         self.slots.sent(slot).map(|sent| sent.voyage.clone())
@@ -143,6 +153,16 @@ impl CardLine {
         self.slots.start_over();
     }
 
+    /// Снимает с рейса всё, что ещё не уехало: состояние графа в видеопамяти останется таким, как до этих блоков. Отвечает,
+    /// с какого отсчёта продолжать; `None` — на берегу ничего не было.
+    pub(super) fn take_ashore(&mut self, convoy: &Convoy) -> Option<i64> {
+        convoy.unload(&self.shipper);
+        let unloaded = self.slots.unload();
+        self.is_dirty |= unloaded.iter().any(|sent| sent.clears_memory);
+        let places = unloaded.iter().map(|sent| sent.block.first_frame);
+        places.min()
+    }
+
     /// Грузит блок в общую отправку. `None` — свободных мест нет, ничего не погружено. Отказ оставляет блок здесь:
     /// соседние графы едут без него.
     pub(super) fn submit(
@@ -158,12 +178,13 @@ impl CardLine {
         let draft = self
             .draft(card, slot, cargo)
             .inspect_err(|_| self.slots.free(slot))?;
-        self.is_dirty = false;
+        let clears_memory = std::mem::take(&mut self.is_dirty);
         let sent = Sent {
             block: *cargo.block,
             patience: cargo.patience,
             voyage: convoy.load(&self.gpu, &self.shipper, cargo.haste, draft),
             is_stale: false,
+            clears_memory,
         };
         self.slots.send(slot, sent);
         Ok(Some(slot))

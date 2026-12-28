@@ -1,0 +1,100 @@
+# Барабан слышит и удары, и ноты: удару высоту даёт ручка, нота приносит свою. Удар — это тон, у которого сразу падает высота,
+# и шум поверх него; из одного и того же выходят бочка, том, хлопок и тарелочка.
+format_version = 1
+id = "drum"
+version = 1
+name = "Drum"
+about = "A drum whose pitch falls after the strike. With more noise it turns into a snare, a clap or a hi-hat"
+author = "Fasticreator"
+license = "MIT"
+kind = "generator"
+over = "frames"
+on_silence = "runs"
+tail = { knob = "decay" }
+
+[hits]
+reach = { knob = "decay" }
+most = 16
+fade = { seconds = 0.005 }
+keeps = ["pitch", "drop", "decay"]
+
+[notes]
+reach = { knob = "decay" }
+reach_from = "start"
+most = 16
+keeps = ["drop", "decay"]
+
+[[notes.expression]]
+id = "pan"
+name = "Pan"
+about = "Where this note stands between the left and the right"
+type = "float"
+unit = "percent"
+default = 0
+slider = [-100, 100]
+
+[[knob]]
+id = "pitch"
+name = "Pitch"
+about = "How deep a strike sounds. A note brings its own pitch"
+type = "float"
+unit = "hertz"
+default = 52
+slider = [30, 400]
+limits = [20, 4000]
+
+[[knob]]
+id = "drop"
+name = "Drop"
+about = "How far the pitch falls right after the strike"
+type = "float"
+unit = "percent"
+default = 70
+slider = [0, 100]
+
+[[knob]]
+id = "decay"
+name = "Decay"
+about = "How long a strike lasts"
+type = "float"
+unit = "seconds"
+default = 0.45
+slider = [0.03, 2]
+limits = [0.01, 10]
+
+[[knob]]
+id = "level"
+name = "Level"
+about = "Loudness of a strike of usual strength"
+type = "float"
+unit = "percent"
+default = 60
+slider = [0, 100]
+limits = [0, 400]
+
+[[knob]]
+id = "hiss"
+name = "Noise"
+about = "0% is all tone, 100% is all noise"
+type = "float"
+unit = "percent"
+default = 6
+slider = [0, 100]
+
+[[knob]]
+id = "brightness"
+name = "Brightness"
+about = "How sharp the noise and the first click are"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+
+[[knob]]
+id = "width"
+name = "Width"
+about = "How wide the noise spreads"
+type = "float"
+unit = "percent"
+default = 50
+slider = [0, 100]

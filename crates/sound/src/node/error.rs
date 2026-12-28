@@ -47,6 +47,8 @@ pub enum Problem {
     OtherFormat { found: u32, known: u32 },
     #[error("`{0}` is not a number knob of this node")]
     UnknownKnob(String),
+    #[error("a voice cannot keep `{0}`: the node has no such knob")]
+    UnknownKept(String),
     #[error(
         "a knob of this type cannot drive a sound node: use float, integer, seed, boolean or enum"
     )]

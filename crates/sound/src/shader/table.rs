@@ -1,11 +1,11 @@
 //! Таблица чисел, которую процессор пишет к каждому проходу и блоку: что где лежит.
 //!
-//! Впереди общая шапка, за ней по куску на узел, а в конце — кривые ручек и удары, сколько их есть. Шейдер и
+//! Впереди общая шапка, за ней по куску на узел, а в конце — кривые ручек, удары и ноты, сколько их есть. Шейдер и
 //! тот, кто таблицу пишет, берут места отсюда.
 use crate::{
-    node::Node,
+    node::{Carried, Node},
     orders::{Cursor, Orders},
-    score::{CHANGES_AT_ONCE, Segment, hits_at_once},
+    score::{CHANGES_AT_ONCE, Hit, Segment, SoundingNote, hits_at_once, notes_at_once},
 };
 use thiserror::Error;
 
@@ -20,15 +20,21 @@ pub(super) const OUT_FRAME_STEP: u32 = 6;
 pub(super) const OUT_CHANNEL_STEP: u32 = 7;
 /// Биты не-числа. Шейдер берёт их отсюда: написать не-число прямо в WGSL нельзя.
 pub(super) const BROKEN: u32 = 8;
-const HEADER: u32 = 9;
+/// Плавное начало: место относительно блока и длина.
+pub(super) const ONSET_PLACE: u32 = 9;
+pub(super) const ONSET_LENGTH: u32 = 10;
+const HEADER: u32 = 11;
 
-// Кусок узла: своё число, номер отсчёта, место ударов и сколько их, а дальше пары для входов, памяти и ручек.
-const NODE_WORDS: u32 = 4;
+// Кусок узла: своё число, номер отсчёта, место ударов и сколько их, то же про ноты, а дальше пары для входов, памяти и
+// ручек.
+const NODE_WORDS: u32 = 6;
 const PAIR: u32 = 2;
 
-/// Слов в одном куске кривой и в одном ударе.
+/// Слов в одном куске кривой.
 pub(super) const SEGMENT_WORDS: u32 = 8;
-pub(super) const HIT_WORDS: u32 = 4;
+/// Слов в одном ударе и в одной ноте. За ними идут числа, которые голос несёт с собой.
+pub(super) const HIT_WORDS: u32 = 6;
+pub(super) const NOTE_WORDS: u32 = 15;
 
 /// Где в таблице лежат числа одного узла.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +43,15 @@ pub(super) struct NodeTable {
     inputs: u32,
     memories: u32,
     knobs: u32,
-    /// Сколько ударов узел слышит одновременно.
-    most_hits: u32,
+    hit_voices: VoiceTable,
+    note_voices: VoiceTable,
+}
+
+/// Удары или ноты узла: сколько слов занимает один голос и сколько голосов бывает в блоке.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct VoiceTable {
+    words: u32,
+    room: u32,
 }
 
 impl NodeTable {
@@ -56,6 +69,23 @@ impl NodeTable {
 
     pub(super) const fn hit_count(&self) -> u32 {
         self.base + 3
+    }
+
+    pub(super) const fn notes(&self) -> u32 {
+        self.base + 4
+    }
+
+    pub(super) const fn note_count(&self) -> u32 {
+        self.base + 5
+    }
+
+    /// Слов на один удар и на одну ноту.
+    pub(super) const fn hit_stride(&self) -> u32 {
+        self.hit_voices.words
+    }
+
+    pub(super) const fn note_stride(&self) -> u32 {
+        self.note_voices.words
     }
 
     pub(super) const fn input(&self, index: usize) -> u32 {
@@ -121,7 +151,18 @@ impl Table {
                 inputs: node.inputs().len() as u32,
                 memories: node.memories().len() as u32,
                 knobs: node.knobs().len() as u32,
-                most_hits: node.hits().map_or(0, |port| port.most),
+                hit_voices: node
+                    .hits()
+                    .map_or(VoiceTable::default(), |port| VoiceTable {
+                        words: HIT_WORDS + Carried::total(&port.carried),
+                        room: hits_at_once(port.most),
+                    }),
+                note_voices: node
+                    .notes()
+                    .map_or(VoiceTable::default(), |port| VoiceTable {
+                        words: NOTE_WORDS + Carried::total(&port.carried),
+                        room: notes_at_once(port.most),
+                    }),
             };
             end = table.end();
             table
@@ -137,11 +178,9 @@ impl Table {
     pub fn words(&self, frames: u32) -> usize {
         let growing = self.nodes.iter().map(|node| {
             let segments = node.knobs * CHANGES_AT_ONCE.min(frames) * SEGMENT_WORDS;
-            let hits = match node.most_hits {
-                0 => 0,
-                most => hits_at_once(most) * HIT_WORDS,
-            };
-            (segments + hits) as usize
+            let voices = [node.hit_voices, node.note_voices];
+            let voices: u32 = voices.iter().map(|own| own.words * own.room).sum();
+            (segments + voices) as usize
         });
         self.fixed as usize + growing.sum::<usize>()
     }
@@ -162,7 +201,8 @@ impl Table {
             return Err(TableOverflow { needed, room });
         }
         let orders = first.orders;
-        let header = header([orders.frames, orders.channels, orders.hertz], told);
+        let shape = [orders.frames, orders.channels, orders.hertz];
+        let header = header(shape, orders.onset, told);
         words[..header.len()].copy_from_slice(&header);
         let mut rest = Rest {
             words,
@@ -175,13 +215,20 @@ impl Table {
     }
 }
 
-/// Сколько слов займут кривые и удары узла в этом блоке.
+/// Сколько слов займут кривые, удары и ноты узла в этом блоке.
 fn growing_words(numbers: &NodeNumbers<'_>) -> usize {
     let orders = numbers.orders;
-    orders.segments.len() * SEGMENT_WORDS as usize + orders.hits.len() * HIT_WORDS as usize
+    let segments = orders.segments.len() * SEGMENT_WORDS as usize;
+    let hits = orders.hits.len() * HIT_WORDS as usize + orders.hit_words.len();
+    let notes = orders.notes.len() * NOTE_WORDS as usize + orders.note_words.len();
+    segments + hits + notes
 }
 
-fn header([frames, channels, hertz]: [u32; 3], told: Told) -> [u32; HEADER as usize] {
+fn header(
+    [frames, channels, hertz]: [u32; 3],
+    onset: (i32, u32),
+    told: Told,
+) -> [u32; HEADER as usize] {
     let turns = TURNS_PER_FRAME.saturating_mul(frames);
     [
         frames,
@@ -193,6 +240,8 @@ fn header([frames, channels, hertz]: [u32; 3], told: Told) -> [u32; HEADER as us
         told.strides[0] as u32,
         told.strides[1] as u32,
         f32::NAN.to_bits(),
+        onset.0.cast_unsigned(),
+        onset.1,
     ]
 }
 
@@ -224,14 +273,25 @@ impl Rest<'_> {
             }
         }
         self.pair(table.hits(), self.next as u32, orders.hits.len() as u32);
-        for hit in &orders.hits {
-            self.push([
-                hit.offset.cast_unsigned(),
-                hit.until.cast_unsigned(),
-                hit.seed,
-                hit.strength.to_bits(),
-            ]);
+        let own = table.hit_stride() - table.hit_stride().min(HIT_WORDS);
+        for (index, hit) in orders.hits.iter().enumerate() {
+            self.push(words_of_hit(hit));
+            self.carried(&orders.hit_words, index, own);
         }
+        self.pair(table.notes(), self.next as u32, orders.notes.len() as u32);
+        let own = table.note_stride() - table.note_stride().min(NOTE_WORDS);
+        for (index, note) in orders.notes.iter().enumerate() {
+            self.push(words_of_note(note));
+            self.carried(&orders.note_words, index, own);
+        }
+    }
+
+    /// Числа голоса номер `index`: по `own` слов на каждый.
+    fn carried(&mut self, words: &[u32], index: usize, own: u32) {
+        let own = own as usize;
+        let from = index * own;
+        self.words[self.next..self.next + own].copy_from_slice(&words[from..from + own]);
+        self.next += own;
     }
 
     fn pair(&mut self, at: u32, first: u32, second: u32) {
@@ -258,6 +318,38 @@ fn words_of(segment: &Segment) -> [u32; SEGMENT_WORDS as usize] {
     ]
 }
 
+fn words_of_hit(hit: &Hit) -> [u32; HIT_WORDS as usize] {
+    [
+        hit.offset.cast_unsigned(),
+        hit.until.cast_unsigned(),
+        hit.seed,
+        hit.strength.to_bits(),
+        hit.leaves.from.cast_unsigned(),
+        hit.leaves.frames,
+    ]
+}
+
+fn words_of_note(note: &SoundingNote) -> [u32; NOTE_WORDS as usize] {
+    let course = &note.course;
+    [
+        note.offset.cast_unsigned(),
+        note.until.cast_unsigned(),
+        note.seed,
+        note.strength.to_bits(),
+        note.leaves.from.cast_unsigned(),
+        note.leaves.frames,
+        note.enters.from.cast_unsigned(),
+        note.enters.frames,
+        note.let_go.cast_unsigned(),
+        note.pitch.to_bits(),
+        course.step,
+        course.slides_after,
+        course.slide_frames,
+        course.slide_step.cast_unsigned(),
+        course.rise.cast_unsigned(),
+    ]
+}
+
 /// Где у прохода-переносчика лежит место источника.
 pub(super) const CARRIED: u32 = HEADER;
 /// Слов в таблице переносчика.
@@ -271,6 +363,8 @@ pub fn write_carrying(words: &mut [u32], block: &crate::Block, from: Cursor, tol
             block.layout.channels() as u32,
             block.rate.hertz(),
         ],
+        // Переложенный звук уже нарос там, где его сделали.
+        (0, 0),
         told,
     );
     words[..header.len()].copy_from_slice(&header);
@@ -341,6 +435,7 @@ mod tests {
                     layout: Layout::interleaved(2),
                     direction: Direction::Forward,
                     generation: Generation::default(),
+                    onset: crate::Onset::default(),
                 };
                 let node = TimedStep {
                     place: 0,

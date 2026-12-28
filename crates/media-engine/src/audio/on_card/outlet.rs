@@ -5,7 +5,16 @@ use sound::{Block, Generation};
 /// Чей звук слышно. Номер поколения отличает одно и то же состояние до правки и после неё.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Voice {
-    Card(Generation),
+    /// Видеокарта. `walk` — номер хода: у точного и короткого он разный.
+    Card {
+        generation: Generation,
+        walk: u32,
+    },
+    /// Ход `walk` плавно сменяет прежний, и звучат оба.
+    Changing {
+        generation: Generation,
+        walk: u32,
+    },
     Reference(Generation),
     /// Граф спит: на входе давно тишина, и хвост отзвучал.
     Asleep,
@@ -70,6 +79,16 @@ impl Outlet {
         self.next = previous.next;
         self.sounding = previous.sounding;
         self.last.clone_from(&previous.last);
+    }
+
+    /// Услышал ли кто-нибудь хоть что-то с начала звучания.
+    pub(super) const fn has_sounded(&self) -> bool {
+        self.sounding.is_some()
+    }
+
+    /// Последний отданный отсчёт.
+    pub(super) fn last(&self) -> &[f32] {
+        &self.last
     }
 
     pub(super) const fn next(&self) -> i64 {

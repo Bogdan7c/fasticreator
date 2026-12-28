@@ -65,6 +65,7 @@ fn play(show: &TrackGraph, gpu: &Gpu, wastes_a_copy: bool) -> (TransferReport, [
             layout: Layout::new(2, Arrangement::Interleaved).unwrap(),
             direction: Direction::Forward,
             generation: Generation::default(),
+            onset: sound::Onset::default(),
         };
         let entry = vec![0.25; block.samples()];
         let cargo = cargo(&block, &score, &entry);
@@ -164,6 +165,7 @@ fn channels_may_be_asked_for_one_after_another() {
         layout: Layout::new(2, Arrangement::Planar).unwrap(),
         direction: Direction::Forward,
         generation: Generation::default(),
+        onset: sound::Onset::default(),
     };
     let entry = [0.1, -0.1, 0.2, -0.2, 0.3, -0.3];
     let (convoy, cargo) = (convoy::Convoy::default(), cargo(&block, &score, &entry));

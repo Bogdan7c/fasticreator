@@ -9,14 +9,14 @@ mod tests;
 pub(crate) use kernels::KernelKind;
 
 use crate::{
-    block::Block,
+    block::{Block, risen},
     graph::{CheckedGraph, NodeKey, Source, Wire},
-    node::{MemoryShape, Node},
+    node::{Memory, Node, NodeKind},
     orders::{Cursor, Orders, TimedStep},
     score::PlayedScore,
     timing::{StepTiming, Timing, memory_length},
 };
-use kernels::Work;
+use kernels::{Kept, MOST_MEMORIES, Work};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -28,18 +28,20 @@ const MOST_INPUTS: usize = 8;
 #[error("node {0} has no processor version")]
 pub struct NoReference(pub NodeKey);
 
-/// Звук, который помнят по кругу. Каналы вперемежку.
+/// Звук, который помнят по кругу. Каналы вперемежку, а линии памяти узла — по порядку внутри каждого отсчёта.
 #[derive(Clone, Debug)]
 struct Ring {
     samples: Vec<f32>,
     length: u32,
+    lanes: usize,
 }
 
 impl Ring {
-    fn new(length: u32, channels: usize) -> Self {
+    fn new(length: u32, lanes: usize, channels: usize) -> Self {
         Self {
-            samples: vec![0.0; length as usize * channels],
+            samples: vec![0.0; length as usize * lanes * channels],
             length,
+            lanes,
         }
     }
 
@@ -84,16 +86,15 @@ impl Machine {
         let channels = usize::from(channels.max(1));
         let ring = |source| {
             let length = timing.ring_length(&graph, source, longest_block);
-            Ring::new(length, channels)
+            Ring::new(length, 1, channels)
         };
-        let memory_of = |node: &Node, shape: &MemoryShape| {
-            let length = memory_length(shape, node, timing.rate, longest_block);
-            Ring::new(length, channels)
+        let memory_of = |node: &Node, memory: &Memory| {
+            let length = memory_length(&memory.shape, node, timing.rate, longest_block);
+            Ring::new(length, memory.lanes as usize, channels)
         };
         let memories = graph.steps().iter().map(|step| {
             let own = step.node.memories().iter();
-            own.map(|memory| memory_of(&step.node, &memory.shape))
-                .collect()
+            own.map(|memory| memory_of(&step.node, memory)).collect()
         });
         Ok(Self {
             entry: ring(Source::Entry),
@@ -168,19 +169,31 @@ impl Machine {
                 });
             }
             let fresh = &mut self.fresh[..block.samples()];
-            let mut memories = self.memories[place].iter_mut();
+            let mut memories: [Kept<'_>; MOST_MEMORIES] = Default::default();
+            for (kept, ring) in memories.iter_mut().zip(&mut self.memories[place]) {
+                *kept = Kept {
+                    cursor: Cursor::of_frame(block.first_frame, ring.length),
+                    lanes: ring.lanes,
+                    channels,
+                    samples: &mut ring.samples,
+                };
+            }
             let mut work = Work {
                 orders: &self.orders,
                 channels,
                 inputs,
-                memory: memories.next().map(|ring| {
-                    let cursor = Cursor::of_frame(block.first_frame, ring.length);
-                    (&mut ring.samples[..], cursor)
-                }),
+                memories,
                 told: fresh,
             };
             if let Some(kernel) = step.node.kernel() {
                 kernel.run(&mut work);
+            }
+            let (at, length) = self.orders.onset;
+            if step.node.kind() == NodeKind::Generator && length > 0 {
+                for (frame, samples) in (0..).zip(fresh.chunks_exact_mut(channels)) {
+                    let share = risen(frame, at, length);
+                    samples.iter_mut().for_each(|sample| *sample *= share);
+                }
             }
             self.rings[place].store(block.first_frame, fresh, channels);
             if place == self.graph.exit() {

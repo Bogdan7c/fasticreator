@@ -27,6 +27,14 @@ pub(super) struct Toil {
     _alone: RwLockWriteGuard<'static, ()>,
 }
 
+struct FreeInTheEnd<'a>(&'a AtomicBool);
+
+impl Drop for FreeInTheEnd<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 const NUMBERS: u32 = 1024;
 const TOIL: &str = "
 @group(0) @binding(0) var<storage, read_write> numbers: array<u32>;
@@ -102,9 +110,10 @@ impl Toil {
                     }
                 }
             });
+            // Проверка внутри может отказать, и тогда очередь обязана освободиться сама.
+            let _free = FreeInTheEnd(&is_enough);
             std::thread::sleep(3 * length);
             work();
-            is_enough.store(true, Ordering::Relaxed);
         });
     }
 }

@@ -307,10 +307,10 @@ fn a_heavy_reference_never_empties_the_stock_of_the_player() {
     assert_lawful(&gpu);
 }
 
-/// На всё сразу у эталона времени нет. Он догоняет понемногу, пока звучит спад, и подхватывает звук ещё до возвращения
-/// видеокарты, с верного состояния.
+/// На весь прогрев у эталона времени нет, а видеокарта застряла надолго. Звук всё равно есть сразу: эталон проходит конец
+/// прогрева и ведёт дальше, а точным становится сам, ещё до возвращения видеокарты.
 #[test]
-fn a_reference_catches_up_little_by_little() {
+fn a_reference_takes_over_at_once_and_grows_exact_by_itself() {
     let gpu = card();
     let toil = Toil::new(&gpu);
     let (nodes, score) = echoing();
@@ -330,32 +330,32 @@ fn a_reference_catches_up_little_by_little() {
     let montage = montage_of(&show);
     let mut listening = Listening::from(2.0);
     listening.hear(&montage, 2.1);
-    let stuck = toil.occupy(&gpu, Duration::from_millis(1500));
-    // Соседние проверки могут задержать и догнавший эталон: ждём, пока он поведёт звук ровно.
-    const EVEN: usize = 20;
-    let missed = || show.graph().report().missed_blocks;
-    let (mut before, mut even) = (0, 0);
-    listening.hear_until(&montage, || {
-        let is_even = missed() > 0 && missed() == before;
-        even = if is_even { even + 1 } else { 0 };
-        before = missed();
-        even > EVEN
-    });
+    let stuck = toil.occupy(&gpu, Duration::from_millis(2500));
+    let report = || show.graph().report();
+    let (rough, exact) = (report().rough_blocks, report().exact_returns);
+    listening.hear_until(&montage, || report().reference_blocks > 0);
+    let taken_over = listening.told.len();
+    listening.hear_until(&montage, || report().exact_returns > exact);
     assert!(
         !gpu.is_finished(stuck).unwrap(),
         "видеокарта вернулась раньше"
     );
-    let report = show.graph().report();
-    assert!(report.reference_blocks >= EVEN as u64, "{report:?}");
+    let told = report();
+    assert!(told.rough_blocks > rough, "прошёл весь прогрев: {told:?}");
     let end = listening.next as f64 / f64::from(RATE);
     let expected = reference.as_exported(range(2.0, end));
-    let caught_up = expected.len() - EVEN / 2 * BLOCK_FRAMES * 2;
+    // Последний кусок уже точен целиком.
+    let last = expected.len() - BLOCK_FRAMES * 2;
     assert_close(
-        &listening.told[caught_up..],
-        &expected[caught_up..],
+        &listening.told[last..],
+        &expected[last..],
         WARMED,
         "эталон догнал",
     );
+    // А до этого в звуке не хватало только эха старых ударов: тон, который слышен всё время, никуда не пропадал.
+    let ends = |sound: &[f32]| loudest(&sound[taken_over..taken_over + 9600]);
+    let (heard, wanted) = (ends(&listening.told), ends(&expected));
+    assert!(heard > wanted * 0.5, "{heard} вместо {wanted}");
     gpu.wait(stuck, Duration::from_secs(20)).unwrap();
     assert_lawful(&gpu);
 }

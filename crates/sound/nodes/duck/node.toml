@@ -1,0 +1,61 @@
+# Приглушение одного звука другим: бочка на миг отодвигает аккорды, голос — музыку.
+format_version = 1
+id = "duck"
+version = 1
+name = "Duck"
+about = "Quiets the sound while another one plays, so the other comes through"
+author = "Fasticreator"
+license = "MIT"
+kind = "effect"
+over = "channels"
+on_silence = "sleeps"
+warm_up = { fades = "release", plus = { knob = "attack" } }
+
+[[input]]
+id = "input"
+
+# Звук, который слушают: чем он громче, тем тише `input`. Сам он дальше не идёт.
+[[input]]
+id = "key"
+
+[[memory]]
+id = "pressed"
+cells = 1
+
+[[knob]]
+id = "amount"
+name = "Amount"
+about = "How much quieter the sound gets at most"
+type = "float"
+unit = "percent"
+default = 70
+slider = [0, 100]
+
+[[knob]]
+id = "sensitivity"
+name = "Sensitivity"
+about = "How quiet a sound already counts"
+type = "float"
+unit = "percent"
+default = 40
+slider = [0, 100]
+
+[[knob]]
+id = "attack"
+name = "Attack"
+about = "How quickly the sound steps back"
+type = "float"
+unit = "seconds"
+default = 0.02
+slider = [0.002, 0.5]
+limits = [0.001, 5]
+
+[[knob]]
+id = "release"
+name = "Release"
+about = "How long the sound takes to come back"
+type = "float"
+unit = "seconds"
+default = 0.5
+slider = [0.05, 3]
+limits = [0.01, 10]

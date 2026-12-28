@@ -33,6 +33,7 @@ pub(super) struct NodeFields {
     #[serde(default, rename = "input")]
     pub inputs: Vec<Spanned<InputFields>>,
     pub hits: Option<HitFields>,
+    pub notes: Option<NoteFields>,
     #[serde(default, rename = "memory")]
     pub memories: Vec<Spanned<MemoryFields>>,
     #[serde(default, rename = "knob")]
@@ -61,7 +62,7 @@ pub(super) enum SilenceField {
     Sleeps,
 }
 
-/// Ровно одно из полей.
+/// Ровно одно из полей и, если нужно, добавка `plus`.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ExtentField {
@@ -69,6 +70,9 @@ pub(super) struct ExtentField {
     pub seconds: Option<f64>,
     pub knob: Option<String>,
     pub repeats: Option<RepeatsField>,
+    /// Ручка: за сколько секунд звук падает на 60 дБ.
+    pub fades: Option<String>,
+    pub plus: Option<Box<ExtentField>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -101,9 +105,34 @@ pub(super) struct InputFields {
 pub(super) struct HitFields {
     pub reach: ExtentField,
     pub most: u32,
+    pub fade: Option<LengthField>,
+    #[serde(default)]
+    pub keeps: Vec<String>,
 }
 
-/// Кроме имени — ровно одно из полей.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NoteFields {
+    pub reach: ExtentField,
+    #[serde(default)]
+    pub reach_from: ReachFromField,
+    pub most: u32,
+    pub fade: Option<LengthField>,
+    #[serde(default)]
+    pub keeps: Vec<String>,
+    #[serde(default)]
+    pub expression: Vec<Spanned<KnobFields>>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ReachFromField {
+    #[default]
+    Release,
+    Start,
+}
+
+/// Кроме имени и `lanes` — ровно одно из полей.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MemoryFields {
@@ -112,4 +141,5 @@ pub(super) struct MemoryFields {
     pub seconds: Option<f64>,
     pub knob: Option<String>,
     pub cells: Option<u32>,
+    pub lanes: Option<u32>,
 }

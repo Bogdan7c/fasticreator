@@ -4,9 +4,11 @@
 //! из них в лицо, кроме процессорного эталона, который есть только у встроенных.
 mod description;
 mod error;
+mod events;
 mod extent;
 mod fields;
 mod folder;
+mod ports;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +16,8 @@ pub use description::FORMAT_VERSION;
 pub use error::{NodeError, Place, Problem};
 pub use extent::{Extent, Lasting, Length, Peaks};
 pub use folder::{FolderError, NodeFiles};
+pub(crate) use ports::{Carried, SLIDE};
+pub use ports::{HitPort, InputPort, NotePort, ReachFrom};
 
 use crate::reference::KernelKind;
 use property::{Id, Knob, KnobKind, KnobValue, Precision, Unit};
@@ -49,30 +53,14 @@ pub enum OnSilence {
     Sleeps,
 }
 
-/// Звуковой вход. Вход в `node.toml` называют именем, под которым он виден шейдеру.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputPort {
-    pub id: Id,
-    /// Без соединения узел не имеет смысла. Необязательный вход без соединения молчит.
-    pub is_required: bool,
-    /// На сколько отсчётов назад узел читает этот вход.
-    pub history: u32,
-}
-
-/// Вход событий: удары, ноты.
-#[derive(Clone, Debug, PartialEq)]
-pub struct HitPort {
-    /// Сколько удар слышен: столько узел о нём помнит.
-    pub reach: Extent,
-    /// Сколько ударов звучит одновременно. Из лишних пропадают самые старые.
-    pub most: u32,
-}
-
 /// Что узел помнит между блоками. В начале звучания память пуста.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Memory {
     pub id: Id,
     pub shape: MemoryShape,
+    /// Сколько независимых линий лежит рядом, у каждой своё прошлое. Нужны тем, кто пишет сразу несколько задержек
+    /// одной длины. У ячеек линия одна.
+    pub lanes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +95,7 @@ struct Inner {
     over: Over,
     inputs: Vec<InputPort>,
     hits: Option<HitPort>,
+    notes: Option<NotePort>,
     knobs: Vec<Knob>,
     /// Ручки, у которых шейдер спрашивает ещё и накопленную фазу.
     accumulated: Vec<Id>,
@@ -121,6 +110,32 @@ struct Inner {
     longest_block: u32,
     files: NodeFiles,
     kernel: Option<KernelKind>,
+}
+
+/// Из чего складываются слова шейдера.
+pub(crate) struct Vocabulary<'a> {
+    pub(crate) inputs: &'a [InputPort],
+    pub(crate) knobs: &'a [Knob],
+    pub(crate) accumulated: &'a [Id],
+    pub(crate) memories: &'a [Memory],
+    /// Числа, которые несут удары, и числа, которые несут ноты.
+    pub(crate) hits: &'a [Carried],
+    pub(crate) notes: &'a [Carried],
+}
+
+impl Inner {
+    fn vocabulary(&self) -> Vocabulary<'_> {
+        let hits = self.hits.as_ref().map(|port| &port.carried[..]);
+        let notes = self.notes.as_ref().map(|port| &port.carried[..]);
+        Vocabulary {
+            inputs: &self.inputs,
+            knobs: &self.knobs,
+            accumulated: &self.accumulated,
+            memories: &self.memories,
+            hits: hits.unwrap_or_default(),
+            notes: notes.unwrap_or_default(),
+        }
+    }
 }
 
 /// Равны узлы с одинаковым содержимым, чем бы они ни были прочитаны.
@@ -184,6 +199,11 @@ impl Node {
 
     pub fn hits(&self) -> Option<&HitPort> {
         self.0.hits.as_ref()
+    }
+
+    /// Какие ноты узел играет. `None` — никаких.
+    pub fn notes(&self) -> Option<&NotePort> {
+        self.0.notes.as_ref()
     }
 
     pub fn knobs(&self) -> &[Knob] {
@@ -251,6 +271,11 @@ impl Node {
     /// Есть ли у узла процессорный эталон.
     pub fn has_reference(&self) -> bool {
         self.0.kernel.is_some()
+    }
+
+    /// Всё, что автор шейдера увидит под своими именами.
+    pub(crate) fn vocabulary(&self) -> Vocabulary<'_> {
+        self.0.vocabulary()
     }
 
     pub(crate) fn kernel(&self) -> Option<KernelKind> {

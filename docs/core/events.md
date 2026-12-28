@@ -112,6 +112,9 @@
 | `sound.graph.late` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Не отдала к сроку |
 | `sound.graph.covered` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Блок посчитал процессорный эталон |
 | `sound.graph.missed` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Прозвучало по аварийной политике |
+| `sound.graph.rough` | events | событие | first_frame: audio_frames | — | — | Полный прогрев к сроку не успевал: звук есть, но без хвостов того, что играло раньше |
+| `sound.graph.exact` | events | событие | first_frame: audio_frames, after: audio_frames | — | — | Хвосты проступили: дальше звук как в файле |
+| `sound.graph.chase_given_up` | events | событие | first_frame: audio_frames | — | — | Видеокарта не догоняет: хвосты вернёт только время |
 | `sound.graph.card_failed` | events | событие | — | — | — | Граф больше не зовёт видеокарту |
 | `sound.graph.card_returned` | events | событие | — | — | — | Видеокарта вернулась в граф |
 | `sound.graph.too_loud` | events | событие | first_frame: audio_frames, samples: count | — | — | Отсчёты прижаты к пределу громкости |

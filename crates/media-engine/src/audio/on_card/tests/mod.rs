@@ -3,13 +3,16 @@
 //! Допуски названы заранее и одинаковы во всех проверках. Громкость тестовых сигналов ограничена: ни один не
 //! выходит за полный размах.
 mod agreement;
+mod chasing;
 mod convoys;
 mod copies;
 mod crowds;
 mod folders;
+mod instruments;
 mod lateness;
 mod montages;
 mod pressure;
+mod sketch;
 mod toil;
 mod underway;
 
@@ -115,6 +118,8 @@ pub(super) fn settings() -> GraphSettings {
     settings.live.patience = Duration::from_secs(1);
     settings.live.catch_up_patience = Duration::from_secs(1);
     settings.live.start_patience = Duration::from_secs(10);
+    // Прогрев едет сразу, сколько его есть: дробление и вежливость к соседям проверяются отдельно.
+    settings.live.warm_up_slice = Duration::from_secs(10);
     settings
 }
 
@@ -186,6 +191,10 @@ impl Bench {
         let unheard = (start - from) as usize;
         self.gather(unheard, 4096, entry);
         self.listener.convoy.depart();
+    }
+
+    pub(super) fn report(&self) -> GraphReport {
+        self.run.report()
     }
 
     /// Следующие `frames` отсчётов звука; вход приходит кусками по `portion`. Сыгранное окупает ожидание.

@@ -64,7 +64,7 @@ fn values(score: &PlayedScore, knob: usize, first: i64, frames: u32, block: u32)
 
 fn hits(score: &PlayedScore, first: i64, frames: u32) -> Vec<(i32, f32)> {
     let mut hits = Vec::new();
-    score.hits(0, first, frames, &mut hits);
+    score.hits(0, first, frames, (&mut hits, &mut Vec::new()));
     hits.iter().map(|hit| (hit.offset, hit.strength)).collect()
 }
 
@@ -224,7 +224,7 @@ fn a_crowd_on_one_sample_leaves_only_the_audible() {
     let score = Score::default().with_strikes(KEY, list.collect());
     let score = PlayedScore::new(&graph.check().unwrap(), &score, rate(), 1e-3);
     let mut heard = Vec::new();
-    score.hits(0, 0, 256, &mut heard);
+    score.hits(0, 0, 256, (&mut heard, &mut Vec::new()));
     let heard: Vec<_> = heard
         .iter()
         .map(|hit| (hit.offset, hit.until, hit.strength))
