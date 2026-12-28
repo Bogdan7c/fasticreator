@@ -14,6 +14,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use super::creative_actions::EffectDestination;
 use super::picker::{DrawingChoice, FilePicker};
 use crate::model::ids::{CompoundId, MediaId, TableId};
+use crate::session::project::ChosenFile;
 use crate::ui::inspector::FontTarget;
 use effect_catalog::EffectFiles;
 use property::Id;
@@ -79,11 +80,31 @@ pub enum FilePurpose {
 pub struct FileAnswer {
     pub purpose: FilePurpose,
     pub files: Vec<PathBuf>,
+    /// Место для проекта, каким оно было в миг ответа. Есть только у ответа на [`FilePurpose::SaveProject`].
+    pub place: Option<ChosenFile>,
 }
 
 struct OpenDialog {
     purpose: FilePurpose,
-    answer: Receiver<Vec<PathBuf>>,
+    answer: Receiver<Picked>,
+}
+
+/// Что выбрали в диалоге.
+#[derive(Default)]
+struct Picked {
+    files: Vec<PathBuf>,
+    place: Option<ChosenFile>,
+}
+
+impl Picked {
+    /// Зовут в потоке диалога сразу после ответа: до следующего кадра окна под тем же именем успело бы появиться чужое.
+    fn at_once(picker: &dyn FilePicker, purpose: &FilePurpose) -> Self {
+        let files = show_dialog(picker, purpose);
+        let is_place = matches!(purpose, FilePurpose::SaveProject { .. });
+        let place = files.first().filter(|_| is_place);
+        let place = place.cloned().map(ChosenFile::of);
+        Self { files, place }
+    }
 }
 
 pub struct FileDialogs {
@@ -113,7 +134,7 @@ impl FileDialogs {
         let question = purpose.clone();
         let show = move || {
             // Получателя уже нет, если от диалога отказались в самом редакторе.
-            let _ = reply.send(show_dialog(picker.as_ref(), &question));
+            let _ = reply.send(Picked::at_once(picker.as_ref(), &question));
         };
         if self.picker.waits_for_human() {
             let started = std::thread::Builder::new()
@@ -131,13 +152,18 @@ impl FileDialogs {
 
     /// Забирает ответ, когда он готов. Сорвавшийся диалог равен закрытому.
     pub fn take_answer(&mut self) -> Option<FileAnswer> {
-        let files = match self.open.as_ref()?.answer.try_recv() {
-            Ok(files) => files,
-            Err(TryRecvError::Disconnected) => Vec::new(),
+        let picked = match self.open.as_ref()?.answer.try_recv() {
+            Ok(picked) => picked,
+            Err(TryRecvError::Disconnected) => Picked::default(),
             Err(TryRecvError::Empty) => return None,
         };
         let purpose = self.open.take()?.purpose;
-        Some(FileAnswer { purpose, files })
+        let Picked { files, place } = picked;
+        Some(FileAnswer {
+            purpose,
+            files,
+            place,
+        })
     }
 
     /// Перестаёт ждать диалог, который завис или потерялся за другими окнами.

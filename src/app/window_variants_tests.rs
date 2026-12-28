@@ -341,7 +341,7 @@ fn branches_and_the_shown_one_survive_the_file() {
         saving.carry_out(controller.host(), &writer).unwrap();
         controller.look();
     };
-    save(&mut window, Destination::File(&path));
+    save(&mut window, Destination::FreeFile(&path));
     assert!(!window.app().controller.has_unkept_view());
     window.app().controller.show_variant(made).unwrap();
     assert!(window.app().controller.has_unkept_view());

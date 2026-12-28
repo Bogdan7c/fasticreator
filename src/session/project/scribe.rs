@@ -51,7 +51,7 @@ pub struct Ended {
 }
 
 enum Job {
-    Write(Saving, SaveReason),
+    Write(Box<Saving>, SaveReason),
     /// Человек спрашивает, что с файлом.
     LookAgain,
     /// Человек расстаётся со своей работой, но просит её не терять.
@@ -104,7 +104,7 @@ impl Scribe {
     /// Отдаёт начатую запись. Двух сразу у проекта не бывает, поэтому очередь не растёт.
     pub fn write(&self, saving: Saving, reason: SaveReason) {
         self.unfinished.fetch_add(1, Ordering::AcqRel);
-        self.send(Job::Write(saving, reason));
+        self.send(Job::Write(Box::new(saving), reason));
     }
 
     /// Проверяет, не прошла ли беда с файлом. Не прошла — расскажет о ней.

@@ -554,6 +554,9 @@ impl SaveFlow {
         let Some(answer) = self.dialogs.take_answer() else {
             return;
         };
+        if let Some(chosen) = answer.place {
+            return self.write_to_chosen(chosen, controller, events);
+        }
         let file = answer.files.first().cloned();
         match (&answer.purpose, file) {
             (FilePurpose::OpenProject, Some(path)) if self.has_new_work(controller) => {
@@ -561,11 +564,8 @@ impl SaveFlow {
             }
             (FilePurpose::OpenProject, Some(path)) => self.open_file(path, events),
             (FilePurpose::OpenProject, None) => {}
-            (FilePurpose::SaveProject { .. }, Some(path)) => {
-                self.write_to_chosen(ChosenFile::of(path), controller, events);
-            }
             // Отказ выбрать файл не равен согласию потерять правки.
-            (FilePurpose::SaveProject { .. }, None) => self.return_to_question(),
+            (FilePurpose::SaveProject { .. }, _) => self.return_to_question(),
             _ => self.picked = Some(answer),
         }
     }

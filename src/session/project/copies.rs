@@ -202,7 +202,9 @@ impl KeptCopy {
     pub(super) fn put(path: PathBuf, work: &Work) -> Result<Self, NotKept> {
         let file = Arc::new(OwnFile::at(&path));
         let writer = AtomicProjectWriter::new();
-        let saved = file.save(work.record(), Consent::Anything, &writer);
+        // Кроме пустого места, которое сами и завели, заменять здесь нечего.
+        let consent = Consent::Seen(FilePrint::of(&[]));
+        let saved = file.save(work.record(), consent, &writer);
         let print = match (saved, file.left()) {
             (Ok(_), Some(print)) => print,
             (saved, _) => {

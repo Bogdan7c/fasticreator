@@ -2,14 +2,16 @@
 use crate::{
     model::{fixtures::FixtureId, project::Project, time::Time},
     project_file::{
-        AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, NotStored, OwnFile,
-        ProjectRecord, SavedVariant, Variants, WriteError, encode, load_document, save_document,
+        AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, NotStored, Over,
+        OwnFile, ProjectRecord, ProjectWriter, SavedVariant, Variants, WriteError, encode,
+        load_document, save_document,
     },
     test_support::{TempDir, fixture_project},
 };
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 const WRITER: AtomicProjectWriter = AtomicProjectWriter::new();
@@ -44,12 +46,18 @@ fn is_changed(refused: Result<(), NotStored>) -> bool {
     matches!(trouble, Some(FileTrouble::ChangedOutside { .. }))
 }
 
-/// Соглашается заменить то, что лежит в файле, когда о нём спросили.
-fn agree(file: &OwnFile) {
+/// То, что лежит в файле, когда о нём спросили.
+fn asked_about(file: &OwnFile) -> FilePrint {
     let Some(FileTrouble::ChangedOutside { found }) = file.trouble() else {
         panic!("спрашивать не о чем");
     };
-    file.agree_to_replace(found);
+    found
+}
+
+/// Записывает поверх чужого: согласие дали на `seen`.
+fn replace(file: &OwnFile, project: &Project, seen: FilePrint) -> Result<(), NotStored> {
+    let saved = file.save(project.into(), Consent::Seen(seen), &WRITER);
+    saved.map(drop)
 }
 
 fn markers_in(path: &Path) -> usize {
@@ -147,12 +155,38 @@ fn consent_covers_only_the_version_it_was_given_for() {
     fs::write(&path, "second").unwrap();
     // Мы сами на файл уже взглянули, а человек — ещё нет: согласие он даёт на то, что видел.
     assert!(file.look_again().is_some());
-    file.agree_to_replace(first);
-    assert!(is_changed(save(&file, &film(1))));
+    assert!(is_changed(replace(&file, &film(1), first)));
     assert_eq!(fs::read(&path).unwrap(), b"second");
-    agree(&file);
-    save(&file, &film(1)).unwrap();
+    replace(&file, &film(1), asked_about(&file)).unwrap();
     assert_eq!(markers_in(&path), 1);
+}
+
+/// Согласие заменить чужое — на одну попытку. Диск отказал — чужая работа своей не стала, и следующая запись её не затирает.
+#[test]
+fn consent_is_spent_by_a_failed_write() {
+    /// Диск полон.
+    struct Full;
+    impl ProjectWriter for Full {
+        fn write(&self, path: &Path, _: &[u8], _: Over) -> Result<SystemTime, WriteError> {
+            Err(WriteError::Write {
+                path: path.to_owned(),
+                kind: std::io::ErrorKind::StorageFull,
+            })
+        }
+    }
+    let folder = TempDir::new("own-file-consent-spent");
+    let path = written(&folder, &film(0));
+    let file = opened(&path);
+    fs::write(&path, "theirs").unwrap();
+    assert!(is_changed(save(&file, &film(1))));
+    let consent = Consent::Seen(asked_about(&file));
+    let failed = file.save((&film(1)).into(), consent, &Full);
+    assert!(matches!(
+        failed,
+        Err(NotStored::File(WriteError::Write { .. }))
+    ));
+    assert!(is_changed(save(&file, &film(1))));
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
 }
 
 #[test]
@@ -213,12 +247,13 @@ fn a_free_place_is_not_taken_from_anyone() {
         NotStored::File(WriteError::PlaceTaken { .. })
     ));
     assert_eq!(fs::read(&path).unwrap(), b"someone's work");
-    put(Consent::Anything).unwrap();
+    put(Consent::Seen(FilePrint::of(b"someone's work"))).unwrap();
     assert_eq!(markers_in(&path), 1);
     // Занятое другим окном не отдадут и с согласия.
     drop(file);
     let elsewhere = opened(&path);
-    let taken = OwnFile::at(&path).save((&film(2)).into(), Consent::Anything, &WRITER);
+    let seen = FilePrint::on_disk(&path).unwrap().unwrap();
+    let taken = OwnFile::at(&path).save((&film(2)).into(), Consent::Seen(seen), &WRITER);
     assert_eq!(taken, Err(NotStored::OpenElsewhere));
     drop(elsewhere);
 }

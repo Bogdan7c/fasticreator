@@ -5,7 +5,7 @@ use crate::{
     project_file::FileTrouble,
     refusal_words::not_kept_text,
     saving::{FileChoice, PendingIntent, SaveEvent, SaveReason},
-    session::project::{KeptCopy, NotKept},
+    session::project::{ChosenFile, KeptCopy, NotKept},
 };
 use kernel::WorkVersion;
 use std::path::PathBuf;
@@ -110,10 +110,11 @@ impl SaveFlow {
             }
             FileChoice::Replace => {
                 self.after_write = waiting;
-                if let FileTrouble::ChangedOutside { found } = stuck.trouble {
-                    self.home.agree_to_replace(found);
-                }
-                if !self.start_write(controller, events, Purpose::User) {
+                if let FileTrouble::ChangedOutside { found: seen } = stuck.trouble {
+                    let path = stuck.path;
+                    let chosen = ChosenFile::Agreed { path, seen };
+                    self.write_to_chosen(chosen, controller, events);
+                } else if !self.start_write(controller, events, Purpose::User) {
                     self.return_to_question();
                 }
             }

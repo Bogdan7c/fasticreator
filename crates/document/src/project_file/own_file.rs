@@ -46,8 +46,8 @@ impl FileTrouble {
 pub enum Consent {
     /// Свою же прежнюю запись.
     OwnWork,
-    /// Всё, что лежит на этом месте.
-    Anything,
+    /// Ту запись, которую видел тот, кто согласился, — и на одну эту попытку. Лежит там уже другая — спросят снова.
+    Seen(FilePrint),
     /// Ничего: место должно быть свободно.
     FreePlace,
 }
@@ -166,14 +166,6 @@ impl OwnFile {
         self.trouble()
     }
 
-    /// Человек согласился заменить чужую запись `seen` — ту, о которой ему сказали. Лежит там уже другая — спросят снова, сколько бы
-    /// раз мы сами на неё ни взглянули за это время.
-    pub fn agree_to_replace(&self, seen: FilePrint) {
-        let mut state = self.state();
-        state.left = Some(seen);
-        state.foreign = None;
-    }
-
     /// Что мы в файле прочли или записали последним. Диска не касается.
     pub fn left(&self) -> Option<FilePrint> {
         self.state().left
@@ -211,7 +203,11 @@ impl OwnFile {
     ) -> Result<SystemTime, NotStored> {
         self.hold()?;
         let over = match consent {
-            Consent::Anything => Over::Anything,
+            // В своём файле за это время могла лечь и своя запись: спрашивать о ней не о чем.
+            Consent::Seen(_) if self.is_as_we_left() => {
+                self.state().left.map_or(Over::Nothing, Over::Known)
+            }
+            Consent::Seen(seen) => Over::Known(seen),
             Consent::FreePlace => Over::Nothing,
             // Своего там ещё не было — значит, и заменять нечего.
             Consent::OwnWork => self.state().left.map_or(Over::Nothing, Over::Known),

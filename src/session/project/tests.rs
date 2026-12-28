@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     editor::AutosaveScope,
     model::settings::FrameSize,
-    project_file::{AtomicProjectWriter, load_document, save_document},
+    project_file::{AtomicProjectWriter, Over, ProjectWriter, load_document, save_document},
 };
 use crate::{
     editor::{EditorCommand, HistoryLimits},
@@ -24,8 +24,11 @@ use protocol::{
 use serde_json::json;
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
-    time::Duration,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime},
 };
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
@@ -237,6 +240,46 @@ fn a_file_is_written_only_where_and_how_it_was_allowed() {
     assert_eq!(odd.unwrap_err().code, RefusalCode::Malformed);
 }
 
+/// Диск, на котором за миг до замены появляется чужая работа.
+struct AnotherWritesFirst(Mutex<Option<Vec<u8>>>);
+
+impl ProjectWriter for AnotherWritesFirst {
+    fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+        if let Some(theirs) = self.0.lock().unwrap().take() {
+            std::fs::write(path, theirs).unwrap();
+        }
+        AtomicProjectWriter::new().write(path, bytes, over)
+    }
+}
+
+/// `if_exists: replace` — согласие на то, что лежало там в миг просьбы, а не на всё, что успеет появиться.
+#[test]
+fn a_program_replaces_only_what_it_was_shown() {
+    for was_there in [None, Some("former work")] {
+        let theirs = b"someone's work".to_vec();
+        let disk = Arc::new(AnotherWritesFirst(Mutex::new(Some(theirs.clone()))));
+        let home = ProjectHome::written_by(disk);
+        let replaces = Arc::new(ReplacesItself::new(home.clone()));
+        let desk = Desk::with(home, replaces.clone());
+        replaces.serve(&desk.host);
+        let path = desk.file("film.fcreator");
+        if let Some(former) = was_there {
+            std::fs::write(&path, former).unwrap();
+        }
+        let input = json!({ "path": path, "if_exists": "replace" });
+        let reason = desk.refused(SAVE_AS, input.clone());
+        let wanted = match was_there {
+            None => reasons::FILE_EXISTS,
+            Some(_) => reasons::FILE_CHANGED_OUTSIDE,
+        };
+        assert_eq!(reason, wanted);
+        assert_eq!(std::fs::read(&path).unwrap(), theirs);
+        // Попросили снова, уже видя чужое, — заменяют.
+        desk.act(SAVE_AS, input).unwrap();
+        assert_eq!(markers_in(&path), desk.markers());
+    }
+}
+
 #[test]
 fn a_failed_write_leaves_the_project_unsaved_and_says_why() {
     let desk = Desk::of_service();
@@ -248,6 +291,16 @@ fn a_failed_write_leaves_the_project_unsaved_and_says_why() {
     let input = json!({ "path": folder, "if_exists": "replace" });
     let refusal = desk.act(SAVE_AS, input).unwrap_err();
     assert_eq!(refusal.reason.as_deref(), Some(reasons::FILE_NOT_WRITTEN));
+    // А сюда писать нельзя: узнаётся это уже во время записи.
+    let allow = |mode| {
+        let rights = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(desk.file(""), rights).unwrap();
+    };
+    allow(0o500);
+    let locked = json!({ "path": desk.file("locked.fcreator") });
+    let reason = desk.refused(SAVE_AS, locked);
+    allow(0o700);
+    assert_eq!(reason, reasons::FILE_NOT_WRITTEN);
     assert_eq!(desk.host.file_state(), FileState::Failed);
     assert_eq!(
         desk.home.path(),
@@ -303,7 +356,7 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
     let view = WindowView {
         preview_quality: PreviewQuality::Draft,
     };
-    let to = Destination::File(&film);
+    let to = Destination::FreeFile(&film);
     let saving = desk
         .home
         .begin_save(&desk.host, to, Some(view), Cause::kernel());

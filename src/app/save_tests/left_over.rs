@@ -300,7 +300,7 @@ fn a_late_save_does_not_remove_a_newer_copy() {
         next.controller.home().clone(),
     );
     let film = folder.file("film.fcreator");
-    let to = crate::session::project::Destination::File(&film);
+    let to = crate::session::project::Destination::FreeFile(&film);
     let cause = kernel::Cause::kernel();
     let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
     edit_document(&mut next, 2.0);

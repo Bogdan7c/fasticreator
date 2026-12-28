@@ -41,7 +41,7 @@ pub use scribe::{Ended, Scribe, Told};
 
 use crate::{
     model::{project::Project, settings::ProjectSettings},
-    project_file::{FileTrouble, WriteError},
+    project_file::{FilePrint, FileTrouble, WriteError},
 };
 use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
@@ -103,13 +103,23 @@ impl ProjectActions {
             // Последнее слово — в миг самой замены: файл мог появиться и после этого взгляда.
             IfExists::Refuse if !self.home.is_at(path) && path.exists() => return Err(exists()),
             IfExists::Refuse => Destination::FreeFile(path),
-            IfExists::Replace => Destination::File(path),
+            // Согласие — на то, что лежит там в миг просьбы.
+            IfExists::Replace => match FilePrint::on_disk(path) {
+                Ok(Some(seen)) => Destination::Replacing { path, seen },
+                Ok(None) => Destination::FreeFile(path),
+                // Не прочесть — не сверить: такое не заменяют.
+                Err(error) => {
+                    let (path, kind) = (path.to_owned(), error.kind());
+                    return Err(not_written(&WriteError::Write { path, kind }));
+                }
+            },
         };
         self.write(to, asked).map_err(|refusal| {
             let is_about_place = matches!(
                 refusal.reason.as_deref(),
                 Some(
                     reasons::FILE_EXISTS
+                        | reasons::FILE_CHANGED_OUTSIDE
                         | reasons::FILE_OPEN_ELSEWHERE
                         | reasons::FILE_LOCK_UNREADABLE
                 )
@@ -138,10 +148,7 @@ impl ProjectActions {
             Err(NotWritten::File(WriteError::PlaceTaken { .. })) => {
                 Err(not_here(reasons::FILE_EXISTS))
             }
-            Err(NotWritten::File(error)) => {
-                let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_WRITTEN);
-                Err(refusal.with("why", why_not_written(&error)))
-            }
+            Err(NotWritten::File(error)) => Err(not_written(&error)),
             // Один счёт по просьбе не пишут.
             Err(NotWritten::Counter(_)) => Err(Refusal::new(RefusalCode::Failed)),
         }
@@ -274,6 +281,11 @@ const fn reason_of(trouble: FileTrouble) -> &'static str {
         FileTrouble::OpenElsewhere => reasons::FILE_OPEN_ELSEWHERE,
         FileTrouble::LockUnreadable => reasons::FILE_LOCK_UNREADABLE,
     }
+}
+
+fn not_written(error: &WriteError) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_WRITTEN);
+    refusal.with("why", why_not_written(error))
 }
 
 fn not_ours(trouble: FileTrouble) -> Refusal {

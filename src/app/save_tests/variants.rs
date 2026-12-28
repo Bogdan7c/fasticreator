@@ -198,7 +198,7 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     let made = app.controller.make_variant("Bright").unwrap();
     edit_document(&mut app, 1.0);
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
-    let (to, cause) = (Destination::File(&film), Cause::kernel());
+    let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
     let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
     edit_aside(&mut app, made, 2.0);
     let mut last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);

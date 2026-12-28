@@ -117,8 +117,8 @@ pub enum Next {
 pub enum Destination<'a> {
     /// Туда, где проект лежит сейчас. Место узнают вместе со снимком: заранее взятое могло стать чужим.
     OwnFile,
-    /// Сюда, что бы здесь ни лежало: место выбрал человек, и о замене его спросили.
-    File(&'a Path),
+    /// Сюда, если здесь по-прежнему лежит `seen`: о замене этого спросили, и согласие получили.
+    Replacing { path: &'a Path, seen: FilePrint },
     /// Сюда, если место свободно или файл и так свой.
     FreeFile(&'a Path),
 }
@@ -277,13 +277,6 @@ impl ProjectHome {
     /// Почему в свой файл сейчас не записать: так вышло в прошлый раз.
     pub fn trouble(&self) -> Option<FileTrouble> {
         self.own_file().and_then(|own| own.trouble())
-    }
-
-    /// Человек согласился заменить чужую запись, о которой ему сказали.
-    pub fn agree_to_replace(&self, seen: FilePrint) {
-        if let Some(own) = self.own_file() {
-            own.agree_to_replace(seen);
-        }
     }
 
     pub fn autosaving(&self) -> Autosaving {
@@ -593,7 +586,7 @@ impl Target {
                     consent: Consent::OwnWork,
                 });
             }
-            Destination::File(path) => (path, Consent::Anything),
+            Destination::Replacing { path, seen } => (path, Consent::Seen(seen)),
             Destination::FreeFile(path) => (path, Consent::FreePlace),
         };
         let is_same = own.filter(|own| own.file.is_at(path));
