@@ -19,6 +19,8 @@ fade = { seconds = 0.005 }
 keeps = ["pitch", "drop", "decay"]
 
 [notes]
+# Здесь нота близка к обычной глубине удара.
+octave = -2
 reach = { knob = "decay" }
 reach_from = "start"
 most = 16

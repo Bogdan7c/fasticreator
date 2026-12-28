@@ -26,7 +26,7 @@ use crate::{
         project::{Clip, PatternEdit, Project},
     },
     state::UiState,
-    timeline::{layout::TimelineFrame, view::TimelineView},
+    timeline::{layout::TimelineFrame, note_rows::step_from, view::TimelineView},
 };
 use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use plot::Plot;
@@ -132,9 +132,13 @@ pub(super) fn show(
     let desk = &mut state.timeline.notes;
     let grid = (music.key, desk.choices.every_note);
     let taken = score.taken();
+    let port = clip
+        .performance()
+        .and_then(|own| own.found()?.node()?.notes());
+    let octave = port.map_or(0, |port| port.octave);
     let lowest = *desk
         .lowest
-        .get_or_insert_with(|| rows::usual_lowest(music.key, &taken));
+        .get_or_insert_with(|| rows::usual_lowest(music.key, &taken, octave));
     let place = body.with_min_x(frame.clips_x().min);
     let rows = Rows::new(place, config.layout.notes.row, grid, &taken, lowest);
     let Some(placing) = document.placing(clip) else {
@@ -187,7 +191,7 @@ fn scroll(
         desk.rolled -= steps;
         let grid = (score.document.music().key, desk.choices.every_note);
         let from = plot.rows.lowest() as f32;
-        desk.lowest = Some(rows::step_from(grid, taken, from, steps as i32));
+        desk.lowest = Some(step_from(grid, taken, from, steps as i32));
     }
 }
 

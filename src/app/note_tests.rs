@@ -351,3 +351,73 @@ fn an_instrument_answers_hits_and_goes_back_to_its_notes() {
     assert_eq!(plays_hits(&window), None);
     assert_eq!(score(&window), [(1.0, 1.5, 60.0)]);
 }
+
+/// Выбранные ноты копируют, ведут стрелками и убирают клавишами, а клип под ними и указатель стоят.
+#[test]
+fn keys_edit_the_selected_notes_and_not_the_clip() {
+    let mut window = window_with("Bell");
+    for (quarter, row) in [(0.1, 0), (1.1, 2)] {
+        let at = place(&window, quarter, row);
+        window.click_at(at, PRIMARY, NONE);
+    }
+    // Щелчок по ноте выбирает её, Ctrl+A — все ноты паттерна.
+    let at = place(&window, 1.1, 2);
+    window.click_at(at, PRIMARY, NONE);
+    window.press(Modifiers::CTRL, Key::A);
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 2);
+    let playhead = window.app().state.player.playhead();
+    window.press(Modifiers::CTRL, Key::D);
+    let first = [(0.0, 0.5, 60.0), (1.0, 1.5, 65.0)];
+    assert_eq!(score(&window)[..2], first);
+    assert_eq!(score(&window)[2..], [(1.5, 2.0, 60.0), (2.5, 3.0, 65.0)]);
+    // Выбраны копии: стрелки ведут их, а не оригиналы.
+    window.press(NONE, Key::ArrowRight);
+    window.press(NONE, Key::ArrowUp);
+    assert_eq!(score(&window)[..2], first);
+    assert_eq!(score(&window)[2..], [(2.0, 2.5, 63.0), (3.0, 3.5, 67.0)]);
+    window.press(Modifiers::SHIFT, Key::ArrowLeft);
+    assert_eq!(score(&window)[2..], [(0.0, 0.5, 63.0), (1.0, 1.5, 67.0)]);
+    window.press(NONE, Key::Delete);
+    assert_eq!(score(&window), first);
+    let clip = instrument_clip(&window);
+    assert_eq!((clip.start(), clip.end()), (seconds(0.0), seconds(8.0)));
+    assert_eq!(window.app().state.player.playhead(), playhead);
+    assert_eq!(
+        window.clips(TrackKind::Audio).len(),
+        2,
+        "клип не скопирован"
+    );
+    // Ноты больше не выбраны — и клавиши снова о клипе и указателе.
+    window.press(NONE, Key::ArrowRight);
+    assert!(window.app().state.player.playhead() > playhead);
+}
+
+/// С Shift протяжка по пустому месту выбирает, а не рисует.
+#[test]
+fn a_frame_picks_the_notes_it_touches() {
+    let mut window = window_with("Bell");
+    for quarter in [0.1, 4.1, 10.1] {
+        let at = place(&window, quarter, 1);
+        window.click_at(at, PRIMARY, NONE);
+    }
+    let (from, to) = (place(&window, 3.0, 3), place(&window, 12.0, 0));
+    window
+        .harness
+        .event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+    drag(&mut window, from, to);
+    window.harness.event(egui::Event::ModifiersChanged(NONE));
+    window.settle();
+    assert_eq!(score(&window).len(), 3, "ничего не нарисовано");
+    let known = notes(&window);
+    let selected = window.app().state.timeline.notes.selected().to_vec();
+    assert_eq!(selected, [known[1].0, known[2].0]);
+}
+
+/// Бас открывает сетку там, где он звучит.
+#[test]
+fn a_bass_opens_its_own_octave() {
+    let mut window = window_with("Bass");
+    let at = place(&window, 0.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    assert_eq!(score(&window), [(0.0, 0.5, 36.0)]);
+}

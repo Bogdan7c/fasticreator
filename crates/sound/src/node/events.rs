@@ -32,6 +32,7 @@ pub(super) fn note_port(text: &str, fields: NoteFields, own: &[Knob]) -> Outcome
             ReachFromField::Release => ReachFrom::Release,
             ReachFromField::Start => ReachFrom::Start,
         },
+        octave: octave(fields.octave)?,
         most: voices("notes", fields.most)?,
         fade: fade("notes", fields.fade, USUAL_FADE)?,
         carried: Carried::list(&keeps, &expression),
@@ -42,6 +43,17 @@ pub(super) fn note_port(text: &str, fields: NoteFields, own: &[Knob]) -> Outcome
 
 fn ids(knobs: &[&Knob]) -> Vec<Id> {
     knobs.iter().map(|knob| knob.id()).collect()
+}
+
+/// Дальше четырёх октав от средней нот уже не бывает.
+const FARTHEST_OCTAVE: i8 = 4;
+
+fn octave(octave: i8) -> Outcome<i8> {
+    if octave.abs() <= FARTHEST_OCTAVE {
+        Ok(octave)
+    } else {
+        Err(at("notes", expected("octave", "from -4 to 4")))
+    }
 }
 
 fn voices(port: &'static str, most: u32) -> Outcome<u32> {

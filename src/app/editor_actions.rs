@@ -126,6 +126,9 @@ impl EditorApp {
         if self.finish_crop_before(action) || self.undo_drawing_before(action) {
             return;
         }
+        if self.edit_selected_notes(action) {
+            return;
+        }
         let availability = self.editor_action_availability(action);
         if !availability.is_enabled() {
             if let Some(reason) = availability.reason() {

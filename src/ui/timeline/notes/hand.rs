@@ -1,7 +1,7 @@
 //! Рука на нотах: щелчок ставит ноту, протяжка вытягивает её, взятая едет, за правый край меняют длину.
 //!
 //! Каждый кадр жеста считается от нажатия, а в истории остаётся одним шагом.
-use super::{Score, TimelineAction, command, paint, plot::Plot, rows};
+use super::{Score, TimelineAction, command, paint, plot::Plot};
 use crate::{
     editor::EditorAction,
     model::{
@@ -10,13 +10,19 @@ use crate::{
         project::{NoteChange, NoteEdit, PatternEdit, PlayedNote},
     },
     state::{UiState, note_desk::NoteHand},
+    timeline::note_rows::step_from,
     ui::note_names::name_of,
     widgets::{hand::hand_modifiers, menu::menu_row},
 };
-use egui::{CursorIcon, Id, Pos2, Rangef, Rect, Response, Sense, Ui, WidgetInfo, WidgetType};
+use egui::{
+    CursorIcon, Id, Pos2, Rangef, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    WidgetType,
+};
 
 /// Уже этого ноту не взять: короткая рисуется такой же, но чуть шире.
 const NARROWEST: f32 = 4.0;
+/// Прозрачность рамки выделения: ноты под ней видны.
+const FRAME_FILL: f32 = 0.15;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -36,6 +42,7 @@ pub(super) fn show(
     );
     empty.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Draw notes here"));
     let known = score.document.patterns().get(score.pattern);
+    let mut places = Vec::new();
     for played in plot.placing.played() {
         let Some((_, note)) = known.and_then(|pattern| pattern.note(played.note)) else {
             continue;
@@ -52,6 +59,7 @@ pub(super) fn show(
         };
         let x = Rangef::new(x.min, x.max.max(x.min + NARROWEST));
         let place = Rect::from_x_y_ranges(x, y.shrink(1.0));
+        places.push((played.note, place));
         let desk = &state.timeline.notes;
         paint::note(
             ui.painter(),
@@ -62,12 +70,62 @@ pub(super) fn show(
         );
         take_note(ui, state, score, plot, (&played, note, place), actions);
     }
+    if frame_notes(&empty, ui, state, score, &places) {
+        return;
+    }
     if !score.is_locked {
         draw(&empty, ui, state, score, plot, actions);
         follow(ui, state, score, plot, taken, actions);
     } else if empty.clicked() {
         state.notify(super::LOCKED);
     }
+}
+
+/// Рамка выделения: с Shift или Ctrl протяжка по пустому месту не рисует, а выбирает. `true` — рамка в руке.
+fn frame_notes(
+    empty: &Response,
+    ui: &Ui,
+    state: &mut UiState,
+    score: &Score<'_>,
+    places: &[(NoteId, Rect)],
+) -> bool {
+    let desk = &mut state.timeline.notes;
+    let (pressed, now, adds) = ui.input(|input| {
+        let modifiers = hand_modifiers(input);
+        let adds = modifiers.shift || modifiers.command;
+        (
+            input.pointer.press_origin(),
+            input.pointer.latest_pos(),
+            adds,
+        )
+    });
+    if empty.drag_started() && adds {
+        desk.framed_from = pressed;
+    }
+    let Some((from, to)) = desk.framed_from.zip(now) else {
+        return false;
+    };
+    let frame = Rect::from_two_pos(from, to);
+    let touched = places.iter().filter(|(_, place)| place.intersects(frame));
+    let mut touched: Vec<NoteId> = touched.map(|(note, _)| *note).collect();
+    // Нота, которую паттерн повторяет по кругу, на сетке стоит не раз.
+    touched.sort_unstable();
+    touched.dedup();
+    desk.select(touched);
+    let accent = score.config.theme.accent;
+    let edge = Stroke::new(1.0, accent);
+    let painter = ui.painter();
+    painter.rect(
+        frame,
+        0.0,
+        accent.gamma_multiply(FRAME_FILL),
+        edge,
+        StrokeKind::Inside,
+    );
+    if !empty.dragged() {
+        desk.framed_from = None;
+    }
+    true
 }
 
 /// Выбор ноты, начало переноса и её меню.
@@ -218,7 +276,7 @@ fn follow(
             hand,
             pointer,
             plot,
-            |pitch, steps| rows::step_from(grid, taken, pitch, steps),
+            |pitch, steps| step_from(grid, taken, pitch, steps),
             score,
         );
         let preview = score.edit(PatternEdit::Notes(edits));
@@ -235,7 +293,7 @@ fn led(
     hand: &NoteHand,
     pointer: Pos2,
     plot: &Plot<'_>,
-    step_from: impl Fn(f32, i32) -> f32,
+    stepped: impl Fn(f32, i32) -> f32,
     score: &Score<'_>,
 ) -> Vec<NoteEdit> {
     let now = plot.time_at(pointer.x);
@@ -271,7 +329,7 @@ fn led(
                     NoteChange {
                         from: Some(from),
                         to: Some(to),
-                        pitch: Some(step_from(note.pitch, steps)),
+                        pitch: Some(stepped(note.pitch, steps)),
                         ..NoteChange::default()
                     },
                 )

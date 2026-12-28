@@ -12,6 +12,8 @@ on_silence = "runs"
 tail = { knob = "release" }
 
 [notes]
+# Ниже слышно мало где, выше это уже не бас.
+octave = -2
 reach = { knob = "release" }
 most = 6
 keeps = ["attack", "release"]

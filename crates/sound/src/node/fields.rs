@@ -116,6 +116,8 @@ pub(super) struct NoteFields {
     pub reach: ExtentField,
     #[serde(default)]
     pub reach_from: ReachFromField,
+    #[serde(default)]
+    pub octave: i8,
     pub most: u32,
     pub fade: Option<LengthField>,
     #[serde(default)]

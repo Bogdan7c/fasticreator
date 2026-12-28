@@ -41,6 +41,8 @@ pub struct NoteDesk {
     clip: Option<ClipId>,
     selected: Vec<NoteId>,
     pub hand: Option<NoteHand>,
+    /// Угол рамки, которой выбирают ноты. Документ она не трогает.
+    pub framed_from: Option<egui::Pos2>,
     /// Клип, дорожку которого пора показать: сетка только что раскрылась и могла её закрыть.
     unseen: Option<ClipId>,
 }
