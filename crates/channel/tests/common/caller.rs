@@ -11,16 +11,30 @@ use std::{
 #[cfg(unix)]
 mod system {
     use std::{
-        io,
+        io::{self, ErrorKind},
         os::unix::net::{UnixListener, UnixStream},
         path::Path,
-        time::Duration,
+        thread,
+        time::{Duration, Instant},
     };
 
     pub type Line = UnixStream;
 
+    /// macOS отказывает и тогда, когда очередь входа полна: такой отказ пережидают.
     pub fn connect(path: &Path) -> io::Result<Line> {
-        UnixStream::connect(path)
+        let give_up = Instant::now() + super::PATIENCE;
+        loop {
+            match UnixStream::connect(path) {
+                Err(error)
+                    if cfg!(target_vendor = "apple")
+                        && error.kind() == ErrorKind::ConnectionRefused
+                        && Instant::now() < give_up =>
+                {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                answer => return answer,
+            }
+        }
     }
 
     pub fn wait_at_most(line: &Line, reading: Duration, writing: Duration) {
