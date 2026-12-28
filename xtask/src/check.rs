@@ -131,6 +131,12 @@ fn portable(root: &Path) -> Result<()> {
                 &with(&complete, &["--all-targets", "--", "-D", "warnings"]),
             )?;
             cargo(root, lint, &with(&complete, &["--", "-D", "warnings"]))?;
+            // Проверки запускают примеры как чужие программы, а `test --all-targets` собирает их только в тестовом виде.
+            cargo(
+                root,
+                ["build", "--locked"],
+                &with(&complete, &["--examples"]),
+            )?;
             cargo(
                 root,
                 ["test", "--locked"],
