@@ -186,11 +186,8 @@ pub fn show(
     if !marker_takes_input {
         // Текущая позиция нужна только для действительно начатого click/drag события.
         let pointer = response.interact_pointer_pos();
-        // Курсор встаёт в начало кадра: туда же ляжет и правка под ним.
-        let rate = document.settings().frame_rate();
-        let shown_frame = |position: Pos2| {
-            rate.frame_start_at(frame.time_at_screen_x(view, position.x).max(Time::ZERO))
-        };
+        let shown_frame =
+            |position: Pos2| pointed_time(document, frame, view, modes, position.x);
         // Начало drag объявляет фазу скраббинга до промежуточных обновлений.
         if response.drag_started()
             && let Some(position) = pointer
@@ -220,6 +217,28 @@ pub fn show(
     }
     // Отдаём итог кадра.
     outcome
+}
+
+/// Куда встаёт курсор от указателя: в начало кадра под ним, туда же ляжет и правка.
+///
+/// У самого конца монтажа при включённом прилипании это сам конец. Иначе щелчок на волосок левее
+/// ставил бы за кадр до него, и правка под курсором отрезала бы этот кадр от последнего клипа.
+fn pointed_time(
+    document: &Project,
+    frame: TimelineFrame,
+    view: TimelineView,
+    modes: crate::ui::timeline::gesture::EditModes,
+    x: f32,
+) -> Time {
+    let end = document.content_duration();
+    let is_at_end = modes.snapping
+        && end > Time::ZERO
+        && (frame.screen_x(view, end) - x).abs() <= modes.snap_threshold_px;
+    if is_at_end {
+        return end;
+    }
+    let under = frame.time_at_screen_x(view, x).max(Time::ZERO);
+    document.settings().frame_rate().frame_start_at(under)
 }
 
 /// Отрезок времени тянут по линейке с Shift. Возвращает `true`, пока указатель занят им.
