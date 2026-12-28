@@ -1,5 +1,5 @@
 //! Счёт отданных байт. Он переживает правку выдачи: иначе, убавив предел, владелец выдал бы его ещё раз.
-use super::{Entry, Folders, RealPath, Rights};
+use super::{Entry, Folders, RealPath, Rights, Verdict};
 
 /// Сколько байт ушло по выдачам с пределом. Без предела владелец считать не просил.
 #[derive(Clone, Debug, Default)]
@@ -14,7 +14,28 @@ struct Spent {
     is_inherited: bool,
 }
 
+/// Сколько и на какую выдачу записали. Пригодится, если отдать так и не вышло.
+#[derive(Clone, Debug)]
+pub(crate) struct Toll(Entry);
+
+impl Rights {
+    /// На какую выдачу лягут байты по этому решению. `None` — предела у неё нет, и счёта не ведут.
+    pub(crate) fn toll(&self, verdict: Verdict) -> Option<Toll> {
+        let deciding = self.entries.get(verdict.grant?)?;
+        let is_counted = deciding.grant.scope.most_bytes.is_some();
+        is_counted.then(|| Toll(deciding.clone()))
+    }
+}
+
 impl Spending {
+    /// Возвращает байты, которые до клиента не дошли. Владелец мог за это время поменять выдачу: счёт у её места прежний.
+    pub(crate) fn give_back(&mut self, toll: &Toll, bytes: u64) {
+        let mut known = self.0.iter_mut();
+        if let Some(spent) = known.find(|spent| spent.entry.is_same_place(&toll.0)) {
+            spent.bytes = spent.bytes.saturating_sub(bytes);
+        }
+    }
+
     pub(super) fn by(&self, entry: &Entry) -> u64 {
         let counted = self.0.iter().filter(|spent| {
             spent.entry.is_same_place(entry) || (spent.is_inherited && spent.entry.overlaps(entry))

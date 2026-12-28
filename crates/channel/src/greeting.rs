@@ -92,7 +92,7 @@ impl Greeter<'_> {
             connector: knock.connector.clone(),
             secret: Some(SecretPrint::of(&knock.secret)),
         });
-        if self.door.passes().admits(knock, page) {
+        if self.door.is_let_in(|passes| passes.admits(knock, page)) {
             return Ok(());
         }
         let is_known = self.door.passes().has(&knock.connector);

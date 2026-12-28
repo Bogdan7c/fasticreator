@@ -4,6 +4,7 @@
 
 #[path = "../../../channel/tests/common/mod.rs"]
 mod bench;
+pub mod studio;
 
 pub use bench::*;
 
@@ -21,7 +22,7 @@ pub fn settings(name: &str) -> Settings {
     Settings {
         answer_within: PATIENCE,
         reconnect_for: PATIENCE,
-        deliveries: vec![Delivery::Encoded],
+        deliveries: vec![Delivery::Raw, Delivery::Encoded],
         ..Settings::named(name).unwrap()
     }
 }

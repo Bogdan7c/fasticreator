@@ -25,7 +25,7 @@ pub struct Settings {
     pub owner_decides: OwnerDecides,
     /// Сколько непрочитанных новостей держать. Не поместились — вместо них будет разрыв.
     pub news_waiting: usize,
-    /// Какими путями программа умеет брать кадры и звук.
+    /// Какими путями программа умеет брать кадры и звук. Обычный — байтами: их читает [`Leased::bytes`](crate::Leased::bytes).
     pub deliveries: Vec<Delivery>,
     /// Кем программа была до своего перезапуска.
     pub resume: Option<Resume>,
@@ -40,7 +40,7 @@ impl Settings {
             retry_for: Duration::from_secs(10),
             owner_decides: OwnerDecides::default(),
             news_waiting: 10_000,
-            deliveries: Vec::new(),
+            deliveries: vec![Delivery::Raw],
             resume: None,
         })
     }

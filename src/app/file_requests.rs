@@ -6,7 +6,7 @@ use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
 use crate::template_shelf::is_template;
 use crate::ui::{confirm, notices};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const DROP_HINT_INSET: f32 = 10.0;
 const DROP_HINT_RADIUS: f32 = 8.0;
@@ -35,7 +35,7 @@ impl EditorApp {
                 self.add_lut(destination, first.clone());
             }
             FilePurpose::Font(target) => self.import_font(target, first),
-            FilePurpose::ExportVideo { .. } => self.export_ui.set_output(first),
+            FilePurpose::ExportVideo { .. } => self.take_export_file(first),
             FilePurpose::ExportFolder => self.export_ui.set_folder(first),
             FilePurpose::RowPicture { cell } => self.locate_row_picture(cell, first.clone()),
             FilePurpose::ParticlePicture(clip) => self.import_particle_picture(clip, first),
@@ -47,6 +47,15 @@ impl EditorApp {
             FilePurpose::SaveReport { id, .. } => self.save_diagnostics_report(id, first),
             // Файлы проекта разбирает сам поток записи.
             FilePurpose::OpenProject | FilePurpose::SaveProject { .. } => {}
+        }
+    }
+
+    /// Системное окно спрашивает о замене, только если файл уже есть. Имя было свободным — соглашаться было не на что: появится
+    /// там чужой файл до нажатия Export, о нём спросят отдельно.
+    fn take_export_file(&mut self, file: &Path) {
+        self.export_ui.set_output(file);
+        if file.symlink_metadata().is_ok() {
+            self.export_ui.agree_to_replace(file);
         }
     }
 

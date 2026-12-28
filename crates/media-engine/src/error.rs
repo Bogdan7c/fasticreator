@@ -82,6 +82,12 @@ pub enum EngineError {
     Encode(String),
     #[error("не удалось записать {path}: {reason}")]
     Output { path: PathBuf, reason: String },
+    /// Файл с этим именем уже есть, а заменять его не разрешали.
+    #[error("место занято: {0}")]
+    PlaceTaken(PathBuf),
+    /// На месте папки, в которую разрешили писать, теперь другая или ссылка.
+    #[error("папка подменена: {0}")]
+    FolderChanged(PathBuf),
     #[error("видеокарта: {0}")]
     Gpu(CardFailure),
     /// Виноват код эффекта, а не видеокарта. `file` — эффект и его файл.

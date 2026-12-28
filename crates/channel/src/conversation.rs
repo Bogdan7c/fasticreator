@@ -23,6 +23,10 @@ const NEWS_AT_ONCE: usize = 64;
 /// Звонка ждут без срока. Число лишь держит сон конечным: проснувшись, поток тут же засыпает снова.
 const UNTIL_THE_BELL: Duration = Duration::from_secs(3600);
 
+/// Как часто смотреть, не ушёл ли тот, чьи просьбы уже не помещаются. Не настройка: столько лишнего посчитают для ушедшего, а
+/// смотрят, только пока места нет.
+const LOOKS_IF_GONE: Duration = Duration::from_millis(100);
+
 /// Что ещё не отвечено, по порядку.
 enum Due {
     Ask(RequestId, Box<Request>),
@@ -34,6 +38,15 @@ enum Next {
     Due(Due),
     Nothing,
     /// Просьб больше не будет, и на все отвечено.
+    Over,
+}
+
+/// Взяли ли просьбу.
+enum Put {
+    Taken,
+    /// Места всё ещё нет, и просьба вернулась.
+    Full(Due),
+    /// Разговор кончился.
     Over,
 }
 
@@ -65,17 +78,22 @@ impl Requests {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Ждёт места. `false` — разговор кончился.
-    fn put(&self, due: Due) -> bool {
+    /// Ждёт места не дольше `at_most`.
+    fn put(&self, due: Due, at_most: Duration) -> Put {
         let full = |state: &mut RequestsState| state.unanswered >= self.most && !state.is_over;
-        let waited = self.has_room.wait_while(self.state(), full);
-        let mut state = waited.unwrap_or_else(PoisonError::into_inner);
+        let waited = self
+            .has_room
+            .wait_timeout_while(self.state(), at_most, full);
+        let (mut state, _) = waited.unwrap_or_else(PoisonError::into_inner);
         if state.is_over {
-            return false;
+            return Put::Over;
+        }
+        if state.unanswered >= self.most {
+            return Put::Full(due);
         }
         state.waiting.push_back(due);
         state.unanswered += 1;
-        true
+        Put::Taken
     }
 
     fn next(&self) -> Next {
@@ -108,7 +126,9 @@ impl Requests {
 
 /// Место клиента в ядре. Освобождается, чем бы разговор ни кончился.
 struct Place {
-    session: Session,
+    /// Только это место сессию и держит. Остальные, кто о ней знает, держатся за него слабо: читатель чужого потока может висеть и
+    /// после того, как клиента отключили, а проект с кадрами к тому времени обязаны освободиться.
+    session: Arc<Session>,
     link: Link,
 }
 
@@ -152,11 +172,18 @@ impl Conversation {
             }
         };
         let place = Place {
-            session: self.door.session.clone(),
+            session: Arc::new(self.door.session.clone()),
             link: joined.link,
         };
         record::came_in(self.way, joined.link.client());
         self.seat.call.speaker_wakes_by(joined.ear.waker());
+        let (session, link) = (Arc::downgrade(&place.session), joined.link);
+        self.seat.call.stops_delivery_by(move || {
+            // Места в ядре больше нет — и делать для него нечего.
+            if let Some(session) = session.upgrade() {
+                session.stop_delivering(link);
+            }
+        });
         incoming.enter(talking(&limits), limits.largest_message_bytes);
         let requests = Requests::new(limits.requests_at_once);
         let reader = Reader {
@@ -226,11 +253,30 @@ impl Reader {
                     return;
                 }
             };
-            if !self.requests.put(due) {
+            if !self.pass_on(due) {
                 return;
             }
-            self.call.wake_speaker();
         }
+    }
+
+    /// Отдаёт просьбу тому, кто исполняет. `false` — разговор кончился.
+    ///
+    /// Пока места нет, канала не читают, и о конце собеседника спрашивают отдельно: он мог прислать много долгих просьб и уйти.
+    fn pass_on(&mut self, mut due: Due) -> bool {
+        let mut is_gone = false;
+        loop {
+            due = match self.requests.put(due, LOOKS_IF_GONE) {
+                Put::Taken => break,
+                Put::Over => return false,
+                Put::Full(back) => back,
+            };
+            if !is_gone && self.incoming.is_gone() {
+                is_gone = true;
+                self.call.nobody_hears();
+            }
+        }
+        self.call.wake_speaker();
+        true
     }
 
     fn end(&mut self, ended: Ended) {
@@ -238,14 +284,20 @@ impl Reader {
             Ended::Finished => self.requests.finish(),
             Ended::TooLarge { most } => {
                 // Где кончается это сообщение, неизвестно: ответить можно, а слушать дальше нечего.
-                self.requests.put(refused(None, too_large(most)));
+                self.pass_on(refused(None, too_large(most)));
                 self.requests.finish();
             }
-            Ended::Lost | Ended::Late => self.requests.drop_all(),
+            Ended::Lost | Ended::Late => {
+                self.requests.drop_all();
+                self.call.nobody_hears();
+            }
         }
         self.call.wake_speaker();
-        if matches!(ended, Ended::TooLarge { .. }) {
-            self.incoming.discard(LINGER);
+        match ended {
+            Ended::TooLarge { .. } => self.incoming.discard(LINGER),
+            // Закончил говорить — ответов он ещё ждёт. Ушёл совсем — начатую правку доделают, а рисовать уже некому.
+            Ended::Finished if self.incoming.wait_until_gone() => self.call.nobody_hears(),
+            _ => {}
         }
     }
 }

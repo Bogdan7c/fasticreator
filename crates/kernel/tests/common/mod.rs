@@ -72,6 +72,7 @@ pub fn limits() -> HubLimits {
         leases: LeaseLimits {
             per_client: 4,
             bytes_per_client: 1 << 20,
+            bytes_in_all: u64::MAX,
             longest: Duration::from_secs(5),
         },
     }
@@ -238,6 +239,8 @@ pub fn picture(bytes: u64, keep_for: Duration) -> Offer {
             bytes,
         },
         is_draft: false,
+        inputs: String::new(),
+        lacking: Vec::new(),
         keep_for,
     }
 }

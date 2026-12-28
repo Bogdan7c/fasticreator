@@ -12,7 +12,10 @@ use crate::{
     smooth_frames::SmoothRecipe,
     sound_graphs::SoundChoices,
 };
-use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle, reshape::SpareSpace};
+use media_engine::{
+    denoise::NoiseLook, detail::DetailLook, export::Publishing, films::FilmStyle,
+    reshape::SpareSpace,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -24,6 +27,8 @@ pub(super) struct ExportTask {
     /// Монтаж в формате файла проекта: помощник читает его тем же кодом, что и сохранённый проект.
     pub(super) project: String,
     pub(super) output: PathBuf,
+    /// На каких условиях файл встаёт на своё место: решать это будет помощник, в самом конце.
+    pub(super) publishing: Publishing,
     pub(super) start_ticks: i64,
     pub(super) end_ticks: i64,
     pub(super) width: u32,
@@ -62,6 +67,7 @@ impl ExportTask {
         Ok(Self {
             project: String::from_utf8(project).map_err(|error| error.to_string())?,
             output: request.output.clone(),
+            publishing: request.publishing,
             start_ticks: request.range.start().ticks(),
             end_ticks: request.range.end().ticks(),
             width: request.frame_size.width(),

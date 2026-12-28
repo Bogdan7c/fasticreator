@@ -95,6 +95,7 @@ fn every_trouble_of_the_sound_card_is_told_once() {
 /// Экспорт, которому отказали сразу: начало и конец связаны одной работой, а вместо слов — код.
 fn an_export_that_failed_says_why(flight: &FlightRecorder) {
     let settings = ExportSettings {
+        publishing: Default::default(),
         path: std::env::temp_dir().join("fasticreator-never-written.mp4"),
         range: range(0.0, 0.0),
         size: CANVAS,

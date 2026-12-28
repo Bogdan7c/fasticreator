@@ -6,7 +6,7 @@ use super::{PIECE, Piece, SEAM};
 use crate::{
     error::{EngineError, Result},
     fingerprint::Fingerprint,
-    timeline::VoiceFile,
+    timeline::{VoiceFile, VoiceNeed},
 };
 use std::{
     fs::{self, File},
@@ -31,6 +31,14 @@ pub(super) struct CleanPiece {
     /// Один канал хранится и тогда, когда у монтажа их два, но звучат они одинаково.
     pub(super) channels: u32,
     pub(super) samples: Vec<f32>,
+}
+
+impl VoiceNeed {
+    /// Всё ли уже вычищено: чего нет, то звучит исходником. Недоступный файл чистым не бывает.
+    pub fn is_ready(&self) -> bool {
+        VoiceFolder::of(&self.voice)
+            .is_ok_and(|folder| self.pieces.iter().all(|piece| folder.has(*piece)))
+    }
 }
 
 /// Папка с кусками одного файла.

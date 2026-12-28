@@ -4,26 +4,30 @@
 //! | --- | --- |
 //! | `settings` | Раздел `[clients]` файла настроек: сколько чего держать для окна и чужих клиентов |
 //! | `keeper` | Потоки, которые ждут новостей и сроков вместо окна |
+//! | `engine_ports` | Движок для клиентов: кадры, звук, экспорт и диагностика |
 //! | [`project`] | Файл проекта для чужих программ: сохранить, открыть, начать новый |
 //! | [`door`] | Дверь: каналы, коннекторы, их права и секреты |
 //!
 //! Документом владеет сессия. Окно — такой же её клиент, как и любой другой: [`crate::app`] держит связь владельца.
 pub mod door;
+mod engine_ports;
 mod keeper;
 pub mod project;
 mod settings;
 #[cfg(test)]
 mod tests;
 
+pub use engine_ports::EnginePorts;
 pub use keeper::Keeper;
 pub use settings::ClientSettings;
 
 #[cfg(test)]
 use crate::model::project::Project;
 use crate::{editor::HistoryLimits, identity::SystemIdentities, model::identity::IdentitySource};
+use engine_ports::AllActions;
 use kernel::{
-    Actions, Arrival, DiskFiles, Host, Joined, NothingHere, Opened, Ports, Session, Settings,
-    Standing, SystemClock,
+    Actions, Arrival, DiskFiles, Host, Joined, Opened, Ports, Session, Settings, Standing,
+    SystemClock,
 };
 use project::ProjectActions;
 #[cfg(test)]
@@ -43,15 +47,23 @@ pub fn open(
 ) -> anyhow::Result<Host> {
     let errands = Arc::<project::Errands>::default();
     let actions = ProjectActions::new(ProjectHome::default(), errands);
-    start(Opened::new(document), limits, history, Arc::new(actions))
+    let engine = EnginePorts::absent();
+    start(
+        Opened::new(document),
+        limits,
+        history,
+        Arc::new(actions),
+        &engine,
+    )
 }
 
-/// Заводит сессию. `actions` — что программа умеет делать с файлом проекта.
+/// Заводит сессию. `actions` — что программа умеет делать с файлом проекта, `engine` — чем она считает.
 pub fn start(
     opened: Opened,
     limits: &ClientSettings,
     history: HistoryLimits,
     actions: Arc<ProjectActions>,
+    engine: &EnginePorts,
 ) -> anyhow::Result<Host> {
     let settings = Settings {
         hub: limits.of_clients(),
@@ -65,12 +77,16 @@ pub fn start(
         clock: Arc::new(SystemClock::started_now()),
         files: Arc::new(DiskFiles),
         identities: Arc::new(SystemIdentities),
-        actions: Arc::clone(&actions) as Arc<dyn Actions>,
-        // Кадры и звук чужим программам пока считать некому: движок служит одному окну.
-        resources: Arc::new(NothingHere),
+        actions: Arc::new(AllActions::of(vec![
+            Arc::clone(&actions) as Arc<dyn Actions>,
+            engine.exports.clone(),
+        ])),
+        resources: engine.resources.clone(),
+        readings: engine.diagnostics.clone(),
     };
     let host = Host::open_session(name, opened, settings, ports).map_err(told)?;
     actions.serve(&host);
+    engine.serve(&host);
     Ok(host)
 }
 

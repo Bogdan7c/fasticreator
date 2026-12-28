@@ -59,6 +59,14 @@ impl<From: Source> Incoming for LinesIn<From> {
         self.reader.set_most(largest_message_bytes);
     }
 
+    fn wait_until_gone(&mut self) -> bool {
+        self.reader.source_mut().wait_until_gone()
+    }
+
+    fn is_gone(&mut self) -> bool {
+        self.reader.source_mut().is_gone()
+    }
+
     fn discard(&mut self, at_most: Duration) {
         let source = self.reader.source_mut();
         source.wait(Patience::Until(Instant::now() + at_most));

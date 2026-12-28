@@ -19,6 +19,24 @@ pub(crate) enum Patience {
 pub(crate) trait Source: Read + Send {
     /// Канал без сроков вправе этого не уметь: stdin ждут, сколько он молчит.
     fn wait(&mut self, patience: Patience);
+
+    /// См. [`Incoming::wait_until_gone`](crate::pipe::Incoming::wait_until_gone).
+    fn wait_until_gone(&mut self) -> bool {
+        false
+    }
+
+    /// См. [`Incoming::is_gone`](crate::pipe::Incoming::is_gone).
+    fn is_gone(&mut self) -> bool {
+        false
+    }
+}
+
+/// Сколько ждать, пока собеседник закроет связь совсем.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Watch {
+    UntilGone,
+    /// Только посмотреть.
+    Now,
 }
 
 /// Сокет: и локальный, и сетевой.
@@ -28,6 +46,35 @@ pub(crate) trait Socket: Read + Write + Send + Sync + Sized + 'static {
     fn set_reading_limit(&self, limit: Option<Duration>) -> io::Result<()>;
     fn set_writing_limit(&self, limit: Option<Duration>) -> io::Result<()>;
     fn shut(&self, how: Shutdown) -> io::Result<()>;
+    /// Закрыта ли связь в обе стороны: собеседник ничего больше не прочитает. `false` — нет или система этого не говорит.
+    fn is_hung_up(&self, watch: Watch) -> bool;
+}
+
+/// О конце собеседника Unix говорит сразу, даже если присланное им ещё не прочитано.
+#[cfg(unix)]
+fn is_hung_up(socket: &impl std::os::fd::AsFd, watch: Watch) -> bool {
+    use rustix::{
+        event::{PollFd, PollFlags, Timespec, poll},
+        io::Errno,
+    };
+    let at_most = match watch {
+        Watch::UntilGone => None,
+        Watch::Now => Some(Timespec::default()),
+    };
+    // Чтения и записи не ждут: их об этом и не спрашивают, а о конце система скажет сама.
+    let mut line = [PollFd::new(socket, PollFlags::empty())];
+    loop {
+        match poll(&mut line, at_most.as_ref()) {
+            Err(Errno::INTR) => {}
+            Err(_) => return false,
+            Ok(_) => return line[0].revents().contains(PollFlags::HUP),
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn is_hung_up<S>(_: &S, _: Watch) -> bool {
+    false
 }
 
 macro_rules! sockets {
@@ -48,6 +95,10 @@ macro_rules! sockets {
 
             fn shut(&self, how: Shutdown) -> io::Result<()> {
                 self.shutdown(how)
+            }
+
+            fn is_hung_up(&self, watch: Watch) -> bool {
+                is_hung_up(self, watch)
             }
         }
     )+};
@@ -96,6 +147,14 @@ impl<S: Socket> Patient<S> {
 impl<S: Socket> Source for Patient<S> {
     fn wait(&mut self, patience: Patience) {
         self.patience = patience;
+    }
+
+    fn wait_until_gone(&mut self) -> bool {
+        self.socket.is_hung_up(Watch::UntilGone)
+    }
+
+    fn is_gone(&mut self) -> bool {
+        self.socket.is_hung_up(Watch::Now)
     }
 }
 

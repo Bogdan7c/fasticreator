@@ -11,6 +11,7 @@
 | Все операции и чтения с их входами | [`language.json`](language.json), а у живого редактора — просьба `capabilities` |
 | Все сообщения, причины отказа и действия ядра | [`protocol.json`](protocol.json) |
 | Готовая библиотека для Rust | крейт `client`, пример [`minimal.rs`](../../crates/client/examples/minimal.rs) |
+| Кадр в файл, секунда звука и вывод видео с ходом | пример [`media.rs`](../../crates/client/examples/media.rs) |
 | Страница для браузера | [`web/index.html`](../../crates/client/examples/web/index.html), её отдаёт пример `web_bench` |
 
 Язык ещё не заморожен (версия 0.1): до первой большой версии он может меняться и в младшем числе.
@@ -56,8 +57,8 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":1},"name":"My helper"}
-← {"type":"welcome","version":{"major":0,"minor":1},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
+→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
+← {"type":"welcome","version":{"major":0,"minor":2},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
 ```
 
 `session` и `client` запомните: с ними программа вернётся на своё место после обрыва. В `limits` — наибольший размер сообщения, сколько просьб
@@ -78,7 +79,7 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":1},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
 ← {"type":"welcome","client":3}
 → {"type":"request","id":1,"do":"situation"}
 ← {"type":"situation","id":1,"situation":{"project":"…","variant":1,"revision":1,"event":4,"file":"never_saved","can_undo":false,"can_redo":false}}
@@ -123,7 +124,7 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":1},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
 ← {"type":"welcome","client":4}
 → {"type":"request","id":1,"do":"act","operation":"copy-1","seen":9,"action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
 ← {"type":"refused","id":1,"refusal":{"code":"forbidden","reason":"right.not_granted","missing_right":"write_files"}}
@@ -146,7 +147,7 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":1},"name":"My helper","resume":{"session":"…","client":4}}
+→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper","resume":{"session":"…","client":4}}
 ← {"type":"welcome","client":4}
 ```
 
@@ -162,7 +163,7 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":1},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
 ← {"type":"welcome","client":5}
 → {"type":"request","id":1,"do":"act","operation":"cut-1","seen":9,"action":"variant.make","input":{"name":"Tighter cut"}}
 ← {"type":"done","id":1,"output":{"id":2,"name":"Tighter cut","made_by":"…","parent":1,"revision":4,"is_yours":true}}
@@ -198,12 +199,61 @@ secret: fcreator_…
 | `project.open` | `path`, `unsaved`: `refuse` или `discard` | `edit_directly`, `read_files` |
 | `project.new` | `unsaved` | `edit_directly` |
 | `job.cancel` | `job` | своя работа |
-| `export.video` | — | `export`; пока всегда отвечает `engine.not_available_here` |
+| `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
 `window.busy`. `seen` в просьбе — последнее событие, о котором вы знаете: действие, посланное до смены проекта, к новому не применится.
 
-Кадров, звука и экспорта через дверь пока нет: просьба о них получает отказ с причиной.
+### Кадр и звук
+
+Кадр (`project.frame`, право `read_frames`) и участок звука (`project.sound`, право `read_sound`) берут в аренду: в приветствии назовите способ
+`raw`, попросите `acquire`, прочитайте байты кусками через `fetch` и верните аренду через `release`. В тексте байты идут строкой base64. В библиотеке
+`client` это один вызов: `picture` и `sound`.
+
+```json dialog with a card
+→ {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
+→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper","deliveries":["raw"]}
+← {"type":"welcome","client":2}
+→ {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1s","within":{"width":320,"height":320}},"place":{"variant":1}}
+← {"type":"lease","id":1,"lease":{"id":1,"revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
+→ {"type":"request","id":2,"do":"fetch","resource":1,"offset":0}
+← {"type":"piece","id":2,"resource":1,"offset":0,"total":230400,"bytes":"…"}
+→ {"type":"request","id":3,"do":"release","resource":1}
+← {"type":"done","id":3}
+```
+
+- **`at`** — момент монтажа, **`within`** — рамка, в которую вписать кадр с его пропорциями. Большая картинка стоит дорого: её копируют из
+  видеопамяти, поэтому сторона не длиннее `picture_side` из раздела `[clients]`.
+- **`quality`**: `final` — так кадр ляжет в файл, `draft` — веществу хватит черновика.
+- **`lacking`** в ответе называет, чего не хватило: файла, устойчивого пути, копии без шума. Нужен только полный кадр — попросите
+  `"if_lacking": "refuse"`.
+- **`inputs`** — отпечаток всего, от чего зависит кадр. Совпал с прежним — кадр тот же, и байты можно не забирать. У звука он пуст, пуст он и у
+  кадра, который нарисовался не весь: два таких друг за друга не выдают.
+- Недостающим зовут только то, от чего зависит просьба: потерянная музыка кадру не мешает, пока под неё ничего не движется, а звуку нет дела до
+  картинки.
+- Память под ответ занимают до работы. Нет места у вас — `lease.too_large`, у всех клиентов вместе — `lease.room_taken`; ждёт слишком много
+  просьб — `engine.busy`. Ни одна из них не стоила видеокарте ничего: верните прежнее или повторите позже.
+- Ушли, потеряли право или открыт другой проект — начатый кадр бросают на полпути. Закрыли только свою половину сокета — ответа дождётесь.
+- **`look`** показывает одну сторону монтажа: без названных правок, один клип, место, на которое действует правка.
+- Звук просят отсчётами: `first_frame` и `frames`; приходят f32 от младшего байта, каналы вперемежку.
+- Срок аренды — в `expires_in_ms`. Кончился он или отозвали право — чтение отвечает причиной, а не пустотой.
+- В кадре только подтверждённое: того, что человек ещё ведёт рукой, там нет.
+
+### Видео в файл
+
+`export.video` ставит работу в общую с окном очередь и отвечает её номером: `{"job": 7}`. Версия проекта закреплена в этот миг, поздние
+правки в файл не попадут. Ход и итог приходят темой `jobs`, отмена — `job.cancel`. Обязателен один `path`: контейнер узнают по имени
+(`.mp4`, `.mov`, `.mkv`), остальное — как в окне экспорта. Существующий файл не тронут без `"if_exists": "replace"`, а исходники проекта —
+никогда. Это верно и для файла, который появился, пока видео ждало или писалось: готовое встаёт на своё место одним движением и чужого не
+заденет (`file.exists`). Папку, на место которой подставили другую, узнают (`export.folder_changed`). Не записалось — придёт `export.failed`
+с видом беды; пути и слова системы видит только владелец. Программа, которая отключилась, уносит свою работу с собой; `"if_client_leaves":
+"finish"` просит дописать и без неё.
+
+### Что внутри редактора
+
+Чтения `diagnostics.status`, `diagnostics.incidents`, `engine.memory`, `engine.cache` и `engine.physics` открывает `read_telemetry`: оно есть у всех
+ступеней, кроме `none`. Записи чёрного ящика — `diagnostics.journal`, `diagnostics.report`, `diagnostics.explain` — открывает `read_deep`. В ступени его
+нет: коннектору его дают ключом `--diagnostics`. Читают их у корня и без `state`: они рассказывают о программе, а не о месте в монтаже.
 
 ## 10. Если вы — веб-страница
 
@@ -232,17 +282,29 @@ silence_seconds = 30   # когда проверить молчащего веб
 allow_minutes = 60     # на сколько разрешает средняя кнопка просьбы
 ```
 
-Размер сообщения и число просьб — в разделе `[clients]`, общем для всех.
+Размер сообщения, число просьб и то, сколько отдавать за раз, — в разделе `[clients]`, общем для всех: `picture_side = 1280` (сторона картинки),
+`sound_seconds = 60` (длина звука), `piece_kilobytes = 1024` (кусок байтов), `engine_rest_seconds = 20` (когда без просьб закрыть файлы),
+`engine_waiting = 16` (просьб в очереди), `lease_megabytes = 512` и `all_leases_megabytes = 1024` (память отданного одному и всем),
+`story_rows = 100`, `story_rows_most = 1000` и `story_seconds = 10` (страница и время журнала), `exports_kept = 50` (законченных видео в памяти),
+`silent_export_seconds = 900` (сколько служба ждёт видео, которое молчит).
+
+Коннектор, заведённый в другой программе или из терминала, действует сразу: прежде чем отказать, дверь перечитывает список.
 
 ## 12. Редактор без окна
 
-`fasticreator --serve film.fcreator` открывает проект без окна и видеокарты и печатает адреса открытых каналов, по одному в строке: локальный
+`fasticreator --serve film.fcreator` открывает проект без окна и печатает адреса открытых каналов, по одному в строке: локальный
 открыт всегда, веб-канал — если он включён в `[door]`. Где локального канала не бывает, хватает и веб-канала.
 
 SIGTERM, Ctrl+C и закрытый stdin (с `--stdin`) заканчивают службу: она закрывает дверь, до двадцати секунд дожидается начатого, сохраняет проект
 и выходит. Вторая такая просьба ждать перестаёт. Проект без файла ложится в папку `Unsaved projects` личной папки редактора, и служба говорит где.
 Туда же ложится копия, когда свой файл записать не вышло или его всё ещё пишут; тогда код выхода — ошибка. Перестали доходить сами сигналы —
-служба сохраняет проект и выходит с причиной. Согласия спросить не у кого, поэтому ступень `suggest` здесь получает «нет».
+служба сохраняет проект и выходит с причиной. Согласия спросить не у кого, поэтому ступень `suggest` здесь получает «нет», а вывод видео разрешают
+заранее, ключом `--export` у коннектора или у программы за stdin.
+
+Видеокарту служба открывает по первой просьбе о кадре, звуке или видео. Нет её — всё остальное работает, а на эту просьбу придёт `card.not_opened`.
+Кеш у службы и окна общий, но устойчивых путей, копий без шума и масок сама она впрок не считает: чего нет, названо в `lacking`.
+Уходя, служба отменяет недописанное видео; то, что просили закончить без заказчика, она дописывает, если закончить велел закрытый stdin. Видео,
+которое молчит дольше `silent_export_seconds`, она бросает, а помощника, который не слышит отмены, через несколько секунд останавливает.
 
 ## 13. От чего это защищает, а от чего нет
 

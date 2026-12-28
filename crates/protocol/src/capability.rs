@@ -15,6 +15,8 @@ pub enum CapabilityKind {
     Action,
     /// Заводит долгую работу.
     Job,
+    /// Отдаёт на время кадр, звук или буфер: просьба `acquire`.
+    Resource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

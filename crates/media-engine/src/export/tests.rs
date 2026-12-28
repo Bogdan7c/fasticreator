@@ -12,6 +12,7 @@ fn folder(name: &str) -> PathBuf {
 
 fn settings(path: PathBuf, codec: VideoCodec, container: Container) -> ExportSettings {
     ExportSettings {
+        publishing: Default::default(),
         path,
         range: range(0.5, 1.5),
         size: PixelSize {

@@ -3,8 +3,12 @@ use crate::model::per_row::FilledRow;
 use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::time::TimeRange;
-use media_engine::reshape::SpareSpace;
+use media_engine::{
+    export::{FolderMark, IfTaken, Publishing},
+    reshape::SpareSpace,
+};
 use property::Id;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -23,7 +27,7 @@ pub(crate) enum ExportContainer {
     Mkv,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ExportCodec {
     H264,
@@ -36,6 +40,15 @@ pub(crate) enum ExportCodec {
 pub struct ExportFormat {
     pub(super) container: ExportContainer,
     pub(super) codec: ExportCodec,
+}
+
+/// Почему файл такого формата не записать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoSuchFormat {
+    /// По имени файла контейнера не узнать.
+    Container,
+    /// Такого кодека в этот контейнер не кладут.
+    Codec,
 }
 
 impl ExportFormat {
@@ -54,6 +67,24 @@ impl ExportFormat {
         Self::new(ExportContainer::Mkv, ExportCodec::Hevc),
         Self::new(ExportContainer::Mkv, ExportCodec::Av1),
     ];
+
+    /// Контейнер — по имени файла, кодек — названный или первый подходящий.
+    pub(crate) fn for_file(
+        target: &Path,
+        codec: Option<ExportCodec>,
+    ) -> Result<Self, NoSuchFormat> {
+        let extension = target.extension().unwrap_or_default();
+        let mut known = Self::ALL
+            .into_iter()
+            .filter(|format| extension.eq_ignore_ascii_case(format.extension()))
+            .peekable();
+        if known.peek().is_none() {
+            return Err(NoSuchFormat::Container);
+        }
+        known
+            .find(|format| codec.is_none_or(|codec| format.codec == codec))
+            .ok_or(NoSuchFormat::Codec)
+    }
 
     pub fn label(self) -> String {
         let container = match self.container {
@@ -98,9 +129,11 @@ impl ExportFormat {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum ExportQuality {
     Draft,
+    #[default]
     Standard,
     High,
 }
@@ -127,8 +160,10 @@ impl ExportQuality {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum ExportAudio {
+    #[default]
     Include,
     Muted,
 }
@@ -136,6 +171,8 @@ pub enum ExportAudio {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportRequest {
     pub output: PathBuf,
+    /// Можно ли заменить то, что там лежит, и какую папку разрешили.
+    pub publishing: Publishing,
     pub range: TimeRange,
     pub frame_size: FrameSize,
     pub frame_rate: FrameRate,
@@ -162,6 +199,10 @@ pub enum ExportValidationError {
     WouldReplaceSource,
     /// Другая задача ещё пишет или вот-вот начнёт писать этот же файл.
     AlreadyExporting,
+    /// Такой файл уже есть, а заменять его не разрешали.
+    PlaceTaken,
+    /// На месте папки, в которую разрешили писать, теперь другая.
+    FolderChanged,
 }
 
 impl ExportRequest {
@@ -180,10 +221,20 @@ impl ExportRequest {
         Ok(())
     }
 
-    /// Проверка места на диске: папка есть, и исходники проекта останутся целы.
+    /// Проверка места на диске: папка есть и та самая, чужой файл и исходники проекта останутся целы. Последнее слово всё равно
+    /// за публикацией: пока экспорт ждёт и пишет, место могут занять.
     pub(crate) fn check_destination(&self, project: &Project) -> Result<(), ExportValidationError> {
         if !self.output.parent().is_some_and(Path::is_dir) {
             return Err(ExportValidationError::MissingFolder);
+        }
+        if let (Some(allowed), Some(folder)) = (self.publishing.folder, self.output.parent())
+            && !FolderMark::of(folder).is_ok_and(|now| now == allowed)
+        {
+            return Err(ExportValidationError::FolderChanged);
+        }
+        // Ссылка в никуда тоже занимает имя.
+        if self.publishing.if_taken == IfTaken::Refuse && self.output.symlink_metadata().is_ok() {
+            return Err(ExportValidationError::PlaceTaken);
         }
         // Файла ещё нет — заменять нечего. Ссылки раскрываются: имя другое, а файл может быть тот же.
         let Ok(existing) = self.output.canonicalize() else {
@@ -238,6 +289,7 @@ pub(super) mod tests {
             frame: None,
             row: None,
             output: PathBuf::from(output),
+            publishing: Publishing::default(),
             range: TimeRange::new(Time::ZERO, project.content_duration()).unwrap(),
             frame_size: FrameSize::new(1920, 1080).unwrap(),
             frame_rate: FrameRate::new(30, 1).unwrap(),

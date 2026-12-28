@@ -11,6 +11,7 @@
 //! | [`shelves`] | Полки готового в кеше и как человек просил улучшать кадры |
 //! | [`media`], [`provider`] | Разбор файлов, миниатюры и волны в фоне |
 //! | [`export`], [`cache_making`], [`effect_trial`] | Работа, которой нужен отдельный процесс: ролик, кадры впрок, проба эффекта |
+//! | [`ports`] | Кадр, звук, видео и диагностика для клиентов ядра |
 //! | [`black_box`] | Память программы о своих последних минутах |
 //!
 //! Окна, его библиотек и файлов настроек крейт не знает: настройки ему передают, а место кеша говорит программа
@@ -52,6 +53,7 @@ pub mod object_tracking;
 mod parts;
 pub mod plan;
 pub mod playback;
+pub mod ports;
 pub mod provider;
 pub mod recipe_check;
 pub mod recorder;
@@ -75,6 +77,7 @@ mod timeline;
 pub mod titles;
 pub mod veil_making;
 pub mod voice_cleaning;
+mod whole_montage;
 
 // Документ живёт своим крейтом, а зовут его части по-прежнему `crate::model::…`.
 use document::{atomic_file, editor, model, project_file};

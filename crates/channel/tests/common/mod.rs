@@ -20,7 +20,7 @@ use document::{
 use kernel::*;
 use protocol::*;
 use std::{
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     path::PathBuf,
     sync::{
         Arc,
@@ -100,6 +100,7 @@ pub fn hub_limits() -> HubLimits {
         leases: LeaseLimits {
             per_client: 8,
             bytes_per_client: 1 << 20,
+            bytes_in_all: u64::MAX,
             longest: PATIENCE,
         },
     }
@@ -111,6 +112,7 @@ pub struct Setting {
     pub door: DoorLimits,
     pub actions: Arc<dyn Actions>,
     pub resources: Arc<dyn Resources>,
+    pub readings: Arc<dyn Readings>,
 }
 
 impl Default for Setting {
@@ -120,6 +122,7 @@ impl Default for Setting {
             door: door_limits(),
             actions: Arc::new(NothingHere),
             resources: Arc::new(NothingHere),
+            readings: Arc::new(NothingHere),
         }
     }
 }
@@ -141,6 +144,7 @@ impl Bench {
             commands_in_edit: 10_000,
             variants: 16,
             largest_message_bytes: setting.door.largest_message_bytes as u64,
+            largest_piece_bytes: NonZeroU64::new(1 << 16).unwrap(),
             requests_at_once: 8,
         };
         let opened = Opened::new(Fixture::load(FixtureId::MixedMedia).into_project());
@@ -155,6 +159,7 @@ impl Bench {
             identities: Arc::new(Counted::default()),
             actions: setting.actions,
             resources: setting.resources,
+            readings: setting.readings,
         };
         let run = SessionId::new(&name).unwrap();
         let host = Host::open_session(run, opened, settings, ports).unwrap();
@@ -174,7 +179,11 @@ impl Bench {
         let is_over = Arc::new(AtomicBool::new(false));
         let keeper = keep(host.clone(), Arc::clone(&is_over));
         Self {
-            door: Door::new(session.clone(), setting.door, vec![Delivery::Encoded]),
+            door: Door::new(
+                session.clone(),
+                setting.door,
+                vec![Delivery::Raw, Delivery::Encoded],
+            ),
             host,
             session,
             window,

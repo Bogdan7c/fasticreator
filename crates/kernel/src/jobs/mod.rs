@@ -1,8 +1,10 @@
 //! Реестр работ. Он помнит, что заказано и чем кончилось; считают исполнители — столы, помощники, нейросети.
 mod customer;
 mod entry;
+mod errand;
 mod run;
 
+pub use errand::Errand;
 pub use run::{JobRun, StopFlag};
 
 pub(crate) use customer::Customer;
@@ -47,6 +49,17 @@ impl Inputs<'_> {
     }
 }
 
+/// Чьим остаётся результат, когда проект меняют на другой.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultIs {
+    /// Проекта, для которого считали: другому он не нужен.
+    #[default]
+    ForItsProject,
+    /// Сам по себе: видео записано в файл, какой бы проект ни был открыт теперь. Это уже случилось, и просьба остановиться,
+    /// которая пришла следом, случившегося не отменяет.
+    OnItsOwn,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobOrder {
     /// Семантическое имя: «media.probe», «export.video».
@@ -62,6 +75,9 @@ pub struct JobOrder {
     pub can_cancel: bool,
     pub when_client_leaves: WhenClientLeaves,
     pub operation: Option<OperationId>,
+    pub result: ResultIs,
+    /// Всё, что нужно исполнителю сверх имени работы. Ядро не смотрит, что это.
+    pub errand: Option<Errand>,
 }
 
 impl JobOrder {
@@ -77,6 +93,8 @@ impl JobOrder {
             can_cancel: true,
             when_client_leaves: WhenClientLeaves::default(),
             operation: None,
+            result: ResultIs::default(),
+            errand: None,
         }
     }
 }
@@ -128,6 +146,8 @@ pub(crate) struct Jobs {
     loads: BTreeMap<ClientId, Load>,
     /// О чём ещё не рассказано событием.
     changes: Vec<JobView>,
+    /// Поручения работ, до которых исполнитель так и не дошёл.
+    unstarted: Vec<Errand>,
     for_executors: Bell,
     for_tick: Bell,
 }
@@ -144,9 +164,15 @@ impl Jobs {
             turns: 0,
             loads: BTreeMap::new(),
             changes: Vec::new(),
+            unstarted: Vec::new(),
             for_executors,
             for_tick,
         }
+    }
+
+    /// Поручения, которые больше никому не нужны. Освобождают их вне замка: внутри бывает целый проект.
+    pub fn take_unstarted(&mut self) -> Vec<Errand> {
+        std::mem::take(&mut self.unstarted)
     }
 
     pub fn take_changes(&mut self) -> Vec<JobView> {
@@ -343,6 +369,7 @@ impl Jobs {
             input: entry.order.input,
             versions: entry.order.versions.clone(),
             limits: entry.order.limits,
+            errand: entry.order.errand.take(),
             signal: Arc::clone(&entry.signal),
             for_executors: self.for_executors.clone(),
             for_tick: self.for_tick.clone(),
@@ -440,6 +467,7 @@ impl Jobs {
                 when_client_leaves: entry.order.when_client_leaves,
                 permit: entry.permit.as_ref(),
                 input: entry.order.input,
+                result: entry.order.result,
             };
             which(&stoppable).map(|then| (entry.id, then))
         };
@@ -458,6 +486,8 @@ impl Jobs {
             self.settle(id, then, now);
         } else if entry.shift(Stage::Stopping { then }, now).is_ok() {
             self.changes.push(entry.view(entry.state(), now));
+            // Исполнитель узнаёт сразу: иначе он успел бы записать файл, право на который уже отозвали.
+            self.for_executors.ring();
         }
     }
 
@@ -476,7 +506,11 @@ impl Jobs {
         };
         let is_current = current.are_still(&entry.order.versions);
         let still_permitted = entry.permit.as_ref().map_or(Ok(()), permitted);
+        let is_fact = entry.order.result == ResultIs::OnItsOwn;
         let (state, settled) = match (&entry.stage, outcome, still_permitted) {
+            (_, Outcome::Done(result), _) if is_fact => {
+                (JobState::Done { result }, Settled::Accepted)
+            }
             (Stage::Stopping { then }, ..) => (then.clone(), Settled::Stopped),
             (_, Outcome::Stopped, _) => (JobState::Cancelled, Settled::Stopped),
             (_, Outcome::Failed(refusal), _) | (_, Outcome::Done(_), Err(refusal)) => {
@@ -493,9 +527,10 @@ impl Jobs {
     fn settle(&mut self, id: JobId, state: JobState, now: Duration) {
         let mut ended = vec![(id, state)];
         while let Some((id, state)) = ended.pop() {
-            let Some(entry) = self.active.remove(&id) else {
+            let Some(mut entry) = self.active.remove(&id) else {
                 continue;
             };
+            self.unstarted.extend(entry.order.errand.take());
             let customer = entry.owner();
             if let Some(load) = customer.and_then(|client| self.loads.get_mut(&client)) {
                 load.unfinished -= 1;
@@ -578,6 +613,7 @@ pub(crate) struct Stoppable<'a> {
     pub permit: Option<&'a Permit>,
     /// Документ, для которого она считает.
     pub input: Option<JobInput>,
+    pub result: ResultIs,
 }
 
 fn wrong_state(id: JobId) -> Refusal {

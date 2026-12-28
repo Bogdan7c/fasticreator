@@ -1,15 +1,21 @@
 //! Порты сессии: всё, что она просит у программы. Зовут их только вне замка.
-use super::files::AllowedFile;
+use super::{files::AllowedFile, reads::Frozen};
 use crate::{
     jobs::JobOrder,
     leases::Offer,
     rights::{Files, RealPath},
     time::Clock,
 };
-use document::model::identity::IdentitySource;
+use document::model::{identity::IdentitySource, project::Place};
 use operations::Access;
-use protocol::{Capability, ClientId, OperationId, Place, Refusal, RefusalCode, Right, Value};
-use std::{any::Any, sync::Arc};
+use protocol::{
+    Capability, ClientId, Delivery, OperationId, Page, Refusal, RefusalCode, Right, Value,
+    VariantId,
+};
+use std::{
+    any::Any,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 /// Всё, что сессии даёт программа.
 #[derive(Clone)]
@@ -19,6 +25,7 @@ pub struct Ports {
     pub identities: Arc<dyn IdentitySource>,
     pub actions: Arc<dyn Actions>,
     pub resources: Arc<dyn Resources>,
+    pub readings: Arc<dyn Readings>,
 }
 
 /// Кто просит, под каким ключом и до каких файлов его пустили.
@@ -26,6 +33,8 @@ pub struct Ports {
 pub struct Asked {
     pub client: ClientId,
     pub operation: OperationId,
+    /// Ветка, в которой проверены права: названная входом или та, которую показывает клиент. О другой действие знать не должно.
+    pub variant: VariantId,
     pub files: Vec<AllowedFile>,
 }
 
@@ -61,6 +70,13 @@ pub trait Actions: Send + Sync {
         Ok(())
     }
 
+    /// О какой ветке эта просьба, если вход её называет. `None` — о той, которую клиент показывает. В ней ядро и проверит
+    /// права, и её же отдаст действию: [`Asked::variant`]. Вход, который не разобрать, назовёт дальше [`Self::access`].
+    fn variant_of(&self, action: &str, input: &Value) -> Option<VariantId> {
+        let (_, _) = (action, input);
+        None
+    }
+
     /// Файлы и права, которых требует именно этот вход, сверх названных в описании действия.
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let (_, _) = (action, input);
@@ -74,25 +90,104 @@ pub trait Actions: Send + Sync {
 /// Кадр, звук или буфер, который отдают на время.
 pub struct Supply {
     pub offer: Offer,
-    /// Сам ресурс. Когда аренда кончится, сессия его отпустит: память освобождает `Drop`.
+    /// Сам ресурс. Когда аренда кончится, сессия его отпустит: память освобождает `Drop`. Отданное как `raw` или `encoded` —
+    /// это [`LentBytes`]: иначе прочитать его нечем.
     pub resource: Arc<dyn Any + Send + Sync>,
+}
+
+/// Байты, которые клиент читает по кускам просьбой `fetch`. Куски смотрят в эту же память.
+pub struct LentBytes(pub Arc<[u8]>);
+
+/// Просьба, которую программа разобрала: цена уже известна, а делать ещё не начали. Место под результат ядро занимает раньше,
+/// чем зовёт [`Self::make`], поэтому лишняя просьба не стоит ничего.
+pub struct Prepared<'a> {
+    pub(super) bytes: u64,
+    pub(super) make: Make<'a>,
+}
+
+type Make<'a> = Box<dyn FnOnce(&Arc<AtomicBool>) -> Result<Supply, Refusal> + 'a>;
+
+impl<'a> Prepared<'a> {
+    /// `bytes` — сколько ресурс займёт самое большее; выйдет больше — его не отдадут. `make` делает его. Поднятый флаг говорит,
+    /// что результата больше не ждут: клиент ушёл, лишился права или открыли другой проект. Смотреть на него стоит перед каждым
+    /// дорогим шагом.
+    pub fn new(
+        bytes: u64,
+        make: impl FnOnce(&Arc<AtomicBool>) -> Result<Supply, Refusal> + 'a,
+    ) -> Self {
+        Self {
+            bytes,
+            make: Box::new(make),
+        }
+    }
+}
+
+/// Какой ресурс просят и по какой версии документа его считать.
+pub struct Wanted<'a> {
+    pub client: ClientId,
+    pub resource: &'a str,
+    pub input: &'a Value,
+    /// Монтаж, вид и формат, о которых речь.
+    pub place: Place,
+    /// Пути, которыми этому клиенту можно отдать. Готовить то, что до него не дойдёт, незачем.
+    pub deliveries: &'a [Delivery],
+    /// Подтверждённое на миг просьбы: правки, вышедшие позже, ресурса не касаются.
+    pub frozen: Frozen,
 }
 
 /// Кадры, звук и буферы.
 pub trait Resources: Send + Sync {
+    /// Что программа отдаёт вообще. Как и у действий, список не меняется.
+    fn list(&self) -> Vec<Capability> {
+        Vec::new()
+    }
+
+    /// Можно ли попросить такое сейчас.
+    fn ready(&self, resource: &str) -> Result<(), Refusal> {
+        let _ = resource;
+        Ok(())
+    }
+
     /// Право, без которого такой ресурс не отдают.
     fn right(&self, resource: &str) -> Right {
         let _ = resource;
         Right::ReadFrames
     }
 
-    fn supply(
-        &self,
-        client: ClientId,
-        resource: &str,
-        input: &Value,
-        place: &Place,
-    ) -> Result<Supply, Refusal>;
+    /// Разбирает просьбу и называет её цену. Ничего дорогого здесь не делают: места под результат ещё нет.
+    fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal>;
+}
+
+/// Чтение, на которое отвечает программа.
+pub struct ReadingAsked<'a> {
+    pub query: &'a str,
+    pub input: &'a Value,
+    pub page: Option<&'a Page>,
+    /// Документ на тот миг, когда проверили права. Ответ, которому он нужен, берут отсюда: версия в ответе — его.
+    pub frozen: Frozen,
+}
+
+/// Страница такого чтения.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub items: Value,
+    /// Откуда продолжать. `None` — это всё.
+    pub next: Option<String>,
+}
+
+/// Чтения о том, чего в документе нет: журнал, происшествия, память, кеш. Просят их той же просьбой, что и чтения документа, но
+/// места в монтаже и чужого состояния у них нет: адресуют их корню и подтверждённому.
+pub trait Readings: Send + Sync {
+    /// Список не меняется, как и у действий.
+    fn list(&self) -> Vec<Capability>;
+
+    fn ready(&self, query: &str) -> Result<(), Refusal> {
+        let _ = query;
+        Ok(())
+    }
+
+    /// Права уже проверены.
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal>;
 }
 
 /// Программа ничего этого не умеет. Клиент получает честный отказ, а не молчание.
@@ -110,8 +205,19 @@ impl Actions for NothingHere {
 }
 
 impl Resources for NothingHere {
-    fn supply(&self, _: ClientId, resource: &str, _: &Value, _: &Place) -> Result<Supply, Refusal> {
-        Err(not_available(crate::reasons::RESOURCE_NOT_AVAILABLE).with("resource", resource))
+    fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
+        let refusal = not_available(crate::reasons::RESOURCE_NOT_AVAILABLE);
+        Err(refusal.with("resource", wanted.resource))
+    }
+}
+
+impl Readings for NothingHere {
+    fn list(&self) -> Vec<Capability> {
+        Vec::new()
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        Err(Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))
     }
 }
 

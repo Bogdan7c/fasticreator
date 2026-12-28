@@ -29,6 +29,10 @@ pub enum Error {
     /// Редактор ответил не тем, чего ждут от такой просьбы.
     #[error("the editor answered with something else")]
     Unexpected,
+    /// Байты кадра или звука не сошлись с тем, что обещала аренда: другое место, другой размер, оборванный отсчёт. Половина
+    /// картинки ответом не бывает.
+    #[error("the bytes do not match what the lease promised")]
+    Mismatched,
 }
 
 impl Error {

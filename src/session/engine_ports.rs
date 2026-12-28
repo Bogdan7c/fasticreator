@@ -1,0 +1,157 @@
+//! Движок в сессии: кадры, звук, экспорт и диагностика для клиентов ядра. Окну и службе без окна порты достаются одни и те
+//! же, разница только в том, чья видеокарта.
+use super::ClientSettings;
+use crate::{
+    black_box::BlackBox,
+    engine::ports::{
+        MediaResources, Workshop,
+        diagnostics::Diagnostics,
+        exports::{ExportActions, ExportWorker, Finished},
+    },
+    export::{ExportDesk, HelperProcess},
+};
+use kernel::{Acted, Actions, Asked, Host, reasons};
+use operations::Access;
+use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
+use std::sync::Arc;
+
+/// Порты движка и то, что держит их работающими.
+pub struct EnginePorts {
+    pub(super) resources: Arc<MediaResources>,
+    pub(super) exports: Arc<ExportActions>,
+    pub(super) diagnostics: Arc<Diagnostics>,
+    desk: ExportDesk,
+    /// Есть, только пока экспорты клиентов кому-то нести в очередь.
+    worker: Option<ExportWorker>,
+}
+
+impl EnginePorts {
+    /// `desk` — очередь экспорта этой программы: у окна и клиентов она одна.
+    pub fn new(workshop: Arc<dyn Workshop>, desk: ExportDesk, limits: &ClientSettings) -> Self {
+        let resources = MediaResources::new(Arc::clone(&workshop), limits.of_engine());
+        let exports = ExportActions::new(Arc::clone(&workshop), desk.clone());
+        Self {
+            resources: Arc::new(resources),
+            exports: Arc::new(exports),
+            diagnostics: Arc::new(Diagnostics::new(workshop, limits.of_diagnostics())),
+            desk,
+            worker: None,
+        }
+    }
+
+    /// Порты программы, которая ничего не считает: список коннекторов правят и без движка.
+    pub fn absent() -> Self {
+        let limits = ClientSettings::default();
+        let runner = HelperProcess::new(Arc::new(|| ()));
+        let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+        Self::new(Arc::new(NoEngine), desk, &limits)
+    }
+
+    /// Сессия появляется позже своих портов.
+    pub(super) fn serve(&self, host: &Host) {
+        self.exports.serve(host);
+    }
+
+    /// Начинает нести экспорты клиентов в общую очередь.
+    pub fn carry_exports(&mut self, host: &Host, finished: Finished) -> std::io::Result<()> {
+        self.worker = Some(ExportWorker::start(host, self.desk.clone(), finished)?);
+        Ok(())
+    }
+
+    /// О каком чёрном ящике рассказывать.
+    pub fn follow(&self, black_box: &BlackBox) {
+        self.diagnostics.follow(black_box);
+    }
+
+    /// Есть ли видео, которые заказали клиенты и которые ещё не кончились.
+    pub fn has_exports(&self) -> bool {
+        self.exports.has_orders()
+    }
+
+    /// Сколько раз помощники экспорта подали голос. Число стоит на месте — экспорт молчит.
+    pub fn exports_heard(&self) -> u64 {
+        self.desk.queue().heard()
+    }
+
+    /// Двигает очередь экспорта, как это делало бы окно, и отвечает, осталась ли в ней работа. Без этого после
+    /// [`close`](Self::close) некому добить помощника, который не слышит отмены.
+    pub fn is_export_running(&self) -> bool {
+        let mut queue = self.desk.queue();
+        queue.advance();
+        queue.has_work()
+    }
+
+    /// Программа собралась закрыться и сейчас будет ждать, пока чужие программы закончат. Кадров и звука они уже не дождутся:
+    /// ждущим отказ сразу, начатое бросают. Передумали — [`resume`](Self::resume).
+    pub fn pause(&self) {
+        self.resources.pause();
+    }
+
+    pub fn resume(&self) {
+        self.resources.resume();
+    }
+
+    /// Отменяет экспорты клиентов, бросает начатый кадр и отпускает видеокарту. Дальше на любую просьбу — отказ.
+    pub fn close(&mut self) {
+        self.worker = None;
+        self.resources.close();
+    }
+}
+
+/// Считать не на чем.
+struct NoEngine;
+
+impl NoEngine {
+    fn refusal() -> Refusal {
+        Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE)
+    }
+}
+
+impl Workshop for NoEngine {
+    fn kit(&self) -> Result<crate::engine::ports::Kit, Refusal> {
+        Err(Self::refusal())
+    }
+
+    fn ready(&self) -> Result<(), Refusal> {
+        Err(Self::refusal())
+    }
+}
+
+/// Действия нескольких хозяев одним списком: у ядра порт действий один.
+pub(super) struct AllActions(Vec<Arc<dyn Actions>>);
+
+impl AllActions {
+    pub fn of(owners: Vec<Arc<dyn Actions>>) -> Self {
+        Self(owners)
+    }
+
+    fn owner_of(&self, action: &str) -> Result<&dyn Actions, Refusal> {
+        let mut owners = self.0.iter();
+        let own = owners.find(|owner| owner.list().iter().any(|own| own.id == action));
+        own.map(|owner| &**owner).ok_or_else(|| {
+            Refusal::new(RefusalCode::UnknownOperation).because(reasons::ACTION_UNKNOWN)
+        })
+    }
+}
+
+impl Actions for AllActions {
+    fn list(&self) -> Vec<Capability> {
+        self.0.iter().flat_map(|owner| owner.list()).collect()
+    }
+
+    fn ready(&self, action: &str) -> Result<(), Refusal> {
+        self.owner_of(action)?.ready(action)
+    }
+
+    fn variant_of(&self, action: &str, input: &Value) -> Option<VariantId> {
+        self.owner_of(action).ok()?.variant_of(action, input)
+    }
+
+    fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
+        self.owner_of(action)?.access(action, input)
+    }
+
+    fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
+        self.owner_of(action)?.perform(asked, action, input)
+    }
+}

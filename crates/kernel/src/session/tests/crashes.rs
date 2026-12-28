@@ -4,8 +4,7 @@ use crate::{Acted, Asked, reasons};
 use document::editor::{CommandError, EditorCommand, HistoryOutcome, SaveTarget};
 use document::model::project::LinkPolicy;
 use protocol::{
-    Action, Capability, CapabilityKind, ClientId, HistoryEffect, Refusal, RefusalCode, Value,
-    VariantId,
+    Action, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Value, VariantId,
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -174,8 +173,8 @@ fn a_crash_under_the_lock_keeps_the_document() {
 fn a_crashed_supply_lends_nothing() {
     struct NoFrame;
     impl Resources for NoFrame {
-        fn supply(&self, _: ClientId, _: &str, _: &Value, _: &Place) -> Result<Supply, Refusal> {
-            panic!("рендер упал");
+        fn prepare<'a>(&'a self, _: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
+            Ok(Prepared::new(16, |_| panic!("рендер упал")))
         }
     }
     let limits = HistoryLimits::default();

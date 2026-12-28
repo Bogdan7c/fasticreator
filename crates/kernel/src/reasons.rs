@@ -55,6 +55,8 @@ operations::reasons! {
     // Версии и проект.
     REVISION_FORGOTTEN = "revision.forgotten", "Версию, от которой правят или которую читают, ядро уже не помнит. Документ надо перечитать.";
     REVISION_UNKNOWN = "revision.unknown", "Такой версии ещё не было.";
+    ONLY_CONFIRMED = "read.only_confirmed", "Это чтение рассказывает о программе: у него нет ни пробы, ни состояния в файле.";
+    ONLY_ROOT = "read.only_root", "Это чтение рассказывает о программе, а не о месте в монтаже: адресуют его корню.";
     REVISION_NOT_HERE = "revision.not_here", "Прежнюю версию читают только у подтверждённого.";
     PROJECT_REPLACED = "project.replaced", "Открыт другой проект. Номера объектов и версий прежнего к нему не относятся.";
     DOCUMENT_MOVES_ON = "document.moves_on", "Документ всё время уходит вперёд: правку готовили столько раз, сколько велено.";
@@ -103,7 +105,35 @@ operations::reasons! {
     ACTION_UNKNOWN = "action.unknown", "Действия с таким именем нет.";
     ACTION_CRASHED = "action.crashed", "Действие упало на полпути. Что из него успело выполниться, неизвестно.";
     RESOURCE_NOT_AVAILABLE = "resource.not_available_here", "Эта программа таких ресурсов не отдаёт.";
-    ENGINE_NOT_HERE = "engine.not_available_here", "Кадры и видео чужим программам здесь пока не считают. Документ, история и чтения работают.";
+    LEASE_HAS_NO_BYTES = "lease.has_no_bytes", "Этот ресурс отдан не байтами, и читать у него нечего: путь доставки назван в аренде.";
+    LEASE_ENDED_BEFORE = "lease.ended_before", "Ресурс короче места, с которого просят читать.";
+    RESOURCE_LACKING = "resource.lacking", "Готово ещё не всё, а черновика просили не давать. Чего не хватило, сказано в lacking.";
+
+    // Кадры, звук и видео.
+    ENGINE_NOT_HERE = "engine.not_available_here", "Кадры, звук и видео эта программа не считает. Документ, история и чтения работают.";
+    ENGINE_FAILED = "engine.failed", "Движок не справился. Почему, сказано в why.";
+    ENGINE_BUSY = "engine.busy", "Просьб о кадрах или звуке ждёт столько, сколько разрешено. Повторить немного позже.";
+    ENGINE_CLOSING = "engine.closing", "Редактор закрывается: ни кадров, ни звука он больше не делает.";
+    CARD_NOT_OPENED = "card.not_opened", "Видеокарта не открылась, и считать не на чем. Вид беды сказан в why; подробности видит владелец.";
+    MOMENT_OUTSIDE = "moment.outside", "Этого места в монтаже нет: оно раньше начала или позже конца.";
+    PICTURE_TOO_LARGE = "picture.too_large", "Такую большую картинку здесь не отдают. Предел стороны — в most.";
+    SOUND_TOO_LONG = "sound.too_long", "Столько звука за раз не отдают. Предел в отсчётах — в most.";
+    EXPORT_WRONG_EXTENSION = "export.wrong_extension", "Имя видео кончается на .mp4, .mov или .mkv: по нему узнают контейнер.";
+    EXPORT_CODEC = "export.codec_not_here", "Такого кодека в этот контейнер не кладут.";
+    EXPORT_LOST_FILES = "export.lost_files", "Файлов, которые нужны этому отрезку, нет на месте. Сколько их, сказано в count.";
+    EXPORT_OUTSIDE = "export.outside", "Отрезок выходит за конец монтажа, или монтаж пуст.";
+    EXPORT_ODD_SIZE = "export.odd_size", "Стороны видео бывают только чётными: цвет хранится по одному на два пикселя.";
+    EXPORT_NO_FOLDER = "export.no_folder", "Такой папки нет.";
+    EXPORT_OVER_SOURCE = "export.over_source", "Это исходник самого проекта: видео его бы затёрло.";
+    EXPORT_SAME_FILE = "export.same_file", "Этот файл уже пишет другая работа.";
+    EXPORT_FOLDER_CHANGED = "export.folder_changed", "Папку для видео подменили или перенесли, пока работа ждала: разрешали не её.";
+    EXPORT_FAILED = "export.failed", "Видео не записалось. Вид беды, если он известен, сказан в why; подробности видит владелец.";
+
+    // Чёрный ящик.
+    RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";
+    INCIDENT_GONE = "incident.gone", "Такого происшествия нет: не было или его уже вытеснили новые.";
+    INCIDENT_STILL_RECORDING = "incident.still_recording", "Время после беды ещё идёт: рассказ будет через несколько секунд.";
+    INCIDENT_ON_DISK = "incident.on_disk_only", "Память выключена, и записи о том времени лежат только в файлах.";
 
     // Файл проекта.
     PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.";
@@ -131,6 +161,8 @@ operations::reasons! {
     LEASE_DELIVERY = "lease.delivery", "Этим путём подключение ресурсов не отдаёт.";
     LEASE_TOO_MANY = "lease.too_many", "Клиент держит столько ресурсов, сколько можно.";
     LEASE_TOO_LARGE = "lease.too_large", "Ресурс не помещается в память, которую клиенту дали.";
+    LEASE_ROOM_TAKEN = "lease.room_taken", "Память, которую владелец отвёл всем клиентам вместе, занята.";
+    LEASE_LARGER_THAN_TOLD = "lease.larger_than_told", "Ресурс вышел больше, чем программа обещала, и отдавать его нельзя.";
     LEASE_OVER = "lease.over", "Такой аренды у клиента нет или она закончилась.";
 }
 

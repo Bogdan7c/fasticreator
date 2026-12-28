@@ -31,6 +31,13 @@ fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::NeuralNetwork => "The graphics card could not clean this voice.",
         EngineRefusal::Filter => "An effect could not be applied.",
         EngineRefusal::NotWritten => "Export failed.",
+        EngineRefusal::PlaceTaken { file } => {
+            return format!(
+                "Another {file} appeared in the folder meanwhile, so it was left alone. Export again to \
+                 replace it, or choose another name."
+            );
+        }
+        EngineRefusal::FolderChanged => "The folder for this file was moved or replaced.",
         EngineRefusal::NotPlayable => "This project cannot be played.",
         EngineRefusal::NothingToTrack => {
             "There is too little detail here to track. Draw a box around a more distinct part."

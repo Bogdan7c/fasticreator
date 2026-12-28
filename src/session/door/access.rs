@@ -107,6 +107,13 @@ impl Access {
         grants
     }
 
+    /// Те же выдачи и ещё записи чёрного ящика. Ступени такой нет: это право разработчика, и окно назовёт его «своим».
+    pub fn grants_with_records(&self) -> Vec<Grant> {
+        let mut grants = self.grants();
+        grants.push(self.grant(Right::ReadDeep, Decision::Allow, &[]));
+        grants
+    }
+
     fn grant(&self, right: Right, decision: Decision, folders: &[String]) -> Grant {
         Grant {
             right,

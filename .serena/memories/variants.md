@@ -20,6 +20,7 @@ Human-readable: `docs/core/variants.md` (places, rights, cases, costs). Contract
 - `AcceptWork.prevails` settles a dispute for the branch (`choice/yielding.rs`): only what is named yields, `overruled` tells it; owner, or the maker of the receiving branch.
 - A step of undo merged with foreign edits may create objects: `release_step` confirms their numbers, otherwise every later edit is `Outdated`.
 - Rare failures of the random checks are pinned as `rare_*` tests; look for new ones with `FASTICREATOR_RANDOM_EDITS=from..to` in release.
+- `Inside::frozen(variant)` is the only source for frames, sound, export and program readings. An action names its variant through `Actions::variant_of`; the kernel checks the rights there and hands it over as `Asked::variant`. Never read the variant from the input again.
 - Half of the undo memory stays with the main branch however many branches there are.
 
 ## Window and SDK

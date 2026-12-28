@@ -8,20 +8,20 @@ use crate::{
 use egui::{Key, Modifiers};
 use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing};
 use protocol::{
-    ClientKind, ClientName, ConnectorId, Decision, Edit, Grant, Greeting, Receipt, Refusal,
-    Request, RequestId, Right, Scope, ServerMessage,
+    Action, ClientKind, ClientName, ConnectorId, Decision, Edit, Grant, Greeting, OperationId,
+    Receipt, Refusal, Request, RequestId, Right, Scope, ServerMessage, Situation,
 };
 use serde_json::json;
 
 /// Чужая программа: у неё есть только связь и язык.
-struct Neighbour {
+pub(super) struct Neighbour {
     session: Session,
     link: Link,
     sent: u32,
 }
 
 impl Neighbour {
-    fn comes(window: &mut Window, rights: &[Right]) -> Self {
+    pub(super) fn comes(window: &mut Window, rights: &[Right]) -> Self {
         let connector = ConnectorId::new("neighbour").unwrap();
         let grants = rights.iter().map(|right| Grant {
             right: *right,
@@ -51,14 +51,19 @@ impl Neighbour {
         }
     }
 
-    fn edits(&mut self, command: &str, input: serde_json::Value) -> Result<Receipt, Refusal> {
-        self.sent += 1;
-        let ServerMessage::Situation { situation, .. } =
-            self.session
-                .handle(self.link, RequestId(0), Request::Situation)
-        else {
+    fn situation(&self) -> Situation {
+        let answer = self
+            .session
+            .handle(self.link, RequestId(0), Request::Situation);
+        let ServerMessage::Situation { situation, .. } = answer else {
             panic!("положение дел читают всегда");
         };
+        *situation
+    }
+
+    fn edits(&mut self, command: &str, input: serde_json::Value) -> Result<Receipt, Refusal> {
+        self.sent += 1;
+        let situation = self.situation();
         let edit = json!({
             "operation": format!("neighbour-{}", self.sent),
             "place": { "variant": 1 },
@@ -73,6 +78,27 @@ impl Neighbour {
             ServerMessage::Receipt { receipt, .. } => Ok(Receipt::clone(&receipt)),
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ждали квитанции: {other:?}"),
+        }
+    }
+
+    /// Действие вне документа.
+    pub(super) fn acts(
+        &mut self,
+        action: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value, Refusal> {
+        self.sent += 1;
+        let request = Request::Act(Action {
+            operation: OperationId::new(format!("neighbour-{}", self.sent)).unwrap(),
+            // Действие относится к проекту, который программа видит сейчас.
+            seen: self.situation().event,
+            action: action.to_owned(),
+            input,
+        });
+        match self.session.handle(self.link, RequestId(1), request) {
+            ServerMessage::Done { output, .. } => Ok(output),
+            ServerMessage::Refused { refusal, .. } => Err(refusal),
+            other => panic!("ждали ответа: {other:?}"),
         }
     }
 

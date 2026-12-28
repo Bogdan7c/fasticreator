@@ -38,8 +38,10 @@ bytemuck = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cpal = "0.18"
-# Ожидание чужой видеопамяти: ядро знает, когда видеокарта её дописала.
-rustix = { version = "1.1", features = ["event"] }
+# Ожидание чужой видеопамяти: ядро знает, когда видеокарта её дописала. И место готового файла: занять его, не затерев чужое.
+rustix = { version = "1.1", features = ["event", "fs"] }
+# Имя временного файла, которое не угадать.
+getrandom = "0.4"
 rtrb = "0.4.1"
 
 [features]

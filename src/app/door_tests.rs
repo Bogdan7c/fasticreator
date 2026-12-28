@@ -17,11 +17,16 @@ use client::{
     protocol::{Place, Receipt, VariantId},
 };
 use egui_kittest::kittest::Queryable as _;
-use protocol::{Decision, RefusalCode};
+use kernel::{Arrival, DiskFiles, Host, Link, Rights, Standing};
+use protocol::{
+    ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting, RefusalCode, Right,
+    Scope, ServerMessage,
+};
 use serde_json::{Value, json};
 use std::{
+    io::Write as _,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -254,6 +259,161 @@ fn closing_the_window_never_loses_a_late_edit_from_outside() {
     bench.window.harness.step();
     assert_eq!(bench.window.app().close, CloseState::Complete);
     assert_eq!(bench.window.app().door_view().local, GateView::Off);
+}
+
+/// Кадры чужой программе рисует видеокарта окна. Человек передумал закрываться — рисует и дальше.
+#[test]
+fn the_card_of_the_window_serves_programs_until_it_is_really_closed() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    bench.saves_as(&helper, "Film.fcreator");
+    let frame = || {
+        let room = json!({ "width": 64, "height": 64 });
+        let input = json!({ "at": "0s", "within": room });
+        helper.picture(input, Place::root(VariantId(1)))
+    };
+    let refused = frame().unwrap_err();
+    assert_eq!(refused.reason(), Some("engine.not_available_here"));
+    bench.window.app().card = Some(media_engine::test_support::gpu());
+    bench.window.settle();
+    assert_eq!(frame().unwrap().width, 64);
+
+    bench.window.app().request_close();
+    mark(&helper, "1s").unwrap();
+    bench.window.harness.step();
+    let app = bench.window.app();
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    answer(app, UnsavedChoice::Cancel);
+    bench.window.settle();
+    assert_eq!(frame().unwrap().width, 64);
+}
+
+/// Куда ядро пишет программе, которая перестала читать. Держит дверь занятой, пока его не отпустят.
+#[derive(Clone, Default)]
+struct Stuck(Arc<(Mutex<StuckState>, Condvar)>);
+
+#[derive(Default)]
+struct StuckState {
+    is_reached: bool,
+    is_free: bool,
+}
+
+impl Stuck {
+    fn change(&self, how: impl FnOnce(&mut StuckState)) {
+        how(&mut self.0.0.lock().unwrap());
+        self.0.1.notify_all();
+    }
+
+    fn wait(&self, ready: impl Fn(&StuckState) -> bool) {
+        let state = self.0.0.lock().unwrap();
+        let waited = self
+            .0
+            .1
+            .wait_timeout_while(state, PATIENCE, |state| !ready(state));
+        assert!(!waited.unwrap().1.timed_out(), "застрявшего не дождались");
+    }
+}
+
+impl std::io::Write for Stuck {
+    fn write(&mut self, from: &[u8]) -> std::io::Result<usize> {
+        self.change(|state| state.is_reached = true);
+        self.wait(|state| state.is_free);
+        Ok(from.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Программа внутри редактора: в дверь она не ходит и кадр получает видеопамятью.
+fn panel(host: &Host) -> Link {
+    let connector = ConnectorId::new("panel").unwrap();
+    let grant = Grant {
+        right: Right::ReadFrames,
+        decision: Decision::Allow,
+        scope: Scope::default(),
+    };
+    let rights = Rights::read(&DiskFiles, vec![grant]);
+    host.load_rights(&connector, rights).unwrap();
+    let joined = host.session().connect(Arrival {
+        greeting: Greeting {
+            version: protocol::VERSION,
+            name: ClientName::new("Panel").unwrap(),
+            resume: None,
+            deliveries: vec![Delivery::Shared],
+        },
+        standing: Standing::Guest(connector),
+        kind: ClientKind::Program,
+        deliveries: vec![Delivery::Shared],
+    });
+    joined.unwrap().link
+}
+
+/// Окно закрывают, а дверь ещё ждёт программу, которая не дочитала ответ. Кадры остальным в это время не начинают: отказ приходит
+/// сразу, а не когда дверь дождётся.
+#[test]
+fn a_closing_window_refuses_frames_before_it_waits_for_programs() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    bench.saves_as(&helper, "Film.fcreator");
+    bench.window.app().card = Some(media_engine::test_support::gpu());
+    bench.window.settle();
+    let app = bench.window.app();
+    let host = app.controller.host().clone();
+    let door = app.door.door_for_streams().unwrap();
+    let (stuck, (from, mut asks)) = (Stuck::default(), std::io::pipe().unwrap());
+    let launcher = ConnectorId::new("launcher").unwrap();
+    let to = stuck.clone();
+    let talk = std::thread::spawn(move || door.converse(from, to, launcher));
+    let hello = json!({ "type": "hello", "version": protocol::VERSION, "name": "Launcher" });
+    writeln!(asks, "{hello}").unwrap();
+    stuck.wait(|state| state.is_reached);
+
+    // Её просьбы дверь не остановит: остановить их может только окно.
+    let panel = panel(&host);
+    let frame = move || {
+        let ask = protocol::Request::Acquire {
+            resource: "project.frame".to_owned(),
+            input: json!({ "at": "0s", "within": { "width": 64, "height": 64 } }),
+            place: Place::root(VariantId(1)),
+        };
+        let session = host.session();
+        let answer = session.handle(panel, protocol::RequestId(1), ask);
+        match answer {
+            ServerMessage::Lease { lease, .. } => {
+                let resource = lease.id;
+                session.handle(
+                    panel,
+                    protocol::RequestId(2),
+                    protocol::Request::Release { resource },
+                );
+                None
+            }
+            ServerMessage::Refused { refusal, .. } => refusal.reason.map(String::from),
+            other => panic!("ждали кадра: {other:?}"),
+        }
+    };
+    assert_eq!(frame(), None, "до закрытия кадры рисуют");
+    let freeing = std::thread::spawn(move || {
+        let until = Instant::now() + PATIENCE;
+        while frame().as_deref() != Some(kernel::reasons::ENGINE_CLOSING) {
+            assert!(Instant::now() < until, "кадры рисуют и дальше");
+        }
+        stuck.change(|state| state.is_free = true);
+    });
+    app.request_close();
+    let began = Instant::now();
+    bench.window.harness.step();
+    let took = began.elapsed();
+    assert_eq!(bench.window.app().close, CloseState::Complete);
+    // Дверь ждала бы застрявшего пять секунд; отпускает его только отказ в кадре.
+    assert!(
+        took < Duration::from_secs(4),
+        "сначала ждали дверь: {took:?}"
+    );
+    freeing.join().unwrap();
+    talk.join().unwrap().unwrap();
 }
 
 fn answer(app: &mut EditorApp, choice: UnsavedChoice) {

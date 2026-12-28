@@ -23,7 +23,7 @@ use crate::{
     veils,
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fmt::{Debug, Write},
     path::{Path, PathBuf},
     rc::Rc,
@@ -46,8 +46,8 @@ pub(crate) struct Printer {
     shown: MediaTime,
     /// Монтажи, внутри которых он лежит, начиная с самого внешнего.
     above: Rc<[Level]>,
-    /// Встретилось ли то, чего ещё нет на диске: накидка, маска предмета или плавный кадр.
-    is_waiting: bool,
+    /// Чего из встреченного ещё нет на диске.
+    waits_for: BTreeSet<Lack>,
 }
 
 /// Текст, который сразу уходит в отпечаток.
@@ -65,11 +65,49 @@ fn note(mark: &mut Fingerprint, answer: &impl Debug) {
     let _ = write!(Record(mark), "{answer:?}");
 }
 
+/// То, что готовят впрок и кладут на диск. Пока его нет, картинка другая.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Lack {
+    /// Копия файла без шума или с прибавленными деталями.
+    ImprovedCopy,
+    SmoothFrame,
+    /// Маска вырезанного предмета.
+    ObjectMask,
+    /// Накидка, которой закрыт предмет.
+    Cover,
+}
+
+/// Из чего собран один кадр.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FramePrint {
+    /// Прежний — прежней будет и картинка того же размера, хотя документ успели поправить в другом месте.
+    pub print: StackPrint,
+    pub lacking: BTreeSet<Lack>,
+}
+
+impl FramePrint {
+    /// Опрашивает слои момента `at` и смотрит на файлы, поэтому окну здесь не место.
+    pub fn of(timeline: &Timeline, at: MediaTime) -> Self {
+        let mut printer = Printer::default();
+        let prints = printer.moments(timeline, &[at]);
+        Self {
+            print: prints.last().copied().unwrap_or(StackPrint(0)),
+            lacking: printer.waits_for,
+        }
+    }
+}
+
 impl Printer {
     /// Отпечатки куска `part` для каждой высоты: первый — пустой холст, последний — все дорожки.
     /// Дорожка, которой в куске нет, отпечатка не меняет.
     pub(crate) fn part(&mut self, timeline: &Timeline, part: i64) -> Vec<StackPrint> {
-        let moments = StackGrid::of(timeline).moments(part, timeline.duration);
+        self.moments(
+            timeline,
+            &StackGrid::of(timeline).moments(part, timeline.duration),
+        )
+    }
+
+    fn moments(&mut self, timeline: &Timeline, moments: &[MediaTime]) -> Vec<StackPrint> {
         let mut mark = Fingerprint::default();
         mark.add(&VERSION.to_le_bytes());
         note(
@@ -91,7 +129,13 @@ impl Printer {
 
     /// Ждали ли чего-то куски, опрошенные с прошлого раза.
     pub(crate) fn takes_wait(&mut self) -> bool {
-        std::mem::take(&mut self.is_waiting)
+        !std::mem::take(&mut self.waits_for).is_empty()
+    }
+
+    fn wait(&mut self, is_ready: bool, lack: Lack) {
+        if !is_ready {
+            self.waits_for.insert(lack);
+        }
     }
 
     fn track(&mut self, mark: &mut Fingerprint, track: &VisualTrack, at: MediaTime, frame: usize) {
@@ -307,7 +351,7 @@ impl Printer {
                     let used = MediaRange::new(one.min(other), one.max(other));
                     let is_ready = retouch.is_ready(path, used);
                     note(mark, &("retouch", retouch.mark(), is_ready));
-                    self.is_waiting |= !is_ready;
+                    self.wait(is_ready, Lack::ImprovedCopy);
                 }
             }
             Material::Montage(inner) => {
@@ -347,7 +391,7 @@ impl Printer {
         if let Some((shelf, wanted)) = wanted_by(clip, segment, passed, self.frame) {
             let is_ready = shelf.has(file, segment.retouched().mark(), wanted);
             note(mark, &("smooth", wanted, is_ready));
-            self.is_waiting |= !is_ready;
+            self.wait(is_ready, Lack::SmoothFrame);
         }
     }
 
@@ -385,7 +429,7 @@ impl Printer {
                 [earlier, own.end].map(|moment| seen(moment).is_some())
             });
             note(mark, &("cutout", neighbours));
-            self.is_waiting |= own.is_none();
+            self.wait(own.is_some(), Lack::ObjectMask);
         }
     }
 
@@ -397,8 +441,9 @@ impl Printer {
             Some(file) => file.display().to_string(),
             None => NOT_READY.to_owned(),
         });
-        self.is_waiting |= name == NOT_READY;
-        name.clone()
+        let name = name.clone();
+        self.wait(name != NOT_READY, Lack::Cover);
+        name
     }
 }
 

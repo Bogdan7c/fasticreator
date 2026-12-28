@@ -1,0 +1,318 @@
+//! Экспорт работой ядра: закреплённая версия, ход, отмена, итог и общая с окном очередь.
+use super::*;
+use crate::export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent};
+use media_engine::{
+    error::EngineError,
+    export::{IfTaken, Publishing},
+    reshape::SpareSpace,
+};
+
+pub(super) const TO_EXPORT: [Right; 4] = [
+    Right::ReadProject,
+    Right::EditDirectly,
+    Right::Export,
+    Right::WriteFiles,
+];
+
+pub(super) fn target(bench: &Bench, name: &str) -> String {
+    bench.folder.path().join(name).to_str().unwrap().to_owned()
+}
+
+pub(super) fn job_of(output: &Value) -> u64 {
+    output["job"].as_u64().unwrap()
+}
+
+/// Ждёт, пока помощнику дадут задание.
+pub(super) fn wait_for_start(bench: &Bench, count: usize) {
+    let deadline = Instant::now() + PATIENCE;
+    while bench.runner.script().started.len() < count {
+        assert!(Instant::now() < deadline, "экспорт не начался");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Тот же запрос, что соберёт окно экспорта, если в нём ничего не менять.
+pub(super) fn as_from_the_window(project: &Project, output: &str) -> ExportRequest {
+    ExportRequest {
+        publishing: Publishing {
+            if_taken: IfTaken::Refuse,
+            folder: None,
+        },
+        output: output.into(),
+        range: TimeRange::new(Time::ZERO, project.content_duration()).unwrap(),
+        frame_size: project.settings().material_frame(),
+        frame_rate: project.settings().frame_rate(),
+        format: ExportFormat::ALL[0],
+        quality: ExportQuality::Standard,
+        audio: ExportAudio::Include,
+        spare: SpareSpace::default(),
+        row: None,
+        frame: None,
+    }
+}
+
+#[test]
+fn a_program_exports_one_revision_and_follows_it_to_the_end() {
+    let project = counting_film();
+    let bench = Bench::new(project.clone());
+    let program = bench.program("maker", &TO_EXPORT);
+    let path = target(&bench, "film.mp4");
+    let revision = bench.host.revision();
+    let output = program.act("one", "export.video", json!({ "path": path }));
+    let job = job_of(&output.unwrap());
+    // Правка, вышедшая сразу за просьбой, в файл уже не попадёт.
+    program.edit("mark", "marker.add", json!({ "at": "2s" }));
+    wait_for_start(&bench, 1);
+    {
+        let script = bench.runner.script();
+        assert_eq!(script.started[0].project(), &project);
+        // Чужое программа заменять не просила, и папка у неё закреплена; в остальном это та же просьба, что у окна.
+        let ordered = script.started[0].clone();
+        let publishing = ordered.request().publishing;
+        assert_eq!(publishing.if_taken, IfTaken::Refuse);
+        assert!(publishing.folder.is_some());
+        let ordered = ordered.ordered_from_the_window(Path::new(&path));
+        assert_eq!(ordered.request(), &as_from_the_window(&project, &path));
+    }
+    let input = Some(JobInput {
+        variant: VariantId(1),
+        revision,
+    });
+    bench.runner.send(RunEvent::Progress(0.5));
+    let half = JobState::Running {
+        progress: Some(0.5),
+    };
+    let running = program.wait_for_job(job, |state| *state == half);
+    assert_eq!(running.input, input);
+    assert!(running.can_cancel);
+    bench.runner.send(RunEvent::Finished);
+    let done = program.wait_for_job(job, JobState::is_over);
+    let JobState::Done { result } = done.state else {
+        panic!("ждали итога: {done:?}");
+    };
+    assert_eq!(result.unwrap()["revision"], revision.0);
+}
+
+/// Все настройки доходят до помощника. Чего в просьбе нет, то берут из проекта.
+#[test]
+fn every_choice_reaches_the_helper() {
+    let project = counting_film();
+    let bench = Bench::new(project.clone());
+    let program = bench.program("maker", &TO_EXPORT);
+    let path = target(&bench, "film.mkv");
+    let input = json!({
+        "path": path,
+        "range": { "start": "1s", "end": "2s" },
+        "size": { "width": 640, "height": 480 },
+        "frame_rate": "25",
+        "codec": "av1",
+        "quality": "high",
+        "sound": "muted",
+        "if_shape_differs": "crop",
+    });
+    program.act("one", "export.video", input).unwrap();
+    wait_for_start(&bench, 1);
+    let script = bench.runner.script();
+    let request = script.started[0].request();
+    let range = TimeRange::new(seconds(1.0), seconds(2.0)).unwrap();
+    assert_eq!(request.range, range);
+    assert_eq!(
+        (request.frame_size.width(), request.frame_size.height()),
+        (640, 480)
+    );
+    assert_eq!(request.frame_rate.ratio().as_f64(), 25.0);
+    assert_eq!(request.format.label(), "MKV · AV1");
+    assert_eq!(request.quality, ExportQuality::High);
+    assert_eq!(request.audio, ExportAudio::Muted);
+    assert_eq!(request.spare, SpareSpace::Crop);
+}
+
+#[test]
+fn a_cancelled_export_stops_its_helper() {
+    let bench = Bench::new(counting_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("one", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    program
+        .act("stop", "job.cancel", json!({ "job": job }))
+        .unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    while bench.runner.script().cancelled == 0 {
+        assert!(Instant::now() < deadline, "помощника не остановили");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    bench.runner.send(RunEvent::Cancelled);
+    let stopped = program.wait_for_job(job, JobState::is_over);
+    assert_eq!(stopped.state, JobState::Cancelled);
+}
+
+/// Заказ считается начатым и пока ждёт в ядре, и пока пишется: служба по нему решает, можно ли уходить.
+#[test]
+fn an_order_counts_until_it_is_over() {
+    let bench = Bench::new(counting_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    assert!(!bench.exports.has_orders());
+    let mut jobs = Vec::new();
+    for name in ["one", "two"] {
+        let input = json!({ "path": target(&bench, &format!("{name}.mp4")) });
+        jobs.push(job_of(&program.act(name, "export.video", input).unwrap()));
+        assert!(bench.exports.has_orders());
+    }
+    wait_for_start(&bench, 1);
+    // Второе ещё стоит в ядре: до общей очереди оно не дошло, а отменить его уже можно.
+    let stop = json!({ "job": jobs[1] });
+    program.act("stop", "job.cancel", stop).unwrap();
+    assert!(bench.exports.has_orders());
+    bench.runner.send(RunEvent::Finished);
+    program.wait_for_job(jobs[0], JobState::is_over);
+    let deadline = Instant::now() + PATIENCE;
+    while bench.exports.has_orders() {
+        assert!(Instant::now() < deadline, "законченный заказ не забыт");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(bench.runner.script().started.len(), 1);
+}
+
+/// Видеоблок один: пока пишется файл окна, работа клиента честно стоит в очереди, а человек её потом видит в своём списке.
+#[test]
+fn the_window_and_a_program_share_one_queue() {
+    let project = counting_film();
+    let bench = Bench::new(project.clone());
+    let own = as_from_the_window(&project, &target(&bench, "own.mp4"));
+    let shelves = crate::shelves::Shelves::within(bench.folder.path());
+    {
+        let mut queue = bench.desk.queue();
+        queue
+            .submit(own, &project, FilmStyle::default(), &shelves)
+            .unwrap();
+        queue.poll();
+    }
+    let program = bench.program("maker", &TO_EXPORT);
+    let taken = json!({ "path": target(&bench, "own.mp4") });
+    let refused = program.act("same", "export.video", taken).unwrap_err();
+    assert_eq!(reason(&refused), reasons::EXPORT_SAME_FILE);
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("one", "export.video", input).unwrap());
+    std::thread::sleep(Duration::from_millis(200));
+    let waiting = program.wait_for_job(job, |_| true);
+    assert!(
+        matches!(waiting.state, JobState::Queued { .. }),
+        "{waiting:?}"
+    );
+    assert_eq!(bench.runner.script().started.len(), 1);
+    bench.runner.send(RunEvent::Finished);
+    wait_for_start(&bench, 2);
+    bench.runner.send(RunEvent::Finished);
+    program.wait_for_job(job, JobState::is_over);
+    let mut queue = bench.desk.queue();
+    assert_eq!(queue.jobs().len(), 2);
+    // Двигал очередь и поток клиентов, но итог обоих экспортов окно всё равно узнает.
+    assert_eq!(queue.poll().len(), 2);
+}
+
+#[test]
+fn a_failed_export_says_why() {
+    let bench = Bench::new(counting_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("one", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    let why = "Missing files: /home/anna/secret.mov".to_owned();
+    bench.runner.send(RunEvent::Failed(why.into()));
+    // Слова помощника — владельцу: в них пути и имена, а заказчику хватает причины.
+    let refusal = refusal_of(&program, job);
+    assert_eq!(reason(&refusal), reasons::EXPORT_FAILED);
+    assert_eq!(refusal.details, Default::default());
+
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("two", "export.video", input).unwrap());
+    wait_for_start(&bench, 2);
+    let decode = EngineError::Decode {
+        path: "/home/anna/secret.mov".into(),
+        reason: "no such codec".to_owned(),
+    };
+    bench.runner.send(RunEvent::Failed((&decode).into()));
+    let refusal = refusal_of(&program, job);
+    assert_eq!(refusal.details["why"], "cannot_decode");
+    assert!(!format!("{refusal:?}").contains("secret"));
+}
+
+/// Чем сорвалась работа.
+pub(super) fn refusal_of(program: &Program, job: u64) -> Refusal {
+    let failed = program.wait_for_job(job, JobState::is_over);
+    match failed.state {
+        JobState::Failed { refusal } => refusal,
+        other => panic!("ждали срыва: {other:?}"),
+    }
+}
+
+#[test]
+fn a_wrong_export_is_refused_before_it_is_ordered() {
+    let bench = Bench::new(counting_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let mut count = 0;
+    let mut why = |input: Value| {
+        count += 1;
+        let key = format!("try-{count}");
+        let refused = program.act(&key, "export.video", input).unwrap_err();
+        reason(&refused).to_owned()
+    };
+    let film = |name: &str| target(&bench, name);
+    assert_eq!(
+        why(json!({ "path": film("film.avi") })),
+        reasons::EXPORT_WRONG_EXTENSION
+    );
+    let odd_pair = json!({ "path": film("film.mov"), "codec": "av1" });
+    assert_eq!(why(odd_pair), reasons::EXPORT_CODEC);
+    let odd = json!({ "path": film("film.mp4"), "size": { "width": 641, "height": 480 } });
+    assert_eq!(why(odd), reasons::EXPORT_ODD_SIZE);
+    let far = json!({ "path": film("film.mp4"), "range": { "start": "1s", "end": "60s" } });
+    assert_eq!(why(far), reasons::EXPORT_OUTSIDE);
+    std::fs::write(film("old.mp4"), b"old").unwrap();
+    assert_eq!(
+        why(json!({ "path": film("old.mp4") })),
+        reasons::FILE_EXISTS
+    );
+    // Чужую папку право не покрывает: до проверок экспорта дело не доходит.
+    assert_eq!(
+        why(json!({ "path": "/tmp/film.mp4" })),
+        reasons::OUTSIDE_FOLDERS
+    );
+    assert!(bench.runner.script().started.is_empty());
+    assert_eq!(program.situation().jobs, []);
+    program
+        .act(
+            "over",
+            "export.video",
+            json!({ "path": film("old.mp4"), "if_exists": "replace" }),
+        )
+        .unwrap();
+}
+
+/// Потерянный файл в готовом видео недопустим, и узнают об этом до очереди. За пределами отрезка он не мешает.
+#[test]
+fn lost_files_stop_an_export_that_needs_them() {
+    let video = MediaStreams::only(MediaKind::Video);
+    let bench = Bench::new(film_of(Path::new("/nonexistent/film.mp4"), video, 2.0));
+    let program = bench.program("maker", &TO_EXPORT);
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let refused = program.act("one", "export.video", input).unwrap_err();
+    assert_eq!(reason(&refused), reasons::EXPORT_LOST_FILES);
+    assert_eq!(refused.details["count"], 1);
+}
+
+/// Программа закрывается: начатое отменяют, и никто никого не ждёт.
+#[test]
+fn closing_the_program_cancels_what_was_begun() {
+    let mut bench = Bench::new(counting_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    program.act("one", "export.video", input).unwrap();
+    wait_for_start(&bench, 1);
+    assert!(bench.exports.has_orders());
+    bench.worker = None;
+    assert_eq!(bench.runner.script().cancelled, 1);
+    assert!(!bench.exports.has_orders());
+    assert!(bench.exports.ready("export.video").is_ok());
+}

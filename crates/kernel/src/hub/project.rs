@@ -1,6 +1,6 @@
 //! Другой проект под теми же клиентами и ветка, которой больше нет.
 use super::Hub;
-use crate::{leases::LeaseEnd, reasons, time::Now};
+use crate::{jobs::ResultIs, leases::LeaseEnd, reasons, time::Now};
 use protocol::{EventNumber, JobState, ProjectId, Refusal, RefusalCode, VariantId};
 
 impl Hub {
@@ -38,7 +38,10 @@ impl Hub {
         self.leases.end_all_from(variant);
         self.stream.forget_playback(variant);
         self.jobs.stop_where(now.running, |job| {
-            job.input.filter(|input| input.variant == variant)?;
+            // Видео пишут по снимку, который у работы с собой: ветка ему больше не нужна, как и прежний проект.
+            job.input.filter(|input| {
+                input.variant == variant && job.result == ResultIs::ForItsProject
+            })?;
             let refusal = Refusal::new(RefusalCode::NotFound).because(reasons::VARIANT_NOT_FOUND);
             Some(JobState::Failed {
                 refusal: refusal.with("variant", variant.0),

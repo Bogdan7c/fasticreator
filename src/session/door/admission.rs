@@ -9,7 +9,7 @@ use protocol::{ConnectorId, Grant};
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 pub(super) struct Admission {
@@ -22,21 +22,32 @@ struct Listed {
     connectors: Connectors,
     /// Права, которые ядро уже знает.
     told: BTreeMap<ConnectorId, Vec<Grant>>,
+    /// Список поменялся, а окну об этом ещё не сказали.
+    is_unshown: bool,
 }
 
 impl Admission {
     /// `folder` — где лежит список; `None` — хранить негде.
-    pub fn new(host: Host, door: Door, folder: Option<&Path>) -> Self {
+    pub fn new(host: Host, door: Door, folder: Option<&Path>) -> Arc<Self> {
         let mut listed = Listed {
             connectors: Connectors::load(folder),
             told: BTreeMap::new(),
+            is_unshown: false,
         };
         listed.apply(&host, &door);
-        Self {
+        let admission = Arc::new(Self {
             host,
             door,
             list: Mutex::new(listed),
-        }
+        });
+        // Дверь живёт внутри допуска, поэтому обратно он держится слабо.
+        let known = Arc::downgrade(&admission);
+        admission.door.renew_passes_by(move || {
+            if let Some(admission) = known.upgrade() {
+                admission.renew();
+            }
+        });
+        admission
     }
 
     fn lock(&self) -> MutexGuard<'_, Listed> {
@@ -56,12 +67,17 @@ impl Admission {
 
     /// Не поменял ли список другой редактор. Отвечает, показывать ли его заново.
     pub fn refresh(&self) -> bool {
+        self.renew();
+        std::mem::take(&mut self.lock().is_unshown)
+    }
+
+    /// То же, когда список понадобился самой двери: показать его заново велят позже, при очередном [`refresh`](Self::refresh).
+    fn renew(&self) {
         let mut listed = self.lock();
-        let is_changed = listed.connectors.refresh();
-        if is_changed {
+        if listed.connectors.refresh() {
             listed.apply(&self.host, &self.door);
+            listed.is_unshown = true;
         }
-        is_changed
     }
 
     pub fn list(&self) -> Vec<Connector> {

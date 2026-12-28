@@ -1,7 +1,9 @@
 //! Беда словами программы: что случилось и из-за чего. Читает рассказ рекордера и ничего не форматирует —
 //! фразы для человека составляет окно.
 
+use super::witness::maybe_milliseconds;
 use recorder::{Entry, Explanation, Fired, FragmentId, Signal, Story, TriggerKind};
+use serde::Serialize;
 use std::time::Duration;
 
 /// Причина названа, только если на неё приходится не меньше этой доли опоздания. Не настройка: это граница
@@ -26,7 +28,8 @@ pub struct Incident {
     pub has_gaps: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum IncidentState {
     /// Время после беды ещё идёт: отчёта пока нет.
     StillRecording,
@@ -35,21 +38,26 @@ pub enum IncidentState {
     OnDiskOnly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
 pub enum Happening {
     /// Картинка простояла на `by` дольше своего. `None` — сама запись уже вытеснена.
     Stumble {
+        #[serde(rename = "by_ms", serialize_with = "maybe_milliseconds")]
         by: Option<Duration>,
     },
     /// `None` — сама запись о кадре уже вытеснена.
     LateFrame {
+        #[serde(rename = "by_ms", serialize_with = "maybe_milliseconds")]
         by: Option<Duration>,
     },
     PictureBehindSound {
+        #[serde(rename = "by_ms", serialize_with = "maybe_milliseconds")]
         by: Option<Duration>,
     },
     VideoCardLost,
     SoundCardLost {
+        #[serde(rename = "returned_after_ms", serialize_with = "maybe_milliseconds")]
         returned_after: Option<Duration>,
     },
     FrameFailed,
@@ -61,7 +69,8 @@ pub enum Happening {
     AskedByPerson,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "found", rename_all = "snake_case")]
 pub enum Cause {
     Step {
         step: Step,
@@ -76,7 +85,8 @@ pub enum Cause {
 }
 
 /// Шаг работы, на который ушло больше всего времени. Имена меток — из `docs/core/events.md`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Step {
     Drawing,
     CardBusy,

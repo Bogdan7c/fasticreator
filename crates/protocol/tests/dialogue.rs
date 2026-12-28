@@ -11,7 +11,7 @@ fn heard(message: Value) -> ClientMessage {
 #[test]
 fn a_client_written_by_hand_is_understood() {
     let hello = heard(json!({
-        "type": "hello", "version": {"major": 0, "minor": 1}, "name": "Caption helper",
+        "type": "hello", "version": {"major": 0, "minor": 2}, "name": "Caption helper",
         "resume": {"session": "run-3", "client": 5}, "deliveries": ["encoded"]
     }));
     let ClientMessage::Hello(greeting) = hello else {
@@ -172,7 +172,9 @@ fn every_answer_survives_the_wire() {
             to_processor: 1,
             bytes: 1024,
         },
-        is_draft: false,
+        is_draft: true,
+        inputs: "5f3a".to_owned(),
+        lacking: vec!["source".to_owned()],
         expires_in_ms: 500,
     };
     let receipt = Receipt {
@@ -216,6 +218,13 @@ fn every_answer_survives_the_wire() {
             refusal: Refusal::new(RefusalCode::Malformed),
         },
         ServerMessage::Lease { id, lease },
+        ServerMessage::Piece {
+            id,
+            resource: ResourceId(4),
+            offset: 512,
+            total: 1024,
+            bytes: Bytes::from(vec![0, 127, 255]),
+        },
         ServerMessage::Gap(Gap {
             lost: Some(12),
             topics: vec![Topic::Document, Topic::Jobs],

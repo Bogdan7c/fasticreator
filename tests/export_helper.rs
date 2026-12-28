@@ -11,6 +11,7 @@ use media_engine::{
     audio::GraphSettings,
     denoise::NoiseLook,
     detail::DetailLook,
+    export::{IfTaken, Publishing},
     films::FilmStyle,
     smooth::SmoothLook,
     test_support::{media, quadrants},
@@ -168,6 +169,7 @@ fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) ->
     });
     let task = json!({
         "project": project.to_string(), "output": output,
+        "publishing": Publishing::default(),
         "start_ticks": SECOND / 2, "end_ticks": SECOND / 2 + SECOND,
         "width": movie.width, "height": movie.height, "crops": false,
         "frame_rate_numerator": 30, "frame_rate_denominator": 1,
@@ -236,6 +238,27 @@ fn missing_source_is_named_and_nothing_is_written() {
     );
     assert_eq!(code, Some(1));
     assert!(names(&folder).is_empty());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Место заняли, пока заказ шёл к помощнику. Чужой файл цел, до кодера дело не дошло, а причина названа словом, а не фразой.
+#[test]
+fn a_file_that_must_not_be_replaced_stops_the_helper() {
+    let folder = folder("taken");
+    let output = folder.join("film.mp4");
+    std::fs::write(&output, "чужая работа").unwrap();
+    let task = task(&output, &quadrants(), H264_MP4);
+    let mut task: Value = serde_json::from_str(&task).unwrap();
+    task["publishing"] = json!(Publishing {
+        if_taken: IfTaken::Refuse,
+        folder: None,
+    });
+    let (messages, code) = Helper::start(&format!("{task}\n")).finish();
+    let refused = json!({ "failed": { "engine": { "place_taken": { "file": "film.mp4" } } } });
+    assert_eq!(messages.last(), Some(&refused), "{messages:?}");
+    assert_eq!(code, Some(1));
+    assert_eq!(names(&folder), ["film.mp4"]);
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "чужая работа");
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -395,7 +418,11 @@ fn closed_channel_stops_the_export_and_keeps_the_previous_file() {
     let output = folder.join("film.mp4");
     std::fs::write(&output, "прежний ролик").unwrap();
     let mut helper = Helper::start(&task(&output, &quadrants(), H264_MP4));
-    assert!(helper.next().unwrap()["progress"].is_f64());
+    // Сначала помощник называет свой временный файл: по нему убирают, если он упадёт.
+    let mut said = std::iter::from_fn(|| helper.next());
+    assert!(said.next().unwrap()["draft"].is_object());
+    assert!(said.next().unwrap()["progress"].is_f64());
+    assert_eq!(names(&folder).len(), 2, "пишется рядом с прежним файлом");
     helper.close();
     let (messages, code) = helper.finish();
     assert_eq!(messages.last(), Some(&json!("cancelled")), "{messages:?}");

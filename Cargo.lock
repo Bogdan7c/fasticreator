@@ -1210,6 +1210,7 @@ dependencies = [
  "figures",
  "flate2",
  "gpu",
+ "kernel",
  "lettering",
  "measure",
  "media-engine",
@@ -1220,6 +1221,7 @@ dependencies = [
  "property",
  "protocol",
  "recorder",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -2357,6 +2359,7 @@ dependencies = [
  "ffmpeg-next",
  "figures",
  "formula",
+ "getrandom 0.4.3",
  "gpu",
  "half",
  "lettering",
@@ -3310,6 +3313,7 @@ dependencies = [
 name = "protocol"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "schemars",
  "serde",
  "serde_json",

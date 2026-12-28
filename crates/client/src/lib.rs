@@ -33,7 +33,7 @@
 //! | --- | --- |
 //! | [`line`] | Граница с каналом: внутри программы, сокет, stdin и stdout, WebSocket |
 //! | `link` | Живая связь: приветствие, ответы по номерам, возвращение, очередь новостей |
-//! | `reading`, `editing`, `gesture`, `acting`, `lease`, `variants` | О чём можно попросить |
+//! | `reading`, `editing`, `gesture`, `acting`, `lease`, `media`, `variants` | О чём можно попросить |
 //! | `patience` | Ответы «позже» и «владелец решает» |
 #![forbid(unsafe_code)]
 
@@ -46,6 +46,7 @@ mod keys;
 mod lease;
 pub mod line;
 mod link;
+mod media;
 mod patience;
 mod reading;
 mod settings;
@@ -58,6 +59,7 @@ pub use gesture::Gesture;
 pub use lease::Leased;
 pub use line::{Dial, Launch, Line, Local, Web, over_channels};
 pub use link::{News, Return, Subscription};
+pub use media::{Picture, Sound};
 pub use protocol;
 pub use reading::{Capabilities, Pages};
 pub use settings::{OwnerDecides, Settings};

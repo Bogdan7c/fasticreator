@@ -1,0 +1,568 @@
+//! Место готового файла: временный файл рядом с целью и миг, когда он становится настоящим.
+//!
+//! Экспорт идёт минутами, а стоит в очереди и дольше: за это время место могли занять, а папку — подменить. Поэтому решение
+//! «не трогать чужое» принимает не проверка заранее, а сама файловая система в миг публикации, и пишут не по имени папки, а в
+//! ту самую папку, которую открыли в начале.
+//!
+//! Временный файл тоже не доверяет именам. Имя у него случайное, заводят его только новым, а FFmpeg получает путь к уже
+//! открытому файлу (`/proc/self/fd/N`), а не к имени. Свой поток ввода-вывода для FFmpeg сделал бы то же сложнее и не до конца:
+//! перенося оглавление в начало файла, библиотека открывает его второй раз, по пути. Удаляют файл, только пока под его именем
+//! лежит он сам.
+#[cfg(target_os = "linux")]
+use super::folder::Folder;
+#[cfg(not(target_os = "linux"))]
+use super::folder_elsewhere::Folder;
+use crate::error::{EngineError, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::{OsStr, OsString},
+    fmt::Write as _,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// Что делать, если место уже занято.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IfTaken {
+    /// Заменить: человек согласился.
+    #[default]
+    Replace,
+    /// Оставить чужой файл как есть и отказать.
+    Refuse,
+}
+
+/// Идти ли в папку по ссылке.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Links {
+    /// Папку выбрал сам человек: «Видео» у него может быть и ссылкой на другой диск.
+    Follow,
+    Refuse,
+}
+
+/// Файл или папка сами по себе, как бы их ни звали.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Identity {
+    pub device: u64,
+    pub number: u64,
+}
+
+/// Папка, в которую разрешили писать, какой она была в миг разрешения: на её месте может оказаться другая.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderMark(Identity);
+
+impl FolderMark {
+    /// `folder` — настоящий путь, без ссылок. Ссылка на его месте — отказ.
+    pub fn of(folder: &Path) -> io::Result<Self> {
+        let opened = Folder::open(folder, Links::Refuse)?;
+        if opened.real_path()? != folder {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        opened.identity().map(Self)
+    }
+}
+
+/// На каких условиях готовый файл встаёт на своё место. Обычные: заменить и папку не сверять.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Publishing {
+    pub if_taken: IfTaken,
+    /// `None` — папку выбрал сам человек, и сверять её не с чем.
+    pub folder: Option<FolderMark>,
+}
+
+/// Временный файл: как его зовут и который это файл. Одного имени мало: под ним может оказаться и чужой.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftFile {
+    name: String,
+    file: Identity,
+}
+
+impl DraftFile {
+    fn name(&self) -> &OsStr {
+        OsStr::new(&self.name)
+    }
+
+    /// Убирает его, если под его именем всё ещё он. Нет его там — убирать нечего.
+    fn remove_from(&self, folder: &Folder) -> io::Result<()> {
+        if folder.holds(self.name(), self.file) {
+            return folder.remove(self.name());
+        }
+        Ok(())
+    }
+}
+
+/// Имя, которого не угадать: файл или ссылку под ним заранее не подложат.
+fn draft_name() -> io::Result<String> {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    let mut name = String::from(".fasticreator-");
+    for byte in random {
+        // В строку пишется всегда.
+        let _ = write!(name, "{byte:02x}");
+    }
+    name.push_str(".part");
+    Ok(name)
+}
+
+/// Временный файл рядом с целью. Если его не довели до конца, удаляется сам.
+pub(crate) struct UnfinishedFile {
+    folder: Folder,
+    draft: DraftFile,
+    /// Держат, пока пишут: по нему FFmpeg и попадает в файл.
+    opened: File,
+    target: PathBuf,
+    terms: Publishing,
+}
+
+impl UnfinishedFile {
+    pub(crate) fn new(target: &Path) -> Result<Self> {
+        Self::on(target, &Publishing::default())
+    }
+
+    /// Место, которое уже нельзя занять, узнают сразу: писать впустую незачем. Отказ ничего после себя не оставляет и не
+    /// удаляет: своего файла здесь ещё нет.
+    pub(crate) fn on(target: &Path, terms: &Publishing) -> Result<Self> {
+        let failure = |error: io::Error| not_written(target, &error);
+        let name = target.file_name();
+        let name = name
+            .ok_or_else(|| EngineError::InvalidRequest("в пути экспорта нет имени файла".into()))?;
+        let folder = open_folder_of(target, terms)?;
+        if terms.if_taken == IfTaken::Refuse && folder.has(name) {
+            return Err(EngineError::PlaceTaken(target.to_owned()));
+        }
+        let draft = draft_name().map_err(failure)?;
+        let opened = folder.create_new(OsStr::new(&draft)).map_err(failure)?;
+        let file = Folder::identity_of_opened(&opened).map_err(failure)?;
+        Ok(Self {
+            folder,
+            draft: DraftFile { name: draft, file },
+            opened,
+            target: target.to_owned(),
+            terms: *terms,
+        })
+    }
+
+    /// Куда писать. Годится, пока жив этот файл, и только этому процессу.
+    pub(crate) fn way_in(&self) -> PathBuf {
+        self.folder.way_into(self.draft.name(), &self.opened)
+    }
+
+    pub(crate) const fn draft(&self) -> &DraftFile {
+        &self.draft
+    }
+
+    pub(crate) fn publish(self) -> Result<()> {
+        self.publish_unless(&AtomicBool::new(false))
+    }
+
+    /// Ставит готовое на место. Передумать можно до самого переезда: право отозвали или человек нажал «Отмена», пока дописывался
+    /// хвост и сверялась папка. Дальше файл есть, и просьба о нём уже ничего не меняет.
+    pub(crate) fn publish_unless(self, cancel: &AtomicBool) -> Result<()> {
+        check(&self.folder, &self.target, &self.terms)?;
+        if !self.folder.holds(self.draft.name(), self.draft.file) {
+            let gone = io::Error::other("the unfinished file was moved or replaced");
+            return Err(not_written(&self.target, &gone));
+        }
+        let place = self.target.file_name().unwrap_or_default();
+        // Вплотную к переезду: между ними нет ни одного обращения к диску.
+        if cancel.load(Ordering::Acquire) {
+            return Err(EngineError::Cancelled);
+        }
+        let moved = self
+            .folder
+            .move_within(self.draft.name(), place, self.terms.if_taken);
+        moved.map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists if self.terms.if_taken == IfTaken::Refuse => {
+                EngineError::PlaceTaken(self.target.clone())
+            }
+            _ => not_written(&self.target, &error),
+        })
+    }
+}
+
+impl Drop for UnfinishedFile {
+    fn drop(&mut self) {
+        // После переезда под прежним именем пусто; других ошибок здесь не исправить.
+        let _ = self.draft.remove_from(&self.folder);
+    }
+}
+
+fn not_written(target: &Path, error: &io::Error) -> EngineError {
+    EngineError::Output {
+        path: target.to_owned(),
+        reason: error.to_string(),
+    }
+}
+
+/// Папка этого файла. У имени без папки она текущая.
+fn folder_of(target: &Path) -> &Path {
+    let folder = target.parent().unwrap_or(target);
+    if folder.as_os_str().is_empty() {
+        return Path::new(".");
+    }
+    folder
+}
+
+fn open_folder_of(target: &Path, terms: &Publishing) -> Result<Folder> {
+    if terms.folder.is_none() {
+        let opened = Folder::open(folder_of(target), Links::Follow);
+        return opened.map_err(|error| not_written(target, &error));
+    }
+    let opened = Folder::open(folder_of(target), Links::Refuse);
+    let folder = opened.map_err(|_| EngineError::FolderChanged(folder_of(target).to_owned()))?;
+    check(&folder, target, terms)?;
+    Ok(folder)
+}
+
+/// Та ли это папка и там ли она, где её разрешили.
+fn check(folder: &Folder, target: &Path, terms: &Publishing) -> Result<()> {
+    let Some(FolderMark(allowed)) = terms.folder else {
+        return Ok(());
+    };
+    let is_same = folder.identity().is_ok_and(|own| own == allowed);
+    let is_there = folder.real_path().is_ok_and(|own| own == folder_of(target));
+    if is_same && is_there {
+        return Ok(());
+    }
+    Err(EngineError::FolderChanged(folder_of(target).to_owned()))
+}
+
+/// Временный файл другого процесса. Кто запустил помощника, тот за ним и убирает, если сам он не успел: помощник мог упасть.
+///
+/// Папку находят, пока файл только заведён, и держат её же: переименуют её потом или подменят — уберут всё равно там, где
+/// писали.
+pub struct DraftOfAnother {
+    folder: Folder,
+    draft: DraftFile,
+    place: OsString,
+}
+
+impl DraftOfAnother {
+    /// `target` — куда должен лечь готовый файл. `None` — рядом с ним такого файла нет: папку успели подменить.
+    pub fn find(target: &Path, draft: DraftFile) -> io::Result<Option<Self>> {
+        let known = Self {
+            folder: Folder::open(folder_of(target), Links::Follow)?,
+            draft,
+            place: target.file_name().unwrap_or_default().to_owned(),
+        };
+        let is_here = known.folder.holds(known.draft.name(), known.draft.file);
+        Ok((is_here || known.is_published()).then_some(known))
+    }
+
+    /// Встал ли он уже на своё место. Туда его ставят только дописанным, поэтому это и есть готовый файл.
+    pub fn is_published(&self) -> bool {
+        self.folder.holds(&self.place, self.draft.file)
+    }
+
+    /// Убирает недописанное. Чужого под тем же именем не трогает.
+    pub fn remove(&self) -> io::Result<()> {
+        self.draft.remove_from(&self.folder)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// Папка проверки. Убирает её каждая проверка сама: упавшая оставляет следы.
+    fn folder(name: &str) -> PathBuf {
+        let name = format!("fasticreator-place-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.canonicalize().unwrap()
+    }
+
+    fn written(target: &Path, terms: Publishing) -> Result<UnfinishedFile> {
+        let file = UnfinishedFile::on(target, &terms)?;
+        std::fs::write(file.way_in(), "новое").unwrap();
+        Ok(file)
+    }
+
+    fn left_in(folder: &Path) -> Vec<String> {
+        let names = std::fs::read_dir(folder).unwrap();
+        let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.collect();
+        names.sort();
+        names
+    }
+
+    const CAREFUL: Publishing = Publishing {
+        if_taken: IfTaken::Refuse,
+        folder: None,
+    };
+
+    /// Место заняли, пока писали. Чужой файл цел, а своего обломка не остаётся.
+    #[test]
+    fn a_file_that_appeared_meanwhile_is_not_replaced() {
+        let folder = folder("taken");
+        let target = folder.join("film.mp4");
+        let pinned = Publishing {
+            folder: Some(FolderMark::of(&folder).unwrap()),
+            ..CAREFUL
+        };
+        for terms in [CAREFUL, pinned] {
+            let file = written(&target, terms).unwrap();
+            std::fs::write(&target, "чужое").unwrap();
+            let refused = file.publish().unwrap_err();
+            assert_eq!(refused, EngineError::PlaceTaken(target.clone()));
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "чужое");
+            // Занято ещё до начала — и писать не начинают. Ссылка в никуда место тоже занимает.
+            assert!(written(&target, terms).is_err());
+            std::fs::remove_file(&target).unwrap();
+            symlink("/nonexistent", &target).unwrap();
+            assert!(written(&target, terms).is_err());
+            std::fs::remove_file(&target).unwrap();
+            written(&target, terms).unwrap().publish().unwrap();
+            assert_eq!(left_in(&folder), ["film.mp4"]);
+            std::fs::remove_file(&target).unwrap();
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Из двух, кто пишет один и тот же файл, место достаётся первому.
+    #[test]
+    fn the_second_writer_of_one_name_is_refused() {
+        let folder = folder("two");
+        let target = folder.join("film.mp4");
+        let first = written(&target, CAREFUL).unwrap();
+        let second = UnfinishedFile::on(&target, &CAREFUL).unwrap();
+        std::fs::write(second.way_in(), "второе").unwrap();
+        first.publish().unwrap();
+        assert!(matches!(second.publish(), Err(EngineError::PlaceTaken(_))));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "новое");
+        assert_eq!(left_in(&folder), ["film.mp4"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Временное имя видно всем, кто смотрит в папку. Подменили под ним файл ссылкой на чужой — чужой цел: пишут в открытый файл,
+    /// а не по имени, публиковать подложенное отказываются и удалять его не станут.
+    #[test]
+    fn a_link_put_in_place_of_the_draft_leads_nowhere() {
+        let folder = folder("planted");
+        let (target, foreign) = (folder.join("film.mp4"), folder.join("letters.txt"));
+        std::fs::write(&foreign, "чужое").unwrap();
+        for terms in [CAREFUL, Publishing::default()] {
+            let file = UnfinishedFile::on(&target, &terms).unwrap();
+            let planted = folder.join(file.draft().name());
+            std::fs::remove_file(&planted).unwrap();
+            symlink(&foreign, &planted).unwrap();
+            std::fs::write(file.way_in(), "новое").unwrap();
+            assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "чужое");
+            assert!(matches!(file.publish(), Err(EngineError::Output { .. })));
+            assert!(planted.symlink_metadata().is_ok(), "удалили чужую ссылку");
+            assert!(!target.exists());
+            std::fs::remove_file(&planted).unwrap();
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Имена не повторяются и не угадываются, занятое не открывают, а в отказе удалять ещё нечего.
+    #[test]
+    fn a_draft_is_always_a_new_file() {
+        let folder = folder("new");
+        let target = folder.join("film.mp4");
+        let [one, other] = [CAREFUL; 2].map(|terms| UnfinishedFile::on(&target, &terms).unwrap());
+        assert_ne!(one.draft(), other.draft());
+        assert!(!one.draft().name.contains(&std::process::id().to_string()));
+        assert!(one.folder.create_new(other.draft().name()).is_err());
+        let foreign = folder.join("foreign");
+        std::fs::write(&foreign, "чужое").unwrap();
+        symlink(&foreign, folder.join("link")).unwrap();
+        assert!(one.folder.create_new(OsStr::new("link")).is_err());
+        drop((one, other));
+        std::fs::write(&target, "чужое").unwrap();
+        assert!(UnfinishedFile::on(&target, &CAREFUL).is_err());
+        assert_eq!(left_in(&folder), ["film.mp4", "foreign", "link"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Помощник упал. Папку к этому времени переименовали, а на её место поставили другую — с файлом под тем же именем. Своё
+    /// убрано там, где писали, чужое цело. Успел опубликовать — это видно, и готовое никто не удалит.
+    #[test]
+    fn another_process_cleans_only_its_own_draft() {
+        let root = folder("another");
+        let (own, moved) = (root.join("own"), root.join("moved"));
+        std::fs::create_dir(&own).unwrap();
+        let target = own.join("film.mp4");
+        let begin = || {
+            let file = written(&target, CAREFUL).unwrap();
+            let known = DraftOfAnother::find(&target, file.draft().clone()).unwrap();
+            (file, known.unwrap())
+        };
+        let (file, known) = begin();
+        let name = file.draft().name().to_owned();
+        assert!(!known.is_published());
+        // Упавший процесс за собой не убирает.
+        std::mem::forget(file);
+        std::fs::rename(&own, &moved).unwrap();
+        std::fs::create_dir(&own).unwrap();
+        std::fs::write(own.join(&name), "чужое").unwrap();
+        known.remove().unwrap();
+        assert_eq!(left_in(&moved), <[String; 0]>::default());
+        assert_eq!(std::fs::read_to_string(own.join(&name)).unwrap(), "чужое");
+        std::fs::remove_file(own.join(&name)).unwrap();
+
+        // Своего файла под его именем больше нет, а чужой с тем же именем есть.
+        let (file, known) = begin();
+        let planted = own.join(file.draft().name());
+        std::fs::remove_file(&planted).unwrap();
+        std::fs::write(&planted, "чужое").unwrap();
+        known.remove().unwrap();
+        assert_eq!(std::fs::read_to_string(&planted).unwrap(), "чужое");
+        assert!(
+            DraftOfAnother::find(&target, file.draft().clone())
+                .unwrap()
+                .is_none()
+        );
+        std::fs::remove_file(&planted).unwrap();
+
+        let (file, known) = begin();
+        file.publish().unwrap();
+        assert!(known.is_published());
+        known.remove().unwrap();
+        assert_eq!(left_in(&own), ["film.mp4"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Файл дописан, а перед самым переездом передумали: на месте ничего не появилось, а прежнее цело.
+    #[test]
+    fn a_cancel_right_before_the_move_publishes_nothing() {
+        let folder = folder("late-cancel");
+        let target = folder.join("film.mp4");
+        let file = written(&target, CAREFUL).unwrap();
+        let stopped = file.publish_unless(&AtomicBool::new(true));
+        assert_eq!(stopped, Err(EngineError::Cancelled));
+        assert_eq!(left_in(&folder), <[String; 0]>::default());
+        std::fs::write(&target, "прежнее").unwrap();
+        let file = written(&target, Publishing::default()).unwrap();
+        assert!(file.publish_unless(&AtomicBool::new(true)).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "прежнее");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Человек согласился заменить — файл заменён, как и раньше.
+    #[test]
+    fn an_agreed_replacement_replaces() {
+        let folder = folder("replace");
+        let target = folder.join("film.mp4");
+        std::fs::write(&target, "прежнее").unwrap();
+        let file = written(&target, Publishing::default()).unwrap();
+        file.publish().unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "новое");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// На месте разрешённой папки оказалась ссылка или другая папка: ни до начала, ни в конце туда не пишут.
+    #[test]
+    fn a_folder_that_was_swapped_gets_nothing() {
+        type Swap = fn(&Path, &Path);
+        let swaps: [Swap; 2] = [
+            |allowed, elsewhere| symlink(elsewhere, allowed).unwrap(),
+            |allowed, _| std::fs::create_dir(allowed).unwrap(),
+        ];
+        for (number, swap) in swaps.into_iter().enumerate() {
+            let root = folder(&format!("swap-{number}"));
+            let (allowed, elsewhere) = (root.join("allowed"), root.join("elsewhere"));
+            std::fs::create_dir(&allowed).unwrap();
+            std::fs::create_dir(&elsewhere).unwrap();
+            let terms = Publishing {
+                if_taken: IfTaken::Replace,
+                folder: Some(FolderMark::of(&allowed).unwrap()),
+            };
+            let target = allowed.join("film.mp4");
+            let begun = written(&target, terms).unwrap();
+            let moved = root.join("moved");
+            std::fs::rename(&allowed, &moved).unwrap();
+            swap(&allowed, &elsewhere);
+            let changed = EngineError::FolderChanged(allowed.clone());
+            assert_eq!(begun.publish().unwrap_err(), changed);
+            assert_eq!(written(&target, terms).err(), Some(changed));
+            for folder in [&moved, &elsewhere, &allowed] {
+                assert_eq!(left_in(folder), <[String; 0]>::default());
+            }
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// Весь экспорт, кроме видеоблока: файл пишется в закреплённую папку, а занятое посреди работы место остаётся чужим.
+    #[test]
+    fn an_export_keeps_to_its_folder_and_leaves_a_foreign_file_alone() {
+        use crate::{
+            export::{
+                Container, ExportErrand, ExportSettings, SoundTrack, VideoCodec,
+                stand::export_with_ready_picture,
+            },
+            test_support::{clip, gpu, range, segment, solid, timeline},
+            timeline::{PixelSize, VisualContent, VisualStyle},
+        };
+        let folder = folder("export");
+        let target = folder.join("film.mp4");
+        let red = VisualContent::Media(segment(solid("c03030"), 0.0));
+        let montage = timeline(vec![vec![clip(1, red, VisualStyle::default())]]);
+        let settings = ExportSettings {
+            path: target.clone(),
+            publishing: Publishing {
+                if_taken: IfTaken::Refuse,
+                folder: Some(FolderMark::of(&folder).unwrap()),
+            },
+            range: range(0.0, 0.2),
+            size: PixelSize {
+                width: 64,
+                height: 64,
+            },
+            frame_rate: montage.frame_rate,
+            container: Container::Mp4,
+            codec: VideoCodec::Hevc,
+            video_bit_rate: 1_000_000,
+            sound: SoundTrack::None,
+        };
+        let run = |after_frame: &mut dyn FnMut()| {
+            let mut progress = |_| after_frame();
+            let cancel = Default::default();
+            let errand = ExportErrand::default();
+            export_with_ready_picture(errand, &gpu(), &montage, &settings, &cancel, &mut progress)
+        };
+        run(&mut || {}).unwrap();
+        // Оглавление в начале: ради этого FFmpeg открывает файл второй раз, и дорога к нему обязана работать.
+        let film = std::fs::read(&target).unwrap();
+        let place_of = |part: &[u8]| film.windows(4).position(|own| own == part).unwrap();
+        assert!(place_of(b"moov") < place_of(b"mdat"));
+        std::fs::remove_file(&target).unwrap();
+        let taken = run(&mut || std::fs::write(&target, "чужое").unwrap());
+        assert_eq!(taken, Err(EngineError::PlaceTaken(target.clone())));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "чужое");
+        assert_eq!(left_in(&folder), ["film.mp4"]);
+        std::fs::remove_file(&target).unwrap();
+
+        // Последний кадр готов, а право отозвали: проверяют и после него.
+        let cancel = AtomicBool::new(false);
+        let mut progress = |done: f64| cancel.store(done >= 1.0, Ordering::Relaxed);
+        let errand = ExportErrand::default();
+        let stopped =
+            export_with_ready_picture(errand, &gpu(), &montage, &settings, &cancel, &mut progress);
+        assert!(
+            cancel.load(Ordering::Relaxed),
+            "до последнего кадра не дошли"
+        );
+        assert_eq!(stopped, Err(EngineError::Cancelled));
+        assert_eq!(left_in(&folder), <[String; 0]>::default());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_link_is_not_a_folder_to_remember() {
+        let root = folder("mark");
+        let (real, link) = (root.join("real"), root.join("link"));
+        std::fs::create_dir(&real).unwrap();
+        symlink(&real, &link).unwrap();
+        assert!(FolderMark::of(&real).is_ok());
+        assert!(FolderMark::of(&link).is_err());
+        // Ссылка бывает и посередине пути.
+        std::fs::create_dir(real.join("inner")).unwrap();
+        assert!(FolderMark::of(&link.join("inner")).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

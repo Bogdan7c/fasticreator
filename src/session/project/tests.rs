@@ -8,7 +8,7 @@ use crate::{
         time::Time,
         window_view::{PreviewQuality, WindowView},
     },
-    session::{ClientSettings, connect_window},
+    session::{ClientSettings, EnginePorts, connect_window},
     test_support::TempDir,
 };
 use crate::{
@@ -56,7 +56,14 @@ impl Desk {
         let actions = Arc::new(ProjectActions::new(home.clone(), replaces));
         let film = Opened::new(Fixture::load(FixtureId::MixedMedia).into_project());
         let limits = ClientSettings::default();
-        let host = crate::session::start(film, &limits, HistoryLimits::default(), actions).unwrap();
+        let host = crate::session::start(
+            film,
+            &limits,
+            HistoryLimits::default(),
+            actions,
+            &EnginePorts::absent(),
+        )
+        .unwrap();
         let session = host.session();
         let owner = connect_window(&session).unwrap().link;
         let connector = ConnectorId::new("helper").unwrap();
@@ -272,26 +279,6 @@ fn another_project_is_opened_only_when_nothing_is_lost() {
     assert_eq!((desk.markers(), desk.home.path()), (0, None));
     // У нового проекта файла нет: прежний он не затрёт.
     assert_eq!(desk.refused(SAVE, json!({})), reasons::PROJECT_NOT_NAMED);
-}
-
-/// Экспорт пока не для чужих программ, и сказано это причиной, а не молчанием.
-#[test]
-fn what_cannot_be_done_here_is_told_with_its_reason() {
-    let desk = Desk::of_service();
-    assert_eq!(desk.refused(EXPORT, json!({})), reasons::ENGINE_NOT_HERE);
-    let named: Vec<String> = described::all().into_iter().map(|one| one.id).collect();
-    assert_eq!(named, [SAVE, SAVE_AS, OPEN, NEW, EXPORT]);
-    // Каждое названо и в описании для чужих разработчиков, вместе со всем, что оно принимает.
-    let guide = include_str!("../../../docs/core/clients.md");
-    for action in described::all() {
-        let start = format!("| `{}` |", action.id);
-        let row = guide.lines().find(|line| line.starts_with(&start));
-        let row = row.unwrap_or_else(|| panic!("в описании нет {}", action.id));
-        let properties = action.input["properties"].as_object().unwrap();
-        for field in properties.keys() {
-            assert!(row.contains(&format!("`{field}`")), "нет {field} в: {row}");
-        }
-    }
 }
 
 /// Кто записал проект сам, меняет только место: взгляд человека в файле остаётся прежним.

@@ -44,6 +44,7 @@ impl Session {
             let hub = inside.hub.limits();
             let limits = Limits {
                 largest_message_bytes: inside.limits.largest_message_bytes,
+                largest_piece_bytes: inside.limits.largest_piece_bytes.get(),
                 commands_in_edit: inside.limits.commands_in_edit,
                 requests_at_once: inside.limits.requests_at_once,
                 events_waiting: u32::try_from(hub.events.waiting.get()).unwrap_or(u32::MAX),
@@ -73,6 +74,13 @@ impl Session {
     /// Связь закончилась. Жест снят, аренды вернулись, работы — как велено при заказе.
     pub fn disconnect(&self, link: Link) {
         self.within(|inside, now| inside.hub.disconnect(link, now));
+        self.tidy();
+    }
+
+    /// Собеседник закрыл связь со своей стороны и ответов не услышит, хотя присланное им ещё исполняют: кадры и звук для него
+    /// бросают сразу, не дожидаясь [`disconnect`](Self::disconnect).
+    pub fn stop_delivering(&self, link: Link) {
+        self.within(|inside, now| inside.hub.stop_delivering(link, now));
         self.tidy();
     }
 
@@ -215,6 +223,16 @@ impl Session {
             Request::Release { resource } => {
                 self.within(|inside, now| inside.hub.release(link, resource, now))?;
                 done(Value::Null)
+            }
+            Request::Fetch { resource, offset } => {
+                let piece = self.told(link, self.fetch(link, resource, offset))?;
+                ServerMessage::Piece {
+                    id,
+                    resource,
+                    offset: piece.offset,
+                    total: piece.total,
+                    bytes: piece.bytes,
+                }
             }
             // Просьба новее этого ядра. Молчать о ней нельзя.
             _ => return Err(Refusal::new(RefusalCode::UnknownOperation)),

@@ -290,6 +290,46 @@ fn cancelling_waits_for_the_executor() {
     assert_eq!(refusal.1, reasons::JOB_NOT_CANCELLABLE);
 }
 
+/// Видео уже лежит в файле, когда приходит отмена, а следом отзывают и право. Это случилось, и рассказывают правду. Исполнитель
+/// при этом узнал об отмене сразу, а не при следующем взгляде.
+#[test]
+fn what_already_happened_is_stronger_than_a_cancel() {
+    for (result, expected) in [
+        (ResultIs::OnItsOwn, Settled::Accepted),
+        (ResultIs::ForItsProject, Settled::Stopped),
+    ] {
+        let mut hub = hub();
+        let owner = join_owner(&mut hub, at(0));
+        let grants = vec![allow(Right::ReadSources), allow(Right::ReadProject)];
+        let client = join_guest(&mut hub, "client", grants, at(0));
+        let video = JobOrder {
+            result,
+            ..order(PROBE, Priority::Interactive)
+        };
+        let need = Need::new(Right::ReadSources);
+        let job = hub.order_job(client, &need, video, at(0)).unwrap();
+        let run = next(&mut hub, at(1));
+        let mut ear = hub.ear_for_executors();
+        assert!(!ear.has_news());
+        hub.cancel_job(client, job, at(2)).unwrap();
+        assert!(ear.has_news(), "исполнителя не позвали");
+        let none = Rights::read(&DiskFiles, Vec::new());
+        let connector = ConnectorId::new("client").unwrap();
+        hub.set_rights(owner, &connector, none, at(2)).unwrap();
+        let written = Outcome::Done(Some("film.mp4".into()));
+        let settled = hub.finish_job(run, written.clone(), &InputVersions::new(), at(3));
+        assert_eq!(settled, expected, "{result:?}");
+        let Outcome::Done(output) = written else {
+            unreachable!()
+        };
+        let told = match expected {
+            Settled::Accepted => JobState::Done { result: output },
+            _ => JobState::Cancelled,
+        };
+        assert_eq!(state(&mut hub, owner, job), told);
+    }
+}
+
 /// Предел времени не считает паузу: пока идёт показ, работа не виновата.
 #[test]
 fn limits_stop_a_job_and_say_which_one() {

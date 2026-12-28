@@ -5,13 +5,14 @@ use super::{
     Session, Shared,
     lock::{Lock, LockCost},
     ports::Ports,
+    reads::Frozen,
     state::{Inside, Planted},
 };
 use crate::{
     bell::Ear,
     events::News,
     hub::Hub,
-    jobs::{JobOrder, JobRun, Outcome, Report, Settled},
+    jobs::{JobOrder, JobRun, Outcome, Report, ResultIs, Settled},
     limits::{HubLimits, SessionLimits},
     reasons, record,
     rights::Rights,
@@ -28,7 +29,7 @@ use document::{
 };
 use protocol::{
     ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
-    Revision, SessionId,
+    Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -109,7 +110,8 @@ const PROJECT_INPUT: &str = "project";
 /// Работа, которая назвала свой документ или версии входов, считает для него. Проект — тоже её вход: результат для прежнего в
 /// новый не ложится. `project` — каким по счёту он открыт.
 pub(super) fn name_inputs(order: &mut JobOrder, project: u64) {
-    if order.input.is_some() || !order.versions.is_empty() {
+    let has_inputs = order.input.is_some() || !order.versions.is_empty();
+    if has_inputs && order.result == ResultIs::ForItsProject {
         order.versions.insert(PROJECT_INPUT.to_owned(), project);
     }
 }
@@ -251,6 +253,11 @@ impl Host {
         }
         self.0.tidy_all();
         Ok(project)
+    }
+
+    /// Подтверждённое в этой ветке на этот миг: по нему считают то, что дольше одной просьбы, например экспорт.
+    pub fn frozen(&self, variant: VariantId) -> Result<Frozen, Refusal> {
+        self.0.within(|inside, _| inside.frozen(variant))
     }
 
     /// Лежит ли проект в файле таким, какой он сейчас.

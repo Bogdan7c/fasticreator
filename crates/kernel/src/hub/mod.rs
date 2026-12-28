@@ -110,6 +110,7 @@ impl Hub {
 
     /// Всё, что стало лишним с прошлого раза.
     pub(crate) fn take_spent(&mut self) -> Spent {
+        self.spent.leave_all(self.jobs.take_unstarted());
         std::mem::take(&mut self.spent)
     }
 
@@ -191,6 +192,7 @@ impl Hub {
     /// Время ядра назад не ходит.
     fn advance(&mut self, now: Now) -> Now {
         self.now = now.not_before(self.now);
+        self.return_abandoned();
         self.now
     }
 

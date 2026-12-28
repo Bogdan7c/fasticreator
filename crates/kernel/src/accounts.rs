@@ -2,7 +2,7 @@
 use crate::{
     clients::Standing,
     reasons,
-    rights::{Rights, Spending, Verdict},
+    rights::{Rights, Spending, Toll, Verdict},
     time::Now,
 };
 use protocol::{ConnectorId, Refusal, RefusalCode};
@@ -66,6 +66,18 @@ impl Accounts {
     pub fn spend(&mut self, standing: &Standing, verdict: Verdict, bytes: u64) {
         if let Some(account) = self.known.get_mut(standing) {
             account.rights.spend(verdict, bytes, &mut account.spending);
+        }
+    }
+
+    /// На какую выдачу лягут байты по этому решению.
+    pub fn toll(&self, standing: &Standing, verdict: Verdict) -> Option<Toll> {
+        self.of(standing).rights.toll(verdict)
+    }
+
+    /// Возвращает на выдачу байты, которые до клиента не дошли.
+    pub fn give_back(&mut self, standing: &Standing, toll: &Toll, bytes: u64) {
+        if let Some(account) = self.known.get_mut(standing) {
+            account.spending.give_back(toll, bytes);
         }
     }
 

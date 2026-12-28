@@ -19,6 +19,7 @@ impl EditorApp {
     pub(super) fn follow_door(&mut self) {
         let settings = self.workspace.settings();
         self.door.follow(&settings.door, &settings.clients);
+        self.lend_card();
         while let Some(errand) = self.errands.take() {
             let Errand {
                 next,
@@ -26,6 +27,18 @@ impl EditorApp {
                 answer,
             } = errand;
             answer.give(self.change_project(next, unsaved));
+        }
+    }
+
+    /// Пока дверь открыта, чужим программам считают на видеокарте окна, по его полкам и так, как просил человек.
+    fn lend_card(&self) {
+        if !self.door.is_open() {
+            return;
+        }
+        if let Some(card) = &self.card {
+            let settings = self.workspace.settings();
+            let prepared = settings.render_cache.style(self.cache_desk.trials());
+            self.lent_card.lend(card, self.playback.shelves(), prepared);
         }
     }
 

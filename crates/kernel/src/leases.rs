@@ -1,10 +1,25 @@
 //! Аренды: кому, что и до какого срока отдано. Самих кадров здесь нет, их держит тот, кто отдал.
-use crate::{limits::LeaseLimits, reasons, rights::Permit};
+//!
+//! Место занимают раньше, чем начинают делать: лишняя просьба не доходит до рисовальщика и микшера. Просивший ушёл, лишился
+//! права или открыли другой проект — делать велят перестать, а место занято, пока не перестали.
+use crate::{
+    clients::Standing,
+    limits::LeaseLimits,
+    reasons,
+    rights::{Permit, Toll},
+};
 use protocol::{
     ClientId, CopyCost, Delivery, Lease, Refusal, RefusalCode, ResourceId, ResourceShape, Revision,
     VariantId,
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 /// Что отдают в аренду.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +31,9 @@ pub struct Offer {
     /// Чего стоит такая доставка. Байты идут в счёт предела, который назначил владелец.
     pub cost: CopyCost,
     pub is_draft: bool,
+    /// Отпечаток входов и чего не хватило: [`Lease::inputs`], [`Lease::lacking`].
+    pub inputs: String,
+    pub lacking: Vec<String>,
     /// Дольше общего предела аренда не продлится, что бы здесь ни стояло.
     pub keep_for: Duration,
 }
@@ -33,10 +51,62 @@ pub(crate) enum LeaseEnd {
     VariantGone = 6,
 }
 
+/// Место под ресурс, который ещё делают. Его отдают в аренду или возвращают, а брошенное возвращается само, раньше следующего
+/// дела ядра: занятым навсегда оно не остаётся.
+#[derive(Debug)]
+#[must_use = "брошенное место тут же возвращается"]
+pub struct Reserved {
+    number: u64,
+    stop: Arc<AtomicBool>,
+    /// Живо, пока живо это место: по нему ядро и узнаёт, что его бросили.
+    _keeper: Arc<()>,
+}
+
+impl Reserved {
+    /// Поднят — результат больше никому не нужен.
+    pub fn stop(&self) -> &Arc<AtomicBool> {
+        &self.stop
+    }
+}
+
+/// То же место глазами ядра.
+pub(crate) struct Begun {
+    pub permit: Permit,
+    pub standing: Standing,
+    pub bytes: u64,
+    /// На какую выдачу записали байты.
+    pub toll: Option<Toll>,
+    pub ended: Option<LeaseEnd>,
+    stop: Arc<AtomicBool>,
+    keeper: Weak<()>,
+}
+
+impl Begun {
+    pub fn new(permit: Permit, standing: Standing, bytes: u64, toll: Option<Toll>) -> Self {
+        Self {
+            permit,
+            standing,
+            bytes,
+            toll,
+            ended: None,
+            stop: Arc::default(),
+            keeper: Weak::new(),
+        }
+    }
+
+    fn end(&mut self, why: LeaseEnd) {
+        self.stop.store(true, Ordering::Release);
+        self.ended.get_or_insert(why);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Leases {
     held: BTreeMap<ResourceId, Held>,
     last: u64,
+    /// Ресурсы, которые ещё делают.
+    begun: BTreeMap<u64, Begun>,
+    last_begun: u64,
     /// Закончились, но служба ещё не забрала их и не освободила память.
     returned: Vec<Returned>,
     /// О чём ещё не записано в журнал.
@@ -57,26 +127,71 @@ struct Returned {
 }
 
 impl Leases {
+    /// Всё занятое: кем и сколько байт. Считается и то, что ещё делают, и то, что уже отобрали, но не освободили.
+    fn taken(&self) -> impl Iterator<Item = (ClientId, u64)> {
+        let held = self.held.values();
+        let held = held.map(|held| (held.client, held.offer.cost.bytes));
+        let returned = self.returned.iter().map(|gone| (gone.client, gone.bytes));
+        let begun = self.begun.values();
+        let begun = begun.map(|begun| (begun.permit.client(), begun.bytes));
+        held.chain(returned).chain(begun)
+    }
+
     pub fn has_room(
         &self,
         client: ClientId,
-        offer: &Offer,
+        bytes: u64,
         limits: &LeaseLimits,
     ) -> Result<(), Refusal> {
-        let held = self.held.values().filter(|held| held.client == client);
-        let held = held.map(|held| held.offer.cost.bytes);
-        let returned = self.returned.iter().filter(|gone| gone.client == client);
-        let taken: Vec<u64> = held.chain(returned.map(|gone| gone.bytes)).collect();
-        if taken.len() >= limits.per_client {
+        let (mut count, mut own, mut all) = (0, bytes, bytes);
+        for (holder, bytes) in self.taken() {
+            all = all.saturating_add(bytes);
+            if holder == client {
+                count += 1;
+                own = own.saturating_add(bytes);
+            }
+        }
+        if count >= limits.per_client {
             return Err(busy(reasons::LEASE_TOO_MANY).with("most", limits.per_client));
         }
-        let bytes = taken
-            .into_iter()
-            .fold(offer.cost.bytes, u64::saturating_add);
-        if bytes > limits.bytes_per_client {
+        if own > limits.bytes_per_client {
             return Err(busy(reasons::LEASE_TOO_LARGE).with("most", limits.bytes_per_client));
         }
+        if all > limits.bytes_in_all {
+            return Err(busy(reasons::LEASE_ROOM_TAKEN));
+        }
         Ok(())
+    }
+
+    /// Номер, который достанется следующему месту.
+    pub const fn next_begun(&self) -> u64 {
+        self.last_begun + 1
+    }
+
+    pub fn begin(&mut self, mut begun: Begun) -> Reserved {
+        self.last_begun += 1;
+        let keeper = Arc::new(());
+        begun.keeper = Arc::downgrade(&keeper);
+        let reserved = Reserved {
+            number: self.last_begun,
+            stop: Arc::clone(&begun.stop),
+            _keeper: keeper,
+        };
+        self.begun.insert(self.last_begun, begun);
+        reserved
+    }
+
+    /// Места, которые бросили, не отдав и не вернув.
+    pub fn take_abandoned(&mut self) -> Vec<Begun> {
+        let abandoned = self
+            .begun
+            .extract_if(.., |_, begun| begun.keeper.strong_count() == 0);
+        abandoned.map(|(_, begun)| begun).collect()
+    }
+
+    /// Ресурс сделали или бросили: место больше не числится за тем, кто делал.
+    pub fn take_begun(&mut self, reserved: Reserved) -> Option<Begun> {
+        self.begun.remove(&reserved.number)
     }
 
     pub fn add(&mut self, offer: Offer, permit: Permit, now: Duration, longest: Duration) -> Lease {
@@ -142,6 +257,12 @@ impl Leases {
         for id in gone {
             self.end(id, LeaseEnd::VariantGone);
         }
+        // Кадр этой ветки ещё рисуют: рисовать его больше не для кого.
+        for begun in self.begun.values_mut() {
+            if begun.permit.need.variant == Some(variant) {
+                begun.end(LeaseEnd::VariantGone);
+            }
+        }
     }
 
     pub fn end_without_right(
@@ -162,6 +283,12 @@ impl Leases {
         let gone: Vec<ResourceId> = gone.map(|(id, _)| *id).collect();
         for id in gone {
             self.end(id, why);
+        }
+        // У начатого срока ещё нет: он пойдёт, когда отдадут.
+        for begun in self.begun.values_mut() {
+            if goes(begun.permit.client(), &begun.permit, Duration::MAX) {
+                begun.end(why);
+            }
         }
     }
 
@@ -201,6 +328,8 @@ impl Held {
             delivery: self.offer.delivery,
             cost: self.offer.cost,
             is_draft: self.offer.is_draft,
+            inputs: self.offer.inputs.clone(),
+            lacking: self.offer.lacking.clone(),
             expires_in_ms: u64::try_from(left).unwrap_or(u64::MAX),
         }
     }

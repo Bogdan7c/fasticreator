@@ -5,7 +5,10 @@ use crate::{
     cache_folder::share_cache_home,
     helper_channel::{HelperMessage, to_line},
 };
-use media_engine::{export::unfinished_path, playback::Wake};
+use media_engine::{
+    export::{DraftFile, DraftOfAnother},
+    playback::Wake,
+};
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Write},
@@ -13,7 +16,6 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
@@ -23,6 +25,8 @@ use std::{
 const THIS_PROGRAM: &str = "/proc/self/exe";
 /// Сколько ждать, что помощник остановится сам. Зависшую видеокарту он не дождётся никогда.
 const CANCEL_PATIENCE: Duration = Duration::from_secs(8);
+/// За это время после отмены помощника уже точно нет: терпение, а за ним — выход убитого.
+pub const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(10);
 const EXIT_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 
 /// Запускает помощника на каждый экспорт: свежий процесс не наследует ничего от прошлого.
@@ -60,18 +64,19 @@ impl ExportRunner for HelperProcess {
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err("Cannot talk to the exporter.".to_owned());
         };
-        let unfinished = unfinished_path(&snapshot.request().output, child.id());
         let link = Arc::new(Link {
             child: Mutex::new(child),
-            input: Mutex::new(Some(input)),
-            cancelled: AtomicBool::new(false),
+            talk: Mutex::new(Talk {
+                input: Some(input),
+                is_cancelled: false,
+            }),
         });
         let (sender, events) = channel();
         let watch = Watch {
             link: link.clone(),
             events: sender,
             wake: self.wake.clone(),
-            unfinished,
+            output: snapshot.request().output.clone(),
         };
         let spawned = std::thread::Builder::new()
             .name("export-watch".into())
@@ -93,17 +98,35 @@ impl ExportRunner for HelperProcess {
 /// Общее для окна и следящего потока.
 struct Link {
     child: Mutex<Child>,
-    /// Закрытый канал — просьба остановиться.
-    input: Mutex<Option<ChildStdin>>,
-    cancelled: AtomicBool,
+    talk: Mutex<Talk>,
+}
+
+/// Канал и просьба остановиться лежат под одним замком: иначе отмена, пришедшая в самом конце передачи задания, застала бы канал
+/// ещё занятым, а тот, кто передаёт, её уже не увидел бы.
+struct Talk {
+    /// Закрытый канал — просьба остановиться. `None` — закрыт или в руках того, кто передаёт задание.
+    input: Option<ChildStdin>,
+    is_cancelled: bool,
 }
 
 impl Link {
-    /// Не ждёт: если поток ещё передаёт задание, канал закроет он сам.
+    /// Не ждёт: если поток ещё передаёт задание, канал закроет он сам, как только закончит.
     fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut input) = self.input.try_lock() {
-            *input = None;
+        let mut talk = lock(&self.talk);
+        talk.is_cancelled = true;
+        talk.input = None;
+    }
+
+    /// Канал на время передачи задания. Пишут в него без замка: помощник может читать медленно, а отмена ждать не должна.
+    fn take_input(&self) -> Option<ChildStdin> {
+        lock(&self.talk).input.take()
+    }
+
+    /// Задание передано. Попросили за это время остановиться — канал закрывается здесь же.
+    fn return_input(&self, input: ChildStdin) {
+        let mut talk = lock(&self.talk);
+        if !talk.is_cancelled {
+            talk.input = Some(input);
         }
     }
 
@@ -118,7 +141,7 @@ impl Link {
     }
 
     fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        lock(&self.talk).is_cancelled
     }
 }
 
@@ -163,14 +186,15 @@ struct Watch {
     link: Arc<Link>,
     events: Sender<RunEvent>,
     wake: Wake,
-    /// Обломок, который остаётся, если помощник упал.
-    unfinished: Option<PathBuf>,
+    /// Куда ложится готовый файл.
+    output: PathBuf,
 }
 
 impl Watch {
     fn run(self, task: &str, output: ChildStdout) {
         self.hand_over(task);
         let mut last = None;
+        let mut draft = None;
         for line in BufReader::new(output).lines() {
             let line = match line {
                 Ok(line) => line,
@@ -181,11 +205,11 @@ impl Watch {
             };
             match serde_json::from_str(&line) {
                 Ok(HelperMessage::Progress(done)) => self.report(RunEvent::Progress(done as f32)),
-                Ok(message) if message.is_last() => {
+                Ok(HelperMessage::Draft(told)) => draft = self.find(told),
+                Ok(message) => {
                     last = Some(message);
                     break;
                 }
-                Ok(_) => {}
                 // Системные библиотеки иногда печатают в stdout своё.
                 Err(_) => eprintln!("export: {line}"),
             }
@@ -196,41 +220,67 @@ impl Watch {
             Some(HelperMessage::Finished) => RunEvent::Finished,
             Some(HelperMessage::Failed(reason)) => RunEvent::Failed(reason),
             Some(HelperMessage::Cancelled) => RunEvent::Cancelled,
-            Some(HelperMessage::Progress(_)) | None => {
-                self.remove_unfinished();
-                if self.link.is_cancelled() {
-                    RunEvent::Cancelled
-                } else {
-                    let status = status.map_or_else(|error| error.to_string(), |it| it.to_string());
-                    let reason = format!("The exporter stopped unexpectedly ({status}).");
-                    RunEvent::Failed(reason.into())
-                }
+            // Итога не сказано: помощник упал, или его добили.
+            Some(HelperMessage::Progress(_) | HelperMessage::Draft(_)) | None => {
+                self.after_a_crash(draft.as_ref(), &status)
             }
         };
         self.report(event);
     }
 
+    fn after_a_crash(
+        &self,
+        draft: Option<&DraftOfAnother>,
+        status: &std::io::Result<ExitStatus>,
+    ) -> RunEvent {
+        if let Some(draft) = draft {
+            // Успел поставить готовый файл на место — значит, успел. Ни отмена, ни падение после этого его не отменяют.
+            if draft.is_published() {
+                return RunEvent::Finished;
+            }
+            if let Err(error) = draft.remove() {
+                let output = self.output.display();
+                eprintln!("export: временный файл {output} не удалён: {error}");
+            }
+        }
+        if self.link.is_cancelled() {
+            return RunEvent::Cancelled;
+        }
+        let status = match status {
+            Ok(status) => status.to_string(),
+            Err(error) => error.to_string(),
+        };
+        RunEvent::Failed(format!("The exporter stopped unexpectedly ({status}).").into())
+    }
+
     fn hand_over(&self, task: &str) {
-        let mut input = lock(&self.link.input);
-        if let Some(pipe) = input.as_mut()
-            && let Err(error) = pipe.write_all(task.as_bytes()).and_then(|()| pipe.flush())
+        // Отменили раньше, чем начали: помощник увидит закрытый канал и выйдет сам.
+        let Some(mut input) = self.link.take_input() else {
+            return;
+        };
+        if let Err(error) = input
+            .write_all(task.as_bytes())
+            .and_then(|()| input.flush())
         {
             // Причину назовёт код выхода помощника: он умер раньше, чем дочитал задание.
             eprintln!("export: задание не передано: {error}");
         }
-        if self.link.is_cancelled() {
-            *input = None;
-        }
+        self.link.return_input(input);
     }
 
-    fn remove_unfinished(&self) {
-        let Some(path) = &self.unfinished else {
-            return;
-        };
-        match std::fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!("export: не удалён {}: {error}", path.display()),
+    /// Находит временный файл сразу, пока папку не переименовали: убирать, если придётся, будут в ней же.
+    fn find(&self, draft: DraftFile) -> Option<DraftOfAnother> {
+        let output = self.output.display();
+        match DraftOfAnother::find(&self.output, draft) {
+            Ok(Some(found)) => Some(found),
+            Ok(None) => {
+                eprintln!("export: рядом с {output} временного файла нет: папку подменили?");
+                None
+            }
+            Err(error) => {
+                eprintln!("export: папка файла {output} не открылась: {error}");
+                None
+            }
         }
     }
 

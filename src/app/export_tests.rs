@@ -1,13 +1,15 @@
 //! Экспорт от кнопки в шапке до сообщения о готовом файле. Кодирует управляемый исполнитель.
 use super::acceptance_tests::{Interaction, labels};
 use super::*;
+use super::{file_dialogs::FilePurpose, picker::FilePicker, save_flow::SaveFlow};
 use crate::config::AppConfig;
 use crate::export::{ExportPhase, RunEvent};
+use crate::project_file::AtomicProjectWriter;
 use crate::test_support::TempDir;
 use crate::ui::editor_request::RangeEdit;
 use crate::ui::top_bar::TopBarAction;
 use egui::Context;
-use media_engine::error::EngineError;
+use media_engine::{error::EngineError, export::IfTaken};
 use std::path::{Path, PathBuf};
 
 /// Приложение с открытым окном экспорта, которое предлагает файл в своей папке.
@@ -49,11 +51,17 @@ impl Stage {
     }
 
     fn started(&self) -> usize {
-        self.app.fake_exports.0.borrow().started.len()
+        self.app.fake_exports.script().started.len()
     }
 
-    fn phase(&self) -> &ExportPhase {
-        self.app.exports.jobs()[0].phase()
+    /// Можно ли заменить файл, по последнему заданию.
+    fn if_taken(&self) -> IfTaken {
+        let script = self.app.fake_exports.script();
+        script.started.last().unwrap().request().publishing.if_taken
+    }
+
+    fn phase(&self) -> ExportPhase {
+        self.app.exports.queue().jobs()[0].phase().clone()
     }
 }
 
@@ -72,7 +80,7 @@ fn export_button_writes_the_montage_of_that_moment_and_reports_the_file() {
         .apply_command(EditorCommand::EditProjectSettings { edits });
     assert_ne!(*stage.app.document(), montage);
     {
-        let script = stage.app.fake_exports.0.borrow();
+        let script = stage.app.fake_exports.script();
         assert_eq!(script.started.len(), 1);
         assert_eq!(*script.started[0].project(), montage);
         let request = script.started[0].request();
@@ -80,7 +88,7 @@ fn export_button_writes_the_montage_of_that_moment_and_reports_the_file() {
         assert_eq!(request.range.end(), montage.content_duration());
     }
     stage.send(RunEvent::Finished);
-    assert_eq!(*stage.phase(), ExportPhase::Succeeded);
+    assert_eq!(stage.phase(), ExportPhase::Succeeded);
     assert_eq!(
         stage.app.state.last_notice.as_deref(),
         Some("Exported film.mp4")
@@ -96,6 +104,79 @@ fn existing_file_is_replaced_only_after_the_second_press() {
     assert_eq!(stage.started(), 0);
     stage.press("Export video");
     assert_eq!(stage.started(), 1);
+    assert_eq!(stage.if_taken(), IfTaken::Replace, "человек согласился");
+}
+
+/// Окно выбора файла, где всегда выбирают одно и то же.
+struct VideoPicker(PathBuf);
+
+impl FilePicker for VideoPicker {
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_font_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+    fn pick_subtitles_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// В системном окне выбрали свободное имя, а к нажатию Export там появился чужой файл. Соглашались не на него: сначала спросят.
+/// Был файл уже тогда — системное окно спросило само, и второй раз спрашивать незачем.
+#[test]
+fn a_name_that_was_free_in_the_dialog_is_no_consent() {
+    for was_there in [false, true] {
+        let mut stage = Stage::new();
+        let picker = Box::new(VideoPicker(stage.file()));
+        let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), picker);
+        stage.app.attach_save_flow(flow);
+        if was_there {
+            std::fs::write(stage.file(), "прежний ролик").unwrap();
+        }
+        let suggested = stage.file();
+        stage
+            .app
+            .ask_for_file(FilePurpose::ExportVideo { suggested });
+        std::fs::write(stage.file(), "чужой ролик").unwrap();
+        stage.press("Export video");
+        assert_eq!(stage.started(), usize::from(was_there));
+        if !was_there {
+            assert!(stage.sees("already exists"));
+            // Теперь человек о нём знает и соглашается явно.
+            stage.press("Export video");
+        }
+        assert_eq!(stage.started(), 1);
+        assert_eq!(stage.if_taken(), IfTaken::Replace);
+    }
+}
+
+/// Файла при нажатии не было, и о замене никто не спрашивал. Появился он позже — его не тронут, а человеку скажут словами.
+#[test]
+fn a_file_that_appeared_after_the_press_is_left_alone() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    assert_eq!(stage.if_taken(), IfTaken::Refuse);
+    std::fs::write(stage.file(), "чужой ролик").unwrap();
+    let error = EngineError::PlaceTaken(stage.file());
+    stage.send(RunEvent::Failed((&error).into()));
+    assert!(stage.sees("Another film.mp4 appeared in the folder meanwhile"));
+    // Повтор того же задания согласием не становится.
+    stage.press("Retry");
+    assert_eq!(stage.started(), 1);
+    assert!(stage.sees("already exists"));
 }
 
 #[test]
@@ -106,7 +187,7 @@ fn failure_shows_the_reason_and_retry_starts_again() {
     assert!(stage.sees("Failed. The disk is full."));
     stage.press("Retry");
     assert_eq!(stage.started(), 2);
-    assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
+    assert_eq!(stage.phase(), ExportPhase::Running { progress: 0.0 });
 }
 
 /// Помощник сообщает об отказе движка кодом: слова к нему подбирает окно.
@@ -135,7 +216,7 @@ fn export_survives_opening_another_project() {
         crate::editor::DocumentOrigin::New,
     );
     stage.send(RunEvent::Finished);
-    assert_eq!(*stage.phase(), ExportPhase::Succeeded);
+    assert_eq!(stage.phase(), ExportPhase::Succeeded);
 }
 
 #[test]
@@ -177,7 +258,7 @@ fn closing_during_export_asks_first_and_stops_only_when_told() {
     stage.press("Keep Exporting");
     assert!(!closes(&mut stage));
     assert!(!stage.sees("Export is still running"));
-    assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
+    assert_eq!(stage.phase(), ExportPhase::Running { progress: 0.0 });
 
     stage.app.request_close();
     stage.press("Stop and Close");
@@ -214,8 +295,8 @@ fn unsaved_changes_are_asked_about_after_the_export() {
     // Передумал: и окно, и экспорт на месте.
     stage.press("Cancel");
     assert!(!closes(&mut stage));
-    assert_eq!(*stage.phase(), ExportPhase::Running { progress: 0.0 });
-    assert_eq!(stage.app.fake_exports.0.borrow().cancelled, 0);
+    assert_eq!(stage.phase(), ExportPhase::Running { progress: 0.0 });
+    assert_eq!(stage.app.fake_exports.script().cancelled, 0);
 }
 
 #[test]

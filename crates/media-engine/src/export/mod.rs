@@ -13,7 +13,12 @@
 //! Причина внутри процесса не найдена. После сброса видеоблока Mesa завершает весь процесс
 //! (`abort`), а вместе с редактором пропали бы несохранённые правки.
 mod audio;
+#[cfg(target_os = "linux")]
+mod folder;
+#[cfg(any(test, not(target_os = "linux")))]
+mod folder_elsewhere;
 pub(crate) mod muxer;
+mod place;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stand;
 pub(crate) mod video;
@@ -30,8 +35,10 @@ use crate::{
     timeline::{PixelSize, Timeline},
 };
 use muxer::{Muxer, drain};
+pub(crate) use place::UnfinishedFile;
+pub use place::{DraftFile, DraftOfAnother, FolderMark, IfTaken, Publishing};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
 use trace::{Causes, JobId};
@@ -72,6 +79,8 @@ pub enum SoundTrack {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportSettings {
     pub path: PathBuf,
+    /// На каких условиях готовый файл встаёт на это место.
+    pub publishing: Publishing,
     /// Кусок монтажа, который попадёт в файл.
     pub range: MediaRange,
     pub size: PixelSize,
@@ -94,46 +103,6 @@ impl Container {
     }
 }
 
-/// Временный файл рядом с целью. Если его не довели до конца, удаляется сам.
-pub(crate) struct UnfinishedFile {
-    pub(crate) temporary: PathBuf,
-    target: PathBuf,
-}
-
-/// Куда процесс `process_id` пишет, пока файл `target` не готов. Нужно и тому, кто убирает
-/// за упавшим процессом. `None` — в пути нет имени файла.
-pub fn unfinished_path(target: &Path, process_id: u32) -> Option<PathBuf> {
-    let mut hidden = std::ffi::OsString::from(".");
-    hidden.push(target.file_name()?);
-    hidden.push(format!(".{process_id}.part"));
-    Some(target.with_file_name(hidden))
-}
-
-impl UnfinishedFile {
-    pub(crate) fn new(target: &Path) -> Result<Self> {
-        let temporary = unfinished_path(target, std::process::id())
-            .ok_or_else(|| EngineError::InvalidRequest("в пути экспорта нет имени файла".into()))?;
-        Ok(Self {
-            temporary,
-            target: target.to_owned(),
-        })
-    }
-
-    pub(crate) fn publish(self) -> Result<()> {
-        std::fs::rename(&self.temporary, &self.target).map_err(|error| EngineError::Output {
-            path: self.target.clone(),
-            reason: error.to_string(),
-        })
-    }
-}
-
-impl Drop for UnfinishedFile {
-    fn drop(&mut self) {
-        // После успешного переименования файла уже нет; других ошибок здесь не исправить.
-        let _ = std::fs::remove_file(&self.temporary);
-    }
-}
-
 /// Кто превращает моменты монтажа в картинку файла. Настоящую сжимает видеоблок, а проверкам он недоступен.
 trait PictureTrack {
     /// Нарисованный кадр, которого кодер ещё не видел.
@@ -150,6 +119,26 @@ trait PictureTrack {
     fn encode(&mut self, muxer: &mut Muxer, drawn: Self::Drawn, index: i64) -> Result<()>;
 
     fn finish(&mut self, muxer: &mut Muxer) -> Result<()>;
+}
+
+/// Кому рассказывают, как идёт экспорт.
+pub trait ExportWatch {
+    /// Заведён временный файл. Обычно он пропадает сам, но если процесс упадёт, убирать его придётся тому, кто это услышал.
+    fn begun(&mut self, draft: &DraftFile);
+
+    /// Доля готового от 0 до 1.
+    fn progress(&mut self, done: f64);
+}
+
+/// Слушает того, кому нужна одна доля.
+struct OnlyProgress<'a>(&'a mut dyn FnMut(f64));
+
+impl ExportWatch for OnlyProgress<'_> {
+    fn begun(&mut self, _: &DraftFile) {}
+
+    fn progress(&mut self, done: f64) {
+        (self.0)(done);
+    }
 }
 
 /// Что записывают и чем рисуют.
@@ -175,25 +164,25 @@ pub fn export(
         timeline,
         settings,
         cancel,
-        progress,
+        &mut OnlyProgress(progress),
     )
 }
 
-/// То же, что [`export`], но журнал знает, чья это просьба.
+/// То же, что [`export`], но журнал знает, чья это просьба, а `watch` — ещё и какой файл пишут.
 pub fn export_for(
     errand: ExportErrand,
     gpu: &gpu::Gpu,
     timeline: &Timeline,
     settings: &ExportSettings,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f64),
+    watch: &mut dyn ExportWatch,
 ) -> Result<()> {
     let source = Source {
         gpu,
         timeline,
         settings,
     };
-    export_by(errand, &source, cancel, progress, |muxer| {
+    export_by(errand, &source, cancel, watch, |muxer| {
         video::VideoTrack::open(muxer, &settings.into())
     })
 }
@@ -203,7 +192,7 @@ fn export_by<Picture: PictureTrack>(
     errand: ExportErrand,
     source: &Source<'_>,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f64),
+    watch: &mut dyn ExportWatch,
     open_picture: impl FnOnce(&mut Muxer) -> Result<Picture>,
 ) -> Result<()> {
     let Source {
@@ -215,11 +204,12 @@ fn export_by<Picture: PictureTrack>(
     let mut story = ExportStory::begin(&errand, frames);
     let outcome = is_valid.and_then(|()| {
         crate::ff::ensure_initialized()?;
-        let unfinished = UnfinishedFile::new(&settings.path)?;
-        let mut muxer = Muxer::create(&unfinished.temporary, settings.container, &settings.path)?;
+        let unfinished = UnfinishedFile::on(&settings.path, &settings.publishing)?;
+        watch.begun(unfinished.draft());
+        let mut muxer = Muxer::create(&unfinished.way_in(), settings.container, &settings.path)?;
         let picture = open_picture(&mut muxer)?;
-        write_file(source, &mut story, muxer, picture, cancel, progress)?;
-        unfinished.publish()
+        write_file(source, &mut story, muxer, picture, cancel, watch)?;
+        unfinished.publish_unless(cancel)
     });
     story.end(&outcome);
     outcome
@@ -253,7 +243,7 @@ fn write_file(
     mut muxer: Muxer,
     mut picture: impl PictureTrack,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f64),
+    watch: &mut dyn ExportWatch,
 ) -> Result<()> {
     let Source {
         gpu,
@@ -302,7 +292,7 @@ fn write_file(
         }
         whole.end();
         story.frame_is_written();
-        progress((index + 1) as f64 / frames as f64);
+        watch.progress((index + 1) as f64 / frames as f64);
     }
     picture.finish(&mut muxer)?;
     if let Some(sound) = &mut sound {

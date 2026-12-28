@@ -332,6 +332,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
         frame: None,
         row: None,
         output: folder.path().join("film.mp4"),
+        publishing: Default::default(),
         range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
         frame_size: document.settings().frame_size(),
         frame_rate: document.settings().frame_rate(),
@@ -344,7 +345,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     assert!(window.app().fake_cutouts.state().wanted.is_empty());
     assert!(is_shown(&window, "Continues after the export"));
     let recipe = {
-        let script = window.app().fake_exports.0.borrow();
+        let script = window.app().fake_exports.script();
         script.started[0].recipe().clone()
     };
     let edge = wanted[0].cutout.edge.as_ref().unwrap();

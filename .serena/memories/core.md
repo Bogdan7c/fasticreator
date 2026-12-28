@@ -47,6 +47,7 @@ Owner decisions (binding):
 - Building a project by a JavaScript scene script: `mem:scene-scripts`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.
 - Instruments, patterns, notes, tempo and key, sound nodes as clip effects, the note grid: `mem:instruments`.
+- What clients of the kernel get from the engine (frame, sound, export job, black box): `mem:engine-ports`.
 - Other programs in the open project: SDK, channels, connectors, `--serve`, the Connections page: `mem:door`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.

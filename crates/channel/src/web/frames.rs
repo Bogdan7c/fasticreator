@@ -148,6 +148,16 @@ impl Incoming for FramesIn {
         self.is_greeted = matches!(stage, Stage::Talking { .. });
     }
 
+    /// После прощания WebSocket писать уже нельзя: кто попрощался, тот ушёл.
+    fn wait_until_gone(&mut self) -> bool {
+        true
+    }
+
+    fn is_gone(&mut self) -> bool {
+        let from = self.socket.get_mut().from.as_mut();
+        from.is_some_and(Source::is_gone)
+    }
+
     fn discard(&mut self, at_most: Duration) {
         let half = self.socket.get_mut();
         half.wait(Patience::Until(Instant::now() + at_most));

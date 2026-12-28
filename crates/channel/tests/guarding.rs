@@ -3,13 +3,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use channel::{DoorLimits, Pass, SecretPrint, Way, Why};
+use channel::{DoorLimits, Origin, Pass, SecretPrint, Way, Why};
 use common::*;
 use protocol::*;
 use serde_json::json;
 use std::{
     io::{ErrorKind, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 use tungstenite::{
@@ -79,7 +83,7 @@ fn knock(name: &str, secret: &str) -> Value {
 }
 
 fn hello() -> Value {
-    json!({ "type": "hello", "version": { "major": 0, "minor": 1 }, "name": "By hand" })
+    json!({ "type": "hello", "version": { "major": 0, "minor": 2 }, "name": "By hand" })
 }
 
 /// Представляется правильно и слышит приветствие.
@@ -247,6 +251,39 @@ fn a_connection_without_its_pass_is_cut_at_once() {
     assert_eq!(hear(&mut other).unwrap()["type"], "situation");
 }
 
+/// Прежде чем отказать, дверь берёт у владельца свежий список: и коннектор, и страницу могли завести только что.
+#[test]
+fn fresh_passes_are_asked_for_before_a_refusal() {
+    let bench = at_the_table(door_limits());
+    let web = bench.open_web();
+    let (door, asked) = (bench.door.clone(), Arc::<AtomicU32>::default());
+    let count = Arc::clone(&asked);
+    bench.door.renew_passes_by(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        door.set_passes(vec![Pass {
+            connector: ConnectorId::new("helper").unwrap(),
+            secret: SecretPrint::of(&secret_of("helper")),
+            pages: vec![Origin::new("http://localhost:5173").unwrap()],
+        }]);
+    });
+    bench.door.set_passes(Vec::new());
+    come_in(web.address(), "helper", &[]);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    // Знакомого впускают, никого не спрашивая.
+    come_in(web.address(), "helper", &[]);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    bench.door.set_passes(Vec::new());
+    let page = [("Origin", "http://localhost:5173")];
+    come_in(web.address(), "helper", &page);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    // Кого нет и в свежем, не пускают по-прежнему.
+    let foreign = [("Origin", "http://localhost:5174")];
+    assert_eq!(
+        status(shake(web.address(), "/", &foreign)),
+        StatusCode::FORBIDDEN
+    );
+}
+
 /// Предел стоит раньше разбора и раньше памяти: у чужака он свой, маленький.
 #[test]
 fn a_huge_message_is_cut_before_it_is_read() {
@@ -290,7 +327,7 @@ fn a_broken_message_is_answered_and_the_talk_goes_on() {
             json!(8),
         ),
         (
-            r#"{"type":"hello","version":{"major":0,"minor":1},"name":"Again"}"#,
+            r#"{"type":"hello","version":{"major":0,"minor":2},"name":"Again"}"#,
             Value::Null,
         ),
     ] {

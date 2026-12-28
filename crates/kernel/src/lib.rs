@@ -37,8 +37,10 @@ pub use description::description_text;
 pub use detail::ToldRefusal;
 pub use events::{Batch, Cause, News};
 pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
-pub use jobs::{JobOrder, JobRun, Outcome, Report, Settled, StopFlag, WhenClientLeaves};
-pub use leases::Offer;
+pub use jobs::{
+    Errand, JobOrder, JobRun, Outcome, Report, ResultIs, Settled, StopFlag, WhenClientLeaves,
+};
+pub use leases::{Offer, Reserved};
 pub use limits::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
     QueueLimits, SessionLimits,
@@ -50,8 +52,9 @@ pub use rights::{
     Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
 };
 pub use session::{
-    Acted, Actions, AllowedFile, Asked, AutosaveStart, Frame, Host, Joined, Learned, LockCost,
-    MayLose, NothingHere, Once, OnceKey, Opened, Package, Ports, ProjectSave, ProjectTurn, Refused,
-    Resources, Session, Settings, Supply, View, WeakHost, Whole, is_under_lock, own_actions,
+    Acted, Actions, AllowedFile, Asked, AutosaveStart, Frame, Frozen, Host, Joined, Learned,
+    LentBytes, LockCost, MayLose, NothingHere, Once, OnceKey, Opened, Package, Piece, Ports,
+    Prepared, ProjectSave, ProjectTurn, Reading, ReadingAsked, Readings, Refused, Resources,
+    Session, Settings, Supply, View, Wanted, WeakHost, Whole, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

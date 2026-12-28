@@ -9,8 +9,6 @@ pub(super) const SAVE: &str = "project.save";
 pub(super) const SAVE_AS: &str = "project.save_as";
 pub(super) const OPEN: &str = "project.open";
 pub(super) const NEW: &str = "project.new";
-/// Движок чужим программам пока не служит. Действие названо, чтобы они узнали об этом причиной, а не догадкой.
-pub(super) const EXPORT: &str = "export.video";
 
 /// Что делать с работой, которой нет в файле.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -116,14 +114,6 @@ pub(super) fn all() -> Vec<Capability> {
             &[],
             &[Right::EditDirectly],
             &[reasons::PROJECT_UNSAVED, reasons::WINDOW_BUSY],
-        ),
-        action(
-            EXPORT,
-            "Выводит видео в файл. Чужим программам пока недоступно.",
-            json!({}),
-            &[],
-            &[Right::Export],
-            &[reasons::ENGINE_NOT_HERE],
         ),
     ]
 }

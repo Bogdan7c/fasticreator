@@ -48,12 +48,15 @@ mod variants;
 mod waiting;
 mod wire;
 
-pub use actions::own_actions;
+pub use actions::{Piece, own_actions};
 pub use files::AllowedFile;
 pub use host::{Host, Learned, MayLose, Opened, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};
-pub use ports::{Acted, Actions, Asked, NothingHere, Ports, Resources, Supply};
-pub use reads::View;
+pub use ports::{
+    Acted, Actions, Asked, LentBytes, NothingHere, Ports, Prepared, Reading, ReadingAsked,
+    Readings, Resources, Supply, Wanted,
+};
+pub use reads::{Frozen, View};
 pub use saving::{AutosaveStart, ProjectSave, Whole};
 pub use typed::{Frame, Once, OnceKey, Package, Refused};
 pub use wire::Joined;
@@ -61,9 +64,12 @@ pub use wire::Joined;
 use crate::operations::Fingerprint;
 use lock::Lock;
 use protocol::{Capability, OperationId, Refusal, RefusalCode};
-use std::sync::{
-    Arc, LazyLock, OnceLock,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    ops::Range,
+    sync::{
+        Arc, LazyLock, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// Рукоятка сессии: копия стоит одного указателя, и держать её может любой поток. Кто ею пользуется, решает [`Link`]
@@ -81,10 +87,12 @@ struct Shared {
 }
 
 struct Known {
-    /// Язык правок и чтений, а за ним действия.
+    /// Язык правок и чтений, а за ним то, что умеет программа: действия, ресурсы и её чтения.
     all: Vec<Capability>,
-    /// Сколько первых принадлежит языку и самой сессии.
-    own: usize,
+    /// Где в этом списке кто.
+    actions: Range<usize>,
+    resources: Range<usize>,
+    readings: Range<usize>,
     print: String,
 }
 
@@ -115,12 +123,26 @@ impl Session {
     fn known(&self) -> &Known {
         self.0.capabilities.get_or_init(|| {
             let (language, print_of_language) = &*LANGUAGE;
-            // Список действий даёт программа. Упала — действий нет, а документ открыт.
-            let actions = lock::shielded(|| self.0.ports.actions.list()).unwrap_or_default();
-            let print = Fingerprint::of_typed(&(print_of_language, print_of(&actions)));
+            let mut all = language.clone();
+            // Свои списки даёт программа. Упала — такого у неё нет, а документ открыт и язык правок на месте
+            // (`a_crash_of_the_list_leaves_the_language`). Молча падение не проходит, хотя здесь его и не видно: `shielded`
+            // пишет в журнал событие `commands.crashed`, а слова паники уходят в поток ошибок.
+            let mut add = |list: Vec<Capability>| {
+                let from = all.len();
+                all.extend(list);
+                from..all.len()
+            };
+            let ports = &self.0.ports;
+            let actions = add(lock::shielded(|| ports.actions.list()).unwrap_or_default());
+            let resources = add(lock::shielded(|| ports.resources.list()).unwrap_or_default());
+            let readings = add(lock::shielded(|| ports.readings.list()).unwrap_or_default());
+            let print = print_of(&all[language.len()..]);
+            let print = Fingerprint::of_typed(&(print_of_language, print));
             Known {
-                own: language.len(),
-                all: language.iter().cloned().chain(actions).collect(),
+                all,
+                actions,
+                resources,
+                readings,
                 print: format!("{print:?}"),
             }
         })
@@ -135,6 +157,17 @@ impl Session {
     /// Действия, которые умеет программа.
     fn actions(&self) -> &[Capability] {
         let known = self.known();
-        &known.all[known.own..]
+        &known.all[known.actions.clone()]
+    }
+
+    fn resources(&self) -> &[Capability] {
+        let known = self.known();
+        &known.all[known.resources.clone()]
+    }
+
+    /// Чтения, на которые отвечает программа, а не документ.
+    fn readings(&self) -> &[Capability] {
+        let known = self.known();
+        &known.all[known.readings.clone()]
     }
 }

@@ -1,0 +1,212 @@
+//! Чтение чёрного ящика чужой программой: свои права, страницы и честное «не знаю».
+use super::*;
+use crate::black_box::BlackBox;
+use recorder::Settings as RecorderSettings;
+use trace::{FrameId, Label, Recorder, Subsystem};
+
+static WRITER: Label = Label::thread(Subsystem::Tools, "test.ports");
+
+const TELEMETRY: [Right; 1] = [Right::ReadTelemetry];
+const DEEP: [Right; 2] = [Right::ReadTelemetry, Right::ReadDeep];
+
+/// Стол, у которого в журнале лежит опоздавший кадр.
+fn with_a_late_frame() -> (Bench, BlackBox, FrameId) {
+    let bench = Bench::without_card(counting_film());
+    let mut settings = RecorderSettings::default();
+    settings.triggers.after = Duration::ZERO;
+    let journal = Recorder::new(settings.rings()).unwrap();
+    let black_box = BlackBox::on(journal.clone(), settings);
+    let writer = journal.writer(&WRITER).unwrap();
+    let frame = FrameId::fresh();
+    let late = trace::Value::duration(Duration::from_millis(400));
+    writer
+        .event(&media_engine::journal::LATE)
+        .about(frame)
+        .value(late)
+        .send();
+    bench.diagnostics.follow(&black_box);
+    let deadline = Instant::now() + PATIENCE;
+    let is_pinned = || !black_box.status().unwrap().fragments.is_empty();
+    while !is_pinned() {
+        assert!(Instant::now() < deadline, "беду не заметили");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (bench, black_box, frame)
+}
+
+#[test]
+fn incidents_and_their_report_are_read_by_a_program() {
+    let (bench, _black_box, frame) = with_a_late_frame();
+    let program = bench.program("doctor", &DEEP);
+    let deadline = Instant::now() + PATIENCE;
+    // Время после беды выходит почти сразу, но выйти оно должно.
+    let incident = loop {
+        let page = program
+            .read("diagnostics.incidents", json!({}), None)
+            .unwrap();
+        let own = page.items[0].clone();
+        if own["state"] == "ready" {
+            break own;
+        }
+        assert!(Instant::now() < deadline, "{own}");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(incident["happening"]["what"], "late_frame");
+    assert_eq!(incident["happening"]["by_ms"], 400.0);
+    let id = &incident["id"];
+    let report = program
+        .read("diagnostics.report", json!({ "incident": id }), None)
+        .unwrap()
+        .items;
+    assert_eq!(report["incident"]["id"], *id);
+    assert_eq!(
+        report["explanation"]["about"],
+        trace::Id::from(frame).to_string()
+    );
+    let gone = json!({ "incident": 9_999 });
+    let gone = program.read("diagnostics.report", gone, None).unwrap_err();
+    assert_eq!(reason(&gone), reasons::INCIDENT_GONE);
+
+    let status = program
+        .read("diagnostics.status", json!({}), None)
+        .unwrap()
+        .items;
+    assert_eq!(status["is_recording"], true);
+    assert!(status["memory"]["records"].as_u64().unwrap() > 0);
+    assert!(status["disk"].get("folder").is_none(), "путь — личное");
+}
+
+#[test]
+fn the_journal_comes_in_pages_and_says_whether_it_is_whole() {
+    let (bench, _black_box, frame) = with_a_late_frame();
+    let program = bench.program("doctor", &DEEP);
+    let about = json!({ "about": trace::Id::from(frame).to_string() });
+    let answer = program.read("diagnostics.journal", about, None).unwrap();
+    assert_eq!(answer.items["matched"], 1);
+    assert_eq!(
+        answer.items["rows"][0]["entry"]["name"],
+        "playback.frame.late"
+    );
+    assert!(answer.items["is_complete"].is_boolean());
+    // По одной записи на странице собирается то же, что и одной страницей.
+    let whole = program
+        .read("diagnostics.journal", json!({}), None)
+        .unwrap()
+        .items;
+    let count = whole["rows"].as_array().unwrap().len();
+    let mut rows = Vec::new();
+    let mut after = None;
+    while rows.len() < count {
+        let page = Some(Page { most: 1, after });
+        let answer = program
+            .read("diagnostics.journal", json!({}), page)
+            .unwrap();
+        rows.extend(answer.items["rows"].as_array().unwrap().clone());
+        after = answer.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(rows, *whole["rows"].as_array().unwrap());
+
+    let explained = json!({ "about": trace::Id::from(frame).to_string() });
+    let explained = program.read("diagnostics.explain", explained, None);
+    assert!(explained.unwrap().items["is_certain"].is_boolean());
+}
+
+/// Числа открывает одно право, записи — другое.
+#[test]
+fn records_need_a_deeper_right_than_numbers() {
+    let (bench, _black_box, _) = with_a_late_frame();
+    let program = bench.program("panel", &TELEMETRY);
+    assert!(program.read("diagnostics.status", json!({}), None).is_ok());
+    assert!(program.read("engine.cache", json!({}), None).is_ok());
+    for (query, input) in [
+        ("diagnostics.journal", json!({})),
+        ("diagnostics.report", json!({ "incident": 1 })),
+        ("diagnostics.explain", json!({ "about": "frame:1" })),
+    ] {
+        let refused = program.read(query, input, None).unwrap_err();
+        assert_eq!(refused.code, RefusalCode::Forbidden, "{query}");
+    }
+    let nobody = bench.program("nobody", &[Right::ReadProject]);
+    let refused = nobody.read("diagnostics.status", json!({}), None);
+    assert_eq!(refused.unwrap_err().code, RefusalCode::Forbidden);
+}
+
+/// Пока считали ответ, документ ушёл вперёд. Версия в ответе — та, по которой проверили права, а не та, что вышла позже.
+#[test]
+fn physics_is_told_of_the_version_the_rights_were_checked_for() {
+    let bench = Bench::without_card(drawn_film());
+    let program = bench.program("doctor", &DEEP);
+    let frozen = bench.host.frozen(VariantId(1)).unwrap();
+    let seen = frozen.revision;
+    let editor = bench.program("editor", &[Right::ReadProject, Right::EditDirectly]);
+    editor.edit("mark", "marker.add", json!({ "at": "2s" }));
+    let told = bench.diagnostics.read(&ReadingAsked {
+        query: "engine.physics",
+        input: &json!({}),
+        page: None,
+        frozen,
+    });
+    assert_eq!(told.unwrap().items["revision"], json!(seen));
+    let now = program.read("engine.physics", json!({}), None).unwrap();
+    assert_eq!(now.items["revision"], json!(now.revision));
+    assert_ne!(now.revision, seen);
+}
+
+#[test]
+fn a_black_box_that_is_off_says_so() {
+    let bench = Bench::without_card(counting_film());
+    let program = bench.program("doctor", &DEEP);
+    let why = |query: &str| {
+        let refused = program.read(query, json!({}), None).unwrap_err();
+        reason(&refused).to_owned()
+    };
+    assert_eq!(why("diagnostics.status"), reasons::RECORDING_OFF);
+    assert_eq!(why("diagnostics.incidents"), reasons::RECORDING_OFF);
+    assert_eq!(why("engine.memory"), reasons::CARD_NOT_OPENED);
+    // Ушедший вместе с программой чёрный ящик — то же самое, а не падение.
+    let mut settings = RecorderSettings::default();
+    settings.triggers.after = Duration::ZERO;
+    let journal = Recorder::new(settings.rings()).unwrap();
+    let black_box = BlackBox::on(journal, settings);
+    bench.diagnostics.follow(&black_box);
+    assert!(program.read("diagnostics.status", json!({}), None).is_ok());
+    drop(black_box);
+    assert_eq!(why("diagnostics.status"), reasons::RECORDING_OFF);
+}
+
+#[test]
+fn a_wrong_question_names_what_is_wrong() {
+    let (bench, _black_box, _) = with_a_late_frame();
+    let program = bench.program("doctor", &DEEP);
+    let field = |query: &str, input: Value| {
+        let refused = program.read(query, input, None).unwrap_err();
+        assert_eq!(refused.code, RefusalCode::Malformed);
+        refused.field.map(String::from).unwrap_or_default()
+    };
+    let journal = "diagnostics.journal";
+    assert_eq!(field(journal, json!({ "about": "кадр" })), "about");
+    assert_eq!(field(journal, json!({ "depth": "all" })), "depth");
+    assert_eq!(
+        field(journal, json!({ "subsystems": ["egui"] })),
+        "subsystems"
+    );
+    let both = json!({ "seconds": 5, "incident": 1 });
+    assert_eq!(field(journal, both), "incident");
+}
+
+#[test]
+fn the_engine_tells_its_memory_cache_and_physics() {
+    let bench = Bench::new(counting_film());
+    let program = bench.program("panel", &TELEMETRY);
+    let read = |query: &str| program.read(query, json!({}), None).unwrap().items;
+    let memory = read("engine.memory");
+    assert!(memory["used_bytes"]["picture"].is_u64(), "{memory}");
+    assert!(read("engine.cache")["bytes"].is_object());
+    // Падать здесь нечему, и расчёта нет.
+    let physics = read("engine.physics");
+    assert_eq!(physics["is_counted_here"], false);
+    assert_eq!(physics["revision"], bench.host.revision().0);
+}

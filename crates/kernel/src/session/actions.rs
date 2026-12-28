@@ -5,13 +5,16 @@ use super::{
     host::name_inputs,
     lock::shielded,
     package::{Case, Halt},
-    ports::{Acted, Asked, Supply, not_available},
+    ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
+    reads::address,
     state::Inside,
 };
 use crate::{
     clients::Link,
     detail::ToldRefusal,
     events::News,
+    jobs::{JobOrder, ResultIs},
+    leases::Reserved,
     operations::Kept,
     reasons, record,
     rights::{Need, Permit},
@@ -19,8 +22,8 @@ use crate::{
 };
 use operations::Access;
 use protocol::{
-    Action, Capability, CapabilityKind, EditMode, EventBody, HistoryEffect, JobId, Lease, Place,
-    Refusal, RefusalCode, ResourceId, Value,
+    Action, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, HistoryEffect, JobId,
+    Lease, Place, Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
@@ -57,6 +60,15 @@ pub fn own_actions() -> Vec<Capability> {
 }
 
 type Halted = Halt<Infallible>;
+
+/// Кусок байтов аренды.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub offset: u64,
+    /// Сколько байтов в ресурсе всего.
+    pub total: u64,
+    pub bytes: Bytes,
+}
 
 /// Действию разрешили начаться.
 struct Admission {
@@ -133,7 +145,12 @@ impl Inside {
                 order.operation = Some(case.operation.clone());
                 // Заказывали для того проекта, при котором действие начали, а сейчас мог открыться другой.
                 name_inputs(&mut order, world);
-                match self.hub.order_permitted_job(link, permits, *order, now) {
+                // Отказали — поручение освобождают уже вне замка: внутри бывает целый проект.
+                self.spent.leave(order.errand.clone());
+                let ordered = self
+                    .check_input_of(&order, world)
+                    .and_then(|()| self.hub.order_permitted_job(link, permits, *order, now));
+                match ordered {
                     Ok(job) => {
                         let output = Arc::new(json!({ "job": job.0 }));
                         let kept = Kept::done(Arc::clone(&output));
@@ -168,21 +185,50 @@ impl Inside {
         done
     }
 
+    /// Пока действие шло, ветку, для которой заказали работу, могли убрать: остановить такую было бы уже некому.
+    fn check_input_of(&self, order: &JobOrder, world: u64) -> Result<(), Refusal> {
+        let is_for_project = order.result == ResultIs::ForItsProject;
+        match order.input {
+            Some(input) if is_for_project && self.world.number == world => {
+                self.branch(input.variant).map(drop)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Почему ресурса больше не ждут. `None` — ждут, и причина отказа своя.
+    fn why_unwanted(&mut self, link: Link, need: &Need, world: u64, now: Now) -> Option<Refusal> {
+        let is_open = self.hub.standing(link).map(drop);
+        let is_same = is_open.and_then(|()| self.check_world(world));
+        let is_here = is_same.and_then(|()| match need.variant {
+            Some(variant) => self.branch(variant).map(drop),
+            None => Ok(()),
+        });
+        let verdict = is_here.and_then(|()| self.hub.explain(link, need, now));
+        match verdict {
+            Ok(verdict) => (verdict.decision == Decision::Deny).then(|| verdict.refusal(need)),
+            Err(refusal) => Some(refusal),
+        }
+    }
+
     fn lend(
         &mut self,
         link: Link,
-        (need, world): (&Need, u64),
+        (reserved, world): (Reserved, u64),
         supply: Supply,
         now: Now,
     ) -> Result<Lease, Refusal> {
         let Supply { offer, resource } = supply;
         // Кадр прежнего проекта новому не принадлежит, а убранной ветки — никому.
         let checked = self.check_world(world);
-        let checked = checked.and_then(|()| match need.variant {
-            Some(variant) => self.branch(variant).map(drop),
-            None => Ok(()),
-        });
-        let lent = checked.and_then(|()| self.hub.lend(link, need, offer, now));
+        let checked = checked.and_then(|()| self.branch(offer.variant).map(drop));
+        let lent = match checked {
+            Ok(()) => self.hub.lend_reserved(link, reserved, offer, now),
+            Err(refusal) => {
+                self.hub.give_up(reserved, now);
+                Err(refusal)
+            }
+        };
         match lent {
             Ok(lease) => {
                 self.lent.insert(lease.id, resource);
@@ -206,9 +252,14 @@ impl Session {
         let known = self.actions();
         let capability = known.iter().find(|own| own.id == id);
         let rights = capability.map(|own| own.rights.as_slice());
+        // Права сверяют в той ветке, о которой просят, а не в той, которую клиент сейчас показывает.
+        let named = match capability {
+            Some(_) => shielded(|| self.0.ports.actions.variant_of(id, &action.input))?,
+            None => None,
+        };
         let site = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
-            let variant = inside.chosen_by(case.link);
+            let variant = named.unwrap_or_else(|| inside.chosen_by(case.link));
             let site = inside.look_first(case, variant, &[], rights, now)?;
             inside.check_event(action.seen)?;
             Ok::<_, Halted>(site)
@@ -226,6 +277,7 @@ impl Session {
             return Err(refusal.with("action", id).into());
         };
         let port = &self.0.ports.actions;
+        let variant = site.variant;
         shielded(|| port.ready(id))??;
         let more = shielded(|| port.access(id, &action.input))??;
         let rights = capability.rights.iter();
@@ -240,6 +292,7 @@ impl Session {
         let asked = Asked {
             client: case.link.client(),
             operation: case.operation.clone(),
+            variant,
             files: demands.files,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));
@@ -275,16 +328,40 @@ impl Session {
         let right = shielded(|| port.right(resource))?;
         let need = Need::new(right).in_variant(place.variant);
         // Рисовать кадр ради того, кому его не отдадут, незачем.
-        let world = self.within(|inside, now| {
+        let (deliveries, frozen) = self.within(|inside, now| {
             let needs = std::slice::from_ref(&need);
             inside.hub.foresee_all(link, needs, now)?;
-            inside.branch(place.variant)?;
-            Ok::<_, Refusal>(inside.world.number)
+            Ok::<_, Refusal>((inside.hub.deliveries(link)?, inside.frozen(place.variant)?))
         })?;
-        let mut supply = shielded(|| port.supply(link.client(), resource, input, place))??;
-        // Из какой ветки ресурс, решает просьба: на неё и давали право.
-        supply.offer.variant = place.variant;
-        self.within(|inside, now| inside.lend(link, (&need, world), supply, now))
+        let world = frozen.project.0;
+        let wanted = Wanted {
+            client: link.client(),
+            resource,
+            input,
+            place: address(place)?,
+            deliveries: &deliveries,
+            frozen,
+        };
+        let prepared = shielded(|| port.prepare(&wanted))??;
+        let Prepared { bytes, make } = prepared;
+        // Места нет — до рисовальщика и микшера просьба не дойдёт.
+        let reserved = self.within(|inside, now| {
+            inside.check_world(world)?;
+            inside.hub.reserve(link, &need, bytes, now)
+        })?;
+        let made = shielded(|| make(reserved.stop()));
+        match made.and_then(|made| made) {
+            Ok(mut supply) => {
+                // Из какой ветки ресурс, решает просьба: на неё и давали право.
+                supply.offer.variant = place.variant;
+                self.within(|inside, now| inside.lend(link, (reserved, world), supply, now))
+            }
+            Err(refusal) => Err(self.within(|inside, now| {
+                inside.hub.give_up(reserved, now);
+                let unwanted = inside.why_unwanted(link, &need, world, now);
+                unwanted.unwrap_or(refusal)
+            })),
+        }
     }
 
     /// Сам ресурс под этой арендой: адаптер отдаёт из него байты. Спрашивают перед каждой выдачей — срок мог выйти.
@@ -297,6 +374,30 @@ impl Session {
             inside.hub.lease(link, resource, now)?;
             let lent = inside.lent.get(&resource).cloned();
             lent.ok_or_else(|| Refusal::new(RefusalCode::NotFound).because(reasons::LEASE_OVER))
+        })
+    }
+
+    /// Кусок байтов аренды с места `offset`. Под замком только проверяют срок и право и берут указатель: медленный клиент никого
+    /// не держит. Аренда кончилась, а кусок ещё в дороге — он доедет, но всего ресурса за собой не удержит: [`Bytes::piece_of`].
+    pub fn fetch(&self, link: Link, resource: ResourceId, offset: u64) -> Result<Piece, Refusal> {
+        let lent = self.resource(link, resource)?;
+        let most = self.within(|inside, _| inside.limits.largest_piece_bytes);
+        let Ok(lent) = lent.downcast::<LentBytes>() else {
+            return Err(not_available(reasons::LEASE_HAS_NO_BYTES).with("resource", resource.0));
+        };
+        let total = lent.0.len() as u64;
+        // Пустой ресурс честно отдаёт пустой кусок, а место за краем — ошибка просившего.
+        if offset > 0 && offset >= total {
+            return Err(Refusal::new(RefusalCode::OutOfRange)
+                .because(reasons::LEASE_ENDED_BEFORE)
+                .in_field("offset")
+                .with("total", total));
+        }
+        let place = |bytes: u64| usize::try_from(bytes).unwrap_or(usize::MAX);
+        Ok(Piece {
+            offset,
+            total,
+            bytes: Bytes::piece_of(&lent.0, place(offset), place(most.get())),
         })
     }
 }

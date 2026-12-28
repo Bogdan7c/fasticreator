@@ -7,25 +7,29 @@ use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, to_line};
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
-use crate::model::project::{ClipContent, Project};
+use crate::model::project::Project;
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
 use crate::{
     automation::{SoundAutomation, listen_to},
     ears::hear_for_motions,
-    plan::{MontagePlan, PlaybackPlan},
+    plan::PlaybackPlan,
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
     sound_graphs::SoundGraphs,
     steady_making::{ReadyPaths, found, needs_of},
     timeline::build_timeline,
+    whole_montage::{Side, sources_within},
 };
 use media_engine::{
     Gpu, Neural, Validation,
     cleaning::clean_now,
     copies::{CopyLook, CopyNeed, CopyPart, CopyShelf},
     error::EngineError,
-    export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
+    export::{
+        Container, DraftFile, ExportErrand, ExportSettings, ExportWatch, SoundTrack, VideoCodec,
+        export_for,
+    },
     reshape::SpareSpace,
     smooth::{SmoothNeed, SmoothShelf},
     steady::steady_known,
@@ -221,10 +225,32 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         SpareSpace::Bars
     };
     let timeline = timeline.in_shape_of(settings.size, spare);
-    export(&gpu, &timeline, &settings, cancel, &mut |done| {
-        report(cleaned + (1.0 - cleaned) * done);
-    })?;
+    let mut telling = Telling {
+        progress: &mut |done| report(cleaned + (1.0 - cleaned) * done),
+        cancel,
+    };
+    let errand = ExportErrand::default();
+    export_for(errand, &gpu, &timeline, &settings, cancel, &mut telling)?;
     Ok(())
+}
+
+/// Рассказывает редактору, как идёт запись.
+struct Telling<'a> {
+    progress: &'a mut dyn FnMut(f64),
+    cancel: &'a AtomicBool,
+}
+
+impl ExportWatch for Telling<'_> {
+    fn begun(&mut self, draft: &DraftFile) {
+        if send(&HelperMessage::Draft(draft.clone())).is_err() {
+            // Редактора больше нет, и убирать за нами некому: дальше не пишем.
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn progress(&mut self, done: f64) {
+        (self.progress)(done);
+    }
 }
 
 /// Монтаж, который ляжет в файл, и полки, откуда он берёт готовое. Титры и маски едут за выправленным кадром, поэтому
@@ -437,14 +463,14 @@ fn clean_voices(
 
 /// Имена материалов, которые слышны или видны в отрезке, но чьих файлов нет на месте.
 /// Превью такие клипы пропускает, а в готовом файле тихая потеря недопустима.
-fn lost_sources(
+pub(crate) fn lost_sources(
     project: &Project,
     plan: &PlaybackPlan,
     range: TimeRange,
     offline: &HashSet<MediaId>,
 ) -> Vec<String> {
     let mut lost = Vec::new();
-    collect_lost(plan, plan.montage(), range, &mut |source| {
+    sources_within(plan, plan.montage(), range, Side::Both, &mut |source| {
         if !offline.contains(&source) {
             return;
         }
@@ -458,50 +484,10 @@ fn lost_sources(
     lost
 }
 
-/// Называет каждый материал отрезка, спускаясь и в составные клипы. Внутри составного
-/// смотрим всё содержимое: переход и смена скорости заглядывают и за показанный кусок.
-fn collect_lost(
-    plan: &PlaybackPlan,
-    montage: &MontagePlan,
-    range: TimeRange,
-    visit: &mut impl FnMut(MediaId),
-) {
-    let clips = [montage.visual(), montage.audio()]
-        .into_iter()
-        .flat_map(|branch| branch.tracks())
-        .filter(|track| track.contributes_to_output())
-        .flat_map(|track| track.clips())
-        .filter(|clip| clip.enabled() && clip.timeline().intersects(range));
-    for clip in clips {
-        match clip.content() {
-            ClipContent::Media(source) => visit(*source),
-            ClipContent::Compound(compound) => {
-                let Some(inner) = plan.compound(*compound) else {
-                    continue;
-                };
-                // У пустого содержимого нет и материалов.
-                if let Ok(whole) = TimeRange::new(Time::ZERO, inner.duration()) {
-                    collect_lost(plan, inner, whole, visit);
-                }
-            }
-            // Картинку частицы держит сам клип: больше её взять негде.
-            ClipContent::Simulation(simulation) => {
-                simulation.media().into_iter().for_each(&mut *visit)
-            }
-            ClipContent::Text { .. }
-            | ClipContent::Shape(_)
-            | ClipContent::Adjustment
-            | ClipContent::Group { .. }
-            | ClipContent::Matter
-            | ClipContent::Instrument(_)
-            | ClipContent::Force => {}
-        }
-    }
-}
-
 fn settings(task: &ExportTask) -> ExportSettings {
     ExportSettings {
         path: task.output.clone(),
+        publishing: task.publishing,
         range: MediaRange::new(
             MediaTime::from_ticks(task.start_ticks),
             MediaTime::from_ticks(task.end_ticks),
@@ -559,7 +545,7 @@ mod tests {
     fn the_film_is_improved_the_way_the_window_shows_it() {
         let gpu = media_engine::test_support::gpu();
         every_choice_reaches_the_helper("export-looks", |project, window| {
-            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()));
+            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
             let request = request(project, "/tmp/movie.mp4");
             queue
                 .submit(request, project, FilmStyle::default(), window)

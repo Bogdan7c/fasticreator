@@ -3,30 +3,23 @@ use super::{
     helper::{Failure, Orders},
     task::{FramesShelf, FramesTask, OpenMontage, WeighTask},
 };
-use crate::model::knowledge::Knowledge;
 use crate::{
-    automation::SoundAutomation,
     cache_care::CacheKind,
     cache_folder::cache_folder,
-    ears::hear_for_motions,
-    effect_trial::{HelperJudge, permits_now},
     frame_costs::{Footage, FrameCosts, SeenAs},
-    model::ids::MediaId,
-    plan::PlaybackPlan,
-    project_file::unresolved_sources,
-    shelves::{Shelves, proxy_shelf, steady_shelf},
-    solids::{SolidsWorks, Stock},
-    steady_making::{ReadyPaths, found, needs_of},
-    timeline::build_timeline,
+    frame_look::FrameLook,
+    model::knowledge::Knowledge,
+    plan::Purpose,
+    shelves::proxy_shelf,
+    solids::SolidsWorks,
+    whole_montage::{Assembly, Show, WholeMontage},
 };
 use media_engine::{
     Gpu,
     stacks::{ShownAs, StackShelf, Survey, make_stack, weigh_parts},
-    steady::steady_known,
     timeline::{PixelSize, Timeline},
 };
 use std::{
-    collections::HashSet,
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
@@ -110,51 +103,35 @@ pub(super) fn timeline_of(
     montage: &OpenMontage,
     cancel: &AtomicBool,
 ) -> Result<Timeline, Failure> {
-    let project = montage.project()?;
-    let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
-    let (paths, _) = steady_known(&steady_shelf(u64::MAX), &needs);
-    let ready = wanted.into_iter().zip(paths);
-    let steadied: ReadyPaths = ready.map(|(order, path)| (order, found(path))).collect();
-    let knowledge = Knowledge::default();
-    let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
-    let (project, knowledge) = hear_for_motions(project, &knowledge, cancel)
-        .map_err(|error| format!("The sound cannot be heard: {error}"))?;
-    let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
-    let shelves = Shelves {
-        steadied,
-        ..montage.shelves()
-    };
-    let permits = permits_now(&HelperJudge::new(gpu), &project);
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
         .map_err(|error| format!("The physics cannot start: {error}"))?;
-    let stock = Stock {
-        offline: offline.clone(),
-        shelves: shelves.clone(),
-        permits: permits.clone(),
-        purpose: crate::plan::Purpose::Final,
-    };
-    let plan = PlaybackPlan::snapshot_with(&project, &knowledge, Some(solids.maker(stock)))
-        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-    // Звука в этих роликах нет.
-    let automation = SoundAutomation::default();
-    Ok(build_timeline(
-        &plan,
-        &offline,
-        &automation,
-        &shelves,
-        &permits,
-    ))
+    let whole = WholeMontage::assemble(Assembly {
+        gpu,
+        project: montage.project()?,
+        knowledge: &Knowledge::default(),
+        shelves: montage.shelves(),
+        solids: &solids,
+        purpose: Purpose::Final,
+        // Звука в этих роликах нет.
+        show: Show::Picture(FrameLook::Finished),
+        cancel,
+    });
+    let whole = whole.map_err(|error| error.to_string())?;
+    Ok(whole.timeline)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
+        automation::SoundAutomation,
         cache_making::same_as_window_tests::every_choice_reaches_the_helper,
         effect_permits::EffectPermits,
         model::fixtures::{Fixture, FixtureId},
         model::project::Project,
-        shelves::FootageLooks,
+        plan::PlaybackPlan,
+        shelves::{FootageLooks, Shelves},
+        timeline::build_timeline,
     };
     use media_engine::{
         render::{FrameRenderer, RenderPace},
