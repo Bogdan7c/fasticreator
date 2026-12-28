@@ -356,24 +356,26 @@ fn a_disk_that_hangs_at_the_end_does_not_take_the_work() {
     drop(frees);
 }
 
-/// Диск медленный, но живой. Служба дожидается чужой записи и дописывает то, что вышло после неё, в тот же файл.
+/// Диск медленный, но живой. Сначала работа на всякий случай ложится в сторону; потом служба дожидается чужой записи, дописывает
+/// в тот же файл то, что вышло после неё, и копию, которая больше не нужна, убирает.
 #[test]
 fn a_slow_write_is_waited_for_and_the_rest_is_saved_after_it() {
-    let bench = Bench::new();
+    let mut bench = Bench::new();
+    bench.service.disk_answers_within = Duration::from_millis(500);
     let before = markers_in(&bench.film);
     let frees = Frees(Arc::clone(&bench.disk));
-    let watching = bench.connect();
     let saving = bench.stuck_while_saving();
-    // Диск оживает, когда дверь уже закрыта: служба к этому времени ждёт.
+    // Диск оживает, когда копия уже лежит: служба к этому времени ждёт.
+    let aside = Aside::within(bench.folder.path());
     let freeing = std::thread::spawn(move || {
-        while watching.situation().is_ok() {
+        while aside.untold().is_empty() {
             std::thread::sleep(Duration::from_millis(1));
         }
         drop(frees);
     });
     bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
     assert_eq!(markers_in(&bench.film), before + 2);
-    assert!(kept_in(&bench.folder).is_empty(), "копия не понадобилась");
+    assert!(kept_in(&bench.folder).is_empty(), "копия больше не нужна");
     freeing.join().unwrap();
     drop(saving.join().unwrap());
 }

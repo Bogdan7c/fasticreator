@@ -5,7 +5,8 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 ## Layers
 - `crates/protocol` words; `crates/kernel/src/session` decides rights; `crates/channel` carries messages (local socket, stdin/stdout, WebSocket on 127.0.0.1/::1 only); `crates/client` is the SDK.
 - `src/session/door/`: settings `[door]`, `connectors.json` (0600, only the SHA-256 print of a secret, cross-process lock), levels of rights, last deeds, questions to the owner. `DoorDesk::{follow, carry_out, view, questions}` is the whole API for the window.
-- `src/session/project/`: `ProjectHome` keeps document, file path and generation together; nobody else may change one of them alone (rule `bypass`).
+- `src/session/project/`: `ProjectHome` keeps document, file path and generation together; nobody else may change one of them alone (rule `bypass`). `Scribe` (`scribe.rs`) is the one thread that writes on request and counts the autosave period, the same for the window and the service; it never needs a frame.
+- `src/ending/`: the end asked for by the system, shared by the window and the service. `Stop` (signals), `LastSave` (own file, else a copy), `Aside` (folder `Unsaved projects`, hidden mark `.name.new` until the person is told). Window part: `src/app/ending.rs`; questions about files and copies: `src/app/kept_work.rs`, `src/app/save_flow/stuck.rs`.
 - `src/serve/`: `--serve [project] [--stdin]`, `--connectors`.
 - Window: `src/ui/connections/` (page and question card), `src/app/door_desk.rs`, `src/state/connections.rs`.
 
@@ -17,6 +18,9 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 - A page connects only from an address its connector lists; Host and Origin are checked before the first message.
 - Replacing the document goes under the kernel lock with the same check that promised nothing is lost.
 - After a reconnect under another client number the SDK answers `OutcomeUnknown` instead of repeating an edit.
+- Trouble with the project file reaches everyone the same way: event `file_trouble`, `situation.file_trouble`, reasons `file.changed_outside` (conflict) and `file.open_elsewhere` (not_allowed_here).
+- At the end a separate thread saves before the main one is asked: a hung window loses nothing. Use `ending::say` there, never `eprintln!`: with the terminal closed it panics.
+- With autosave off the window never writes its own file at the end, only a copy; the service always writes its own file.
 - Without a window the owner is `Away` and every question is answered "no" at once.
 
-Tests: `src/session/door/tests.rs`, `src/app/door_tests.rs`, `src/session/project/tests.rs`, `tests/{serve,web_bench,guide}.rs`, `crates/client/tests`, `crates/channel/tests`.
+Tests: `src/session/door/tests.rs`, `src/app/door_tests.rs`, `src/session/project/tests.rs`, `src/app/ending_tests.rs` (the window as a real child process: re-runs the test binary with `FASTICREATOR_TEST_WINDOW`), `tests/{serve,one_writer,web_bench,guide}.rs`, `crates/client/tests`, `crates/channel/tests`.

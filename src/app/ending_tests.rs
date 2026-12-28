@@ -48,7 +48,12 @@ impl Editor {
 
     /// `errors` — куда окно жалуется.
     fn start_telling(folder: &TempDir, mood: &str, errors: Stdio) -> Self {
-        let program = std::process::Command::new(std::env::current_exe().unwrap());
+        // Окно запускают так, как его открыли бы из меню. Тот, кто запустил сами проверки, мог часть сигналов не слушать (`nohup`,
+        // дело в фоне), и без этого глухота досталась бы и окну.
+        let mut program = std::process::Command::new("env");
+        program
+            .arg("--default-signal=TERM,HUP,INT")
+            .arg(std::env::current_exe().unwrap());
         Self::start_as(program, folder, mood, errors)
     }
 

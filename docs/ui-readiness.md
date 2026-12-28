@@ -70,7 +70,7 @@ reference pairs. Media readiness и controller/history/savepoint boundaries не
 | Сохранность проекта | `editor::savepoint::SavePoint`: пять состояний (`NeverSaved`, `Dirty`, `Saving`, `Saved`, `SaveFailed`), эталон — записанный снимок, время сохранения приходит от записи |
 | Файл проекта | `project_file`: версионированный JSON (`format` + `version` + `project`), атомарная замена файла, проверки при разборе; документ заменяется только целиком |
 | Запись файла | `app::save_worker::SaveWorker`: фоновая запись по метке `SaveTicket`, исполнитель записи — `ProjectWriter` |
-| Автосохранение | `app::save_flow::SaveFlow`: срок из настроек (30 с, от 5 до 600), работает при известном пути и несохранённых правках, повторяет неудачную запись |
+| Автосохранение | `app::save_flow::SaveFlow`: срок из настроек (30 с, от 5 до 600), работает при известном пути и несохранённых правках, повторяет неудачную запись. Срок считает поток записи (`session::project::Scribe`), кадры окна для этого не нужны |
 | Идентификаторы | Устойчивые `ClipId`/`TrackId`/`MediaId`/`MarkerId`; выделение и команды адресуются значениями, а не позициями |
 | Время | Целое число тиков (`Time`), интервалы полуоткрытые (`TimeRange`), частота кадров — точная дробь |
 | Медиаисточники | Реестр источников в документе (`MediaLibrary`), клип хранит ссылку `MediaId` или собственный текст |
@@ -842,7 +842,7 @@ zero-copy вывода, владения GPU-ресурсами и точнос�
 | Недоступные источники сохраняются как unresolved, а не удаляются | `project_file::tests::storage::unavailable_source_is_kept_and_reported` (источник и клип на месте, файл после сохранения недоступного источника не теряет источник), `source_with_existing_file_is_resolved`, `app::save_tests::unavailable_source_is_reported_on_open` |
 | Предупреждение о несохранённых изменениях при New/Open/Close | `app::save_tests::{new_project_waits_for_the_answer, save_and_open_restore_the_document, close_waits_for_the_answer, clean_close_does_not_ask, saving_before_new_project_writes_the_file}` |
 | Закрытие окна от системы идёт тем же путём | `app::save_tests::close_waits_for_the_answer` (кадр с `ViewportEvent::Close`: при правках отправляется `CancelClose` и задаётся вопрос, после ответа — `Close`), `clean_close_does_not_ask` |
-| Autosave действительно сохраняет документ | `app::save_tests::autosave_really_writes_the_document` (кадр до интервала — записи нет, после — файл на диске и совпадает с документом), `autosave_retries_a_failed_save` |
+| Autosave действительно сохраняет документ | `app::save_tests::autosave_really_writes_the_document` (срок вышел — файл на диске и совпадает с документом), `a_window_that_is_not_drawn_saves_itself` (окно без единого кадра), `autosave_retries_a_failed_save` |
 | Запись идёт в фоне, лишняя запись не начинается | `app::save_tests::second_save_while_saving_is_refused` (вторая просьба получает честный отказ и объяснение) |
 | Сохранение по известному пути не спрашивает имя файла повторно | `app::save_tests::save_to_known_path_does_not_ask_again` (подставной выбор отвечает только на первый вопрос) |
 | Смена проекта не переносит состояние сохранности | `editor::tests::history::replacing_document_stops_gesture_and_clears_history` (новый проект: `NeverSaved`, история и жест начинаются заново) |

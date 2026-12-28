@@ -182,7 +182,7 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..8 {
                 scope.spawn(|| {
-                    while turns.load(Ordering::Relaxed) < 400 {
+                    while turns.load(Ordering::Relaxed) < 20_000 {
                         let Ok(lock) = FileLock::take(&film) else {
                             continue;
                         };

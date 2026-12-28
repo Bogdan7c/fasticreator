@@ -79,10 +79,6 @@ impl Saving {
             }
             What::Counter(begin) => self.file.count((&begin.in_file, begin.reached), writer),
         };
-        // Проект за это время сменили. Замок на прежнем файле больше ни к чему, а тому, кто его откроет, помешал бы.
-        if self.home.turn() != self.turn {
-            self.file.let_go();
-        }
         stored.map_err(StoreError::NotStored)
     }
 }

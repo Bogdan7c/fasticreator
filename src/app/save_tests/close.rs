@@ -409,3 +409,45 @@ fn quit_key_closes_an_untouched_project_at_once() {
     assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
     assert!(app.close_is_confirmed());
 }
+
+/// Диск, который чинят и ломают по ходу проверки.
+struct RepairableDisk(Arc<std::sync::atomic::AtomicBool>);
+
+impl ProjectWriter for RepairableDisk {
+    fn write(
+        &self,
+        path: &std::path::Path,
+        bytes: &[u8],
+        over: Over,
+    ) -> Result<SystemTime, crate::project_file::WriteError> {
+        if !self.0.load(Ordering::Relaxed) {
+            return Err(crate::project_file::WriteError::Write {
+                path: path.to_owned(),
+                kind: std::io::ErrorKind::PermissionDenied,
+            });
+        }
+        AtomicProjectWriter::new().write(path, bytes, over)
+    }
+}
+
+/// Записать не вышло, и человек закрыл окно, отказавшись от правок. Диск тут же починился, но передумать за человека
+/// автосохранение уже не вправе.
+#[test]
+fn a_refusal_to_save_is_final() {
+    let folder = TempDir::new("close-refused");
+    let path = folder.file("film.fcreator");
+    let is_well = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut app = saved_and_edited(&path, Box::new(RepairableDisk(is_well.clone())));
+    let before = fs::read(&path).unwrap();
+    is_well.store(false, Ordering::Relaxed);
+    let every = Duration::from_millis(150);
+    app.save.save_itself(Autosaving { is_on: true, every });
+    app.request_close();
+    wait_for_save(&mut app);
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    wait_for_close(&Context::default(), &mut app, 1.0);
+    is_well.store(true, Ordering::Relaxed);
+    std::thread::sleep(every * 3);
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
