@@ -84,7 +84,7 @@ pub fn left(until: u64, now: u64) -> String {
 pub fn gate(gate: &GateView, closed: &str) -> String {
     match gate {
         GateView::Off => closed.to_owned(),
-        GateView::Open(address) => address.clone(),
+        GateView::Open(address) => format!("Open at {address}"),
         GateView::Failed(why) => format!("Not open: {why}"),
     }
 }
