@@ -806,7 +806,7 @@ fn track_effects_and_role_survive_folding_and_breaking_apart() {
 /// Соло внутри глушит соседнюю дорожку, но не слой эффектов на ней: и после разборки тоже.
 #[test]
 fn a_layer_beside_soloed_clips_stays_after_unfolding() {
-    let (mut project, clips) = row_of_clips(1);
+    let (mut project, clips) = row_of_clips(2);
     let folded = project
         .fold_into_compound(&clips, LINKED, &Knowledge::default())
         .unwrap();
@@ -823,6 +823,13 @@ fn a_layer_beside_soloed_clips_stays_after_unfolding() {
         .move_clip(layer.main.clip, mixed, Time::ZERO)
         .unwrap();
     let soloed = project.add_track(TrackKind::Audio, "A2");
+    let beside = project.track(mixed).unwrap().clips().iter();
+    let beside = beside.map(Clip::id).collect::<Vec<_>>();
+    let second = seconds(4.0);
+    let own = beside
+        .into_iter()
+        .find(|clip| project.clip(*clip).unwrap().start() == second);
+    project.move_clip(own.unwrap(), soloed, second).unwrap();
     project
         .set_track_state(soloed, TrackState::Solo(true))
         .unwrap();
@@ -839,7 +846,8 @@ fn a_layer_beside_soloed_clips_stays_after_unfolding() {
         let (track, clip) = (track.unwrap(), project.clip(clip).unwrap());
         if track.kind() == TrackKind::Audio {
             assert!(!track.muted());
-            assert_eq!(clip.enabled(), clip.is_adjustment());
+            let is_listened_to = clip.start() == second;
+            assert_eq!(clip.enabled(), clip.is_adjustment() || is_listened_to);
         }
     }
 }

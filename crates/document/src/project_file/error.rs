@@ -121,4 +121,15 @@ pub enum WriteError {
         // Вид отказа ввода-вывода.
         kind: io::ErrorKind,
     },
+    /// Веток больше, чем их прочитают из файла: записанное не открылось бы.
+    TooManyVariants { found: usize, most: usize },
+}
+
+impl WriteError {
+    /// Текст из документа не вышел. Причина одна: в нём лежит нечисло.
+    pub(super) fn not_serializable(error: serde_json::Error) -> Self {
+        Self::NotSerializable {
+            message: error.to_string(),
+        }
+    }
 }

@@ -298,6 +298,12 @@ impl IdAllocator {
         }
     }
 
+    /// Созданное в этой копии выпускает другая, вместе со своими номерами: здесь о них больше не думают.
+    pub(crate) fn leave_draft(&mut self) {
+        self.draft = None;
+        self.is_held = false;
+    }
+
     /// Документ становится проектом: всё, что в нём уже пронумеровано, считается выданным.
     pub(crate) fn adopt(&mut self) {
         if let Some(draft) = self.draft.take() {

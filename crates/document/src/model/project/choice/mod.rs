@@ -29,7 +29,7 @@ use crate::model::{
     labour,
 };
 use lacks::{Lack, Stage};
-use parts::Items;
+use parts::{Item, Items};
 use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::model::project) use taking::take_montage;
 pub use yielding::Yielded;
@@ -132,14 +132,28 @@ impl Sides<'_> {
         };
         let ours = units(&self.ours.claims_since(self.base));
         let items = Items::between(self.base, self.theirs);
-        let apart = units(&self.theirs.claims_since(self.ours));
+        let apart = Item::list(self.ours, self.theirs);
+        // Кривую заводят целиком: оба впервые поставили ручке ключи — и разные ключи значат, что и кривые у них разные.
+        let apart_units: BTreeSet<Unit> = {
+            let units = apart.iter().flat_map(|item| &item.units);
+            units
+                .flat_map(|unit| [known_as(*unit), unit.curve()])
+                .collect()
+        };
+        let apart_inside: BTreeSet<DocumentObject> = apart.iter().flat_map(Item::filled).collect();
         // Группу берут, только если одинаково в ней всё.
         let is_agreed = |unit: &Unit| {
             let unit = known_as(*unit);
-            ours.contains(&unit) && !apart.contains(&unit)
+            ours.contains(&unit) && !apart_units.contains(&unit)
         };
+        // Новое берут целиком. Начало его не знает, и пока внутри разошлось хоть что-то, общим оно не станет: взятое у одной
+        // стороны закрыло бы собой то, что сделала другая.
+        let is_whole = |item: &Item| !item.is_new() || !apart_inside.contains(&item.object);
         let list = items.list.iter().enumerate();
-        let other = list.filter(|(_, item)| !item.units.iter().all(is_agreed));
+        let other = list.filter(|(_, item)| {
+            let is_same = item.units.iter().all(is_agreed);
+            !is_same || !is_whole(item)
+        });
         let other: BTreeSet<Group> = other.map(|(index, _)| items.group_of(index)).collect();
         let mut agreed: BTreeSet<Group> = items.groups().difference(&other).copied().collect();
         // И всё, без чего она не живёт, тоже.
@@ -162,7 +176,10 @@ impl Sides<'_> {
             head: self.theirs,
             items,
         };
-        selection.settled(&agreed, knowledge).ok()
+        let mut agreed = selection.settled(&agreed, knowledge).ok()?;
+        // Последний клип сняли оба, а дорожка у обоих осталась: у каждого на ней уже своё.
+        agreed.recall_tracks(self.base, [self.ours, self.theirs]);
+        Some(agreed)
     }
 }
 
@@ -447,7 +464,7 @@ pub(super) fn known_as(unit: Unit) -> Unit {
 
 impl Pick {
     /// Об этой ли перемене речь.
-    fn names(self, item: &parts::Item) -> bool {
+    fn names(self, item: &Item) -> bool {
         match self {
             Self::Object(object) => item.is_inside(object),
             Self::Part(unit) => {

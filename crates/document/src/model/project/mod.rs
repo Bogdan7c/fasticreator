@@ -112,6 +112,8 @@ mod ripple_start;
 // Что верно в документе всегда, кто бы его ни правил.
 mod choice;
 mod comparison;
+#[cfg(test)]
+mod comparison_tests;
 mod merge;
 pub(crate) mod rules;
 // Разрез нескольких клипов в одной точке.
@@ -1278,8 +1280,17 @@ impl Track {
 
     /// Молчат ли клипы дорожки среди соседей `tracks`: она выключена сама или слышно только
     /// соло других. Слои эффектов соло не выключает: они меняют и тот звук, который слушают.
+    ///
+    /// Одно правило у предпросмотра, экспорта, картинки в окне и ответов клиентам.
     pub fn is_silenced_among(&self, tracks: &[Self]) -> bool {
-        self.muted || (!self.mix.solo && tracks.iter().any(|track| track.mix.solo))
+        self.muted || (!self.mix.solo && tracks.iter().any(Self::is_listened_to_alone))
+    }
+
+    /// Слушают ли из всего монтажа её. Отметка «соло» на дорожке, где звучать нечему, — без клипов, с одними выключенными или с
+    /// одними слоями — ждёт звука и никого не глушит: иначе ролик замолчал бы целиком.
+    fn is_listened_to_alone(&self) -> bool {
+        let mut clips = self.clips.iter();
+        self.mix.solo && clips.any(|clip| clip.enabled() && !clip.is_adjustment())
     }
 
     /// Влияет ли дорожка на общий звук: её клипы слышны или её слои меняют чужие.
@@ -1384,6 +1395,12 @@ impl Project {
     /// выполнить заново.
     pub(crate) fn confirm_numbers(&mut self) -> Result<(), NumbersTaken> {
         self.ids.confirm()
+    }
+
+    /// Эту копию никто не выпустит: её номера выдаёт та правка, вместе с которой она сделана. Оставь их здесь — и всё, что
+    /// потом посчитают от неё, просило бы те же номера второй раз.
+    pub(crate) fn leave_numbers(&mut self) {
+        self.ids.leave_draft();
     }
 
     /// Документ открывают как проект: его номера выданы вместе с ним.

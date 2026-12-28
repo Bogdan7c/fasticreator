@@ -150,6 +150,8 @@ pub struct TrackView {
     pub visible: bool,
     pub locked: bool,
     pub muted: bool,
+    /// Молчат ли её клипы: дорожка выключена или слушают соло других. Соло там, где звучать нечему, никого не глушит.
+    pub is_silenced: bool,
     pub mix: MixView,
     pub clips: usize,
     #[serde(skip_serializing_if = "StackView::is_empty")]
@@ -167,6 +169,7 @@ pub struct MixView {
 }
 
 impl TrackView {
+    /// `project` стоит на том монтаже, в котором лежит дорожка.
     pub(crate) fn of(project: &Project, track: &Track) -> Self {
         let mix = track.mix();
         Self {
@@ -177,6 +180,7 @@ impl TrackView {
             visible: track.visible(),
             locked: track.locked(),
             muted: track.muted(),
+            is_silenced: track.is_silenced_among(project.tracks()),
             mix: MixView {
                 volume: Decibels::write(&mix.volume),
                 balance: Balance::write(&mix.balance),

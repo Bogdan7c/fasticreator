@@ -153,6 +153,9 @@ pub(super) fn why_not_written(error: &WriteError) -> String {
     match error {
         WriteError::Write { kind, .. } => kind.to_string(),
         WriteError::NotSerializable { message } => message.clone(),
+        WriteError::TooManyVariants { found, most } => {
+            format!("{found} variants, a file holds up to {most}")
+        }
     }
 }
 

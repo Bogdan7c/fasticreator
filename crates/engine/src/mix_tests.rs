@@ -82,6 +82,45 @@ fn solo_silences_other_clips_but_not_their_layers() {
     assert_eq!(heard(&montage.build()), Vec::<u64>::new());
 }
 
+/// Соло осталось на дорожке, с которой сняли клип: её держит громкость. Слушать на ней нечего, и остальные звучат. Вернётся клип —
+/// отметка подействует снова.
+#[test]
+fn solo_without_a_sound_of_its_own_silences_nobody() {
+    let (mut montage, [upper, lower]) = two_tracks();
+    set(&mut montage, lower, TrackState::Solo(true));
+    set(
+        &mut montage,
+        lower,
+        TrackState::Volume(Volume::from_db(-6.0)),
+    );
+    let gain = |montage: &Montage, track: TrackId| {
+        let timeline = montage.build();
+        let mut tracks = timeline.audio_tracks.iter();
+        let track = tracks.find(|known| known.id == track.value());
+        track.map(|track| track.gain)
+    };
+    assert_eq!(gain(&montage, upper), Some(0.0));
+    let clip = montage.project.track(lower).unwrap().clips()[0].id();
+    let enable = |montage: &mut Montage, enabled| {
+        let project = &mut montage.project;
+        project
+            .set_clips_enabled(&[clip], enabled, LinkPolicy::IgnoreLinks)
+            .unwrap();
+    };
+    // Выключенный клип не звучит и сам, поэтому слушать на дорожке тоже нечего.
+    enable(&mut montage, false);
+    assert_eq!(gain(&montage, upper), Some(1.0));
+    enable(&mut montage, true);
+    assert_eq!(gain(&montage, upper), Some(0.0));
+    montage.project.delete_clip(clip).unwrap();
+    let kept = montage.project.track(lower).unwrap();
+    assert!(kept.mix().solo && kept.clips().is_empty());
+    assert_eq!(gain(&montage, upper), Some(1.0));
+    montage.audio = lower;
+    montage.add(MediaKind::Audio, range(1.0, 3.0), 0.0);
+    assert_eq!(gain(&montage, upper), Some(0.0));
+}
+
 /// Ползунок снаружи не трогает составной клип: иначе движок на каждый шаг начинал бы его заново.
 #[test]
 fn an_unchanged_compound_is_handed_over_as_the_same_montage() {

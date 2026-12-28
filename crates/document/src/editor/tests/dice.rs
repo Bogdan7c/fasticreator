@@ -93,11 +93,11 @@ impl Dice {
     }
 
     /// Момент на сетке в четверть секунды: клипы чаще встают встык и чаще сталкиваются.
-    fn moment(&mut self, longest: f64) -> Time {
+    pub(crate) fn moment(&mut self, longest: f64) -> Time {
         seconds((self.between(0.0, longest) * 4.0).round() / 4.0)
     }
 
-    fn pick<T: Clone>(&mut self, items: &[T]) -> Option<T> {
+    pub(crate) fn pick<T: Clone>(&mut self, items: &[T]) -> Option<T> {
         (!items.is_empty()).then(|| items[self.roll(items.len())].clone())
     }
 

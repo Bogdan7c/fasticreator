@@ -8,7 +8,8 @@ use crate::{
     model::{project::Project, time::Time},
     project_file::{
         AtomicProjectWriter, LoadError, MOST_VARIANTS, ProjectRecord, SavedVariant, Variants,
-        decode, encode, load_document, raise_counter, save_document, schema::FORMAT_VERSION,
+        WriteError, decode, encode, load_document, raise_counter, save_document,
+        schema::FORMAT_VERSION,
     },
     test_support::TempDir,
 };
@@ -185,18 +186,31 @@ fn too_many_variants_are_refused_with_the_number() {
             // Длинная цепочка: каждая выросла из прошлой.
             variant(id, id - 1, [&project, &project])
         });
-        let variants = Variants {
+        Variants {
             shown: 1,
             next: count + 2,
             list: list.collect(),
-        };
-        reopened(&project, &variants)
+        }
     };
-    let most = MOST_VARIANTS as u64;
-    let (_, read) = many(most).unwrap();
+    let whole = many(MOST_VARIANTS as u64);
+    let (_, read) = reopened(&project, &whole).unwrap();
     assert_eq!(read.list.len(), MOST_VARIANTS);
-    let refused = many(most + 1).unwrap_err();
     let (found, most) = (MOST_VARIANTS + 1, MOST_VARIANTS);
+    let record = |variants| encode(ProjectRecord::from(&project).with_variants(variants));
+    // Записать больше нельзя: такой файл сама же программа не открыла бы.
+    let odd = many(found as u64);
+    let refused = record(&odd).unwrap_err();
+    assert_eq!(refused, WriteError::TooManyVariants { found, most });
+    // А чужой файл бывает и таким.
+    let mut file: Value = serde_json::from_slice(&record(&whole).unwrap()).unwrap();
+    let list = file["variants"]["list"].as_array_mut().unwrap();
+    let mut one_more = list[0].clone();
+    one_more["id"] = json!(found + 1);
+    list.push(one_more);
+    let folder = TempDir::new("many");
+    let path = folder.path().join("many.fcreator");
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    let refused = load_document(&path).unwrap_err();
     assert_eq!(refused, LoadError::TooManyVariants { found, most });
 }
 

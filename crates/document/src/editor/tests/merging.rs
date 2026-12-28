@@ -103,7 +103,15 @@ pub(crate) fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
         let effects = effects.flat_map(|track| track.effects().instances());
         let objects = effects.map(|one| DocumentObject::Effect(one.id()));
         let objects = objects.chain([DocumentObject::Track(track)]);
-        units.extend(objects.map(|object| Unit::of_whole(object, Place::MAIN)));
+        let montages = merged.sequences();
+        let mut montages = montages.filter(|(_, montage)| {
+            let mut tracks = montage.tracks().iter();
+            tracks.any(|own| own.id() == track)
+        });
+        let place = montages
+            .next()
+            .map_or(Place::MAIN, |(sequence, _)| Place::of(sequence));
+        units.extend(objects.map(|object| Unit::of_whole(object, place)));
     }
     for (sequence, montage) in merged.sequences() {
         let pivot = |document: &Project, id| {

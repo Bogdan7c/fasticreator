@@ -22,7 +22,7 @@ use std::{collections::HashMap, sync::Arc};
 /// Клип ушёл в другой монтаж под прежним номером.
 pub(super) const MONTAGE: Property = Property::Field("montage");
 /// Содержимое клипа стало другим целиком.
-const CONTENT: Property = Property::Field("content");
+pub(super) const CONTENT: Property = Property::Field("content");
 
 impl Project {
     /// Этот документ, в который перенесли выбранное из `now`. Показанное и выведенное ещё не пересчитано.

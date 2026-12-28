@@ -345,3 +345,50 @@ fn hidden_content_leaves_no_words_of_the_person() {
     assert_eq!(media[0]["name"], json!({ "$hidden": "read_content" }));
     assert_eq!(media[0]["duration"], "60s");
 }
+
+/// Кто из звуковых дорожек молчит, клиент читает готовым, и правило то же, что в предпросмотре: соло на дорожке, с которой сняли
+/// все клипы, никого не глушит, хотя сама отметка на месте.
+#[test]
+fn a_solo_with_nothing_to_play_silences_nobody() {
+    let demo = Demo::new();
+    let sounding = |project: &Project| -> Vec<Value> {
+        let tracks = read(project, "track.list", &json!({}));
+        let tracks = tracks.as_array().unwrap().iter();
+        let audio = tracks.filter(|track| track["kind"] == "audio" && track["muted"] == false);
+        audio.cloned().collect()
+    };
+    let tracks = sounding(&demo.project);
+    assert!(tracks.len() > 1, "{tracks:?}");
+    assert!(tracks.iter().all(|track| track["is_silenced"] == false));
+    let own = tracks[0]["track"].clone();
+    let commands = [
+        command("track.set_solo", json!({ "track": own, "solo": true })),
+        command("track.set_volume", json!({ "track": own, "volume": -6.0 })),
+    ];
+    let soloed = run(&demo.project, &commands).unwrap();
+    let others_are_silenced = |project: &Project| -> Vec<bool> {
+        let others = sounding(project).into_iter();
+        let others = others.filter(|track| track["track"] != own);
+        others.map(|track| track["is_silenced"] == true).collect()
+    };
+    let soloed = &soloed.document;
+    assert!(others_are_silenced(soloed).iter().all(|is| *is));
+    let clips = read(soloed, "clip.list", &json!({ "track": own }));
+    let clips = clips
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|clip| clip["clip"].clone());
+    let clips: Vec<Value> = clips.collect();
+    let emptied = run(soloed, &[command("clip.delete", json!({ "clips": clips }))]).unwrap();
+    let emptied = &emptied.document;
+    let kept = sounding(emptied)
+        .into_iter()
+        .find(|track| track["track"] == own);
+    let kept = kept.expect("дорожку держит громкость");
+    assert_eq!(
+        (&kept["clips"], &kept["mix"]["solo"]),
+        (&json!(0), &json!(true))
+    );
+    assert!(others_are_silenced(emptied).iter().all(|is| !*is));
+}

@@ -28,8 +28,13 @@ pub struct Difference {
 impl Sides<'_> {
     /// Все перемены: сперва споры, потом чужое, своё и одинаковое.
     pub fn differences(self, knowledge: &Knowledge) -> Vec<Difference> {
-        let agreed = self.agreed_base(knowledge);
-        let agreed = agreed.as_ref().unwrap_or(self.base);
+        let even = self.even_base();
+        let start = Sides {
+            base: even.as_ref().unwrap_or(self.base),
+            ..self
+        };
+        let agreed = start.agreed_base(knowledge);
+        let agreed = agreed.as_ref().unwrap_or(start.base);
         let apart = Sides {
             base: agreed,
             ..self
@@ -48,7 +53,7 @@ impl Sides<'_> {
         let written = [
             (Whose::Theirs, self.theirs, agreed),
             (Whose::Ours, self.ours, agreed),
-            (Whose::Both, agreed, self.base),
+            (Whose::Both, agreed, start.base),
         ];
         for (whose, now, was) in written {
             let units = now.units_since(was).into_iter();

@@ -138,16 +138,11 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         next_number,
         variants,
     } = record.into();
-    // Нечисловое значение в свойствах клипа — единственная причина отказа здесь.
-    let broken = |error: serde_json::Error| WriteError::NotSerializable {
-        // Пояснение разборщика JSON.
-        message: error.to_string(),
-    };
     let project = project_file(document, next_number);
     // Счёт номеров у веток общий с главной, поэтому и записан он у них одинаково: отличием он не станет.
     let of_variant = |document: &Project| project_file(document, next_number);
     let variants = variants.map(|variants| variants_file(&project, variants, of_variant));
-    let variants = variants.transpose().map_err(broken)?.flatten();
+    let variants = variants.transpose()?.flatten();
     // Собираем конверт: шапка с версией плюс описание документа.
     let envelope = FileEnvelope {
         // Имя формата отличает наш файл от чужого.
@@ -164,7 +159,7 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         variants,
     };
     // Печатаем читаемый JSON: файл проекта должен открываться глазами и сравниваться построчно.
-    serde_json::to_vec_pretty(&envelope).map_err(broken)
+    serde_json::to_vec_pretty(&envelope).map_err(WriteError::not_serializable)
 }
 
 // Описываем документ целиком.

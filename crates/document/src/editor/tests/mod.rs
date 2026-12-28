@@ -24,6 +24,7 @@ use crate::model::time::{Time, TimeRange};
 // Подмодуль тестов истории правок и жестов: шаг 04.
 mod accepting;
 mod batch_memory;
+mod by_parts;
 pub(crate) mod choosing;
 mod circles;
 mod compounds;

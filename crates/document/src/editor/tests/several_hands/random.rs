@@ -27,10 +27,10 @@ fn random_hands_never_break_the_document() {
 }
 
 /// Прогон, в котором отмена, сведённая с чужой правкой, завела новую половину графики и не заняла её номеров: с этого мига не
-/// выходила ни одна правка. Остальные — те, где отмены разошлись на одной середине.
+/// выходила ни одна правка. Остальные — те, где отмены разошлись на одной середине: в последнем она у графики под ключами.
 #[test]
 fn an_undo_that_makes_something_new_keeps_its_numbers() {
-    play_together([11_318, 161_511, 563_827]);
+    play_together([11_318, 161_511, 563_827, 40_252_150]);
 }
 
 /// Сколько прогонов разошлось чисто, сколько в них споров отмен и правок от прежней версии.
@@ -159,7 +159,9 @@ fn play_together(runs: impl IntoIterator<Item = u64>) -> [usize; 3] {
                 });
                 is_held && claim.unit.part == Part::Knob("", knobs::POSITION.id())
             };
-            let left: Vec<_> = left.iter().filter(|claim| !is_recentered(claim)).collect();
+            // Опора сама ничего не меняет: её называют только вместе с переменой, которая на ней стоит.
+            let left = left.iter().filter(|claim| claim.hold.is_write());
+            let left: Vec<_> = left.filter(|claim| !is_recentered(claim)).collect();
             assert!(left.is_empty(), "прогон {run}: не вернулось {left:?}");
         }
     }

@@ -58,9 +58,10 @@ pub enum NotAccepted {
     Refused(CommandError),
 }
 
-/// Дорожка ушла в работе вместе с последним клипом, а документ её оставил: тем временем её настроили. Взять уход не вышло, и
-/// об этом говорят.
-fn with_kept_tracks(chosen: Chosen, document: &Project) -> Chosen {
+/// С последним клипом из начала ушла и его дорожка, а документ её оставил: тем временем её настроили. Ушла она и в самой работе —
+/// взять это не вышло, и об этом говорят. А если и там её держат настройки, её никто не убирал: начало её помнит, и настройки
+/// ждут решения дальше.
+fn remembering(mut chosen: Chosen, base: &Project, [document, head]: [&Project; 2]) -> Chosen {
     let is_kept = |unit: &Unit| match unit.object {
         DocumentObject::Track(track) => {
             chosen.document.track_anywhere(track).is_none()
@@ -69,13 +70,16 @@ fn with_kept_tracks(chosen: Chosen, document: &Project) -> Chosen {
         _ => false,
     };
     let kept: Vec<Unit> = chosen.taken.iter().copied().filter(is_kept).collect();
-    if kept.is_empty() {
-        return chosen;
-    }
-    let mut chosen = chosen;
+    chosen.document.recall_tracks(base, [document, head]);
+    // Созданное пересчётом выходит вместе с правкой, и номера ему выдаёт она.
+    chosen.document.leave_numbers();
     chosen.taken.retain(|unit| !kept.contains(unit));
     chosen.pulled.retain(|own| !kept.contains(&own.unit));
-    let left = kept.into_iter().map(|unit| Pulled { unit, with: None });
+    let left = kept.into_iter().filter(|unit| match unit.object {
+        DocumentObject::Track(track) => head.track_anywhere(track).is_none(),
+        _ => true,
+    });
+    let left = left.map(|unit| Pulled { unit, with: None });
     chosen.left.extend(left);
     chosen.left.sort_unstable();
     chosen
@@ -91,8 +95,13 @@ impl Standpoint {
             ours: &self.current,
             theirs: &work.head,
         };
+        let even = sides.even_base();
+        let sides = Sides {
+            base: even.as_ref().unwrap_or(&work.base),
+            ..sides
+        };
         let base = sides.agreed_base(knowledge);
-        let base = base.unwrap_or_else(|| work.base.clone());
+        let base = base.unwrap_or_else(|| sides.base.clone());
         let chosen = base.choose(&work.head, &work.choice, knowledge);
         let chosen = chosen.map_err(NotAccepted::Cannot)?;
         let sides = Sides {
@@ -120,7 +129,7 @@ impl Standpoint {
             }))
         })?;
         ensure_sound(&document, &self.current).map_err(NotAccepted::Refused)?;
-        let chosen = with_kept_tracks(chosen, &document);
+        let chosen = remembering(chosen, &base, [&document, &work.head]);
         let prepared = Prepared::joined(document, DocumentChange::WorkAccepted);
         Ok(Acceptance {
             ready: self.joined(prepared, Place::MAIN),

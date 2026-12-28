@@ -4,7 +4,7 @@
 //! главной, а её нынешнее состояние — от начала. Поэтому проект без веток не меняется ни на байт, а ветка весит столько, сколько
 //! в ней сделано.
 use super::{
-    error::LoadError,
+    error::{LoadError, WriteError},
     patch::{ChangeFile, change, changes_between},
     schema::ProjectFile,
 };
@@ -16,9 +16,9 @@ use std::collections::{HashMap, HashSet};
 /// Номер главной ветки. Не настройка: по нему её узнают в каждом файле.
 pub const MAIN_VARIANT: u64 = 1;
 
-/// Больше веток из файла не читают. Не настройка: каждая ветка — ещё два документа в памяти, и файл с миллионом веток повесил
-/// бы программу раньше, чем человек понял бы почему. Предел вчетверо выше того, который можно поставить в настройках, поэтому
-/// файл, записанный программой, в него укладывается всегда.
+/// Больше веток в файле не бывает: столько из него читают, столько в него и пишут. Не настройка: каждая ветка — ещё два
+/// документа в памяти, и файл с миллионом веток повесил бы программу раньше, чем человек понял бы почему. Предел один и у того,
+/// кто ветки заводит, поэтому записанное открывается всегда, что бы ни стояло в настройках.
 pub const MOST_VARIANTS: usize = 4_000;
 
 /// Дальше этого номера веток не выдают. Не настройка: у программ, чьи числа — дроби двойной точности, большие целые
@@ -93,16 +93,24 @@ pub(super) fn variants_file(
     main: &ProjectFile,
     variants: &Variants,
     record: impl Fn(&Project) -> ProjectFile,
-) -> serde_json::Result<Option<VariantsFile>> {
+) -> Result<Option<VariantsFile>, WriteError> {
     if *variants == Variants::default() {
         return Ok(None);
     }
+    if variants.list.len() > MOST_VARIANTS {
+        return Err(WriteError::TooManyVariants {
+            found: variants.list.len(),
+            most: MOST_VARIANTS,
+        });
+    }
+    let value =
+        |record: &ProjectFile| serde_json::to_value(record).map_err(WriteError::not_serializable);
     let mut list = Vec::with_capacity(variants.list.len());
     if !variants.list.is_empty() {
-        let main = serde_json::to_value(main)?;
+        let main = value(main)?;
         for variant in &variants.list {
-            let base = serde_json::to_value(record(&variant.base))?;
-            let now = serde_json::to_value(record(&variant.document))?;
+            let base = value(&record(&variant.base))?;
+            let now = value(&record(&variant.document))?;
             list.push(VariantFile {
                 id: variant.id,
                 name: variant.name.clone(),

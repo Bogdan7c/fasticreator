@@ -116,6 +116,9 @@ pub(crate) fn write_error_text(
     match error {
         // Документ не удалось превратить в текст файла.
         WriteError::NotSerializable { .. } => "the document cannot be written".to_string(),
+        WriteError::TooManyVariants { found, most } => {
+            format!("the project has {found} variants, and a file holds up to {most}")
+        }
         // Запись не удалась: называем вид отказа ввода-вывода.
         WriteError::Write { kind, .. } => read_error_text(*kind).to_string(),
     }

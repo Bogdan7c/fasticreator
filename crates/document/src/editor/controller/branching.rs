@@ -74,6 +74,13 @@ impl Sprout {
         tidied(document, origin)
     }
 
+    /// То же для начала ветки, но дорожек с него не убирают: пустая в нём помнит, какой была дорожка, которая осталась у обеих
+    /// сторон. Без неё снятое в ветке соло выглядело бы включённым рукой.
+    #[must_use]
+    pub fn tidied_base(document: Project) -> Project {
+        tidied(document, DocumentOrigin::New)
+    }
+
     pub const fn document(&self) -> &Project {
         &self.document
     }

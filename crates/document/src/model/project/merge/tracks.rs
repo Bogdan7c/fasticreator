@@ -12,9 +12,8 @@ impl Sides<'_> {
     /// Начало и обе стороны, в которых пустые дорожки, ушедшие сами, снова на месте. Убирать их никто не просил: это следствие,
     /// и спорить с ним незачем.
     ///
-    /// Возвращают дорожку той стороне, у которой она ушла вместе с последним клипом, если другая её тем временем настроила. И
-    /// началу, если она есть у обеих: дважды один номер не выдают, значит, потеряло её оно — когда приняли половину работы,
-    /// опустошившую дорожку, а у принявшего она осталась ради своих настроек.
+    /// Возвращают дорожку той стороне, у которой она ушла вместе с последним клипом, если другая её тем временем настроила. А в
+    /// начале лишнего ровно столько, сколько его есть у обеих ([`Sides::even_base`]).
     ///
     /// `None` — таких дорожек нет, и это почти всегда.
     pub(super) fn with_even_tracks(self) -> Option<[Project; 3]> {
@@ -25,8 +24,7 @@ impl Sides<'_> {
             }
             side
         };
-        let lost = self.tracks_lost_by_base();
-        let base = (!lost.is_empty()).then(|| returned(self.base, lost, self.theirs));
+        let base = self.even_base();
         let sides = Sides {
             base: base.as_ref().unwrap_or(self.base),
             ..self
@@ -42,26 +40,6 @@ impl Sides<'_> {
         Some([base, ours, theirs])
     }
 
-    /// Дорожки обеих сторон, которых нет в начале, — пустыми и ненастроенными, какими оно их и отпустило.
-    fn tracks_lost_by_base(self) -> Vec<(SequenceId, Track)> {
-        let montages = self.theirs.sequences().filter(|(sequence, montage)| {
-            let (was, own) = (self.base.montage(*sequence), self.ours.montage(*sequence));
-            was.zip(own)
-                .is_some_and(|(was, own)| !own.is_same(&was) && !montage.is_same(&was))
-        });
-        let tracks = montages.flat_map(|(sequence, montage)| {
-            let shared = montage.tracks().iter().filter(move |track| {
-                !has_track(self.base, sequence, track.id())
-                    && has_track(self.ours, sequence, track.id())
-            });
-            shared.map(move |track| {
-                let empty = Track::new(track.id(), track.kind(), track.name());
-                (sequence, empty)
-            })
-        });
-        tracks.collect()
-    }
-
     /// Дорожки, которые `side` опустошила и отпустила, а `other` настроила.
     fn tracks_to_return(self, side: &Project, other: &Project) -> Vec<(SequenceId, Track)> {
         let montages = self.base.sequences().filter(|(sequence, montage)| {
@@ -73,7 +51,7 @@ impl Sides<'_> {
             let gone = tracks.filter(move |was| {
                 let went_empty = !was.is_set_up() && !was.clips().is_empty();
                 went_empty
-                    && !has_track(side, sequence, was.id())
+                    && !side.has_track(sequence, was.id())
                     && track_in(other, sequence, was.id()).is_some_and(Track::is_set_up)
             });
             gone.map(move |was| (sequence, was.clone()))
@@ -87,13 +65,21 @@ fn track_in(project: &Project, sequence: SequenceId, track: TrackId) -> Option<&
     montage.tracks().iter().find(|known| known.id() == track)
 }
 
-fn has_track(project: &Project, sequence: SequenceId, track: TrackId) -> bool {
-    track_in(project, sequence, track).is_some()
-}
-
 impl Project {
+    pub(super) fn has_track(&self, sequence: SequenceId, track: TrackId) -> bool {
+        track_in(self, sequence, track).is_some()
+    }
+
+    /// Убирает дорожку `track`, которая здесь лишняя.
+    pub(super) fn drop_track(&mut self, sequence: SequenceId, track: TrackId) {
+        let dropped = self.in_sequence(sequence, |project| {
+            project.remove_tracks(|own| own.id() == track)
+        });
+        debug_assert!(dropped.is_ok(), "монтаж только что нашли");
+    }
+
     /// Возвращает на место опустевшую дорожку `track`: под того же соседа, что и в `rows`.
-    fn return_track(&mut self, sequence: SequenceId, mut track: Track, rows: &Project) {
+    pub(super) fn return_track(&mut self, sequence: SequenceId, mut track: Track, rows: &Project) {
         let rows = rows.montage(sequence);
         let rows = rows.map(|montage| montage.tracks()).unwrap_or_default();
         let above = rows.iter().take_while(|known| known.id() != track.id());

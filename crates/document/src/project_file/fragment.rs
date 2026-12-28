@@ -64,9 +64,7 @@ pub fn encode_fragment(fragment: &ClipClipboard) -> Result<Vec<u8>, WriteError> 
         luts: lut_files_of(fragment.effect_kinds()),
         effects: copy_files_of(fragment.effect_kinds()),
     };
-    serde_json::to_vec(&file).map_err(|error| WriteError::NotSerializable {
-        message: error.to_string(),
-    })
+    serde_json::to_vec(&file).map_err(WriteError::not_serializable)
 }
 
 pub fn decode_fragment(bytes: &[u8]) -> Result<ClipClipboard, LoadError> {

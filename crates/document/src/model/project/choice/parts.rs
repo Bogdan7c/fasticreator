@@ -3,10 +3,13 @@
 //! Перемену каждого свойства сверяют отдельно, но берут не по одному: половина новой связки ключей или край клипа без ключей,
 //! отсчитанных от него, документа не составят. Такие перемены здесь стянуты в одну группу. Между группами остаются
 //! направленные связи: новый эффект на новом клипе требует клипа, а клип без своего соседа обойдётся.
-use super::{super::Project, taking::MONTAGE};
+use super::{
+    super::Project,
+    taking::{CONTENT, MONTAGE},
+};
 use crate::model::{
     difference::{DocumentObject, ObjectChange, Property},
-    dispute::{CLIP_PLACE, CLOCK, LENGTH, Part, Unit, Written},
+    dispute::{CLIP_PLACE, CLOCK, COPIES, LENGTH, Part, Unit, Written},
     ids::{ClipId, CompoundId},
     project::{Clip, SequenceId, place::Place},
     text::PARTS,
@@ -29,6 +32,13 @@ pub(super) struct Item {
 }
 
 impl Item {
+    /// Перемены, превратившие `base` в `head`, без связей между ними.
+    pub(super) fn list(base: &Project, head: &Project) -> Vec<Self> {
+        let written = head.written_since(base).into_iter();
+        let list = written.flat_map(Written::one_by_one).map(Self::of);
+        list.collect()
+    }
+
     fn of(written: Written) -> Self {
         let what = match &written.change {
             ObjectChange::Created => What::Created,
@@ -128,6 +138,17 @@ impl Item {
         }
     }
 
+    /// Объекты, которые от этой перемены стали другими внутри: сам он и всё, что заводят вместе с содержимым.
+    pub(super) fn filled(&self) -> impl Iterator<Item = DocumentObject> {
+        let holders = self.holders.iter().copied();
+        let holders = holders.filter(|holder| is_made_full(*holder));
+        let inside = match self.place.sequence {
+            SequenceId::Root => None,
+            SequenceId::Compound(graphic) => Some(DocumentObject::Compound(graphic)),
+        };
+        std::iter::once(self.object).chain(holders).chain(inside)
+    }
+
     pub(super) fn is_inside(&self, object: DocumentObject) -> bool {
         self.object == object || self.holders.contains(&object)
     }
@@ -165,11 +186,7 @@ struct Ties<'a> {
 impl Items {
     /// Перемены, превратившие `base` в `head`.
     pub(super) fn between(base: &Project, head: &Project) -> Self {
-        let written = head.written_since(base).into_iter();
-        let list: Vec<Item> = written
-            .flat_map(Written::one_by_one)
-            .map(Item::of)
-            .collect();
+        let list = Item::list(base, head);
         let mut by_object: HashMap<DocumentObject, Vec<Index>> = HashMap::new();
         let mut by_unit: HashMap<Unit, Vec<Index>> = HashMap::new();
         for (index, item) in list.iter().enumerate() {
@@ -304,6 +321,7 @@ impl Ties<'_> {
         for index in 0..self.list.len() {
             self.tie_to_holders(index);
             self.tie_to_whole(index);
+            self.tie_to_carrier(index);
             self.tie_to_leaned(index);
             self.tie_to_place_group(index);
         }
@@ -363,6 +381,24 @@ impl Ties<'_> {
             .unwrap_or_default();
         for other in own {
             if item.is_whole_thing() || list[other].place == item.place {
+                self.join(index, other);
+            }
+        }
+    }
+
+    /// Копии и другое содержимое клипа приходят целиком ([`super::taking`]), вместе со всем, что в них завели. Порознь их не
+    /// назвать: зону принесли бы копии, а перемена числилась бы невзятой.
+    fn tie_to_carrier(&mut self, index: Index) {
+        let list = self.list;
+        let item = &list[index];
+        let (clip, carrier) = match item.object {
+            DocumentObject::Zone { clip, .. } => (clip, Property::Field(COPIES)),
+            DocumentObject::Force { clip, .. } => (clip, CONTENT),
+            _ => return,
+        };
+        let own = self.by_object.get(&DocumentObject::Clip(clip)).cloned();
+        for other in own.unwrap_or_default() {
+            if list[other].place == item.place && list[other].what == What::Changed(carrier) {
                 self.join(index, other);
             }
         }

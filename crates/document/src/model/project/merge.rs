@@ -8,6 +8,7 @@
 //! Чью правку назвали первой, для итога не важно.
 mod montage;
 mod registers;
+mod start;
 mod tracks;
 
 use super::{Place, Project, Rule};
