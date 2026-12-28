@@ -47,6 +47,7 @@ mod identity;
 mod kept_view;
 mod mid_gesture;
 mod numbers;
+mod recent;
 mod while_typing;
 
 // Подставной выбор файла: тест заранее решает, какой путь вернёт диалог.

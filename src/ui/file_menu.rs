@@ -9,7 +9,9 @@
 //! перечень пунктов и выбор пользователя.
 
 // Импортируем всплывающую панель egui: она открывается по нажатию кнопки и закрывается сама.
+use egui::containers::menu::SubMenu;
 use egui::{Popup, PopupCloseBehavior, Ui};
+use std::path::PathBuf;
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -23,12 +25,16 @@ use crate::widgets::menu::{menu_hint_row, menu_separator, menu_switch_row};
 use crate::widgets::icons::IconKind;
 
 // Пункт меню, который выбрал пользователь.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileMenuChoice {
     // Создать новый проект.
     New,
     // Открыть проект из файла.
     Open,
+    /// Открыть проект из списка недавних.
+    OpenRecent(PathBuf),
+    /// Забыть список недавних.
+    ClearRecent,
     // Сохранить проект по известному пути.
     Save,
     // Сохранить проект под выбранным именем.
@@ -53,6 +59,8 @@ pub fn show(
     config: &AppConfig,
     // Включено ли автоматическое сохранение: переключатель показывает текущее состояние.
     autosave: bool,
+    // Недавние проекты, самый новый первым.
+    recent: &[PathBuf],
 ) -> Option<FileMenuChoice> {
     // Кнопка меню в шапке: тот же стиль, что у остальных подписей шапки.
     let response = labelled_button(
@@ -97,6 +105,9 @@ pub fn show(
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::Open);
         }
+        if let Some(picked) = recent_rows(ui, config, recent) {
+            choice = Some(picked);
+        }
         // Сохранение проекта по известному пути.
         if menu_hint_row(ui, "Save", &keys(EditorActionRequest::SaveProject), config).clicked() {
             // Запоминаем выбранный пункт.
@@ -134,12 +145,43 @@ pub fn show(
         {
             choice = Some(FileMenuChoice::OpenSettings);
         }
-        if choice.is_some_and(|choice| choice != FileMenuChoice::ToggleAutosave) {
+        if choice
+            .as_ref()
+            .is_some_and(|choice| *choice != FileMenuChoice::ToggleAutosave)
+        {
             ui.close();
         }
     });
     // Отдаём выбор наружу.
     choice
+}
+
+/// Подменю `Open recent`. Пропавшие файлы не показываются; когда показать нечего, строки нет.
+/// Диск спрашивают только пока открыто само меню File.
+fn recent_rows(ui: &mut Ui, config: &AppConfig, recent: &[PathBuf]) -> Option<FileMenuChoice> {
+    let present: Vec<&PathBuf> = recent.iter().filter(|path| path.is_file()).collect();
+    if present.is_empty() {
+        return None;
+    }
+    let row = menu_hint_row(ui, "Open recent", "\u{203a}", config);
+    let shown = SubMenu::new().show(ui, &row, |list| {
+        list.set_min_width(crate::widgets::menu::MENU_WIDTH);
+        let mut choice = None;
+        for path in present {
+            let name = path.file_stem().unwrap_or(path.as_os_str());
+            let row = menu_hint_row(list, &name.to_string_lossy(), "", config);
+            // Одинаковые имена различают по папке.
+            if row.on_hover_text(path.display().to_string()).clicked() {
+                choice = Some(FileMenuChoice::OpenRecent(path.clone()));
+            }
+        }
+        menu_separator(list, config);
+        if menu_hint_row(list, "Clear list", "", config).clicked() {
+            choice = Some(FileMenuChoice::ClearRecent);
+        }
+        choice
+    });
+    shown.and_then(|shown| shown.inner)
 }
 
 // Тесты меню: меню рисуется и не выбирает пункт без нажатия.
@@ -164,7 +206,7 @@ mod tests {
             // Меню рисуется внутри обычного горизонтального ряда.
             ui.horizontal(|row| {
                 // Запоминаем выбор: без нажатия его не должно быть.
-                choices.push(show(row, &AppConfig::default(), false));
+                choices.push(show(row, &AppConfig::default(), false, &[]));
             });
         });
         // Освобождаем то, что собрал кадр: тест не проверяет текстуры.

@@ -12,9 +12,9 @@ use super::{
     black_box::BlackBoxSettings, charts::ChartSettings, history::HistorySettings,
     noise::NoiseSettings, notes::NoteSettings, object_masks::ObjectMaskSettings,
     occupied::OccupiedSettings, originals::OriginalsSettings, proxies::ProxySettings,
-    render_cache::RenderCacheSettings, smooth::SmoothSettings, sound_graphs::SoundGraphSettings,
-    storage::StorageSettings, tables::TableSettings, templates::TemplateSettings,
-    tracking::TrackingSettings,
+    recent::RecentProjects, render_cache::RenderCacheSettings, smooth::SmoothSettings,
+    sound_graphs::SoundGraphSettings, storage::StorageSettings, tables::TableSettings,
+    templates::TemplateSettings, tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -356,6 +356,8 @@ pub struct WorkspaceSettings {
     /// Что делать с клипом, который ведут на занятое место.
     #[serde(default)]
     pub occupied: OccupiedSettings,
+    #[serde(default, skip_serializing_if = "RecentProjects::is_usual")]
+    pub recent: RecentProjects,
     /// Лёгкие копии тяжёлых файлов.
     #[serde(default)]
     pub proxies: ProxySettings,
@@ -512,6 +514,7 @@ impl WorkspaceSettings {
             clients: ClientSettings::default(),
             door: DoorSettings::default(),
             occupied: OccupiedSettings::default(),
+            recent: RecentProjects::default(),
             proxies: ProxySettings::default(),
         }
     }

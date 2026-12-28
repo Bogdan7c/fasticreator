@@ -325,6 +325,22 @@ fn settings_defaults_leave_panel_sizes_to_auto_mode() {
     );
 }
 
+#[test]
+fn recent_projects_survive_a_restart() {
+    let directory = TempDir::new("workspace-recent");
+    let store = WorkspaceStore::at(directory.file(store::FILE_NAME));
+    let mut expected = WorkspaceSettings::default();
+    expected.recent.keep = 3;
+    expected
+        .recent
+        .note(std::path::Path::new("/films/a.fcreator"));
+    store.save(&expected).expect("настройки пишутся");
+    assert_eq!(
+        store.load(&LayoutConfig::default()),
+        LoadOutcome::Loaded(expected)
+    );
+}
+
 // Проверяем круг «запись — чтение»: настройки возвращаются теми же.
 #[test]
 fn settings_survive_a_round_trip() {
