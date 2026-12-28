@@ -8,8 +8,8 @@ use document::{
     model::{
         difference::DocumentObject,
         ids::{
-            ClipId, CompoundId, EffectId, MarkerId, MaskId, MediaId, ObjectId as ObjectNumber,
-            TableId, TrackId, TransitionId,
+            ClipId, CompoundId, EffectId, InstrumentId, MarkerId, MaskId, MediaId, NoteId,
+            ObjectId as ObjectNumber, PatternId, TableId, TrackId, TransitionId,
         },
         knowledge::Knowledge,
         project::{Place, Project, SequenceId},
@@ -109,6 +109,13 @@ impl Demo {
             ("clip:4", "clip:1", ObjectKind::Clip, 1),
             ("motion:1", "clip:5", ObjectKind::Motion, 0),
             ("compound:1", "clip:9", ObjectKind::Compound, 0),
+            ("track:5", "clip:25", ObjectKind::Track, 0),
+            ("instrument:1", "clip:25", ObjectKind::Instrument, 0),
+            ("instrument:2", "clip:27", ObjectKind::Instrument, 0),
+            ("pattern:1", "clip:25", ObjectKind::Pattern, 0),
+            ("note:1", "clip:25", ObjectKind::Note, 0),
+            ("note:2", "clip:25", ObjectKind::Note, 1),
+            ("note:3", "clip:25", ObjectKind::Note, 2),
         ] {
             roles.insert(role.to_owned(), created(label, kind, which));
         }
@@ -237,8 +244,18 @@ pub fn objects(project: &Project) -> Vec<ObjectId> {
         "table.list",
         "tracked_object.list",
         "format.list",
+        "instrument.list",
+        "pattern.list",
     ] {
         note(&mut found, &read(project, list, &json!({})));
+    }
+    // Ноты перечисляет сам паттерн.
+    let patterns = found
+        .iter()
+        .filter(|name| matches!(name, ObjectId::Pattern(_)));
+    for pattern in patterns.cloned().collect::<Vec<_>>() {
+        let input = json!({ "pattern": pattern });
+        note(&mut found, &read(project, "pattern.notes", &input));
     }
     let mut seen = 0;
     while seen < found.len() {
@@ -297,6 +314,9 @@ pub fn sample(kind: &str) -> DocumentObject {
         "format" => DocumentObject::Format(Id::new("format-1").unwrap()),
         "table" => DocumentObject::Table(TableId::from_value(one)),
         "tracked_object" => DocumentObject::Tracked(ObjectNumber::from_value(one)),
+        "instrument" => DocumentObject::Instrument(InstrumentId::from_value(one)),
+        "pattern" => DocumentObject::Pattern(PatternId::from_value(one)),
+        "note" => DocumentObject::Note(NoteId::from_value(one)),
         other => panic!("вида «{other}» проверка не знает"),
     }
 }

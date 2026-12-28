@@ -458,7 +458,9 @@ impl Project {
                 | ClipContent::Force => true,
                 // Составной клип сам себя не содержит, поэтому спуск кончается.
                 ClipContent::Compound(inner) => self.is_graphic(*inner),
-                ClipContent::Media(_) | ClipContent::Adjustment => false,
+                ClipContent::Media(_) | ClipContent::Adjustment | ClipContent::Instrument(_) => {
+                    false
+                }
             })
     }
 
@@ -635,6 +637,7 @@ impl Clip {
             | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
+            | ClipContent::Instrument(_)
             | ClipContent::Force => None,
         }
     }
@@ -647,6 +650,8 @@ impl Clip {
             | ClipContent::Compound(_)
             | ClipContent::Simulation(_)
             | ClipContent::Matter => true,
+            // Ноты лежат на шкале паттерна, а удары — на самом монтаже: ни сдвинуть под клипом, ни ускорить их нельзя.
+            ClipContent::Instrument(ref performance) => performance.hits().is_none(),
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
@@ -664,13 +669,14 @@ impl Project {
             ClipContent::Media(media) => self.media_source(*media).map(|source| source.duration()),
             ClipContent::Compound(compound) if self.is_graphic(*compound) => None,
             ClipContent::Compound(compound) => self.compound(*compound).map(Compound::length),
-            // Снег идёт, пока на него смотрят.
+            // Снег идёт, пока на него смотрят. Клип с инструментом тянут и за последнюю ноту: там тихо.
             ClipContent::Simulation(_)
             | ClipContent::Matter
             | ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
+            | ClipContent::Instrument(_)
             | ClipContent::Force => None,
         }
     }

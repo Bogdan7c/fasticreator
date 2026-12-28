@@ -85,6 +85,7 @@ pub fn drawn_area(clip: &Clip, at: Time, sights: &ClipSights) -> Option<LaidArea
         | ClipContent::Matter
         | ClipContent::Adjustment
         | ClipContent::Group { .. }
+        | ClipContent::Instrument(_)
         | ClipContent::Force => None,
     }
 }
@@ -218,6 +219,7 @@ impl<'a> Scene<'a> {
             }),
             ClipContent::Force => Some(force_area(clip, at)),
             ClipContent::Matter => Some(source_area(clip, at)),
+            ClipContent::Instrument(_) => None,
             ClipContent::Media(_) | ClipContent::Adjustment => self.document.area_of_file(clip),
         }
     }

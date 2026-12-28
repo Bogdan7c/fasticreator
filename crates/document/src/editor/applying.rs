@@ -599,6 +599,29 @@ fn run_command(
                     TableOutcome::Edited(outcome) => edited(outcome, DocumentChange::TableChanged),
                 })
         }),
+        EditorCommand::PlaceInstrument(spec) => staged(document, |document| {
+            document
+                .place_instrument(*spec)
+                .map(|placed| media_placed(placed.inserted))
+        }),
+        EditorCommand::EditInstrument { instrument, edit } => document
+            .edit_instrument(instrument, edit)
+            .map(|outcome| edited(outcome, DocumentChange::InstrumentChanged))
+            .map_err(CommandError::Clip),
+        EditorCommand::EditPattern { pattern, edit } => staged(document, |document| {
+            document
+                .edit_pattern(pattern, edit)
+                .map(|(outcome, added)| edited(outcome, DocumentChange::PatternChanged { added }))
+        }),
+        EditorCommand::EditPerformance { clip, edit } => staged(document, |document| {
+            document
+                .edit_performance(clip, edit)
+                .map(|outcome| edited(outcome, DocumentChange::PerformanceChanged { clip }))
+        }),
+        EditorCommand::EditMusic(edit) => Ok(edited(
+            document.edit_music(edit),
+            DocumentChange::MusicChanged,
+        )),
         EditorCommand::MoveClipEffect {
             clip,
             effect,

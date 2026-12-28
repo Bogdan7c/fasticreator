@@ -84,6 +84,16 @@ impl Meter {
         is_written.then_some(Self { beats, unit })
     }
 
+    /// Сколько долей в такте.
+    pub const fn beats(self) -> u8 {
+        self.beats
+    }
+
+    /// Какая это доля: 4 — четверть, 8 — восьмая.
+    pub const fn unit(self) -> u8 {
+        self.unit
+    }
+
     /// Мест в одной доле такта.
     const fn beat_length(self) -> i64 {
         BEAT_PLACES * 4 / self.unit as i64
@@ -91,6 +101,11 @@ impl Meter {
 
     const fn bar_length(self) -> i64 {
         self.beat_length() * self.beats as i64
+    }
+
+    /// Длина такта.
+    pub const fn bar(self) -> Beat {
+        Beat(self.bar_length())
     }
 }
 

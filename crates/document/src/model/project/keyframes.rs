@@ -83,6 +83,10 @@ impl Clip {
             KeyframeParameter::Outside(key) => {
                 self.outside()?.keyframes().track(key).map(TrackRef::Knob)
             }
+            KeyframeParameter::Instrument(key) => {
+                let keyframes = self.performance()?.keyframes();
+                keyframes.track(key).map(TrackRef::Knob)
+            }
         }
     }
 
@@ -115,6 +119,9 @@ impl Clip {
             || self
                 .outside()
                 .is_some_and(|outside| outside.keyframes().is_animated())
+            || self
+                .performance()
+                .is_some_and(|performance| performance.keyframes().is_animated())
     }
 
     /// Анимированные ручки, которые сейчас на что-то влияют, в порядке показа.
@@ -168,7 +175,14 @@ impl Clip {
             keys.filter(|key| outside.knob(*key).is_some())
                 .map(KeyframeParameter::Outside)
         });
+        let instrument = self.performance().into_iter().flat_map(|performance| {
+            // Ключи ручки, которой у нынешнего инструмента нет, хранятся, но показывать их негде.
+            let keys = performance.keyframes().iter().map(|(key, _)| key);
+            keys.filter(|key| performance.knob(*key).is_some())
+                .map(KeyframeParameter::Instrument)
+        });
         path.chain(style)
+            .chain(instrument)
             .chain(outside)
             .chain(text)
             .chain(shape)
@@ -232,6 +246,9 @@ impl Clip {
             KeyframeParameter::Outside(key) => {
                 return self.outside()?.value_at(key, self.local_time(at));
             }
+            KeyframeParameter::Instrument(key) => {
+                return self.performance()?.value_at(key, self.local_time(at));
+            }
         };
         Some(KnobValue::Number(number))
     }
@@ -249,6 +266,10 @@ impl Clip {
             KeyframeParameter::Outside(key) => self
                 .outside()
                 .and_then(|outside| outside.knob(key))
+                .is_some_and(changes_smoothly),
+            KeyframeParameter::Instrument(key) => self
+                .performance()
+                .and_then(|performance| performance.knob(key))
                 .is_some_and(changes_smoothly),
             KeyframeParameter::Position
             | KeyframeParameter::Style(_)
@@ -294,6 +315,9 @@ impl Clip {
             KeyframeParameter::Simulation(key) => self.simulation()?.knob_label(key),
             KeyframeParameter::Physics(key) => PhysicsKnob::label(key),
             KeyframeParameter::Outside(key) => Some(self.outside()?.find(key)?.name.clone()),
+            KeyframeParameter::Instrument(key) => {
+                Some(self.performance()?.knob(key)?.name().to_owned())
+            }
         }
     }
 
@@ -311,6 +335,7 @@ impl Clip {
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Physics(_)
+            | KeyframeParameter::Instrument(_)
             | KeyframeParameter::Outside(_) => {
                 return match self.knob_of(parameter).map(Knob::kind) {
                     Some(KnobKind::Number(number)) => number.unit().suffix(),
@@ -437,6 +462,9 @@ impl Clip {
             physics.freeze_at(local);
         }
         self.outside.freeze_at(local);
+        if let Some(performance) = self.performance_mut() {
+            performance.freeze_at(local);
+        }
     }
 
     /// Слова титра остаются на своём звуке, когда начало клипа уходит от него.
@@ -466,6 +494,8 @@ impl Clip {
             change(shape.keyframes_mut());
         } else if let Some(simulation) = self.simulation_mut() {
             change(simulation.keyframes_mut());
+        } else if let Some(performance) = self.performance_mut() {
+            change(performance.keyframes_mut());
         } else if let Some(repaint) = self.repaint_mut() {
             change(repaint.keyframes_mut());
         }
@@ -488,6 +518,9 @@ impl Clip {
         }
         if let Some(simulation) = self.simulation() {
             simulation.keyframes().validate_duration(duration)?;
+        }
+        if let Some(performance) = self.performance() {
+            performance.keyframes().validate_duration(duration)?;
         }
         self.pins.keyframes().validate_duration(duration)?;
         if let Some(copies) = &self.copies {
@@ -539,6 +572,9 @@ impl Clip {
         if let KeyframeParameter::Outside(key) = parameter {
             return self.keyed_outside()?.upsert_key(key, at, value);
         }
+        if let KeyframeParameter::Instrument(key) = parameter {
+            return self.keyed_performance()?.upsert_key(key, at, value);
+        }
         if parameter == KeyframeParameter::Position {
             let place = place_of(value).ok_or(KeyframeError::NotFiniteValue)?;
             return self.set_path_point(at, place, Bend::default());
@@ -554,6 +590,7 @@ impl Clip {
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Physics(_)
+            | KeyframeParameter::Instrument(_)
             | KeyframeParameter::Outside(_) => Err(KeyframeError::ParameterNotAnimated),
             KeyframeParameter::Style(parameter) => {
                 if StyleParameter::PLACE.contains(&parameter) {
@@ -606,6 +643,7 @@ impl Clip {
             KeyframeParameter::Simulation(key) => self.keyed_simulation()?.change_track(key, edit),
             KeyframeParameter::Physics(key) => self.keyed_physics()?.change_track(key, edit),
             KeyframeParameter::Outside(key) => self.keyed_outside()?.change_track(key, edit),
+            KeyframeParameter::Instrument(key) => self.keyed_performance()?.change_track(key, edit),
         }
     }
 
@@ -655,6 +693,12 @@ impl Clip {
             }
             return;
         }
+        if let KeyframeParameter::Instrument(key) = parameter {
+            if let Some(performance) = self.performance_mut() {
+                performance.set_constant(key, value);
+            }
+            return;
+        }
         if let KeyframeParameter::Outside(key) = parameter {
             self.outside.put(key, OutsideValue::Knob(value.clone()));
             return;
@@ -678,6 +722,7 @@ impl Clip {
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Physics(_)
+            | KeyframeParameter::Instrument(_)
             | KeyframeParameter::Outside(_) => {}
             KeyframeParameter::Style(parameter) => parameter.write(&mut self.style, value),
             KeyframeParameter::Mask { mask, parameter } => {
@@ -758,6 +803,7 @@ impl Project {
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Physics(_)
+            | KeyframeParameter::Instrument(_)
             | KeyframeParameter::Outside(_) => None,
         };
         match effect {
@@ -849,11 +895,13 @@ impl Project {
         let clip = self.editable_clip_mut(clip)?;
         let mut changed = clip.clone();
         edit(&mut changed).map_err(ClipOpError::Keyframe)?;
-        if changed == *clip {
-            return Ok(EditOutcome::Unchanged);
+        // Постоянное значение ручки инструмента лежит не в клипе, и по самому клипу такой правки не видно.
+        let is_same_clip = changed == *clip;
+        if !is_same_clip {
+            *clip = changed.clone();
         }
-        *clip = changed;
-        Ok(EditOutcome::Changed)
+        let is_retuned = self.adopt_instrument(&changed);
+        Ok(EditOutcome::of(!is_same_clip || is_retuned))
     }
 }
 

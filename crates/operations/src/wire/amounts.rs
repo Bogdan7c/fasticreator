@@ -96,6 +96,10 @@ amounts! {
     /// Доля от нуля до единицы.
     Share = "share", up to FURTHEST;
     Hertz = "hertz", up to FURTHEST;
+    /// Высота звука: 69 — ля первой октавы.
+    Semitones = "semitones", up to FURTHEST;
+    /// Темп: четвертей в минуту.
+    BeatsPerMinute = "beats_per_minute", up to FURTHEST;
     PercentPerSecond = "percent_per_second", up to FURTHEST;
     DegreesPerSecond = "degrees_per_second", up to FURTHEST;
     /// Число без единицы: сколько раз, во сколько раз, номер.

@@ -57,6 +57,8 @@ impl Clip {
             ClipContent::Shape(_) => Subject::Drawing,
             ClipContent::Simulation(_) | ClipContent::Matter => Subject::Cloud,
             ClipContent::Adjustment => Subject::Layer,
+            // Сюда он не доходит: картинки у него нет.
+            ClipContent::Instrument(_) => return None,
         })
     }
 

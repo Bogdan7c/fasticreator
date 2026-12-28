@@ -8,6 +8,7 @@ use super::{
     look::Look,
     mirror,
     motions::MotionKind,
+    music::Performance,
     pace::read_speed,
     particles::Particles,
     physics::Physics,
@@ -140,6 +141,8 @@ pub enum Content {
         #[schemars(skip_serializing_if = "crate::wire::always_named")]
         is_folded: bool,
     },
+    /// Инструмент проекта играет ноты или отвечает на удары. Новый инструмент ставит `instrument.place`.
+    Instrument(Box<Performance>),
 }
 
 /// Новый клип. Имя, скорость и вид можно не называть.
@@ -208,6 +211,10 @@ fn usual_name(
             .map_or_else(String::new, |entry| entry.name().to_owned()),
         ClipContent::Matter => role.unwrap_or("Matter").to_owned(),
         ClipContent::Force => role.unwrap_or("Force").to_owned(),
+        ClipContent::Instrument(own) => project
+            .instruments()
+            .get(own.instrument())
+            .map_or_else(String::new, |known| known.name.clone()),
         ClipContent::Adjustment => "Adjustment".to_owned(),
         ClipContent::Group { .. } => "Group".to_owned(),
     }
@@ -247,14 +254,23 @@ impl Wire for NewClip {
                     ClipContent::Compound(field!(around, compound, "compound"))
                 }
                 Content::Group { is_folded } => ClipContent::Group { is_folded },
+                Content::Instrument(own) => {
+                    own_stream = MediaKind::Audio;
+                    ClipContent::Instrument(field!(around, own, "instrument"))
+                }
             })
         };
         let content = self.content;
         let content = { read_content }(content).map_err(|fault| fault.inside("content"))?;
         let mut source_start: Time = field!(around, self.source_start, "source_start");
-        if matches!(content, ClipContent::Simulation(_)) && source_start == Time::ZERO {
-            // Часы частиц идут от своего начала, а не от нуля.
-            source_start = document::model::simulation::Simulation::ORIGIN;
+        // Часы частиц и паттерна идут от своего начала, а не от нуля.
+        let origin = match content {
+            ClipContent::Simulation(_) => Some(document::model::simulation::Simulation::ORIGIN),
+            ClipContent::Instrument(_) => Some(document::model::performance::Performance::ORIGIN),
+            _ => None,
+        };
+        if let Some(origin) = origin.filter(|_| source_start == Time::ZERO) {
+            source_start = origin;
         }
         let speed = read_speed(self.speed, around).map_err(|fault| fault.inside("speed"))?;
         let style = field!(around, self.look, "look");
@@ -332,6 +348,7 @@ pub(crate) fn content_of(
         ClipContent::Group { is_folded } => Content::Group {
             is_folded: *is_folded,
         },
+        ClipContent::Instrument(own) => Content::Instrument(Wire::write(own)),
     }
 }
 

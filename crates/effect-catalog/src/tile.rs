@@ -22,6 +22,9 @@ pub enum Comparison {
     BeforeAndAfter,
 }
 
+/// На середине переход виден лучше всего.
+pub(crate) const HALFWAY: f32 = 0.5;
+
 /// Плитка из описания. Без неё — пейзаж и заводские значения.
 #[derive(Debug, Clone)]
 pub struct Tile {
@@ -31,6 +34,17 @@ pub struct Tile {
     pub progress: f32,
     /// Значения ручек, при которых эффект заметен на маленькой картинке.
     pub(crate) values: KnobValues,
+}
+
+impl Default for Tile {
+    fn default() -> Self {
+        Self {
+            scene: Scene::default(),
+            comparison: Comparison::default(),
+            progress: HALFWAY,
+            values: KnobValues::new(),
+        }
+    }
 }
 
 impl Effect {

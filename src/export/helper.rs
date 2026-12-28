@@ -491,6 +491,7 @@ fn collect_lost(
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Matter
+            | ClipContent::Instrument(_)
             | ClipContent::Force => {}
         }
     }

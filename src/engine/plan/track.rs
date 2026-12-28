@@ -48,6 +48,8 @@ pub enum SelectedStream {
     GeneratedShape,
     /// Частицы: каждый их кадр считает видеокарта.
     Simulated,
+    /// Инструмент: звук считает граф, а не файл.
+    Played,
     /// Группа: своей картинки у неё нет.
     Nothing,
     /// Слой эффектов: материала нет, есть только то, что он меняет.
@@ -64,6 +66,7 @@ impl SelectedStream {
             Self::GeneratedText
             | Self::GeneratedShape
             | Self::Simulated
+            | Self::Played
             | Self::Nothing
             | Self::Adjustment(_) => None,
         }
@@ -260,6 +263,7 @@ impl PlaybackClip {
             ClipContent::Group { .. } | ClipContent::Force => SelectedStream::Nothing,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
             ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
+            ClipContent::Instrument(_) => SelectedStream::Played,
         }
     }
     /// Полуоткрытый монтажный интервал.

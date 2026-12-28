@@ -565,6 +565,7 @@ impl Project {
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
+                | ClipContent::Instrument(_)
                 | ClipContent::Force => {
                     continue;
                 }

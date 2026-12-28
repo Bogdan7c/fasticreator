@@ -10,7 +10,10 @@ pub use schemas::{DESCRIPTIVE, UNDERSTOOD};
 use crate::{
     commands::{Description, Operation},
     printing::value_of,
-    reads::{EffectDescription, Query, QueryDescription, absence_of, knob_families},
+    reads::{
+        EffectDescription, InstrumentDescription, Query, QueryDescription, absence_of,
+        knob_families,
+    },
     reasons::{self, Reason},
     report::CONSEQUENCES,
 };
@@ -461,6 +464,7 @@ pub fn description() -> Value {
         Value::Object(reasons.collect())
     };
     let effects = effect_catalog::built_in::effects().iter();
+    let effects = effects.chain(document::model::sound_nodes::effects());
     let effects: Vec<_> = effects
         .map(|effect| {
             let mut about = value_of(&EffectDescription::of(effect));
@@ -468,6 +472,10 @@ pub fn description() -> Value {
             about.as_object_mut().map(|about| about.remove("print"));
             about
         })
+        .collect();
+    let instruments = document::model::sound_nodes::offered_instruments();
+    let instruments: Vec<_> = instruments
+        .map(|node| value_of(&InstrumentDescription::of(node)))
         .collect();
     json!({
         "about": "Язык правок и чтений проекта. Файл собран командой `cargo xtask language --write`, руками его не правят. \
@@ -495,6 +503,7 @@ pub fn description() -> Value {
         // Сам язык от проекта не зависит: начальные значения здесь для кадра, который у нового проекта.
         "knobs": value_of(&knob_families(ProjectSettings::default().frame_size())),
         "effects": effects,
+        "instruments": instruments,
     })
 }
 

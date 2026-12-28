@@ -18,6 +18,7 @@ use crate::model::{
     lead::{KnobAddress, Lead, LeadScale, LeadSource, LeadWay, kind_of, part_of},
     mask::MaskParameter,
     motion::{ClipMotions, Subject},
+    performance::Performance,
     text::TextParameter,
     time::{TICKS_PER_SECOND, Time},
 };
@@ -200,6 +201,10 @@ macro_rules! with_knobs {
                 .outside()
                 .map(|it| it.keyframes())
                 .map(|$knobs| $action),
+            KeyframeParameter::Instrument($key) => $clip
+                .performance()
+                .map(|it| it.keyframes())
+                .map(|$knobs| $action),
             KeyframeParameter::Position => None,
         }
     };
@@ -255,6 +260,10 @@ macro_rules! with_knobs_mut {
                 .map(|$knobs| $action),
             KeyframeParameter::Outside($key) => $clip
                 .outside_mut()
+                .map(|it| it.keyframes_mut())
+                .map(|$knobs| $action),
+            KeyframeParameter::Instrument($key) => $clip
+                .performance_mut()
                 .map(|it| it.keyframes_mut())
                 .map(|$knobs| $action),
             KeyframeParameter::Position => None,
@@ -318,10 +327,13 @@ impl Clip {
         let physics = physics.map(|(key, lead)| (KeyframeParameter::Physics(key), lead));
         let outside = self.outside.keyframes().leads();
         let outside = outside.map(|(key, lead)| (KeyframeParameter::Outside(key), lead));
+        let instrument = self.performance().into_iter();
+        let instrument = instrument.flat_map(|own| own.keyframes().leads());
+        let instrument = instrument.map(|(key, lead)| (KeyframeParameter::Instrument(key), lead));
         let all = place.chain(style).chain(effects).chain(masks);
         let all = all.chain(text).chain(shape).chain(paint).chain(pins);
         let all = all.chain(copies).chain(simulation);
-        all.chain(physics).chain(outside)
+        all.chain(physics).chain(outside).chain(instrument)
     }
 
     pub(super) fn lead_mut(&mut self, parameter: KeyframeParameter) -> Option<&mut Lead> {
@@ -348,6 +360,9 @@ impl Clip {
             }
             KeyframeParameter::Physics(key) => self.physics_mut()?.keyframes_mut().lead_mut(key),
             KeyframeParameter::Outside(key) => self.outside_mut()?.keyframes_mut().lead_mut(key),
+            KeyframeParameter::Instrument(key) => {
+                self.performance_mut()?.keyframes_mut().lead_mut(key)
+            }
         }
     }
 
@@ -373,7 +388,13 @@ impl Clip {
                 .is_some_and(|(known, another)| known == parameter && lead.leads_like(another))
         });
         // Ручка графики, которой копия не касалась, стоит так, как стоит внутри.
-        same && others.next().is_none() && self.outside.face() == other.outside.face()
+        let is_same_instrument = match (self.performance(), other.performance()) {
+            (Some(own), Some(other)) => own.sounds_like(other),
+            _ => true,
+        };
+        same && is_same_instrument
+            && others.next().is_none()
+            && self.outside.face() == other.outside.face()
     }
 
     /// Описание ручки: своё у клипа, маски и титра или у эффекта.
@@ -382,6 +403,7 @@ impl Clip {
             KeyframeParameter::Effect { effect, key } => self.effects.instance(effect)?.knob(key),
             KeyframeParameter::Shape(key) => self.shape()?.knob(key),
             KeyframeParameter::Outside(key) => self.outside()?.knob(key),
+            KeyframeParameter::Instrument(key) => self.performance()?.knob(key),
             _ => parameter.knob(),
         }
     }
@@ -428,6 +450,7 @@ impl Clip {
             | KeyframeParameter::Copies(_)
             | KeyframeParameter::Simulation(_)
             | KeyframeParameter::Physics(_)
+            | KeyframeParameter::Instrument(_)
             | KeyframeParameter::Outside(_) => self.parameter_at(parameter, self.start()).is_some(),
         }
     }
@@ -598,6 +621,15 @@ impl Project {
                     return Err(ClipOpError::LeadRejected);
                 }
             }
+            if let LeadSource::Sound(_) = &lead.source {
+                let reader = KnobAddress {
+                    clip,
+                    knob: parameter,
+                };
+                if !self.is_free_of_sound_circles(reader, &lead.source) {
+                    return Err(ClipOpError::LeadRejected);
+                }
+            }
         }
         self.edit_animation(clip, |clip| {
             let lead = lead.map(|lead| clip.awake(parameter, lead));
@@ -651,11 +683,16 @@ impl Project {
         let pairs = self.lead_pairs(self.open_sequence());
         let (mut links, _) = Links::restored(pairs.filter(|(led, _)| !own.contains(led)));
         let sources = nodes_of(leading, source.knob);
-        own.iter().all(|own| {
+        let is_straight = own.iter().all(|own| {
             sources
                 .iter()
                 .all(|from| links.connect(*own, *from).is_ok())
-        })
+        });
+        let source = LeadSource::Knob {
+            pieces: vec![source],
+            delay: TimeShift::default(),
+        };
+        is_straight && self.is_free_of_sound_circles(reader, &source)
     }
 
     /// Пары «ведомый узел, ведущий узел» одного монтажа.
@@ -793,8 +830,12 @@ impl Project {
     /// Снимает связь, оставляя движение ключами.
     fn release(&mut self, sequence: SequenceId, reader: KnobAddress) {
         let frame = self.settings().frame_rate().frame_duration();
-        if let Some(clip) = self.clip_in_mut(sequence, reader.clip) {
+        let baked = self.clip_in_mut(sequence, reader.clip).map(|clip| {
             clip.bake_lead(reader.knob, frame);
+            clip.clone()
+        });
+        if let Some(baked) = baked {
+            self.adopt_instrument(&baked);
         }
     }
 
@@ -1017,6 +1058,10 @@ impl Clip {
         let physics = physics.flat_map(|_| PhysicsKnob::all());
         let physics = physics.map(|knob| KeyframeParameter::Physics(knob.id()));
         let all = all.chain(physics);
+        let instrument = self.performance().and_then(Performance::found);
+        let instrument = instrument.into_iter().flat_map(|own| own.knobs());
+        let instrument = instrument.map(|knob| KeyframeParameter::Instrument(knob.id()));
+        let all = all.chain(instrument);
         let all = all.chain(effects).chain(masks).chain(copies);
         all.filter(|knob| self.takes_lead(*knob)).collect()
     }

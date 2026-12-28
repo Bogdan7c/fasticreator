@@ -8,6 +8,7 @@ mod catalogue;
 mod clip;
 mod knobs;
 mod library;
+mod music;
 mod parts;
 mod queries;
 mod records;
@@ -21,6 +22,9 @@ pub use knobs::{EffectDescription, KnobDescription, KnobView, ValueSource};
 pub use library::{
     FrameFormatView, GraphicView, LookView, MarkerView, MediaView, ProjectView, TableView,
     TrackView, TrackedObjectView, TransitionView,
+};
+pub use music::{
+    InstrumentDescription, InstrumentView, MusicView, NoteView, PatternView, PlayedNoteView,
 };
 pub use parts::{EffectView, FolderView, MarkView, MaskView, MotionView};
 pub use queries::{Query, QueryDescription};
@@ -44,13 +48,14 @@ use document::model::{
     copies::ZoneNumber,
     creative::{EffectKind, Transition},
     ids::{
-        ClipId, CompoundId, EffectId, MarkerId, MediaId, ObjectId as TrackedId, TableId, TrackId,
-        TransitionId,
+        ClipId, CompoundId, EffectId, InstrumentId, MarkerId, MediaId, NoteId,
+        ObjectId as TrackedId, PatternId, TableId, TrackId, TransitionId,
     },
     knowledge::Knowledge,
     pins::PinNumber,
     project::{Clip, Place, Project, Track},
     simulation::ForceNumber,
+    sound_nodes,
     time::Time,
 };
 use property::Id;
@@ -127,6 +132,9 @@ pub enum ObjectView {
     Linked(Vec<ClipRow>),
     /// Булавка, зона копий или сила частиц.
     Mark(Box<MarkView>),
+    Instrument(Box<InstrumentView>),
+    Pattern(Box<PatternView>),
+    Note(Box<NoteView>),
 }
 
 /// Читает документ.
@@ -198,6 +206,9 @@ pub(crate) const fn absence_of(kind: ObjectKind) -> &'static str {
         ObjectKind::Table => reasons::TABLE_NOT_FOUND,
         ObjectKind::TrackedObject => reasons::TRACKED_OBJECT_NOT_FOUND,
         ObjectKind::LinkGroup => reasons::LINK_NOT_FOUND,
+        ObjectKind::Instrument => reasons::INSTRUMENT_NOT_FOUND,
+        ObjectKind::Pattern => reasons::PATTERN_NOT_FOUND,
+        ObjectKind::Note => reasons::NOTE_NOT_FOUND,
         // Проект есть всегда, а о новых видах язык ещё не знает.
         _ => reasons::OBJECT_WRONG_KIND,
     }
@@ -365,9 +376,35 @@ impl Query {
                 let points = object.path().points().iter();
                 paged(points.map(PathPoint::write).collect(), page)
             }
+            Self::Instruments {} => {
+                let instruments = project.instruments().iter();
+                let instruments = instruments.map(|(id, own)| InstrumentView::of(project, id, own));
+                paged(instruments.collect(), page)
+            }
+            Self::InstrumentCatalogue {} => {
+                let nodes = sound_nodes::offered_instruments();
+                paged(nodes.map(InstrumentDescription::of).collect(), page)
+            }
+            Self::Patterns {} => {
+                let patterns = project.patterns().iter();
+                let patterns = patterns.map(|(id, own)| PatternView::of(project, id, own));
+                paged(patterns.collect(), page)
+            }
+            Self::PatternNotes { pattern } => {
+                let id: PatternId = field(pattern, &around, "pattern")?;
+                let pattern = project.patterns().get(id);
+                let name = ObjectId::Pattern(id.value());
+                let pattern = pattern.ok_or_else(|| gone(&name).inside("pattern"))?;
+                paged(NoteView::all(id, pattern).collect(), page)
+            }
+            Self::ClipNotes { clip } => {
+                let clip = clip_of(project, field(clip, &around, "clip")?)?;
+                paged(PlayedNoteView::all(project, clip), page)
+            }
             Self::Knobs {} => paged(knob_families(project.settings().frame_size()), page),
             Self::Catalogue {} => {
                 let effects = effect_catalog::built_in::effects().iter();
+                let effects = effects.chain(sound_nodes::effects());
                 paged(
                     effects
                         .map(|effect| EffectDescription::of(effect))
@@ -530,6 +567,20 @@ fn object_view(project: &Project, object: &ObjectId) -> Result<ObjectView, Fault
             let clip = project.clip(ClipId::from_value(*clip))?;
             parts::force_view(clip.id(), clip.simulation()?, force).map(mark)
         }),
+        ObjectId::Instrument(number) => {
+            let id = InstrumentId::from_value(*number);
+            let own = project.instruments().get(id);
+            own.map(|own| ObjectView::Instrument(Box::new(InstrumentView::of(project, id, own))))
+        }
+        ObjectId::Pattern(number) => {
+            let id = PatternId::from_value(*number);
+            let own = project.patterns().get(id);
+            own.map(|own| ObjectView::Pattern(Box::new(PatternView::of(project, id, own))))
+        }
+        ObjectId::Note(number) => {
+            let note = NoteView::find(project, NoteId::from_value(*number));
+            note.map(|note| ObjectView::Note(Box::new(note)))
+        }
         // Вида, о котором язык ещё не знает, в проекте быть не может.
         _ => None,
     };

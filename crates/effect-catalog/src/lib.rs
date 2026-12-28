@@ -12,6 +12,7 @@ mod fingerprint;
 mod machine;
 mod pass;
 mod settings;
+mod sound;
 mod tile;
 
 pub use changes::Changes;
@@ -22,4 +23,5 @@ pub use fingerprint::Fingerprint;
 pub use machine::{Count, Machine, MachineStep, Memory, MemoryShape};
 pub use pass::{Canvas, Pass, PassPicture, Shader, Stage};
 pub use settings::{KnobValues, Settings};
+pub use sound::SoundEffect;
 pub use tile::{Comparison, Scene, Tile};

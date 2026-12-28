@@ -11,8 +11,11 @@
 //! в подмодуле [`editing`]: правки собраны рядом друг с другом и видны целиком.
 
 // Импортируем стиль клипа: внешний вид живёт отдельно от времени.
+use crate::model::band::Band;
 use crate::model::clip_style::ClipStyle;
 use crate::model::motion_blur::ClipBlur;
+use crate::model::music::Music;
+use crate::model::performance::Performance;
 use crate::model::physics::Physics;
 use crate::model::shape::Shape;
 use crate::model::simulation::Simulation;
@@ -51,6 +54,7 @@ use crate::model::speed_curve::{SpeedCurve, SpeedRendering};
 use crate::model::table::Tables;
 use crate::model::time::{Time, TimeRange};
 use crate::model::tracking::TrackedObjects;
+use std::sync::Arc;
 
 // Подмодуль монтажных команд: единственные места, где документ меняется.
 mod adjustment;
@@ -92,6 +96,7 @@ mod occupied;
 mod operations;
 mod pinning;
 mod placement;
+mod playing;
 mod presence;
 mod recording;
 mod volume_line;
@@ -130,6 +135,7 @@ mod showing;
 mod sights;
 mod simulations;
 mod smear;
+mod sound_circles;
 mod speech_edit;
 mod speech_fix;
 mod split;
@@ -188,6 +194,10 @@ pub use physics::PHYSICS_STEPS;
 pub use picture_spot::PictureSpot;
 pub use place::{Place, PlaceGone};
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
+pub use playing::{
+    InstrumentEdit, InstrumentPlace, MusicEdit, NewPlay, NoteChange, NoteEdit, PatternEdit,
+    PerformanceEdit, PlacedInstrument, Placing, PlayedNote,
+};
 pub use presence::ClipFades;
 pub use recording::{HandCare, KnobTake};
 pub use retime::ClipPace;
@@ -388,6 +398,8 @@ pub enum ClipContent {
     Adjustment,
     /// Другой монтаж проекта, показанный одним клипом.
     Compound(CompoundId),
+    /// Инструмент, который играет ноты или отвечает на удары.
+    Instrument(Box<Performance>),
     /// Своей картинки нет: группа ведёт клипы, которые ей принадлежат.
     Group {
         /// Спрятаны ли на таймлайне дорожки её клипов.
@@ -826,6 +838,7 @@ impl Clip {
             | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
+            | ClipContent::Instrument(_)
             | ClipContent::Force => None,
         };
         let mut lines = words.into_iter().flat_map(str::lines).map(str::trim);
@@ -877,6 +890,7 @@ impl Clip {
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force
+            | ClipContent::Instrument(_)
             | ClipContent::Compound(_) => None,
         }
     }
@@ -1094,6 +1108,24 @@ pub enum ClipOpError {
     ChartHasNoNumbers,
     /// Таблицы с таким номером больше нет.
     TableNotFound,
+    /// Такого инструмента в проекте нет, или его партии нет в паттерне.
+    InstrumentNotFound,
+    PatternNotFound,
+    NoteNotFound,
+    /// Правка нужна клипу с инструментом, а этот им не звучит.
+    InstrumentExpected,
+    /// Клип отвечает на удары, а правка касается нот.
+    NotesExpected,
+    /// Такую ноту не сыграть: конец не позже начала, она раньше паттерна или числа у неё не те.
+    NoteRejected,
+    /// Круга такой длины не бывает.
+    PatternLengthRejected,
+    /// Слушать удары этого клипа нельзя: в физике он не участвует, или высота и длина ответа не те.
+    HitsRejected,
+    /// Такого значения у ручки не бывает.
+    KnobValueRejected {
+        knob: property::Id,
+    },
     /// Таблица идёт за файлом: правку руками он затёр бы.
     TableFollowsFile,
     /// Больше ячеек таблица не вмещает.
@@ -1272,6 +1304,10 @@ pub struct Project {
     objects: TrackedObjects,
     /// Таблицы, по которым рисуют диаграммы и делают ролики.
     tables: Tables,
+    /// Инструменты и паттерны, на которые смотрят клипы.
+    band: Band,
+    /// Темп, размер и лад.
+    music: Arc<Music>,
     /// Общий со всеми снимками проекта: содержимым документа он не считается.
     ids: IdAllocator,
 }
@@ -1285,6 +1321,8 @@ impl PartialEq for Project {
             && self.speech_fixes == other.speech_fixes
             && self.objects == other.objects
             && self.tables == other.tables
+            && self.band == other.band
+            && self.music == other.music
             && self.formats == other.formats
             && self.same_montages(other)
     }
@@ -1371,6 +1409,8 @@ impl Project {
             speech_fixes: SpeechFixes::default(),
             objects: TrackedObjects::default(),
             tables: Tables::default(),
+            band: Band::default(),
+            music: Arc::default(),
             // Счётчик начинает выдачу с первого значения.
             ids: IdAllocator::default(),
         }

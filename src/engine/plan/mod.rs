@@ -203,6 +203,7 @@ impl PlaybackPlan {
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
                 | ClipContent::Matter
+                | ClipContent::Instrument(_)
                 | ClipContent::Force => false,
             })
     }

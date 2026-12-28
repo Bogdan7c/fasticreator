@@ -14,7 +14,8 @@ use crate::{
 fn random_hands_never_break_the_document() {
     let authors = [Author::OWNER, ANN, BOB];
     let (mut clean, mut disputes, mut stale) = (0, 0, 0);
-    for run in runs() {
+    // Чисто расходится один прогон из десяти, поэтому их здесь больше, чем у остальных проверок.
+    for run in 0..runs().end * 4 {
         let mut dice = Dice::new(run + 90_000);
         let start = super::dice::rich_document();
         let mut editor = EditorController::new(start);

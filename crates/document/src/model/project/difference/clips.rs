@@ -10,6 +10,7 @@ use crate::model::{
     ids::ClipId,
     inherit::Way,
     mask::{Mask, MaskStack},
+    performance::INSTRUMENT,
     pins::{PinKnob, PinNumber, PinRecord, Pins},
     project::{
         Clip, ClipContent,
@@ -235,6 +236,13 @@ impl Found {
                 Some(ClipContent::Simulation(was)),
                 Some(ClipContent::Simulation(now)),
             ] => now.all_changes_since(was, self.detail),
+            [
+                Some(ClipContent::Instrument(was)),
+                Some(ClipContent::Instrument(now)),
+            ] => {
+                let changed = now.all_changes_since(was, self.detail).into_iter();
+                return changed.map(|one| one.of_part(INSTRUMENT)).collect();
+            }
             [Some(ClipContent::Shape(was)), Some(ClipContent::Shape(now))] => {
                 let changed = now.all_changes_since(was, self.detail).into_iter();
                 return changed.map(|one| one.of_part(SHAPE)).collect();

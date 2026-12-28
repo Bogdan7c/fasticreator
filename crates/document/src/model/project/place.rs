@@ -135,6 +135,8 @@ impl Project {
             && self.speech_fixes.is_same(&other.speech_fixes)
             && self.objects.is_same(&other.objects)
             && self.tables.is_same(&other.tables)
+            && self.band.is_same(&other.band)
+            && self.music == other.music
             && self.place() == other.place()
     }
 }

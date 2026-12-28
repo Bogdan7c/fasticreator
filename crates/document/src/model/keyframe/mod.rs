@@ -268,6 +268,8 @@ pub enum KeyframeParameter {
     Physics(Id),
     /// Ручка графики, вынесенная наружу: у каждой копии она стоит по-своему.
     Outside(Id),
+    /// Ручка инструмента: ключи у клипа свои, а постоянное значение — у самого инструмента, одно на все его клипы.
+    Instrument(Id),
 }
 
 impl KeyframeParameter {
@@ -300,7 +302,7 @@ impl KeyframeParameter {
         self.can_repeat()
     }
 
-    /// Описание ручки клипа, маски или титра. Ручки эффекта, фигуры и графики описывают они сами.
+    /// Описание ручки клипа, маски или титра. Ручки эффекта, фигуры, инструмента и графики описывают они сами.
     pub fn knob(self) -> Option<&'static Knob> {
         match self {
             Self::Style(parameter) => Some(parameter.described().knob()),
@@ -312,7 +314,7 @@ impl KeyframeParameter {
             Self::Copies(key) => copies::described(key),
             Self::Simulation(key) => ParticleKnob::any(key),
             Self::Physics(key) => PhysicsKnob::described(key),
-            Self::Effect { .. } | Self::Shape(_) | Self::Outside(_) => None,
+            Self::Effect { .. } | Self::Shape(_) | Self::Outside(_) | Self::Instrument(_) => None,
         }
     }
 }

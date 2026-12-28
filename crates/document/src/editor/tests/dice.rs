@@ -2,6 +2,7 @@
 //!
 //! Последовательность задаёт число, поэтому найденная поломка повторяется. Больше прогонов:
 //! `FASTICREATOR_RANDOM_EDITS=300 cargo test -p document random`.
+mod playing;
 mod rebuilding;
 
 pub(super) use rebuilding::shown_object;
@@ -41,6 +42,8 @@ pub(super) fn runs() -> std::ops::Range<u64> {
 
 /// Сколько видов правок бросает сама [`random_command`]; остальные перестраивают монтаж.
 const USUAL_SIDES: usize = 52;
+/// А после этих начинаются правки музыки.
+const REBUILT_SIDES: usize = USUAL_SIDES + rebuilding::SIDES;
 
 /// Простой повторяемый генератор: качества случайности тесту хватает, а зависимости нет.
 pub(super) struct Dice(u64);
@@ -141,7 +144,8 @@ pub(super) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCo
     let links = LinkPolicy::PreserveLinks;
     let length = known.duration().as_secs_f64();
     let at = dice.moment(length);
-    Some(match dice.roll(USUAL_SIDES + rebuilding::SIDES) {
+    Some(match dice.roll(REBUILT_SIDES + playing::SIDES) {
+        REBUILT_SIDES.. => playing::random_playing(dice, seen)?,
         USUAL_SIDES.. => rebuilding::random_rebuilding(dice, seen, (clip, known))?,
         0..=3 => EditorCommand::MoveClip {
             clip,

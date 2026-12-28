@@ -228,7 +228,10 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
         .map(|clip| clip.content());
     match content {
         None => InspectorPage::Empty,
-        Some(ClipContent::Media(_) | ClipContent::Compound(_)) => InspectorPage::Media,
+        // Своей страницы у инструмента пока нет: у общей есть громкость, плавные края и эффекты.
+        Some(ClipContent::Media(_) | ClipContent::Compound(_) | ClipContent::Instrument(_)) => {
+            InspectorPage::Media
+        }
         Some(ClipContent::Text { .. }) => InspectorPage::Text,
         Some(ClipContent::Shape(_)) => InspectorPage::Shape,
         Some(ClipContent::Simulation(_)) => InspectorPage::Particles,

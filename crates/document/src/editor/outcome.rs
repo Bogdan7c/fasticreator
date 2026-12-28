@@ -6,7 +6,7 @@
 // Импортируем устойчивые идентификаторы: описание называет объекты, которых коснулось изменение.
 use crate::model::drawing::DrawingUpdate;
 use crate::model::ids::{
-    ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, ObjectId, TableId, TrackId,
+    ClipId, CompoundId, LinkGroupId, MarkerId, MaskId, MediaId, NoteId, ObjectId, TableId, TrackId,
     TransitionId,
 };
 use crate::model::{copies::ZoneNumber, pins::PinNumber, simulation::ForceNumber};
@@ -126,6 +126,18 @@ pub enum DocumentChange {
         table: TableId,
     },
     TableChanged,
+    /// Инструмент стал другим: имя, ручка или сам звук.
+    InstrumentChanged,
+    /// Изменились ноты, имя или длина паттерна. Названы новые ноты.
+    PatternChanged {
+        added: Vec<NoteId>,
+    },
+    /// Клип играет другое.
+    PerformanceChanged {
+        clip: ClipId,
+    },
+    /// Сменился темп, размер или лад.
+    MusicChanged,
     ChartAdded {
         compound: CompoundId,
     },

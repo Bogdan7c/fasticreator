@@ -103,6 +103,9 @@ pub fn object_name(object: DocumentObject) -> ObjectId {
         },
         DocumentObject::Transition(id) => ObjectId::Transition(id.value()),
         DocumentObject::Marker(id) => ObjectId::Marker(id.value()),
+        DocumentObject::Instrument(id) => ObjectId::Instrument(id.value()),
+        DocumentObject::Pattern(id) => ObjectId::Pattern(id.value()),
+        DocumentObject::Note(id) => ObjectId::Note(id.value()),
     }
 }
 
@@ -117,6 +120,7 @@ fn part_path(part: &str) -> &str {
     match part {
         "shape" => "content.shape",
         "particles" => "content.particles",
+        "instrument" => "content.instrument",
         own => own,
     }
 }
@@ -152,6 +156,9 @@ pub fn field_path(object: DocumentObject, field: &str) -> String {
             DocumentObject::Clip(_),
             "preset" | "past" | "source" | "picture" | "lands_on" | "behind" | "forces",
         ) => inside("content.particles"),
+        (DocumentObject::Clip(_), "instrument" | "plays") => inside("content.instrument"),
+        (DocumentObject::Project, "tempo" | "meter" | "key") => inside("music"),
+        (DocumentObject::Instrument(_), "kind") => "sound".to_owned(),
         (DocumentObject::Clip(_), "kind" | "outlines" | "origin" | "ties" | "wraps") => {
             inside("content.shape")
         }

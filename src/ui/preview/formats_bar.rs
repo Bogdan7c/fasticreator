@@ -91,7 +91,10 @@ pub(super) fn show(
         name: String::new(),
     });
     let edits: Vec<_> = edits.chain(added).collect();
-    let command = |edit| PreviewAction::Editor(EditorAction::Command(EditorCommand::Frames(edit)));
+    let command = |edit| {
+        let command = EditorAction::Command(EditorCommand::Frames(edit));
+        PreviewAction::Editor(Box::new(command))
+    };
     actions.extend(edits.into_iter().map(command));
 }
 

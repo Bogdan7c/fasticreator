@@ -71,6 +71,7 @@ pub(crate) mod part {
     pub const PARTICLES: &str = "particles";
     pub const PHYSICS: &str = "physics";
     pub const OUTSIDE: &str = "outside";
+    pub const INSTRUMENT: &str = "instrument";
 }
 
 pub(crate) fn style_named(name: &str) -> Option<StyleParameter> {
@@ -98,6 +99,7 @@ fn own_knob(name: &str) -> Option<KeyframeParameter> {
         part::PARTICLES => KeyframeParameter::Simulation(id),
         part::PHYSICS => KeyframeParameter::Physics(id),
         part::OUTSIDE => KeyframeParameter::Outside(id),
+        part::INSTRUMENT => KeyframeParameter::Instrument(id),
         _ => return None,
     })
 }
@@ -116,6 +118,7 @@ pub(crate) fn own_name(parameter: KeyframeParameter) -> Option<String> {
         KeyframeParameter::Simulation(id) => inside(part::PARTICLES, id.as_str()),
         KeyframeParameter::Physics(id) => inside(part::PHYSICS, id.as_str()),
         KeyframeParameter::Outside(id) => inside(part::OUTSIDE, id.as_str()),
+        KeyframeParameter::Instrument(id) => inside(part::INSTRUMENT, id.as_str()),
         KeyframeParameter::Effect { .. } | KeyframeParameter::Mask { .. } => None,
     }
 }

@@ -16,6 +16,7 @@ impl Clip {
             let mut motions = self.motions().as_slice().iter();
             self.leans_on_others()
                 || self.leads().next().is_some()
+                || self.performance().is_some()
                 || motions.any(|motion| motion.kind().ear().is_some())
         })
     }
@@ -29,7 +30,7 @@ impl Track {
 }
 
 impl<'a> MontageView<'a> {
-    /// Клипы, у которых есть родитель, сосед, маска, ведущая ручка или звук, под который они движутся.
+    /// Клипы, у которых есть родитель, сосед, маска, ведущая ручка, инструмент или звук, под который они движутся.
     pub(super) fn asking_clips(&self) -> impl Iterator<Item = &'a Clip> + use<'a> {
         let tracks = self.tracks().iter().filter(|track| track.asks_others());
         let clips = tracks.flat_map(Track::clips);
@@ -43,6 +44,7 @@ impl Project {
     pub(crate) fn tie_together(&mut self, knowledge: &Knowledge) {
         labour::note();
         self.drop_lost_parents_everywhere();
+        self.tie_instruments();
         self.tie_outside();
         let shown_outside = self.clone();
         self.tie_ears(knowledge);

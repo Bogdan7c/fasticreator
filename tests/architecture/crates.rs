@@ -125,13 +125,14 @@ const RULES: &[Rule] = &[
     pure("template-file", Reach::Mobile),
     // Крейты из контрактов: правила действуют с первого дня их появления.
     core("trace", Internal::Only(&[])),
-    core("document", Internal::PureAnd(&["trace"])),
+    // Описания инструментов и счёт долей такта документ берёт у `sound`; обратно ссылаться нельзя.
+    core("document", Internal::PureAnd(&["trace", "sound"])),
     core("recorder", Internal::Only(&["trace"])),
     core("sound", Internal::PureAnd(&["trace"])),
     core("protocol", Internal::Only(&["trace"])),
     core(
         "operations",
-        Internal::PureAnd(&["trace", "document", "protocol"]),
+        Internal::PureAnd(&["trace", "document", "protocol", "sound"]),
     ),
     core(
         "kernel",

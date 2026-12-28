@@ -211,7 +211,8 @@ fn knobs(project: &Project, clip: &str, at: &str) -> Vec<Value> {
 }
 
 /// Команда, которая ставит ручке постоянное значение: у каждой части клипа она своя.
-fn constant(clip: &str, name: &Value, value: &Value) -> Command {
+/// `playing` — инструмент, которым клип звучит.
+fn constant(clip: &str, name: &Value, value: &Value, playing: &Value) -> Command {
     let values = |knob: &str| json!({ knob: value });
     if let Some(effect) = name.get("effect") {
         let input = json!({ "clip": clip, "effect": effect, "values": values(name["knob"].as_str().unwrap()) });
@@ -242,6 +243,11 @@ fn constant(clip: &str, name: &Value, value: &Value) -> Command {
         "paint" => {
             let input = json!({ "clip": clip, "colors": values(knob) });
             return command("graphic.repaint", input);
+        }
+        // Постоянное значение — у самого инструмента, одно на все его клипы.
+        "instrument" => {
+            let input = json!({ "instrument": playing, "values": values(knob) });
+            return command("instrument.set", input);
         }
         "outside" => {
             let input = json!({ "clip": clip, "values": { knob: { "knob": value } } });
@@ -275,6 +281,8 @@ fn every_knob_of_every_clip_reads_back_what_was_written() {
     let (mut lost, mut tried) = (Vec::new(), 0);
     for (clip, start) in clips {
         let moment = format!("{}s", start.as_secs_f64());
+        let whole = common::read(&demo.project, "object.get", &json!({ "object": clip }));
+        let playing = whole["content"]["instrument"]["instrument"].clone();
         for before in knobs(&demo.project, &clip, &moment) {
             let name = &before["knob"];
             let Some(value) = another(&before) else {
@@ -293,7 +301,7 @@ fn every_knob_of_every_clip_reads_back_what_was_written() {
                 }
                 _ => Vec::new(),
             };
-            let mut writes = vec![("постоянное", constant(&clip, name, &value))];
+            let mut writes = vec![("постоянное", constant(&clip, name, &value, &playing))];
             if before["is_animatable"].as_bool().unwrap() {
                 let input = json!({ "clip": clip, "knob": name, "at": "0s", "value": value });
                 writes.push(("ключ", command("key.set", input)));
@@ -379,6 +387,8 @@ const GIVEN_AT_BIRTH: &[(&str, &str)] = &[
     ("tracked_object", "source"),
     ("tracked_object", "drawn_at"),
     ("tracked_object", "outline"),
+    // Выход называет тот, кто инструмент ставит: ветвить звук проект ещё не умеет.
+    ("instrument", "output"),
 ];
 
 /// Правки вместе меняют каждое поле, о перемене которого документ умеет сказать: значит, проверка выше прошла по всем,

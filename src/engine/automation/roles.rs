@@ -62,6 +62,11 @@ impl Guess<'_> {
                 })
             }
             ClipContent::Compound(compound) => self.compound(*compound),
+            // Ноты — музыка, а ответ на удары — такой же звук предмета, как и его собственный.
+            ClipContent::Instrument(own) => Some(match own.hits() {
+                Some(_) => SoundRole::Effects,
+                None => SoundRole::Music,
+            }),
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)

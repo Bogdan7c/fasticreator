@@ -4,8 +4,8 @@
 //! совпадут с номерами открытого проекта. Число, которое номером не является, под замену не попадёт, а
 //! забытую ссылку найдёт обычная проверка прочитанного документа.
 use crate::model::ids::{
-    ClipId, CompoundId, EffectId, FolderId, LinkGroupId, MarkerId, MaskId, MediaId, MotionId,
-    ObjectId, ShareId, TableId, TrackId, TransitionId,
+    ClipId, CompoundId, EffectId, FolderId, InstrumentId, LinkGroupId, MarkerId, MaskId, MediaId,
+    MotionId, NoteId, ObjectId, PatternId, ShareId, TableId, TrackId, TransitionId,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{cell::RefCell, collections::HashMap};
@@ -105,12 +105,15 @@ numbered!(
     CompoundId,
     EffectId,
     FolderId,
+    InstrumentId,
     LinkGroupId,
     MarkerId,
     MaskId,
     MediaId,
     MotionId,
+    NoteId,
     ObjectId,
+    PatternId,
     ShareId,
     TableId,
     TrackId,

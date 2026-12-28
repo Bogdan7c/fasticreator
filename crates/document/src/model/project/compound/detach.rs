@@ -2,6 +2,7 @@
 
 use super::renumber::CopiedLinks;
 use super::{Look, Project, SequenceId};
+use crate::model::band::CopiedMusic;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::project::{ClipContent, ClipOpError, EditOutcome};
 
@@ -57,6 +58,9 @@ impl Project {
             .to_shared()
             .into_own();
         let copies = montage.renumber(&mut self.ids, &mut CopiedLinks::default());
+        let (band, mut music) = (self.band.clone(), CopiedMusic::default());
+        let clips = montage.tracks.iter_mut().flat_map(|track| &mut track.clips);
+        self.give_own_music(clips, &band, &mut music);
         let source = self
             .compound(original)
             .ok_or(ClipOpError::CompoundNotFound)?;
@@ -65,10 +69,13 @@ impl Project {
         let mut chart = source.chart.clone();
         let (looks, mut outside) = (source.looks.clone(), source.outside.clone());
         let source_name = source.name.clone();
-        let looks: Vec<Look> = looks
+        let mut looks: Vec<Look> = looks
             .into_iter()
             .map(|look| look.for_copy(&copies, &mut self.ids))
             .collect();
+        for look in &mut looks {
+            self.give_own_music(look.clips_mut(), &band, &mut music);
+        }
         // Имена ручек прежние: значения, которые выбрал клип, остаются при нём.
         outside.retain_mut(|knob| {
             knob.move_to_copy(&|socket| {

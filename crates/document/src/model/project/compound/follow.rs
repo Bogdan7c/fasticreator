@@ -210,6 +210,19 @@ impl Project {
             silhouette: Default::default(),
             fades: Default::default(),
             motions: Default::default(),
+            // Всё, чем картинка гнётся, повторяется и держится за соседей, другой половине ни к чему: звук такого не хранит
+            // вовсе, и файл вернул бы его другим.
+            pins: Default::default(),
+            copies: None,
+            physics: None,
+            repaint: Default::default(),
+            follow: None,
+            belonging: None,
+            beside: None,
+            matte: None,
+            steadiness: None,
+            blur: Default::default(),
+            frames: Default::default(),
             link: None,
             ..parts::Clip::clone(&present)
         };

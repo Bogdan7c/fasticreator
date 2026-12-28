@@ -28,7 +28,8 @@ use crate::model::text::TextEdit;
 use color::LutInput;
 // Импортируем устойчивые идентификаторы: команды работают только по ним.
 use crate::model::ids::{
-    ClipId, CompoundId, EffectId, FolderId, MarkerId, MaskId, MediaId, TrackId, TransitionId,
+    ClipId, CompoundId, EffectId, FolderId, InstrumentId, MarkerId, MaskId, MediaId, PatternId,
+    TrackId, TransitionId,
 };
 // Импортируем описание источника и политику его удаления: импорт и чистка библиотеки.
 use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
@@ -36,9 +37,10 @@ use crate::model::media::{MediaRemovalPolicy, MediaSourceSpec};
 // скорость, состояние дорожки.
 use crate::model::project::{
     Caption, CaptionDress, CaptionEdit, ClipClipboard, ClipEdge, ClipFades, ClipPace, ClipSpec,
-    CutPlace, FineTrim, GapPolicy, LinkPolicy, MaskEdit, Material, MediaPlace, MotionEdit,
-    OutsideEdit, OutsideListEdit, PathEdit, PlaceAxes, SourceEdit, TableEdit, TakePlace,
-    TrackEffectChange, TrackState, TrackingEdit,
+    CutPlace, FineTrim, GapPolicy, InstrumentEdit, InstrumentPlace, LinkPolicy, MaskEdit, Material,
+    MediaPlace, MotionEdit, MusicEdit, OutsideEdit, OutsideListEdit, PathEdit, PatternEdit,
+    PerformanceEdit, PlaceAxes, SourceEdit, TableEdit, TakePlace, TrackEffectChange, TrackState,
+    TrackingEdit,
 };
 // Импортируем настройки проекта: команда заменяет их целиком.
 use crate::model::settings::SettingsEdit;
@@ -507,6 +509,25 @@ pub enum EditorCommand {
     EditTracking(TrackingEdit),
     /// Таблицы проекта и их ячейки.
     EditTable(TableEdit),
+    /// Ставит инструмент клипом вместе с его паттерном.
+    PlaceInstrument(Box<InstrumentPlace>),
+    /// Правит инструмент: слышно это во всех его клипах.
+    EditInstrument {
+        instrument: InstrumentId,
+        edit: InstrumentEdit,
+    },
+    /// Правит паттерн и его ноты.
+    EditPattern {
+        pattern: PatternId,
+        edit: PatternEdit,
+    },
+    /// Меняет то, что клип играет: ноты или удары, один раз или по кругу.
+    EditPerformance {
+        clip: ClipId,
+        edit: PerformanceEdit,
+    },
+    /// Темп, размер и лад.
+    EditMusic(MusicEdit),
     /// Новая папка правок с первой правкой внутри.
     AddEffectFolder {
         clip: ClipId,

@@ -166,6 +166,19 @@ pub const fn clip_error_text(error: ClipOpError) -> &'static str {
             "There are no numbers in this table. Choose another column or type some."
         }
         ClipOpError::TableNotFound => "That table no longer exists.",
+        ClipOpError::InstrumentNotFound => "That instrument no longer exists.",
+        ClipOpError::PatternNotFound => "That pattern no longer exists.",
+        ClipOpError::NoteNotFound => "That note no longer exists.",
+        ClipOpError::InstrumentExpected => "Select an instrument clip to do that.",
+        ClipOpError::NotesExpected => {
+            "This instrument answers hits. Switch it back to notes to do that."
+        }
+        ClipOpError::NoteRejected => "A note like that cannot be played.",
+        ClipOpError::PatternLengthRejected => "A pattern cannot be that short.",
+        ClipOpError::HitsRejected => {
+            "Nothing hits anything there: choose clips that take part in physics."
+        }
+        ClipOpError::KnobValueRejected { .. } => "That value does not suit this setting.",
         ClipOpError::TableFollowsFile => {
             "This table follows its file. Turn off Follow the file to edit it here."
         }

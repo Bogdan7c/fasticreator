@@ -100,6 +100,7 @@ impl<'a> SpokenMontage<'a> {
                 | ClipContent::Shape(_)
                 | ClipContent::Simulation(_)
                 | ClipContent::Matter
+                | ClipContent::Instrument(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
                 | ClipContent::Force => {}
@@ -165,6 +166,7 @@ impl<'a> SpokenMontage<'a> {
                     | ClipContent::Shape(_)
                     | ClipContent::Simulation(_)
                     | ClipContent::Matter
+                    | ClipContent::Instrument(_)
                     | ClipContent::Adjustment
                     | ClipContent::Group { .. }
                     | ClipContent::Force => {}

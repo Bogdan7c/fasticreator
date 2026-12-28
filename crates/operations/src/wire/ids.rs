@@ -6,8 +6,8 @@ use document::model::{
     creative::EffectStack,
     difference::DocumentObject,
     ids::{
-        ClipId, CompoundId, EffectId, FolderId, MarkerId, MaskId, MediaId, MotionId, ObjectId,
-        TableId, TrackId, TransitionId,
+        ClipId, CompoundId, EffectId, FolderId, InstrumentId, MarkerId, MaskId, MediaId, MotionId,
+        NoteId, ObjectId, PatternId, TableId, TrackId, TransitionId,
     },
     pins::PinNumber,
     project::{Clip, Track},
@@ -91,6 +91,11 @@ numbered! {
     ObjectId = TrackedObject, there if |id, around| {
         around.project.tracked_objects().get(id).is_some()
     };
+    InstrumentId = Instrument, there if |id, around| {
+        around.project.instruments().get(id).is_some()
+    };
+    PatternId = Pattern, there if |id, around| around.project.patterns().get(id).is_some();
+    NoteId = Note, there if |id, around| around.project.pattern_of_note(id).is_some();
 }
 
 macro_rules! numbered_in_clip {
@@ -227,6 +232,9 @@ pub(crate) fn document_object(name: &Name, around: &Around<'_>) -> Result<Docume
         }
         ObjectKind::Transition => Object::Transition(there(name, around)?),
         ObjectKind::Marker => Object::Marker(there(name, around)?),
+        ObjectKind::Instrument => Object::Instrument(there(name, around)?),
+        ObjectKind::Pattern => Object::Pattern(there(name, around)?),
+        ObjectKind::Note => Object::Note(there(name, around)?),
         _ => return Err(Fault::new(reasons::OBJECT_WRONG_KIND).about(name.clone())),
     })
 }
@@ -360,6 +368,9 @@ pub type ObjectRef = Ref<ObjectId>;
 pub type PinRef = Ref<(ClipId, PinNumber)>;
 pub type ZoneRef = Ref<(ClipId, ZoneNumber)>;
 pub type ForceRef = Ref<(ClipId, ForceNumber)>;
+pub type InstrumentRef = Ref<InstrumentId>;
+pub type PatternRef = Ref<PatternId>;
+pub type NoteRef = Ref<NoteId>;
 pub type LookRef = Ref<(CompoundId, Id)>;
 
 /// Ссылка на формат кадра: «format:format-1».

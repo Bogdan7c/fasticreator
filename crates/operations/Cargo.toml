@@ -24,6 +24,8 @@ formula = { path = "../formula" }
 property = { path = "../property" }
 # Ячейки таблиц и вид чисел у диаграммы.
 sheets = { path = "../sheets" }
+# Опоры нот: доли такта и время.
+sound = { path = "../sound" }
 serde = { version = "1", features = ["derive"] }
 # Точное чтение дробных чисел: число, прошедшее туда и обратно, обязано остаться собой.
 serde_json = { version = "1", features = ["float_roundtrip"] }

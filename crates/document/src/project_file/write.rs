@@ -5,6 +5,7 @@
 // Импортируем вид анимации и свойства клипа: их записывает инспектор.
 use super::belonging::{belonging_file, beside_file, matte_file, numbers_file};
 use super::drawings::{drawing_file, origin_file};
+use super::music::{band_files, music_file, performance_file};
 use super::numbers::Number;
 use super::schema::{ClipBlurFile, ClipEndsFile, KeepEndsFile};
 use super::schema::{ClipMotionFile, FadesFile, SoundRoleFile};
@@ -157,6 +158,7 @@ fn project_file(project: &Project, next_number: Option<u64>) -> ProjectFile {
         .montage(SequenceId::Root)
         .map(montage_file)
         .unwrap_or_default();
+    let (instruments, patterns) = band_files(project.band());
     ProjectFile {
         next_number: next_number.map(Into::into),
         settings: settings_file(project.settings()),
@@ -181,6 +183,9 @@ fn project_file(project: &Project, next_number: Option<u64>) -> ProjectFile {
             .collect(),
         objects: project.tracked_objects().iter().map(object_file).collect(),
         tables: project.tables().iter().map(table_file).collect(),
+        instruments,
+        patterns,
+        music: Some(music_file(project.music())),
     }
 }
 
@@ -382,6 +387,7 @@ pub(super) fn clip_file(clip: &Clip) -> ClipFile {
             | ClipContent::Simulation(_)
             | ClipContent::Matter
             | ClipContent::Force
+            | ClipContent::Instrument(_)
             | ClipContent::Group { .. } => None,
         },
         // Диапазон клипа на таймлайне.
@@ -512,6 +518,9 @@ fn clip_content_file(content: &ClipContent) -> ClipContentFile {
         ClipContent::Group { is_folded } => ClipContentFile::Group { folded: *is_folded },
         ClipContent::Compound(compound) => ClipContentFile::Compound {
             compound: compound.into(),
+        },
+        ClipContent::Instrument(performance) => ClipContentFile::Instrument {
+            performance: Box::new(performance_file(performance)),
         },
     }
 }
@@ -743,6 +752,9 @@ mod tests {
             speech_fixes: Vec::new(),
             objects: Vec::new(),
             tables: Vec::new(),
+            instruments: Vec::new(),
+            patterns: Vec::new(),
+            music: Default::default(),
             next_number: None,
         })
         .expect("документ должен собраться");

@@ -321,6 +321,8 @@ const WORDS_OF_THE_PROGRAM: &[&str] = &[
     // Подписи и единицы ручек, которые знает сама программа.
     "EffectDescription.about",
     "EffectDescription.title",
+    "InstrumentDescription.about",
+    "InstrumentDescription.title",
     "KnobDescription.about",
     "KnobDescription.title",
     "KnobFamily.family",
@@ -666,6 +668,9 @@ fn every_compared_field_is_in_the_answer_schema() {
         "format" => "FrameFormatView",
         "table" => "TableView",
         "tracked_object" => "TrackedObjectView",
+        "instrument" => "InstrumentView",
+        "pattern" => "PatternView",
+        "note" => "NoteView",
         other => panic!("у вида «{other}» нет чтения"),
     };
     let mut lost = Vec::new();

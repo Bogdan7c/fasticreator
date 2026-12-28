@@ -183,7 +183,10 @@ impl Clip {
                 self.stream == MediaKind::Video && self.motion == ClipMotion::Hold
             }
             // У частиц ключ стоит на своей секунде расчёта: уехал бы он, сменился бы и кадр после него.
-            ClipContent::Compound(_) | ClipContent::Simulation(_) | ClipContent::Matter => false,
+            ClipContent::Compound(_)
+            | ClipContent::Simulation(_)
+            | ClipContent::Matter
+            | ClipContent::Instrument(_) => false,
         }
     }
 

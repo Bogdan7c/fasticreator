@@ -173,6 +173,12 @@ impl Clip {
                     shot.lay(physics.keyframes_mut(), key, taken, rest);
                 }
             }
+            KeyframeParameter::Instrument(key) => {
+                if let Some(performance) = self.performance_mut() {
+                    let taken = recorded::knob_track(shot.moments, shot.values, shot.tolerance);
+                    shot.lay(performance.keyframes_mut(), key, taken, rest);
+                }
+            }
             KeyframeParameter::Outside(key) => {
                 let taken = recorded::knob_track(shot.moments, shot.values, shot.tolerance);
                 shot.lay(self.outside.keyframes_mut(), key, taken, rest);

@@ -147,6 +147,17 @@ pub(crate) fn fault_of_clip(error: ClipOpError) -> Fault {
         E::ObjectNotFound => missing(reasons::TRACKED_OBJECT_NOT_FOUND),
         E::ChartHasNoNumbers => forbidden_here(reasons::CHART_NO_NUMBERS),
         E::TableNotFound => missing(reasons::TABLE_NOT_FOUND),
+        E::InstrumentNotFound => missing(reasons::INSTRUMENT_NOT_FOUND),
+        E::PatternNotFound => missing(reasons::PATTERN_NOT_FOUND),
+        E::NoteNotFound => missing(reasons::NOTE_NOT_FOUND),
+        E::InstrumentExpected => forbidden_here(reasons::CLIP_NOT_INSTRUMENT),
+        E::NotesExpected => forbidden_here(reasons::CLIP_PLAYS_HITS),
+        E::NoteRejected => out_of_range(reasons::NOTE_REJECTED),
+        E::PatternLengthRejected => out_of_range(reasons::PATTERN_LENGTH_WRONG),
+        E::HitsRejected => forbidden_here(reasons::HITS_REJECTED),
+        E::KnobValueRejected { knob } => {
+            Fault::new(reasons::KNOB_VALUE_WRONG).inside(knob.as_str())
+        }
         E::TableFollowsFile => forbidden_here(reasons::TABLE_FOLLOWS_FILE),
         E::TableFull => out_of_range(reasons::TABLE_FULL),
         E::FollowRejected => forbidden_here(reasons::FOLLOW_REJECTED),
@@ -354,6 +365,7 @@ pub(crate) fn fault_of_load(error: &LoadError) -> Fault {
         LoadError::BrokenTextPart => broken("text_part"),
         LoadError::BrokenSpeechFix => broken("speech_fix"),
         LoadError::BrokenTable => broken("table"),
+        LoadError::BrokenMusic => broken("music"),
         LoadError::BrokenTrackedObject { name } => {
             broken("tracked_object").with("got", name.as_str())
         }
@@ -402,5 +414,8 @@ const fn word_of(kind: IdKind) -> &'static str {
         IdKind::Compound => ObjectKind::Compound.word(),
         IdKind::TrackedObject => ObjectKind::TrackedObject.word(),
         IdKind::Table => ObjectKind::Table.word(),
+        IdKind::Instrument => ObjectKind::Instrument.word(),
+        IdKind::Pattern => ObjectKind::Pattern.word(),
+        IdKind::Note => ObjectKind::Note.word(),
     }
 }

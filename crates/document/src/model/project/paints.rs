@@ -46,6 +46,7 @@ impl Clip {
             | ClipContent::Matter
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
+            | ClipContent::Instrument(_)
             | ClipContent::Force => Vec::new(),
         }
     }

@@ -49,6 +49,7 @@ mod tests;
 // Подмодуль кодирования документа в байты файла.
 mod detail;
 mod drawings;
+mod music;
 mod speed;
 mod steadiness;
 mod tables;

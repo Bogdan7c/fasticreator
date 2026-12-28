@@ -13,7 +13,7 @@ use document::{
     model::{
         copies::MOST_ZONES,
         creative::Joint,
-        ids::{ClipId, MediaId, TrackId},
+        ids::{ClipId, InstrumentId, MediaId, PatternId, TrackId},
         lead::{KnobAddress, Lead, LeadSource},
         marker::{MAX_MARKER_NAME_CHARS, Marker},
         project::{Clip, ClipContent, ClipMotion, Project},
@@ -131,6 +131,10 @@ fn is_guilty(reason: &str, object: &ObjectId, scene: Scene<'_>) -> bool {
         reasons::TRACK_LOCKED | reasons::LINK_TRACK_LOCKED => lock_of(object, project).is_some(),
         reasons::CLIP_NOT_TEXT => {
             is_clip(&|clip| !matches!(clip.content(), ClipContent::Text { .. }))
+        }
+        reasons::CLIP_NOT_INSTRUMENT => is_clip(&|clip| clip.performance().is_none()),
+        reasons::CLIP_PLAYS_HITS => {
+            is_clip(&|clip| clip.performance().is_some_and(|own| own.hits().is_some()))
         }
         reasons::CLIP_NOT_SHAPE => is_clip(&|clip| clip.shape().is_none()),
         reasons::CLIP_NOT_GROUP => is_clip(&|clip| !clip.is_group()),
@@ -284,6 +288,8 @@ fn usual_fields(reason: &str) -> &'static [&'static str] {
         reasons::FRAME_RATE_ZERO => &["settings.frame_rate", "file.frame_rate"],
         reasons::AUDIO_FORMAT_ZERO => &["settings.sample_rate", "settings.channels"],
         reasons::TRACK_WRONG_KIND => &["to", "track", "place", "attach.frame", "clips", "clip"],
+        reasons::NOTE_REJECTED | reasons::NOTE_NOT_FOUND => &["notes", "new.plays"],
+        reasons::HITS_REJECTED => &["hits.of", "new.plays.hits.of"],
         // Запертая дорожка, которую команда сама не назвала, или клип, с которым связан названный.
         _ => &[
             "clips",
@@ -299,6 +305,9 @@ fn usual_fields(reason: &str) -> &'static [&'static str] {
             "edits",
             "delivery",
             "trim.what",
+            "instrument",
+            "pattern",
+            "new.place",
         ],
     }
 }
@@ -346,6 +355,8 @@ fn subject(input: &Value) -> Option<ObjectId> {
         "object",
         "look",
         "format",
+        "instrument",
+        "pattern",
     ];
     let several = input.get("clips").and_then(Value::as_array);
     let only = several.and_then(|clips| match clips.as_slice() {
@@ -547,6 +558,10 @@ fn sole_lock(project: &Project) -> Option<ObjectId> {
 
 /// Запертая дорожка, на которую ссылается объект: его собственная или та, где лежит связанный с ним клип.
 fn lock_of(object: &ObjectId, project: &Project) -> Option<ObjectId> {
+    let tracks_of = |clips: Vec<ClipId>| {
+        let clips = clips.into_iter();
+        clips.map(|clip| project.track_of_clip(clip)).collect()
+    };
     let tracks: Vec<_> = match object {
         ObjectId::Track(number) => vec![project.track(TrackId::from_value(*number))],
         // Булавка, зона и сила живут на клипе.
@@ -557,7 +572,16 @@ fn lock_of(object: &ObjectId, project: &Project) -> Option<ObjectId> {
             let clip = ClipId::from_value(*number);
             let linked = project.linked_partners(clip).into_iter();
             let clips = std::iter::once(clip).chain(linked);
-            clips.map(|clip| project.track_of_clip(clip)).collect()
+            tracks_of(clips.collect())
+        }
+        // Общее правят всем клипам сразу, поэтому держит и тот, что лежит на запертой дорожке.
+        ObjectId::Instrument(number) => {
+            let clips = project.clips_playing(InstrumentId::from_value(*number));
+            tracks_of(clips)
+        }
+        ObjectId::Pattern(number) => {
+            let clips = project.clips_with_pattern(PatternId::from_value(*number));
+            tracks_of(clips)
         }
         _ => Vec::new(),
     };

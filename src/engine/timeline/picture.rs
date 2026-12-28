@@ -191,8 +191,10 @@ impl<'plan> MontagePicture<'plan> {
             ClipContent::Simulation(_) => VisualContent::Dust(self.dust(clip)),
             ClipContent::Matter => VisualContent::Matter(matter::content_of(clip)),
             ClipContent::Adjustment => VisualContent::Adjustment,
-            // Снимок монтажа групп и сил не берёт: рисовать у них нечего.
-            ClipContent::Group { .. } | ClipContent::Force => return None,
+            // Снимок монтажа групп и сил не берёт: рисовать у них нечего. Инструмент только звучит.
+            ClipContent::Group { .. } | ClipContent::Force | ClipContent::Instrument(_) => {
+                return None;
+            }
             ClipContent::Media(_) | ClipContent::Compound(_) => {
                 // Звуковой поток на видимой дорожке картинки не даёт.
                 if clip.selected_stream().of_material() != Some(MediaKind::Video) {

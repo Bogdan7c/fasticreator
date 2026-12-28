@@ -8,7 +8,10 @@
 //! клипов. Двое, которые на одно и то же опираются, друг другу не мешают; мешает запись.
 use crate::model::{
     difference::{DocumentObject, ObjectChange, Property},
+    instrument::KIND as INSTRUMENT_KIND,
     knobs,
+    music::{KEY, METER, TEMPO},
+    performance::{INSTRUMENT, PLAYS},
     project::Place,
     text::{KIND, LETTERS, PARTS, TEXT, TextParameter, WORDS},
     time::Time,
@@ -221,7 +224,7 @@ pub(crate) const COPIES: &str = "copies";
 pub(crate) const LOOKS: &str = "looks";
 
 /// Поля клипа, которые меняют порознь. Остальное — спор о клипе целиком.
-const CLIP_PARTS: [&str; 40] = [
+const CLIP_PARTS: [&str; 42] = [
     "name",
     "speed_rendering",
     "enabled",
@@ -265,6 +268,9 @@ const CLIP_PARTS: [&str; 40] = [
     "picture",
     "lands_on",
     "behind",
+    // Чем клип звучит и что играет.
+    INSTRUMENT,
+    PLAYS,
 ];
 
 /// Части объектов этого вида, у которых есть своё имя, кроме ручек и ключей. Пусто — о таком объекте спорят целиком.
@@ -287,6 +293,8 @@ pub fn named_parts(object: DocumentObject) -> Vec<&'static str> {
         Object::Media(_) => MEDIA_PARTS.to_vec(),
         Object::Compound(_) => COMPOUND_PARTS.to_vec(),
         Object::Look { .. } => LOOK_PARTS.to_vec(),
+        Object::Instrument(_) => INSTRUMENT_PARTS.to_vec(),
+        Object::Pattern(_) => PATTERN_PARTS.to_vec(),
         Object::Project => PROJECT_PARTS.to_vec(),
         _ => Vec::new(),
     }
@@ -310,7 +318,10 @@ const MARKER_PARTS: &[&str] = &["at", "name"];
 const MEDIA_PARTS: &[&str] = &["name", "effects"];
 const COMPOUND_PARTS: &[&str] = &["name", "outside", "ends", LOOKS, "template", LENGTH];
 const LOOK_PARTS: &[&str] = &["name"];
-/// Настройки проекта, правки речи и то, что относится ко всем форматам сразу.
+const INSTRUMENT_PARTS: &[&str] = &["name", INSTRUMENT_KIND, "state", "output"];
+/// О нотах спорят по одной: каждая — свой объект.
+const PATTERN_PARTS: &[&str] = &["name", "length"];
+/// Настройки проекта, правки речи, музыка и то, что относится ко всем форматам сразу.
 const PROJECT_PARTS: &[&str] = &[
     "frame_size",
     "frame_rate",
@@ -325,6 +336,9 @@ const PROJECT_PARTS: &[&str] = &[
     "speech_fixes",
     "main_zone",
     "formats",
+    TEMPO,
+    METER,
+    KEY,
 ];
 
 /// Какие части меняет свойство и на какие опирается.
@@ -337,6 +351,10 @@ fn parts_of(
     let mut leaned = Vec::new();
     match (object, property) {
         (DocumentObject::Effect(_), Property::Knob(knob)) => also = Some(Part::Knob("", knob)),
+        // Ручки у каждого инструмента свои.
+        (DocumentObject::Instrument(_), Property::Knob(_)) => {
+            leaned.push(Part::Named(INSTRUMENT_KIND));
+        }
         // Отрезки спорят и со строкой, и с общим оформлением: оно видно там, где у отрезков нет своего.
         (_, Property::Field(PARTS)) => also = Some(Part::Named(PARTS)),
         (_, Property::Field(field)) if is_common_dress(field) => leaned.push(Part::Named(PARTS)),
@@ -344,6 +362,7 @@ fn parts_of(
         (_, Property::PartKnob(of, _) | Property::PartKeys(of, _) | Property::Key(of, ..)) => {
             leaned.extend(match of {
                 COPIES => Some(Part::Named(COPIES)),
+                INSTRUMENT => Some(Part::Named(INSTRUMENT)),
                 "shape" => Some(Part::Named(SHAPE_KIND)),
                 "particles" => Some(Part::Named(PARTICLES_KIND)),
                 TEXT => Some(Part::Named(PARTS)),
@@ -385,6 +404,9 @@ fn part_of(object: DocumentObject, property: Property) -> Part {
         (Object::Media(_), Property::Field(field)) => named(MEDIA_PARTS, field),
         (Object::Compound(_), Property::Field(field)) => named(COMPOUND_PARTS, field),
         (Object::Look { .. }, Property::Field(field)) => named(LOOK_PARTS, field),
+        (Object::Instrument(_), Property::Field(field)) => named(INSTRUMENT_PARTS, field),
+        (Object::Instrument(_), Property::Knob(knob)) => Part::Knob("", knob),
+        (Object::Pattern(_), Property::Field(field)) => named(PATTERN_PARTS, field),
         // Настройки проекта ни в каком объекте не лежат, и каждая сама по себе.
         (Object::Project, Property::Field(field)) => Part::Named(field),
         (Object::Project, Property::Knob(knob)) => Part::Knob("", knob),

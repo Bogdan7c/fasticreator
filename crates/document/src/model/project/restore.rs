@@ -29,18 +29,23 @@ use crate::model::speech_fixes::SpeechFix;
 use crate::model::steadiness::Steadiness;
 use property::Id;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 // Импортируем стиль клипа: описание приносит его целиком.
+use crate::model::band::Band;
 use crate::model::clip_style::ClipStyle;
 use crate::model::creative::{EffectInstance, EffectKind, EffectStack, Joint, Transition};
+use crate::model::instrument::Instrument;
 use crate::model::keyframe::ClipKeyframes;
+use crate::model::music::Music;
+use crate::model::pattern::Pattern;
 use crate::model::text::TextPresentation;
 // Импортируем причину отказа модели: сюда приходят отказы источников.
 use crate::model::error::ModelError;
 // Импортируем виды идентификаторов: причина отказа обязана называть вид объекта.
 use crate::model::ids::{
-    ClipId, CompoundId, IdAllocator, IdKind, LinkGroupId, MarkerId, MediaId, ObjectId, TableId,
-    TrackId, TransitionId,
+    ClipId, CompoundId, IdAllocator, IdKind, InstrumentId, LinkGroupId, MarkerId, MediaId,
+    ObjectId, PatternId, TableId, TrackId, TransitionId,
 };
 // Импортируем маркер линейки: он принадлежит документу, а не дорожке.
 use crate::model::marker::{Marker, MarkerOpError, normalize_marker_name};
@@ -191,6 +196,9 @@ pub struct ProjectRestore {
     /// Отслеженные предметы.
     pub objects: Vec<(ObjectId, ObjectSpec)>,
     pub tables: Vec<(TableId, TableSpec)>,
+    pub instruments: Vec<(InstrumentId, Instrument)>,
+    pub patterns: Vec<(PatternId, Pattern)>,
+    pub music: Music,
     /// Первый невыданный номер, если файл его помнит.
     pub next_number: Option<u64>,
 }
@@ -246,6 +254,8 @@ pub struct FragmentRestore {
     pub anchor: Time,
     pub clips: Vec<(TrackId, bool, ClipRestore)>,
     pub transitions: Vec<TransitionRestore>,
+    /// Инструменты и ноты этих клипов.
+    pub band: Band,
 }
 
 // Причины отказа при сборке документа из описания.
@@ -354,6 +364,18 @@ impl Project {
             claim_id(IdKind::Table, id.value(), &mut claims.ids)?;
             project.restore_table(id, table);
         }
+        project.music = Arc::new(parts.music);
+        for (id, instrument) in parts.instruments {
+            claim_id(IdKind::Instrument, id.value(), &mut claims.ids)?;
+            project.band.instruments.put(id, instrument);
+        }
+        for (id, pattern) in parts.patterns {
+            claim_id(IdKind::Pattern, id.value(), &mut claims.ids)?;
+            for (_, note, _) in pattern.notes() {
+                claim_id(IdKind::Note, note.value(), &mut claims.ids)?;
+            }
+            project.band.patterns.put(id, pattern);
+        }
         // Сначала заводим все составные клипы: они могут лежать друг в друге в любом порядке.
         let mut montages = vec![(SequenceId::Root, parts.montage)];
         let mut looks = Vec::new();
@@ -394,6 +416,7 @@ impl Project {
         // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
         project.drop_lost_follows();
         project.drop_lost_parents_everywhere();
+        project.break_sound_circles();
         // Продолжаем нумерацию после самого большого номера документа и после всего, что в нём выдавали раньше:
         // иначе новые объекты получили бы уже занятые номера.
         let met = claims.ids.iter().chain(&claims.inner).copied();
@@ -439,6 +462,7 @@ impl Project {
                 | ClipContent::Group { .. }
                 | ClipContent::Force
                 | ClipContent::Compound(_) => MediaKind::Video,
+                ClipContent::Instrument(_) => MediaKind::Audio,
             },
         };
         let text_presentation = match &clip.content {
@@ -453,6 +477,7 @@ impl Project {
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Force
+            | ClipContent::Instrument(_)
             | ClipContent::Compound(_) => None,
         };
         // Собираем клип из описания.
@@ -958,6 +983,9 @@ mod tests {
             speech_fixes: Vec::new(),
             objects: Vec::new(),
             tables: Vec::new(),
+            instruments: Vec::new(),
+            patterns: Vec::new(),
+            music: Music::default(),
             next_number: None,
         }
     }
