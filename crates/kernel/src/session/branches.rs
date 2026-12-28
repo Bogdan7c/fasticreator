@@ -6,15 +6,16 @@
 //! Главная ветка есть всегда и потому лежит отдельно: искать её и не найти нельзя.
 use super::{
     bases::Base,
+    saving::WorkVersion,
     state::{Released, named, told},
 };
 use crate::reasons;
 use document::{
-    editor::{EditorController, HistoryLimits},
+    editor::{DocumentOrigin, EditorController, HistoryLimits},
     project_file::{LAST_VARIANT, Variants},
 };
 use protocol::{ConnectorId, EventNumber, Refusal, RefusalCode, Revision, VariantId};
-use std::{collections::BTreeMap, time::SystemTime};
+use std::collections::BTreeMap;
 
 /// Документ одной ветки и всё, что о нём рассказывают.
 pub(super) struct Branch {
@@ -133,6 +134,8 @@ pub(super) struct Branches {
     pub shown: VariantId,
     /// Сколько раз менялось то, что лежит рядом с документами: список веток, их имена и начала.
     changes: u64,
+    /// Самая поздняя версия, какая была у закрытых веток.
+    closed_at: Revision,
     /// При каком счёте это лежит в файле.
     pub changes_in_file: u64,
     /// Последняя запись файла не удалась.
@@ -157,6 +160,7 @@ impl Branches {
             next: Variants::default().next,
             shown: VariantId::MAIN,
             changes: 0,
+            closed_at: Revision(0),
             changes_in_file: 0,
             has_failed: false,
         }
@@ -216,11 +220,12 @@ impl Branches {
         grown.map(|(variant, grown)| (*variant, grown))
     }
 
-    /// Ставит на место прежних ветки, прочитанные из файла, а прежние отдаёт. Главная к этому мигу уже новая.
+    /// Ставит на место прежних ветки, прочитанные из файла, а прежние отдаёт. Главная к этому мигу уже новая. Ветки спасённой копии
+    /// в своём файле ещё не лежат.
     pub fn plant(
         &mut self,
         variants: Variants,
-        written_at: Option<SystemTime>,
+        origin: DocumentOrigin,
         event: EventNumber,
     ) -> Vec<Grown> {
         let former = std::mem::take(&mut self.grown).into_values().collect();
@@ -230,7 +235,10 @@ impl Branches {
         let mut grown_from = Vec::with_capacity(variants.list.len());
         for saved in variants.list {
             let sprout = self.main.editor.sprout_from(saved.document);
-            let mut editor = sprout.grow_from_file(written_at);
+            let mut editor = match origin {
+                DocumentOrigin::File { written_at, .. } => sprout.grow_from_file(written_at),
+                DocumentOrigin::New | DocumentOrigin::Rescued => sprout.grow(),
+            };
             if is_shared {
                 editor.begin_sharing();
             }
@@ -288,6 +296,7 @@ impl Branches {
 
     pub fn remove(&mut self, variant: VariantId) -> Option<Grown> {
         let gone = self.grown.remove(&variant)?;
+        self.closed_at = self.closed_at.max(gone.branch.revision());
         if self.shown == variant {
             self.shown = gone.parent;
         }
@@ -316,6 +325,12 @@ impl Branches {
     pub fn latest(&self) -> Revision {
         let all = self.each().map(|(_, branch)| branch.revision());
         all.max().unwrap_or(self.main.revision())
+    }
+
+    /// До какого места дошла вся работа. Счёт версий у веток общий, и каждая правка, где бы она ни вышла, новее всех прежних. Версии
+    /// закрытых веток помнят, а перемены самих веток считают отдельно: иначе назад пошёл бы и этот счёт.
+    pub fn work_version(&self) -> WorkVersion {
+        WorkVersion(self.latest().max(self.closed_at).0 + self.changes)
     }
 
     /// Предел памяти на прошлое — один на проект. Половина его — главной: сколько бы веток рядом ни завели, шаги отмены у

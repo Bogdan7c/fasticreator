@@ -57,8 +57,8 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
-← {"type":"welcome","version":{"major":0,"minor":2},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
+→ {"type":"hello","version":{"major":0,"minor":3},"name":"My helper"}
+← {"type":"welcome","version":{"major":0,"minor":3},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
 ```
 
 `session` и `client` запомните: с ними программа вернётся на своё место после обрыва. В `limits` — наибольший размер сообщения, сколько просьб
@@ -79,7 +79,7 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":3},"name":"My helper"}
 ← {"type":"welcome","client":3}
 → {"type":"request","id":1,"do":"situation"}
 ← {"type":"situation","id":1,"situation":{"project":"…","variant":1,"revision":1,"event":4,"file":"never_saved","can_undo":false,"can_redo":false}}
@@ -124,7 +124,7 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":3},"name":"My helper"}
 ← {"type":"welcome","client":4}
 → {"type":"request","id":1,"do":"act","operation":"copy-1","seen":9,"action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
 ← {"type":"refused","id":1,"refusal":{"code":"forbidden","reason":"right.not_granted","missing_right":"write_files"}}
@@ -141,13 +141,28 @@ secret: fcreator_…
 | `forbidden` | Права нет: просить владельца, а не повторять |
 | остальные | Просьба такой не пройдёт: поле и допустимые значения — в подробностях |
 
+### Когда в файл проекта не записать
+
+Кроме `file.not_written` (диск) у `project.save` и `project.save_as` есть ещё три отказа. Проект при этом цел и открыт, работа в нём не сохранена:
+
+| Причина | Что случилось | Что делать |
+| --- | --- | --- |
+| `file.changed_outside` (`conflict`) | Файл изменила другая программа, и её работа цела | Сохранить в другой файл; заменить чужое — `project.save_as` в тот же файл с `"if_exists": "replace"` (нужно право `write_files`); взять чужое — `project.open` с `"unsaved": "discard"` |
+| `file.open_elsewhere` (`not_allowed_here`) | Проект открыт в другом окне или службе, пишет в него она | Сохранить в другой файл или повторить, когда там закроют |
+| `file.lock_unreadable` (`not_allowed_here`) | Рядом лежит замок другого пользователя, и прочесть его нельзя: возможно, проект открыт у него | Сохранить в другой файл |
+
+Копия спасённой работы открывается как проект без файла: `project.save` ответит `project.not_named`, нужен `project.save_as`.
+
+Ждать отказа не нужно: о беде говорит событие `file_trouble` темы `document` и поле `file_trouble` в `situation`. Прошла беда — придёт то же событие
+без причины.
+
 ## 7. Обрывы
 
 Связь оборвалась — подключайтесь заново и назовите прежнее место:
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper","resume":{"session":"…","client":4}}
+→ {"type":"hello","version":{"major":0,"minor":3},"name":"My helper","resume":{"session":"…","client":4}}
 ← {"type":"welcome","client":4}
 ```
 
@@ -163,7 +178,7 @@ secret: fcreator_…
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":3},"name":"My helper"}
 ← {"type":"welcome","client":5}
 → {"type":"request","id":1,"do":"act","operation":"cut-1","seen":9,"action":"variant.make","input":{"name":"Tighter cut"}}
 ← {"type":"done","id":1,"output":{"id":2,"name":"Tighter cut","made_by":"…","parent":1,"revision":4,"is_yours":true}}
@@ -220,7 +235,7 @@ secret: fcreator_…
 
 ```json dialog with a card
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":2},"name":"My helper","deliveries":["raw"]}
+→ {"type":"hello","version":{"major":0,"minor":3},"name":"My helper","deliveries":["raw"]}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1s","within":{"width":320,"height":320}},"place":{"variant":1}}
 ← {"type":"lease","id":1,"lease":{"id":1,"revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
@@ -303,11 +318,13 @@ allow_minutes = 60     # на сколько разрешает средняя �
 `fasticreator --serve film.fcreator` открывает проект без окна и печатает адреса открытых каналов, по одному в строке: локальный
 открыт всегда, веб-канал — если он включён в `[door]`. Где локального канала не бывает, хватает и веб-канала.
 
-SIGTERM, Ctrl+C и закрытый stdin (с `--stdin`) заканчивают службу: она закрывает дверь, до двадцати секунд дожидается начатого, сохраняет проект
-и выходит. Вторая такая просьба ждать перестаёт. Проект без файла ложится в папку `Unsaved projects` личной папки редактора, и служба говорит где.
-Туда же ложится копия, когда свой файл записать не вышло или его всё ещё пишут; тогда код выхода — ошибка. Перестали доходить сами сигналы —
-служба сохраняет проект и выходит с причиной. Согласия спросить не у кого, поэтому ступень `suggest` здесь получает «нет», а вывод видео разрешают
-заранее, ключом `--export` у коннектора или у программы за stdin.
+SIGTERM, SIGHUP, Ctrl+C и закрытый stdin (с `--stdin`) заканчивают службу: она сразу сохраняет проект, закрывает дверь, до двадцати секунд
+дожидается начатого, дописывает то, что за это время вышло, и уходит. Вторая такая просьба ждать перестаёт. Проект без файла ложится в папку
+`Unsaved projects` личной папки редактора, и служба говорит где. Туда же ложится копия, когда свой файл записать нельзя: диск не отвечает, файл
+изменила другая программа или он открыт в другом окне; тогда код выхода — ошибка. Личная папка не приняла — копию кладут рядом с проектом, а нельзя
+и туда — во временную папку системы. Если та лежит в памяти, работа доживёт только до перезагрузки: служба говорит об этом и выходит с ошибкой. О копии спросит окно редактора при следующем запуске. Перестали доходить сами сигналы — служба сохраняет проект
+и выходит с причиной. Согласия спросить не у кого, поэтому ступень `suggest` здесь получает «нет», а вывод видео разрешают заранее, ключом
+`--export` у коннектора или у программы за stdin.
 
 Видеокарту служба открывает по первой просьбе о кадре, звуке или видео. Нет её — всё остальное работает, а на эту просьбу придёт `card.not_opened`.
 Кеш у службы и окна общий, но устойчивых путей, копий без шума и масок сама она впрок не считает: чего нет, названо в `lacking`.

@@ -55,6 +55,7 @@ pub use session::{
     Acted, Actions, AllowedFile, Asked, AutosaveStart, Frame, Frozen, Host, Joined, Learned,
     LentBytes, LockCost, MayLose, NothingHere, Once, OnceKey, Opened, Package, Piece, Ports,
     Prepared, ProjectSave, ProjectTurn, Reading, ReadingAsked, Readings, Refused, Resources,
-    Session, Settings, Supply, View, Wanted, WeakHost, Whole, is_under_lock, own_actions,
+    Session, Settings, Supply, View, Wanted, WeakHost, Whole, WorkVersion, is_under_lock,
+    own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

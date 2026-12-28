@@ -40,6 +40,11 @@ impl From<Project> for Whole {
     }
 }
 
+/// До какого места дошла работа над проектом. Растёт с каждой правкой в любой ветке и с каждой переменой самих веток: завели, закрыли,
+/// переименовали. Назад не идёт, поэтому по ней и судят, что новее: копия, файл или то, с чем человек согласился расстаться.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WorkVersion(pub u64);
+
 /// Начатая запись. Метку возвращают вместе с тем, чем она кончилась.
 #[derive(Clone, Debug)]
 pub struct ProjectSave {
@@ -47,6 +52,8 @@ pub struct ProjectSave {
     /// Главная ветка.
     pub snapshot: Arc<Project>,
     pub variants: Variants,
+    /// Всё до этого места в снимок вошло.
+    pub version: WorkVersion,
     /// Личность, с которой проект записывают.
     pub identity: Option<ProjectIdentity>,
 }
@@ -141,6 +148,7 @@ impl Inside {
             ticket: begin.ticket,
             snapshot: begin.snapshot,
             variants,
+            version: self.branches.work_version(),
             identity: begin.identity,
         }
     }
@@ -258,10 +266,14 @@ impl Inside {
 }
 
 impl Host {
-    /// Весь проект вместе с ветками. Записи этим не начинают: так берут копию на крайний случай. Одной главной отдельно не
-    /// отдают: положи её кто-нибудь в файл, и непринятая работа веток пропала бы молча.
-    pub fn whole(&self) -> Whole {
-        self.inside(|inside| inside.whole())
+    /// Весь проект вместе с ветками и место, до которого в нём дошла работа. Записи этим не начинают: так берут копию на крайний
+    /// случай. Одной главной отдельно не отдают: положи её кто-нибудь в файл, и непринятая работа веток пропала бы молча.
+    pub fn work(&self) -> (Whole, WorkVersion) {
+        self.inside(|inside| (inside.whole(), inside.branches.work_version()))
+    }
+
+    pub fn work_version(&self) -> WorkVersion {
+        self.inside(|inside| inside.branches.work_version())
     }
 
     /// Начинает запись в файл: пишут подтверждённое, без чьих-либо жестов. `None` — запись уже идёт. `cause` — кто попросил:

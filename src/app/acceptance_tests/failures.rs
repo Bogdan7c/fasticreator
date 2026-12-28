@@ -9,13 +9,13 @@ fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
     let path = directory.file("broken.fcreator");
     std::fs::write(&path, b"{ broken project").unwrap();
     let mut app = EditorApp::for_tests(AppConfig::default());
-    app.attach_save_flow(SaveFlow::new(
+    app.attach_save_flow(
         Box::new(AtomicProjectWriter::new()),
         Box::new(AcceptancePicker {
             project: path.clone(),
             source: directory.file("source.mp4"),
         }),
-    ));
+    );
     let before = app.document().clone();
     let mut input = Interaction::new();
     input.menu(&mut app, "Open Project…");
@@ -28,13 +28,13 @@ fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
     // Настоящая запись в каталог вместо файла отказывает на atomic replace, а не в fake writer.
     let destination = directory.file("destination.fcreator");
     std::fs::create_dir(&destination).unwrap();
-    app.attach_save_flow(SaveFlow::new(
+    app.attach_save_flow(
         Box::new(AtomicProjectWriter::new()),
         Box::new(AcceptancePicker {
             project: destination,
             source: path,
         }),
-    ));
+    );
     input.menu(&mut app, "Save");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while app.controller.save_state() == SaveState::Saving && std::time::Instant::now() < deadline {
@@ -59,13 +59,13 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
     let path = directory.file("offline.fcreator");
     crate::project_file::save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
     let mut app = EditorApp::for_tests(AppConfig::default());
-    app.attach_save_flow(SaveFlow::new(
+    app.attach_save_flow(
         Box::new(AtomicProjectWriter::new()),
         Box::new(AcceptancePicker {
             project: path,
             source: missing,
         }),
-    ));
+    );
     let mut input = Interaction::new();
     input.menu(&mut app, "Open Project…");
     for _ in 0..8 {

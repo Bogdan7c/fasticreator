@@ -45,11 +45,14 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
         }
         // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
         if let Some(notice) = &state.last_notice {
-            row.label(
+            let label = row.label(
                 RichText::new(notice)
                     .size(TEXT_SIZE)
                     .color(config.theme.text_primary),
             );
+            if let Some(detail) = state.notice_detail() {
+                label.on_hover_text(detail);
+            }
         }
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(SIDE_INSET);

@@ -1,0 +1,124 @@
+//! Слова о работе, которой не место в своём файле.
+use crate::{ending::NotSafe, refusal_words::not_kept_text, session::project::Lost};
+use std::path::PathBuf;
+
+pub const CHANGED_OUTSIDE_TITLE: &str = "This file was changed by another program.";
+/// Чего стоит каждый ответ: два из трёх оставляют чью-то работу.
+pub const CHANGED_OUTSIDE_QUESTION: &str = "Save your version under another name, replace the changed file with it, \
+     or open the changed file. In that case your version is kept as a copy.";
+/// То же в шапке, рядом с именем.
+pub const CHANGED_OUTSIDE_STATE: &str = "Changed by another program";
+pub const SAVE_AS: &str = "Save as\u{2026}";
+pub const REPLACE_FILE: &str = "Replace it";
+pub const OPEN_THAT_VERSION: &str = "Open that version";
+
+pub const OPEN_ELSEWHERE_TITLE: &str = "This project is already open in another window.";
+pub const OPEN_ELSEWHERE_QUESTION: &str =
+    "That window saves the file. Your changes can be saved under another name.";
+
+pub const OPEN_ELSEWHERE_STATE: &str = "Open in another window";
+
+pub const LOCK_UNREADABLE_TITLE: &str = "Another user may have this project open.";
+pub const LOCK_UNREADABLE_QUESTION: &str = "The lock file beside the project belongs to them and cannot be read, so nothing is \
+     written to the project. Your changes can be saved under another name.";
+pub const LOCK_UNREADABLE_STATE: &str = "Locked by another user";
+
+/// Открыли копию спасённой работы.
+pub const RESCUED_HINT: &str = "It has no file of its own until you save it.";
+
+pub const HOMELESS_TITLE: &str = "Your work could not be saved anywhere.";
+pub const ONLY_FOR_NOW_TITLE: &str = "Your work is kept only until the computer restarts.";
+
+pub const LOST_TITLE: &str = "Some work could not be saved last time.";
+pub const LOST_SEEN: &str = "OK";
+
+/// Вопрос о работе, которой не нашлось надёжного места.
+#[derive(Debug)]
+pub struct HomelessWords {
+    pub title: &'static str,
+    pub text: String,
+    /// Кнопка, после которой окно закроется как есть.
+    pub close: &'static str,
+}
+
+/// Почему не вышло, говорят до того, как человек выберет место.
+pub fn homeless_words(why: &NotSafe) -> HomelessWords {
+    match why {
+        NotSafe::Nowhere(why) => HomelessWords {
+            title: HOMELESS_TITLE,
+            text: format!(
+                "Fasticreator was asked to close, but {}. Save the project on another disk, or it will be lost.",
+                not_kept_text(why)
+            ),
+            close: "Close without saving",
+        },
+        NotSafe::UntilRestart { copy, why } => HomelessWords {
+            title: ONLY_FOR_NOW_TITLE,
+            text: format!(
+                "Fasticreator was asked to close, but {}. A temporary copy is in {}. Save the project on another disk to keep it.",
+                not_kept_text(why),
+                copy.display()
+            ),
+            close: "Close anyway",
+        },
+    }
+}
+
+pub fn lost_work_text(lost: &[&Lost]) -> String {
+    let lines = lost
+        .iter()
+        .map(|lost| format!("\u{201c}{}\u{201d}: {}.", lost.project, lost.why));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+pub const KEPT_COPY_TITLE: &str = "Fasticreator kept a copy of your unsaved work.";
+pub const OPEN_COPY: &str = "Open";
+pub const SHOW_IN_FOLDER: &str = "Show in folder";
+/// Копия остаётся, и о ней спросят в следующий раз.
+pub const COPY_LATER: &str = "Later";
+
+/// Какие это копии. Открывают первую, самую свежую.
+pub fn kept_copy_text(copies: &[PathBuf]) -> String {
+    let name = |copy: &PathBuf| {
+        let stem = copy.file_stem().unwrap_or_default();
+        format!("\u{201c}{}\u{201d}", stem.display())
+    };
+    match copies {
+        [] => String::new(),
+        [only] => name(only),
+        [newest, older @ ..] => {
+            let (count, noun) = match older.len() {
+                1 => ("one".to_owned(), "copy"),
+                count => (count.to_string(), "copies"),
+            };
+            format!(
+                "{} is the latest, and {count} older {noun} in the folder.",
+                name(newest)
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_are_named_by_their_projects() {
+        let copies = [
+            "/x/Trip 2.fcreator",
+            "/x/Trip.fcreator",
+            "/x/Untitled.fcreator",
+        ];
+        let copies = copies.map(PathBuf::from);
+        assert_eq!(kept_copy_text(&copies[..1]), "\u{201c}Trip 2\u{201d}");
+        assert_eq!(
+            kept_copy_text(&copies[..2]),
+            "\u{201c}Trip 2\u{201d} is the latest, and one older copy in the folder."
+        );
+        assert_eq!(
+            kept_copy_text(&copies),
+            "\u{201c}Trip 2\u{201d} is the latest, and 2 older copies in the folder."
+        );
+    }
+}

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 /// в списке исключений. Переставить модуль можно осознанной правкой этого списка.
 const ORDER: &[&str] = &[
     // Чистое: понадобится ядру, а движку уже нужно.
+    "terminal",
     "personal_home",
     "identity",
     "lut_file",
@@ -20,6 +21,8 @@ const ORDER: &[&str] = &[
     "personal_file",
     "file_watch",
     "refusal_words",
+    // Конец работы одинаков у окна и у службы.
+    "ending",
     "desktop",
     "font_shelf",
     "curve_shelf",
@@ -49,7 +52,14 @@ const ORDER: &[&str] = &[
 
 /// Модули `crates/document/src/lib.rs` снизу вверх. Программа берёт их в корне (`use document::{model, …}`)
 /// и зовёт по-прежнему `crate::model::…`: для неё они ниже любого своего модуля.
-const DOCUMENT_ORDER: &[&str] = &["atomic_file", "model", "project_file", "editor"];
+const DOCUMENT_ORDER: &[&str] = &[
+    "file_look",
+    "atomic_file",
+    "file_lock",
+    "model",
+    "project_file",
+    "editor",
+];
 
 /// Модули `crates/engine/src/lib.rs`, которые программа берёт в корне по тому же правилу; сам крейт — тоже.
 const ENGINE_LENT: &[&str] = &[

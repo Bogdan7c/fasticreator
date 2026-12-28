@@ -70,12 +70,14 @@ fn autosave_keeps_the_view_without_an_edit() {
     app.apply_file_choice(FileMenuChoice::Save, 0.0);
     wait_for_save(&mut app);
     app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
-    let context = Context::default();
-    let _ = run_frame(&context, &mut app, Vec::new(), 131.0);
-    assert!(!app.controller.save_in_progress(), "писать нечего");
+    let before = fs::metadata(&path).unwrap().modified().unwrap();
+    app.save_flow().time_is_up();
+    wait_for_save(&mut app);
+    let after = fs::metadata(&path).unwrap().modified().unwrap();
+    assert_eq!(before, after, "писать нечего");
 
     draw_in(&mut app, PreviewQuality::Draft);
-    let _ = run_frame(&context, &mut app, Vec::new(), 170.0);
+    app.save_flow().time_is_up();
     wait_for_save(&mut app);
     assert_eq!(in_file(&path).preview_quality, PreviewQuality::Draft);
     assert_eq!(app.controller.save_state(), SaveState::Saved);

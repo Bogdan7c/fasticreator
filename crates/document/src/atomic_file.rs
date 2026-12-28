@@ -2,14 +2,14 @@
 //!
 //! Один способ замены на весь проект: и файл проекта, и настройки рабочего пространства
 //! доверяют ему. Читатель видит либо прежнее содержимое файла, либо новое целиком:
-//! неудачная запись не оставляет обрезанный файл и не портит предыдущий.
+//! неудачная запись не оставляет обрезанный файл и не портит предыдущий. Права и, где можно, владелец у нового те же.
 //!
 //! Модуль намеренно ничего не знает о содержимом: он получает готовые байты и путь.
 //! Поэтому причины отказа остаются простыми (`io::Error`), а свой язык ошибок
 //! («документ не собирается», «версия не поддерживается») живёт у владельца формата.
 
 // Импортируем работу с файлами: создание временного файла и его переименование.
-use std::fs::{self, File};
+use std::fs::{self, Metadata, OpenOptions};
 // Импортируем запись байтов: содержимое пишется целиком и сбрасывается на диск.
 use std::io::Write;
 // Импортируем пути: модуль работает с путями, а не со строками.
@@ -19,25 +19,72 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // Импортируем системное время: им отмечается момент, когда файл действительно заменён.
 use std::time::SystemTime;
 
+/// Почему файл прежний.
+#[derive(Debug)]
+pub enum ReplaceError<Why> {
+    Disk(std::io::Error),
+    /// Заменять не разрешили.
+    Refused(Why),
+}
+
 // Заменяем файл новым содержимым и сообщаем время успешной замены.
 // Отказ приходит видом ошибки ввода-вывода: путь и его смысл знает вызывающий код.
 pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
+    let agreed = || Ok::<(), std::convert::Infallible>(());
+    replace_if(path, bytes, agreed).map_err(|refused| match refused {
+        ReplaceError::Disk(error) => error,
+        ReplaceError::Refused(never) => match never {},
+    })
+}
+
+/// То же, но права файлу даёт сосед `like`, каким бы ни был прежний: рассказ о закрытом файле закрыт так же, как и он сам.
+pub fn replace_like(path: &Path, bytes: &[u8], like: &Path) -> std::io::Result<SystemTime> {
+    let look = fs::metadata(like)?;
+    let agreed = || Ok::<(), std::convert::Infallible>(());
+    put(path, bytes, Some(&look), agreed).map_err(|refused| match refused {
+        ReplaceError::Disk(error) => error,
+        ReplaceError::Refused(never) => match never {},
+    })
+}
+
+/// То же, но перед самой заменой спрашивает, можно ли: новое содержимое к этому мигу уже на диске.
+pub fn replace_if<Why>(
+    path: &Path,
+    bytes: &[u8],
+    may_replace: impl FnOnce() -> Result<(), Why>,
+) -> Result<SystemTime, ReplaceError<Why>> {
+    // Прежнего могло и не быть: тогда права новому раздаёт система.
+    let former = fs::metadata(path).ok();
+    put(path, bytes, former.as_ref(), may_replace)
+}
+
+/// `look` — файл, на который новый обязан быть похож.
+fn put<Why>(
+    path: &Path,
+    bytes: &[u8],
+    look: Option<&Metadata>,
+    may_replace: impl FnOnce() -> Result<(), Why>,
+) -> Result<SystemTime, ReplaceError<Why>> {
     // Временный файл лежит рядом с целевым:
     // замена в одном каталоге не пересекает границу файловых систем и потому атомарна.
     let temporary = temporary_path(path);
     // Пишем байты во временный файл: прежнее содержимое в это время не тронуто.
-    if let Err(error) = write_temporary(&temporary, bytes) {
+    if let Err(error) = write_temporary(&temporary, bytes, look) {
         // Убираем следы неудачной записи.
         discard_temporary(&temporary);
         // Сообщаем причину отказа вызывающему коду.
-        return Err(error);
+        return Err(ReplaceError::Disk(error));
+    }
+    if let Err(why) = may_replace() {
+        discard_temporary(&temporary);
+        return Err(ReplaceError::Refused(why));
     }
     // Заменяем целевой файл одним действием: читатель видит либо прежний файл, либо новый.
     if let Err(error) = fs::rename(&temporary, path) {
         // Временный файл после неудачной замены не нужен.
         discard_temporary(&temporary);
         // Сообщаем причину отказа вызывающему коду.
-        return Err(error);
+        return Err(ReplaceError::Disk(error));
     }
     // Время записи берётся здесь: это момент, когда файл действительно заменён.
     Ok(SystemTime::now())
@@ -49,11 +96,23 @@ fn write_temporary(
     temporary: &Path,
     // Готовое содержимое файла.
     bytes: &[u8],
+    // Файл, чьи права он возьмёт: чаще всего тот, на место которого встанет.
+    look: Option<&Metadata>,
 ) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    // Пока права прежнего файла не выданы, черновика не видит никто, кроме нас: прежний мог быть закрыт от чужих.
+    #[cfg(unix)]
+    if look.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
     // Создаём временный файл: отсутствие каталога и запрет доступа видны здесь.
-    let mut file = File::create(temporary)?;
+    let mut file = options.open(temporary)?;
     // Пишем содержимое целиком.
     file.write_all(bytes)?;
+    if let Some(look) = look {
+        crate::file_look::take_after(&file, look);
+    }
     // Сбрасываем данные на диск до замены: иначе замена могла бы открыть пустой файл.
     file.sync_all()?;
     // Файл закрывается здесь же: дескриптор не должен мешать замене.
@@ -133,5 +192,21 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         // Целевого файла не появилось.
         assert!(!path.exists());
+    }
+
+    /// Файл в общей папке: права у него и после записи прежние, и никто из тех, кто с ним работал, доступа не теряет.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_has_the_rights_of_the_former() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = TempDir::new("atomic-rights");
+        let path = directory.file("film.fcreator");
+        replace(&path, b"first").unwrap();
+        for mode in [0o664, 0o600, 0o640] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            replace(&path, b"second").unwrap();
+            let now = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(now, mode, "{now:o}");
+        }
     }
 }

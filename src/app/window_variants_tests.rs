@@ -6,7 +6,7 @@ use crate::{
     model::{clip_style::StyleEdit, ids::ClipId, keyframe::StyleParameter},
     project_file::{AtomicProjectWriter, load_document},
     saving::Autosaving,
-    session::project::{Destination, ProjectFile},
+    session::project::{Destination, Next},
     test_support::TempDir,
 };
 use egui::{Key, Modifiers};
@@ -70,7 +70,11 @@ fn two() -> (Window, ClipId, VariantId) {
 
 /// Чужая программа рядом с окном, которой доверили править.
 fn neighbour(window: &mut Window) -> (Session, Link) {
-    let host = window.app().controller.host().clone();
+    neighbour_of(window.app())
+}
+
+pub(super) fn neighbour_of(app: &EditorApp) -> (Session, Link) {
+    let host = app.controller.host();
     let connector = ConnectorId::new("helper").unwrap();
     let grants = Right::ALL.iter().map(|right| Grant {
         right: *right,
@@ -329,13 +333,13 @@ fn branches_and_the_shown_one_survive_the_file() {
         is_on: false,
         every: std::time::Duration::MAX,
     };
-    app.save.set_autosaving(off, 0.0);
+    app.save.save_itself(off);
     let save = |window: &mut Window, to: Destination<'_>| {
         let controller = &mut window.app().controller;
         let saving = controller.begin_save(to).ok().unwrap();
-        let stored = saving.store(&AtomicProjectWriter::new());
-        assert!(stored.is_ok(), "{stored:?}");
-        assert!(controller.finish_save(&saving, &stored));
+        let writer = AtomicProjectWriter::new();
+        saving.carry_out(controller.host(), &writer).unwrap();
+        controller.look();
     };
     save(&mut window, Destination::File(&path));
     assert!(!window.app().controller.has_unkept_view());
@@ -349,17 +353,11 @@ fn branches_and_the_shown_one_survive_the_file() {
     assert!(!window.app().controller.has_unkept_view());
 
     let mut again = Window::new();
-    let file = ProjectFile::read(path.clone()).unwrap();
-    let event = SaveEvent::ProjectOpened {
-        path: file.path,
-        document: Box::new(file.document),
-        identity: file.identity,
-        view: file.view,
-        written_at: file.written_at,
-        unresolved: file.unresolved,
-        may_lose: MayLose::Anything,
-    };
-    again.app().apply_save_events(&mut vec![event]);
+    let app = again.app();
+    let file = app.controller.home().read(path.clone()).unwrap();
+    let next = Next::File(Box::new(file));
+    let event = app.save.coming(next, MayLose::Anything);
+    app.apply_save_events(&mut vec![event]);
     again.settle();
     assert_eq!(again.app().controller.variant(), made);
     assert_eq!(opacity(&mut again, clip), 40.0);

@@ -20,8 +20,8 @@ use crate::{
 };
 use document::{
     editor::{
-        Author, DocumentRevision, EditorController, HistoryLimits, SaveState, SaveTicket,
-        Standpoint,
+        Author, DocumentOrigin, DocumentRevision, EditorController, HistoryLimits, SaveState,
+        SaveTicket, Standpoint,
     },
     model::project::Project,
     project_file::Variants,
@@ -34,7 +34,7 @@ use std::{
     any::Any,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 pub(super) struct Inside {
@@ -63,6 +63,8 @@ pub(super) struct Inside {
     pub cost: LockCost,
     /// То, что под замком стало лишним.
     pub spent: Spent,
+    /// Почему в файл сейчас не записать. Знает об этом программа: диска ядро не касается.
+    pub file_trouble: Option<&'static str>,
     /// Срок, до которого сторож обещал спать.
     pub promised: Option<Duration>,
 }
@@ -85,11 +87,11 @@ pub(super) struct Writing {
     pub changes: u64,
 }
 
-/// Ветки, которые открывают вместе с проектом, и когда их файл записали.
-#[derive(Clone, Debug, Default)]
+/// Ветки, которые открывают вместе с проектом, и откуда он взялся.
+#[derive(Clone, Debug)]
 pub(super) struct Planted {
     pub variants: Variants,
-    pub written_at: Option<SystemTime>,
+    pub origin: DocumentOrigin,
 }
 
 /// Открытый проект. После смены это уже другой мир, даже если файл открыли тот же самый: номера объектов и версий прежнего к
@@ -276,6 +278,7 @@ impl Inside {
             is_tidying: false,
             cost: LockCost::default(),
             spent: Spent::default(),
+            file_trouble: None,
             promised: None,
         }
     }
@@ -642,15 +645,26 @@ impl Inside {
         }
     }
 
+    /// В файл не записать, или снова можно. О той же беде второй раз не говорят. Файл у веток один, и пишет его главная.
+    pub fn tell_file_trouble(&mut self, reason: Option<&'static str>, now: Now) {
+        if self.file_trouble == reason {
+            return;
+        }
+        self.file_trouble = reason;
+        crate::record::file_trouble(reason);
+        let body = EventBody::FileTrouble {
+            variant: VariantId::MAIN,
+            reason: reason.map(str::to_owned),
+        };
+        self.hub.publish(News::new(Cause::kernel(), body), now);
+    }
+
     /// Открыт другой проект.
     pub fn enter_world(&mut self, project: ProjectId, planted: Planted, now: Now) {
         let event = self.hub.replace_project(&project, now);
         self.branches.main_mut().starts_again(event);
-        let Planted {
-            variants,
-            written_at,
-        } = planted;
-        let former = self.branches.plant(variants, written_at, event);
+        let Planted { variants, origin } = planted;
+        let former = self.branches.plant(variants, origin, event);
         self.spent.leave_all(former);
         self.world = World {
             project,
@@ -661,6 +675,8 @@ impl Inside {
         self.spent.leave(std::mem::take(&mut self.awaited));
         self.writing.clear();
         self.fallen.clear();
+        // О файле прежнего проекта: клиенты начинают со снимка, и события о конце беды не нужно.
+        self.file_trouble = None;
         self.is_damaged = false;
         // Упавший посреди общих дел отметку за собой не снял. Живой её снимет сам, а двоим там не тесно.
         self.is_tidying = false;

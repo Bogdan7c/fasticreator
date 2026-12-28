@@ -4,11 +4,12 @@
 use crate::{
     model::identity::ProjectIdentity,
     model::{ids::MediaId, project::Project, window_view::WindowView},
-    project_file::{LoadError, WriteError},
+    project_file::{LoadError, OwnFile, WriteError},
 };
 use kernel::{MayLose, Whole};
 use std::{
     path::PathBuf,
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -28,6 +29,19 @@ pub enum PendingIntent {
     OpenProject,
     // Закрыть окно приложения.
     CloseWindow,
+}
+
+/// Что делать с проектом, которого в его файл не записать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChoice {
+    /// Записать под другим именем.
+    SaveAs,
+    /// Записать поверх чужой записи — той, о которой сказали.
+    Replace,
+    /// Взять то, что лежит в файле, а своё оставить копией в стороне.
+    OpenTheirs,
+    /// Решить потом.
+    Later,
 }
 
 // Ответ пользователя на вопрос о несохранённых изменениях.
@@ -81,6 +95,8 @@ pub enum SaveEvent {
         view: WindowView,
         // Путь файла проекта.
         path: PathBuf,
+        /// Сам файл и замок на нём.
+        place: Arc<OwnFile>,
         // Прочитанный проект вместе с рабочими ветками: он уже проверен целиком.
         document: Box<Whole>,
         // Время последней записи файла, если оно известно.
@@ -89,6 +105,14 @@ pub enum SaveEvent {
         unresolved: Vec<MediaId>,
         /// Что из нынешнего проекта можно потерять.
         may_lose: MayLose,
+    },
+    /// Вместо своей версии открыта чужая, а своя лежит в стороне.
+    VersionKept {
+        copy: PathBuf,
+    },
+    /// Своей версии места в стороне не нашлось, поэтому открыта по-прежнему она. `why` — причина словами.
+    VersionNotKept {
+        why: String,
     },
     // Прочитать файл не удалось: документ приложения остался прежним.
     OpenFailed {

@@ -144,6 +144,10 @@ operations::reasons! {
     FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace.";
     FILE_WRONG_NAME = "file.wrong_name", "Имя файла проекта кончается на .fcreator.";
     FILE_NOT_WRITTEN = "file.not_written", "Файл не записался. Прежний цел.";
+    /// Что с этим делать, решает человек или тот, кто просил: ядро чужой работы не затирает.
+    FILE_CHANGED_OUTSIDE = "file.changed_outside", "Файл проекта с тех пор изменила другая программа. Он цел, а работа осталась в памяти. Записать поверх: project.save_as в этот же файл с if_exists = replace; взять то, что в файле: project.open.";
+    FILE_OPEN_ELSEWHERE = "file.open_elsewhere", "Этот файл открыт в другом окне или в службе, и пишет в него оно. Здесь проект можно сохранить под другим именем: project.save_as.";
+    FILE_LOCK_UNREADABLE = "file.lock_unreadable", "Рядом с файлом лежит замок другого пользователя, и прочесть его нельзя: возможно, проект открыт у него. Здесь его можно сохранить под другим именем: project.save_as.";
     FILE_NOT_READ = "file.not_read", "Файл не прочитался. Открытый проект прежний.";
     WINDOW_BUSY = "window.busy", "Окно редактора не взялось за просьбу вовремя. Ничего не сделано.";
 

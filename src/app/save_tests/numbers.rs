@@ -104,13 +104,14 @@ impl ProjectWriter for BreakingWriter {
         &self,
         path: &std::path::Path,
         bytes: &[u8],
+        over: Over,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         self.attempts.fetch_add(1, Ordering::Relaxed);
         if self.is_broken.load(Ordering::Relaxed) {
             let writer = FakeWriter::failing(std::io::ErrorKind::PermissionDenied);
-            return writer.write(path, bytes);
+            return writer.write(path, bytes, over);
         }
-        AtomicProjectWriter::new().write(path, bytes)
+        AtomicProjectWriter::new().write(path, bytes, over)
     }
 }
 
@@ -148,6 +149,7 @@ fn a_failed_count_is_not_shown_and_not_repeated() {
             assert!(shown.iter().any(|text| text == label), "{shown:?}");
             assert_eq!(app.controller.save_state(), SaveState::Saved);
             assert_eq!(app.state.last_notice, None);
+            app.save_flow().time_is_up();
             wait_for_save(&mut app);
         }
         assert_eq!(

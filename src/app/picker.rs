@@ -23,7 +23,8 @@ pub trait FilePicker: Send + Sync {
         false
     }
     fn pick_project_to_open(&self) -> Option<PathBuf>;
-    /// Куда записать проект. Предложенный путь может быть одним именем, без папки.
+    /// Куда записать проект. Предложенный путь может быть одним именем, без папки. Имя отдают таким, каким его набрали: чего в
+    /// нём не хватает, решает `ChosenFile`.
     fn pick_project_to_save(&self, suggested: &Path) -> Option<PathBuf>;
     /// Файлы материала. Список, потому что материал ввозят пачкой.
     fn pick_media_files(&self) -> Vec<PathBuf>;
@@ -120,7 +121,6 @@ impl FilePicker for SystemFilePicker {
         self.save_dialog(suggested)
             .add_filter("Fasticreator project", &[FILE_EXTENSION])
             .save_file()
-            .map(with_project_extension)
     }
 
     fn pick_media_files(&self) -> Vec<PathBuf> {
@@ -188,26 +188,6 @@ impl FilePicker for SystemFilePicker {
     }
 }
 
-/// Дописывает расширение проекта, если его не набрали: иначе файл не найдёт диалог Open.
-///
-/// Когда файл с дописанным именем уже есть, имя остаётся как набрано: о замене того файла
-/// диалог не спрашивал.
-fn with_project_extension(chosen: PathBuf) -> PathBuf {
-    let is_project = chosen.extension().is_some_and(|extension| {
-        let known = std::iter::once(FILE_EXTENSION).chain(FORMER_FILE_EXTENSIONS);
-        known
-            .into_iter()
-            .any(|own| extension.eq_ignore_ascii_case(own))
-    });
-    if is_project {
-        return chosen;
-    }
-    let mut named = chosen.clone().into_os_string();
-    named.push(format!(".{FILE_EXTENSION}"));
-    let named = PathBuf::from(named);
-    if named.exists() { chosen } else { named }
-}
-
 // Имя проекта, выведенное из имени файла: так шапка окна показывает открытый документ.
 pub fn project_name_from_path(
     // Путь файла проекта.
@@ -266,18 +246,6 @@ mod tests {
         );
         // Путь без имени файла даёт имя по умолчанию.
         assert_eq!(project_name_from_path(Path::new("/")), "Untitled");
-    }
-
-    /// Проект с прежним расширением сохраняется на своё место: второго файла рядом не появляется.
-    #[test]
-    fn a_former_extension_is_kept_and_a_missing_one_is_added() {
-        let named = |name: &str| with_project_extension(PathBuf::from(name));
-        for known in ["/x/Trip.fcreator", "/x/Trip.fcut", "/x/Trip.OCUT"] {
-            assert_eq!(named(known), PathBuf::from(known));
-        }
-        for unknown in ["/x/Trip", "/x/Trip v1.2"] {
-            assert_eq!(named(unknown), PathBuf::from(format!("{unknown}.fcreator")));
-        }
     }
 
     // Проверяем, что имя проекта становится именем файла.

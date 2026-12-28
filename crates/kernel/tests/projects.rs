@@ -107,13 +107,13 @@ fn a_project_with_unsaved_work_is_not_replaced_by_the_careful_way() {
 fn consent_to_lose_a_version_does_not_cover_the_next_one() {
     let (desk, ann, clips) = one();
     ann.send("seen", vec![fade(&clips[0], 40.0)]).unwrap();
-    let agreed = MayLose::Version(desk.revision());
+    let agreed = MayLose::Version(desk.host.work_version());
     ann.send("late", vec![fade(&clips[0], 50.0)]).unwrap();
     let before = desk.document();
     let refused = desk.host.open_losing(opened(film()), agreed).unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
     assert_eq!(desk.document(), before);
-    let agreed = MayLose::Version(desk.revision());
+    let agreed = MayLose::Version(desk.host.work_version());
     desk.host.open_losing(opened(film()), agreed).unwrap();
     assert_ne!(desk.document(), before);
 }
@@ -309,6 +309,36 @@ fn a_failed_or_foreign_save_saves_nothing() {
     ann.send("again", vec![fade(&clips[0], 40.0)]).unwrap();
     assert!(!desk.host.complete_save(late.ticket, WRITTEN));
     assert_eq!(ann.situation().file, FileState::Unsaved);
+}
+
+/// Почему в файл не записать, клиент узнаёт событием, один раз на беду, а пришедший позже — из обстановки. К другому проекту
+/// прежняя беда не относится.
+#[test]
+fn a_trouble_with_the_file_is_told_once() {
+    let (desk, ann, _) = one();
+    ann.listen(&[Topic::Document]);
+    let told = |ann: &Client| -> Vec<Option<String>> {
+        let news = ann.news().into_iter();
+        news.filter_map(|body| match body {
+            EventBody::FileTrouble { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .collect()
+    };
+    let trouble = Some(reasons::FILE_CHANGED_OUTSIDE.to_owned());
+    for _ in 0..2 {
+        desk.host
+            .tell_file_trouble(Some(reasons::FILE_CHANGED_OUTSIDE));
+    }
+    assert_eq!(told(&ann), std::slice::from_ref(&trouble));
+    assert_eq!(ann.situation().file_trouble, trouble);
+    desk.host.tell_file_trouble(None);
+    assert_eq!(told(&ann), [None]);
+    assert_eq!(ann.situation().file_trouble, None);
+    desk.host
+        .tell_file_trouble(Some(reasons::FILE_OPEN_ELSEWHERE));
+    desk.host.open(opened(film())).unwrap();
+    assert_eq!(ann.situation().file_trouble, None);
 }
 
 /// Автосохранение случается посреди чужого жеста и пишет без него.

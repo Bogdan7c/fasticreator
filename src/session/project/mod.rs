@@ -3,21 +3,46 @@
 //! Правила одни для окна и для службы без окна, и лежат они здесь. Пишет файл тот поток, который попросил: свёрнутое окно
 //! записи не держит. Меняет открытый проект на другой тот, кто его показывает ([`ReplacesProject`]): у окна к проекту
 //! привязано слишком многое, чтобы делать это без него.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `home` | Документ и место его файла меняются вместе |
+//! | `saving` | Одна начатая запись |
+//! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
+//! | `names` | Как называется файл проекта |
+//! | `copies` | Копия работы, которой нет места в своём файле: как её узнают, переписывают и убирают |
+//! | `places` | Куда кладут копии и как их находит следующий запуск |
+//! | `in_time` | Дело с диском, которого ждут не дольше срока |
+//! | `errands` | Просьбы чужих программ, которые исполняет окно |
+//! | `described` | Имена, входы и права действий |
+mod copies;
 mod described;
 mod errands;
 mod file;
 mod home;
+mod in_time;
+mod names;
+mod places;
 mod saving;
+mod scribe;
 #[cfg(test)]
 mod tests;
 
+pub use copies::{KeptCopy, NotKept, Work};
 pub use described::Unsaved;
 pub use errands::{Errand, Errands};
 pub use file::ProjectFile;
-pub use home::{Destination, Next, NotBegun, ProjectHome};
-pub use saving::{NotWritten, Saving, StoreError, autosave, write};
+pub use home::{Destination, Look, Next, NotBegun, ProjectHome};
+pub use in_time::{LOOKS_EVERY, in_time, within};
+pub use names::ChosenFile;
+pub use places::{Lifetime, Lost, PLACE_ANSWERS_WITHIN, SafePlaces};
+pub use saving::{NotWritten, Saving, StoreError, write};
+pub use scribe::{Ended, Scribe, Told};
 
-use crate::model::{project::Project, settings::ProjectSettings};
+use crate::{
+    model::{project::Project, settings::ProjectSettings},
+    project_file::{FileTrouble, WriteError},
+};
 use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
     why_not_written,
@@ -70,14 +95,31 @@ impl ProjectActions {
 
     fn save_as(&self, asked: &Asked, input: &SaveAsInput) -> Result<Acted, Refusal> {
         let path = real(asked, &input.path)?;
-        if !home::is_project_name(path) {
+        if !names::is_project_name(path) {
             return Err(not_here(reasons::FILE_WRONG_NAME).in_field("path"));
         }
-        let is_own = self.home.is_at(path);
-        if !is_own && input.if_exists == IfExists::Refuse && path.exists() {
-            return Err(not_here(reasons::FILE_EXISTS).in_field("path"));
-        }
-        self.write(Destination::File(path), asked)
+        let exists = || not_here(reasons::FILE_EXISTS).in_field("path");
+        let to = match input.if_exists {
+            // Последнее слово — в миг самой замены: файл мог появиться и после этого взгляда.
+            IfExists::Refuse if !self.home.is_at(path) && path.exists() => return Err(exists()),
+            IfExists::Refuse => Destination::FreeFile(path),
+            IfExists::Replace => Destination::File(path),
+        };
+        self.write(to, asked).map_err(|refusal| {
+            let is_about_place = matches!(
+                refusal.reason.as_deref(),
+                Some(
+                    reasons::FILE_EXISTS
+                        | reasons::FILE_OPEN_ELSEWHERE
+                        | reasons::FILE_LOCK_UNREADABLE
+                )
+            );
+            if is_about_place {
+                refusal.in_field("path")
+            } else {
+                refusal
+            }
+        })
     }
 
     fn write(&self, to: Destination<'_>, asked: &Asked) -> Result<Acted, Refusal> {
@@ -92,6 +134,10 @@ impl ProjectActions {
             Err(NotWritten::NoFile) => Err(not_named()),
             Err(NotWritten::Busy) => Err(busy()),
             Err(NotWritten::Replaced) => Err(not_here(reasons::PROJECT_REPLACED)),
+            Err(NotWritten::NotOurs(trouble)) => Err(not_ours(trouble)),
+            Err(NotWritten::File(WriteError::PlaceTaken { .. })) => {
+                Err(not_here(reasons::FILE_EXISTS))
+            }
             Err(NotWritten::File(error)) => {
                 let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_WRITTEN);
                 Err(refusal.with("why", why_not_written(&error)))
@@ -104,7 +150,7 @@ impl ProjectActions {
     fn open(&self, asked: &Asked, input: &OpenInput) -> Result<Acted, Refusal> {
         let path = real(asked, &input.path)?;
         self.check_unsaved(input.unsaved)?;
-        let file = ProjectFile::read(path.to_owned()).map_err(|error| {
+        let file = self.home.read(path.to_owned()).map_err(|error| {
             let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ);
             refusal.with("why", why_not_read(&error))
         })?;
@@ -219,6 +265,24 @@ fn real<'a>(asked: &'a Asked, sent: &str) -> Result<&'a Path, Refusal> {
 
 pub fn has_nothing_to_lose(file: FileState) -> bool {
     matches!(file, FileState::Saved | FileState::NeverSaved)
+}
+
+/// Беда с файлом именем из словаря причин.
+const fn reason_of(trouble: FileTrouble) -> &'static str {
+    match trouble {
+        FileTrouble::ChangedOutside { .. } => reasons::FILE_CHANGED_OUTSIDE,
+        FileTrouble::OpenElsewhere => reasons::FILE_OPEN_ELSEWHERE,
+        FileTrouble::LockUnreadable => reasons::FILE_LOCK_UNREADABLE,
+    }
+}
+
+fn not_ours(trouble: FileTrouble) -> Refusal {
+    let code = match trouble {
+        FileTrouble::ChangedOutside { .. } => RefusalCode::Conflict,
+        // Не «занято»: тот, кто держит файл, может держать его весь день, и повторять просьбу незачем.
+        FileTrouble::OpenElsewhere | FileTrouble::LockUnreadable => RefusalCode::NotAllowedHere,
+    };
+    Refusal::new(code).because(reason_of(trouble))
 }
 
 fn not_here(reason: &str) -> Refusal {

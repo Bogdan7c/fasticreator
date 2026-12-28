@@ -61,6 +61,8 @@ impl Eyes<'_> {
             | EventBody::VariantsChanged { .. }
             | EventBody::Saved { .. }
             | EventBody::Unsaved { .. } => self.project(variant, event.client == Some(self.client)),
+            // Файл у веток один: беда с ним касается и того, кому открыта одна из них.
+            EventBody::FileTrouble { .. } => self.project(None, false),
             EventBody::Playback { .. } => self.whole_if(self.sees(Right::ReadProject, variant)),
             EventBody::Job { job } => self.job_sight(job, posted.permit.as_ref()),
             EventBody::Frame { .. } | EventBody::Diagnostic { .. } => {
@@ -236,6 +238,7 @@ fn variant_of(body: &EventBody) -> Option<VariantId> {
         | EventBody::VariantsChanged { variant, .. }
         | EventBody::Saved { variant, .. }
         | EventBody::Unsaved { variant, .. }
+        | EventBody::FileTrouble { variant, .. }
         | EventBody::Playback { variant, .. }
         | EventBody::Frame { variant, .. } => Some(*variant),
         EventBody::Job { job } => variant_of_job(job),

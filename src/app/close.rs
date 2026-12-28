@@ -70,8 +70,18 @@ impl EditorApp {
             self.request_close();
             return false;
         }
-        // Кадр для чужой программы рисуют на видеокарте окна: дождаться его надо раньше, чем её закроют. И не раньше, чем
-        // закрытие решено: открыть порты заново нельзя.
+        self.controller.home().part_with_copies();
+        self.last_work.is_settled();
+        self.shut_down();
+        context.send_viewport_cmd(egui::ViewportCommand::Close);
+        true
+    }
+
+    /// Закрытие решено: останавливает всё, что работает за окном, и дописывает настройки. Открыть заново уже ничего нельзя.
+    pub(super) fn shut_down(&mut self) {
+        // Человек мог и отказаться сохранять: передумать за него автосохранение уже не должно.
+        self.save.stop_saving_itself();
+        // Кадр для чужой программы рисуют на видеокарте окна: дождаться его надо раньше, чем её закроют.
         self.engine_ports.close();
         self.lent_card.take_back();
         self.frames.clear();
@@ -81,8 +91,8 @@ impl EditorApp {
         self.transcript.shutdown();
         self.black_box.stop();
         self.workspace.flush();
+        // Другое окно с этим же проектом ждёт, когда сможет в него писать.
+        self.controller.home().let_go();
         self.close = CloseState::Complete;
-        context.send_viewport_cmd(egui::ViewportCommand::Close);
-        true
     }
 }

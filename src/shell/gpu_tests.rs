@@ -10,7 +10,7 @@ struct Probe {
     runtime: Option<WindowRuntime>,
     editors: Vec<EditorApp>,
     settings: WindowSettings,
-    repaint: EventLoopProxy<RepaintAt>,
+    repaint: EventLoopProxy<Call>,
     phase: usize,
     error: Option<anyhow::Error>,
     /// Нарушения правил Vulkan; собираются при `FASTICREATOR_GPU_CHECK=1`.
@@ -47,7 +47,7 @@ impl Probe {
     }
 }
 
-impl ApplicationHandler<RepaintAt> for Probe {
+impl ApplicationHandler<Call> for Probe {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(mut runtime) = self.runtime.take() {
             self.input_probe.restore_clipboard(&mut runtime);

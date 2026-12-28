@@ -3,7 +3,9 @@ use super::montage::{clip_error_text, marker_error_text, model_value_text};
 use crate::{
     model::project::restore::RestoreError,
     project_file::{LoadError, WriteError},
+    session::project::NotKept,
 };
+use std::io::ErrorKind;
 
 // Переводим причину отказа чтения файла в короткий текст.
 pub(crate) fn load_error_text(
@@ -120,6 +122,31 @@ pub(crate) fn write_error_text(
             format!("the project has {found} variants, and a file holds up to {most}")
         }
         // Запись не удалась: называем вид отказа ввода-вывода.
-        WriteError::Write { kind, .. } => read_error_text(*kind).to_string(),
+        WriteError::Write { kind, .. } => disk_error_text(*kind).to_string(),
+        WriteError::Changed { .. } => "it was changed by another program".to_string(),
+        WriteError::PlaceTaken { .. } => "a file with this name already exists".to_string(),
+    }
+}
+
+/// Почему диск не принял файл.
+fn disk_error_text(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "the disk is full",
+        ErrorKind::ReadOnlyFilesystem => "the disk is read-only",
+        ErrorKind::ResourceBusy => "another program is changing the file",
+        ErrorKind::NotFound => "the folder does not exist",
+        ErrorKind::PermissionDenied => "access is denied",
+        ErrorKind::IsADirectory => "the path is a folder",
+        _ => "the file could not be written",
+    }
+}
+
+/// Почему работу не положить и в сторону.
+pub(crate) fn not_kept_text(why: &NotKept) -> String {
+    match why {
+        NotKept::Disk(kind) => disk_error_text(*kind).to_owned(),
+        NotKept::File(error) => write_error_text(error),
+        NotKept::TooSlow => "the disk does not answer".to_owned(),
+        NotKept::NoPlace => "there is no folder to keep it in".to_owned(),
     }
 }

@@ -20,9 +20,8 @@ use egui::{Context, ViewportCommand, ViewportEvent, ViewportId};
 use super::*;
 // Импортируем подставной выбор файла: системный диалог в тестах не открывается.
 use crate::app::picker::FilePicker;
-// Импортируем поток работы с файлом и его решения.
-use crate::app::save_flow::SaveFlow;
-use crate::saving::PendingIntent;
+// Импортируем решения потока работы с файлом.
+use crate::saving::{FileChoice, PendingIntent};
 // Импортируем команду монтажа: правка документа идёт тем же путём, что и из панели.
 use crate::editor::EditorCommand;
 // Импортируем состояние сохранности: тесты проверяют его словами пользователя.
@@ -30,7 +29,7 @@ use crate::editor::SaveState;
 // Импортируем точное время для маркера правки.
 use crate::model::time::Time;
 // Импортируем настоящую запись, чтение файла и исполнителя записи.
-use crate::project_file::{AtomicProjectWriter, ProjectWriter, load_document};
+use crate::project_file::{AtomicProjectWriter, Over, ProjectWriter, load_document};
 // Импортируем общие средства тестов: временный каталог, подставные записи и документ с путём.
 use crate::test_support::{FakeWriter, FlakyWriter, TempDir, project_with_asset_path};
 
@@ -43,11 +42,14 @@ const SAVE_WAIT_STEPS: usize = 2_000;
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
 mod branding;
 mod close;
+mod foreign;
 mod identity;
 mod kept_view;
+mod left_over;
 mod mid_gesture;
 mod numbers;
 mod recent;
+mod unseen;
 mod while_typing;
 
 // Подставной выбор файла: тест заранее решает, какой путь вернёт диалог.
@@ -113,7 +115,7 @@ fn app_with_files(
     // Собираем приложение с набором данных по умолчанию.
     let mut app = EditorApp::for_tests(AppConfig::default());
     // Подставляем поток работы с файлом: системные диалоги не открываются.
-    app.attach_save_flow(SaveFlow::new(
+    app.attach_save_flow(
         writer,
         Box::new(ScriptedPicker {
             open,
@@ -121,7 +123,7 @@ fn app_with_files(
             save_calls: AtomicUsize::new(0),
             media: Vec::new(),
         }),
-    ));
+    );
     // Отдаём готовое приложение.
     app
 }
@@ -144,10 +146,13 @@ fn edit_document(
 fn wait_for_save(app: &mut EditorApp) {
     // Ждём ограниченное время: вечно висящий поток означает ошибку теста.
     for _ in 0..SAVE_WAIT_STEPS {
+        // У свободного писаря рассказано уже всё, и ближайший кадр это разберёт.
+        let was_writing = app.save.is_writing();
         // Ответ применяется на кадре: так же это делает настоящее окно.
         app.pump_save();
-        // Записи больше нет: ответ получен.
-        if !app.controller.save_in_progress() && !app.controller.is_counting() {
+        // Записи больше нет: ответ получен. Сам кадр мог начать следующую.
+        let is_writing = app.save.is_writing() || app.controller.save_in_progress();
+        if !was_writing && !is_writing && !app.controller.is_counting() {
             return;
         }
         // Даём потоку время на запись файла.
@@ -496,17 +501,8 @@ fn autosave_really_writes_the_document() {
     edit_document(&mut app, 2.0);
     // Документ отличается от файла.
     assert_eq!(app.controller.save_state(), SaveState::Dirty);
-    // Прогоняем кадр до истечения интервала: автосохранение молчит.
-    let context = Context::default();
-    // Кадр через десять секунд после включения; он же просит разбудить окно к сроку записи,
-    // потому что без ввода кадров не бывает.
-    let _ = run_frame(&context, &mut app, Vec::new(), 110.0);
-    let wakes_in = app.save_flow().autosave_wakes_in(110.0, &app.controller);
-    assert_eq!(wakes_in, Some(std::time::Duration::from_secs(20)));
-    // Документ всё ещё отличается от файла.
-    assert_eq!(app.controller.save_state(), SaveState::Dirty);
-    // Кадр после истечения интервала: автосохранение срабатывает.
-    let _ = run_frame(&context, &mut app, Vec::new(), 131.0);
+    // Интервал истекает: автосохранение срабатывает.
+    app.save_flow().time_is_up();
     // Дожидаемся записи.
     wait_for_save(&mut app);
     // Файл содержит свежий документ вместе со второй правкой.
@@ -748,10 +744,8 @@ fn autosave_retries_a_failed_save() {
     assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
     // Включаем автоматическое сохранение.
     app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
-    // Кадр после истечения интервала: автосохранение повторяет запись.
-    let context = Context::default();
-    // Время кадра проходит интервал автоматического сохранения.
-    let _ = run_frame(&context, &mut app, Vec::new(), 131.0);
+    // Интервал истекает: автосохранение повторяет запись.
+    app.save_flow().time_is_up();
     // Дожидаемся записи.
     wait_for_save(&mut app);
     // Документ записан: неудача не осталась последним словом.
@@ -763,7 +757,7 @@ fn autosave_retries_a_failed_save() {
     assert_eq!(loaded.document.markers().len(), 1);
 }
 
-/// Срок автосохранения выбирает человек: выбор действует сразу, не запускает отсчёт заново и переживает перезапуск.
+/// Срок автосохранения выбирает человек: выбор действует сразу и переживает перезапуск.
 #[test]
 fn the_autosave_period_is_chosen_by_the_person() {
     let directory = TempDir::new("autosave-period");
@@ -777,15 +771,22 @@ fn the_autosave_period_is_chosen_by_the_person() {
         is_on: true,
         every: std::time::Duration::from_secs(seconds),
     };
-    app.set_autosaving(chosen(120), 101.0);
+    app.set_autosaving(chosen(600), 101.0);
     edit_document(&mut app, 2.0);
-    let context = Context::default();
-    let _ = run_frame(&context, &mut app, Vec::new(), 190.0);
-    assert_eq!(app.controller.save_state(), SaveState::Dirty);
-    app.set_autosaving(chosen(60), 191.0);
-    let _ = run_frame(&context, &mut app, Vec::new(), 191.1);
+    std::thread::sleep(Duration::from_millis(50));
     wait_for_save(&mut app);
-    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    assert_eq!(app.controller.save_state(), SaveState::Dirty);
+    let soon = Autosaving {
+        is_on: true,
+        every: Duration::from_millis(1),
+    };
+    app.save.save_itself(soon);
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while app.controller.save_state() != SaveState::Saved {
+        assert!(std::time::Instant::now() < until, "срок не действует");
+        wait_for_save(&mut app);
+    }
+    app.set_autosaving(chosen(60), 191.0);
     assert_eq!(app.workspace.settings().autosaving(), chosen(60));
     // Нелепое число из файла прижато к пределу.
     let mut settings = app.workspace.settings().clone();

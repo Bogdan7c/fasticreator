@@ -14,7 +14,7 @@ use crate::{
         knowledge::Knowledge,
         project::{Clip, Place, Reason, Rule},
     },
-    project_file::{AtomicProjectWriter, load_document, raise_counter, save_document},
+    project_file::{AtomicProjectWriter, InFile, load_document, raise_counter, save_document},
     test_support::TempDir,
 };
 use std::time::SystemTime;
@@ -245,8 +245,13 @@ fn an_issued_number_reaches_the_file_without_a_word() {
     table.edit(ANN, EditorCommand::AddMarker { at: seconds(1.0) });
     table.undo(ANN);
     let begin = begin_count(&mut table.editor).unwrap();
-    let raised = raise_counter(&path, (&begin.in_file, begin.reached), &writer);
-    assert!(table.editor.complete_save(begin.ticket, raised.unwrap()));
+    let known = InFile {
+        document: &begin.in_file,
+        print: saved.print,
+    };
+    let raised = raise_counter(&path, (known, begin.reached), &writer);
+    let written_at = raised.unwrap().written_at;
+    assert!(table.editor.complete_save(begin.ticket, written_at));
     assert!(is_quiet(&table.editor), "время сохранения прежнее");
     assert!(!table.editor.has_unkept_numbers());
     let mut editor = EditorController::new(load_document(&path).unwrap().document);

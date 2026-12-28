@@ -32,7 +32,7 @@ fn frame(context: &Context, app: &mut EditorApp, time: f64) -> egui::FullOutput 
     run_frame_output(context, app, raw_input(Vec::new(), time))
 }
 
-fn answer_button(
+pub(super) fn answer_button(
     context: &Context,
     app: &mut EditorApp,
     label: &str,
@@ -166,16 +166,18 @@ impl ProjectWriter for GatedWriter {
         &self,
         path: &std::path::Path,
         bytes: &[u8],
+        over: Over,
     ) -> Result<SystemTime, crate::project_file::WriteError> {
-        self.started.send(()).unwrap();
-        // Panic/disconnected test не зависает в SaveWorker::Drop.
+        // Кому-то важно лишь, что запись стоит, а не когда она началась.
+        let _ = self.started.send(());
+        // Panic/disconnected test не зависает, когда писарь уходит.
         self.proceed
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| crate::project_file::WriteError::Write {
                 path: path.to_owned(),
                 kind: std::io::ErrorKind::TimedOut,
             })?;
-        AtomicProjectWriter::new().write(path, bytes)
+        AtomicProjectWriter::new().write(path, bytes, over)
     }
 }
 
@@ -245,7 +247,10 @@ fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
 }
 
 /// Приложение с проектом, у которого уже есть файл и правка поверх него.
-fn saved_and_edited(path: &std::path::Path, writer: Box<dyn ProjectWriter>) -> EditorApp {
+pub(super) fn saved_and_edited(
+    path: &std::path::Path,
+    writer: Box<dyn ProjectWriter>,
+) -> EditorApp {
     let mut app = app_with_files(None, Some(path.to_owned()), writer);
     edit_document(&mut app, 1.0);
     app.apply_file_choice(FileMenuChoice::Save, 0.0);
@@ -293,7 +298,14 @@ fn close_right_after_saving_asks_only_about_what_came_later() {
     for later in [None, Some(3.0)] {
         let directory = TempDir::new("close-after-save");
         let path = directory.file("project.fcreator");
-        let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
+        let (started, writes) = mpsc::channel();
+        let (proceed, permission) = mpsc::channel();
+        let writer = GatedWriter {
+            started,
+            proceed: permission,
+        };
+        proceed.send(()).unwrap();
+        let mut app = saved_and_edited(&path, Box::new(writer));
         app.apply_file_choice(FileMenuChoice::Save, 0.1);
         assert_eq!(app.controller.save_state(), SaveState::Saving);
         if let Some(at) = later {
@@ -301,6 +313,8 @@ fn close_right_after_saving_asks_only_about_what_came_later() {
         }
         app.request_close();
         assert_eq!(app.save.question(), None, "запись ещё идёт");
+        drop(writes);
+        proceed.send(()).unwrap();
         wait_for_save(&mut app);
         if later.is_some() {
             assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
@@ -394,4 +408,69 @@ fn quit_key_closes_an_untouched_project_at_once() {
     let output = run_frame_output(&context, &mut app, quit_key(0.1));
     assert!(viewport_commands(&output).contains(&ViewportCommand::Close));
     assert!(app.close_is_confirmed());
+}
+
+/// Диск, который чинят и ломают по ходу проверки.
+pub(super) struct RepairableDisk(pub(super) Arc<std::sync::atomic::AtomicBool>);
+
+impl ProjectWriter for RepairableDisk {
+    fn write(
+        &self,
+        path: &std::path::Path,
+        bytes: &[u8],
+        over: Over,
+    ) -> Result<SystemTime, crate::project_file::WriteError> {
+        if !self.0.load(Ordering::Relaxed) {
+            return Err(crate::project_file::WriteError::Write {
+                path: path.to_owned(),
+                kind: std::io::ErrorKind::PermissionDenied,
+            });
+        }
+        AtomicProjectWriter::new().write(path, bytes, over)
+    }
+}
+
+/// Записать не вышло, и человек закрыл окно, отказавшись от правок. Диск тут же починился, но передумать за человека
+/// автосохранение уже не вправе.
+#[test]
+fn a_refusal_to_save_is_final() {
+    let folder = TempDir::new("close-refused");
+    let path = folder.file("film.fcreator");
+    let is_well = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut app = saved_and_edited(&path, Box::new(RepairableDisk(is_well.clone())));
+    let before = fs::read(&path).unwrap();
+    is_well.store(false, Ordering::Relaxed);
+    let every = Duration::from_millis(150);
+    app.save.save_itself(Autosaving { is_on: true, every });
+    app.request_close();
+    wait_for_save(&mut app);
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    wait_for_close(&Context::default(), &mut app, 1.0);
+    is_well.store(true, Ordering::Relaxed);
+    std::thread::sleep(every * 3);
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+/// Окно закрывают, а файл в это время пишет чужая программа. Окно ждёт её: спрашивать рано, а когда та дописала, терять уже нечего.
+#[test]
+fn closing_waits_for_a_write_the_window_did_not_start() {
+    use crate::session::project::Destination;
+    let folder = TempDir::new("close-foreign-save");
+    let path = folder.file("film.fcreator");
+    let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
+    let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
+    let cause = kernel::Cause::kernel();
+    let foreign = home.begin_save(&host, Destination::OwnFile, None, cause);
+    let foreign = foreign.ok().unwrap();
+    app.request_close();
+    app.pump_save();
+    assert_eq!(app.save.question(), None);
+    assert!(!app.close_is_confirmed());
+    foreign
+        .carry_out(&host, &AtomicProjectWriter::new())
+        .unwrap();
+    wait_for_close(&Context::default(), &mut app, 1.0);
+    let saved = load_document(&path).unwrap().document;
+    assert_eq!(saved, *app.document());
 }

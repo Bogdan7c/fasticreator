@@ -276,16 +276,16 @@ fn work_in_a_branch_is_not_lost_silently() {
     let open = |may_lose| host.open_losing(opened(film()), may_lose);
     assert_eq!(code(open(MayLose::Nothing)).1, reasons::PROJECT_UNSAVED);
     // Человека спросили об этой версии, а ветку тем временем поправили ещё.
-    let asked = host.revision();
+    let asked = host.work_version();
     assert_eq!(
-        table.desk.session.view(table.desk.window).unwrap().latest,
+        table.desk.session.view(table.desk.window).unwrap().work,
         asked
     );
     let commands = vec![fade(&table.clips[0], 41.0)];
     table.ann.send_in(made, "again", commands).unwrap();
     let refused = code(open(MayLose::Version(asked)));
     assert_eq!(refused.1, reasons::PROJECT_UNSAVED);
-    open(MayLose::Version(host.revision())).unwrap();
+    open(MayLose::Version(host.work_version())).unwrap();
 }
 
 /// Ветку убрали, пока файл писали. Запись кончилась как обычно, а убранная не ожила.
@@ -313,7 +313,7 @@ fn the_whole_project_can_be_copied_aside() {
     let commands = vec![fade(&table.clips[0], 40.0)];
     table.ann.send_in(made, "fade", commands).unwrap();
     let was = table.file();
-    let whole = table.desk.host.whole();
+    let (whole, _) = table.desk.host.work();
     assert_eq!(whole.variants.list.len(), 1);
     assert_eq!(whole.document, table.desk.document());
     assert_eq!(table.file(), was, "копия на крайний случай — не запись");
@@ -418,7 +418,7 @@ fn a_reopened_branch_remembers_the_emptied_track() {
     window.send("mute", vec![muted]).unwrap();
     let work = only(made, vec![object(&clip)]);
     window.accept("take", &work).unwrap();
-    let whole = desk.host.whole();
+    let (whole, _) = desk.host.work();
     let again = Opened {
         variants: whole.variants,
         ..opened(whole.document)
@@ -454,7 +454,7 @@ fn no_more_branches_are_made_than_the_file_reads() {
     let refused = window.make("one more", "One more").unwrap_err();
     assert_eq!(refused.details["most"], json!(MOST_VARIANTS));
     assert_eq!(code(Err::<(), _>(refused)).1, reasons::TOO_MANY_VARIANTS);
-    assert_eq!(desk.host.whole().variants.list.len(), MOST_VARIANTS);
+    assert_eq!(desk.host.work().0.variants.list.len(), MOST_VARIANTS);
 }
 
 /// В файле веток больше, чем человек разрешил в настройках: открываются все, работа в них на месте. Новую завести уже нельзя.

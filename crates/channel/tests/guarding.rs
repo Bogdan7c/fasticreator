@@ -83,7 +83,7 @@ fn knock(name: &str, secret: &str) -> Value {
 }
 
 fn hello() -> Value {
-    json!({ "type": "hello", "version": { "major": 0, "minor": 2 }, "name": "By hand" })
+    json!({ "type": "hello", "version": VERSION, "name": "By hand" })
 }
 
 /// Представляется правильно и слышит приветствие.
@@ -318,6 +318,7 @@ fn a_broken_message_is_answered_and_the_talk_goes_on() {
     let web = bench.open_web();
     let mut socket = come_in(web.address(), "helper", &[]);
     let nested = "[".repeat(100_000);
+    let again = hello().to_string();
     for (broken, id) in [
         ("{", Value::Null),
         (&*nested, Value::Null),
@@ -326,10 +327,7 @@ fn a_broken_message_is_answered_and_the_talk_goes_on() {
             r#"{"type":"request","id":8,"do":"read","query":1}"#,
             json!(8),
         ),
-        (
-            r#"{"type":"hello","version":{"major":0,"minor":2},"name":"Again"}"#,
-            Value::Null,
-        ),
+        (&*again, Value::Null),
     ] {
         socket.send(Message::text(broken)).unwrap();
         let refused = hear(&mut socket).unwrap();

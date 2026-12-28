@@ -14,8 +14,8 @@ use crate::model::{
     window_view::{PreviewQuality, WindowView},
 };
 use crate::project_file::{
-    AtomicProjectWriter, CounterError, ProjectRecord, Renumbering, decode, decode_renumbered,
-    encode, load_document, raise_counter, save_document,
+    AtomicProjectWriter, CounterError, FilePrint, InFile, ProjectRecord, Renumbering, decode,
+    decode_renumbered, encode, load_document, raise_counter, save_document,
 };
 use crate::test_support::{TempDir, fixture_project};
 use property::Id;
@@ -210,6 +210,15 @@ fn an_excerpt_knows_nothing_of_the_past() {
     assert_eq!(decode(&before).unwrap(), project);
 }
 
+/// Файл таков, каким его знают: сходится всё, кроме, может быть, самого документа.
+fn known_at<'a>(path: &std::path::Path, document: &'a Project) -> InFile<'a> {
+    let print = FilePrint::on_disk(path).unwrap();
+    InFile {
+        document,
+        print: print.unwrap_or(FilePrint::of(b"")),
+    }
+}
+
 /// Счёт в готовом файле поднимают, а больше в нём не меняется ничего: ни личность, ни взгляд, ни сам проект.
 #[test]
 fn raising_the_counter_changes_nothing_else() {
@@ -226,11 +235,11 @@ fn raising_the_counter_changes_nothing_else() {
     let in_file = || -> Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
     let mut wanted = in_file();
     let reached = project.free_number() + 40;
-    raise_counter(&path, (&project, reached), &writer).unwrap();
+    raise_counter(&path, (known_at(&path, &project), reached), &writer).unwrap();
     wanted["project"]["next_number"] = reached.into();
     assert_eq!(in_file(), wanted);
     // Назад счёт не идёт.
-    raise_counter(&path, (&project, reached - 1), &writer).unwrap();
+    raise_counter(&path, (known_at(&path, &project), reached - 1), &writer).unwrap();
     assert_eq!(in_file(), wanted);
 }
 
@@ -243,7 +252,10 @@ fn the_counter_is_not_raised_in_another_file() {
     let mut project = Project::new(Default::default());
     title(&mut project);
     let known = project.clone();
-    let raise = || raise_counter(&path, (&known, known.free_number() + 9), &writer);
+    let raise = || {
+        let in_file = (known_at(&path, &known), known.free_number() + 9);
+        raise_counter(&path, in_file, &writer)
+    };
 
     assert!(matches!(raise(), Err(CounterError::Unreadable(_))));
     assert!(!path.exists());

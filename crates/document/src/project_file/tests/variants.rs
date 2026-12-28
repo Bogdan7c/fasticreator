@@ -7,8 +7,8 @@ use crate::{
     },
     model::{project::Project, time::Time},
     project_file::{
-        AtomicProjectWriter, LoadError, MOST_VARIANTS, ProjectRecord, SavedVariant, Variants,
-        WriteError, decode, encode, load_document, raise_counter, save_document,
+        AtomicProjectWriter, InFile, LoadError, MOST_VARIANTS, ProjectRecord, SavedVariant,
+        Variants, WriteError, decode, encode, load_document, raise_counter, save_document,
         schema::FORMAT_VERSION,
     },
     test_support::TempDir,
@@ -118,9 +118,13 @@ fn raising_the_counter_keeps_the_variants() {
     let path = folder.path().join("project.fcreator");
     let writer = AtomicProjectWriter::new();
     let record = ProjectRecord::from(&project).with_variants(&variants);
-    save_document(record, &path, &writer).unwrap();
+    let saved = save_document(record, &path, &writer).unwrap();
     let reached = project.free_number() + 40;
-    raise_counter(&path, (&project, reached), &writer).unwrap();
+    let known = InFile {
+        document: &project,
+        print: saved.print,
+    };
+    raise_counter(&path, (known, reached), &writer).unwrap();
     let loaded = load_document(&path).unwrap();
     assert_eq!(loaded.variants, variants);
     assert_eq!(loaded.document.free_number(), reached);

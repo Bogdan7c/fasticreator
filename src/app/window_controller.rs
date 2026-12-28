@@ -16,17 +16,17 @@ pub(super) use variants::NotShown;
 
 use crate::editor::{
     AutosaveScope, Batch, CommandOutcome, DocumentRevision, EditorCommand, GestureOutcome,
-    HistoryOutcome, SaveState, SaveTicket,
+    HistoryOutcome, SaveState,
 };
 use crate::model::{
     knowledge::{Knowledge, KnownProject},
     project::{Place, PlaceGone, Project, SequenceId},
     readings::Readings,
-    window_view::WindowView,
+    window_view::{PreviewQuality, WindowView},
 };
-use crate::session::project::{Destination, Next, NotBegun, ProjectHome, Saving, StoreError};
+use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
 use crate::state::client_view::{ClientView, Seat};
-use kernel::{Cause, Ear, Host, Link, MayLose, Package, Refused, Session, View};
+use kernel::{Cause, Ear, Host, Link, MayLose, Package, Refused, Session, View, WorkVersion};
 use protocol::{Refusal, Variant, VariantId};
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
@@ -75,21 +75,10 @@ pub struct WindowController {
     version: SeenVersion,
     /// На экране недотянутое: рука ведёт вещь, и подтверждённый документ с увиденным расходится.
     hand_is_ahead: bool,
-    /// Какой взгляд записан в файле проекта и какой пишется сейчас. Сохранности проекта это не касается: разницу
-    /// запишет следующее сохранение, а если оно само по себе не понадобится — автосохранение.
-    kept_view: KeptView,
-    writing_view: Option<(SaveTicket, KeptView)>,
     /// Файл проекта. Место у него одно на программу, и меняется оно вместе с документом.
     home: ProjectHome,
     /// Ветки проекта, главная первой, на миг последней новости.
     variants: Vec<Variant>,
-}
-
-/// Взгляд, который помнит файл проекта: как смотрят и на какую ветку.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct KeptView {
-    window: WindowView,
-    variant: VariantId,
 }
 
 /// Версия документа, которую не спутать ни с такой же в другой ветке, ни с такой же в другом проекте.
@@ -113,10 +102,6 @@ impl WindowController {
             session,
             link: joined.link,
             ear: joined.ear,
-            kept_view: KeptView {
-                window: WindowView::USUAL,
-                variant: sight.variant,
-            },
             sight,
             view: ClientView::default(),
             readings: Readings::default(),
@@ -125,11 +110,11 @@ impl WindowController {
             before_preview: nothing,
             version: SeenVersion::default(),
             hand_is_ahead: false,
-            writing_view: None,
             home,
             variants: Vec::new(),
         };
         controller.look_at_variants();
+        controller.tell_the_look();
         controller.read_again();
         Ok(controller)
     }
@@ -202,10 +187,9 @@ impl WindowController {
         }
     }
 
-    /// То же, как её называет ядро. Чужая программа могла тем временем выпустить и следующую.
-    pub(super) fn known_version(&self) -> protocol::Revision {
-        // Файл у веток один, и потерять можно работу любой из них.
-        self.sight.latest
+    /// До какого места дошла работа во всех ветках, каким его видел человек. Чужая программа могла тем временем уйти дальше.
+    pub(super) const fn known_version(&self) -> WorkVersion {
+        self.sight.work
     }
 
     pub fn can_undo(&self) -> bool {
@@ -320,6 +304,15 @@ impl WindowController {
             Ok(sight) => self.sight = sight,
             Err(refusal) => eprintln!("Ядро не показало документ: {:?}", refusal.reason),
         }
+        self.tell_the_look();
+    }
+
+    /// Взгляд в файл проекта ложится вместе с ним: автосохранению о новом говорят сразу, кадра окна оно не ждёт.
+    fn tell_the_look(&self) {
+        self.home.look_as(Look {
+            window: self.view.kept(),
+            variant: self.sight.variant,
+        });
     }
 
     /// Перечитывает документ после любой его перемены. Если место убрали, окно оказывается в ближайшем к нему.
@@ -503,13 +496,8 @@ impl WindowController {
         self.home.replace(&self.host, next, may_lose)?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
-        self.writing_view = None;
         self.look_at_variants();
         self.follow();
-        self.kept_view = KeptView {
-            window: view,
-            variant: self.sight.variant,
-        };
         Ok(())
     }
 
@@ -522,58 +510,29 @@ impl WindowController {
         }
     }
 
-    /// Смотрят не так, как записано в файле проекта.
-    pub(super) fn has_unkept_view(&self) -> bool {
-        self.shown_view() != self.kept_view
+    /// Качество просмотра. В документе его нет.
+    pub(super) fn draw_in(&mut self, quality: PreviewQuality) {
+        self.view.draw_in(quality);
+        self.tell_the_look();
     }
 
-    const fn shown_view(&self) -> KeptView {
-        KeptView {
-            window: self.view.kept(),
-            variant: self.sight.variant,
-        }
+    /// Смотрят не так, как записано в файле проекта. Сохранности проекта это не касается: разницу запишет следующее
+    /// сохранение, а если оно само по себе не понадобится — автосохранение.
+    pub(super) fn has_unkept_view(&self) -> bool {
+        self.home.has_unkept_view()
     }
 
     pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
-        self.begin_save_for(to, Cause::client(self.link.client()))
-    }
-
-    fn begin_save_for(&mut self, to: Destination<'_>, cause: Cause) -> Result<Saving, NotBegun> {
-        let view = self.shown_view();
-        let saving = self
-            .home
-            .begin_save(&self.host, to, Some(view.window), cause)?;
+        let (view, cause) = (self.view.kept(), Cause::client(self.link.client()));
+        let saving = self.home.begin_save(&self.host, to, Some(view), cause)?;
         self.look();
-        self.writing_view = Some((saving.ticket(), view));
         Ok(saving)
     }
 
-    /// То же без просьбы человека. Документ мог и не измениться: тогда пишут ради одного взгляда или одного счёта номеров.
+    /// То же без просьбы человека.
     pub(super) fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<Saving> {
-        if scope == AutosaveScope::Everything && self.has_unkept_view() {
-            let begun = self.begin_save_for(Destination::OwnFile, Cause::kernel());
-            return begun.ok();
-        }
         let saving = self.home.begin_autosave(&self.host, scope);
         self.look();
         saving
-    }
-
-    /// Принимает конец записи. `false` — документ уже принадлежит другому проекту.
-    pub(super) fn finish_save(
-        &mut self,
-        saving: &Saving,
-        stored: &Result<SystemTime, StoreError>,
-    ) -> bool {
-        let ticket = saving.ticket();
-        let written = self.writing_view.take_if(|(known, _)| *known == ticket);
-        if let Some((_, view)) = written
-            && stored.is_ok()
-        {
-            self.kept_view = view;
-        }
-        let is_own = self.home.finish(&self.host, saving, stored);
-        self.look();
-        is_own
     }
 }

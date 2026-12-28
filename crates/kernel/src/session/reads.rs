@@ -5,6 +5,7 @@ use super::{
     lock::shielded,
     paging::{Paging, moved_if_forgotten},
     ports::ReadingAsked,
+    saving::WorkVersion,
     state::{Ground, Inside, Released, Where, forgotten, named, told},
 };
 use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
@@ -35,8 +36,8 @@ pub struct View {
     pub knowledge: Knowledge,
     /// Какая это ветка.
     pub variant: VariantId,
-    /// Самая поздняя версия проекта к этому мигу, в какой бы ветке она ни вышла.
-    pub latest: Revision,
+    /// До какого места к этому мигу дошла работа во всех ветках.
+    pub work: WorkVersion,
     /// Который это проект: с ним возвращают ответы, посчитанные по снимку.
     pub project: ProjectTurn,
     /// Снимок сделан сразу после этого события.
@@ -238,6 +239,7 @@ impl Inside {
             revision: branch.revision(),
             event: snapshot.event,
             file: self.file_state(),
+            file_trouble: self.file_trouble.map(str::to_owned),
             can_undo: branch.editor.can_step(author, Direction::Back),
             can_redo: branch.editor.can_step(author, Direction::Forward),
             gesture: hand,
@@ -279,7 +281,7 @@ impl Inside {
             revision: editor.revision(),
             knowledge: editor.knowledge().clone(),
             variant,
-            latest: self.branches.latest(),
+            work: self.branches.work_version(),
             project: ProjectTurn(self.world.number),
             event: self.hub.last_event(),
             gesture: None,

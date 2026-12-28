@@ -9,6 +9,7 @@ use egui::{Id, Ui};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
+use crate::saving::FileChoice;
 use crate::theme::fonts;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;
@@ -101,6 +102,169 @@ pub fn show_export_close(ui: &mut Ui, config: &AppConfig) -> Option<ExportCloseA
             ),
         ],
         ExportCloseAnswer::KeepExporting,
+    )
+}
+
+/// Файл изменила другая программа. Главная кнопка — та, при которой не теряется ничья работа.
+pub fn show_changed_outside(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice> {
+    let texts = (
+        notices::CHANGED_OUTSIDE_TITLE,
+        notices::CHANGED_OUTSIDE_QUESTION,
+    );
+    ask(
+        ui,
+        config,
+        Id::new("file_changed_outside"),
+        texts,
+        &[
+            (notices::SAVE_AS, ButtonRole::Main, FileChoice::SaveAs),
+            (
+                notices::UNSAVED_CANCEL,
+                ButtonRole::Secondary,
+                FileChoice::Later,
+            ),
+            (
+                notices::REPLACE_FILE,
+                ButtonRole::Secondary,
+                FileChoice::Replace,
+            ),
+            (
+                notices::OPEN_THAT_VERSION,
+                ButtonRole::Secondary,
+                FileChoice::OpenTheirs,
+            ),
+        ],
+        FileChoice::Later,
+    )
+}
+
+/// Проект открыт ещё где-то, и писать в его файл не нам.
+pub fn show_open_elsewhere(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice> {
+    let texts = (
+        notices::OPEN_ELSEWHERE_TITLE,
+        notices::OPEN_ELSEWHERE_QUESTION,
+    );
+    ask_for_another_name(ui, config, Id::new("file_open_elsewhere"), texts)
+}
+
+/// Рядом с проектом лежит чужой замок, и прочесть его нам не дают.
+pub fn show_lock_unreadable(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice> {
+    let texts = (
+        notices::LOCK_UNREADABLE_TITLE,
+        notices::LOCK_UNREADABLE_QUESTION,
+    );
+    ask_for_another_name(ui, config, Id::new("file_lock_unreadable"), texts)
+}
+
+/// Писать в файл не нам: остаётся другое имя.
+fn ask_for_another_name(
+    ui: &mut Ui,
+    config: &AppConfig,
+    id: Id,
+    texts: (&str, &str),
+) -> Option<FileChoice> {
+    ask(
+        ui,
+        config,
+        id,
+        texts,
+        &[
+            (notices::SAVE_AS, ButtonRole::Main, FileChoice::SaveAs),
+            (
+                notices::UNSAVED_CANCEL,
+                ButtonRole::Secondary,
+                FileChoice::Later,
+            ),
+        ],
+        FileChoice::Later,
+    )
+}
+
+/// Что делать с работой, которой не нашлось надёжного места, когда система просит закончить.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomelessAnswer {
+    /// Человек знает место, куда она поместится.
+    SaveAs,
+    /// Окно остаётся, и работа вместе с ним.
+    Stay,
+    CloseAnyway,
+}
+
+pub fn show_homeless(
+    ui: &mut Ui,
+    config: &AppConfig,
+    words: &notices::HomelessWords,
+) -> Option<HomelessAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("homeless_work"),
+        (words.title, &words.text),
+        &[
+            (notices::SAVE_AS, ButtonRole::Main, HomelessAnswer::SaveAs),
+            (
+                notices::UNSAVED_CANCEL,
+                ButtonRole::Secondary,
+                HomelessAnswer::Stay,
+            ),
+            (
+                words.close,
+                ButtonRole::Secondary,
+                HomelessAnswer::CloseAnyway,
+            ),
+        ],
+        HomelessAnswer::Stay,
+    )
+}
+
+/// Рассказывает о работе, пропавшей в прошлый раз. `true` — человек прочёл.
+pub fn show_lost_work(ui: &mut Ui, config: &AppConfig, text: &str) -> bool {
+    ask(
+        ui,
+        config,
+        Id::new("lost_work"),
+        (notices::LOST_TITLE, text),
+        &[(notices::LOST_SEEN, ButtonRole::Main, ())],
+        (),
+    )
+    .is_some()
+}
+
+/// Что делать с копией работы, оставшейся с прошлого раза.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyAnswer {
+    /// Открыть самую свежую.
+    Open,
+    ShowInFolder,
+    /// Спросить в следующий раз.
+    Later,
+}
+
+/// `copies` — от самой свежей.
+pub fn show_kept_copy(
+    ui: &mut Ui,
+    config: &AppConfig,
+    copies: &[std::path::PathBuf],
+) -> Option<CopyAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("kept_copy"),
+        (notices::KEPT_COPY_TITLE, &notices::kept_copy_text(copies)),
+        &[
+            (notices::OPEN_COPY, ButtonRole::Main, CopyAnswer::Open),
+            (
+                notices::SHOW_IN_FOLDER,
+                ButtonRole::Secondary,
+                CopyAnswer::ShowInFolder,
+            ),
+            (
+                notices::COPY_LATER,
+                ButtonRole::Secondary,
+                CopyAnswer::Later,
+            ),
+        ],
+        CopyAnswer::Later,
     )
 }
 

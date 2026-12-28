@@ -2,26 +2,31 @@
 //! замирало, у чужой просьбы — тот, что её принёс.
 use super::home::{Destination, NotBegun, ProjectHome};
 use crate::{
-    editor::{AutosaveScope, CountBegin, SaveTicket},
+    editor::{CountBegin, SaveTicket},
     model::window_view::WindowView,
     project_file::{
-        CounterError, ProjectRecord, ProjectWriter, WriteError, raise_counter, save_document,
+        Consent, CounterError, FileTrouble, NotStored, OwnFile, ProjectRecord, ProjectWriter,
+        WriteError,
     },
 };
 use kernel::{Cause, Host, ProjectSave};
-use std::{path::PathBuf, time::SystemTime};
+use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 /// Проекта не держит: пока пишут, он правится дальше.
 pub struct Saving {
     pub(super) home: ProjectHome,
     /// Которому проекту принадлежит снимок.
     pub(super) turn: u64,
+    /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
+    pub(super) file: Arc<OwnFile>,
+    pub(super) consent: Consent,
     pub(super) what: What,
 }
 
 pub(super) enum What {
     Project {
+        /// Все ветки, снятые разом.
         begin: ProjectSave,
         view: WindowView,
     },
@@ -30,11 +35,10 @@ pub(super) enum What {
 }
 
 /// Почему файл не записан. Прежний при этом цел.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
-    File(WriteError),
-    Counter(CounterError),
-    /// Пока запись ждала, проект сменили, и файл занял другой.
+    NotStored(NotStored),
+    /// Пока запись ждала, проект сменили. Нынешнего это не касается.
     Superseded,
 }
 
@@ -54,26 +58,30 @@ impl Saving {
         &self.path
     }
 
+    /// Пишет файл и рассказывает ядру, чем это кончилось.
+    pub fn carry_out(&self, host: &Host, writer: &dyn ProjectWriter) -> Result<(), StoreError> {
+        let stored = self.store(writer);
+        if !self.home.finish(host, self, &stored) {
+            return Err(StoreError::Superseded);
+        }
+        stored.map(drop)
+    }
+
     /// Пишет файл. Запись после этого обязаны принять: [`ProjectHome::finish`].
-    pub fn store(&self, writer: &dyn ProjectWriter) -> Result<SystemTime, StoreError> {
-        let _turn = self.home.take_turn(&self.path);
+    pub(super) fn store(&self, writer: &dyn ProjectWriter) -> Result<SystemTime, StoreError> {
+        let _turn = self.home.take_turn(self.file.real());
         if self.home.is_taken_from(self) {
             return Err(StoreError::Superseded);
         }
-        match &self.what {
+        let stored = match &self.what {
             What::Project { begin, view } => {
                 let record = ProjectRecord::of_project(&begin.snapshot, begin.identity);
                 let record = record.seen_as(*view).with_variants(&begin.variants);
-                let saved = save_document(record, &self.path, writer);
-                saved
-                    .map(|saved| saved.written_at)
-                    .map_err(StoreError::File)
+                self.file.save(record, self.consent, writer)
             }
-            What::Counter(begin) => {
-                let known = (&*begin.in_file, begin.reached);
-                raise_counter(&self.path, known, writer).map_err(StoreError::Counter)
-            }
-        }
+            What::Counter(begin) => self.file.count((&begin.in_file, begin.reached), writer),
+        };
+        stored.map_err(StoreError::NotStored)
     }
 }
 
@@ -87,10 +95,23 @@ pub enum NotWritten {
     /// Пока писали, открыли другой проект. Файл прежнего при этом цел.
     #[error("another project was opened meanwhile")]
     Replaced,
+    /// На месте файла чужая работа, или писать в него сейчас не нам.
+    #[error("{}", told(*.0))]
+    NotOurs(FileTrouble),
     #[error("the file cannot be written: {0:?}")]
     File(WriteError),
     #[error("the counter of numbers cannot be written: {0:?}")]
     Counter(CounterError),
+}
+
+const fn told(trouble: FileTrouble) -> &'static str {
+    match trouble {
+        FileTrouble::ChangedOutside { .. } => "the file was changed by another program",
+        FileTrouble::OpenElsewhere => "the project is open in another window",
+        FileTrouble::LockUnreadable => {
+            "the lock beside the file belongs to another user and cannot be read"
+        }
+    }
 }
 
 impl From<NotBegun> for NotWritten {
@@ -98,6 +119,22 @@ impl From<NotBegun> for NotWritten {
         match why {
             NotBegun::NoFile => Self::NoFile,
             NotBegun::Busy => Self::Busy,
+        }
+    }
+}
+
+impl From<StoreError> for NotWritten {
+    fn from(why: StoreError) -> Self {
+        let why = match why {
+            StoreError::Superseded => return Self::Replaced,
+            StoreError::NotStored(why) => why,
+        };
+        match (why.trouble(), why) {
+            (Some(trouble), _) => Self::NotOurs(trouble),
+            (None, NotStored::File(error)) => Self::File(error),
+            (None, NotStored::Counter(error)) => Self::Counter(error),
+            (None, NotStored::OpenElsewhere) => Self::NotOurs(FileTrouble::OpenElsewhere),
+            (None, NotStored::LockUnreadable) => Self::NotOurs(FileTrouble::LockUnreadable),
         }
     }
 }
@@ -110,22 +147,5 @@ pub fn write(
     cause: Cause,
 ) -> Result<(), NotWritten> {
     let saving = home.begin_save(host, to, None, cause)?;
-    finish(host, home, &saving)
-}
-
-/// Дописывает в свой файл то, чего в нём нет: работу или один счёт номеров. У проекта без файла писать некуда.
-pub fn autosave(host: &Host, home: &ProjectHome) -> Result<(), NotWritten> {
-    let saving = home.begin_autosave(host, AutosaveScope::Everything);
-    saving.map_or(Ok(()), |saving| finish(host, home, &saving))
-}
-
-fn finish(host: &Host, home: &ProjectHome, saving: &Saving) -> Result<(), NotWritten> {
-    let stored = saving.store(home.writer());
-    let is_own = home.finish(host, saving, &stored);
-    match stored {
-        Ok(_) if is_own => Ok(()),
-        Ok(_) | Err(StoreError::Superseded) => Err(NotWritten::Replaced),
-        Err(StoreError::File(error)) => Err(NotWritten::File(error)),
-        Err(StoreError::Counter(error)) => Err(NotWritten::Counter(error)),
-    }
+    Ok(saving.carry_out(host, home.writer())?)
 }

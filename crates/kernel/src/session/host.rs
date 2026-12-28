@@ -6,6 +6,7 @@ use super::{
     lock::{Lock, LockCost},
     ports::Ports,
     reads::Frozen,
+    saving::WorkVersion,
     state::{Inside, Planted},
 };
 use crate::{
@@ -75,9 +76,9 @@ impl Opened {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MayLose {
     Nothing,
-    /// Ту, что была к этой версии, в какой бы ветке её ни сделали: о ней человека спросили ([`Host::revision`]). Вышла
-    /// следующая — о ней он ещё не знает.
-    Version(Revision),
+    /// Ту, что была к этому месту, в какой бы ветке её ни сделали: о ней человека спросили ([`Host::work_version`]). Вышла
+    /// следующая правка — о ней он ещё не знает.
+    Version(WorkVersion),
     Anything,
 }
 
@@ -187,7 +188,7 @@ impl Host {
         drop(
             inside
                 .branches
-                .plant(planted.variants, planted.written_at, first),
+                .plant(planted.variants, planted.origin, first),
         );
         Ok(Self(Session(Arc::new(Shared {
             lock: Lock::new(inside),
@@ -218,7 +219,7 @@ impl Host {
             );
             match may_lose {
                 MayLose::Nothing => is_kept,
-                MayLose::Version(known) => is_kept || inside.branches.latest() == known,
+                MayLose::Version(known) => is_kept || inside.branches.work_version() == known,
                 MayLose::Anything => true,
             }
         })
@@ -268,6 +269,13 @@ impl Host {
     /// Рукоятка, которая сессию не держит: порту программы, который сам живёт внутри неё.
     pub fn weak(&self) -> WeakHost {
         WeakHost(Arc::downgrade(&self.0.0))
+    }
+
+    /// Программа увидела, что в файл проекта сейчас не записать, или что беда прошла (`None`). `reason` — имя из словаря
+    /// причин. Клиенты узнают об этом событием, а кто пришёл позже — из обстановки.
+    pub fn tell_file_trouble(&self, reason: Option<&'static str>) {
+        self.0
+            .within(|inside, now| inside.tell_file_trouble(reason, now));
     }
 
     /// Пришли ответы служб. Тот, чьей просьбе их не хватало, узнаёт, когда дождался всех. `false` — они о проекте, которого
@@ -477,17 +485,14 @@ fn planted(variants: Variants, origin: &DocumentOrigin) -> Planted {
             list: list.collect(),
             ..variants
         },
-        written_at: match origin {
-            DocumentOrigin::File { written_at, .. } => *written_at,
-            DocumentOrigin::New => None,
-        },
+        origin: *origin,
     }
 }
 
 fn identity_of(origin: &DocumentOrigin, ports: &Ports) -> ProjectIdentity {
     let known = match origin {
         DocumentOrigin::File { identity, .. } => *identity,
-        DocumentOrigin::New => None,
+        DocumentOrigin::New | DocumentOrigin::Rescued => None,
     };
     known.unwrap_or_else(|| ProjectIdentity::new(ports.identities.fresh()))
 }

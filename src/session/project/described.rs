@@ -71,13 +71,16 @@ pub(super) fn all() -> Vec<Capability> {
     vec![
         action(
             SAVE,
-            "Записывает проект в его файл.",
+            "Записывает проект в его файл. Чужой записи на его месте не затирает.",
             json!({}),
             &[],
             &[Right::SaveProject],
             &[
                 reasons::PROJECT_NOT_NAMED,
                 reasons::FILE_BUSY,
+                reasons::FILE_CHANGED_OUTSIDE,
+                reasons::FILE_OPEN_ELSEWHERE,
+                reasons::FILE_LOCK_UNREADABLE,
                 reasons::FILE_NOT_WRITTEN,
             ],
         ),
@@ -94,6 +97,9 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_WRONG_NAME,
                 reasons::FILE_EXISTS,
                 reasons::FILE_BUSY,
+                reasons::FILE_CHANGED_OUTSIDE,
+                reasons::FILE_OPEN_ELSEWHERE,
+                reasons::FILE_LOCK_UNREADABLE,
                 reasons::FILE_NOT_WRITTEN,
             ],
         ),
@@ -156,6 +162,9 @@ pub(super) fn why_not_written(error: &WriteError) -> String {
         WriteError::TooManyVariants { found, most } => {
             format!("{found} variants, a file holds up to {most}")
         }
+        // У этих двух причины свои, и сюда они не доходят.
+        WriteError::Changed { .. } => "changed by another program".to_owned(),
+        WriteError::PlaceTaken { .. } => "the place is taken".to_owned(),
     }
 }
 

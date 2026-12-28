@@ -1,15 +1,16 @@
 # Файл проекта и сохранение (шаг 06)
 
 ## Что это
-Версионированный файл проекта (`crates/document/src/project_file/`) и поток сохранения/открытия на уровне приложения (`src/app/{save_flow,save_worker,picker}.rs`). Формат — отдельный слой: модель не знает про serde, формат не знает про egui.
+Версионированный файл проекта (`crates/document/src/project_file/`) и поток сохранения/открытия на уровне приложения (`src/session/project`, `src/app/{save_flow,picker}.rs`). Формат — отдельный слой: модель не знает про serde, формат не знает про egui.
 
 ## Слои и владельцы
 - `project_file/schema.rs` — схема файла (`FileHeader`, `FileEnvelope`, `ProjectFile` и части: настройки, источники, дорожки, клипы, стиль, маркеры). Время и длительности — тики `i64`, частота кадров и скорость — числитель/знаменатель. Шаг 12 добавил потоки: `SourceFile.streams: Option<MediaStreamsFile{video,audio}>` и `ClipFile.stream: Option<MediaKindFile>` (оба `#[serde(default)]` — файл прежнего вида читается). Ключи файла: `format`, `version`, `project{settings,sources,tracks,markers}`; контракт ключей проверяется тестом `file_contract_uses_expected_keys`.
 - `project_file/write.rs` — `encode(&Project) -> Result<Vec<u8>, WriteError>` (читаемый JSON; ошибка возможна только от нечисловых `f32` в стиле). Диск не трогает.
 - `project_file/read.rs` — `decode(&[u8]) -> Result<Project, LoadError>` (два прохода: шапка, затем тело), `load_document(&Path) -> LoadedProject{document, written_at, unresolved_sources}`, `unresolved_sources(&Project) -> Vec<MediaId>`. Неразрешённым считается источник без пути или с путём к отсутствующему файлу; в документ это состояние не пишется.
-- `project_file/atomic.rs` — `ProjectWriter` (единственная точка записи байтов), `AtomicProjectWriter`, `save_document(&Project, &Path, &dyn ProjectWriter) -> SavedFile{path,written_at,bytes}`. Замена: временный файл рядом с целевым → `sync_all` → `fs::rename`; при отказе временный файл удаляется, прежний файл не тронут.
-- `app/save_worker.rs` — `SaveWorker` (один поток на приложение, `sync_channel(1)` для заданий, неограниченный канал ответов), `WriteJob{ticket,path,document: Arc<Project>}`, `WriteOutcome::{Written{ticket,path,written_at},Failed{ticket,path,error}}`. Поток выходит по закрытию канала (`Drop` джойнит его).
-- `app/save_flow.rs` — `SaveFlow`: путь проекта (`location`), autosave, вопросы пользователю (`PendingIntent`), ответы (`UnsavedChoice`), события (`SaveEvent`, включая `ProjectOpened`/`ProjectCreated` с документом), `SaveReason::{User,Autosave}`. Единственный владелец пути проекта; панели о файлах не решают.
+- `project_file/atomic.rs` — `ProjectWriter::write(path, bytes, over: Over)` (единственная точка записи байтов; `Over::Known(отпечаток)` сверяет файл перед самой заменой), `AtomicProjectWriter`, `save_document(&Project, &Path, &dyn ProjectWriter) -> SavedFile{path,written_at,bytes}`. Замена: временный файл рядом с целевым → `sync_all` → `fs::rename`; при отказе временный файл удаляется, прежний файл не тронут.
+- `project_file/own_file.rs` — `OwnFile`: файл открытого проекта, замок на нём (`document::file_lock`, `flock` на соседнем `.имя.lock`) и отпечаток SHA-256 того, что мы в нём оставили (`print.rs`). `FileTrouble::{ChangedOutside{found},OpenElsewhere,LockUnreadable}`, `Consent::{OwnWork,Anything,FreePlace}`. Согласие (`agree_to_replace(seen)`) — на отпечаток, который видел человек; у первой записи оно на одну попытку (`ChosenFile::once_tried`). Сверка перед заменой: содержимое, потом приметы файла (`print.rs::Found::is_still_at`). Права нового файла — от прежнего (`file_look.rs`). Пишут в проект только через него; `save_document` без сверки — для тестов и сборки сцен.
+- `session/project/{home,saving,scribe,names}.rs` — `ProjectHome` (место, документ и поколение вместе), `Saving` (начатая запись), `Scribe` (один поток: пишет по просьбе и по сроку), `ChosenFile` (расширение дописали мы — чужого файла не заменяют).
+- `app/save_flow.rs` — `SaveFlow`: путь проекта (`location`), autosave, вопросы пользователю (`PendingIntent`), ответы (`UnsavedChoice`), события (`SaveEvent`, включая `ProjectOpened`/`ProjectCreated` с документом), `SaveReason::{User,Autosave}`. Путём проекта владеет `ProjectHome`, `location` — то, каким окно видело его в последний раз; панели о файлах не решают.
 - `app/picker.rs` — `FilePicker::{pick_project_to_open,pick_project_to_save}`, `SystemFilePicker` (rfd), `suggested_file_name`, `project_name_from_path`.
 - `ui/file_menu.rs` — меню `File` (New Project, Open Project…, Save, Save As…, переключатель Autosave), возвращает `FileMenuChoice`. `ui/confirm.rs` — модальное подтверждение (`UnsavedAnswer::{Save,Discard,Cancel}`). `ui/top_bar.rs` возвращает `Vec<TopBarAction>` (`File(choice)` / `RequestClose`).
 
@@ -19,7 +20,8 @@
 - Сохранность: `SavePoint` хранит `Arc<Project>` эталон, `written`, `dirty` (сравнение содержимого), `saved_at`, `pending` (запись с меткой) и `failed`. Состояние `SaveState::{NeverSaved,Dirty,Saving,Saved,SaveFailed}`: `Saving` важнее прочих, `SaveFailed` показывается, пока файл не содержит текущий документ.
 - Эталон — записанный снимок, а не текущий документ: правка во время записи оставляет `Dirty`. Ответ записи применяется только при совпадении `SaveTicket`; устаревший ответ игнорируется. Время сохранения приходит от успешной записи, у открытого файла — от времени файла.
 - `DocumentOrigin::{New,File{written_at}}` в `replace_document` (контроллер и приложение): новый проект даёт `NeverSaved`, прочитанный файл — `Saved`.
-- Путь проекта не хранится ни в UI-состоянии, ни в документе. Переключатель autosave — в памяти приложения; запись workspace-настроек между запусками — шаг 08.
+- Путь проекта не хранится ни в UI-состоянии, ни в документе. Автосохранение — настройка `workspace.toml`; действующее значение держит `ProjectHome`.
+- Чужое не затирают: файл изменён снаружи или открыт в другом окне — работа остаётся в памяти, человека спрашивают один раз на беду (`src/app/save_tests/foreign.rs`, `tests/one_writer.rs`). Пропавший файл пишут заново.
 - `Popup` и `Modal` в egui первый кадр проходят как sizing pass и содержимое не рисуют: проверки меню и подтверждения ищут подписи со второго кадра.
 
 ## Тесты
@@ -53,7 +55,7 @@
 ## S20 current update
 
 S20: save-close request is idempotent while after_write CloseWindow pending. Cancel/failed save leave playback running; edits during write require latest snapshot retry. Editor consumes approval immediately after pump_save before input, then physical shutdown drains before workspace flush and Close once. BackgroundProgressConfig poll16ms progresses worker/close without user input. Functional tests src/app/save_tests/close.rs cover actual rendered playback, picker cancellation, failure/retry/actual AtomicProjectWriter, latest snapshot, late frame exact release, missing owner and cleanup error. See docs/engine-preparation/input-close.md.
-- Диалоги асинхронны: `save_flow` спрашивает через `ask_for_file`, ответ приходит следующими кадрами (`follow_dialog`). Пока диалог открыт, автосохранение ждёт. Путь проекта меняется только после удачной записи; исключение — у проекта ещё нет места (иначе не сработал бы повтор).
+- Диалоги асинхронны: `save_flow` спрашивает через `ask_for_file`, ответ приходит следующими кадрами (`follow_dialog`). Автосохранение от диалогов и кадров не зависит. Путь проекта меняется только после удачной записи; исключение — у проекта ещё нет места (иначе не сработал бы повтор).
 
 ## File version (2026-12)
 - Version 53 adds `variants` (branches as diffs, absent without branches): `mem:variants`.

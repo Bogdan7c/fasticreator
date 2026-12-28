@@ -4,15 +4,13 @@
 //! | --- | --- |
 //! | `args` | Ключи запуска |
 //! | `connectors` | Список коннекторов из командной строки: на машине без окна другого места для этого нет |
-//! | `service` | Сессия, дверь, автосохранение и последнее сохранение |
-//! | `stop` | Когда пора заканчивать: сигнал системы или закрытый stdin |
+//! | `service` | Сессия и дверь от начала до последнего сохранения |
 //!
 //! Правки, история, чтения, журнал и сохранение здесь те же, что в окне: это одно ядро. Кадры, звук и экспорт тоже: видеокарту
 //! открывает первая просьба о них, а где её нет, ядро отвечает причиной.
 mod args;
 mod connectors;
 mod service;
-mod stop;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +19,7 @@ pub use connectors::manage as manage_connectors;
 use crate::{
     black_box::BlackBox,
     config::AppConfig,
+    ending::Stop,
     engine::cache_folder::choose_cache_home,
     personal_home::usual_cache,
     session::door::DoorSettings,
@@ -30,7 +29,6 @@ use args::{Asked, Launcher, Line};
 use channel::LocalChannel;
 use service::Service;
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
-use stop::Stop;
 
 pub const FLAG: &str = "--serve";
 pub const CONNECTORS_FLAG: &str = "--connectors";

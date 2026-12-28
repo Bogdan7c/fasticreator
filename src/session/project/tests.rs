@@ -1,6 +1,11 @@
 //! Файл проекта по просьбе чужой программы: настоящая сессия, настоящие папки, гость со своими правами.
 use super::*;
 use crate::{
+    editor::AutosaveScope,
+    model::settings::FrameSize,
+    project_file::{AtomicProjectWriter, load_document, save_document},
+};
+use crate::{
     editor::{EditorCommand, HistoryLimits},
     model::{
         fixtures::{Fixture, FixtureId},
@@ -10,10 +15,6 @@ use crate::{
     },
     session::{ClientSettings, EnginePorts, connect_window},
     test_support::TempDir,
-};
-use crate::{
-    model::settings::FrameSize,
-    project_file::{AtomicProjectWriter, save_document},
 };
 use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Session, Standing};
 use protocol::{
@@ -177,8 +178,7 @@ impl Drop for SetOnDrop<'_> {
 }
 
 fn markers_in(path: &Path) -> usize {
-    let file = ProjectFile::read(path.to_owned()).unwrap();
-    file.document.document.markers().len()
+    load_document(path).unwrap().document.markers().len()
 }
 
 #[test]
@@ -312,7 +312,87 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
     assert!(desk.home.finish(&desk.host, &saving, &stored));
     desk.mark(1.0);
     desk.act(SAVE, json!({})).unwrap();
-    assert_eq!(ProjectFile::read(film).unwrap().view, view);
+    assert_eq!(load_document(&film).unwrap().view, view);
+}
+
+/// Проект открыт в другом окне. Гость слышит об этом сразу после открытия, сохранить поверх не может ничем, а под другим именем —
+/// пожалуйста. Другое окно закрыли, и файл с тех пор прежний — пишут в него отсюда.
+#[test]
+fn a_file_open_elsewhere_is_not_written_from_here() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.act(NEW, json!({})).unwrap();
+    let elsewhere = ProjectHome::default();
+    let taken = elsewhere.read(film.clone()).unwrap();
+    let trouble = |desk: &Desk| {
+        let asked = desk
+            .session
+            .handle(desk.guest, RequestId(0), Request::Situation);
+        let ServerMessage::Situation { situation, .. } = asked else {
+            panic!("ответ не об обстановке: {asked:?}");
+        };
+        situation.file_trouble
+    };
+    desk.act(OPEN, json!({ "path": film })).unwrap();
+    assert_eq!(
+        trouble(&desk).as_deref(),
+        Some(reasons::FILE_OPEN_ELSEWHERE)
+    );
+    desk.mark(1.0);
+    let marks = desk.markers();
+    assert_eq!(desk.refused(SAVE, json!({})), reasons::FILE_OPEN_ELSEWHERE);
+    let replace = json!({ "path": film, "if_exists": "replace" });
+    let refusal = desk.act(SAVE_AS, replace).unwrap_err();
+    assert_eq!(
+        refusal.reason.as_deref(),
+        Some(reasons::FILE_OPEN_ELSEWHERE)
+    );
+    assert_eq!(markers_in(&film), marks - 1);
+    drop(taken);
+    desk.act(SAVE, json!({})).unwrap();
+    assert_eq!(markers_in(&film), marks);
+    assert_eq!(trouble(&desk), None);
+    // Теперь занят он здесь, и отпускают его вместе с проектом.
+    let other = |home: &ProjectHome| home.read(film.clone()).unwrap().place.trouble();
+    assert_eq!(other(&elsewhere), Some(FileTrouble::OpenElsewhere));
+    desk.act(NEW, json!({})).unwrap();
+    assert_eq!(other(&elsewhere), None);
+}
+
+/// Гость открывает копию спасённой работы. Своего файла у неё нет: она не сохранена, и место ей называют заново. Нашлось — копии
+/// больше нет.
+#[test]
+fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let marks = desk.markers();
+    let copy = desk
+        .home
+        .safe_places()
+        .keep_calmly(Work::of(&desk.host, &desk.home));
+    let copy = copy.unwrap().path().to_owned();
+    let inside = desk.file("copy.fcreator");
+    // Гостю открыта одна папка: копию вместе с запиской кладут туда.
+    let note = |path: &Path| {
+        path.with_file_name(format!(
+            ".{}.note",
+            path.file_name().unwrap().to_str().unwrap()
+        ))
+    };
+    std::fs::rename(note(&copy), note(&inside)).unwrap();
+    std::fs::rename(&copy, &inside).unwrap();
+    let discard = json!({ "path": inside, "unsaved": "discard" });
+    desk.act(OPEN, discard).unwrap();
+    assert_eq!(desk.markers(), marks);
+    assert_eq!(desk.host.file_state(), FileState::Unsaved);
+    assert_eq!(desk.refused(SAVE, json!({})), reasons::PROJECT_NOT_NAMED);
+    let film = desk.file("home.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    assert_eq!(markers_in(&film), marks);
+    assert!(!inside.exists() && !note(&inside).exists());
 }
 
 /// Запись начали, а проект сменили раньше, чем до файла дошла очередь. В файле прежнего — его же содержимое, места нынешнего
@@ -372,8 +452,12 @@ fn a_project_is_never_written_over_the_file_of_another() {
         let _end = SetOnDrop(&is_over);
         scope.spawn(|| {
             while !is_over.load(Ordering::Acquire) {
+                let scope = AutosaveScope::Everything;
+                let Some(saving) = desk.home.begin_autosave(&desk.host, scope) else {
+                    continue;
+                };
                 // Сменили посреди записи — тоже ответ, а не ошибка проверки.
-                let _ = autosave(&desk.host, &desk.home);
+                let _ = saving.carry_out(&desk.host, &AtomicProjectWriter::new());
             }
         });
         scope.spawn(|| {
@@ -399,8 +483,7 @@ fn a_project_is_never_written_over_the_file_of_another() {
         }
     });
     for (path, width) in files {
-        let kept = ProjectFile::read(path.clone()).unwrap();
-        let kept = kept.document.document;
+        let kept = load_document(&path).unwrap().document;
         assert_eq!(kept.settings().frame_size().width(), width, "{path:?}");
     }
 }

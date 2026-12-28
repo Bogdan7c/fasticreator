@@ -30,10 +30,10 @@ impl SaveFlow {
     pub fn has_new_work(&self, controller: &WindowController) -> bool {
         let host = controller.host();
         // Спрашивают ядро, а не последний взгляд окна: правка могла выйти мгновение назад.
-        !has_nothing_to_lose(host.file_state()) && self.parted_at != Some(host.revision())
+        !has_nothing_to_lose(host.file_state()) && self.parted_at != Some(host.work_version())
     }
 
-    /// Что человек согласился потерять: ту версию, о которой его спросили, но не следующую.
+    /// Что человек согласился потерять: ту работу, о которой его спросили, но не следующую правку.
     pub(super) fn agreed_to_lose(&self) -> MayLose {
         self.parted_at.map_or(MayLose::Nothing, MayLose::Version)
     }
@@ -49,6 +49,7 @@ impl SaveFlow {
     pub(super) fn opened(&self, file: ProjectFile, may_lose: MayLose) -> SaveEvent {
         SaveEvent::ProjectOpened {
             path: file.path,
+            place: file.place,
             document: Box::new(file.document),
             identity: file.identity,
             view: file.view,
@@ -63,7 +64,9 @@ impl SaveFlow {
     pub fn is_settled(&mut self, controller: &WindowController, unresolved: Vec<MediaId>) {
         self.location = controller.home().path();
         self.chosen = None;
-        self.write_reason = None;
+        self.late = None;
+        self.stuck = None;
+        self.to_take = None;
         self.unresolved = unresolved;
     }
 }

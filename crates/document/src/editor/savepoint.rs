@@ -37,6 +37,8 @@ pub struct SaveTicket(u64);
 pub enum DocumentOrigin {
     // Новый проект: файла ещё нет.
     New,
+    /// Спасённая работа: документ есть, а своего файла у него нет, и терять его нельзя с первой же минуты.
+    Rescued,
     // Прочитанный файл: время последней записи известно, если его удалось прочитать.
     File {
         // Время последней записи файла.
@@ -165,6 +167,16 @@ impl SavePoint {
             numbers: document.free_number(),
             counting: None,
             refused: 0,
+        }
+    }
+
+    /// Открывает точку над спасённой работой: файла у неё нет, а сохранять есть что.
+    pub fn rescued(document: &Project) -> Self {
+        Self {
+            // Сравнивают с пустым проектом: опустеет и этот — терять станет нечего.
+            baseline: Arc::new(Project::new(document.settings())),
+            dirty: true,
+            ..Self::new(document)
         }
     }
 

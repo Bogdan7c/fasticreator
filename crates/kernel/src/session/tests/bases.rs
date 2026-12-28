@@ -163,7 +163,7 @@ fn undoing_and_redoing_an_acceptance_costs_nothing() {
 #[test]
 fn hundreds_of_branches_are_planted_without_a_walk() {
     let table = Table::small();
-    let whole = table.host.whole();
+    let (whole, _) = table.host.work();
     let list = (2..500).map(|id| document::project_file::SavedVariant {
         id,
         name: format!("Try {id}"),

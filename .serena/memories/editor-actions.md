@@ -24,7 +24,7 @@
 
 ## Autosave (2026-12)
 
-- The choice lives in `WorkspaceSettings::autosave` (off by default: silent overwriting would remove "close without saving"). `SaveFlow::autosave_wakes_in` asks for a frame, because an idle window does not draw.
+- The choice lives in `WorkspaceSettings::autosave` (on by default, every 30 s, limits 5–600 s). The period is counted by `session::project::Scribe` in its own thread, so a window that gets no frames saves too.
 - Menu switches are painted with `chrome::paint_switch`; the row owns the click.
 
 ## Transition selection (2026-12)

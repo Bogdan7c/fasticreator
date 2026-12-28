@@ -200,7 +200,7 @@ impl Veil {
 
     /// Запоминает слова, которые появились в ветках, и отдаёт те, что пришли туда только что.
     fn note_words(&mut self) -> BTreeMap<VariantId, Words> {
-        let whole = self.desk.host.whole();
+        let (whole, _) = self.desk.host.work();
         let list = whole.variants.list.into_iter();
         let grown = list.map(|own| (VariantId(own.id), own.document));
         let documents: Vec<_> = std::iter::once((MAIN, whole.document))

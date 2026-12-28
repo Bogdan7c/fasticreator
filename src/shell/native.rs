@@ -8,7 +8,11 @@ use super::{
     frame_policy::{DropAction, DroppedFramePolicy},
     gpu::{DrawOutcome, Renderer, UiFrame},
 };
-use crate::{app::EditorApp, gpu_textures::GpuSession};
+use crate::{
+    app::{EditorApp, Farewell},
+    ending::Stop,
+    gpu_textures::GpuSession,
+};
 
 /// Дошёл ли кадр до видеокарты.
 enum NativeFrameOutcome {
@@ -32,9 +36,14 @@ use winit::{
     window::{Window, WindowId},
 };
 
-/// Просьба перерисовать окно к этому моменту: приходит от egui и из рабочих потоков движка.
+/// Просьба к циклу окна из другого потока.
 #[derive(Clone, Copy, Debug)]
-struct RepaintAt(Instant);
+enum Call {
+    /// Перерисовать окно к этому моменту: приходит от egui и из рабочих потоков движка.
+    RepaintAt(Instant),
+    /// Система просит закончить. Кадра для этого не ждут: свёрнутому окну его могут и не дать.
+    EndOfWork,
+}
 
 /// Редактору нужна видеокарта, а она появляется только вместе с окном.
 type BuildEditor = Box<dyn FnOnce(GpuSession) -> Result<EditorApp>>;
@@ -44,7 +53,7 @@ struct NativeHost {
     /// Заполнен до появления окна, затем превращается в `editor`.
     build_editor: Option<BuildEditor>,
     editor: Option<EditorApp>,
-    repaint: EventLoopProxy<RepaintAt>,
+    repaint: EventLoopProxy<Call>,
     settings: WindowSettings,
     runtime: Option<WindowRuntime>,
     failure: Option<anyhow::Error>,
@@ -88,6 +97,8 @@ pub(crate) fn run(
         .run_app_on_demand(&mut host)
         .context("Linux event loop завершился с ошибкой");
     let failure = host.failure.take();
+    // Рабочий стол закрылся раньше нас: спросить уже некого, а работу сберечь можно.
+    host.end_editor();
     drop(host);
     drop(event_loop);
     outcome?;
@@ -98,7 +109,7 @@ impl WindowRuntime {
     fn new(
         event_loop: &ActiveEventLoop,
         settings: &WindowSettings,
-        repaint: EventLoopProxy<RepaintAt>,
+        repaint: EventLoopProxy<Call>,
     ) -> Result<Self> {
         let window = Arc::new(
             event_loop
@@ -114,7 +125,7 @@ impl WindowRuntime {
         context.set_request_repaint_callback(move |request| {
             if let Some(at) = Instant::now().checked_add(request.delay) {
                 // Цикла событий уже нет только при закрытии: перерисовывать нечего.
-                let _ = repaint.send_event(RepaintAt(at));
+                let _ = repaint.send_event(Call::RepaintAt(at));
             }
         });
         let input = egui_winit::State::new(
@@ -207,6 +218,13 @@ impl WindowRuntime {
             .into_iter()
             .flatten()
             .min()
+    }
+
+    /// Показывает окно человеку: у него спрашивают то, чего без него не решить.
+    fn call_the_person(&mut self) {
+        self.window.set_minimized(false);
+        self.window.focus_window();
+        self.repaint_by(Instant::now());
     }
 
     /// Оставляет ближайший из сроков перерисовки.
@@ -363,11 +381,29 @@ impl WindowRuntime {
 }
 
 impl NativeHost {
+    /// Прощается с редактором раньше, чем его разрушат. Человек закрыл его сам — здесь делать уже нечего.
+    fn end_editor(&mut self) {
+        if let Some(editor) = &mut self.editor {
+            editor.end_without_a_window();
+        }
+    }
+
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let runtime = WindowRuntime::new(event_loop, &self.settings, self.repaint.clone())?;
         if let Some(build_editor) = self.build_editor.take() {
             let mut editor = build_editor(runtime.gpu_session())?;
             editor.show_dialogs_over(runtime.window.clone());
+            // Слушают с этого мига, а не раньше: терять ещё нечего, а запуск, который завис, должен умирать по первой просьбе.
+            let calls = self.repaint.clone();
+            let ask = move || {
+                // Цикла событий уже нет — окно закрывается само.
+                let _ = calls.send_event(Call::EndOfWork);
+            };
+            let listens = Stop::on_signals().and_then(|stop| editor.end_with_the_system(stop, ask));
+            if let Err(error) = listens {
+                // Работать это не мешает: автосохранение идёт своим чередом.
+                eprintln!("The editor will not hear the system asking it to end: {error}");
+            }
             self.editor = Some(editor);
         }
         self.runtime = Some(runtime);
@@ -380,10 +416,11 @@ impl NativeHost {
     }
 }
 
-impl ApplicationHandler<RepaintAt> for NativeHost {
+impl ApplicationHandler<Call> for NativeHost {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         // Обычный выход: всё, что живёт на соединении окна, закрываем здесь. Выход по ошибке
         // соединения сюда не заходит — его порядок закрытия держит `run`.
+        self.end_editor();
         // Редактор держит потоки движка и текстуры: закрываем его раньше видеокарты.
         drop(self.editor.take());
         if let Some(runtime) = self.runtime.take() {
@@ -410,9 +447,20 @@ impl ApplicationHandler<RepaintAt> for NativeHost {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, RepaintAt(at): RepaintAt) {
-        if let Some(runtime) = &mut self.runtime {
-            runtime.repaint_by(at);
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, call: Call) {
+        match call {
+            Call::RepaintAt(at) => {
+                if let Some(runtime) = &mut self.runtime {
+                    runtime.repaint_by(at);
+                }
+            }
+            Call::EndOfWork => {
+                let farewell = self.editor.as_mut().map(EditorApp::end_by_system);
+                match (farewell, &mut self.runtime) {
+                    (Some(Farewell::PersonDecides), Some(runtime)) => runtime.call_the_person(),
+                    _ => event_loop.exit(),
+                }
+            }
         }
     }
 

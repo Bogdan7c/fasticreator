@@ -58,7 +58,7 @@ pub use ports::{
     Readings, Resources, Supply, Wanted,
 };
 pub use reads::{Frozen, View};
-pub use saving::{AutosaveStart, ProjectSave, Whole};
+pub use saving::{AutosaveStart, ProjectSave, Whole, WorkVersion};
 pub use typed::{Frame, Once, OnceKey, Package, Refused};
 pub use wire::Joined;
 

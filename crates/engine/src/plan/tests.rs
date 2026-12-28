@@ -32,6 +32,7 @@ fn saved_bytes(project: &Project) -> Vec<u8> {
             &self,
             _: &std::path::Path,
             bytes: &[u8],
+            _: crate::project_file::Over,
         ) -> Result<std::time::SystemTime, crate::project_file::WriteError> {
             self.0.replace(bytes.to_vec());
             Ok(std::time::SystemTime::UNIX_EPOCH)

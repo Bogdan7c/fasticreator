@@ -27,6 +27,7 @@ use protocol::Variant;
 use crate::config::AppConfig;
 // Импортируем состояние сохранности: шапка показывает его словами из notices.
 use crate::editor::SaveState;
+use crate::project_file::FileTrouble;
 use crate::state::UiState;
 // Импортируем настройки рабочего пространства: меню Layout показывает их текущие значения.
 use crate::workspace::{WorkspaceAction, WorkspaceSettings};
@@ -64,6 +65,8 @@ const PINNED_WIDTH_GUESS: f32 = 420.0;
 pub struct FileStatus<'a> {
     // Состояние сохранности документа: его считает владелец документа, а не часы кадра.
     pub save: SaveState,
+    /// В файл не записать: его изменили снаружи, или он открыт ещё где-то.
+    pub trouble: Option<FileTrouble>,
     // Путь файла проекта, если он известен.
     pub location: Option<&'a Path>,
     // Время последней успешной записи, если оно известно.
@@ -85,6 +88,8 @@ pub enum TopBarAction {
     Variant(VariantWish),
     // Открыть диалог export: шапка не знает ни параметров, ни provider capabilities.
     OpenExport,
+    /// Спросить, что делать с файлом, в который не записать.
+    AskAboutFile,
     // Открыть модальную таблицу реально подключённых shortcut-ов.
     OpenShortcuts,
     // Выбранное действие меню Layout: панели, масштаб интерфейса и возврат компоновки.
@@ -116,6 +121,8 @@ pub fn show(
     let titlebar_response = ui.interact(full, Id::new("window_titlebar"), Sense::click_and_drag());
     // Отклики контролов шапки: по ним видно, что под курсором кнопка, а не свободное место.
     let mut controls: Vec<Response> = Vec::new();
+    // Подпись о беде с файлом: на неё нажимают.
+    let mut file_trouble = None;
     // Делим шапку на прокручиваемую полосу и закреплённый блок у правого края.
     let (strip_choice, (button_responses, layout_choice), free) = bar_with_pinned_right(
         // Место отрисовки: вся шапка.
@@ -136,11 +143,10 @@ pub fn show(
             row.add_space(GROUP_GAP);
             // Меню File: New, Open, Save, Save As и автоматическое сохранение.
             let menu = file_menu::show(row, config, file.autosave, file.recent, file.location);
-            // Подпись говорит правду о проекте: файла ещё нет, есть правки или он записан.
-            let label = row.colored_label(
-                config.theme.text_secondary,
-                notices::save_state_label(file.save),
-            );
+            let label = file_label(row, config, &file);
+            if file.trouble.is_some() {
+                file_trouble = Some(label.clone());
+            }
             // Пока подсказка открыта, время «сколько прошло» должно обновляться.
             if label.hovered() {
                 // Считаем подсказку в этом кадре: время записи показывается как «сколько прошло».
@@ -224,6 +230,12 @@ pub fn show(
     if let Some(choice) = strip_choice {
         // Запоминаем выбранный пункт.
         actions.push(TopBarAction::File(choice));
+    }
+    if let Some(label) = file_trouble {
+        if label.clicked() {
+            actions.push(TopBarAction::AskAboutFile);
+        }
+        controls.push(label);
     }
     // Закрытие окна проходит через приложение: оно спросит про несохранённые правки.
     let [close, maximize, minimize, export, shortcuts] = &button_responses;
@@ -326,6 +338,19 @@ fn name_and_variants(
     (Some(button), wish)
 }
 
+/// Подпись говорит правду о проекте: файла ещё нет, есть правки или он записан. Если в файл не записать, она говорит об этом, пока
+/// беда не пройдёт, и по щелчку спрашивают, что делать.
+fn file_label(row: &mut Ui, config: &AppConfig, file: &FileStatus<'_>) -> Response {
+    let Some(trouble) = file.trouble else {
+        let words = notices::save_state_label(file.save);
+        return row.colored_label(config.theme.text_secondary, words);
+    };
+    let words = egui::RichText::new(notices::file_trouble_label(trouble));
+    let label = egui::Label::new(words.color(config.theme.accent)).sense(Sense::click());
+    row.add(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 // Тесты шапки: кнопка закрытия нажимается, а перетаскивание окна начинается отдельно от кнопок.
 #[cfg(test)]
 mod tests {
@@ -383,6 +408,7 @@ mod tests {
                     let file = FileStatus {
                         // Документ ещё не записан.
                         save: SaveState::NeverSaved,
+                        trouble: None,
                         // Пути к файлу нет.
                         location: None,
                         // Времени записи нет.

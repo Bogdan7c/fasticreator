@@ -102,7 +102,7 @@ impl Walk {
     }
 
     fn scene(&self, variant: VariantId) -> Scene {
-        let whole = self.desk.host.whole();
+        let (whole, _) = self.desk.host.work();
         let list = whole.variants.list;
         let own = list.iter().find(|own| own.id == variant.0);
         Scene {

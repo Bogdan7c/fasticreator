@@ -117,6 +117,7 @@ fn an_opened_project_names_its_missing_effects_once() {
     }
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
+        place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
         document: Box::new(document.into()),
         identity: None,
         view: Default::default(),

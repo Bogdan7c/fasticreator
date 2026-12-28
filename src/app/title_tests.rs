@@ -269,6 +269,7 @@ fn an_absent_font_does_not_hide_absent_files() {
     let document = Box::new(app.document().clone().into());
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
+        place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
         document,
         identity: None,
         view: Default::default(),

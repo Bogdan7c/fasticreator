@@ -3,7 +3,6 @@
 
 use super::{
     EditorApp, black_box_desk::recorder_settings, editing_tests::Window, picker::FilePicker,
-    save_flow::SaveFlow,
 };
 use crate::{
     black_box::{BlackBox, Cause, DiskState, Happening, Incident, Step},
@@ -322,8 +321,10 @@ fn a_saved_report_reads_back_and_never_overwrites() {
     let target = home.path().join("report");
     let mut bench = Bench::new(quick(|settings| settings.set_detail(Detail::Timings)));
     let picker = ReportPicker(target.clone());
-    let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
-    bench.window.app().attach_save_flow(flow);
+    bench
+        .window
+        .app()
+        .attach_save_flow(Box::new(AtomicProjectWriter::new()), Box::new(picker));
     bench.open_page();
     bench.late_frame(6);
     bench.wait_for_words("eading the video file took long");

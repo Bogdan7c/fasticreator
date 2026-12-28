@@ -153,7 +153,7 @@ fn measure(edited: usize) {
 
 /// Сколько байт занимает проект в файле.
 fn file_of(desk: &Desk, with_branches: bool) -> usize {
-    let whole = desk.host.whole();
+    let whole = desk.host.work().0;
     let record = ProjectRecord::of_project(&whole.document, None);
     let record = if with_branches {
         record.with_variants(&whole.variants)

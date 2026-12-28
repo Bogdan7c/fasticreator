@@ -297,6 +297,7 @@ impl EditorApp {
     /// делает.
     fn is_person_busy(&self) -> bool {
         self.save.question().is_some()
+            || self.save.asks_now()
             || self.save.dialog_open()
             || self.close != CloseState::Open
             || self.export_ui.is_open()

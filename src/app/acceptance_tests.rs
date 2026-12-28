@@ -11,7 +11,7 @@ use super::tests::{
     key_press, pointer_events, raw_input, run_frame_output, text_center, text_centers,
     toolbar_button_center,
 };
-use super::{EditorApp, picker::FilePicker, save_flow::SaveFlow};
+use super::{EditorApp, picker::FilePicker};
 use crate::config::AppConfig;
 use crate::editor::SaveState;
 use crate::export::{ExportPhase, RunEvent};
@@ -138,13 +138,13 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     std::fs::write(&source, b"synthetic source").unwrap();
     let project_path = directory.file("acceptance.fcreator");
     let mut app = EditorApp::for_tests(AppConfig::default());
-    app.attach_save_flow(SaveFlow::new(
+    app.attach_save_flow(
         Box::new(AtomicProjectWriter::new()),
         Box::new(AcceptancePicker {
             project: project_path.clone(),
             source,
         }),
-    ));
+    );
     let mut input = Interaction::new();
 
     input.menu(&mut app, "New Project");

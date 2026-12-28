@@ -11,7 +11,7 @@ fn heard(message: Value) -> ClientMessage {
 #[test]
 fn a_client_written_by_hand_is_understood() {
     let hello = heard(json!({
-        "type": "hello", "version": {"major": 0, "minor": 2}, "name": "Caption helper",
+        "type": "hello", "version": {"major": 0, "minor": 3}, "name": "Caption helper",
         "resume": {"session": "run-3", "client": 5}, "deliveries": ["encoded"]
     }));
     let ClientMessage::Hello(greeting) = hello else {
@@ -274,6 +274,7 @@ fn every_answer_survives_the_wire() {
                 revision: Revision(14),
                 event: EventNumber(40),
                 file: FileState::Unsaved,
+                file_trouble: Some("file.changed_outside".to_owned()),
                 can_undo: true,
                 can_redo: false,
                 gesture: Some(OpenGesture {
@@ -315,6 +316,10 @@ fn every_answer_survives_the_wire() {
         event(EventBody::Unsaved {
             variant: VariantId(1),
             revision: Revision(16),
+        }),
+        event(EventBody::FileTrouble {
+            variant: VariantId(1),
+            reason: Some("file.changed_outside".to_owned()),
         }),
         event(EventBody::AnswersReady {
             to: ClientId(2),

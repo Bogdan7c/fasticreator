@@ -4,7 +4,6 @@ mod undoing;
 
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::{
-    app::save_flow::SaveFlow,
     config::AppConfig,
     project_file::AtomicProjectWriter,
     saving::{PendingIntent, UnsavedChoice},
@@ -15,11 +14,11 @@ use crate::{
     workspace::WorkspaceAction,
 };
 use client::{
-    Client, Entrance, Error, Local, Settings,
-    protocol::{Place, Receipt, VariantId},
+    Client, Entrance, Error, Local, News, Settings,
+    protocol::{EventBody, Place, Receipt, Topic, VariantId},
 };
 use egui_kittest::kittest::Queryable as _;
-use kernel::{Arrival, DiskFiles, Host, Link, Rights, Standing};
+use kernel::{Arrival, DiskFiles, Host, Link, Rights, Standing, reasons};
 use protocol::{
     ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting, RefusalCode, Right,
     Scope, ServerMessage,
@@ -203,6 +202,57 @@ fn a_file_chosen_by_a_program_is_the_file_of_the_window() {
         assert!(Instant::now() < until, "Ctrl+S не записал в этот файл");
         bench.window.harness.step();
     }
+}
+
+/// Файл изменила третья программа. Гость и окно слышат об этом одно и то же: гость — причину с именем из словаря, событие и
+/// обстановку, человек — вопрос. Чужая работа цела, пока кто-то из них прямо не скажет её заменить.
+#[test]
+fn a_guest_and_the_window_hear_the_same_about_a_foreign_change() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let path = bench.saves_as(&helper, "Film.fcreator");
+    helper.subscribe(&[Topic::Document]).unwrap();
+    let marks = bench.markers();
+    mark(&helper, "1s").unwrap();
+    std::fs::write(&path, "someone's work").unwrap();
+    let refused = bench.act(&helper, "project.save", json!({})).unwrap_err();
+    assert_eq!(refused.reason(), Some(reasons::FILE_CHANGED_OUTSIDE));
+    assert_eq!(refused.refusal().unwrap().code, RefusalCode::Conflict);
+    let told = loop {
+        match helper.next_news(PATIENCE).unwrap() {
+            Some(News::Event(event)) => {
+                if let EventBody::FileTrouble { reason, .. } = event.body {
+                    break reason;
+                }
+            }
+            other => panic!("ждали события: {other:?}"),
+        }
+    };
+    assert_eq!(told.as_deref(), Some(reasons::FILE_CHANGED_OUTSIDE));
+    let trouble = helper.situation().unwrap().file_trouble;
+    assert_eq!(trouble.as_deref(), Some(reasons::FILE_CHANGED_OUTSIDE));
+
+    bench.window.settle();
+    bench.window.press(egui::Modifiers::CTRL, egui::Key::S);
+    let title = crate::ui::notices::CHANGED_OUTSIDE_TITLE;
+    let until = Instant::now() + PATIENCE;
+    while bench.window.harness.query_by_label(title).is_none() {
+        assert!(Instant::now() < until, "вопроса так и нет");
+        bench.window.harness.step();
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone's work");
+    // Пока человек решает, чужая просьба открыть другой проект ждать не заставит.
+    let busy = bench.act(&helper, "project.new", json!({ "unsaved": "discard" }));
+    assert_eq!(busy.unwrap_err().reason(), Some(reasons::WINDOW_BUSY));
+    let replace = json!({ "path": path, "if_exists": "replace" });
+    bench.act(&helper, "project.save_as", replace).unwrap();
+    bench.window.settle();
+    assert_eq!(bench.markers(), marks + 1);
+    let saved = crate::project_file::load_document(&path).unwrap().document;
+    assert_eq!(saved.markers().len(), marks + 1);
+    assert_eq!(helper.situation().unwrap().file_trouble, None);
+    let title = bench.window.harness.query_by_label(title);
+    assert!(title.is_none(), "спрашивать больше не о чем");
 }
 
 /// Другой проект окно открывает по просьбе снаружи само: документ, имя и файл меняются вместе.
@@ -436,9 +486,8 @@ fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
             chosen: film,
             meanwhile: Arc::default(),
         };
-        let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
         let app = bench.window.app();
-        app.attach_save_flow(flow);
+        app.attach_save_flow(Box::new(AtomicProjectWriter::new()), Box::new(picker));
         let (controller, events) = (&mut app.controller, &mut app.save_events);
         match intent {
             PendingIntent::OpenProject => app.save.request_open(controller, events),
@@ -521,9 +570,8 @@ fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
         chosen: film,
         meanwhile: Arc::new(Mutex::new(Some(helper))),
     };
-    let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
     let app = bench.window.app();
-    app.attach_save_flow(flow);
+    app.attach_save_flow(Box::new(AtomicProjectWriter::new()), Box::new(picker));
     let before = app.document().markers().len();
     app.save
         .request_open(&mut app.controller, &mut app.save_events);

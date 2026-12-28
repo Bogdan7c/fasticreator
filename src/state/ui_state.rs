@@ -109,6 +109,8 @@ pub struct UiState {
     pub project_name: String,
     // Последнее объяснение команды монтажа для видимого UI-отклика.
     pub last_notice: Option<String>,
+    /// Подробность к нему: видна, когда на сообщение наведут мышь. В самой строке места мало.
+    notice_detail: Option<String>,
     /// Доля сделанного, пока считается баланс звука.
     pub balance_progress: Option<f32>,
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
@@ -307,7 +309,18 @@ impl UiState {
     pub fn notify(&mut self, text: impl Into<String>) {
         // Заменяем прошлое сообщение актуальным результатом последнего действия.
         self.last_notice = Some(text.into());
+        self.notice_detail = None;
         self.notice_since = None;
+    }
+
+    /// То же с подробностью, которая в строку не поместилась бы: например, с длинным путём.
+    pub fn notify_with(&mut self, text: impl Into<String>, detail: impl Into<String>) {
+        self.notify(text);
+        self.notice_detail = Some(detail.into());
+    }
+
+    pub fn notice_detail(&self) -> Option<&str> {
+        self.notice_detail.as_deref()
     }
 
     /// Убирает прочитанное сообщение и говорит, сколько ещё висеть нынешнему.
