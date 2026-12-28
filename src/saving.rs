@@ -6,7 +6,7 @@ use crate::{
     model::{ids::MediaId, project::Project, window_view::WindowView},
     project_file::{LoadError, WriteError},
 };
-use kernel::MayLose;
+use kernel::{MayLose, Whole};
 use std::{
     path::PathBuf,
     time::{Duration, SystemTime},
@@ -81,8 +81,8 @@ pub enum SaveEvent {
         view: WindowView,
         // Путь файла проекта.
         path: PathBuf,
-        // Прочитанный документ: он уже проверен целиком.
-        document: Box<Project>,
+        // Прочитанный проект вместе с рабочими ветками: он уже проверен целиком.
+        document: Box<Whole>,
         // Время последней записи файла, если оно известно.
         written_at: Option<SystemTime>,
         // Источники, файлы которых недоступны: из документа они не выбрасываются.

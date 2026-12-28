@@ -158,7 +158,7 @@ impl Drop for SetOnDrop<'_> {
 
 fn markers_in(path: &Path) -> usize {
     let file = ProjectFile::read(path.to_owned()).unwrap();
-    file.document.markers().len()
+    file.document.document.markers().len()
 }
 
 #[test]
@@ -399,7 +399,8 @@ fn a_project_is_never_written_over_the_file_of_another() {
         }
     });
     for (path, width) in files {
-        let kept = ProjectFile::read(path.clone()).unwrap().document;
+        let kept = ProjectFile::read(path.clone()).unwrap();
+        let kept = kept.document.document;
         assert_eq!(kept.settings().frame_size().width(), width, "{path:?}");
     }
 }

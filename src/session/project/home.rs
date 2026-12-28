@@ -8,11 +8,11 @@ use super::{
     saving::{Saving, StoreError, What},
 };
 use crate::{
-    editor::{AutosaveBegin, AutosaveScope, SaveTarget},
+    editor::{AutosaveScope, SaveTarget},
     model::{project::Project, window_view::WindowView},
     project_file::{AtomicProjectWriter, FILE_EXTENSION, FORMER_FILE_EXTENSIONS, ProjectWriter},
 };
-use kernel::{Cause, Host, MayLose, Opened};
+use kernel::{AutosaveStart, Cause, Host, MayLose, Opened};
 use protocol::Refusal;
 use std::{
     path::{Path, PathBuf},
@@ -168,12 +168,12 @@ impl ProjectHome {
         let mut place = whole(&self.0.place);
         let path = place.path.clone()?;
         let what = match host.begin_autosave(scope)? {
-            AutosaveBegin::Project(begin) => {
+            AutosaveStart::Project(begin) => {
                 place.claimed = Some(path.clone());
                 let view = place.view;
                 What::Project { begin, view }
             }
-            AutosaveBegin::Counter(begin) => What::Counter(begin),
+            AutosaveStart::Counter(begin) => What::Counter(begin),
         };
         Some(self.saving(place.turn, path, what))
     }

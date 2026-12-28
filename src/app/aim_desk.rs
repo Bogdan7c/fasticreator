@@ -17,15 +17,14 @@ use crate::{
         clip_style::ClipStyle,
         ids::{ClipId, EffectId},
         mask::{ClueSide, MaskVector},
-        project::{
-            Follower, LaidArea, LinkPolicy, PictureSpot, Place, Project, SourceEdit, TrackFor,
-        },
+        project::{Follower, LaidArea, LinkPolicy, PictureSpot, Project, SourceEdit, TrackFor},
         settings::FrameSize,
         time::Time,
         tracking::{Corners, Outline, WhenHidden},
     },
     state::{
         aim::{Aim, Cargo, FoundFace, Hand},
+        client_view::Seat,
         object_search::{ObjectsHere, PickedObject, Pointing},
         surface_search::SurfacePhase,
     },
@@ -69,8 +68,8 @@ pub(super) struct Pending {
     pub(super) moment: Time,
     /// Ревизия, до которой бросок — последняя правка.
     pub(super) since: DocumentRevision,
-    /// Куда бросили: в каком монтаже, виде и формате. Рука целилась в этот кадр, что бы ни открыли с тех пор.
-    pub(super) place: Place,
+    /// Куда бросили: в какой ветке, монтаже, виде и формате. Рука целилась в этот кадр, что бы ни открыли с тех пор.
+    pub(super) seat: Seat,
 }
 
 /// Предмет, путь которого пора искать.
@@ -174,14 +173,14 @@ impl EditorApp {
                 Cargo::Text(_) | Cargo::Picture(_) => self.drop_clip(hand),
             }
         }
-        let place = self.aim.pending.as_ref().map(|pending| pending.place);
+        let seat = self.aim.pending.as_ref().map(|pending| pending.seat);
         let document = match self
             .controller
-            .read_from(place.unwrap_or_else(|| self.controller.place()))
+            .read_from(seat.unwrap_or_else(|| self.controller.seat()))
         {
             Ok(document) => document,
             Err(_) => {
-                // Вид или формат, в который бросили, убрали: кадра, где искать, больше нет.
+                // Ветку, вид или формат, в который бросили, убрали: кадра, где искать, больше нет.
                 self.aim.pending = None;
                 return;
             }
@@ -232,7 +231,7 @@ impl EditorApp {
         if let Some(pending) = self.aim.pending.clone()
             && !self.controller.gesture_active()
             // Из другого монтажа брошенного не видно: оно подождёт возвращения.
-            && pending.place.sequence == self.controller.place().sequence
+            && self.controller.seat().sees_montage_of(pending.seat)
         {
             match pending.dropped {
                 Dropped::Clip(clip) => self.settle(clip, &pending, &spot),
@@ -409,8 +408,8 @@ impl EditorApp {
             return;
         }
         let share = self.workspace.settings().tracking.dropped_size();
-        let place = self.controller.place();
-        let since = self.stand(clip, (since, place), moment, |area| Stand {
+        let seat = self.controller.seat();
+        let since = self.stand(clip, (since, seat), moment, |area| Stand {
             middle: hand.at,
             scale: if matches!(hand.cargo, Cargo::Picture(_)) {
                 share
@@ -427,7 +426,7 @@ impl EditorApp {
             hand,
             moment,
             since,
-            place,
+            seat,
         });
     }
 
@@ -442,15 +441,15 @@ impl EditorApp {
         self.aim.pending = Some(pending);
     }
 
-    /// Ставит клип на кадр места `place`, дописывая последнюю правку. Отдаёт ревизию, до которой она последняя.
+    /// Ставит клип на кадр места `seat`, дописывая последнюю правку. Отдаёт ревизию, до которой она последняя.
     fn stand(
         &mut self,
         clip: ClipId,
-        (since, place): (DocumentRevision, Place),
+        (since, seat): (DocumentRevision, Seat),
         at: Time,
         stand: impl FnOnce(LaidArea) -> Stand,
     ) -> DocumentRevision {
-        let Ok(document) = self.controller.read_from(place) else {
+        let Ok(document) = self.controller.read_from(seat) else {
             return since;
         };
         let style = document.clip(clip).map(|it| it.style().clone());
@@ -466,18 +465,18 @@ impl EditorApp {
         };
         let edits = stand(seen).worn_by(style.clone()).edits_since(&style);
         let command = EditorCommand::EditClipStyle { clip, edits };
-        self.complete(since, place, command).since
+        self.complete(since, seat, command).since
     }
 
-    /// Дописывает правку, сделанную в месте `place` к версии `since`.
+    /// Дописывает правку, сделанную в месте `seat` к версии `since`.
     pub(super) fn complete(
         &mut self,
         since: DocumentRevision,
-        place: Place,
+        seat: Seat,
         command: EditorCommand,
     ) -> Completed {
         let was_last = self.controller.revision() == since;
-        let outcome = self.complete_command(since, place, command);
+        let outcome = self.complete_command(since, seat, command);
         // Если между ними была чужая правка, эта уже сама по себе и чужую за собой не тянет.
         let since = if was_last {
             self.controller.revision()
@@ -583,11 +582,11 @@ impl EditorApp {
             )
         );
         if let Some(beside) = goal.beside.filter(|_| !keeps_place) {
-            let Ok(document) = self.controller.read_from(pending.place) else {
+            let Ok(document) = self.controller.read_from(pending.seat) else {
                 return;
             };
             let frame = document.settings().frame_size();
-            since = self.stand(clip, (since, pending.place), pending.moment, |area| {
+            since = self.stand(clip, (since, pending.seat), pending.moment, |area| {
                 if matches!(pending.hand.cargo, Cargo::Picture(_)) {
                     picture_over(beside, area, pending.hand.at)
                 } else {
@@ -613,7 +612,7 @@ impl EditorApp {
         pending: &Pending,
         since: DocumentRevision,
     ) {
-        let Ok(document) = self.controller.read_from(pending.place) else {
+        let Ok(document) = self.controller.read_from(pending.seat) else {
             return;
         };
         let subject = TrackFor::Follower(quarry.follower);
@@ -629,7 +628,7 @@ impl EditorApp {
         };
         let object = NewObject {
             subject,
-            seen_from: pending.place,
+            seen_from: pending.seat,
             at: pending.moment,
             place,
             name: self.free_name(&document, quarry.name),

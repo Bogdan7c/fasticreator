@@ -8,6 +8,28 @@ use crate::model::{
     project::{Place, Project, SequenceId},
     window_view::{PreviewQuality, WindowView},
 };
+use protocol::VariantId;
+
+/// Откуда смотрят: ветка проекта и место в ней. С ним уходит просьба службе, и по нему же ложится ответ: пока та считала,
+/// человек мог открыть и другой монтаж, и другую ветку.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seat {
+    pub variant: VariantId,
+    pub place: Place,
+}
+
+impl Seat {
+    /// То же место другими глазами: в той же ветке, но в ближайшем виде или формате.
+    #[must_use]
+    pub const fn at(self, place: Place) -> Self {
+        Self { place, ..self }
+    }
+
+    /// Виден ли отсюда монтаж, на который смотрели с `other`.
+    pub fn sees_montage_of(self, other: Self) -> bool {
+        self.variant == other.variant && self.place.sequence == other.place.sequence
+    }
+}
 
 /// Открытое место, дорога к нему, то, каким оставили каждый монтаж, и качество просмотра.
 #[derive(Debug, Clone, Default)]

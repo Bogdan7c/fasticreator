@@ -21,7 +21,7 @@ use crate::{
 use channel::LocalChannel;
 use client::{
     Client, Entrance, Error, Local, Settings,
-    protocol::{Place, Receipt, Value, VariantId},
+    protocol::{MakeVariant, Place, Receipt, Revision, Value, VariantId},
 };
 use futures_util::stream;
 use serde_json::json;
@@ -168,8 +168,24 @@ fn kept_in(folder: &TempDir) -> PathBuf {
 
 fn mark(client: &Client, at: &str) -> Result<Receipt, Error> {
     let revision = client.situation()?.revision;
-    let edit = client.edit(Place::root(VariantId(1)), revision);
+    mark_in(client, VariantId::MAIN, revision, at)
+}
+
+fn mark_in(
+    client: &Client,
+    variant: VariantId,
+    revision: Revision,
+    at: &str,
+) -> Result<Receipt, Error> {
+    let edit = client.edit(Place::root(variant), revision);
     edit.command("marker.add", json!({ "at": at })).send()
+}
+
+/// Сколько маркеров в каждой рабочей ветке файла.
+fn markers_beside(path: &Path) -> Vec<(String, usize)> {
+    let variants = load_document(path).unwrap().variants.list.into_iter();
+    let told = variants.map(|own| (own.name, own.document.markers().len()));
+    told.collect()
 }
 
 fn markers_in(path: &Path) -> usize {
@@ -204,6 +220,33 @@ fn a_stuck_write_does_not_take_the_confirmed_work_with_it() {
     assert!(said.contains(&kept.display().to_string()), "{said}");
     drop(frees);
     assert!(saving.join().unwrap().is_err(), "ответить уже некому");
+}
+
+/// Записать проект не вышло, а в нём есть рабочая ветка с непринятой работой. В стороне лежит и она: больше ей быть негде.
+#[test]
+fn a_failed_write_does_not_lose_the_variants() {
+    let bench = Bench::new();
+    let before = markers_in(&bench.film);
+    let client = bench.connect();
+    let wanted = MakeVariant {
+        name: "Helper".to_owned(),
+        parent: VariantId::MAIN,
+        at: None,
+    };
+    let made = client.make_variant(&wanted).unwrap();
+    mark_in(&client, made.id, made.revision, "3s").unwrap();
+    let frees = Frees(Arc::clone(&bench.disk));
+    let saving = bench.stuck_while_saving();
+    bench
+        .service
+        .serve_until(&asked(2), NO_AUTOSAVE)
+        .unwrap_err();
+    let kept = kept_in(&bench.folder);
+    assert_eq!(markers_in(&kept), before + 2);
+    let own = ("Helper".to_owned(), before + 1);
+    assert_eq!(markers_beside(&kept), [own]);
+    drop(frees);
+    drop(saving.join().unwrap());
 }
 
 /// Диск медленный, но живой. Служба дожидается чужой записи и дописывает то, что вышло после неё, в тот же файл.

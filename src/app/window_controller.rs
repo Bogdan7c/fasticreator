@@ -6,6 +6,14 @@
 //!
 //! У сессии окно берёт снимок ([`View`]) и до следующей перемены читает только его: под замок ради каждой надписи не ходят.
 //! Чужую правку оно видит, когда её увидит ([`WindowController::catch_up`]).
+//!
+//! Показывает окно одну ветку проекта. Что с ветками можно сделать, лежит в [`variants`].
+
+/// Ветки глазами окна.
+#[path = "window_variants.rs"]
+mod variants;
+#[cfg(test)]
+pub(super) use variants::NotShown;
 
 use crate::editor::{
     AutosaveScope, Batch, CommandOutcome, DocumentRevision, EditorCommand, GestureOutcome,
@@ -18,9 +26,9 @@ use crate::model::{
     window_view::WindowView,
 };
 use crate::session::project::{Destination, Next, NotBegun, ProjectHome, Saving, StoreError};
-use crate::state::client_view::ClientView;
+use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, MayLose, Package, Refused, Session, View};
-use protocol::Refusal;
+use protocol::{Refusal, Variant, VariantId};
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
 /// Сколько новостей брать за раз. Окну важно лишь, что они были: очередь опустошается вся, а пачка держит её короткой.
@@ -38,6 +46,14 @@ pub(super) enum MoveError {
     /// Сначала надо закончить перетаскивание: рука ведёт клип открытого монтажа.
     GestureOpen,
     Gone(PlaceGone),
+}
+
+/// Почему оттуда больше не прочитать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SeatGone {
+    /// Ветку убрали.
+    Variant,
+    Place(PlaceGone),
 }
 
 pub struct WindowController {
@@ -62,10 +78,19 @@ pub struct WindowController {
     hand_is_ahead: bool,
     /// Какой взгляд записан в файле проекта и какой пишется сейчас. Сохранности проекта это не касается: разницу
     /// запишет следующее сохранение, а если оно само по себе не понадобится — автосохранение.
-    kept_view: WindowView,
-    writing_view: Option<(SaveTicket, WindowView)>,
+    kept_view: KeptView,
+    writing_view: Option<(SaveTicket, KeptView)>,
     /// Файл проекта. Место у него одно на программу, и меняется оно вместе с документом.
     home: ProjectHome,
+    /// Ветки проекта, главная первой, на миг последней новости.
+    variants: Vec<Variant>,
+}
+
+/// Взгляд, который помнит файл проекта: как смотрят и на какую ветку.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KeptView {
+    window: WindowView,
+    variant: VariantId,
 }
 
 impl WindowController {
@@ -81,6 +106,10 @@ impl WindowController {
             session,
             link: joined.link,
             ear: joined.ear,
+            kept_view: KeptView {
+                window: WindowView::USUAL,
+                variant: sight.variant,
+            },
             sight,
             view: ClientView::default(),
             readings: Readings::default(),
@@ -89,10 +118,11 @@ impl WindowController {
             before_preview: nothing,
             version: SeenVersion::default(),
             hand_is_ahead: false,
-            kept_view: WindowView::USUAL,
             writing_view: None,
             home,
+            variants: Vec::new(),
         };
+        controller.look_at_variants();
         controller.read_again();
         Ok(controller)
     }
@@ -133,6 +163,7 @@ impl WindowController {
             }
         }
         let before = self.version;
+        self.look_at_variants();
         self.follow();
         self.version != before
     }
@@ -152,7 +183,8 @@ impl WindowController {
 
     /// То же, как её называет ядро. Чужая программа могла тем временем выпустить и следующую.
     pub(super) fn known_version(&self) -> protocol::Revision {
-        self.sight.version()
+        // Файл у веток один, и потерять можно работу любой из них.
+        self.sight.latest
     }
 
     pub fn can_undo(&self) -> bool {
@@ -224,15 +256,41 @@ impl WindowController {
         self.view.place()
     }
 
-    /// Документ, каким он виден из места `place`. Служба отвечает не сразу, и её ответ относится к тому месту, откуда
-    /// спросили, а не к тому, что открыли с тех пор.
-    pub(super) fn read_from(&self, place: Place) -> Result<Arc<Project>, PlaceGone> {
-        if place == self.place() {
+    /// Откуда окно смотрит: ветка и место в ней.
+    pub(super) const fn seat(&self) -> Seat {
+        Seat {
+            variant: self.sight.variant,
+            place: self.place(),
+        }
+    }
+
+    /// Документ, каким он виден с места `seat`. Служба отвечает не сразу, и её ответ относится к тому месту, откуда спросили,
+    /// а не к тому, что открыли с тех пор.
+    pub(super) fn read_from(&self, seat: Seat) -> Result<Arc<Project>, SeatGone> {
+        if seat == self.seat() {
             return Ok(Arc::clone(&self.seen));
         }
-        let (document, knowledge) = (&self.sight.shown, &self.sight.knowledge);
+        let elsewhere;
+        let sight = if seat.variant == self.sight.variant {
+            &self.sight
+        } else {
+            let read = self.session.view_in(self.link, seat.variant);
+            elsewhere = read.map_err(|_| SeatGone::Variant)?;
+            &elsewhere
+        };
         let mut readings = self.elsewhere.borrow_mut();
-        readings.read(document, place, knowledge)
+        let read = readings.read(&sight.shown, seat.place, &sight.knowledge);
+        read.map_err(SeatGone::Place)
+    }
+
+    /// То же, а если места там больше нет — из ближайшего к нему. Отказывает, только когда убрали саму ветку.
+    pub(super) fn read_near(&self, seat: Seat) -> Result<Arc<Project>, SeatGone> {
+        if seat.variant == self.sight.variant {
+            return self.read_from(seat.at(self.sight.shown.nearest_place(seat.place)));
+        }
+        let sight = self.session.view_in(self.link, seat.variant);
+        let sight = sight.map_err(|_| SeatGone::Variant)?;
+        self.read_from(seat.at(sight.shown.nearest_place(seat.place)))
     }
 
     /// Берёт у сессии свежий снимок. Отказать владельцу она может, только если упала сама: окно остаётся с прежним.
@@ -291,37 +349,43 @@ impl WindowController {
     /// Применяет команду там, куда смотрит окно.
     #[cfg(test)]
     pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, Refused> {
-        self.apply_at(self.place(), command)
+        self.apply_at(self.seat(), command)
     }
 
-    /// Применяет команду в месте `place`: ответ службы пришёл, а человек уже открыл другое.
+    /// Применяет команду на месте `seat`: ответ службы пришёл, а человек уже открыл другое.
     pub(super) fn apply_at(
         &mut self,
-        place: Place,
+        seat: Seat,
         command: EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
-        let outcome = self.session.apply(self.link, place, command);
+        if seat.variant != self.sight.variant {
+            // Руки в другой ветке нет, и правка там сама по себе.
+            return self.apply_beside_gesture(seat, command);
+        }
+        let outcome = self.session.apply(self.link, seat.place, command);
         self.follow();
         outcome
     }
 
-    /// Правка не от той руки, что держит жест: файл разобрался, служба ответила. `place` — откуда её просили.
+    /// Правка не от той руки, что держит жест: файл разобрался, служба ответила. `seat` — откуда её просили.
     pub(super) fn apply_beside_gesture(
         &mut self,
-        place: Place,
+        seat: Seat,
         command: EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
-        self.run(&Package::at(place), &command)
+        let package = Package::at(seat.place).in_variant(seat.variant);
+        self.run(&package, &command)
     }
 
-    /// Дописывает правку, сделанную в месте `place` к версии `since`.
+    /// Дописывает правку, сделанную на месте `seat` к версии `since`.
     pub(super) fn complete(
         &mut self,
         since: DocumentRevision,
-        place: Place,
+        seat: Seat,
         command: EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
-        self.run(&Package::at(place).completing(since), &command)
+        let package = Package::at(seat.place).in_variant(seat.variant);
+        self.run(&package.completing(since), &command)
     }
 
     fn run(
@@ -338,7 +402,7 @@ impl WindowController {
     /// Кадр под рукой. Руки нет — это обычная команда: число в поле набирают без нажатия.
     pub(super) fn preview(&mut self, command: EditorCommand) -> Result<CommandOutcome, Refused> {
         if !self.gesture_active() {
-            return self.apply_at(self.place(), command);
+            return self.apply_at(self.seat(), command);
         }
         let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
         let frame = self.session.preview(self.link, taking);
@@ -418,9 +482,13 @@ impl WindowController {
         self.home.replace(&self.host, next, may_lose)?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
-        self.kept_view = view;
         self.writing_view = None;
+        self.look_at_variants();
         self.follow();
+        self.kept_view = KeptView {
+            window: view,
+            variant: self.sight.variant,
+        };
         Ok(())
     }
 
@@ -435,7 +503,14 @@ impl WindowController {
 
     /// Смотрят не так, как записано в файле проекта.
     pub(super) fn has_unkept_view(&self) -> bool {
-        self.view.kept() != self.kept_view
+        self.shown_view() != self.kept_view
+    }
+
+    const fn shown_view(&self) -> KeptView {
+        KeptView {
+            window: self.view.kept(),
+            variant: self.sight.variant,
+        }
     }
 
     pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
@@ -443,8 +518,10 @@ impl WindowController {
     }
 
     fn begin_save_for(&mut self, to: Destination<'_>, cause: Cause) -> Result<Saving, NotBegun> {
-        let view = self.view.kept();
-        let saving = self.home.begin_save(&self.host, to, Some(view), cause)?;
+        let view = self.shown_view();
+        let saving = self
+            .home
+            .begin_save(&self.host, to, Some(view.window), cause)?;
         self.look();
         self.writing_view = Some((saving.ticket(), view));
         Ok(saving)

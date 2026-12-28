@@ -1,6 +1,6 @@
 //! Отказы ядра словами окна. Причин у ядра десятки, но владельцу у своего окна отвечают лишь немногие: остальные говорят о
 //! правах, связи и ключах чужих клиентов.
-use super::command_error_text;
+use super::{command_error_text, variants::variant_reason_text};
 use kernel::{Refused, reasons};
 use protocol::{Refusal, RefusalCode};
 
@@ -17,7 +17,11 @@ pub fn refused_text(refused: &Refused) -> String {
 }
 
 pub fn core_refusal_text(refusal: &Refusal) -> &'static str {
-    match refusal.reason.as_deref() {
+    let reason = refusal.reason.as_deref();
+    if let Some(text) = reason.and_then(variant_reason_text) {
+        return text;
+    }
+    match reason {
         Some(operations::reasons::GESTURE_OPEN) => {
             "Release the pointer and finish the current edit first."
         }

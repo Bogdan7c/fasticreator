@@ -136,8 +136,8 @@ fn a_file_that_arrives_under_a_moving_clip_stays() {
             Time::from_ticks(35_280_000),
         ),
     };
-    let place = app.controller.place();
-    app.controller.apply_beside_gesture(place, command).unwrap();
+    let seat = app.controller.seat();
+    app.controller.apply_beside_gesture(seat, command).unwrap();
     assert_eq!(start(&mut window), Time::from_ticks(3 * 35_280_000));
     window.app().apply_actions(vec![moved_to(5)]);
     assert_eq!(start(&mut window), Time::from_ticks(5 * 35_280_000));
@@ -169,8 +169,8 @@ fn a_clip_that_left_from_under_the_hand_is_told_about() {
         gap: GapPolicy::Keep,
         links: LinkPolicy::PreserveLinks,
     };
-    let place = app.controller.place();
-    app.controller.apply_beside_gesture(place, delete).unwrap();
+    let seat = app.controller.seat();
+    app.controller.apply_beside_gesture(seat, delete).unwrap();
     let left = app.controller.confirmed_document().clone();
     assert!(left.clip(clip).is_none());
 

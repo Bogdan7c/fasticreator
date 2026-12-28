@@ -223,9 +223,11 @@ impl Service {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let name = format!("{now}-{}.{FILE_EXTENSION}", std::process::id());
         let path = folder.join(name);
-        let document = self.host.confirmed();
+        // Весь проект, вместе с рабочими ветками: непринятая работа больше нигде не лежит.
+        let whole = self.host.whole();
         // Личности у копии нет: она появится, когда копию откроют, и с прежним проектом её не спутают.
-        let record = ProjectRecord::of_project(&document, None);
+        let record = ProjectRecord::of_project(&whole.document, None);
+        let record = record.with_variants(&whole.variants);
         let saved = save_document(record, &path, &AtomicProjectWriter::new());
         saved.map_err(|error| anyhow::anyhow!(write_error_text(&error)))?;
         Ok(path)

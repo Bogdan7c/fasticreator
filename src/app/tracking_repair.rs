@@ -106,6 +106,7 @@ impl EditorApp {
         let asked_by = spot.asked_by;
         let purpose = Purpose::Repair {
             repair,
+            variant: self.controller.variant(),
             name,
             asked_by,
         };

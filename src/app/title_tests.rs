@@ -266,7 +266,7 @@ fn an_absent_font_does_not_hide_absent_files() {
     app.apply_actions(vec![EditorAction::Command(
         crate::editor::EditorCommand::EditClipText { clip, edit },
     )]);
-    let document = Box::new(app.document().clone());
+    let document = Box::new(app.document().clone().into());
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
         document,

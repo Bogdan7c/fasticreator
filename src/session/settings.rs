@@ -89,6 +89,8 @@ limits! {
     awaited: (1..=10_000), 16;
     /// Сколько общих дел доделывает тот, кто только что правил.
     chores_at_once: (1..=1_000), 8;
+    /// Рабочих веток у проекта, кроме главной. Ветка стоит столько, сколько в ней сделали, а память на прошлое у всех одна.
+    variants: (1..=1_000), 32;
     /// Команд в одной чужой правке.
     commands_in_edit: (1..=1_000_000), 10_000;
     /// Самое большое сообщение чужого клиента.
@@ -152,6 +154,7 @@ impl ClientSettings {
             awaited_per_client: count(own.awaited),
             chores_at_once: count(own.chores_at_once),
             commands_in_edit: own.commands_in_edit,
+            variants: count(own.variants),
             largest_message_bytes: u64::from(own.message_megabytes) * MEGABYTE,
             requests_at_once: own.requests_at_once,
         }

@@ -8,13 +8,12 @@ use crate::{
     model::{
         ids::{ClipId, ObjectId},
         project::{
-            Clip, DrawnBox, Follower, Place, Project, TrackFor, TrackPlace, TrackRepair,
-            TrackingEdit,
+            Clip, DrawnBox, Follower, Project, TrackFor, TrackPlace, TrackRepair, TrackingEdit,
         },
         time::Time,
         tracking::{Corners, MotionPath, ObjectSpec, SurfaceFit, Trust, WhenHidden},
     },
-    state::track_tool::Search,
+    state::{client_view::Seat, track_tool::Search},
     ui::{
         inspector::{LivePreview, TrackRequest},
         notices,
@@ -22,6 +21,7 @@ use crate::{
 };
 use egui::{Key, Modifiers};
 use media_engine::tracking::{Recognition, TrackOrder, TrackingProgress};
+use protocol::VariantId;
 
 /// Как зовут предмет, пока его не переименовали.
 pub(super) const OBJECT: &str = "Object";
@@ -41,6 +41,8 @@ pub(super) enum Purpose {
     /// Починка пути предмета, который уже есть.
     Repair {
         repair: TrackRepair,
+        /// В какой ветке её попросили: путь у предмета в каждой свой.
+        variant: VariantId,
         name: String,
         /// Клип, с которым её попросили.
         asked_by: ClipId,
@@ -49,9 +51,9 @@ pub(super) enum Purpose {
 
 pub(super) struct NewObject {
     pub(super) subject: TrackFor,
-    /// Откуда смотрели, когда обвели предмет: привязка возможна только в этом монтаже, а место на кадре — в этом виде и
-    /// формате.
-    pub(super) seen_from: Place,
+    /// Откуда смотрели, когда обвели предмет: привязка возможна только в этой ветке и этом монтаже, а место на кадре — в этом
+    /// виде и формате.
+    pub(super) seen_from: Seat,
     /// Момент монтажа, в который обвели предмет.
     pub(super) at: Time,
     pub(super) place: TrackPlace,
@@ -70,6 +72,14 @@ impl Job {
         match &self.purpose {
             Purpose::New(object) => &object.name,
             Purpose::Repair { name, .. } => name,
+        }
+    }
+
+    /// В какой ветке ляжет найденное.
+    const fn variant(&self) -> VariantId {
+        match &self.purpose {
+            Purpose::New(object) => object.seen_from.variant,
+            Purpose::Repair { variant, .. } => *variant,
         }
     }
 
@@ -313,15 +323,21 @@ impl EditorApp {
     fn forget_undone_drops(&mut self) {
         // Состав монтажа у всех видов и форматов один.
         let document = self.controller.document();
-        let open = document.open_sequence();
-        let is_undone = |job: &&Job| match &job.purpose {
-            Purpose::New(object) => {
-                let mut follower = object.subject.follower().into_iter();
-                object.completes.is_some()
-                    && object.seen_from.sequence == open
-                    && follower.any(|follower| !exists(document, follower))
+        let seat = self.controller.seat();
+        let is_undone = |job: &&Job| {
+            if !self.controller.has_variant(job.variant()) {
+                // Ветку убрали: найденному лечь некуда.
+                return true;
             }
-            Purpose::Repair { .. } => false,
+            match &job.purpose {
+                Purpose::New(object) => {
+                    let mut follower = object.subject.follower().into_iter();
+                    object.completes.is_some()
+                        && seat.sees_montage_of(object.seen_from)
+                        && follower.any(|follower| !exists(document, follower))
+                }
+                Purpose::Repair { .. } => false,
+            }
         };
         let undone = self.tracking.jobs.iter().filter(is_undone);
         let undone: Vec<u64> = undone.map(|job| job.number).collect();
@@ -350,7 +366,7 @@ impl EditorApp {
         let name = self.free_name(document, OBJECT);
         let object = NewObject {
             subject,
-            seen_from: self.controller.place(),
+            seen_from: self.controller.seat(),
             at,
             place,
             name,
@@ -375,16 +391,16 @@ impl EditorApp {
 
     /// Поиск закончен. Найденное входит в документ одной правкой.
     fn finish_tracking(&mut self, number: u64, progress: &TrackingProgress) {
-        let open = self.controller.document().open_sequence();
+        let seat = self.controller.seat();
         let is_here = |job: &&Job| {
             let fits = match &job.purpose {
-                Purpose::New(object) => object.seen_from.sequence == open,
-                // Путь у предмета один на весь проект.
-                Purpose::Repair { .. } => true,
+                Purpose::New(object) => seat.sees_montage_of(object.seen_from),
+                // Путь у предмета один на все монтажи ветки.
+                Purpose::Repair { variant, .. } => *variant == seat.variant,
             };
             job.number == number && fits
         };
-        // Пока рука ведёт другую правку или открыт другой монтаж, готовое подождёт.
+        // Пока рука ведёт другую правку или открыт другой монтаж или другая ветка, готовое подождёт.
         if self.controller.gesture_active() || !self.tracking.jobs.iter().any(|job| is_here(&job)) {
             return;
         }
@@ -411,13 +427,10 @@ impl EditorApp {
     fn add_object(&mut self, job: NewObject, path: MotionPath) {
         // Формат, в котором обводили, могли убрать: предмет от этого не пропал, а место на кадре берут из ближайшего. Оно
         // есть всегда, поэтому отказать в чтении нечему.
-        let seen_from = self
-            .controller
-            .stored_document()
-            .nearest_place(job.seen_from);
-        let Ok(document) = self.controller.read_from(seen_from) else {
+        let Ok(document) = self.controller.read_near(job.seen_from) else {
             return;
         };
+        let seen_from = job.seen_from.at(document.place());
         if document.media_source(job.place.source).is_none() {
             // Файл убрали из проекта, пока его смотрели: предмету взяться неоткуда.
             return;

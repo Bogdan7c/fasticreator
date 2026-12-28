@@ -2,13 +2,13 @@
 //! замирало, у чужой просьбы — тот, что её принёс.
 use super::home::{Destination, NotBegun, ProjectHome};
 use crate::{
-    editor::{AutosaveScope, CountBegin, SaveBegin, SaveTicket},
+    editor::{AutosaveScope, CountBegin, SaveTicket},
     model::window_view::WindowView,
     project_file::{
         CounterError, ProjectRecord, ProjectWriter, WriteError, raise_counter, save_document,
     },
 };
-use kernel::{Cause, Host};
+use kernel::{Cause, Host, ProjectSave};
 use std::{path::PathBuf, time::SystemTime};
 
 /// Проекта не держит: пока пишут, он правится дальше.
@@ -22,7 +22,7 @@ pub struct Saving {
 
 pub(super) enum What {
     Project {
-        begin: SaveBegin,
+        begin: ProjectSave,
         view: WindowView,
     },
     /// Один счёт номеров: человек об этой записи не просил.
@@ -63,7 +63,8 @@ impl Saving {
         match &self.what {
             What::Project { begin, view } => {
                 let record = ProjectRecord::of_project(&begin.snapshot, begin.identity);
-                let saved = save_document(record.seen_as(*view), &self.path, writer);
+                let record = record.seen_as(*view).with_variants(&begin.variants);
+                let saved = save_document(record, &self.path, writer);
                 saved
                     .map(|saved| saved.written_at)
                     .map_err(StoreError::File)

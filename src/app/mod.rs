@@ -52,8 +52,8 @@ use crate::ui::left_library::LibraryAction;
 use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId};
-use crate::model::project::{ClipClipboard, Place, Project};
-use crate::state::UiState;
+use crate::model::project::{ClipClipboard, Project};
+use crate::state::{UiState, client_view::Seat};
 #[cfg(test)]
 use crate::{editor::DocumentOrigin, model::window_view::WindowView};
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
@@ -672,7 +672,7 @@ impl EditorApp {
             } => Next::File(Box::new(ProjectFile {
                 // Записать сюда нельзя: такой папки нет.
                 path: "/no-such-folder/opened.fcreator".into(),
-                document,
+                document: document.into(),
                 identity,
                 view: WindowView::USUAL,
                 written_at,
@@ -1506,16 +1506,16 @@ impl EditorApp {
     /// Выполняет команду человека и отдаёт, что из неё вышло. `None` — отказ, и причина уже на экране.
     pub(super) fn carry_out(&mut self, command: EditorCommand) -> Option<CommandOutcome> {
         let command = self.shared_by_captions(command);
-        self.carry_out_at(self.controller.place(), command)
+        self.carry_out_at(self.controller.seat(), command)
     }
 
     /// То же в месте, откуда о правке просили: пока служба отвечала, могли открыть другое.
     pub(super) fn carry_out_at(
         &mut self,
-        place: Place,
+        seat: Seat,
         command: EditorCommand,
     ) -> Option<CommandOutcome> {
-        let done = self.controller.apply_at(place, command);
+        let done = self.controller.apply_at(seat, command);
         self.follow_outcome(done)
     }
 
@@ -1525,14 +1525,14 @@ impl EditorApp {
         done.filter(|done| !done.is_unchanged())
     }
 
-    /// Дописывает правку, сделанную в месте `place` к версии `since`.
+    /// Дописывает правку, сделанную в месте `seat` к версии `since`.
     pub(super) fn complete_command(
         &mut self,
         since: DocumentRevision,
-        place: Place,
+        seat: Seat,
         command: EditorCommand,
     ) -> Option<CommandOutcome> {
-        let done = self.controller.complete(since, place, command);
+        let done = self.controller.complete(since, seat, command);
         self.follow_outcome(done)
     }
 
@@ -1747,8 +1747,8 @@ impl EditorApp {
                 // Файл разобрался сам по себе: если в это время тянут клип или обрезают кадр, Escape
                 // вернёт только сделанное рукой, а файл останется.
                 let command = EditorCommand::AddMediaSource { spec };
-                let place = self.controller.place();
-                match self.controller.apply_beside_gesture(place, command) {
+                let seat = self.controller.seat();
+                match self.controller.apply_beside_gesture(seat, command) {
                     // Источник появился в документе: строку импорта можно закрывать.
                     Ok(outcome) => {
                         // Строка больше не нужна: файл живёт как источник документа.
@@ -2387,6 +2387,8 @@ mod row_tests;
 mod source_color_tests;
 #[cfg(test)]
 mod table_tests;
+#[cfg(test)]
+mod window_variants_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.
 #[cfg(test)]
 mod layout_tests;

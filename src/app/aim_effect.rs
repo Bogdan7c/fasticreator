@@ -50,7 +50,7 @@ impl EditorApp {
                 hand,
                 moment,
                 since: self.controller.revision(),
-                place: self.controller.place(),
+                seat: self.controller.seat(),
             });
         }
     }
@@ -100,7 +100,7 @@ impl EditorApp {
         });
         let edit = MaskEdit::Add { owner, template };
         let command = EditorCommand::EditClipMask { clip, edit };
-        self.complete_command(pending.since, pending.place, command);
+        self.complete_command(pending.since, pending.seat, command);
     }
 
     fn limit_to_face(
@@ -120,7 +120,7 @@ impl EditorApp {
         let template = oval_over(face, spot, settings.cover(), settings.feather());
         let edit = MaskEdit::Add { owner, template };
         let edit = EditorCommand::EditClipMask { clip, edit };
-        let Completed { outcome, since } = self.complete(pending.since, pending.place, edit);
+        let Completed { outcome, since } = self.complete(pending.since, pending.seat, edit);
         // Ручки маски поверх лица мешали бы смотреть, а поправлять тут обычно нечего.
         self.state.mask_tool.close();
         self.state.pin_tool.close();

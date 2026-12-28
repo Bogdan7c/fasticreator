@@ -200,7 +200,7 @@ impl EditorApp {
         };
         let object = NewObject {
             subject,
-            seen_from: self.controller.place(),
+            seen_from: self.controller.seat(),
             at,
             place,
             name: self.free_name(document, OBJECT),

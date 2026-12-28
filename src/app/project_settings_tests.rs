@@ -86,7 +86,8 @@ fn the_window_applies_only_what_was_changed_in_it() {
     let edits = vec![SettingsEdit::Master(quiet), SettingsEdit::FrameRate(rate)];
     let place = window.app().controller.place();
     let foreign = EditorCommand::EditProjectSettings { edits };
-    window.app().controller.apply_at(place, foreign).unwrap();
+    let seat = window.app().controller.seat().at(place);
+    window.app().controller.apply_at(seat, foreign).unwrap();
     window.click("Apply");
     let after = settings(&mut window);
     assert_eq!(after.frame_size(), FrameSize::new(1080, 1920).unwrap());

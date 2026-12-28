@@ -56,7 +56,8 @@ pub(super) fn edit_looks(window: &mut Window, dice: &mut Dice) -> String {
                 ..Place::of(sequence)
             };
             let command = EditorCommand::EditClipStyle { clip, edits };
-            window.app().carry_out_at(place, command);
+            let seat = window.app().controller.seat().at(place);
+            window.app().carry_out_at(seat, command);
             window.settle();
             format!("turned {clip:?} in {place:?}")
         }

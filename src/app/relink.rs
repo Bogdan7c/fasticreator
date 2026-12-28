@@ -12,12 +12,13 @@ use crate::media::{MediaEvent, MediaIntent, MediaPath, RequestId};
 use crate::model::ids::MediaId;
 use crate::model::media::{MediaKind, MediaSource};
 use crate::model::project::Project;
+use crate::state::client_view::Seat;
 use crate::ui::notices;
 
 /// Замены, которые ещё разбираются. Ответы прежнего проекта медиасервис не отдаёт.
 #[derive(Debug, Default)]
 pub(super) struct Relinks {
-    pending: HashMap<RequestId, (MediaId, MediaPath)>,
+    pending: HashMap<RequestId, (MediaId, MediaPath, Seat)>,
 }
 
 /// Почему файл не может заменить потерянный.
@@ -55,7 +56,8 @@ impl EditorApp {
         let intent = MediaIntent::AnalyzeSource { path: path.clone() };
         match self.media.submit(intent, self.media_clock) {
             Ok(request) => {
-                self.relinks.pending.insert(request, (media, path));
+                let seat = self.controller.seat();
+                self.relinks.pending.insert(request, (media, path, seat));
             }
             Err(error) => self.state.notify(notices::media_submit_text(error)),
         }
@@ -63,11 +65,11 @@ impl EditorApp {
 
     /// `true` — событие было про замену файла и уже обработано.
     pub(super) fn follow_relink_event(&mut self, event: &MediaEvent) -> bool {
-        let Some((media, path)) = self.relinks.pending.remove(&event.request()) else {
+        let Some((media, path, seat)) = self.relinks.pending.remove(&event.request()) else {
             return false;
         };
         match event {
-            MediaEvent::SourceAnalyzed { report, .. } => self.relink(media, &path, report),
+            MediaEvent::SourceAnalyzed { report, .. } => self.relink((media, seat), &path, report),
             MediaEvent::Failed { error, .. } => {
                 let notice = notices::import_failure_notice(path.file_name(), *error);
                 self.state.notify(notice);
@@ -78,13 +80,16 @@ impl EditorApp {
         true
     }
 
-    fn relink(&mut self, media: MediaId, path: &MediaPath, report: &SourceReport) {
-        let document = self.controller.document();
+    fn relink(&mut self, (media, seat): (MediaId, Seat), path: &MediaPath, report: &SourceReport) {
+        // Файл у всех монтажей общий, а вот ветку, где его искали, могли и закрыть.
+        let Ok(document) = self.controller.read_near(seat) else {
+            return;
+        };
         // Пока файл разбирался, материал могли убрать из проекта.
         let Some(source) = document.media_source(media) else {
             return;
         };
-        if let Err(unfit) = check(document, source, report) {
+        if let Err(unfit) = check(&document, source, report) {
             let file = path.file_name();
             let notice = format!("{file} cannot replace this media: {}", unfit.reason());
             self.state.notify(notice);
@@ -92,9 +97,7 @@ impl EditorApp {
         }
         let path = path.as_str().to_owned();
         let command = EditorCommand::RelinkMediaSource { media, path };
-        // Файл у всех монтажей общий, поэтому место здесь — лишь то, куда вернёт отмена.
-        let place = self.controller.place();
-        match self.controller.apply_beside_gesture(place, command) {
+        match self.controller.apply_beside_gesture(seat, command) {
             Ok(outcome) => {
                 // Файл только что прочитан: он на месте, пометку о потере снимаем.
                 self.save.mark_source_relinked(media);
