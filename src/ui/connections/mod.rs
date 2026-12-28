@@ -11,7 +11,7 @@ use crate::{
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::settings::{
         SettingsAction,
-        rows::{hint, row, switch, wide},
+        rows::{hint, line, row, switch, wide},
     },
     widgets::{
         button::{ButtonLook, labelled_button},
@@ -64,6 +64,12 @@ pub fn show(
             ui.colored_label(config.theme.accent, why);
             ui.add_space(6.0);
         }
+        // Удалить программу могли и здесь, и из командной строки: её секрет уже никого не пустит.
+        let is_known = |new: &mut NewSecret| {
+            let mut known = view.connectors.iter();
+            known.any(|known| known.connector.id == new.connector)
+        };
+        page.secret.take_if(|new| !is_known(new));
         if let Some(secret) = &page.secret
             && secret_card(ui, config, secret)
         {
@@ -130,7 +136,7 @@ fn secret_card(ui: &mut Ui, config: &AppConfig, new: &NewSecret) -> bool {
             ("Name", new.connector.as_str()),
             ("Secret", new.secret.reveal()),
         ] {
-            ui.horizontal(|line| {
+            line(ui, |line| {
                 line.colored_label(config.theme.text_secondary, label);
                 line.with_layout(Layout::right_to_left(Align::Center), |end| {
                     if button(end, config, &format!("Copy {}", label.to_lowercase())) {
@@ -161,7 +167,7 @@ fn card(
     let is_open = page.open.as_ref() == Some(id);
     frame(config, theme.panel_edge).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal(|line| {
+        line(ui, |line| {
             let (dot, _) = line.allocate_exact_size(Vec2::splat(DOT), Sense::hover());
             let color = if view.clients.is_empty() {
                 theme.text_disabled
@@ -536,7 +542,7 @@ fn turned_away(
     }
     let theme = &config.theme;
     ui.add_space(12.0);
-    ui.horizontal(|line| {
+    line(ui, |line| {
         line.label(fonts::strong("Not let in", 14.0, theme.text_primary));
         line.with_layout(Layout::right_to_left(Align::Center), |end| {
             if button(end, config, "Clear") {

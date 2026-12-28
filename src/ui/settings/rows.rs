@@ -27,6 +27,12 @@ pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: imp
     });
 }
 
+/// Строка во всю ширину, где подписи и кнопки разной высоты стоят по одной середине.
+pub(in crate::ui) fn line(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let size = Vec2::new(ui.available_width(), HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), content);
+}
+
 /// Пояснение под ручкой.
 pub(in crate::ui) fn hint(ui: &mut Ui, config: &AppConfig, text: &str) {
     ui.horizontal(|line| {

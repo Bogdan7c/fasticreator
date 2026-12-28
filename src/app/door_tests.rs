@@ -9,6 +9,7 @@ use crate::{
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
     state::settings_window::SettingsPage,
     test_support::TempDir,
+    ui::connections::ConnectionsAction,
     workspace::WorkspaceAction,
 };
 use client::{
@@ -319,8 +320,10 @@ fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
     assert_eq!(bench.markers(), before);
 }
 
-/// Нажимает кнопку по надписи: так её нажал бы человек.
+/// Нажимает кнопку по надписи: так её нажал бы человек. Ушедшую за край прокручивает на вид.
 fn press(window: &mut Window, label: &str) {
+    window.harness.get_by_label(label).scroll_to_me();
+    window.settle();
     let place = window.harness.get_by_label(label).rect().center();
     window.click_at(place, egui::PointerButton::Primary, egui::Modifiers::NONE);
     window.settle();
@@ -381,6 +384,24 @@ fn a_connection_is_made_by_hand_on_the_page() {
             .query_by_label(secret.secret.reveal())
             .is_none()
     );
+}
+
+/// Программу удалили — и её секрет больше не предлагают: он никого не пустит.
+#[test]
+fn the_secret_of_a_removed_program_is_not_offered() {
+    let mut window = Window::new();
+    open_page(&mut window);
+    press(&mut window, "Add connection…");
+    press(&mut window, "Add");
+    let connector = window.app().door_view().connectors[0].connector.id.clone();
+    assert!(window.harness.query_by_label("Copy secret").is_some());
+    let removed = DoorAction::Remove(connector);
+    window
+        .app()
+        .apply_connections(ConnectionsAction::Ask(removed));
+    window.settle();
+    assert!(window.harness.query_by_label("Copy secret").is_none());
+    assert!(window.app().door_view().connectors.is_empty());
 }
 
 /// Программа просит, плашка спрашивает, человек разрешает один раз: проходит ровно одна правка.
