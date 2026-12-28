@@ -26,6 +26,18 @@ use std::{
 const EDITS: u64 = 200;
 const JOBS: u64 = 400;
 const LEASES: u64 = 300;
+/// Сколько событий ждёт одного слушателя.
+const WAITING: u64 = 16;
+
+/// Как наблюдатель читает события.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Сразу, как приходят.
+    AtOnce,
+    /// Сначала молчит, пока очередь не переполнится, потом читает с передышками. Ждёт он самого переполнения, а не времени:
+    /// иначе на занятой машине правки успевали бы кончиться раньше, и проверять было бы нечего.
+    Late,
+}
 
 struct Stage {
     desk: Desk,
@@ -90,11 +102,17 @@ fn edit_with_breaks(stage: &Stage, name: &str, seed: u64) -> u64 {
 }
 
 /// Держит копию документа по событиям, а после разрыва перечитывает снимок. Отвечает, сколько было разрывов.
-fn mirror(stage: &Stage, name: &str, pause: Duration) -> u64 {
+fn mirror(stage: &Stage, name: &str, reading: Reading) -> u64 {
     let client = stage.desk.join(name, vec![allow(Right::ReadProject)]);
     let mut ear = stage.desk.session.ear(client.link).unwrap();
     let mut copy = Mirror::read(&client);
     client.listen_after(&[Topic::Document], Some(copy.up_to));
+    if reading == Reading::Late {
+        let from = client.revision().0;
+        while client.revision().0 <= from + 2 * WAITING && !stage.is_quiet.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
     let mut gaps = 0;
     loop {
         let was_quiet = stage.is_quiet.load(Ordering::Acquire);
@@ -112,7 +130,9 @@ fn mirror(stage: &Stage, name: &str, pause: Duration) -> u64 {
         if is_drained {
             ear.wait_for_news(Duration::from_millis(5));
         }
-        thread::sleep(pause);
+        if reading == Reading::Late {
+            thread::sleep(Duration::from_millis(60));
+        }
     }
     assert_eq!(copy.objects, Mirror::read(&client).objects, "{name}");
     gaps
@@ -240,7 +260,7 @@ fn keep(stage: &Stage) {
 fn everything_adds_up_after_a_storm() {
     let mut tight = settings();
     tight.hub.clients.guests = 100;
-    tight.hub.events.waiting = NonZeroUsize::new(16).unwrap();
+    tight.hub.events.waiting = NonZeroUsize::new(WAITING as usize).unwrap();
     tight.hub.events.kept = 10_000;
     tight.hub.jobs.finished_kept = 10_000;
     let frames = Frames::default();
@@ -263,8 +283,8 @@ fn everything_adds_up_after_a_storm() {
 
     let (accepted, slow_gaps, borrowed) = thread::scope(|threads| {
         let active = QuietAtTheEnd(&stage);
-        let quick = threads.spawn(|| mirror(&stage, "quick", Duration::ZERO));
-        let slow = threads.spawn(|| mirror(&stage, "slow", Duration::from_millis(60)));
+        let quick = threads.spawn(|| mirror(&stage, "quick", Reading::AtOnce));
+        let slow = threads.spawn(|| mirror(&stage, "slow", Reading::Late));
         let keeper = threads.spawn(|| keep(&stage));
         let executors: Vec<_> = (0..3)
             .map(|seed| {
