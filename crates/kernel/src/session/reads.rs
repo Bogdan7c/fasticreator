@@ -10,6 +10,7 @@ use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
 use document::{
     editor::{Author, Basis, Direction, DocumentRevision, GestureDraft, GestureStamp, SaveState},
     model::{
+        identity::ProjectIdentity,
         knowledge::Knowledge,
         project::{Place, Project},
     },
@@ -41,6 +42,14 @@ pub struct View {
     pub can_redo: bool,
     pub file: SaveState,
     pub saved_at: Option<SystemTime>,
+    /// Кто этот проект и чья он копия. `None` — его ещё не назвали.
+    pub identity: Option<ProjectIdentity>,
+    /// Файл сейчас пишут.
+    pub is_writing: bool,
+    /// Сейчас пишут один счёт номеров.
+    pub is_counting: bool,
+    /// Счёт номеров в файле отстал от документа.
+    pub has_unkept_numbers: bool,
 }
 
 impl View {
@@ -202,6 +211,10 @@ impl Inside {
             can_redo: editor.can_step(author, Direction::Forward),
             file: editor.save_state(),
             saved_at: editor.saved_at(),
+            identity: editor.identity(),
+            is_writing: editor.save_in_progress(),
+            is_counting: editor.is_counting(),
+            has_unkept_numbers: editor.has_unkept_numbers(),
         };
         Ok((view, hand.map(|hand| hand.draft)))
     }

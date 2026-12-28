@@ -756,7 +756,8 @@ fn the_length_of_history_comes_from_the_settings_file() {
             crate::model::project::Project::new(Default::default()),
             crate::workspace::WorkspaceStore::at(settings.clone()),
             crate::app::services::EngineServices::for_tests(),
-        );
+        )
+        .unwrap();
         for second in 1..=9 {
             let at = Time::try_from_secs_f64(f64::from(second)).unwrap();
             let marker = crate::editor::EditorCommand::AddMarker { at };
@@ -785,6 +786,7 @@ fn autosave_choice_survives_a_restart() {
             crate::workspace::WorkspaceStore::at(settings.clone()),
             crate::app::services::EngineServices::for_tests(),
         )
+        .unwrap()
     };
     let mut app = start();
     assert!(

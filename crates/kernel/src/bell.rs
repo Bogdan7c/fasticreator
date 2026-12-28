@@ -43,7 +43,21 @@ pub struct Ear {
     heard: u64,
 }
 
+/// Будит того, кто слушает этим ухом, даже когда новостей нет: пора заканчивать.
+#[derive(Clone, Debug)]
+pub struct Waker(Bell);
+
+impl Waker {
+    pub fn wake(&self) {
+        self.0.ring();
+    }
+}
+
 impl Ear {
+    pub fn waker(&self) -> Waker {
+        Waker(self.bell.clone())
+    }
+
     /// Был ли звонок с прошлого раза. Не ждёт.
     pub fn has_news(&mut self) -> bool {
         let count = *self.bell.0.count();

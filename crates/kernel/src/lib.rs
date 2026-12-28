@@ -31,7 +31,7 @@ mod rights;
 mod session;
 mod time;
 
-pub use bell::Ear;
+pub use bell::{Ear, Waker};
 pub use clients::{Arrival, Connected, Link, Standing, Welcomed};
 pub use description::description_text;
 pub use detail::ToldRefusal;

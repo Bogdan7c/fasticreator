@@ -26,6 +26,7 @@ use crate::preferences::{
     DetailSettings, DrawingSettings, FrameFormatSettings, FrameSnapSettings, RecordingSettings,
     scopes::ScopeSettings,
 };
+use crate::session::ClientSettings;
 use crate::spoken::gaps::GapRules;
 use crate::theme::ThemeChoice;
 
@@ -339,6 +340,9 @@ pub struct WorkspaceSettings {
     /// Сколько отмен помнить.
     #[serde(default, skip_serializing_if = "HistorySettings::is_usual")]
     pub history: HistorySettings,
+    /// Сколько ядро держит для окна и других программ, которые правят проект.
+    #[serde(default, skip_serializing_if = "ClientSettings::is_usual")]
+    pub clients: ClientSettings,
     /// Что делать с клипом, который ведут на занятое место.
     #[serde(default)]
     pub occupied: OccupiedSettings,
@@ -493,6 +497,7 @@ impl WorkspaceSettings {
             render_cache: RenderCacheSettings::default(),
             originals: OriginalsSettings::default(),
             history: HistorySettings::default(),
+            clients: ClientSettings::default(),
             occupied: OccupiedSettings::default(),
             proxies: ProxySettings::default(),
         }

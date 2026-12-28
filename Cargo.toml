@@ -15,6 +15,9 @@ gpu = { path = "crates/gpu" }
 # Журнал событий и чёрный ящик над ним: чем владеет модуль `black_box`.
 trace = { path = "crates/trace" }
 recorder = { path = "crates/recorder" }
+kernel = { path = "crates/kernel" }
+protocol = { path = "crates/protocol" }
+operations = { path = "crates/operations" }
 # Вершины и пиксели интерфейса уходят на видеокарту байтами без ручных преобразований.
 bytemuck = { version = "1", features = ["derive"] }
 # Ждёт ответа рабочего стола о светлой или тёмной теме.

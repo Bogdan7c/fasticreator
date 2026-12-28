@@ -8,7 +8,6 @@ mod shortened;
 mod sound_keeper;
 mod transcript;
 
-use crate::identity::SystemIdentities;
 use crate::library::CreativeEntry;
 use egui::{Key, Modifiers, ViewportCommand};
 use property::Id;
@@ -25,8 +24,7 @@ use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
 // интерфейс меняет проект только ими.
 use crate::editor::{
-    CommandError, CommandOutcome, DocumentChange, DocumentOrigin, DocumentRevision, EditorAction,
-    EditorController, GestureOutcome,
+    CommandOutcome, DocumentChange, DocumentOrigin, DocumentRevision, EditorAction, GestureOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
 use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
@@ -83,6 +81,8 @@ pub(crate) use black_box_desk::{black_box_settings, start_black_box};
 mod black_box_tests;
 mod file_dialogs;
 mod file_requests;
+#[cfg(test)]
+mod neighbour_tests;
 mod originals;
 mod own_effects;
 #[cfg(test)]
@@ -186,6 +186,10 @@ use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
 
+use crate::session::Keeper;
+use kernel::Refused;
+use protocol::Refusal;
+
 pub struct EditorApp {
     close: close::CloseState,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
@@ -261,6 +265,8 @@ pub struct EditorApp {
     state: UiState,
     // Единственный владелец документа монтажа: панели получают его только на чтение.
     controller: WindowController,
+    /// Сроки ядра и новости других клиентов. В проверках его нет: там время и кадры ведёт сама проверка.
+    keeper: Option<Keeper>,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -369,7 +375,7 @@ impl EditorApp {
         let services =
             EngineServices::on_gpu(gpu, &config, storage.limit(), settings.footage_looks())?;
         let settings_folder = store.folder();
-        let mut app = Self::build(config, document, store, services);
+        let mut app = Self::build(config, document, store, services)?;
         app.black_box = black_box;
         app.fonts = FontShelf::system();
         app.state.library.hover_previews = app.workspace.settings().hover_previews;
@@ -385,7 +391,11 @@ impl EditorApp {
         app.watch_own_effects(wake.clone())?;
         app.start_drawings(wake.clone())?;
         app.start_tables(wake.clone())?;
-        app.start_templates(wake)?;
+        app.start_templates(wake.clone())?;
+        let host = app.controller.host().clone();
+        let ear = app.controller.another_ear();
+        let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
+        app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save.open_file(path, &mut app.save_events);
@@ -406,6 +416,7 @@ impl EditorApp {
             WorkspaceStore::without_location(),
             EngineServices::for_tests(),
         )
+        .unwrap()
     }
 
     // Создаём приложение для тестов с выбранным набором данных.
@@ -420,6 +431,7 @@ impl EditorApp {
             WorkspaceStore::without_location(),
             EngineServices::for_tests(),
         )
+        .unwrap()
     }
 
     // Создаём приложение для тестов из готового документа.
@@ -435,6 +447,7 @@ impl EditorApp {
             WorkspaceStore::without_location(),
             EngineServices::for_tests(),
         )
+        .unwrap()
     }
 
     // Собираем приложение из конфига, документа и места настроек окна.
@@ -443,7 +456,7 @@ impl EditorApp {
         document: Project,
         store: WorkspaceStore,
         services: EngineServices,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
@@ -459,11 +472,12 @@ impl EditorApp {
         );
         let save = save.with_autosave(workspace.settings().autosave);
         // Документ монтажа вместе с ревизией живёт у контроллера.
-        let controller = EditorController::with_history(document, history)
-            .naming_projects(Box::new(SystemIdentities));
-        let controller = WindowController::new(controller);
+        let clients = workspace.settings().clients;
+        let host = crate::session::open(document, &clients, history)?;
+        let controller = WindowController::new(host)?;
         // Собираем приложение из конфига, состояния, контроллера и начинки.
-        Self {
+        Ok(Self {
+            keeper: None,
             close: close::CloseState::Open,
             #[cfg(test)]
             fake_playback: services.fake_playback,
@@ -600,7 +614,7 @@ impl EditorApp {
             cache_care: services.cache_care,
             cache_checked_at: None,
             is_clearing_cache: false,
-        }
+        })
     }
     // Открываем другой проект: документ, история и медиасессия начинаются заново.
     // Документ заменяется только целиком: частично разобранный файл документом не становится.
@@ -639,7 +653,9 @@ impl EditorApp {
         self.state.voice = None;
         // Документ, история и контрольная точка заменяются владельцем документа.
         self.forget_saving_templates();
-        self.controller.replace_document(document, origin, view);
+        if let Err(refusal) = self.controller.replace_document(document, origin, view) {
+            self.state.notify(notices::core_refusal_text(&refusal));
+        }
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
         self.state.mask_tool.close();
@@ -792,6 +808,7 @@ impl EditorApp {
         // Отдаём egui масштаб интерфейса: он же согласует минимальный размер окна.
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
+        self.follow_others();
         self.pump_media(ui);
         // Файлы, брошенные в окно снаружи, попадают в очередь импорта до отрисовки библиотеки.
         self.follow_dropped_files(ui);
@@ -1419,7 +1436,7 @@ impl EditorApp {
     /// Доводит итог правки до окна: выделение, подпись, причина отказа.
     pub(super) fn follow_outcome(
         &mut self,
-        done: Result<CommandOutcome, CommandError>,
+        done: Result<CommandOutcome, Refused>,
     ) -> Option<CommandOutcome> {
         match done {
             Ok(outcome) => {
@@ -1427,10 +1444,25 @@ impl EditorApp {
                 Some(outcome)
             }
             Err(error) => {
-                self.state.notify(notices::command_error_text(&error));
+                self.state.notify(notices::refused_text(&error));
                 None
             }
         }
+    }
+
+    /// Показывает, что сделали без окна другие клиенты. Выделение человека остаётся, если выделенное ещё живо.
+    fn follow_others(&mut self) {
+        if self.controller.catch_up() {
+            self.resync_selection();
+            self.resync_marker();
+            self.sync_playback_plan();
+        }
+    }
+
+    /// Жест кончился отказом ядра: на экране подтверждённый документ, а не то, что вела рука.
+    fn lose_hand(&mut self, refusal: &Refusal) {
+        self.resync_selection();
+        self.state.notify(notices::core_refusal_text(refusal));
     }
 
     // Применяем действия панелей к документу и объясняем результат в интерфейсе.
@@ -1445,7 +1477,11 @@ impl EditorApp {
                     let shown = self.controller.preview(self.shared_by_captions(command));
                     drop(self.follow_outcome(shown));
                 }
-                EditorAction::PreviewNothing => self.controller.preview_nothing(),
+                EditorAction::PreviewNothing => {
+                    if let Err(error) = self.controller.preview_nothing() {
+                        self.state.notify(notices::refused_text(&error));
+                    }
+                }
                 // Нажатие открывает жест: дальше документ меняется живым предпросмотром.
                 EditorAction::BeginGesture => {
                     // Ползунок или клип взяли при открытой обрезке: она заканчивается первой.
@@ -1457,7 +1493,7 @@ impl EditorApp {
                     match self.controller.begin_gesture() {
                         Ok(()) => self.feel_hand(),
                         // Второй жест поверх открытого — ошибка связи панели и контроллера.
-                        Err(error) => self.state.notify(notices::gesture_error_text(error)),
+                        Err(error) => self.state.notify(notices::core_refusal_text(&error)),
                     }
                 }
                 EditorAction::FinishTyping => self.controller.finish_typing(),
@@ -1473,17 +1509,18 @@ impl EditorApp {
                     self.state.mask_tool.finish_gesture();
                     self.state.color_hand.release();
                     match self.controller.commit_gesture() {
+                        Err(refusal) => self.lose_hand(&refusal),
                         // Подтверждённый жест сообщает, что именно он изменил.
-                        GestureOutcome::Committed(done) => self.follow_change(done.change()),
+                        Ok(GestureOutcome::Committed(done)) => self.follow_change(done.change()),
                         // Жест без движения и устаревший сигнал ничего не меняют.
-                        GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
+                        Ok(GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed) => {}
                         // Пока рука держала, чужая правка убрала то, что она правила.
-                        GestureOutcome::Lost(cause) => {
+                        Ok(GestureOutcome::Lost(cause)) => {
                             self.resync_selection();
                             self.state.notify(notices::command_error_text(&cause));
                         }
                         // Подтверждение не отменяет жест: эта ветка недостижима, но описана честно.
-                        GestureOutcome::Cancelled => self.resync_selection(),
+                        Ok(GestureOutcome::Cancelled) => self.resync_selection(),
                     }
                 }
                 // Отмена возвращает документ к состоянию до начала жеста.
@@ -1495,13 +1532,14 @@ impl EditorApp {
                     self.state.mask_tool.finish_gesture();
                     self.state.color_hand.release();
                     match self.controller.cancel_gesture() {
+                        Err(refusal) => self.lose_hand(&refusal),
                         // Вернувшийся документ может не содержать выделенного клипа.
-                        GestureOutcome::Cancelled => self.resync_selection(),
+                        Ok(GestureOutcome::Cancelled) => self.resync_selection(),
                         // Отменять было нечего: документ и история остались прежними.
-                        GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed => {}
+                        Ok(GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed) => {}
                         // Отмена жест не подтверждает и поверх чужого не кладёт: ветки недостижимы, но описаны честно.
-                        GestureOutcome::Committed(done) => self.follow_change(done.change()),
-                        GestureOutcome::Lost(_) => self.resync_selection(),
+                        Ok(GestureOutcome::Committed(done)) => self.follow_change(done.change()),
+                        Ok(GestureOutcome::Lost(_)) => self.resync_selection(),
                     }
                 }
                 // Отмена последней правки идёт тем же путём, что и правки.
@@ -1632,7 +1670,7 @@ impl EditorApp {
                         // в разборе: возвращать нечего, и это не ошибка, поэтому причина не нужна.
                         let _row_was_requeued = self.imports.requeue_after_probe(import);
                         // Объясняем отказ в служебной полосе.
-                        self.state.notify(notices::command_error_text(&error));
+                        self.state.notify(notices::refused_text(&error));
                     }
                 }
             }

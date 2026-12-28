@@ -1,0 +1,171 @@
+//! Сколько чего ядро держит для своих клиентов: раздел `[clients]` файла настроек. Своих полей в окне нет: обычному человеку
+//! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
+use kernel::{
+    ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
+    QueueLimits, SessionLimits,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    num::{NonZeroU32, NonZeroUsize},
+    time::Duration,
+};
+
+const MEGABYTE: u64 = 1 << 20;
+
+/// Описывает раздел один раз: имя, пределы и умолчание стоят рядом, и разойтись им негде.
+macro_rules! limits {
+    ($($(#[$told:meta])* $name:ident: $range:expr, $usual:expr;)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct ClientSettings {
+            $($(#[$told])* pub $name: u32,)*
+        }
+
+        impl Default for ClientSettings {
+            fn default() -> Self {
+                Self { $($name: $usual,)* }
+            }
+        }
+
+        impl ClientSettings {
+            /// Числа за краем из файла встают на край.
+            fn within_reason(self) -> Self {
+                Self { $($name: self.$name.clamp(*$range.start(), *$range.end()),)* }
+            }
+        }
+    };
+}
+
+limits! {
+    /// Сколько чужих клиентов подключено сразу.
+    guests: (0..=256), 8;
+    /// Сколько ушедших одного коннектора помнить, чтобы они вернулись на своё место.
+    remembered: (0..=256), 4;
+    /// Сколько их помнить.
+    remembered_seconds: (0..=86_400), 600;
+    /// Незаконченных жестов у одного клиента.
+    gestures: (1..=64), 4;
+    /// Разных отказов в памяти на клиента.
+    refusals_kept: (1..=10_000), 32;
+    /// Сколько молчать о таком же отказе.
+    same_refusal_seconds: (0..=3_600), 10;
+    /// Сколько непрочитанного ждёт одного клиента. Правка весит столько, сколько объектов задела.
+    events_waiting: (64..=10_000_000), 20_000;
+    /// Сколько важного хранить для тех, кто вернётся после обрыва.
+    events_kept: (0..=10_000_000), 20_000;
+    /// Вопросов владельцу от одного клиента.
+    questions: (1..=1_000), 8;
+    /// Молчание владельца дольше этого — запрет.
+    answer_seconds: (5..=86_400), 120;
+    /// Сколько ждёт своего дела ответ «один раз».
+    consent_seconds: (5..=86_400), 300;
+    /// Сколько прежних ответов помнить на клиента, чтобы повтор не сделал дело второй раз.
+    answers_kept: (16..=10_000_000), 20_000;
+    /// Сколько времени их помнить.
+    answers_kept_seconds: (10..=604_800), 3_600;
+    /// Сколько ключей помнить после того, как сам ответ забыт. Ключ занимает десятки байт.
+    keys_kept: (1_000..=10_000_000), 100_000;
+    /// Работ в очереди от одного коннектора.
+    jobs_waiting: (1..=100_000), 64;
+    /// Работ в очереди от самой программы.
+    own_jobs_waiting: (1..=1_000_000), 4_096;
+    /// Законченных работ в памяти.
+    jobs_kept: (1..=100_000), 256;
+    /// После стольких срочных работ подряд очередь фоновой.
+    background_turn: (1..=1_000), 4;
+    /// Как часто рассказывать о доле одной работы.
+    progress_milliseconds: (0..=60_000), 100;
+    /// Кадров, звуков и буферов у одного клиента сразу.
+    leases: (1..=10_000), 16;
+    /// Сколько памяти они занимают вместе.
+    lease_megabytes: (1..=65_536), 512;
+    /// Дольше этого ничего на время не отдают.
+    lease_seconds: (1..=3_600), 30;
+    /// Сколько раз готовить одну правку, если документ каждый раз уходит вперёд.
+    attempts: (1..=1_000), 16;
+    /// О скольких спорных частях рассказать со значениями.
+    conflicts_told: (1..=10_000), 32;
+    /// Сколько просьб одного клиента ждут ответов служб.
+    awaited: (1..=10_000), 16;
+    /// Сколько общих дел доделывает тот, кто только что правил.
+    chores_at_once: (1..=1_000), 8;
+    /// Команд в одной чужой правке.
+    commands_in_edit: (1..=1_000_000), 10_000;
+    /// Самое большое сообщение чужого клиента.
+    message_megabytes: (1..=1_024), 16;
+    /// Просьб одного клиента, которые делаются разом.
+    requests_at_once: (1..=1_024), 16;
+}
+
+impl ClientSettings {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Пределы того, что ядро держит для каждого клиента.
+    pub fn of_clients(&self) -> HubLimits {
+        let own = self.within_reason();
+        HubLimits {
+            clients: ClientLimits {
+                guests: count(own.guests),
+                remembered: count(own.remembered),
+                remembered_for: seconds(own.remembered_seconds),
+                gestures: count(own.gestures),
+                refusals: count(own.refusals_kept),
+                same_refusal_after: seconds(own.same_refusal_seconds),
+            },
+            events: EventLimits {
+                waiting: NonZeroUsize::new(count(own.events_waiting)).unwrap_or(NonZeroUsize::MIN),
+                kept: count(own.events_kept),
+            },
+            questions: QuestionLimits {
+                waiting: count(own.questions),
+                answer_within: seconds(own.answer_seconds),
+                answer_kept: seconds(own.consent_seconds),
+            },
+            operations: OperationLimits {
+                answers: count(own.answers_kept),
+                kept_for: seconds(own.answers_kept_seconds),
+                forgotten: count(own.keys_kept),
+            },
+            jobs: QueueLimits {
+                waiting_per_connector: count(own.jobs_waiting),
+                waiting_from_kernel: count(own.own_jobs_waiting),
+                finished_kept: count(own.jobs_kept),
+                background_turn: at_least_one(own.background_turn),
+                progress_every: Duration::from_millis(own.progress_milliseconds.into()),
+            },
+            leases: LeaseLimits {
+                per_client: count(own.leases),
+                bytes_per_client: u64::from(own.lease_megabytes) * MEGABYTE,
+                longest: seconds(own.lease_seconds),
+            },
+        }
+    }
+
+    /// Пределы того, что касается самого документа.
+    pub fn of_session(&self) -> SessionLimits {
+        let own = self.within_reason();
+        SessionLimits {
+            attempts: at_least_one(own.attempts),
+            conflicts_told: count(own.conflicts_told),
+            awaited_per_client: count(own.awaited),
+            chores_at_once: count(own.chores_at_once),
+            commands_in_edit: own.commands_in_edit,
+            largest_message_bytes: u64::from(own.message_megabytes) * MEGABYTE,
+            requests_at_once: own.requests_at_once,
+        }
+    }
+}
+
+fn count(number: u32) -> usize {
+    usize::try_from(number).unwrap_or(usize::MAX)
+}
+
+fn seconds(number: u32) -> Duration {
+    Duration::from_secs(number.into())
+}
+
+fn at_least_one(number: u32) -> NonZeroU32 {
+    NonZeroU32::new(number).unwrap_or(NonZeroU32::MIN)
+}

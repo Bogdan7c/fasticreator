@@ -106,7 +106,7 @@ impl EditorApp {
                 }
                 self.state.notify("Media relinked.");
             }
-            Err(error) => self.state.notify(notices::command_error_text(&error)),
+            Err(error) => self.state.notify(notices::refused_text(&error)),
         }
     }
 }

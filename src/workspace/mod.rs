@@ -579,6 +579,7 @@ impl Workspace {
             render_cache: self.settings.render_cache,
             originals: self.settings.originals,
             history: self.settings.history,
+            clients: self.settings.clients,
             occupied: self.settings.occupied,
             proxies: std::mem::take(&mut self.settings.proxies),
             // Библиотека возвращается на место, а выбор приборов остаётся.

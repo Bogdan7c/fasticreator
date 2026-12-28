@@ -225,8 +225,10 @@ impl EditorApp {
     fn leave_take(&mut self, take: &Take) {
         self.state.recording.show_take(None);
         self.state.recording.release_knob();
-        if self.controller.cancel_gesture() == GestureOutcome::Cancelled {
-            self.resync_selection();
+        match self.controller.cancel_gesture() {
+            Ok(GestureOutcome::Cancelled) => self.resync_selection(),
+            Ok(_) => {}
+            Err(refusal) => self.lose_hand(&refusal),
         }
         if self.state.player.is_playing() {
             self.route_playback_transport(TransportAction::TogglePlayback);

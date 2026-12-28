@@ -28,7 +28,7 @@ use std::time::SystemTime;
 // Импортируем события потока работы с файлом: их объясняет служебная полоса.
 use crate::saving::{PendingIntent, SaveEvent, SaveReason};
 // Импортируем описание изменения и итоги истории правок.
-use crate::editor::{DocumentChange, GestureError, HistoryError, HistoryOutcome, SaveState};
+use crate::editor::{DocumentChange, HistoryOutcome, SaveState};
 use crate::font_shelf::ShelfError;
 use crate::model::project::{FoldedPicture, LostOnUnfold};
 use crate::personal_file::KeepError;
@@ -231,24 +231,6 @@ pub const IMPORT_CANCEL_REQUESTED: &str = "Cancelling the analysis…";
 pub const MARKER_NAME_HINT: &str = "Marker name";
 // Подпись кнопки удаления маркера.
 pub const DELETE_MARKER: &str = "Delete marker";
-// Переводим причину отказа начала жеста в короткий текст.
-pub fn gesture_error_text(error: GestureError) -> &'static str {
-    // Единственная причина: второй жест начался поверх открытого.
-    match error {
-        // Подсказываем, что делать: сначала завершить текущее редактирование.
-        GestureError::AlreadyOpen => "Finish the current edit before starting another one.",
-    }
-}
-
-// Переводим причину отказа истории правок в короткий текст.
-pub fn history_error_text(error: HistoryError) -> &'static str {
-    // Единственная причина: история ждёт подтверждения открытого жеста.
-    match error {
-        // Пока пользователь тянет слайдер, отменять нечего: запись ещё не готова.
-        HistoryError::GestureOpen => "Release the pointer before undoing.",
-    }
-}
-
 // Подпись выполненной отмены для служебной полосы.
 pub fn undo_notice(outcome: &HistoryOutcome) -> &'static str {
     // Разбираем итог: отмена могла и не состояться.
