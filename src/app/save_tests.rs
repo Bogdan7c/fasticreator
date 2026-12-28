@@ -763,6 +763,36 @@ fn autosave_retries_a_failed_save() {
     assert_eq!(loaded.document.markers().len(), 1);
 }
 
+/// Срок автосохранения выбирает человек: выбор действует сразу, не запускает отсчёт заново и переживает перезапуск.
+#[test]
+fn the_autosave_period_is_chosen_by_the_person() {
+    let directory = TempDir::new("autosave-period");
+    let path = directory.file("project.fcreator");
+    let mut app = app_with_files(None, Some(path), Box::new(AtomicProjectWriter::new()));
+    edit_document(&mut app, 1.0);
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    wait_for_save(&mut app);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    let chosen = |seconds| Autosaving {
+        is_on: true,
+        every: std::time::Duration::from_secs(seconds),
+    };
+    app.set_autosaving(chosen(120), 101.0);
+    edit_document(&mut app, 2.0);
+    let context = Context::default();
+    let _ = run_frame(&context, &mut app, Vec::new(), 190.0);
+    assert_eq!(app.controller.save_state(), SaveState::Dirty);
+    app.set_autosaving(chosen(60), 191.0);
+    let _ = run_frame(&context, &mut app, Vec::new(), 191.1);
+    wait_for_save(&mut app);
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    assert_eq!(app.workspace.settings().autosaving(), chosen(60));
+    // Нелепое число из файла прижато к пределу.
+    let mut settings = app.workspace.settings().clone();
+    settings.autosave_seconds = 0;
+    assert_eq!(settings.autosaving(), chosen(5));
+}
+
 /// Человек, которому двухсот отмен мало или жалко на них памяти, пишет свои числа в файл настроек.
 #[test]
 fn the_length_of_history_comes_from_the_settings_file() {

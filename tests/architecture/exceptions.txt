@@ -17,6 +17,8 @@ bypass | src/app/effect_actions.rs | workspace.remember_favorite_effects | 1 | C
 bypass | src/app/layout.rs | workspace.observe_size | 1 | CORE-04 | потянутый край панели меняет настройки мимо команд: станет операцией сессии
 bypass | src/app/mod.rs | workspace.apply | 2 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/mod.rs | workspace.remember_autosave | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/mod.rs | workspace.clear_recent_projects | 1 | CORE-04 | список недавних живёт в файле настроек: станет операцией сессии
+bypass | src/app/mod.rs | workspace.remember_project | 2 | CORE-04 | список недавних живёт в файле настроек: станет операцией сессии
 bypass | src/app/object_fix_desk.rs | workspace.set_object_masks | 3 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/preview.rs | workspace.toggle_hover_previews | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/preview.rs | workspace.toggle_picture_picking | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии

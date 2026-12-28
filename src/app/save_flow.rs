@@ -19,6 +19,7 @@ mod others;
 mod parting;
 
 use numbers::Purpose;
+pub(super) use parting::Replacement;
 use parting::{Leftover, Waiting};
 
 // Импортируем путь файла проекта.
@@ -38,7 +39,7 @@ use crate::model::settings::ProjectSettings;
 // Импортируем чтение файла и причину отказа чтения.
 use crate::project_file::ProjectWriter;
 // События этого потока и просьбы, которые он откладывает: их объясняет интерфейс.
-use crate::saving::{AUTOSAVE_INTERVAL, PendingIntent, SaveEvent, SaveReason, UnsavedChoice};
+use crate::saving::{Autosaving, PendingIntent, SaveEvent, SaveReason, UnsavedChoice};
 use crate::session::project::{Destination, ProjectFile, StoreError};
 
 // Импортируем выбор файла проекта.
@@ -50,8 +51,7 @@ use super::save_worker::{NotTaken, SaveWorker, WriteOutcome};
 // Автоматическое сохранение: включено ли оно и когда срабатывало последний раз.
 #[derive(Debug, Clone, Copy)]
 struct Autosave {
-    // Включено ли автоматическое сохранение.
-    enabled: bool,
+    wanted: Autosaving,
     // Время последнего срабатывания в секундах часов интерфейса.
     last_run: Option<f64>,
 }
@@ -61,13 +61,13 @@ impl Autosave {
     // Пора ли сохранять документ.
     fn due(&self, now: f64) -> bool {
         // Выключенное сохранение не срабатывает никогда.
-        if !self.enabled {
+        if !self.wanted.is_on {
             return false;
         }
         // Первое срабатывание отсчитывается от момента включения.
         match self.last_run {
             // Ждём полный интервал после прошлой записи.
-            Some(last) => now - last >= AUTOSAVE_INTERVAL.as_secs_f64(),
+            Some(last) => now - last >= self.wanted.every.as_secs_f64(),
             // Счётчик ещё не начинался: сохраняем сразу.
             None => true,
         }
@@ -93,6 +93,8 @@ pub struct SaveFlow {
     question: Option<PendingIntent>,
     // Действие, которое ждёт окончания записи.
     after_write: Option<Waiting>,
+    /// Проект, который откроют, когда несохранённое будет в безопасности. `None` — файл спросят у человека.
+    to_open: Option<PathBuf>,
     // Причина идущей записи: подтверждение словами зависит от неё.
     write_reason: Option<SaveReason>,
     // Разрешение закрыть окно: его забирает приложение.
@@ -118,8 +120,11 @@ impl SaveFlow {
             picked: None,
             // Автосохранение выключено по умолчанию.
             autosave: Autosave {
-                // Автосохранение включается пользователем.
-                enabled: false,
+                // Включает его человек, а срок приходит из настроек вместе с этим выбором.
+                wanted: Autosaving {
+                    is_on: false,
+                    every: Duration::MAX,
+                },
                 // Счётчик интервала ещё не начат.
                 last_run: None,
             },
@@ -127,6 +132,7 @@ impl SaveFlow {
             question: None,
             // Отложенных действий нет.
             after_write: None,
+            to_open: None,
             // Записи сейчас нет.
             write_reason: None,
             // Закрывать окно пока нельзя.
@@ -196,31 +202,32 @@ impl SaveFlow {
     // Включено ли автоматическое сохранение.
     pub fn autosave_enabled(&self) -> bool {
         // Пункт меню показывает текущее состояние.
-        self.autosave.enabled
+        self.autosave.wanted.is_on
     }
 
-    // Переключаем автоматическое сохранение.
-    pub fn toggle_autosave(&mut self, now: f64) {
-        // Меняем состояние переключателя.
-        self.autosave.enabled = !self.autosave.enabled;
-        // После включения ждём полный интервал: сохранять сразу после щелчка не нужно.
-        self.autosave.last_run = Some(now);
+    /// Выбор человека: сохранять ли самому и как часто.
+    pub fn set_autosaving(&mut self, wanted: Autosaving, now: f64) {
+        // После включения ждём полный срок: сохранять сразу после щелчка не нужно.
+        if wanted.is_on && !self.autosave.wanted.is_on {
+            self.autosave.last_run = Some(now);
+        }
+        self.autosave.wanted = wanted;
     }
 
     /// Начальный выбор приходит из настроек рабочего пространства.
-    pub fn with_autosave(mut self, enabled: bool) -> Self {
-        self.autosave.enabled = enabled;
+    pub fn with_autosaving(mut self, wanted: Autosaving) -> Self {
+        self.autosave.wanted = wanted;
         self
     }
 
     /// Через сколько автосохранению понадобится кадр. Окно без ввода не рисуется, и без этой
     /// просьбы правки человека, отошедшего от компьютера, остались бы только в памяти.
     pub fn autosave_wakes_in(&self, now: f64, controller: &WindowController) -> Option<Duration> {
-        if !self.autosave.enabled || !self.autosave_has_work(controller) {
+        if !self.autosave.wanted.is_on || !self.autosave_has_work(controller) {
             return None;
         }
         let passed = self.autosave.last_run.map_or(f64::MAX, |last| now - last);
-        let left = (AUTOSAVE_INTERVAL.as_secs_f64() - passed).max(0.0);
+        let left = (self.autosave.wanted.every.as_secs_f64() - passed).max(0.0);
         Some(Duration::from_secs_f64(left))
     }
 
@@ -299,14 +306,20 @@ impl SaveFlow {
         self.ask_where_to_save(project_name, controller, events);
     }
 
-    // Открываем проект из файла.
-    pub fn request_open(
+    /// Открывает проект, который человек выберет в диалоге.
+    pub fn request_open(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
+        self.to_open = None;
+        self.request(PendingIntent::OpenProject, controller, events);
+    }
+
+    /// Открывает уже выбранный проект: из списка недавних или из диалога, который успел ответить.
+    pub fn request_open_file(
         &mut self,
-        // Владелец документа.
+        path: PathBuf,
         controller: &mut WindowController,
-        // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
+        self.to_open = Some(path);
         self.request(PendingIntent::OpenProject, controller, events);
     }
 
@@ -621,8 +634,8 @@ impl SaveFlow {
         };
         let file = answer.files.first().cloned();
         match (&answer.purpose, file) {
-            (FilePurpose::OpenProject, Some(_)) if self.has_new_work(controller) => {
-                self.request(PendingIntent::OpenProject, controller, events);
+            (FilePurpose::OpenProject, Some(path)) if self.has_new_work(controller) => {
+                self.request_open_file(path, controller, events);
             }
             (FilePurpose::OpenProject, Some(path)) => self.open_file(path, events),
             (FilePurpose::OpenProject, None) => {}
@@ -646,6 +659,10 @@ impl SaveFlow {
     }
 
     fn pick_and_open(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
+        if let Some(path) = self.to_open.take() {
+            self.open_file(path, events);
+            return;
+        }
         self.dialogs.ask(FilePurpose::OpenProject);
         self.follow_dialog(controller, events);
     }

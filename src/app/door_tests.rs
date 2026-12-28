@@ -47,7 +47,7 @@ impl Bench {
         // Иначе проверку решало бы, успело ли сработать автосохранение.
         let app = bench.window.app();
         if app.save.autosave_enabled() {
-            app.save.toggle_autosave(0.0);
+            app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave, 0.0);
         }
         bench.set(settings);
         bench

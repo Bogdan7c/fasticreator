@@ -36,15 +36,13 @@ impl Window {
 /// Приложение, которое уже записало `first`, а потом `second`.
 fn app_with_two_projects(first: &std::path::Path, second: &std::path::Path) -> EditorApp {
     let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));
-    // Диалоги подставные, но завёрнуты так же, как в настоящем окне.
     let picker = ScriptedPicker {
         open: None,
         save: Some(second.to_owned()),
         save_calls: AtomicUsize::new(0),
         media: Vec::new(),
     };
-    let picker = app.recent.picker(Box::new(picker));
-    app.save.use_picker(picker);
+    app.save.use_picker(Box::new(picker));
     edit_document(&mut app, 1.0);
     let document = app.document().clone();
     crate::project_file::save_document(&document, first, &AtomicProjectWriter::new())

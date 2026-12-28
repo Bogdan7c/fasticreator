@@ -12,8 +12,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Как часто программа сохраняет сама, пока есть что сохранять. Включает это человек.
-pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
+/// Сохраняет ли программа сама и как часто, пока есть что сохранять. Выбирает человек, хранят настройки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Autosaving {
+    pub is_on: bool,
+    pub every: Duration,
+}
 
 // Отложенное действие: New, Open или закрытие окна ждут ответа про несохранённые правки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

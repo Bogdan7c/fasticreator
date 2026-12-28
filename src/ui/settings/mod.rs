@@ -55,6 +55,7 @@ const GAP: f32 = 22.0;
 pub enum SettingsAction {
     Workspace(WorkspaceAction),
     ToggleAutosave,
+    SetAutosavePeriod(std::time::Duration),
     ToggleHoverPreviews,
     TogglePicturePicking,
     ToggleKeepMusic,

@@ -53,14 +53,14 @@ mod branding_tests;
 // Отдаём наружу геометрию компоновки: её применяют панели окна.
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
+use crate::saving::Autosaving;
 use crate::session::door::DoorSettings;
 pub use black_box::{BlackBoxSettings, Detail, usual_folder as usual_diagnostics_folder};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;
 pub use settings::{KeyPanelSettings, PanelId, UiScale, WorkspaceSettings};
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 // Отдаём наружу итог чтения и причины отказа при работе с файлом настроек.
 pub use crate::preferences::{
     DetailSettings, FrameFormatSettings, FrameSnapSettings, KeepCare, ProxyWish, RecordingSettings,
@@ -288,8 +288,10 @@ impl Workspace {
     }
 
     /// Выбор автосохранения переживает перезапуск. Запись уходит на ближайшем кадре.
-    pub fn remember_autosave(&mut self, enabled: bool, now: f64) {
-        self.settings.autosave = enabled;
+    pub fn remember_autosave(&mut self, wanted: Autosaving, now: f64) {
+        self.settings.autosave = wanted.is_on;
+        // Дольше предела число не бывает: срок уже прижат к нему.
+        self.settings.autosave_seconds = wanted.every.as_secs().try_into().unwrap_or(u32::MAX);
         self.pending_at = Some(now);
     }
 
@@ -590,6 +592,7 @@ impl Workspace {
         self.settings = WorkspaceSettings {
             theme: self.settings.theme,
             autosave: self.settings.autosave,
+            autosave_seconds: self.settings.autosave_seconds,
             hover_previews: self.settings.hover_previews,
             picture_picking: self.settings.picture_picking,
             favorite_effects: std::mem::take(&mut self.settings.favorite_effects),

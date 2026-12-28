@@ -12,9 +12,10 @@ use crate::{
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
         segmented::segmented,
     },
-    workspace::{UiScale, WorkspaceAction},
+    workspace::{UiScale, WorkspaceAction, WorkspaceSettings, settings::AUTOSAVE_SECONDS},
 };
 use egui::{ComboBox, Ui};
+use std::time::Duration;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -49,6 +50,9 @@ pub(super) fn show(
     if switch(ui, config, "Autosave", settings.autosave) {
         actions.push(SettingsAction::ToggleAutosave);
     }
+    if settings.autosave {
+        autosave_period(ui, config, settings, actions);
+    }
     hint(ui, config, "Starts after the project is saved once.");
     if switch(ui, config, "Keep music whole", settings.keep_music) {
         actions.push(SettingsAction::ToggleKeepMusic);
@@ -76,6 +80,27 @@ pub(super) fn show(
          Hold Ctrl to do the opposite.",
     );
     motion_length(ui, config, settings.motion_seconds, actions);
+}
+
+fn autosave_period(
+    ui: &mut Ui,
+    config: &AppConfig,
+    settings: &WorkspaceSettings,
+    actions: &mut Vec<SettingsAction>,
+) {
+    const LABEL: &str = "Save every";
+    row(ui, config, LABEL, |knob| {
+        let spec = NumberSpec::new("settings_autosave_period", LABEL)
+            .range(f64::from(*AUTOSAVE_SECONDS.start())..=f64::from(*AUTOSAVE_SECONDS.end()))
+            .decimals(0)
+            .suffix(" s");
+        let value = NumberValue::Single(settings.autosaving().every.as_secs_f64());
+        let field = NumberField::new(spec, value, config);
+        if let NumberEdit::Changed(seconds) = field.show(knob, Availability::enabled()).edit {
+            let every = Duration::from_secs(seconds as u64);
+            actions.push(SettingsAction::SetAutosavePeriod(every));
+        }
+    });
 }
 
 /// Общая длина новых появлений и уходов. Выключена — у каждого движения длина своя.

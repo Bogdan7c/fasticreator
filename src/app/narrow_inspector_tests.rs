@@ -95,7 +95,7 @@ fn a_chart_in_the_inspector_fits_half_a_screen() {
 #[test]
 fn a_video_clip_in_the_inspector_fits_half_a_screen() {
     let mut window = Window::new();
-    let document = window.app().controller.known().clone();
+    let document = window.app().controller.known();
     let clip = document
         .tracks()
         .iter()

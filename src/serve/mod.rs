@@ -88,7 +88,7 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
             tell(&addresses);
         }
     }
-    let served = service.serve_until(&stop, settings.autosave);
+    let served = service.serve_until(&stop, settings.autosaving());
     black_box.stop();
     served.map(|()| ExitCode::SUCCESS)
 }

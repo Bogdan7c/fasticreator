@@ -9,6 +9,7 @@ use crate::{
     config::AppConfig,
     model::fixtures::{Fixture, FixtureId},
     project_file::{AtomicProjectWriter, ProjectWriter, WriteError, load_document, save_document},
+    saving::Autosaving,
     session::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
@@ -30,6 +31,12 @@ use std::{
     sync::{Arc, Condvar, Mutex, PoisonError},
     thread::JoinHandle,
     time::{Duration, SystemTime},
+};
+
+/// Последняя запись — забота самой остановки, а не автосохранения.
+const NO_AUTOSAVE: Autosaving = Autosaving {
+    is_on: false,
+    every: Duration::from_secs(30),
 };
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
@@ -186,7 +193,10 @@ fn a_stuck_write_does_not_take_the_confirmed_work_with_it() {
     let frees = Frees(Arc::clone(&bench.disk));
     let saving = bench.stuck_while_saving();
     // Второй раз просят того, кто слишком долго заканчивает: ждать он перестаёт.
-    let lost = bench.service.serve_until(&asked(2), false).unwrap_err();
+    let lost = bench
+        .service
+        .serve_until(&asked(2), NO_AUTOSAVE)
+        .unwrap_err();
     let kept = kept_in(&bench.folder);
     assert_eq!(markers_in(&kept), before + 2, "в стороне лежит всё");
     assert_eq!(markers_in(&bench.film), before, "файл прежний, но целый");
@@ -211,7 +221,7 @@ fn a_slow_write_is_waited_for_and_the_rest_is_saved_after_it() {
         }
         drop(frees);
     });
-    bench.service.serve_until(&asked(1), false).unwrap();
+    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
     assert_eq!(markers_in(&bench.film), before + 2);
     assert!(
         !bench.folder.file("aside").exists(),
@@ -236,7 +246,7 @@ fn a_service_that_cannot_hear_signals_saves_and_leaves() {
         bench.disk.change(|disk| disk.is_free = true);
         mark(&bench.connect(), "1s").unwrap();
         let stop = Stop::on(signals).unwrap();
-        let ended = bench.service.serve_until(&stop, false).unwrap_err();
+        let ended = bench.service.serve_until(&stop, NO_AUTOSAVE).unwrap_err();
         assert!(ended.to_string().contains(why), "{ended}");
         assert_eq!(markers_in(&bench.film), before + 1);
     }

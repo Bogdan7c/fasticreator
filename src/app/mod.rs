@@ -100,7 +100,6 @@ mod particle_silhouettes;
 mod physics_desk;
 mod picker;
 mod proxy_desk;
-mod recent_desk;
 mod record_desk;
 mod relink;
 mod smooth_desk;
@@ -181,13 +180,12 @@ mod window_controller;
 use file_dialogs::FilePurpose;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
-use crate::saving::{PendingIntent, SaveEvent, UnsavedChoice};
-use save_flow::SaveFlow;
+use crate::saving::{Autosaving, SaveEvent, UnsavedChoice};
+use save_flow::{Replacement, SaveFlow};
 // Импортируем кодирование файла проекта: запись идёт через исполнителя.
 use crate::project_file::AtomicProjectWriter;
 // Импортируем меню файла и подтверждение потери правок.
 use crate::ui::{confirm, file_menu::FileMenuChoice};
-use recent_desk::RecentDesk;
 // Импортируем ответ пользователя в подтверждении.
 use confirm::UnsavedAnswer;
 // Импортируем pipeline, который владеет последним RequestId preview.
@@ -343,8 +341,6 @@ pub struct EditorApp {
     relinks: relink::Relinks,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
-    /// Проект, выбранный в `Open recent`, и что уже попало в список.
-    recent: RecentDesk,
     // Поток работы с файлом проекта: путь, фоновая запись, autosave и вопросы пользователю.
     save: SaveFlow,
     // Буфер событий файла кадра: переиспользуется, чтобы не выделять память на каждый кадр.
@@ -505,14 +501,13 @@ impl EditorApp {
         let black_box = BlackBox::absent(black_box_desk::recorder_settings(
             &workspace.settings().black_box,
         ));
-        let recent_desk = RecentDesk::default();
         // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
         let save = SaveFlow::new(
             Box::new(AtomicProjectWriter::new()),
-            recent_desk.picker(Box::new(SystemFilePicker::default())),
+            Box::new(SystemFilePicker::default()),
         );
         let home = ProjectHome::default();
-        let save = save.with_autosave(workspace.settings().autosave);
+        let save = save.with_autosaving(workspace.settings().autosaving());
         // Документ монтажа вместе с ревизией живёт у контроллера.
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
@@ -649,7 +644,6 @@ impl EditorApp {
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
             save,
-            recent: recent_desk,
             // Буфер событий файла пока пуст.
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
@@ -784,7 +778,7 @@ impl EditorApp {
     /// Привязывает системные диалоги к окну: они остаются поверх редактора.
     pub(crate) fn show_dialogs_over(&mut self, window: std::sync::Arc<winit::window::Window>) {
         self.save
-            .use_picker(self.recent.picker(Box::new(SystemFilePicker::over(window))));
+            .use_picker(Box::new(SystemFilePicker::over(window)));
     }
 
     // Отдаём проигрыватель проверок: по нему видно команды и время.
@@ -1248,6 +1242,12 @@ impl EditorApp {
         }
     }
 
+    /// Автосохранение меняют из меню File и из настроек: выбор сразу действует и переживает перезапуск.
+    fn set_autosaving(&mut self, wanted: Autosaving, now: f64) {
+        self.save.set_autosaving(wanted, now);
+        self.workspace.remember_autosave(wanted, now);
+    }
+
     // Исполняем выбранный пункт меню File.
     fn apply_file_choice(&mut self, choice: FileMenuChoice, frame_time: f64) {
         // Имя проекта нужно только для предложенного имени файла.
@@ -1256,8 +1256,6 @@ impl EditorApp {
             choice,
             FileMenuChoice::New | FileMenuChoice::Open | FileMenuChoice::OpenRecent(_)
         ) {
-            // Прошлый выбор из списка мог остаться после отказа на вопрос о несохранённом.
-            self.recent.forget_choice();
             // Дубль должен попасть в проект до вопроса о несохранённых правках.
             self.keep_voice_take_now();
         }
@@ -1272,9 +1270,8 @@ impl EditorApp {
                 .save
                 .request_open(&mut self.controller, &mut self.save_events),
             FileMenuChoice::OpenRecent(path) => {
-                self.recent.choose(path);
                 self.save
-                    .request_open(&mut self.controller, &mut self.save_events)
+                    .request_open_file(path, &mut self.controller, &mut self.save_events);
             }
             FileMenuChoice::ClearRecent => self.workspace.clear_recent_projects(frame_time),
             // Сохранение по известному пути или с выбором имени файла.
@@ -1290,10 +1287,10 @@ impl EditorApp {
             ),
             // Переключатель автоматического сохранения: интервал отсчитывается от часов кадра.
             FileMenuChoice::ToggleAutosave => {
-                self.save.toggle_autosave(frame_time);
-                let enabled = self.save.autosave_enabled();
-                self.workspace.remember_autosave(enabled, frame_time);
-                if enabled && !self.save.has_file() {
+                let is_on = !self.save.autosave_enabled();
+                let every = self.workspace.settings().autosaving().every;
+                self.set_autosaving(Autosaving { is_on, every }, frame_time);
+                if is_on && !self.save.has_file() {
                     self.state
                         .notify("Autosave starts after you save the project once.");
                 }
@@ -1368,16 +1365,16 @@ impl EditorApp {
         let mut later = Vec::new();
         // Разбираем события по одному.
         for event in events.drain(..) {
-            let intent = match &event {
-                SaveEvent::ProjectCreated { .. } => PendingIntent::NewProject,
-                _ => PendingIntent::OpenProject,
+            let wanted = match &event {
+                SaveEvent::ProjectOpened { path, .. } => Replacement::File(path.clone()),
+                _ => Replacement::New,
             };
             let Err(refusal) = self.apply_save_event(event) else {
                 continue;
             };
             if refusal.reason.as_deref() == Some(reasons::PROJECT_UNSAVED) {
                 self.save
-                    .ask_again(intent, &mut self.controller, &mut later);
+                    .try_again(wanted, &mut self.controller, &mut later);
             } else {
                 self.state.notify(notices::core_refusal_text(&refusal));
             }

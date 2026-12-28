@@ -12,6 +12,7 @@ use crate::workspace::KeyPanelSettings;
 use crate::{
     engine::{cache_care::Allowance, cache_folder::cache_home},
     personal_home::usual_cache,
+    saving::Autosaving,
     state::settings_window::SettingsPage,
     ui::settings::{self, SettingsAction, SettingsView},
 };
@@ -159,6 +160,11 @@ impl EditorApp {
             SettingsAction::Workspace(action) => {
                 self.workspace.apply(action, context, &self.config.layout);
                 self.follow_black_box_settings();
+            }
+            SettingsAction::SetAutosavePeriod(every) => {
+                let is_on = self.save.autosave_enabled();
+                let now = context.input(|input| input.time);
+                self.set_autosaving(Autosaving { is_on, every }, now);
             }
             SettingsAction::ToggleAutosave => {
                 let now = context.input(|input| input.time);

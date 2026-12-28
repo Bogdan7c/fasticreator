@@ -5,6 +5,7 @@ use crate::{
     editor::SaveState,
     saving::{PendingIntent, SaveEvent},
 };
+use std::path::PathBuf;
 
 /// Просьба, которая ждёт конца записи.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,13 @@ pub(super) enum Leftover {
     Write,
     /// Спросить: согласия на запись никто не давал.
     Ask,
+}
+
+/// Чем хотели заменить проект.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replacement {
+    New,
+    File(PathBuf),
 }
 
 impl Waiting {
@@ -83,17 +91,21 @@ impl SaveFlow {
 
     /// Записывает ли проект себя сам: включено автосохранение и есть куда писать.
     fn keeps_itself(&self) -> bool {
-        self.autosave.enabled && self.has_file()
+        self.autosave.wanted.is_on && self.has_file()
     }
 
-    /// Проект не сменился: в нём появилась работа, о которой человек не знал. Её берегут, как любую другую.
-    pub fn ask_again(
+    /// Проект не сменился: в нём появилась работа, о которой человек не знал. Её берегут, как любую другую, а выбранный
+    /// файл помнят: искать его в диалоге второй раз незачем.
+    pub fn try_again(
         &mut self,
-        intent: PendingIntent,
+        refused: Replacement,
         controller: &mut WindowController,
         events: &mut Vec<SaveEvent>,
     ) {
-        self.request(intent, controller, events);
+        match refused {
+            Replacement::New => self.request_new(controller, events),
+            Replacement::File(path) => self.request_open_file(path, controller, events),
+        }
     }
 }
 

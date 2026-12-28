@@ -666,6 +666,9 @@ fn icon_button_with(
     }
 }
 
+/// Какую часть высоты карточки занимает значок вместо обложки.
+const SIGN_SHARE: f32 = 0.4;
+
 // Рисуем реальный результат media service или честное состояние ожидания и отказа.
 fn draw_media_visual(
     // Живописец миниатюры.
@@ -679,6 +682,17 @@ fn draw_media_visual(
 ) {
     if let CardKind::Table { rows, columns } = row.entry.kind {
         draw_table(painter, rect, (rows, columns), config);
+        return;
+    }
+    // У графики из титров и фигур файла для обложки нет: пустая чёрная карточка выглядела бы сломанной.
+    if row.entry.compound().is_some() && row.entry.picture.is_none() {
+        let sign = Rect::from_center_size(rect.center(), Vec2::splat(rect.height() * SIGN_SHARE));
+        draw_icon(
+            painter,
+            sign,
+            IconKind::Graphics,
+            config.theme.text_secondary,
+        );
         return;
     }
     // Очередь импорта ещё не создала document source: только CardState описывает её визуально.

@@ -16,7 +16,9 @@ use super::{
     sound_graphs::SoundGraphSettings, storage::StorageSettings, tables::TableSettings,
     templates::TemplateSettings, tracking::TrackingSettings,
 };
+use crate::saving::Autosaving;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 // Импортируем геометрию окна: стартовая компоновка строится для неё.
 use crate::config::LayoutConfig;
@@ -252,6 +254,9 @@ pub struct WorkspaceSettings {
     /// потерянный монтаж дороже возможности закрыть проект, не сохраняя.
     #[serde(default = "default_autosave")]
     pub autosave: bool,
+    /// Раз в сколько секунд писать проект самому. Число за краем из файла встаёт на край.
+    #[serde(default = "default_autosave_seconds")]
+    pub autosave_seconds: u32,
     /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
     #[serde(default = "default_hover_previews")]
     pub hover_previews: bool,
@@ -427,6 +432,16 @@ impl Default for WorkspaceSettings {
 
 // Реализация чтения и правки отдельных значений.
 impl WorkspaceSettings {
+    pub fn autosaving(&self) -> Autosaving {
+        let seconds = self
+            .autosave_seconds
+            .clamp(*AUTOSAVE_SECONDS.start(), *AUTOSAVE_SECONDS.end());
+        Autosaving {
+            is_on: self.autosave,
+            every: Duration::from_secs(seconds.into()),
+        }
+    }
+
     /// Как человек просил улучшать кадры файлов.
     pub(crate) fn footage_looks(&self) -> FootageLooks {
         FootageLooks {
@@ -480,6 +495,7 @@ impl WorkspaceSettings {
             pause_on_scrub: default_pause_on_scrub(),
             mixer_visible: false,
             autosave: default_autosave(),
+            autosave_seconds: default_autosave_seconds(),
             hover_previews: default_hover_previews(),
             picture_picking: default_picture_picking(),
             favorite_effects: Vec::new(),
@@ -677,6 +693,13 @@ const fn default_picture_picking() -> bool {
 
 const fn default_hover_previews() -> bool {
     true
+}
+
+/// Чаще запись мешала бы работе с большим проектом, реже — теряла бы слишком много при сбое.
+pub const AUTOSAVE_SECONDS: std::ops::RangeInclusive<u32> = 5..=600;
+
+const fn default_autosave_seconds() -> u32 {
+    30
 }
 
 const fn default_autosave() -> bool {

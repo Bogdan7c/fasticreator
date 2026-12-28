@@ -8,7 +8,7 @@ use crate::{
     personal_home::Home,
     project_file::{AtomicProjectWriter, FILE_EXTENSION, ProjectRecord, save_document},
     refusal_words::{load_error_text, write_error_text},
-    saving::AUTOSAVE_INTERVAL,
+    saving::Autosaving,
     session::{
         ClientSettings, Keeper,
         door::{Access, DoorDesk, DoorSettings, GateView, OwnerIs},
@@ -143,12 +143,14 @@ impl Service {
     }
 
     /// Служит, пока не попросят закончить, и сохраняет проект.
-    pub fn serve_until(mut self, stop: &Stop, saves_itself: bool) -> anyhow::Result<()> {
+    pub fn serve_until(mut self, stop: &Stop, autosaving: Autosaving) -> anyhow::Result<()> {
         let ending = loop {
-            if let Some(ending) = stop.within(AUTOSAVE_INTERVAL) {
+            if let Some(ending) = stop.within(autosaving.every) {
                 break ending;
             }
-            if saves_itself && let Err(why) = autosave(&self.host, &self.home) {
+            if autosaving.is_on
+                && let Err(why) = autosave(&self.host, &self.home)
+            {
                 eprintln!("The project was not saved: {}", words(&why));
             }
         };
