@@ -24,9 +24,10 @@ use crate::model::{
     ids::{EffectId, FolderId, ShareId},
     mask::MaskOwner,
     project::Project,
+    sound_nodes::known_effect,
     time::Time,
 };
-use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings, built_in};
+use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings};
 use property::Id;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -109,7 +110,7 @@ pub(super) fn copies_of(files: Vec<EffectCopyFile>) -> CopyShelf {
 
 /// Эффект программы, если копия ничем от него не отличается: второй в памяти не нужен.
 fn same_built_in(copy: &Effect) -> Option<Arc<Effect>> {
-    built_in::effect(copy.id())
+    known_effect(copy.id())
         .filter(|effect| effect.fingerprint() == copy.fingerprint())
         .cloned()
 }
@@ -138,7 +139,7 @@ fn catalog_effect(
         Some(Copied(Copy::Ready(effect))) if effect.role() == role => ready(effect),
         Some(Copied(Copy::Ready(effect))) => unknown(Some(Arc::new(effect.files().clone()))),
         Some(Copied(Copy::Unreadable(files))) => unknown(Some(Arc::clone(files))),
-        None => match Id::new(key).and_then(built_in::effect) {
+        None => match Id::new(key).and_then(known_effect) {
             Some(effect) if effect.role() == role => ready(effect),
             Some(_) | None => unknown(None),
         },
@@ -158,7 +159,7 @@ pub fn as_opened(effect: UnknownEffect) -> EffectKind {
         Some(files) => Effect::from_files(files.as_ref().clone())
             .ok()
             .map(Arc::new),
-        None => Id::new(&effect.kind_id).and_then(built_in::effect).cloned(),
+        None => Id::new(&effect.kind_id).and_then(known_effect).cloned(),
     };
     match known {
         Some(known) => EffectKind::Catalog(Settings::restored(known, effect.values)),

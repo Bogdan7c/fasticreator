@@ -10,6 +10,7 @@ use crate::model::ids::{ClipId, TrackId};
 use crate::model::project::Clip;
 use crate::model::time::{Time, TimeRange};
 use egui::{DragAndDrop, Pos2, Rangef, Rect, Stroke, StrokeKind, Ui};
+use property::Id;
 
 const HIGHLIGHT_WIDTH: f32 = 2.0;
 const HIGHLIGHT_FILL_ALPHA: f32 = 0.25;
@@ -25,6 +26,12 @@ pub enum CreativeDrop {
         entry: CreativeEntry,
         clip: ClipId,
         at: Time,
+    },
+    Instrument {
+        kind: Id,
+        at: Time,
+        /// Дорожка под рукой. Подойдёт ли она, решает приложение.
+        pointed: Option<TrackId>,
     },
     /// Эффект отпустили мимо клипа: он станет слоем.
     Layer {
@@ -73,6 +80,13 @@ fn resolve(
         .time_at_screen_x(ctx.view, pointer.x)
         .max(Time::ZERO);
     match entry {
+        CreativeEntry::Instrument(kind) => CreativeDrop::Instrument {
+            kind,
+            at: ctx.document.settings().frame_rate().nearest_frame_start(at),
+            pointed: row_under(ctx, pointer.y)
+                .and_then(|row| ctx.document.tracks().get(row))
+                .map(|track| track.id()),
+        },
         CreativeEntry::Title
         | CreativeEntry::Subtitle
         | CreativeEntry::TitleStyle(_)
@@ -132,7 +146,7 @@ fn paint_target(ui: &Ui, ctx: ClipsContext<'_>, drop: CreativeDrop, pointer: Pos
     let stroke = Stroke::new(HIGHLIGHT_WIDTH, accent);
     let x = |at: Time| ctx.frame.screen_x(ctx.view, at);
     match drop {
-        CreativeDrop::Text { at, .. } => {
+        CreativeDrop::Text { at, .. } | CreativeDrop::Instrument { at, .. } => {
             painter.vline(x(at), ctx.frame.playhead_span(), stroke);
         }
         CreativeDrop::OnClip { entry, clip, at } => {

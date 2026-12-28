@@ -85,6 +85,9 @@ impl Project {
                 let fits = clip.fits_material(source.duration());
                 (!fits).then_some(Rule::MaterialEnded)
             }
+            ClipContent::Instrument(performance) => {
+                (!self.band.has_all_of(performance)).then_some(Rule::MaterialMissing)
+            }
             ClipContent::Text { .. }
             | ClipContent::Shape(_)
             | ClipContent::Simulation(_)

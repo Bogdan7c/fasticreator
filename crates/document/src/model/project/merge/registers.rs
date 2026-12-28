@@ -4,6 +4,7 @@ use crate::model::{
     inherit::{Inherit, Way, pick},
     project::{Project, frames::Formats},
 };
+use std::sync::Arc;
 
 impl Sides<'_> {
     /// Документ со всеми общими списками обеих правок. Главный монтаж в нём пока наш.
@@ -25,6 +26,12 @@ impl Sides<'_> {
             tables: ours
                 .tables
                 .inherited(&base.tables, &theirs.tables, Way::Edits),
+            band: ours.band.inherited(&base.band, &theirs.band, Way::Edits),
+            music: if Arc::ptr_eq(&ours.music, &base.music) {
+                theirs.music.clone()
+            } else {
+                Arc::new(ours.music.inherited(&base.music, &theirs.music, Way::Edits))
+            },
             // Правка, которую ещё не выпустили, нумерует созданное сама.
             ids: if theirs.has_unconfirmed_numbers() {
                 theirs.ids.clone()

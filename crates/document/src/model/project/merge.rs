@@ -210,6 +210,7 @@ impl Project {
         }
         settled.drop_emptied_tracks(sides);
         settled.renumber_tracks(sides);
+        settled.drop_unplayed();
         *self = knowledge.store(settled, (&stored, &heard));
     }
 

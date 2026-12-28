@@ -1,7 +1,7 @@
 //! Вопросы к расчётам и то, насколько точен ответ.
 use crate::model::{
+    ear::SoundKey,
     ids::{ClipId, MediaId},
-    media::MediaContentKey,
     time::{Time, TimeSpan},
 };
 use std::{
@@ -19,8 +19,8 @@ pub enum Question {
     Fall { clip: ClipId, at: Time },
     /// Куда стабилизация сдвигает кадры этого отрезка файла.
     Camera { source: MediaId, span: TimeSpan },
-    /// Что слышно в файле.
-    Sound(MediaContentKey),
+    /// Что слышно в файле или у инструмента.
+    Sound(SoundKey),
 }
 
 /// Ответ расчёта на один вопрос.

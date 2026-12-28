@@ -12,7 +12,7 @@ pub(crate) const MARKS: &[Reason] = &[
         name: "x-clock",
         meaning: "Чьё это время. timeline — от начала монтажа, clip — от начала клипа, source — от начала файла \
                   или графики, length — длительность, step — на сколько сдвинуть момент монтажа, shift — сдвиг между \
-                  двумя отсчётами; оба со знаком.",
+                  двумя отсчётами; оба со знаком; pattern — от начала паттерна, в четвертях («3/2q») или в секундах.",
     },
     Reason {
         name: "x-content",
@@ -74,6 +74,6 @@ pub(crate) const MARKS: &[Reason] = &[
                   project_pixels — точки кадра проекта, clip_points — точки собственного кадра клипа, utf8_bytes — \
                   байты текста в UTF-8; degrees — градусы, degrees_per_second и percent_per_second — скорость \
                   изменения; seconds — секунды, frames_per_second — кадры в секунду, hertz — герцы, decibels — \
-                  децибелы.",
+                  децибелы, semitones — полутоны, где 69 — ля первой октавы, beats_per_minute — четверти в минуту.",
     },
 ];

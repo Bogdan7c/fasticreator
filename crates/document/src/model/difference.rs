@@ -8,8 +8,8 @@
 use crate::model::{
     copies::ZoneNumber,
     ids::{
-        ClipId, CompoundId, EffectId, MarkerId, MaskId, MediaId, ObjectId, TableId, TrackId,
-        TransitionId,
+        ClipId, CompoundId, EffectId, InstrumentId, MarkerId, MaskId, MediaId, NoteId, ObjectId,
+        PatternId, TableId, TrackId, TransitionId,
     },
     keyframe::KnobKeyframes,
     pins::PinNumber,
@@ -29,6 +29,10 @@ pub enum DocumentObject {
     /// Предмет, отслеженный в файле.
     Tracked(ObjectId),
     Table(TableId),
+    Instrument(InstrumentId),
+    Pattern(PatternId),
+    /// Нота паттерна.
+    Note(NoteId),
     Compound(CompoundId),
     /// Вид графики.
     Look {

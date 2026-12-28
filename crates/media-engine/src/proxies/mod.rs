@@ -111,6 +111,7 @@ impl Timeline {
             let shown = outer.unwrap_or(clip.range);
             match &segment.material {
                 Material::Montage(inner) => inner.collect_footage(Some(shown), used),
+                Material::Silence => {}
                 Material::File(source) => {
                     // Скорость знака внутри клипа не меняет, поэтому крайние кадры стоят на краях.
                     let [one, other] = [MediaTime::ZERO, clip.range.duration()]

@@ -148,6 +148,10 @@ impl EditorApp {
             CreativeEntry::Chart(kind) => return self.create_chart(kind, at),
             CreativeEntry::Counter => return self.create_counter(at),
             CreativeEntry::Template(key) => return self.place_template(key, at),
+            CreativeEntry::Instrument(kind) => {
+                self.place_instrument(kind, at, None);
+                return self.state.selection().clips().to_vec();
+            }
             _ => {}
         }
         let start = at.max(Time::ZERO);
@@ -231,6 +235,7 @@ impl EditorApp {
                 | CreativeEntry::World(_)
                 | CreativeEntry::Chart(_)
                 | CreativeEntry::Counter
+                | CreativeEntry::Instrument(_)
                 | CreativeEntry::Drawing(_)
                 | CreativeEntry::Template(_) => {
                     self.create_text(entry, at);
@@ -242,6 +247,9 @@ impl EditorApp {
                 pointed,
             } => {
                 self.put_effect(entry, EffectDestination::Layer { range, pointed });
+            }
+            CreativeDrop::Instrument { kind, at, pointed } => {
+                self.place_instrument(kind, at, pointed);
             }
             CreativeDrop::Missed => self.state.notify("Drop it on a clip."),
         }
@@ -329,6 +337,7 @@ impl EditorApp {
             | CreativeEntry::TitleStyle(_)
             | CreativeEntry::Chart(_)
             | CreativeEntry::Counter
+            | CreativeEntry::Instrument(_)
             | CreativeEntry::Shape(_)
             | CreativeEntry::Particles(_)
             | CreativeEntry::World(_)

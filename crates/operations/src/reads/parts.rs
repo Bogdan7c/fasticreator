@@ -22,8 +22,9 @@ use document::model::{
     pins::{PinKnob, PinNumber, Pins},
     project::Project,
     simulation::{ForceKnob, ForceNumber, Simulation},
+    sound_nodes::known_effect,
 };
-use effect_catalog::{KnobValues as ModelValues, built_in};
+use effect_catalog::KnobValues as ModelValues;
 use property::Id;
 use protocol::ObjectId;
 use schemars::JsonSchema;
@@ -64,7 +65,7 @@ impl EffectKindView {
         match kind {
             EffectKind::Catalog(settings) => {
                 let effect = settings.effect();
-                let own = built_in::effect(effect.id());
+                let own = known_effect(effect.id());
                 Self::Named {
                     name: Key::write(&effect.id()),
                     print: effect.fingerprint().to_string(),

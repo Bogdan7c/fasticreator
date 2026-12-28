@@ -1,9 +1,10 @@
 //! Настройки графа звука. Их хранит и отдаёт приложение, здесь только хорошие умолчания и разумные пределы.
+use serde::{Deserialize, Serialize};
 use sound::Passes;
 use std::time::Duration;
 
 /// Как граф считается, пока человек слушает.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LivePace {
     /// Отсчётов в одном блоке. Меньше — быстрее отзывается ручка, больше — меньше отправок видеокарте.
     pub block_frames: u32,
@@ -31,7 +32,7 @@ pub struct LivePace {
 }
 
 /// Как граф считается для файла: крупными блоками и без часов.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FilePace {
     pub block_frames: u32,
     pub blocks_ahead: u32,
@@ -41,7 +42,7 @@ pub struct FilePace {
 
 /// Чем заменить блок, который не посчитал никто: видеокарта опоздала или отказала, а процессорного эталона у графа нет
 /// или он ещё не догнал.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LatePolicy {
     /// Звук плавно стихает и так же плавно возвращается.
     #[default]
@@ -50,7 +51,7 @@ pub enum LatePolicy {
     Unprocessed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GraphSettings {
     pub live: LivePace,
     pub file: FilePace,

@@ -13,6 +13,7 @@ use super::labels::LabelsFile;
 use super::leads::LeadFile;
 use super::masks::MaskFile;
 use super::motions::MotionFile;
+use super::music::{InstrumentFile, MusicFile, PatternFile, PerformanceFile};
 use super::numbers::Number;
 use super::outside::{OutsideChoicesFile, OutsideKnobFile};
 use super::speed::{SpeedPointFile, SpeedRenderingFile};
@@ -31,7 +32,7 @@ pub const FORMAT_NAME: &str = "fasticreator-project";
 pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 51;
+pub const FORMAT_VERSION: u32 = 52;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcreator";
 // Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
@@ -607,6 +608,11 @@ pub enum ClipContentFile {
     },
     /// Составной клип: номер одной из записей `compounds` проекта.
     Compound { compound: Number },
+    /// Инструмент, который играет ноты или отвечает на удары.
+    Instrument {
+        #[serde(flatten)]
+        performance: Box<PerformanceFile>,
+    },
 }
 
 /// Текстовая presentation часть клипа. Она отделена от geometry и transform `StyleFile`.
@@ -903,6 +909,13 @@ pub struct ProjectFile {
     pub objects: Vec<TrackedObjectFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<TableEntryFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instruments: Vec<InstrumentFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<PatternFile>,
+    /// Темп, размер и лад. `None` — файл старше версии 52.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<MusicFile>,
     /// Таблицы цвета, которые нужны эффектам.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub luts: Vec<LutFile>,
@@ -1132,6 +1145,9 @@ mod tests {
                 speech_fixes: Vec::new(),
                 objects: Vec::new(),
                 tables: Vec::new(),
+                instruments: Vec::new(),
+                patterns: Vec::new(),
+                music: None,
                 luts: Vec::new(),
                 effects: Vec::new(),
             },

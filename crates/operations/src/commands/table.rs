@@ -6,8 +6,8 @@
 use super::{
     ClipOperation as Clip, EffectOperation as Effect, GraphicOperation as Graphic,
     GroupOperation as Group, KeyOperation as Key, LibraryOperation as Library,
-    MaskOperation as Mask, Operation, PhysicsOperation as Physics, RepeatOperation as Repeat,
-    TimelineOperation as Timeline, TitleOperation as Title,
+    MaskOperation as Mask, MusicOperation as Music, Operation, PhysicsOperation as Physics,
+    RepeatOperation as Repeat, TimelineOperation as Timeline, TitleOperation as Title,
 };
 use crate::{
     fault::Fault,
@@ -21,9 +21,9 @@ use document::{
     model::{
         creative::FolderEdit,
         project::{
-            CellEdit, FrameEdit, LookEdit, MaskEdit, MotionEdit, NewRow, OutsideEdit,
-            OutsideListEdit, PathEdit, TableEdit, TakenSpot, TrackEffectChange, TrackState,
-            TrackingEdit,
+            CellEdit, FrameEdit, InstrumentEdit, LookEdit, MaskEdit, MotionEdit, MusicEdit, NewRow,
+            OutsideEdit, OutsideListEdit, PathEdit, PatternEdit, PerformanceEdit, TableEdit,
+            TakenSpot, TrackEffectChange, TrackState, TrackingEdit,
         },
         shape::ShapeEdit,
         text::TextEdit,
@@ -402,6 +402,25 @@ both_ways! {
         SetFormatZone { format, zone } = (Command::Frames(FrameEdit::SetZone { format, zone }));
         FitFormat { format, clips, fit } = (Command::Frames(FrameEdit::Fit { format, clips, fit }));
         ForgetFormat { format, clips, parts } = (Command::Frames(FrameEdit::Forget { format, clips, parts }));
+    }
+    Music {
+        Place { new: place } = (Command::PlaceInstrument(place));
+        Rename { instrument, name } = (Command::EditInstrument { instrument, edit: InstrumentEdit::Rename(name) });
+        SetValues { instrument, values }
+            = (Command::EditInstrument { instrument, edit: InstrumentEdit::SetKnobs(values) });
+        SetSound { instrument, sound }
+            = (Command::EditInstrument { instrument, edit: InstrumentEdit::BecomeKind(sound) });
+        PlayHits { clip, hits } = (Command::EditPerformance { clip, edit: PerformanceEdit::PlayHits(hits) });
+        PlayNotes { clip } = (Command::EditPerformance { clip, edit: PerformanceEdit::PlayNotes });
+        SetRepeats { clip, repeats }
+            = (Command::EditPerformance { clip, edit: PerformanceEdit::SetRepeats(repeats) });
+        RenamePattern { pattern, name } = (Command::EditPattern { pattern, edit: PatternEdit::Rename(name) });
+        SetPatternLength { pattern, length }
+            = (Command::EditPattern { pattern, edit: PatternEdit::SetLength(length) });
+        EditNotes { pattern, notes } = (Command::EditPattern { pattern, edit: PatternEdit::Notes(notes) });
+        SetTempo { tempo } = (Command::EditMusic(MusicEdit::Tempo(tempo)));
+        SetMeter { meter } = (Command::EditMusic(MusicEdit::Meter(meter)));
+        SetKey { key } = (Command::EditMusic(MusicEdit::Key(key)));
     }
     Group {
         Group { commands } = (Command::Group(commands));

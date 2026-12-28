@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::model::band::{Band, CopiedMusic};
 use crate::model::creative::{EffectKind, Transition};
 use crate::model::ids::{ClipId, LinkGroupId, TrackId};
 use crate::model::settings::ProjectSettings;
@@ -26,6 +27,8 @@ pub struct ClipClipboard {
     clips: Vec<CopiedClip>,
     /// Переходы, все клипы которых попали в копию.
     transitions: Vec<Transition>,
+    /// Инструменты и ноты скопированных клипов: оригинал могли уже убрать.
+    band: Band,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +76,7 @@ impl ClipClipboard {
             anchor: parts.anchor,
             clips: clips.collect::<Result<_, RestoreError>>()?,
             transitions: transitions.collect(),
+            band: parts.band,
         })
     }
 
@@ -90,6 +94,10 @@ impl ClipClipboard {
 
     pub(crate) fn transitions(&self) -> &[Transition] {
         &self.transitions
+    }
+
+    pub(crate) const fn band(&self) -> &Band {
+        &self.band
     }
 
     /// Эффекты и переходы всех клипов куска.
@@ -132,10 +140,13 @@ impl Project {
             .filter(|item| item.joint().clips().all(|clip| clips.contains(&clip)))
             .cloned()
             .collect();
+        let played = copied.iter().filter_map(|one| one.clip.performance());
+        let band = self.band.only(played);
         Ok(ClipClipboard {
             anchor,
             clips: copied,
             transitions,
+            band,
         })
     }
 
@@ -299,6 +310,7 @@ impl Project {
         self.open_main_track_for(fragment, at, links)?;
 
         let mut group_remap = BTreeMap::<LinkGroupId, LinkGroupId>::new();
+        let mut music = CopiedMusic::default();
         let mut pasted = Vec::with_capacity(fragment.clips.len());
         for copied in &fragment.clips {
             let offset = copied
@@ -315,6 +327,7 @@ impl Project {
 
             let mut duplicated = copied.clip.clone();
             duplicated.become_another(&mut self.ids);
+            self.give_own_music([&mut duplicated], &fragment.band, &mut music);
             duplicated.timeline = TimeRange::new(start, end).expect(
                 "проверенные неотрицательные границы clipboard обязаны образовать диапазон",
             );

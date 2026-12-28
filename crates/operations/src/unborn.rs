@@ -221,7 +221,10 @@ fn number_in(object: &ObjectId) -> Option<u64> {
         | ObjectId::Compound(number)
         | ObjectId::Table(number)
         | ObjectId::TrackedObject(number)
-        | ObjectId::LinkGroup(number) => Some(*number),
+        | ObjectId::LinkGroup(number)
+        | ObjectId::Instrument(number)
+        | ObjectId::Pattern(number)
+        | ObjectId::Note(number) => Some(*number),
         _ => None,
     }
 }

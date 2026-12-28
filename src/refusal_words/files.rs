@@ -26,6 +26,7 @@ pub(crate) fn load_error_text(
         }
         // Значение из файла недопустимо: называем причину модели.
         LoadError::Value(error) => model_value_text(*error).to_string(),
+        LoadError::BrokenMusic => "the file contains broken notes or tempo".to_string(),
         LoadError::BrokenTable => "the file contains a broken table".to_string(),
         LoadError::BrokenSpeechFix => "the file contains a broken speech correction".to_string(),
         LoadError::UnknownColorProfile { key } => {

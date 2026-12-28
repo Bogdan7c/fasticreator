@@ -532,6 +532,7 @@ impl FrameRenderer {
             let offset = first_shown.saturating_sub(clip.range.start);
             let backward = backward != segment.pace.is_backward();
             match &segment.material {
+                Material::Silence => {}
                 Material::Montage(inner) => {
                     let now = segment.source_time(at.saturating_sub(clip.range.start));
                     let entry = segment.source_time(offset);
@@ -1188,6 +1189,7 @@ impl FrameRenderer {
             VisualContent::Media(segment) => {
                 let file = match &segment.material {
                     Material::File(file) => file,
+                    Material::Silence => return Ok(None),
                     Material::Montage(montage) => {
                         return Ok(Some(ClipPicture::Montage(segment, montage)));
                     }

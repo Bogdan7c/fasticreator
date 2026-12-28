@@ -397,6 +397,7 @@ fn fills(project: &Project, clip: &Clip, seen: LaidArea, frame: LaidArea) -> boo
         ClipContent::Text { .. }
         | ClipContent::Adjustment
         | ClipContent::Group { .. }
+        | ClipContent::Instrument(_)
         | ClipContent::Force => false,
     };
     let axes = [Axis::Across, Axis::Down].map(|axis| (axis.of(seen), axis.of(frame)));

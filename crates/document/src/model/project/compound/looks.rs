@@ -61,6 +61,10 @@ impl Look {
         self.clips.values()
     }
 
+    pub(super) fn clips_mut(&mut self) -> impl Iterator<Item = &mut Clip> {
+        self.clips.values_mut()
+    }
+
     pub(in crate::model::project) fn clip(&self, id: ClipId) -> Option<&Clip> {
         self.clips.get(&id)
     }

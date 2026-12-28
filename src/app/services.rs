@@ -20,6 +20,7 @@ use crate::{
         cutout_making::{CutoutMaking, GpuCutoutMaking},
         face_finding::{FaceFinding, GpuFaceFinding},
         frame_costs::FrameCosts,
+        made_sounds::MadeSounds,
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
         object_tracking::{GpuObjectTracking, ObjectTracking},
@@ -28,6 +29,7 @@ use crate::{
         recorder::{SystemMicrophone, VoiceInput},
         shelves::{FootageLooks, Shelves, steady_shelf},
         solids::SolidsWorks,
+        sound_graphs::{SoundChoices, SoundGraphs},
         speech::{GpuSpeech, SpeechListening},
         steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
@@ -58,6 +60,7 @@ pub(super) struct EngineServices {
     pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
+    pub(super) made_sounds: MadeSounds,
     /// Физика. `None` — считать не на чем.
     pub(super) solids: Option<SolidsWorks>,
     pub(super) cache_care: CacheCare,
@@ -115,12 +118,13 @@ pub(super) struct EngineServices {
 impl EngineServices {
     /// Настоящий движок на видеокарте окна. `cache_limit` — сколько байт можно занять всему кешу:
     /// общий предел держит [`CacheCare`], а каждая полка не растёт дальше него сама. `looks` — как человек
-    /// просил улучшать кадры.
+    /// просил улучшать кадры, `sound` — как считать графы звука.
     pub(super) fn on_gpu(
         gpu: GpuSession,
         config: &AppConfig,
         cache_limit: u64,
         looks: FootageLooks,
+        sound: SoundChoices,
     ) -> Result<Self> {
         let settings = ProviderSettings {
             still_duration: Time::try_from_secs_f64(config.media.still_duration.as_secs_f64())
@@ -199,6 +203,8 @@ impl EngineServices {
         let samples = SampleDesk::on_gpu(&gpu);
         let solids = SolidsWorks::new(gpu.gpu.clone(), gpu.wake.clone())
             .context("Не удалось запустить физику")?;
+        let sounds = SoundGraphs::of_window(gpu.gpu.clone(), gpu.wake.clone(), sound);
+        let made_sounds = MadeSounds::new(gpu.wake.clone());
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -212,7 +218,11 @@ impl EngineServices {
             cutouts: Box::new(cutouts),
             objects: Box::new(objects),
             steady: Box::new(steady),
-            shelves: Shelves::of_system(looks),
+            shelves: Shelves {
+                sounds,
+                ..Shelves::of_system(looks)
+            },
+            made_sounds,
             solids: Some(solids),
             cache_maker,
             cache_care,
@@ -305,6 +315,7 @@ impl EngineServices {
             objects: Box::new(objects.clone()),
             steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
+            made_sounds: MadeSounds::new(std::sync::Arc::new(|| {})),
             solids: None,
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,

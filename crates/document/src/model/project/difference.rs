@@ -4,6 +4,7 @@
 //! остальные тысячи.
 mod clips;
 mod leans;
+mod music;
 
 use super::{
     Clip, Compound, Look, Project, SequenceId, Track, compound::MontageView, frames::FrameFormat,
@@ -16,10 +17,12 @@ use crate::model::{
     dispute::{Claims, Written},
     ids::{ClipId, MarkerId, TrackId, TransitionId},
     inherit::is_reordered,
+    instrument::Instrument,
     labour,
     marker::Marker,
     mask::Mask,
     media::MediaSource,
+    pattern::{Note, Pattern},
     shape::Shape,
     simulation::Simulation,
     table::Table,
@@ -291,6 +294,9 @@ pub fn compared_fields() -> Vec<(&'static str, &'static [&'static str])> {
         ("format", FrameFormat::FIELDS),
         ("table", Table::FIELDS),
         ("tracked_object", TrackedObject::FIELDS),
+        ("instrument", Instrument::FIELDS),
+        ("pattern", Pattern::FIELDS),
+        ("note", Note::FIELDS),
     ]
 }
 
@@ -377,7 +383,8 @@ impl Project {
         let formats = self.formats.own_changes_since(&before.formats);
         let fixes = self.speech_fixes != before.speech_fixes;
         let fixes = fixes.then_some(Property::Field("speech_fixes"));
-        settings.chain(formats).chain(fixes).collect()
+        let music = self.music.changed_since(&before.music);
+        settings.chain(formats).chain(fixes).chain(music).collect()
     }
 
     /// Форматы, файлы, предметы, таблицы и составные клипы: они ни в одном монтаже не стоят.
@@ -416,6 +423,9 @@ impl Project {
                 both.map(|one| by_number(Place::MAIN, one.tables.iter(), Table::id)),
                 DocumentObject::Table,
             );
+        }
+        if !self.band.is_same(&before.band) {
+            found.band(both.map(Self::band));
         }
         if !self.compounds.has_same_list(&before.compounds) {
             found.compare(

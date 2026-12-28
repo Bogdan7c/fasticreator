@@ -73,6 +73,9 @@ document_id!(
 document_id!(CompoundId, "составной клип: монтаж внутри монтажа");
 document_id!(ObjectId, "предмет, отслеженный в файле");
 document_id!(TableId, "таблица проекта");
+document_id!(InstrumentId, "инструмент проекта");
+document_id!(PatternId, "паттерн с нотами");
+document_id!(NoteId, "нота паттерна");
 
 // Вид объекта документа: нужен там, где идентификатор пришёл извне документа.
 // Файл проекта называет вид явно, потому что один счётчик выдаёт номера всем видам сразу.
@@ -99,6 +102,9 @@ pub enum IdKind {
     Compound,
     TrackedObject,
     Table,
+    Instrument,
+    Pattern,
+    Note,
 }
 
 // Первое выданное значение: ноль оставляем свободным, чтобы он не был настоящим идентификатором.
@@ -365,6 +371,18 @@ impl IdAllocator {
         TableId::from_value(self.take("table"))
     }
 
+    pub(crate) fn instrument(&mut self) -> InstrumentId {
+        InstrumentId::from_value(self.take("instrument"))
+    }
+
+    pub(crate) fn pattern(&mut self) -> PatternId {
+        PatternId::from_value(self.take("pattern"))
+    }
+
+    pub(crate) fn note(&mut self) -> NoteId {
+        NoteId::from_value(self.take("note"))
+    }
+
     pub(crate) fn object(&mut self) -> ObjectId {
         ObjectId::from_value(self.take("object"))
     }
@@ -403,6 +421,19 @@ impl IdAllocator {
     }
 
     /// Номер копии эффекта `source`. В другом виде графики копия того же эффекта получит его же.
+    /// Свой инструмент копии: у каждого вида графики он под одним номером.
+    pub(crate) fn instrument_like(&mut self, source: InstrumentId) -> InstrumentId {
+        InstrumentId::from_value(self.take_like("instrument", source.value()))
+    }
+
+    pub(crate) fn pattern_like(&mut self, source: PatternId) -> PatternId {
+        PatternId::from_value(self.take_like("pattern", source.value()))
+    }
+
+    pub(crate) fn note_like(&mut self, source: NoteId) -> NoteId {
+        NoteId::from_value(self.take_like("note", source.value()))
+    }
+
     pub(crate) fn effect_like(&mut self, source: EffectId) -> EffectId {
         EffectId::from_value(self.take_like("effect", source.value()))
     }

@@ -241,6 +241,9 @@ pub fn project_with_asset_path(
     let parts = ProjectRestore {
         formats: Default::default(),
         tables: Vec::new(),
+        instruments: Vec::new(),
+        patterns: Vec::new(),
+        music: Default::default(),
         next_number: None,
         // Настройки проекта по умолчанию.
         settings: ProjectSettings::default(),

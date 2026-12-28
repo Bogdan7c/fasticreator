@@ -29,7 +29,7 @@ SUMMARY_END = "<!-- summary:end -->"
 
 # Области идут в порядке сводки; у каждой свой файл, и id строки начинается с имени области.
 AREAS = (
-    "project media timeline clip title graphic effect color motion physics particles tracking sound "
+    "project media timeline clip title graphic effect color motion physics particles tracking sound music "
     "speech template table playback preview export settings jobs diagnostics window"
 ).split()
 
@@ -62,6 +62,10 @@ NESTED_ENUMS = {
     "PhysicsEdit": "crates/document/src/editor/physics_edit.rs",
     "MaskEdit": "crates/document/src/model/project/masks.rs",
     "TextEdit": "crates/document/src/model/text/edit.rs",
+    "InstrumentEdit": "crates/document/src/model/project/playing/edits.rs",
+    "PatternEdit": "crates/document/src/model/project/playing/edits.rs",
+    "PerformanceEdit": "crates/document/src/model/project/playing/edits.rs",
+    "MusicEdit": "crates/document/src/model/project/playing/edits.rs",
 }
 
 

@@ -84,6 +84,8 @@ pub(super) fn show(
     let edits: Vec<_> = edits.chain(added).collect();
     actions.extend(edits.into_iter().map(|edit| {
         let edit = CompoundEdit::Look { compound, edit };
-        PreviewAction::Editor(EditorAction::Command(EditorCommand::Compound(edit)))
+        PreviewAction::Editor(Box::new(EditorAction::Command(EditorCommand::Compound(
+            edit,
+        ))))
     }));
 }

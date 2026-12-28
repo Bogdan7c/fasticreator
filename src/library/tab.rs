@@ -138,3 +138,20 @@ impl EffectShelf {
         }
     }
 }
+
+/// Что показывает вкладка звука: принесённые файлы, инструменты, которые звучат сами, или обработки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AudioShelf {
+    #[default]
+    Files,
+    Instruments,
+    Effects,
+}
+
+impl AudioShelf {
+    pub const CHOICES: [(Self, &'static str); 3] = [
+        (Self::Files, "Files"),
+        (Self::Instruments, "Instruments"),
+        (Self::Effects, "Sound effects"),
+    ];
+}

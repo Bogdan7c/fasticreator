@@ -26,5 +26,35 @@
     "commands": [ { "op": "clip.trim", "input": { "clip": "clip:8", "edge": "start", "at": "1s" } } ] },
   { "about": "Форма маски меняется во времени",
     "commands": [ { "op": "mask.reshape", "input": { "clip": "clip:1", "mask": "mask:1", "key": "1s", "contour": [
-      { "at": { "x": -90, "y": -90 } }, { "at": { "x": 90, "y": -90 } }, { "at": { "x": 0, "y": 120 } } ] } } ] }
+      { "at": { "x": -90, "y": -90 } }, { "at": { "x": 90, "y": -90 } }, { "at": { "x": 0, "y": 120 } } ] } } ] },
+  { "about": "Ноту убрали, соседнюю подвинули, растянули и увели к левому уху",
+    "commands": [ { "op": "pattern.edit_notes", "input": { "pattern": "pattern:1", "notes": [
+      { "remove": "note:2" },
+      { "change": { "note": "note:3", "change": { "from": "1q", "to": "5/2q", "strength": 0.9,
+        "expression": { "pan": -80 } } } } ] } } ] },
+  { "about": "Свойство ноты вернули к обычному",
+    "commands": [ { "op": "pattern.edit_notes", "input": { "pattern": "pattern:1", "notes": [
+      { "change": { "note": "note:3", "change": { "without": ["pan"] } } } ] } } ] },
+  { "about": "Ручка инструмента поехала по ключам",
+    "commands": [ { "op": "key.set", "input": { "clip": "clip:25", "knob": "instrument.level", "at": "1s", "value": 20 } },
+      { "op": "key.set", "input": { "clip": "clip:25", "knob": "instrument.level", "at": "2s", "value": 90 } } ] },
+  { "about": "Ручку инструмента и ручку его обработки ведут другие ручки",
+    "commands": [ { "op": "knob.lead", "input": { "clip": "clip:25", "knob": "instrument.brightness",
+        "lead": { "from": { "formula": { "text": "50 + time * 10" } } } } },
+      { "op": "knob.lead", "input": { "clip": "clip:25", "knob": { "effect": "effect:7", "knob": "mix" },
+        "lead": { "from": { "formula": { "text": "20 + time * 10" } } } } } ] },
+  { "about": "Клип с нотами разрезали, правый кусок ускорили и развернули",
+    "commands": [ { "op": "clip.split", "input": { "clips": ["clip:25"], "at": "1s" } },
+      { "op": "clip.set_speeds", "input": { "paces": [ { "clip": "clip:25", "speed": { "speed": "2" } } ] } } ] },
+  { "about": "Копия инструмента получает свои ноты и свои ручки",
+    "commands": [ { "op": "clip.paste", "input": { "fragment": { "copy_of": ["clip:25"] }, "at": "20s" } } ] },
+  { "about": "Второй клип играет тот же паттерн тем же инструментом",
+    "commands": [ { "op": "clip.insert", "input": { "new": { "content": { "instrument": {
+      "instrument": "instrument:1", "plays": { "notes": { "pattern": "pattern:1", "repeats": "round" } } } },
+      "timeline": { "start": "10s", "end": "14s" } }, "place": { "new_track": "bottom" } } } ] },
+  { "about": "В паттерне появилась партия второго инструмента",
+    "commands": [ { "op": "pattern.edit_notes", "input": { "pattern": "pattern:1", "notes": [
+      { "add": { "instrument": "instrument:2", "note": { "from": "0q", "to": "4q", "pitch": 36 } } } ] } } ] },
+  { "about": "Чужой инструмент сменили на свой: его запись новому не нужна",
+    "commands": [ { "op": "instrument.set_sound", "input": { "instrument": "instrument:2", "sound": { "name": "pad" } } } ] }
 ]

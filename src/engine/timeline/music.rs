@@ -1,0 +1,470 @@
+//! Инструменты монтажа: клипы, звук которых создаёт граф.
+//!
+//! Подряд стоящие клипы одного инструмента играет один граф. Поэтому нота, которую держат через границу клипов, тянется без
+//! второго удара, а хвост одного клипа звучит под следующим. Порознь играют клипы с разными обработками и те, у края
+//! которых звук затухает или переходит в другой: спад гасит всё, вместе с хвостом.
+use super::{
+    AudioClip, ClipLook, ClipVoice, Material, Materials, MontagePlan, PlaybackTrack, Transitions,
+    fade_length, knocks,
+    sound_path::{Piece, Player, StageKind, Studio, shape_of, sound_path, sound_time},
+    to_media_range, to_media_time, tracks_from_below,
+};
+use crate::{
+    engine::{
+        plan::{
+            track::PlaybackClip,
+            tune::{Tune, TunedHits, TunedPattern},
+        },
+        sound_graphs::key_at,
+    },
+    model::{
+        creative::EffectStack,
+        ids::{ClipId, NoteId, PatternId},
+        instrument::Instrument,
+        performance::Performance,
+        project::ClipMotion,
+        sound_nodes::{self, Wakes},
+        time::{TICKS_PER_SECOND, Time, TimeRange},
+    },
+};
+use media_engine::{
+    time::{MediaRange, MediaTime},
+    timeline::{
+        FrameFill, MediaSegment, Moment, Pace, Pitch, PlaybackSpeed, Retouch, StyleSource,
+        VisualStyle,
+    },
+};
+use property::Id;
+use sound::{Course, Node, Note, Point, Score, Strike};
+use std::{collections::HashMap, sync::Arc};
+
+/// Клип с инструментом, который здесь умеют играть.
+struct Performer<'a> {
+    clip: &'a PlaybackClip,
+    performance: &'a Performance,
+    tune: &'a Tune,
+    node: &'static Node,
+    shape: Vec<StageKind>,
+    /// Половины склеек с переходом по краям клипа.
+    halves: (MediaTime, MediaTime),
+}
+
+/// Клипы, которые играет один граф, по порядку.
+struct Company<'a>(Vec<Performer<'a>>);
+
+/// Звук всех инструментов монтажа.
+pub(super) fn instruments(
+    montage: &MontagePlan,
+    materials: &Materials<'_>,
+    transitions: &Transitions<'_>,
+) -> Vec<AudioClip> {
+    let tracks = tracks_from_below(montage);
+    let companies = tracks.flat_map(|(height, track)| {
+        let companies = companies_of(track, materials, transitions).into_iter();
+        companies.map(move |company| (height, company))
+    });
+    companies
+        .filter_map(|(height, company)| company.sound(height, montage, materials))
+        .collect()
+}
+
+/// Звук одного клипа на его месте монтажа: без обработок, громкости и соседей. Так его слушают уши и рисует таймлайн.
+/// `None` — играть нечего. Удары приходят с монтажом, поэтому ответ на них здесь не слышен.
+pub(super) fn alone(clip: &PlaybackClip, studio: Studio<'_>) -> Option<AudioClip> {
+    let company = Company(vec![Performer::of(clip, &Transitions { all: &[] })?]);
+    let performer = company.0.first()?;
+    let player = company.player(performer.node, &MontagePlan::default(), false)?;
+    let untouched = EffectStack::default();
+    let piece = Piece {
+        within: clip.timeline(),
+        effects: &untouched,
+    };
+    let path = sound_path(Some(player), &[piece], &[clip], studio)?;
+    let range = to_media_range(clip.timeline());
+    Some(AudioClip {
+        id: clip.id().value(),
+        height: 0,
+        range,
+        tail: MediaTime::ZERO,
+        segment: silence_from(range.start),
+        cleaning: None,
+        style: Arc::new(AsMade),
+        effects: path.effects,
+        fade_in: MediaTime::ZERO,
+        fade_out: MediaTime::ZERO,
+    })
+}
+
+/// Звук такой, каким его создал инструмент.
+#[derive(Debug)]
+struct AsMade;
+
+impl StyleSource for AsMade {
+    fn visual_at(&self, _: Moment<'_>) -> VisualStyle {
+        VisualStyle::default()
+    }
+
+    fn gain_at(&self, _: MediaTime) -> f32 {
+        1.0
+    }
+}
+
+/// Клипы, чьи удары слышат инструменты этого монтажа.
+pub(super) fn listened(montage: &MontagePlan) -> impl Iterator<Item = ClipId> + '_ {
+    let clips = montage.clips().filter(|clip| clip.enabled());
+    clips
+        .flat_map(|clip| match clip.tune() {
+            Some(Tune::Hits(hits)) => hits.of(),
+            _ => &[],
+        })
+        .copied()
+}
+
+fn companies_of<'a>(
+    track: &'a PlaybackTrack,
+    materials: &Materials<'_>,
+    transitions: &Transitions<'_>,
+) -> Vec<Company<'a>> {
+    let longest_tail = materials.studio().longest_tail();
+    let mut companies: Vec<Company<'a>> = Vec::new();
+    let clips = track.clips().iter();
+    // У стоп-кадра звука нет: время в нём стоит.
+    let clips = clips.filter(|clip| clip.enabled() && clip.motion() != ClipMotion::Hold);
+    for performer in clips.filter_map(|clip| Performer::of(clip, transitions)) {
+        let mut known = companies.iter_mut().rev();
+        match known.find(|company| company.welcomes(&performer, longest_tail)) {
+            Some(company) => company.0.push(performer),
+            None => companies.push(Company(vec![performer])),
+        }
+    }
+    companies
+}
+
+impl<'a> Performer<'a> {
+    /// `None` — клип не инструмент или играть за него здесь некому.
+    fn of(clip: &'a PlaybackClip, transitions: &Transitions<'_>) -> Option<Self> {
+        let performance = clip.performance()?;
+        let instrument: &Instrument = performance.found()?;
+        Some(Self {
+            clip,
+            performance,
+            tune: clip.tune()?,
+            node: instrument.node()?,
+            shape: shape_of(clip.effects()),
+            halves: transitions.halves(clip.id()),
+        })
+    }
+
+    fn within(&self) -> TimeRange {
+        self.clip.timeline()
+    }
+
+    /// Когда клип слышно вместе с половинами переходов.
+    fn heard(&self) -> MediaRange {
+        let within = to_media_range(self.within());
+        let (before, after) = self.halves;
+        MediaRange::new(
+            within.start.saturating_sub(before),
+            within.end.saturating_add(after),
+        )
+    }
+
+    /// Нарастает ли звук в начале клипа: прежнему хвосту под ним не звучать.
+    fn rises(&self) -> bool {
+        self.halves.0 > MediaTime::ZERO || self.clip.fades().fade_in() > Time::ZERO
+    }
+
+    /// Гаснет ли звук к концу клипа вместе с хвостом.
+    fn falls(&self) -> bool {
+        self.halves.1 > MediaTime::ZERO || self.clip.fades().fade_out() > Time::ZERO
+    }
+}
+
+impl Company<'_> {
+    /// Сыграет ли тот же граф и этот клип. Дальше самого долгого хвоста вспоминать нечего.
+    fn welcomes(&self, next: &Performer<'_>, longest_tail: MediaTime) -> bool {
+        let Some(last) = self.0.last() else {
+            return false;
+        };
+        let gap = next.within().start().ticks() - last.within().end().ticks();
+        last.performance.instrument() == next.performance.instrument()
+            && last.shape == next.shape
+            && !last.falls()
+            && !next.rises()
+            && (0..=longest_tail.ticks()).contains(&gap)
+    }
+
+    /// `None` — играть нечего.
+    fn sound(
+        &self,
+        height: usize,
+        montage: &MontagePlan,
+        materials: &Materials<'_>,
+    ) -> Option<AudioClip> {
+        let (first, last) = (self.0.first()?, self.0.last()?);
+        let pieces: Vec<Piece<'_>> = self
+            .0
+            .iter()
+            .map(|own| Piece {
+                within: own.within(),
+                effects: own.clip.effects(),
+            })
+            .collect();
+        let clips: Vec<&PlaybackClip> = self.0.iter().map(|own| own.clip).collect();
+        let player = self.player(first.node, montage, materials.hurries)?;
+        let path = sound_path(Some(player), &pieces, &clips, materials.studio())?;
+        let (start, end) = (first.heard().start, last.heard().end);
+        let tail = if last.falls() {
+            MediaTime::ZERO
+        } else {
+            path.tail
+        };
+        let voices = self.0.iter().map(|own| {
+            let voice = ClipVoice {
+                look: ClipLook(own.clip.clone()),
+                levelling: materials.automation.levelling(own.clip.id()),
+            };
+            (to_media_time(own.within().start()), voice)
+        });
+        Some(AudioClip {
+            id: first.clip.id().value(),
+            height,
+            range: MediaRange::new(start, end.saturating_add(tail)),
+            tail,
+            segment: silence_from(start),
+            cleaning: None,
+            style: Arc::new(CompanyVoice(voices.collect())),
+            effects: path.effects,
+            fade_in: fade_length(first.halves.0, first.clip.fades().fade_in()),
+            fade_out: fade_length(last.halves.1, last.clip.fades().fade_out()),
+        })
+    }
+
+    /// Инструмент со всем, что ему играть.
+    fn player(
+        &self,
+        node: &'static Node,
+        montage: &MontagePlan,
+        hurries: bool,
+    ) -> Option<Player<'_>> {
+        let performances = self.0.iter().map(|own| own.performance).collect();
+        if sound_nodes::wakes(node) == Wakes::Itself {
+            let gate = gate()?;
+            let within = self.0.iter().map(Performer::heard);
+            let score = Score::default().with_curve(key_at(1), gate.1, open_within(within));
+            return Some(Player {
+                nodes: vec![node, gate.0],
+                score,
+                performances,
+            });
+        }
+        let mut played = Played::on(node);
+        for own in &self.0 {
+            match own.tune {
+                Tune::Notes(pattern) => played.play(own.clip.id(), pattern),
+                Tune::Hits(hits) => played.answer(own.clip, hits, montage, hurries),
+            }
+        }
+        Some(Player {
+            nodes: vec![node],
+            score: played.score()?,
+            performances,
+        })
+    }
+}
+
+/// Звук, который читать неоткуда. Место в нём совпадает с местом на монтаже: клип, которому добавили соседа слева, звучит
+/// дальше без перехода.
+fn silence_from(start: MediaTime) -> MediaSegment {
+    MediaSegment {
+        material: Material::Silence,
+        profile: None,
+        retouch: Box::new(Retouch::default()),
+        source_start: start,
+        pace: Pace::Steady(PlaybackSpeed {
+            numerator: 1,
+            denominator: 1,
+        }),
+        pitch: Pitch::Keep,
+        frames: FrameFill::Repeat,
+        parts: None,
+    }
+}
+
+/// Громкость клипов, которые играют вместе: у каждого своя, а за концом последнего — его.
+#[derive(Debug)]
+struct CompanyVoice(Vec<(MediaTime, ClipVoice)>);
+
+impl StyleSource for CompanyVoice {
+    fn visual_at(&self, _: Moment<'_>) -> VisualStyle {
+        VisualStyle::default()
+    }
+
+    fn gain_at(&self, at: MediaTime) -> f32 {
+        let started = self.0.partition_point(|(start, _)| *start <= at);
+        let voice = self.0.get(started.saturating_sub(1));
+        voice.map_or(0.0, |(_, voice)| voice.gain_at(at))
+    }
+}
+
+/// Узел-задвижка и его ручка. Ветер звучит сам и без неё дул бы и за краями клипа; стоит она до обработок, поэтому
+/// эхо ветра доигрывает.
+fn gate() -> Option<(&'static Node, Id)> {
+    let node = sound::built_in_node(Id::new("gain")?)?;
+    Some((node, node.knobs().first()?.id()))
+}
+
+/// Столько задвижка открывается и закрывается. Уху хватает, чтобы не слышать щелчка.
+const GATE: i64 = TICKS_PER_SECOND / 250;
+
+/// Кривая задвижки: открыта внутри клипов. Клипы, стоящие вплотную, её не закрывают.
+fn open_within(clips: impl Iterator<Item = MediaRange>) -> Vec<Point> {
+    let mut stretches: Vec<(i64, i64)> = Vec::new();
+    for clip in clips {
+        let (start, end) = (clip.start.ticks(), clip.end.ticks());
+        match stretches.last_mut() {
+            Some(last) if last.1 == start => last.1 = end,
+            _ => stretches.push((start, end)),
+        }
+    }
+    let point = |at, value, course| Point {
+        at: sound_time(Time::from_ticks(at)),
+        value,
+        course,
+    };
+    let points = stretches.into_iter().flat_map(|(start, end)| {
+        let edge = GATE.min((end - start) / 2);
+        [
+            point(start, 0.0, Course::Line),
+            point(start + edge, 100.0, Course::Step),
+            point(end - edge, 100.0, Course::Line),
+            point(end, 0.0, Course::Step),
+        ]
+    });
+    points.collect()
+}
+
+/// Что инструмент сыграет в клипах, стоящих друг за другом.
+struct Played {
+    node: &'static Node,
+    notes: Vec<Note>,
+    strikes: Vec<Strike>,
+    /// Ноты, которые в своём клипе не отпустили: круг, номер в списке.
+    held: HashMap<(NoteId, i64), usize>,
+    /// Первый клип каждого места, где лежит паттерн. Половины разрезанного клипа зовут ноты одинаково, поэтому разрез не
+    /// меняет и того, что в звуке случайно.
+    named_by: HashMap<(PatternId, Time), ClipId>,
+}
+
+impl Played {
+    fn on(node: &'static Node) -> Self {
+        Self {
+            node,
+            notes: Vec::new(),
+            strikes: Vec::new(),
+            held: HashMap::new(),
+            named_by: HashMap::new(),
+        }
+    }
+
+    fn play(&mut self, clip: ClipId, tuned: &TunedPattern) {
+        let place = (tuned.pattern, tuned.begins);
+        let clip = *self.named_by.entry(place).or_insert(clip);
+        // Ноты прошлого клипа ждут только следующего: дальше они уже другие.
+        let held = std::mem::take(&mut self.held);
+        for tuned in &tuned.notes {
+            let own = &tuned.played;
+            let name = (own.note, own.round);
+            let (at, let_go) = (own.timeline.start(), own.timeline.end());
+            let (at, let_go) = (sound_time(at), sound_time(let_go));
+            let mut place = self.notes.len();
+            let continued = held.get(&name).copied();
+            let continued = continued.filter(|place| self.notes[*place].let_go == at);
+            if let (true, Some(before)) = (own.is_held_over, continued) {
+                self.notes[before].let_go = let_go;
+                place = before;
+            } else if own.is_held_over && !sound_nodes::holds_notes(self.node) {
+                // Удар был раньше клипа, и второй раз по колоколу не бьют.
+                continue;
+            } else {
+                let id = sound::NoteId {
+                    note: own.note.value(),
+                    place: place_of(clip, own.round),
+                };
+                let mut note = Note::new(id, at, let_go, sound::Pitch(tuned.pitch))
+                    .with_strength(tuned.strength);
+                note.expression = tuned
+                    .expression
+                    .iter()
+                    .map(|(id, value)| (*id, value.clone()))
+                    .collect();
+                self.notes.push(note);
+            }
+            if own.goes_on {
+                self.held.insert(name, place);
+            }
+        }
+    }
+
+    /// Отвечает на удары, которые случились, пока клип идёт.
+    fn answer(
+        &mut self,
+        clip: &PlaybackClip,
+        hits: &TunedHits,
+        montage: &MontagePlan,
+        hurries: bool,
+    ) {
+        // Своей высоты удара у инструмента может и не быть, а человек вправе назвать другую.
+        let pitch = hits.pitch();
+        let pitch = if self.node.hits().is_none() {
+            Some(pitch.unwrap_or(hits.tonic()))
+        } else {
+            pitch
+        };
+        for struck in knocks::struck(montage, hits.of()) {
+            let strikes = knocks::audible(struck, hurries);
+            for (number, strike) in strikes.iter().enumerate() {
+                if !clip.timeline().contains(strike.at) {
+                    continue;
+                }
+                let id = knocks::id_of(struck.id().value(), number);
+                let at = sound_time(strike.at);
+                let strength = strike.effect().min(1.0);
+                let Some(pitch) = pitch else {
+                    self.strikes.push(Strike { id, at, strength });
+                    continue;
+                };
+                // Удар приходится на один клип: второго звучания у него нет.
+                let id = sound::NoteId::once(id);
+                let let_go = sound_time(hits.let_go_after(strike.at));
+                let note = Note::new(id, at, let_go, sound::Pitch(pitch));
+                self.notes.push(note.with_strength(strength));
+            }
+        }
+    }
+
+    /// `None` — ни одной ноты и ни одного удара.
+    fn score(self) -> Option<Score> {
+        let mut score = Score::default();
+        let notes = Some(self.notes).filter(|notes| !notes.is_empty());
+        let notes = notes.filter(|_| self.node.notes().is_some());
+        let strikes = Some(self.strikes).filter(|strikes| !strikes.is_empty());
+        if notes.is_none() && strikes.is_none() {
+            return None;
+        }
+        if let Some(notes) = notes {
+            score = score.plus_notes(key_at(0), notes);
+        }
+        if let Some(strikes) = strikes {
+            score = score.with_strikes(key_at(0), strikes);
+        }
+        Some(score)
+    }
+}
+
+/// Место звучания: у каждого клипа и каждого круга своё. Кругов у клипа меньше, чем помещается в отведённые биты: столько
+/// нот он не играет.
+const fn place_of(clip: ClipId, round: i64) -> u64 {
+    const ROUNDS: u32 = 20;
+    clip.value() << ROUNDS | (round as u64 & ((1 << ROUNDS) - 1))
+}

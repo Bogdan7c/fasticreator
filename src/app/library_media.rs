@@ -36,6 +36,7 @@ use crate::media::{FramePicture, RequestId};
 // Импортируем peaks формы волны.
 use crate::media::payload::Waveform;
 // Импортируем адрес содержимого источника: он и есть ключ кэша и запроса.
+use crate::model::ear::SoundKey;
 use crate::model::media::{MediaContentKey, PictureKey};
 // Импортируем размер кадра для bounded thumbnail geometry.
 use crate::model::settings::FrameSize;
@@ -586,19 +587,28 @@ impl EditorApp {
             .chain(self.sound.unheard().iter().copied())
             .filter(|content| is_current(content))
             .map(LibraryMediaRequest::Waveform);
-        // Движение под звук слушают уже на примерке: иначе под мышью оно стояло бы.
-        let knowledge = self.controller.knowledge();
-        let tried = self.preview.as_ref();
-        let tried = tried.map(|preview| preview.unheard_sounds(document, knowledge));
-        let bands = document.unheard_sounds(knowledge).into_iter();
-        let bands = bands.chain(tried.unwrap_or_default());
-        let bands = bands.map(LibraryMediaRequest::Bands);
+        let bands = self.unheard_sounds().into_iter();
+        let bands = bands.filter_map(|sound| match sound {
+            SoundKey::File(file) => Some(LibraryMediaRequest::Bands(file)),
+            // Инструменты слушает [`crate::engine::made_sounds`].
+            SoundKey::Played(_) => None,
+        });
         let mut seen = HashSet::new();
         cards
             .chain(clips)
             .chain(bands)
             .filter(|item| seen.insert(*item))
             .collect()
+    }
+
+    /// Чего ещё не слышали движения под звук. Слушают уже на примерке: иначе под мышью движение стояло бы.
+    pub(super) fn unheard_sounds(&self) -> Vec<SoundKey> {
+        let (document, knowledge) = (self.controller.document(), self.controller.knowledge());
+        let tried = self.preview.as_ref();
+        let tried = tried.map(|preview| preview.unheard_sounds(document, knowledge));
+        let mut unheard = document.unheard_sounds(knowledge);
+        unheard.extend(tried.unwrap_or_default());
+        unheard
     }
 
     fn library_intent(&self, wanted: LibraryMediaRequest) -> Option<MediaIntent> {

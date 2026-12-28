@@ -5,9 +5,10 @@ use crate::model::motion::MotionKind;
 use crate::model::{
     clip_style::StyleEdit,
     creative::{EffectKind, EffectPlacement},
+    ear::SoundKey,
     ids::ClipId,
     knowledge::Knowledge,
-    media::{MediaContentKey, MediaKind},
+    media::MediaKind,
     project::{Place, Project},
     text::TextEdit,
     time::{Time, TimeRange},
@@ -60,7 +61,7 @@ impl LivePreview {
     }
 
     /// Файлы, которые надо прослушать, чтобы примерка пошла под звук.
-    pub fn unheard_sounds(&self, project: &Project, knowledge: &Knowledge) -> Vec<MediaContentKey> {
+    pub fn unheard_sounds(&self, project: &Project, knowledge: &Knowledge) -> Vec<SoundKey> {
         let Self::Motion(parts) = self else {
             return Vec::new();
         };

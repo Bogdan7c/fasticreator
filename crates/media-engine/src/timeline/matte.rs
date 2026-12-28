@@ -60,7 +60,7 @@ impl VisualTrack {
         clips.any(|clip| match &clip.content {
             VisualContent::Missing => true,
             VisualContent::Media(segment) => match &segment.material {
-                Material::File(_) => false,
+                Material::File(_) | Material::Silence => false,
                 // Какая часть содержимого видна, здесь неважно: потерянный файл всё равно найдётся
                 // при показе, а молча пропустить его нельзя.
                 Material::Montage(inner) => {

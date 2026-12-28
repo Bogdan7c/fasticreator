@@ -13,6 +13,10 @@ use std::collections::HashSet;
 impl Project {
     /// Чего открытие файла не досчиталось бы: связей с пропавшими клипами и предметами и связей по кругу.
     pub(super) fn check_ties(&self, changes: &Changes<'_>, found: &mut Breaches) {
+        if let Some(circle) = self.sound_circle() {
+            let clips = circle.into_iter().map(DocumentObject::Clip);
+            found.note(Rule::TieCircle, Place::MAIN, clips);
+        }
         if !could_untie(changes) {
             return;
         }

@@ -17,6 +17,9 @@ impl Clip {
         match (&self.content, &other.content) {
             (ClipContent::Media(own), ClipContent::Media(others)) => own == others,
             (ClipContent::Compound(own), ClipContent::Compound(others)) => own == others,
+            (ClipContent::Instrument(own), ClipContent::Instrument(others)) => {
+                own.instrument() == others.instrument()
+            }
             (own, others) => std::mem::discriminant(own) == std::mem::discriminant(others),
         }
     }
@@ -64,6 +67,11 @@ impl Clip {
                 ClipContent::Simulation(then),
                 ClipContent::Simulation(now),
             ) => ClipContent::Simulation(Box::new(own.inherited(then, now, way))),
+            (
+                ClipContent::Instrument(own),
+                ClipContent::Instrument(then),
+                ClipContent::Instrument(now),
+            ) => ClipContent::Instrument(Box::new(own.inherited(then, now, way))),
             (own, then, now) => pick(own, then, now),
         };
         let presentations = [self, then, now].map(|clip| clip.text_presentation.as_deref());

@@ -172,7 +172,7 @@ operations! {
             clip: ClipRef,
             motion: MotionKind,
         }
-        refuses [MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TIE_CIRCLE, TRACK_LOCKED]
         creates [Motion]
         example { "clip": "clip:6", "motion": { "cycle": {
             "kind": "pulse", "unit": "whole", "strength": 50.0, "period": "1s"
@@ -222,7 +222,7 @@ operations! {
             clip: ClipRef,
             motions: Vec<MotionKind>,
         }
-        refuses [MOTION_REJECTED, TRACK_LOCKED]
+        refuses [MOTION_REJECTED, TIE_CIRCLE, TRACK_LOCKED]
         creates [Motion]
         example { "clip": "clip:5", "motions": [] };
 

@@ -8,6 +8,7 @@
 mod own_home;
 
 use media_engine::{
+    audio::GraphSettings,
     denoise::NoiseLook,
     detail::DetailLook,
     films::FilmStyle,
@@ -175,6 +176,7 @@ fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) ->
         // Чем готовить кадры впрок: в этих роликах готовить нечего, поэтому всё по умолчанию.
         "prepared": FilmStyle::default(), "noise": NoiseLook::default(),
         "detail": DetailLook::default(), "kept_physics": null,
+        "sound": {"graph": GraphSettings::default(), "longest_tail": {"secs": 30, "nanos": 0}},
         "smooth": {"look": SmoothLook::default(), "shutter": 0.5},
         "recipe": {
             "follower": "", "edge": "", "detail": 0, "soft_reach": 0.0, "hair_reach": 0.0,

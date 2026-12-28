@@ -6,7 +6,7 @@ mod levels;
 mod sounds;
 
 pub use levels::Levels;
-pub use sounds::{HeardSounds, SoundSpectrum};
+pub use sounds::{HeardSounds, SoundKey, SoundSpectrum};
 
 use super::{
     ids::TrackId,

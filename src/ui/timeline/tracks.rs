@@ -58,6 +58,27 @@ pub struct Documents<'a> {
     pub before_drag: &'a Project,
 }
 
+/// Прокручивает к дорожке инструмента, чья сетка нот только что раскрылась: она отнимает место снизу, где новый клип и стоит.
+fn show_unseen(
+    content: &Ui,
+    frame: TimelineFrame,
+    state: &mut UiState,
+    document: &Project,
+    rows: TrackRows<'_>,
+) {
+    let Some(clip) = state.timeline.notes.take_unseen() else {
+        return;
+    };
+    let mut tracks = document.tracks().iter();
+    let row = tracks.position(|track| track.clip(clip).is_some());
+    if let Some(span) = row.and_then(|row| rows.span(row)) {
+        let place = Rect::from_x_y_ranges(frame.tracks().x_range(), span);
+        content.scroll_to_rect_animation(place, None, ScrollAnimation::none());
+        // Сдвиг виден со следующего кадра, а рука уже отпустила мышь.
+        content.ctx().request_repaint();
+    }
+}
+
 // Рисуем дорожки: заголовки, клипы и линию плейхеда.
 pub fn show(
     // Место отрисовки: полоса тела целиком.
@@ -124,6 +145,7 @@ pub fn show(
                 // Высота содержимого прокрутки задаётся суммой строк: полоса прокрутки
                 // обязана знать про весь документ, даже если нарисованы только видимые строки.
                 content.set_height(rows.total_height());
+                show_unseen(content, frame, state, document, rows);
                 // Всё, что нужно клипам: геометрия, документ и раскладка строк.
                 let ctx = ClipsContext {
                     // Области кадра.

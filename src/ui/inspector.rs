@@ -22,6 +22,7 @@ mod effect_presets;
 mod enhance;
 /// Сведения о клипе и файле.
 mod info;
+mod instrument;
 mod kept_physics;
 mod keys;
 mod knob_owner;
@@ -228,7 +229,10 @@ fn page(state: &UiState, project: &Project) -> InspectorPage {
         .map(|clip| clip.content());
     match content {
         None => InspectorPage::Empty,
-        Some(ClipContent::Media(_) | ClipContent::Compound(_)) => InspectorPage::Media,
+        // У инструмента та же страница, что у звукового файла: сверху — он сам, ниже громкость, края и эффекты.
+        Some(ClipContent::Media(_) | ClipContent::Compound(_) | ClipContent::Instrument(_)) => {
+            InspectorPage::Media
+        }
         Some(ClipContent::Text { .. }) => InspectorPage::Text,
         Some(ClipContent::Shape(_)) => InspectorPage::Shape,
         Some(ClipContent::Simulation(_)) => InspectorPage::Particles,

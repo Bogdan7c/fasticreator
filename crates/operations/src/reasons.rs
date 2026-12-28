@@ -163,6 +163,18 @@ reasons! {
     TABLE_CELL_NOT_FOUND = "table.cell_not_found", "Такой строки или колонки в таблице нет.";
     TABLE_FULL = "table.full", "Больше ячеек таблица не вмещает.";
 
+    // Инструменты и ноты.
+    INSTRUMENT_NOT_FOUND = "instrument.not_found", "Инструмента с таким номером нет, или в паттерне их несколько, а чья нота, не сказано.";
+    INSTRUMENT_UNKNOWN = "instrument.unknown", "Инструмента с таким именем у программы нет.";
+    PATTERN_NOT_FOUND = "pattern.not_found", "Паттерна с таким номером нет.";
+    PATTERN_LENGTH_WRONG = "pattern.length_wrong", "Круга такой длины не бывает.";
+    NOTE_NOT_FOUND = "note.not_found", "Ноты с таким номером в этом паттерне нет.";
+    NOTE_REJECTED = "note.rejected", "Такую ноту не сыграть: конец не позже начала, она раньше начала паттерна, или высота и сила не те.";
+    CLIP_NOT_INSTRUMENT = "clip.not_instrument", "Клип — не инструмент.";
+    CLIP_PLAYS_HITS = "clip.plays_hits", "Клип отвечает на удары, а правка касается нот.";
+    HITS_REJECTED = "hits.rejected", "Удары этого клипа не слышны: в физике он не участвует, или высота и длина ответа не те.";
+    MUSIC_WRONG = "music.wrong", "Такого темпа, размера или лада не бывает.";
+
     // Переходы и маркеры.
     TRANSITION_NOT_FOUND = "transition.not_found", "Перехода с таким номером нет.";
     TRANSITION_JOINT_WRONG = "transition.joint_wrong", "Здесь нет склейки или края, на котором мог бы стоять переход.";
@@ -186,7 +198,7 @@ reasons! {
     FOLDER_TORN = "effects.folder_torn", "Папка правок разорвана чужой правкой или осталась пустой.";
     TOO_MANY_MARKS = "clip.too_many_marks", "Булавок, зон или сил на клипе больше, чем бывает.";
     TIE_LOST = "clip.tie_lost", "Клип держится за другой, которого рядом нет.";
-    TIE_CIRCLE = "clip.tie_circle", "Клипы держатся друг за друга по кругу.";
+    TIE_CIRCLE = "clip.tie_circle", "Клипы держатся друг за друга по кругу. Круг бывает и через звук: удар, инструмент на него ответил, а под этот звук движется само тело.";
     OBJECT_LOST = "clip.object_lost", "Клип, маска или линия идут за предметом, которого в проекте нет.";
     TRANSITION_MISPLACED = "transition.misplaced", "Переход стоит не на склейке, длиннее своих клипов или делит склейку с другим.";
     MARKERS_TOGETHER = "marker.same_moment", "Два маркера в одной точке.";

@@ -13,6 +13,7 @@ mod inventory_tests;
 mod keys;
 mod library;
 mod masks;
+mod music;
 mod physics;
 mod repeats;
 mod table;
@@ -27,6 +28,7 @@ pub use group::GroupOperation;
 pub use keys::KeyOperation;
 pub use library::LibraryOperation;
 pub use masks::MaskOperation;
+pub use music::MusicOperation;
 pub use physics::PhysicsOperation;
 pub use repeats::RepeatOperation;
 pub use timeline::TimelineOperation;
@@ -168,6 +170,7 @@ areas! {
     Mask(MaskOperation),
     Graphic(GraphicOperation),
     Library(LibraryOperation),
+    Music(MusicOperation),
     Group(GroupOperation),
 }
 

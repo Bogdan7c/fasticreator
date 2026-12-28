@@ -413,15 +413,16 @@ mod folders {
         ));
     }
 
-    /// Диск, где одна папка не читается.
-    struct Locked(String);
+    /// Диск, где одна папка не читается. Её путь — настоящий: временная папка сама бывает за ссылкой, так на macOS.
+    struct Locked(PathBuf);
 
     impl Files for Locked {
         fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
-            if path.starts_with(&self.0) {
+            let real = DiskFiles.real_path(path)?;
+            if real.starts_with(&self.0) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            DiskFiles.real_path(path)
+            Ok(real)
         }
 
         fn is_link(&self, path: &Path) -> io::Result<bool> {
@@ -433,7 +434,8 @@ mod folders {
     #[test]
     fn an_unreadable_grant_never_opens_anything() {
         let disk = Disk::new();
-        let locked = Locked(disk.path("private"));
+        let private = PathBuf::from(disk.path("private"));
+        let locked = Locked(private.canonicalize().unwrap());
         let mut hub = hub();
         let grants = vec![
             in_folder(Right::ReadFiles, Decision::Deny, disk.path("private")),

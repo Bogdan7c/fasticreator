@@ -8,6 +8,7 @@ mod tests;
 
 use crate::node::{Length, Node, NodeKind, OnSilence, Over};
 use property::Id;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
 
@@ -112,7 +113,7 @@ impl Step {
 }
 
 /// Сливать ли соседние узлы в один шейдер. На звук не влияет.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Passes {
     /// Узел, который только меняет отсчёты соседа, считается вместе с ним.
     #[default]

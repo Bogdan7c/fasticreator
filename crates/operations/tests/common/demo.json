@@ -150,5 +150,19 @@
         { "x": -0.1, "y": -0.05 }, { "x": 0.1, "y": -0.05 }, { "x": 0.1, "y": 0.05 }, { "x": -0.1, "y": 0.05 } ] } ] },
       "path": [ { "from": "3s", "pose": { "place": { "x": 0, "y": 0 }, "scale": 1, "rotation": 0 },
         "surface": [ { "x": -0.1, "y": -0.05 }, { "x": 0.1, "y": -0.05 }, { "x": 0.1, "y": 0.05 }, { "x": -0.1, "y": 0.05 } ],
-        "is_surface_sure": true, "trust": "sure" } ] } } }
+        "is_surface_sure": true, "trust": "sure" } ] } } },
+  { "op": "instrument.place", "as": "clip:25", "input": { "new": { "sound": { "name": "pad" },
+    "timeline": { "start": "0s", "end": "4s" }, "plays": { "notes": { "notes": [
+      { "from": "0q", "to": "1q", "pitch": 60 }, { "from": "1q", "to": "3/2q", "pitch": 63 },
+      { "from": "2q", "to": "0.75s", "pitch": 67, "strength": 0.5, "expression": { "pan": -20 } } ] } } } } },
+  { "op": "effect.add", "as": "effect:7", "input": { "clip": { "$created": "clip:25" },
+    "kind": { "named": { "name": "reverb" } } } },
+  { "op": "instrument.place", "as": "clip:26", "input": { "new": { "sound": { "name": "bell" },
+    "timeline": { "start": "0s", "end": "4s" },
+    "plays": { "notes": { "notes": [ { "from": "0q", "to": "1q", "pitch": 72 } ] } } } } },
+  { "op": "instrument.play_hits", "input": { "clip": { "$created": "clip:26" },
+    "hits": { "of": [ { "$created": "clip:15" } ], "pitch": 72 } } },
+  { "op": "instrument.place", "as": "clip:27", "input": { "new": {
+    "sound": { "provider": "vst3", "name": "Serum 3" }, "timeline": { "start": "0s", "end": "2s" },
+    "name": "Лид", "values": { "cutoff": 0.7 }, "state": "AAECAw==", "output": "Bus 1" } } }
 ]

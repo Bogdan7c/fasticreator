@@ -295,6 +295,7 @@ impl Printer {
             note(mark, &(frames, source_start, pace, passed));
         }
         match material {
+            Material::Silence => {}
             Material::File(path) => {
                 let file = self.file(path);
                 mark.add(&file.to_le_bytes());

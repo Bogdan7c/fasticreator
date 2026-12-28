@@ -82,6 +82,8 @@ scripting = { path = "crates/scripting" }
 # Читает SVG: из файла получаются детали с красками и именами.
 formula = { path = "crates/formula" }
 sheets = { path = "crates/sheets" }
+# Граф звука: описание узлов, партитура и счёт долей такта. Играет его `media-engine`.
+sound = { path = "crates/sound" }
 svg-picture = { path = "crates/svg-picture" }
 # Шаблон графики одним файлом: опись, монтаж, картинки и шрифты.
 template-file = { path = "crates/template-file" }

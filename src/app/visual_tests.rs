@@ -564,6 +564,7 @@ fn every_tab_shows_its_whole_catalogue() {
             effects: &effects,
             favorites: &favorites,
             shelf: Default::default(),
+            audio: Default::default(),
         };
         for group in crate::library::catalog(tab, shelves) {
             for entry in group.entries {

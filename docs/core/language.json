@@ -180,6 +180,7 @@
           "compound.not_found",
           "effect.code_broken",
           "effect.unknown",
+          "instrument.not_found",
           "key.outside_clip",
           "key.place_taken",
           "knob.unknown",
@@ -190,6 +191,7 @@
           "media.not_found",
           "media.too_short",
           "motion.rejected",
+          "pattern.not_found",
           "physics.rejected",
           "range.empty",
           "speed.wrong",
@@ -274,6 +276,7 @@
           "compound.not_found",
           "effect.code_broken",
           "effect.unknown",
+          "instrument.not_found",
           "key.outside_clip",
           "key.place_taken",
           "knob.unknown",
@@ -285,6 +288,7 @@
           "media.not_found",
           "media.too_short",
           "motion.rejected",
+          "pattern.not_found",
           "physics.rejected",
           "range.empty",
           "speed.wrong",
@@ -811,11 +815,14 @@
           "clip.not_compound",
           "clip.not_found",
           "clip.not_group",
+          "clip.not_instrument",
           "clip.not_shape",
           "clip.not_text",
           "clip.nothing_to_slip",
+          "clip.plays_hits",
           "clip.source_before_start",
           "clip.split_outside",
+          "clip.tie_circle",
           "clip.too_short",
           "clip.trim_outside",
           "clipboard.empty",
@@ -842,6 +849,9 @@
           "formula.rejected",
           "gap.not_here",
           "group.nothing_visible",
+          "hits.rejected",
+          "instrument.not_found",
+          "instrument.unknown",
           "key.not_found",
           "key.outside_clip",
           "key.place_taken",
@@ -878,13 +888,18 @@
           "media.too_short",
           "motion.not_found",
           "motion.rejected",
+          "music.wrong",
           "name.empty",
+          "note.not_found",
+          "note.rejected",
           "operation.unknown",
           "outside.knob_not_found",
           "parent.rejected",
           "particles.absent",
           "particles.clip_rejected",
           "particles.too_many_forces",
+          "pattern.length_wrong",
+          "pattern.not_found",
           "physics.rejected",
           "pin.not_found",
           "pin.rejected",
@@ -1712,6 +1727,117 @@
         "refusals": ["clip.not_found","clip.not_group","track.locked"],
         "summary": "Прячет или показывает на таймлайне дорожки того, что внутри группы."
       },
+      "instrument.place": {
+        "creates": ["instrument","pattern","note","clip","track"],
+        "example": {
+          "new": {
+            "place": {"track":"track:5"},
+            "plays": {
+              "notes": {
+                "notes": [{"from":"0q","pitch":60,"to":"1q"},{"from":"3/2q","pitch":67.5,"strength":0.6,"to":"2q"}]
+              }
+            },
+            "sound": {"name":"bell"},
+            "timeline": {"end":"14s","start":"10s"}
+          }
+        },
+        "input": {
+          "additionalProperties": false,
+          "properties": {"new":{"$ref":"#/input_types/NewInstrument"}},
+          "required": ["new"],
+          "type": "object"
+        },
+        "refusals": [
+          "clip.not_found",
+          "hits.rejected",
+          "instrument.unknown",
+          "knob.unknown",
+          "knob.value_wrong",
+          "note.rejected",
+          "pattern.length_wrong",
+          "range.empty",
+          "time.negative",
+          "track.locked",
+          "track.not_found",
+          "track.wrong_kind"
+        ],
+        "summary": "Ставит инструмент клипом на звуковую дорожку: вместе с ним появляются он сам и его паттерн."
+      },
+      "instrument.play_hits": {
+        "creates": [],
+        "example": {"clip":"clip:25","hits":{"of":["clip:15"]}},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"clip":{"$ref":"#/input_types/ClipRef"},"hits":{"$ref":"#/input_types/Hits"}},
+          "required": ["clip","hits"],
+          "type": "object"
+        },
+        "refusals": ["clip.not_found","clip.not_instrument","hits.rejected","track.locked"],
+        "summary": "Инструмент клипа отвечает на удары других клипов. Прежние ноты ждут: их вернёт `instrument.play_notes`."
+      },
+      "instrument.play_notes": {
+        "creates": [],
+        "example": {"clip":"clip:26"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"clip":{"$ref":"#/input_types/ClipRef"}},
+          "required": ["clip"],
+          "type": "object"
+        },
+        "refusals": ["clip.not_found","clip.not_instrument","track.locked"],
+        "summary": "Инструмент клипа снова играет ноты."
+      },
+      "instrument.rename": {
+        "creates": [],
+        "example": {"instrument":"instrument:1","name":"Мягкий пад"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"instrument":{"$ref":"#/input_types/InstrumentRef"},"name":{"type":"string"}},
+          "required": ["instrument","name"],
+          "type": "object"
+        },
+        "refusals": ["instrument.not_found","track.locked"],
+        "summary": "Переименовывает инструмент проекта."
+      },
+      "instrument.set": {
+        "creates": [],
+        "example": {"instrument":"instrument:1","values":{"level":60.0}},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"instrument":{"$ref":"#/input_types/InstrumentRef"},"values":{"$ref":"#/input_types/KnobValues"}},
+          "required": ["instrument","values"],
+          "type": "object"
+        },
+        "refusals": ["instrument.not_found","knob.unknown","knob.value_wrong","track.locked"],
+        "summary": "Ставит постоянные значения ручек инструмента: слышно во всех его клипах. Ключи и связи ставят ручке клипа —\n«instrument.level» — операциями `key.set` и `knob.lead`."
+      },
+      "instrument.set_repeats": {
+        "creates": [],
+        "example": {"clip":"clip:25","repeats":"round"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"clip":{"$ref":"#/input_types/ClipRef"},"repeats":{"$ref":"#/input_types/Repeats"}},
+          "required": ["clip","repeats"],
+          "type": "object"
+        },
+        "refusals": ["clip.not_found","clip.not_instrument","clip.plays_hits","track.locked"],
+        "summary": "Идёт ли паттерн клипа по кругу."
+      },
+      "instrument.set_sound": {
+        "creates": [],
+        "example": {"instrument":"instrument:1","sound":{"name":"bass"}},
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "instrument": {"$ref":"#/input_types/InstrumentRef"},
+            "sound": {"$ref":"#/input_types/InstrumentSound"}
+          },
+          "required": ["instrument","sound"],
+          "type": "object"
+        },
+        "refusals": ["instrument.not_found","instrument.unknown","track.locked"],
+        "summary": "Те же ноты играет другой инструмент. Значения ручек с теми же именами остаются."
+      },
       "key.delete": {
         "creates": [],
         "example": {"at":"1s","clip":"clip:1","knob":"opacity"},
@@ -2340,6 +2466,7 @@
         },
         "refusals": [
           "clip.not_found",
+          "clip.tie_circle",
           "effect.code_broken",
           "effect.unknown",
           "knob.unknown",
@@ -2406,6 +2533,7 @@
         },
         "refusals": [
           "clip.not_found",
+          "clip.tie_circle",
           "effect.code_broken",
           "effect.unknown",
           "knob.unknown",
@@ -2449,6 +2577,50 @@
         },
         "refusals": ["clip.not_found","motion.rejected","track.locked"],
         "summary": "Самое долгое движение у края занимает столько времени. Пустой край получает растворение, а растворение\nнулевой длины исчезает."
+      },
+      "music.set_key": {
+        "creates": [],
+        "example": {"key":{"scale":{"named":"minor"},"tonic":"a"}},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"key":{"$ref":"#/input_types/MusicKey"}},
+          "required": ["key"],
+          "type": "object"
+        },
+        "refusals": ["music.wrong"],
+        "summary": "Тоника и лад проекта. Нот они не меняют: по ним сетка подсказывает, что поставить."
+      },
+      "music.set_meter": {
+        "creates": [],
+        "example": {"meter":{"beats":3,"unit":4}},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"meter":{"$ref":"#/input_types/Meter"}},
+          "required": ["meter"],
+          "type": "object"
+        },
+        "refusals": ["music.wrong"],
+        "summary": "Размер такта."
+      },
+      "music.set_tempo": {
+        "creates": [],
+        "example": {"tempo":96},
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "tempo": {
+              "description": "Четвертей в минуту.",
+              "maximum": 10000000.0,
+              "minimum": -10000000.0,
+              "type": "number",
+              "x-unit": "beats_per_minute"
+            }
+          },
+          "required": ["tempo"],
+          "type": "object"
+        },
+        "refusals": ["music.wrong"],
+        "summary": "Темп проекта. Ноты, поставленные в долях такта, едут вслед за ним, а клипы стоят."
       },
       "outside.reset": {
         "creates": [],
@@ -2738,6 +2910,59 @@
         "refusals": ["clip.not_found","knob.not_animated","track.locked"],
         "summary": "Сдвигает весь путь."
       },
+      "pattern.edit_notes": {
+        "creates": ["note"],
+        "example": {
+          "notes": [
+            {"add":{"note":{"from":"2q","pitch":72,"to":"3q"}}},
+            {"change":{"change":{"pitch":62,"to":"1/2q"},"note":"note:1"}}
+          ],
+          "pattern": "pattern:1"
+        },
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {"items":{"$ref":"#/input_types/NoteEdit"},"type":"array"},
+            "pattern": {"$ref":"#/input_types/PatternRef"}
+          },
+          "required": ["pattern","notes"],
+          "type": "object"
+        },
+        "refusals": [
+          "instrument.not_found",
+          "knob.unknown",
+          "knob.value_wrong",
+          "note.not_found",
+          "note.rejected",
+          "pattern.not_found",
+          "track.locked"
+        ],
+        "summary": "Ставит, двигает, удлиняет, меняет и убирает ноты пачкой: либо проходят все правки, либо ни одна. Подрезка и\nразрез клипа нот не трогают, поэтому и правка видна во всех клипах, которые этот паттерн играют."
+      },
+      "pattern.rename": {
+        "creates": [],
+        "example": {"name":"Припев","pattern":"pattern:1"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"name":{"type":"string"},"pattern":{"$ref":"#/input_types/PatternRef"}},
+          "required": ["pattern","name"],
+          "type": "object"
+        },
+        "refusals": ["pattern.not_found","track.locked"],
+        "summary": "Переименовывает паттерн."
+      },
+      "pattern.set_length": {
+        "creates": [],
+        "example": {"length":"4q","pattern":"pattern:1"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"length":{"$ref":"#/input_types/PatternMoment"},"pattern":{"$ref":"#/input_types/PatternRef"}},
+          "required": ["pattern","length"],
+          "type": "object"
+        },
+        "refusals": ["pattern.length_wrong","pattern.not_found","track.locked"],
+        "summary": "Меняет длину круга. Ноты за его концом остаются в паттерне и ждут."
+      },
       "physics.add": {
         "creates": [],
         "example": {"clip":"clip:5","physics":{"values":{"acts":"solid"}}},
@@ -2915,6 +3140,7 @@
           "compound.not_found",
           "effect.code_broken",
           "effect.unknown",
+          "instrument.not_found",
           "key.outside_clip",
           "key.place_taken",
           "knob.unknown",
@@ -2925,6 +3151,7 @@
           "media.not_found",
           "media.too_short",
           "motion.rejected",
+          "pattern.not_found",
           "physics.rejected",
           "range.empty",
           "speed.wrong",
@@ -3412,6 +3639,11 @@
                     }
                   ],
                   "markers": [],
+                  "music": {
+                    "key": {"scale":[0,3,5,7,10],"tonic":0},
+                    "meters": [{"beats":4,"unit":4}],
+                    "tempos": [{"bpm":120.0}]
+                  },
                   "settings": {
                     "audio": {"channels":2,"sample_rate_hz":48000},
                     "frame_rate": {"denominator":1,"numerator":30},
@@ -3460,7 +3692,7 @@
                   ],
                   "transitions": []
                 },
-                "version": 51
+                "version": 52
               }
             }
           }
@@ -5573,6 +5805,488 @@
       "name": "low_pass",
       "role": "sound",
       "title": "Low-pass filter"
+    },
+    {
+      "about": "Puts the sound into a room, a hall or a cave",
+      "knobs": [
+        {
+          "about": "How large the room is",
+          "default": 60.0,
+          "is_animatable": true,
+          "name": "size",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Size"
+        },
+        {
+          "about": "How long the room rings",
+          "default": 2.8,
+          "is_animatable": true,
+          "name": "decay",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.1,"most":30.0},
+              "slider": {"least":0.2,"most":10.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Decay"
+        },
+        {
+          "about": "How long the room waits before it answers",
+          "default": 0.02,
+          "is_animatable": true,
+          "name": "delay",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":0.25},
+              "slider": {"least":0.0,"most":0.2},
+              "unit": "seconds"
+            }
+          },
+          "title": "Delay"
+        },
+        {
+          "about": "How quickly the highs die in the room",
+          "default": 40.0,
+          "is_animatable": true,
+          "name": "damping",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Damping"
+        },
+        {
+          "about": "Keeps the lows below this out of the room, so they stay clear",
+          "default": 120.0,
+          "is_animatable": true,
+          "name": "low_cut",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":20.0,"most":4000.0},
+              "slider": {"least":20.0,"most":1000.0},
+              "unit": "hertz"
+            }
+          },
+          "title": "Low Cut"
+        },
+        {
+          "about": "0% is the sound itself, 100% is the effect only",
+          "default": 30.0,
+          "is_animatable": true,
+          "name": "mix",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Mix"
+        }
+      ],
+      "name": "reverb",
+      "role": "sound",
+      "title": "Reverb"
+    },
+    {
+      "about": "Repeats that wander from side to side, each quieter and darker",
+      "knobs": [
+        {
+          "about": "How long to wait before each repeat",
+          "default": 0.375,
+          "is_animatable": true,
+          "name": "time",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.001,"most":4.0},
+              "slider": {"least":0.02,"most":1.5},
+              "unit": "seconds"
+            }
+          },
+          "title": "Time"
+        },
+        {
+          "about": "How much of each repeat comes back",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "feedback",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":95.0},
+              "slider": {"least":0.0,"most":90.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Feedback"
+        },
+        {
+          "about": "How much darker every next repeat is",
+          "default": 35.0,
+          "is_animatable": true,
+          "name": "damping",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Damping"
+        },
+        {
+          "about": "100% sends the repeats left and right in turn",
+          "default": 80.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        },
+        {
+          "about": "0% is the sound itself, 100% is the effect only",
+          "default": 30.0,
+          "is_animatable": true,
+          "name": "mix",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Mix"
+        }
+      ],
+      "name": "echo",
+      "role": "sound",
+      "title": "Echo"
+    },
+    {
+      "about": "Keeps the lows, the highs or a band in between",
+      "knobs": [
+        {
+          "about": "What the filter lets through",
+          "default": "low",
+          "is_animatable": true,
+          "name": "kind",
+          "shape": {
+            "choice": {
+              "options": [{"name":"low","title":"Lows"},{"name":"high","title":"Highs"},{"name":"band","title":"Band"}]
+            }
+          },
+          "title": "Type"
+        },
+        {
+          "about": "Where the filter begins to work",
+          "default": 1200.0,
+          "is_animatable": true,
+          "name": "cutoff",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":20.0,"most":20000.0},
+              "slider": {"least":40.0,"most":16000.0},
+              "unit": "hertz"
+            }
+          },
+          "title": "Cutoff"
+        },
+        {
+          "about": "How much the sound rings at the cutoff",
+          "default": 15.0,
+          "is_animatable": true,
+          "name": "resonance",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Resonance"
+        }
+      ],
+      "name": "filter",
+      "role": "sound",
+      "title": "Filter"
+    },
+    {
+      "about": "Doubles the sound with slightly wandering copies and spreads it wide",
+      "knobs": [
+        {
+          "about": "How fast the copies wander",
+          "default": 0.5,
+          "is_animatable": true,
+          "name": "speed",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":20.0},
+              "slider": {"least":0.05,"most":5.0},
+              "unit": "hertz"
+            }
+          },
+          "title": "Speed"
+        },
+        {
+          "about": "How far the copies drift in pitch",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "depth",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Depth"
+        },
+        {
+          "about": "How different the copies are on the left and on the right",
+          "default": 100.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        },
+        {
+          "about": "0% is the sound itself, 100% is the effect only",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "mix",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Mix"
+        }
+      ],
+      "name": "chorus",
+      "role": "sound",
+      "title": "Chorus"
+    },
+    {
+      "about": "Rounds off the peaks and adds warmth. Quiet sound stays clean",
+      "knobs": [
+        {
+          "about": "How hard the sound is pushed",
+          "default": 25.0,
+          "is_animatable": true,
+          "name": "amount",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Amount"
+        },
+        {
+          "about": "0% is the sound itself, 100% is the effect only",
+          "default": 100.0,
+          "is_animatable": true,
+          "name": "mix",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Mix"
+        },
+        {
+          "about": "Loudness of the result",
+          "default": 100.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":400.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        }
+      ],
+      "name": "saturate",
+      "role": "sound",
+      "title": "Saturation"
+    },
+    {
+      "about": "Moves the sound between the speakers and makes it wider or narrower",
+      "knobs": [
+        {
+          "about": "Where the sound stands between the left and the right",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "pan",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":-100.0,"most":100.0},
+              "slider": {"least":-100.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Pan"
+        },
+        {
+          "about": "0% is mono, 100% leaves the sound as it is",
+          "default": 100.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":200.0},
+              "slider": {"least":0.0,"most":200.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        }
+      ],
+      "name": "stereo",
+      "role": "sound",
+      "title": "Stereo"
+    },
+    {
+      "about": "Makes the sound louder or quieter",
+      "knobs": [
+        {
+          "about": "100% leaves the sound as it is",
+          "default": 100.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":1000.0},
+              "slider": {"least":0.0,"most":200.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        }
+      ],
+      "name": "gain",
+      "role": "sound",
+      "title": "Gain"
+    },
+    {
+      "about": "Repeats the sound after a while, each time quieter",
+      "knobs": [
+        {
+          "about": "How long to wait before each repeat",
+          "default": 0.25,
+          "is_animatable": true,
+          "name": "time",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.001,"most":2.0},
+              "slider": {"least":0.01,"most":1.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Time"
+        },
+        {
+          "about": "How much of each repeat comes back",
+          "default": 35.0,
+          "is_animatable": true,
+          "name": "feedback",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":95.0},
+              "slider": {"least":0.0,"most":90.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Feedback"
+        },
+        {
+          "about": "0% is the sound itself, 100% is repeats only",
+          "default": 40.0,
+          "is_animatable": true,
+          "name": "mix",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Mix"
+        }
+      ],
+      "name": "delay",
+      "role": "sound",
+      "title": "Delay"
+    },
+    {
+      "about": "Takes the edge off the sound without shifting it in time",
+      "knobs": [
+        {
+          "about": "How many samples on each side are averaged",
+          "default": 16.0,
+          "is_animatable": true,
+          "name": "reach",
+          "shape": {"number":{"is_whole":true,"limits":{"least":0.0,"most":32.0},"slider":{"least":0.0,"most":32.0}}},
+          "title": "Reach"
+        }
+      ],
+      "name": "soften",
+      "role": "sound",
+      "title": "Soften"
     }
   ],
   "input_types": {
@@ -5785,7 +6499,7 @@
     },
     "ClipKind": {
       "description": "Чем занят клип: одно слово вместо всего содержимого.",
-      "enum": ["media","text","shape","particles","matter","force","adjustment","graphic","group"],
+      "enum": ["media","text","shape","particles","matter","force","adjustment","graphic","group","instrument"],
       "type": "string"
     },
     "ClipMoment": {
@@ -5953,6 +6667,13 @@
             }
           },
           "required": ["group"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Инструмент проекта играет ноты или отвечает на удары. Новый инструмент ставит `instrument.place`.",
+          "properties": {"instrument":{"$ref":"#/input_types/Performance"}},
+          "required": ["instrument"],
           "type": "object"
         }
       ]
@@ -7148,6 +7869,64 @@
       "required": ["clip","place"],
       "type": "object"
     },
+    "Hits": {
+      "additionalProperties": false,
+      "description": "Удары, на каждый из которых инструмент отвечает.",
+      "properties": {
+        "length": {
+          "$ref": "#/input_types/PatternMoment",
+          "default": "1/2q",
+          "description": "Сколько держать ноту после удара. Колоколу и барабану это безразлично."
+        },
+        "of": {
+          "description": "Клипы, чьи столкновения слышны: тела того же монтажа. Разрезанный — всеми кусками.",
+          "items": {"$ref":"#/input_types/ClipRef"},
+          "type": "array"
+        },
+        "pitch": {
+          "default": null,
+          "description": "Высота ответа. Не названа — какая у инструмента для ударов своя, а у играющего только ноты — тоника проекта.",
+          "maximum": 10000000.0,
+          "minimum": -10000000.0,
+          "type": ["number","null"],
+          "x-unit": "semitones"
+        }
+      },
+      "required": ["of"],
+      "type": "object"
+    },
+    "InstrumentRef": {
+      "oneOf": [
+        {"pattern":"^instrument:[0-9]+$","type":"string","x-object":"instrument"},
+        {
+          "additionalProperties": false,
+          "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+          "required": ["$created"],
+          "type": "object"
+        }
+      ],
+      "x-object": "instrument"
+    },
+    "InstrumentSound": {
+      "additionalProperties": false,
+      "description": "Чем инструмент считается.",
+      "properties": {
+        "name": {
+          "description": "Имя инструмента. Свои перечисляет `instrument.catalogue`.",
+          "type": "string",
+          "x-content": true
+        },
+        "provider": {
+          "default": "fasticreator",
+          "description": "Чей он. Не назван — инструмент самой программы. Чужой, которого здесь нет, хранит всё, что о нём сказали, и молчит.",
+          "type": "string",
+          "x-content": true
+        }
+      },
+      "required": ["name"],
+      "type": "object",
+      "x-refusals": ["instrument.unknown"]
+    },
     "Joint": {
       "description": "Место перехода: склейка или свободный край клипа.",
       "oneOf": [
@@ -7958,6 +8737,23 @@
         {"const":"goes_behind","description":"Уходят за него.","type":"string"}
       ]
     },
+    "Meter": {
+      "additionalProperties": false,
+      "description": "Размер: сколько долей в такте и каких.",
+      "properties": {
+        "beats": {"format":"uint8","maximum":255,"minimum":0,"type":"integer"},
+        "unit": {
+          "description": "Какая это доля: 4 — четверть, 8 — восьмая.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["beats","unit"],
+      "type": "object",
+      "x-refusals": ["music.wrong"]
+    },
     "Moment": {
       "description": "Момент монтажа от его начала, без потерь: «1.5s» или точной дробью «1001/30000s».",
       "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
@@ -8127,6 +8923,14 @@
       "required": ["pose","unit","order","duration","overlap"],
       "type": "object"
     },
+    "MusicKey": {
+      "additionalProperties": false,
+      "description": "Лад проекта. Нот он не меняет: по нему сетка подсказывает, что поставить.",
+      "properties": {"scale":{"$ref":"#/input_types/Scale"},"tonic":{"$ref":"#/input_types/Tonic"}},
+      "required": ["tonic","scale"],
+      "type": "object",
+      "x-refusals": ["music.wrong"]
+    },
     "Nested": {
       "additionalProperties": false,
       "description": "Команда внутри группы: имя операции и её вход.",
@@ -8164,6 +8968,78 @@
       "type": "object",
       "x-refusals": ["motion.rejected","physics.rejected","speed.wrong"]
     },
+    "NewInstrument": {
+      "additionalProperties": false,
+      "description": "Новый инструмент клипом: вместе с ним появляется и его паттерн.",
+      "properties": {
+        "name": {
+          "default": null,
+          "description": "Имя, которое увидит человек. Не названо — как зовётся сам инструмент.",
+          "type": ["string","null"],
+          "x-content": true
+        },
+        "output": {
+          "default": null,
+          "description": "Имя выхода, в который инструмент играет. Не назван — на дорожку своего клипа.",
+          "type": ["string","null"],
+          "x-content": true
+        },
+        "place": {
+          "$ref": "#/input_types/ClipPlace",
+          "default": {"new_track":"bottom"},
+          "description": "Не названо — новая нижняя дорожка."
+        },
+        "plays": {"$ref":"#/input_types/NewPlays","default":{"notes":{}}},
+        "sound": {"$ref":"#/input_types/InstrumentSound"},
+        "state": {
+          "contentEncoding": "base64",
+          "default": null,
+          "description": "Собственная запись поставщика, в base64: что в ней, знает только он.",
+          "type": ["string","null"],
+          "x-content": true
+        },
+        "timeline": {"$ref":"#/input_types/Span","description":"Место на таймлайне."},
+        "values": {
+          "$ref": "#/input_types/KnobValues",
+          "default": {},
+          "description": "Постоянные значения ручек. Не названные стоят на заводских."
+        }
+      },
+      "required": ["sound","timeline"],
+      "type": "object"
+    },
+    "NewPlays": {
+      "description": "Что играет новый клип.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Свой паттерн с такими нотами.",
+          "properties": {
+            "notes": {
+              "additionalProperties": false,
+              "properties": {
+                "length": {
+                  "anyOf": [{"$ref":"#/input_types/PatternMoment"},{"type":"null"}],
+                  "default": null,
+                  "description": "Длина круга. Не названа — столько тактов, сколько накрывает клип."
+                },
+                "notes": {"default":[],"items":{"$ref":"#/input_types/Note"},"type":"array"},
+                "repeats": {"$ref":"#/input_types/Repeats","default":"once"}
+              },
+              "type": "object"
+            }
+          },
+          "required": ["notes"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {"hits":{"$ref":"#/input_types/Hits"}},
+          "required": ["hits"],
+          "type": "object"
+        }
+      ]
+    },
     "NewTable": {
       "additionalProperties": false,
       "description": "Новая таблица.",
@@ -8191,6 +9067,116 @@
           "type": "object"
         }
       ]
+    },
+    "Note": {
+      "additionalProperties": false,
+      "description": "Нота паттерна.",
+      "properties": {
+        "expression": {
+          "$ref": "#/input_types/KnobValues",
+          "default": {},
+          "description": "Свойства по именам: какие из них понимает инструмент, говорит `instrument.catalogue`."
+        },
+        "from": {"$ref":"#/input_types/PatternMoment","description":"Начало, от начала паттерна."},
+        "pitch": {
+          "description": "Высота, как в MIDI: 69 — ля первой октавы. Бывает и доля полутона.",
+          "maximum": 10000000.0,
+          "minimum": -10000000.0,
+          "type": "number",
+          "x-unit": "semitones"
+        },
+        "strength": {
+          "default": 1.0,
+          "description": "Сила; единица — обычная.",
+          "maximum": 10000000.0,
+          "minimum": -10000000.0,
+          "type": "number",
+          "x-unit": "none"
+        },
+        "to": {"$ref":"#/input_types/PatternMoment","description":"Конец, тоже от начала паттерна."}
+      },
+      "required": ["from","to","pitch"],
+      "type": "object"
+    },
+    "NoteChange": {
+      "additionalProperties": false,
+      "description": "Что меняется у ноты. Не названное остаётся.",
+      "properties": {
+        "expression": {"$ref":"#/input_types/KnobValues","default":{},"description":"Свойства, которые поставить."},
+        "from": {"anyOf":[{"$ref":"#/input_types/PatternMoment"},{"type":"null"}],"default":null},
+        "pitch": {
+          "default": null,
+          "maximum": 10000000.0,
+          "minimum": -10000000.0,
+          "type": ["number","null"],
+          "x-unit": "semitones"
+        },
+        "strength": {"default":null,"maximum":10000000.0,"minimum":-10000000.0,"type":["number","null"],"x-unit":"none"},
+        "to": {"anyOf":[{"$ref":"#/input_types/PatternMoment"},{"type":"null"}],"default":null},
+        "without": {
+          "default": [],
+          "description": "Свойства, которые вернуть к обычным.",
+          "items": {"$ref":"#/input_types/Key"},
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "NoteEdit": {
+      "description": "Правка одной ноты.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "add": {
+              "additionalProperties": false,
+              "properties": {
+                "instrument": {
+                  "anyOf": [{"$ref":"#/input_types/InstrumentRef"},{"type":"null"}],
+                  "default": null,
+                  "description": "Чья это партия. Не назван — единственный инструмент паттерна."
+                },
+                "note": {"$ref":"#/input_types/Note"}
+              },
+              "required": ["note"],
+              "type": "object"
+            }
+          },
+          "required": ["add"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "additionalProperties": false,
+              "properties": {"change":{"$ref":"#/input_types/NoteChange"},"note":{"$ref":"#/input_types/NoteRef"}},
+              "required": ["note","change"],
+              "type": "object"
+            }
+          },
+          "required": ["change"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {"remove":{"$ref":"#/input_types/NoteRef"}},
+          "required": ["remove"],
+          "type": "object"
+        }
+      ]
+    },
+    "NoteRef": {
+      "oneOf": [
+        {"pattern":"^note:[0-9]+$","type":"string","x-object":"note"},
+        {
+          "additionalProperties": false,
+          "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+          "required": ["$created"],
+          "type": "object"
+        }
+      ],
+      "x-object": "note"
     },
     "NumberFormat": {
       "additionalProperties": false,
@@ -8277,7 +9263,7 @@
     },
     "ObjectId": {
       "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
-      "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+      "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
       "type": "string"
     },
     "ObjectPath": {
@@ -8515,6 +9501,39 @@
       "required": ["place"],
       "type": "object"
     },
+    "PatternMoment": {
+      "description": "Место или длина в паттерне: в четвертях — «2q», «3/2q» — или во времени — «0.5s». Доли едут вслед за темпом, время стоит на месте.",
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?[qs]$",
+      "type": "string",
+      "x-clock": "pattern"
+    },
+    "PatternRef": {
+      "oneOf": [
+        {"pattern":"^pattern:[0-9]+$","type":"string","x-object":"pattern"},
+        {
+          "additionalProperties": false,
+          "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+          "required": ["$created"],
+          "type": "object"
+        }
+      ],
+      "x-object": "pattern"
+    },
+    "Performance": {
+      "additionalProperties": false,
+      "description": "Клип, который звучит сам. Инструмент и паттерн лежат в проекте, и два клипа вправе звучать одним.",
+      "properties": {
+        "animation": {
+          "$ref": "#/input_types/KnobTracks",
+          "default": {},
+          "description": "Ключи ручек инструмента. Постоянные значения — у самого инструмента."
+        },
+        "instrument": {"$ref":"#/input_types/InstrumentRef"},
+        "plays": {"$ref":"#/input_types/Plays"}
+      },
+      "required": ["instrument","plays"],
+      "type": "object"
+    },
     "Physics": {
       "additionalProperties": false,
       "description": "Физика клипа. Кем он в ней участвует, говорит ручка `acts`: «solid», «obstacle», «rope», «wind», «water» и другие.\nНеназванные ручки стоят так, как их поставил бы редактор клипу этой роли: у песка свой цвет, у дыма свой напор.",
@@ -8569,6 +9588,33 @@
       "type": "object"
     },
     "PlateShape": {"description":"На что делится подложка.","enum":["block","line","word"],"type":"string"},
+    "PlayedPattern": {
+      "additionalProperties": false,
+      "description": "Паттерн, который клип играет.",
+      "properties": {
+        "pattern": {"$ref":"#/input_types/PatternRef"},
+        "repeats": {"$ref":"#/input_types/Repeats","default":"once"}
+      },
+      "required": ["pattern"],
+      "type": "object"
+    },
+    "Plays": {
+      "description": "Что клип играет.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {"notes":{"$ref":"#/input_types/PlayedPattern"}},
+          "required": ["notes"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {"hits":{"$ref":"#/input_types/Hits"}},
+          "required": ["hits"],
+          "type": "object"
+        }
+      ]
+    },
     "PointInClipPoints": {
       "additionalProperties": false,
       "description": "Место или размер. Меру называет поле, в котором он стоит.",
@@ -8719,6 +9765,13 @@
         {"const":"back_and_forth","description":"Туда и обратно.","type":"string"}
       ]
     },
+    "Repeats": {
+      "description": "Что бывает, когда паттерн кончился, а клип — ещё нет.",
+      "oneOf": [
+        {"const":"once","description":"Дальше тихо.","type":"string"},
+        {"const":"round","description":"Паттерн идёт сначала.","type":"string"}
+      ]
+    },
     "RichValue": {
       "description": "Значения из нескольких чисел. Цвет — какой виден на экране: красный, зелёный, синий от нуля до единицы и\nнепрозрачность.",
       "oneOf": [
@@ -8822,6 +9875,28 @@
       "properties": {"at":{"$ref":"#/input_types/ClipMoment"},"value":{"$ref":"#/input_types/KnobValue"}},
       "required": ["at","value"],
       "type": "object"
+    },
+    "Scale": {
+      "description": "Лад: готовый по имени или свой, ступенями от тоники в полутонах.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {"named":{"$ref":"#/input_types/ScaleName"}},
+          "required": ["named"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {"steps":{"items":{"format":"uint8","maximum":11,"minimum":0,"type":"integer"},"type":"array"}},
+          "required": ["steps"],
+          "type": "object"
+        }
+      ]
+    },
+    "ScaleName": {
+      "description": "Имя готового лада.",
+      "enum": ["calm_minor","calm_major","minor","major","dark_minor","bright_minor","dreamy","blues"],
+      "type": "string"
     },
     "Settings": {
       "additionalProperties": false,
@@ -9561,6 +10636,11 @@
       "x-knobs": true,
       "x-refusals": ["knob.unknown"]
     },
+    "Tonic": {
+      "description": "Нота, от которой идёт лад.",
+      "enum": ["c","c_sharp","d","d_sharp","e","f","f_sharp","g","g_sharp","a","a_sharp","b"],
+      "type": "string"
+    },
     "TrackKind": {"enum":["video","text","audio"],"type":"string"},
     "TrackRef": {
       "oneOf": [
@@ -9737,6 +10817,783 @@
       "x-object": "zone"
     }
   },
+  "instruments": [
+    {
+      "about": "A soft, slowly breathing chord: several slightly detuned voices for every note",
+      "expression": [
+        {
+          "about": "Where this note stands between the left and the right",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "pan",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":-100.0,"most":100.0},
+              "slider": {"least":-100.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Pan"
+        },
+        {
+          "about": "How much of the note, counted from its end, glides to the next one",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "slide",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Slide"
+        }
+      ],
+      "holds_notes": true,
+      "knobs": [
+        {
+          "about": "Loudness of a note of usual strength",
+          "default": 50.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":400.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        },
+        {
+          "about": "How much of the highs is heard. Automate it to open the sound up",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "brightness",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Brightness"
+        },
+        {
+          "about": "How much the voices breathe on their own",
+          "default": 50.0,
+          "is_animatable": true,
+          "name": "motion",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Motion"
+        },
+        {
+          "about": "How far apart the voices stand",
+          "default": 70.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        },
+        {
+          "about": "How slowly a note comes in",
+          "default": 0.8,
+          "is_animatable": true,
+          "name": "attack",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.002,"most":20.0},
+              "slider": {"least":0.01,"most":4.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Attack"
+        },
+        {
+          "about": "How long a note fades after it is let go",
+          "default": 1.5,
+          "is_animatable": true,
+          "name": "release",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.005,"most":30.0},
+              "slider": {"least":0.02,"most":6.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Release"
+        },
+        {
+          "about": "How far the voices of one note drift apart in pitch",
+          "default": 40.0,
+          "is_animatable": true,
+          "name": "detune",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Detune"
+        },
+        {
+          "about": "How many voices sing every note",
+          "default": 5.0,
+          "is_animatable": true,
+          "name": "voices",
+          "shape": {"number":{"is_whole":true,"limits":{"least":1.0,"most":7.0},"slider":{"least":1.0,"most":7.0}}},
+          "title": "Voices"
+        }
+      ],
+      "name": "pad",
+      "plays_itself": false,
+      "takes_hits": false,
+      "takes_notes": true,
+      "title": "Pad"
+    },
+    {
+      "about": "A bell, a chime or a drop of water: every tone of the note rings out at its own pace",
+      "expression": [
+        {
+          "about": "Where this note stands between the left and the right",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "pan",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":-100.0,"most":100.0},
+              "slider": {"least":-100.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Pan"
+        }
+      ],
+      "holds_notes": false,
+      "knobs": [
+        {
+          "about": "Loudness of a note of usual strength",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":400.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        },
+        {
+          "about": "How strong the upper tones are",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "brightness",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Brightness"
+        },
+        {
+          "about": "How far apart the tones stand and how much they shimmer",
+          "default": 60.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        },
+        {
+          "about": "How long a note rings",
+          "default": 2.5,
+          "is_animatable": true,
+          "name": "decay",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.02,"most":30.0},
+              "slider": {"least":0.05,"most":8.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Decay"
+        },
+        {
+          "about": "0% rings like a string, 100% like struck metal",
+          "default": 35.0,
+          "is_animatable": true,
+          "name": "metal",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Metal"
+        },
+        {
+          "about": "The pitch slides up into the note, like a drop falling into water",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "drop",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Drop"
+        }
+      ],
+      "name": "bell",
+      "plays_itself": false,
+      "takes_hits": false,
+      "takes_notes": true,
+      "title": "Bell"
+    },
+    {
+      "about": "A firm low voice in the middle, with a pluck at the start and an octave below",
+      "expression": [
+        {
+          "about": "Where this note stands between the left and the right",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "pan",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":-100.0,"most":100.0},
+              "slider": {"least":-100.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Pan"
+        },
+        {
+          "about": "How much of the note, counted from its end, glides to the next one",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "slide",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Slide"
+        }
+      ],
+      "holds_notes": true,
+      "knobs": [
+        {
+          "about": "Loudness of a note of usual strength",
+          "default": 55.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":400.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        },
+        {
+          "about": "How much of the highs stays while the note is held",
+          "default": 35.0,
+          "is_animatable": true,
+          "name": "brightness",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Brightness"
+        },
+        {
+          "about": "How brightly every note starts before it settles",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "punch",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Punch"
+        },
+        {
+          "about": "How much of the octave below is added",
+          "default": 35.0,
+          "is_animatable": true,
+          "name": "sub",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Sub"
+        },
+        {
+          "about": "How slowly a note comes in",
+          "default": 0.006,
+          "is_animatable": true,
+          "name": "attack",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.002,"most":10.0},
+              "slider": {"least":0.002,"most":0.5},
+              "unit": "seconds"
+            }
+          },
+          "title": "Attack"
+        },
+        {
+          "about": "How long a note fades after it is let go",
+          "default": 0.12,
+          "is_animatable": true,
+          "name": "release",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.005,"most":20.0},
+              "slider": {"least":0.01,"most":2.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Release"
+        }
+      ],
+      "name": "bass",
+      "plays_itself": false,
+      "takes_hits": false,
+      "takes_notes": true,
+      "title": "Bass"
+    },
+    {
+      "about": "Wind that rises, wanders and howls. Automate the gust to lead it",
+      "expression": [],
+      "holds_notes": false,
+      "knobs": [
+        {
+          "about": "Loudness of the wind at full strength",
+          "default": 50.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":400.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        },
+        {
+          "about": "How strong the wind is. Stronger wind is louder and higher",
+          "default": 50.0,
+          "is_animatable": true,
+          "name": "gust",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":150.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Gust"
+        },
+        {
+          "about": "How much the strength changes on its own",
+          "default": 50.0,
+          "is_animatable": true,
+          "name": "wander",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Wander"
+        },
+        {
+          "about": "Low wind in the trees or high wind in the wires",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "brightness",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Brightness"
+        },
+        {
+          "about": "How close the wind is to a whistle",
+          "default": 35.0,
+          "is_animatable": true,
+          "name": "howl",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Howl"
+        },
+        {
+          "about": "How different the wind is on the left and on the right",
+          "default": 80.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        }
+      ],
+      "name": "wind",
+      "plays_itself": true,
+      "takes_hits": false,
+      "takes_notes": false,
+      "title": "Wind"
+    },
+    {
+      "about": "A drum whose pitch falls after the strike. With more noise it turns into a snare, a clap or a hi-hat",
+      "expression": [
+        {
+          "about": "Where this note stands between the left and the right",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "pan",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":-100.0,"most":100.0},
+              "slider": {"least":-100.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Pan"
+        }
+      ],
+      "holds_notes": false,
+      "knobs": [
+        {
+          "about": "How deep a strike sounds. A note brings its own pitch",
+          "default": 52.0,
+          "is_animatable": true,
+          "name": "pitch",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":20.0,"most":4000.0},
+              "slider": {"least":30.0,"most":400.0},
+              "unit": "hertz"
+            }
+          },
+          "title": "Pitch"
+        },
+        {
+          "about": "How far the pitch falls right after the strike",
+          "default": 70.0,
+          "is_animatable": true,
+          "name": "drop",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Drop"
+        },
+        {
+          "about": "How long a strike lasts",
+          "default": 0.45,
+          "is_animatable": true,
+          "name": "decay",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.01,"most":10.0},
+              "slider": {"least":0.03,"most":2.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Decay"
+        },
+        {
+          "about": "Loudness of a strike of usual strength",
+          "default": 60.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":400.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        },
+        {
+          "about": "0% is all tone, 100% is all noise",
+          "default": 6.0,
+          "is_animatable": true,
+          "name": "hiss",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Noise"
+        },
+        {
+          "about": "How sharp the noise and the first click are",
+          "default": 40.0,
+          "is_animatable": true,
+          "name": "brightness",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Brightness"
+        },
+        {
+          "about": "How wide the noise spreads",
+          "default": 50.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        }
+      ],
+      "name": "drum",
+      "plays_itself": false,
+      "takes_hits": true,
+      "takes_notes": true,
+      "title": "Drum"
+    },
+    {
+      "about": "One huge blow: a sinking low end, a dark cloud and a shower of splinters",
+      "expression": [
+        {
+          "about": "Where this note stands between the left and the right",
+          "default": 0.0,
+          "is_animatable": true,
+          "name": "pan",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":-100.0,"most":100.0},
+              "slider": {"least":-100.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Pan"
+        }
+      ],
+      "holds_notes": false,
+      "knobs": [
+        {
+          "about": "How deep the blow lands. A note brings its own pitch",
+          "default": 42.0,
+          "is_animatable": true,
+          "name": "pitch",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":20.0,"most":1000.0},
+              "slider": {"least":25.0,"most":120.0},
+              "unit": "hertz"
+            }
+          },
+          "title": "Pitch"
+        },
+        {
+          "about": "How long the blow rolls away",
+          "default": 4.0,
+          "is_animatable": true,
+          "name": "decay",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.1,"most":30.0},
+              "slider": {"least":0.5,"most":10.0},
+              "unit": "seconds"
+            }
+          },
+          "title": "Decay"
+        },
+        {
+          "about": "Loudness of a strike of usual strength",
+          "default": 70.0,
+          "is_animatable": true,
+          "name": "level",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":400.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Level"
+        },
+        {
+          "about": "How thick the cloud of noise is",
+          "default": 70.0,
+          "is_animatable": true,
+          "name": "rumble",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Rumble"
+        },
+        {
+          "about": "How many splinters are heard after the blow",
+          "default": 45.0,
+          "is_animatable": true,
+          "name": "debris",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Debris"
+        },
+        {
+          "about": "How sharp the first moment is",
+          "default": 55.0,
+          "is_animatable": true,
+          "name": "brightness",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Brightness"
+        },
+        {
+          "about": "How wide the cloud and the splinters spread",
+          "default": 85.0,
+          "is_animatable": true,
+          "name": "width",
+          "shape": {
+            "number": {
+              "is_whole": false,
+              "limits": {"least":0.0,"most":100.0},
+              "slider": {"least":0.0,"most":100.0},
+              "unit": "percent"
+            }
+          },
+          "title": "Width"
+        }
+      ],
+      "name": "impact",
+      "plays_itself": false,
+      "takes_hits": true,
+      "takes_notes": true,
+      "title": "Impact"
+    }
+  ],
   "knobs": [
     {
       "family": "clip",
@@ -15996,7 +17853,7 @@
   ],
   "marks": {
     "readOnly": "Поле есть только в ответах. Во входе его не принимают: значение даёт программа или отдельная операция.",
-    "x-clock": "Чьё это время. timeline — от начала монтажа, clip — от начала клипа, source — от начала файла или графики, length — длительность, step — на сколько сдвинуть момент монтажа, shift — сдвиг между двумя отсчётами; оба со знаком.",
+    "x-clock": "Чьё это время. timeline — от начала монтажа, clip — от начала клипа, source — от начала файла или графики, length — длительность, step — на сколько сдвинуть момент монтажа, shift — сдвиг между двумя отсчётами; оба со знаком; pattern — от начала паттерна, в четвертях («3/2q») или в секундах.",
     "x-content": "Текст человека, название или путь. Без права read_content на его месте в ответе стоит {\"$hidden\": \"read_content\"}.",
     "x-knob": "Имя ручки. Какие ручки есть у объекта, их пределы и умолчания отвечает чтение knob.list, а все семейства лежат в разделе knobs.",
     "x-knobs": "Таблица «имя ручки — значение». Имена, единицы и пределы — в чтении knob.list и в разделе knobs. Не названная ручка остаётся как была, а у нового объекта встаёт на умолчание из knob.list.",
@@ -16008,7 +17865,7 @@
     "x-rights": "Права, которых требует это значение сверх прав самой операции.",
     "x-suggested": "Не названо или null — значение подберёт программа по монтажу. Подобрать нечем — отказ measure.unknown.",
     "x-text-range": "Отрезок текста: начало входит, конец нет. Обе границы — между буквами.",
-    "x-unit": "Единица числа. percent — проценты, share — доля целого от 0 до 1, none — число без единицы, of_knob — единица той ручки, которой оно принадлежит; pixels — точки файла или кадра, project_pixels — точки кадра проекта, clip_points — точки собственного кадра клипа, utf8_bytes — байты текста в UTF-8; degrees — градусы, degrees_per_second и percent_per_second — скорость изменения; seconds — секунды, frames_per_second — кадры в секунду, hertz — герцы, decibels — децибелы."
+    "x-unit": "Единица числа. percent — проценты, share — доля целого от 0 до 1, none — число без единицы, of_knob — единица той ручки, которой оно принадлежит; pixels — точки файла или кадра, project_pixels — точки кадра проекта, clip_points — точки собственного кадра клипа, utf8_bytes — байты текста в UTF-8; degrees — градусы, degrees_per_second и percent_per_second — скорость изменения; seconds — секунды, frames_per_second — кадры в секунду, hertz — герцы, decibels — децибелы, semitones — полутоны, где 69 — ля первой октавы, beats_per_minute — четверти в минуту."
   },
   "output_types": {
     "Area": {
@@ -16211,7 +18068,7 @@
     },
     "ClipKind": {
       "description": "Чем занят клип: одно слово вместо всего содержимого.",
-      "enum": ["media","text","shape","particles","matter","force","adjustment","graphic","group"],
+      "enum": ["media","text","shape","particles","matter","force","adjustment","graphic","group","instrument"],
       "type": "string"
     },
     "ClipMoment": {
@@ -16432,6 +18289,13 @@
           },
           "required": ["group"],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Инструмент проекта играет ноты или отвечает на удары. Новый инструмент ставит `instrument.place`.",
+          "properties": {"instrument":{"$ref":"#/output_types/Performance"}},
+          "required": ["instrument"],
+          "type": "object"
         }
       ]
     },
@@ -16489,13 +18353,15 @@
       "properties": {
         "clips": {"format":"uint","minimum":0,"type":"integer"},
         "graphics": {"format":"uint","minimum":0,"type":"integer"},
+        "instruments": {"format":"uint","minimum":0,"type":"integer"},
         "markers": {"format":"uint","minimum":0,"type":"integer"},
         "media": {"format":"uint","minimum":0,"type":"integer"},
+        "patterns": {"format":"uint","minimum":0,"type":"integer"},
         "tables": {"format":"uint","minimum":0,"type":"integer"},
         "tracked_objects": {"format":"uint","minimum":0,"type":"integer"},
         "transitions": {"format":"uint","minimum":0,"type":"integer"}
       },
-      "required": ["media","clips","transitions","markers","graphics","tables","tracked_objects"],
+      "required": ["media","clips","transitions","markers","graphics","tables","tracked_objects","instruments","patterns"],
       "type": "object"
     },
     "Cycle": {
@@ -17356,6 +19222,118 @@
         {"const":"beats","description":"На удары: ровный гул клип не двигает.","type":"string"},
         {"const":"loudness","description":"На громкость.","type":"string"}
       ]
+    },
+    "Hits": {
+      "additionalProperties": false,
+      "description": "Удары, на каждый из которых инструмент отвечает.",
+      "properties": {
+        "length": {
+          "$ref": "#/output_types/PatternMoment",
+          "default": "1/2q",
+          "description": "Сколько держать ноту после удара. Колоколу и барабану это безразлично."
+        },
+        "of": {
+          "description": "Клипы, чьи столкновения слышны: тела того же монтажа. Разрезанный — всеми кусками.",
+          "items": {"$ref":"#/output_types/ClipRef"},
+          "type": "array"
+        },
+        "pitch": {
+          "default": null,
+          "description": "Высота ответа. Не названа — какая у инструмента для ударов своя, а у играющего только ноты — тоника проекта.",
+          "type": ["number","null"],
+          "x-unit": "semitones"
+        }
+      },
+      "required": ["of"],
+      "type": "object"
+    },
+    "InstrumentDescription": {
+      "description": "Инструмент, который умеет программа.",
+      "properties": {
+        "about": {"type":"string"},
+        "expression": {
+          "description": "Свойства отдельной ноты, которые он понимает: их пишут в `expression`.",
+          "items": {"$ref":"#/output_types/KnobDescription"},
+          "type": "array"
+        },
+        "holds_notes": {
+          "description": "Держится ли звук, пока ноту не отпустят. У колокола и барабана он отмерен от удара.",
+          "type": "boolean"
+        },
+        "knobs": {"items":{"$ref":"#/output_types/KnobDescription"},"type":"array"},
+        "name": {"$ref":"#/output_types/Key"},
+        "plays_itself": {"description":"Звучит всё время, пока идёт клип, без нот и ударов.","type":"boolean"},
+        "takes_hits": {
+          "description": "Есть ли у него своя высота для ударов. Нет — на удар он играет ноту.",
+          "type": "boolean"
+        },
+        "takes_notes": {"description":"Играет ли он ноты. Ветер их не играет: он звучит, пока идёт клип.","type":"boolean"},
+        "title": {"type":"string"}
+      },
+      "required": ["name","title","about","takes_notes","holds_notes","takes_hits","plays_itself","knobs","expression"],
+      "type": "object"
+    },
+    "InstrumentRef": {"pattern":"^instrument:[0-9]+$","type":"string","x-object":"instrument"},
+    "InstrumentSound": {
+      "additionalProperties": false,
+      "description": "Чем инструмент считается.",
+      "properties": {
+        "name": {
+          "description": "Имя инструмента. Свои перечисляет `instrument.catalogue`.",
+          "type": "string",
+          "x-content": true
+        },
+        "provider": {
+          "default": "fasticreator",
+          "description": "Чей он. Не назван — инструмент самой программы. Чужой, которого здесь нет, хранит всё, что о нём сказали, и молчит.",
+          "type": "string",
+          "x-content": true
+        }
+      },
+      "required": ["name"],
+      "type": "object"
+    },
+    "InstrumentView": {
+      "description": "Инструмент проекта.",
+      "properties": {
+        "clips": {
+          "description": "Клипы, которые им звучат, во всём проекте.",
+          "items": {"$ref":"#/output_types/ObjectId"},
+          "type": "array"
+        },
+        "instrument": {"$ref":"#/output_types/ObjectId"},
+        "is_known": {
+          "description": "Есть ли такой у этой программы. Незнакомый хранит всё, что о нём известно, и молчит.",
+          "type": "boolean"
+        },
+        "name": {"type":"string","x-content":true},
+        "not_understood": {
+          "default": [],
+          "description": "Ручки и свойства нот, которых этот инструмент не знает. Они хранятся в проекте, а в звуке их нет.",
+          "items": {"$ref":"#/output_types/Key"},
+          "type": "array"
+        },
+        "output": {
+          "default": null,
+          "description": "Имя выхода, в который инструмент играет. Не назван — на дорожку своего клипа.",
+          "type": ["string","null"],
+          "x-content": true
+        },
+        "sound": {"$ref":"#/output_types/InstrumentSound"},
+        "state": {
+          "contentEncoding": "base64",
+          "default": null,
+          "description": "Собственная запись поставщика, в base64.",
+          "type": ["string","null"],
+          "x-content": true
+        },
+        "values": {
+          "$ref": "#/output_types/KnobValues",
+          "description": "Постоянные значения ручек, у незнакомого инструмента — какими их записали."
+        }
+      },
+      "required": ["instrument","name","sound","is_known","values","clips"],
+      "type": "object"
     },
     "Joint": {
       "description": "Место перехода: склейка или свободный край клипа.",
@@ -18222,6 +20200,30 @@
       "required": ["media","name","streams","duration","is_still","color"],
       "type": "object"
     },
+    "Meter": {
+      "additionalProperties": false,
+      "description": "Размер: сколько долей в такте и каких.",
+      "properties": {
+        "beats": {"format":"uint8","maximum":255,"minimum":0,"type":"integer"},
+        "unit": {
+          "description": "Какая это доля: 4 — четверть, 8 — восьмая.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["beats","unit"],
+      "type": "object"
+    },
+    "MeterChange": {
+      "properties": {
+        "bar": {"description":"Номер такта, с нуля.","format":"int64","type":"integer"},
+        "meter": {"$ref":"#/output_types/Meter"}
+      },
+      "required": ["bar","meter"],
+      "type": "object"
+    },
     "MixView": {
       "description": "Как дорожка входит в общий звук.",
       "properties": {
@@ -18335,9 +20337,61 @@
       "required": ["pose","unit","order","duration","overlap"],
       "type": "object"
     },
+    "MusicKey": {
+      "additionalProperties": false,
+      "description": "Лад проекта. Нот он не меняет: по нему сетка подсказывает, что поставить.",
+      "properties": {"scale":{"$ref":"#/output_types/Scale"},"tonic":{"$ref":"#/output_types/Tonic"}},
+      "required": ["tonic","scale"],
+      "type": "object"
+    },
+    "MusicView": {
+      "description": "Темп, размер и лад.",
+      "properties": {
+        "key": {"$ref":"#/output_types/MusicKey"},
+        "meter": {"$ref":"#/output_types/Meter"},
+        "meter_changes": {
+          "default": [],
+          "description": "То же с размером.",
+          "items": {"$ref":"#/output_types/MeterChange"},
+          "type": "array"
+        },
+        "tempo": {"description":"Четвертей в минуту, с начала песни.","type":"number","x-unit":"beats_per_minute"},
+        "tempo_changes": {
+          "default": [],
+          "description": "Дальнейшие перемены темпа. Их ставит только файл проекта: `music.set_tempo` задаёт один темп на всю песню.",
+          "items": {"$ref":"#/output_types/TempoChange"},
+          "type": "array"
+        }
+      },
+      "required": ["tempo","meter","key"],
+      "type": "object"
+    },
     "Named": {
       "properties": {"as":{"default":null,"type":["string","null"]},"object":{"$ref":"#/output_types/ObjectId"}},
       "required": ["object"],
+      "type": "object"
+    },
+    "NoteView": {
+      "description": "Нота паттерна.",
+      "properties": {
+        "expression": {
+          "$ref": "#/output_types/KnobValues",
+          "default": {},
+          "description": "Свойства по именам: какие из них понимает инструмент, говорит `instrument.catalogue`."
+        },
+        "from": {"$ref":"#/output_types/PatternMoment","description":"Начало, от начала паттерна."},
+        "instrument": {"$ref":"#/output_types/ObjectId","description":"Чья это партия."},
+        "note": {"$ref":"#/output_types/ObjectId"},
+        "pattern": {"$ref":"#/output_types/ObjectId"},
+        "pitch": {
+          "description": "Высота, как в MIDI: 69 — ля первой октавы. Бывает и доля полутона.",
+          "type": "number",
+          "x-unit": "semitones"
+        },
+        "strength": {"default":1.0,"description":"Сила; единица — обычная.","type":"number","x-unit":"none"},
+        "to": {"$ref":"#/output_types/PatternMoment","description":"Конец, тоже от начала паттерна."}
+      },
+      "required": ["note","pattern","instrument","from","to","pitch"],
       "type": "object"
     },
     "NumberFormat": {
@@ -18426,7 +20480,7 @@
     },
     "ObjectId": {
       "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
-      "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+      "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
       "type": "string"
     },
     "ObjectPose": {
@@ -18467,7 +20521,10 @@
           "items": {"$ref":"#/output_types/ClipRow"},
           "type": "array"
         },
-        {"$ref":"#/output_types/MarkView","description":"Булавка, зона копий или сила частиц."}
+        {"$ref":"#/output_types/MarkView","description":"Булавка, зона копий или сила частиц."},
+        {"$ref":"#/output_types/InstrumentView"},
+        {"$ref":"#/output_types/PatternView"},
+        {"$ref":"#/output_types/NoteView"}
       ],
       "description": "Объект целиком."
     },
@@ -18683,6 +20740,12 @@
       "required": ["file"],
       "type": "object"
     },
+    "PartView": {
+      "description": "Партия одного инструмента.",
+      "properties": {"instrument":{"$ref":"#/output_types/ObjectId"},"notes":{"format":"uint","minimum":0,"type":"integer"}},
+      "required": ["instrument","notes"],
+      "type": "object"
+    },
     "ParticlePicture": {
       "description": "Чем нарисована каждая частица, когда у неё своя картинка.",
       "oneOf": [
@@ -18798,6 +20861,50 @@
       },
       "type": "object"
     },
+    "PatternMoment": {
+      "description": "Место или длина в паттерне: в четвертях — «2q», «3/2q» — или во времени — «0.5s». Доли едут вслед за темпом, время стоит на месте.",
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?[qs]$",
+      "type": "string",
+      "x-clock": "pattern"
+    },
+    "PatternRef": {"pattern":"^pattern:[0-9]+$","type":"string","x-object":"pattern"},
+    "PatternView": {
+      "description": "Паттерн без самих нот: их отдаёт `pattern.notes` страницами.",
+      "properties": {
+        "clips": {
+          "description": "Клипы, которые его играют или держат про запас, во всём проекте.",
+          "items": {"$ref":"#/output_types/ObjectId"},
+          "type": "array"
+        },
+        "length": {"$ref":"#/output_types/PatternMoment","description":"Длина круга."},
+        "name": {"type":"string","x-content":true},
+        "parts": {"items":{"$ref":"#/output_types/PartView"},"type":"array"},
+        "pattern": {"$ref":"#/output_types/ObjectId"}
+      },
+      "required": ["pattern","name","length","parts","clips"],
+      "type": "object"
+    },
+    "Performance": {
+      "additionalProperties": false,
+      "description": "Клип, который звучит сам. Инструмент и паттерн лежат в проекте, и два клипа вправе звучать одним.",
+      "properties": {
+        "animation": {
+          "$ref": "#/output_types/KnobTracks",
+          "default": {},
+          "description": "Ключи ручек инструмента. Постоянные значения — у самого инструмента."
+        },
+        "instrument": {"$ref":"#/output_types/InstrumentRef"},
+        "plays": {"$ref":"#/output_types/Plays"},
+        "resting": {
+          "anyOf": [{"$ref":"#/output_types/PlayedPattern"},{"type":"null"}],
+          "default": null,
+          "description": "Ноты, которые ждут, пока клип отвечает на удары: их вернёт `instrument.play_notes`.",
+          "readOnly": true
+        }
+      },
+      "required": ["instrument","plays"],
+      "type": "object"
+    },
     "Physics": {
       "additionalProperties": false,
       "description": "Физика клипа. Кем он в ней участвует, говорит ручка `acts`: «solid», «obstacle», «rope», «wind», «water» и другие.\nНеназванные ручки стоят так, как их поставил бы редактор клипу этой роли: у песка свой цвет, у дыма свой напор.",
@@ -18874,6 +20981,51 @@
       ]
     },
     "PlateShape": {"description":"На что делится подложка.","enum":["block","line","word"],"type":"string"},
+    "PlayedNoteView": {
+      "description": "Нота клипа там, где она звучит на монтаже: уже с темпом, кругами, скоростью и краями клипа.",
+      "properties": {
+        "goes_on": {"description":"Звучала бы и дальше, если бы клип не кончился.","type":"boolean"},
+        "is_held_over": {"description":"Началась раньше клипа: здесь её продолжение.","type":"boolean"},
+        "note": {"$ref":"#/output_types/ObjectId"},
+        "pitch": {"type":"number","x-unit":"semitones"},
+        "round": {
+          "description": "Который это круг паттерна, с нуля. Слева от его начала счёт идёт назад.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "strength": {"type":"number","x-unit":"none"},
+        "timeline": {"$ref":"#/output_types/Span"}
+      },
+      "required": ["note","round","timeline","pitch","strength","is_held_over","goes_on"],
+      "type": "object"
+    },
+    "PlayedPattern": {
+      "additionalProperties": false,
+      "description": "Паттерн, который клип играет.",
+      "properties": {
+        "pattern": {"$ref":"#/output_types/PatternRef"},
+        "repeats": {"$ref":"#/output_types/Repeats","default":"once"}
+      },
+      "required": ["pattern"],
+      "type": "object"
+    },
+    "Plays": {
+      "description": "Что клип играет.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {"notes":{"$ref":"#/output_types/PlayedPattern"}},
+          "required": ["notes"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {"hits":{"$ref":"#/output_types/Hits"}},
+          "required": ["hits"],
+          "type": "object"
+        }
+      ]
+    },
     "PointInClipPoints": {
       "additionalProperties": false,
       "description": "Место или размер. Меру называет поле, в котором он стоит.",
@@ -18957,6 +21109,7 @@
           "default": null,
           "description": "Кадр, в котором лежит содержимое графики. Не названо — тот же, что у проекта."
         },
+        "music": {"$ref":"#/output_types/MusicView"},
         "settings": {"$ref":"#/output_types/Settings","description":"Настройки целиком."},
         "speech_fixes": {"default":[],"items":{"$ref":"#/output_types/SpeechFixView"},"type":"array"},
         "tracks": {
@@ -18965,7 +21118,7 @@
           "type": "array"
         }
       },
-      "required": ["settings","formats","duration","tracks","counts"],
+      "required": ["settings","music","formats","duration","tracks","counts"],
       "type": "object"
     },
     "Ratio": {
@@ -19024,6 +21177,13 @@
       "oneOf": [
         {"const":"again","description":"С первого ключа.","type":"string"},
         {"const":"back_and_forth","description":"Туда и обратно.","type":"string"}
+      ]
+    },
+    "Repeats": {
+      "description": "Что бывает, когда паттерн кончился, а клип — ещё нет.",
+      "oneOf": [
+        {"const":"once","description":"Дальше тихо.","type":"string"},
+        {"const":"round","description":"Паттерн идёт сначала.","type":"string"}
       ]
     },
     "Revision": {
@@ -19120,6 +21280,28 @@
       },
       "required": ["name","left","top","right","bottom"],
       "type": "object"
+    },
+    "Scale": {
+      "description": "Лад: готовый по имени или свой, ступенями от тоники в полутонах.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {"named":{"$ref":"#/output_types/ScaleName"}},
+          "required": ["named"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {"steps":{"items":{"format":"uint8","maximum":11,"minimum":0,"type":"integer"},"type":"array"}},
+          "required": ["steps"],
+          "type": "object"
+        }
+      ]
+    },
+    "ScaleName": {
+      "description": "Имя готового лада.",
+      "enum": ["calm_minor","calm_major","minor","major","dark_minor","bright_minor","dreamy","blues"],
+      "type": "string"
     },
     "Sequence": {
       "description": "В каком монтаже действует правка.",
@@ -19579,6 +21761,14 @@
       "required": ["parcel"],
       "type": "object"
     },
+    "TempoChange": {
+      "properties": {
+        "from": {"$ref":"#/output_types/PatternMoment","description":"От начала песни."},
+        "tempo": {"description":"Темп в четвертях в минуту.","type":"number","x-unit":"beats_per_minute"}
+      },
+      "required": ["from","tempo"],
+      "type": "object"
+    },
     "TextAlignment": {"enum":["left","center","right"],"type":"string"},
     "TextDesign": {
       "additionalProperties": false,
@@ -19712,6 +21902,11 @@
       },
       "type": "object",
       "x-knobs": true
+    },
+    "Tonic": {
+      "description": "Нота, от которой идёт лад.",
+      "enum": ["c","c_sharp","d","d_sharp","e","f","f_sharp","g","g_sharp","a","a_sharp","b"],
+      "type": "string"
     },
     "Touched": {
       "description": "Объект, который стал другим. Список считается сравнением документов, а не со слов команды.",
@@ -19964,6 +22159,19 @@
         "refusals": ["track.not_found"],
         "summary": "Клипы открытого монтажа: дорожки сверху вниз, внутри дорожки — по времени."
       },
+      "clip.notes": {
+        "example": {"clip":"clip:25"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"clip":{"$ref":"#/input_types/ClipRef"}},
+          "required": ["clip"],
+          "type": "object"
+        },
+        "is_paged": true,
+        "output": {"$ref":"#/output_types/PlayedNoteView"},
+        "refusals": ["clip.not_found"],
+        "summary": "Ноты клипа там, где они звучат на монтаже, по порядку: с темпом, кругами, скоростью и краями клипа. У клипа, который\nнот не играет, их нет."
+      },
       "clip.outside": {
         "example": {"clip":"clip:9"},
         "input": {
@@ -20028,6 +22236,22 @@
         "output": {"$ref":"#/output_types/GraphicView"},
         "refusals": [],
         "summary": "Графика и составные клипы проекта."
+      },
+      "instrument.catalogue": {
+        "example": {},
+        "input": {"additionalProperties":false,"type":"object"},
+        "is_paged": true,
+        "output": {"$ref":"#/output_types/InstrumentDescription"},
+        "refusals": [],
+        "summary": "Инструменты, которые умеет программа: ручки с пределами, свойства нот, играет ли он ноты и удары."
+      },
+      "instrument.list": {
+        "example": {},
+        "input": {"additionalProperties":false,"type":"object"},
+        "is_paged": true,
+        "output": {"$ref":"#/output_types/InstrumentView"},
+        "refusals": [],
+        "summary": "Инструменты проекта: чем считаются, как стоят их ручки и какие клипы ими звучат."
       },
       "knob.list": {
         "example": {},
@@ -20109,12 +22333,15 @@
           "effect_folder.not_found",
           "force.not_found",
           "format.not_found",
+          "instrument.not_found",
           "link_group.not_found",
           "look.not_found",
           "marker.not_found",
           "mask.not_found",
           "media.not_found",
           "motion.not_found",
+          "note.not_found",
+          "pattern.not_found",
           "pin.not_found",
           "table.not_found",
           "track.not_found",
@@ -20123,6 +22350,27 @@
           "zone.not_found"
         ],
         "summary": "Любой объект целиком по его имени. Форма ответа зависит от вида объекта."
+      },
+      "pattern.list": {
+        "example": {},
+        "input": {"additionalProperties":false,"type":"object"},
+        "is_paged": true,
+        "output": {"$ref":"#/output_types/PatternView"},
+        "refusals": [],
+        "summary": "Паттерны проекта: длина, партии и клипы, которые их играют."
+      },
+      "pattern.notes": {
+        "example": {"pattern":"pattern:1"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"pattern":{"$ref":"#/input_types/PatternRef"}},
+          "required": ["pattern"],
+          "type": "object"
+        },
+        "is_paged": true,
+        "output": {"$ref":"#/output_types/NoteView"},
+        "refusals": ["pattern.not_found"],
+        "summary": "Ноты паттерна, партия за партией. Место каждой — от начала паттерна."
       },
       "project.get": {
         "example": {},
@@ -20216,14 +22464,16 @@
     "clip.not_compound": "Клип — не графика.",
     "clip.not_found": "Клипа с таким номером нет.",
     "clip.not_group": "Клип — не группа.",
+    "clip.not_instrument": "Клип — не инструмент.",
     "clip.not_shape": "Клип — не фигура.",
     "clip.not_text": "Клип — не титр.",
     "clip.nothing_to_slip": "У клипа нет материала, который можно сдвинуть.",
     "clip.object_lost": "Клип, маска или линия идут за предметом, которого в проекте нет.",
     "clip.path_and_axes": "Место клипа ведут сразу путь и отдельные оси.",
+    "clip.plays_hits": "Клип отвечает на удары, а правка касается нот.",
     "clip.source_before_start": "Клип начинается раньше начала материала.",
     "clip.split_outside": "Точка разреза вне клипа.",
-    "clip.tie_circle": "Клипы держатся друг за друга по кругу.",
+    "clip.tie_circle": "Клипы держатся друг за друга по кругу. Круг бывает и через звук: удар, инструмент на него ответил, а под этот звук движется само тело.",
     "clip.tie_lost": "Клип держится за другой, которого рядом нет.",
     "clip.too_many_marks": "Булавок, зон или сил на клипе больше, чем бывает.",
     "clip.too_short": "С такой скоростью от клипа не осталось бы и кадра.",
@@ -20263,6 +22513,9 @@
     "gesture.absent": "Показывать пробную правку негде: жест не открыт.",
     "gesture.open": "Идёт жест: сначала его заканчивают.",
     "group.nothing_visible": "Среди выбранного нет ничего, что видно в кадре.",
+    "hits.rejected": "Удары этого клипа не слышны: в физике он не участвует, или высота и длина ответа не те.",
+    "instrument.not_found": "Инструмента с таким номером нет, или в паттерне их несколько, а чья нота, не сказано.",
+    "instrument.unknown": "Инструмента с таким именем у программы нет.",
     "key.not_found": "Ключа в этот момент нет.",
     "key.outside_clip": "Момент лежит за краем клипа.",
     "key.place_taken": "В этот момент уже стоит другой ключ.",
@@ -20305,7 +22558,10 @@
     "media.too_short": "Клип выходит за конец файла.",
     "motion.not_found": "Движения с таким номером нет.",
     "motion.rejected": "Такое движение клипу не подходит.",
+    "music.wrong": "Такого темпа, размера или лада не бывает.",
     "name.empty": "Имя пустое.",
+    "note.not_found": "Ноты с таким номером в этом паттерне нет.",
+    "note.rejected": "Такую ноту не сыграть: конец не позже начала, она раньше начала паттерна, или высота и сила не те.",
     "numbers.taken": "Документ успел измениться: правку надо посчитать заново.",
     "object.number_not_issued": "Такого номера проект ещё не выдавал.",
     "object.number_twice": "Одним номером названы двое.",
@@ -20320,6 +22576,8 @@
     "particles.absent": "У клипа нет частиц.",
     "particles.clip_rejected": "Из этого клипа частицам лететь неоткуда, или он не годится им в картинки.",
     "particles.too_many_forces": "Больше сил у частиц не бывает.",
+    "pattern.length_wrong": "Круга такой длины не бывает.",
+    "pattern.not_found": "Паттерна с таким номером нет.",
     "physics.rejected": "Такому клипу физика не подходит, или в этой роли он участвовать не может.",
     "pin.not_found": "Такой булавки у клипа нет.",
     "pin.rejected": "Приколоть нечего, такой булавки нет или их уже слишком много.",

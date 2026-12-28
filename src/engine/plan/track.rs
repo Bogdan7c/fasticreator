@@ -1,5 +1,6 @@
 //! Owned экземпляры клипов и порядок дорожек без editing APIs и lazy caches.
 use super::particle::ParticleCard;
+use super::tune::Tune;
 use super::wardrobe::{Dressed, Surroundings, Wardrobe};
 use super::{together::Inside, world::Part};
 use crate::engine::copies_guide::{LedGuide, copies_lead_at, particle_guide_at};
@@ -15,6 +16,7 @@ use crate::model::matte::Matte;
 use crate::model::media::MediaKind;
 use crate::model::motion::{Actor, ClipMotions, Crowd, Edge, Pose, PosedLook, Subject};
 use crate::model::motion_blur::{BlurSamples, ShutterAngle};
+use crate::model::performance::Performance;
 use crate::model::physics::{
     Bodies, ComesFrom, LinkKind, Physics, PhysicsKnob, PhysicsRole, Pieces, Strike,
 };
@@ -37,7 +39,10 @@ use crate::model::{motion::Sketch, repaint::Repaint};
 use crate::model::{project::WatchedSurface, tracking::WatchedSight};
 use media_engine::timeline::{CopyWave, GasFlow, Guide, GuideLead, MatterFlow, WaveFlow};
 use projection::Projection;
-use std::sync::Arc;
+use std::{
+    fmt::{Debug, Formatter},
+    sync::Arc,
+};
 
 /// Текст не заявляет несуществующий video stream, в отличие от legacy Clip::stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +53,8 @@ pub enum SelectedStream {
     GeneratedShape,
     /// Частицы: каждый их кадр считает видеокарта.
     Simulated,
+    /// Инструмент: звук считает граф, а не файл.
+    Played,
     /// Группа: своей картинки у неё нет.
     Nothing,
     /// Слой эффектов: материала нет, есть только то, что он меняет.
@@ -64,6 +71,7 @@ impl SelectedStream {
             Self::GeneratedText
             | Self::GeneratedShape
             | Self::Simulated
+            | Self::Played
             | Self::Nothing
             | Self::Adjustment(_) => None,
         }
@@ -72,7 +80,7 @@ impl SelectedStream {
 
 /// Копия валидированного клипа. Приватный Clip не выдаётся наружу: API снимка
 /// не зависит от будущего появления команд редактирования в доменной модели.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct PlaybackClip {
     pub(super) clip: Clip,
     /// Предметы, за которыми едут клип и его маски.
@@ -87,6 +95,38 @@ pub struct PlaybackClip {
     pub(super) wardrobe: Option<Arc<Wardrobe>>,
     /// Картинка каждой частицы.
     card: Option<Arc<ParticleCard>>,
+    /// Что клип играет. `None` — он не инструмент.
+    tune: Option<Arc<Tune>>,
+}
+
+/// По этому тексту узнают физику, закреплённую за проектом, поэтому у клипа без инструмента он тот же, что и до появления
+/// нот: иначе прежние проекты считали бы её заново.
+impl Debug for PlaybackClip {
+    fn fmt(&self, out: &mut Formatter<'_>) -> std::fmt::Result {
+        // Перечислены все поля: забытое новое поле не соберётся.
+        let Self {
+            clip,
+            sights,
+            steady,
+            shutter,
+            inside,
+            wardrobe,
+            card,
+            tune,
+        } = self;
+        let mut text = out.debug_struct("PlaybackClip");
+        text.field("clip", clip)
+            .field("sights", sights)
+            .field("steady", steady)
+            .field("shutter", shutter)
+            .field("inside", inside)
+            .field("wardrobe", wardrobe)
+            .field("card", card);
+        if let Some(tune) = tune {
+            text.field("tune", tune);
+        }
+        text.finish()
+    }
 }
 
 /// Затвор клипа вместе с тем, из скольких мест складывать смаз.
@@ -226,6 +266,7 @@ impl PlaybackClip {
             inside: None,
             wardrobe: None,
             card: ParticleCard::of(project, track, neighbours, clip, knowledge).map(Arc::new),
+            tune: Tune::of(project, clip),
         }
     }
 
@@ -260,6 +301,7 @@ impl PlaybackClip {
             ClipContent::Group { .. } | ClipContent::Force => SelectedStream::Nothing,
             ClipContent::Adjustment => SelectedStream::Adjustment(self.clip.stream()),
             ClipContent::Compound(_) => SelectedStream::Compound(self.clip.stream()),
+            ClipContent::Instrument(_) => SelectedStream::Played,
         }
     }
     /// Полуоткрытый монтажный интервал.
@@ -318,6 +360,19 @@ impl PlaybackClip {
     /// Просьба убрать тряску. `None` — картинка остаётся как снята.
     pub fn steady_order(&self) -> Option<SteadyOrder> {
         self.steady
+    }
+    /// Каким инструментом клип играет и как стоят его ручки. `None` — он не инструмент.
+    pub fn performance(&self) -> Option<&Performance> {
+        self.clip.performance()
+    }
+    /// Что он играет, уже на своих местах монтажа.
+    pub fn tune(&self) -> Option<&Tune> {
+        self.tune.as_deref()
+    }
+    /// Одинаково ли клипы играют: тем же инструментом с теми же ручками те же ноты.
+    pub(super) fn plays_same_as(&self, other: &Self) -> bool {
+        let instrument = |clip: &Self| clip.performance().and_then(|own| own.found().cloned());
+        self.tune == other.tune && instrument(self) == instrument(other)
     }
     pub fn fades(&self) -> ClipFades {
         self.clip.fades()

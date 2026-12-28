@@ -62,6 +62,7 @@ pub struct PanelHeights {
     pub toolbar: f32,
     pub path: f32,
     pub keyframes: f32,
+    pub notes: f32,
 }
 
 /// Разделы панели таймлайна: тулбар сверху, тело в середине, полоса прокрутки снизу.
@@ -75,6 +76,8 @@ pub struct PanelSections {
     pub keyframes: Rect,
     // Тело панели: линейка сверху и область дорожек под ней.
     pub body: Rect,
+    /// Сетка нот под дорожками; пустая, когда её нет.
+    pub notes: Rect,
     // Нижняя полоса горизонтальной прокрутки.
     pub scrollbar: Rect,
 }
@@ -101,23 +104,30 @@ impl PanelSections {
         let lanes_height = heights.keyframes.min(maximum_lanes);
         let keyframes =
             Rect::from_min_size(path.left_bottom(), Vec2::new(panel.width(), lanes_height));
-        // Остаток панели делится между телом и полосой прокрутки.
+        // Дорожкам остаётся не меньше, чем при раскрытых ключах: ноты берут только лишнее.
+        let notes_height = heights.notes.min(maximum_lanes - lanes_height);
+        // Остаток панели делится между телом, сеткой нот и полосой прокрутки.
         let rest = Rect::from_min_max(Pos2::new(panel.min.x, keyframes.max.y), panel.max);
         // Полоса прокрутки не может быть выше остатка панели.
         let scrollbar_height = layout.scrollbar_height.max(0.0).min(rest.height());
         // Тело занимает всё, кроме полосы прокрутки.
         let body = Rect::from_min_max(
             rest.min,
-            Pos2::new(rest.max.x, rest.max.y - scrollbar_height),
+            Pos2::new(rest.max.x, rest.max.y - scrollbar_height - notes_height),
+        );
+        let notes = Rect::from_min_size(
+            Pos2::new(rest.min.x, body.max.y),
+            Vec2::new(rest.width(), notes_height),
         );
         // Полоса прокрутки прижата к нижнему краю панели.
-        let scrollbar = Rect::from_min_max(Pos2::new(rest.min.x, body.max.y), rest.max);
+        let scrollbar = Rect::from_min_max(Pos2::new(rest.min.x, notes.max.y), rest.max);
         // Возвращаем готовые разделы.
         Self {
             toolbar,
             path,
             keyframes,
             body,
+            notes,
             scrollbar,
         }
     }
@@ -318,6 +328,7 @@ mod tests {
             toolbar,
             path: 0.0,
             keyframes: 0.0,
+            notes: 0.0,
         }
     }
 
@@ -328,12 +339,29 @@ mod tests {
             toolbar: 36.0,
             path: 28.0,
             keyframes: 10_000.0,
+            notes: 10_000.0,
         };
         let sections = PanelSections::split(panel(), layout(), heights);
         assert_eq!(sections.path.min.y, sections.toolbar.max.y);
         assert_eq!(sections.path.height(), 28.0);
         assert_eq!(sections.keyframes.min.y, sections.path.max.y);
         assert!(sections.body.height() >= layout().ruler_height + 48.0 - 0.01);
+    }
+
+    /// Ноты стоят под дорожками, над полосой прокрутки, и берут место у дорожек, а не у неё.
+    #[test]
+    fn the_notes_take_their_place_under_the_tracks() {
+        let without = PanelSections::split(panel(), layout(), only_toolbar(36.0));
+        let heights = PanelHeights {
+            notes: 90.0,
+            ..only_toolbar(36.0)
+        };
+        let sections = PanelSections::split(panel(), layout(), heights);
+        assert_eq!(sections.notes.height(), 90.0);
+        assert_eq!(sections.notes.min.y, sections.body.max.y);
+        assert_eq!(sections.scrollbar, without.scrollbar);
+        assert_eq!(sections.body.min, without.body.min);
+        assert!((without.body.height() - sections.body.height() - 90.0).abs() < 0.01);
     }
 
     // Проверяем, что схлопнутая панель не даёт отрицательных размеров.

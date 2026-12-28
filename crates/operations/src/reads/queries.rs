@@ -1,15 +1,15 @@
 //! Имена и входы чтений. Ответы собирает соседний модуль.
 use super::{
     BoundsView, ClipKind, ClipRow, EffectDescription, EffectView, FragmentRecord, FrameFormatView,
-    GraphicView, KnobFamily, KnobView, LookView, MarkerView, MaskView, MediaView, ObjectView,
-    OutsideKnobNow, ProjectView, TableRow, TableView, TemplateRecord, TrackView, TrackedObjectView,
-    TransitionView,
+    GraphicView, InstrumentDescription, InstrumentView, KnobFamily, KnobView, LookView, MarkerView,
+    MaskView, MediaView, NoteView, ObjectView, OutsideKnobNow, PatternView, PlayedNoteView,
+    ProjectView, TableRow, TableView, TemplateRecord, TrackView, TrackedObjectView, TransitionView,
 };
 use crate::{
     reasons,
     wire::{
         effects::{EffectCode, LutTable},
-        ids::{ClipRef, CompoundRef, ObjectRef, TableRef, TrackRef},
+        ids::{ClipRef, CompoundRef, ObjectRef, PatternRef, TableRef, TrackRef},
         time::Moment,
         tracking::PathPoint,
     },
@@ -80,7 +80,7 @@ queries! {
         MEDIA_NOT_FOUND, TRACK_NOT_FOUND, CLIP_NOT_FOUND, EFFECT_NOT_FOUND, EFFECT_FOLDER_NOT_FOUND,
         MASK_NOT_FOUND, MOTION_NOT_FOUND, TRANSITION_NOT_FOUND, MARKER_NOT_FOUND, COMPOUND_NOT_FOUND,
         LOOK_NOT_FOUND, FORMAT_NOT_FOUND, TABLE_NOT_FOUND, TRACKED_OBJECT_NOT_FOUND, LINK_NOT_FOUND,
-        PIN_NOT_FOUND, ZONE_NOT_FOUND, FORCE_NOT_FOUND,
+        PIN_NOT_FOUND, ZONE_NOT_FOUND, FORCE_NOT_FOUND, INSTRUMENT_NOT_FOUND, PATTERN_NOT_FOUND, NOTE_NOT_FOUND,
     ]
     example { "object": "clip:1" };
 
@@ -223,6 +223,33 @@ queries! {
     } -> Pages<PathPoint>
     refuses [TRACKED_OBJECT_NOT_FOUND]
     example { "object": "tracked_object:1" };
+
+    /// Инструменты проекта: чем считаются, как стоят их ручки и какие клипы ими звучат.
+    "instrument.list" Instruments {} -> Pages<InstrumentView>
+    example {};
+
+    /// Инструменты, которые умеет программа: ручки с пределами, свойства нот, играет ли он ноты и удары.
+    "instrument.catalogue" InstrumentCatalogue {} -> Pages<InstrumentDescription>
+    example {};
+
+    /// Паттерны проекта: длина, партии и клипы, которые их играют.
+    "pattern.list" Patterns {} -> Pages<PatternView>
+    example {};
+
+    /// Ноты паттерна, партия за партией. Место каждой — от начала паттерна.
+    "pattern.notes" PatternNotes {
+        pattern: PatternRef,
+    } -> Pages<NoteView>
+    refuses [PATTERN_NOT_FOUND]
+    example { "pattern": "pattern:1" };
+
+    /// Ноты клипа там, где они звучат на монтаже, по порядку: с темпом, кругами, скоростью и краями клипа. У клипа, который
+    /// нот не играет, их нет.
+    "clip.notes" ClipNotes {
+        clip: ClipRef,
+    } -> Pages<PlayedNoteView>
+    refuses [CLIP_NOT_FOUND]
+    example { "clip": "clip:25" };
 
     /// Ручки, которые бывают у клипов и масок, по семействам: пределы, единицы, варианты и то, с чего они начинают в
     /// этом проекте. Промежутки первых копий подбирают по самому клипу: какими они вышли, отвечает `clip.knobs`.

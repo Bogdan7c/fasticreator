@@ -8,6 +8,7 @@ use crate::model::{
     labour,
     weight::{Own, PartsApart, SharedPart, Weight, weighs, whole},
 };
+use std::sync::Arc;
 
 /// Указатель и счётчики его владельцев у каждой общей части.
 const POINTER: usize = 3 * size_of::<usize>();
@@ -69,6 +70,7 @@ impl Weight for ClipContent {
             Self::Text { text } => text.heap(),
             Self::Shape(shape) => shape.heap(),
             Self::Simulation(simulation) => simulation.heap(),
+            Self::Instrument(performance) => performance.heap(),
             Self::Media(_)
             | Self::Matter
             | Self::Adjustment
@@ -158,11 +160,20 @@ impl Project {
             + self.formats.weight()
             + self.speech_fixes.weight_apart(&other.speech_fixes)
             + self.objects.weight_apart(&other.objects)
-            + self.tables.weight_apart(&other.tables);
+            + self.tables.weight_apart(&other.tables)
+            + self.band.weight_apart(&other.band, &mut parts)
+            + self.music_apart(other);
         Own {
             bytes,
             parts: parts.finish(|| other.shared_parts()),
         }
+    }
+
+    fn music_apart(&self, other: &Self) -> usize {
+        if Arc::ptr_eq(&self.music, &other.music) {
+            return 0;
+        }
+        whole(&*self.music)
     }
 
     /// Все общие части документа, в том числе повторённые.
@@ -181,6 +192,7 @@ impl Project {
         for source in self.media_sources() {
             (**source).note_shared(&mut found);
         }
+        self.band.note_shared(&mut found);
         found
     }
 

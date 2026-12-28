@@ -1,5 +1,11 @@
 //! Звук, под который движутся клипы: редактор слушает его в фоне, а помощники — перед работой.
-use crate::model::{ear::SoundSpectrum, knowledge::Knowledge, project::Project};
+use super::made_sounds;
+use crate::model::{
+    ear::{SoundKey, SoundSpectrum},
+    knowledge::Knowledge,
+    media::MediaContentKey,
+    project::{PlayedKey, Project},
+};
 use media_engine::{
     analysis::{SoundBands, hear_bands},
     error::EngineError,
@@ -36,29 +42,64 @@ pub(crate) fn hear_for_motions(
     knowledge: &Knowledge,
     cancel: &AtomicBool,
 ) -> Result<(Project, Knowledge), EngineError> {
-    let project = knowledge.hear(&project);
-    let mut heard = knowledge.heard().clone();
-    for file in project.unheard_sounds(knowledge) {
-        let path = project
-            .media_source(file.media())
-            .and_then(|source| source.asset_path());
-        let bands = path.map(|path| hear_bands(Path::new(path), cancel));
-        let sound = match bands {
-            Some(Ok(bands)) => Some(spectrum_of(Arc::new(bands))),
-            Some(Err(EngineError::Cancelled)) => return Err(EngineError::Cancelled),
-            Some(Err(error)) => {
-                eprintln!(
-                    "Файл {} не удалось прослушать: {error}",
-                    path.unwrap_or_default()
-                );
-                None
-            }
-            None => None,
-        };
-        heard = heard.with(file, sound);
+    let mut knowledge = knowledge.clone();
+    let mut project = knowledge.hear(&project);
+    // Инструмент, ручку которого ведёт услышанное, звучит уже иначе, и слушают его ещё раз. Кругов среди таких связей
+    // документ не держит, поэтому вопросы кончаются.
+    loop {
+        let unheard = project.unheard_sounds(&knowledge);
+        if unheard.is_empty() {
+            return Ok((project, knowledge));
+        }
+        let mut heard = knowledge.heard().clone();
+        for key in unheard {
+            let sound = match key {
+                SoundKey::File(file) => hear_file(&project, file, cancel)?,
+                SoundKey::Played(played) => hear_instrument(&project, played, cancel)?,
+            };
+            heard = heard.with(key, sound);
+        }
+        knowledge = knowledge.with_heard(heard);
+        project = knowledge.hear(&project);
     }
-    let knowledge = knowledge.with_heard(heard);
-    Ok((knowledge.hear(&project), knowledge))
+}
+
+type Heard = Option<Arc<dyn SoundSpectrum>>;
+
+fn hear_file(
+    project: &Project,
+    file: MediaContentKey,
+    cancel: &AtomicBool,
+) -> Result<Heard, EngineError> {
+    let path = project
+        .media_source(file.media())
+        .and_then(|source| source.asset_path());
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    match hear_bands(Path::new(path), cancel) {
+        Ok(bands) => Ok(Some(spectrum_of(Arc::new(bands)))),
+        Err(EngineError::Cancelled) => Err(EngineError::Cancelled),
+        Err(error) => {
+            eprintln!("Файл {path} не удалось прослушать: {error}");
+            Ok(None)
+        }
+    }
+}
+
+fn hear_instrument(
+    project: &Project,
+    played: PlayedKey,
+    cancel: &AtomicBool,
+) -> Result<Heard, EngineError> {
+    match made_sounds::listen(project, played, cancel) {
+        Ok(sound) => Ok(sound.map(|sound| sound.spectrum)),
+        Err(EngineError::Cancelled) => Err(EngineError::Cancelled),
+        Err(error) => {
+            eprintln!("Инструмент не удалось послушать: {error}");
+            Ok(None)
+        }
+    }
 }
 
 #[cfg(test)]

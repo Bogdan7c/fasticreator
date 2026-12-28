@@ -110,6 +110,8 @@ pub(super) fn menu(
             zone,
         };
         let command = EditorCommand::Frames(edit);
-        actions.push(PreviewAction::Editor(EditorAction::Command(command)));
+        actions.push(PreviewAction::Editor(Box::new(EditorAction::Command(
+            command,
+        ))));
     }
 }

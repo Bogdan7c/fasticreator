@@ -101,6 +101,7 @@ fn cargo(context: &Context, document: &Project) -> Option<Cargo> {
                 ..
             } => Some(Cargo::Effect(*entry)),
             CreativeEntry::Effect { .. }
+            | CreativeEntry::Instrument(_)
             | CreativeEntry::LutFile
             | CreativeEntry::Transition(_) => None,
         };

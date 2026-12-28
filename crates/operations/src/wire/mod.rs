@@ -19,6 +19,7 @@ pub mod look;
 pub mod masks;
 pub mod media;
 pub mod motions;
+pub mod music;
 pub mod pace;
 pub mod particles;
 pub mod physics;

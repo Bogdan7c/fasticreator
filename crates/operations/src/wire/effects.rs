@@ -19,6 +19,7 @@ use document::{
         effect_name::EffectName as ModelName,
         lut::LutSettings,
         project::ShareTarget as ModelTarget,
+        sound_nodes::known_effect,
     },
     project_file,
 };
@@ -152,7 +153,7 @@ fn described(
         })
         .transpose()?;
     let fits = |effect: &Arc<Description>| print.is_none_or(|print| effect.fingerprint() == print);
-    if let Some(effect) = built_in::effect(id).filter(|effect| fits(effect)) {
+    if let Some(effect) = known_effect(id).filter(|effect| fits(effect)) {
         return Ok(Arc::clone(effect));
     }
     let kinds = around.project.effect_kinds_everywhere();
@@ -256,7 +257,7 @@ impl Wire for Effect {
             EffectKind::Catalog(settings) => {
                 let effect = settings.effect();
                 let (values, kept) = split(effect, settings.values());
-                let own = built_in::effect(effect.id());
+                let own = known_effect(effect.id());
                 if own.is_some_and(|own| own.fingerprint() == effect.fingerprint()) {
                     return Self::Named {
                         name: Key::write(&effect.id()),

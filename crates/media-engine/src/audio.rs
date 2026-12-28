@@ -601,7 +601,13 @@ fn sounds_by_itself(track: &AudioTrack) -> bool {
 fn fade(clip: &AudioClip, inside: MediaTime) -> f32 {
     let smooth = |share: f64| (share * std::f64::consts::FRAC_PI_2).sin();
     let left = clip.range.duration().saturating_sub(inside);
-    (smooth(passed_share(inside, clip.fade_in)) * smooth(passed_share(left, clip.fade_out))) as f32
+    let fade_out = if clip.tail > MediaTime::ZERO {
+        // Материал уже спал сам, до эффектов.
+        MediaTime::ZERO
+    } else {
+        clip.fade_out
+    };
+    (smooth(passed_share(inside, clip.fade_in)) * smooth(passed_share(left, fade_out))) as f32
 }
 
 /// Какая доля нарастания длиной `length` уже пройдена.
@@ -612,5 +618,7 @@ fn passed_share(passed: MediaTime, length: MediaTime) -> f64 {
     (passed.as_secs_f64() / length.as_secs_f64()).clamp(0.0, 1.0)
 }
 
+#[cfg(test)]
+mod tail_tests;
 #[cfg(test)]
 mod tests;

@@ -1,5 +1,11 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
+mod instrument_desk;
+mod instrument_sounds;
+#[cfg(test)]
+mod instrument_sounds_tests;
+#[cfg(test)]
+mod note_tests;
 mod playback_bridge;
 mod row_desk;
 mod sequences;
@@ -208,6 +214,8 @@ pub struct EditorApp {
     playback: playback_bridge::PlaybackBridge,
     /// Что услышано в файлах и какие кривые громкости из этого вышли.
     sound: sound_keeper::SoundKeeper,
+    /// Послушанные инструменты.
+    made_sounds: crate::engine::made_sounds::MadeSounds,
     balancer: SoundBalancer,
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
@@ -384,8 +392,13 @@ impl EditorApp {
         let settings = store.load(&config.layout).into_settings();
         let storage = &settings.storage;
         choose_cache_home(storage.folder.clone());
-        let services =
-            EngineServices::on_gpu(gpu, &config, storage.limit(), settings.footage_looks())?;
+        let services = EngineServices::on_gpu(
+            gpu,
+            &config,
+            storage.limit(),
+            settings.footage_looks(),
+            settings.sound_graphs.choices(),
+        )?;
         let settings_folder = store.folder();
         let mut app = Self::build(config, document, store, services)?;
         app.black_box = black_box;
@@ -394,6 +407,7 @@ impl EditorApp {
         app.follow_path_settings();
         app.follow_motion_settings();
         app.restore_key_panel();
+        app.restore_notes();
         let favorites = app.workspace.settings().favorite_effects.iter();
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
@@ -521,6 +535,7 @@ impl EditorApp {
             )
             .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
+            made_sounds: services.made_sounds,
             balancer: SoundBalancer::default(),
             gaps: Default::default(),
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
@@ -892,6 +907,7 @@ impl EditorApp {
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
+        self.remember_notes();
         self.follow_curve_requests();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
@@ -918,6 +934,7 @@ impl EditorApp {
         // нарисовала в этом же кадре. Поэтому прокрутка библиотеки сразу меняет набор работы,
         // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
         let library_work = self.sync_library_media();
+        self.follow_instrument_sounds();
         self.sync_filmstrips();
         // Пока provider не ответил, egui продолжает качать media clock без busy loop.
         // Панели могут запустить transport после pump_playback: следующий кадр
@@ -1805,6 +1822,9 @@ impl EditorApp {
                         Some(_) => self.create_chart_of(table, kind, at),
                         None => self.create_chart(kind, at),
                     };
+                }
+                LibraryAction::PlaceInstrument(kind) => {
+                    self.place_instrument(kind, self.edit_point(), None);
                 }
                 LibraryAction::CreateCounter => {
                     self.create_counter(self.edit_point());

@@ -64,6 +64,7 @@ pub enum KnobFile {
     Particles { knob: String },
     Physics { knob: String },
     Outside { knob: String },
+    Instrument { knob: String },
 }
 
 named_in_file!(LeadWayFile, LeadWay: Instead, OnTop);
@@ -171,6 +172,9 @@ pub(super) fn address_file(address: &KnobAddress) -> KnobAddressFile {
             KeyframeParameter::Outside(key) => KnobFile::Outside {
                 knob: key.as_str().to_owned(),
             },
+            KeyframeParameter::Instrument(key) => KnobFile::Instrument {
+                knob: key.as_str().to_owned(),
+            },
         },
     }
 }
@@ -198,6 +202,7 @@ pub(super) fn address_of(file: &KnobAddressFile) -> Option<KnobAddress> {
         KnobFile::Particles { knob } => KeyframeParameter::Simulation(knob_id_of(knob).ok()?),
         KnobFile::Physics { knob } => KeyframeParameter::Physics(knob_id_of(knob).ok()?),
         KnobFile::Outside { knob } => KeyframeParameter::Outside(knob_id_of(knob).ok()?),
+        KnobFile::Instrument { knob } => KeyframeParameter::Instrument(knob_id_of(knob).ok()?),
     };
     Some(KnobAddress {
         clip: ClipId::from(file.clip),

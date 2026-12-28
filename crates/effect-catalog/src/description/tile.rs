@@ -4,14 +4,11 @@ use super::{
     error::{DescriptionError, Place, expected},
     fields::{SceneField, TileFields},
 };
-use crate::{Comparison, KnobValues, Role, Scene, Tile};
+use crate::{Comparison, KnobValues, Role, Scene, Tile, tile::HALFWAY};
 use property::{
     Knob,
     description::{Problem as KnobProblem, written_value},
 };
-
-/// На середине переход виден лучше всего.
-const HALFWAY: f32 = 0.5;
 
 pub(super) fn read(
     fields: TileFields,

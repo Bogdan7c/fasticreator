@@ -57,6 +57,7 @@ pub mod follow_edit;
 mod history;
 /// Шаг по истории, который не трогает чужого.
 mod history_step;
+pub mod instrument_edit;
 pub mod mask_edit;
 pub mod particles_edit;
 pub mod physics_edit;

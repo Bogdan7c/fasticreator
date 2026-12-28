@@ -7,6 +7,8 @@
 //! документ целиком — `project`, а его монтажные команды — `project::editing`.
 
 // Подмодуль устойчивых идентификаторов документа.
+/// Инструменты и паттерны проекта одним набором.
+pub mod band;
 pub mod belonging;
 pub mod beside;
 /// Чем один проект отличается от другого.
@@ -63,10 +65,13 @@ pub mod lut;
 /// Фигуры, нарисованные самим редактором.
 /// Рисунки из файлов.
 pub mod drawing;
+/// Инструменты, паттерны с нотами и музыка проекта.
+pub mod instrument;
 /// Счёт долгой работы над документом: для проверок.
 pub(crate) mod labour;
 /// Ручки графики, вынесенные наружу.
 pub mod outside;
+mod register;
 /// Перекраска графики снаружи.
 pub mod repaint;
 pub mod shape;
@@ -76,6 +81,8 @@ pub mod shared;
 pub mod simulation;
 pub mod sound_care;
 pub mod sound_mix;
+/// Узлы графа звука: инструменты и обработки.
+pub mod sound_nodes;
 pub mod source_color;
 pub mod speech_fixes;
 pub mod speed_curve;
@@ -88,6 +95,9 @@ pub(crate) mod weight;
 pub mod window_view;
 // Подмодуль маркеров линейки: отмеченные точки времени внутри проекта.
 pub mod marker;
+pub mod music;
+pub mod pattern;
+pub mod performance;
 // Готовые места точки вращения.
 pub mod per_row;
 pub mod physics;

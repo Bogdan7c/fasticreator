@@ -29,6 +29,16 @@ fn listed_apart<'a>(
     let objects = has(|one, other| one.objects.is_same(&other.objects));
     let objects = objects.then(|| one.objects.iter());
     let tables = has(|one, other| one.tables.is_same(&other.tables)).then(|| one.tables.iter());
+    let band = has(|one, other| one.band.is_same(&other.band)).then_some(&one.band);
+    let instruments = band.into_iter().flat_map(|band| band.instruments().iter());
+    let instruments = instruments.map(|(id, _)| (id.value(), DocumentObject::Instrument(id)));
+    let patterns = band.into_iter().flat_map(|band| band.patterns().iter());
+    let patterns = patterns.flat_map(|(id, pattern)| {
+        let own = (id.value(), DocumentObject::Pattern(id));
+        let notes = pattern.notes();
+        let notes = notes.map(|(_, note, _)| (note.value(), DocumentObject::Note(note)));
+        std::iter::once(own).chain(notes)
+    });
     let sources = media.into_iter().flatten().flat_map(|source| {
         let own = (source.id().value(), DocumentObject::Media(source.id()));
         std::iter::once(own).chain(of_stack(source.corrections()))
@@ -40,6 +50,8 @@ fn listed_apart<'a>(
         .chain(compounds.map(|id| (id.value(), DocumentObject::Compound(id))))
         .chain(objects.map(|id| (id.value(), DocumentObject::Tracked(id))))
         .chain(tables.map(|id| (id.value(), DocumentObject::Table(id))))
+        .chain(instruments)
+        .chain(patterns)
 }
 
 /// То же о маркерах и переходах монтажа.

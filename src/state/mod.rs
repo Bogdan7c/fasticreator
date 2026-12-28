@@ -9,6 +9,7 @@ use crate::model::settings::FrameRate;
 pub mod connections;
 pub mod key_desk;
 pub mod motion_sound;
+pub mod note_desk;
 pub mod recording;
 pub mod row_maker;
 pub mod ui_state;

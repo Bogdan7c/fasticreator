@@ -189,4 +189,5 @@ pub(super) fn tidy(document: &mut Project, place: Place, before: &Project, knowl
     document.keep_centered(&earlier, knowledge);
     document.remove_emptied_tracks(&earlier);
     document.stand_back();
+    document.drop_unplayed();
 }

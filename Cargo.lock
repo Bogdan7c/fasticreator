@@ -1056,6 +1056,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sheets",
+ "sound",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -1344,6 +1345,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sheets",
+ "sound",
  "svg-picture",
  "template-file",
  "thiserror 2.0.20",
@@ -2969,6 +2971,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sheets",
+ "sound",
 ]
 
 [[package]]

@@ -15,7 +15,7 @@ pub use luts::{LutKey, MAX_LUTS, OwnLut, OwnLuts};
 pub use offers::EffectAction;
 pub(crate) use writing::write;
 
-use crate::model::creative::EffectKind;
+use crate::model::{creative::EffectKind, sound_nodes::known_effect};
 use effect_catalog::{Effect, EffectTarget, Role, built_in};
 use property::Id;
 use std::{path::PathBuf, sync::Arc};
@@ -78,7 +78,7 @@ pub struct EffectLibrary {
 impl EffectLibrary {
     /// Эффект по постоянному имени.
     pub fn effect(&self, id: Id) -> Option<&Arc<Effect>> {
-        built_in::effect(id).or_else(|| self.own_working().find(|effect| effect.id() == id))
+        known_effect(id).or_else(|| self.own_working().find(|effect| effect.id() == id))
     }
 
     /// Все рабочие переходы: сначала встроенные, затем свои.

@@ -149,6 +149,9 @@ impl Clip {
         if let Some(physics) = self.physics_mut() {
             physics.change_clips(&change);
         }
+        if let Some(performance) = self.performance_mut() {
+            performance.change_clips(&change);
+        }
     }
 }
 

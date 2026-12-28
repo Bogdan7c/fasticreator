@@ -54,6 +54,7 @@ pub enum ClipKind {
     Adjustment,
     Graphic,
     Group,
+    Instrument,
 }
 
 impl ClipKind {
@@ -68,6 +69,7 @@ impl ClipKind {
             ClipContent::Adjustment => Self::Adjustment,
             ClipContent::Compound(_) => Self::Graphic,
             ClipContent::Group { .. } => Self::Group,
+            ClipContent::Instrument(_) => Self::Instrument,
         }
     }
 }

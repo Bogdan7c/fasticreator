@@ -73,6 +73,7 @@ src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generato
 src/cache_making/cost_tests.rs::scene_cost | замер, а не проверка
 src/cache_making/frames.rs::tests::frame_by_frame_cost | замер, а не проверка
 src/cache_making/frames.rs::tests::frames_late_for_the_show | замер, а не проверка
+src/engine/music_tests.rs::a_long_song_is_rebuilt | замер скорости: cargo test --release --bin fasticreator -- --ignored --nocapture a_long_song_is_rebuilt
 src/engine/particles_tests.rs::a_crowd_costs | замер, а не проверка
 src/engine/plan/wardrobe_tests.rs::hundred_copies_are_measured | замер времени, а не проверка
 src/engine/solids/gas_tests.rs::gas_scenes | рисует картинки, а не проверяет

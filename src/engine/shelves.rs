@@ -6,6 +6,7 @@ use super::{
     cutouts::{CutoutRecipe, Footage},
     smooth_frames::SmoothRecipe,
     solids::KeptShelf,
+    sound_graphs::{SoundChoices, SoundGraphs},
     steady_making::ReadyPaths,
 };
 use crate::model::{mask::MaskObject, media::MediaSource};
@@ -74,10 +75,12 @@ pub(crate) struct Shelves {
     pub(crate) detail: DetailShelf,
     /// Физика, посчитанная впрок или закреплённая за проектом.
     pub(crate) physics: KeptShelf,
+    /// Собранные графы звука. На диске они не лежат.
+    pub(crate) sounds: SoundGraphs,
 }
 
 impl Shelves {
-    /// Полки программы.
+    /// Полки программы. Звук на них считает процессор: у кого есть видеокарта, тот кладёт сюда свою полку графов.
     pub(crate) fn of_system(looks: FootageLooks) -> Self {
         Self {
             voices: VoiceShelf::new(cache_folder(VOICES_FOLDER)),
@@ -89,6 +92,7 @@ impl Shelves {
             clean: clean_shelf(looks.noise),
             detail: detail_shelf(looks.detail),
             physics: KeptShelf::of_system(),
+            sounds: SoundGraphs::on_processor(SoundChoices::default()),
         }
     }
 
@@ -135,6 +139,7 @@ impl Shelves {
                 beside_project: None,
                 cache: Some(folder.join(CacheKind::Physics.folder())),
             },
+            sounds: SoundGraphs::on_processor(SoundChoices::default()),
             clean: CleanShelf::open(folder.join(CLEAN_FOLDER), looks.noise),
             detail: DetailShelf::open(folder.join(DETAIL_FOLDER), looks.detail),
             smooth: SmoothShelf::open(

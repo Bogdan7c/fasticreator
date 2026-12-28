@@ -1,6 +1,8 @@
 //! То, чего окно прислать не может, а клиент со стороны — может: чужая ручка, ячейка за краем таблицы, отрезки вперемешку.
 //!
 //! Документ на такое либо молчит, либо отвечает не о том: для окна разницы нет. Правил самих правок здесь нет.
+mod music;
+
 use crate::{
     fault::Fault,
     reasons,
@@ -19,7 +21,9 @@ use document::{
         mask::MaskVector,
         outside::{FaceKnob, OutsideValue},
         physics::{PhysicsKnob, PhysicsRole},
-        project::{CaptionEdit, CellEdit, Clip, OutsideEdit, PathEdit, Project, TableEdit},
+        project::{
+            CaptionEdit, CellEdit, Clip, OutsideEdit, PathEdit, PerformanceEdit, Project, TableEdit,
+        },
         repaint::Repaint,
         shape::ShapeEdit,
         time::{Time, TimeRange},
@@ -80,6 +84,19 @@ pub(super) fn check(command: &Command, project: &Project) -> Result<(), Fault> {
             let table = project.tables().get(*table);
             table.map_or(Ok(()), |table| check_cell(table.sheet(), edit))
         }
+        Command::PlaceInstrument(new) => music::check_new(new),
+        Command::EditInstrument { instrument, edit } => {
+            let known = project.instruments().get(*instrument);
+            music::check_instrument(known.map(|own| &**own), edit)
+        }
+        Command::EditPattern { pattern, edit } => {
+            let known = project.patterns().get(*pattern);
+            music::check_pattern(known.map(|own| &**own), edit)
+        }
+        Command::EditPerformance {
+            edit: PerformanceEdit::PlayHits(hits),
+            ..
+        } => music::check_answer(hits),
         _ => check_knobs(command, project),
     }
 }

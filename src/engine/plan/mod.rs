@@ -8,6 +8,7 @@ mod equivalence;
 pub mod particle;
 mod source;
 mod together;
+pub mod tune;
 mod wardrobe;
 mod world;
 
@@ -203,6 +204,7 @@ impl PlaybackPlan {
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
                 | ClipContent::Matter
+                | ClipContent::Instrument(_)
                 | ClipContent::Force => false,
             })
     }

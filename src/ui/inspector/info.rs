@@ -100,6 +100,7 @@ fn kind_of(selection: &InspectorSelection<'_>, clip: &Clip) -> &'static str {
             .and_then(Physics::matter)
             .map_or("Matter", MatterKind::label),
         ClipContent::Compound(_) => "Compound clip",
+        ClipContent::Instrument(_) => "Instrument",
         ClipContent::Media(_) if !is_picture(clip) => "Sound",
         ClipContent::Media(_) if source.is_some_and(MediaSource::is_still) => "Image",
         ClipContent::Media(_) => "Video",

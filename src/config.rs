@@ -54,6 +54,21 @@ pub struct LayoutConfig {
     pub effect_tile_width: u32,
     pub motion_path: MotionPathLayout,
     pub curves: CurvesLayout,
+    pub notes: NotesLayout,
+}
+
+/// Сетка нот под дорожками.
+#[derive(Debug, Clone)]
+pub struct NotesLayout {
+    /// Высота строк, пока её не меняли, и наименьшая.
+    pub height: f32,
+    pub least_height: f32,
+    /// Высота строки одной ноты.
+    pub row: f32,
+    /// Полоса у правого края ноты, за которую тянут её длину.
+    pub edge: f32,
+    /// Ближе этого линии сетки сливаются, и рисуются только доли покрупнее.
+    pub least_step: f32,
 }
 
 /// График анимации под тулбаром таймлайна.
@@ -231,6 +246,13 @@ impl Default for LayoutConfig {
                 reach: 7.0,
                 magnet: 6.0,
                 tip_radius: 4.0,
+            },
+            notes: NotesLayout {
+                height: 180.0,
+                least_height: 72.0,
+                row: 18.0,
+                edge: 7.0,
+                least_step: 7.0,
             },
         }
     }

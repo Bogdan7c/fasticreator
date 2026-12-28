@@ -10,6 +10,7 @@ use document::model::{
     keyframe::{KeyframeParameter, StyleParameter},
     lead::LeadSource,
     mask::MaskParameter,
+    performance::Performance,
     physics::{PhysicsKnob, PhysicsRole},
     pins::{PinKnob, PinNumber},
     project::{Clip, ClipContent},
@@ -315,6 +316,10 @@ fn parameters(clip: &Clip) -> Vec<KeyframeParameter> {
         let knobs = outside.face().iter().filter(|knob| knob.knob.is_some());
         all.extend(knobs.map(|knob| P::Outside(knob.id)));
     }
+    if let Some(instrument) = clip.performance().and_then(Performance::found) {
+        let own = instrument.knobs().iter();
+        all.extend(own.map(|knob| P::Instrument(knob.id())));
+    }
     all.dedup();
     all
 }
@@ -335,7 +340,11 @@ fn effect_parameters(
 }
 
 fn has_sound(clip: &Clip) -> bool {
-    clip.has_own_voice() || matches!(clip.content(), ClipContent::Compound(_))
+    let is_sounding = matches!(
+        clip.content(),
+        ClipContent::Compound(_) | ClipContent::Instrument(_)
+    );
+    clip.has_own_voice() || is_sounding
 }
 
 /// Значение ручки без ключей и ведущих.
@@ -367,6 +376,7 @@ fn constant(clip: &Clip, parameter: KeyframeParameter) -> Option<ModelValue> {
         P::Simulation(key) => clip.simulation()?.constant(key),
         P::Physics(key) => clip.physics()?.constant(key),
         P::Outside(key) => clip.outside()?.constant(key),
+        P::Instrument(key) => clip.performance()?.found()?.value(key).cloned(),
     }
 }
 

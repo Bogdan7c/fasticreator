@@ -44,6 +44,8 @@ pub enum LoadError {
     BrokenSpeechFix,
     /// Таблица с повторёнными именами колонок или строками разной длины.
     BrokenTable,
+    /// Темп, размер, лад, нота или запись инструмента, каких не бывает.
+    BrokenMusic,
     /// Путь или рамка отслеженного предмета испорчены.
     BrokenTrackedObject {
         name: String,

@@ -22,6 +22,7 @@ mod marks;
 mod plot;
 mod strokes;
 
+pub(super) use header::paint_disclosure;
 pub(super) use marks::paint_marks;
 
 use crate::{

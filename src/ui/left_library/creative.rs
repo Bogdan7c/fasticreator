@@ -7,7 +7,7 @@ use crate::config::AppConfig;
 use crate::effect_library::{EffectLibrary, MAX_LUTS, OwnEffect, OwnLut};
 use crate::library::search::{Facts, relevance};
 use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
-use crate::model::effects::EffectTarget;
+use crate::model::{effects::EffectTarget, sound_nodes};
 use crate::state::UiState;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::template_shelf::{ShelvedTemplate, TemplateTrouble};
@@ -82,6 +82,7 @@ pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
         drawings: &state.library.drawings,
         templates: &state.library.templates.all,
         shelf: state.library.effect_shelf,
+        audio: state.library.audio_shelf,
     }
 }
 
@@ -225,6 +226,11 @@ fn show_group(
             tile.on_hover_ui(|tip| {
                 if let Some(effect) = effect.and_then(|id| state.effects.effect(id)) {
                     tip.label(effect.about());
+                }
+                if let CreativeEntry::Instrument(kind) = entry
+                    && let Some(node) = sound_nodes::instrument(kind.as_str())
+                {
+                    tip.label(node.about());
                 }
                 let table = own_table(entry, &state.effects);
                 if let Some(table) = table {
@@ -453,6 +459,7 @@ fn show_menu(
         | CreativeEntry::World(_)
         | CreativeEntry::Chart(_)
         | CreativeEntry::Counter
+        | CreativeEntry::Instrument(_)
         | CreativeEntry::Drawing(_)
         // У шаблона меню своё.
         | CreativeEntry::Template(_) => return,
@@ -495,6 +502,9 @@ const fn hint(entry: CreativeEntry) -> &'static str {
         | CreativeEntry::Subtitle
         | CreativeEntry::Counter
         | CreativeEntry::TitleStyle(_) => "Click to add at the playhead or drag to the timeline",
+        CreativeEntry::Instrument(_) => {
+            "Click to add it at the playhead or drag to the timeline, then draw notes under it"
+        }
         CreativeEntry::Drawing(_) => "Click to add at the playhead or drag to the timeline",
         CreativeEntry::Template(_) => {
             "Click to add it at the playhead, or drag it onto the timeline or the picture"
@@ -533,6 +543,7 @@ fn action_for(entry: CreativeEntry) -> LibraryAction {
         CreativeEntry::World(piece) => LibraryAction::CreateWorldPiece(piece),
         CreativeEntry::Chart(kind) => LibraryAction::CreateChart { kind, table: None },
         CreativeEntry::Counter => LibraryAction::CreateCounter,
+        CreativeEntry::Instrument(kind) => LibraryAction::PlaceInstrument(kind),
         CreativeEntry::Drawing(compound) => LibraryAction::PlaceDrawing(compound),
         CreativeEntry::Template(key) => LibraryAction::PlaceTemplate(key),
         CreativeEntry::Effect { id, .. } => LibraryAction::AddClipEffect { effect: id },

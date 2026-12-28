@@ -33,6 +33,7 @@ mod leans;
 mod look_numbers;
 mod looks;
 mod merging;
+mod music;
 mod numbers;
 mod pairs;
 mod places;

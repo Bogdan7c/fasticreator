@@ -1,4 +1,5 @@
 //! То, что лежит в проекте вне монтажа, и сам монтаж сверху: дорожки, маркеры, переходы.
+use super::music::MusicView;
 use super::parts::{EffectKindView, StackView, effect_values};
 use crate::{
     report::object_name,
@@ -47,6 +48,7 @@ pub struct SpeechFixView {
 pub struct ProjectView {
     /// Настройки целиком.
     pub settings: Settings,
+    pub music: MusicView,
     /// Кадр, в котором лежит содержимое графики. Не названо — тот же, что у проекта.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material_frame: Option<FrameSize>,
@@ -73,6 +75,8 @@ pub struct Counts {
     pub graphics: usize,
     pub tables: usize,
     pub tracked_objects: usize,
+    pub instruments: usize,
+    pub patterns: usize,
 }
 
 fn all_settings(project: &Project) -> Settings {
@@ -100,6 +104,7 @@ impl ProjectView {
         let fixes = project.speech_fixes().iter();
         Self {
             settings: all_settings(project),
+            music: MusicView::of(project.music()),
             material_frame: (material != settings.frame_size())
                 .then(|| FrameSize::write(&material)),
             formats: formats
@@ -116,6 +121,8 @@ impl ProjectView {
                 graphics: project.compounds().len(),
                 tables: project.tables().iter().count(),
                 tracked_objects: project.tracked_objects().iter().count(),
+                instruments: project.instruments().iter().count(),
+                patterns: project.patterns().iter().count(),
             },
             speech_fixes: fixes
                 .map(|(media, fix)| SpeechFixView {

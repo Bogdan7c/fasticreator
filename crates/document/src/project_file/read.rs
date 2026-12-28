@@ -14,6 +14,7 @@ use super::knobs::knob_values_of;
 use super::luts::luts_of;
 use super::masks::masks_of;
 use super::motions::motions_of;
+use super::music::{instruments_of, music_of, patterns_of, performance_of};
 use super::numbers::Renumbering;
 use super::outside::choices_of;
 use super::particles::particles_of;
@@ -287,6 +288,9 @@ fn restore_parts(file: ProjectFile) -> Result<ProjectRestore, LoadError> {
             .map(object_of)
             .collect::<Result<_, _>>()?,
         tables: file.tables.iter().map(table_of).collect::<Result<_, _>>()?,
+        instruments: instruments_of(&file.instruments)?,
+        patterns: patterns_of(&file.patterns)?,
+        music: music_of(file.music.as_ref())?,
         next_number: file.next_number.map(Number::get),
     })
 }
@@ -740,6 +744,9 @@ fn content_of(content: &ClipContentFile) -> Result<ClipContent, LoadError> {
         ClipContentFile::Group { folded } => ClipContent::Group { is_folded: *folded },
         ClipContentFile::Compound { compound } => {
             ClipContent::Compound(CompoundId::from(*compound))
+        }
+        ClipContentFile::Instrument { performance } => {
+            ClipContent::Instrument(Box::new(performance_of(performance)?))
         }
     })
 }

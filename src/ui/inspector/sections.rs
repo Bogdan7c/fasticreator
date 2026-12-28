@@ -5,6 +5,7 @@
 
 use super::blend::show_blend_mode;
 use super::copies;
+use super::instrument;
 use super::masks::{MaskPanel, show_clip_masks};
 use super::matter;
 use super::motion_blur;
@@ -297,6 +298,7 @@ impl ShownTab<'_> {
         let part = self.selection.part(EffectTarget::Sound);
         let (config, cleaning) = (self.config, self.panels.cleaning);
         self.compound(ui, edits);
+        instrument::show(ui, config, self.selection, self.availability, edits);
         show_audio(ui, config, &part, cleaning, self.availability, edits);
         self.effects(ui, &part, edits);
         self.timing(ui, &part, edits)

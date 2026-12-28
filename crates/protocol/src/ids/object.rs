@@ -42,6 +42,12 @@ pub enum ObjectKind {
     Zone,
     /// Сила, которая действует на частицы клипа.
     Force,
+    /// Инструмент проекта.
+    Instrument,
+    /// Паттерн с нотами.
+    Pattern,
+    /// Нота паттерна.
+    Note,
 }
 
 impl ObjectKind {
@@ -66,6 +72,9 @@ impl ObjectKind {
         Self::Pin,
         Self::Zone,
         Self::Force,
+        Self::Instrument,
+        Self::Pattern,
+        Self::Note,
     ];
 
     /// Слово, с которого начинается имя такого объекта.
@@ -91,6 +100,9 @@ impl ObjectKind {
             Self::Pin => "pin",
             Self::Zone => "zone",
             Self::Force => "force",
+            Self::Instrument => "instrument",
+            Self::Pattern => "pattern",
+            Self::Note => "note",
         }
     }
 
@@ -152,6 +164,9 @@ pub enum ObjectId {
         clip: u64,
         force: u64,
     },
+    Instrument(u64),
+    Pattern(u64),
+    Note(u64),
     /// То, что создала бы правка, если её подтвердить: «clip:new-2». Настоящего номера у него ещё нет, и называть его
     /// нельзя: тот достался бы другому. Имя действует внутри одного ответа и внутри своего жеста, в командах — нет.
     New {
@@ -188,6 +203,9 @@ impl ObjectId {
             Self::Pin { .. } => ObjectKind::Pin,
             Self::Zone { .. } => ObjectKind::Zone,
             Self::Force { .. } => ObjectKind::Force,
+            Self::Instrument(_) => ObjectKind::Instrument,
+            Self::Pattern(_) => ObjectKind::Pattern,
+            Self::Note(_) => ObjectKind::Note,
             Self::New { kind, .. } => *kind,
         }
     }
@@ -211,7 +229,10 @@ impl fmt::Display for ObjectId {
             | Self::Compound(id)
             | Self::Table(id)
             | Self::TrackedObject(id)
-            | Self::LinkGroup(id) => write!(out, "{word}:{id}"),
+            | Self::LinkGroup(id)
+            | Self::Instrument(id)
+            | Self::Pattern(id)
+            | Self::Note(id) => write!(out, "{word}:{id}"),
             Self::Look { compound, look } => write!(out, "{word}:{compound}/{look}"),
             Self::Format(format) => write!(out, "{word}:{format}"),
             Self::Pin { clip, pin: part }
@@ -329,6 +350,9 @@ impl FromStr for ObjectId {
             ObjectKind::Pin => pair().map(|(clip, pin)| Self::Pin { clip, pin })?,
             ObjectKind::Zone => pair().map(|(clip, zone)| Self::Zone { clip, zone })?,
             ObjectKind::Force => pair().map(|(clip, force)| Self::Force { clip, force })?,
+            ObjectKind::Instrument => Self::Instrument(number(rest)?),
+            ObjectKind::Pattern => Self::Pattern(number(rest)?),
+            ObjectKind::Note => Self::Note(number(rest)?),
         })
     }
 }
@@ -390,6 +414,9 @@ mod tests {
             ObjectId::Pin { clip: 3, pin: 1 },
             ObjectId::Zone { clip: 3, zone: 1 },
             ObjectId::Force { clip: 3, force: 1 },
+            ObjectId::Instrument(15),
+            ObjectId::Pattern(16),
+            ObjectId::Note(17),
         ]
     }
 

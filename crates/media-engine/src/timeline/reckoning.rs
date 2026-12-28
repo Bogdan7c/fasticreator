@@ -25,7 +25,7 @@ impl Timeline {
             })
             .all(|material| match material {
                 Material::Montage(inner) => inner.is_known_until(inner.duration),
-                Material::File(_) => true,
+                Material::File(_) | Material::Silence => true,
             })
     }
 }

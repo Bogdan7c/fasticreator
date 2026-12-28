@@ -194,7 +194,12 @@ fn reach_field(
 
 /// Треугольник раскрытия: вниз — дорожки видны, вправо — свёрнуты.
 /// Рисуется линиями: в шрифте интерфейса треугольника вниз нет, вместо него выходил квадрат.
-fn paint_disclosure(painter: &egui::Painter, center: Pos2, expanded: bool, color: Color32) {
+pub(in crate::ui::timeline) fn paint_disclosure(
+    painter: &egui::Painter,
+    center: Pos2,
+    expanded: bool,
+    color: Color32,
+) {
     const HALF: f32 = 4.0;
     let points = if expanded {
         vec![

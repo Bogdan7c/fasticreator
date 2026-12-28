@@ -50,6 +50,8 @@ impl Project {
                 speech_fixes: self.speech_fixes.clone(),
                 objects: self.objects.clone(),
                 tables: self.tables.clone(),
+                band: self.band.clone(),
+                music: self.music.clone(),
                 ids: IdAllocator::default(),
             },
         })

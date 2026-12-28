@@ -30,9 +30,11 @@ pub mod store;
 mod charts;
 mod history;
 pub mod noise;
+pub mod notes;
 pub mod object_masks;
 pub mod occupied;
 pub mod smooth;
+pub mod sound_graphs;
 mod tables;
 mod templates;
 pub mod tracking;
@@ -62,6 +64,7 @@ pub use crate::preferences::{
     scopes,
 };
 pub use noise::NoiseSettings;
+pub use notes::{NoteGrid, NoteSettings};
 pub use object_masks::{CutoutOrder, ObjectMaskSettings};
 pub use occupied::{OccupiedChoice, OccupiedSettings};
 pub use originals::OriginalsSettings;
@@ -338,6 +341,12 @@ impl Workspace {
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
+    /// Вид сетки нот. Запись ждёт, пока её перестанут тянуть.
+    pub fn set_notes(&mut self, notes: NoteSettings) {
+        self.settings.notes = notes;
+        self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
+    }
+
     /// Будто эти границы частот прочитаны из файла настроек: своего поля в окне у них нет.
     #[cfg(test)]
     pub(crate) fn pretend_pitch(&mut self, pitch: settings::PitchSettings) {
@@ -576,9 +585,11 @@ impl Workspace {
             charts: self.settings.charts.clone(),
             templates: self.settings.templates.clone(),
             key_panel: self.settings.key_panel,
+            notes: self.settings.notes,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             smooth_motion: self.settings.smooth_motion,
+            sound_graphs: self.settings.sound_graphs,
             noise: self.settings.noise,
             detail: self.settings.detail,
             object_masks: std::mem::take(&mut self.settings.object_masks),

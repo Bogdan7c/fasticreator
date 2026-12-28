@@ -2,7 +2,7 @@
 //!
 //! Рисуется только видимая часть клипа. Чего ещё нет в кэше, панель запоминает
 //! как пожелание, а запросы движку отправляет владелец кэша после отрисовки.
-use super::compound_body::CompoundBody;
+use super::{compound_body::CompoundBody, notes_on_clip};
 use crate::model::ids::{ClipId, MediaId, TrackId};
 use crate::model::sound_care::SoundRole;
 use crate::theme::{AppTheme, UNTINTED};
@@ -87,6 +87,9 @@ impl ClipBody<'_> {
                     theme: self.theme,
                 };
                 return body.paint(painter, rect, self.clip, *compound, &path);
+            }
+            ClipContent::Instrument(_) if rect.is_positive() => {
+                return notes_on_clip::paint(painter, rect, self.document, self.clip, self.theme);
             }
             _ => return,
         };

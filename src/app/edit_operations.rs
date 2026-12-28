@@ -50,6 +50,9 @@ impl EditorApp {
             self.apply_command(EditorCommand::Group(parts.collect()));
             return;
         }
+        if self.delete_selected_notes() {
+            return;
+        }
         if let Some(transition) = self.state.selection().transition() {
             let document = self.controller.document();
             self.apply_command(remove_transition(document, transition, self.link_policy()));

@@ -314,6 +314,7 @@ fn ruler_band(panel: Vec2, config: &AppConfig) -> (f32, f32) {
             toolbar: config.layout.timeline_toolbar_height,
             path: 0.0,
             keyframes: 0.0,
+            notes: 0.0,
         },
     );
     // Область дорожек начинается под линейкой: саму линейку отдаёт геометрия кадра.

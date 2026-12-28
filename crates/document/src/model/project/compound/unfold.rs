@@ -6,6 +6,7 @@
 use super::renumber::CopiedLinks;
 use super::seats::{Growth, Newcomers, Presence, suits_main_track};
 use super::{Montage, Project, SequenceId, Track};
+use crate::model::band::CopiedMusic;
 use crate::model::ids::{ClipId, TrackId};
 use crate::model::knowledge::Knowledge;
 use crate::model::media::MediaKind;
@@ -121,6 +122,12 @@ impl Project {
         }
         let mut contents = self.shown_part(SequenceId::Compound(compound), &outer, knowledge)?;
         contents.renumber(&mut self.ids, links);
+        let source = self.band.clone();
+        let copies = contents
+            .tracks
+            .iter_mut()
+            .flat_map(|track| &mut track.clips);
+        self.give_own_music(copies, &source, &mut CopiedMusic::default());
         let parts = contents
             .tracks
             .iter_mut()

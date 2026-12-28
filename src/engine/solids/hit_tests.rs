@@ -141,6 +141,25 @@ fn the_window_hears_hits_when_they_are_ready() {
     let clip = stage.square(PhysicsRole::Solid, [0.0, -500.0]);
     let sound = hit_sound(&mut stage);
     stage.project.set_hit_sound(clip, Some(sound)).unwrap();
+    hits_come_when_they_are_ready(&stage, clip);
+}
+
+/// То же с инструментом, который отвечает на удары: своего звука у ящика нет.
+#[test]
+fn an_instrument_answers_when_the_hits_are_ready() {
+    let mut stage = Stage::new();
+    let clip = stage.square(PhysicsRole::Solid, [0.0, -500.0]);
+    let named = protocol::ObjectId::Clip(clip.value()).to_string();
+    stage.project = crate::engine::music_tests::after(
+        &stage.project,
+        serde_json::json!([{"op": "instrument.place", "input": {"new": {
+            "sound": {"name": "drum"}, "timeline": {"start": "0s", "end": "6s"},
+            "plays": {"hits": {"of": [named]}}}}}]),
+    );
+    hits_come_when_they_are_ready(&stage, clip);
+}
+
+fn hits_come_when_they_are_ready(stage: &Stage, clip: ClipId) {
     let plan = Arc::new(stage.plan());
     let mut builder = TimelineBuilder::default();
     let Stock {
@@ -150,17 +169,19 @@ fn the_window_hears_hits_when_they_are_ready() {
         ..
     } = stock();
     let automation = Arc::default();
-    let mut build = || {
+    let build = |builder: &mut TimelineBuilder| {
         let timeline = builder.build(&plan, &offline, &automation, &shelves, &permits);
-        (timeline.audio_clips.len(), builder.has_new_hits())
+        timeline.audio_clips.len()
     };
-    build();
+    build(&mut builder);
     let bodies = plan.bodies().unwrap();
     super::tests::look_in(&plan, clip, 5.99);
     while bodies.unhurried().readiness().unwrap().ready < seconds(6.0) {
         std::thread::yield_now();
     }
-    assert_eq!(build(), (1, false));
+    assert!(builder.is_outdated(&shelves), "удары досчитались");
+    assert_eq!(build(&mut builder), 1);
+    assert!(!builder.is_outdated(&shelves));
 }
 
 /// Падение ложится на несколько ключей, повторяет расчёт и возвращается обратно.

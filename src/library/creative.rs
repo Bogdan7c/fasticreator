@@ -5,12 +5,13 @@
 
 use super::WorldPiece;
 use crate::effect_library::{EffectLibrary, LutKey, OwnLut};
-use crate::library::{EffectShelf, LibraryTab, search::Facts};
+use crate::library::{AudioShelf, EffectShelf, LibraryTab, search::Facts};
 use crate::model::chart::ChartKind;
 use crate::model::effects::EffectCategory;
 use crate::model::ids::CompoundId;
 use crate::model::shape::ShapeKind;
 use crate::model::simulation::ParticlePreset;
+use crate::model::sound_nodes;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 use crate::template_shelf::{ShelvedTemplate, TemplateKey};
 use crate::title_styles::{StylePlace, TitleStyles};
@@ -35,6 +36,8 @@ pub struct Shelves<'a> {
     pub templates: &'a [ShelvedTemplate],
     /// Что показать из эффектов.
     pub shelf: EffectShelf,
+    /// Что показать на вкладке звука.
+    pub audio: AudioShelf,
 }
 
 impl<'a> Shelves<'a> {
@@ -70,6 +73,8 @@ pub enum CreativeEntry {
     Chart(ChartKind),
     /// Титр с бегущим числом.
     Counter,
+    /// Инструмент: клип, который звучит сам.
+    Instrument(Id),
     /// Графика из файла, которая лежит в проекте; имя знает [`Shelves::drawings`].
     Drawing(CompoundId),
     /// Свой шаблон; имя и содержимое знает [`Shelves::templates`].
@@ -110,6 +115,7 @@ impl CreativeEntry {
             | Self::World(_)
             | Self::Chart(_)
             | Self::Counter
+            | Self::Instrument(_)
             | Self::Drawing(_)
             | Self::Template(_)
             | Self::LutFile
@@ -140,6 +146,14 @@ impl CreativeEntry {
             let words = ParticlePreset::find(id).map_or("", ParticlePreset::words);
             return Facts {
                 keywords: words.split(' ').chain(["particles"]).collect(),
+                ..named
+            };
+        }
+        if let Self::Instrument(id) = self {
+            let about = sound_nodes::instrument(id.as_str()).map_or("", |node| node.about());
+            return Facts {
+                keywords: vec!["instrument", "synth", "music"],
+                about,
                 ..named
             };
         }
@@ -180,6 +194,9 @@ impl CreativeEntry {
             Self::Chart(ChartKind::Line) => "Line chart",
             Self::Chart(kind) => kind.label(),
             Self::Counter => "Counter",
+            Self::Instrument(id) => {
+                sound_nodes::instrument(id.as_str()).map_or("", |node| node.name())
+            }
             Self::Drawing(id) => {
                 let mut drawings = shelves.drawings.iter();
                 let known = drawings.find(|drawing| drawing.compound == id);
@@ -245,7 +262,19 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
         }
     };
     match tab {
-        LibraryTab::Media | LibraryTab::Audio | LibraryTab::Subtitles => Vec::new(),
+        LibraryTab::Media | LibraryTab::Subtitles => Vec::new(),
+        LibraryTab::Audio => match shelves.audio {
+            AudioShelf::Files => Vec::new(),
+            AudioShelf::Instruments => {
+                let nodes = sound_nodes::offered_instruments();
+                let instruments = nodes.map(|node| CreativeEntry::Instrument(node.id()));
+                vec![group("Plays notes you draw", instruments.collect())]
+            }
+            AudioShelf::Effects => {
+                let sound = EffectCategory::Sound;
+                vec![favorites(&[sound]), group("Audio", effects_of(sound))]
+            }
+        },
         LibraryTab::Text => {
             let styled = shelves
                 .styles
@@ -349,8 +378,10 @@ pub fn catalog(tab: LibraryTab, shelves: Shelves<'_>) -> Vec<CreativeGroup> {
 }
 
 fn effects_of(category: EffectCategory) -> Vec<CreativeEntry> {
-    let built_in = built_in::effects().iter();
-    entries(built_in.chain(built_in::transitions()), category)
+    // Узлы звука стоят первыми: зал и эхо кладут чаще, чем правят частоты.
+    let nodes = sound_nodes::offered_effects();
+    let built_in = built_in::effects().iter().chain(built_in::transitions());
+    entries(nodes.chain(built_in), category)
 }
 
 fn own_effects(library: &EffectLibrary, category: EffectCategory) -> Vec<CreativeEntry> {
@@ -399,17 +430,47 @@ mod tests {
             effects: &effects,
             favorites: &favorites,
             shelf: EffectShelf::default(),
+            audio: AudioShelf::default(),
         };
         let shown: Vec<_> = LibraryTab::ALL
             .into_iter()
             .flat_map(|tab| catalog(tab, shelves))
             .flat_map(|group| group.entries)
             .collect();
-        for effect in built_in::effects().iter().chain(built_in::transitions()) {
+        let nodes = sound_nodes::offered_effects();
+        let built_in = built_in::effects().iter().chain(built_in::transitions());
+        for effect in built_in.chain(nodes) {
             assert!(shown.contains(&CreativeEntry::effect(effect)), "{effect:?}");
         }
         let unique: std::collections::HashSet<_> = shown.iter().collect();
         assert_eq!(unique.len(), shown.len(), "плитка встречается один раз");
+    }
+
+    /// Полка меняет вкладку звука: инструменты и обработки — плитки, а файлы — карточки.
+    #[test]
+    fn the_audio_tab_offers_instruments_and_sound_effects() {
+        let (styles, effects, favorites) = Default::default();
+        let on = |audio| {
+            let shelves = Shelves {
+                drawings: &[],
+                templates: &[],
+                styles: &styles,
+                effects: &effects,
+                favorites: &favorites,
+                shelf: EffectShelf::default(),
+                audio,
+            };
+            let groups = catalog(LibraryTab::Audio, shelves).into_iter();
+            let entries = groups.flat_map(|group| group.entries);
+            let named = entries.map(|entry| entry.label(shelves).to_owned());
+            named.collect::<Vec<_>>()
+        };
+        assert!(on(AudioShelf::Files).is_empty());
+        assert_eq!(
+            on(AudioShelf::Instruments),
+            ["Pad", "Bell", "Bass", "Wind", "Drum", "Impact"]
+        );
+        assert_eq!(on(AudioShelf::Effects)[..2], ["Reverb", "Echo"]);
     }
 
     #[test]
@@ -422,6 +483,7 @@ mod tests {
             effects: &effects,
             favorites: &favorites,
             shelf: EffectShelf::default(),
+            audio: AudioShelf::default(),
         };
         for tab in LibraryTab::ALL {
             assert_eq!(

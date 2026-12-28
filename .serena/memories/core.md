@@ -46,6 +46,7 @@ Owner decisions (binding):
 - Particles, forces, the fixed-step clock and snapshots: `mem:simulations`.
 - Building a project by a JavaScript scene script: `mem:scene-scripts`.
 - Sound mix (volume line, tracks, mixer, limiter, meters) and the sound plan: `mem:sound`.
+- Instruments, patterns, notes, tempo and key, sound nodes as clip effects, the note grid: `mem:instruments`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.
 - `src/shell` native window and shared GPU device: `mem:native-shell`, `mem:egui-boundary`.

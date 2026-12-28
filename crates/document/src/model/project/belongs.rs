@@ -51,6 +51,7 @@ impl Clip {
             || self
                 .physics()
                 .is_some_and(crate::model::physics::Physics::leans_on_others)
+            || !self.struck().is_empty()
     }
 
     /// Держится ли клип за тех же и так же, как `was`.
@@ -70,6 +71,7 @@ impl Clip {
             && self.steadiness == was.steadiness
             && self.physics == was.physics
             && self.simulation() == was.simulation()
+            && self.struck() == was.struck()
             && wraps[0] == wraps[1]
             && ends[0] == ends[1]
             && guides[0] == guides[1]
@@ -535,6 +537,7 @@ impl Clip {
             || self
                 .physics()
                 .is_some_and(crate::model::physics::Physics::leans_on_others)
+            || (!self.struck().is_empty() && has_lost_pieces(self.struck(), known))
     }
 
     /// Снято ли это камерой: такому клипу титры не принадлежат, за ним они следят.

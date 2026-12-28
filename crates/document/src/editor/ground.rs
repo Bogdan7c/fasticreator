@@ -29,7 +29,11 @@ impl Ground {
                     delivery: Delivery::Renew | Delivery::Swap { .. },
                     ..
                 },
-            ) => Self::Stored,
+            )
+            // Инструменты, ноты и темп одни на все монтажи, виды и форматы.
+            | EditorCommand::EditInstrument { .. }
+            | EditorCommand::EditPattern { .. }
+            | EditorCommand::EditMusic(_) => Self::Stored,
             EditorCommand::EditTable(_)
             | EditorCommand::Compound(
                 CompoundEdit::AddChart { .. } | CompoundEdit::EditChart { .. },

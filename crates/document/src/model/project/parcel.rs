@@ -93,6 +93,7 @@ impl Project {
                 self.tables.remove(table);
             }
         }
+        self.drop_unplayed();
         self.drop_lost_follows();
     }
 
@@ -193,6 +194,7 @@ impl Project {
             spec.name = self.free_table_name(&spec.name);
             self.tables.put(table.id(), spec);
         }
+        self.band.take_missing(&parcel.band);
         for object in parcel.objects.iter() {
             self.objects.put(object.id(), object.spec().clone());
         }

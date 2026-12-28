@@ -4,12 +4,14 @@ use super::{
     effects::{Shelf, copies_of, copy_files_of},
     error::{LoadError, WriteError},
     luts::{lut_files_of, luts_of},
+    music::{InstrumentFile, PatternFile, band_files, instruments_of, patterns_of},
     numbers::Number,
     read::{clip_of, transition_of},
     schema::{ClipFile, EffectCopyFile, FORMAT_VERSION, LutFile, TransitionFile},
     write::{clip_file, transition_file},
 };
 use crate::model::{
+    band::Band,
     ids::TrackId,
     project::{ClipClipboard, restore::FragmentRestore},
     time::Time,
@@ -25,6 +27,10 @@ struct FragmentFile {
     clips: Vec<CopiedClipFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     transitions: Vec<TransitionFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    instruments: Vec<InstrumentFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    patterns: Vec<PatternFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     luts: Vec<LutFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -47,11 +53,14 @@ pub fn encode_fragment(fragment: &ClipClipboard) -> Result<Vec<u8>, WriteError> 
         from_main: copied.from_main,
         clip: clip_file(copied.clip),
     });
+    let (instruments, patterns) = band_files(fragment.band());
     let file = FragmentFile {
         version: FORMAT_VERSION,
         anchor_ticks: fragment.anchor().ticks(),
         clips: clips.collect(),
         transitions: fragment.transitions().iter().map(transition_file).collect(),
+        instruments,
+        patterns,
         luts: lut_files_of(fragment.effect_kinds()),
         effects: copy_files_of(fragment.effect_kinds()),
     };
@@ -83,6 +92,10 @@ pub fn decode_fragment(bytes: &[u8]) -> Result<ClipClipboard, LoadError> {
         anchor: Time::from_ticks(file.anchor_ticks),
         clips,
         transitions: transitions.collect::<Result<_, _>>()?,
+        band: Band::restored(
+            instruments_of(&file.instruments)?,
+            patterns_of(&file.patterns)?,
+        ),
     });
     restored.map_err(LoadError::Restore)
 }

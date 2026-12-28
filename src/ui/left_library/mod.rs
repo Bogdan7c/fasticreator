@@ -22,7 +22,8 @@ use crate::media::payload::Waveform;
 use egui::load::SizedTexture;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
 use crate::library::{
-    CardFilter, CardSort, CardView, EffectShelf, LibraryTab, collect_cards, resolve_card,
+    AudioShelf, CardFilter, CardSort, CardView, EffectShelf, LibraryTab, collect_cards,
+    resolve_card,
 };
 // Импортируем очередь импорта и путь материала: файлы ждут разбора в ней.
 use crate::library::ImportQueue;
@@ -56,6 +57,7 @@ pub use creative::TILE_RATIO;
 
 mod hover_preview;
 mod own_effects;
+mod sound_art;
 mod tabs;
 mod templates;
 mod tile_art;
@@ -239,7 +241,14 @@ pub fn show(
                 // Отступ перед строкой действий.
                 content.add_space(8.0);
                 // Ввоз файлов, фильтр и порядок относятся только к файлам проекта.
-                if state.library.tab.shows_sources() {
+                let is_audio = state.library.tab == LibraryTab::Audio;
+                if is_audio {
+                    let shelf = &mut state.library.audio_shelf;
+                    segmented(content, &AudioShelf::CHOICES, shelf, config);
+                    content.add_space(8.0);
+                }
+                let shows_files = !is_audio || state.library.audio_shelf == AudioShelf::Files;
+                if state.library.tab.shows_sources() && shows_files {
                     library_actions_row(content, state, config, inputs.analysis, &mut actions);
                     content.add_space(8.0);
                 }
@@ -491,6 +500,8 @@ fn library_body(
         let text = if state.library.is_narrowed() {
             // Поиск или фильтр ничего не нашли.
             notices::LIBRARY_NO_RESULTS
+        } else if state.library.tab == LibraryTab::Audio {
+            notices::AUDIO_FILES_EMPTY
         } else {
             // В проект ещё ничего не ввезли.
             notices::LIBRARY_EMPTY

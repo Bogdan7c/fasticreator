@@ -11,6 +11,7 @@ use crate::engine::{
     plan::{MontagePlan, PlaybackPlan},
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
+    sound_graphs::SoundGraphs,
     steady_making::{ReadyPaths, found, needs_of},
 };
 use crate::helper_channel::{HelperFailure, HelperMessage, to_line};
@@ -238,6 +239,7 @@ fn assemble(
 ) -> Result<(Timeline, Shelves), Stop> {
     let shelves = Shelves {
         steadied,
+        sounds: SoundGraphs::of_helper(gpu.clone(), task.sound),
         ..task.shelves()
     };
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
@@ -491,6 +493,7 @@ fn collect_lost(
             | ClipContent::Adjustment
             | ClipContent::Group { .. }
             | ClipContent::Matter
+            | ClipContent::Instrument(_)
             | ClipContent::Force => {}
         }
     }
@@ -536,6 +539,10 @@ fn send(message: &HelperMessage) -> Result<(), String> {
         .and_then(|()| output.flush())
         .map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+#[path = "music_tests.rs"]
+mod music_tests;
 
 #[cfg(test)]
 mod tests {
