@@ -101,7 +101,11 @@ fn a_take_is_heard_even_when_another_track_is_soloed() {
     project.set_track_state(solo, state).unwrap();
     record(&mut project, 1.0, 3.0);
     let tracks = project.tracks();
-    assert!(tracks.iter().all(|track| !track.is_silenced_among(tracks)));
+    assert!(
+        tracks
+            .iter()
+            .all(|track| !project.is_silenced(track, tracks))
+    );
 }
 
 #[test]

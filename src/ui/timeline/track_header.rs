@@ -50,7 +50,7 @@ pub(super) fn show(
         return;
     }
     let silenced = match track.kind() {
-        TrackKind::Audio => !track.shapes_sound_among(ctx.document.tracks()),
+        TrackKind::Audio => !ctx.document.shapes_sound(track, ctx.document.tracks()),
         TrackKind::Video | TrackKind::Text => !track.visible(),
     };
     let mut names = area;

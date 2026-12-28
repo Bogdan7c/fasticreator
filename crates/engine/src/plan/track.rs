@@ -171,7 +171,7 @@ impl PlaybackTrack {
             muted: track.muted(),
             mix: track.mix(),
             effects: track.effects().clone(),
-            silenced: track.is_silenced_among(neighbours),
+            silenced: project.is_silenced(track, neighbours),
             clips: track
                 .clips()
                 .iter()

@@ -105,7 +105,7 @@ impl Project {
     /// Слушают только соло: дубль присоединяется к ним, иначе его не было бы слышно.
     fn join_solo(&mut self, track: TrackId) -> Result<(), ClipOpError> {
         let known = self.track(track).ok_or(ClipOpError::TrackNotFound)?;
-        if known.is_silenced_among(self.tracks()) {
+        if self.is_silenced(known, self.tracks()) {
             self.set_track_state(track, TrackState::Solo(true))?;
         }
         Ok(())
@@ -119,7 +119,7 @@ impl Project {
         is_take: impl Fn(&str) -> bool,
     ) -> bool {
         let tracks = self.tracks().iter();
-        let heard = tracks.filter(|track| !track.is_silenced_among(self.tracks()));
+        let heard = tracks.filter(|track| !self.is_silenced(track, self.tracks()));
         heard.into_iter().any(|track| {
             let clips = track.clips().iter();
             clips

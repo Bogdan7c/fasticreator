@@ -139,6 +139,7 @@ mod showing;
 mod sights;
 mod simulations;
 mod smear;
+mod solo;
 mod sound_circles;
 mod speech_edit;
 mod speech_fix;
@@ -1276,26 +1277,6 @@ impl Track {
 
     pub fn mix(&self) -> TrackMix {
         self.mix
-    }
-
-    /// Молчат ли клипы дорожки среди соседей `tracks`: она выключена сама или слышно только
-    /// соло других. Слои эффектов соло не выключает: они меняют и тот звук, который слушают.
-    ///
-    /// Одно правило у предпросмотра, экспорта, картинки в окне и ответов клиентам.
-    pub fn is_silenced_among(&self, tracks: &[Self]) -> bool {
-        self.muted || (!self.mix.solo && tracks.iter().any(Self::is_listened_to_alone))
-    }
-
-    /// Слушают ли из всего монтажа её. Отметка «соло» на дорожке, где звучать нечему, — без клипов, с одними выключенными или с
-    /// одними слоями — ждёт звука и никого не глушит: иначе ролик замолчал бы целиком.
-    fn is_listened_to_alone(&self) -> bool {
-        let mut clips = self.clips.iter();
-        self.mix.solo && clips.any(|clip| clip.enabled() && !clip.is_adjustment())
-    }
-
-    /// Влияет ли дорожка на общий звук: её клипы слышны или её слои меняют чужие.
-    pub fn shapes_sound_among(&self, tracks: &[Self]) -> bool {
-        !self.is_silenced_among(tracks) || (!self.muted && self.holds_only_layers())
     }
 }
 

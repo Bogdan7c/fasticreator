@@ -736,7 +736,7 @@ fn track_volume_moves_inside_and_comes_back() {
     let holder = |project: &Project, clip: ClipId| {
         let mut tracks = project.tracks().iter();
         let track = tracks.find(|track| track.clip(clip).is_some()).unwrap();
-        (track.mix(), track.is_silenced_among(project.tracks()))
+        (track.mix(), project.is_silenced(track, project.tracks()))
     };
     let outer = TrackMix {
         solo: true,

@@ -392,3 +392,39 @@ fn a_solo_with_nothing_to_play_silences_nobody() {
     );
     assert!(others_are_silenced(emptied).iter().all(|is| !*is));
 }
+
+/// То же, когда звучать нечему внутри графики: свернули выключенные клипы, и соло перешло к ней.
+#[test]
+fn a_solo_graphic_with_nothing_to_play_silences_nobody() {
+    let demo = Demo::new();
+    let audio = |project: &Project| -> Vec<Value> {
+        let tracks = read(project, "track.list", &json!({}));
+        let tracks = tracks.as_array().unwrap().iter();
+        let audio = tracks.filter(|track| track["kind"] == "audio" && track["muted"] == false);
+        audio.cloned().collect()
+    };
+    let own = audio(&demo.project)[0]["track"].clone();
+    let clips = read(&demo.project, "clip.list", &json!({ "track": own }));
+    let clips = clips.as_array().unwrap().iter();
+    let clips: Vec<Value> = clips.map(|clip| clip["clip"].clone()).collect();
+    let mut commands = vec![
+        command("track.set_solo", json!({ "track": own, "solo": true })),
+        command(
+            "clip.set_enabled",
+            json!({ "clips": clips, "enabled": false, "links": "ignore_links" }),
+        ),
+        command(
+            "graphic.fold",
+            json!({ "clips": clips, "links": "ignore_links" }),
+        ),
+    ];
+    let folded = run(&demo.project, &commands).unwrap();
+    let tracks = audio(&folded.document);
+    assert!(tracks.iter().any(|track| track["mix"]["solo"] == true));
+    let is_silenced = |track: &Value| track["is_silenced"] == true;
+    assert!(!tracks.iter().any(is_silenced), "{tracks:?}");
+    // Те же клипы включёнными — соло слушают.
+    commands.remove(1);
+    let folded = run(&demo.project, &commands).unwrap();
+    assert!(audio(&folded.document).iter().any(is_silenced));
+}

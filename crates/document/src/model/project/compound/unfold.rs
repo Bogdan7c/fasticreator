@@ -208,7 +208,7 @@ impl Project {
         let silenced: Vec<bool> = inner
             .tracks()
             .iter()
-            .map(|track| !track.muted && track.is_silenced_among(inner.tracks()))
+            .map(|track| !track.muted && inner.is_silenced(track, inner.tracks()))
             .collect();
         for (track, silenced) in inner.tracks_mut().iter_mut().zip(silenced) {
             track.mix.solo = false;

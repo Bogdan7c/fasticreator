@@ -170,9 +170,9 @@ impl<'a> CompoundBody<'a> {
         }
         let x_of = |share: f64| rect.left() + (share * f64::from(rect.width())) as f32;
         let tracks = montage.tracks();
-        let sounding = tracks
-            .iter()
-            .filter(|track| track.kind() == TrackKind::Audio && !track.is_silenced_among(tracks));
+        let sounding = tracks.iter().filter(|track| {
+            track.kind() == TrackKind::Audio && !self.document.is_silenced(track, tracks)
+        });
         for (track, clip) in sounding
             .flat_map(|track| track.clips().iter().map(move |clip| (track, clip)))
             .filter(|(_, clip)| clip.enabled())

@@ -704,7 +704,7 @@ const NEW_TRACK_LINE_PX: f32 = 4.0;
 
 fn presence_of(track: &Track, document: &Project) -> TrackPresence {
     let silenced = match track.kind() {
-        TrackKind::Audio => !track.shapes_sound_among(document.tracks()),
+        TrackKind::Audio => !document.shapes_sound(track, document.tracks()),
         TrackKind::Video | TrackKind::Text => !track.visible(),
     };
     if silenced {

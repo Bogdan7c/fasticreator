@@ -180,7 +180,7 @@ impl TrackView {
             visible: track.visible(),
             locked: track.locked(),
             muted: track.muted(),
-            is_silenced: track.is_silenced_among(project.tracks()),
+            is_silenced: project.is_silenced(track, project.tracks()),
             mix: MixView {
                 volume: Decibels::write(&mix.volume),
                 balance: Balance::write(&mix.balance),

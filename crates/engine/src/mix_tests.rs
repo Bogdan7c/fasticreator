@@ -121,6 +121,53 @@ fn solo_without_a_sound_of_its_own_silences_nobody() {
     assert_eq!(gain(&montage, upper), Some(0.0));
 }
 
+/// Выключенный клип свернули в составной, и соло досталось ему. Сам он включён, а звучать внутри нечему, на какой бы глубине это ни
+/// лежало: остальной монтаж слышно.
+#[test]
+fn solo_of_a_silent_compound_silences_nobody() {
+    let (mut montage, [upper, lower]) = two_tracks();
+    let heard = |montage: &Montage| {
+        let timeline = montage.build();
+        let mut tracks = timeline.audio_tracks.iter();
+        let track = tracks.find(|track| track.id == upper.value());
+        track.unwrap().gain > 0.0
+    };
+    set(&mut montage, lower, TrackState::Solo(true));
+    let clip = montage.project.track(lower).unwrap().clips()[0].id();
+    assert!(!heard(&montage), "соло слушают");
+    let enable = |montage: &mut Montage, enabled| {
+        let links = LinkPolicy::IgnoreLinks;
+        let done = montage.project.set_clips_enabled(&[clip], enabled, links);
+        done.unwrap();
+    };
+    enable(&mut montage, false);
+    let links = LinkPolicy::IgnoreLinks;
+    let inner = montage.project.fold_into_compound(&[clip], links).unwrap();
+    assert!(heard(&montage), "внутри один выключенный клип");
+    let outer = montage.project.fold_into_compound(&inner.clips, links);
+    outer.unwrap();
+    assert!(heard(&montage), "а в нём ещё один такой же");
+    // Клип внутри включили — слушают снова его. Заглушили внутри его дорожку — опять слушать нечего.
+    let compound = SequenceId::Compound(inner.compound);
+    let inside = |montage: &mut Montage, change: &dyn Fn(&mut Montage)| {
+        montage.project.enter_sequence(compound).unwrap();
+        change(montage);
+        montage.project.enter_sequence(SequenceId::Root).unwrap();
+    };
+    inside(&mut montage, &|montage| enable(montage, true));
+    assert!(!heard(&montage), "внутри звучит клип");
+    let row = {
+        let montage = montage.project.montage(compound).unwrap();
+        let mut tracks = montage.tracks().iter();
+        let own = tracks.find(|track| track.clip(clip).is_some());
+        own.unwrap().id()
+    };
+    inside(&mut montage, &|montage| {
+        set(montage, row, TrackState::Muted(true))
+    });
+    assert!(heard(&montage), "внутри дорожку заглушили");
+}
+
 /// Ползунок снаружи не трогает составной клип: иначе движок на каждый шаг начинал бы его заново.
 #[test]
 fn an_unchanged_compound_is_handed_over_as_the_same_montage() {

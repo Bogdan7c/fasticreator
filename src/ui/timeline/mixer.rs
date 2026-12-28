@@ -168,7 +168,7 @@ fn show_track(
     actions: &mut Vec<TimelineAction>,
 ) {
     let parts = StripParts::split(strip);
-    let silenced = track.is_silenced_among(documents.shown.tracks());
+    let silenced = documents.shown.is_silenced(track, documents.shown.tracks());
     let ink = if silenced {
         config.theme.text_disabled
     } else {
