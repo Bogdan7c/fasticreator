@@ -19,6 +19,7 @@ mod message;
 mod refusal;
 mod resource;
 mod rights;
+mod shelf;
 
 pub use bytes::Bytes;
 pub use capability::{Availability, Capability, CapabilityKind, HistoryEffect};
@@ -40,6 +41,7 @@ pub use message::{
 pub use refusal::{Conflict, Dispute, Refusal, RefusalCode, Unit, Written};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};
 pub use rights::{Decision, Grant, Question, Right, Scope};
+pub use shelf::{ShelfItem, ShelfName};
 
 pub use serde_json::Value;
 

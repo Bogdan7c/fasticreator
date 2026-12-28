@@ -136,8 +136,12 @@ fn name_popup(button: &Response, rows: &mut TitleRows<'_, '_>) {
                 name.field.request_focus();
             }
             if let Some(name) = name.entered {
-                if let Some(template) = rows.selection.title_template(name) {
-                    rows.edits.title = Some(TitleRequest::SaveStyle(Box::new(template)));
+                if let Some(clip) = rows.selection.single_clip() {
+                    rows.edits.title = Some(TitleRequest::SaveStyle {
+                        clip: clip.id(),
+                        name,
+                        at: rows.selection.playhead(),
+                    });
                 }
                 ui.close();
             }

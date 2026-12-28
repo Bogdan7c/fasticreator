@@ -18,6 +18,7 @@ use crate::{
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
     },
+    shelves::ShelvesHome,
     test_support::{DirectEdits, TempDir},
     workspace::SettingsHome,
 };
@@ -120,7 +121,8 @@ impl Bench {
         let writes = Box::new(runner.clone());
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
-            Service::open_with(home, writes, Some(film.clone()), settings, black_box)
+            let homes = (settings, ShelvesHome::in_memory());
+            Service::open_with(home, writes, Some(film.clone()), homes, black_box)
         };
         let mut service = service.unwrap();
         service

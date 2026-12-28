@@ -229,7 +229,7 @@ impl Actions for SettingsPort {
         ]
     }
 
-    fn is_about_project(&self, _: &str) -> bool {
+    fn is_about_project(&self, _: &str, _: &Value) -> bool {
         false
     }
 

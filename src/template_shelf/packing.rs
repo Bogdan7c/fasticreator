@@ -1,9 +1,13 @@
 //! Запись шаблона: собрать картинки и шрифты, назвать издание, сложить всё в один файл.
-use super::{ShelfPlaces, free_place, store};
+use super::{
+    ShelfPlaces,
+    store::{self, Over},
+};
 use crate::{
     model::project::{Project, TemplateMark},
     project_file::{ProjectRecord, WriteError, encode},
 };
+use document::file_stamp::FileStamp;
 use lettering::{FontLuggage, Fonts};
 use std::{
     collections::HashMap,
@@ -16,11 +20,22 @@ use template_file::{AttachedFile, AttachedFont, Attachment, Folder, Manifest, pr
 /// Что и куда сохранить.
 #[derive(Debug)]
 pub(crate) struct TemplateDraft {
-    pub(crate) name: String,
     /// Графика со всем, что ей нужно: см. [`Project::parcel_of`].
     pub(crate) parcel: Project,
-    /// Файл прежнего издания и номер шаблона. `None` — шаблон новый.
-    pub(crate) instead_of: Option<(PathBuf, u64)>,
+    pub(crate) place: DraftPlace,
+}
+
+/// Куда лечь шаблону.
+#[derive(Debug, Clone)]
+pub(crate) enum DraftPlace {
+    /// Свободное место для нового.
+    New(PathBuf),
+    /// Файл прежнего издания, каким его видели, и номер шаблона.
+    NewEdition {
+        path: PathBuf,
+        seen: FileStamp,
+        key: u64,
+    },
 }
 
 /// Записанный шаблон.
@@ -87,19 +102,15 @@ pub(super) fn pack(
     let project = encode(ProjectRecord::excerpt(&parcel)).map_err(PackError::Project)?;
     // Имена картинок сделаны из их содержимого и записаны в монтаже: другая картинка — другое издание.
     let edition = print_of(project.as_slice())?.short();
-    let key = match &draft.instead_of {
-        Some((_, key)) => *key,
-        None => new_key(edition)?,
+    let (path, over, key) = match draft.place {
+        DraftPlace::New(path) => (path, Over::Nothing, new_key(edition)?),
+        DraftPlace::NewEdition { path, seen, key } => (path, Over::Same(seen), key),
     };
     let mark = TemplateMark { key, edition };
     let mut manifest = Manifest::new(format!("{key:016x}"), format!("{edition:016x}"));
     manifest.media = media;
     manifest.fonts = attached;
-    let path = match draft.instead_of {
-        Some((path, _)) => path,
-        None => free_place(&places.templates, &draft.name),
-    };
-    store::put_whole(&path, |target| {
+    store::put_whole(&path, over, |target| {
         let attachments = enclosures.iter().map(Enclosure::open);
         template_file::write(target, &manifest, &project, attachments).map(drop)
     })

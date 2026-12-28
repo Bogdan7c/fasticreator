@@ -5,15 +5,5 @@
 
 # Будущие крейты документа, ядра и движка называют окно или движок.
 extern | src/drawings/mod.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-extern | src/effect_library/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/file_watch.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/scene/materials.rs | media_engine | 5 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
-extern | src/template_shelf/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-
-# Записи мимо владельца (bypass.rs). Уходят, когда личные полки станут операциями сессии.
-bypass | src/app/effect_actions.rs | presets.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/effect_actions.rs | presets.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | curves.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | curves.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | title_styles.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | title_styles.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии

@@ -238,7 +238,7 @@ impl Session {
         fingerprint: Fingerprint,
     ) -> Result<Value, Refusal> {
         let port = &self.0.ports.actions;
-        let is_about_project = shielded(|| port.is_about_project(&action.action))?;
+        let is_about_project = shielded(|| port.is_about_project(&action.action, &action.input))?;
         let seen = action.seen.filter(|_| is_about_project);
         if is_about_project && seen.is_none() {
             return Err(Refusal::new(RefusalCode::Malformed)

@@ -1,16 +1,21 @@
 //! Меню эффекта: обновить, сохранить себе, размножить, посмотреть и выгрузить.
-use super::{EditorApp, file_dialogs::FilePurpose};
+use super::{
+    EditorApp,
+    file_dialogs::FilePurpose,
+    shelf_desk::{Awaited, place_of},
+};
 use crate::model::ids::MotionId;
 use crate::model::motion::{Edge, MotionKind};
 use crate::model::project::MotionEdit;
 use crate::model::time::Time;
 use crate::{
     editor::{EditorAction, EditorCommand},
-    effect_library::{self, EffectFolder},
     model::{
         creative::EffectKind,
         ids::{ClipId, EffectId, TransitionId},
     },
+    personal_file::IfTaken,
+    shelves::{Content, Deed, Exported, Taken, code_of, named},
     state::{
         effect_note::{EffectAction, EffectSubject},
         effect_source::EffectSource,
@@ -19,6 +24,7 @@ use crate::{
 };
 use effect_catalog::{Effect, EffectFiles};
 use property::Id;
+use protocol::{ShelfItem, ShelfName};
 use std::{path::Path, sync::Arc};
 
 /// Где стоит эффект.
@@ -44,11 +50,7 @@ struct Subject {
 
 impl Subject {
     fn files(&self) -> Option<&EffectFiles> {
-        match &self.kind {
-            EffectKind::Catalog(settings) => Some(settings.effect().files()),
-            EffectKind::Unknown(effect) => effect.copy.as_deref(),
-            EffectKind::Lut(_) => None,
-        }
+        code_of(&self.kind)
     }
 
     /// Правка, которая ставит на его место код `code`. `None` — места нет: он в библиотеке.
@@ -80,9 +82,9 @@ impl Subject {
 }
 
 impl EditorApp {
-    pub(super) fn apply_effect_action(&mut self, subject: EffectSubject, action: EffectAction) {
+    pub(super) fn apply_effect_action(&mut self, named: EffectSubject, action: EffectAction) {
         // Эффект могли убрать отменой, пока было открыто меню.
-        let Some(subject) = self.effect_subject(subject) else {
+        let Some(subject) = self.effect_subject(named) else {
             self.state.notify(notices::EFFECT_IS_GONE);
             return;
         };
@@ -99,8 +101,8 @@ impl EditorApp {
                     self.change_effect(EditorCommand::UpdateEffectEverywhere { code });
                 }
             }
-            EffectAction::SaveToLibrary => self.save_effect_to_library(&subject),
-            EffectAction::DuplicateAndEdit => self.duplicate_effect(&subject),
+            EffectAction::SaveToLibrary => self.save_effect_to_library(named),
+            EffectAction::DuplicateAndEdit => self.duplicate_effect(named, &subject),
             EffectAction::ViewSource => {
                 let source = subject.files();
                 let source = source.map(|files| EffectSource::new(subject.kind.label(), files));
@@ -174,17 +176,32 @@ impl EditorApp {
         }
     }
 
-    fn save_effect_to_library(&mut self, subject: &Subject) {
-        if let (Some(files), Some(id)) = (subject.files(), subject.kind.catalog_id())
-            && self.write_to_library(id, files).is_some()
+    /// Код берут из подтверждённого монтажа: туда он попал с проектом, а в библиотеке этого человека его ещё нет.
+    fn save_effect_to_library(&mut self, subject: EffectSubject) {
+        let taken =
+            place_of(subject).and_then(|from| self.take_for_shelf(ShelfName::Effects, &from, None));
+        if let Some(Taken {
+            content,
+            effect: Some(id),
+            ..
+        }) = taken
         {
-            self.state.notify("Saved to your effects.");
+            self.shelve_effect(id, content, Awaited::Word("Saved to your effects."));
         }
     }
 
-    /// Копия получает своё имя, встаёт на место оригинала и открывается для правки.
-    fn duplicate_effect(&mut self, subject: &Subject) {
-        let (Some(files), Some(id)) = (subject.files(), subject.kind.catalog_id()) else {
+    fn shelve_effect(&mut self, id: Id, content: Content, awaited: Awaited) {
+        let deed = Deed::Put {
+            item: named(id.as_str()),
+            content: Box::new(content),
+            if_taken: IfTaken::Refuse,
+        };
+        self.ask_shelf(deed, awaited);
+    }
+
+    /// Копия получает своё имя и ложится в библиотеку, а потом встаёт на место оригинала и открывается для правки.
+    fn duplicate_effect(&mut self, subject: EffectSubject, original: &Subject) {
+        let (Some(files), Some(id)) = (original.files(), original.kind.catalog_id()) else {
             return;
         };
         let Some(free) = self.state.effects.free_copy_id(id) else {
@@ -192,67 +209,60 @@ impl EditorApp {
                 .notify("There are too many copies of this effect.");
             return;
         };
-        let name = format!("{} copy", subject.kind.label());
+        let name = format!("{} copy", original.kind.label());
         let copy = files.renamed(free, &name).and_then(|files| {
             let effect = Effect::from_files(files.clone())?;
             Ok((files, Arc::new(effect)))
         });
-        let (files, code) = match copy {
-            Ok(copy) => copy,
-            Err(error) => {
-                self.state
-                    .notify(format!("The effect could not be copied: {error}."));
-                return;
+        match copy {
+            Ok((files, code)) => {
+                self.shelve_effect(
+                    free,
+                    Content::Effect(files),
+                    Awaited::Copy { subject, code },
+                );
             }
-        };
-        let Some(folder) = self.write_to_library(free, &files) else {
-            return;
-        };
-        if let Some(command) = subject.change_code(code) {
-            self.change_effect(command);
+            Err(error) => self
+                .state
+                .notify(format!("The effect could not be copied: {error}.")),
         }
-        self.show_folder(&folder);
     }
 
-    /// Кладёт файлы в папку эффектов. О неудаче говорит сам.
-    fn write_to_library(&mut self, id: Id, files: &EffectFiles) -> Option<std::path::PathBuf> {
-        let Some(home) = self.effect_folder.as_ref().map(EffectFolder::path) else {
-            self.state.notify(notices::NO_EFFECTS_FOLDER);
-            return None;
-        };
-        match effect_library::write(home, id.as_str(), files) {
-            Ok(place) => Some(place),
-            Err(error) => {
-                self.state
-                    .notify(format!("The effect could not be saved: {error}."));
-                None
-            }
+    /// Копия легла в библиотеку: встаёт на место оригинала, если он ещё стоит.
+    pub(super) fn wear_copy(&mut self, subject: EffectSubject, code: Arc<Effect>) {
+        let original = self.effect_subject(subject);
+        if let Some(command) = original.and_then(|original| original.change_code(code)) {
+            self.change_effect(command);
         }
     }
 
     /// Человек выбрал, куда выгрузить эффект.
-    pub(super) fn export_effect(&mut self, id: Id, files: &EffectFiles, parent: &Path) {
-        let text = match effect_library::write(parent, id.as_str(), files) {
-            Ok(place) => format!("The effect is saved to {}.", place.display()),
-            Err(error) => format!("The effect could not be saved: {error}."),
+    pub(super) fn export_effect(&mut self, id: Id, files: EffectFiles, parent: &Path) {
+        let deed = Deed::Export {
+            what: Exported::Effect { id, files },
+            into: parent.to_owned(),
         };
-        self.state.notify(text);
+        self.ask_shelf(deed, Awaited::Exported);
     }
 
     pub(super) fn follow_preset_request(&mut self, request: PresetRequest) {
-        let presets = &mut self.state.effect_presets;
         match request {
-            PresetRequest::Save {
-                effect,
-                name,
-                values,
-            } => {
-                let saved = presets.save(effect, &name, values);
-                self.explain_keeping(saved, "Preset saved.");
+            PresetRequest::Save { subject, name, at } => {
+                let taken = place_of(subject)
+                    .and_then(|from| self.take_for_shelf(ShelfName::EffectPresets, &from, at));
+                if let Some(Taken {
+                    content, effect, ..
+                }) = taken
+                {
+                    let effect = effect.map(|id| id.as_str().to_owned());
+                    let item = ShelfItem { effect, name };
+                    self.put_in_list(item, content, "Preset saved.");
+                }
             }
             PresetRequest::Forget { effect, name } => {
-                let forgotten = presets.forget(effect, &name);
-                self.explain_keeping(forgotten, "Preset deleted.");
+                let effect = Some(effect.as_str().to_owned());
+                let item = ShelfItem { effect, name };
+                self.remove_from_list(ShelfName::EffectPresets, item, "Preset deleted.");
             }
         }
     }

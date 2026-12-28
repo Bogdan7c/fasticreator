@@ -66,6 +66,28 @@ impl SettingsAccess {
     }
 }
 
+/// Разрешено ли то, что ступени не открывают: такое разрешают отдельно и каждое само по себе.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Allowed {
+    #[default]
+    No,
+    Yes,
+}
+
+impl Allowed {
+    pub fn is_yes(self) -> bool {
+        self == Self::Yes
+    }
+
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        match self {
+            Self::No => Self::Yes,
+            Self::Yes => Self::No,
+        }
+    }
+}
+
 /// Выбор человека.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
@@ -77,6 +99,11 @@ pub struct Access {
     /// Можно ли выводить видео.
     pub export: Decision,
     pub settings: SettingsAccess,
+    /// Менять личные полки: наборы, плавности, стили, шаблоны. Лежат они не в проекте, а у человека, и отмены у них нет, поэтому право
+    /// править проект сюда не распространяется. Видно полки и так, вместе с содержимым проекта.
+    pub shelves: Allowed,
+    /// Приносить свои эффекты: их код собирает и исполняет видеокарта.
+    pub own_effects: Allowed,
 }
 
 impl Access {
@@ -91,6 +118,8 @@ impl Access {
                 Level::Suggest | Level::Edit => Decision::Ask,
             },
             settings: SettingsAccess::Closed,
+            shelves: Allowed::No,
+            own_effects: Allowed::No,
         }
     }
 
@@ -137,6 +166,14 @@ impl Access {
         }
         let settings = self.settings.rights().iter();
         grants.extend(settings.map(|right| self.grant(*right, Allow, &[])));
+        for (allowed, right) in [
+            (self.shelves, Right::ChangeShelves),
+            (self.own_effects, Right::CompileShaders),
+        ] {
+            if allowed.is_yes() {
+                grants.push(self.grant(right, Allow, &[]));
+            }
+        }
         grants
     }
 
@@ -162,6 +199,10 @@ impl Access {
     /// Узнаёт выбор человека по выдачам. `None` — права составлены по-своему.
     pub fn read(grants: &[Grant]) -> Option<Self> {
         let named = |right| grants.iter().find(|grant| grant.right == right);
+        let allowed = |right| match named(right) {
+            Some(_) => Allowed::Yes,
+            None => Allowed::No,
+        };
         let folders = named(Right::WriteFiles).map(|grant| grant.scope.folders.clone());
         let read = |level| Self {
             level,
@@ -173,6 +214,8 @@ impl Access {
                 (Some(_), None) => SettingsAccess::See,
                 (None, None) => SettingsAccess::Closed,
             },
+            shelves: allowed(Right::ChangeShelves),
+            own_effects: allowed(Right::CompileShaders),
         };
         let mut levels = Level::ALL.into_iter().map(read);
         levels.find(|access| access.grants() == grants)

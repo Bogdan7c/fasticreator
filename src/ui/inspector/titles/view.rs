@@ -7,7 +7,7 @@ use crate::{
     editor::{EditorCommand, text_edit::commands_for_text},
     model::{
         project::ClipContent,
-        text::{TextEdit, TextParameter, TextPresentation, TextStyle, TextTemplate},
+        text::{TextEdit, TextParameter, TextPresentation, TextStyle},
     },
 };
 
@@ -38,14 +38,6 @@ impl InspectorSelection<'_> {
                 .style_at(clip.local_time(self.playhead()));
             Some(read(&style))
         }))
-    }
-
-    /// Вид единственного титра под именем `name`.
-    pub(super) fn title_template(&self, name: String) -> Option<TextTemplate> {
-        let clip = self.single_clip()?;
-        let title = clip.text_presentation()?;
-        let local = clip.local_time(self.playhead());
-        Some(TextTemplate::of(name, title, clip.motions().kinds(), local))
     }
 
     /// Правка для показа под мышью.

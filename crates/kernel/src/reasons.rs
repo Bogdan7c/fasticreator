@@ -14,7 +14,7 @@ operations::reasons! {
     GREETING_FIRST = "connection.greeting_first", "Подключение начинают с knock, если этому каналу он нужен, и hello.";
     GREETING_LATE = "connection.greeting_late", "Подключение не представилось вовремя.";
     DOOR_CROWDED = "connection.crowded", "Подключений сейчас столько, сколько дверь выдерживает.";
-    SESSION_CLOSING = "session.closing", "Программа заканчивает и ни правок, ни настроек больше не принимает: записать их было бы уже некому.";
+    SESSION_CLOSING = "session.closing", "Программа заканчивает и ни правок, ни настроек, ни вещей на полки больше не принимает: записать их было бы уже некому.";
 
     // Сообщения.
     MESSAGE_TOO_LARGE = "message.too_large", "Сообщение больше предела. Его не разбирали, а связь закончена.";
@@ -128,6 +128,19 @@ operations::reasons! {
     SETTINGS_FILE_DAMAGED = "settings.file_damaged", "Файл настроек не разобрать, и трогать его программа не стала. Перемена действует, но в файл попадёт, только когда его починят.";
     SETTINGS_FILE_NEWER = "settings.file_newer", "Файл настроек записала более новая программа, и трогать его эта не стала. Перемена действует до закрытия.";
     SETTINGS_NOT_WRITTEN = "settings.not_written", "Файл настроек пока не записался. Перемена действует, запись повторят.";
+
+    // Личные полки.
+    SHELF_ITEM_UNKNOWN = "shelf.item_unknown", "Такой вещи на полке нет. Что на ней лежит, говорит shelf.list.";
+    SHELF_NAME_TAKEN = "shelf.name_taken", "Под этим именем на полке уже лежит другое, и оно цело. Назовите иначе или скажите if_exists, что делать.";
+    SHELF_MOVED_ON = "shelf.moved_on", "После версии, которую назвал клиент, эту вещь на полке уже меняли. Её надо перечитать.";
+    SHELF_CANNOT = "shelf.cannot", "Эта полка так не умеет. Что она умеет, говорит can в shelf.list без имени полки.";
+    SHELF_BAD_NAME = "shelf.bad_name", "Такого имени у вещи быть не может: оно пустое, слишком длинное или не годится этой полке.";
+    SHELF_NOTHING_TO_TAKE = "shelf.nothing_to_take", "В этом месте монтажа нет того, что кладут на такую полку.";
+    SHELF_FILE_DAMAGED = "shelf.file_damaged", "Файл полки не разобрать, и трогать его программа не стала: в нём может быть чужая работа. Полка заработает, когда его починят.";
+    SHELF_NOT_WRITTEN = "shelf.not_written", "На диск не легло, и полка осталась прежней. Вид беды сказан в why.";
+    SHELF_NOT_READ = "shelf.not_read", "Полку или вещь на ней сейчас не прочитать. Вид беды сказан в why.";
+    SHELF_NOWHERE = "shelf.nowhere", "Держать эту полку негде: личной папки у программы нет.";
+    SHELF_WRONG_FILE = "shelf.wrong_file", "Файл не тот, какие лежат на этой полке, или испорчен. Что с ним не так, сказано в why.";
 
     // Файл проекта.
     PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.";

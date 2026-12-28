@@ -2,7 +2,7 @@
 use crate::typeset::{TextBlock, Typeset};
 use parley::{
     FontContext, FontStyle, LayoutContext,
-    fontique::{Blob, FamilyId},
+    fontique::{Blob, Collection, CollectionOptions, FamilyId},
 };
 use std::{
     collections::HashMap,
@@ -51,6 +51,17 @@ struct State {
     added: HashMap<FamilyId, FontOrigin>,
     /// Готовый список семейств; пуст, пока его не спросили.
     listed: Option<Arc<[FontFamily]>>,
+}
+
+/// Имена семейств, которые лежат в файле шрифта. Каталога это не касается. Пусто — это не шрифт.
+pub fn families_in(file: Vec<u8>) -> Vec<String> {
+    let mut alone = Collection::new(CollectionOptions {
+        shared: false,
+        system_fonts: false,
+    });
+    let found = alone.register_fonts(Blob::from(file), None).into_iter();
+    let names = found.map(|(id, _)| alone.family_name(id).map(str::to_owned));
+    names.collect::<Vec<_>>().into_iter().flatten().collect()
 }
 
 /// Шрифты. Копия дешёвая, каталог один на всех; пользоваться можно из любого потока.
@@ -132,7 +143,13 @@ impl Fonts {
                 return;
             }
         };
-        for file in files.filter_map(Result::ok).map(|file| file.path()) {
+        // Имя с точкой в начале — служебное: замок полки или черновик.
+        let is_hidden = |file: &Path| {
+            let name = file.file_name().unwrap_or_default();
+            name.to_string_lossy().starts_with('.')
+        };
+        let files = files.filter_map(Result::ok).map(|file| file.path());
+        for file in files.filter(|file| !is_hidden(file)) {
             let added = std::fs::read(&file)
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| self.import(bytes).map_err(|error| error.to_string()));

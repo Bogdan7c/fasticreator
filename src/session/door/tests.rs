@@ -595,6 +595,17 @@ fn a_level_is_recognized_by_its_grants() {
             folders: vec!["/tmp/films".to_owned()],
             export: Decision::Ask,
             settings,
+            // Каждое из этих прав узнают и само по себе.
+            shelves: if settings.sees() {
+                Allowed::Yes
+            } else {
+                Allowed::No
+            },
+            own_effects: if settings.changes() {
+                Allowed::Yes
+            } else {
+                Allowed::No
+            },
             ..Access::usual(level)
         };
         let expected = if level == Level::NoAccess {

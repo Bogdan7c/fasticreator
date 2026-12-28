@@ -29,6 +29,7 @@ pub use names::Names;
 pub use package::{
     Account, PackageFault, Performed, Report, Stage, label_of, perform, record, run,
 };
+pub use printing::value_of;
 pub use reads::{Answer, Query, Shelf, answer};
 pub use refusals::{
     fault_of_gesture, fault_of_history, fault_of_numbers, fault_of_place, fault_of_waiting,

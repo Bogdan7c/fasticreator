@@ -35,7 +35,7 @@ impl Actions for Studio {
         ]
     }
 
-    fn is_about_project(&self, action: &str) -> bool {
+    fn is_about_project(&self, action: &str, _: &Value) -> bool {
         action != "theme.set"
     }
 

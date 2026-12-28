@@ -2,10 +2,14 @@
 //!
 //! Копия файла лежит в папке редактора, поэтому шрифт виден во всех проектах и не пропадёт
 //! вместе с загрузками. В сам проект шрифт не кладётся: проект хранит только имя.
-use crate::{atomic_file, personal_home::Home};
-use lettering::{FontError, Fonts};
+use crate::{
+    personal_file::{self, IfTaken, Kept},
+    personal_home::Home,
+};
+use document::file_stamp::FileStamp;
+use lettering::{FontError, Fonts, families_in};
 use std::{
-    ffi::OsStr,
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
@@ -14,7 +18,6 @@ const FONTS_FOLDER: &str = "fonts";
 /// Почему шрифт не добавлен.
 #[derive(Debug)]
 pub enum ShelfError {
-    Unreadable(std::io::Error),
     WrongFile(FontError),
 }
 
@@ -22,6 +25,8 @@ pub enum ShelfError {
 #[derive(Debug)]
 pub struct AddedFont {
     pub families: Vec<String>,
+    /// Куда легла копия.
+    pub kept: Option<Kept>,
     /// Почему не вышло сохранить копию. Шрифт работает, но после перезапуска его не будет.
     pub unsaved: Option<std::io::Error>,
 }
@@ -68,12 +73,12 @@ impl FontShelf {
     }
 
     /// Добавляет шрифт из файла в `fonts` и оставляет себе копию. Отдаёт имена семейств.
+    #[cfg(test)]
     pub fn add(&self, file: &Path, fonts: &Fonts) -> Result<AddedFont, ShelfError> {
-        let bytes = std::fs::read(file).map_err(ShelfError::Unreadable)?;
-        self.take(file, bytes, fonts)
+        self.take(file, std::fs::read(file).unwrap(), fonts)
     }
 
-    /// То же, когда содержимое уже прочитано; `file` нужен ради имени копии.
+    /// То же, когда содержимое уже прочитано; `file` нужен ради имени копии. Другой шрифт с таким же именем файла остаётся на месте.
     pub fn take(
         &self,
         file: &Path,
@@ -81,38 +86,119 @@ impl FontShelf {
         fonts: &Fonts,
     ) -> Result<AddedFont, ShelfError> {
         let families = fonts.import(bytes.clone()).map_err(ShelfError::WrongFile)?;
-        let kept = self
-            .folder
-            .as_ref()
-            .map_or(Ok(()), |folder| keep(folder, file, &bytes));
+        let name = file.file_name().map(Path::new).unwrap_or(file);
+        let kept = self.folder.as_ref().map(|folder| {
+            personal_file::keep_file(folder, name, &bytes, IfTaken::AddNumber)?
+                .ok_or_else(|| std::io::ErrorKind::AlreadyExists.into())
+        });
+        let (kept, unsaved) = match kept.transpose() {
+            Ok(kept) => (kept, None),
+            Err(error) => (None, Some(error)),
+        };
         Ok(AddedFont {
             families,
-            unsaved: kept.err(),
+            kept,
+            unsaved,
         })
     }
 }
 
-/// Кладёт копию файла. Другой шрифт с таким же именем файла остаётся на месте.
-fn keep(folder: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::create_dir_all(folder)?;
-    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
-    let (stem, extension) = (part(file.file_stem()), part(file.extension()));
-    let mut number = 1;
-    let place = loop {
-        let name = match number {
-            1 => format!("{stem}.{extension}"),
-            copy => format!("{stem} {copy}.{extension}"),
-        };
-        let place = folder.join(name);
-        match std::fs::read(&place) {
-            // Этот самый шрифт уже добавляли.
-            Ok(kept) if kept == bytes => return Ok(()),
-            Ok(_) => number += 1,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break place,
+/// Файл в папке шрифтов.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelvedFont {
+    /// Имя файла вместе с расширением.
+    pub file: String,
+    /// Пусто — это не шрифт.
+    pub families: Vec<String>,
+    stamp: Option<FileStamp>,
+}
+
+impl ShelvedFont {
+    /// То, по чему видно, что файл стал другим.
+    pub fn print(&self) -> String {
+        format!("{:?} {:?}", self.families, self.stamp)
+    }
+}
+
+/// Папка шрифтов между обходами. Шрифт, который положил соседний редактор, служба или рука, становится виден и здесь.
+#[derive(Default)]
+pub struct FontFolder {
+    known: BTreeMap<String, ShelvedFont>,
+    /// Приметы файлов, которые при прошлом взгляде ещё писали.
+    unsettled: BTreeMap<String, FileStamp>,
+    /// Что положили мы сами: шрифт уже в каталоге, и ждать, пока файл успокоится, незачем.
+    ours: BTreeMap<String, FileStamp>,
+    has_looked: bool,
+}
+
+impl FontFolder {
+    /// Обходит папку один раз. Новые шрифты достаются `fonts`. `None` — всё по-прежнему.
+    pub fn look(
+        &mut self,
+        folder: &Path,
+        fonts: &Fonts,
+    ) -> std::io::Result<Option<Vec<ShelvedFont>>> {
+        let entries = match std::fs::read_dir(folder) {
+            Ok(entries) => entries.collect::<Result<Vec<_>, _>>()?,
+            // Её заведёт первый шрифт.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
+        };
+        let mut before = std::mem::take(&mut self.known);
+        let former: Vec<_> = before.values().cloned().collect();
+        let mut unsettled = BTreeMap::new();
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            // Скрытое — служебное: замок полки или черновик.
+            let facts = std::fs::metadata(&path).ok();
+            let Some(facts) = facts.filter(|facts| facts.is_file() && !name.starts_with('.'))
+            else {
+                continue;
+            };
+            let stamp = FileStamp::of(&facts);
+            let known = before.remove(&name);
+            if let Some(known) = known.filter(|known| known.stamp == Some(stamp)) {
+                self.known.insert(name, known);
+                continue;
+            }
+            // Половина шрифта — не шрифт: ждут, пока файл перестанет меняться. При первом взгляде ждать незачем.
+            let is_ours = self.ours.remove(&name) == Some(stamp);
+            if self.has_looked && !is_ours && self.unsettled.get(&name) != Some(&stamp) {
+                unsettled.insert(name, stamp);
+                continue;
+            }
+            let bytes = std::fs::read(&path)?;
+            let families = families_in(bytes.clone());
+            // То, что лежало при запуске, общий каталог взял сам. Новый файл бывает и другим начертанием знакомого семейства.
+            let is_missing = families.iter().any(|family| !fonts.has_family(family));
+            if !families.is_empty()
+                && !is_ours
+                && (self.has_looked || is_missing)
+                && let Err(error) = fonts.import(bytes)
+            {
+                eprintln!("Шрифт {}: {error}", path.display());
+            }
+            let font = ShelvedFont {
+                file: name.clone(),
+                families,
+                stamp: Some(stamp),
+            };
+            self.known.insert(name, font);
         }
-    };
-    atomic_file::replace(&place, bytes).map(|_| ())
+        self.unsettled = unsettled;
+        let now: Vec<_> = self.known.values().cloned().collect();
+        let is_news = !std::mem::replace(&mut self.has_looked, true) || now != former;
+        Ok(is_news.then_some(now))
+    }
+
+    /// Файл только что записали мы сами, и шрифт из него уже в каталоге.
+    pub fn trust(&mut self, path: &Path) {
+        if let (Some(name), Some(stamp)) = (path.file_name(), FileStamp::at(path)) {
+            let name = name.to_string_lossy().into_owned();
+            self.ours.insert(name, stamp);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +229,33 @@ mod tests {
         );
     }
 
+    /// Шрифт, который положил сосед, работает и здесь, но только когда файл дописан.
+    #[test]
+    fn a_font_put_by_another_editor_is_found_when_it_is_whole() {
+        let folder = TempDir::new("font-folder");
+        let place = folder.file("fonts");
+        let fonts = Fonts::new();
+        let mut watched = FontFolder::default();
+        let mut look = || watched.look(&place, &fonts).unwrap();
+        assert_eq!(
+            look(),
+            Some(Vec::new()),
+            "первый взгляд рассказывает и о пустой"
+        );
+        std::fs::create_dir(&place).unwrap();
+        std::fs::write(place.join(".shelf.lock"), b"").unwrap();
+        std::fs::write(place.join("mono.ttf"), &MONO[..MONO.len() / 2]).unwrap();
+        assert_eq!(look(), None);
+        std::fs::write(place.join("mono.ttf"), MONO).unwrap();
+        assert_eq!(look(), None, "ещё пишут");
+        let found = look().unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(fonts.has_family(&found[0].families[0]));
+        assert_eq!(look(), None, "второй раз о том же не говорят");
+        std::fs::remove_file(place.join("mono.ttf")).unwrap();
+        assert_eq!(look(), Some(Vec::new()));
+    }
+
     #[test]
     fn a_font_whose_copy_was_not_kept_still_works() {
         let folder = TempDir::new("font-shelf-unsaved");
@@ -167,8 +280,6 @@ mod tests {
             shelf.add(&file, &fonts),
             Err(ShelfError::WrongFile(_))
         ));
-        let absent = shelf.add(&folder.file("absent.ttf"), &fonts);
-        assert!(matches!(absent, Err(ShelfError::Unreadable(_))));
         assert!(!folder.file("fonts").exists());
     }
 }

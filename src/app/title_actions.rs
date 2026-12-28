@@ -1,6 +1,6 @@
 //! Титры: шрифт из файла, свои стили и выделенные буквы.
-use super::{EditorApp, file_dialogs::FilePurpose};
-use crate::curve_shelf::CurveRequest;
+use super::{EditorApp, file_dialogs::FilePurpose, shelf_desk::Awaited};
+use crate::curve_shelf::{CurveRequest, SavedCurve};
 use crate::model::project::MotionEdit;
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -8,13 +8,12 @@ use crate::{
         project::Project,
         text::{FontChange, TextEdit},
     },
-    personal_file::KeepError,
-    ui::{
-        inspector::{FontTarget, LivePreview, TitleRequest},
-        notices,
-    },
+    personal_file::IfTaken,
+    shelves::{Content, Deed, named},
+    ui::inspector::{FontTarget, LivePreview, TitleRequest},
 };
 use lettering::Fonts;
+use protocol::{ObjectId, ShelfName};
 use std::path::Path;
 
 impl EditorApp {
@@ -24,38 +23,29 @@ impl EditorApp {
             TitleRequest::Deselect => self.state.title_tool.deselect(),
             TitleRequest::StyleCaptions(scope) => self.state.title_tool.style_captions(scope),
             TitleRequest::ImportFont(target) => self.ask_for_file(FilePurpose::Font(target)),
-            TitleRequest::SaveStyle(template) => {
-                let saved = self.state.title_styles.save(*template);
-                self.explain_keeping(saved, "Style saved.");
+            TitleRequest::SaveStyle { clip, name, at } => {
+                let from = ObjectId::Clip(clip.value());
+                if let Some(taken) = self.take_for_shelf(ShelfName::TitleStyles, &from, Some(at)) {
+                    self.put_in_list(named(name), taken.content, "Style saved.");
+                }
             }
             TitleRequest::ForgetStyle(name) => {
-                let forgotten = self.state.title_styles.forget(&name);
-                self.explain_keeping(forgotten, "Style deleted.");
+                self.remove_from_list(ShelfName::TitleStyles, named(name), "Style deleted.");
             }
         }
     }
 
-    /// Исполняет то, о чём попросило меню ключа.
+    /// Передаёт хозяину полок то, о чём попросило меню ключа.
     pub(super) fn follow_curve_requests(&mut self) {
         for request in self.state.curves.take_asked() {
             match request {
-                CurveRequest::Save(curve) => {
-                    let saved = self.state.curves.save(curve);
-                    self.explain_keeping(saved, "Curve saved.");
+                CurveRequest::Save(SavedCurve { name, easing }) => {
+                    self.put_in_list(named(name), Content::Curve(easing), "Curve saved.");
                 }
                 CurveRequest::Forget { name } => {
-                    let forgotten = self.state.curves.forget(&name);
-                    self.explain_keeping(forgotten, "Curve deleted.");
+                    self.remove_from_list(ShelfName::Curves, named(name), "Curve deleted.");
                 }
             }
-        }
-    }
-
-    /// Говорит, чем кончилось сохранение личной вещи.
-    pub(super) fn explain_keeping(&mut self, result: Result<(), KeepError>, done: &'static str) {
-        match result {
-            Ok(()) => self.state.notify(done),
-            Err(error) => self.state.notify(notices::keep_error_text(&error)),
         }
     }
 
@@ -93,30 +83,25 @@ impl EditorApp {
         }
     }
 
-    /// Добавляет шрифт из файла и сразу надевает его на титры, ради которых его искали.
+    /// Добавляет шрифт из файла. Когда он ляжет на полку, его наденут на титры, ради которых его искали.
     pub(super) fn import_font(&mut self, target: FontTarget, file: &Path) {
-        let family = match self.fonts.add(file, Fonts::shared()) {
-            Ok(font) => {
-                if let Some(reason) = &font.unsaved {
-                    self.state.notify(notices::font_unsaved_text(reason, file));
-                }
-                font.families.into_iter().next()
-            }
-            Err(error) => {
-                eprintln!("Шрифт {}: {error:?}", file.display());
-                self.state.notify(notices::font_error_text(&error, file));
-                return;
-            }
+        let deed = Deed::Import {
+            shelf: ShelfName::Fonts,
+            from: file.to_owned(),
+            // Другой шрифт в файле с тем же именем остаётся на месте.
+            if_taken: IfTaken::AddNumber,
         };
-        let Some(family) = family else {
-            return;
-        };
+        let file = file.to_owned();
+        self.ask_shelf(deed, Awaited::Font { target, file });
+    }
+
+    pub(super) fn wear_font(&mut self, target: FontTarget, family: String) {
         let change = FontChange::Family(family);
         let edit = match target.part {
             Some(range) => TextEdit::PartFont { range, change },
             None => TextEdit::Font(change),
         };
-        // Пока диалог был открыт, титр могли удалить.
+        // Пока диалог был открыт, а шрифт ложился на полку, титр могли удалить.
         let document = self.controller.document();
         let commands: Vec<_> = target
             .clips

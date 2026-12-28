@@ -12,6 +12,7 @@ use crate::{
     export::ExportDesk,
     refusal_words::not_kept_text,
     session::project::{LOOKS_EVERY, ProjectHome},
+    shelves::ShelvesHome,
     terminal::say,
     workspace::SettingsHome,
 };
@@ -40,6 +41,7 @@ pub(super) struct LastWork {
     save: Arc<Mutex<Save>>,
     home: ProjectHome,
     settings: SettingsHome,
+    shelves: ShelvesHome,
     exports: ExportDesk,
     signs: Arc<Signs>,
 }
@@ -96,7 +98,7 @@ impl LastWork {
     pub(super) fn of(
         host: Host,
         home: ProjectHome,
-        settings: SettingsHome,
+        (settings, shelves): (SettingsHome, ShelvesHome),
         exports: ExportDesk,
     ) -> Self {
         let last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);
@@ -105,6 +107,7 @@ impl LastWork {
             save: Arc::new(Mutex::new(Save { last, told: None })),
             home,
             settings,
+            shelves,
             exports,
             signs: Arc::default(),
         }
@@ -115,17 +118,19 @@ impl LastWork {
         self.save.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// С этого мига ни правок, ни настроек от чужих программ не принимают. Зовут раньше последней записи: всё, на что им ответили
+    /// С этого мига ни правок, ни настроек, ни вещей на полки от чужих программ не принимают. Зовут раньше последней записи: всё, на что им ответили
     /// «готово», в неё попадёт. Человек правит и дальше.
     pub(super) fn stop_accepting(&self) {
         self.host.refuse_edits(NoEdits::Ending);
         self.settings.stop_accepting();
+        self.shelves.stop_accepting();
     }
 
     /// Окно остаётся.
     pub(super) fn accept_again(&self) {
         self.host.accept_edits(NoEdits::Ending);
         self.settings.accept_again();
+        self.shelves.accept_again();
     }
 
     /// Бережёт то, чего ещё не сберегли. Ошибка — надёжного места нет.
@@ -226,6 +231,7 @@ impl LastWork {
         self.stop_accepting();
         let is_kept = self.keep().is_ok();
         self.settings.write_last(&|| signs.is_hurried());
+        self.shelves.finish(&|| signs.is_hurried());
         // Помощник остановится сам, когда вместе с нами закроется его канал. Зависшего добить некому, кроме нас.
         self.exports.queue().stop_all(Duration::ZERO);
         self.exports.queue().advance();

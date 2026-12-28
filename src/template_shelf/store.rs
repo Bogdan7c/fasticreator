@@ -2,6 +2,7 @@
 //!
 //! Одинаковая картинка из двух шаблонов лежит здесь один раз. Чистка кэша сюда не заходит: на эти файлы
 //! ссылаются проекты.
+use document::file_stamp::FileStamp;
 use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
@@ -9,9 +10,35 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// Пишет файл рядом с его местом и ставит на место, только когда он записан целиком.
+/// Что может лежать на месте файла в миг, когда его ставят.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Over {
+    /// Ничего: место выбрали свободным.
+    Nothing,
+    /// Файл, каким его видели.
+    Same(FileStamp),
+    /// Имя сделано из содержимого, и другому там не бывать.
+    ItsOwnCopy,
+}
+
+impl Over {
+    /// Место всё ещё такое, как думали. Сверяют вплотную к переименованию, как у файла проекта.
+    fn check(self, place: &Path) -> io::Result<()> {
+        let is_expected = match self {
+            Self::Nothing => place.symlink_metadata().is_err(),
+            Self::Same(seen) => FileStamp::at(place) == Some(seen),
+            Self::ItsOwnCopy => true,
+        };
+        let taken = || io::ErrorKind::AlreadyExists.into();
+        is_expected.then_some(()).ok_or_else(taken)
+    }
+}
+
+/// Пишет файл рядом с его местом и ставит на место, только когда он записан целиком. Место заняли чужим —
+/// [`AlreadyExists`](io::ErrorKind::AlreadyExists), и чужое цело.
 pub(super) fn put_whole<E: From<io::Error>>(
     place: &Path,
+    over: Over,
     write: impl FnOnce(&mut BufWriter<File>) -> Result<(), E>,
 ) -> Result<(), E> {
     static NUMBER: AtomicU64 = AtomicU64::new(0);
@@ -20,7 +47,10 @@ pub(super) fn put_whole<E: From<io::Error>>(
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
     // Точка в начале прячет черновик от слежения за папкой.
     let draft = folder.join(format!(".{}-{number}.part", std::process::id()));
-    let written = fill(&draft, write).and_then(|()| Ok(fs::rename(&draft, place)?));
+    let written = fill(&draft, write).and_then(|()| {
+        over.check(place)?;
+        Ok(fs::rename(&draft, place)?)
+    });
     if written.is_err()
         && let Err(error) = fs::remove_file(&draft)
         && error.kind() != io::ErrorKind::NotFound
@@ -49,7 +79,7 @@ pub(super) fn keep<E: From<io::Error>>(
 ) -> Result<PathBuf, E> {
     let place = folder.join(name);
     if !place.exists() {
-        put_whole(&place, write)?;
+        put_whole(&place, Over::ItsOwnCopy, write)?;
     }
     Ok(place)
 }

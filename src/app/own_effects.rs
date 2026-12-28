@@ -1,36 +1,26 @@
-//! Эффекты из папки пользователя: слежение, проба и показ папки.
+//! Эффекты из папки пользователя: проба и показ папки. Саму папку читает хозяин полок.
 use super::EditorApp;
 use crate::{
-    effect_library::{EffectFolder, EffectProblem, Verdict},
+    effect_library::{EffectProblem, Snapshot, Verdict},
     effect_trial::{EffectStanding, Refusal},
     ui::{left_library::EffectPlace, notices},
 };
-use anyhow::Context as _;
-use media_engine::playback::Wake;
-use std::path::Path;
-
-const EFFECTS_FOLDER: &str = "effects";
+use std::{path::Path, sync::Arc};
 
 impl EditorApp {
-    /// Начинает следить за папкой эффектов. Без домашней папки остаются встроенные.
-    pub(super) fn watch_own_effects(&mut self, wake: Wake) -> anyhow::Result<()> {
-        let Some(home) = &self.data_folder else {
-            return Ok(());
-        };
-        let every = self.config.background.effect_folder_interval;
-        let folder = EffectFolder::watch(home.join(EFFECTS_FOLDER), every, wake)
-            .context("Не удалось запустить слежение за папкой эффектов")?;
-        self.effect_folder = Some(folder);
-        Ok(())
+    /// Папка эффектов стала другой: новое идёт на пробу.
+    pub(super) fn take_effects(&mut self, found: Arc<Snapshot>) {
+        // О переменах на других полках библиотеке эффектов знать незачем: проба не повторяется.
+        if Arc::ptr_eq(&found, &self.effects_seen) {
+            return;
+        }
+        self.effects_seen = Arc::clone(&found);
+        let candidates = self.state.effects.take(Snapshot::clone(&found));
+        self.playback.try_effects(candidates);
     }
 
-    /// Забирает новости папки и итоги проб.
-    pub(super) fn follow_effect_folder(&mut self) {
-        let news = self.effect_folder.as_ref().and_then(EffectFolder::news);
-        if let Some(snapshot) = news {
-            let candidates = self.state.effects.take(snapshot);
-            self.playback.try_effects(candidates);
-        }
+    /// Забирает итоги проб.
+    pub(super) fn follow_own_trials(&mut self) {
         let playback = &self.playback;
         self.state.effects.settle(|effect| {
             // Без пробы в библиотеку не попасть: нет итога — значит, его ещё ждут.
@@ -54,7 +44,7 @@ impl EditorApp {
     pub(super) fn open_effect_folder(&mut self, place: EffectPlace) {
         let path = match place {
             EffectPlace::Library => {
-                let home = self.effect_folder.as_ref().map(EffectFolder::path);
+                let home = self.shelves.home().effects_folder();
                 home.map(Path::to_owned)
             }
             EffectPlace::Folder(path) => Some(path),

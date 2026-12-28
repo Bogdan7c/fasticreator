@@ -1,7 +1,8 @@
 //! События. Поток один и пронумерован; клиент видит те, на которые подписан и имеет право.
 use crate::{
     ClientId, ClientKind, ClientName, Decision, EventNumber, GestureId, Grant, Job, JobId,
-    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, Shown, Touched, VariantId,
+    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, ShelfItem, ShelfName, Shown,
+    Touched, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub enum Topic {
     Diagnostics,
     /// Настройки программы.
     Settings,
+    /// Личные полки человека.
+    Shelves,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -159,6 +162,16 @@ pub enum EventBody {
         version: u64,
         names: Vec<String>,
     },
+    /// На личной полке человека что-то появилось, сменилось или пропало, кто бы это ни сделал: владелец, чужая программа, соседний
+    /// редактор или рука в папке. Самих вещей здесь нет: их читают через `shelf.get`.
+    ShelfChanged {
+        /// Растёт с каждой переменой на любой из полок и считается с запуска программы.
+        version: u64,
+        shelf: ShelfName,
+        /// Затронутые вещи, в том числе пропавшие. `None` — их слишком много: полку перечитывают целиком.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<Vec<ShelfItem>>,
+    },
 }
 
 impl EventBody {
@@ -185,6 +198,7 @@ impl EventBody {
             | Self::Acted { .. } => Topic::Clients,
             Self::Diagnostic { .. } => Topic::Diagnostics,
             Self::SettingsChanged { .. } => Topic::Settings,
+            Self::ShelfChanged { .. } => Topic::Shelves,
         }
     }
 

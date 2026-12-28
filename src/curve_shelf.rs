@@ -1,18 +1,19 @@
-//! Свои плавности: ход, сохранённый под именем. Лежит рядом с настройками и виден во всех проектах.
+//! Свои плавности: ход, сохранённый под именем. Лежат рядом с настройками и видны во всех проектах.
+//!
+//! Здесь — как плавность записана и какие из них видит окно. Меняет файл один хозяин полок: [`crate::shelves`].
 //!
 //! Меню ключа открывают из четырёх мест, и ни одно из них полкой не владеет. Поэтому просьбу
-//! сохранить или забыть меню оставляет здесь, а приложение исполняет её после кадра.
+//! сохранить или забыть меню оставляет здесь, а приложение передаёт её хозяину после кадра.
 use crate::{
     model::keyframe::Easing,
-    personal_file::{KeepError, PersonalFile},
     project_file::pieces::{EasingFile, easing_file, easing_of},
 };
+use operations::value_of;
 use serde::{Deserialize, Serialize};
-use std::{cell::RefCell, path::PathBuf};
+use serde_json::Value;
+use std::{cell::RefCell, sync::Arc};
 
-const FILE_NAME: &str = "curves.json";
-
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct ShelfFile {
     curves: Vec<CurveFile>,
 }
@@ -38,24 +39,14 @@ pub enum CurveRequest {
     Forget { name: String },
 }
 
+/// Плавности глазами окна: снимок полки и просьбы к ней.
 #[derive(Debug, Clone, Default)]
 pub struct CurveShelf {
-    file: PersonalFile,
-    saved: Vec<SavedCurve>,
+    saved: Arc<[SavedCurve]>,
     asked: RefCell<Vec<CurveRequest>>,
 }
 
 impl CurveShelf {
-    /// Читает полку из папки настроек.
-    pub fn load(folder: Option<PathBuf>) -> Self {
-        let (file, saved) = PersonalFile::open(folder, FILE_NAME, decode);
-        Self {
-            file,
-            saved: saved.unwrap_or_default(),
-            asked: RefCell::default(),
-        }
-    }
-
     /// В порядке сохранения.
     pub fn saved(&self) -> &[SavedCurve] {
         &self.saved
@@ -70,42 +61,15 @@ impl CurveShelf {
         std::mem::take(self.asked.get_mut())
     }
 
-    /// Прежняя плавность с тем же именем заменяется.
-    pub fn save(&mut self, curve: SavedCurve) -> Result<(), KeepError> {
-        let name = curve.name.trim().to_owned();
-        if name.is_empty() {
-            return Err(KeepError::NoName);
-        }
-        let curve = SavedCurve { name, ..curve };
-        let mut next = self.saved.clone();
-        match next.iter_mut().find(|known| known.name == curve.name) {
-            Some(same) => *same = curve,
-            None => next.push(curve),
-        }
-        self.replace(next)
-    }
-
-    pub fn forget(&mut self, name: &str) -> Result<(), KeepError> {
-        let mut next = self.saved.clone();
-        next.retain(|curve| curve.name != name);
-        self.replace(next)
-    }
-
-    /// Сначала диск, потом память: окно не показывает того, что не сохранилось.
-    fn replace(&mut self, next: Vec<SavedCurve>) -> Result<(), KeepError> {
-        let curves = next.iter().map(|curve| CurveFile {
-            name: curve.name.clone(),
-            easing: easing_file(curve.easing),
-        });
-        self.file.write(&ShelfFile {
-            curves: curves.collect(),
-        })?;
-        self.saved = next;
-        Ok(())
+    /// Полка стала другой. Просьбы, которых ещё не забрали, остаются.
+    pub fn show(&mut self, saved: Arc<[SavedCurve]>) {
+        self.saved = saved;
     }
 }
 
-fn decode(file: ShelfFile) -> Result<Vec<SavedCurve>, String> {
+/// Читает файл полки. Ошибка — словами разбора: хоть одна негодная запись, и файл не принят целиком.
+pub fn parse(file: &Value) -> Result<Arc<[SavedCurve]>, String> {
+    let file = ShelfFile::deserialize(file).map_err(|error| error.to_string())?;
     let curves = file.curves.into_iter().map(|curve| {
         let easing = easing_of(curve.easing).map_err(|error| format!("{error:?}"))?;
         Ok(SavedCurve {
@@ -116,52 +80,45 @@ fn decode(file: ShelfFile) -> Result<Vec<SavedCurve>, String> {
     curves.collect()
 }
 
+/// Плавность, какой она ложится в файл.
+pub fn record(name: &str, easing: Easing) -> Value {
+    value_of(&CurveFile {
+        name: name.to_owned(),
+        easing: easing_file(easing),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        model::keyframe::{EasingPreset, Spring},
-        test_support::TempDir,
-    };
+    use crate::model::keyframe::{EasingPreset, Spring};
+    use serde_json::json;
 
-    fn curve(name: &str, easing: Easing) -> SavedCurve {
-        SavedCurve {
-            name: name.to_owned(),
-            easing,
+    #[test]
+    fn a_curve_comes_back_exactly() {
+        for easing in [
+            Easing::Spring(Spring::new(0.33).unwrap()),
+            Easing::default(),
+            Easing::Hold,
+            EasingPreset::SmoothBoth.easing(),
+        ] {
+            let file = json!({ "curves": [record("Snappy", easing)] });
+            let name = "Snappy".to_owned();
+            assert_eq!(*parse(&file).unwrap(), [SavedCurve { name, easing }]);
         }
     }
 
+    /// Числа записаны коротко, как человек их и видит: 0.33, а не 0.33000001311302185.
     #[test]
-    fn saved_curves_come_back_exactly_and_a_name_is_used_once() {
-        let folder = TempDir::new("curves");
-        let place = Some(folder.path().to_owned());
-        let mut shelf = CurveShelf::load(place.clone());
-        let spring = Easing::Spring(Spring::new(0.33).unwrap());
-        shelf.save(curve(" Snappy ", Easing::Hold)).unwrap();
-        shelf.save(curve("Snappy", spring)).unwrap();
-        shelf.save(curve("Even", Easing::default())).unwrap();
-        shelf
-            .save(curve("Old", EasingPreset::SmoothBoth.easing()))
-            .unwrap();
-        shelf.forget("Old").unwrap();
-        assert_eq!(
-            shelf.save(curve("  ", Easing::Hold)),
-            Err(KeepError::NoName)
-        );
-        let expected = [curve("Snappy", spring), curve("Even", Easing::default())];
-        assert_eq!(CurveShelf::load(place).saved(), expected);
+    fn numbers_are_written_as_they_are_seen() {
+        let written = record("Snappy", Easing::Spring(Spring::new(0.33).unwrap()));
+        assert!(written.to_string().contains("0.33,"), "{written}");
     }
 
     #[test]
-    fn a_broken_file_is_never_overwritten() {
-        let folder = TempDir::new("broken-curves");
-        let file = folder.path().join(FILE_NAME);
-        let broken = r#"{"curves":[{"name":"x","easing":{"spring":{"bounce":0.4,"part":[1,1]}}}]}"#;
-        std::fs::write(&file, broken).unwrap();
-        let mut shelf = CurveShelf::load(Some(folder.path().to_owned()));
-        assert!(shelf.saved().is_empty());
-        let refused = shelf.save(curve("New", Easing::Hold));
-        assert!(matches!(refused, Err(KeepError::Unreadable(_))));
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+    fn one_wrong_record_refuses_the_whole_file() {
+        let wrong = json!({"name": "x", "easing": {"spring": {"bounce": 0.4, "part": [1, 1]}}});
+        let file = json!({ "curves": [record("Good", Easing::Hold), wrong] });
+        assert!(parse(&file).is_err());
     }
 }

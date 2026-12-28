@@ -11,6 +11,7 @@ use crate::{
         door::{Access, Level},
         project::{Lifetime, PLACE_ANSWERS_WITHIN, ProjectHome, SafePlaces},
     },
+    shelves::ShelvesHome,
     test_support::TempDir,
     ui::confirm::CopyAnswer,
     workspace::{SettingsHome, WorkspaceStore},
@@ -146,7 +147,8 @@ fn app_in(folder: &Path) -> EditorApp {
     let settings = SettingsHome::at(settings_in(folder));
     let document = Fixture::default_fixture().into_project();
     let services = EngineServices::for_tests();
-    let mut app = EditorApp::build(AppConfig::default(), document, settings, services).unwrap();
+    let homes = (settings, ShelvesHome::in_folder(folder));
+    let mut app = EditorApp::build(AppConfig::default(), document, homes, services).unwrap();
     app.keep_copies_in(SafePlaces::within(folder));
     app
 }

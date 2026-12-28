@@ -48,6 +48,8 @@ the end of the input save the project and exit.
   --diagnostics      it may read the records of the black box
   --read-settings    it may read the settings of the editor
   --change-settings  it may read and change them
+  --change-shelves   it may change your presets, curves, title styles, templates and fonts
+  --own-effects      it may bring code of its own effects
   --workspace <file> settings from this file
 
 Without --stdin the local channel is open, and only connectors may use it: see fasticreator --connectors --help.

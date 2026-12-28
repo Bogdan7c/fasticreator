@@ -27,9 +27,7 @@ use crate::{
         ids::ClipId,
         project::Clip,
         settings::FrameSize,
-        text::{
-            TextInk, TextKind, TextParameter, TextPresentation, TextRange, TextStyle, TextTemplate,
-        },
+        text::{TextInk, TextKind, TextParameter, TextPresentation, TextRange, TextStyle},
     },
     state::title_tool::{CaptionScope, TextSelection, TitleTool},
     title_styles::TitleStyles,
@@ -62,7 +60,12 @@ pub enum TitleRequest {
     /// Кому достаётся вид субтитра, сделанного из речи.
     StyleCaptions(CaptionScope),
     ImportFont(FontTarget),
-    SaveStyle(Box<TextTemplate>),
+    /// Сохранить вид титра этого клипа, каким он виден в миг `at`.
+    SaveStyle {
+        clip: ClipId,
+        name: String,
+        at: Time,
+    },
     ForgetStyle(String),
 }
 

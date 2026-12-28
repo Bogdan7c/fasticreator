@@ -2,6 +2,7 @@
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
 mod never_stops;
 mod settings;
+mod shelves;
 
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::preferences::touched::Touched;

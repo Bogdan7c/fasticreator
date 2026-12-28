@@ -12,6 +12,7 @@ use crate::model::project::{
     Clip, ClipMotion, ClipSpec, MediaPlace, NewTrackPlace, Project, Speed, TrackKind,
 };
 use crate::model::time::{Time, TimeRange, TimeSpan};
+use crate::shelves::ShelvesHome;
 use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
@@ -40,6 +41,13 @@ impl Window {
     /// То же окно, но настройки у него эти.
     pub(super) fn with_settings(settings: SettingsHome) -> Self {
         let app = EditorApp::for_tests_with_settings(AppConfig::default(), settings);
+        Self::of(app, 8.0)
+    }
+
+    /// То же окно, но полки у него эти.
+    pub(super) fn with_shelves(shelves: ShelvesHome) -> Self {
+        let settings = SettingsHome::in_memory();
+        let app = EditorApp::for_tests_with_homes(AppConfig::default(), settings, shelves);
         Self::of(app, 8.0)
     }
 

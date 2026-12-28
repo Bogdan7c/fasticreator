@@ -10,21 +10,17 @@ use super::{
     registry::{self, Key, Setting},
 };
 use crate::{
-    atomic_file::{self, ReplaceError},
+    personal_file::{self, Next, NoPlace, Unwritten, real_place},
     personal_home::{self, Home},
     preferences::tree::{at, put, settings_of, tree_of},
 };
-use document::{
-    file_lock::{FileLock, NoLock},
-    file_stamp::FileStamp,
-};
+use document::file_stamp::FileStamp;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 // Имя файла настроек рабочего пространства.
@@ -180,8 +176,16 @@ impl WorkspaceStore {
         let mut read_path = path;
         let mut text = fs::read_to_string(path);
         if is_missing(&text)
-            && let Err(trouble) = real_place(path)
+            && let Err(why) = real_place(path)
         {
+            let path = path.to_owned();
+            let trouble = match why {
+                NoPlace::LinkLeadsNowhere { to } => WorkspaceError::LinkLeadsNowhere { path, to },
+                NoPlace::Unreachable(error) => WorkspaceError::Write {
+                    path,
+                    kind: error.kind(),
+                },
+            };
             return Loaded {
                 trouble: Some(trouble),
                 ..Loaded::default()
@@ -235,31 +239,12 @@ impl WorkspaceStore {
             #[cfg(test)]
             Place::InMemory => return Ok(Written::default()),
         };
-        // Настройки держат и ссылкой в свою папку с настройками: ссылка должна остаться ссылкой.
-        let real = real_place(path)?;
         let failed = |error: &io::Error| WorkspaceError::Write {
             path: path.clone(),
             kind: error.kind(),
         };
-        if let Some(folder) = real.parent() {
-            fs::create_dir_all(folder).map_err(|error| failed(&error))?;
-        }
-        let _turn = take_turn(&real).map_err(|error| failed(&error))?;
-        for _ in 0..MOST_TRIES {
-            let before = FileStamp::at(&real);
-            let (text, found) = match fs::read_to_string(&real) {
-                Ok(text) => {
-                    let found = read_text(&text)?;
-                    (text, Some(found))
-                }
-                Err(error) if error.kind() == ErrorKind::NotFound => (String::new(), None),
-                Err(error) => {
-                    return Err(WorkspaceError::Read {
-                        path: path.clone(),
-                        kind: error.kind(),
-                    });
-                }
-            };
+        let written = personal_file::rewrite(path, |text| {
+            let found = text.as_deref().map(read_text).transpose()?;
             let changes = match &found {
                 Some(found) => {
                     let mut changes = changes.clone();
@@ -269,27 +254,31 @@ impl WorkspaceStore {
                 // Перемены новее всего остального.
                 None => whole().into_iter().chain(changes.clone()).collect(),
             };
-            let text = patch::patched(&text, &changes)?;
-            // Редактор текста замков не знает: сохранили в нём, пока мы считали, — накладываем заново, уже на его работу. Сверяют
-            // вплотную к переименованию, как и файл проекта: незаметной остаётся только запись между двумя соседними вызовами.
-            let is_same = || {
-                let is_same = FileStamp::at(&real) == before;
-                is_same.then_some(()).ok_or(())
-            };
-            match atomic_file::replace_if(&real, text.as_bytes(), is_same) {
-                Ok(_) => {
-                    return Ok(Written {
-                        found,
-                        // Собрали мы его из разобранного, и прочтётся он так же.
-                        now: read_text(&text)?.written,
-                        stamp: self.stamp(),
-                    });
-                }
-                Err(ReplaceError::Refused(())) => {}
-                Err(ReplaceError::Disk(error)) => return Err(failed(&error)),
-            }
+            let text = patch::patched(text.as_deref().unwrap_or_default(), &changes)?;
+            // Собрали мы его из разобранного, и прочтётся он так же.
+            let now = read_text(&text)?.written;
+            Ok(Next {
+                text: Some(text),
+                out: (found, now),
+            })
+        });
+        match written {
+            Ok((found, now)) => Ok(Written {
+                found,
+                now,
+                stamp: self.stamp(),
+            }),
+            Err(Unwritten::Refused(why)) => Err(why),
+            Err(Unwritten::NotRead(error)) => Err(WorkspaceError::Read {
+                path: path.clone(),
+                kind: error.kind(),
+            }),
+            Err(Unwritten::LinkLeadsNowhere { to }) => Err(WorkspaceError::LinkLeadsNowhere {
+                path: path.clone(),
+                to,
+            }),
+            Err(Unwritten::NotWritten(error)) => Err(failed(&error)),
         }
-        Err(failed(&ErrorKind::ResourceBusy.into()))
     }
 }
 
@@ -301,47 +290,6 @@ pub(super) struct Written {
     /// Что лежит теперь.
     pub now: Value,
     pub stamp: Option<FileStamp>,
-}
-
-/// Столько раз подряд файл успевал сменить кто-то другой. Не настройка: дальше ждут следующего раза.
-const MOST_TRIES: usize = 8;
-/// Сколько ждать другую программу. Не настройка: замок держат, пока пишут один маленький файл.
-const OTHERS_FINISH_WITHIN: Duration = Duration::from_secs(3);
-/// Как часто пробовать снова: замок с крайним сроком ждать не умеет.
-const TRIES_EVERY: Duration = Duration::from_millis(5);
-
-/// Очередь на запись. `None` — замков в этой папке не бывает: тогда хватает сверки перед самой заменой.
-fn take_turn(path: &Path) -> io::Result<Option<FileLock>> {
-    let until = Instant::now() + OTHERS_FINISH_WITHIN;
-    loop {
-        match FileLock::take(path) {
-            Ok(lock) => return Ok(Some(lock)),
-            Err(NoLock::Unavailable(_)) => return Ok(None),
-            Err(NoLock::Taken | NoLock::Unreadable) if Instant::now() < until => {
-                std::thread::sleep(TRIES_EVERY);
-            }
-            Err(NoLock::Taken) => return Err(ErrorKind::ResourceBusy.into()),
-            Err(NoLock::Unreadable) => return Err(ErrorKind::PermissionDenied.into()),
-        }
-    }
-}
-
-/// Файл, на который указывает этот путь. Нет ещё никакого — им станет сам путь.
-fn real_place(path: &Path) -> Result<PathBuf, WorkspaceError> {
-    match fs::canonicalize(path) {
-        Ok(real) => Ok(real),
-        Err(error) if error.kind() == ErrorKind::NotFound => match fs::read_link(path) {
-            Ok(to) => Err(WorkspaceError::LinkLeadsNowhere {
-                path: path.to_owned(),
-                to,
-            }),
-            Err(_) => Ok(path.to_owned()),
-        },
-        Err(error) => Err(WorkspaceError::Write {
-            path: path.to_owned(),
-            kind: error.kind(),
-        }),
-    }
 }
 
 fn is_missing(text: &io::Result<String>) -> bool {

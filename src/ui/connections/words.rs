@@ -14,6 +14,10 @@ pub const SEE_SETTINGS: &str = "See the editor settings";
 pub const CHANGE_SETTINGS: &str = "Change the editor settings";
 pub const ABOUT_SETTINGS: &str =
     "Theme, playback, noise and the like. Connections, autosave and disk space stay yours.";
+pub const CHANGE_SHELVES: &str = "Change your presets, styles and templates";
+pub const OWN_EFFECTS: &str = "Bring its own effects";
+pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs and fonts are shared by all your projects. \
+     A removed preset, curve or style is gone for good.";
 pub const NOBODY: &str = "Nothing is connected yet.";
 
 /// Чего просят у владельца, после имени программы.
@@ -31,6 +35,7 @@ pub fn wish(question: &Question) -> String {
         Right::Export => "wants to export a video",
         Right::ControlPlayback => "wants to control playback",
         Right::ChangeSettings => "wants to change the editor settings",
+        Right::ChangeShelves => "wants to change your presets, styles or templates",
         Right::Engineering => "wants to test and measure the editor",
         Right::CompileShaders => "wants to add its own effect",
         Right::ReadFiles => "wants to read a file",
@@ -70,6 +75,11 @@ pub fn acted(action: &str) -> Option<&'static str> {
         "job.cancel" => "Stopped its own work",
         "settings.set" => "Changed the editor settings",
         "settings.reset" => "Reset some editor settings",
+        "shelf.put" => "Saved something for all your projects",
+        "shelf.rename" => "Renamed a preset, style or template",
+        "shelf.remove" => "Removed a preset, style or template",
+        "shelf.import" => "Added a file to your library",
+        "shelf.export" => "Copied something from your library",
         _ => return None,
     })
 }
