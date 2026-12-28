@@ -4,7 +4,9 @@ mod common;
 
 use client::{Client, OwnerDecides, Settings, Web, protocol::*};
 use common::*;
-use kernel::{Acted, Actions, Answer, Asked, JobOrder, Offer, Outcome, Report, Resources, Supply};
+use kernel::{
+    Acted, Actions, Answer, Asked, JobOrder, Offer, Outcome, Report, Resources, Supply, Wanted,
+};
 use serde_json::json;
 use std::{
     sync::{
@@ -30,12 +32,12 @@ impl Drop for Picture {
 }
 
 impl Resources for Program {
-    fn supply(&self, _: ClientId, _: &str, _: &Value, place: &Place) -> Result<Supply, Refusal> {
+    fn supply(&self, wanted: &Wanted<'_>) -> Result<Supply, Refusal> {
         self.lent.fetch_add(1, Ordering::SeqCst);
         Ok(Supply {
             offer: Offer {
-                variant: place.variant,
-                revision: Revision(1),
+                variant: VariantId(1),
+                revision: wanted.frozen.revision,
                 shape: ResourceShape::Buffer {
                     bytes: 1024,
                     stride: 4,
@@ -44,6 +46,8 @@ impl Resources for Program {
                 delivery: Delivery::Encoded,
                 cost: CopyCost::default(),
                 is_draft: false,
+                inputs: String::new(),
+                lacking: Vec::new(),
                 keep_for: PATIENCE,
             },
             resource: Arc::new(Picture(Arc::clone(&self.lent))),

@@ -1,4 +1,5 @@
 //! Работа в руках исполнителя.
+use super::Errand;
 use crate::bell::Bell;
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
@@ -45,6 +46,7 @@ pub struct JobRun {
     pub(super) input: Option<JobInput>,
     pub(super) versions: InputVersions,
     pub(super) limits: JobLimits,
+    pub(super) errand: Option<Errand>,
     pub(super) signal: Arc<Signal>,
     pub(super) for_executors: Bell,
     pub(super) for_tick: Bell,
@@ -71,6 +73,11 @@ impl JobRun {
 
     pub fn limits(&self) -> JobLimits {
         self.limits
+    }
+
+    /// Забирает поручение. Второй раз его уже нет.
+    pub fn take_errand(&mut self) -> Option<Errand> {
+        self.errand.take()
     }
 
     pub fn stop_flag(&self) -> StopFlag {

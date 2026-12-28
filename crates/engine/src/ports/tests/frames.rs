@@ -1,0 +1,250 @@
+//! Кадр: тот же, что ляжет в файл, той версии, о которой просили, и с названными недостатками.
+use super::*;
+use crate::{
+    ports::frames::SharedFrame,
+    whole_montage::{Assembly, Show, WholeMontage},
+};
+use media_engine::{
+    render::{FrameRenderer, RenderPace},
+    test_support::counter_gray,
+    timeline::PixelSize,
+};
+
+const TO_SEE: [Right; 3] = [Right::ReadProject, Right::ReadFrames, Right::EditDirectly];
+
+/// Яркость середины картинки.
+fn gray(lease: &Lease, pixels: &[u8]) -> f64 {
+    let ResourceShape::Picture { width, height, .. } = lease.shape else {
+        panic!("ждали картинки: {lease:?}");
+    };
+    assert_eq!(pixels.len(), (width * height * 4) as usize);
+    let middle = (height / 2 * width + width / 2) as usize * 4;
+    f64::from(pixels[middle])
+}
+
+#[test]
+fn a_program_without_a_window_gets_the_frame_of_its_moment() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("watcher", &TO_SEE);
+    let lease = program
+        .lease("project.frame", json!({ "at": "1s" }))
+        .unwrap();
+    assert_eq!(lease.delivery, Delivery::Raw);
+    assert_eq!(lease.revision, bench.host.revision());
+    assert!(!lease.is_draft && lease.lacking.is_empty(), "{lease:?}");
+    let ResourceShape::Picture {
+        width,
+        height,
+        pixel,
+        color,
+    } = &lease.shape
+    else {
+        panic!("ждали картинки: {lease:?}");
+    };
+    // Кадр проекта больше предела картинки, поэтому он поджат, а пропорции прежние.
+    assert_eq!((*width, *height), (320, 180));
+    assert_eq!((pixel.as_str(), color.stage.as_str()), ("rgba8", "display"));
+    assert_eq!(lease.cost.to_processor, 1);
+    let own = gray(&lease, &program.bytes(&lease));
+    assert!((own - shade(0)).abs() < 2.0, "{own}");
+    // Момент внутри кадра показывает этот же кадр: отпечаток входов прежний.
+    let same = program.lease("project.frame", json!({ "at": "1.01s" }));
+    assert_eq!(same.unwrap().inputs, lease.inputs);
+    let next = program.lease("project.frame", json!({ "at": "2s" }));
+    let next = next.unwrap();
+    assert_ne!(next.inputs, lease.inputs);
+    let next = gray(&next, &program.bytes(&next));
+    assert!((next - shade(1)).abs() < 2.0, "{next}");
+}
+
+/// Кадр настоящего файла доходит до чужой программы: счётчик идёт с частотой проекта, 30 кадров в секунду.
+#[test]
+fn a_frame_of_a_video_file_reaches_a_program() {
+    let bench = Bench::new(counting_film());
+    let program = bench.program("watcher", &TO_SEE);
+    let lease = program
+        .lease("project.frame", json!({ "at": "1s" }))
+        .unwrap();
+    assert_eq!(lease.lacking, Vec::<String>::new());
+    let own = gray(&lease, &program.bytes(&lease));
+    assert!((own - counter_gray(30)).abs() < 4.0, "{own}");
+}
+
+/// Яркость прямоугольника в этой трети [`drawn_film`].
+fn shade(third: usize) -> f64 {
+    f64::from(SHARES[third]) * 2.55
+}
+
+/// Кадр клиента и кадр, из которого делают файл, совпадают до точки.
+#[test]
+fn the_frame_is_the_one_that_goes_into_the_file() {
+    let project = drawn_film();
+    let bench = Bench::new(project.clone());
+    let program = bench.program("watcher", &TO_SEE);
+    let input = json!({ "at": "5/2s", "within": { "width": 256, "height": 256 } });
+    let lease = program.lease("project.frame", input).unwrap();
+    let gpu = media_engine::test_support::gpu();
+    let solids = crate::solids::SolidsWorks::new(gpu.clone(), Arc::new(|| {})).unwrap();
+    let whole = WholeMontage::assemble(Assembly {
+        gpu: &gpu,
+        project,
+        knowledge: &Default::default(),
+        shelves: crate::shelves::Shelves::within(bench.folder.path()),
+        solids: &solids,
+        purpose: crate::plan::Purpose::Final,
+        show: Show::Picture(crate::FrameLook::Finished),
+        cancel: &Default::default(),
+    })
+    .unwrap();
+    let size = PixelSize {
+        width: 256,
+        height: 144,
+    };
+    let at = crate::to_media_time(seconds(2.5));
+    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+    let frame = renderer.render(&whole.timeline, at, size).unwrap();
+    let expected = gpu.read_texture(&frame.texture).unwrap().bytes;
+    assert_eq!(program.bytes(&lease), expected);
+}
+
+/// Клиенту внутри программы кадр отдают текстурой: ни копии на карте, ни чтения в память.
+#[test]
+fn a_client_inside_the_program_gets_video_memory_without_a_copy() {
+    let bench = Bench::new(drawn_film());
+    let insider = bench.insider("panel", &TO_SEE);
+    let lease = insider
+        .lease("project.frame", json!({ "at": "0s" }))
+        .unwrap();
+    assert_eq!(lease.delivery, Delivery::Shared);
+    assert_eq!((lease.cost.on_card, lease.cost.to_processor), (0, 0));
+    let ResourceShape::Picture { width, height, .. } = lease.shape else {
+        panic!("ждали картинки: {lease:?}");
+    };
+    assert_eq!(
+        (width, height),
+        (1920, 1080),
+        "предел байтов его не касается"
+    );
+    let lent = insider.session.resource(insider.link, lease.id).unwrap();
+    let frame = lent.downcast::<SharedFrame>().unwrap();
+    assert_eq!(frame.0.texture.width(), 1920);
+    let gpu = media_engine::test_support::gpu();
+    let pixels = gpu.read_texture(&frame.0.texture).unwrap().bytes;
+    let middle = (1080 / 2 * 1920 + 1920 / 2) * 4;
+    assert!(pixels[middle] > 250, "{}", pixels[middle]);
+}
+
+/// Правка, вышедшая после просьбы, кадра прежней версии не меняет, а следующий кадр её уже видит.
+#[test]
+fn a_frame_belongs_to_its_revision() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("editor", &TO_SEE);
+    let frame = || {
+        program
+            .lease("project.frame", json!({ "at": "1s" }))
+            .unwrap()
+    };
+    let before = frame();
+    let clip = bench.host.confirmed().tracks()[0].clips()[0].id().value();
+    let edit = json!({ "clip": format!("clip:{clip}"), "look": { "opacity": 0.0 } });
+    let receipt = program.edit("hide", "clip.set_look", edit);
+    let after = frame();
+    assert_eq!(after.revision, receipt.revision);
+    assert_ne!(after.inputs, before.inputs);
+    assert!(gray(&before, &program.bytes(&before)) > 20.0);
+    assert!(gray(&after, &program.bytes(&after)) < 2.0);
+    // Правка в стороне от этого момента версию меняет, а картинку — нет.
+    program.edit("mark", "marker.add", json!({ "at": "2s" }));
+    let marked = frame();
+    assert_ne!(marked.revision, after.revision);
+    assert_eq!(marked.inputs, after.inputs);
+}
+
+#[test]
+fn looks_show_one_side_of_the_montage() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("editor", &TO_SEE);
+    let clip = bench.host.confirmed().tracks()[0].clips()[0].id().value();
+    let clip = format!("clip:{clip}");
+    let ask = |look: Value| {
+        let lease = program.lease("project.frame", json!({ "at": "1s", "look": look }));
+        lease.map(|lease| gray(&lease, &program.bytes(&lease)))
+    };
+    // Правка не названа — её место весь клип: он белый.
+    let reach = ask(json!({ "show": "reach", "clip": clip })).unwrap();
+    assert!(reach > 250.0, "{reach}");
+    let bare = ask(json!({ "show": "bare", "clips": [clip] })).unwrap();
+    assert!((bare - shade(0)).abs() < 2.0, "{bare}");
+    let gone = ask(json!({ "show": "bare", "clips": ["clip:999"] })).unwrap_err();
+    assert_eq!(gone.code, RefusalCode::NotFound);
+}
+
+/// Файла нет на месте: кадр приходит без него и называет это, а тому, кто черновика не хочет, отказывают.
+#[test]
+fn a_frame_that_lacks_something_says_what() {
+    let video = MediaStreams::only(MediaKind::Video);
+    let bench = Bench::new(film_of(Path::new("/nonexistent/film.mp4"), video, 2.0));
+    let program = bench.program("watcher", &TO_SEE);
+    let lease = program
+        .lease("project.frame", json!({ "at": "1s" }))
+        .unwrap();
+    assert!(lease.is_draft);
+    assert_eq!(lease.lacking, ["source"]);
+    let input = json!({ "at": "1s", "if_lacking": "refuse" });
+    let refused = program.lease("project.frame", input).unwrap_err();
+    assert_eq!(refused.code, RefusalCode::NotReady);
+    assert_eq!(reason(&refused), reasons::RESOURCE_LACKING);
+    assert_eq!(refused.details["lacking"], json!(["source"]));
+}
+
+#[test]
+fn a_wrong_request_is_refused_with_its_reason() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("watcher", &TO_SEE);
+    let why = |input: Value| {
+        let refused = program.lease("project.frame", input).unwrap_err();
+        reason(&refused).to_owned()
+    };
+    assert_eq!(why(json!({ "at": "6s" })), reasons::MOMENT_OUTSIDE);
+    assert_eq!(why(json!({ "at": "-1s" })), reasons::MOMENT_OUTSIDE);
+    let large = json!({ "at": "0s", "within": { "width": 9000, "height": 9000 } });
+    assert_eq!(why(large), reasons::PICTURE_TOO_LARGE);
+    assert_eq!(why(json!({})), reasons::MESSAGE_MALFORMED);
+    assert_eq!(
+        why(json!({ "at": "0s", "extra": 1 })),
+        reasons::MESSAGE_MALFORMED
+    );
+    let unknown = program.lease("project.nothing", json!({})).unwrap_err();
+    assert_eq!(unknown.code, RefusalCode::UnknownOperation);
+}
+
+#[test]
+fn a_frame_needs_its_right_and_a_card() {
+    let bench = Bench::new(drawn_film());
+    let deaf = bench.program("deaf", &[Right::ReadProject, Right::ReadSound]);
+    let refused = deaf.lease("project.frame", json!({ "at": "0s" }));
+    assert_eq!(refused.unwrap_err().code, RefusalCode::Forbidden);
+
+    let bench = Bench::without_card(drawn_film());
+    let program = bench.program("watcher", &TO_SEE);
+    let refused = program.lease("project.frame", json!({ "at": "0s" }));
+    assert_eq!(reason(&refused.unwrap_err()), reasons::CARD_NOT_OPENED);
+    // Документ при этом работает как всегда.
+    program.edit("mark", "marker.add", json!({ "at": "2s" }));
+}
+
+/// Закрытые порты отказывают, а не ждут вечно и не заводят потоков заново.
+#[test]
+fn a_closed_port_refuses() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("watcher", &TO_SEE);
+    assert!(
+        program
+            .lease("project.frame", json!({ "at": "0s" }))
+            .is_ok()
+    );
+    bench.resources.close();
+    let refused = program.lease("project.frame", json!({ "at": "0s" }));
+    assert_eq!(refused.unwrap_err().code, RefusalCode::Unavailable);
+    bench.resources.close();
+}

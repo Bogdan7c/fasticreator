@@ -135,7 +135,7 @@ impl Drop for Talkative {
 struct Lends;
 
 impl Resources for Lends {
-    fn supply(&self, _: ClientId, _: &str, input: &Value, _: &Place) -> Result<Supply, Refusal> {
+    fn supply(&self, Wanted { input, .. }: &Wanted<'_>) -> Result<Supply, Refusal> {
         let bytes = input["bytes"].as_u64().unwrap();
         Ok(Supply {
             offer: picture(bytes, Duration::from_secs(5)),
@@ -156,7 +156,7 @@ impl Drop for Fragile {
 struct LendsFragile;
 
 impl Resources for LendsFragile {
-    fn supply(&self, _: ClientId, _: &str, _: &Value, _: &Place) -> Result<Supply, Refusal> {
+    fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
         Ok(Supply {
             offer: picture(16, Duration::from_secs(5)),
             resource: Arc::new(Fragile),
@@ -213,5 +213,61 @@ fn what_was_lent_is_freed_outside_the_lock() {
     take();
     desk.session.disconnect(ann.link);
     returned(1, "ушёл");
+    assert!(!desk.host.is_damaged());
+}
+
+/// Поручение, которое замечает, где его освобождают.
+struct Baggage(Arc<AtomicU32>);
+
+impl Drop for Baggage {
+    fn drop(&mut self) {
+        assert!(!is_under_lock(), "чужой код зовут под замком");
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct Sends(Arc<AtomicU32>);
+
+impl Actions for Sends {
+    fn list(&self) -> Vec<Capability> {
+        vec![capability(EXPORT, CapabilityKind::Job, vec![Right::Export])]
+    }
+
+    fn perform(&self, _: &Asked, _: &str, _: &Value) -> Result<Acted, Refusal> {
+        Ok(Acted::Ordered(Box::new(JobOrder {
+            errand: Some(Errand::new(Baggage(Arc::clone(&self.0)))),
+            ..JobOrder::new(EXPORT, Priority::Background)
+        })))
+    }
+}
+
+/// Поручение доходит до исполнителя один раз, а если работу отменили в очереди или в очередь не взяли, оно пропадает вместе с
+/// ней — и освобождают его не под замком.
+#[test]
+fn what_a_job_carries_reaches_its_executor_or_is_freed_outside_the_lock() {
+    let freed = Arc::<AtomicU32>::default();
+    let mut settings = settings();
+    settings.hub.jobs.waiting_per_connector = 1;
+    let actions = Arc::new(Sends(Arc::clone(&freed)));
+    let desk = Desk::with(film(), settings, actions);
+    let ann = desk.editor("ann");
+    let order = |key: &str| ann.act(key, EXPORT, json!({}));
+    let first = order("first").unwrap()["job"].as_u64().unwrap();
+    assert_eq!(code(order("second")).1, reasons::JOB_QUEUE_FULL);
+    assert_eq!(freed.load(Ordering::SeqCst), 1, "в очередь не взяли");
+    ann.act("cancel", "job.cancel", json!({ "job": first }))
+        .unwrap();
+    assert_eq!(freed.load(Ordering::SeqCst), 2, "отменили до начала");
+
+    order("third").unwrap();
+    let mut run = desk.host.start_next_job(&[EXPORT]).unwrap();
+    let errand = run.take_errand().unwrap();
+    assert!(run.take_errand().is_none(), "поручение одно");
+    assert!(errand.clone().open::<u32>().is_none());
+    assert!(errand.open::<Baggage>().is_some());
+    assert_eq!(freed.load(Ordering::SeqCst), 3);
+    let none = InputVersions::new();
+    let settled = desk.host.finish_job(run, Outcome::Done(None), &none);
+    assert_eq!(settled, Settled::Accepted);
     assert!(!desk.host.is_damaged());
 }

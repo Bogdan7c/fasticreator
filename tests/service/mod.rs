@@ -8,10 +8,17 @@ use client::{
     protocol::{Place, Receipt, VariantId},
 };
 use document::{
-    model::fixtures::{Fixture, FixtureId},
+    model::{
+        fixtures::{Fixture, FixtureId},
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed, TrackKind},
+        shape::{Shape, ShapeKind},
+        time::{Time, TimeRange},
+    },
     project_file::{AtomicProjectWriter, load_document, save_document},
-    test_support::TempDir,
+    test_support::{DirectEdits as _, TempDir},
 };
+use media_engine::test_support::media;
 use serde_json::json;
 use std::{
     io::{BufRead as _, BufReader},
@@ -40,6 +47,31 @@ impl Machine {
         let path = self.0.file("film.fcreator");
         let film = Fixture::load(FixtureId::MixedMedia).into_project();
         save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
+        path
+    }
+
+    /// Две секунды: белый прямоугольник посередине кадра и ровный тон под ним. Видеофайла в монтаже нет, поэтому рисует его
+    /// любая видеокарта.
+    pub fn film_with_a_tone(&self) -> PathBuf {
+        let tone = media(
+            "serve-tone.wav",
+            "-f lavfi -i sine=frequency=440:duration=2:sample_rate=48000 -c:a pcm_s16le",
+        );
+        let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap()).unwrap();
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Text, "T1");
+        let shape = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range);
+        project.add_clip(track, shape).unwrap();
+        let streams = MediaStreams::only(MediaKind::Audio);
+        let source = MediaSourceSpec::new("tone.wav", streams, range.end())
+            .with_path(tone.to_str().unwrap());
+        let source = project.add_source(source).unwrap();
+        let sound = ClipSpec::media("tone.wav", source, range, Time::ZERO, Speed::NORMAL)
+            .with_stream(MediaKind::Audio);
+        let below = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+        project.insert_media(sound, below).unwrap();
+        let path = self.0.file("tone.fcreator");
+        save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
         path
     }
 
@@ -74,9 +106,22 @@ impl Machine {
         std::fs::write(folder.join("workspace.toml"), text).unwrap();
     }
 
+    /// Служба, которой видна видеокарта этого компьютера, с одним локальным каналом.
+    pub fn serve_on_a_card(&self, project: &Path) -> Service {
+        let mut command = self.command();
+        match std::env::var_os("VK_DRIVER_FILES") {
+            Some(chosen) => command.env("VK_DRIVER_FILES", chosen),
+            None => command.env_remove("VK_DRIVER_FILES"),
+        };
+        Self::started(command, 1, Some(project))
+    }
+
     /// `channels` — сколько каналов обязано открыться: адрес каждого служба говорит отдельной строкой.
     pub fn serve_through(&self, channels: usize, project: Option<&Path>) -> Service {
-        let mut command = self.command();
+        Self::started(self.command(), channels, project)
+    }
+
+    fn started(mut command: Command, channels: usize, project: Option<&Path>) -> Service {
         command.arg("--serve").args(project);
         command.stdin(Stdio::null());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -129,7 +174,7 @@ pub fn command_at(home: &Path) -> Command {
     ] {
         command.env(variable, home.join(folder));
     }
-    // Ни рабочего стола, ни видеокарты службе не нужно.
+    // Рабочего стола службе не нужно, а видеокарту открывает только просьба о кадре, звуке или видео.
     command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     command.env("VK_DRIVER_FILES", home.join("no-such-driver.json"));
     command

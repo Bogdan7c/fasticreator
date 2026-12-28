@@ -18,7 +18,7 @@ use document::{
 use operations::{Aim, Content, Shelf, Stage, Unborn};
 use protocol::{
     Ask, Availability, CapabilityKind, DocumentState, EventNumber, OpenGesture, PageOf, PlaybackOf,
-    Read, Refusal, RefusalCode, Revision, Right, Situation,
+    Read, Refusal, RefusalCode, Revision, Right, Situation, VariantId,
 };
 use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
@@ -66,6 +66,17 @@ impl View {
             told,
         }
     }
+}
+
+/// Подтверждённый документ одной версии вместе с тем, что о нём посчитали службы. Стоит несколько указателей. По нему считают
+/// кадр, звук и экспорт: правки, вышедшие позже, результата не касаются.
+#[derive(Clone, Debug)]
+pub struct Frozen {
+    pub document: Project,
+    pub knowledge: Knowledge,
+    pub variant: VariantId,
+    pub revision: Revision,
+    pub project: ProjectTurn,
 }
 
 /// Жест, глазами которого читают.
@@ -166,6 +177,30 @@ impl Inside {
         }
     }
 
+    pub(super) fn frozen(&self) -> Frozen {
+        Frozen {
+            document: self.editor.confirmed_document().clone(),
+            knowledge: self.editor.knowledge().clone(),
+            variant: super::MAIN,
+            revision: self.revision(),
+            project: ProjectTurn(self.world.number),
+        }
+    }
+
+    /// Права на чтение, на которое отвечает программа, и о какой версии документа тогда шла речь.
+    fn admit_reading(
+        &mut self,
+        link: Link,
+        (rights, variant): (&[Right], VariantId),
+        now: Now,
+    ) -> Result<(Revision, EventNumber), Refusal> {
+        for right in rights {
+            let need = Need::new(*right).in_variant(variant);
+            let _permit = self.hub.authorize(link, &need, now)?;
+        }
+        Ok((self.revision(), self.hub.last_event()))
+    }
+
     fn situation(&mut self, link: Link, now: Now) -> Result<Situation, Refusal> {
         let author = self.author_of(link)?;
         let snapshot = self.hub.snapshot(link, now)?;
@@ -245,6 +280,10 @@ impl Session {
 
     pub(super) fn read(&self, link: Link, read: &Read) -> Result<PageOf, Refusal> {
         super::check_variant(read.place.variant)?;
+        let mut own = self.readings().iter();
+        if let Some(reading) = own.find(|own| own.id == read.query) {
+            return self.read_from_program(link, read, &reading.rights);
+        }
         let mut taken = self.within(|inside, now| inside.take(link, read, now))?;
         shielded(|| {
             if let Some(hand) = &mut taken.hand {
@@ -252,6 +291,33 @@ impl Session {
             }
             taken.answer(read)
         })?
+    }
+
+    /// Чтение, о котором документ не знает. Версия и событие в ответе говорят, когда его читали.
+    fn read_from_program(
+        &self,
+        link: Link,
+        read: &Read,
+        rights: &[Right],
+    ) -> Result<PageOf, Refusal> {
+        if read.at.is_some() {
+            return Err(Refusal::new(RefusalCode::Malformed)
+                .because(reasons::REVISION_NOT_HERE)
+                .in_field("at"));
+        }
+        let (revision, event) = self
+            .within(|inside, now| inside.admit_reading(link, (rights, read.place.variant), now))?;
+        let port = &self.0.ports.readings;
+        let page = read.page.as_ref();
+        let answer = shielded(|| port.read(&read.query, &read.input, page))??;
+        Ok(PageOf {
+            place: read.place.clone(),
+            revision,
+            event,
+            preview: None,
+            items: answer.items,
+            next: answer.next,
+        })
     }
 
     pub(super) fn situation(&self, link: Link) -> Result<Situation, Refusal> {
@@ -305,10 +371,9 @@ impl Session {
             variant: super::MAIN,
             basis: Basis::Final(&taken.knowledge),
         };
-        let own_to_program: Vec<&str> = {
-            let actions = self.actions().iter();
-            actions.map(|own| own.id.as_str()).collect()
-        };
+        let ports = &self.0.ports;
+        let is_among =
+            |list: &[protocol::Capability], name: &str| list.iter().any(|own| own.id == name);
         for name in names {
             if said.contains_key(&name) {
                 continue;
@@ -316,12 +381,15 @@ impl Session {
             let kind = known.get(name.as_str()).map(|own| own.kind);
             let availability = match kind {
                 Some(CapabilityKind::Command) => shielded(|| probe(stage, &name, &aim))?,
-                // Есть ли файл, свободен ли кодек, знает только программа.
-                Some(_) if own_to_program.contains(&name.as_str()) => {
-                    match shielded(|| self.0.ports.actions.ready(&name)) {
-                        Ok(Ok(())) => Availability::Ready,
-                        Ok(Err(refusal)) | Err(refusal) => Availability::Refused(refusal),
-                    }
+                // Есть ли файл и видеокарта, свободен ли кодек, знает только программа.
+                Some(_) if is_among(self.actions(), &name) => {
+                    asked_of_program(|| ports.actions.ready(&name))
+                }
+                Some(_) if is_among(self.resources(), &name) => {
+                    asked_of_program(|| ports.resources.ready(&name))
+                }
+                Some(_) if is_among(self.readings(), &name) => {
+                    asked_of_program(|| ports.readings.ready(&name))
                 }
                 Some(_) => Availability::Ready,
                 None => Availability::Refused(
@@ -331,6 +399,13 @@ impl Session {
             said.insert(name, availability);
         }
         Ok((taken.revision, said))
+    }
+}
+
+fn asked_of_program(ready: impl FnOnce() -> Result<(), Refusal>) -> Availability {
+    match shielded(ready) {
+        Ok(Ok(())) => Availability::Ready,
+        Ok(Err(refusal)) | Err(refusal) => Availability::Refused(refusal),
     }
 }
 

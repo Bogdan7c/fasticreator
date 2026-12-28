@@ -25,9 +25,10 @@ struct Line {
     message: Value,
 }
 
-/// Разговоры описания: каждый идёт по своей связи.
-fn dialogs() -> Vec<Vec<Line>> {
-    let blocks = GUIDE.split("```json dialog\n").skip(1);
+/// Разговоры описания, помеченные этими словами: каждый идёт по своей связи.
+fn dialogs(mark: &str) -> Vec<Vec<Line>> {
+    let start = format!("```json {mark}\n");
+    let blocks = GUIDE.split(start.as_str()).skip(1);
     let read = |block: &str| {
         let lines = block.split("\n```").next().unwrap().lines();
         lines
@@ -78,10 +79,25 @@ fn fill(message: &mut Value, session: &Value) {
 #[test]
 fn every_conversation_of_the_guide_is_true() {
     let machine = Machine::new("guide");
-    let (connector, secret) = machine.connector(&["--level", "edit"]);
-    let service = machine.serve(None);
-    let dialogs = dialogs();
+    let helper = machine.connector(&["--level", "edit"]);
+    let dialogs = dialogs("dialog");
     assert!(dialogs.len() >= 5, "разговоров мало: {}", dialogs.len());
+    repeat(dialogs, &machine.serve(None), &helper);
+}
+
+/// Кадр в описании нарисован по-настоящему: проект с белым прямоугольником, видеокарта — какая есть.
+#[test]
+fn the_conversation_about_a_frame_is_true() {
+    let machine = Machine::new("guide-frame");
+    let helper = machine.connector(&["--level", "edit"]);
+    let dialogs = dialogs("dialog with a card");
+    assert_eq!(dialogs.len(), 1);
+    let service = machine.serve_on_a_card(&machine.film_with_a_tone());
+    repeat(dialogs, &service, &helper);
+}
+
+/// Говорит со службой слово в слово и сверяет ответы.
+fn repeat(dialogs: Vec<Vec<Line>>, service: &Service, (connector, secret): &(String, String)) {
     let mut session = Value::Null;
     for dialog in dialogs {
         let mut socket = UnixStream::connect(&service.address).unwrap();
@@ -92,7 +108,7 @@ fn every_conversation_of_the_guide_is_true() {
             if line.is_ours {
                 fill(&mut line.message, &session);
                 let sent = line.message.to_string();
-                let sent = sent.replace(CONNECTOR, &connector).replace(SECRET, &secret);
+                let sent = sent.replace(CONNECTOR, connector).replace(SECRET, secret);
                 writeln!(socket, "{sent}").unwrap();
                 continue;
             }

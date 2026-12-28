@@ -152,7 +152,7 @@ impl EditorApp {
             .set_cutout_recipe(self.objects.recipe(&settings));
         let may_work = settings.start_at_once || self.objects.is_asked_to_work;
         // Писать в плёнку может кто-то один, а экспорт досчитывает нужное сам.
-        let is_possible = self.objects.networks.is_whole() && !self.exports.has_work();
+        let is_possible = self.objects.networks.is_whole() && !self.exports.queue().has_work();
         let order = (may_work && is_possible).then(|| settings.order.making());
         let work = self.playback.cutouts_mut();
         work.allow(order);
@@ -200,7 +200,7 @@ impl EditorApp {
             let view = match self.playback.cutouts().progress(&takes) {
                 // Считать нечем: об этом говорит предложение скачать сети.
                 None if !self.objects.networks.is_whole() => continue,
-                None if self.exports.has_work() => CutoutView::Paused,
+                None if self.exports.queue().has_work() => CutoutView::Paused,
                 None => CutoutView::Waiting,
                 Some(CutoutProgress::Working(share)) => {
                     is_working = true;

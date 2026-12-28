@@ -12,6 +12,8 @@ use std::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Ending {
     Asked,
+    /// Тот, кто запустил, закрыл свой конец разговора.
+    LeftAlone,
     /// Просьбы системы больше не слышны, и вот почему.
     Deaf(String),
 }

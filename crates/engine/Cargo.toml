@@ -10,7 +10,7 @@ license.workspace = true
 
 [features]
 # Управляемые исполнители вместо видеокарты и помощников, готовые документы и файлы: для проверок других крейтов.
-test-support = ["document/test-support", "media-engine/test-support", "dep:operations", "dep:protocol"]
+test-support = ["document/test-support", "media-engine/test-support"]
 
 [dependencies]
 # Модель монтажа и файл проекта: по нему помощникам передают монтаж.
@@ -46,18 +46,17 @@ serde_json = "1"
 # Посчитанная физика едет вместе с проектом сжатой, а узнают её по отпечатку входа.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 sha2 = "0.11"
-# Проекты для проверок собирают языком операций.
-operations = { path = "../operations", optional = true }
-protocol = { path = "../protocol", optional = true }
+# Порты ядра: кадр, звук, видео и чтения для его клиентов. Моменты и клипы в просьбах — слова языка операций.
+kernel = { path = "../kernel" }
+operations = { path = "../operations" }
+protocol = { path = "../protocol" }
+schemars = "1"
 
 [dev-dependencies]
 # Временные папки, готовые документы и правки мимо команд.
 document = { path = "../document", features = ["test-support"] }
 # Проверки с настоящей видеокартой и настоящими файлами.
 media-engine = { path = "../media-engine", features = ["test-support"] }
-# Проекты для проверок музыки собирают языком операций.
-operations = { path = "../operations" }
-protocol = { path = "../protocol" }
 
 [lints]
 workspace = true

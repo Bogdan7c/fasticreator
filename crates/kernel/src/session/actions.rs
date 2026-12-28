@@ -5,7 +5,8 @@ use super::{
     host::name_inputs,
     lock::shielded,
     package::{Case, Halt},
-    ports::{Acted, Asked, Supply, not_available},
+    ports::{Acted, Asked, LentBytes, Supply, Wanted, not_available},
+    reads::address,
     state::Inside,
 };
 use crate::{
@@ -19,8 +20,8 @@ use crate::{
 };
 use operations::Access;
 use protocol::{
-    Action, Capability, CapabilityKind, EditMode, EventBody, HistoryEffect, JobId, Lease, Place,
-    Refusal, RefusalCode, ResourceId, Value,
+    Action, Bytes, Capability, CapabilityKind, EditMode, EventBody, HistoryEffect, JobId, Lease,
+    Place, Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
@@ -55,6 +56,15 @@ pub fn own_actions() -> Vec<Capability> {
 }
 
 type Halted = Halt<Infallible>;
+
+/// Кусок байтов аренды.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub offset: u64,
+    /// Сколько байтов в ресурсе всего.
+    pub total: u64,
+    pub bytes: Bytes,
+}
 
 /// Действию разрешили начаться.
 struct Admission {
@@ -131,6 +141,8 @@ impl Inside {
                 order.operation = Some(case.operation.clone());
                 // Заказывали для того проекта, при котором действие начали, а сейчас мог открыться другой.
                 name_inputs(&mut order, world);
+                // Отказали — поручение освобождают уже вне замка: внутри бывает целый проект.
+                self.spent.leave(order.errand.clone());
                 match self.hub.order_permitted_job(link, permits, *order, now) {
                     Ok(job) => {
                         let output = Arc::new(json!({ "job": job.0 }));
@@ -264,12 +276,21 @@ impl Session {
         let right = shielded(|| port.right(resource))?;
         let need = Need::new(right).in_variant(place.variant);
         // Рисовать кадр ради того, кому его не отдадут, незачем.
-        let world = self.within(|inside, now| {
+        let (deliveries, frozen) = self.within(|inside, now| {
             let needs = std::slice::from_ref(&need);
             inside.hub.foresee_all(link, needs, now)?;
-            Ok::<_, Refusal>(inside.world.number)
+            Ok::<_, Refusal>((inside.hub.deliveries(link)?, inside.frozen()))
         })?;
-        let supply = shielded(|| port.supply(link.client(), resource, input, place))??;
+        let world = frozen.project.0;
+        let wanted = Wanted {
+            client: link.client(),
+            resource,
+            input,
+            place: address(place)?,
+            deliveries: &deliveries,
+            frozen,
+        };
+        let supply = shielded(|| port.supply(&wanted))??;
         self.within(|inside, now| inside.lend(link, (&need, world), supply, now))
     }
 
@@ -283,6 +304,30 @@ impl Session {
             inside.hub.lease(link, resource, now)?;
             let lent = inside.lent.get(&resource).cloned();
             lent.ok_or_else(|| Refusal::new(RefusalCode::NotFound).because(reasons::LEASE_OVER))
+        })
+    }
+
+    /// Кусок байтов аренды с места `offset`. Под замком только проверяют срок и право и берут указатель: медленный клиент никого
+    /// не держит, а сам кусок смотрит в память аренды и живёт, пока его не дослали.
+    pub fn fetch(&self, link: Link, resource: ResourceId, offset: u64) -> Result<Piece, Refusal> {
+        let lent = self.resource(link, resource)?;
+        let most = self.within(|inside, _| inside.limits.largest_piece_bytes);
+        let Ok(lent) = lent.downcast::<LentBytes>() else {
+            return Err(not_available(reasons::LEASE_HAS_NO_BYTES).with("resource", resource.0));
+        };
+        let total = lent.0.len() as u64;
+        // Пустой ресурс честно отдаёт пустой кусок, а место за краем — ошибка просившего.
+        if offset > 0 && offset >= total {
+            return Err(Refusal::new(RefusalCode::OutOfRange)
+                .because(reasons::LEASE_ENDED_BEFORE)
+                .in_field("offset")
+                .with("total", total));
+        }
+        let place = |bytes: u64| usize::try_from(bytes).unwrap_or(usize::MAX);
+        Ok(Piece {
+            offset,
+            total,
+            bytes: Bytes::piece_of(&lent.0, place(offset), place(most.get())),
         })
     }
 }

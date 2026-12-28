@@ -16,6 +16,9 @@ pub struct Offer {
     /// Чего стоит такая доставка. Байты идут в счёт предела, который назначил владелец.
     pub cost: CopyCost,
     pub is_draft: bool,
+    /// Отпечаток входов и чего не хватило: [`Lease::inputs`], [`Lease::lacking`].
+    pub inputs: String,
+    pub lacking: Vec<String>,
     /// Дольше общего предела аренда не продлится, что бы здесь ни стояло.
     pub keep_for: Duration,
 }
@@ -189,6 +192,8 @@ impl Held {
             delivery: self.offer.delivery,
             cost: self.offer.cost,
             is_draft: self.offer.is_draft,
+            inputs: self.offer.inputs.clone(),
+            lacking: self.offer.lacking.clone(),
             expires_in_ms: u64::try_from(left).unwrap_or(u64::MAX),
         }
     }

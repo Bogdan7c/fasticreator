@@ -12,7 +12,7 @@ use kernel::*;
 use protocol::*;
 use serde_json::json;
 use std::{
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroU64},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -141,6 +141,7 @@ pub fn session_limits() -> SessionLimits {
         chores_at_once: 8,
         commands_in_edit: 100,
         largest_message_bytes: 1 << 20,
+        largest_piece_bytes: NonZeroU64::new(1 << 16).unwrap(),
         requests_at_once: 8,
     }
 }
@@ -195,6 +196,7 @@ impl Desk {
             identities: Arc::new(Counted::default()),
             actions: Arc::new(NothingHere),
             resources: Arc::new(NothingHere),
+            readings: Arc::new(NothingHere),
         });
         let name = SessionId::new("run-1").unwrap();
         let host = Host::open_session(name, opened(document), settings, ports).unwrap();

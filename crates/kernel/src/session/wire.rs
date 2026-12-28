@@ -42,6 +42,7 @@ impl Session {
             let hub = inside.hub.limits();
             let limits = Limits {
                 largest_message_bytes: inside.limits.largest_message_bytes,
+                largest_piece_bytes: inside.limits.largest_piece_bytes.get(),
                 commands_in_edit: inside.limits.commands_in_edit,
                 requests_at_once: inside.limits.requests_at_once,
                 events_waiting: u32::try_from(hub.events.waiting.get()).unwrap_or(u32::MAX),
@@ -213,6 +214,16 @@ impl Session {
             Request::Release { resource } => {
                 self.within(|inside, now| inside.hub.release(link, resource, now))?;
                 done(Value::Null)
+            }
+            Request::Fetch { resource, offset } => {
+                let piece = self.told(link, self.fetch(link, resource, offset))?;
+                ServerMessage::Piece {
+                    id,
+                    resource,
+                    offset: piece.offset,
+                    total: piece.total,
+                    bytes: piece.bytes,
+                }
             }
             // Просьба новее этого ядра. Молчать о ней нельзя.
             _ => return Err(Refusal::new(RefusalCode::UnknownOperation)),

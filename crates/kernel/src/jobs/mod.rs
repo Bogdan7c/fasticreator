@@ -1,8 +1,10 @@
 //! Реестр работ. Он помнит, что заказано и чем кончилось; считают исполнители — столы, помощники, нейросети.
 mod customer;
 mod entry;
+mod errand;
 mod run;
 
+pub use errand::Errand;
 pub use run::{JobRun, StopFlag};
 
 pub(crate) use customer::Customer;
@@ -47,6 +49,16 @@ impl Inputs<'_> {
     }
 }
 
+/// Чьим остаётся результат, когда проект меняют на другой.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultIs {
+    /// Проекта, для которого считали: другому он не нужен.
+    #[default]
+    ForItsProject,
+    /// Сам по себе: видео записано в файл, какой бы проект ни был открыт теперь.
+    OnItsOwn,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobOrder {
     /// Семантическое имя: «media.probe», «export.video».
@@ -62,6 +74,9 @@ pub struct JobOrder {
     pub can_cancel: bool,
     pub when_client_leaves: WhenClientLeaves,
     pub operation: Option<OperationId>,
+    pub result: ResultIs,
+    /// Всё, что нужно исполнителю сверх имени работы. Ядро не смотрит, что это.
+    pub errand: Option<Errand>,
 }
 
 impl JobOrder {
@@ -77,6 +92,8 @@ impl JobOrder {
             can_cancel: true,
             when_client_leaves: WhenClientLeaves::default(),
             operation: None,
+            result: ResultIs::default(),
+            errand: None,
         }
     }
 }
@@ -128,6 +145,8 @@ pub(crate) struct Jobs {
     loads: BTreeMap<ClientId, Load>,
     /// О чём ещё не рассказано событием.
     changes: Vec<JobView>,
+    /// Поручения работ, до которых исполнитель так и не дошёл.
+    unstarted: Vec<Errand>,
     for_executors: Bell,
     for_tick: Bell,
 }
@@ -144,9 +163,15 @@ impl Jobs {
             turns: 0,
             loads: BTreeMap::new(),
             changes: Vec::new(),
+            unstarted: Vec::new(),
             for_executors,
             for_tick,
         }
+    }
+
+    /// Поручения, которые больше никому не нужны. Освобождают их вне замка: внутри бывает целый проект.
+    pub fn take_unstarted(&mut self) -> Vec<Errand> {
+        std::mem::take(&mut self.unstarted)
     }
 
     pub fn take_changes(&mut self) -> Vec<JobView> {
@@ -343,6 +368,7 @@ impl Jobs {
             input: entry.order.input,
             versions: entry.order.versions.clone(),
             limits: entry.order.limits,
+            errand: entry.order.errand.take(),
             signal: Arc::clone(&entry.signal),
             for_executors: self.for_executors.clone(),
             for_tick: self.for_tick.clone(),
@@ -492,9 +518,10 @@ impl Jobs {
     fn settle(&mut self, id: JobId, state: JobState, now: Duration) {
         let mut ended = vec![(id, state)];
         while let Some((id, state)) = ended.pop() {
-            let Some(entry) = self.active.remove(&id) else {
+            let Some(mut entry) = self.active.remove(&id) else {
                 continue;
             };
+            self.unstarted.extend(entry.order.errand.take());
             let customer = entry.owner();
             if let Some(load) = customer.and_then(|client| self.loads.get_mut(&client)) {
                 load.unfinished -= 1;

@@ -411,3 +411,6 @@ fn write_live_project() {
     )
     .unwrap();
 }
+
+#[path = "client_frame_tests.rs"]
+mod client_frame_tests;

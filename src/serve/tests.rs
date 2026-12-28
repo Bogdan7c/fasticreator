@@ -7,7 +7,12 @@ use super::{
 };
 use crate::{
     config::AppConfig,
-    model::fixtures::{Fixture, FixtureId},
+    export::{RunEvent, fake::FakeRunner},
+    model::{
+        fixtures::{Fixture, FixtureId},
+        project::{ClipSpec, Project, TrackKind},
+        time::{Time, TimeRange},
+    },
     project_file::{AtomicProjectWriter, ProjectWriter, WriteError, load_document, save_document},
     saving::Autosaving,
     session::{
@@ -15,22 +20,25 @@ use crate::{
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::ProjectHome,
     },
-    test_support::TempDir,
+    test_support::{DirectEdits, TempDir},
     workspace::WorkspaceSettings,
 };
 use channel::LocalChannel;
 use client::{
     Client, Entrance, Error, Local, Settings,
-    protocol::{Place, Receipt, Value, VariantId},
+    protocol::{Decision, Place, Receipt, Value, VariantId},
 };
 use futures_util::stream;
 use serde_json::json;
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::JoinHandle,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Последняя запись — забота самой остановки, а не автосохранения.
@@ -93,6 +101,8 @@ struct Bench {
     folder: TempDir,
     film: PathBuf,
     disk: Arc<StuckDisk>,
+    /// Вместо помощника, который пишет видео.
+    runner: FakeRunner,
     service: Service,
     address: String,
     entrance: Entrance,
@@ -101,14 +111,19 @@ struct Bench {
 impl Bench {
     /// Служба с проектом на этом диске и коннектор, которому можно править и сохранять.
     fn new() -> Self {
+        Self::with(Fixture::load(FixtureId::MixedMedia).into_project())
+    }
+
+    fn with(project: Project) -> Self {
         let folder = TempDir::new("serve-end");
         let film = folder.file("film.fcreator");
-        let project = Fixture::load(FixtureId::MixedMedia).into_project();
         save_document(&project, &film, &AtomicProjectWriter::new()).unwrap();
         let disk = Arc::<StuckDisk>::default();
         let home = ProjectHome::written_by(disk.clone());
         let settings = WorkspaceSettings::from_layout(&AppConfig::default().layout);
-        let service = Service::open_at(home, Some(film.clone()), &settings, None);
+        let runner = FakeRunner::default();
+        let writes = Box::new(runner.clone());
+        let service = Service::open_with(home, writes, Some(film.clone()), &settings, None);
         let mut service = service.unwrap();
         service.aside = Some(folder.file("aside"));
         let door = DoorSettings {
@@ -123,7 +138,12 @@ impl Bench {
         let Ok(DoorAnswer::Secret { connector, secret }) = added else {
             panic!("коннектор не заведён: {added:?}");
         };
-        let grants = Access::usual(Level::Edit).grants();
+        let access = Access {
+            folders: vec![folder.path().display().to_string()],
+            export: Decision::Allow,
+            ..Access::usual(Level::Edit)
+        };
+        let grants = access.grants();
         let entrance = Entrance::knock(connector.as_str(), secret.reveal()).unwrap();
         let set = DoorAction::SetGrants { connector, grants };
         service.desk.carry_out(set).unwrap();
@@ -132,6 +152,7 @@ impl Bench {
             folder,
             film,
             disk,
+            runner,
             service,
             entrance,
         }
@@ -145,6 +166,18 @@ impl Bench {
         };
         let local = Local::at(&self.address);
         Client::connect(local, self.entrance.clone(), settings).unwrap()
+    }
+
+    /// Программа заказала видео и ушла, не дождавшись.
+    fn leaves_an_export(&self) {
+        let output = self.folder.file("film.mp4");
+        let input = json!({ "path": output, "if_client_leaves": "finish" });
+        self.connect().export(input).unwrap();
+        let until = Instant::now() + PATIENCE;
+        while self.runner.script().started.is_empty() {
+            assert!(Instant::now() < until, "видео не начали");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Программа сохраняет проект, и запись застревает. Уже после этого выходит ещё одна правка, с квитанцией.
@@ -183,6 +216,51 @@ fn asked(times: usize) -> Stop {
         stop.another().send(Ending::Asked).unwrap();
     }
     stop
+}
+
+/// Проект без единого файла: выводить его можно на любом компьютере.
+fn titled() -> Project {
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(1.0).unwrap()).unwrap();
+    let title = ClipSpec::text("Гость", "Гость", range);
+    project.add_clip(track, title).unwrap();
+    project
+}
+
+/// Запустивший ушёл, а видео просил дописать и без него: служба уходит последней.
+#[test]
+fn a_service_left_alone_finishes_the_video() {
+    let bench = Bench::with(titled());
+    bench.disk.change(|disk| disk.is_free = true);
+    bench.leaves_an_export();
+    let runner = bench.runner.clone();
+    let is_written = Arc::<AtomicBool>::default();
+    let writing = std::thread::spawn({
+        let is_written = Arc::clone(&is_written);
+        move || {
+            // Служба к этому времени уже заканчивает. Уйди она раньше, флаг застали бы неподнятым.
+            std::thread::sleep(Duration::from_millis(300));
+            is_written.store(true, Ordering::SeqCst);
+            runner.send(RunEvent::Finished);
+        }
+    });
+    let stop = Stop::on(stream::pending()).unwrap();
+    stop.another().send(Ending::LeftAlone).unwrap();
+    bench.service.serve_until(&stop, NO_AUTOSAVE).unwrap();
+    assert!(is_written.load(Ordering::SeqCst), "видео бросили");
+    assert_eq!(bench.runner.script().cancelled, 0);
+    writing.join().unwrap();
+}
+
+/// Закончить просит система: видео не ждут, а отменяют, и помощник уберёт недописанное.
+#[test]
+fn a_signal_does_not_wait_for_the_video() {
+    let bench = Bench::with(titled());
+    bench.disk.change(|disk| disk.is_free = true);
+    bench.leaves_an_export();
+    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
+    assert_eq!(bench.runner.script().cancelled, 1);
 }
 
 /// Чужая запись застряла насовсем. Вся работа, вместе с правкой после неё, лежит в стороне, и сказано где.

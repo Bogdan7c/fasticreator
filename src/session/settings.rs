@@ -1,15 +1,17 @@
 //! Сколько чего ядро держит для своих клиентов: раздел `[clients]` файла настроек. Своих полей в окне нет: обычному человеку
 //! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
+use crate::engine::ports::ServingLimits;
 use kernel::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
     QueueLimits, SessionLimits,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     time::Duration,
 };
 
+const KILOBYTE: u64 = 1 << 10;
 const MEGABYTE: u64 = 1 << 20;
 
 /// Описывает раздел один раз: имя, пределы и умолчание стоят рядом, и разойтись им негде.
@@ -93,6 +95,16 @@ limits! {
     commands_in_edit: (1..=1_000_000), 10_000;
     /// Самое большое сообщение чужого клиента.
     message_megabytes: (1..=1_024), 16;
+    /// Сколько байтов кадра или звука уходит одним ответом. Больше половины самого большого сообщения не бывает: в тексте
+    /// байты занимают на треть больше.
+    piece_kilobytes: (4..=65_536), 1_024;
+    /// Длинная сторона картинки, которую отдают другому процессу байтами. Своим клиентам внутри программы кадр отдают
+    /// видеопамятью, и предел их не касается.
+    picture_side: (16..=8_192), 1_280;
+    /// Самый длинный участок звука за одну просьбу.
+    sound_seconds: (1..=3_600), 60;
+    /// Через сколько после последней просьбы о кадре или звуке закрыть файлы и отдать память.
+    engine_rest_seconds: (1..=3_600), 20;
     /// Просьб одного клиента, которые делаются разом.
     requests_at_once: (1..=1_024), 16;
 }
@@ -143,16 +155,30 @@ impl ClientSettings {
         }
     }
 
+    /// Сколько движок отдаёт за одну просьбу.
+    pub fn of_engine(&self) -> ServingLimits {
+        let own = self.within_reason();
+        ServingLimits {
+            picture_side: at_least_one(own.picture_side),
+            sound: seconds(own.sound_seconds),
+            rest_after: seconds(own.engine_rest_seconds),
+        }
+    }
+
     /// Пределы того, что касается самого документа.
     pub fn of_session(&self) -> SessionLimits {
         let own = self.within_reason();
+        let largest_message = u64::from(own.message_megabytes) * MEGABYTE;
+        let piece = u64::from(own.piece_kilobytes) * KILOBYTE;
         SessionLimits {
             attempts: at_least_one(own.attempts),
             conflicts_told: count(own.conflicts_told),
             awaited_per_client: count(own.awaited),
             chores_at_once: count(own.chores_at_once),
             commands_in_edit: own.commands_in_edit,
-            largest_message_bytes: u64::from(own.message_megabytes) * MEGABYTE,
+            largest_message_bytes: largest_message,
+            largest_piece_bytes: NonZeroU64::new(piece.min(largest_message / 2))
+                .unwrap_or(NonZeroU64::MIN),
             requests_at_once: own.requests_at_once,
         }
     }

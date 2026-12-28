@@ -521,6 +521,32 @@ fn a_job_of_the_former_project_is_outdated() {
     assert!(view.knowledge.bodies_of(&view.confirmed).is_some());
 }
 
+/// Видео записано в файл, и проект, который открыли вместо прежнего, его не отменяет. Версия, с которой его считали, видна в
+/// самой работе.
+#[test]
+fn a_job_whose_result_stands_alone_outlives_its_project() {
+    let desk = Desk::new();
+    let input = JobInput {
+        variant: VariantId(1),
+        revision: desk.revision(),
+    };
+    let order = |result| JobOrder {
+        input: Some(input),
+        result,
+        ..JobOrder::new("export.video", Priority::Background)
+    };
+    let mut settled = Vec::new();
+    for result in [ResultIs::ForItsProject, ResultIs::OnItsOwn] {
+        desk.host.order_job(order(result)).unwrap();
+        let run = desk.host.start_next_job(&["export.video"]).unwrap();
+        assert_eq!(run.input(), Some(input));
+        desk.host.open(opened(film())).unwrap();
+        let none = InputVersions::new();
+        settled.push(desk.host.finish_job(run, Outcome::Done(None), &none));
+    }
+    assert_eq!(settled, [Settled::Outdated, Settled::Accepted]);
+}
+
 /// Пока чужих нет, прежних версий никто не хранит. Пришёл первый — хранят, ушёл последний и вышел его срок — забыли, и
 /// вернуться за ними некому.
 #[test]

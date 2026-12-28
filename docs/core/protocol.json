@@ -33,6 +33,7 @@
             }
           ]
         },
+        "Bytes": {"contentEncoding":"base64","description":"Байты в base64, с дополнением «=».","type":"string"},
         "Capability": {
           "properties": {
             "can_cancel": {"type":"boolean"},
@@ -60,7 +61,12 @@
               "description": "Делает что-то вне документа: открывает, проигрывает, меняет настройку.",
               "type": "string"
             },
-            {"const":"job","description":"Заводит долгую работу.","type":"string"}
+            {"const":"job","description":"Заводит долгую работу.","type":"string"},
+            {
+              "const": "resource",
+              "description": "Отдаёт на время кадр, звук или буфер: просьба `acquire`.",
+              "type": "string"
+            }
           ]
         },
         "Change": {"enum":["created","changed","removed"],"type":"string"},
@@ -612,9 +618,18 @@
             "delivery": {"$ref":"#/$defs/Delivery"},
             "expires_in_ms": {"format":"uint64","minimum":0,"type":"integer"},
             "id": {"format":"uint64","minimum":0,"type":"integer"},
+            "inputs": {
+              "description": "Отпечаток всего, из чего ресурс посчитан: момента, размера, качества и самого содержимого. Отпечаток прежний — таким же\nбудет и ресурс, хотя версия документа уже другая. Пусто — отдавший его не считает.",
+              "type": "string"
+            },
             "is_draft": {
               "description": "Черновик ли это: снято качество, физика не досчитана, показана проба.",
               "type": "boolean"
+            },
+            "lacking": {
+              "description": "Чего не хватило до готового вида, постоянными именами: «steady_path», «detail_copy», «source».",
+              "items": {"type":"string"},
+              "type": "array"
             },
             "revision": {"$ref":"#/$defs/Revision"},
             "variant": {"format":"uint64","minimum":0,"type":"integer"}
@@ -627,6 +642,12 @@
             "commands_in_edit": {"format":"uint32","minimum":0,"type":"integer"},
             "events_waiting": {"format":"uint32","minimum":0,"type":"integer"},
             "largest_message_bytes": {"format":"uint64","minimum":0,"type":"integer"},
+            "largest_piece_bytes": {
+              "description": "Сколько байтов ресурса приходит одним ответом на `fetch`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "operations_kept_s": {
               "description": "Сколько секунд ядро помнит ответ на ключ повтора.",
               "format": "uint64",
@@ -635,7 +656,14 @@
             },
             "requests_at_once": {"format":"uint32","minimum":0,"type":"integer"}
           },
-          "required": ["largest_message_bytes","commands_in_edit","requests_at_once","events_waiting","operations_kept_s"],
+          "required": [
+            "largest_message_bytes",
+            "largest_piece_bytes",
+            "commands_in_edit",
+            "requests_at_once",
+            "events_waiting",
+            "operations_kept_s"
+          ],
           "type": "object"
         },
         "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
@@ -1282,6 +1310,18 @@
         },
         {
           "properties": {
+            "bytes": {"$ref":"#/$defs/Bytes"},
+            "id": {"$ref":"#/$defs/RequestId"},
+            "offset": {"format":"uint64","minimum":0,"type":"integer"},
+            "resource": {"format":"uint64","minimum":0,"type":"integer"},
+            "total": {"description":"Сколько байтов в ресурсе всего.","format":"uint64","minimum":0,"type":"integer"},
+            "type": {"const":"piece","type":"string"}
+          },
+          "required": ["type","id","resource","offset","total","bytes"],
+          "type": "object"
+        },
+        {
+          "properties": {
             "id": {
               "anyOf": [{"$ref":"#/$defs/RequestId"},{"type":"null"}],
               "description": "`None` — отказ не на вопрос: приветствие не принято или сообщение не разобралось."
@@ -1735,6 +1775,16 @@
               },
               "required": ["do","resource"],
               "type": "object"
+            },
+            {
+              "description": "Прочитать байты своей аренды, отданной как `raw` или `encoded`. Сколько их придёт, решает ядро; следующий кусок просят с\nтого места, где кончился этот. Срок и право проверяются при каждом чтении.",
+              "properties": {
+                "do": {"const":"fetch","type":"string"},
+                "offset": {"default":0,"format":"uint64","minimum":0,"type":"integer"},
+                "resource": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["do","resource"],
+              "type": "object"
             }
           ],
           "properties": {"id":{"$ref":"#/$defs/RequestId"},"type":{"const":"request","type":"string"}},
@@ -1744,13 +1794,14 @@
       ],
       "title": "ClientMessage"
     },
-    "version": {"major":0,"minor":1}
+    "version": {"major":0,"minor":2}
   },
   "reasons": {
     "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",
     "action.not_available_here": "Эта программа таких действий не умеет.",
     "action.unknown": "Действия с таким именем нет.",
     "answer.not_ready": "Нужное правке ещё не посчитано. Повторить можно, когда расчёт ответит.",
+    "card.not_opened": "Видеокарта не открылась, и считать не на чем. Почему, сказано в why.",
     "chart.no_numbers": "В таблице нет ни одного числа, по которому можно рисовать.",
     "clip.material_missing": "Файла, потока или графики, которые клип показывает, в проекте нет.",
     "clip.no_room_to_trim": "Кончился материал или место.",
@@ -1806,9 +1857,19 @@
     "effect.unsupported": "Такому клипу эта правка не подходит.",
     "effect_folder.not_found": "Папки правок с таким номером нет.",
     "effects.folder_torn": "Папка правок разорвана чужой правкой или осталась пустой.",
-    "engine.not_available_here": "Кадры и видео чужим программам здесь пока не считают. Документ, история и чтения работают.",
+    "engine.failed": "Движок не справился. Почему, сказано в why.",
+    "engine.not_available_here": "Кадры, звук и видео эта программа не считает. Документ, история и чтения работают.",
     "event.unknown": "События с таким номером ещё не было.",
     "events.not_subscribed": "Клиент не подписан на события.",
+    "export.codec_not_here": "Такого кодека в этот контейнер не кладут.",
+    "export.failed": "Видео не записалось. Почему, сказано в why.",
+    "export.lost_files": "Файлов, которые нужны этому отрезку, нет на месте. Сколько их, сказано в count.",
+    "export.no_folder": "Такой папки нет.",
+    "export.odd_size": "Стороны видео бывают только чётными: цвет хранится по одному на два пикселя.",
+    "export.outside": "Отрезок выходит за конец монтажа, или монтаж пуст.",
+    "export.over_source": "Это исходник самого проекта: видео его бы затёрло.",
+    "export.same_file": "Этот файл уже пишет другая работа.",
+    "export.wrong_extension": "Имя видео кончается на .mp4, .mov или .mkv: по нему узнают контейнер.",
     "field.missing": "Обязательное поле не названо.",
     "field.not_here": "Поле верное, но здесь ему не место: у такого вида вещей его не бывает.",
     "field.unknown": "Такого поля у операции нет.",
@@ -1836,6 +1897,9 @@
     "history.moved_on": "После названной версии клиент правил ещё: снять пришлось бы не то, о чём он просил.",
     "history.nothing_left": "Отменять или повторять нечего.",
     "hits.rejected": "Удары этого клипа не слышны: в физике он не участвует, или высота и длина ответа не те.",
+    "incident.gone": "Такого происшествия нет: не было или его уже вытеснили новые.",
+    "incident.on_disk_only": "Память выключена, и записи о том времени лежат только в файлах.",
+    "incident.still_recording": "Время после беды ещё идёт: рассказ будет через несколько секунд.",
     "instrument.not_found": "Инструмента с таким номером нет, или в паттерне их несколько, а чья нота, не сказано.",
     "instrument.unknown": "Инструмента с таким именем у программы нет.",
     "job.dependency_failed": "Не получилась работа, на которой стоит эта.",
@@ -1859,6 +1923,8 @@
     "layer.on_main_track": "Главная дорожка — самая нижняя: слою под ней менять нечего.",
     "lead.rejected": "Эта ручка не может вести ту.",
     "lease.delivery": "Этим путём подключение ресурсов не отдаёт.",
+    "lease.ended_before": "Ресурс короче места, с которого просят читать.",
+    "lease.has_no_bytes": "Этот ресурс отдан не байтами, и читать у него нечего: путь доставки назван в аренде.",
     "lease.over": "Такой аренды у клиента нет или она закончилась.",
     "lease.too_large": "Ресурс не помещается в память, которую клиенту дали.",
     "lease.too_many": "Клиент держит столько ресурсов, сколько можно.",
@@ -1895,6 +1961,7 @@
     "media.too_short": "Клип выходит за конец файла.",
     "message.malformed": "Это не сообщение языка. Что с ним не так, сказано в why.",
     "message.too_large": "Сообщение больше предела. Его не разбирали, а связь закончена.",
+    "moment.outside": "Этого места в монтаже нет: оно раньше начала или позже конца.",
     "motion.not_found": "Движения с таким номером нет.",
     "motion.rejected": "Такое движение клипу не подходит.",
     "music.wrong": "Такого темпа, размера или лада не бывает.",
@@ -1928,6 +1995,7 @@
     "pattern.length_wrong": "Круга такой длины не бывает.",
     "pattern.not_found": "Паттерна с таким номером нет.",
     "physics.rejected": "Такому клипу физика не подходит, или в этой роли он участвовать не может.",
+    "picture.too_large": "Такую большую картинку здесь не отдают. Предел стороны — в most.",
     "pin.not_found": "Такой булавки у клипа нет.",
     "pin.rejected": "Приколоть нечего, такой булавки нет или их уже слишком много.",
     "place.format_gone": "Формата кадра, в котором просили править, больше нет.",
@@ -1942,6 +2010,8 @@
     "reading.unknown": "Такого чтения нет.",
     "record.broken": "Запись в формате проекта испорчена.",
     "record.too_new": "Запись сделана более новой версией программы.",
+    "recording.off": "Чёрный ящик выключен, и рассказать ему нечего.",
+    "resource.lacking": "Готово ещё не всё, а черновика просили не давать. Чего не хватило, сказано в lacking.",
     "resource.not_available_here": "Эта программа таких ресурсов не отдаёт.",
     "revision.forgotten": "Версию, от которой правят или которую читают, ядро уже не помнит. Документ надо перечитать.",
     "revision.not_here": "Прежнюю версию читают только у подтверждённого.",
@@ -1963,6 +2033,7 @@
     "settings.frame_rate_zero": "Частота кадров нулевая.",
     "settings.frame_size_zero": "Сторона кадра нулевая.",
     "shape.unrelated": "У фигур этих видов нет общих ручек.",
+    "sound.too_long": "Столько звука за раз не отдают. Предел в отсчётах — в most.",
     "speech.fix_empty": "Исправление без текста или с пустым отрезком.",
     "speed.wrong": "Такой скорости не бывает, или точки кривой не складываются.",
     "spot.taken": "Место занято другим клипом.",

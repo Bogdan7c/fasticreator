@@ -2,14 +2,14 @@
 //! запущенный редактор узнаёт о переменах сам.
 use super::{
     BAD_USAGE,
-    args::{level_named, level_word, value},
+    args::{Extras, level_named, level_word, value},
     settings,
 };
 use crate::{
     model::{project::Project, settings::ProjectSettings},
     session::{
-        ClientSettings,
-        door::{Access, ConnectorView, DoorAction, DoorAnswer, DoorDesk, Level, OwnerIs, Profile},
+        ClientSettings, EnginePorts,
+        door::{ConnectorView, DoorAction, DoorAnswer, DoorDesk, Level, OwnerIs, Profile},
         project::{Errands, ProjectActions, ProjectHome},
     },
 };
@@ -26,6 +26,8 @@ Options of add:
   --for <kind>       program (the default), agent, chatgpt, claude-web or service
   --level <level>    none, watch, suggest or edit
   --folder <folder>  where it may read and write files; can be repeated
+  --export           it may export videos without asking
+  --diagnostics      it may read the records of the black box
   --page <address>   a page that may connect from a browser, like http://localhost:5173; can be repeated
 ";
 
@@ -40,6 +42,7 @@ struct New {
     name: String,
     profile: Profile,
     level: Option<Level>,
+    extras: Extras,
     folders: Vec<String>,
     pages: Vec<String>,
 }
@@ -106,6 +109,7 @@ fn read_new(args: &mut Iter<'_, String>) -> Result<New, String> {
         name: value(args, "add")?.to_owned(),
         profile: Profile::LocalProgram,
         level: None,
+        extras: Extras::default(),
         folders: Vec::new(),
         pages: Vec::new(),
     };
@@ -115,6 +119,7 @@ fn read_new(args: &mut Iter<'_, String>) -> Result<New, String> {
             "--level" => new.level = Some(level_named(value(args, arg)?)?),
             "--folder" => new.folders.push(value(args, arg)?.to_owned()),
             "--page" => new.pages.push(value(args, arg)?.to_owned()),
+            flag if new.extras.take(flag) => {}
             _ => return Err(format!("Unknown option {arg}.")),
         }
     }
@@ -149,7 +154,13 @@ impl Desk {
         let actions = ProjectActions::new(ProjectHome::default(), Arc::<Errands>::default());
         let empty = Opened::new(Project::new(ProjectSettings::default()));
         let limits = ClientSettings::default();
-        let host = crate::session::start(empty, &limits, Default::default(), Arc::new(actions))?;
+        let host = crate::session::start(
+            empty,
+            &limits,
+            Default::default(),
+            Arc::new(actions),
+            &EnginePorts::absent(),
+        )?;
         let desk = DoorDesk::closed(&host, folder.as_deref(), OwnerIs::Away);
         if let Some(problem) = desk.view().problem {
             anyhow::bail!(problem);
@@ -169,15 +180,14 @@ impl Desk {
     }
 
     fn add(&self, new: New) -> anyhow::Result<()> {
-        let (name, profile) = (new.name, new.profile);
+        let (name, profile) = (new.name.clone(), new.profile);
         let DoorAnswer::Secret { connector, secret } =
             self.0.carry_out(DoorAction::Add { name, profile })?
         else {
             anyhow::bail!("the connector has no secret");
         };
         // Секрет ещё никто не видел: коннектор, который не удалось описать, убирают, а не оставляют полусделанным.
-        if let Err(error) = self.describe(&connector, profile, new.level, (new.folders, new.pages))
-        {
+        if let Err(error) = self.describe(&connector, &new) {
             self.0.carry_out(DoorAction::Remove(connector))?;
             return Err(error);
         }
@@ -189,31 +199,22 @@ impl Desk {
         Ok(())
     }
 
-    fn describe(
-        &self,
-        connector: &ConnectorId,
-        profile: Profile,
-        level: Option<Level>,
-        (folders, pages): (Vec<String>, Vec<String>),
-    ) -> anyhow::Result<()> {
-        let level = level.unwrap_or_else(|| profile.usual_level());
-        let folders = folders.into_iter().map(|folder| {
+    fn describe(&self, connector: &ConnectorId, new: &New) -> anyhow::Result<()> {
+        let level = new.level.unwrap_or_else(|| new.profile.usual_level());
+        let folders = new.folders.iter().map(|folder| {
             // Права сверяют по полному пути: относительный значил бы разное у разных запусков.
-            let full = std::path::absolute(&folder)?;
+            let full = std::path::absolute(folder)?;
             Ok(full.display().to_string())
         });
-        let access = Access {
-            folders: folders.collect::<std::io::Result<_>>()?,
-            ..Access::usual(level)
-        };
+        let folders = folders.collect::<std::io::Result<_>>()?;
         self.0.carry_out(DoorAction::SetGrants {
             connector: connector.clone(),
-            grants: access.grants(),
+            grants: new.extras.grants(level, folders),
         })?;
-        if !pages.is_empty() {
+        if !new.pages.is_empty() {
             self.0.carry_out(DoorAction::SetPages {
                 connector: connector.clone(),
-                pages,
+                pages: new.pages.clone(),
             })?;
         }
         Ok(())

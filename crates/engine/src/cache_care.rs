@@ -128,6 +128,11 @@ enum Task {
     Clear(CacheKind),
 }
 
+/// Сколько весит каждая полка сейчас. Ходит на диск, поэтому окну здесь не место: его ответы приходят из [`CacheCare`].
+pub(crate) fn weigh_cache(home: &Path) -> CacheUsage {
+    measure(home)
+}
+
 /// Просьбы к потоку, который ходит на диск. Поток кончается вместе с этим значением.
 pub struct CacheCare {
     tasks: Sender<Task>,

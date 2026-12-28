@@ -236,6 +236,8 @@ pub fn picture(bytes: u64, keep_for: Duration) -> Offer {
             bytes,
         },
         is_draft: false,
+        inputs: String::new(),
+        lacking: Vec::new(),
         keep_for,
     }
 }
