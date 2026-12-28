@@ -12,6 +12,7 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 - `src/ending/`: the end asked for by the system, shared by the window and the service. `Stop` (signals), `LastSave` (own file, else a copy; every disk wait has a limit). The text of the file is put together before the wait (`Saving::prepare`, `Work::prepare`, `PreparedFile`): with 32 branches of 3000 clips it takes 0.8–1 s, longer than a hurried disk is given. Window part: `src/app/ending.rs`; questions about files and copies: `src/app/kept_work.rs`, `src/app/save_flow/stuck.rs`.
 - `src/serve/`: `--serve [project] [--stdin]`, `--connectors`.
 - Window: `src/ui/connections/` (page and question card), `src/app/door_desk.rs`, `src/state/connections.rs`.
+- The state of the window and wishes about it: `mem:window-door`.
 
 ## Invariants
 - Both channels are off by default. A secret is shown once and never logged; `Debug` hides the secret and its print.
