@@ -196,6 +196,19 @@ fn a_damaged_file_is_left_exactly_as_it_is() {
     assert!(!new.seen().troubles.is_empty(), "полка не пуста, а сломана");
 }
 
+/// То, что лежало на полке до запуска, — не перемена: рассказывать о нём некому и незачем.
+#[test]
+fn what_was_there_before_is_not_a_change() {
+    let folder = TempDir::new("shelves-first-look");
+    let before = ShelvesHome::in_folder(folder.path());
+    act(&before, curve("Old", Easing::Hold, IfTaken::Refuse)).unwrap();
+    let home = ShelvesHome::in_folder(folder.path());
+    let version = home.seen().version;
+    home.look_now();
+    assert_eq!(curves(&home).len(), 1);
+    assert_eq!(home.seen().version, version);
+}
+
 /// Своя запись не приходит второй раз как чужая перемена, а чужая приходит.
 #[test]
 fn own_changes_are_not_taken_for_foreign_ones() {

@@ -44,15 +44,22 @@ impl EditorApp {
                 to: name,
                 if_taken: IfTaken::AddNumber,
             };
-            self.ask_shelf(deed, Awaited::RenamedTemplate);
+            self.ask_shelf(self.about_shown(deed), Awaited::RenamedTemplate);
         }
     }
 
     pub(super) fn remove_template(&mut self, key: TemplateKey) {
         if let Some(item) = self.shelved_template(key) {
             let deed = Deed::Remove { shelf: SHELF, item };
-            self.ask_shelf(deed, Awaited::Word(notices::TEMPLATE_REMOVED));
+            let removed = Awaited::Word(notices::TEMPLATE_REMOVED);
+            self.ask_shelf(self.about_shown(deed), removed);
         }
+    }
+
+    /// Просьба о том, что человек видит: файл под этим именем успели сменить — его не трогают.
+    fn about_shown(&self, deed: Deed) -> Order {
+        let expected = Some(self.shelves.version());
+        Order { deed, expected }
     }
 
     /// Имя, под которым шаблон с этой плитки знает хозяин полок.

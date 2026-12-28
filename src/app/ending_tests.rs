@@ -2,9 +2,10 @@
 //! кадров никто не заказывает, как у свёрнутого окна. Смотрят на файлы, которые после процесса остались.
 use super::{ending::ENDS_WITHIN, *};
 use crate::{
+    curve_shelf::{CurveRequest, SavedCurve},
     editor::{EditorCommand, SaveState},
     ending::Stop,
-    model::time::Time,
+    model::{keyframe::Easing, time::Time},
     project_file::{load_document, save_document},
     saving::Autosaving,
     session::{
@@ -46,6 +47,8 @@ const HUNG: &str = "hung";
 const MANUAL: &str = "manual";
 /// Чужая программа правит проект без остановки. Каждую подтверждённую правку она называет вслух.
 const EDITED: &str = "edited";
+/// Человек только что положил вещь на полку, и записать её ещё не успели.
+const SHELVED: &str = "shelved";
 /// Личная папка закрыта, а временная папка системы лежит в памяти.
 const IN_MEMORY: &str = "in-memory";
 
@@ -179,6 +182,10 @@ fn the_window_itself() {
     if mood.contains(EDITED) {
         edit_without_a_pause(app.controller.host());
     }
+    if mood.contains(SHELVED) {
+        // Рук у полок здесь нет, и кадров тоже: просьба остаётся тому, кто прощается.
+        save_a_curve(&mut app);
+    }
     let (calls, called) = channel();
     let ask = move || calls.send(()).unwrap();
     app.end_with_the_system(Stop::on_signals().unwrap(), ask)
@@ -203,9 +210,24 @@ fn the_window_itself() {
         }
     }
     // Как оболочка, когда окна на экране уже нет.
-    let settings = app.settings_home();
+    let (settings, shelves) = (app.settings_home(), app.shelves_home());
     drop(app);
     settings.write_last(&|| false);
+    shelves.finish(&|| false);
+}
+
+fn save_a_curve(app: &mut EditorApp) {
+    let curve = SavedCurve {
+        name: "Last".to_owned(),
+        easing: Easing::Hold,
+    };
+    app.state.curves.ask(CurveRequest::Save(curve));
+    app.follow_curve_requests();
+}
+
+/// Полка плавностей окна, которое живёт в этой папке.
+fn curves_in(folder: &Path) -> PathBuf {
+    folder.join("config/curves.json")
 }
 
 /// Чужая программа внутри окна: просьбы она шлёт одну за другой, пока жив процесс.
@@ -587,6 +609,47 @@ fn a_setting_that_could_not_be_written_is_named_in_the_terminal() {
     assert_eq!(folder.entries(), ["film.fcreator", "workspace.toml"]);
     let left = std::fs::read_to_string(settings_in(folder.path())).unwrap();
     assert_eq!(left, DAMAGED);
+}
+
+/// Вещь, которую человек положил на полку перед самым концом, ложится на диск: и когда окно прощается само, и когда его главный поток завис.
+#[test]
+fn what_was_put_on_a_shelf_just_before_the_end_is_kept() {
+    for mood in [SHELVED, "shelved hung"] {
+        let folder = TempDir::new("window-shelf-end");
+        film_in(&folder);
+        let editor = Editor::start(&folder, mood);
+        assert!(!curves_in(folder.path()).exists());
+        editor.send(Signal::TERM);
+        assert!(editor.ended().success(), "{mood}");
+        let written = std::fs::read_to_string(curves_in(folder.path())).unwrap();
+        assert!(written.contains("\"Last\""), "{mood}: {written}");
+    }
+}
+
+/// Файл полки держит другая программа: окно на экране из-за этого не остаётся, а когда файл отпустили, просьба исполнена.
+#[test]
+fn a_busy_shelf_does_not_hold_the_closing_window() {
+    let folder = TempDir::new("window-shelf-busy");
+    let mut app = app_in(folder.path());
+    app.keep_shelves().unwrap();
+    let file = curves_in(folder.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let turn = FileLock::take(&file).unwrap();
+    save_a_curve(&mut app);
+    app.save.close_losing_all(&app.controller);
+    let began = Instant::now();
+    assert!(app.follow_close_approval(&egui::Context::default()));
+    let shelves = app.shelves_home();
+    drop(app);
+    let window_held = began.elapsed();
+    assert!(window_held < Duration::from_secs(1), "{window_held:?}");
+    let releasing = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(turn);
+    });
+    assert!(shelves.finish(&|| false));
+    releasing.join().unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"Last\""));
 }
 
 /// Файл настроек держит другая программа. Окно из-за этого на экране не остаётся: ждут файла, когда его уже нет, и не дольше срока.
