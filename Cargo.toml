@@ -40,6 +40,8 @@ rfd = "0.15"
 # Библиотека уже приходит вместе с rfd, версии должны совпадать.
 ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 futures-util = { version = "0.3", default-features = false }
+# Служба без окна сохраняет проект, когда её просят закончить. Библиотека уже приходит вместе с ashpd.
+async-signal = "0.2"
 # Файлы, брошенные в окно из файлового менеджера на Wayland: winit о них пока не сообщает.
 # Те же библиотеки уже приходят вместе с winit и буфером обмена egui.
 wayland-client = { version = "0.31", features = ["system"] }
@@ -87,6 +89,10 @@ template-file = { path = "crates/template-file" }
 thiserror.workspace = true
 
 [dev-dependencies]
+# Проверки двери подключаются к ней так же, как чужие программы.
+client = { path = "crates/client" }
+# Служба заканчивает по сигналу системы. Библиотека уже приходит вместе с каналами.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 # Временные папки, готовые документы и правки мимо команд.
 document = { path = "crates/document", features = ["test-support"] }
 # Проверки с настоящей видеокартой и настоящими файлами.

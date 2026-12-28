@@ -97,7 +97,9 @@ pub(crate) fn open(door: &Arc<Shared>, place: &LocalPlace) -> Result<LocalDoor, 
 
 /// Заводит папку и проверяет, что чужим в неё хода нет. Чужих прав не меняет: папку мог выбрать человек.
 fn make_private(folder: &Path) -> Result<(), OpenError> {
-    match fs::DirBuilder::new().mode(PRIVATE_FOLDER).create(folder) {
+    let mut private = fs::DirBuilder::new();
+    private.recursive(true).mode(PRIVATE_FOLDER);
+    match private.create(folder) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error.into()),
         _ => {}
     }

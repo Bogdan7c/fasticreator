@@ -39,6 +39,8 @@ KINDS = {"command", "query", "session", "job"}
 HISTORY = {"none", "one_entry", "gesture", "?"}
 STATES = {"todo", "done"}
 ADAPTERS = {"window", "js", "cli"}
+# Подключённая программа. Называют его только у действий вне документа: команды документа доступны ей все.
+OPTIONAL_ADAPTERS = {"client"}
 BYPASS_CLASSES = {"document", "files", "settings", "jobs", "session", "playback", "rule"}
 ID_SHAPE = re.compile(r"[a-z]+(\.[a-z0-9_]+)+")
 LINE_NUMBER = re.compile(r"\.rs:\d")
@@ -116,7 +118,7 @@ def test_names() -> set[str]:
     """Имена всех функций с `#[test]` в коде программы и крейтов."""
     names = set()
     attributed = re.compile(r"#\[test\]\s*(?:(?:#\[[^\]]*\]|//[^\n]*)\s*)*(?:pub(?:\(\w+\))?\s+)?fn\s+(\w+)")
-    for folder in ("src", "crates"):
+    for folder in ("src", "crates", "tests"):
         for path in (ROOT / folder).rglob("*.rs"):
             names.update(attributed.findall(path.read_text(encoding="utf-8")))
     return names
@@ -166,7 +168,7 @@ def check_shape(report: Report, area: str, row: dict) -> bool:
         if row[field] not in allowed:
             report.add(ident, f"{field}={row[field]!r}, допустимо: {', '.join(sorted(allowed))}")
     adapters = row["adapters"]
-    if set(adapters) != ADAPTERS or not all(isinstance(value, bool) for value in adapters.values()):
+    if set(adapters) - OPTIONAL_ADAPTERS != ADAPTERS or not all(isinstance(value, bool) for value in adapters.values()):
         report.add(ident, "adapters — ровно window, js, cli со значениями true/false")
     bypass = row["bypass"]
     if bypass is not None:

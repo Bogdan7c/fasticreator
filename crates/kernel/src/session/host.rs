@@ -13,7 +13,7 @@ use crate::{
     hub::Hub,
     jobs::{JobOrder, JobRun, Outcome, Report, Settled},
     limits::{HubLimits, SessionLimits},
-    record,
+    reasons, record,
     rights::Rights,
     time::Now,
 };
@@ -29,11 +29,11 @@ use document::{
     },
 };
 use protocol::{
-    ConnectorId, EventNumber, InputVersions, JobId, ProjectId, Refusal, RefusalCode, Revision,
-    SessionId,
+    ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
+    Revision, SessionId,
 };
 use std::{
-    sync::{Arc, OnceLock, atomic::AtomicU64},
+    sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
     time::{Duration, SystemTime},
 };
 
@@ -41,11 +41,32 @@ use std::{
 #[derive(Clone)]
 pub struct Host(Session);
 
+/// Рукоятка, которая сессию не держит.
+#[derive(Clone, Default)]
+pub struct WeakHost(Weak<Shared>);
+
+impl WeakHost {
+    /// `None` — сессию уже закрыли.
+    pub fn upgrade(&self) -> Option<Host> {
+        Some(Host(Session(self.0.upgrade()?)))
+    }
+}
+
 /// Проект, с которым сессия начинает или на который переходит.
 #[derive(Debug)]
 pub struct Opened {
     pub document: Project,
     pub origin: DocumentOrigin,
+}
+
+impl Opened {
+    /// Проект, у которого файла ещё нет.
+    pub const fn new(document: Project) -> Self {
+        Self {
+            document,
+            origin: DocumentOrigin::New,
+        }
+    }
 }
 
 /// Настройки сессии. Умолчаний здесь нет: их хранит владелец настроек.
@@ -153,15 +174,54 @@ impl Host {
     /// Открывает другой проект вместо нынешнего. Жесты сняты, прежние версии и ключи повтора к новому не относятся, каждый
     /// клиент узнаёт об этом разрывом.
     pub fn open(&self, opened: Opened) -> Result<ProjectId, Refusal> {
+        self.open_if(opened, |_| true)
+    }
+
+    /// То же, но только если в нынешнем проекте нечего терять. Смотрят на это под тем же замком: правка, которая успела
+    /// выйти, пока новый проект читали, не пропадёт.
+    pub fn open_over_saved(&self, opened: Opened) -> Result<ProjectId, Refusal> {
+        self.open_if(opened, |inside| {
+            matches!(
+                inside.file_state(),
+                FileState::Saved | FileState::NeverSaved
+            )
+        })
+    }
+
+    fn open_if(
+        &self,
+        opened: Opened,
+        may_replace: impl FnOnce(&Inside) -> bool,
+    ) -> Result<ProjectId, Refusal> {
         let Opened { document, origin } = opened;
         let identity = identity_of(&origin, &self.0.0.ports);
         let project = name_of(identity)?;
-        let opening = Opening::of(document, origin, Some(identity));
         let name = project.clone();
-        self.0
-            .within(|inside, now| inside.replace(opening, name, now));
+        // Не открыли — непригодившийся документ отпустят здесь, а не под замком.
+        let mut opening = Some(Opening::of(document, origin, Some(identity)));
+        let is_open = self.0.within(|inside, now| {
+            let opening = opening.take_if(|_| may_replace(inside));
+            let is_open = opening.is_some();
+            if let Some(opening) = opening {
+                inside.replace(opening, name, now);
+            }
+            is_open
+        });
+        if !is_open {
+            return Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED));
+        }
         self.0.tidy_all();
         Ok(project)
+    }
+
+    /// Лежит ли проект в файле таким, какой он сейчас.
+    pub fn file_state(&self) -> FileState {
+        self.0.within(|inside, _| inside.file_state())
+    }
+
+    /// Рукоятка, которая сессию не держит: порту программы, который сам живёт внутри неё.
+    pub fn weak(&self) -> WeakHost {
+        WeakHost(Arc::downgrade(&self.0.0))
     }
 
     /// Начинает запись в файл: пишут подтверждённое, без чьих-либо жестов. `None` — запись уже идёт. `cause` — кто попросил:
@@ -255,6 +315,13 @@ impl Host {
     pub fn load_rights(&self, connector: &ConnectorId, rights: Rights) -> Result<(), Refusal> {
         self.0
             .within(|inside, now| inside.hub.load_rights(connector, rights, now))
+    }
+
+    /// Права коннектора с этого мига. То, что держалось на отобранном, обрывается сразу.
+    pub fn set_rights(&self, connector: &ConnectorId, rights: Rights) {
+        self.0.within(|inside, now| {
+            inside.hub.set_rights_by_program(connector, rights, now);
+        });
     }
 
     /// Владелец поменял настройки. Уже выданное не отбирается.

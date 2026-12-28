@@ -6,7 +6,13 @@ use crate::{
     model::{ids::MediaId, project::Project, window_view::WindowView},
     project_file::{LoadError, WriteError},
 };
-use std::{path::PathBuf, time::SystemTime};
+use std::{
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
+
+/// Как часто программа сохраняет сама, пока есть что сохранять. Включает это человек.
+pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 // Отложенное действие: New, Open или закрытие окна ждут ответа про несохранённые правки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

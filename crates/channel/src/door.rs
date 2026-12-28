@@ -111,7 +111,7 @@ impl Door {
         self.0.book.end_all();
     }
 
-    /// Ждёт, пока начатое доделают. `false` — не дождался.
+    /// Ждёт, пока вошедшие доделают начатое. `false` — не дождался.
     pub fn wait_until_empty(&self, at_most: Duration) -> bool {
         self.0.book.wait_until_empty(at_most)
     }

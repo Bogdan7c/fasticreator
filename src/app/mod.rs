@@ -132,6 +132,9 @@ mod aim_effect;
 mod color_hand;
 mod color_probe;
 mod cutout_work;
+mod door_desk;
+#[cfg(test)]
+mod door_tests;
 mod draw_keys;
 /// Маска: клавиши и открытие из инспектора.
 mod mask_actions;
@@ -186,9 +189,14 @@ use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
 
-use crate::session::Keeper;
-use kernel::Refused;
+use crate::session::{
+    Keeper,
+    door::{DoorDesk, OwnerIs},
+    project::{Errands, ProjectActions, ProjectHome},
+};
+use kernel::{Opened, Refused};
 use protocol::Refusal;
+use std::sync::Arc;
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -267,6 +275,9 @@ pub struct EditorApp {
     controller: WindowController,
     /// Сроки ядра и новости других клиентов. В проверках его нет: там время и кадры ведёт сама проверка.
     keeper: Option<Keeper>,
+    /// Дверь для чужих программ и их просьбы, которые может исполнить только окно.
+    door: DoorDesk,
+    errands: Arc<Errands>,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -395,6 +406,14 @@ impl EditorApp {
         let host = app.controller.host().clone();
         let ear = app.controller.another_ear();
         let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
+        app.door.wake_by({
+            let wake = wake.clone();
+            move || wake()
+        });
+        app.errands.wake_by({
+            let wake = wake.clone();
+            move || wake()
+        });
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
@@ -459,6 +478,7 @@ impl EditorApp {
     ) -> anyhow::Result<Self> {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
+        let connectors_folder = store.folder();
         // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
         let workspace = Workspace::load(store, &config.layout);
         let history = workspace.settings().history.limits();
@@ -470,13 +490,23 @@ impl EditorApp {
             Box::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
         );
-        let save = save.with_autosave(workspace.settings().autosave);
+        let home = ProjectHome::default();
+        let save = save
+            .with_autosave(workspace.settings().autosave)
+            .at_home(home.clone());
         // Документ монтажа вместе с ревизией живёт у контроллера.
         let clients = workspace.settings().clients;
-        let host = crate::session::open(document, &clients, history)?;
+        let errands = Arc::<Errands>::default();
+        let actions = Arc::new(ProjectActions::new(home, errands.clone()));
+        let host = crate::session::start(Opened::new(document), &clients, history, actions)?;
+        // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
+        let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
+        let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
         let controller = WindowController::new(host)?;
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
+            door,
+            errands,
             keeper: None,
             close: close::CloseState::Open,
             #[cfg(test)]
@@ -715,7 +745,8 @@ impl EditorApp {
     #[cfg(test)]
     pub fn attach_save_flow(&mut self, flow: SaveFlow) {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста.
-        self.save = flow;
+        let home = self.save.home();
+        self.save = flow.at_home(home);
     }
 
     /// Привязывает системные диалоги к окну: они остаются поверх редактора.
@@ -809,6 +840,7 @@ impl EditorApp {
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
+        self.follow_door();
         self.pump_media(ui);
         // Файлы, брошенные в окно снаружи, попадают в очередь импорта до отрисовки библиотеки.
         self.follow_dropped_files(ui);

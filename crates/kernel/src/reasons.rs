@@ -14,7 +14,6 @@ operations::reasons! {
     GREETING_FIRST = "connection.greeting_first", "Подключение начинают с knock, если этому каналу он нужен, и hello.";
     GREETING_LATE = "connection.greeting_late", "Подключение не представилось вовремя.";
     DOOR_CROWDED = "connection.crowded", "Подключений сейчас столько, сколько дверь выдерживает.";
-    DOOR_CLOSED = "connection.door_closed", "Владелец закрыл эту дверь или отобрал у коннектора доступ.";
 
     // Сообщения.
     MESSAGE_TOO_LARGE = "message.too_large", "Сообщение больше предела. Его не разбирали, а связь закончена.";

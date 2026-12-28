@@ -420,6 +420,11 @@ impl WindowController {
         }
     }
 
+    /// Какой взгляд лежит в файле проекта.
+    pub(super) const fn kept_view(&self) -> WindowView {
+        self.kept_view
+    }
+
     /// Смотрят не так, как записано в файле проекта.
     pub(super) fn has_unkept_view(&self) -> bool {
         self.view.kept() != self.kept_view

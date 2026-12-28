@@ -76,6 +76,36 @@ fn another_project_is_another_world() {
     ann.send("new", vec![fade(&clips[0], 60.0)]).unwrap();
 }
 
+/// «Открыть, если терять нечего» верит не тому, что видели раньше, а тому, что есть под замком: правка, успевшая выйти, цела.
+#[test]
+fn a_project_with_unsaved_work_is_not_replaced_by_the_careful_way() {
+    let (desk, ann, clips) = one();
+    desk.host.open_over_saved(opened(film())).unwrap();
+    ann.send("fade", vec![fade(&clips[0], 40.0)]).unwrap();
+    assert_eq!(desk.host.file_state(), FileState::Unsaved);
+    let (before, project) = (desk.document(), ann.situation().project);
+    let refused = desk.host.open_over_saved(opened(film())).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
+    assert_eq!(desk.document(), before);
+    assert_eq!(ann.situation().project, project);
+    // Записали — терять стало нечего.
+    let begin = desk.host.begin_save(SaveTarget::OwnFile, Cause::kernel());
+    assert!(desk.host.complete_save(begin.unwrap().ticket, WRITTEN));
+    desk.host.open_over_saved(opened(film())).unwrap();
+    assert_ne!(ann.situation().project, project);
+}
+
+/// Порт программы живёт внутри сессии и держит её слабой рукояткой: закрытая сессия отпускается целиком.
+#[test]
+fn a_weak_handle_does_not_keep_the_session() {
+    let desk = Desk::new();
+    let weak = desk.host.weak();
+    assert_eq!(weak.upgrade().unwrap().revision(), desk.revision());
+    drop(desk);
+    assert!(weak.upgrade().is_none());
+    assert!(WeakHost::default().upgrade().is_none());
+}
+
 /// Правку готовили для одного проекта, а выпускать пришлось бы уже в другой. Она в него не попадает, даже если версию никто
 /// не называл.
 #[test]

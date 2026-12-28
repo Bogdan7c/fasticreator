@@ -1,0 +1,294 @@
+//! Чужая программа и живое окно: каналы включаются настройками, проект меняется по просьбе снаружи тем же путём, что и по
+//! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
+use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
+use crate::{
+    app::save_flow::SaveFlow,
+    config::AppConfig,
+    project_file::AtomicProjectWriter,
+    saving::{PendingIntent, UnsavedChoice},
+    session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
+    test_support::TempDir,
+    workspace::WorkspaceAction,
+};
+use client::{
+    Client, Entrance, Error, Local, Settings,
+    protocol::{Place, Receipt, VariantId},
+};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+struct Bench {
+    folder: TempDir,
+    window: Window,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let mut bench = Self {
+            folder: TempDir::new("door-window"),
+            window: Window::new(),
+        };
+        let settings = DoorSettings {
+            local: true,
+            folder: Some(bench.folder.file("run")),
+            ..DoorSettings::default()
+        };
+        // Иначе проверку решало бы, успело ли сработать автосохранение.
+        let app = bench.window.app();
+        if app.save.autosave_enabled() {
+            app.save.toggle_autosave(0.0);
+        }
+        bench.set(settings);
+        bench
+    }
+
+    /// Правка настроек, какой её пришлёт панель.
+    fn set(&mut self, settings: DoorSettings) {
+        let context = self.window.harness.ctx.clone();
+        let layout = AppConfig::default().layout;
+        let change = WorkspaceAction::SetDoor(Box::new(settings));
+        let workspace = &mut self.window.app().workspace;
+        workspace.apply(change, &context, &layout);
+        self.window.settle();
+    }
+
+    /// Чужая программа, которой можно править и трогать файлы одной папки.
+    fn helper(&mut self) -> Client {
+        let app = self.window.app();
+        let name = "Helper".to_owned();
+        let profile = Profile::LocalProgram;
+        let added = app.ask_door(DoorAction::Add { name, profile });
+        let Ok(DoorAnswer::Secret { connector, secret }) = added else {
+            panic!("коннектор не заведён: {added:?}");
+        };
+        let access = Access {
+            folders: vec![self.folder.path().display().to_string()],
+            ..Access::usual(Level::Edit)
+        };
+        let app = self.window.app();
+        app.ask_door(DoorAction::SetGrants {
+            connector: connector.clone(),
+            grants: access.grants(),
+        })
+        .unwrap();
+        let GateView::Open(path) = app.door_view().local else {
+            panic!("дверь закрыта: {:?}", app.door_view().local);
+        };
+        let entrance = Entrance::knock(connector.as_str(), secret.reveal()).unwrap();
+        let settings = Settings {
+            answer_within: PATIENCE,
+            reconnect_for: PATIENCE,
+            // «Занято» хотят увидеть сразу, а не после повторов.
+            retry_for: Duration::ZERO,
+            ..Settings::named("Helper").unwrap()
+        };
+        Client::connect(Local::at(path), entrance, settings).unwrap()
+    }
+
+    /// Просьба снаружи, пока окно живёт своей жизнью и рисует кадр за кадром.
+    fn act(&mut self, client: &Client, action: &str, input: Value) -> Result<Value, Error> {
+        let window = &mut self.window;
+        std::thread::scope(|scope| {
+            let asking = scope.spawn(|| client.act(action, input));
+            let until = Instant::now() + PATIENCE;
+            while !asking.is_finished() {
+                assert!(Instant::now() < until, "просьба так и не исполнилась");
+                window.harness.step();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            asking.join().unwrap()
+        })
+    }
+
+    fn saves_as(&mut self, client: &Client, name: &str) -> PathBuf {
+        let path = self.folder.file(name);
+        self.act(client, "project.save_as", json!({ "path": path }))
+            .unwrap();
+        self.window.settle();
+        path
+    }
+
+    fn markers(&mut self) -> usize {
+        self.window.app().document().markers().len()
+    }
+}
+
+fn mark(client: &Client, at: &str) -> Result<Receipt, Error> {
+    let revision = client.situation()?.revision;
+    let edit = client.edit(Place::root(VariantId(1)), revision);
+    edit.command("marker.add", json!({ "at": at })).send()
+}
+
+/// Дверь открывает и закрывает правка настроек, без перезапуска, а панель видит, кто вошёл и что сделал.
+#[test]
+fn the_settings_open_and_close_the_door_of_a_live_window() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let before = bench.markers();
+    mark(&helper, "1.5s").unwrap();
+    bench.window.settle();
+    assert_eq!(bench.markers(), before + 1, "чужая правка на экране");
+    let view = bench.window.app().door_view();
+    assert_eq!(view.connectors[0].clients.len(), 1);
+    let until = Instant::now() + PATIENCE;
+    let deed = loop {
+        let mut connectors = bench.window.app().door_view().connectors;
+        if let Some(deed) = connectors.remove(0).last_deed {
+            break deed.what;
+        }
+        assert!(Instant::now() < until, "правка не видна панели");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert!(matches!(deed, What::Edited { .. }), "{deed:?}");
+    bench.set(DoorSettings::default());
+    assert_eq!(bench.window.app().door_view().local, GateView::Off);
+}
+
+/// Сохранила чужая программа — и окно знает новый файл: шапка, автосохранение и Ctrl+S идут туда же.
+#[test]
+fn a_file_chosen_by_a_program_is_the_file_of_the_window() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let path = bench.saves_as(&helper, "From outside.fcreator");
+    let app = bench.window.app();
+    assert_eq!(app.save.location(), Some(&*path));
+    assert_eq!(app.state.project_name, "From outside");
+    let before = std::fs::read(&path).unwrap();
+    mark(&helper, "2s").unwrap();
+    bench.window.settle();
+    bench.window.press(egui::Modifiers::CTRL, egui::Key::S);
+    let until = Instant::now() + PATIENCE;
+    while std::fs::read(&path).unwrap() == before {
+        assert!(Instant::now() < until, "Ctrl+S не записал в этот файл");
+        bench.window.harness.step();
+    }
+}
+
+/// Другой проект окно открывает по просьбе снаружи само: документ, имя и файл меняются вместе.
+#[test]
+fn a_program_opens_another_project_in_the_window() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = bench.saves_as(&helper, "Film.fcreator");
+    let marks = bench.markers();
+    // Работа, которой нет в файле, сама не пропадёт.
+    mark(&helper, "1s").unwrap();
+    let refused = bench.act(&helper, "project.new", json!({})).unwrap_err();
+    assert_eq!(refused.reason(), Some("project.unsaved"));
+    let discard = json!({ "unsaved": "discard" });
+    bench.act(&helper, "project.new", discard).unwrap();
+    assert_eq!(bench.markers(), 0);
+    assert_eq!(bench.window.app().document().media_sources(), []);
+    assert_eq!(bench.window.app().save.location(), None);
+    let open = json!({ "path": film });
+    bench.act(&helper, "project.open", open.clone()).unwrap();
+    assert_eq!(bench.markers(), marks);
+    let app = bench.window.app();
+    assert_eq!(app.save.location(), Some(&*film));
+    assert_eq!(app.state.project_name, "Film");
+
+    // Человек выбирает настройки проекта: чужая просьба его не обрывает.
+    app.open_project_settings();
+    let refused = bench.act(&helper, "project.open", open).unwrap_err();
+    assert_eq!(refused.reason(), Some("window.busy"));
+}
+
+/// Человек закрывает сохранённый проект, а чужая программа успевает поправить его. Правка не пропадает молча: об этом
+/// спрашивают.
+#[test]
+fn closing_the_window_never_loses_a_late_edit_from_outside() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    bench.saves_as(&helper, "Film.fcreator");
+    let app = bench.window.app();
+    app.request_close();
+    assert_eq!(app.close, CloseState::Open);
+    mark(&helper, "1s").unwrap();
+    bench.window.harness.step();
+    let app = bench.window.app();
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    assert_eq!(app.close, CloseState::Open);
+    // Передумал закрывать — дверь снова открыта, и программа вернулась на своё место сама.
+    answer(app, UnsavedChoice::Cancel);
+    bench.window.settle();
+    mark(&helper, "2s").unwrap();
+    // Согласился потерять — окно закрывается, и править больше некому.
+    let app = bench.window.app();
+    app.request_close();
+    answer(app, UnsavedChoice::Discard);
+    bench.window.harness.step();
+    assert_eq!(bench.window.app().close, CloseState::Complete);
+    assert_eq!(bench.window.app().door_view().local, GateView::Off);
+}
+
+fn answer(app: &mut EditorApp, choice: UnsavedChoice) {
+    let name = app.state.project_name.clone();
+    let (controller, events) = (&mut app.controller, &mut app.save_events);
+    app.save.answer_unsaved(choice, &name, controller, events);
+}
+
+/// Диалог, в котором человек долго выбирает файл. За это время чужая программа правит открытый проект.
+struct SlowPicker {
+    chosen: PathBuf,
+    meanwhile: Arc<Mutex<Option<Client>>>,
+}
+
+impl FilePicker for SlowPicker {
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        if let Some(helper) = self.meanwhile.lock().unwrap().take() {
+            mark(&helper, "3s").unwrap();
+        }
+        Some(self.chosen.clone())
+    }
+    fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_font_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_subtitles_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[test]
+fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = bench.saves_as(&helper, "Film.fcreator");
+    let picker = SlowPicker {
+        chosen: film,
+        meanwhile: Arc::new(Mutex::new(Some(helper))),
+    };
+    let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
+    let app = bench.window.app();
+    app.attach_save_flow(flow);
+    let before = app.document().markers().len();
+    app.save
+        .request_open(&mut app.controller, &mut app.save_events);
+    bench.window.settle();
+    assert_eq!(bench.markers(), before + 1, "правка на месте");
+    let app = bench.window.app();
+    assert_eq!(app.save.question(), Some(PendingIntent::OpenProject));
+    // Человек согласился её потерять: второй раз не спрашивают.
+    answer(app, UnsavedChoice::Discard);
+    bench.window.settle();
+    assert_eq!(bench.window.app().save.question(), None);
+    assert_eq!(bench.markers(), before);
+}

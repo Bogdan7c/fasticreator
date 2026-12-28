@@ -202,13 +202,18 @@ impl Book {
         });
     }
 
-    /// Ждёт, пока разговоры закончатся. `false` — не дождался.
+    /// Ждёт, пока вошедшие закончат начатое. `false` — не дождался. Кто не представился, ничего начать не мог, и ждать его
+    /// незачем: он может молчать сколько угодно.
     pub fn wait_until_empty(&self, at_most: Duration) -> bool {
-        let (entries, _) = self
+        let is_busy = |entries: &mut Entries| {
+            let mut entries = entries.list.values();
+            entries.any(|entry| entry.client.is_some())
+        };
+        let waited = self
             .changed
-            .wait_timeout_while(self.entries(), at_most, |entries| !entries.list.is_empty())
-            .unwrap_or_else(PoisonError::into_inner);
-        entries.list.is_empty()
+            .wait_timeout_while(self.entries(), at_most, is_busy);
+        let (mut entries, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        !is_busy(&mut entries)
     }
 }
 

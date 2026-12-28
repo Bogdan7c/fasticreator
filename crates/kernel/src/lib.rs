@@ -52,6 +52,6 @@ pub use rights::{
 pub use session::{
     Acted, Actions, AllowedFile, Asked, Frame, Host, Joined, Learned, LockCost, NothingHere, Once,
     OnceKey, Opened, Package, Ports, ProjectTurn, Refused, Resources, Session, Settings, Supply,
-    View, is_under_lock, own_actions,
+    View, WeakHost, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

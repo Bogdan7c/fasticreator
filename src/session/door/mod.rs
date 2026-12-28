@@ -1,0 +1,290 @@
+//! Дверь глазами программы: настройки, коннекторы с их правами и секретами, открытые каналы и всё, что о них показывает окно.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `settings` | Раздел `[door]` файла настроек: выключатели, адрес, пределы |
+//! | `connectors`, `private_file` | Список коннекторов в файле, открытом только владельцу |
+//! | `admission` | Список, пропуска двери и права ядра меняются вместе |
+//! | `access`, `profiles` | Права ступенями, как их выбирает человек, и заготовки под разные программы |
+//! | `watch` | Последние дела подключённых и вопросы владельцу, когда окна нет |
+//! | `gates` | Открытые каналы и причина, почему какой-то не открылся |
+//! | `view` | Готовое состояние для окна |
+//!
+//! Сами каналы — крейт [`channel`], права проверяет ядро. Здесь решают только, что из этого включено.
+mod access;
+mod admission;
+mod connectors;
+mod gates;
+mod private_file;
+mod profiles;
+mod settings;
+#[cfg(test)]
+mod tests;
+mod view;
+mod watch;
+
+pub use access::{Access, Level};
+pub use connectors::{Connector, ConnectorsError};
+pub use profiles::Profile;
+pub use settings::DoorSettings;
+pub use view::{ConnectorView, DoorView, GateView};
+pub use watch::{Deed, OwnerIs};
+#[cfg_attr(
+    not(test),
+    expect(
+        unused_imports,
+        reason = "ждёт панели настроек: её нарисуют следующим шагом"
+    )
+)]
+pub use {profiles::Proven, settings::WebAddress, view::ClientView, watch::What};
+
+use super::settings::ClientSettings;
+use admission::Admission;
+use channel::Door;
+use gates::Gates;
+use kernel::{Answer, DiskFiles, Host, Rights, Session};
+use protocol::{ClientId, ConnectorId, Grant, QuestionId, Refusal, Secret};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use watch::Watch;
+
+/// Просьба владельца. Настройки каналов меняют не здесь, а в файле настроек: [`DoorDesk::follow`].
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "ждёт панели настроек: её нарисуют следующим шагом"
+    )
+)]
+pub enum DoorAction {
+    /// Завести коннектор с правами его профиля. В ответе — секрет, который больше никто не покажет.
+    Add {
+        name: String,
+        profile: Profile,
+    },
+    Rename {
+        connector: ConnectorId,
+        name: String,
+    },
+    /// Права целиком, какими их составили: ступенью ([`Access::grants`]) или по-своему.
+    SetGrants {
+        connector: ConnectorId,
+        grants: Vec<Grant>,
+    },
+    /// Страницы браузера, которым можно стучаться от его имени.
+    SetPages {
+        connector: ConnectorId,
+        pages: Vec<String>,
+    },
+    /// Отключить: связь рвётся сразу, и вернуться он не сможет, пока его не включат.
+    Disconnect(ConnectorId),
+    /// Снова пускать, с прежними правами и секретом.
+    LetIn(ConnectorId),
+    /// Новый секрет вместо прежнего. Подключённые по прежнему отключаются.
+    ReplaceSecret(ConnectorId),
+    Remove(ConnectorId),
+    /// Отключить один клиент. Коннектор остаётся, и другой клиент по нему войдёт.
+    Expel(ClientId),
+    Answer {
+        question: QuestionId,
+        answer: Answer,
+    },
+    ForgetTurnedAway,
+}
+
+/// Чем просьба кончилась.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DoorAnswer {
+    Done,
+    /// Секрет показывают один раз.
+    Secret {
+        connector: ConnectorId,
+        secret: Secret,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum DoorError {
+    #[error(transparent)]
+    Connectors(#[from] ConnectorsError),
+    /// Ядро отказало: вопрос уже закрыт, клиент ушёл.
+    #[error("the editor core refused: {:?}", .0.reason)]
+    Core(Box<Refusal>),
+    /// Дверь сейчас закрыта: ни клиентов, ни вопросов нет.
+    #[error("the door is closed")]
+    Closed,
+}
+
+impl From<Refusal> for DoorError {
+    fn from(refusal: Refusal) -> Self {
+        Self::Core(Box::new(refusal))
+    }
+}
+
+/// Сколько ждать начатого, когда программа закрывается. Не настройка: дольше человек ждать окна не станет, а ядро начатую
+/// правку доделает и без связи.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+pub struct DoorDesk {
+    host: Host,
+    session: Session,
+    door: Door,
+    settings: DoorSettings,
+    clients: ClientSettings,
+    admission: Arc<Admission>,
+    gates: Gates,
+    owner_is: OwnerIs,
+    /// Есть, только пока открыт хоть один канал.
+    watch: Option<Watch>,
+}
+
+impl DoorDesk {
+    /// Дверь, в которую никто не войдёт, пока не позовут [`follow`](Self::follow). `folder` — где лежит список коннекторов;
+    /// `None` — хранить негде.
+    pub fn closed(host: &Host, folder: Option<&Path>, owner_is: OwnerIs) -> Self {
+        let (settings, clients) = (DoorSettings::default(), ClientSettings::default());
+        let session = host.session();
+        let door = Door::new(session.clone(), settings.limits(&clients), Vec::new());
+        Self {
+            host: host.clone(),
+            session,
+            admission: Arc::new(Admission::new(host.clone(), door.clone(), folder)),
+            door,
+            settings,
+            clients,
+            gates: Gates::default(),
+            owner_is,
+            watch: None,
+        }
+    }
+
+    /// Кого будить, когда в двери что-то переменится.
+    pub fn wake_by(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.owner_is = OwnerIs::AtTheWindow(Arc::new(wake));
+    }
+
+    /// Приводит каналы к настройкам: открывает включённые, закрывает выключенные, меняет пределы.
+    pub fn follow(&mut self, settings: &DoorSettings, clients: &ClientSettings) {
+        if self.settings == *settings && self.clients == *clients {
+            return;
+        }
+        self.door.set_limits(settings.limits(clients));
+        self.settings = settings.clone();
+        self.clients = *clients;
+        // Сторож нужен раньше гостей: иначе первый вошёл бы незамеченным.
+        if (settings.local || settings.web) && self.watch.is_none() {
+            match Watch::start(&self.session, &self.admission, self.owner_is.clone()) {
+                Ok(watch) => self.watch = Some(watch),
+                Err(error) => eprintln!("Сторож двери не запустился: {error:#}"),
+            }
+        }
+        self.gates.follow(&self.door, settings);
+        if !self.gates.has_open() {
+            self.stop_watching();
+        }
+    }
+
+    /// Служба говорит с тем, кто её запустил, через stdin и stdout: им нужен сторож, а каналы могут быть закрыты.
+    pub fn door_for_streams(&mut self) -> anyhow::Result<Door> {
+        if self.watch.is_none() {
+            self.watch = Some(Watch::start(
+                &self.session,
+                &self.admission,
+                self.owner_is.clone(),
+            )?);
+        }
+        Ok(self.door.clone())
+    }
+
+    /// Права того, за кого ручается сама программа: секрета у него нет, и в список он не попадает.
+    pub fn vouch(&self, connector: &ConnectorId, grants: Vec<Grant>) {
+        self.host
+            .set_rights(connector, Rights::read(&DiskFiles, grants));
+    }
+
+    pub fn carry_out(&self, action: DoorAction) -> Result<DoorAnswer, DoorError> {
+        let list = &self.admission;
+        match action {
+            DoorAction::Add { name, profile } => {
+                let grants = Access::usual(profile.usual_level()).grants();
+                let added = list.change(|known| known.add(&name, profile, grants));
+                let (connector, secret) = added?;
+                return Ok(DoorAnswer::Secret { connector, secret });
+            }
+            DoorAction::ReplaceSecret(connector) => {
+                let secret = list.change(|known| known.replace_secret(&connector))?;
+                return Ok(DoorAnswer::Secret { connector, secret });
+            }
+            DoorAction::Rename { connector, name } => {
+                list.change(|known| known.rename(&connector, &name))?;
+            }
+            DoorAction::SetGrants { connector, grants } => {
+                list.change(|known| known.edit(&connector, |one| one.grants = grants))?;
+            }
+            DoorAction::SetPages { connector, pages } => {
+                list.change(|known| known.set_pages(&connector, &pages))?;
+            }
+            DoorAction::Disconnect(connector) => {
+                list.change(|known| known.edit(&connector, |one| one.is_on = false))?;
+            }
+            DoorAction::LetIn(connector) => {
+                list.change(|known| known.edit(&connector, |one| one.is_on = true))?;
+            }
+            DoorAction::Remove(connector) => list.change(|known| known.remove(&connector))?,
+            DoorAction::Expel(client) => {
+                let owner = self.watch.as_ref().ok_or(DoorError::Closed)?.owner;
+                self.session.expel(owner, client)?;
+            }
+            DoorAction::Answer { question, answer } => {
+                let owner = self.watch.as_ref().ok_or(DoorError::Closed)?.owner;
+                self.session.answer(owner, question, answer)?;
+            }
+            DoorAction::ForgetTurnedAway => self.door.forget_turned_away(),
+        }
+        Ok(DoorAnswer::Done)
+    }
+
+    fn stop_watching(&mut self) {
+        self.remember_seen();
+        self.watch = None;
+    }
+
+    /// Дописывает, когда кого видели.
+    fn remember_seen(&self) {
+        let seen = self.watch.as_ref().map(Watch::seen).unwrap_or_default();
+        if seen.is_empty() {
+            return;
+        }
+        let kept = self.admission.change(|known| {
+            known.remember_seen(|connector| seen.get(connector).copied().map(seconds_since_1970))
+        });
+        if let Err(error) = kept {
+            eprintln!("Когда подключались чужие программы, не записано: {error}");
+        }
+    }
+
+    /// Закрывает каналы, рвёт все связи и ждёт, пока начатое доделают. Следующий [`follow`](Self::follow) откроет её снова.
+    pub fn close(&mut self) {
+        self.settings = DoorSettings::default();
+        self.gates = Gates::default();
+        self.door.end_all();
+        if !self.door.wait_until_empty(LAST_WORDS) {
+            eprintln!("Чужая программа не закончила вовремя: её просьбу доделает ядро");
+        }
+        self.stop_watching();
+    }
+}
+
+impl Drop for DoorDesk {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn seconds_since_1970(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}

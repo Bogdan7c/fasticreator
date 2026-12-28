@@ -24,6 +24,19 @@ pub struct Keeper {
 impl Keeper {
     /// `ear` слышит новости окна, `wake` просит его перерисоваться.
     pub fn start(host: Host, ear: Ear, wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+        let mut keeper = Self::of_dues(host)?;
+        let stop = Arc::clone(&keeper.stop);
+        keeper.listen("session-news", ear, move |ear| {
+            // Последний звонок — не новость: им останавливают сам поток.
+            if ear.wait_for_news(NOTHING_DUE) && !stop.load(Ordering::Acquire) {
+                wake();
+            }
+        })?;
+        Ok(keeper)
+    }
+
+    /// Следит за одними сроками: окна нет, и будить некого.
+    pub fn of_dues(host: Host) -> std::io::Result<Self> {
         let mut keeper = Self {
             stop: Arc::default(),
             wakers: Vec::new(),
@@ -33,13 +46,6 @@ impl Keeper {
         keeper.listen("session-keeper", dues, move |ear| {
             // Звонок мог прозвенеть, пока считали сроки: ухо выдано раньше и помнит его.
             ear.wait_for_news(host.tick().unwrap_or(NOTHING_DUE));
-        })?;
-        let stop = Arc::clone(&keeper.stop);
-        keeper.listen("session-news", ear, move |ear| {
-            // Последний звонок — не новость: им останавливают сам поток.
-            if ear.wait_for_news(NOTHING_DUE) && !stop.load(Ordering::Acquire) {
-                wake();
-            }
         })?;
         Ok(keeper)
     }

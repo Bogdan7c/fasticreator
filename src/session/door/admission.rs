@@ -1,0 +1,99 @@
+//! Кого пускать и что ему можно: список коннекторов, пропуска двери и права в ядре, всегда вместе.
+//!
+//! Файл списка один на все запущенные редакторы. Поменял его другой — здесь это действует так же, как своя правка: отключённый
+//! там перестаёт входить и сюда.
+use super::connectors::{Connector, Connectors, ConnectorsError};
+use channel::Door;
+use kernel::{DiskFiles, Host, Rights};
+use protocol::{ConnectorId, Grant};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+pub(super) struct Admission {
+    host: Host,
+    door: Door,
+    list: Mutex<Listed>,
+}
+
+struct Listed {
+    connectors: Connectors,
+    /// Права, которые ядро уже знает.
+    told: BTreeMap<ConnectorId, Vec<Grant>>,
+}
+
+impl Admission {
+    /// `folder` — где лежит список; `None` — хранить негде.
+    pub fn new(host: Host, door: Door, folder: Option<&Path>) -> Self {
+        let mut listed = Listed {
+            connectors: Connectors::load(folder),
+            told: BTreeMap::new(),
+        };
+        listed.apply(&host, &door);
+        Self {
+            host,
+            door,
+            list: Mutex::new(listed),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Listed> {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Меняет список. Новое действует сразу: чьё право отобрано, у того обрывается и начатое.
+    pub fn change<T>(
+        &self,
+        how: impl FnOnce(&mut Connectors) -> Result<T, ConnectorsError>,
+    ) -> Result<T, ConnectorsError> {
+        let mut listed = self.lock();
+        // Чужую правку файла свежая своя не затирает.
+        listed.connectors.refresh();
+        let done = how(&mut listed.connectors);
+        listed.apply(&self.host, &self.door);
+        done
+    }
+
+    /// Не поменял ли список другой редактор. Отвечает, показывать ли его заново.
+    pub fn refresh(&self) -> bool {
+        let mut listed = self.lock();
+        let is_changed = listed.connectors.refresh();
+        if is_changed {
+            listed.apply(&self.host, &self.door);
+        }
+        is_changed
+    }
+
+    pub fn list(&self) -> Vec<Connector> {
+        self.lock().connectors.list().to_vec()
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        let listed = self.lock();
+        listed.connectors.problem().map(ToString::to_string)
+    }
+}
+
+impl Listed {
+    /// Приводит ядро и дверь к списку. С теми, кого по нему не пустили бы, связь рвётся здесь же.
+    fn apply(&mut self, host: &Host, door: &Door) {
+        let is_on = self.connectors.list().iter().filter(|one| one.is_on);
+        let wanted: BTreeMap<_, _> = is_on
+            .map(|one| (one.id.clone(), one.grants.clone()))
+            .collect();
+        // У выключенных и убранных прав нет и в ядре: то, что держалось на прежних, кончается.
+        for gone in self.told.keys().filter(|id| !wanted.contains_key(id)) {
+            host.set_rights(gone, Rights::default());
+        }
+        for (id, grants) in &wanted {
+            if self.told.get(id) != Some(grants) {
+                host.set_rights(id, Rights::read(&DiskFiles, grants.clone()));
+            }
+        }
+        self.told = wanted;
+        let passes = self.connectors.list().iter();
+        door.set_passes(passes.filter_map(Connector::pass).collect());
+    }
+}

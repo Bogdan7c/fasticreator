@@ -1306,8 +1306,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ashpd",
+ "async-signal",
  "bytemuck",
  "channel",
+ "client",
  "color 0.1.0",
  "document",
  "effect-catalog",
@@ -1336,6 +1338,7 @@ dependencies = [
  "protocol",
  "recorder",
  "rfd",
+ "rustix 1.1.4",
  "scripting",
  "serde",
  "serde_json",

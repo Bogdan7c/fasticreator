@@ -52,6 +52,8 @@ mod scene;
 mod media;
 /// Просьбы и события файла проекта.
 mod saving;
+/// Редактор без окна: дверь для чужих программ и их список.
+mod serve;
 /// «Сбалансировать звук»: расчёт в своём потоке.
 mod sound_balance;
 /// Речь монтажа: слова на своих местах и паузы между ними.
@@ -114,6 +116,14 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         && flag == scene::HELPER_FLAG
     {
         return Ok(scene::run_helper(rest, usual_of_scenes()));
+    }
+    if let Some((flag, rest)) = args.split_first() {
+        if flag == serve::FLAG {
+            return serve::run(rest);
+        }
+        if flag == serve::CONNECTORS_FLAG {
+            return serve::manage_connectors(rest);
+        }
     }
     // И так же считают впрок то, чему нужен свежий процесс.
     if args

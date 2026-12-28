@@ -13,6 +13,8 @@
 
 /// Счёт номеров, который дописывают молча.
 mod numbers;
+/// Место файла, общее с чужими программами.
+mod others;
 
 use numbers::Purpose;
 
@@ -23,7 +25,7 @@ use std::time::Duration;
 
 // Импортируем владельца документа и состояние сохранности.
 use super::window_controller::WindowController;
-use crate::editor::{AutosaveBegin, SaveState, SaveTarget};
+use crate::editor::{AutosaveBegin, SaveState};
 // Импортируем идентификатор источника: библиотека покажет недоступные файлы.
 use crate::model::ids::MediaId;
 // Импортируем документ проекта: новый проект и прочитанный файл приходят целиком.
@@ -31,9 +33,10 @@ use crate::model::project::Project;
 // Импортируем настройки проекта для нового документа.
 use crate::model::settings::ProjectSettings;
 // Импортируем чтение файла и причину отказа чтения.
-use crate::project_file::{ProjectWriter, load_document};
+use crate::project_file::ProjectWriter;
 // События этого потока и просьбы, которые он откладывает: их объясняет интерфейс.
-use crate::saving::{PendingIntent, SaveEvent, SaveReason, UnsavedChoice};
+use crate::saving::{AUTOSAVE_INTERVAL, PendingIntent, SaveEvent, SaveReason, UnsavedChoice};
+use crate::session::project::{ProjectFile, ProjectHome};
 
 // Импортируем выбор файла проекта.
 use super::file_dialogs::{FileAnswer, FileDialogs, FilePurpose};
@@ -42,9 +45,6 @@ use super::picker::{FilePicker, suggested_file_name};
 use super::save_worker::{
     FileJob, SaveWorker, SubmitError, WriteJob, WriteOutcome, WriteRefusal, Written,
 };
-
-// Интервал автоматического сохранения: раз в полминуты, пока есть несохранённые правки.
-const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 // Автоматическое сохранение: включено ли оно и когда срабатывало последний раз.
 #[derive(Debug, Clone, Copy)]
@@ -75,8 +75,9 @@ impl Autosave {
 
 // Поток работы с файлом проекта: путь, запись, чтение и вопросы пользователю.
 pub struct SaveFlow {
-    // Путь файла проекта, если он уже известен.
+    // Путь файла проекта, если он уже известен. Он же лежит в `home`: там его меняют и чужие программы.
     location: Option<PathBuf>,
+    home: ProjectHome,
     // Фоновая запись файла.
     worker: SaveWorker,
     /// Системные диалоги: ответ приходит в одном из следующих кадров.
@@ -93,6 +94,8 @@ pub struct SaveFlow {
     write_reason: Option<SaveReason>,
     // Разрешение закрыть окно: его забирает приложение.
     close_approved: bool,
+    /// Версия, с которой человек согласился расстаться.
+    parted_at: Option<protocol::Revision>,
     // Источники открытого проекта, файлы которых недоступны.
     unresolved: Vec<MediaId>,
 }
@@ -105,6 +108,7 @@ impl SaveFlow {
         Self {
             // Файла проекта ещё нет.
             location: None,
+            home: ProjectHome::default(),
             // Фоновая запись запускается сразу: поток живёт вместе с приложением.
             worker: SaveWorker::start(writer),
             dialogs: FileDialogs::new(picker),
@@ -124,6 +128,7 @@ impl SaveFlow {
             write_reason: None,
             // Закрывать окно пока нельзя.
             close_approved: false,
+            parted_at: None,
             // Открытого проекта нет: недоступных источников тоже.
             unresolved: Vec::new(),
         }
@@ -420,6 +425,7 @@ impl SaveFlow {
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
+        self.follow_home(events);
         // Ответов немного: забираем все, что успели прийти.
         while let Some(outcome) = self.worker.poll() {
             // Применяем ответ к владельцу документа.
@@ -463,6 +469,7 @@ impl SaveFlow {
                 let reason = self.write_reason.take().unwrap_or(SaveReason::User);
                 // Путь проекта теперь известен.
                 self.location = Some(path.clone());
+                self.home.is_written(&path, controller.kept_view());
                 // Сообщаем интерфейсу об успешной записи.
                 events.push(SaveEvent::Saved { path, reason });
                 // Продолжаем отложенное действие, если оно ждало записи.
@@ -537,6 +544,7 @@ impl SaveFlow {
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
+        self.parted_at = Some(controller.host().revision());
         // Разбираем отложенное действие.
         match intent {
             // Новый проект создаётся сразу: терять больше нечего.
@@ -559,6 +567,7 @@ impl SaveFlow {
         // Причина записи.
         purpose: Purpose,
     ) -> bool {
+        self.follow_home(events);
         // Путь проекта обязан быть известен: иначе сначала спрашивают имя файла.
         let Some(path) = self.location.clone() else {
             // Записывать некуда: интерфейс сообщит об этом словами.
@@ -578,12 +587,10 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
         purpose: Purpose,
     ) -> bool {
-        let target = match self.location.as_deref() {
-            Some(own) if !is_same_file(own, &path) => SaveTarget::OtherFile,
-            _ => SaveTarget::OwnFile,
-        };
+        let target = self.home.target(&path);
         if self.location.is_none() {
             self.location = Some(path.clone());
+            self.home.is_written(&path, controller.kept_view());
         }
         // Владелец документа даёт снимок: он же станет эталоном сохранности.
         let begin = match purpose.autosave_scope() {
@@ -663,6 +670,9 @@ impl SaveFlow {
         };
         let file = answer.files.first().cloned();
         match (&answer.purpose, file) {
+            (FilePurpose::OpenProject, Some(_)) if self.has_new_work(controller) => {
+                self.question = Some(PendingIntent::OpenProject);
+            }
             (FilePurpose::OpenProject, Some(path)) => self.open_file(path, events),
             (FilePurpose::OpenProject, None) => {}
             (FilePurpose::SaveProject { .. }, Some(path)) => {
@@ -691,27 +701,8 @@ impl SaveFlow {
     /// Читает проект по известному пути: из диалога или из командной строки.
     pub fn open_file(&mut self, path: std::path::PathBuf, events: &mut Vec<SaveEvent>) {
         // Читаем и проверяем файл целиком: документ меняется только при полном успехе.
-        match load_document(&path) {
-            // Файл прочитан: приложение заменит документ целиком.
-            Ok(loaded) => {
-                // Путь проекта теперь известен.
-                self.location = Some(path.clone());
-                // Запоминаем недоступные источники: библиотека покажет их состояние.
-                self.unresolved = loaded.unresolved_sources.clone();
-                // Сообщаем приложению о прочитанном документе.
-                events.push(SaveEvent::ProjectOpened {
-                    // Путь файла проекта.
-                    path,
-                    // Прочитанный документ.
-                    document: Box::new(loaded.document),
-                    identity: loaded.identity,
-                    view: loaded.view,
-                    // Время последней записи файла.
-                    written_at: loaded.written_at,
-                    // Источники без доступного файла.
-                    unresolved: loaded.unresolved_sources,
-                });
-            }
+        match ProjectFile::read(path.clone()) {
+            Ok(file) => self.take_in(file, events),
             // Файл не прочитался: документ приложения остаётся прежним.
             Err(error) => events.push(SaveEvent::OpenFailed { path, error }),
         }
@@ -723,17 +714,9 @@ impl SaveFlow {
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
-        // Новый проект не связан с прежним файлом.
-        self.location = None;
-        // Недоступных источников у нового проекта нет.
-        self.unresolved.clear();
         // Собираем документ с настройками по умолчанию: дорожек и клипов в нём нет.
         let document = Project::new(ProjectSettings::default());
-        // Сообщаем приложению о новом документе.
-        events.push(SaveEvent::ProjectCreated {
-            // Новый документ.
-            document: Box::new(document),
-        });
+        self.start_with(Box::new(document), events);
     }
 
     // Нужно ли предупреждать о несохранённых изменениях.
@@ -748,10 +731,4 @@ impl SaveFlow {
             SaveState::Dirty | SaveState::Saving | SaveState::SaveFailed
         )
     }
-}
-
-/// Один ли это файл. Ссылки раскрываются: имя другое, а файл может быть тот же.
-fn is_same_file(own: &Path, chosen: &Path) -> bool {
-    own == chosen
-        || matches!((own.canonicalize(), chosen.canonicalize()), (Ok(own), Ok(chosen)) if own == chosen)
 }

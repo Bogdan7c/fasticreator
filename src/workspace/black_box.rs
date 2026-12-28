@@ -9,10 +9,19 @@
 //! Как раздел читается и пишется (пропущенное — обычное, записываются только отличия) — в `black_box_file.rs`.
 //! Нелепое число прижимает к пределу сам рекордер, и страница об этом говорит.
 
+use crate::personal_home::Home;
 use recorder::{Captures, Disk, Levels, Memory, Pace, PackageSettings, Settings, Triggers};
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroUsize, ops::RangeInclusive, path::PathBuf, time::Duration};
 use trace::{Level, Limits};
+
+/// Папка журнала внутри личной папки программы. Не настройка: другое место человек называет целиком.
+const USUAL_FOLDER: &str = "diagnostics";
+
+/// Куда журнал пишут, если человек папку не называл.
+pub fn usual_folder() -> Option<PathBuf> {
+    Home::Own.folder().map(|own| own.join(USUAL_FOLDER))
+}
 
 /// Байт в мегабайте этой ручки. Двоичный, как у умолчаний рекордера: иначе 512 МиБ читались бы как «536».
 const MEGABYTE: u64 = 1 << 20;
