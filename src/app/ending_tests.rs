@@ -277,7 +277,9 @@ fn edit_without_a_pause(host: &Host) {
     let program = program_in_a_hurry(host);
     let expected = host.revision();
     std::thread::spawn(move || {
-        for number in 1_u64.. {
+        let mut number = 0;
+        loop {
+            number += 1;
             let refusal = refused(&program, mark_in(1, number, expected));
             println!("{}", refusal.as_deref().unwrap_or(CONFIRMED));
         }
@@ -311,8 +313,9 @@ fn accept_without_a_pause(host: &Host) {
     };
     let marks: Vec<_> = receipt.created.into_iter().map(|own| own.object).collect();
     std::thread::spawn(move || {
-        let mut taken = 0;
-        for number in 1.. {
+        let (mut number, mut taken) = (0, 0);
+        loop {
+            number += 1;
             let mark = json!({ "only": [{ "object": marks[taken] }] });
             let input = json!({ "from": made, "choice": mark });
             let refusal = refused(&program, act(number, "variant.accept", input));
