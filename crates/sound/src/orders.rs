@@ -20,6 +20,8 @@ pub struct Orders {
     pub first_frame: i64,
     /// Своё число у каждого узла графа: два одинаковых генератора шума звучат по-разному.
     pub seed: u32,
+    /// Плавное начало, считая от первого отсчёта блока: место и длина.
+    pub onset: (i32, u32),
     /// Куски кривых всех ручек подряд и место кусков каждой.
     pub segments: Vec<Segment>,
     pub knobs: Vec<Range<usize>>,
@@ -47,6 +49,10 @@ impl Orders {
         self.hertz = block.rate.hertz();
         self.first_frame = block.first_frame - i64::from(node.timing.shift);
         self.seed = seed_of(node.step.key);
+        self.onset = (
+            block.onset.relative_to(block.first_frame),
+            block.onset.frames,
+        );
         self.segments.clear();
         self.knobs.clear();
         self.hits.clear();

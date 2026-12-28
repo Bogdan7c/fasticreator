@@ -404,6 +404,7 @@ fn an_instrument_of_any_kind_plays_from_the_same_orders() {
                 layout: Layout::interleaved(2),
                 direction: Direction::Forward,
                 generation: Generation::default(),
+                onset: Onset::default(),
             };
             orders.collect(step, &block, &played);
             told.extend(outside(&orders));

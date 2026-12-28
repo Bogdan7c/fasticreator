@@ -199,6 +199,7 @@ fn play(graph: &PreparedGraph, hertz: u32, setting: Setting) -> Result<Played, S
             layout: Layout::interleaved(CHANNELS),
             direction: Direction::Forward,
             generation: Generation::default(),
+            onset: sound::Onset::default(),
         };
         first_frame = block.end();
         let entry = test_sound(&block);

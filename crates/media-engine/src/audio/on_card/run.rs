@@ -1,29 +1,54 @@
 //! Граф, который сейчас звучит: режет вход на блоки, отдаёт их видеокарте и склеивает ответы.
 //!
 //! Поток звука не реального времени и работает с запасом, поэтому ждать блок до его срока он может, а дольше —
-//! нет. Опоздавший блок считает процессорный эталон с того же состояния. Эталона нет — действует политика из
-//! настроек. Для файла сроков нет: там любой пропуск — ошибка.
+//! нет. Опоздавший блок считает процессорный эталон. Эталона нет — действует политика из настроек. Для файла сроков нет:
+//! там любой пропуск — ошибка.
 use super::{
-    card::{CardSide, Offer, Sending},
-    failure::{FaultReason, GraphFailure, NodeFault},
+    card::{CardSide, Outlook, Sending, Wanted},
+    failure::GraphFailure,
     history::History,
-    line::{CardLine, PassRoute},
     listener::{Listener, Urgency},
-    outlet::{Outlet, Told, Voice},
-    places::sample_rate,
-    settings::{GraphSettings, LatePolicy, SHORTEST_BLOCK, frames_of},
-    standby::{Deadline, Standby},
+    outlet::{Outlet, Told},
+    settings::{GraphSettings, frames_of},
+    standby::Standby,
+    walk::Ground,
+    warmth::{measure, played},
     workshop::TrackGraph,
 };
 use crate::timeline::AudioFormat;
-use sound::{Block, Direction, Generation, Lasting, Layout, PlayedScore, Timing, TimingRequest};
-use std::{collections::VecDeque, time::Instant};
+use sound::{Block, Direction, Generation, Lasting, Layout, Onset, PlayedScore, Timing};
+use std::collections::VecDeque;
+
+mod hearing;
+mod starting;
+pub(in crate::audio) use starting::Start;
+use starting::depth_of;
+
+/// Кому нужен ответ на блок.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Need {
+    /// Человеку или следующему графу.
+    Answer,
+    /// Никому: блок только восстанавливает состояние.
+    Nobody,
+    /// Граф спит: ответ — тишина, и считать её незачем.
+    Asleep,
+}
 
 /// Блок, ответа на который ещё не забрали.
 struct Pending {
     block: Block,
     sending: Sending,
-    is_asleep: bool,
+    need: Need,
+}
+
+/// Кто отправляет погруженное, когда нужен ответ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Departures {
+    /// Сам граф, и тут же ждёт.
+    Own,
+    /// Сведение: сначала погрузят и соседи. Граф останавливается и ждёт следующего вызова.
+    Shared,
 }
 
 pub(in crate::audio) struct GraphRun {
@@ -37,18 +62,25 @@ pub(in crate::audio) struct GraphRun {
     standby: Option<Standby>,
     history: History,
     /// Прогрев, под который занята память.
-    remembers: u32,
+    remembers: i64,
     /// Вход, которого ещё не набралось на блок. Первый его отсчёт — `fed`.
     entry: Vec<f32>,
     fed: i64,
     /// Длина следующего блока.
     next_frames: u32,
+    start: Start,
+    /// Отсчёт, с которого видеокарта начинает считать. Блок обязан начаться ровно здесь: в середину ход не войдёт.
+    enters_at: i64,
     pending: VecDeque<Pending>,
     generation: Generation,
     /// Сколько отсчётов подряд на входе тишина.
     silent_for: u64,
     told: Vec<f32>,
     outlet: Outlet,
+    /// Эталон не успел с прошлым блоком: на него сейчас не положиться.
+    is_standby_silent: bool,
+    /// Сколько отсчётов подряд звучит неточно. Ноль — звук не отличить от сплошной игры.
+    rough_for: i64,
     /// Новая версия графа не завелась: играет прежняя, а причину ещё не назвали.
     refused: Option<TrackGraph>,
     complaint: Option<GraphFailure>,
@@ -56,90 +88,13 @@ pub(in crate::audio) struct GraphRun {
     has_complained: bool,
 }
 
-/// Время графа для этой партитуры.
-fn measure(
-    show: &TrackGraph,
-    score: &PlayedScore,
-    format: AudioFormat,
-) -> Result<Timing, GraphFailure> {
-    let request = TimingRequest {
-        rate: score.rate(),
-        channels: format.channels.max(1),
-        shortest_block: SHORTEST_BLOCK,
-        quiet: show.graph().settings().quiet(),
-        peaks: &|key, knob| score.peak(key, knob),
-    };
-    Ok(Timing::measure(show.graph().checked(), &request)?)
-}
-
-fn played(show: &TrackGraph, format: AudioFormat) -> PlayedScore {
-    PlayedScore::new(
-        show.graph().checked(),
-        show.score(),
-        sample_rate(format.sample_rate),
-        show.graph().settings().quiet(),
-    )
-}
-
-impl TrackGraph {
-    /// Задержка, прогрев и хвост графа в этом формате. На дорожке задержка уже вычтена: граф читает вход вперёд и отдаёт
-    /// каждый отсчёт на своём месте. Знать её нужно тому, кто читать вперёд не может, — живому входу, а хвост — тому, кто
-    /// решает, где кончается звук.
-    pub fn timing(&self, format: AudioFormat) -> Result<Timing, GraphFailure> {
-        measure(self, &played(self, format), format)
-    }
-
-    /// Какой проход какие места буферов читает и пишет, если играть граф в этом формате: фактический путь звука
-    /// от входа до выхода. Пусто, если граф считает процессор. Память под граф занимается на время вопроса.
-    pub fn route(&self, format: AudioFormat) -> Result<Vec<PassRoute>, GraphFailure> {
-        let Some(card) = self.graph().card() else {
-            return Ok(Vec::new());
-        };
-        let timing = measure(self, &played(self, format), format)?;
-        let channels = format.channels.max(1);
-        let line = CardLine::new(self.graph(), card, timing, channels)?;
-        Ok(line.route(card))
-    }
-}
-
-/// Сколько отсчётов входа до нужного места восстанавливают состояние графа. Вживую больше предела из настроек не
-/// прогревают: ждать этого пришлось бы человеку.
-fn catch_up_of(timing: &Timing, settings: &GraphSettings, urgency: Urgency, rate: u32) -> CatchUp {
-    let needed = timing
-        .warm_up
-        .plus(Lasting::Frames(u64::from(timing.latency)));
-    let limit = u64::from(frames_of(settings.longest_catch_up, rate));
-    let needed = needed.frames();
-    let is_exact = needed.is_some_and(|frames| frames <= limit);
-    CatchUp {
-        frames: needed.map_or(limit, |frames| frames.min(limit)) as u32,
-        is_exact,
-        before_start: match (urgency, timing.warm_up.frames()) {
-            (Urgency::File, Some(frames)) => i64::try_from(frames).unwrap_or(i64::MAX),
-            // Прогрев без конца — это прогрев с самого начала проекта.
-            (Urgency::File, None) => i64::MAX,
-            (Urgency::Live, frames) => frames.unwrap_or(limit).min(limit) as i64,
-        },
-    }
-}
-
 /// Столько блоков входа помнят сверх нужного: отставшая видеокарта догоняет не за один раз, а вход идёт дальше.
-/// Не хватило — попытка повторится, звук тем временем ведёт запасной путь.
 const RETURNING_BLOCKS: usize = 3;
 
-#[derive(Clone, Copy)]
-struct CatchUp {
-    /// Столько входа помнят, чтобы подхватить звук посреди игры.
-    frames: u32,
-    /// Хватает ли этого, чтобы состояние стало тем же самым.
-    is_exact: bool,
-    /// Столько входа читают перед пуском.
-    before_start: i64,
-}
-
 impl GraphRun {
-    /// Занимает всю память графа: дальше блоки её не просят. Видеокарта отказала — человек всё равно услышит то, что
-    /// велят настройки: эталон или объявленную политику. Файлу такая замена не годится.
+    /// Занимает всю память графа: дальше блоки её не просят. Только второй ход займёт своё, если понадобится. Видеокарта
+    /// отказала — человек всё равно услышит то, что велят настройки: эталон или объявленную политику. Файлу такая
+    /// замена не годится.
     pub(in crate::audio) fn new(
         show: &TrackGraph,
         format: AudioFormat,
@@ -151,17 +106,13 @@ impl GraphRun {
         let score = played(show, format);
         let timing = measure(show, &score, format)?;
         let channels = format.channels.max(1);
-        let catch_up = catch_up_of(&timing, settings, urgency, format.sample_rate);
-        let standby = || Standby::new(graph, &timing, channels, catch_up.frames);
-        let card = CardSide::open(graph, &timing, channels, catch_up.frames);
+        let depth = depth_of(timing.warm_up, &timing, settings, urgency);
+        let standby = || Standby::new(graph, &timing, channels);
         let mut complaint = None;
-        let (card, standby) = match (card, urgency) {
+        let (card, standby) = match (CardSide::open(graph, &timing, channels), urgency) {
             (Some(Ok(card)), Urgency::File) => (Some(card), None),
             (Some(Err(failure)), Urgency::File) => return Err(failure),
-            // Эталон, которому не хватит прогрева, подхватил бы другой звук: тогда честнее политика.
-            (Some(Ok(card)), Urgency::Live) => {
-                (Some(card), catch_up.is_exact.then(standby).flatten())
-            }
+            (Some(Ok(card)), Urgency::Live) => (Some(card), standby()),
             (Some(Err(failure)), Urgency::Live) => {
                 graph.meter().card_failed();
                 complaint = Some(failure);
@@ -174,8 +125,8 @@ impl GraphRun {
         let ahead = settings.live.blocks_ahead.max(settings.file.blocks_ahead) as usize;
         let is_remembered = urgency == Urgency::Live || standby.is_some();
         // Самый старый блок в пути начинается на `ahead + 1` блоков раньше края входа, а прогрев нужен до него.
-        let room = if is_remembered {
-            catch_up.frames as usize + (ahead + 1 + RETURNING_BLOCKS) * longest
+        let room = if is_remembered && graph.checked().hears_entry() {
+            usize::try_from(depth.frames).unwrap_or(0) + (ahead + 1 + RETURNING_BLOCKS) * longest
         } else {
             0
         };
@@ -189,15 +140,19 @@ impl GraphRun {
             card,
             standby,
             history: History::new(room, channels),
-            remembers: catch_up.frames,
+            remembers: depth.frames,
             entry: Vec::with_capacity(2 * longest * channels),
             fed: 0,
             next_frames: 0,
+            start: Start::at_the_beginning(),
+            enters_at: 0,
             pending: VecDeque::with_capacity(ahead + 1),
             generation: Generation::default(),
             silent_for: 0,
             told: Vec::with_capacity(longest * channels),
             outlet: Outlet::new(channels),
+            is_standby_silent: false,
+            rough_for: 0,
             refused: None,
             has_complained: complaint.is_some(),
             complaint,
@@ -234,12 +189,15 @@ impl GraphRun {
 
     /// Хватит ли занятой памяти, если у графа станет такое время.
     fn has_room_for(&self, timing: &Timing) -> bool {
-        let rate = self.format.sample_rate;
-        let catch_up = catch_up_of(timing, &self.settings(), self.listener.urgency, rate);
+        let depth = depth_of(
+            timing.warm_up,
+            timing,
+            &self.settings(),
+            self.listener.urgency,
+        );
         timing.steps == self.timing.steps
             && timing.longest_block == self.timing.longest_block
-            && catch_up.frames <= self.remembers
-            && (catch_up.is_exact || self.standby.is_none())
+            && depth.frames <= self.remembers
     }
 
     fn settings(&self) -> GraphSettings {
@@ -250,10 +208,12 @@ impl GraphRun {
         usize::from(self.format.channels.max(1))
     }
 
-    /// Сколько отсчётов входа прочитать до места пуска, чтобы граф звучал как после сплошной игры.
-    pub(in crate::audio) fn warm_up(&self) -> i64 {
-        let rate = self.format.sample_rate;
-        catch_up_of(&self.timing, &self.settings(), self.listener.urgency, rate).before_start
+    fn hears_entry(&self) -> bool {
+        self.show.graph().checked().hears_entry()
+    }
+
+    fn is_live(&self) -> bool {
+        self.listener.urgency == Urgency::Live
     }
 
     /// На сколько отсчётов граф читает вход вперёд своего ответа.
@@ -262,26 +222,6 @@ impl GraphRun {
         let ahead = settings.live.blocks_ahead.max(settings.file.blocks_ahead) as usize;
         // Кроме отправленных вперёд есть блок, которого ждут, и блок, который ещё набирается.
         self.timing.latency as usize + (ahead + 2) * settings.longest_block() as usize
-    }
-
-    /// Начинает звучание заново: первым придёт отсчёт входа `from`, а слышно станет с `heard_from`. Блоки,
-    /// которые ещё у видеокарты, принадлежат прошлому поколению, и их никто не услышит.
-    pub(in crate::audio) fn begin(&mut self, from: i64, heard_from: i64) {
-        self.throw_away();
-        self.generation = self.generation.next();
-        self.score = played(&self.show, self.format);
-        self.entry.clear();
-        self.fed = from;
-        self.history.start_over(from);
-        self.silent_for = 0;
-        self.outlet.start_over(from, heard_from);
-        if let Some(standby) = &mut self.standby {
-            standby.start_over();
-        }
-        if let Some(card) = &mut self.card {
-            card.start_over(&self.listener.convoy);
-        }
-        self.plan_next();
     }
 
     fn throw_away(&mut self) {
@@ -316,7 +256,9 @@ impl GraphRun {
             };
             if self.has_room_for(&timing) {
                 let glide = frames_of(self.settings().glide, self.format.sample_rate);
-                let kept_from = self.history.places().start - i64::from(timing.latency);
+                // Прежние ручки помнят, пока по прошлому звуку ещё может пройти догоняющий.
+                let kept_from = self.fed - self.remembers - self.reads_ahead() as i64;
+                let kept_from = kept_from - i64::from(timing.latency);
                 self.score = score.after(&self.score, self.fed, glide, kept_from);
                 self.timing = timing;
                 self.show = show.clone();
@@ -353,10 +295,16 @@ impl GraphRun {
         self.throw_away();
         let known = self.history.places();
         let heard_from = self.outlet.next();
-        let from = heard_from.saturating_sub(next.warm_up());
+        let from = heard_from.saturating_sub(next.warm_up_before(heard_from));
         let from = from.max(known.start).min(heard_from);
         next.generation = self.generation.next();
-        next.begin(from, heard_from);
+        next.begin_at(Start {
+            from,
+            ready_from: from.max(self.start.ready_from).min(heard_from),
+            needed_from: heard_from,
+            heard_from,
+            earliest: self.start.earliest,
+        });
         next.outlet.go_on_after(&self.outlet);
         let mut remembered = Vec::new();
         self.history.read(from..known.end, &mut remembered);
@@ -372,16 +320,45 @@ impl GraphRun {
         sound: &[f32],
         ready: &mut Vec<f32>,
     ) -> Result<(), GraphFailure> {
+        self.accept(sound, ready, Departures::Own)
+    }
+
+    /// То же, но без собственных отправок: упёрся в неё — остановился на полпути, и [`Self::needs_departure`] об этом скажет.
+    /// Продолжит со следующего вызова, даже пустого.
+    pub(in crate::audio) fn feed(
+        &mut self,
+        sound: &[f32],
+        ready: &mut Vec<f32>,
+    ) -> Result<(), GraphFailure> {
+        self.accept(sound, ready, Departures::Shared)
+    }
+
+    fn accept(
+        &mut self,
+        sound: &[f32],
+        ready: &mut Vec<f32>,
+        departures: Departures,
+    ) -> Result<(), GraphFailure> {
         if let Some(card) = &mut self.card {
             card.work_for(self.listener.work.trace());
         }
         self.entry.extend_from_slice(sound);
-        let ahead = self.blocks_ahead();
+        self.collect_due(ready, departures)?;
         while self.entry.len() >= self.next_frames as usize * self.channels() {
             self.send()?;
-            while self.pending.len() > ahead {
-                self.collect(ready)?;
-            }
+            self.collect_due(ready, departures)?;
+        }
+        Ok(())
+    }
+
+    /// Забирает всё, кроме блоков, отправленных вперёд. Останавливается, если дальше нужна общая отправка.
+    fn collect_due(
+        &mut self,
+        ready: &mut Vec<f32>,
+        departures: Departures,
+    ) -> Result<(), GraphFailure> {
+        while self.pending.len() > self.blocks_ahead() && self.settle_oldest(departures) {
+            self.collect(ready)?;
         }
         Ok(())
     }
@@ -396,61 +373,101 @@ impl GraphRun {
         ahead as usize
     }
 
+    /// Ждут ли ответа уже сейчас, а не потом: граф остановился на полпути.
+    pub(in crate::audio) fn is_held(&self) -> bool {
+        self.pending.len() > self.blocks_ahead()
+    }
+
     /// Упёрся ли граф в общую отправку: следующему блоку нужен ответ на тот, что ещё не уехал.
-    pub(in crate::audio) fn needs_departure(&self) -> bool {
-        let oldest = self.pending.front();
+    pub(in crate::audio) fn needs_departure(&mut self) -> bool {
+        // Прошлая отправка могла вернуться: тогда сначала грузят следующее.
+        self.advance();
+        let convoy = &self.listener.convoy;
         let is_loading = |pending: &Pending| {
             let card = self.card.as_ref();
-            card.is_some_and(|card| card.is_loading(pending.sending))
+            card.is_some_and(|card| card.is_loading(pending.sending, convoy))
         };
-        self.pending.len() >= self.blocks_ahead() && oldest.is_some_and(is_loading)
+        self.pending.len() >= self.blocks_ahead() && self.pending.front().is_some_and(is_loading)
     }
 
     /// Выбирает длину следующего блока. Прогрев идёт крупными: их никто не ждёт.
     fn plan_next(&mut self) {
         let settings = self.settings();
         let large = settings.file.block_frames;
-        let is_warm_up = !self.outlet.is_heard_before(self.fed + i64::from(large));
-        let wanted = match self.listener.urgency {
-            Urgency::Live if !is_warm_up => settings.live.block_frames,
-            _ => large,
+        let is_heard = self.fed + i64::from(large) > self.start.heard_from;
+        let wanted = if !self.is_live() {
+            large
+        } else if is_heard {
+            settings.live.block_frames
+        } else if self.outlet.is_heard_before(self.fed + i64::from(large)) {
+            // Блок нужен соседу ниже, и видеокарта посчитает его по-настоящему: соседи по очереди долго ждать не должны.
+            let slice = settings.live.warm_up_slice;
+            let card = self.card.as_ref();
+            let polite = card.and_then(|card| card.speed().frames_in(slice));
+            polite.map_or(large, |frames| {
+                frames.clamp(settings.live.block_frames.min(large), large)
+            })
+        } else {
+            large
         };
+        let before_entering = u32::try_from(self.enters_at - self.fed);
+        let before_entering = before_entering.ok().filter(|frames| *frames > 0);
+        let wanted = before_entering.map_or(wanted, |frames| wanted.min(frames));
         let wanted = wanted.min(self.timing.longest_block);
         self.next_frames = self.score.fitting_block(&self.timing, self.fed, wanted);
     }
 
-    /// Грузит набравшийся блок.
-    fn send(&mut self) -> Result<(), GraphFailure> {
-        let block = Block {
+    /// Формат и поколение блоков этого звучания.
+    fn shape(&self) -> Block {
+        Block {
             first_frame: self.fed,
             frames: self.next_frames,
             rate: self.score.rate(),
             layout: Layout::interleaved(self.format.channels),
             direction: Direction::Forward,
             generation: self.generation,
-        };
+            onset: Onset::default(),
+        }
+    }
+
+    /// Принимает набравшийся блок и отдаёт его видеокарте, если она до него дошла.
+    fn send(&mut self) -> Result<(), GraphFailure> {
+        let block = self.shape();
         let entry = &self.entry[..block.samples()];
         self.history.push(entry);
         let is_silent = entry.iter().all(|sample| *sample == 0.0);
-        let is_asleep = is_silent && self.sleeps();
+        let need = if is_silent && self.sleeps() {
+            Need::Asleep
+        } else if self.is_live() && !self.outlet.is_heard(&block, self.timing.latency) {
+            Need::Nobody
+        } else {
+            Need::Answer
+        };
         self.silent_for = if is_silent {
             self.silent_for + u64::from(block.frames)
         } else {
             0
         };
-        let sending = if is_asleep {
-            self.rest();
-            Sending::Nowhere
-        } else {
-            self.send_to_card(&block)?
+        let sending = match (need, &mut self.card) {
+            (Need::Asleep, _) => {
+                self.rest(block.end());
+                Sending::Nowhere
+            }
+            (Need::Nobody, _) | (Need::Answer, None) => Sending::Nowhere,
+            (Need::Answer, Some(_)) if self.listener.urgency == Urgency::Live => Sending::Waiting,
+            (Need::Answer, Some(card)) => {
+                let entry = &self.entry[..block.samples()];
+                card.send_for_file(&block, &self.score, entry, &self.listener.convoy)?
+            }
         };
         self.entry.drain(..block.samples());
         self.fed = block.end();
         self.pending.push_back(Pending {
             block,
             sending,
-            is_asleep,
+            need,
         });
+        self.advance();
         self.plan_next();
         Ok(())
     }
@@ -461,41 +478,110 @@ impl GraphRun {
             .timing
             .tail
             .plus(Lasting::Frames(u64::from(self.timing.latency)));
-        self.listener.urgency == Urgency::Live
+        let is_waiting = |pending: &Pending| pending.sending == Sending::Waiting;
+        self.is_live()
             && self.show.graph().checked().sleeps_on_silence()
+            && !self.pending.iter().any(is_waiting)
             && rests_after
                 .frames()
                 .is_some_and(|frames| self.silent_for >= frames)
     }
 
-    /// Засыпая, граф забывает всё, что помнил.
-    fn rest(&mut self) {
+    /// Засыпая, граф забывает всё, что помнил. Проснётся он не раньше отсчёта `until`.
+    fn rest(&mut self, until: i64) {
         if let Some(card) = &mut self.card {
-            card.forget_sound();
+            card.sleep(until);
         }
         if let Some(standby) = &mut self.standby {
             standby.start_over();
         }
     }
 
-    fn send_to_card(&mut self, block: &Block) -> Result<Sending, GraphFailure> {
-        let is_warm_up = !self.outlet.is_heard(block, self.timing.latency);
-        let Some(card) = &mut self.card else {
-            return Ok(Sending::Nowhere);
+    /// Раньше этого отсчёта вход забыт. Граф, который его не слышит, помнит всё.
+    fn known_from(&self) -> i64 {
+        if self.hears_entry() {
+            self.history.places().start
+        } else {
+            i64::MIN
+        }
+    }
+
+    /// Даёт видеокарте всё, что она сейчас может взять, и никого не ждёт.
+    fn advance(&mut self) {
+        if !self.is_live() {
+            return;
+        }
+        let (shape, known_from) = (self.shape(), self.known_from());
+        // На время погрузки видеокарту забирают: остальное о графе она в это время спрашивает.
+        let Some(mut card) = self.card.take() else {
+            return;
         };
-        let entry = &self.entry[..block.samples()];
-        match self.listener.urgency {
-            Urgency::File => card.send_for_file(block, &self.score, entry, &self.listener.convoy),
-            Urgency::Live => {
-                let is_idle = !self.pending.iter().any(|pending| pending.sending.is_sent());
-                let offer = Offer {
-                    block,
-                    score: &self.score,
-                    entry,
-                    is_warm_up,
-                    history: is_idle.then_some(&self.history),
-                };
-                Ok(card.send_live(offer, &self.listener))
+        let mut pending = std::mem::take(&mut self.pending);
+        let origin_before = |place: i64| {
+            let from = place - self.depth_before(place).frames;
+            self.origin(from.max(known_from).max(self.start.earliest), place)
+        };
+        let ground = Ground {
+            score: &self.score,
+            history: &self.history,
+            shape,
+            known_from,
+            origin_before: &origin_before,
+        };
+        let waiting = pending.iter_mut();
+        let waiting = waiting.filter(|pending| pending.sending == Sending::Waiting);
+        let waiting = waiting.map(|pending| (&pending.block, &mut pending.sending));
+        card.advance(self.fed, waiting, ground, &self.listener);
+        self.pending = pending;
+        self.card = Some(card);
+    }
+
+    /// Доводит самый старый блок до видеокарты или решает, что она его не получит. `false` — дальше нужна общая
+    /// отправка.
+    fn settle_oldest(&mut self, departures: Departures) -> bool {
+        loop {
+            self.advance();
+            let is_opening = !self.outlet.has_sounded();
+            let is_alone = self.standby.is_none() || self.is_standby_silent;
+            let (Some(card), Some(oldest)) = (&mut self.card, self.pending.front_mut()) else {
+                return true;
+            };
+            if oldest.sending != Sending::Waiting {
+                let is_loading = card.is_loading(oldest.sending, &self.listener.convoy);
+                return departures == Departures::Own || !is_loading;
+            }
+            let wanted = Wanted {
+                block: &oldest.block,
+                is_opening,
+                is_alone,
+            };
+            match card.outlook(wanted, &self.listener) {
+                Outlook::Wait => {
+                    let is_loading = card.is_loading(Sending::Waiting, &self.listener.convoy);
+                    if departures == Departures::Shared && is_loading {
+                        return false;
+                    }
+                    card.wait_for_progress(&self.listener);
+                }
+                Outlook::Short { from } => {
+                    let place = oldest.block.first_frame;
+                    let from = from.max(self.start.earliest).min(place);
+                    let origin = self.origin(from, place);
+                    if let Some(card) = &mut self.card {
+                        card.open_short(origin, place, &self.listener);
+                    }
+                }
+                Outlook::NotNow => {
+                    oldest.sending = Sending::Nowhere;
+                    return true;
+                }
+                Outlook::Missed => {
+                    oldest.sending = Sending::Nowhere;
+                    card.miss(&self.listener.convoy);
+                    // Если отдыхать не велено, догонять он начнёт тут же.
+                    self.advance();
+                    return true;
+                }
             }
         }
     }
@@ -520,149 +606,15 @@ impl GraphRun {
         Ok(())
     }
 
-    /// Кладёт ответ блока в `told`, а в `before` — отсчёт того же источника прямо перед блоком, если он известен.
-    fn hear(&mut self, pending: &Pending, before: &mut Vec<f32>) -> Result<Voice, GraphFailure> {
-        let block = &pending.block;
-        if pending.is_asleep {
-            self.keep_silent(block, before);
-            return Ok(Voice::Asleep);
-        }
-        if self.hear_card(pending, before)? {
-            return Ok(Voice::Card(block.generation));
-        }
-        let is_live = self.listener.urgency == Urgency::Live;
-        if is_live && !self.outlet.is_heard(block, self.timing.latency) {
-            // Прогрев эталон сделает сам, когда понадобится, и только нужный.
-            self.keep_silent(block, before);
-            return Ok(Voice::Skipped);
-        }
-        if self.hear_reference(block, before) {
-            return Ok(Voice::Reference(block.generation));
-        }
-        self.follow_policy(block, before);
-        self.show
-            .graph()
-            .meter()
-            .nobody_answered(block, self.listener.work.trace());
-        Ok(Voice::Policy)
+    /// На сколько отсчётов видеокарта отстала от звука.
+    #[cfg(test)]
+    pub(super) fn lag(&self) -> Option<i64> {
+        self.card.as_ref().map(|card| card.lag(self.fed))
     }
 
-    fn keep_silent(&mut self, block: &Block, before: &mut Vec<f32>) {
-        self.told.clear();
-        self.told.resize(block.samples(), 0.0);
-        before.clear();
-        before.resize(self.channels(), 0.0);
-    }
-
-    /// Забирает блок у видеокарты. Отвечает, получен ли он. Отказ для файла — ошибка, а для живого звука — повод
-    /// больше её не звать и один раз назвать причину.
-    fn hear_card(
-        &mut self,
-        pending: &Pending,
-        before: &mut Vec<f32>,
-    ) -> Result<bool, GraphFailure> {
-        let (block, channels) = (&pending.block, self.channels());
-        let Some(card) = &mut self.card else {
-            return Ok(false);
-        };
-        before.resize(channels, 0.0);
-        let is_heard = match self.listener.urgency {
-            Urgency::File => {
-                card.take_for_file(
-                    block,
-                    pending.sending,
-                    &self.listener.convoy,
-                    &mut self.told,
-                )?;
-                true
-            }
-            Urgency::Live => card.take_live(
-                block,
-                pending.sending,
-                &self.listener,
-                &mut self.told,
-                before,
-            ),
-        };
-        if is_heard && self.told.iter().all(|sample| sample.is_finite()) {
-            return Ok(true);
-        }
-        if is_heard {
-            // Не-число останется в памяти графа, пока её не очистят: до тех пор видеокарту с ним не зовём.
-            let checked = self.show.graph().checked();
-            card.give_up_for_good(GraphFailure::Node(NodeFault {
-                node: checked.steps()[checked.exit()].node.id(),
-                reason: FaultReason::NotANumber("while playing".into()),
-            }));
-        }
-        before.clear();
-        if let Some(failure) = card.failure() {
-            if self.listener.urgency == Urgency::File {
-                return Err(failure.clone());
-            }
-            if !std::mem::replace(&mut self.has_complained, true) {
-                self.complaint = Some(failure.clone());
-            }
-        }
-        Ok(false)
-    }
-
-    /// Считает блок эталоном. Отвечает, вышло ли: у графа его может не быть, а у того, что есть, — не хватить времени.
-    fn hear_reference(&mut self, block: &Block, before: &mut Vec<f32>) -> bool {
-        let Some(standby) = &mut self.standby else {
-            return false;
-        };
-        let graph = self.show.graph();
-        let deadline = match self.listener.urgency {
-            Urgency::File => Deadline::None,
-            Urgency::Live => Deadline::Stock {
-                allowance: &self.listener.allowance,
-                pace: &graph.settings().live,
-            },
-        };
-        let began = Instant::now();
-        let is_done = standby.answer(block, &self.score, &self.history, &mut self.told, deadline);
-        if self.listener.urgency == Urgency::Live {
-            graph.meter().reference_took(began.elapsed());
-        }
-        if !is_done {
-            return false;
-        }
-        before.clear();
-        before.extend_from_slice(standby.before());
-        standby.keep_last(&self.told);
-        graph
-            .meter()
-            .reference_answered(block, self.listener.work.trace());
-        true
-    }
-
-    /// Ни видеокарта, ни эталон блока не посчитали: звучит объявленное в настройках, а не прошлый блок.
-    fn follow_policy(&mut self, block: &Block, before: &mut Vec<f32>) {
-        match self.settings().late {
-            LatePolicy::Silence => self.keep_silent(block, before),
-            LatePolicy::Unprocessed => {
-                let first = block.first_frame - i64::from(self.timing.latency);
-                let end = first + i64::from(block.frames);
-                self.history.read(first..end, &mut self.told);
-                self.history.read(first - 1..first, before);
-            }
-        }
-    }
-
-    /// Прижимает опасные выбросы к пределу: дальше по тракту их уже никто не ждёт.
-    fn clamp(&mut self, block: &Block) {
-        let limit = self.settings().loudest();
-        let mut clamped = 0;
-        for sample in &mut self.told {
-            if sample.abs() > limit {
-                *sample = sample.clamp(-limit, limit);
-                clamped += 1;
-            }
-        }
-        if clamped > 0 {
-            self.show.graph().meter().clamped(block, clamped);
-        }
+    #[cfg(test)]
+    pub(super) fn report(&self) -> super::GraphReport {
+        self.show.graph().report()
     }
 
     #[cfg(test)]

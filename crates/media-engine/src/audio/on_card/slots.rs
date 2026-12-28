@@ -28,6 +28,8 @@ pub(super) struct Sent {
     pub(super) voyage: Rc<Voyage>,
     /// Блок никому не нужен: был прыжок или смена плана.
     pub(super) is_stale: bool,
+    /// Перед блоком очищается память графа: до него в ней лежал чужой звук.
+    pub(super) clears_memory: bool,
 }
 
 /// Номер места в кольце.
@@ -57,6 +59,11 @@ impl Slots {
         }
     }
 
+    pub(super) fn is_full(&self) -> bool {
+        let is_free = |owner: &Owner| matches!(owner, Owner::Nobody);
+        !self.owners.iter().any(is_free)
+    }
+
     /// Занимает свободное место под новый блок. `None` — все места заняты.
     pub(super) fn claim(&mut self) -> Option<SlotNumber> {
         let count = self.owners.len();
@@ -81,6 +88,19 @@ impl Slots {
         if let Owner::Card(sent) = &mut self.owners[slot.0] {
             sent.is_stale = true;
         }
+    }
+
+    /// Снимает с рейса блоки, которые ещё не уехали, и освобождает их места. Отвечает, какие это были блоки.
+    pub(super) fn unload(&mut self) -> Vec<Sent> {
+        let mut unloaded = Vec::new();
+        for owner in &mut self.owners {
+            if matches!(owner, Owner::Card(sent) if sent.voyage.is_loading())
+                && let Owner::Card(sent) = std::mem::replace(owner, Owner::Nobody)
+            {
+                unloaded.push(sent);
+            }
+        }
+        unloaded
     }
 
     /// Звучание началось заново: всё, что ещё не уехало, снято с рейса, а остальное доделается и пропадёт.

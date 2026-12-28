@@ -20,7 +20,10 @@ pub(super) const OUT_FRAME_STEP: u32 = 6;
 pub(super) const OUT_CHANNEL_STEP: u32 = 7;
 /// Биты не-числа. Шейдер берёт их отсюда: написать не-число прямо в WGSL нельзя.
 pub(super) const BROKEN: u32 = 8;
-const HEADER: u32 = 9;
+/// Плавное начало: место относительно блока и длина.
+pub(super) const ONSET_PLACE: u32 = 9;
+pub(super) const ONSET_LENGTH: u32 = 10;
+const HEADER: u32 = 11;
 
 // Кусок узла: своё число, номер отсчёта, место ударов и сколько их, то же про ноты, а дальше пары для входов, памяти и
 // ручек.
@@ -198,7 +201,8 @@ impl Table {
             return Err(TableOverflow { needed, room });
         }
         let orders = first.orders;
-        let header = header([orders.frames, orders.channels, orders.hertz], told);
+        let shape = [orders.frames, orders.channels, orders.hertz];
+        let header = header(shape, orders.onset, told);
         words[..header.len()].copy_from_slice(&header);
         let mut rest = Rest {
             words,
@@ -220,7 +224,11 @@ fn growing_words(numbers: &NodeNumbers<'_>) -> usize {
     segments + hits + notes
 }
 
-fn header([frames, channels, hertz]: [u32; 3], told: Told) -> [u32; HEADER as usize] {
+fn header(
+    [frames, channels, hertz]: [u32; 3],
+    onset: (i32, u32),
+    told: Told,
+) -> [u32; HEADER as usize] {
     let turns = TURNS_PER_FRAME.saturating_mul(frames);
     [
         frames,
@@ -232,6 +240,8 @@ fn header([frames, channels, hertz]: [u32; 3], told: Told) -> [u32; HEADER as us
         told.strides[0] as u32,
         told.strides[1] as u32,
         f32::NAN.to_bits(),
+        onset.0.cast_unsigned(),
+        onset.1,
     ]
 }
 
@@ -353,6 +363,8 @@ pub fn write_carrying(words: &mut [u32], block: &crate::Block, from: Cursor, tol
             block.layout.channels() as u32,
             block.rate.hertz(),
         ],
+        // Переложенный звук уже нарос там, где его сделали.
+        (0, 0),
         told,
     );
     words[..header.len()].copy_from_slice(&header);
@@ -423,6 +435,7 @@ mod tests {
                     layout: Layout::interleaved(2),
                     direction: Direction::Forward,
                     generation: Generation::default(),
+                    onset: crate::Onset::default(),
                 };
                 let node = TimedStep {
                     place: 0,

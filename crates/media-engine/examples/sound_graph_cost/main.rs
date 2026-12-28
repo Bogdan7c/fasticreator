@@ -4,12 +4,24 @@
 //! Мерит тот же путь, которым звук идёт в плеере: дорожка с графом, микшер, блоки по расписанию. Звуковая карта не
 //! нужна, в колонках тихо. Вторая таблица — то же для многих дорожек, у каждой свой граф. Третья — инструменты и
 //! обработки по одному, четвёртая — набросок ролика целиком, в самом густом его месте. Запуск:
-//! `cargo run --release -p media-engine --example sound_graph_cost [секунд на строку] [отсчётов в блоке графа] [таблица]`.
-//! Таблица одна из `voices`, `tracks`, `nodes`, `song`, `route`; без неё — все.
+//! `cargo run --release -p media-engine --example sound_graph_cost [секунд на строку] [отсчётов в блоке] [таблица] [блоков вперёд]`.
+//! Таблица одна из `voices`, `tracks`, `nodes`, `song`, `route`; без неё или с `all` — все.
+//!
+//! «Из них ждал карту» — среднее на кусок время, когда поток звука стоял и ждал ответа. Остальное он считал сам. Ожидание
+//! лечит больший запас блоков вперёд, а счёт — нет.
+//!
+//! «Звук через» — сколько прошло от нажатия на «играть» до первого слышного куска. «Точный через» — когда в звуке проступили и
+//! хвосты того, что играло раньше места пуска: до этого он верен, но без них. Если в какой-нибудь строке звука не было вовсе,
+//! пример заканчивается ошибкой.
 //!
 //! «Кадр» и «нейросеть» здесь изображает счёт на соседних полосах. Настоящую нагрузку — 4K-видео, физику, экспорт —
 //! даёт сам редактор: его запускают рядом, а замер идёт в строках «ничем».
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::print_stdout,
+    clippy::print_stderr
+)]
 mod instruments;
 mod measure;
 #[path = "../../../sound/samples/sketch/mod.rs"]
@@ -17,13 +29,13 @@ mod sketch;
 mod toil;
 
 use gpu::Lane;
-use measure::{Measured, Played, measure, milliseconds, montage, request_length};
+use measure::{Measured, Opening, Played, measure, milliseconds, montage, request_length};
 use media_engine::{
     Gpu, Validation,
     audio::{AudioMixer, GraphSettings, SoundWorkshop, TrackGraph},
 };
 use sound::{Course, Graph, Id, Link, NodeKey, Origin, Passage, Point, ProjectTime, Score};
-use std::time::Duration;
+use std::{cell::Cell, process::ExitCode, time::Duration};
 use toil::{Load, Toiler};
 
 const RATE: u32 = 48_000;
@@ -89,10 +101,11 @@ fn number(position: usize, usual: u32) -> u32 {
         .map_or(usual, |text| text.parse().expect("нужно число"))
 }
 
-fn main() {
+fn main() -> ExitCode {
     let mut settings = GraphSettings::default();
     let requests = number(1, USUAL_SECONDS).max(1) * RATE / REQUEST;
     settings.live.block_frames = number(2, settings.live.block_frames);
+    settings.live.blocks_ahead = number(4, settings.live.blocks_ahead);
     let gpu = Gpu::headless(Validation::from_environment()).expect("нужен Vulkan 1.3");
     let toiler = Toiler::new(&gpu);
     println!("{}", gpu.card());
@@ -109,9 +122,14 @@ fn main() {
         toiler: &toiler,
         settings,
         requests,
+        silent_rows: Cell::new(0),
     };
     let wanted = std::env::args().nth(3);
-    let is_wanted = |table: &str| wanted.as_deref().is_none_or(|wanted| wanted == table);
+    let is_wanted = |table: &str| {
+        wanted
+            .as_deref()
+            .is_none_or(|wanted| wanted == table || wanted == "all")
+    };
     if is_wanted("voices") {
         bench.print_voices();
     }
@@ -128,6 +146,14 @@ fn main() {
         print_route(&gpu, settings);
     }
     assert_eq!(gpu.complaints(), Vec::<String>::new());
+    let silent = bench.silent_rows.get();
+    if silent > 0 {
+        eprintln!(
+            "Строк, в которых звука не было вовсе: {silent}. Человек нажал бы «играть» и ничего не услышал."
+        );
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 struct Bench<'a> {
@@ -135,6 +161,8 @@ struct Bench<'a> {
     toiler: &'a Toiler<'a>,
     settings: GraphSettings,
     requests: u32,
+    /// Сколько строк прошло в полной тишине.
+    silent_rows: Cell<u32>,
 }
 
 impl Bench<'_> {
@@ -148,10 +176,10 @@ impl Bench<'_> {
     /// Один граф, а голосов в нём всё больше.
     fn print_voices(&self) {
         println!(
-            "| Считает | Голосов | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | Опоздало блоков | \
-             Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс |"
+            "| Считает | Голосов | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Из них ждал карту | Дольше куска | Опоздало блоков | \
+             Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс | Звук через, мс | Точный через, с | Неточных блоков |"
         );
-        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
         for (engine, load) in runs() {
             for voices in VOICES {
                 let shows = [show(&self.workshop(engine), voices)];
@@ -172,11 +200,13 @@ impl Bench<'_> {
         /// Голосов у каждой дорожки: столько бывает у обычного синтезатора.
         const VOICES_EACH: u32 = 8;
         println!(
-            "\n| Считает | Дорожек с графами | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | \
-             Опоздало блоков | Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс | Отправок на кусок | \
+            "\n| Считает | Дорожек с графами | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Из них ждал карту | Дольше куска | \
+             Опоздало блоков | Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс | Звук через, мс | Точный через, с | Неточных блоков | Отправок на кусок | \
              Самое большее в пути |"
         );
-        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        println!(
+            "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+        );
         for (engine, load) in runs() {
             for count in TRACKS {
                 let workshop = self.workshop(engine);
@@ -198,16 +228,21 @@ impl Bench<'_> {
 
     fn measure(&self, load: Load, shows: &[TrackGraph], from_second: u32) -> Measured {
         let played = Played { shows, from_second };
-        measure(self.gpu, self.toiler, load, played, self.requests)
+        let told = measure(self.gpu, self.toiler, load, played, self.requests);
+        if told.opening.sounded.is_none() {
+            self.silent_rows.set(self.silent_rows.get() + 1);
+        }
+        told
     }
 
     fn waits(&self, told: &Measured) -> String {
         format!(
-            "{:.3} | {:.3} | {:.3} | {:.3} | {} из {}",
+            "{:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {} из {}",
             told.at(50),
             told.at(95),
             told.at(99),
             told.at(100),
+            milliseconds(told.waited()) / f64::from(self.requests),
             told.slow(),
             self.requests,
         )
@@ -229,12 +264,16 @@ fn blocks(engine: Engine, told: &Measured) -> String {
         Engine::Processor => 0,
         Engine::Card => told.sum(|report| report.reference_blocks),
     };
+    let or_dash = |told: Option<String>| told.unwrap_or_else(|| "—".into());
+    let Opening { sounded, exact } = told.opening;
     format!(
-        "{} | {covered} | {} | {}",
+        "{} | {covered} | {} | {} | {} | {} | {}",
         told.sum(|report| report.late_blocks),
         told.sum(|report| report.missed_blocks),
-        told.card
-            .map_or("—".into(), |time| format!("{:.3}", milliseconds(time))),
+        or_dash(told.card.map(|time| format!("{:.3}", milliseconds(time)))),
+        or_dash(sounded.map(|time| format!("{:.0}", milliseconds(time)))),
+        or_dash(exact.map(|time| format!("{:.2}", time.as_secs_f64()))),
+        told.sum(|report| report.rough_blocks),
     )
 }
 

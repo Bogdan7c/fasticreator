@@ -10,7 +10,7 @@ pub use table::{CARRYING_WORDS, NodeNumbers, Table, TableOverflow, Told, write_c
 
 use crate::{
     graph::{CheckedGraph, Source, Step},
-    node::Over,
+    node::{NodeKind, Over},
 };
 use thiserror::Error;
 use words::Heard;
@@ -100,7 +100,10 @@ impl PassShader {
                     Heard::Ring("host_told".into())
                 }
                 Some(wire) => match neighbour(wire.source, &nodes[..index]) {
-                    Some(at) => Heard::Neighbour(prefix(at)),
+                    Some(at) => Heard::Neighbour {
+                        prefix: prefix(at),
+                        rises: makes_sound(steps[at]),
+                    },
                     None => {
                         let binding = Binding::Heard(wire.source);
                         let known = bindings.iter().position(|known| *known == binding);
@@ -140,7 +143,8 @@ impl PassShader {
         wgsl += &declarations(&bindings);
         wgsl += &words::common();
         let prefixes: Vec<String> = (0..nodes.len()).map(prefix).collect();
-        wgsl += &words::main(over, &prefixes);
+        let rises = steps.last().is_some_and(|step| makes_sound(step));
+        wgsl += &words::main(over, &prefixes, rises);
         let names: Vec<&str> = steps.iter().map(|step| step.node.id().as_str()).collect();
         Ok(Self {
             label: names.join(" + "),
@@ -162,6 +166,11 @@ impl PassShader {
             Over::Channels => [channels, 1, 1],
         }
     }
+}
+
+/// Делает ли узел звук сам: такой в начале звучания нарастает.
+fn makes_sound(step: &Step) -> bool {
+    step.node.kind() == NodeKind::Generator
 }
 
 fn prefix(index: usize) -> String {

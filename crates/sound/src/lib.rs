@@ -31,7 +31,7 @@ mod time;
 mod timing;
 mod wave;
 
-pub use block::{Arrangement, Block, Direction, Generation, Layout};
+pub use block::{Arrangement, Block, Direction, Generation, Layout, Onset};
 pub use graph::{
     CheckedGraph, Graph, GraphError, Link, NodeKey, Origin, Passage, Passes, Source, Step, Wire,
 };

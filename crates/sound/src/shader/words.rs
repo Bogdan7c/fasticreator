@@ -89,8 +89,12 @@ pub(super) enum Heard {
     Silence,
     /// Буфер с этим именем.
     Ring(String),
-    /// Сосед из того же прохода: его приставка.
-    Neighbour(String),
+    /// Сосед из того же прохода.
+    Neighbour {
+        prefix: String,
+        /// Он делает звук сам, и в начале звучания тот нарастает.
+        rises: bool,
+    },
 }
 
 /// Общая часть любого прохода.
@@ -104,6 +108,7 @@ pub(super) fn common() -> String {
         table::OUT_CHANNEL_STEP,
         table::BROKEN,
     ];
+    let [onset, onset_length] = [table::ONSET_PLACE, table::ONSET_LENGTH];
     let segment = table::SEGMENT_WORDS;
     format!(
         "var<private> host_frames: u32;
@@ -112,6 +117,8 @@ var<private> host_rate: f32;
 var<private> host_turns: i32;
 var<private> host_out: vec4u;
 var<private> host_broken: u32;
+var<private> host_onset: vec2i;
+var<private> host_rises: bool;
 fn host_begin() {{
     host_frames = host_table[{frames}];
     host_channels = host_table[{channels}];
@@ -119,12 +126,20 @@ fn host_begin() {{
     host_turns = i32(host_table[{turns}]);
     host_out = vec4u(host_table[{place}], host_table[{length}], host_table[{frame_step}], host_table[{channel_step}]);
     host_broken = host_table[{broken}];
+    host_onset = vec2i(bitcast<i32>(host_table[{onset}]), bitcast<i32>(host_table[{onset_length}]));
+}}
+fn host_risen(frame: i32) -> f32 {{
+    if host_onset.y == 0 {{ return 1.0; }}
+    // Начало бывает так давно, что разность не помещается в число: дальше длины она и не нужна.
+    if host_onset.x < -host_onset.y {{ return 1.0; }}
+    return clamp(f32(frame - host_onset.x + 1) / f32(host_onset.y), 0.0, 1.0);
 }}
 fn host_spent() -> bool {{ host_turns -= 1; return host_turns < 0; }}
 fn host_put(frame: u32, channel: u32, value: f32) {{
     if frame >= host_frames || channel >= host_channels {{ return; }}
     let at = host_place(host_out.xy, i32(frame)) * host_out.z + channel * host_out.w;
-    host_told[at] = select(value, bitcast<f32>(host_broken), host_turns < 0);
+    let risen = value * select(1.0, host_risen(i32(frame)), host_rises);
+    host_told[at] = select(risen, bitcast<f32>(host_broken), host_turns < 0);
 }}
 fn host_cursor(at: u32) -> vec2u {{ return vec2u(host_table[at], host_table[at + 1u]); }}
 fn host_place(cursor: vec2u, frame: i32) -> u32 {{
@@ -254,8 +269,9 @@ fn {prefix}{name}(frame: u32) -> f32 {{ {held}_at(i32(frame)); return host_value
         let name = field(port.id);
         let body = match source {
             Heard::Silence => "return 0.0;".to_owned(),
-            Heard::Neighbour(neighbour) => {
-                format!("return {neighbour}sound(u32(frame), channel);")
+            Heard::Neighbour { prefix, rises } => {
+                let risen = if *rises { " * host_risen(frame)" } else { "" };
+                format!("return {prefix}sound(u32(frame), channel){risen};")
             }
             Heard::Ring(buffer) => {
                 let cursor = cursor_of(&mut text, "input", index, table.input(index));
@@ -428,12 +444,16 @@ fn {prefix}host_{name}_edge(index: u32, word: u32, frame: u32) -> f32 {{
     }
 }
 
-/// Главная функция прохода. `prefixes` — приставки узлов по порядку счёта; последний отдаёт звук наружу.
-pub(super) fn main(over: Over, prefixes: &[String]) -> String {
-    let begin: String = prefixes
+/// Главная функция прохода. `prefixes` — приставки узлов по порядку счёта; последний отдаёт звук наружу, и `rises` говорит,
+/// делает ли он звук сам.
+pub(super) fn main(over: Over, prefixes: &[String], rises: bool) -> String {
+    let mut begin: String = prefixes
         .iter()
         .map(|prefix| format!("    {prefix}host_begin();\n"))
         .collect();
+    if rises {
+        begin += "    host_rises = true;\n";
+    }
     let root = prefixes.last().map_or("", String::as_str);
     match over {
         Over::Frames => format!(

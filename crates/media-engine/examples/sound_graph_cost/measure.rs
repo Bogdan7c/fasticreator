@@ -52,9 +52,20 @@ pub fn montage(shows: &[TrackGraph]) -> Timeline {
     }
 }
 
+/// Как начался звук, считая от нажатия на «играть».
+#[derive(Clone, Copy, Default)]
+pub struct Opening {
+    /// Когда готов первый кусок, в котором что-то слышно. `None` — за весь прогон не было ни звука.
+    pub sounded: Option<Duration>,
+    /// Когда звук стал точным и больше таким быть не переставал. До этого в нём не хватало хвостов того, что играло
+    /// раньше места пуска. `None` — за прогон не стал.
+    pub exact: Option<Duration>,
+}
+
 pub struct Measured {
     /// Сколько поток звука ждал каждый кусок, от быстрых к медленным.
     delays: Vec<Duration>,
+    pub opening: Opening,
     pub queue: Queue,
     reports: Vec<GraphReport>,
     /// Сколько видеокарта считала одну отправку.
@@ -71,6 +82,12 @@ impl Measured {
     pub fn slow(&self) -> usize {
         let slow = self.delays.iter();
         slow.filter(|delay| **delay > request_length()).count()
+    }
+
+    /// Сколько поток звука за всё время простоял, ожидая видеокарту.
+    pub fn waited(&self) -> Duration {
+        let graphs = self.reports.iter();
+        graphs.map(|report| report.waited).sum()
     }
 
     pub fn sum(&self, blocks: impl Fn(&GraphReport) -> u64) -> u64 {
@@ -94,8 +111,48 @@ pub struct Played<'a> {
     pub from_second: u32,
 }
 
-/// Просит звук кусками по расписанию проигрывателя. Возвращает, сколько ждали каждый кусок.
-fn play(gpu: &Gpu, played: Played<'_>, requests: u32) -> (Vec<Duration>, Queue) {
+/// Тише этого в куске ничего не слышно.
+const AUDIBLE: f32 = 1e-4;
+
+/// Следит, с какого куска звук пошёл и с какого он точен.
+struct Watch<'a> {
+    shows: &'a [TrackGraph],
+    began: Instant,
+    inexact: u64,
+    opening: Opening,
+}
+
+impl<'a> Watch<'a> {
+    fn new(shows: &'a [TrackGraph]) -> Self {
+        Self {
+            shows,
+            began: Instant::now(),
+            inexact: inexact_blocks(shows),
+            opening: Opening::default(),
+        }
+    }
+
+    fn hear(&mut self, block: &[f32]) {
+        let now = self.began.elapsed();
+        if self.opening.sounded.is_none() && block.iter().any(|sample| sample.abs() > AUDIBLE) {
+            self.opening.sounded = Some(now);
+        }
+        let inexact = inexact_blocks(self.shows);
+        let is_exact = std::mem::replace(&mut self.inexact, inexact) == inexact;
+        self.opening.exact = is_exact.then(|| self.opening.exact.unwrap_or(now));
+    }
+}
+
+/// Сколько блоков прозвучало не так, как в файле: без старых хвостов или никак.
+fn inexact_blocks(shows: &[TrackGraph]) -> u64 {
+    let reports = shows.iter().map(|show| show.graph().report());
+    reports
+        .map(|report| report.rough_blocks + report.missed_blocks)
+        .sum()
+}
+
+/// Просит звук кусками по расписанию проигрывателя. Возвращает, сколько ждали каждый кусок и как звук начался.
+fn play(gpu: &Gpu, played: Played<'_>, requests: u32) -> (Vec<Duration>, Opening, Queue) {
     let Played { shows, from_second } = played;
     let first = i64::from(from_second) * i64::from(RATE);
     let montage = montage(shows);
@@ -104,11 +161,13 @@ fn play(gpu: &Gpu, played: Played<'_>, requests: u32) -> (Vec<Duration>, Queue) 
     let mut block = vec![0.0; REQUEST as usize * 2];
     let before = gpu.progress(Lane::Sound).unwrap().sent;
     let mut queue = Queue::default();
+    let mut watch = Watch::new(shows);
     // Первый кусок занимает память и прогревается: в плеере это время до пуска.
     assert_eq!(
         mixer.mix(&montage, montage.audio, first, &mut block),
         vec![]
     );
+    watch.hear(&block);
     let began = Instant::now();
     let delays = (1..=requests)
         .map(|request| {
@@ -119,6 +178,7 @@ fn play(gpu: &Gpu, played: Played<'_>, requests: u32) -> (Vec<Duration>, Queue) 
             let issues = mixer.mix(&montage, montage.audio, start, &mut block);
             let delay = asked.elapsed();
             assert_eq!(issues, vec![]);
+            watch.hear(&block);
             let in_flight = gpu.progress(Lane::Sound).unwrap().in_flight();
             queue.most_in_flight = queue.most_in_flight.max(in_flight);
             delay
@@ -127,7 +187,7 @@ fn play(gpu: &Gpu, played: Played<'_>, requests: u32) -> (Vec<Duration>, Queue) 
     gpu.wait_idle(WAIT).unwrap();
     gpu.tidy_sound();
     queue.sent = gpu.progress(Lane::Sound).unwrap().sent - before;
-    (delays, queue)
+    (delays, watch.opening, queue)
 }
 
 /// Сколько видеокарта считает обычную отправку. Отдельным прогоном: чтение отметок времени у некоторых драйверов ждёт
@@ -157,7 +217,7 @@ pub fn measure(
         }
         // Нагрузка успевает встать в очередь раньше первого блока.
         thread::sleep(Duration::from_millis(100));
-        let (mut delays, queue) = play(gpu, played, requests);
+        let (mut delays, opening, queue) = play(gpu, played, requests);
         delays.sort_unstable();
         let reports = played
             .shows
@@ -168,6 +228,7 @@ pub fn measure(
         enough.store(true, Ordering::Relaxed);
         Measured {
             delays,
+            opening,
             queue,
             reports,
             card,

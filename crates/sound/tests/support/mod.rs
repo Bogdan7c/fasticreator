@@ -174,6 +174,7 @@ impl Player {
                 layout: Layout::interleaved(2),
                 direction: Direction::Forward,
                 generation: Generation::default(),
+                onset: Onset::default(),
             };
             let sound = block.places();
             let sound = sound.flat_map(|frame| [entry(frame, 0), entry(frame, 1)]);
@@ -216,6 +217,7 @@ pub fn heard_in(
         layout: Layout::interleaved(channels),
         direction: Direction::Forward,
         generation: Generation::default(),
+        onset: Onset::default(),
     };
     let places = block.places();
     let sound = places.flat_map(|frame| (0..usize::from(channels)).map(move |own| (frame, own)));

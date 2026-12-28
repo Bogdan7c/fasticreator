@@ -78,6 +78,38 @@ impl Generation {
     }
 }
 
+/// Плавное начало. Звук, который начали с середины, обрывался бы на полуслове, и эхо повторяло бы этот щелчок. Поэтому
+/// генераторы и вход первые мгновения нарастают.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Onset {
+    /// Отсчёт проекта, перед которым тишина.
+    pub at: i64,
+    /// За сколько отсчётов звук набирает силу. Ноль — звучит сразу: так бывает, когда раньше и правда ничего не было.
+    pub frames: u32,
+}
+
+impl Onset {
+    /// Место начала относительно отсчёта `first_frame`: в таком виде оно помещается в таблицу шейдера.
+    pub(crate) fn relative_to(self, first_frame: i64) -> i32 {
+        let apart = self.at - first_frame;
+        apart.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    }
+
+    /// Доля силы на отсчёте `frame`.
+    pub fn share(self, frame: i64) -> f32 {
+        risen(0, self.relative_to(frame), self.frames)
+    }
+}
+
+/// Доля силы на отсчёте `frame`, если звук начался на `at`. Ровно то же считает шейдер.
+pub(crate) fn risen(frame: i32, at: i32, length: u32) -> f32 {
+    if length == 0 {
+        return 1.0;
+    }
+    let passed = frame.saturating_sub(at).saturating_add(1);
+    (passed as f32 / length as f32).clamp(0.0, 1.0)
+}
+
 /// Кусок звука. Единица длины — аудиокадр: по одному отсчёту на каждый канал.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -89,6 +121,7 @@ pub struct Block {
     pub layout: Layout,
     pub direction: Direction,
     pub generation: Generation,
+    pub onset: Onset,
 }
 
 impl Block {
@@ -127,6 +160,7 @@ mod tests {
             layout: Layout::new(2, Arrangement::Interleaved).unwrap(),
             direction: Direction::Forward,
             generation: Generation::default(),
+            onset: Onset::default(),
         }
     }
 

@@ -1,6 +1,6 @@
 //! Инструменты и обработки по одному и набросок ролика целиком.
-use super::{Bench, Engine, blocks, id, runs, sketch};
-use media_engine::audio::TrackGraph;
+use super::{Bench, Engine, blocks, id, montage, runs, sketch};
+use media_engine::audio::{Store, TrackGraph};
 use sound::{
     Graph, Link, NodeKey, NodeKind, Note, NoteId, Origin, Passage, Pitch, ProjectTime, Score,
     Strike, TICKS_PER_SECOND,
@@ -67,10 +67,10 @@ impl Bench<'_> {
     /// Каждый узел отдельно: у инструментов восемь голосов.
     pub fn print_nodes(&self) {
         println!(
-            "\n| Считает | Узел | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | Опоздало блоков | \
-             Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс |"
+            "\n| Считает | Узел | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Из них ждал карту | Дольше куска | Опоздало блоков | \
+             Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс | Звук через, мс | Точный через, с | Неточных блоков |"
         );
-        println!("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        println!("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
         for (engine, load) in runs() {
             for name in NODES {
                 let (graph, score) = at_work(name);
@@ -83,11 +83,12 @@ impl Bench<'_> {
 
     /// Набросок ролика, одна дорожка и четыре таких же рядом.
     pub fn print_song(&self) {
+        self.print_memory_of_the_sketch();
         println!(
-            "\n| Считает | Дорожек с наброском | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Дольше куска | \
-             Опоздало блоков | Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс |"
+            "\n| Считает | Дорожек с наброском | Видеокарта занята | p50, мс | p95 | p99 | Худшее | Из них ждал карту | Дольше куска | \
+             Опоздало блоков | Подхватил процессор | Не посчитал никто | Шейдеры на отправку, мс | Звук через, мс | Точный через, с | Неточных блоков |"
         );
-        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
         for (engine, load) in runs() {
             for count in [1usize, 4] {
                 let workshop = self.workshop(engine);
@@ -101,6 +102,26 @@ impl Bench<'_> {
                 self.print_row(engine, load, &count.to_string(), (&shows, THICKEST_SECOND));
             }
         }
+    }
+
+    /// Состояние — это кольца и память узлов. У каждого хода оно своё, столько же занял бы и снимок.
+    fn print_memory_of_the_sketch(&self) {
+        let sketch = sketch::sketch();
+        let workshop = self.workshop(Engine::Card);
+        let prepared = workshop.prepare(&sketch.graph).unwrap();
+        let show = TrackGraph::new(prepared, sketch.score).unwrap();
+        let route = show.route(montage(&[]).audio).unwrap();
+        let places = route
+            .iter()
+            .flat_map(|pass| [&pass.hears, &pass.tells, &pass.keeps]);
+        let own = places
+            .flatten()
+            .filter(|place| place.store == Store::VideoMemory);
+        let bytes = own.map(|place| place.bytes.end).max().unwrap_or(0);
+        println!(
+            "\nСостояние наброска в видеопамяти: {:.1} МиБ",
+            bytes as f64 / f64::from(1 << 20)
+        );
     }
 
     fn print_row(

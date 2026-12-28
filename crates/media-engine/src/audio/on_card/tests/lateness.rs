@@ -7,7 +7,7 @@ use std::time::Instant;
 const PORTION: usize = 512;
 
 /// Настройки, при которых видеокарте дают совсем мало времени.
-fn impatient() -> GraphSettings {
+pub(super) fn impatient() -> GraphSettings {
     let mut settings = settings();
     settings.live.patience = Duration::from_millis(3);
     settings.live.return_after = Duration::from_millis(30);
@@ -49,7 +49,11 @@ fn play_until(
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut portions = 0;
     while !is_enough(portions) {
-        assert!(Instant::now() < deadline, "не дождались");
+        assert!(
+            Instant::now() < deadline,
+            "не дождались: {:?}",
+            bench.report()
+        );
         let began = Instant::now();
         told.extend(bench.take(PORTION, 128, entry));
         slowest = slowest.max(began.elapsed());

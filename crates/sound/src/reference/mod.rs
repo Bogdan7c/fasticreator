@@ -9,9 +9,9 @@ mod tests;
 pub(crate) use kernels::KernelKind;
 
 use crate::{
-    block::Block,
+    block::{Block, risen},
     graph::{CheckedGraph, NodeKey, Source, Wire},
-    node::{Memory, Node},
+    node::{Memory, Node, NodeKind},
     orders::{Cursor, Orders, TimedStep},
     score::PlayedScore,
     timing::{StepTiming, Timing, memory_length},
@@ -187,6 +187,13 @@ impl Machine {
             };
             if let Some(kernel) = step.node.kernel() {
                 kernel.run(&mut work);
+            }
+            let (at, length) = self.orders.onset;
+            if step.node.kind() == NodeKind::Generator && length > 0 {
+                for (frame, samples) in (0..).zip(fresh.chunks_exact_mut(channels)) {
+                    let share = risen(frame, at, length);
+                    samples.iter_mut().for_each(|sample| *sample *= share);
+                }
             }
             self.rings[place].store(block.first_frame, fresh, channels);
             if place == self.graph.exit() {

@@ -21,6 +21,9 @@ pub struct LivePace {
     pub start_patience: Duration,
     /// Через сколько после сбоя звать видеокарту снова.
     pub return_after: Duration,
+    /// Сколько видеокарта вправе подряд заниматься прогревом. Столько самое большее подождёт из-за него кадр или соседний
+    /// звук; прогрев подлиннее едет кусками. Больше — граф с долгим хвостом скорее звучит точно.
+    pub warm_up_slice: Duration,
 }
 
 /// Как граф считается для файла: крупными блоками и без часов.
@@ -57,8 +60,10 @@ pub struct GraphSettings {
     pub glide: Duration,
     /// За сколько сглаживается стык, когда звук переходит от видеокарты к запасному пути и обратно.
     pub seam: Duration,
-    /// Сколько недавнего звука помнить, чтобы эталон и вернувшаяся видеокарта восстановили по нему своё состояние.
-    /// Графу, которому нужно больше, эталон посреди звучания не поможет: опоздавший блок заменяет `late`.
+    /// За сколько точный ход сменяет короткий: хвосты того, что звучало до пуска, проступают плавно.
+    pub handover: Duration,
+    /// Самый долгий прогрев вживую. Столько звука перед местом пуска читают и столько недавнего помнят. Графу с хвостом
+    /// длиннее пропущенное начало хвоста вернёт только время.
     pub longest_catch_up: Duration,
     pub late: LatePolicy,
 }
@@ -74,6 +79,7 @@ impl Default for GraphSettings {
                 waiting_share: 0.75,
                 start_patience: Duration::from_millis(500),
                 return_after: Duration::from_secs(1),
+                warm_up_slice: Duration::from_millis(4),
             },
             file: FilePace {
                 block_frames: 4096,
@@ -85,7 +91,8 @@ impl Default for GraphSettings {
             loudest_db: 24.0,
             glide: Duration::from_millis(5),
             seam: Duration::from_millis(5),
-            longest_catch_up: Duration::from_secs(4),
+            handover: Duration::from_millis(100),
+            longest_catch_up: Duration::from_secs(20),
             late: LatePolicy::Silence,
         }
     }
@@ -116,6 +123,10 @@ impl GraphSettings {
         // Ноль оставил бы граф без запаса до следующего пуска.
         live.waiting_share = sane(live.waiting_share, usual.live.waiting_share, 0.01, 0.95);
         live.start_patience = live.start_patience.min(Duration::from_secs(10));
+        let shortest_slice = Duration::from_micros(100);
+        live.warm_up_slice = live
+            .warm_up_slice
+            .clamp(shortest_slice, Duration::from_secs(10));
         let file = &mut self.file;
         file.block_frames = file.block_frames.clamp(SHORTEST_BLOCK, LONGEST_BLOCK);
         file.blocks_ahead = file.blocks_ahead.clamp(1, MOST_AHEAD);
@@ -124,6 +135,7 @@ impl GraphSettings {
         self.loudest_db = sane(self.loudest_db, usual.loudest_db, 0.0, 60.0);
         self.glide = self.glide.min(Duration::from_secs(1));
         self.seam = self.seam.min(Duration::from_millis(100));
+        self.handover = self.handover.min(Duration::from_secs(5));
         self.longest_catch_up = self.longest_catch_up.min(Duration::from_secs(60));
         self
     }
@@ -174,6 +186,8 @@ mod tests {
         settings.live.patience = Duration::from_secs(1000);
         settings.live.catch_up_patience = Duration::from_secs(1000);
         settings.live.waiting_share = 7.0;
+        settings.live.warm_up_slice = Duration::ZERO;
+        settings.handover = Duration::from_secs(1000);
         let sane = settings.within_reason();
         assert_eq!((sane.live.block_frames, sane.live.blocks_ahead), (64, 1));
         assert_eq!(sane.file.block_frames, LONGEST_BLOCK);
@@ -181,5 +195,7 @@ mod tests {
         assert_eq!(sane.live.patience, Duration::from_secs(1));
         assert_eq!(sane.live.catch_up_patience, Duration::from_secs(1));
         assert_eq!(sane.live.waiting_share, 0.95);
+        assert_eq!(sane.live.warm_up_slice, Duration::from_micros(100));
+        assert_eq!(sane.handover, Duration::from_secs(5));
     }
 }
