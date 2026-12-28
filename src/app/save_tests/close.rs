@@ -244,6 +244,86 @@ fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
     assert_eq!(app.document().markers().len(), 2);
 }
 
+/// Приложение с проектом, у которого уже есть файл и правка поверх него.
+fn saved_and_edited(path: &std::path::Path, writer: Box<dyn ProjectWriter>) -> EditorApp {
+    let mut app = app_with_files(None, Some(path.to_owned()), writer);
+    edit_document(&mut app, 1.0);
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    wait_for_save(&mut app);
+    edit_document(&mut app, 2.0);
+    app
+}
+
+/// Проект сохраняет себя сам, и окно не спрашивает о том, что и так запишет.
+#[test]
+fn close_with_autosave_writes_the_work_and_does_not_ask() {
+    let directory = TempDir::new("close-autosave");
+    let path = directory.file("project.fcreator");
+    let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    assert_eq!(app.controller.save_state(), SaveState::Dirty);
+    let context = Context::default();
+    run_frame_output(&context, &mut app, close_request_input(0.1));
+    assert_eq!(app.save.question(), None);
+    wait_for_close(&context, &mut app, 0.2);
+    let written = load_document(&path).unwrap().document;
+    assert_eq!(written.markers().len(), 2);
+}
+
+/// Записать не удалось — тогда вопрос нужен: без ответа работа пропала бы.
+#[test]
+fn close_with_autosave_asks_when_the_write_fails() {
+    let directory = TempDir::new("close-autosave-failed");
+    let path = directory.file("project.fcreator");
+    let writer = FakeWriter::failing(std::io::ErrorKind::PermissionDenied);
+    // Первая запись не удалась, но файл человек уже выбрал.
+    let mut app = saved_and_edited(&path, Box::new(writer));
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    let context = Context::default();
+    run_frame_output(&context, &mut app, close_request_input(0.1));
+    wait_for_save(&mut app);
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    assert_eq!(app.close, CloseState::Open);
+}
+
+/// Человек сам нажал Save и сразу закрыл окно: запись уже идёт, и спрашивать о ней нечего. Но правка, сделанная после, — уже
+/// повод спросить: автосохранение выключено.
+#[test]
+fn close_right_after_saving_asks_only_about_what_came_later() {
+    for later in [None, Some(3.0)] {
+        let directory = TempDir::new("close-after-save");
+        let path = directory.file("project.fcreator");
+        let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
+        app.apply_file_choice(FileMenuChoice::Save, 0.1);
+        assert_eq!(app.controller.save_state(), SaveState::Saving);
+        if let Some(at) = later {
+            edit_document(&mut app, at);
+        }
+        app.request_close();
+        assert_eq!(app.save.question(), None, "запись ещё идёт");
+        wait_for_save(&mut app);
+        if later.is_some() {
+            assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+            assert_eq!(app.close, CloseState::Open);
+        } else {
+            wait_for_close(&Context::default(), &mut app, 0.2);
+        }
+    }
+}
+
+/// Вопрос уже на экране, а проект тем временем записали. Спрашивать больше не о чем: окно закрывается, как и просили.
+#[test]
+fn a_question_that_lost_its_reason_answers_itself() {
+    let directory = TempDir::new("close-question");
+    let path = directory.file("project.fcreator");
+    let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
+    app.request_close();
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    app.apply_file_choice(FileMenuChoice::Save, 0.1);
+    wait_for_close(&Context::default(), &mut app, 0.2);
+    assert_eq!(load_document(&path).unwrap().document.markers().len(), 2);
+}
+
 #[test]
 fn discard_stops_playback_and_close_is_not_reissued() {
     let mut app = app_with_files(None, None, Box::new(AtomicProjectWriter::new()));

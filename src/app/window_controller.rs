@@ -236,7 +236,7 @@ impl WindowController {
     }
 
     /// Берёт у сессии свежий снимок. Отказать владельцу она может, только если упала сама: окно остаётся с прежним.
-    fn look(&mut self) {
+    pub(super) fn look(&mut self) {
         match self.session.view(self.link) {
             Ok(sight) => self.sight = sight,
             Err(refusal) => eprintln!("Ядро не показало документ: {:?}", refusal.reason),

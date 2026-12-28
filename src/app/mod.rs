@@ -1346,6 +1346,8 @@ impl EditorApp {
 
     // Применяем события работы с файлом: замена документа и объяснения словами.
     fn apply_save_events(&mut self, events: &mut Vec<SaveEvent>) {
+        // Отказ заменить проект сам начинает запись: её события разберут следующим кадром.
+        let mut later = Vec::new();
         // Разбираем события по одному.
         for event in events.drain(..) {
             let intent = match &event {
@@ -1356,11 +1358,13 @@ impl EditorApp {
                 continue;
             };
             if refusal.reason.as_deref() == Some(reasons::PROJECT_UNSAVED) {
-                self.save.ask_again(intent);
+                self.save
+                    .ask_again(intent, &mut self.controller, &mut later);
             } else {
                 self.state.notify(notices::core_refusal_text(&refusal));
             }
         }
+        events.append(&mut later);
     }
 
     /// Отказать может только замена проекта: тогда в окне всё по-прежнему.

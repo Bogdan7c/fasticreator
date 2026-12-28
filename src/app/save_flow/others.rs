@@ -1,5 +1,5 @@
 //! Файл проекта и чужие программы: место файла у всех одно, правят проект все, а открыть другой они просят окно.
-use super::{PendingIntent, SaveFlow, WindowController};
+use super::{SaveFlow, WindowController};
 use crate::{
     model::ids::MediaId,
     saving::{SaveEvent, SaveReason},
@@ -65,10 +65,5 @@ impl SaveFlow {
         self.chosen = None;
         self.write_reason = None;
         self.unresolved = unresolved;
-    }
-
-    /// Проект не сменился: в нём появилась работа, о которой человек не знал. Его спрашивают заново.
-    pub fn ask_again(&mut self, intent: PendingIntent) {
-        self.question = Some(intent);
     }
 }

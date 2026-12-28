@@ -15,8 +15,11 @@
 mod numbers;
 /// Место файла, общее с чужими программами.
 mod others;
+/// Когда о несохранённом спрашивают, а когда его просто записывают.
+mod parting;
 
 use numbers::Purpose;
+use parting::{Leftover, Waiting};
 
 // Импортируем путь файла проекта.
 use std::path::{Path, PathBuf};
@@ -89,7 +92,7 @@ pub struct SaveFlow {
     // Вопрос о несохранённых правках, ожидающий ответа пользователя.
     question: Option<PendingIntent>,
     // Действие, которое ждёт окончания записи.
-    after_write: Option<PendingIntent>,
+    after_write: Option<Waiting>,
     // Причина идущей записи: подтверждение словами зависит от неё.
     write_reason: Option<SaveReason>,
     // Разрешение закрыть окно: его забирает приложение.
@@ -328,24 +331,11 @@ impl SaveFlow {
     ) {
         // Повторный OS close не создаёт второй вопрос во время Save-before-close:
         // иначе Cancel второго вопроса оставил бы скрытое after_write=Close.
-        if self.after_write == Some(PendingIntent::CloseWindow) {
+        let waiting = self.after_write.map(|waiting| waiting.intent);
+        if waiting == Some(PendingIntent::CloseWindow) {
             return;
         }
         self.request(PendingIntent::CloseWindow, controller, events);
-    }
-
-    /// Расстаётся с проектом. Несохранённые правки сначала требуют ответа пользователя.
-    fn request(
-        &mut self,
-        intent: PendingIntent,
-        controller: &mut WindowController,
-        events: &mut Vec<SaveEvent>,
-    ) {
-        if Self::needs_warning(controller.save_state()) {
-            self.question = Some(intent);
-        } else {
-            self.finish_with_project(intent, controller, events);
-        }
     }
 
     // Отвечаем на вопрос о несохранённых изменениях.
@@ -374,11 +364,11 @@ impl SaveFlow {
             UnsavedChoice::Save => {
                 // Запись уже идёт: дожидаемся её результата и продолжаем действие.
                 if controller.save_in_progress() {
-                    self.after_write = Some(intent);
+                    self.after_write = Some(Waiting::writing(intent));
                     return;
                 }
                 // Действие выполнится после успешной записи.
-                self.after_write = Some(intent);
+                self.after_write = Some(Waiting::writing(intent));
                 // Путь неизвестен: сначала спрашиваем файл. Отказ вернёт этот вопрос.
                 if !self.has_file() {
                     self.ask_where_to_save(project_name, controller, events);
@@ -431,6 +421,7 @@ impl SaveFlow {
             // Применяем ответ к владельцу документа.
             self.apply_outcome(outcome, controller, events);
         }
+        self.drop_settled_question(controller, events);
         self.follow_dialog(controller, events);
     }
 
@@ -489,12 +480,16 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
     ) {
         // Ждём ли мы окончания записи ради отложенного действия.
-        let Some(intent) = self.after_write else {
+        let Some(Waiting { intent, leftover }) = self.after_write else {
             return;
         };
         // Документ успел измениться: записываем ещё раз,
         // иначе пользователь потерял бы правки, сделанные во время записи.
         if matches!(controller.save_state(), SaveState::Dirty) {
+            if leftover == Leftover::Ask {
+                self.return_to_question();
+                return;
+            }
             // Новая запись идёт по тому же пути.
             self.start_write(controller, events, Purpose::User);
             return;
@@ -627,7 +622,7 @@ impl SaveFlow {
         let file = answer.files.first().cloned();
         match (&answer.purpose, file) {
             (FilePurpose::OpenProject, Some(_)) if self.has_new_work(controller) => {
-                self.question = Some(PendingIntent::OpenProject);
+                self.request(PendingIntent::OpenProject, controller, events);
             }
             (FilePurpose::OpenProject, Some(path)) => self.open_file(path, events),
             (FilePurpose::OpenProject, None) => {}
@@ -645,8 +640,8 @@ impl SaveFlow {
 
     /// Действие ждало записи, а она не состоялась: вопрос о правках возвращается.
     fn return_to_question(&mut self) {
-        if let Some(intent) = self.after_write.take() {
-            self.question = Some(intent);
+        if let Some(waiting) = self.after_write.take() {
+            self.question = Some(waiting.intent);
         }
     }
 
@@ -677,18 +672,5 @@ impl SaveFlow {
             document: Box::new(document),
             may_lose: self.agreed_to_lose(),
         });
-    }
-
-    // Нужно ли предупреждать о несохранённых изменениях.
-    fn needs_warning(
-        // Состояние сохранности документа.
-        state: SaveState,
-    ) -> bool {
-        // Предупреждаем о правках, идущей записи и неудачной записи:
-        // во всех этих случаях файл не содержит то, что видит пользователь.
-        matches!(
-            state,
-            SaveState::Dirty | SaveState::Saving | SaveState::SaveFailed
-        )
     }
 }

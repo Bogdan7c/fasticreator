@@ -3,7 +3,7 @@
 //! Объект завели и отменили — содержимое прежнее, сохранять человеку нечего, а номер другой клиент уже видел. После открытия
 //! файла он не должен достаться новому объекту. Человек этой записи не просил, поэтому о ней не говорят, отказ её не
 //! повторяют, а файл, который успела поменять другая программа, не трогают.
-use super::{PendingIntent, SaveEvent, SaveFlow, WindowController};
+use super::{PendingIntent, SaveEvent, SaveFlow, Waiting, WindowController};
 use crate::{editor::AutosaveScope, saving::SaveReason};
 
 /// Ради чего пишут файл.
@@ -46,7 +46,7 @@ impl SaveFlow {
         let is_behind = self.has_file() && controller.has_unkept_numbers();
         let is_counting = controller.is_counting();
         if is_counting || is_behind && self.start_write(controller, events, Purpose::Counter) {
-            self.after_write = Some(intent);
+            self.after_write = Some(Waiting::writing(intent));
         } else {
             self.run_intent(intent, controller, events);
         }
@@ -62,8 +62,8 @@ impl SaveFlow {
         if controller.save_in_progress() {
             return;
         }
-        if let Some(intent) = self.after_write.take() {
-            self.request(intent, controller, events);
+        if let Some(waiting) = self.after_write.take() {
+            self.request(waiting.intent, controller, events);
         }
     }
 }
