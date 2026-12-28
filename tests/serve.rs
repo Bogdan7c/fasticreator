@@ -12,7 +12,7 @@ use document::project_file::load_document;
 use serde_json::json;
 use service::*;
 use std::{
-    io::Read as _,
+    io::{Read as _, Write as _},
     path::Path,
     process::Stdio,
     time::{Duration, Instant},
@@ -96,6 +96,7 @@ fn unnamed_work_is_kept_aside() {
 #[test]
 fn a_program_that_started_the_service_talks_through_its_streams() {
     let machine = Machine::new("serve-stdin");
+    machine.write_settings("autosave = false\n");
     let film = machine.film();
     let before = markers_in(&film);
     let launch = |level: &'static str| {
@@ -124,6 +125,41 @@ fn a_program_that_started_the_service_talks_through_its_streams() {
     assert_eq!(missing, Some(Right::EditDirectly));
 }
 
+/// Так зовут службу из сценария оболочки: прислали всё разом и закрыли stdin. Ответы приходят все, проект сохранён, процесса
+/// больше нет — автосохранение здесь ни при чём, оно выключено.
+#[test]
+fn a_closed_stdin_ends_the_service_after_the_last_answer() {
+    let machine = Machine::new("serve-pipe");
+    machine.write_settings("autosave = false\n");
+    let film = machine.film();
+    let before = markers_in(&film);
+    let mut command = machine.command();
+    command.arg("--serve").arg(&film).arg("--stdin");
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut program = command.stderr(Stdio::piped()).spawn().unwrap();
+    let mut lines = vec![json!({
+        "type": "hello", "version": { "major": 0, "minor": 1 }, "name": "Shell",
+    })];
+    lines.extend((1..=3).map(|id| {
+        json!({
+            "type": "request", "id": id, "do": "edit", "operation": format!("line-{id}"),
+            "place": { "variant": 1 }, "expected": 1,
+            "commands": [{ "op": "marker.add", "input": { "at": format!("{id}s") } }],
+        })
+    }));
+    let mut stdin = program.stdin.take().unwrap();
+    for line in lines {
+        writeln!(stdin, "{line}").unwrap();
+    }
+    drop(stdin);
+    let output = ended(program);
+    assert!(output.status.success(), "{output:?}");
+    let answers = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(answers.lines().count(), 4, "{answers}");
+    assert_eq!(answers.matches("\"receipt\"").count(), 6, "{answers}");
+    assert_eq!(markers_in(&film), before + 3);
+}
+
 /// Говорят со службой, которую запустили через stdin, и просят её закончить сигналом: ждать закрытия stdin она не станет.
 #[test]
 fn a_signal_ends_a_service_that_reads_its_stdin() {
@@ -135,7 +171,7 @@ fn a_signal_ends_a_service_that_reads_its_stdin() {
     let mut program = command.stderr(Stdio::piped()).spawn().unwrap();
     let mut said = program.stdout.take().unwrap();
     // Первая строка — отказ на то, что приветствием не было: служба уже слушает и сигналы, и stdin.
-    std::io::Write::write_all(program.stdin.as_mut().unwrap(), b"{}\n").unwrap();
+    program.stdin.as_mut().unwrap().write_all(b"{}\n").unwrap();
     let mut first = [0; 1];
     said.read_exact(&mut first).unwrap();
     let pid = rustix::process::Pid::from_child(&program);
