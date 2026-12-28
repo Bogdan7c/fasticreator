@@ -280,6 +280,12 @@ impl PlaybackBridge {
         self.steady_seen = None;
         self.reported.clear();
         self.unreported.clear();
+        // Показ прежнего проекта кончился вместе с ним: новый стоит в начале, с обычной скоростью и без чужой границы.
+        self.rate = 1.0;
+        self.stop_at = None;
+        self.position = MediaTime::ZERO;
+        self.measured_at = None;
+        self.phase = PlaybackPhase::Paused;
     }
 
     /// Кеш очистили: нужное проекту просим заново, с чистого листа.

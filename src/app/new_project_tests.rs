@@ -11,8 +11,14 @@ use crate::{
         shape::ShapeKind,
         simulation::{ForcePush, ParticlePreset},
         table::TableSpec,
+        time::Time,
     },
-    state::{EditorInputZone, effect_choice::ChosenEffect, key_desk::KeyframeSelection},
+    state::{
+        EditorInputZone,
+        effect_choice::ChosenEffect,
+        key_desk::KeyframeSelection,
+        player::{PlayOrder, PlayRate, TransportAction},
+    },
 };
 use egui::{Key, Modifiers};
 
@@ -188,4 +194,44 @@ fn the_ways_of_the_person_stay() {
     assert_eq!(state.timeline.main_magnet, was.main_magnet);
     assert_eq!(state.timeline.keys.is_open(), was.keys.is_open());
     assert!(!state.player.monitor_audio);
+}
+
+/// Показ прежнего проекта шёл вдвое быстрее и до своей границы: новый стоит в начале, с обычной скоростью и без чужой границы.
+#[test]
+fn playback_of_the_former_project_ends_with_it() {
+    let mut window = Window::new();
+    let order = PlayOrder {
+        from: Some(seconds(1.0)),
+        until: Some(seconds(6.0)),
+        rate: PlayRate::new(2.0),
+    };
+    window
+        .app()
+        .apply_transport_action(TransportAction::Play(order));
+    window.settle();
+    assert!(window.app().state.player.is_playing());
+    let twin = window.app().document().clone();
+    window.app().replace_document(twin, DocumentOrigin::New);
+    let is_at_rest = |window: &mut Window, when: &str| {
+        let app = window.app();
+        let player = &app.state.player;
+        assert!(!player.is_playing(), "{when}: играет");
+        assert_eq!(player.playhead(), Time::ZERO, "{when}");
+        assert_eq!(player.rate(), 1.0, "{when}");
+        assert_eq!(app.playback.stops_at(), None, "{when}");
+    };
+    is_at_rest(&mut window, "сразу");
+    window.settle();
+    is_at_rest(&mut window, "через кадр");
+    // Обычный пуск доходит до конца монтажа, а не до прежней границы.
+    window
+        .app()
+        .apply_transport_action(TransportAction::Play(PlayOrder {
+            from: Some(seconds(5.5)),
+            ..PlayOrder::FROM_HERE
+        }));
+    while window.app().state.player.is_playing() {
+        window.harness.step();
+    }
+    assert_eq!(window.app().state.player.playhead(), seconds(8.0));
 }

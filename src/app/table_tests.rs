@@ -1,7 +1,10 @@
 //! Таблица глазами человека: файл в библиотеку, ячейки на месте таймлайна, вставка из Excel, слежение за файлом.
 use super::editing_tests::Window;
 use crate::{
-    model::{chart::ChartKind, table::Table, time::Time},
+    editor::DocumentOrigin,
+    model::{
+        chart::ChartKind, project::Project, settings::ProjectSettings, table::Table, time::Time,
+    },
     test_support::TempDir,
     workspace::PanelId,
     workspace::WorkspaceAction,
@@ -318,4 +321,51 @@ fn a_workbook_is_answered_with_advice() {
     let advice = "Book.XLSX: save it as CSV and import that file, or paste its cells into a table.";
     assert!(studio.shows(advice));
     assert!(*studio.window.app().document() == before);
+}
+
+/// Файл ещё читали, когда открыли другой проект: ни ввоз, ни новый файл для таблицы к нему не относятся.
+#[test]
+fn a_file_asked_for_in_the_former_project_never_lands_in_the_new_one() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    let table = studio.tables().next().unwrap().id();
+    let late = ["asked.csv", "relinked.csv"].map(|name| studio.folder.file(name));
+    for file in &late {
+        std::fs::write(file, "Late\nyes\n").unwrap();
+    }
+    let app = studio.window.app();
+    app.import_files(&late[..1]);
+    app.relink_table(table, &late[1]);
+    app.replace_document(
+        Project::new(ProjectSettings::default()),
+        DocumentOrigin::New,
+    );
+    // Файлы читают по порядку: пришёл этот — значит, прочитаны и прежние.
+    let own = studio.file();
+    studio.window.app().import_files(&[own]);
+    studio.wait("своя таблица", |studio| {
+        studio.tables().any(|table| table.name() == "cities.csv")
+    });
+    let names: Vec<_> = studio.tables().map(Table::name).collect();
+    assert_eq!(names, ["cities.csv"]);
+    studio.window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(studio.tables().count(), 0, "в истории лишняя правка");
+}
+
+/// Новый проект идёт за тем же файлом: пока он был закрыт, файл изменился, и прочитать его надо сразу.
+#[test]
+fn a_new_project_reads_a_file_the_former_one_followed() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    let closed = studio.window.app().document().clone();
+    studio.write("City;People\nKyiv;3 000 000\n");
+    studio.wait("новое число", |studio| studio.rows().len() == 2);
+    let app = studio.window.app();
+    app.replace_document(closed, DocumentOrigin::New);
+    assert_eq!(studio.rows().len(), 3);
+    studio.wait("свежее содержимое", |studio| {
+        studio.rows().len() == 2
+    });
 }

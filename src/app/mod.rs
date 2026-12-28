@@ -385,6 +385,8 @@ pub struct EditorApp {
     save_events: Vec<SaveEvent>,
     // Копия клипов между Copy/Paste: это model fragment, а не системные media bytes.
     clipboard: Option<ClipClipboard>,
+    /// В памяти виджетов ещё лежит недописанное в прежнем проекте.
+    has_foreign_drafts: bool,
     // Настройки рабочего пространства: размеры и видимость панелей, масштаб интерфейса.
     workspace: Workspace,
     /// Какая палитра уже отдана egui.
@@ -713,6 +715,7 @@ impl EditorApp {
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
             clipboard: None,
+            has_foreign_drafts: false,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
             // Тема ещё не отдана контексту: это случится в первом кадре.
@@ -806,7 +809,25 @@ impl EditorApp {
         // Фрагмент мог ссылаться на источники прежнего документа, поэтому Paste не переносится
         // между проектами и не создаёт dangling media references.
         self.clipboard = None;
+        self.has_foreign_drafts = true;
         Ok(())
+    }
+
+    /// Открыли другой проект: недописанное в полях панелей, выбранное внутри них мышью и отмена набора относились к прежнему.
+    /// Лежит это не в [`UiState`], а в памяти виджетов, под номерами объектов, и в новом проекте те же номера у других вещей.
+    /// Размеры панелей и прокрутку egui хранит отдельно: они остаются.
+    fn forget_drafts(&mut self, context: &egui::Context) {
+        if !std::mem::take(&mut self.has_foreign_drafts) {
+            return;
+        }
+        egui::Popup::close_all(context);
+        context.data_mut(|memory| {
+            let drafts: Vec<_> = memory.temp_keys().collect();
+            for draft in drafts {
+                memory.remove_temp_raw(draft);
+            }
+            memory.remove_by_type::<egui::text_edit::TextEditState>();
+        });
     }
 
     /// Новый кадр превью, который уйдёт на экран вместе с этим кадром окна: по его метке в журнале
@@ -983,6 +1004,7 @@ impl EditorApp {
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(frame_time);
         self.follow_kept_physics(ui.ctx());
+        self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         self.follow_mask_wish();

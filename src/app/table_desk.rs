@@ -47,6 +47,9 @@ impl TableDesk {
         self.oddities.clear();
         self.relinking.clear();
         self.wants_panel = false;
+        if let Some(watch) = &mut self.watch {
+            watch.forget_project();
+        }
     }
 }
 

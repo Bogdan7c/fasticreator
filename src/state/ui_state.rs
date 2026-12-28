@@ -341,7 +341,7 @@ impl UiState {
         } = self;
         library.clear_card();
         timeline.forget_project();
-        player.reset_preview();
+        player.forget_project();
         canvas.reset();
         *variants = Default::default();
         *tables = Default::default();

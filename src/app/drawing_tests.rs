@@ -1,15 +1,16 @@
 //! Графика из файла SVG глазами человека: ввоз, плитка, цвет, прорисовка и обновление.
 use super::{editing_tests::Window, matte_tests::color_at_moment};
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::{DocumentOrigin, EditorAction, EditorCommand},
     engine,
     library::LibraryTab,
     model::{
         ids::ClipId,
         mask::MaskVector,
         motion::{Leaves, MotionKind, TextUnit},
-        project::{Clip, ClipEdge, SequenceId, Track},
+        project::{Clip, ClipEdge, Project, SequenceId, Track},
         repaint::Shade,
+        settings::ProjectSettings,
         time::Time,
     },
     project_file::{decode, encode},
@@ -357,4 +358,37 @@ fn thick_lines_fit_into_the_frame() {
     // Всё вместе: от 15 до 108 по высоте и от 0 до 165 по ширине.
     let shape = area.size.x / area.size.y;
     assert!((shape - 165.0 / 93.0).abs() < 0.02, "{shape}");
+}
+
+/// Файл ещё читали, когда открыли другой проект: в нём чужой графики не появляется.
+#[test]
+fn a_drawing_asked_for_in_the_former_project_never_lands_in_the_new_one() {
+    let mut studio = Studio::new();
+    studio.write("#ffffff", "");
+    studio.import();
+    let document = studio.window.harness.state().document();
+    let compound = document.drawings().next().unwrap().0.id();
+    let late = ["asked.svg", "relinked.svg"].map(|name| studio.folder.file(name));
+    for file in &late {
+        std::fs::copy(studio.file(), file).unwrap();
+    }
+    let app = studio.window.app();
+    app.import_files(&late[..1]);
+    app.relink_drawing(compound, &late[1]);
+    app.replace_document(
+        Project::new(ProjectSettings::default()),
+        DocumentOrigin::New,
+    );
+    // Файлы читают по порядку: пришёл этот — значит, прочитаны и прежние.
+    let own = studio.file();
+    studio.window.app().import_files(&[own]);
+    let names = |window: &Window| -> Vec<String> {
+        let document = window.harness.state().document();
+        let drawings = document.drawings();
+        drawings.map(|(own, _)| own.name().to_owned()).collect()
+    };
+    studio.wait("своя графика", |window| {
+        names(window).iter().any(|name| name == "summit.svg")
+    });
+    assert_eq!(names(&studio.window), ["summit.svg"]);
 }

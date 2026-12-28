@@ -226,7 +226,7 @@ impl PlayerState {
         self.preview_status
     }
     /// Записывает итог наблюдения preview за ход; единственный путь записи, кроме
-    /// `mark_preview_*`/`reset_preview`, чтобы владелец контролировал переходы статуса.
+    /// `mark_preview_*`/`forget_project`, чтобы владелец контролировал переходы статуса.
     pub fn observe_preview_status(&mut self, status: PreviewStatus) {
         self.preview_status = status;
     }
@@ -281,12 +281,14 @@ impl PlayerState {
         self.preview_status = PreviewStatus::Failed;
     }
 
-    // Сбрасываем поверхность preview при замене проекта.
-    pub fn reset_preview(&mut self) {
-        // Новый документ не должен показывать кадр прежнего проекта.
-        self.preview_status = PreviewStatus::NoFrame;
-        // Жест прежнего документа больше не существует.
-        self.scrubbing = false;
+    /// Открыли другой проект: он стоит в начале, а кадр, скорость и протяжка прежнего к нему не относятся. Размер картинки и
+    /// звук просмотра выбирал человек, они остаются.
+    pub fn forget_project(&mut self) {
+        *self = Self {
+            preview_zoom: self.preview_zoom,
+            monitor_audio: self.monitor_audio,
+            ..Self::default()
+        };
     }
 }
 

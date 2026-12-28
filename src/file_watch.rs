@@ -37,13 +37,20 @@ enum Order {
     Import(PathBuf),
     /// Файлы, за которыми следить с этого мига.
     Watch(Vec<PathBuf>),
+    /// Открыли другой проект: всё известное о файлах забыто, и дальше новости относятся к этой очереди.
+    Forget(ProjectTurn),
 }
+
+/// Который по счёту проект открыт. Файл читают в другом потоке, и прочитанное могло прийти уже после смены проекта.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ProjectTurn(u64);
 
 pub(crate) struct FileWatch<T> {
     orders: Sender<Order>,
-    news: Receiver<FileNews<T>>,
+    news: Receiver<(ProjectTurn, FileNews<T>)>,
     /// За чем поток следит сейчас.
     watched: Vec<PathBuf>,
+    turn: ProjectTurn,
 }
 
 impl<T: Send + 'static> FileWatch<T> {
@@ -61,6 +68,7 @@ impl<T: Send + 'static> FileWatch<T> {
             .name(name.to_owned())
             .spawn(move || {
                 let mut watched = Watched::default();
+                let mut turn = ProjectTurn::default();
                 let read = |path: PathBuf, wanted: Wanted| {
                     let content = read_whole(&path);
                     let content = content.and_then(|content| read(&path, &content));
@@ -77,11 +85,16 @@ impl<T: Send + 'static> FileWatch<T> {
                             watched.keep(paths);
                             watched.look(&read)
                         }
+                        Ok(Order::Forget(next)) => {
+                            turn = next;
+                            watched = Watched::default();
+                            Vec::new()
+                        }
                         Err(RecvTimeoutError::Timeout) => watched.look(&read),
                         Err(RecvTimeoutError::Disconnected) => return,
                     };
                     for news in fresh {
-                        if outbox.send(news).is_err() {
+                        if outbox.send((turn, news)).is_err() {
                             return;
                         }
                         wake();
@@ -92,7 +105,17 @@ impl<T: Send + 'static> FileWatch<T> {
             orders,
             news,
             watched: Vec::new(),
+            turn: ProjectTurn::default(),
         })
+    }
+
+    /// Открыли другой проект. Файлы, о которых просили прежний, к нему не относятся, даже если их ещё читают, а файл, за которым
+    /// следят оба, читается заново.
+    pub(crate) fn forget_project(&mut self) {
+        self.turn = ProjectTurn(self.turn.0 + 1);
+        self.watched.clear();
+        // Поток погиб — новостей не будет и так; о самой беде скажет следующая просьба прочитать файл.
+        let _ = self.orders.send(Order::Forget(self.turn));
     }
 
     /// `false` — поток погиб, и читать некому.
@@ -111,7 +134,9 @@ impl<T: Send + 'static> FileWatch<T> {
     }
 
     pub(crate) fn news(&self) -> Option<FileNews<T>> {
-        self.news.try_recv().ok()
+        let mut fresh = self.news.try_iter();
+        let own = fresh.find(|(turn, _)| *turn == self.turn);
+        own.map(|(_, news)| news)
     }
 }
 

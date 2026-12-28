@@ -32,6 +32,9 @@ impl DrawingDesk {
     /// Номера графики у каждого проекта свои: выбор файла для прежней к новому не относится.
     pub(super) fn forget_project(&mut self) {
         self.relinking.clear();
+        if let Some(watch) = &mut self.watch {
+            watch.forget_project();
+        }
     }
 }
 
