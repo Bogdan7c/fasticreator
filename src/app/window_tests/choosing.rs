@@ -267,3 +267,27 @@ fn delete_does_not_follow_the_person_into_a_variant_opened_by_a_program() {
     desk.window().press(Modifiers::NONE, Key::Delete);
     assert_eq!(desk.count(TrackKind::Video), 1);
 }
+
+/// Переход выбирают по имени, и клипы при этом выбранными быть перестают.
+#[test]
+fn a_transition_is_chosen_by_its_name() {
+    let mut desk = Desk::new();
+    let second = desk.video(1);
+    desk.app().state.select_clip(second);
+    desk.app()
+        .add_library_transition(crate::test_support::knob("wipe"));
+    desk.window().settle();
+    let joined = desk.app().document().transitions()[0].id();
+    desk.app().state.select_nothing();
+    desk.select(WindowChoice::Clips(vec![clip(second)]));
+    let name = ObjectId::Transition(joined.value());
+    desk.select(WindowChoice::Transition(name.clone()));
+    let chosen = desk.state().chosen;
+    assert_eq!((chosen.transition, chosen.clips), (Some(name), Vec::new()));
+    assert_eq!(desk.app().state.selection().transition(), Some(joined));
+    let wrong = json!({ "choose": { "transition": clip(second) } });
+    assert_eq!(
+        desk.refused("window.select", wrong),
+        language::OBJECT_WRONG_KIND
+    );
+}

@@ -6,7 +6,8 @@ use crate::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
         mask::{MaskOwner, MaskTemplate, MaskVector},
-        project::{LinkPolicy, MaskEdit, SequenceId},
+        project::{FrameEdit, LinkPolicy, LookEdit, MaskEdit, SequenceId},
+        settings::FrameAspectPreset,
         simulation::{ForcePush, ParticlePreset},
         table::TableSpec,
     },
@@ -192,4 +193,71 @@ fn what_a_program_just_made_is_found() {
             .map(|()| marker)
     });
     assert_eq!(desk.state().chosen.marker, Some(made.unwrap()));
+}
+
+/// Вид графики и формат кадра — часть места: программа называет их, и окно их надевает.
+#[test]
+fn a_look_and_a_format_are_shown_by_the_place() {
+    let mut desk = Desk::new();
+    desk.run(EditorCommand::Frames(FrameEdit::Add {
+        size: FrameAspectPreset::Portrait.frame_size(),
+        name: String::new(),
+    }));
+    let tall = desk.state().place;
+    assert!(tall.format.is_some(), "новый формат не надет");
+    desk.done(
+        "window.show",
+        json!({ "place": Place::root(VariantId::MAIN) }),
+    );
+    assert_eq!(desk.app().controller.place().format, None);
+    desk.done("window.show", json!({ "place": tall }));
+    assert_eq!(desk.state().place, tall);
+
+    let second = desk.video(1);
+    desk.run(EditorCommand::Compound(CompoundEdit::Fold {
+        clips: vec![second],
+        links: LinkPolicy::IgnoreLinks,
+        center: None,
+    }));
+    let graphic = desk.app().state.selection().clips()[0];
+    let compound = desk.app().document().clip(graphic).unwrap().compound();
+    desk.done("window.show", show(&clip(graphic)));
+    let edit = LookEdit::Add { like: None };
+    desk.run(EditorCommand::Compound(CompoundEdit::Look {
+        compound: compound.unwrap(),
+        edit,
+    }));
+    let worn = desk.state().place;
+    assert!(worn.look.is_some(), "новый вид не надет");
+    let first = Place {
+        look: None,
+        ..worn.clone()
+    };
+    desk.done("window.show", json!({ "place": first }));
+    assert!(desk.app().document().worn_look().is_none());
+    desk.done("window.show", json!({ "place": worn }));
+    assert_eq!(desk.state().place, worn);
+    let mut lost = serde_json::to_value(&worn).unwrap();
+    lost["look"] = json!("no-such-look");
+    let refused = desk.refused("window.show", json!({ "place": lost }));
+    assert_eq!(refused, language::LOOK_GONE);
+    assert_eq!(desk.state().place, worn);
+}
+
+/// Путь отслеженного предмета открывают и закрывают по просьбе.
+#[test]
+fn a_tracked_object_is_shown_and_hidden() {
+    use crate::app::tracking_desk::tests::{draw_box, finish, objects, opened};
+    let (mut window, _) = opened();
+    window.click("Track an object");
+    draw_box(&mut window);
+    finish(&mut window);
+    let object = objects(&window)[0].0;
+    let mut desk = Desk::around(window);
+    desk.done("window.show", json!({ "inside": "nothing" }));
+    assert_eq!(desk.state().open.tracked_object, None);
+    let name = ObjectId::TrackedObject(object.value());
+    desk.done("window.show", show(&name));
+    assert_eq!(desk.state().open.tracked_object, Some(name));
+    assert_eq!(desk.app().state.track_tool.open_object(), Some(object));
 }

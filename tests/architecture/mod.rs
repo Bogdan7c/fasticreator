@@ -9,6 +9,7 @@
 //! - `extern` — будущие крейты ядра не называют окно, видеокарту и движок;
 //! - `bypass` — никто не меняет документ, настройки и полки мимо владельца ([`bypass`]);
 //! - `crate` — направление зависимостей крейтов по `cargo metadata` ([`crates`]);
+//! - `window` — у каждого состояния окна из инвентаря есть просьба чужой программы или причина, почему её нет ([`window`]);
 //! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]).
 //!
 //! Первые четыре правила работают храповиком: нынешние нарушения лежат в `exceptions.txt`, и список
@@ -22,6 +23,7 @@ pub mod lexer;
 pub mod paths;
 pub mod ratchet;
 pub mod source;
+pub mod window;
 
 use anyhow::Result;
 use std::{fmt, path::Path};
@@ -71,6 +73,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     let everything = [program, engine, document].concat();
     bypass::check(&everything, &mut findings, &mut problems);
     workspace.check(&mut findings, &mut problems);
+    window::check(root, &mut problems)?;
     ratchet::compare(root, &findings, &mut problems)?;
     ignored::check(root, &workspace, &mut problems)?;
     Ok(Report {

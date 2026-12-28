@@ -140,7 +140,7 @@ pub(in crate::app) fn answer(window: &mut Window, progress: TrackingProgress) {
     }
 }
 
-fn finish(window: &mut Window) {
+pub(in crate::app) fn finish(window: &mut Window) {
     let progress = TrackingProgress {
         sightings: sightings(FRAMES),
         share: 1.0,
