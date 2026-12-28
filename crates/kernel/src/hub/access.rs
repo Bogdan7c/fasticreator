@@ -62,7 +62,20 @@ impl Hub {
         }
     }
 
-    /// Что ядро ответило бы и почему. Прав не тратит и владельца не спрашивает.
+    /// Открыто ли это, когда ни о чём не спрашивают: что показать в списке, в сравнении, в чтении. Согласие «один раз» сюда не
+    /// входит: оно дано одному делу, и не потраченное открывало бы закрытое сколько угодно раз.
+    pub fn is_open(&mut self, link: Link, need: &Need, now: Now) -> Result<bool, Refusal> {
+        let verdict = self.explain(link, need, now)?;
+        if verdict.because != Because::OwnerAnswered {
+            return Ok(verdict.decision == Decision::Allow);
+        }
+        let client = self.clients.here(link)?;
+        let found = client.questions.look(need, self.now.running);
+        Ok(matches!(found, Found::AllowedForNow))
+    }
+
+    /// Что ядро ответило бы и почему. Прав не тратит и владельца не спрашивает: «можно» здесь — это и согласие «один раз»,
+    /// которого ещё не потратили. Поэтому право, без которого дело не сделать, спрашивают после этого всё равно.
     pub fn explain(&mut self, link: Link, need: &Need, now: Now) -> Result<Verdict, Refusal> {
         self.advance(now);
         let client = self.clients.here(link)?;

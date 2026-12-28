@@ -93,7 +93,8 @@ pub enum DocumentState {
 #[serde(deny_unknown_fields)]
 pub struct Page {
     pub most: u32,
-    /// Откуда продолжать: значение `next` прошлого ответа.
+    /// Откуда продолжать: значение `next` прошлого ответа, как есть. Оно помнит и о чём был список, поэтому версии называть не
+    /// нужно. Прежнего списка больше нет — отказ `page.moved`, и читают сначала.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
 }

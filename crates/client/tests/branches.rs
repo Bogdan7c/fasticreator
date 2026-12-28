@@ -145,6 +145,74 @@ fn a_long_comparison_comes_whole() {
     assert_eq!([found.ours.revision, found.theirs.revision], *revisions);
 }
 
+/// Делает `then`, когда приходит первая страница, за которой есть ещё: между ней и следующей.
+struct AfterFirstPage<Then> {
+    incoming: Box<dyn Incoming>,
+    then: Then,
+    is_due: Arc<AtomicBool>,
+}
+
+impl<Then: Fn() + Send> Incoming for AfterFirstPage<Then> {
+    fn receive(&mut self) -> io::Result<Option<ServerMessage>> {
+        let message = self.incoming.receive()?;
+        let has_more =
+            matches!(&message, Some(ServerMessage::Page { page, .. }) if page.next.is_some());
+        if has_more && self.is_due.swap(false, Ordering::SeqCst) {
+            (self.then)();
+        }
+        Ok(message)
+    }
+}
+
+/// Между страницами сравнения другая программа приняла часть работы, и начало ветки сдвинулось. Продолжать прежний список нельзя,
+/// и библиотека читает его заново: приходит всё, что осталось взять, и ничего дважды.
+#[test]
+fn a_comparison_moved_between_its_pages_is_read_again() {
+    let mut bench = Bench::new();
+    bench.connector("helper", allow(&TO_SUGGEST));
+    bench.connector("chief", allow(&TO_MERGE));
+    let web = bench.open_web();
+    let chief = come_by_web(&web, "chief").unwrap();
+    let is_due = Arc::new(AtomicBool::new(false));
+    let (taken, due) = (Arc::new(std::sync::Mutex::new(None)), Arc::clone(&is_due));
+    let picks = Arc::clone(&taken);
+    let dial = through(Web::at(web.address()), move |line| {
+        let (chief, picks) = (chief.clone(), Arc::clone(&picks));
+        let accept = move || {
+            let work: AcceptWork = picks.lock().unwrap().clone().unwrap();
+            assert_eq!(chief.accept_work(&work).unwrap().taken.len(), 1);
+        };
+        Line {
+            incoming: Box::new(AfterFirstPage {
+                incoming: line.incoming,
+                then: accept,
+                is_due: Arc::clone(&due),
+            }),
+            ..line
+        }
+    });
+    let helper = Client::connect(dial, entrance("helper"), settings("helper")).unwrap();
+    let made = helper.make_variant(&wanted("Beat")).unwrap().id;
+    let many = 620;
+    for second in 0..many {
+        mark_in(&helper, made, &format!("{second}s")).unwrap();
+    }
+    let how = CompareVariants::default();
+    let whole = helper.compare_variants(made, &how).unwrap().differences;
+    assert_eq!(whole.len(), many);
+    *taken.lock().unwrap() = Some(AcceptWork {
+        choice: Choice::Only(vec![Pick::Object(whole[0].unit.object.clone())]),
+        ..everything_of(made)
+    });
+    is_due.store(true, Ordering::SeqCst);
+    let left = helper.compare_variants(made, &how).unwrap().differences;
+    assert!(
+        !is_due.load(Ordering::SeqCst),
+        "работу приняли между страницами"
+    );
+    assert_eq!(left, whole[1..]);
+}
+
 /// Своё отменяют и после чужих правок, чужое программе не отменить.
 #[test]
 fn a_program_takes_back_its_own_work_only() {

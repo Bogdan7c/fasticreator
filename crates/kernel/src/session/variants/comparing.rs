@@ -9,6 +9,7 @@ use crate::{
     rights::Need,
     session::{
         lock::shielded,
+        paging::{Paging, moved_if_forgotten},
         state::{Inside, Released},
     },
     time::Now,
@@ -29,6 +30,8 @@ struct Compared {
     theirs: VariantId,
     ours: VariantVersion,
     base: Project,
+    /// Которое оно по счёту: приняли часть работы — и сравнение уже другое.
+    base_number: u64,
     their_document: Project,
     our_document: Project,
     knowledge: Knowledge,
@@ -70,7 +73,7 @@ impl Inside {
                 .because(reasons::VARIANT_SAME)
                 .in_field("with")
         })?;
-        let base = grown.base.document.clone();
+        let base = grown.base.taken();
         let branch = self.branch(theirs)?;
         let version = at.map_or_else(|| branch.current(), |at| branch.released_as(at));
         let our_branch = self.branch(ours)?;
@@ -90,7 +93,8 @@ impl Inside {
                 variant: ours,
                 revision: our_revision,
             },
-            base,
+            base: base.document,
+            base_number: base.number,
             their_document: self.document_at(theirs, version.revision)?,
             our_document,
             knowledge: self.branch(theirs)?.editor.knowledge().clone(),
@@ -204,13 +208,31 @@ impl Session {
         read: &Read,
         how: &CompareVariants,
     ) -> Result<PageOf, Refusal> {
-        let theirs = (read.place.variant, read.at);
-        let with = (how.with, how.with_at);
-        let compared =
-            self.within(|inside, now| inside.begin_comparison(link, theirs, with, now))?;
+        let paging = Paging::<3>::of(read.page.as_ref())?;
+        // Продолжают о тех же версиях, что и начали, даже если клиент их не назвал. А начало ветки прежним не прочесть: сдвинули
+        // его — и продолжать нечего.
+        let begun = paging.about;
+        let begun = begun.map(|[theirs, ours, _]| [theirs, ours].map(Revision));
+        let theirs = (
+            read.place.variant,
+            read.at.or(begun.map(|[theirs, _]| theirs)),
+        );
+        let with = (how.with, how.with_at.or(begun.map(|[_, ours]| ours)));
+        let compared = self.within(|inside, now| inside.begin_comparison(link, theirs, with, now));
+        let compared = match begun {
+            Some(_) => compared.map_err(moved_if_forgotten)?,
+            None => compared?,
+        };
+        let about = [
+            compared.version.revision.0,
+            compared.ours.revision.0,
+            compared.base_number,
+        ];
+        // Сдвинулось начало — считать всё сравнение ради отказа незачем.
+        paging.go_on(about, None)?;
         shielded(|| {
             let found = compared.found(&how.only);
-            let (shown, next) = page_of(found.len(), read.page.as_ref())?;
+            let (shown, next) = page_of(found.len(), paging.page.as_ref())?;
             let items: Vec<_> = found[shown].iter().map(|one| compared.told(one)).collect();
             Ok(PageOf {
                 place: read.place.clone(),
@@ -219,7 +241,7 @@ impl Session {
                 preview: None,
                 against: Some(compared.ours),
                 items: super::printed(&items),
-                next,
+                next: paging.go_on(about, next)?,
             })
         })?
     }

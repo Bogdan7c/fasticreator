@@ -80,6 +80,85 @@ fn accepted_work_is_paid_for_from_the_budget_of_the_past() {
     assert!((2..ROUNDS / 2).contains(&most), "держали {most}");
 }
 
+fn write(table: &Table, key: &str, variant: VariantId, command: Command) {
+    let revision = table.session.within(|inside, _| inside.revision(variant));
+    let edit = Edit {
+        place: Place::root(variant),
+        ..edit(key, revision.unwrap(), vec![command])
+    };
+    let done = table.ask(table.window, Request::Edit(edit));
+    assert!(matches!(done, ServerMessage::Receipt { .. }), "{done:?}");
+}
+
+/// Отменяет и возвращает последнее своё в главной ветке.
+fn undo_and_redo(table: &Table, link: Link, key: &str) {
+    let variant = VariantId::MAIN;
+    let expected = table.host.revision();
+    let undo = Request::Undo {
+        operation: operation(&format!("undo {key}")),
+        variant,
+        expected,
+    };
+    let done = table.ask(link, undo);
+    assert!(matches!(done, ServerMessage::Receipt { .. }), "{done:?}");
+    let redo = Request::Redo {
+        operation: operation(&format!("redo {key}")),
+        variant,
+        expected: table.host.revision(),
+    };
+    let done = table.ask(link, redo);
+    assert!(matches!(done, ServerMessage::Receipt { .. }), "{done:?}");
+    table.host.tick();
+}
+
+/// Две работы приняли двое, и один без конца отменяет и возвращает своё. Снимков от этого больше не становится, и прошлое не
+/// тяжелеет: иначе история начала бы забывать правки раньше срока.
+#[test]
+fn undoing_and_redoing_an_acceptance_costs_nothing() {
+    let limits = HistoryLimits {
+        states: NonZeroUsize::new(8).unwrap(),
+        ..HistoryLimits::default()
+    };
+    for is_last in [true, false] {
+        let table = Table::new(FixtureId::MixedMedia, limits, Arc::new(NothingHere));
+        let ann = table.join("ann");
+        let clips = table.clips();
+        act(&table, "make", MAKE, json!({ "name": "bright" }));
+        let made = VariantId(2);
+        let hands = if is_last {
+            [ann, table.window]
+        } else {
+            [table.window, ann]
+        };
+        for (at, link) in hands.into_iter().enumerate() {
+            write(&table, &format!("fade {at}"), made, fade(&clips[at], 40.0));
+            let accept = Action {
+                operation: operation(&format!("accept {at}")),
+                action: ACCEPT.to_owned(),
+                input: json!({ "from": made }),
+                seen: EventNumber(0),
+            };
+            let done = table.ask(link, Request::Act(accept));
+            assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");
+        }
+        let size = || {
+            table.session.within(|inside, _| {
+                let main = &inside.branches.main().editor;
+                (main.past().count(), main.history_size().bytes)
+            })
+        };
+        // Помнит прошлое и версии документа, а каждый круг приносит ещё две. Дальше прежние уходят, и вес стоит на месте.
+        for round in 0..limits.states.get() {
+            undo_and_redo(&table, table.window, &format!("early {round}"));
+        }
+        let settled = size();
+        for round in 0..100 {
+            undo_and_redo(&table, table.window, &format!("{round}"));
+            assert_eq!(size(), settled, "круг {round}, последней: {is_last}");
+        }
+    }
+}
+
 /// Веток в проекте сотни, и открывают его всё равно под одним коротким входом: документов там не обходят.
 #[test]
 fn hundreds_of_branches_are_planted_without_a_walk() {

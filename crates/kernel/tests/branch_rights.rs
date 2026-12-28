@@ -7,7 +7,7 @@ use common::{
     allow,
     branch::{everything_of, object, only, package_in},
     code,
-    desk::{Client, Desk, MAIN, clips, command, fade, film, mark, settings, turn},
+    desk::{self, Client, Desk, MAIN, clips, command, fade, film, mark, settings, turn},
     grant,
     program::Frames,
 };
@@ -34,13 +34,6 @@ fn within(right: Right, variants: &[VariantId]) -> Grant {
         },
         ..allow(right)
     }
-}
-
-/// Титр из монтажа.
-fn title_of(desk: &Desk) -> String {
-    let titles = desk.owner().read("clip.list", json!({ "kind": "text" }));
-    let titles = titles.unwrap().items;
-    titles[0]["clip"].as_str().unwrap().to_owned()
 }
 
 fn write(title: &str, text: &str) -> Command {
@@ -271,7 +264,7 @@ fn closed_content_does_not_leak_through_branches() {
 #[test]
 fn a_child_branch_does_not_open_what_its_parent_hides() {
     let (desk, _) = desk();
-    let title = title_of(&desk);
+    let title = desk::title(&desk);
     let window = desk.owner();
     let secret = window.branch("Secret name");
     window
@@ -328,7 +321,7 @@ fn frames_closed_in_one_branch_stay_closed_after_acceptance() {
 fn a_dispute_of_two_branches_is_closed_with_either_of_them() {
     let (desk, _) = desk();
     let window = desk.owner();
-    let title = title_of(&desk);
+    let title = desk::title(&desk);
     let say = |text: &str| vec![write(&title, text)];
     let open = |right| allow(right);
     let secret = window.branch("Secret name");
@@ -440,6 +433,45 @@ fn neither_the_list_nor_a_refusal_names_a_closed_branch() {
     assert_eq!(refusal.details["variant"], json!(below));
     assert!(window.list().iter().any(|own| own.parent == Some(seen)));
     let _ = deep;
+}
+
+/// Отказ назвал выросшую ветку, пока её было видно. Закрыли её — и в повторе той же просьбы, в списке отказов и в событии,
+/// которое ещё не прочли, номера больше нет.
+#[test]
+fn a_kept_refusal_forgets_the_branch_that_was_closed() {
+    let (desk, _) = desk();
+    let window = desk.owner();
+    let rights = |seen: &[VariantId]| {
+        vec![
+            within(Right::ReadProject, seen),
+            allow(Right::EditOwnVariant),
+        ]
+    };
+    let guest = desk.join("guest", rights(&[MAIN, VariantId(2), VariantId(3)]));
+    guest.listen(&common::EVERY_TOPIC);
+    let mine = guest.branch("mine");
+    let below = json!({ "name": "below", "parent": mine });
+    let below = window.make_as("below", below).unwrap().id;
+    assert_eq!((mine, below), (VariantId(2), VariantId(3)));
+    let refusal = guest.drop_branch("drop", mine).unwrap_err();
+    assert_eq!(refusal.details["variant"], json!(below));
+    desk.host.set_rights(
+        &common::connector("guest"),
+        common::rights(rights(&[MAIN, mine])),
+    );
+    let mut told = vec![guest.drop_branch("drop", mine).unwrap_err()];
+    let listed = guest.situation().refusals.into_iter();
+    told.extend(listed.map(|own| (*own.refusal).clone()));
+    told.extend(guest.news().into_iter().filter_map(|body| match body {
+        EventBody::Refused { refusal, .. } => Some((*refusal).clone()),
+        _ => None,
+    }));
+    assert_eq!(told.len(), 3);
+    for refusal in told {
+        let reason = refusal.reason.as_deref();
+        assert_eq!(reason, Some(reasons::VARIANT_HAS_CHILDREN));
+        assert_eq!(refusal.details.get("variant"), None, "{refusal:?}");
+    }
 }
 
 /// Владелец велел спрашивать. Согласие «один раз» тратит само принятие, а не просьба, которая всё равно не прошла бы.

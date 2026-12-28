@@ -15,12 +15,13 @@ use crate::{
         disputes::{Sight, refusal_of},
         lock::shielded,
         package::{Case, Closing, Composed, Halt, moves_on, report_by_snapshots},
+        paging::{after_last, moved},
         state::{Inside, named, told},
     },
     time::Now,
 };
 use document::editor::{Author, Conflict, PastWork, Reverted, Reverting, Unwanted};
-use operations::{Content, objects_changed, page_of};
+use operations::{Content, objects_changed};
 use protocol::{
     ClientId, EditMode, EventBody, OperationId, PageOf, PastEdit, Reach, Read, Receipt, Refusal,
     RefusalCode, RevertWork, RevertedWork, Revision, Right, VariantId,
@@ -280,7 +281,13 @@ impl Session {
             let event = inside.hub.last_event();
             Ok::<_, Refusal>((past, inside.revision(variant)?, event))
         })?;
-        let (shown, next) = page_of(past.edits.len(), read.page.as_ref())?;
+        let page = read.page.as_ref();
+        let number = |(edit, _): &(PastEdit, PastWork)| edit.revision.0;
+        let (shown, next) = after_last(&past.edits, page, number, |last| {
+            // Прочитанную последней успели отменить, вернуть или забыть: где её место, больше не узнать.
+            let place = past.edits.iter().position(|row| number(row) == last);
+            place.map(|place| place + 1).ok_or_else(moved)
+        })?;
         let shown = shielded(|| past.told(shown))?;
         Ok(PageOf {
             place: read.place.clone(),

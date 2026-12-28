@@ -507,23 +507,20 @@ impl Inside {
         Ok(())
     }
 
-    /// Сколько документа этой ветки клиенту видно.
+    /// Сколько документа этой ветки клиенту видно без особого согласия.
     pub fn detail_for(
         &mut self,
         link: Link,
         variant: VariantId,
         now: Now,
     ) -> Result<Detail, Refusal> {
-        let mut sees = |need: &Need| -> Result<bool, Refusal> {
-            let verdict = self.hub.explain(link, need, now)?;
-            Ok(verdict.decision == Decision::Allow)
-        };
         let site = Site {
             variant,
             edit: Right::EditDirectly,
         };
         let [project, content] = site.seeing();
-        let [project, content] = [sees(&project)?, sees(&content)?];
+        let project = self.hub.is_open(link, &project, now)?;
+        let content = self.hub.is_open(link, &content, now)?;
         Ok(Detail::allowed(|right| match right {
             Right::ReadProject => project,
             _ => content,
@@ -532,6 +529,9 @@ impl Inside {
 
     /// Права, без которых содержимое ветки `from` не перенести в `into`: иначе тексты, кадры и звук, закрытые от клиента в
     /// одной, он увидел бы в другой. `into` может ещё и не быть: спрашивают о номере, который она получит.
+    ///
+    /// Нужны они и тогда, когда право уже есть: согласие «один раз» тратится, только если его спрашивают вместе с остальными,
+    /// а отобранное тем временем остановит и готовое.
     pub fn reading_to_carry(
         &mut self,
         link: Link,
@@ -541,9 +541,7 @@ impl Inside {
         let mut needs = Vec::new();
         for right in [Right::ReadContent, Right::ReadFrames, Right::ReadSound] {
             let [there, here] = [from, into].map(|variant| Need::new(right).in_variant(variant));
-            let there_is = self.hub.explain(link, &there, now)?.decision;
-            let here_is = self.hub.explain(link, &here, now)?.decision;
-            if here_is != Decision::Deny && there_is != Decision::Allow {
+            if self.hub.explain(link, &here, now)?.decision != Decision::Deny {
                 needs.push(there);
             }
         }

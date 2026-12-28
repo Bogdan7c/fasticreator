@@ -468,7 +468,7 @@ impl Host {
 /// Приводит в порядок ветки, прочитанные из файла. Это обход документов: зовут вне замка.
 fn planted(variants: Variants, origin: &DocumentOrigin) -> Planted {
     let list = variants.list.into_iter().map(|own| SavedVariant {
-        base: Sprout::tidied(own.base),
+        base: Sprout::tidied_base(own.base),
         document: Sprout::tidied(own.document),
         ..own
     });

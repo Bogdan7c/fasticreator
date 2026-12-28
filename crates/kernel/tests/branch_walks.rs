@@ -2,6 +2,9 @@
 //! назад и вперёд. Сколько бы шагов человек ни сделал подряд, его Ctrl+Z возвращает и документ, и начала веток ровно такими,
 //! какими они были, а Ctrl+Shift+Z — такими, какими стали.
 //!
+//! Работу при этом берут по частям, и что не взяли, то сравнение предлагает и дальше. С зерна [`FIRST_MIXING_RUN`] ещё и сводят
+//! звук: дорожки глушат, слушают соло, убавляют, кладут на них эффекты и снимают с них последний клип.
+//!
 //! Прогонов больше: `FASTICREATOR_RANDOM_EDITS=300 cargo test -p kernel --test branch_walks`.
 #![allow(clippy::unwrap_used, clippy::panic)]
 mod common;
@@ -9,10 +12,11 @@ mod common;
 use common::{
     Dice,
     branch::everything_of,
-    desk::{Client, Desk, MAIN, clips, fade, mark, turn},
+    desk::{Client, Desk, MAIN, clips, command, fade, mark, turn},
 };
 use document::model::project::Project;
 use protocol::*;
+use serde_json::{Value, json};
 
 /// Сколько прогулок сделать, если не сказано иначе.
 const USUAL_RUNS: u64 = 12;
@@ -20,18 +24,22 @@ const USUAL_RUNS: u64 = 12;
 const BURSTS: u64 = 12;
 /// Сколько клипов делят все: тесно нарочно.
 const SHARED_CLIPS: usize = 3;
+/// С этого зерна сводят и звук. Прежние остались какими были: на них уже находили ошибки.
+const FIRST_MIXING_RUN: u64 = 10_000_000;
 /// Больше веток рядом на прогулке не заводят.
 const MOST_VARIANTS: usize = 4;
 
-fn runs() -> std::ops::Range<u64> {
+fn runs() -> Vec<u64> {
     let Ok(asked) = std::env::var("FASTICREATOR_RANDOM_EDITS") else {
-        return 0..USUAL_RUNS;
+        let mixing = FIRST_MIXING_RUN..FIRST_MIXING_RUN + USUAL_RUNS;
+        return (0..USUAL_RUNS).chain(mixing).collect();
     };
     let number = |text: &str| -> u64 { text.trim().parse().unwrap() };
-    match asked.split_once("..") {
+    let asked = match asked.split_once("..") {
         Some((from, to)) => number(from)..number(to),
         None => 0..number(&asked),
-    }
+    };
+    asked.collect()
 }
 
 /// Документ ветки и начала всех, какими их записали бы в файл.
@@ -48,6 +56,11 @@ struct Walk {
     dice: Dice,
     keys: u64,
     run: u64,
+}
+
+fn picks_of(found: &[Difference], side: Side) -> Vec<Unit> {
+    let own = found.iter().filter(|one| one.side == side);
+    own.map(|one| one.unit.clone()).collect()
 }
 
 /// Сколько чего удалось: прогулка, на которой ни разу не отменяли принятого, ничего не проверила бы.
@@ -98,6 +111,60 @@ impl Walk {
         }
     }
 
+    /// Сводит звук в ветке: крутит дорожку, снимает с неё всё или возвращает на неё клип с другой.
+    fn mix(&mut self, variant: VariantId) -> Option<Command> {
+        let owner = &self.people[0];
+        let rows = |query: &str| -> Vec<Value> {
+            let page = owner.read_in(variant, query, json!({})).unwrap();
+            page.items.as_array().unwrap().clone()
+        };
+        let mut tracks = rows("track.list");
+        tracks.retain(|track| track["kind"] == "audio");
+        let mut clips = rows("clip.list");
+        clips.retain(|clip| tracks.iter().any(|track| track["track"] == clip["track"]));
+        if tracks.is_empty() {
+            return None;
+        }
+        let track = tracks[self.roll(tracks.len())]["track"].clone();
+        let on = self.roll(2) == 0;
+        let volume = [-6.0, 0.0, 3.0][self.roll(3)];
+        Some(match self.roll(8) {
+            0 => command("track.set_muted", json!({ "track": track, "muted": on })),
+            1 => command("track.set_solo", json!({ "track": track, "solo": on })),
+            2 | 3 => {
+                let input = json!({ "track": track, "volume": volume });
+                command("track.set_volume", input)
+            }
+            4 => {
+                let kind = json!({ "named": { "name": "high_pass" } });
+                command("track.add_effect", json!({ "track": track, "kind": kind }))
+            }
+            5 | 6 => {
+                clips.retain(|clip| clip["track"] == track);
+                let own: Vec<_> = clips.iter().map(|clip| clip["clip"].clone()).collect();
+                command(
+                    "clip.delete",
+                    json!({ "clips": own, "links": "ignore_links" }),
+                )
+            }
+            _ => {
+                let clip = clips.get(self.roll(clips.len().max(1)))?["clip"].clone();
+                let start = format!("{}s", self.roll(60));
+                command(
+                    "clip.move",
+                    json!({ "clip": clip, "to": track, "start": start }),
+                )
+            }
+        })
+    }
+
+    /// Что сделать в ветке.
+    fn work(&mut self, variant: VariantId) -> Command {
+        let is_mixing = self.run >= FIRST_MIXING_RUN && self.roll(2) == 0;
+        let mixed = is_mixing.then(|| self.mix(variant)).flatten();
+        mixed.unwrap_or_else(|| self.change())
+    }
+
     /// Значений мало нарочно: одинаковое в двух ветках должно встречаться часто.
     fn change(&mut self) -> Command {
         let at = self.roll(self.clips.len());
@@ -110,15 +177,23 @@ impl Walk {
         }
     }
 
+    /// Второй маркер на то же место не ставят, и занятое место не занимают. А понимать правку ядро обязано любую.
+    fn try_edit(&self, who: usize, variant: VariantId, key: &str, change: Command) {
+        let done = self.people[who].send_in(variant, key, vec![change.clone()]);
+        if let Err(refusal) = done {
+            let unread = [RefusalCode::Malformed, RefusalCode::UnknownOperation];
+            assert!(!unread.contains(&refusal.code), "{change:?}: {refusal:?}");
+        }
+    }
+
     /// Чья-нибудь правка в любой ветке, кроме `except`.
     fn edit_beside(&mut self, except: VariantId) {
         let mut others = self.variants();
         others.retain(|(variant, _)| *variant != except);
         let (variant, _) = others[self.roll(others.len())];
         let who = self.roll(self.people.len());
-        let (key, change) = (self.key(), self.change());
-        // Второй маркер на то же место не ставят, а прочее проходит всегда.
-        let _ = self.people[who].send_in(variant, &key, vec![change]);
+        let (key, change) = (self.key(), self.work(variant));
+        self.try_edit(who, variant, &key, change);
     }
 
     /// Принимает в `into` работу соседней ветки: всю, часть или всё, кроме части. Споры иногда решает сам.
@@ -158,7 +233,40 @@ impl Walk {
             ..everything_of(from)
         };
         let key = self.key();
-        self.people[who].accept(&key, &work).is_ok()
+        let Ok(done) = self.people[who].accept(&key, &work) else {
+            return false;
+        };
+        self.check_the_rest(child, picks_of(&found, side), &done.taken);
+        true
+    }
+
+    /// Часть, которую предложило сравнение и не взяло принятие, оно предлагает и дальше: сама она или спор о ней.
+    fn check_the_rest(&self, child: VariantId, offered: Vec<Unit>, taken: &[Unit]) {
+        let found = self.people[0].compare(child);
+        let gone = |object: &ObjectId| {
+            // Дорожка, с которой в работе унесли последний клип, ушла сама: осталась она у принявшего — ждать тут нечего.
+            let is_track = matches!(object, ObjectId::Track(_));
+            is_track && {
+                let input = json!({ "object": object });
+                self.people[0].read_in(child, "object.get", input).is_err()
+            }
+        };
+        for unit in offered {
+            // Место в принятом названо той веткой, из которой взяли, а в сравнении — выросшей.
+            let is_same = |own: &Unit| own.object == unit.object && own.part == unit.part;
+            // О споре говорят один раз, и второе, из-за чего он вышел, названо рядом.
+            let is_offered = |one: &Difference| {
+                let because = one.because_of.as_ref();
+                let mut named = because.into_iter().chain([&one.unit]);
+                one.side != Side::Same && named.any(|own| own.object == unit.object)
+            };
+            let is_told = taken.iter().any(is_same) || found.iter().any(is_offered);
+            assert!(
+                is_told || gone(&unit.object),
+                "прогон {}: {unit:?} не взяли, и больше не предлагают: {found:#?}",
+                self.run
+            );
+        }
     }
 
     /// Владелец отменяет чужую работу: одну правку или ряд. Своей не трогает: обращённая так, из его Ctrl+Z она ушла бы.
@@ -195,9 +303,8 @@ impl Walk {
                 0..3 => tally.accepted += u64::from(self.accept(who, variant)),
                 3 if who == 0 => tally.reverted += u64::from(self.revert(variant)),
                 _ => {
-                    let (key, change) = (self.key(), self.change());
-                    // Второй маркер на то же место не ставят.
-                    let _ = self.people[who].send_in(variant, &key, vec![change]);
+                    let (key, change) = (self.key(), self.work(variant));
+                    self.try_edit(who, variant, &key, change);
                 }
             }
             if self.people[0].revision_of(variant) == was {

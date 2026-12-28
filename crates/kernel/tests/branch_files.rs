@@ -3,15 +3,19 @@
 mod common;
 
 use common::{
-    branch::everything_of,
+    branch::{everything_of, object, only},
     code,
-    desk::{Client, Desk, MAIN, clips, fade, film, mark, opened, settings, turn},
+    desk::{
+        Client, Desk, MAIN, clips, command, fade, film, mark, opened, session_limits, settings,
+        turn,
+    },
     folder::Folder,
 };
 use document::{
     editor::{AutosaveScope, DocumentOrigin, SaveState, SaveTarget},
     project_file::{
-        AtomicProjectWriter, ProjectRecord, SavedVariant, Variants, load_document, save_document,
+        AtomicProjectWriter, MOST_VARIANTS, ProjectRecord, SavedVariant, Variants, load_document,
+        save_document,
     },
 };
 use kernel::*;
@@ -381,6 +385,76 @@ fn no_number_left_is_a_refusal() {
     assert!(!desk.host.is_damaged());
     assert_eq!(window.list().len(), 2);
     window.send("mark", vec![mark(1.0)]).unwrap();
+}
+
+/// Из ветки взяли одно удаление, и на дорожке, которую обе настроили, клипов не осталось. Проект закрыли и открыли, а чего ветка
+/// хотела от этой дорожки, известно по-прежнему: и новая громкость, и снятое соло.
+#[test]
+fn a_reopened_branch_remembers_the_emptied_track() {
+    let table = table();
+    let (window, desk) = (&table.window, &table.desk);
+    let tracks = window.read("track.list", json!({})).unwrap().items;
+    let mut tracks = tracks.as_array().unwrap().iter();
+    let track = tracks.find(|track| track["kind"] == "audio" && track["clips"] == 1);
+    let track = track.unwrap()["track"].clone();
+    let clip = window.read("clip.list", json!({ "track": track })).unwrap();
+    let clip = clip.items[0]["clip"].as_str().unwrap().to_owned();
+    let tune = |op: &str, name: &str, value: serde_json::Value| {
+        let mut input = json!({ "track": track });
+        input[name] = value;
+        command(op, input)
+    };
+    let solo = |on: bool| tune("track.set_solo", "solo", json!(on));
+    window.send("solo", vec![solo(true)]).unwrap();
+    let made = window.branch("quiet");
+    let gone = json!({ "clips": [clip], "links": "ignore_links" });
+    let work = vec![
+        solo(false),
+        tune("track.set_volume", "volume", json!(-6.0)),
+        command("clip.delete", gone),
+    ];
+    window.send_in(made, "work", work).unwrap();
+    let muted = tune("track.set_muted", "muted", json!(true));
+    window.send("mute", vec![muted]).unwrap();
+    let work = only(made, vec![object(&clip)]);
+    window.accept("take", &work).unwrap();
+    let whole = desk.host.whole();
+    let again = Opened {
+        variants: whole.variants,
+        ..opened(whole.document)
+    };
+    let again = Desk::opening(again, settings(), |ports| ports);
+    let track = track.as_str().unwrap();
+    for window in [window, &again.owner()] {
+        let mut open = window.compared(made);
+        open.retain(|(side, object, _)| *side == Side::Theirs && object == track);
+        let parts: Vec<_> = open.iter().filter_map(|own| own.2.as_deref()).collect();
+        assert_eq!(parts, ["mix.solo", "mix.volume"]);
+    }
+}
+
+/// Больше, чем прочтёт файл, веток не завести, сколько бы ни разрешила программа: иначе записанный проект не открылся бы.
+#[test]
+fn no_more_branches_are_made_than_the_file_reads() {
+    let most = MOST_VARIANTS as u64;
+    let settings = Settings {
+        session: SessionLimits {
+            variants: MOST_VARIANTS + 1_000,
+            ..session_limits()
+        },
+        ..settings()
+    };
+    let one = untouched(2, 1);
+    let list = (2..most + 1).map(|id| SavedVariant { id, ..one.clone() });
+    let list: Vec<_> = list.collect();
+    assert_eq!(list.len(), MOST_VARIANTS - 1);
+    let desk = Desk::opening(opened_with(list, most + 1), settings, |ports| ports);
+    let window = desk.owner();
+    window.make("last", "Last").unwrap();
+    let refused = window.make("one more", "One more").unwrap_err();
+    assert_eq!(refused.details["most"], json!(MOST_VARIANTS));
+    assert_eq!(code(Err::<(), _>(refused)).1, reasons::TOO_MANY_VARIANTS);
+    assert_eq!(desk.host.whole().variants.list.len(), MOST_VARIANTS);
 }
 
 /// В файле веток больше, чем человек разрешил в настройках: открываются все, работа в них на месте. Новую завести уже нельзя.

@@ -191,6 +191,7 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 reasons::VARIANT_SAME,
                 reasons::REVISION_FORGOTTEN,
                 reasons::REVISION_UNKNOWN,
+                reasons::PAGE_MOVED,
             ],
         )),
         query(action(

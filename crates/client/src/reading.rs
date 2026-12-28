@@ -94,9 +94,28 @@ impl Client {
 
 /// Сколько просить на странице. Не настройка: читает страницы тот, кому нужно всё, а размер по себе выбирают в
 /// [`Client::read`].
-pub(crate) const PAGE: u32 = 500;
+const PAGE: u32 = 500;
 
-/// Страницы одного чтения. Все они об одной версии: первая её называет, следующие просят её же.
+/// Прежнего списка больше нет, и продолжать нечего. Так отказ называет ядро.
+const PAGE_MOVED: &str = "page.moved";
+
+/// Сколько раз читать список заново, когда его меняют под рукой. Не настройка: больше стольких раз подряд список меняет только
+/// тот, кто не остановится, и об этом честнее сказать.
+const READINGS: u32 = 8;
+
+/// Читает список целиком. Сменился он между страницами — читает сначала: сложенное из двух разных списков не верно ни для одного.
+pub(crate) fn read_whole<T>(mut read: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+    for _ in 1..READINGS {
+        match read() {
+            Err(error) if error.reason() == Some(PAGE_MOVED) => {}
+            answer => return answer,
+        }
+    }
+    read()
+}
+
+/// Страницы одного чтения. Все они об одном и том же списке: каким он был, помнит само продолжение. Прежнего уже не прочесть —
+/// вместо страницы приходит отказ `page.moved`, и читают сначала.
 pub struct Pages {
     client: Client,
     next: Option<Read>,
@@ -109,12 +128,9 @@ impl Iterator for Pages {
         let mut read = self.next.take()?;
         let page = self.client.read(read.clone());
         if let Ok(PageOf {
-            next: Some(after),
-            revision,
-            ..
+            next: Some(after), ..
         }) = &page
         {
-            read.at = Some(*revision);
             read.page = Some(Page {
                 most: PAGE,
                 after: Some(after.clone()),

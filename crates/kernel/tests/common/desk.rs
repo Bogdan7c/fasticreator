@@ -534,6 +534,13 @@ pub fn clips(document: &Project) -> Vec<String> {
         .collect()
 }
 
+/// Титр из монтажа.
+pub fn title(desk: &Desk) -> String {
+    let titles = desk.owner().read("clip.list", json!({ "kind": "text" }));
+    let titles = titles.unwrap().items;
+    titles[0]["clip"].as_str().unwrap().to_owned()
+}
+
 pub fn moment(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
 }

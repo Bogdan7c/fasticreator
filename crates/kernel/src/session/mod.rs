@@ -36,6 +36,7 @@ mod history;
 mod host;
 mod lock;
 mod package;
+mod paging;
 mod ports;
 mod reads;
 mod saving;

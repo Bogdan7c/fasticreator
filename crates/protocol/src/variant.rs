@@ -93,8 +93,7 @@ pub struct CompareVariants {
     /// `None` — с той, из которой она выросла.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with: Option<VariantId>,
-    /// В какой её версии. `None` — в нынешней. Её называет ответ, и следующие страницы просят о ней же: иначе сравнение
-    /// разъехалось бы посередине.
+    /// В какой её версии. `None` — в нынешней. Её называет ответ, а следующие страницы и без просьбы о ней же.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with_at: Option<Revision>,
     /// Только такие перемены. Пусто — все.

@@ -51,6 +51,8 @@ pub(crate) struct Shown {
     detail: Detail,
     /// Ветки, из документов которых он собран. Пусто — документа в нём нет.
     sources: Vec<VariantId>,
+    /// Ветка, которую он называет сам, хотя о ней не спрашивали, и под каким именем в подробностях.
+    named: Option<(&'static str, VariantId)>,
 }
 
 impl Shown {
@@ -58,6 +60,15 @@ impl Shown {
         Self {
             detail,
             sources: sources.into_iter().collect(),
+            named: None,
+        }
+    }
+
+    /// Документа в отказе нет, а ветку он называет: о закрытой не говорят и того, что она есть.
+    pub fn naming(field: &'static str, variant: VariantId) -> Self {
+        Self {
+            named: Some((field, variant)),
+            ..Self::default()
         }
     }
 
@@ -69,6 +80,14 @@ impl Shown {
     fn within(&self, allowed: impl Fn(VariantId) -> Detail) -> Detail {
         let allowed = self.sources.iter().map(|variant| allowed(*variant));
         allowed.fold(self.detail, Detail::min)
+    }
+
+    /// Имя подробности, о которой тому, кому ветки открыты настолько, говорить нельзя.
+    fn unspoken(&self, allowed: impl Fn(VariantId) -> Detail) -> Option<&'static str> {
+        let named = self
+            .named
+            .filter(|(_, variant)| allowed(*variant) == Detail::Nothing);
+        named.map(|(field, _)| field)
     }
 }
 
@@ -116,8 +135,10 @@ pub(crate) fn seen_within(
     holds: &Shown,
     allowed: impl Fn(VariantId) -> Detail,
 ) -> Arc<Refusal> {
+    let unspoken = holds.unspoken(&allowed);
     let allowed = holds.within(allowed);
-    if allowed >= holds.detail {
+    let is_whole = allowed >= holds.detail;
+    if is_whole && unspoken.is_none() {
         return Arc::clone(refusal);
     }
     let Refusal {
@@ -130,17 +151,27 @@ pub(crate) fn seen_within(
         conflicts: _,
         missing_right,
     } = &**refusal;
+    let mut details = details.clone();
+    if let Some(field) = unspoken {
+        details.remove(field);
+    }
     Arc::new(Refusal {
         code: *code,
         reason: reason.clone(),
         command: *command,
         object: object.clone(),
         field: field.clone(),
-        details: details.clone(),
+        details,
         conflicts: refusal
             .conflicts
             .iter()
-            .map(|one| concealed(one, allowed))
+            .map(|one| {
+                if is_whole {
+                    one.clone()
+                } else {
+                    concealed(one, allowed)
+                }
+            })
             .collect(),
         missing_right: *missing_right,
     })

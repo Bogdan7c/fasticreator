@@ -3,6 +3,7 @@ use super::{
     Session,
     host::{Learned, ProjectTurn},
     lock::shielded,
+    paging::{Paging, moved_if_forgotten},
     ports::ReadingAsked,
     state::{Ground, Inside, Released, Where, forgotten, named, told},
 };
@@ -333,12 +334,31 @@ impl Session {
         if let Some(reading) = own.find(|own| own.id == read.query) {
             return self.read_from_program(link, read, reading);
         }
-        let mut taken = self.within(|inside, now| inside.take(link, read, now))?;
+        let paging = Paging::<3>::of(read.page.as_ref())?;
+        // Продолжают ту же версию, что и начали, даже если клиент её не назвал.
+        let begun = paging.about.map(|[revision, ..]| Revision(revision));
+        let pinned = begun.filter(|_| read.state == DocumentState::Confirmed && read.at.is_none());
+        let read = &Read {
+            at: read.at.or(pinned),
+            page: paging.page.clone(),
+            ..read.clone()
+        };
+        let taken = self.within(|inside, now| inside.take(link, read, now));
+        let mut taken = match pinned {
+            Some(_) => taken.map_err(moved_if_forgotten)?,
+            None => taken?,
+        };
         shielded(|| {
             if let Some(hand) = &mut taken.hand {
                 hand.draft.catch_up();
             }
-            taken.answer(read)
+            let page = taken.answer(read)?;
+            // Под рукой список свой у каждого шага жеста.
+            let [gesture, step] = page
+                .preview
+                .map_or([0, 0], |hand| [hand.gesture.0, hand.number]);
+            let next = paging.go_on([page.revision.0, gesture, step], page.next)?;
+            Ok(PageOf { next, ..page })
         })?
     }
 

@@ -2,7 +2,7 @@
 use super::{Halted, Session};
 use crate::{
     clients::{Link, Standing},
-    detail::Detail,
+    detail::{Detail, Shown, ToldRefusal},
     reasons,
     rights::{Need, Permit},
     session::{
@@ -10,10 +10,12 @@ use crate::{
         branches::{Branch, Grown, no_such},
         hands::HandKind,
         package::Case,
+        paging::after_last,
         state::{Inside, named},
     },
     time::Now,
 };
+use document::project_file::MOST_VARIANTS;
 use operations::fault_of_gesture;
 use protocol::{
     Decision, EventBody, MakeVariant, PageOf, Read, Refusal, RefusalCode, RenameVariant, Right,
@@ -136,10 +138,12 @@ impl Inside {
         let at = wanted.at.unwrap_or_else(|| branch.revision());
         self.check_seen(parent, at)
             .map_err(|refusal| refusal.in_field("at"))?;
-        if self.branches.count() >= self.limits.variants {
+        // Сколько бы ни разрешила программа, больше, чем читают из файла, не заводят: иначе записанное не открылось бы.
+        let most = self.limits.variants.min(MOST_VARIANTS);
+        if self.branches.count() >= most {
             return Err(Refusal::new(RefusalCode::Busy)
                 .because(reasons::TOO_MANY_VARIANTS)
-                .with("most", self.limits.variants)
+                .with("most", most)
                 .into());
         }
         let variant = next.ok_or_else(out_of_numbers)?;
@@ -242,7 +246,10 @@ impl Inside {
             // Которая из неё выросла, говорят, только если её видно: о прочих клиент знать не должен.
             for child in children {
                 if self.detail_for(link, child, now)? > Detail::Nothing {
-                    return Err(refusal.with("variant", child.0).into());
+                    // Закроют её потом — забудет о ней и запомненный отказ.
+                    let shown = Shown::naming("variant", child);
+                    let refusal = refusal.with("variant", child.0);
+                    return Err(Halted::Refused(ToldRefusal::showing(refusal, shown)));
                 }
             }
             return Err(refusal.into());
@@ -355,7 +362,12 @@ impl Session {
             let event = inside.hub.last_event();
             Ok::<_, Refusal>((inside.variants_for(link, now)?, revision, event))
         })?;
-        let (shown, next) = operations::page_of(all.len(), read.page.as_ref())?;
+        let page = read.page.as_ref();
+        let number = |own: &Variant| own.id.0;
+        // Номера растут, и дважды их не выдают: убранная ветка места остальных не сдвигает.
+        let (shown, next) = after_last(&all, page, number, |last| {
+            Ok(all.partition_point(|own| number(own) <= last))
+        })?;
         Ok(PageOf {
             place: read.place.clone(),
             revision,
