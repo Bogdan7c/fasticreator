@@ -11,7 +11,7 @@ use super::{
 use crate::reasons;
 use document::{
     editor::{EditorController, HistoryLimits},
-    project_file::Variants,
+    project_file::{LAST_VARIANT, Variants},
 };
 use protocol::{ConnectorId, EventNumber, Refusal, RefusalCode, Revision, VariantId};
 use std::{collections::BTreeMap, time::SystemTime};
@@ -227,6 +227,7 @@ impl Branches {
         self.next = variants.next;
         self.shown = VariantId(variants.shown);
         let is_shared = self.main.editor.is_shared();
+        let mut grown_from = Vec::with_capacity(variants.list.len());
         for saved in variants.list {
             let sprout = self.main.editor.sprout_from(saved.document);
             let mut editor = sprout.grow_from_file(written_at);
@@ -234,16 +235,24 @@ impl Branches {
                 editor.begin_sharing();
             }
             let branch = Branch::new(editor, event);
-            let parent = VariantId(saved.parent);
-            let parents = self.get(parent).unwrap_or(&self.main).revision();
+            let (variant, parent) = (VariantId(saved.id), VariantId(saved.parent));
+            grown_from.push((variant, parent));
+            let first = branch.revision();
             let grown = Grown {
-                base: Base::new(saved.base, branch.revision(), parents),
+                base: Base::new(saved.base, first, first),
                 branch,
                 name: saved.name,
                 parent,
                 made_by: saved.made_by.and_then(|name| ConnectorId::new(name).ok()),
             };
-            self.grown.insert(VariantId(saved.id), grown);
+            self.grown.insert(variant, grown);
+        }
+        // Родитель в файле бывает и позже выросшей из него, поэтому его версию узнают, когда на месте уже все.
+        for (variant, parent) in grown_from {
+            let parents = self.get(parent).unwrap_or(&self.main).revision();
+            if let Some(grown) = self.grown.get_mut(&variant) {
+                grown.base.stands_on(parents);
+            }
         }
         self.share_the_past();
         self.changes_in_file = self.changes;
@@ -260,14 +269,21 @@ impl Branches {
         self.grown.len()
     }
 
-    /// Ставит новую ветку под следующим номером.
-    pub fn add(&mut self, grown: Grown) -> VariantId {
-        let variant = VariantId(self.next);
-        self.next += 1;
+    /// Номер, который получит следующая ветка. `None` — номера кончились: столько лежало в файле.
+    pub const fn next_variant(&self) -> Option<VariantId> {
+        if self.next < LAST_VARIANT {
+            Some(VariantId(self.next))
+        } else {
+            None
+        }
+    }
+
+    /// Ставит новую ветку под номером, который ей дал [`Self::next_variant`].
+    pub fn add(&mut self, variant: VariantId, grown: Grown) {
+        self.next = self.next.max(variant.0.saturating_add(1));
         self.grown.insert(variant, grown);
         self.share_the_past();
         self.touch();
-        variant
     }
 
     pub fn remove(&mut self, variant: VariantId) -> Option<Grown> {

@@ -124,6 +124,63 @@ fn a_comparison_comes_in_pages() {
     assert_eq!(read, whole);
 }
 
+/// Ответ называет версии обеих веток. Пока его читали, обе ушли вперёд, — а следующая страница о том же самом.
+#[test]
+fn a_comparison_names_the_versions_it_compared() {
+    let Table { ann, clips, .. } = table();
+    let made = ann.branch("bright");
+    ann.send_in(
+        made,
+        "theirs",
+        vec![fade(&clips[0], 40.0), fade(&clips[1], 40.0)],
+    )
+    .unwrap();
+    ann.send("ours", vec![turn(&clips[2], 15.0)]).unwrap();
+    let page = |at, with_at, after| {
+        let answer = ann.ask(Request::Read(Read {
+            query: "variant.compare".to_owned(),
+            input: json!({ "with": MAIN, "with_at": with_at }),
+            place: Place::root(made),
+            state: DocumentState::Confirmed,
+            at,
+            page: Some(Page { most: 2, after }),
+        }));
+        match answer {
+            ServerMessage::Page { page, .. } => Ok(page),
+            ServerMessage::Refused { refusal, .. } => Err(refusal),
+            other => panic!("{other:?}"),
+        }
+    };
+    let first = page(None, None, None).unwrap();
+    let versions = (ann.revision_of(made), ann.revision_of(MAIN));
+    let against = first.against.unwrap();
+    assert_eq!((first.revision, against.revision), versions);
+    assert_eq!(against.variant, MAIN);
+    ann.send_in(made, "more", vec![fade(&clips[2], 40.0)])
+        .unwrap();
+    ann.send("back", vec![turn(&clips[2], 0.0)]).unwrap();
+    let rest = page(
+        Some(first.revision),
+        Some(against.revision),
+        first.next.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        (rest.revision, rest.against),
+        (first.revision, first.against)
+    );
+    let items: Vec<Difference> = serde_json::from_value(rest.items).unwrap();
+    let told: Vec<_> = items
+        .iter()
+        .map(|one| (one.side, one.unit.object.to_string()))
+        .collect();
+    assert_eq!(told, [(Side::Ours, clips[2].clone())]);
+    assert_eq!(rest.next, None);
+    let never = page(None, Some(Revision(9_999)), None).unwrap_err();
+    assert_eq!(never.reason.as_deref(), Some(reasons::REVISION_UNKNOWN));
+    assert_eq!(never.field.as_deref(), Some("with_at"));
+}
+
 /// Принятое — одна запись того, кто принял, с названным источником. Отмена снимает её и не трогает чужого, а ветка снова
 /// показывает эту работу как непринятую.
 #[test]

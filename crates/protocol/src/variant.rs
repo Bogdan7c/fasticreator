@@ -21,7 +21,7 @@ pub struct Variant {
     /// `None` — это главная, или на названия нет права.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Из какой ветки она выросла и куда её принимают. `None` — это главная.
+    /// Из какой ветки она выросла и куда её принимают. `None` — это главная, или ту, откуда она выросла, спрашивающему не видно.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<VariantId>,
     /// Коннектор, который её завёл. `None` — человек.
@@ -93,9 +93,31 @@ pub struct CompareVariants {
     /// `None` — с той, из которой она выросла.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with: Option<VariantId>,
+    /// В какой её версии. `None` — в нынешней. Её называет ответ, и следующие страницы просят о ней же: иначе сравнение
+    /// разъехалось бы посередине.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_at: Option<Revision>,
     /// Только такие перемены. Пусто — все.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub only: Vec<Side>,
+}
+
+/// Ветка в одной своей версии.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VariantVersion {
+    pub variant: VariantId,
+    pub revision: Revision,
+}
+
+/// Чем одна ветка отличается от другой и какие именно их версии сравнили: пока считали, обе могли уйти вперёд.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Comparison {
+    /// Которую сравнивали.
+    pub theirs: VariantVersion,
+    /// С которой.
+    pub ours: VariantVersion,
+    /// Споры первыми.
+    pub differences: Vec<Difference>,
 }
 
 /// Одна часть, в которой ветки разошлись.
@@ -217,6 +239,24 @@ pub struct PastEdit {
     /// Из какой ветки эту работу приняли. `None` — её сделали здесь.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_variant: Option<VariantId>,
+    /// Когда её сделали: секунды от начала 1970 года по часам программы. Отмена и повтор этого не меняют.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_at: Option<u64>,
+    /// Что она сделала другим: самое заметное первым, каждый объект один раз. Названы не все, если их много.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touched: Vec<NamedObject>,
+    /// Сколько их всего вместе с неназванными.
+    #[serde(default)]
+    pub touched_in_all: u64,
+}
+
+/// Объект и то, как его зовёт человек.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NamedObject {
+    pub object: ObjectId,
+    /// `None` — своего имени у него нет, или на названия нет права.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// Сколько чужой работы отменить.

@@ -34,6 +34,7 @@ pub struct Asked {
     pub client: ClientId,
     pub operation: OperationId,
     /// Ветка, в которой проверены права: названная входом или та, которую показывает клиент. О другой действие знать не должно.
+    /// У действия над всем проектом ([`ActsOn::Whole`]) это главная.
     pub variant: VariantId,
     pub files: Vec<AllowedFile>,
 }
@@ -70,7 +71,8 @@ pub trait Actions: Send + Sync {
         Ok(())
     }
 
-    /// О какой ветке эта просьба, если вход её называет. `None` — о той, которую клиент показывает. В ней ядро и проверит
+    /// О какой ветке эта просьба, если вход её называет. Спрашивают только о том, что действует на одну
+    /// ([`ActsOn::OneVariant`]). `None` — о той, которую клиент показывает. В ней ядро и проверит
     /// права, и её же отдаст действию: [`Asked::variant`]. Вход, который не разобрать, назовёт дальше [`Self::access`].
     fn variant_of(&self, action: &str, input: &Value) -> Option<VariantId> {
         let (_, _) = (action, input);

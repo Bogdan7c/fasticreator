@@ -3,7 +3,7 @@ use crate::{
     Availability, Bytes, Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber,
     GestureId, Grant, Job, Knock, Lease, ObjectId, OperationId, Participant, Place, Preview,
     ProjectId, Question, Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId,
-    Topic, VariantId,
+    Topic, VariantId, VariantVersion,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,10 @@ pub struct PageOf {
     /// Чья проба учтена: жест спросившего и её номер. `None` — в ответе только подтверждённое.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<OpenGesture>,
+    /// С какой веткой и в какой её версии сравнивали. Есть только у сравнения веток: место и версия выше — о той, которую
+    /// сравнивали.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub against: Option<VariantVersion>,
     pub items: Value,
     /// `None` — это всё.
     #[serde(default, skip_serializing_if = "Option::is_none")]

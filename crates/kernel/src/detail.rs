@@ -43,11 +43,40 @@ impl Detail {
     }
 }
 
-/// Отказ вместе с тем, сколько в нём видно и сколько места он занимает. Составляют его до замка, а дальше копия стоит указателя.
+/// Что показывает отказ: сколько и из чьих документов.
+///
+/// Спор двух веток собран из обеих, а место в нём названо одно. Закрыли от клиента любую — значений он больше не увидит.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Shown {
+    detail: Detail,
+    /// Ветки, из документов которых он собран. Пусто — документа в нём нет.
+    sources: Vec<VariantId>,
+}
+
+impl Shown {
+    pub fn of(detail: Detail, sources: impl IntoIterator<Item = VariantId>) -> Self {
+        Self {
+            detail,
+            sources: sources.into_iter().collect(),
+        }
+    }
+
+    pub const fn detail(&self) -> Detail {
+        self.detail
+    }
+
+    /// Сколько из этого видно тому, кому каждая ветка открыта настолько.
+    fn within(&self, allowed: impl Fn(VariantId) -> Detail) -> Detail {
+        let allowed = self.sources.iter().map(|variant| allowed(*variant));
+        allowed.fold(self.detail, Detail::min)
+    }
+}
+
+/// Отказ вместе с тем, что в нём видно и сколько места он занимает. Составляют его до замка, а дальше копия стоит указателя.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToldRefusal {
     pub(crate) refusal: Arc<Refusal>,
-    pub(crate) detail: Detail,
+    pub(crate) shown: Shown,
     pub(crate) weight: usize,
 }
 
@@ -56,7 +85,7 @@ impl From<Refusal> for ToldRefusal {
         Self {
             weight: weight_of(&refusal),
             refusal: Arc::new(refusal),
-            detail: Detail::Nothing,
+            shown: Shown::default(),
         }
     }
 }
@@ -68,29 +97,27 @@ impl From<&Refusal> for ToldRefusal {
 }
 
 impl ToldRefusal {
-    pub(crate) fn showing(refusal: Refusal, detail: Detail) -> Self {
+    pub(crate) fn showing(refusal: Refusal, shown: Shown) -> Self {
         Self {
-            detail,
+            shown,
             ..refusal.into()
         }
     }
 
     /// Тот же отказ для того, кому сейчас видно столько. Значений не копирует: зовут это и под замком.
     pub(crate) fn within(&self, allowed: impl Fn(VariantId) -> Detail) -> Arc<Refusal> {
-        seen_within(&self.refusal, self.detail, allowed)
+        seen_within(&self.refusal, &self.shown, allowed)
     }
 }
 
-/// `holds` — сколько документа в отказе, `allowed` — сколько его видно сейчас.
+/// `holds` — сколько документа в отказе, `allowed` — сколько каждой ветки видно сейчас.
 pub(crate) fn seen_within(
     refusal: &Arc<Refusal>,
-    holds: Detail,
+    holds: &Shown,
     allowed: impl Fn(VariantId) -> Detail,
 ) -> Arc<Refusal> {
-    // Отказ — на одну просьбу, и вариант у всех его споров один.
-    let variants = refusal.conflicts.iter().map(|one| one.place.variant);
-    let allowed = variants.map(allowed).min().unwrap_or(holds);
-    if allowed >= holds {
+    let allowed = holds.within(allowed);
+    if allowed >= holds.detail {
         return Arc::clone(refusal);
     }
     let Refusal {

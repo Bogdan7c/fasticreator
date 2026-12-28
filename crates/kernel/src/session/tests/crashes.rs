@@ -4,7 +4,8 @@ use crate::{Acted, Asked, reasons};
 use document::editor::{CommandError, EditorCommand, HistoryOutcome, SaveTarget};
 use document::model::project::LinkPolicy;
 use protocol::{
-    Action, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Value, VariantId,
+    Action, ActsOn, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Value,
+    VariantId,
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -71,6 +72,7 @@ impl Actions for Falls {
                 input: json!({}),
                 output: json!({}),
                 rights: vec![Right::Export],
+                acts_on: ActsOn::OneVariant,
                 history: HistoryEffect::None,
                 can_cancel: false,
                 refusals: Vec::new(),

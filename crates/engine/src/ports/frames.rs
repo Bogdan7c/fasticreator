@@ -25,7 +25,7 @@ use operations::wire::{
     time::Moment,
 };
 use protocol::{
-    Capability, CapabilityKind, ColorMeaning, CopyCost, Delivery, HistoryEffect, Refusal,
+    ActsOn, Capability, CapabilityKind, ColorMeaning, CopyCost, Delivery, HistoryEffect, Refusal,
     RefusalCode, ResourceShape, Right,
 };
 use schemars::JsonSchema;
@@ -178,6 +178,7 @@ pub(super) fn described(limits: &ServingLimits) -> Capability {
         input: input::schema_of::<FrameInput>(),
         output: serde_json::json!({ "type": "null" }),
         rights: vec![Right::ReadFrames],
+        acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,
         refusals: [

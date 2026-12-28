@@ -1,6 +1,7 @@
 //! Что открыто на странице «Connections». К проекту и к правам это не относится: закрыли окно настроек — забыли.
 use crate::session::door::Profile;
 use protocol::{ConnectorId, Revision, Secret};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionsPage {
@@ -41,6 +42,9 @@ pub struct StandingEdit {
     /// По ней правку и называют ядру.
     pub revision: Revision,
     pub words: String,
+    pub made_at: Option<SystemTime>,
+    /// Чего она коснулась, одной строкой. Пусто — назвать нечего.
+    pub touched: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -10,7 +10,8 @@ use crate::{
         clip_style::StyleEdit,
         ids::ClipId,
         keyframe::StyleParameter,
-        project::{Caption, CaptionDress, GapPolicy, LinkPolicy, TrackKind},
+        project::{Caption, CaptionDress, GapPolicy, LinkPolicy, TrackKind, TrackState},
+        sound_mix::Volume,
         text::{SubtitleOrigin, TextPresentation},
         time::TimeRange,
     },
@@ -657,6 +658,25 @@ fn a_kept_track_keeps_its_clip() {
     let document = window.app().document();
     assert!(document.clip(music).is_none());
     assert_eq!(document.tracks().len(), 2);
+}
+
+/// Дорожку тем временем убавили рукой. Музыка уходит, а дорожка остаётся со своей громкостью: терять настройку никто не просил.
+/// Панель говорит об этом ещё до нажатия.
+#[test]
+fn a_tuned_track_stays_when_its_clip_goes() {
+    let (mut window, music, name) = without_music();
+    let document = window.app().document();
+    let track = document.track_of_clip(music).unwrap().id();
+    let state = TrackState::Volume(Volume::from_db(-6.0));
+    edit(&mut window, EditorCommand::SetTrackState { track, state });
+    wait(&mut window);
+    assert!(is_shown(&window, &format!("{name} stays too.")));
+    window.click("Take 2 changes");
+    let document = window.app().document();
+    assert!(document.clip(music).is_none());
+    let kept = document.track(track).unwrap();
+    assert!(kept.clips().is_empty());
+    assert_eq!(kept.mix().volume, Volume::from_db(-6.0));
 }
 
 /// Пока глаз держат, плеер рисует ту ветку, а документ на экране прежний. Короткий щелчок оставляет показ включённым.

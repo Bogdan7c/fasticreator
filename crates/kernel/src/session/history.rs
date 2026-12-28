@@ -12,10 +12,7 @@ use crate::{
     rights::{Need, Permit},
     time::Now,
 };
-use document::editor::{
-    Author, CommandOutcome, Conflict, Direction, HistoryStep, Operation as Named, PreparedStep,
-    Signature,
-};
+use document::editor::{Author, CommandOutcome, Conflict, Direction, HistoryStep, PreparedStep};
 use operations::{fault_of_history, touched_between};
 use protocol::{
     EditMode, EventBody, OperationId, Receipt, Refusal, RefusalCode, Revision, VariantId,
@@ -163,7 +160,7 @@ impl Inside {
         let case = &turn.case;
         let undone = step.operation();
         let undone = undone.and_then(|own| OperationId::new(own.as_str()).ok());
-        let signature = Signature::named(begun.author, Named::new(case.operation.as_str()));
+        let signature = case.signature(begun.author, now);
         let variant = begun.variant;
         let Ok(outcome) = self.editor(variant)?.release_step(step, &signature) else {
             self.spent.leave((composed, shifted));
@@ -180,6 +177,9 @@ impl Inside {
         };
         record::undone(case.link.client(), &case.operation, revision);
         let receipt = self.announce(case, (variant, revision), composed, Some(body), now);
+        if let Some(branch) = self.branches.get_mut(variant) {
+            branch.renumber(published, revision);
+        }
         self.follow_the_bases((variant, revision), &[published], shifted, now);
         Ok(Ok((outcome, receipt)))
     }

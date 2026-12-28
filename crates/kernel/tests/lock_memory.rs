@@ -165,7 +165,7 @@ fn told_of_branches(
     note("сравнение", &mut || {
         let how = CompareVariants::default();
         let found = desk.session.compare_variants(desk.window, made, &how);
-        assert_eq!(found.unwrap().len(), clips.len());
+        assert_eq!(found.unwrap().differences.len(), clips.len());
     });
     note("принятие", &mut || {
         let work = everything_of(made);
@@ -181,6 +181,9 @@ fn told_of_branches(
         };
         desk.session.revert_work(desk.window, work).unwrap();
     });
+    // Убирают ветку, у начала которой ещё есть куда вернуться: снимки уходят вместе с ней.
+    let work = everything_of(made);
+    desk.session.accept_work(desk.window, &work).unwrap();
     made
 }
 

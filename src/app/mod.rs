@@ -312,6 +312,8 @@ pub struct EditorApp {
     engine_ports: EnginePorts,
     /// Видеокарта и полки, которыми окно делится с этими портами.
     lent_card: Arc<LentCard>,
+    /// Прочитанная история ветки, пока раскрыт список чужих правок.
+    known_past: Option<door_desk::KnownPast>,
     card: Option<media_engine::Gpu>,
     /// Края кадров, которые достраивает отдельный процесс.
     cache_desk: cache_desk::CacheDesk,
@@ -638,6 +640,7 @@ impl EditorApp {
             exports,
             engine_ports,
             lent_card,
+            known_past: None,
             card: services.card,
             cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
             frames_ahead: services.frames_ahead,

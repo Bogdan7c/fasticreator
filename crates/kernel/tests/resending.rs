@@ -27,6 +27,7 @@ impl Actions for Counter {
             input: json!({}),
             output: json!({}),
             rights: vec![Right::Export],
+            acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
             can_cancel: false,
             refusals: Vec::new(),

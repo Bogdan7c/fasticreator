@@ -13,6 +13,8 @@ pub mod door;
 mod engine_ports;
 mod keeper;
 pub mod project;
+#[cfg(test)]
+mod reach_tests;
 mod settings;
 #[cfg(test)]
 mod tests;

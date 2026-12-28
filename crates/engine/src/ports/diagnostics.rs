@@ -11,7 +11,7 @@ use crate::{
 };
 use kernel::{Frozen, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
-    Capability, CapabilityKind, HistoryEffect, Page, Refusal, RefusalCode, Right, Value,
+    ActsOn, Capability, CapabilityKind, HistoryEffect, Page, Refusal, RefusalCode, Right, Value,
 };
 use recorder::Scope;
 use schemars::JsonSchema;
@@ -401,6 +401,12 @@ fn described(id: &str, summary: &str, input: Value, right: Right) -> Capability 
         input,
         output: json!({ "type": if id == INCIDENTS { "array" } else { "object" } }),
         rights: vec![right],
+        // Журнал, память и кеш у программы одни на все ветки. Про ветку спрашивает только физика.
+        acts_on: if id == PHYSICS {
+            ActsOn::OneVariant
+        } else {
+            ActsOn::Whole
+        },
         history: HistoryEffect::None,
         can_cancel: false,
         refusals: refusals.iter().map(|name| (*name).to_owned()).collect(),

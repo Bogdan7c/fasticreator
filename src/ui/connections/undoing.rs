@@ -5,12 +5,15 @@ use crate::{
     state::connections::{ConnectionsPage, ConnectorPast, Undoing},
     ui::settings::rows::line,
 };
-use egui::{Align, Label, Layout, ScrollArea, Ui};
+use egui::{Align, Label, Layout, RichText, ScrollArea, Ui};
 use protocol::{ConnectorId, Reach};
+use std::time::SystemTime;
 
 /// Выше этого список прокручивается: карточка обязана остаться карточкой.
 const LIST_HEIGHT: f32 = 200.0;
 const SCROLL_BAR: f32 = 10.0;
+/// Имя правки и серая строка под ним — одно целое.
+const DETAILS_GAP: f32 = 1.0;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -71,6 +74,7 @@ pub(super) fn show(
         .auto_shrink([false, true])
         .max_height(LIST_HEIGHT)
         .min_scrolled_height(LIST_HEIGHT);
+    let now = SystemTime::now();
     list.show(ui, |ui| {
         // Полоса прокрутки не ложится на кнопки.
         ui.set_max_width(ui.available_width() - SCROLL_BAR);
@@ -92,8 +96,14 @@ pub(super) fn show(
                         if button(end, config, "Undo") {
                             ask(Reach::ThisEdit);
                         }
-                        end.with_layout(Layout::left_to_right(Align::Center), |rest| {
+                        // Когда и что — под самим именем: иначе не понять, к какой из соседних правок это относится.
+                        end.with_layout(Layout::top_down(Align::Min), |rest| {
+                            rest.spacing_mut().item_spacing.y = DETAILS_GAP;
                             rest.add(Label::new(&edit.words).truncate());
+                            if let Some(details) = words::details(edit, now) {
+                                let details = RichText::new(details).color(theme.text_secondary);
+                                rest.add(Label::new(details).truncate());
+                            }
                         });
                     });
                 });

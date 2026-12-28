@@ -64,6 +64,7 @@ impl Bench {
         // Что бы ни поменяли, каждая часть стоит под чьей-то галочкой: иначе её нельзя ни взять, ни оставить.
         let how = CompareVariants {
             with: Some(MAIN),
+            with_at: None,
             only: vec![Side::Theirs, Side::Dispute],
         };
         let found = session.compare_variants(link, self.made, &how).unwrap();
@@ -71,7 +72,7 @@ impl Bench {
         let rows = rows.flat_map(|row| row.units.iter().chain(&row.brings));
         let disputes = comparison.disputes.iter().flat_map(|own| &own.units);
         let shown: HashSet<_> = rows.chain(disputes).collect();
-        let found: HashSet<_> = found.iter().map(|own| &own.unit).collect();
+        let found: HashSet<_> = found.differences.iter().map(|own| &own.unit).collect();
         assert_eq!(shown, found);
         comparison
     }

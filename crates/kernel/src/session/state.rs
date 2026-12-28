@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     clients::{Link, Standing},
-    detail::Detail,
+    detail::{Detail, Shown},
     events::{Cause, News},
     hub::{Hub, Spent},
     limits::SessionLimits,
@@ -201,11 +201,47 @@ impl Site {
         needs
     }
 
-    /// Которым из прав на правку обходятся, решает место, а не команда.
-    pub const fn plain(self, right: Right) -> Right {
+    /// Право, которого просьба требует здесь. Которым из прав на правку обходятся, решает место, а не команда.
+    pub fn need(self, right: Right) -> Need {
         match right {
-            Right::EditOwnVariant | Right::EditDirectly => self.edit,
-            own => own,
+            Right::EditOwnVariant | Right::EditDirectly => self.editing(),
+            own => Need::new(own).in_variant(self.variant),
+        }
+    }
+}
+
+/// На что действует просьба.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ground {
+    One(Site),
+    /// На весь проект или на саму программу.
+    Whole,
+}
+
+impl From<Site> for Ground {
+    fn from(site: Site) -> Self {
+        Self::One(site)
+    }
+}
+
+impl Ground {
+    /// Право, которого просьба требует здесь.
+    ///
+    /// Весь проект — не ветка: его не смягчить до своей, и право спрашивают без названной ветки. Выданного на одну из них
+    /// такому мало, а запрет в любой из них — запрет.
+    pub fn need(self, right: Right) -> Need {
+        match (self, right) {
+            (Self::One(site), _) => site.need(right),
+            (Self::Whole, Right::EditOwnVariant) => Need::new(Right::EditDirectly),
+            (Self::Whole, _) => Need::new(right),
+        }
+    }
+
+    /// Ветка, о которой просили. У того, что касается всего проекта, это главная: она есть всегда.
+    pub const fn variant(self) -> VariantId {
+        match self {
+            Self::One(site) => site.variant,
+            Self::Whole => VariantId::MAIN,
         }
     }
 }
@@ -494,11 +530,31 @@ impl Inside {
         }))
     }
 
+    /// Права, без которых содержимое ветки `from` не перенести в `into`: иначе тексты, кадры и звук, закрытые от клиента в
+    /// одной, он увидел бы в другой. `into` может ещё и не быть: спрашивают о номере, который она получит.
+    pub fn reading_to_carry(
+        &mut self,
+        link: Link,
+        (from, into): (VariantId, VariantId),
+        now: Now,
+    ) -> Result<Vec<Need>, Refusal> {
+        let mut needs = Vec::new();
+        for right in [Right::ReadContent, Right::ReadFrames, Right::ReadSound] {
+            let [there, here] = [from, into].map(|variant| Need::new(right).in_variant(variant));
+            let there_is = self.hub.explain(link, &there, now)?.decision;
+            let here_is = self.hub.explain(link, &here, now)?.decision;
+            if here_is != Decision::Deny && there_is != Decision::Allow {
+                needs.push(there);
+            }
+        }
+        Ok(needs)
+    }
+
     /// Глазами кого рассказывать о споре.
     pub fn sight_of(&mut self, link: Link, variant: VariantId, now: Now) -> Result<Sight, Refusal> {
         Ok(Sight {
             variant,
-            detail: self.detail_for(link, variant, now)?,
+            shown: Shown::of(self.detail_for(link, variant, now)?, [variant]),
             people: self.people_by_author(),
             most: self.limits.conflicts_told,
         })

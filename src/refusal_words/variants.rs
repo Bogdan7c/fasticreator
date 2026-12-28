@@ -18,6 +18,9 @@ pub(super) fn variant_reason_text(reason: &str) -> Option<&'static str> {
         reasons::TOO_MANY_VARIANTS => {
             "The project has as many variants as it may have. Remove one you do not need."
         }
+        reasons::VARIANT_NUMBERS_ENDED => {
+            "This project has run out of numbers for variants, so no more can be made."
+        }
         reasons::VARIANT_NOT_RELATED => {
             "Changes can be taken only between a variant and the version it has grown from."
         }

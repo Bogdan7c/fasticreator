@@ -98,6 +98,7 @@ impl Actions for Exports {
             input: json!({ "type": "object" }),
             output: json!({ "type": "object" }),
             rights: vec![Right::Export],
+            acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
             can_cancel: true,
             refusals: Vec::new(),

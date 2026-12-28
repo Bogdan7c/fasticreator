@@ -40,7 +40,7 @@ use operations::{
 };
 use property::Id;
 use protocol::{
-    Capability, CapabilityKind, FormatId, HistoryEffect, InputVersions, JobInput, Priority,
+    ActsOn, Capability, CapabilityKind, FormatId, HistoryEffect, InputVersions, JobInput, Priority,
     Refusal, RefusalCode, Revision, Right, Value, VariantId,
 };
 use schemars::JsonSchema;
@@ -328,6 +328,7 @@ impl Actions for ExportActions {
                 "required": ["job"],
             }),
             rights: vec![Right::Export, Right::WriteFiles],
+            acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
             can_cancel: true,
             refusals: [

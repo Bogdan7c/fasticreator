@@ -139,6 +139,7 @@ impl Bench {
         let session = SessionLimits {
             attempts: NonZeroU32::new(64).unwrap(),
             conflicts_told: 8,
+            objects_told: 4,
             awaited_per_client: 8,
             chores_at_once: 8,
             commands_in_edit: 10_000,

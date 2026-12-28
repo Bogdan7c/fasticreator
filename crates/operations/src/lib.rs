@@ -11,6 +11,7 @@ pub mod reads;
 pub mod reasons;
 mod refusals;
 mod report;
+mod told;
 mod unborn;
 mod units;
 pub mod wire;
@@ -36,6 +37,7 @@ pub use refusals::{
 pub use report::{
     CONSEQUENCES, field_path, object_name, place_name, place_of, property_path, touched_between,
 };
+pub use told::objects_changed;
 pub use unborn::Unborn;
 pub use units::{Content, unit_name, unit_of, value_of_unit};
 pub use wire::ids::object_of;

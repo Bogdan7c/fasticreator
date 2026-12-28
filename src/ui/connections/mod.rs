@@ -4,7 +4,7 @@ mod undoing;
 mod words;
 
 pub use question::show as show_question;
-pub use words::edit as edit_words;
+pub use words::{edit as edit_words, touched as touched_words};
 
 use crate::{
     config::AppConfig,

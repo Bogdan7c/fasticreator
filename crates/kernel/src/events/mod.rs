@@ -8,7 +8,7 @@ pub(crate) use mailbox::{Mailbox, Overflow, Unread};
 pub(crate) use sight::Eyes;
 
 use crate::{
-    detail::{Detail, ToldRefusal},
+    detail::{Shown, ToldRefusal},
     rights::Permit,
 };
 use protocol::{
@@ -55,8 +55,8 @@ pub struct News {
     pub body: EventBody,
     /// Право сверх обычного для такого события: например, глубокая диагностика вместо сводной.
     pub also_needs: Option<Right>,
-    /// Сколько документа видно в отказе, о котором новость.
-    detail: Detail,
+    /// Что показывает отказ, о котором новость.
+    shown: Shown,
     /// Доля предела, которую новость занимает. Считают её заранее, до замка.
     weight: usize,
 }
@@ -68,7 +68,7 @@ impl News {
             cause,
             body,
             also_needs: None,
-            detail: Detail::Nothing,
+            shown: Shown::default(),
         }
     }
 
@@ -76,7 +76,7 @@ impl News {
     pub(crate) fn refused(cause: Cause, told: &ToldRefusal) -> Self {
         let refusal = Arc::clone(&told.refusal);
         Self {
-            detail: told.detail,
+            shown: told.shown.clone(),
             weight: told.weight,
             ..Self::new(cause, EventBody::Refused { refusal })
         }
@@ -106,7 +106,7 @@ pub(crate) struct Posted {
     pub also_needs: Option<Right>,
     /// По какому праву это сделано. Отозвали его — подробностей не увидит и тот, кто заказывал.
     pub permit: Option<Permit>,
-    pub detail: Detail,
+    pub shown: Shown,
     weight: usize,
 }
 
@@ -190,7 +190,7 @@ impl Stream {
             }),
             also_needs: news.also_needs,
             permit,
-            detail: news.detail,
+            shown: news.shown,
             weight: news.weight,
         };
         let subject = posted.subject();

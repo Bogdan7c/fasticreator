@@ -46,8 +46,10 @@ fn someone_elses_edit_wakes_the_window() {
 /// Нелепое число из файла прижато к краю, а не принято на веру и не роняет программу.
 #[test]
 fn silly_limits_from_the_file_are_clamped() {
-    let zero: ClientSettings = toml::from_str("attempts = 0\nevents_waiting = 0").unwrap();
+    let zero = "attempts = 0\nevents_waiting = 0\nobjects_told = 0";
+    let zero: ClientSettings = toml::from_str(zero).unwrap();
     assert_eq!(zero.of_session().attempts.get(), 1);
+    assert_eq!(zero.of_session().objects_told, 1);
     assert_eq!(zero.of_clients().events.waiting.get(), 64);
     let huge: ClientSettings = toml::from_str("commands_in_edit = 4294967295").unwrap();
     assert_eq!(huge.of_session().commands_in_edit, 1_000_000);

@@ -1,5 +1,8 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
-use crate::session::door::{Deed, GateView, What};
+use crate::{
+    session::door::{Deed, GateView, What},
+    state::connections::StandingEdit,
+};
 use channel::Why;
 use protocol::{Question, Right};
 use std::time::{Duration, SystemTime};
@@ -74,6 +77,29 @@ fn command(name: &str) -> Option<String> {
     Some(crate::ui::variants::words::raised(&format!(
         "{object} {verb}"
     )))
+}
+
+/// Когда правку сделали и чего она коснулась: «2 min ago · Marker at 0:05». Двух одинаково названных иначе не различить.
+pub fn details(edit: &StandingEdit, now: SystemTime) -> Option<String> {
+    let made_at = edit.made_at;
+    let when = made_at.map(|at| ago(now.duration_since(at).unwrap_or_default()));
+    let what = Some(edit.touched.clone()).filter(|touched| !touched.is_empty());
+    let details: Vec<String> = when.into_iter().chain(what).collect();
+    (!details.is_empty()).then(|| details.join(" · "))
+}
+
+/// Вещи одной строкой. `in_all` — сколько их всего вместе с неназванными.
+pub fn touched(mut names: Vec<String>, in_all: u64) -> String {
+    let named = u64::try_from(names.len()).unwrap_or(u64::MAX);
+    // Картинку и звук одного файла зовут одинаково: второй раз имя ничего не добавит.
+    let mut known = std::collections::HashSet::new();
+    names.retain(|name| known.insert(name.clone()));
+    let names = names.join(", ");
+    match in_all.saturating_sub(named) {
+        0 => names,
+        rest if names.is_empty() => format!("{rest} objects"),
+        rest => format!("{names} and {rest} more"),
+    }
 }
 
 pub fn undo_all(count: usize) -> String {
@@ -186,6 +212,37 @@ mod tests {
         );
         assert_eq!(edit("Tighter cut"), "Tighter cut");
         assert_eq!(edit("Fix v1.2, again"), "Fix v1.2, again");
+    }
+
+    #[test]
+    fn equal_edits_are_told_apart_by_time_and_things() {
+        let named =
+            |names: &[&str], in_all| touched(names.iter().map(|&own| own.into()).collect(), in_all);
+        assert_eq!(named(&["Marker at 0:05"], 1), "Marker at 0:05");
+        assert_eq!(
+            named(&["talk.mp4", "talk.mp4", "Track V1"], 3),
+            "talk.mp4, Track V1"
+        );
+        assert_eq!(
+            named(&["one.mp4", "two.mp4"], 9),
+            "one.mp4, two.mp4 and 7 more"
+        );
+        assert_eq!(named(&[], 0), "");
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(600);
+        let edit = |made_at, touched: &str| StandingEdit {
+            revision: protocol::Revision(1),
+            words: "Marker added".to_owned(),
+            made_at,
+            touched: touched.to_owned(),
+        };
+        let early = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(480));
+        let told = |made_at, touched| details(&edit(made_at, touched), now);
+        assert_eq!(
+            told(early, "Marker at 0:05").unwrap(),
+            "2 min ago · Marker at 0:05"
+        );
+        assert_eq!(told(early, "").unwrap(), "2 min ago");
+        assert_eq!(told(None, ""), None);
     }
 
     #[test]

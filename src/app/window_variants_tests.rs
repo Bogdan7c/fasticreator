@@ -221,7 +221,8 @@ fn the_window_compares_and_accepts() {
     let controller = &mut window.app().controller;
     let found = controller
         .compare_variants(made, &CompareVariants::default())
-        .unwrap();
+        .unwrap()
+        .differences;
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|one| one.side == Side::Theirs));
     assert!(found.iter().all(|one| one.title.is_some()));
@@ -265,7 +266,7 @@ fn a_dispute_is_settled_either_way() {
     fade(&mut window, clip, 70.0);
     let controller = &mut window.app().controller;
     let found = controller.compare_variants(made, &CompareVariants::default());
-    let disputed = found.unwrap().into_iter();
+    let disputed = found.unwrap().differences.into_iter();
     let disputed = disputed.filter(|one| one.side == Side::Dispute);
     let disputed: Vec<_> = disputed.map(|one| Pick::Part(one.unit)).collect();
     assert_eq!(disputed.len(), 1);

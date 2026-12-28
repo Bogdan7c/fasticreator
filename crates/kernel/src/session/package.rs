@@ -12,7 +12,7 @@ use super::{
     disputes::Sight,
     files::{Demands, access_of_all},
     lock::shielded,
-    state::{Inside, Site, Where, told},
+    state::{Ground, Inside, Site, Where, told},
     waiting::Awaited,
 };
 use crate::{
@@ -68,6 +68,15 @@ pub(super) enum Since {
 }
 
 impl Case {
+    /// Чья это правка, какой операцией и когда.
+    pub fn signature(&self, author: Author, now: Now) -> Signature {
+        let signature = Signature::named(author, Named::new(self.operation.as_str()));
+        match now.calendar() {
+            Some(made_at) => signature.at(made_at),
+            None => signature,
+        }
+    }
+
     /// Просьба чужого клиента под его ключом.
     pub fn sent(
         link: Link,
@@ -282,6 +291,20 @@ impl Inside {
         Ok(site)
     }
 
+    /// То же, когда просят о всём проекте: ни ветки, ни команд у такой просьбы нет.
+    pub fn look_at_the_whole<F>(
+        &mut self,
+        case: &Case,
+        rights: impl IntoIterator<Item = Right>,
+        now: Now,
+    ) -> Result<(), Halt<F>> {
+        self.recall(case, now)?;
+        self.check_here(case.link)?;
+        let whole = (case.link, Ground::Whole);
+        self.check_rights_at_all(whole, Some(&case.operation), rights, now)?;
+        Ok(())
+    }
+
     fn admit<F>(&mut self, order: &Order, now: Now) -> Result<Admitted, Halt<F>> {
         let link = order.case.link;
         self.recall(&order.case, now)?;
@@ -344,8 +367,7 @@ impl Inside {
             composed,
         } = self.keep_if(checked, release)?;
         let case = &order.case;
-        let signature = Signature::named(admitted.author, Named::new(case.operation.as_str()));
-        let signature = signature.labelled(&label);
+        let signature = case.signature(admitted.author, now).labelled(&label);
         let variant = admitted.site.variant;
         let before = self.revision(variant)?;
         // Условие то же, что у окна: за это время не было ни чужой правки, ни своего жеста.
@@ -509,7 +531,7 @@ impl Session {
     ) -> Result<Vec<Permit>, Halt<F>> {
         let is_held = |right: Right| {
             let mut held = held.iter().flat_map(Permit::needs);
-            held.any(|need| need.right == site.plain(right) && need.path.is_none())
+            held.any(|need| need.right == site.need(right).right && need.path.is_none())
         };
         let mut access = access_of_all(&operations::record(commands));
         access.retain(|one| one.path.is_some() || !is_held(one.right));

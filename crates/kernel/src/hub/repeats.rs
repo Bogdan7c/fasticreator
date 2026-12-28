@@ -36,7 +36,7 @@ impl Hub {
         let Some(Former {
             reply,
             needs,
-            detail,
+            shown,
         }) = recalled?
         else {
             return Ok(Recall::New);
@@ -54,7 +54,7 @@ impl Hub {
         let reply = match reply {
             Reply::Refused(refusal) => {
                 let eyes = client.eyes(rights, now);
-                let seen = seen_within(refusal, detail, |variant| eyes.detail(variant));
+                let seen = seen_within(refusal, shown, |variant| eyes.detail(variant));
                 Reply::Refused(seen)
             }
             other => other.clone(),

@@ -92,6 +92,14 @@ struct KeptView {
     variant: VariantId,
 }
 
+/// Версия документа, которую не спутать ни с такой же в другой ветке, ни с такой же в другом проекте.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ShownVersion {
+    project: kernel::ProjectTurn,
+    variant: VariantId,
+    revision: DocumentRevision,
+}
+
 impl WindowController {
     /// Подключает окно к сессии.
     pub fn new(host: Host, home: ProjectHome) -> anyhow::Result<Self> {
@@ -183,6 +191,15 @@ impl WindowController {
 
     pub fn revision(&self) -> DocumentRevision {
         self.sight.revision
+    }
+
+    /// Что сейчас показано: проект, ветка и её версия. Прочитанное об одном к другому не относится.
+    pub(super) const fn shown_version(&self) -> ShownVersion {
+        ShownVersion {
+            project: self.sight.project,
+            variant: self.sight.variant,
+            revision: self.sight.revision,
+        }
     }
 
     /// То же, как её называет ядро. Чужая программа могла тем временем выпустить и следующую.

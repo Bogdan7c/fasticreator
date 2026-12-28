@@ -10,7 +10,9 @@ use common::{
 };
 use document::{
     editor::{AutosaveScope, DocumentOrigin, SaveState, SaveTarget},
-    project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
+    project_file::{
+        AtomicProjectWriter, ProjectRecord, SavedVariant, Variants, load_document, save_document,
+    },
 };
 use kernel::*;
 use protocol::*;
@@ -311,4 +313,112 @@ fn the_whole_project_can_be_copied_aside() {
     assert_eq!(whole.variants.list.len(), 1);
     assert_eq!(whole.document, table.desk.document());
     assert_eq!(table.file(), was, "копия на крайний случай — не запись");
+}
+
+/// Ветка, какой она лежит в файле, пока в ней ничего не сделали.
+fn untouched(id: u64, parent: u64) -> SavedVariant {
+    SavedVariant {
+        id,
+        name: format!("Try {id}"),
+        parent,
+        made_by: None,
+        base: film(),
+        document: film(),
+    }
+}
+
+fn opened_with(list: Vec<SavedVariant>, next: u64) -> Opened {
+    Opened {
+        variants: Variants {
+            shown: MAIN.0,
+            next,
+            list,
+        },
+        ..opened(film())
+    }
+}
+
+/// Порядок веток в файле ничего не значит: выросшая может стоять и раньше той, из которой выросла.
+#[test]
+fn a_child_may_stand_before_its_parent() {
+    let desk = Desk::opening(
+        opened_with(vec![untouched(2, 3), untouched(3, 1)], 4),
+        settings(),
+        |ports| ports,
+    );
+    let window = desk.owner();
+    let clips = clips(&desk.document());
+    let told: Vec<_> = window
+        .list()
+        .iter()
+        .map(|own| (own.id.0, own.parent))
+        .collect();
+    let parents = [(1, None), (2, Some(VariantId(3))), (3, Some(MAIN))];
+    assert_eq!(told, parents);
+    // Свежее из настоящего родителя берут от той версии, с которой ветка открылась.
+    window
+        .send_in(VariantId(3), "fade", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    let fresh = AcceptWork {
+        into: Some(VariantId(2)),
+        ..everything_of(VariantId(3))
+    };
+    window.accept("fresh", &fresh).unwrap();
+    assert_eq!(window.opacity_in(VariantId(2), &clips[0]), 40.0);
+}
+
+/// Номера кончились: новую ветку не завести, но ни проект, ни прежние ветки от этого не страдают.
+#[test]
+fn no_number_left_is_a_refusal() {
+    let desk = Desk::opening(
+        opened_with(vec![untouched(2, 1)], u64::MAX),
+        settings(),
+        |ports| ports,
+    );
+    let window = desk.owner();
+    let refused = code(window.make("one", "One"));
+    assert_eq!(refused.0, RefusalCode::NotAllowedHere);
+    assert!(!desk.host.is_damaged());
+    assert_eq!(window.list().len(), 2);
+    window.send("mark", vec![mark(1.0)]).unwrap();
+}
+
+/// В файле веток больше, чем человек разрешил в настройках: открываются все, работа в них на месте. Новую завести уже нельзя.
+#[test]
+fn a_file_with_more_branches_than_allowed_opens_whole() {
+    let allowed = settings().session.variants as u64;
+    let list: Vec<_> = (2..allowed + 7).map(|id| untouched(id, 1)).collect();
+    let count = list.len();
+    let desk = Desk::opening(opened_with(list, allowed + 7), settings(), |ports| ports);
+    let window = desk.owner();
+    assert_eq!(window.list().len(), count + 1);
+    let refused = code(window.make("more", "More"));
+    assert_eq!(refused.1, reasons::TOO_MANY_VARIANTS);
+    window.drop_branch("drop", VariantId(2)).unwrap();
+    assert_eq!(window.list().len(), count);
+}
+
+/// Главную успели поправить до того, как проект записали, а ветка этого ещё не взяла. Открыли файл — свежее берут сразу, хотя
+/// главная с тех пор не менялась.
+#[test]
+fn what_was_fresh_before_the_file_is_fresh_after_it() {
+    let earlier = Desk::new();
+    let clip = clips(&earlier.document()).remove(0);
+    let fading = vec![fade(&clip, 40.0)];
+    earlier.owner().send("fade", fading).unwrap();
+    let opened = Opened {
+        document: earlier.document(),
+        ..opened_with(vec![untouched(2, 1), untouched(3, 2)], 4)
+    };
+    let desk = Desk::opening(opened, settings(), |ports| ports);
+    let window = desk.owner();
+    let (child, grandchild) = (VariantId(2), VariantId(3));
+    for (key, from, into) in [("one", MAIN, child), ("two", child, grandchild)] {
+        let fresh = AcceptWork {
+            into: Some(into),
+            ..everything_of(from)
+        };
+        window.accept(key, &fresh).unwrap();
+        assert_eq!(window.opacity_in(into, &clip), 40.0);
+    }
 }

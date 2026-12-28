@@ -5,7 +5,7 @@
 //! `not_taken_text` — к принятию, `not_reverted_text` — к отмене чужой работы, `core_refusal_text` — ко всему остальному.
 use super::WindowController;
 use protocol::{
-    AcceptWork, AcceptedWork, CompareVariants, Difference, MakeVariant, PastEdit, Refusal,
+    AcceptWork, AcceptedWork, CompareVariants, Comparison, MakeVariant, PastEdit, Refusal,
     RenameVariant, RevertWork, RevertedWork, Variant, VariantId,
 };
 
@@ -114,7 +114,7 @@ impl WindowController {
         &self,
         variant: VariantId,
         how: &CompareVariants,
-    ) -> Result<Vec<Difference>, Refusal> {
+    ) -> Result<Comparison, Refusal> {
         self.session.compare_variants(self.link, variant, how)
     }
 

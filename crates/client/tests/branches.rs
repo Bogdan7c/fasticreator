@@ -89,6 +89,11 @@ fn a_helper_suggests_and_another_accepts() {
     let found = chief
         .compare_variants(made.id, &CompareVariants::default())
         .unwrap();
+    assert_eq!(
+        (found.theirs.variant, found.ours.variant),
+        (made.id, VariantId::MAIN)
+    );
+    let found = found.differences;
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|one| one.side == Side::Theirs));
     let refusal = refused(helper.accept_work(&everything_of(made.id)));
@@ -112,6 +117,34 @@ fn a_helper_suggests_and_another_accepts() {
     assert_eq!(names(&chief), <[String; 0]>::default());
 }
 
+/// Разошлись больше чем на страницу: приходят все перемены, и все — о тех версиях, которые назвал ответ.
+#[test]
+fn a_long_comparison_comes_whole() {
+    let mut bench = Bench::new();
+    bench.connector("helper", allow(&TO_SUGGEST));
+    let web = bench.open_web();
+    let helper = come_by_web(&web, "helper").unwrap();
+    let made = helper.make_variant(&wanted("Beat")).unwrap().id;
+    let many = 620;
+    for second in 0..many {
+        mark_in(&helper, made, &format!("{second}s")).unwrap();
+    }
+    bench.owner_marks(4.5);
+    let how = CompareVariants {
+        only: vec![Side::Theirs],
+        ..Default::default()
+    };
+    let found = helper.compare_variants(made, &how).unwrap();
+    assert_eq!(found.differences.len(), many);
+    let revisions = helper
+        .variants()
+        .unwrap()
+        .into_iter()
+        .map(|own| own.revision);
+    let revisions: Vec<_> = revisions.collect();
+    assert_eq!([found.ours.revision, found.theirs.revision], *revisions);
+}
+
 /// Своё отменяют и после чужих правок, чужое программе не отменить.
 #[test]
 fn a_program_takes_back_its_own_work_only() {
@@ -125,6 +158,8 @@ fn a_program_takes_back_its_own_work_only() {
     let past = helper.past_of(VariantId::MAIN).unwrap();
     let (newest, own) = (&past[0], &past[1]);
     assert!(own.is_yours && !newest.is_yours);
+    assert!(own.made_at.is_some() && own.touched_in_all == 1);
+    assert!(own.touched[0].object.to_string().starts_with("marker:"));
     let revert = |edit: &PastEdit| RevertWork {
         variant: VariantId::MAIN,
         edit: edit.revision,

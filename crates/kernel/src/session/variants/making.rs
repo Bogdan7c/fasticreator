@@ -37,6 +37,11 @@ fn checked_name(name: &str) -> Result<String, Refusal> {
         .in_field("name"))
 }
 
+/// Свободных номеров не осталось. Выдать прежний нельзя: по нему помнят ответы, ссылки и права.
+fn out_of_numbers() -> Refusal {
+    Refusal::new(RefusalCode::NotAllowedHere).because(reasons::VARIANT_NUMBERS_ENDED)
+}
+
 fn not_main(variant: VariantId) -> Result<(), Refusal> {
     if variant != VariantId::MAIN {
         return Ok(());
@@ -55,13 +60,18 @@ impl Inside {
         now: Now,
     ) -> Result<Variant, Refusal> {
         let sees_names = self.detail_for(link, variant, now)? == Detail::Content;
+        let parent = self.branches.grown(variant).map(|grown| grown.parent);
+        let sees_parent = match parent {
+            Some(parent) => self.detail_for(link, parent, now)? > Detail::Nothing,
+            None => false,
+        };
         let (is_yours, is_chosen) = (self.is_own(link, variant), self.chosen_by(link) == variant);
         let branch = self.branch(variant)?;
         let grown = self.branches.grown(variant);
         Ok(Variant {
             id: variant,
             name: grown.filter(|_| sees_names).map(|grown| grown.name.clone()),
-            parent: grown.map(|grown| grown.parent),
+            parent: grown.map(|grown| grown.parent).filter(|_| sees_parent),
             made_by: grown.and_then(|grown| grown.made_by.clone()),
             is_yours,
             revision: branch.revision(),
@@ -107,8 +117,15 @@ impl Inside {
         self.begin_deed(case, now)?;
         let parent = wanted.parent;
         let read = Need::new(Right::ReadProject).in_variant(parent);
-        let needs = [self.need_to_make(link, now)?, read]
-            .map(|need| need.for_operation(case.operation.clone()));
+        let mut needs = vec![self.need_to_make(link, now)?, read];
+        // Номер новой ветки известен заранее, а с ним и то, что в ней откроется.
+        let next = self.branches.next_variant();
+        if let Some(next) = next {
+            needs.extend(self.reading_to_carry(link, (parent, next), now)?);
+        }
+        let needs = needs.into_iter();
+        let needs = needs.map(|need| need.for_operation(case.operation.clone()));
+        let needs: Vec<_> = needs.collect();
         // Есть ли такая ветка, говорят только тому, кому можно в неё заглянуть. А согласие «один раз» на отказ не тратят.
         self.hub
             .foresee_all(link, &needs, now)
@@ -125,6 +142,7 @@ impl Inside {
                 .with("most", self.limits.variants)
                 .into());
         }
+        let variant = next.ok_or_else(out_of_numbers)?;
         let branch = self.branch(parent)?;
         let sprout = branch.editor.sprout(named(at));
         let sprout =
@@ -142,13 +160,14 @@ impl Inside {
             Standing::Owner => None,
             Standing::Guest(connector) => Some(connector.clone()),
         };
-        let variant = self.branches.add(Grown {
+        let grown = Grown {
             name,
             parent,
             made_by,
             base: Base::new(base, branch.revision(), at),
             branch,
-        });
+        };
+        self.branches.add(variant, grown);
         let made = self.describe_variant(link, variant, now)?;
         let body = EventBody::VariantsChanged {
             variant,
@@ -216,20 +235,26 @@ impl Inside {
         }
         let children: Vec<_> = self.branches.children_of(variant).collect();
         let permits = self.permit_on(case, variant, now)?;
-        if let Some(child) = children.first() {
-            return Err(Refusal::new(RefusalCode::NotAllowedHere)
+        if !children.is_empty() {
+            let refusal = Refusal::new(RefusalCode::NotAllowedHere)
                 .because(reasons::VARIANT_HAS_CHILDREN)
-                .in_field("variant")
-                .with("variant", child.0)
-                .into());
+                .in_field("variant");
+            // Которая из неё выросла, говорят, только если её видно: о прочих клиент знать не должен.
+            for child in children {
+                if self.detail_for(link, child, now)? > Detail::Nothing {
+                    return Err(refusal.with("variant", child.0).into());
+                }
+            }
+            return Err(refusal.into());
         }
         self.check_no_own_hand_in(variant)?;
         self.end_gestures_in(variant, now);
+        self.let_go_of_the_base(variant);
         let Some(gone) = self.branches.remove(variant) else {
             return Err(no_such(variant).into());
         };
         self.move_out_of(variant, gone.parent);
-        self.spent.leave((gone.branch.editor, gone.base.document));
+        self.spent.leave(gone);
         self.hub.drop_variant(variant, now);
         let body = EventBody::VariantsChanged {
             variant,
@@ -336,6 +361,7 @@ impl Session {
             revision,
             event,
             preview: None,
+            against: None,
             items: super::printed(&&all[shown]),
             next,
         })

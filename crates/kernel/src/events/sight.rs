@@ -113,7 +113,7 @@ impl Eyes<'_> {
     /// Когда отказ составляли, клиенту могло быть видно больше, чем сейчас.
     fn with_values_he_sees(&self, posted: &Posted) -> Arc<Event> {
         if let EventBody::Refused { refusal } = &posted.event.body {
-            let seen = seen_within(refusal, posted.detail, |variant| self.detail(variant));
+            let seen = seen_within(refusal, &posted.shown, |variant| self.detail(variant));
             if !Arc::ptr_eq(&seen, refusal) {
                 return Arc::new(Event {
                     number: posted.event.number,

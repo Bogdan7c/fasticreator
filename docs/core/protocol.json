@@ -2,6 +2,7 @@
   "about": "Сообщения ядра и чужого клиента. Файл собран из кода: cargo xtask language --write.",
   "actions": [
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "none",
       "id": "variant.make",
@@ -70,7 +71,7 @@
           },
           "name": {"description":"`None` — это главная, или на названия нет права.","type":["string","null"]},
           "parent": {
-            "description": "Из какой ветки она выросла и куда её принимают. `None` — это главная.",
+            "description": "Из какой ветки она выросла и куда её принимают. `None` — это главная, или ту, откуда она выросла, спрашивающему не видно.",
             "format": "uint64",
             "minimum": 0,
             "type": ["integer","null"]
@@ -81,11 +82,19 @@
         "title": "Variant",
         "type": "object"
       },
-      "refusals": ["variant.not_found","variant.bad_name","variant.too_many","revision.forgotten","revision.unknown"],
+      "refusals": [
+        "variant.not_found",
+        "variant.bad_name",
+        "variant.too_many",
+        "variant.numbers_ended",
+        "revision.forgotten",
+        "revision.unknown"
+      ],
       "rights": ["edit_own_variant","read_project"],
       "summary": "Заводит ветку от названной версии другой ветки. Исходные файлы не копируются. Для правки своей ветки нужно право edit_own_variant."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "none",
       "id": "variant.rename",
@@ -107,6 +116,7 @@
       "summary": "Называет ветку иначе."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "none",
       "id": "variant.remove",
@@ -126,6 +136,7 @@
       "summary": "Убирает ветку вместе со всем, что в ней не приняли. Жесты, аренды и работы на ней кончаются. Чужую убирает только владелец."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "none",
       "id": "variant.choose",
@@ -145,6 +156,7 @@
       "summary": "Какую ветку показывать этому клиенту. Документ от этого не меняется."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "one_step",
       "id": "variant.accept",
@@ -497,6 +509,7 @@
       "summary": "Принимает работу из ветки в ту, откуда она выросла, или свежее оттуда в неё: всю или выбранную часть. В истории это одна запись. Чужое поверх не затирается: о том, что поменяли обе, приходит спор."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "one_step",
       "id": "history.revert",
@@ -702,6 +715,7 @@
       "summary": "Отменяет правку, даже если после неё были другие: одну или вместе со всеми следующими того же автора. Чужую отменяет только владелец. Держится за неё что-то более позднее — приходит спор."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "none",
       "id": "variant.list",
@@ -746,7 +760,7 @@
               },
               "name": {"description":"`None` — это главная, или на названия нет права.","type":["string","null"]},
               "parent": {
-                "description": "Из какой ветки она выросла и куда её принимают. `None` — это главная.",
+                "description": "Из какой ветки она выросла и куда её принимают. `None` — это главная, или ту, откуда она выросла, спрашивающему не видно.",
                 "format": "uint64",
                 "minimum": 0,
                 "type": ["integer","null"]
@@ -767,11 +781,18 @@
       "summary": "Ветки проекта, которые клиенту видно, главная первой."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "none",
       "id": "variant.compare",
       "input": {
         "$defs": {
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "Side": {
             "description": "Чья это перемена в сравнении двух веток.",
             "oneOf": [
@@ -796,6 +817,10 @@
             "format": "uint64",
             "minimum": 0,
             "type": ["integer","null"]
+          },
+          "with_at": {
+            "anyOf": [{"$ref":"#/$defs/Revision"},{"type":"null"}],
+            "description": "В какой её версии. `None` — в нынешней. Её называет ответ, и следующие страницы просят о ней же: иначе сравнение\nразъехалось бы посередине."
           }
         },
         "title": "CompareVariants",
@@ -908,11 +933,12 @@
         "title": "Array_of_Difference",
         "type": "array"
       },
-      "refusals": ["variant.not_found","variant.same"],
+      "refusals": ["variant.not_found","variant.same","revision.forgotten","revision.unknown"],
       "rights": ["read_project"],
       "summary": "Чем ветка из места чтения отличается от той, откуда выросла: по объектам и свойствам, со значениями с обеих сторон и до расхождения. Споры первыми."
     },
     {
+      "acts_on": "one_variant",
       "can_cancel": false,
       "history": "none",
       "id": "history.list",
@@ -931,6 +957,23 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "NamedObject": {
+            "description": "Объект и то, как его зовёт человек.",
+            "properties": {
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "title": {
+                "description": "`None` — своего имени у него нет, или на названия нет права.",
+                "type": ["string","null"]
+              }
+            },
+            "required": ["object"],
+            "type": "object"
+          },
+          "ObjectId": {
+            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+            "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+            "type": "string"
           },
           "OperationId": {
             "description": "Ключ повтора. Его придумывает клиент: тот же ключ с тем же содержимым второй раз ничего не меняет.",
@@ -957,13 +1000,31 @@
               },
               "is_yours": {"description":"Своя ли она тому, кто спрашивает.","type":"boolean"},
               "label": {"description":"Как она названа. `None` — на названия нет права.","type":["string","null"]},
+              "made_at": {
+                "description": "Когда её сделали: секунды от начала 1970 года по часам программы. Отмена и повтор этого не меняют.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
               "operation": {"anyOf":[{"$ref":"#/$defs/OperationId"},{"type":"null"}]},
               "revision": {
                 "$ref": "#/$defs/Revision",
                 "description": "Версия, которой она вышла в последний раз: сделали, отменили или повторили. По ней её и называют."
+              },
+              "touched": {
+                "description": "Что она сделала другим: самое заметное первым, каждый объект один раз. Названы не все, если их много.",
+                "items": {"$ref":"#/$defs/NamedObject"},
+                "type": "array"
+              },
+              "touched_in_all": {
+                "default": 0,
+                "description": "Сколько их всего вместе с неназванными.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
               }
             },
-            "required": ["revision","is_yours","is_standing"],
+            "required": ["revision","is_yours","is_standing","touched_in_all"],
             "type": "object"
           },
           "Revision": {
@@ -983,6 +1044,7 @@
       "summary": "Правки ветки, которые помнит история, от новых к старым."
     },
     {
+      "acts_on": "whole",
       "can_cancel": false,
       "history": "none",
       "id": "job.cancel",
@@ -1002,6 +1064,21 @@
   "messages": {
     "to_client": {
       "$defs": {
+        "ActsOn": {
+          "description": "На что действует возможность. По этому решают, где спрашивать её права.",
+          "oneOf": [
+            {
+              "const": "one_variant",
+              "description": "На одну ветку: ту, что названа входом или местом, а не названа — ту, которую клиент показывает. В своей ветке вместо\n`edit_directly` хватает `edit_own_variant`.",
+              "type": "string"
+            },
+            {
+              "const": "whole",
+              "description": "На весь проект со всеми ветками или на саму программу. Права нужны на всё сразу: ни своя ветка, ни право, выданное на\nодну из них, здесь не годятся.",
+              "type": "string"
+            }
+          ]
+        },
         "Availability": {
           "description": "Можно ли это сделать прямо сейчас. Считается тем же путём, что и само действие.",
           "oneOf": [
@@ -1017,6 +1094,10 @@
         "Bytes": {"contentEncoding":"base64","description":"Байты в base64, с дополнением «=».","type":"string"},
         "Capability": {
           "properties": {
+            "acts_on": {
+              "$ref": "#/$defs/ActsOn",
+              "description": "Называют всегда: умолчания у этого нет, и забыть о нём новая возможность не может."
+            },
             "can_cancel": {"type":"boolean"},
             "history": {"$ref":"#/$defs/HistoryEffect"},
             "id": {
@@ -1030,7 +1111,7 @@
             "rights": {"items":{"$ref":"#/$defs/Right"},"type":"array"},
             "summary": {"description":"Одна фраза для того, кто видит список впервые.","type":"string"}
           },
-          "required": ["id","kind","summary","input","output","rights","history","can_cancel"],
+          "required": ["id","kind","summary","input","output","rights","acts_on","history","can_cancel"],
           "type": "object"
         },
         "CapabilityKind": {
@@ -1702,6 +1783,10 @@
         "PageOf": {
           "description": "Ответ на чтение списка.",
           "properties": {
+            "against": {
+              "anyOf": [{"$ref":"#/$defs/VariantVersion"},{"type":"null"}],
+              "description": "С какой веткой и в какой её версии сравнивали. Есть только у сравнения веток: место и версия выше — о той, которую\nсравнивали."
+            },
             "event": {
               "$ref": "#/$defs/EventNumber",
               "description": "Событие, после которого подписка не упустит ничего, что случилось после этой версии. У прежней версии и у лежащей в\nфайле оно тоже прежнее."
@@ -2176,6 +2261,12 @@
               "type": "string"
             }
           ]
+        },
+        "VariantVersion": {
+          "description": "Ветка в одной своей версии.",
+          "properties": {"revision":{"$ref":"#/$defs/Revision"},"variant":{"format":"uint64","minimum":0,"type":"integer"}},
+          "required": ["variant","revision"],
+          "type": "object"
         },
         "Version": {
           "description": "Версия языка сообщений. Старшее число меняется, когда прежний клиент перестал бы понимать ответы.",
@@ -3100,6 +3191,7 @@
     "variant.not_your_dispute": "Спор с чужой работой решает владелец.",
     "variant.not_yours": "Чужую ветку убирает только владелец: вернуть её было бы нечем.",
     "variant.nothing_to_accept": "Принимать нечего: в названном ветки не расходятся.",
+    "variant.numbers_ended": "Номера веток в этом проекте кончились: выдать прежний нельзя.",
     "variant.pick_not_changed": "Названного среди перемен этой ветки нет.",
     "variant.same": "Ветку не сравнивают с ней самой.",
     "variant.too_many": "Веток у проекта столько, сколько разрешил владелец.",

@@ -1,8 +1,12 @@
 //! Дверь для чужих программ в живом окне: включает каналы по настройкам и меняет проект, когда об этом просят снаружи.
 //!
 //! Странице настроек достаётся готовое: снимок [`EditorApp::door_view`] и просьбы [`EditorApp::apply_connections`].
-use super::{EditorApp, close::CloseState, file_dialogs::FilePurpose, variant_reading::names_of};
+use super::{
+    EditorApp, close::CloseState, file_dialogs::FilePurpose, variant_reading::names_of,
+    window_controller::ShownVersion,
+};
 use crate::{
+    model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
         project::{Errand, Next, Unsaved},
@@ -16,9 +20,37 @@ use crate::{
 };
 use kernel::reasons;
 use protocol::{
-    ClientId, ConnectorId, EditMode, PastEdit, Reach, Refusal, RefusalCode, RevertWork, Revision,
+    ClientId, ConnectorId, EditMode, NamedObject, ObjectId, PastEdit, Place, Reach, Refusal,
+    RefusalCode, RevertWork, Revision, Unit, VariantId,
 };
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
+
+/// История ветки, прочитанная для одной её версии: правка и чего она коснулась.
+#[derive(Debug)]
+pub(super) struct KnownPast {
+    version: ShownVersion,
+    edits: Vec<(PastEdit, String)>,
+}
+
+/// Имя вещи, какой её оставила правка: в документе её может уже и не быть. Безымянную называют по виду и месту.
+fn name_of_touched(touched: &NamedObject, document: &Project) -> String {
+    match (&touched.object, &touched.title) {
+        (ObjectId::Track(_), Some(name)) => format!("Track {name}"),
+        (_, Some(name)) => name.clone(),
+        (object, None) => {
+            let whole = Unit {
+                object: object.clone(),
+                place: Place::root(VariantId::MAIN),
+                part: None,
+            };
+            let names = names_of(&[whole], [document, document]);
+            names.into_iter().next().unwrap_or_default()
+        }
+    }
+}
 
 impl EditorApp {
     /// Раз в кадр: дверь следует за настройками, а просьбы снаружи — за человеком.
@@ -68,17 +100,22 @@ impl EditorApp {
     }
 
     /// Правки программы, чей список раскрыт, которые ещё стоят в показанной ветке.
-    pub(super) fn connector_past(&self, door: &DoorView) -> Option<ConnectorPast> {
-        let undoing = self.state.settings.connections.undoing.as_ref()?;
-        let edits = self.standing_edits(door, &undoing.connector).into_iter();
+    pub(super) fn connector_past(&mut self, door: &DoorView) -> Option<ConnectorPast> {
+        let connector = self.state.settings.connections.undoing.as_ref()?;
+        let connector = connector.connector.clone();
+        let edits = self.standing_edits(door, &connector).into_iter();
         let variants = self.controller.variants();
         let shown = variants.iter().find(|own| own.is_chosen);
         let name_of_variant = |id| {
             let from = variants.iter().find(|own| own.id == id);
             from.map_or(MAIN, name_of)
         };
-        let edits = edits.map(|edit| StandingEdit {
+        let edits = edits.map(|(edit, touched)| StandingEdit {
             revision: edit.revision,
+            made_at: edit
+                .made_at
+                .and_then(|at| UNIX_EPOCH.checked_add(Duration::from_secs(at))),
+            touched,
             words: match (edit.from_variant, edit.label) {
                 (Some(from), _) => format!("Took work from “{}”", name_of_variant(from)),
                 (None, Some(label)) => connections::edit_words(&label),
@@ -86,29 +123,55 @@ impl EditorApp {
             },
         });
         Some(ConnectorPast {
-            connector: undoing.connector.clone(),
+            connector,
             variant: shown.map_or(MAIN, name_of).to_owned(),
             edits: edits.collect(),
         })
     }
 
-    /// От новых к старым. Программа могла уходить и возвращаться: номер у неё каждый раз свой.
-    fn standing_edits(&self, door: &DoorView, connector: &ConnectorId) -> Vec<PastEdit> {
+    /// От новых к старым, и чего каждая коснулась. Программа могла уходить и возвращаться: номер у неё каждый раз свой.
+    fn standing_edits(
+        &mut self,
+        door: &DoorView,
+        connector: &ConnectorId,
+    ) -> Vec<(PastEdit, String)> {
         let known = door.connectors.iter();
         let mut known = known.filter(|known| known.connector.id == *connector);
         let people = known.next().map(|known| known.people.clone());
         let people = people.unwrap_or_default();
-        let past = match self.controller.past() {
-            Ok(past) => past,
-            Err(refusal) => {
+        let is_its = |edit: &PastEdit| edit.client.is_some_and(|by| people.contains(&by));
+        let past = self.known_past().iter();
+        past.filter(|(edit, _)| edit.is_standing && is_its(edit))
+            .cloned()
+            .collect()
+    }
+
+    /// История показанной ветки. Читают её один раз на версию: пока список раскрыт, окно рисуется и тогда, когда в проекте
+    /// ничего не меняется.
+    fn known_past(&mut self) -> &[(PastEdit, String)] {
+        let version = self.controller.shown_version();
+        let known = self.known_past.take();
+        let known = known.filter(|known| known.version == version);
+        let known = known.unwrap_or_else(|| {
+            let past = self.controller.past().unwrap_or_else(|refusal| {
                 eprintln!("История ветки не прочиталась: {:?}", refusal.reason);
                 Vec::new()
+            });
+            let document = self.controller.confirmed_document();
+            let edits = past.into_iter().map(|edit| {
+                let names = edit
+                    .touched
+                    .iter()
+                    .map(|own| name_of_touched(own, document));
+                let touched = connections::touched_words(names.collect(), edit.touched_in_all);
+                (edit, touched)
+            });
+            KnownPast {
+                version,
+                edits: edits.collect(),
             }
-        };
-        let is_its = |edit: &PastEdit| edit.client.is_some_and(|by| people.contains(&by));
-        let past = past.into_iter();
-        past.filter(|edit| edit.is_standing && is_its(edit))
-            .collect()
+        });
+        &self.known_past.insert(known).edits
     }
 
     /// Отменяет работу программы. Не вышло — причина остаётся в её карточке, пока не удастся следующая отмена.
@@ -119,7 +182,8 @@ impl EditorApp {
         let mut works = vec![(edit, reach)];
         if reach == Reach::FromHereOn {
             // Ядро снимает следующие правки того же подключения. Приходила программа не раз — у каждого своё начало.
-            let later = edits.iter().filter(|own| own.revision >= edit);
+            let later = edits.iter().map(|(own, _)| own);
+            let later = later.filter(|own| own.revision >= edit);
             let mut starts: Vec<(Option<ClientId>, Revision)> = Vec::new();
             for own in later {
                 match starts.iter_mut().find(|(by, _)| *by == own.client) {

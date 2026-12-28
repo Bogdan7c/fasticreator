@@ -19,14 +19,13 @@ use crate::{
     },
     time::Now,
 };
-use document::editor::{
-    Author, Conflict, Operation as Named, Reverted, Reverting, Signature, Unwanted,
-};
+use document::editor::{Author, Conflict, PastWork, Reverted, Reverting, Unwanted};
+use operations::{Content, objects_changed, page_of};
 use protocol::{
     ClientId, EditMode, EventBody, OperationId, PageOf, PastEdit, Reach, Read, Receipt, Refusal,
     RefusalCode, RevertWork, RevertedWork, Revision, Right, VariantId,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, ops::Range, sync::Arc, time::UNIX_EPOCH};
 
 struct Begun {
     author: Author,
@@ -67,16 +66,15 @@ fn no_such_edit() -> Refusal {
 }
 
 impl Inside {
-    /// Правки ветки, от новых к старым.
-    pub(super) fn past_for(
-        &mut self,
-        link: Link,
-        variant: VariantId,
-        now: Now,
-    ) -> Result<Vec<PastEdit>, Refusal> {
+    /// Правки ветки, от новых к старым. Чего каждая коснулась, скажут уже снаружи: документы под замком не сравнивают.
+    fn past_for(&mut self, link: Link, variant: VariantId, now: Now) -> Result<Past, Refusal> {
         let need = Need::new(Right::ReadProject).in_variant(variant);
         let _permit = self.hub.authorize(link, &need, now)?;
-        let sees_names = self.detail_for(link, variant, now)? == Detail::Content;
+        let content = if self.detail_for(link, variant, now)? == Detail::Content {
+            Content::Shown
+        } else {
+            Content::Hidden
+        };
         let author = self.author_of(link)?;
         let people = self.people_by_author();
         let branch = self.branch(variant)?;
@@ -92,7 +90,7 @@ impl Inside {
             let signature = edit.signature;
             let operation = signature.operation.as_ref();
             let revision = told(edit.revision);
-            PastEdit {
+            let edit_told = PastEdit {
                 revision,
                 client: people.get(&signature.author).copied(),
                 is_yours: signature.author == author,
@@ -100,16 +98,27 @@ impl Inside {
                 label: signature
                     .label
                     .as_deref()
-                    .filter(|_| sees_names)
+                    .filter(|_| content == Content::Shown)
                     .map(str::to_owned),
                 is_standing: edit.is_standing,
                 // О ветке, которая от него закрыта, он не узнаёт и того, что она есть.
                 from_variant: branch
                     .accepted_from(revision)
                     .filter(|from| seen.contains(from)),
-            }
+                made_at: signature.made_at.and_then(|at| {
+                    let since = at.duration_since(UNIX_EPOCH).ok()?;
+                    Some(since.as_secs())
+                }),
+                touched: Vec::new(),
+                touched_in_all: 0,
+            };
+            (edit_told, edit.work())
         });
-        Ok(past.collect())
+        Ok(Past {
+            edits: past.collect(),
+            content,
+            most: self.limits.objects_told,
+        })
     }
 
     fn begin_revert(
@@ -206,8 +215,7 @@ impl Inside {
             composed,
         } = release;
         let variant = work.variant;
-        let signature = Signature::named(begun.author, Named::new(case.operation.as_str()));
-        let signature = signature.labelled(super::REVERT);
+        let signature = case.signature(begun.author, now).labelled(super::REVERT);
         let released = self.editor(variant)?.release_revert(reverted, &signature);
         let Ok(outcome) = released else {
             self.spent.leave((composed, shifted));
@@ -230,7 +238,41 @@ impl Inside {
     }
 }
 
+/// Правки, какими их застали, и что каждая сделала.
+struct Past {
+    edits: Vec<(PastEdit, PastWork)>,
+    content: Content,
+    /// Сколько объектов назвать у каждой.
+    most: usize,
+}
+
+impl Past {
+    /// Рассказ об этих правках. Документы сравнивают только у них: страница не платит за всю историю.
+    fn told(&self, shown: Range<usize>) -> Vec<PastEdit> {
+        let shown = self.edits[shown].iter();
+        let told = shown.map(|(edit, work)| {
+            let (before, after) = (work.before(), work.after());
+            let (touched, in_all) = objects_changed(before, after, self.most, self.content);
+            PastEdit {
+                touched,
+                touched_in_all: u64::try_from(in_all).unwrap_or(u64::MAX),
+                ..edit.clone()
+            }
+        });
+        told.collect()
+    }
+}
+
 impl Session {
+    pub(super) fn past_told(
+        &self,
+        link: Link,
+        variant: VariantId,
+    ) -> Result<Vec<PastEdit>, Refusal> {
+        let past = self.within(|inside, now| inside.past_for(link, variant, now))?;
+        shielded(|| past.told(0..past.edits.len()))
+    }
+
     pub(super) fn past_page(&self, link: Link, read: &Read) -> Result<PageOf, Refusal> {
         let variant = read.place.variant;
         let (past, revision, event) = self.within(|inside, now| {
@@ -238,13 +280,15 @@ impl Session {
             let event = inside.hub.last_event();
             Ok::<_, Refusal>((past, inside.revision(variant)?, event))
         })?;
-        let (shown, next) = operations::page_of(past.len(), read.page.as_ref())?;
+        let (shown, next) = page_of(past.edits.len(), read.page.as_ref())?;
+        let shown = shielded(|| past.told(shown))?;
         Ok(PageOf {
             place: read.place.clone(),
             revision,
             event,
             preview: None,
-            items: super::printed(&&past[shown]),
+            against: None,
+            items: super::printed(&shown),
             next,
         })
     }

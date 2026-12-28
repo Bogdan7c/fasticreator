@@ -34,6 +34,11 @@ impl Need {
         self
     }
 
+    /// Назовут ли потом файл: пока права спрашивают вообще, его ещё нет.
+    pub(crate) const fn may_name_a_file(&self) -> bool {
+        self.variant.is_some() || matches!(self.right, Right::ReadFiles | Right::WriteFiles)
+    }
+
     /// Сколько байт уйдёт клиенту.
     pub fn sending(mut self, bytes: u64) -> Self {
         self.bytes = bytes;

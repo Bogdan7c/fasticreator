@@ -1,7 +1,9 @@
 //! Описание действий с файлом проекта: их имена, входы и права.
 use crate::project_file::{LoadError, WriteError};
 use kernel::reasons;
-use protocol::{Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value};
+use protocol::{
+    ActsOn, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value,
+};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
@@ -138,6 +140,8 @@ fn action(
         }),
         output: json!({ "type": "null" }),
         rights: rights.to_vec(),
+        // Файл у веток один, и открывают проект тоже целиком.
+        acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,
         refusals: refusals.iter().map(|name| (*name).to_owned()).collect(),
@@ -159,6 +163,9 @@ pub(super) fn why_not_read(error: &LoadError) -> String {
         LoadError::NotAProjectFile { .. } => "not a project file".to_owned(),
         LoadError::UnsupportedVersion { found, supported } => {
             format!("version {found}, this program reads up to {supported}")
+        }
+        LoadError::TooManyVariants { found, most } => {
+            format!("{found} variants, this program reads up to {most}")
         }
         _ => "the project inside is damaged".to_owned(),
     }

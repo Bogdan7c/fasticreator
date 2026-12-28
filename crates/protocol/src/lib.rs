@@ -22,7 +22,7 @@ mod rights;
 mod variant;
 
 pub use bytes::Bytes;
-pub use capability::{Availability, Capability, CapabilityKind, HistoryEffect};
+pub use capability::{ActsOn, Availability, Capability, CapabilityKind, HistoryEffect};
 pub use client::{ClientKind, Participant, RefusalNote};
 pub use edit::{Change, Command, Consequence, Edit, EditMode, Named, Preview, Receipt, Touched};
 pub use event::{Event, EventBody, Topic};
@@ -42,9 +42,9 @@ pub use refusal::{Conflict, Dispute, Refusal, RefusalCode, Unit, Written};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};
 pub use rights::{Decision, Grant, Question, Right, Scope};
 pub use variant::{
-    AcceptWork, AcceptedWork, Choice, CompareVariants, Difference, MakeVariant, NoInput,
-    OneVariant, PastEdit, Pick, Pulled, Reach, RenameVariant, RevertWork, RevertedWork, Side,
-    Variant, VariantChange, input_schema, output_schema,
+    AcceptWork, AcceptedWork, Choice, CompareVariants, Comparison, Difference, MakeVariant,
+    NamedObject, NoInput, OneVariant, PastEdit, Pick, Pulled, Reach, RenameVariant, RevertWork,
+    RevertedWork, Side, Variant, VariantChange, VariantVersion, input_schema, output_schema,
 };
 
 pub use serde_json::Value;

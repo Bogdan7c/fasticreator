@@ -7,7 +7,7 @@ use common::{
     allow,
     branch::{everything_of, object, only, package_in},
     code,
-    desk::{Client, Desk, MAIN, clips, fade, film, mark, settings, turn},
+    desk::{Client, Desk, MAIN, clips, command, fade, film, mark, settings, turn},
     grant,
     program::Frames,
 };
@@ -34,6 +34,17 @@ fn within(right: Right, variants: &[VariantId]) -> Grant {
         },
         ..allow(right)
     }
+}
+
+/// Титр из монтажа.
+fn title_of(desk: &Desk) -> String {
+    let titles = desk.owner().read("clip.list", json!({ "kind": "text" }));
+    let titles = titles.unwrap().items;
+    titles[0]["clip"].as_str().unwrap().to_owned()
+}
+
+fn write(title: &str, text: &str) -> Command {
+    command("title.write", json!({ "clip": title, "text": text }))
 }
 
 fn missing<T: std::fmt::Debug>(answer: Result<T, Refusal>) -> Option<Right> {
@@ -254,6 +265,181 @@ fn closed_content_does_not_leak_through_branches() {
         .set_rights(&common::connector("half"), common::rights(rights));
     assert_eq!(half.list()[1].name.as_deref(), Some("Secret name"));
     half.accept("take", &everything_of(secret)).unwrap();
+}
+
+/// Своя ветка от закрытой — тоже дорога к закрытому: заводят её с теми же правами на чтение, с какими её потом прочтут.
+#[test]
+fn a_child_branch_does_not_open_what_its_parent_hides() {
+    let (desk, _) = desk();
+    let title = title_of(&desk);
+    let window = desk.owner();
+    let secret = window.branch("Secret name");
+    window
+        .send_in(secret, "name", vec![write(&title, "Hidden words")])
+        .unwrap();
+    let reading = [Right::ReadContent, Right::ReadFrames, Right::ReadSound];
+    for closed in reading {
+        let mut rights = vec![allow(Right::ReadProject), allow(Right::EditOwnVariant)];
+        let denied = Grant {
+            decision: Decision::Deny,
+            ..within(closed, &[secret])
+        };
+        rights.push(denied);
+        rights.extend(reading.map(allow));
+        let guest = desk.join(&format!("guest {closed:?}"), rights);
+        let input = json!({ "name": "copy", "parent": secret });
+        let refused = guest.make_as("copy", input);
+        assert_eq!(missing(refused), Some(closed), "{closed:?}");
+        assert_eq!(guest.list().len(), 2);
+        guest.branch("own");
+        guest.drop_branch("drop", guest.list()[2].id).unwrap();
+    }
+    // Кому содержимое закрыто везде, тот и в своей ветке его не увидит: ветку ему завести можно.
+    let rights = vec![allow(Right::ReadProject), allow(Right::EditOwnVariant)];
+    let blind = desk.join("blind", rights);
+    let input = json!({ "name": "copy", "parent": secret });
+    let own = blind.make_as("copy", input).unwrap().id;
+    let clip = blind.read_in(own, "object.get", json!({ "object": title }));
+    assert!(!clip.unwrap().items.to_string().contains("Hidden words"));
+}
+
+/// Принимают вместе с правом читать: кадр закрытой ветки не увидеть и через ту, где кадры открыты.
+#[test]
+fn frames_closed_in_one_branch_stay_closed_after_acceptance() {
+    let (desk, clips) = desk();
+    let secret = desk.owner().branch("Secret name");
+    desk.owner()
+        .send_in(secret, "fade", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    let rights = vec![
+        allow(Right::ReadProject),
+        allow(Right::ReadContent),
+        allow(Right::Merge),
+        within(Right::ReadFrames, &[MAIN]),
+    ];
+    let guest = desk.join("guest", rights);
+    let refused = guest.accept("take", &everything_of(secret));
+    assert_eq!(missing(refused), Some(Right::ReadFrames));
+}
+
+/// Спор двух веток показывает содержимое обеих. Закрыли любую — ни повтор просьбы, ни событие, ни список отказов его больше не
+/// покажут.
+#[test]
+fn a_dispute_of_two_branches_is_closed_with_either_of_them() {
+    let (desk, _) = desk();
+    let window = desk.owner();
+    let title = title_of(&desk);
+    let say = |text: &str| vec![write(&title, text)];
+    let open = |right| allow(right);
+    let secret = window.branch("Secret name");
+    window
+        .send_in(secret, "theirs", say("Hidden words"))
+        .unwrap();
+    window.send("ours", say("Main words")).unwrap();
+    for closed in [secret, MAIN] {
+        let name = format!("guest {closed}");
+        let rights = vec![
+            open(Right::ReadProject),
+            open(Right::ReadContent),
+            open(Right::Merge),
+        ];
+        let guest = desk.join(&name, rights);
+        guest.listen(&common::EVERY_TOPIC);
+        let work = everything_of(secret);
+        let refused = guest.accept("take", &work).unwrap_err();
+        assert_eq!(refused.code, RefusalCode::Conflict);
+        let shown = |refusal: &Refusal| {
+            let text = serde_json::to_string(refusal).unwrap();
+            ["Hidden words", "Main words"].map(|words| text.contains(words))
+        };
+        assert_eq!(shown(&refused), [true, true]);
+        let denied = Grant {
+            decision: Decision::Deny,
+            ..within(Right::ReadContent, &[closed])
+        };
+        let rights = vec![
+            open(Right::ReadProject),
+            denied,
+            open(Right::ReadContent),
+            open(Right::Merge),
+        ];
+        desk.host
+            .set_rights(&common::connector(&name), common::rights(rights));
+        for refusal in guest.situation().refusals {
+            assert_eq!(shown(&refusal.refusal), [false, false], "{closed}: список");
+        }
+        for body in guest.news() {
+            if let EventBody::Refused { refusal, .. } = body {
+                assert_eq!(shown(&refusal), [false, false], "{closed}: событие");
+            }
+        }
+        if let Err(repeated) = guest.accept("take", &work) {
+            assert_eq!(shown(&repeated), [false, false], "{closed}: повтор");
+        } else {
+            panic!("повтор отказа — отказ");
+        }
+    }
+}
+
+/// Свежее в свою ветку берут сами, а работу из ветки, которая выросла из неё, — по праву принимать.
+#[test]
+fn work_of_a_grandchild_is_accepted_only_with_the_right_to_merge() {
+    let (desk, clips) = desk();
+    let rights = || vec![allow(Right::ReadProject), allow(Right::EditOwnVariant)];
+    let helper = desk.join("helper", rights());
+    let other = desk.join("other", rights());
+    let own = helper.branch("own");
+    let input = json!({ "name": "grandchild", "parent": own });
+    let grown = other.make_as("grow", input).unwrap().id;
+    other
+        .send_in(grown, "fade", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    let refused = helper.accept("take", &everything_of(grown));
+    assert_eq!(missing(refused), Some(Right::Merge));
+    // И своё из своей: решают о принятии не тому, кто сделал.
+    let input = json!({ "name": "own grandchild", "parent": own });
+    let mine = helper.make_as("grow own", input).unwrap().id;
+    helper
+        .send_in(mine, "turn", vec![turn(&clips[0], 5.0)])
+        .unwrap();
+    let refused = helper.accept("take own", &everything_of(mine));
+    assert_eq!(missing(refused), Some(Right::Merge));
+}
+
+/// Ветку видно, а ту, откуда она выросла, и ту, что выросла из неё, — нет. Их номеров не называет ни список, ни отказ.
+#[test]
+fn neither_the_list_nor_a_refusal_names_a_closed_branch() {
+    let (desk, _) = desk();
+    let window = desk.owner();
+    let secret = window.branch("Secret name");
+    let input = json!({ "name": "seen", "parent": secret });
+    let seen = window.make_as("seen", input).unwrap().id;
+    let input = json!({ "name": "deep", "parent": seen });
+    let deep = window.make_as("deep", input).unwrap().id;
+    let rights = vec![
+        within(Right::ReadProject, &[MAIN, seen]),
+        allow(Right::EditDirectly),
+        allow(Right::EditOwnVariant),
+    ];
+    let guest = desk.join("guest", rights);
+    let list = guest.list();
+    let told: Vec<_> = list.iter().map(|own| (own.id, own.parent)).collect();
+    assert_eq!(told, [(MAIN, None), (seen, None)]);
+    let mine = json!({ "name": "mine", "parent": seen });
+    let mine = guest.make_as("mine", mine).unwrap().id;
+    let below = json!({ "name": "below", "parent": mine });
+    let below = window.make_as("below", below).unwrap().id;
+    let refusal = guest.drop_branch("drop", mine).unwrap_err();
+    assert_eq!(
+        refusal.reason.as_deref(),
+        Some(reasons::VARIANT_HAS_CHILDREN)
+    );
+    assert_eq!(refusal.details.get("variant"), None, "{refusal:?}");
+    // Владелец видит всё.
+    let refusal = window.drop_branch("drop", mine).unwrap_err();
+    assert_eq!(refusal.details["variant"], json!(below));
+    assert!(window.list().iter().any(|own| own.parent == Some(seen)));
+    let _ = deep;
 }
 
 /// Владелец велел спрашивать. Согласие «один раз» тратит само принятие, а не просьба, которая всё равно не прошла бы.

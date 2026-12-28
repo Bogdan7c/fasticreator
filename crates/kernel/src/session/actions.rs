@@ -7,7 +7,7 @@ use super::{
     package::{Case, Halt},
     ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
     reads::address,
-    state::Inside,
+    state::{Ground, Inside},
 };
 use crate::{
     clients::Link,
@@ -22,8 +22,8 @@ use crate::{
 };
 use operations::Access;
 use protocol::{
-    Action, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, HistoryEffect, JobId,
-    Lease, Place, Refusal, RefusalCode, ResourceId, Value,
+    Action, ActsOn, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody,
+    HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
@@ -46,6 +46,8 @@ pub fn own_actions() -> Vec<Capability> {
         }),
         output: json!({"type": "null"}),
         rights: Vec::new(),
+        // Работа принадлежит тому, кто её заказал, а не ветке.
+        acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,
         refusals: [
@@ -252,17 +254,28 @@ impl Session {
         let known = self.actions();
         let capability = known.iter().find(|own| own.id == id);
         let rights = capability.map(|own| own.rights.as_slice());
+        let acts_on = capability.map_or(ActsOn::OneVariant, |own| own.acts_on);
         // Права сверяют в той ветке, о которой просят, а не в той, которую клиент сейчас показывает.
         let named = match capability {
-            Some(_) => shielded(|| self.0.ports.actions.variant_of(id, &action.input))?,
-            None => None,
+            Some(_) if acts_on == ActsOn::OneVariant => {
+                shielded(|| self.0.ports.actions.variant_of(id, &action.input))?
+            }
+            _ => None,
         };
-        let site = self.within(|inside, now| {
+        let ground = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
-            let variant = named.unwrap_or_else(|| inside.chosen_by(case.link));
-            let site = inside.look_first(case, variant, &[], rights, now)?;
+            let ground = match acts_on {
+                ActsOn::OneVariant => {
+                    let variant = named.unwrap_or_else(|| inside.chosen_by(case.link));
+                    Ground::One(inside.look_first(case, variant, &[], rights, now)?)
+                }
+                ActsOn::Whole => {
+                    inside.look_at_the_whole(case, rights, now)?;
+                    Ground::Whole
+                }
+            };
             inside.check_event(action.seen)?;
-            Ok::<_, Halted>(site)
+            Ok::<_, Halted>(ground)
         })?;
         if id == CANCEL_JOB {
             return self.cancel_by_action(case, action);
@@ -277,12 +290,11 @@ impl Session {
             return Err(refusal.with("action", id).into());
         };
         let port = &self.0.ports.actions;
-        let variant = site.variant;
         shielded(|| port.ready(id))??;
         let more = shielded(|| port.access(id, &action.input))??;
         let rights = capability.rights.iter();
         let mut demands =
-            self.demands_of(site, rights.map(|right| Access::from(*right)).chain(more))?;
+            self.demands_of(ground, rights.map(|right| Access::from(*right)).chain(more))?;
         // Право на файл без имени файла ничего не разрешает: названо и оно, и сам файл — хватит второго.
         let named: Vec<_> = demands.files.iter().map(|file| file.right).collect();
         demands
@@ -292,7 +304,7 @@ impl Session {
         let asked = Asked {
             client: case.link.client(),
             operation: case.operation.clone(),
-            variant,
+            variant: ground.variant(),
             files: demands.files,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));
@@ -326,7 +338,12 @@ impl Session {
         self.within(|inside, _| inside.hub.standing(link).map(drop))?;
         let port = &self.0.ports.resources;
         let right = shielded(|| port.right(resource))?;
-        let need = Need::new(right).in_variant(place.variant);
+        let mut known = self.resources().iter();
+        let acts_on = known.find(|own| own.id == resource).map(|own| own.acts_on);
+        let need = match acts_on {
+            Some(ActsOn::Whole) => Need::new(right),
+            Some(ActsOn::OneVariant) | None => Need::new(right).in_variant(place.variant),
+        };
         // Рисовать кадр ради того, кому его не отдадут, незачем.
         let (deliveries, frozen) = self.within(|inside, now| {
             let needs = std::slice::from_ref(&need);

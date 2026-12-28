@@ -137,6 +137,7 @@ pub fn session_limits() -> SessionLimits {
     SessionLimits {
         attempts: NonZeroU32::new(16).unwrap(),
         conflicts_told: 16,
+        objects_told: 2,
         awaited_per_client: 4,
         chores_at_once: 8,
         commands_in_edit: 100,
@@ -471,6 +472,7 @@ pub fn capability(id: &str, kind: CapabilityKind, rights: Vec<Right>) -> Capabil
         input: json!({}),
         output: json!({}),
         rights,
+        acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: kind == CapabilityKind::Job,
         refusals: Vec::new(),

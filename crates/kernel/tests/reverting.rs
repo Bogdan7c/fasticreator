@@ -3,6 +3,7 @@
 mod common;
 
 use common::{
+    START, allow,
     branch::everything_of,
     code,
     desk::{Client, Desk, MAIN, clips, fade, mark, turn},
@@ -192,6 +193,59 @@ fn a_reverted_acceptance_waits_again() {
     assert_eq!(window.opacity(&clips[0]), 40.0);
 }
 
+/// Отменили разом два принятия, а потом передумали. Начало ветки идёт за документом в обе стороны, сколько бы раз ни шагали.
+#[test]
+fn a_reverted_row_of_acceptances_comes_back_whole() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let was = ann.opacity(&clips[0]);
+    let made = ann.branch("bright");
+    let accepted = [40.0, 20.0].map(|opacity| {
+        let key = format!("fade {opacity}");
+        ann.send_in(made, &key, vec![fade(&clips[0], opacity)])
+            .unwrap();
+        let key = format!("accept {opacity}");
+        ann.accept(&key, &everything_of(made)).unwrap()
+    });
+    assert_eq!(ann.compared(made), []);
+    let edit = (MAIN, accepted[0].receipt.revision);
+    window.revert("no", edit, Reach::FromHereOn).unwrap();
+    assert_eq!(window.opacity(&clips[0]), was);
+    let base = |client: &Client| {
+        let found = client.compare(made).into_iter();
+        found
+            .map(|one| (one.side, one.base.unwrap()["look.opacity"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(base(&ann), [(Side::Theirs, json!(was))]);
+    for round in 0..3 {
+        window.undo_in(MAIN, &format!("back {round}")).unwrap();
+        assert_eq!(window.opacity(&clips[0]), 20.0);
+        // Начало снова там же, где документ: разошедшегося нет.
+        assert_eq!(base(&ann), [], "шаг {round}");
+        window.redo_in(MAIN, &format!("again {round}")).unwrap();
+        assert_eq!(window.opacity(&clips[0]), was);
+        assert_eq!(base(&ann), [(Side::Theirs, json!(was))], "шаг {round}");
+    }
+}
+
+/// Отмену принятого в истории не выдают за работу, пришедшую из ветки.
+#[test]
+fn a_revert_is_not_work_of_the_branch() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let made = ann.branch("bright");
+    ann.send_in(made, "fade", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    let done = ann.accept("accept", &everything_of(made)).unwrap();
+    assert_eq!(window.past(MAIN)[0].from_variant, Some(made));
+    let edit = (MAIN, done.receipt.revision);
+    window.revert("no", edit, Reach::ThisEdit).unwrap();
+    assert_eq!(window.past(MAIN)[0].from_variant, None);
+}
+
 /// Отмена чужого в ветке касается только ветки, а повтор просьбы второй раз ничего не снимает.
 #[test]
 fn a_repeated_revert_is_done_once() {
@@ -311,4 +365,49 @@ fn history_is_read_from_the_newest() {
     assert_eq!(refused.1, reasons::HISTORY_NO_SUCH_EDIT);
     let page = ann.read_in(MAIN, "history.list", json!({ "extra": 1 }));
     assert_eq!(code(page).0, RefusalCode::Malformed);
+}
+
+/// Две одинаково названные правки различают по времени и по тому, чего они коснулись. Отмена времени не меняет, имя убранного
+/// берут из прошлого, а кому названий не видно, тот узнаёт номера.
+#[test]
+fn an_edit_in_history_tells_when_it_was_made_and_what_it_touched() {
+    let Table {
+        desk, ann, clips, ..
+    } = table();
+    ann.send("one", vec![fade(&clips[0], 40.0)]).unwrap();
+    desk.clock.pass(60);
+    let all = clips.iter().map(|clip| fade(clip, 50.0)).collect();
+    ann.send("all", all).unwrap();
+    desk.clock.pass(60);
+    let delete = Command {
+        op: "clip.delete".to_owned(),
+        input: json!({ "clips": [clips[0]] }),
+        created_as: None,
+    };
+    ann.send("delete", vec![delete]).unwrap();
+    ann.undo_in(MAIN, "undo").unwrap();
+    let past = ann.past(MAIN);
+    let times: Vec<_> = past.iter().map(|one| one.made_at.unwrap()).collect();
+    assert_eq!(times, [START + 120, START + 60, START]);
+    let names = |edit: &PastEdit| -> Vec<_> {
+        let named = edit.touched.iter();
+        named
+            .map(|own| (own.object.to_string(), own.title.is_some()))
+            .collect()
+    };
+    // Клип назван, хотя стоял он только до этой правки.
+    assert_eq!(names(&past[0])[0], (clips[0].clone(), true));
+    assert_eq!(names(&past[2]), [(clips[0].clone(), true)]);
+    assert_eq!(past[2].touched_in_all, 1);
+    // Назвать велено не больше двух, а посчитаны все.
+    assert_eq!(past[1].touched.len(), 2);
+    assert_eq!(past[1].touched_in_all, clips.len() as u64);
+    assert!(clips.len() > 2);
+    let blind = desk.join("blind", vec![allow(Right::ReadProject)]);
+    let past = blind.past(MAIN);
+    assert_eq!(names(&past[2]), [(clips[0].clone(), false)]);
+    assert_eq!(
+        (past[2].label.as_ref(), past[2].made_at),
+        (None, Some(START))
+    );
 }

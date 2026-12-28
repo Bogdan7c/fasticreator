@@ -30,19 +30,19 @@ use crate::{
     time::Now,
 };
 use protocol::{
-    AcceptWork, AcceptedWork, Action, Capability, CapabilityKind, CompareVariants, Difference,
-    DocumentState, EventBody, HistoryEffect, MakeVariant, NoInput, OneVariant, PageOf, PastEdit,
-    Read, Refusal, RefusalCode, RenameVariant, RevertWork, RevertedWork, Right, Value, Variant,
-    VariantChange, VariantId, input_schema, output_schema,
+    AcceptWork, AcceptedWork, Action, ActsOn, Capability, CapabilityKind, CompareVariants,
+    Comparison, Difference, DocumentState, EventBody, HistoryEffect, MakeVariant, NoInput,
+    OneVariant, PageOf, PastEdit, Read, Refusal, RefusalCode, RenameVariant, RevertWork,
+    RevertedWork, Right, Value, Variant, VariantChange, VariantId, input_schema, output_schema,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{convert::Infallible, sync::Arc};
 
-const MAKE: &str = "variant.make";
+pub(super) const MAKE: &str = "variant.make";
 const RENAME: &str = "variant.rename";
 const REMOVE: &str = "variant.remove";
 const CHOOSE: &str = "variant.choose";
-const ACCEPT: &str = "variant.accept";
+pub(super) const ACCEPT: &str = "variant.accept";
 const REVERT: &str = "history.revert";
 
 const LIST: &str = "variant.list";
@@ -72,6 +72,7 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 input,
                 output,
                 rights: rights.to_vec(),
+                acts_on: ActsOn::OneVariant,
                 history: HistoryEffect::None,
                 can_cancel: false,
                 refusals: refusals.iter().map(|name| (*name).to_owned()).collect(),
@@ -97,6 +98,7 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 reasons::VARIANT_NOT_FOUND,
                 reasons::VARIANT_NAME,
                 reasons::TOO_MANY_VARIANTS,
+                reasons::VARIANT_NUMBERS_ENDED,
                 reasons::REVISION_FORGOTTEN,
                 reasons::REVISION_UNKNOWN,
             ],
@@ -184,7 +186,12 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 output_schema::<Vec<Difference>>(),
             ],
             &[Right::ReadProject],
-            &[reasons::VARIANT_NOT_FOUND, reasons::VARIANT_SAME],
+            &[
+                reasons::VARIANT_NOT_FOUND,
+                reasons::VARIANT_SAME,
+                reasons::REVISION_FORGOTTEN,
+                reasons::REVISION_UNKNOWN,
+            ],
         )),
         query(action(
             PAST,
@@ -343,13 +350,13 @@ impl Session {
         self.deed(link, |case| self.choose(case, variant))
     }
 
-    /// Чем `variant` отличается от другой ветки: всё сразу, споры первыми.
+    /// Чем `variant` отличается от другой ветки: всё сразу, споры первыми, и какие версии для этого взяли.
     pub fn compare_variants(
         &self,
         link: Link,
         variant: VariantId,
         how: &CompareVariants,
-    ) -> Result<Vec<Difference>, Refusal> {
+    ) -> Result<Comparison, Refusal> {
         self.compare(link, variant, how)
     }
 
@@ -359,7 +366,7 @@ impl Session {
 
     /// Правки ветки, которые помнит история, от новых к старым.
     pub fn past_of(&self, link: Link, variant: VariantId) -> Result<Vec<PastEdit>, Refusal> {
-        self.within(|inside, now| inside.past_for(link, variant, now))
+        self.past_told(link, variant)
     }
 
     pub fn revert_work(&self, link: Link, work: RevertWork) -> Result<RevertedWork, Refusal> {

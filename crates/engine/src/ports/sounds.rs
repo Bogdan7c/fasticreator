@@ -15,7 +15,7 @@ use media_engine::{
     timeline::{AudioFormat, Timeline, VoiceNeed},
 };
 use protocol::{
-    Capability, CapabilityKind, CopyCost, Delivery, HistoryEffect, Refusal, RefusalCode,
+    ActsOn, Capability, CapabilityKind, CopyCost, Delivery, HistoryEffect, Refusal, RefusalCode,
     ResourceShape, Right,
 };
 use schemars::JsonSchema;
@@ -58,6 +58,7 @@ pub(super) fn described(limits: &ServingLimits) -> Capability {
         input: input::schema_of::<SoundInput>(),
         output: serde_json::json!({ "type": "null" }),
         rights: vec![Right::ReadSound],
+        acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,
         refusals: [

@@ -48,6 +48,11 @@ fn one_edit_of_a_program_is_undone_from_the_list() {
         3,
         "своей метки в списке нет"
     );
+    // Названы метки одинаково, а различить их можно: под каждой сказано, когда её поставили и где она.
+    for at in ["0:01", "0:02", "0:03"] {
+        let details = format!("just now · Marker at {at}");
+        assert_eq!(buttons(window, &details).len(), 1, "{details}");
+    }
     let undo = buttons(window, "Undo");
     assert_eq!(undo.len(), 3);
     // Вторая сверху — вторая с конца.

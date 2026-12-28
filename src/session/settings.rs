@@ -91,6 +91,8 @@ limits! {
     attempts: (1..=1_000), 16;
     /// О скольких спорных частях рассказать со значениями.
     conflicts_told: (1..=10_000), 32;
+    /// Сколько объектов назвать у каждой правки в истории ветки. Остальные только посчитаны.
+    objects_told: (1..=1_000), 4;
     /// Сколько просьб одного клиента ждут ответов служб.
     awaited: (1..=10_000), 16;
     /// Сколько общих дел доделывает тот, кто только что правил.
@@ -215,6 +217,7 @@ impl ClientSettings {
         SessionLimits {
             attempts: at_least_one(own.attempts),
             conflicts_told: count(own.conflicts_told),
+            objects_told: count(own.objects_told),
             awaited_per_client: count(own.awaited),
             chores_at_once: count(own.chores_at_once),
             commands_in_edit: own.commands_in_edit,

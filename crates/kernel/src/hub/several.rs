@@ -5,7 +5,7 @@ use crate::{
     rights::{Because, Need, Permit, Verdict},
     time::Now,
 };
-use protocol::{Decision, Refusal, Right, VariantId};
+use protocol::{Decision, Refusal};
 
 impl Hub {
     /// Разрешает всё или ничего. Ответ владельца «один раз» тратится, только когда не хватает уже ничего: иначе его съедала
@@ -28,15 +28,14 @@ impl Hub {
     pub fn lacks(
         &mut self,
         link: Link,
-        rights: impl IntoIterator<Item = Right>,
-        variant: VariantId,
+        needs: impl IntoIterator<Item = Need>,
         now: Now,
     ) -> Result<Option<(Need, Verdict)>, Refusal> {
-        for right in rights {
-            let need = Need::new(right).in_variant(variant);
+        for need in needs {
             let verdict = self.explain(link, &need, now)?;
-            // Право ограничено местом, а места ещё не назвали: хватит ли его, скажет сама просьба.
-            let is_open = verdict.because == Because::PlaceNotNamed;
+            // Право ограничено папкой, а файла ещё не назвали: хватит ли его, скажет сама просьба. Ветку здесь уже назвали, а
+            // не назвали — дело касается всех, и права на одну из них мало.
+            let is_open = verdict.because == Because::PlaceNotNamed && need.may_name_a_file();
             if verdict.decision == Decision::Deny && !is_open {
                 return Ok(Some((need, verdict)));
             }

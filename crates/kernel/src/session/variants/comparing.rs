@@ -19,15 +19,15 @@ use document::model::{
 };
 use operations::{Content, Unborn, object_name, page_of, title_of, unit_name, value_of_unit};
 use protocol::{
-    CompareVariants, Difference, PageOf, Read, Refusal, RefusalCode, Revision, Right, Side, Value,
-    VariantId,
+    CompareVariants, Comparison, Difference, PageOf, Read, Refusal, RefusalCode, Revision, Right,
+    Side, Value, VariantId, VariantVersion,
 };
 
 /// Две ветки и документ, из которого обе выросли.
 struct Compared {
     /// Какую сравнивают и с какой.
     theirs: VariantId,
-    ours: VariantId,
+    ours: VariantVersion,
     base: Project,
     their_document: Project,
     our_document: Project,
@@ -42,7 +42,7 @@ impl Inside {
         &mut self,
         link: Link,
         (theirs, at): (VariantId, Option<Revision>),
-        with: Option<VariantId>,
+        (with, with_at): (Option<VariantId>, Option<Revision>),
         now: Now,
     ) -> Result<Compared, Refusal> {
         let read = |variant| Need::new(Right::ReadProject).in_variant(variant);
@@ -73,12 +73,26 @@ impl Inside {
         let base = grown.base.document.clone();
         let branch = self.branch(theirs)?;
         let version = at.map_or_else(|| branch.current(), |at| branch.released_as(at));
+        let our_branch = self.branch(ours)?;
+        let (our_revision, our_document) = match with_at {
+            None => {
+                let document = our_branch.editor.confirmed_document();
+                (our_branch.revision(), document.clone())
+            }
+            Some(at) => {
+                let document = self.document_at(ours, at);
+                (at, document.map_err(|refusal| refusal.in_field("with_at"))?)
+            }
+        };
         let compared = Compared {
             theirs,
-            ours,
+            ours: VariantVersion {
+                variant: ours,
+                revision: our_revision,
+            },
             base,
             their_document: self.document_at(theirs, version.revision)?,
-            our_document: self.branch(ours)?.editor.confirmed_document().clone(),
+            our_document,
             knowledge: self.branch(theirs)?.editor.knowledge().clone(),
             version: Released {
                 // О нынешней версии рассказано всё, что вообще было.
@@ -147,7 +161,7 @@ impl Compared {
                 Reason::Broken(rule) => Some(rule.code().to_owned()),
                 Reason::SamePart | Reason::SameSpot => None,
             }),
-            because_of: because_of.map(|own| unit_name(own.ours, self.ours)),
+            because_of: because_of.map(|own| unit_name(own.ours, self.ours.variant)),
         }
     }
 }
@@ -167,12 +181,20 @@ impl Session {
         link: Link,
         variant: VariantId,
         how: &CompareVariants,
-    ) -> Result<Vec<Difference>, Refusal> {
-        let compared = self
-            .within(|inside, now| inside.begin_comparison(link, (variant, None), how.with, now))?;
+    ) -> Result<Comparison, Refusal> {
+        let with = (how.with, how.with_at);
+        let compared =
+            self.within(|inside, now| inside.begin_comparison(link, (variant, None), with, now))?;
         shielded(|| {
             let found = compared.found(&how.only);
-            found.iter().map(|one| compared.told(one)).collect()
+            Comparison {
+                theirs: VariantVersion {
+                    variant,
+                    revision: compared.version.revision,
+                },
+                ours: compared.ours,
+                differences: found.iter().map(|one| compared.told(one)).collect(),
+            }
         })
     }
 
@@ -183,8 +205,9 @@ impl Session {
         how: &CompareVariants,
     ) -> Result<PageOf, Refusal> {
         let theirs = (read.place.variant, read.at);
+        let with = (how.with, how.with_at);
         let compared =
-            self.within(|inside, now| inside.begin_comparison(link, theirs, how.with, now))?;
+            self.within(|inside, now| inside.begin_comparison(link, theirs, with, now))?;
         shielded(|| {
             let found = compared.found(&how.only);
             let (shown, next) = page_of(found.len(), read.page.as_ref())?;
@@ -194,6 +217,7 @@ impl Session {
                 revision: compared.version.revision,
                 event: compared.version.event,
                 preview: None,
+                against: Some(compared.ours),
                 items: super::printed(&items),
                 next,
             })

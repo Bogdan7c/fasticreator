@@ -478,6 +478,7 @@ fn settings() -> Settings {
         session: SessionLimits {
             attempts: NonZeroU32::new(4).unwrap(),
             conflicts_told: 4,
+            objects_told: 4,
             awaited_per_client: 4,
             chores_at_once: 8,
             commands_in_edit: 100,

@@ -74,6 +74,7 @@ operations::reasons! {
     VARIANT_HAS_CHILDREN = "variant.has_children", "Из этой ветки выросла другая: сначала убирают её.";
     VARIANT_IN_HAND = "variant.in_hand", "В этой ветке рука владельца ведёт вещь. Убирают её, когда он закончит.";
     VARIANT_NOT_YOURS = "variant.not_yours", "Чужую ветку убирает только владелец: вернуть её было бы нечем.";
+    VARIANT_NUMBERS_ENDED = "variant.numbers_ended", "Номера веток в этом проекте кончились: выдать прежний нельзя.";
     TOO_MANY_VARIANTS = "variant.too_many", "Веток у проекта столько, сколько разрешил владелец.";
     VARIANT_NOT_RELATED = "variant.not_related", "Работу принимают между веткой и той, из которой она выросла.";
     VARIANT_SAME = "variant.same", "Ветку не сравнивают с ней самой.";

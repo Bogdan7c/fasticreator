@@ -48,7 +48,13 @@ impl EditorApp {
             let every = self.config.background.diagnostics_interval;
             ui.ctx().request_repaint_after(every);
         }
-        let past = door.as_ref().and_then(|door| self.connector_past(door));
+        let past = match &door {
+            Some(door) => self.connector_past(door),
+            None => None,
+        };
+        if past.is_none() {
+            self.known_past = None;
+        }
         let settings = self.workspace.settings();
         let chosen = settings.storage.folder.clone();
         let next_cache_home = chosen.unwrap_or_else(usual_cache);

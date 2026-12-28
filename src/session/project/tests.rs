@@ -66,16 +66,7 @@ impl Desk {
         .unwrap();
         let session = host.session();
         let owner = connect_window(&session).unwrap().link;
-        let connector = ConnectorId::new("helper").unwrap();
         let allowed = folder.file("allowed").display().to_string();
-        let grant = |right, folders: &[String]| Grant {
-            right,
-            decision: Decision::Allow,
-            scope: Scope {
-                folders: folders.to_vec(),
-                ..Scope::default()
-            },
-        };
         let inside = std::slice::from_ref(&allowed);
         let grants = vec![
             grant(Right::ReadProject, &[]),
@@ -85,20 +76,9 @@ impl Desk {
             grant(Right::ReadFiles, inside),
             grant(Right::WriteFiles, inside),
         ];
-        host.set_rights(&connector, Rights::read(&DiskFiles, grants));
-        let guest = session.connect(Arrival {
-            greeting: Greeting {
-                version: protocol::VERSION,
-                name: ClientName::new("Helper").unwrap(),
-                resume: None,
-                deliveries: Vec::new(),
-            },
-            standing: Standing::Guest(connector),
-            kind: ClientKind::Program,
-            deliveries: Vec::new(),
-        });
+        let guest = join(&host, "helper", grants);
         Self {
-            guest: guest.unwrap().link,
+            guest,
             folder,
             session,
             home,
@@ -113,11 +93,15 @@ impl Desk {
     }
 
     fn act(&self, action: &str, input: Value) -> Result<Value, Refusal> {
+        self.act_as(self.guest, action, input)
+    }
+
+    fn act_as(&self, client: Link, action: &str, input: Value) -> Result<Value, Refusal> {
         let number = self.asked.fetch_add(1, Ordering::Relaxed);
         // Просьбу, посланную раньше, чем клиент узнал о смене проекта, ядро не исполнит.
         let answer = self
             .session
-            .handle(self.guest, RequestId(number), Request::Situation);
+            .handle(client, RequestId(number), Request::Situation);
         let ServerMessage::Situation { situation, .. } = answer else {
             panic!("ответ не об обстановке: {answer:?}");
         };
@@ -127,7 +111,7 @@ impl Desk {
             action: action.to_owned(),
             input,
         });
-        match self.session.handle(self.guest, RequestId(number), request) {
+        match self.session.handle(client, RequestId(number), request) {
             ServerMessage::Done { output, .. } => Ok(output),
             ServerMessage::Refused { refusal, .. } => Err(refusal),
             other => panic!("ответ не о действии: {other:?}"),
@@ -153,6 +137,35 @@ impl Desk {
         let view = self.session.view(self.owner).unwrap();
         view.confirmed.markers().len()
     }
+}
+
+fn grant(right: Right, folders: &[String]) -> Grant {
+    Grant {
+        right,
+        decision: Decision::Allow,
+        scope: Scope {
+            folders: folders.to_vec(),
+            ..Scope::default()
+        },
+    }
+}
+
+/// Подключает чужую программу с такими правами.
+fn join(host: &Host, name: &str, grants: Vec<Grant>) -> Link {
+    let connector = ConnectorId::new(name).unwrap();
+    host.set_rights(&connector, Rights::read(&DiskFiles, grants));
+    let guest = host.session().connect(Arrival {
+        greeting: Greeting {
+            version: protocol::VERSION,
+            name: ClientName::new(name).unwrap(),
+            resume: None,
+            deliveries: Vec::new(),
+        },
+        standing: Standing::Guest(connector),
+        kind: ClientKind::Program,
+        deliveries: Vec::new(),
+    });
+    guest.unwrap().link
 }
 
 struct SetOnDrop<'a>(&'a AtomicBool);
@@ -427,4 +440,52 @@ fn an_errand_nobody_took_is_taken_back() {
     let reason = desk.refused(NEW, json!({ "unsaved": "discard" }));
     assert_eq!(reason, reasons::WINDOW_BUSY);
     assert!(errands.take().is_none());
+}
+
+/// Помощник, которому дали предлагать, стоит в своей ветке. Править её он вправе как хочет, но проект у всех один: ни новым, ни
+/// другим он его не заменит, даже согласившись потерять незаписанное, и в файл не запишет.
+#[test]
+fn standing_in_ones_own_branch_does_not_open_the_whole_project() {
+    let desk = Desk::of_service();
+    desk.mark(1.0);
+    let marks = desk.markers();
+    let other = desk.file("other.fcreator");
+    let film = Fixture::load(FixtureId::MixedMedia).into_project();
+    save_document(&film, &other, &AtomicProjectWriter::new()).unwrap();
+    let inside = [desk.folder.file("allowed").display().to_string()];
+    let grants = vec![
+        grant(Right::ReadProject, &[]),
+        grant(Right::EditOwnVariant, &[]),
+        grant(Right::ReadFiles, &inside),
+        grant(Right::WriteFiles, &inside),
+    ];
+    let helper = join(&desk.host, "suggester", grants);
+    let made = desk.act_as(helper, "variant.make", json!({ "name": "Mine" }));
+    assert_eq!(made.unwrap()["id"], json!(2));
+    let project = desk.session.view(desk.owner).unwrap().project;
+    let attempts = [
+        (NEW, json!({ "unsaved": "discard" }), Right::EditDirectly),
+        (
+            OPEN,
+            json!({ "path": other, "unsaved": "discard" }),
+            Right::EditDirectly,
+        ),
+        (SAVE, json!({}), Right::SaveProject),
+        (
+            SAVE_AS,
+            json!({ "path": desk.file("mine.fcreator") }),
+            Right::SaveProject,
+        ),
+    ];
+    for (action, input, missing) in attempts {
+        let refusal = desk.act_as(helper, action, input).unwrap_err();
+        assert_eq!(
+            refusal.missing_right,
+            Some(missing),
+            "{action}: {refusal:?}"
+        );
+    }
+    assert!(!desk.file("mine.fcreator").exists());
+    assert_eq!(desk.markers(), marks);
+    assert_eq!(desk.session.view(desk.owner).unwrap().project, project);
 }

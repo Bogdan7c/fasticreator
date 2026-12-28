@@ -40,6 +40,7 @@ impl Inside {
         match (done, about.gesture_of()) {
             (Some(done), author) => {
                 branch.editor.accept(done);
+                self.forget_with_history(variant);
                 if let Some(author) = author {
                     self.end_if_lost(variant, author, now);
                 }

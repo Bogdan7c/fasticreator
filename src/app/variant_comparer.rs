@@ -164,26 +164,28 @@ pub(super) fn compare(
     };
     let how = CompareVariants {
         with: Some(pair.into),
+        with_at: None,
         only: vec![Side::Dispute, Side::Theirs],
     };
-    let unknown = (Revision(0), Revision(0));
-    let mut before = versions(session, link, pair).map_err(|why| refused(unknown, why))?;
     let mut left = ATTEMPTS;
     loop {
-        let refused = |why| refused(before, why);
-        let found = session.compare_variants(link, pair.from, &how);
-        let found = found.map_err(refused)?;
+        // О какой версии отказ, спрашивают отдельно: сам он её не называет.
+        let refused = |why| {
+            let unknown = (Revision(0), Revision(0));
+            refused(versions(session, link, pair).unwrap_or(unknown), why)
+        };
         let snapshot = |variant| session.view_in(link, variant).map_err(refused);
         let (theirs, ours) = (snapshot(pair.from)?, snapshot(pair.into)?);
-        let after = versions(session, link, pair).map_err(refused)?;
+        let found = session.compare_variants(link, pair.from, &how);
+        let found = found.map_err(refused)?;
+        let compared = (found.theirs.revision, found.ours.revision);
         left -= 1;
-        // Ветку тем временем правили: снимки могли разойтись с ответом.
-        if after == before || left == 0 {
+        // Ветку тем временем правили: имена на снимках могли разойтись с ответом.
+        if compared == (theirs.version(), ours.version()) || left == 0 {
             let sides = [&theirs.confirmed, &ours.confirmed].map(Index::of);
             let [theirs, ours] = &sides;
-            return Ok(read(pair, before, &found, [theirs, ours]));
+            return Ok(read(pair, compared, &found.differences, [theirs, ours]));
         }
-        before = after;
     }
 }
 

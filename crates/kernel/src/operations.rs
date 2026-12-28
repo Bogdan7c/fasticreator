@@ -1,6 +1,6 @@
 //! Память об ответах: повтор после обрыва получает прежний ответ, а не вторую правку.
 use crate::{
-    detail::{Detail, ToldRefusal, weight_of_value},
+    detail::{Shown, ToldRefusal, weight_of_value},
     limits::OperationLimits,
     reasons,
     rights::Need,
@@ -102,7 +102,7 @@ impl Reply {
 #[derive(Clone, Debug)]
 pub struct Kept {
     reply: Reply,
-    detail: Detail,
+    shown: Shown,
     needs: Vec<Need>,
     weight: usize,
 }
@@ -143,7 +143,7 @@ impl From<Receipt> for Kept {
 impl From<ToldRefusal> for Kept {
     fn from(told: ToldRefusal) -> Self {
         Self {
-            detail: told.detail,
+            shown: told.shown,
             ..Self::weighing(told.weight, Reply::Refused(told.refusal))
         }
     }
@@ -156,10 +156,10 @@ impl From<Refusal> for Kept {
 }
 
 impl Kept {
-    const fn weighing(weight: usize, reply: Reply) -> Self {
+    fn weighing(weight: usize, reply: Reply) -> Self {
         Self {
             reply,
-            detail: Detail::Nothing,
+            shown: Shown::default(),
             needs: Vec::new(),
             weight,
         }
@@ -190,7 +190,7 @@ pub enum Recall {
 pub(crate) struct Former<'a> {
     pub reply: &'a Reply,
     pub needs: &'a [Need],
-    pub detail: Detail,
+    pub shown: &'a Shown,
 }
 
 /// Ключ принадлежит клиенту и проекту: у разных клиентов одинаковые ключи не встречаются.
@@ -273,7 +273,7 @@ impl Operations {
                 return Ok(Some(Former {
                     reply: &stored.kept.reply,
                     needs: &stored.kept.needs,
-                    detail: stored.kept.detail,
+                    shown: &stored.kept.shown,
                 }));
             }
             return Err(Refusal::new(RefusalCode::OperationMismatch)

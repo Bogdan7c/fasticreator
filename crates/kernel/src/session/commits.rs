@@ -13,8 +13,7 @@ use super::{
 };
 use crate::{detail::ToldRefusal, operations::Kept, reasons, record, rights::Permit, time::Now};
 use document::editor::{
-    Author, CommandError, CommandOutcome, FinishedGesture, GestureDraft, GestureOutcome,
-    Operation as Named, Records, Signature,
+    Author, CommandError, CommandOutcome, FinishedGesture, GestureDraft, GestureOutcome, Records,
 };
 use operations::{Account, fault_of_waiting, label_of};
 use protocol::{EditMode, EventBody, GestureId, Receipt, Refusal, RefusalCode};
@@ -152,8 +151,7 @@ impl Inside {
             composed,
         } = release;
         let case = &commit.case;
-        let signature = Signature::named(begun.author, Named::new(case.operation.as_str()));
-        let signature = signature.labelled(&label);
+        let signature = case.signature(begun.author, now).labelled(&label);
         let variant = begun.site.variant;
         let released = self.editor(variant)?.release_gesture(finished, &signature);
         let Ok(outcome) = released else {

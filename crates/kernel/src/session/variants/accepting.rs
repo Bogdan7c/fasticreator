@@ -9,11 +9,12 @@
 //! В ветке, куда принимают, это одна обычная запись истории того, кто принял: её отменяют и повторяют, как всякую другую.
 use super::{Halted, Session};
 use crate::{
+    detail::Shown,
     operations::Kept,
     reasons, record,
     rights::{Need, Permit},
     session::{
-        bases::{Passed, TakenBase},
+        bases::{Moved, Passed, TakenBase},
         branches::no_such,
         disputes::{Sight, refusal_of},
         lock::shielded,
@@ -23,9 +24,7 @@ use crate::{
     time::Now,
 };
 use document::{
-    editor::{
-        Acceptance, Author, NotAccepted, Operation as Named, Ready, Signature, Standpoint, Work,
-    },
+    editor::{Acceptance, Author, NotAccepted, Ready, Standpoint, Work},
     model::project::{CannotChoose, Choice, Pick, Project, Pulled as Tied},
 };
 use operations::{PackageFault, object_name, object_of, unit_name, unit_of};
@@ -60,7 +59,7 @@ struct Ground {
 /// Работа, готовая выйти.
 struct Release {
     ready: Ready,
-    base: Project,
+    base: Moved,
     composed: Composed,
 }
 
@@ -96,8 +95,10 @@ impl Inside {
             let same = Refusal::new(RefusalCode::Malformed).because(reasons::VARIANT_SAME);
             return Err(same.in_field("into").into());
         }
-        // Взять свежее в свою ветку — та же правка своей ветки. Во всех остальных случаях это решение о чужой работе.
-        let merge = if self.is_own(link, into) && !self.is_owner(link) {
+        // Взять в свою ветку свежее оттуда, откуда она выросла, — та же правка своей ветки. Во всех остальных случаях это
+        // решение о чьей-то работе, пусть даже ветка, куда её берут, своя.
+        let is_fresh = self.branches.grown(into).map(|grown| grown.parent) == Some(from);
+        let merge = if is_fresh && self.is_own(link, into) && !self.is_owner(link) {
             self.site(link, into, now)?.editing()
         } else {
             Need::new(Right::Merge).in_variant(into)
@@ -110,10 +111,7 @@ impl Inside {
             self.detail_for(link, from, now)?,
         );
         let mut needs = vec![merge, read(from)];
-        if here > there {
-            // Иначе тексты, закрытые от него в одной ветке, он прочитал бы в другой.
-            needs.push(Need::new(Right::ReadContent).in_variant(from));
-        }
+        needs.extend(self.reading_to_carry(link, (from, into), now)?);
         let needs = needs.into_iter();
         let needs: Vec<_> = needs
             .map(|need| need.for_operation(case.operation.clone()))
@@ -127,7 +125,7 @@ impl Inside {
         }
         let child = if parent == Some(into) {
             from
-        } else if self.branches.grown(into).map(|grown| grown.parent) == Some(from) {
+        } else if is_fresh {
             into
         } else {
             return Err(not_related().into());
@@ -140,7 +138,7 @@ impl Inside {
             EditMode::DryRun => self.hub.foresee_all(link, &needs, now).map(|()| Vec::new()),
         };
         let sight = Sight {
-            detail: here.min(there),
+            shown: Shown::of(here.min(there), [from, into]),
             ..self.sight_of(link, into, now)?
         };
         let begun = Begun {
@@ -216,8 +214,7 @@ impl Inside {
             composed,
         } = release;
         let label = label_of(work);
-        let signature = Signature::named(author, Named::new(case.operation.as_str()));
-        let signature = signature.labelled(&label);
+        let signature = case.signature(author, now).labelled(&label);
         let Ok(outcome) = self.editor(into)?.release(ready, &signature) else {
             self.spent.leave((base, composed));
             return Ok(Err(self.ground_of(author, (from, into, child), work.at)?));
@@ -369,6 +366,7 @@ impl Session {
                 let prevails = picks_of(("prevails", &work.prevails), &begun, documents)?;
                 Ok::<_, Refusal>((choice, prevails))
             })??;
+            let number = base.number;
             let task = Work {
                 base: base.document,
                 head,
@@ -383,13 +381,14 @@ impl Session {
                         needs: begun.permits.iter().flat_map(Permit::needs).collect(),
                     }))
                 })?;
-                Ok::<_, Halt<Declined>>(prepared(case, work, &begun, at, (&stand, acceptance)))
+                let grounds = (&stand, &task.base);
+                Ok::<_, Halt<Declined>>(prepared(case, work, &begun, at, (grounds, acceptance)))
             })??;
             if work.mode == EditMode::DryRun {
                 return Ok(accepted);
             }
             let step = self.within(|inside, now| {
-                inside.release_acceptance((case, work), &begun, (base.number, at), release, now)
+                inside.release_acceptance((case, work), &begun, (number, at), release, now)
             })?;
             match step {
                 Ok(receipt) => {
@@ -412,7 +411,7 @@ fn prepared(
     work: &AcceptWork,
     begun: &Begun,
     at: Revision,
-    (stand, acceptance): (&Standpoint, Acceptance),
+    ((stand, former), acceptance): ((&Standpoint, &Project), Acceptance),
 ) -> (AcceptedWork, Release) {
     let Acceptance {
         ready,
@@ -454,7 +453,7 @@ fn prepared(
     let kept = Kept::done(Arc::new(super::printed(&accepted)));
     let release = Release {
         ready,
-        base,
+        base: Moved::to(base, former),
         composed: Composed::remembering(receipt, kept, &begun.permits),
     };
     (accepted, release)

@@ -128,12 +128,14 @@ fn measure(edited: usize) {
         let how = CompareVariants::default();
         desk.session.compare_variants(desk.window, made, &how)
     });
-    let found = found.unwrap().len();
+    let found = found.unwrap().differences.len();
     let (_, accepting) = timed(&desk, || {
         let work = everything_of(made);
         desk.session.accept_work(desk.window, &work).unwrap()
     });
-    let past = desk.session.past_of(desk.window, VariantId::MAIN).unwrap();
+    let (past, reading) = timed(&desk, || {
+        desk.session.past_of(desk.window, VariantId::MAIN).unwrap()
+    });
     let (_, reverting) = timed(&desk, || {
         let work = RevertWork {
             variant: VariantId::MAIN,
@@ -144,7 +146,7 @@ fn measure(edited: usize) {
         desk.session.revert_work(desk.window, work).unwrap()
     });
     println!(
-        "{edited:>5}: {:.1} КБ; сравнить {comparing}, отличий {found}; принять {accepting}; отменить {reverting}",
+        "{edited:>5}: {:.1} КБ; сравнить {comparing}, отличий {found}; принять {accepting}; история {reading}; отменить {reverting}",
         worked as f64 / 1024.0
     );
 }

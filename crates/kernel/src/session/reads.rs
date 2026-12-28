@@ -4,7 +4,7 @@ use super::{
     host::{Learned, ProjectTurn},
     lock::shielded,
     ports::ReadingAsked,
-    state::{Inside, Released, Where, forgotten, named, told},
+    state::{Ground, Inside, Released, Where, forgotten, named, told},
 };
 use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
 use document::{
@@ -17,8 +17,8 @@ use document::{
 };
 use operations::{Aim, Content, Shelf, Stage, Unborn};
 use protocol::{
-    Ask, Availability, CapabilityKind, DocumentState, EventNumber, OpenGesture, PageOf, PlaybackOf,
-    Read, Refusal, RefusalCode, Revision, Right, Situation, VariantId,
+    ActsOn, Ask, Availability, Capability, CapabilityKind, DocumentState, EventNumber, OpenGesture,
+    PageOf, PlaybackOf, Read, Refusal, RefusalCode, Revision, Right, Situation, VariantId,
 };
 use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
@@ -199,16 +199,25 @@ impl Inside {
     }
 
     /// Права на чтение, на которое отвечает программа, и о какой версии документа тогда шла речь.
+    ///
+    /// Чтению обо всей программе ветка ни к чему, какую бы ни назвали: есть ли такая, оно не говорит и отвечает при главной.
     fn admit_reading(
         &mut self,
         link: Link,
-        (rights, variant): (&[Right], VariantId),
+        (reading, variant): (&Capability, VariantId),
         now: Now,
     ) -> Result<(Frozen, EventNumber), Refusal> {
-        for right in rights {
-            let need = Need::new(*right).in_variant(variant);
-            let _permit = self.hub.authorize(link, &need, now)?;
+        let need = |right| match reading.acts_on {
+            ActsOn::OneVariant => Need::new(right).in_variant(variant),
+            ActsOn::Whole => Need::new(right),
+        };
+        for right in &reading.rights {
+            let _permit = self.hub.authorize(link, &need(*right), now)?;
         }
+        let variant = match reading.acts_on {
+            ActsOn::OneVariant => variant,
+            ActsOn::Whole => VariantId::MAIN,
+        };
         Ok((self.frozen(variant)?, self.hub.last_event()))
     }
 
@@ -322,7 +331,7 @@ impl Session {
         }
         let mut own = self.readings().iter();
         if let Some(reading) = own.find(|own| own.id == read.query) {
-            return self.read_from_program(link, read, &reading.rights);
+            return self.read_from_program(link, read, reading);
         }
         let mut taken = self.within(|inside, now| inside.take(link, read, now))?;
         shielded(|| {
@@ -338,7 +347,7 @@ impl Session {
         &self,
         link: Link,
         read: &Read,
-        rights: &[Right],
+        reading: &Capability,
     ) -> Result<PageOf, Refusal> {
         if read.at.is_some() {
             return Err(Refusal::new(RefusalCode::Malformed)
@@ -357,7 +366,7 @@ impl Session {
                 .in_field("place"));
         }
         let (frozen, event) = self
-            .within(|inside, now| inside.admit_reading(link, (rights, read.place.variant), now))?;
+            .within(|inside, now| inside.admit_reading(link, (reading, read.place.variant), now))?;
         let revision = frozen.revision;
         let port = &self.0.ports.readings;
         let asked = ReadingAsked {
@@ -366,12 +375,14 @@ impl Session {
             page: read.page.as_ref(),
             frozen,
         };
+        let answered_in = protocol::Place::root(asked.frozen.variant);
         let answer = shielded(|| port.read(&asked))??;
         Ok(PageOf {
-            place: read.place.clone(),
+            place: answered_in,
             revision,
             event,
             preview: None,
+            against: None,
             items: answer.items,
             next: answer.next,
         })
@@ -414,10 +425,14 @@ impl Session {
             let site = inside.site(link, variant, now)?;
             let mut said = BTreeMap::new();
             for name in &names {
-                let rights = known.get(name.as_str()).map(|own| own.rights.as_slice());
-                let rights = rights.unwrap_or_default().iter().copied();
-                let rights = rights.map(|right| site.plain(right));
-                let lacking = inside.hub.lacks(link, rights, variant, now)?;
+                let known = known.get(name.as_str());
+                let ground = match known.map(|own| own.acts_on) {
+                    Some(ActsOn::Whole) => Ground::Whole,
+                    Some(ActsOn::OneVariant) | None => Ground::One(site),
+                };
+                let rights = known.map(|own| own.rights.as_slice()).unwrap_or_default();
+                let needs = rights.iter().map(|right| ground.need(*right));
+                let lacking = inside.hub.lacks(link, needs, now)?;
                 if let Some((need, verdict)) = lacking {
                     let refusal = verdict.refusal(&need);
                     said.insert(name.clone(), Availability::Refused(refusal));
@@ -432,8 +447,7 @@ impl Session {
             basis: Basis::Final(&taken.knowledge),
         };
         let ports = &self.0.ports;
-        let is_among =
-            |list: &[protocol::Capability], name: &str| list.iter().any(|own| own.id == name);
+        let is_among = |list: &[Capability], name: &str| list.iter().any(|own| own.id == name);
         for name in names {
             if said.contains_key(&name) {
                 continue;
@@ -508,6 +522,7 @@ impl Taken {
             revision: self.revision,
             event: self.event,
             preview: hand.map(|hand| hand.named),
+            against: None,
             items: answer.items,
             next: answer.next,
         })

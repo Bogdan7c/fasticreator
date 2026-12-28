@@ -3,6 +3,7 @@
 //! В этой сборке каждый вход под замок сам сверяет, что документ внутри не обходили ([`Session::within`]). Поэтому любая
 //! проверка отсюда заодно следит и за этим.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod bases;
 mod crashes;
 mod left_over;
 mod under_lock;
@@ -112,6 +113,7 @@ impl Table {
             session: SessionLimits {
                 attempts: NonZeroU32::new(16).unwrap(),
                 conflicts_told: 8,
+                objects_told: 4,
                 awaited_per_client: 4,
                 chores_at_once: 4,
                 commands_in_edit: 100,

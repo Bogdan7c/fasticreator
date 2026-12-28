@@ -4,7 +4,7 @@ use super::{
     Session,
     lock::shielded,
     package::Halt,
-    state::{Inside, Site},
+    state::{Ground, Inside, Site},
 };
 use crate::{
     clients::Link,
@@ -117,13 +117,14 @@ impl Inside {
     /// Отказывает тому, у кого нет права ни на одно место. Зовут раньше похода на диск, в документ и к программе.
     pub fn check_rights_at_all(
         &mut self,
-        (link, site): (Link, Site),
+        (link, ground): (Link, impl Into<Ground>),
         operation: Option<&OperationId>,
         rights: impl IntoIterator<Item = Right>,
         now: Now,
     ) -> Result<(), Barred> {
-        let rights = rights.into_iter().map(|right| site.plain(right));
-        match self.hub.lacks(link, rights, site.variant, now)? {
+        let ground = ground.into();
+        let needs = rights.into_iter().map(|right| ground.need(right));
+        match self.hub.lacks(link, needs, now)? {
             Some((need, _)) => self.deny(link, &need, operation, now),
             None => Ok(()),
         }
@@ -180,18 +181,21 @@ impl Session {
     /// [`check_rights_at_all`](Inside::check_rights_at_all).
     pub(super) fn demands_of(
         &self,
-        site: Site,
+        ground: impl Into<Ground>,
         access: impl IntoIterator<Item = Access>,
     ) -> Result<Demands, Refusal> {
+        let ground = ground.into();
         let mut demands = Demands::default();
         for Access { right, path } in access {
-            let right = site.plain(right);
-            let need = Need::new(right);
+            // Файлы лежат на диске, а не в ветке.
+            let need = match right {
+                Right::ReadFiles | Right::WriteFiles => Need::new(right),
+                _ if path.is_some() => Need::new(ground.need(right).right),
+                _ => ground.need(right),
+            };
+            let right = need.right;
             let Some(sent) = path else {
-                demands.needs.push(match right {
-                    Right::ReadFiles | Right::WriteFiles => need,
-                    _ => need.in_variant(site.variant),
-                });
+                demands.needs.push(need);
                 continue;
             };
             let files = &self.0.ports.files;

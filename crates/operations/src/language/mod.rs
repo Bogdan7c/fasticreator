@@ -18,7 +18,9 @@ use crate::{
     report::CONSEQUENCES,
 };
 use document::model::{project::Rule, settings::ProjectSettings};
-use protocol::{Capability, CapabilityKind, HistoryEffect, ObjectId, ObjectKind, Receipt, Right};
+use protocol::{
+    ActsOn, Capability, CapabilityKind, HistoryEffect, ObjectId, ObjectKind, Receipt, Right,
+};
 use schemars::{
     JsonSchema, SchemaGenerator,
     generate::{Contract, SchemaSettings},
@@ -160,6 +162,7 @@ pub fn capabilities() -> Vec<Capability> {
         input: language.inputs.standalone(&command.input),
         output: language.outputs.standalone(&language.receipt),
         rights: EDITING.to_vec(),
+        acts_on: ActsOn::OneVariant,
         history: HistoryEffect::OneStep,
         can_cancel: false,
         refusals: refusals_of(command.description.name).into_iter().collect(),
@@ -171,6 +174,7 @@ pub fn capabilities() -> Vec<Capability> {
         input: language.inputs.standalone(&reading.input),
         output: language.outputs.standalone(&reading.output),
         rights: READING.to_vec(),
+        acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,
         refusals: refusals_of(reading.description.name).into_iter().collect(),

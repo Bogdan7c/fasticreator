@@ -1,5 +1,5 @@
 //! Спор словами клиента: о какой части речь, какой она была, какая сейчас и какой её хотели сделать.
-use crate::detail::{Detail, ToldRefusal, author_for};
+use crate::detail::{Detail, Shown, ToldRefusal, author_for};
 use document::{
     editor::{Author, Cause, Conflict, Contested},
     model::project::{Project, Reason},
@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 pub(super) struct Sight {
     /// Ветка, в которой спорят.
     pub variant: VariantId,
-    pub detail: Detail,
+    /// Сколько показать и из чьих документов спор собран.
+    pub shown: Shown,
     pub people: BTreeMap<Author, ClientId>,
     /// О скольких частях рассказывать подробно.
     pub most: usize,
@@ -46,7 +47,7 @@ fn told_with(refusal: Refusal, conflict: &Conflict, sight: &Sight) -> ToldRefusa
     if untold > 0 {
         refusal = refusal.with("more_conflicts", untold);
     }
-    ToldRefusal::showing(unborn.refusal(refusal), sight.detail)
+    ToldRefusal::showing(unborn.refusal(refusal), sight.shown.clone())
 }
 
 fn describe(
@@ -64,11 +65,12 @@ fn describe(
         Cause::Together(Reason::Broken(rule)) => (Dispute::Together, Some(rule.code().to_owned())),
         Cause::Together(Reason::SamePart | Reason::SameSpot) => (Dispute::Together, None),
     };
+    let detail = sight.shown.detail();
     let value = |project: &Project| -> Option<Value> {
-        let content = match sight.detail {
+        let content = match detail {
             // Отказ «не выполнить» говорит обо всём проекте: пересказывать его целиком незачем.
             _ if why == Dispute::Impossible => return None,
-            Detail::Nothing => return Some(sight.detail.hidden()),
+            Detail::Nothing => return Some(detail.hidden()),
             Detail::Project => Content::Hidden,
             Detail::Content => Content::Shown,
         };
@@ -83,7 +85,7 @@ fn describe(
             by: sight.people.get(&write.author).copied(),
             operation: operation.and_then(|own| OperationId::new(own.as_str()).ok()),
         };
-        author_for(&written, sight.detail)
+        author_for(&written, detail)
     });
     protocol::Conflict {
         object: object_name(own.object),
