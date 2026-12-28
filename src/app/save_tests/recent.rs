@@ -94,11 +94,21 @@ fn missing_files_are_not_offered_and_the_list_can_be_cleared() {
     );
     let mut app = app_with_two_projects(&first, &second);
     fs::remove_file(&first).expect("файл удаляется");
+    let third = directory.file("gamma.fcreator");
+    crate::project_file::save_document(app.document(), &third, &AtomicProjectWriter::new())
+        .expect("третий проект пишется");
+    app.workspace.remember_project(&third);
     let mut window = Window::default();
 
     window.click(&mut app, &["File", "Open recent"]);
-    assert!(window.shown(&mut app, "beta").is_some());
+    assert!(window.shown(&mut app, "gamma").is_some());
     assert!(window.shown(&mut app, "alpha").is_none());
+    // Имя открытого проекта стоит в шапке, а в списке его нет: открывать его ещё раз незачем.
+    let output = window.frame(&mut app, Vec::new());
+    let shown = output.shapes.iter().filter(
+        |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "beta"),
+    );
+    assert_eq!(shown.count(), 1);
 
     window.click(&mut app, &["Clear list"]);
     assert!(app.workspace.recent_projects().is_empty());

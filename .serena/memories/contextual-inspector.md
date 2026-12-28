@@ -71,3 +71,6 @@
 - Row reset: `rows.rs::NumberRowSpec::home` (`Home::{At, Absent}`) draws the button for number rows; other effect knobs get it in `knobs.rs::show_knob` (curves, ranges and the warper keep it in their title row); combos and colours call `reset_beside`. It never takes layout space. New rows must state their `home`. A row reset writes a key at the playhead when the property is animated; section resets also drop the keys. Masks: `MaskShape::usual_value`; titles: a fresh title fitted to the frame. Test `src/app/reset_tests.rs` walks every knob of every built-in effect.
 - `src/ui/inspector/anchor.rs` — раздел, в котором нажали, остаётся под курсором, когда выше появилась или пропала строка (Motion blur после первого ключа). Место раздела запоминает `rows::header`; нажатие в меню поверх панели якорь не включает.
 - Клавиши при щелчке читать только через `widgets::hand::hand_modifiers`, а не `input.modifiers`: к концу кадра Ctrl могли отпустить. `input.modifiers` годится для протяжки.
+
+## Row widths (2026-12-28)
+`src/ui/inspector/columns.rs` decides the name column and the slider from the width of the panel (limits in `LayoutConfig::inspector_rows`): the slider gives way first, then the name, the number and the key always fit. Never use `LABEL_WIDTH` as the width of a row part; ask `label_width`.

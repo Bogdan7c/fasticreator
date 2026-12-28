@@ -6,6 +6,7 @@ use super::LibraryAction;
 use crate::config::AppConfig;
 use crate::library::{CardFilter, CardSort, CardView};
 use crate::state::UiState;
+use crate::theme::UNTINTED;
 use crate::theme::shape::{ICON_BUTTON, SMALL_ICON, SMALL_RADIUS};
 use crate::ui::notices;
 use crate::widgets::button::{ButtonLook, labelled_button};
@@ -100,16 +101,16 @@ fn list_settings(ui: &mut Ui, state: &mut UiState, config: &AppConfig) {
     });
 }
 
-/// Ширина настроек списка вместе с промежутками между ними.
+/// Ширина настроек списка вместе с промежутками между ними. Надписи здесь только меряют: цвет ширины не меняет.
 fn list_settings_width(ui: &Ui, state: &UiState) -> f32 {
     let sort = labelled_width(&label_galley(
         ui,
         state.library.query.sort.label(),
-        egui::Color32::WHITE,
+        UNTINTED,
     ));
     let filter = if state.library.tab.mixes_kinds() {
         let label = state.library.query.filter.label();
-        SETTING_GAP + labelled_width(&label_galley(ui, label, egui::Color32::WHITE))
+        SETTING_GAP + labelled_width(&label_galley(ui, label, UNTINTED))
     } else {
         0.0
     };

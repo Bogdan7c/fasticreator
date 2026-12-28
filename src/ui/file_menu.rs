@@ -11,7 +11,7 @@
 // Импортируем всплывающую панель egui: она открывается по нажатию кнопки и закрывается сама.
 use egui::containers::menu::SubMenu;
 use egui::{Popup, PopupCloseBehavior, Ui};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
@@ -61,6 +61,8 @@ pub fn show(
     autosave: bool,
     // Недавние проекты, самый новый первым.
     recent: &[PathBuf],
+    // Файл проекта, который уже открыт: предлагать его незачем.
+    opened: Option<&Path>,
 ) -> Option<FileMenuChoice> {
     // Кнопка меню в шапке: тот же стиль, что у остальных подписей шапки.
     let response = labelled_button(
@@ -105,7 +107,7 @@ pub fn show(
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::Open);
         }
-        if let Some(picked) = recent_rows(ui, config, recent) {
+        if let Some(picked) = recent_rows(ui, config, recent, opened) {
             choice = Some(picked);
         }
         // Сохранение проекта по известному пути.
@@ -156,10 +158,16 @@ pub fn show(
     choice
 }
 
-/// Подменю `Open recent`. Пропавшие файлы не показываются; когда показать нечего, строки нет.
+/// Подменю `Open recent`. Пропавшие файлы и открытый проект не показываются; когда показать нечего, строки нет.
 /// Диск спрашивают только пока открыто само меню File.
-fn recent_rows(ui: &mut Ui, config: &AppConfig, recent: &[PathBuf]) -> Option<FileMenuChoice> {
-    let present: Vec<&PathBuf> = recent.iter().filter(|path| path.is_file()).collect();
+fn recent_rows(
+    ui: &mut Ui,
+    config: &AppConfig,
+    recent: &[PathBuf],
+    opened: Option<&Path>,
+) -> Option<FileMenuChoice> {
+    let others = recent.iter().filter(|path| Some(path.as_path()) != opened);
+    let present: Vec<&PathBuf> = others.filter(|path| path.is_file()).collect();
     if present.is_empty() {
         return None;
     }
@@ -206,7 +214,7 @@ mod tests {
             // Меню рисуется внутри обычного горизонтального ряда.
             ui.horizontal(|row| {
                 // Запоминаем выбор: без нажатия его не должно быть.
-                choices.push(show(row, &AppConfig::default(), false, &[]));
+                choices.push(show(row, &AppConfig::default(), false, &[], None));
             });
         });
         // Освобождаем то, что собрал кадр: тест не проверяет текстуры.

@@ -38,3 +38,8 @@ S20 (2026-10-07) completed: native-only runtime; legacy/HostKind and eframe runt
 ## End of a wheel scroll (2026-12)
 
 - `shell::wheel::WheelGesture` closes a scroll that winit opened (`TouchPhase::Started`) and never ended: a fine-step wheel on Wayland has no stop event. Without it `InputState::is_scrolling` stays true, tooltips never show and the modifiers of the first step stick. Quiet time: `config.shell.wheel_quiet_time`; `next_wake` in `native.rs` joins its deadline with the repaint deadline.
+
+## Files of the project in the window (2026-12-28)
+- `src/app/save_flow/parting.rs` decides when unsaved work is asked about: with autosave on and a file known the project is written silently, the question stays for a failed write or a project without a file. It looks at the kernel first (`controller.look()`), because another program may have edited a moment ago.
+- `SaveFlow::request_open_file(path)` opens a known file (recent list, a dialog that already answered) through the same care of unsaved work.
+- `workspace.toml`: `autosave_seconds` (5..=600, also used by `--serve`), `[recent] keep, files`.
