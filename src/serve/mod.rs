@@ -24,7 +24,7 @@ use crate::{
 };
 use args::{Asked, Line};
 use service::Service;
-use std::{path::PathBuf, process::ExitCode};
+use std::{io::Write as _, path::PathBuf, process::ExitCode};
 use stop::Stop;
 
 pub const FLAG: &str = "--serve";
@@ -75,14 +75,23 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
                 local: true,
                 ..settings.door.clone()
             };
-            for address in service.open_door(&door, &settings.clients)? {
-                println!("{address}");
-            }
+            let addresses = service.open_door(&door, &settings.clients)?;
+            tell(&addresses);
         }
     }
     let served = service.serve_until(&stop, settings.autosave);
     black_box.stop();
     served.map(|()| ExitCode::SUCCESS)
+}
+
+/// Говорит адреса каналов тому, кто запустил, по одному в строке. Он мог и не слушать: служить это не мешает.
+fn tell(addresses: &[String]) {
+    let mut lines = addresses.join("\n");
+    lines.push('\n');
+    let mut out = std::io::stdout().lock();
+    if let Err(error) = out.write_all(lines.as_bytes()).and_then(|()| out.flush()) {
+        eprintln!("The addresses were not told: {error}");
+    }
 }
 
 /// Чем заканчивает программа, которую позвали непонятно.

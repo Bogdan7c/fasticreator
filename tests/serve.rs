@@ -1,183 +1,22 @@
 //! Служба без окна — настоящим отдельным процессом: чужая программа работает с ней по локальному каналу и через stdin, а
 //! работа переживает SIGTERM, закрытый stdin и обрыв посреди правки.
-//!
-//! У каждой проверки свои личные папки: настройки и коннекторы человека она не видит и не трогает.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod service;
 
 use client::{
-    Client, Entrance, Error, Launch, Local, News, Settings,
-    protocol::{EventBody, Place, Receipt, Right, Topic, VariantId},
+    Client, Entrance, Error, Launch, News,
+    protocol::{EventBody, Place, Right, Topic, VariantId},
 };
-use document::{
-    model::fixtures::{Fixture, FixtureId},
-    project_file::{AtomicProjectWriter, load_document, save_document},
-    test_support::TempDir,
-};
+use document::project_file::load_document;
 use serde_json::json;
+use service::*;
 use std::{
-    io::{BufRead as _, BufReader, Read as _},
-    path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
+    io::Read as _,
+    path::Path,
+    process::Stdio,
     time::{Duration, Instant},
 };
-
-/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
-const PATIENCE: Duration = Duration::from_secs(60);
-
-/// Машина, на которой службу запускают впервые.
-struct Machine(TempDir);
-
-impl Machine {
-    fn new(name: &str) -> Self {
-        Self(TempDir::new(name))
-    }
-
-    fn command(&self) -> Command {
-        command_at(self.0.path())
-    }
-
-    /// Проект с тремя дорожками и без единой метки.
-    fn film(&self) -> PathBuf {
-        let path = self.0.file("film.fcreator");
-        let film = Fixture::load(FixtureId::MixedMedia).into_project();
-        save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
-        path
-    }
-
-    /// Заводит коннектор так, как это сделал бы человек, и отдаёт его имя и секрет.
-    fn connector(&self, options: &[&str]) -> (String, String) {
-        let mut command = self.command();
-        let made = run(command
-            .args(["--connectors", "add", "Helper"])
-            .args(options));
-        let line = |start: &str| {
-            let mut lines = made.lines();
-            let line = lines.find_map(|line| line.strip_prefix(start));
-            line.unwrap().trim().to_owned()
-        };
-        (line("connector:"), line("secret:"))
-    }
-
-    fn serve(&self, project: Option<&Path>) -> Service {
-        let mut command = self.command();
-        command.arg("--serve").args(project);
-        command.stdin(Stdio::null());
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut program = command.spawn().unwrap();
-        let mut said = BufReader::new(program.stdout.take().unwrap());
-        let mut address = String::new();
-        said.read_line(&mut address).unwrap();
-        if address.is_empty() {
-            panic!("служба не открыла канал: {:?}", ended(program));
-        }
-        Service {
-            program: Some(program),
-            address: PathBuf::from(address.trim()),
-        }
-    }
-
-    /// Все байты, которые программы оставили в личных папках.
-    fn everything_kept(&self) -> Vec<(PathBuf, Vec<u8>)> {
-        let (mut folders, mut files) = (vec![self.0.path().to_owned()], Vec::new());
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(folder).unwrap() {
-                let entry = entry.unwrap();
-                let kind = entry.file_type().unwrap();
-                if kind.is_dir() {
-                    folders.push(entry.path());
-                } else if kind.is_file() {
-                    files.push((entry.path(), std::fs::read(entry.path()).unwrap()));
-                }
-            }
-        }
-        files
-    }
-}
-
-fn command_at(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fasticreator"));
-    command.env("HOME", home).env_remove("TMPDIR");
-    for (variable, folder) in [
-        ("XDG_CONFIG_HOME", "config"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_CACHE_HOME", "cache"),
-        ("XDG_STATE_HOME", "state"),
-        ("XDG_RUNTIME_DIR", "run"),
-    ] {
-        command.env(variable, home.join(folder));
-    }
-    // Ни рабочего стола, ни видеокарты службе не нужно.
-    command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
-    command.env("VK_DRIVER_FILES", home.join("no-such-driver.json"));
-    command
-}
-
-fn run(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
-/// Запущенная служба. Упала проверка — процесса после неё не остаётся.
-struct Service {
-    program: Option<Child>,
-    address: PathBuf,
-}
-
-impl Service {
-    fn connect(&self, (connector, secret): &(String, String)) -> Result<Client, Error> {
-        let entrance = Entrance::knock(connector, secret).unwrap();
-        Client::connect(Local::at(&self.address), entrance, settings())
-    }
-
-    /// Просит закончить, как это делает система, и ждёт конца.
-    fn stop(mut self) -> Output {
-        let program = self.program.take().unwrap();
-        let pid = rustix::process::Pid::from_child(&program);
-        rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
-        ended(program)
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        if let Some(mut program) = self.program.take() {
-            let _ = program.kill();
-            let _ = program.wait();
-        }
-    }
-}
-
-fn ended(mut program: Child) -> Output {
-    let until = Instant::now() + PATIENCE;
-    while program.try_wait().unwrap().is_none() {
-        if Instant::now() > until {
-            let _ = program.kill();
-            panic!("служба не закончила: {:?}", program.wait_with_output());
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    program.wait_with_output().unwrap()
-}
-
-fn settings() -> Settings {
-    Settings {
-        answer_within: PATIENCE,
-        reconnect_for: Duration::ZERO,
-        ..Settings::named("Helper").unwrap()
-    }
-}
-
-fn mark(client: &Client, at: &str) -> Result<Receipt, Error> {
-    let revision = client.situation()?.revision;
-    let edit = client.edit(Place::root(VariantId(1)), revision);
-    edit.command("marker.add", json!({ "at": at })).send()
-}
-
-fn markers_in(path: &Path) -> usize {
-    load_document(path).unwrap().document.markers().len()
-}
 
 /// Две программы правят один проект рядом: каждая слышит другую и отменяет только своё.
 #[test]
@@ -313,10 +152,7 @@ fn the_secret_leaves_no_trace() {
     let machine = Machine::new("serve-secret");
     let film = machine.film();
     // Журнал пишет на диск всё, что умеет.
-    let config = machine.0.file("config/fasticreator");
-    std::fs::create_dir_all(&config).unwrap();
-    let everything = "version = 2\n[black_box.disk]\nenabled = true\n";
-    std::fs::write(config.join("workspace.toml"), everything).unwrap();
+    machine.write_settings("[black_box.disk]\nenabled = true\n");
     let helper = machine.connector(&["--level", "edit"]);
     let service = machine.serve(Some(&film));
     let wrong = format!("{}-but-wrong", helper.1);
