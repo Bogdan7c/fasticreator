@@ -29,8 +29,8 @@ use document::{
     project_file::{SavedVariant, Variants},
 };
 use protocol::{
-    ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
-    Revision, SessionId, VariantId,
+    ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId, Refusal,
+    RefusalCode, Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -176,13 +176,9 @@ impl Host {
             editor.accept(chore.work());
         }
         drop(editor.take_leftovers());
-        let hub = Hub::new(session, settings.hub);
-        let mut inside = Inside::new(
-            hub,
-            (editor, settings.history),
-            settings.session,
-            name_of(identity)?,
-        );
+        let project = name_of(identity)?;
+        let hub = Hub::new(session, project.clone(), settings.hub);
+        let mut inside = Inside::new(hub, (editor, settings.history), settings.session, project);
         let first = inside.world.first.event;
         // Заменять здесь ещё нечего.
         drop(
@@ -314,7 +310,14 @@ impl Host {
         self.0.within(|inside, _| inside.awaited_questions())
     }
 
-    /// Права, которые владелец записал в прошлый раз.
+    /// Дописывает выдачам, что ветки в них — открытого проекта. Зовут, когда владелец их назвал, и записывают уже подписанными: в другом
+    /// проекте под теми же номерами чужая работа.
+    pub fn signed(&self, mut grants: Vec<Grant>) -> Vec<Grant> {
+        self.0.within(|inside, _| inside.hub.sign(&mut grants));
+        grants
+    }
+
+    /// Права, которые владелец записал в прошлый раз. Ветки, у которых там не назван проект, они не открывают.
     pub fn load_rights(&self, connector: &ConnectorId, rights: Rights) -> Result<(), Refusal> {
         self.0
             .within(|inside, now| inside.hub.load_rights(connector, rights, now))

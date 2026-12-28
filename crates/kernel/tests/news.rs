@@ -264,6 +264,7 @@ fn hidden_events_leave_no_trace_but_the_number() {
     let mut hub = few_events(4, 100);
     let mut mine = allow(Right::ReadProject);
     mine.scope.variants = vec![VariantId(2)];
+    mine.scope.project = Some(project());
     let link = join_guest(&mut hub, "branch", vec![mine], at(0));
     listen(&mut hub, link, &EVERY_TOPIC, at(0));
     let start = hear(&mut hub, link, at(0)).told_up_to;

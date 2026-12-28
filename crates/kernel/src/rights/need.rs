@@ -1,5 +1,5 @@
 //! Что нужно для действия и чем ядро отвечает.
-use super::RealPath;
+use super::{RealPath, names::Names};
 use crate::{events::Cause, reasons};
 use protocol::{ClientId, Decision, OperationId, Refusal, RefusalCode, Right, VariantId};
 
@@ -82,6 +82,8 @@ pub enum Because {
     /// Такого права не выдавали.
     NotGranted,
     OtherVariant,
+    /// Номер ветки тот же, а проект другой.
+    OtherProject,
     OutsideFolders,
     /// Право ограничено местом, а место в запросе не названо.
     PlaceNotNamed,
@@ -101,6 +103,7 @@ impl Because {
         match self {
             Self::NotGranted => reasons::NOT_GRANTED,
             Self::OtherVariant => reasons::OTHER_VARIANT,
+            Self::OtherProject => reasons::OTHER_PROJECT,
             Self::OutsideFolders => reasons::OUTSIDE_FOLDERS,
             Self::PlaceNotNamed => reasons::PLACE_NOT_NAMED,
             Self::Expired => reasons::EXPIRED,
@@ -142,6 +145,8 @@ pub struct Permit {
     pub(crate) client: ClientId,
     pub(crate) need: Need,
     pub(crate) basis: Basis,
+    /// В каком проекте: видео выводят по своему снимку и тогда, когда открыт уже другой.
+    pub(crate) given_in: Names,
     /// Разрешения, без которых это ничего не стоит: вывести фильм мало, нужно ещё право на папку.
     pub(crate) also: Vec<Self>,
 }

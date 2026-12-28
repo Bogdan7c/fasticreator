@@ -4,7 +4,7 @@ mod common;
 
 use common::{
     allow,
-    desk::{Client, Desk, MAIN, capability},
+    desk::{Client, Desk, MAIN, capability, film, opened},
 };
 use kernel::*;
 use protocol::*;
@@ -70,6 +70,40 @@ fn rights_are_checked_in_the_variant_that_was_named() {
     assert_eq!(*renders.0.lock().unwrap(), [made, made]);
     let nowhere = render(&ann, "nowhere", json!({ "variant": 99 })).unwrap_err();
     assert_eq!(nowhere.reason.as_deref(), Some(reasons::VARIANT_NOT_FOUND));
+}
+
+/// Видео ветки ещё пишут, а открыли уже другой проект, где права на неё нет. Начатое по своему праву доделывают, нового там не начать.
+#[test]
+fn a_render_ends_with_the_right_it_began_with() {
+    let desk = Desk::acting(Arc::<Renders>::default());
+    let made = desk.owner().branch("bright");
+    let grants = [Right::ReadProject, Right::Export].map(|right| Grant {
+        scope: Scope {
+            variants: vec![made],
+            ..Scope::default()
+        },
+        ..allow(right)
+    });
+    let grants = desk.host.signed(grants.to_vec());
+    let guest = desk.join("guest", grants.clone());
+    let job = render(&guest, "own", json!({ "variant": made, "own": true })).unwrap();
+    let run = desk.host.start_next_job(&["render"]).unwrap();
+    assert_eq!(run.id(), job);
+    desk.host.open(opened(film())).unwrap();
+    assert!(!run.should_stop());
+    // Владелец поправил права, и каждое начатое сверяют с ними заново.
+    let rights = common::rights(grants);
+    desk.host.set_rights(&common::connector("guest"), rights);
+    assert!(!run.should_stop(), "право той ветки у него осталось");
+    let refused = render(&guest, "new", json!({ "variant": made, "own": true })).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some(reasons::OTHER_PROJECT));
+    let result = Some(Value::from("/films/bright.mp4"));
+    let done = Outcome::Done(result.clone());
+    let settled = desk.host.finish_job(run, done, &InputVersions::new());
+    assert!(matches!(settled, Settled::Accepted), "{settled:?}");
+    let mut jobs = guest.situation().jobs.into_iter();
+    let told = jobs.find(|own| own.id == job).unwrap();
+    assert_eq!(told.state, JobState::Done { result });
 }
 
 /// Ветку убрали: посчитанное для неё никому не нужно, а видео по своему снимку дописывают.

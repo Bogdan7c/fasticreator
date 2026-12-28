@@ -11,6 +11,7 @@ const WORK: &str = "media.probe";
 fn in_variant(right: Right, variant: u64) -> Grant {
     let mut grant = allow(right);
     grant.scope.variants = vec![VariantId(variant)];
+    grant.scope.project = Some(project());
     grant
 }
 

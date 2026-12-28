@@ -1,5 +1,5 @@
 //! Права. Решает ядро по проверенному подключению; здесь только слова, которыми о них говорят.
-use crate::{ClientId, QuestionId, VariantId};
+use crate::{ClientId, ProjectId, QuestionId, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -87,6 +87,10 @@ pub enum Decision {
 #[serde(default, deny_unknown_fields)]
 pub struct Scope {
     pub variants: Vec<VariantId>,
+    /// Проект, из которого эти варианты: под тем же номером в другом лежит чужая работа. Не назван — разрешение открывает из них
+    /// один главный, он есть в каждом проекте, а запрет и вопрос действуют везде.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
     /// Папки, внутри которых можно читать или писать. Пути сверяются после раскрытия ссылок.
     pub folders: Vec<String>,
     /// Сколько байт можно отдать всего. Счёт общий на коннектор: ни новое подключение, ни правка выдачи его не

@@ -215,6 +215,7 @@ impl DoorDesk {
                 list.change(|known| known.rename(&connector, &name))?;
             }
             DoorAction::SetGrants { connector, grants } => {
+                let grants = self.host.signed(grants);
                 list.change(|known| known.edit(&connector, |one| one.grants = grants))?;
             }
             DoorAction::SetPages { connector, pages } => {

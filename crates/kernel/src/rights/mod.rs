@@ -2,6 +2,7 @@
 //!
 //! Выдачи читаются сверху вниз, решает первая подошедшая, как в настройках брандмауэра. Поэтому «в эту папку
 //! можно, об остальных спрашивай» — две строки, а не особый случай. Не подошла ни одна — нельзя.
+mod names;
 mod need;
 mod path;
 mod questions;
@@ -10,6 +11,7 @@ mod spending;
 pub use need::{Because, Need, Permit, Verdict};
 pub use path::{DiskFiles, Files, PathProblem, RealPath};
 
+pub(crate) use names::Names;
 pub(crate) use need::{Basis, forbidden};
 pub(crate) use questions::{Closed, Found, Questions};
 pub(crate) use spending::{Spending, Toll};
@@ -22,6 +24,8 @@ use std::path::Path;
 pub struct Rights {
     entries: Vec<Entry>,
     problems: Vec<FolderProblem>,
+    /// Проект, в котором они действуют сейчас. Пока права никому не выданы, его нет, и веток они не открывают.
+    here: Names,
 }
 
 /// Папка из выдачи, которую не удалось прочитать. Разрешение на неё не действует, а запрет и вопрос
@@ -80,14 +84,29 @@ impl Rights {
         Self {
             entries: Right::ALL.iter().map(entry).collect(),
             problems: Vec::new(),
+            here: Names::default(),
         }
     }
 
-    /// Выдачи, срок которых ещё не вышел.
+    /// Выдачи, срок которых ещё не вышел и которые говорят хоть о чём-то в открытом проекте.
     pub(crate) fn grants(&self, unix_seconds: u64) -> Vec<Grant> {
         let entries = self.entries.iter();
-        let current = entries.filter(|entry| !entry.is_expired(unix_seconds));
+        let current = entries.filter(|entry| {
+            !entry.is_expired(unix_seconds) && self.here.are_meant_somewhere_by(&entry.grant)
+        });
         current.map(|entry| entry.grant.clone()).collect()
+    }
+
+    /// С этого мига они действуют в проекте `here`.
+    pub(crate) fn act_in(&mut self, here: &Names) {
+        self.here = here.clone();
+    }
+
+    /// Права назвали, глядя на проект `here`: ветки в них — оттуда.
+    pub(crate) fn sign(&mut self, here: &Names) {
+        for entry in &mut self.entries {
+            here.sign(&mut entry.grant);
+        }
     }
 
     /// Папки, которые не прочитались: их показывают владельцу.
@@ -120,7 +139,7 @@ impl Rights {
     /// Действует ли ещё выданное разрешение. Байты посчитаны при выдаче и второй раз не считаются.
     pub(crate) fn honours(&self, permit: &Permit, unix_seconds: u64) -> Result<(), Refusal> {
         let need = permit.need.already_sent();
-        let verdict = self.judge(&need, unix_seconds, &Spending::default());
+        let verdict = self.judge_in(&permit.given_in, &need, unix_seconds, &Spending::default());
         match (verdict.decision, permit.basis) {
             (Decision::Allow, _) | (Decision::Ask, Basis::Answer) => {}
             _ => return Err(verdict.refusal(&need)),
@@ -130,13 +149,18 @@ impl Rights {
     }
 
     pub(crate) fn judge(&self, need: &Need, unix_seconds: u64, spent: &Spending) -> Verdict {
+        self.judge_in(&self.here, need, unix_seconds, spent)
+    }
+
+    /// `here` — проект, о ветках которого речь.
+    fn judge_in(&self, here: &Names, need: &Need, unix_seconds: u64, spent: &Spending) -> Verdict {
         let mut closest = Because::NotGranted;
         for (index, entry) in self.entries.iter().enumerate() {
             if entry.grant.right != need.right {
                 continue;
             }
             let decision = entry.grant.decision;
-            let applies = match entry.fit(need, unix_seconds, spent) {
+            let applies = match entry.fit(need, here, unix_seconds, spent) {
                 Fit::Yes => true,
                 Fit::Unsure if decision == Decision::Allow => {
                     closest = closest.max(Because::PlaceNotNamed);
@@ -173,6 +197,7 @@ impl Rights {
         self.entries
             .iter()
             .filter(|entry| entry.grant.right == right && !entry.is_expired(unix_seconds))
+            .filter(|entry| self.here.are_meant_somewhere_by(&entry.grant))
             .find(|entry| {
                 entry.grant.decision == Decision::Allow || entry.grant.scope.variants.is_empty()
             })
@@ -210,11 +235,11 @@ impl Entry {
             .is_some_and(|until| unix_seconds >= until)
     }
 
-    fn fit(&self, need: &Need, unix_seconds: u64, spent: &Spending) -> Fit {
+    fn fit(&self, need: &Need, here: &Names, unix_seconds: u64, spent: &Spending) -> Fit {
         if self.is_expired(unix_seconds) {
             return Fit::No(Because::Expired);
         }
-        let variant = self.fit_variant(need.variant);
+        let variant = self.fit_variant(need.variant, here);
         let folder = self.fit_folder(need.path.as_ref());
         match (variant, folder) {
             (Fit::No(why), _) | (_, Fit::No(why)) => Fit::No(why),
@@ -227,12 +252,14 @@ impl Entry {
         }
     }
 
-    fn fit_variant(&self, variant: Option<VariantId>) -> Fit {
-        let allowed = &self.grant.scope.variants;
+    fn fit_variant(&self, variant: Option<VariantId>, here: &Names) -> Fit {
+        let named = &self.grant.scope.variants;
         match variant {
-            _ if allowed.is_empty() => Fit::Yes,
-            None => Fit::Unsure,
-            Some(variant) if allowed.contains(&variant) => Fit::Yes,
+            _ if named.is_empty() => Fit::Yes,
+            None if here.are_meant_somewhere_by(&self.grant) => Fit::Unsure,
+            None => Fit::No(Because::OtherProject),
+            Some(variant) if here.are_meant_by(&self.grant, variant) => Fit::Yes,
+            Some(variant) if named.contains(&variant) => Fit::No(Because::OtherProject),
             Some(_) => Fit::No(Because::OtherVariant),
         }
     }

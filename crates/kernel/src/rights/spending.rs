@@ -73,6 +73,7 @@ impl Entry {
         let place = |entry: &Self| (entry.grant.right, entry.grant.decision);
         place(self) == place(other)
             && self.grant.scope.variants == other.grant.scope.variants
+            && self.grant.scope.project == other.grant.scope.project
             && self.folders == other.folders
     }
 

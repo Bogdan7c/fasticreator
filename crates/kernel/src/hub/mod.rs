@@ -22,7 +22,7 @@ use crate::{
     rights::Permit,
     time::Now,
 };
-use protocol::{ClientId, EventNumber, GestureId, Refusal, ResourceId, SessionId};
+use protocol::{ClientId, EventNumber, GestureId, ProjectId, Refusal, ResourceId, SessionId};
 use std::{any::Any, time::Duration};
 
 /// Клиенты, права, события, работы, аренды и память об ответах.
@@ -87,8 +87,8 @@ impl Cleanup {
 }
 
 impl Hub {
-    /// `session` — личность этого запуска: у другого запуска она обязана быть другой.
-    pub fn new(session: SessionId, limits: HubLimits) -> Self {
+    /// `session` — личность этого запуска: у другого запуска она обязана быть другой. `project` — с какого проекта он начинает.
+    pub fn new(session: SessionId, project: ProjectId, limits: HubLimits) -> Self {
         let for_executors = Bell::default();
         let for_tick = Bell::default();
         Self {
@@ -96,7 +96,7 @@ impl Hub {
             limits,
             now: Now::default(),
             clients: Clients::default(),
-            accounts: Accounts::new(),
+            accounts: Accounts::new(project),
             stream: Stream::new(),
             jobs: Jobs::new(for_executors.clone(), for_tick.clone()),
             leases: Leases::default(),

@@ -198,6 +198,9 @@ impl Inside {
             return is_own;
         };
         if let Some(Ok(project)) = identity.map(name_of) {
+            if project != self.world.project {
+                self.hub.rename_project(&project);
+            }
             self.world.project = project;
         }
         let Writing {

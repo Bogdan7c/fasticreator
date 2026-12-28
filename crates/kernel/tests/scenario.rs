@@ -152,7 +152,8 @@ fn revoking_a_right_cuts_everything_that_stood_on_it() {
     // Владелец оставил только чтение проекта в другом варианте.
     let mut left = allow(Right::ReadProject);
     left.scope.variants = vec![VariantId(2)];
-    let rights = common::rights(vec![left.clone()]);
+    let left = desk.host.signed(vec![left]);
+    let rights = common::rights(left.clone());
     desk.session
         .set_rights(desk.window, &common::connector("builder"), rights)
         .unwrap();
@@ -173,7 +174,7 @@ fn revoking_a_right_cuts_everything_that_stood_on_it() {
     assert!(!heard.iter().any(is_edit));
     let told = EventBody::RightsChanged {
         of: builder.id(),
-        grants: vec![left],
+        grants: left,
     };
     assert!(heard.contains(&told));
 
