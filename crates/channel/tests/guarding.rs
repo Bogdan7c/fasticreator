@@ -370,7 +370,10 @@ fn a_greeting_drawn_out_byte_by_byte_runs_out_of_time() {
         reason(&hear(&mut slow).unwrap()),
         "connection.greeting_late"
     );
-    slow.get_mut().shutdown(Shutdown::Both).unwrap();
+    // Дверь после отказа закрывает связь сама. Успела раньше — macOS отвечает, что закрывать уже нечего.
+    if let Err(error) = slow.get_mut().shutdown(Shutdown::Both) {
+        assert_eq!(error.kind(), ErrorKind::NotConnected, "{error}");
+    }
     dripping.join().unwrap();
     assert_eq!(bench.door.turned_away()[0].why, Why::Late);
 }
