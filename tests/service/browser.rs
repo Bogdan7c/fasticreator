@@ -23,6 +23,9 @@ const NAMES: [&str; 5] = [
 /// Согласие не проверять страницу: молча проверка не пропускается никогда.
 const WITHOUT_BROWSER: &str = "FASTICREATOR_WITHOUT_BROWSER";
 
+/// Дольше закрытия браузера не ждут: проверка уже сказала своё.
+const CLOSES_WITHIN: Duration = Duration::from_secs(10);
+
 pub struct Browser {
     program: Child,
     socket: WebSocket<TcpStream>,
@@ -131,7 +134,14 @@ impl Browser {
 }
 
 impl Drop for Browser {
+    /// Просит закрыться самому: убитый оставил бы помощников, а они ещё пишут в профиль, который сейчас уберут.
     fn drop(&mut self) {
+        let close = json!({ "id": 0, "method": "Browser.close" }).to_string();
+        let is_asked = self.socket.send(Message::text(close)).is_ok();
+        let until = Instant::now() + CLOSES_WITHIN;
+        while is_asked && Instant::now() < until && matches!(self.program.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let _ = self.program.kill();
         let _ = self.program.wait();
     }
