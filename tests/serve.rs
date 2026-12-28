@@ -12,10 +12,10 @@ use document::project_file::load_document;
 use serde_json::json;
 use service::*;
 use std::{
-    io::{Read as _, Write as _},
+    io::{PipeReader, Read as _, Write as _},
     path::Path,
     process::Stdio,
-    time::{Duration, Instant},
+    sync::Mutex,
 };
 
 /// Две программы правят один проект рядом: каждая слышит другую и отменяет только своё.
@@ -99,30 +99,37 @@ fn a_program_that_started_the_service_talks_through_its_streams() {
     machine.write_settings("autosave = false\n");
     let film = machine.film();
     let before = markers_in(&film);
+    // Служба кончилась — кончился и её stderr: так видно, что процесса больше нет.
     let launch = |level: &'static str| {
         let (home, film) = (machine.0.path().to_owned(), film.clone());
+        let (said, says) = std::io::pipe().unwrap();
+        let says = Mutex::new(Some(says));
         let launch = Launch::new(move || {
             let mut command = command_at(&home);
             command.arg("--serve").arg(&film);
             command.args(["--stdin", "--level", level]);
-            command.stderr(Stdio::null());
+            command.stderr(says.lock().unwrap().take().unwrap());
             command
         });
-        Client::connect(launch, Entrance::Vouched, settings()).unwrap()
+        let client = Client::connect(launch, Entrance::Vouched, settings()).unwrap();
+        (client, said)
     };
-    let client = launch("edit");
-    mark(&client, "1s").unwrap();
+    let ends_quietly = |(client, mut said): (Client, PipeReader)| {
+        client.close();
+        let mut words = String::new();
+        said.read_to_string(&mut words).unwrap();
+        assert_eq!(words, "");
+    };
+    let started = launch("edit");
+    mark(&started.0, "1s").unwrap();
     assert_eq!(markers_in(&film), before, "в файле правки ещё нет");
-    client.close();
-    let until = Instant::now() + PATIENCE;
-    while markers_in(&film) == before {
-        assert!(Instant::now() < until, "закрытый stdin не сохранил проект");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let watcher = launch("watch");
-    let refused = mark(&watcher, "2s").unwrap_err();
+    ends_quietly(started);
+    assert_eq!(markers_in(&film), before + 1);
+    let started = launch("watch");
+    let refused = mark(&started.0, "2s").unwrap_err();
     let missing = refused.refusal().unwrap().missing_right;
     assert_eq!(missing, Some(Right::EditDirectly));
+    ends_quietly(started);
 }
 
 /// Так зовут службу из сценария оболочки: прислали всё разом и закрыли stdin. Ответы приходят все, проект сохранён, процесса
