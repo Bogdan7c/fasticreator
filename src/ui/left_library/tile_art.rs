@@ -1,12 +1,13 @@
 //! Картинки плиток каталога. Плитку эффекта рисует он сам (`app/effect_tiles`), остальное —
 //! условные рисунки: кадры пользователя сюда не попадают.
 
-use super::{chart_art, creative::TileSource, world_art};
+use super::{chart_art, creative::TileSource, sound_art, world_art};
 use crate::config::AppConfig;
 use crate::library::{CreativeEntry, Shelves};
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::shape::ShapeKind;
 use crate::model::simulation::ParticlePreset;
+use crate::model::sound_nodes;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::theme::UNTINTED;
 use crate::theme::shape::{CARD_RADIUS, LARGE_ICON};
@@ -60,6 +61,7 @@ pub(super) fn paint(
             let room = rect.shrink(rect.height() * SHAPE_MARGIN);
             chart_art::paint(&painter, room, kind, config);
         }
+        CreativeEntry::Instrument(kind) => sound_art::instrument(&painter, rect, kind, config),
         CreativeEntry::Counter => text(&painter, rect, rect.center(), "12 500", 18.0, config),
         CreativeEntry::Drawing(compound) => {
             let mut drawings = shelves.drawings.iter();
@@ -106,6 +108,9 @@ pub(super) fn paint(
         CreativeEntry::Effect { id, target } => {
             match (target, BuiltInEffect::from_key(id.as_str())) {
                 (EffectTarget::Sound, Some(effect)) => paint_sound(&painter, rect, effect, config),
+                (EffectTarget::Sound, None) if sound_nodes::effect(id).is_some() => {
+                    sound_art::effect(&painter, rect, id, config);
+                }
                 _ => paint_own(&painter, rect, effect_key(shelves, id), source, config),
             }
         }

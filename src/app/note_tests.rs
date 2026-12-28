@@ -1,0 +1,353 @@
+//! Инструмент и ноты руками: плитка становится клипом, сетка под ним принимает ноты, а правка любой из них — один шаг отмены.
+use super::editing_tests::{PRIMARY, Window, seconds};
+use crate::{
+    library::{AudioShelf, LibraryTab},
+    model::{
+        ids::NoteId,
+        pattern::Note,
+        project::{Clip, TrackKind},
+    },
+    workspace::NoteGrid,
+};
+use egui::{Key, Modifiers, Pos2, Rect};
+use egui_kittest::kittest::Queryable as _;
+use sound::{Anchor, Beat};
+
+const NONE: Modifiers = Modifiers::NONE;
+
+/// Окно с одним видео, под которое щелчком по плитке поставили колокольчик.
+fn window_with(instrument: &str) -> Window {
+    let mut window = Window::new();
+    let library = &mut window.app().state.library;
+    library.select_tab(LibraryTab::Audio);
+    library.audio_shelf = AudioShelf::Instruments;
+    // Клип и сетка занимают всё время монтажа: так проще целиться.
+    window.app().state.timeline.notes.choices.height = Some(162.0);
+    window.settle();
+    window.click(instrument);
+    window
+}
+
+fn instrument_clip(window: &Window) -> Clip {
+    let clips = window.clips(TrackKind::Audio).into_iter();
+    let mut clips = clips.filter(|clip| clip.performance().is_some());
+    clips.next().expect("клип с инструментом").clone()
+}
+
+/// Ноты по порядку появления.
+fn notes(window: &Window) -> Vec<(NoteId, Note)> {
+    let clip = instrument_clip(window);
+    let (pattern, _) = clip.performance().unwrap().pattern().unwrap();
+    let document = window.harness.state().document();
+    let pattern = document.patterns().get(pattern).unwrap();
+    let notes = pattern.notes();
+    notes.map(|(_, id, note)| (id, note.clone())).collect()
+}
+
+/// Ноты числами: начало и конец в четвертях, высота.
+fn score(window: &Window) -> Vec<(f64, f64, f32)> {
+    let quarters = |anchor| match anchor {
+        Anchor::Beat(beat) => beat.places() as f64 / Beat::new(1, 0, 1).places() as f64,
+        Anchor::Time(at) => panic!("нота не на сетке: {at:?}"),
+    };
+    let notes = notes(window).into_iter();
+    notes
+        .map(|(_, note)| (quarters(note.from), quarters(note.to), note.pitch))
+        .collect()
+}
+
+fn grid(window: &Window) -> Rect {
+    window.harness.get_by_label("Draw notes here").rect()
+}
+
+/// Середина строки `row` снизу в этой четверти такта от начала клипа.
+fn place(window: &Window, quarter: f64, row: usize) -> Pos2 {
+    const ROWS: f32 = 9.0;
+    let grid = grid(window);
+    let clip = instrument_clip(window);
+    let at = clip.start().as_secs_f64() + quarter * 0.5;
+    let project = window.harness.state().document().content_duration();
+    let x = grid.left() + grid.width() * (at / project.as_secs_f64()) as f32;
+    let y = grid.bottom() - grid.height() * (row as f32 + 0.5) / ROWS;
+    Pos2::new(x, y)
+}
+
+fn drag(window: &mut Window, from: Pos2, to: Pos2) {
+    window.harness.hover_at(from);
+    window.settle();
+    window.harness.drag_at(from);
+    window.settle();
+    for step in 1..=4 {
+        let way = (to - from) * step as f32 / 4.0;
+        window.harness.hover_at(from + way);
+        window.settle();
+    }
+    window.harness.drop_at(to);
+    window.settle();
+}
+
+#[test]
+fn a_tile_becomes_a_clip_of_four_bars_and_opens_its_grid() {
+    let mut window = Window::new();
+    assert!(window.harness.query_by_label("Draw notes here").is_none());
+    let library = &mut window.app().state.library;
+    library.select_tab(LibraryTab::Audio);
+    window.settle();
+    window.click("Instruments");
+    window.click("Bell");
+    let clip = instrument_clip(&window);
+    assert_eq!((clip.start(), clip.end()), (seconds(0.0), seconds(8.0)));
+    assert_eq!(window.app().state.selection().clips(), [clip.id()]);
+    assert!(grid(&window).height() > 100.0);
+    // Другой клип — и сетки нет: монтажу она не мешает.
+    let video = window.video(0);
+    window.app().state.select_clip(video);
+    window.settle();
+    assert!(window.harness.query_by_label("Draw notes here").is_none());
+}
+
+/// Щелчок ставит восьмую на сетку, протяжка — ноту нужной длины; каждая — один шаг отмены.
+#[test]
+fn notes_are_clicked_in_and_drawn() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 1.2, 0);
+    window.click_at(at, PRIMARY, NONE);
+    assert_eq!(score(&window), [(1.0, 1.5, 60.0)]);
+    let (from, to) = (place(&window, 4.1, 2), place(&window, 6.3, 2));
+    drag(&mut window, from, to);
+    assert_eq!(score(&window)[1..], [(4.0, 6.5, 65.0)]);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(score(&window).len(), 1);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert!(score(&window).is_empty());
+}
+
+#[test]
+fn a_note_is_moved_by_the_scale_stretched_and_deleted() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 2.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    // Две строки вверх — это фа, а не ре: сетка идёт по ладу.
+    let (from, to) = (place(&window, 2.2, 0), place(&window, 5.2, 2));
+    drag(&mut window, from, to);
+    assert_eq!(score(&window), [(5.0, 5.5, 65.0)]);
+    let (from, to) = (place(&window, 5.48, 2), place(&window, 7.48, 2));
+    drag(&mut window, from, to);
+    assert_eq!(score(&window), [(5.0, 7.5, 65.0)]);
+    window.press(NONE, Key::Delete);
+    assert!(score(&window).is_empty());
+    assert_eq!(instrument_clip(&window).start(), seconds(0.0), "клип цел");
+    window.press(Modifiers::CTRL, Key::Z);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(score(&window), [(5.0, 5.5, 65.0)]);
+}
+
+/// Escape посреди жеста возвращает ноту на место.
+#[test]
+fn escape_puts_the_note_back() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 2.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    let (from, to) = (place(&window, 2.2, 0), place(&window, 6.2, 3));
+    window.harness.hover_at(from);
+    window.settle();
+    window.harness.drag_at(from);
+    window.settle();
+    window.harness.hover_at(to);
+    window.settle();
+    assert_ne!(score(&window), [(2.0, 2.5, 60.0)], "нота едет за рукой");
+    window.press(NONE, Key::Escape);
+    window.harness.drop_at(to);
+    window.settle();
+    assert_eq!(score(&window), [(2.0, 2.5, 60.0)]);
+}
+
+/// Свободная нота стоит во времени: темп её не двигает, а ту, что на сетке, двигает.
+#[test]
+fn a_free_note_does_not_follow_the_tempo() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 4.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    window.app().state.timeline.notes.choices.grid = NoteGrid::Free;
+    window.settle();
+    let at = place(&window, 8.0, 1);
+    window.click_at(at, PRIMARY, NONE);
+    let free = notes(&window)[1].1.clone();
+    assert!(matches!(free.from, Anchor::Time(_)), "{free:?}");
+    let starts = |window: &Window| {
+        let document = window.harness.state().document();
+        let played = document.played_notes(&instrument_clip(window)).into_iter();
+        let starts = played.map(|note| note.timeline.start().as_secs_f64());
+        starts.collect::<Vec<_>>()
+    };
+    let before = starts(&window);
+    let tempo = crate::model::music::Bpm::new(60.0).unwrap();
+    let edit = crate::model::project::MusicEdit::Tempo(tempo);
+    window
+        .app()
+        .apply_command(crate::editor::EditorCommand::EditMusic(edit));
+    window.settle();
+    let after = starts(&window);
+    assert_eq!((before[0], after[0]), (2.0, 4.0));
+    assert_eq!(before[1], after[1]);
+}
+
+/// Мимо клипа ноту не поставить: её никто не услышал бы.
+#[test]
+fn no_note_is_placed_past_the_clip() {
+    let mut window = window_with("Bell");
+    let clip = instrument_clip(&window);
+    window
+        .app()
+        .apply_command(crate::editor::EditorCommand::TrimClip {
+            clip: clip.id(),
+            edge: crate::model::project::ClipEdge::End,
+            at: seconds(4.0),
+        });
+    window.settle();
+    let at = place(&window, 12.0, 0);
+    window.click_at(at, PRIMARY, NONE);
+    assert!(score(&window).is_empty());
+    let at = place(&window, 6.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    assert_eq!(score(&window), [(6.0, 6.5, 60.0)]);
+}
+
+/// На закрытой дорожке ноты целы.
+#[test]
+fn a_locked_track_keeps_its_notes() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 1.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    let clip = instrument_clip(&window).id();
+    let tracks = window.app().document().tracks().iter();
+    let track = tracks
+        .filter(|track| track.clip(clip).is_some())
+        .map(|track| track.id())
+        .next()
+        .unwrap();
+    window
+        .app()
+        .apply_command(crate::editor::EditorCommand::SetTrackState {
+            track,
+            state: crate::model::project::TrackState::Lock(true),
+        });
+    window.settle();
+    for quarter in [1.1, 5.1] {
+        let at = place(&window, quarter, 0);
+        window.click_at(at, PRIMARY, NONE);
+    }
+    let (from, to) = (place(&window, 1.1, 0), place(&window, 4.1, 2));
+    drag(&mut window, from, to);
+    assert_eq!(score(&window), [(1.0, 1.5, 60.0)]);
+}
+
+/// Вид сетки помнят настройки, а свёрнутая занимает одну строку.
+#[test]
+fn the_grid_folds_and_is_remembered() {
+    let mut window = window_with("Bell");
+    window.click("Note grid");
+    assert!(window.harness.query_by_label("Draw notes here").is_none());
+    window.click("Note grid");
+    window.click("All 12 notes");
+    let settings = window.app().workspace.settings().notes;
+    assert!(settings.open && settings.every_note);
+    let at = place(&window, 0.1, 1);
+    window.click_at(at, PRIMARY, NONE);
+    assert_eq!(score(&window), [(0.0, 0.5, 61.0)]);
+}
+
+/// Сетка раскрылась и закрыла низ таймлайна, но дорожка самого инструмента осталась на виду.
+#[test]
+fn the_track_of_a_new_instrument_stays_in_sight() {
+    let mut window = Window::new();
+    for _ in 0..6 {
+        let video = window.video(0);
+        window.app().state.select_clip(video);
+        window.settle();
+        window.press(Modifiers::CTRL, Key::D);
+    }
+    let library = &mut window.app().state.library;
+    library.select_tab(LibraryTab::Audio);
+    library.audio_shelf = AudioShelf::Instruments;
+    window.settle();
+    window.click("Drum");
+    // Прокрутка видна со следующего кадра.
+    window.settle();
+    let grid = grid(&window);
+    let chips = window.harness.get_all_by_label_contains("Drum");
+    let is_shown = |rect: Rect| rect.top() > 440.0 && rect.bottom() <= grid.top();
+    let places: Vec<Rect> = chips.map(|chip| chip.rect()).collect();
+    let is_seen = places.iter().copied().any(is_shown);
+    assert!(is_seen, "{places:?} {grid:?}");
+}
+
+/// Инструмент меняют, не трогая нот; ручка с ключом едет, а без ключа одна на все клипы.
+#[test]
+fn the_inspector_changes_the_sound_and_keeps_the_notes() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 1.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    window.open_inspector_tab("Audio");
+    {
+        let role = egui::accesskit::Role::ComboBox;
+        let list = window.harness.get_all_by_role(role);
+        let mut own = list.filter(|list| list.value().as_deref() == Some("Bell"));
+        own.next().expect("список инструментов").click();
+    }
+    window.settle();
+    // Плитка с тем же именем лежит в библиотеке слева.
+    let rows = window.harness.get_all_by_label("Pad");
+    let row = rows.max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+    row.expect("строка списка").click();
+    window.settle();
+    let clip = instrument_clip(&window);
+    let found = clip.performance().unwrap().found().unwrap().clone();
+    assert_eq!(found.kind.name, "pad");
+    assert_eq!(score(&window), [(1.0, 1.5, 60.0)]);
+    window.click_control("In a loop");
+    let (_, repeats) = instrument_clip(&window)
+        .performance()
+        .unwrap()
+        .pattern()
+        .unwrap();
+    assert_eq!(repeats, crate::model::performance::Repeats::Round);
+}
+
+/// Без физики слушать нечего, и об этом сказано; с ней инструмент отвечает на удары, а ноты ждут.
+#[test]
+fn an_instrument_answers_hits_and_goes_back_to_its_notes() {
+    use crate::{
+        editor::{EditorCommand, PhysicsEdit},
+        model::physics::{Physics, PhysicsRole},
+    };
+    let mut window = window_with("Bell");
+    let at = place(&window, 1.1, 0);
+    window.click_at(at, PRIMARY, NONE);
+    window.open_inspector_tab("Audio");
+    window.click_control("Hits of…");
+    let plays_hits = |window: &Window| {
+        instrument_clip(window)
+            .performance()
+            .unwrap()
+            .hits()
+            .cloned()
+    };
+    assert_eq!(plays_hits(&window), None);
+    let video = window.video(0);
+    let physics = Physics::new(PhysicsRole::Solid);
+    window.app().apply_command(EditorCommand::EditPhysics {
+        clip: video,
+        edit: PhysicsEdit::Add(Box::new(physics)),
+    });
+    window.settle();
+    window.click_control("Hits of…");
+    assert_eq!(plays_hits(&window).unwrap().of, [video]);
+    assert!(
+        window.harness.query_by_label("Draw notes here").is_none(),
+        "рисовать нечего"
+    );
+    window.click_control("Notes");
+    assert_eq!(plays_hits(&window), None);
+    assert_eq!(score(&window), [(1.0, 1.5, 60.0)]);
+}

@@ -1,8 +1,11 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
+mod instrument_desk;
 mod instrument_sounds;
 #[cfg(test)]
 mod instrument_sounds_tests;
+#[cfg(test)]
+mod note_tests;
 mod playback_bridge;
 mod row_desk;
 mod sequences;
@@ -392,6 +395,7 @@ impl EditorApp {
         app.follow_path_settings();
         app.follow_motion_settings();
         app.restore_key_panel();
+        app.restore_notes();
         let favorites = app.workspace.settings().favorite_effects.iter();
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
@@ -861,6 +865,7 @@ impl EditorApp {
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
+        self.remember_notes();
         self.follow_curve_requests();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
@@ -1753,6 +1758,9 @@ impl EditorApp {
                         Some(_) => self.create_chart_of(table, kind, at),
                         None => self.create_chart(kind, at),
                     };
+                }
+                LibraryAction::PlaceInstrument(kind) => {
+                    self.place_instrument(kind, self.edit_point(), None);
                 }
                 LibraryAction::CreateCounter => {
                     self.create_counter(self.edit_point());

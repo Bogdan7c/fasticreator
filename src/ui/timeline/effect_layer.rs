@@ -51,6 +51,7 @@ pub const fn target_of(entry: CreativeEntry) -> Option<EffectTarget> {
         | CreativeEntry::World(_)
         | CreativeEntry::Chart(_)
         | CreativeEntry::Counter
+        | CreativeEntry::Instrument(_)
         | CreativeEntry::Drawing(_)
         | CreativeEntry::Template(_)
         | CreativeEntry::Transition(_) => None,

@@ -11,6 +11,7 @@ pub mod inspector;
 /// Меню ключевых кадров для инспектора и таймлайна.
 mod key_menu;
 pub(crate) mod name_field;
+mod note_names;
 // Нижний таймлайн: тулбар, линейка, дорожки.
 /// Цветовые приборы.
 pub mod scopes;

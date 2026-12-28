@@ -139,6 +139,7 @@ impl OpenCorrection<'_> {
             | KnobOwner::Copies { .. }
             | KnobOwner::Zone { .. }
             | KnobOwner::Particles { .. }
+            | KnobOwner::Instrument { .. }
             | KnobOwner::Force { .. }
             | KnobOwner::Physics { .. } => None,
         };

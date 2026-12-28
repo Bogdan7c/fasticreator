@@ -86,6 +86,19 @@ impl EditorApp {
         desk.curves_height = known.height.filter(|height| height.is_finite());
     }
 
+    /// Сетка нот открывается такой, какой её оставили.
+    pub(super) fn restore_notes(&mut self) {
+        self.state.timeline.notes.choices = self.workspace.settings().notes;
+    }
+
+    /// Запоминает вид сетки нот, если его сменили.
+    pub(super) fn remember_notes(&mut self) {
+        let shown = self.state.timeline.notes.choices;
+        if shown != self.workspace.settings().notes {
+            self.workspace.set_notes(shown);
+        }
+    }
+
     /// Запоминает вид панели ключей, если его сменили.
     pub(super) fn remember_key_panel(&mut self) {
         let desk = &self.state.timeline.keys;

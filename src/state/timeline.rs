@@ -7,6 +7,7 @@ use super::time_selection::TimeSelection;
 use crate::model::ids::ClipId;
 use crate::model::time::{Time, TimeSpan};
 use crate::state::key_desk::KeyDesk;
+use crate::state::note_desk::NoteDesk;
 // Импортируем состояние активного жеста и рамки выделения: они принадлежат таймлайну.
 use super::drag::{Marquee, TimelineDrag};
 use super::sound_drag::SoundHand;
@@ -76,6 +77,7 @@ pub struct TimelineState {
     marquee: Option<Marquee>,
     /// Панель ключей.
     pub keys: KeyDesk,
+    pub notes: NoteDesk,
     pub speed_line: SpeedLine,
     /// Клип, под которым стоят полоски отслеженных предметов.
     lanes_owner: Option<ClipId>,
@@ -114,6 +116,7 @@ impl Default for TimelineState {
             marquee: None,
             // Lanes раскрываются явно, чтобы не отнимать высоту у монтажа без запроса.
             keys: KeyDesk::default(),
+            notes: NoteDesk::default(),
             speed_line: SpeedLine::default(),
             lanes_owner: None,
             sound_hand: SoundHand::default(),

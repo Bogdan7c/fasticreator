@@ -12,7 +12,7 @@
 // Импортируем типы библиотеки: вкладки, запрос показа и адрес карточки.
 use crate::library::ShelvedDrawing;
 use crate::library::{
-    CardFilter, CardKey, CardSort, CardView, EffectShelf, LibraryQuery, LibraryTab,
+    AudioShelf, CardFilter, CardKey, CardSort, CardView, EffectShelf, LibraryQuery, LibraryTab,
 };
 use crate::model::project::Material;
 use crate::template_shelf::{ShelvedTemplate, Template};
@@ -47,6 +47,8 @@ pub struct LibraryState {
     pub query: LibraryQuery,
     /// Какие плитки вкладки эффектов показаны.
     pub effect_shelf: EffectShelf,
+    /// Что показывает вкладка звука.
+    pub audio_shelf: AudioShelf,
     /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
     pub hover_previews: bool,
     /// Файлы, о копиях которых владелец решил сам.
@@ -77,6 +79,7 @@ impl Default for LibraryState {
             // Запрос показа ничего не ищет и не фильтрует.
             query: LibraryQuery::default(),
             effect_shelf: EffectShelf::default(),
+            audio_shelf: AudioShelf::default(),
             hover_previews: true,
             proxy_wishes: HashMap::new(),
             drawings: Vec::new(),

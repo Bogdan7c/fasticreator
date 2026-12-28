@@ -147,6 +147,9 @@ fn broken_apart_notice(lost: &[LostOnUnfold]) -> String {
 
 // Пустая библиотека: в проект ещё ничего не ввезли.
 pub const LIBRARY_EMPTY: &str = "No media in this project yet. Use Import to add files.";
+/// На вкладке звука файлов нет, хотя в проекте они могут быть.
+pub const AUDIO_FILES_EMPTY: &str =
+    "No sound files yet. Import some, or let an instrument make the sound.";
 // Пустой результат поиска или фильтра: это не то же самое, что пустая библиотека.
 pub const LIBRARY_NO_RESULTS: &str = "Nothing matches the search or filter.";
 

@@ -46,5 +46,5 @@ pub use import::{ImportId, ImportQueue, ImportStatus};
 // Отдаём наружу запрос показа: панель хранит его в состоянии интерфейса.
 pub use query::{CardFilter, CardSort, CardView, LibraryQuery};
 // Отдаём наружу вкладки и подразделы панели.
-pub use tab::{EffectShelf, LibraryTab};
+pub use tab::{AudioShelf, EffectShelf, LibraryTab};
 pub use world_piece::{Tied, WorldPiece};

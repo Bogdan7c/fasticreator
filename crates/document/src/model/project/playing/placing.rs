@@ -111,13 +111,34 @@ impl Placing<'_> {
 
     /// Место в круге для момента монтажа: сюда встала бы нота, поставленная рукой. Доли такта.
     pub fn beat_at(&self, at: Time) -> (i64, Beat) {
-        let material = self.clip.source_time_at(at);
-        let passed = material.ticks() - Performance::ORIGIN.ticks();
-        let at = ProjectTime::from_ticks(self.origin.ticks().saturating_add(passed));
-        let round = self.round_at(at);
+        let round = self.round_at(self.scale_at(at));
+        (round, self.beat_in(round, at))
+    }
+
+    /// Место в круге `round`, каким бы кругом момент ни был: рука уводит ноту и за его край. Доли такта.
+    pub fn beat_in(&self, round: i64, at: Time) -> Beat {
         let (_, beat) = self.round_start(round);
-        let inside = self.map.beat_at(at).places() - beat.places();
-        (round, Beat::from_places(inside))
+        Beat::from_places(self.map.beat_at(self.scale_at(at)).places() - beat.places())
+    }
+
+    /// То же место на часах: сюда встала бы нота, которой сетка не нужна.
+    pub fn time_in(&self, round: i64, at: Time) -> ProjectTime {
+        let (start, _) = self.round_start(round);
+        ProjectTime::from_ticks(self.scale_at(at).ticks() - start.ticks())
+    }
+
+    /// Где круг `round` кончается. `None` — паттерн звучит один раз, и конца у него нет.
+    pub fn round_length(&self, round: i64) -> Option<Beat> {
+        let ends = self.repeats == Repeats::Round;
+        let (_, start) = self.round_start(round);
+        let (_, next) = self.round_start(round.saturating_add(1));
+        ends.then(|| Beat::from_places(next.places() - start.places()))
+    }
+
+    /// Момент монтажа на шкале с обычной скоростью.
+    fn scale_at(&self, at: Time) -> ProjectTime {
+        let passed = self.clip.source_time_at(at).ticks() - Performance::ORIGIN.ticks();
+        ProjectTime::from_ticks(self.origin.ticks().saturating_add(passed))
     }
 
     /// Круг, на который приходится момент шкалы с обычной скоростью. Без повтора круг один.

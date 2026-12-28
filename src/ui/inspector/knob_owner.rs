@@ -10,6 +10,7 @@ use crate::{
     editor::{
         EditorCommand,
         copies_edit::command_for_copies,
+        instrument_edit::command_for_instrument,
         particles_edit::command_for_particles,
         physics_edit::command_for_physics,
         pin_edit::command_for_pin,
@@ -20,6 +21,7 @@ use crate::{
         copies::{Copies, CopiesKnob},
         creative::{EffectInstance, EffectKind, EffectPlacement, Transition},
         ids::ClipId,
+        instrument::Instrument,
         keyframe::KeyframeParameter,
         motion::{Motion, MotionKind},
         physics::{Physics, PhysicsKnob},
@@ -131,6 +133,12 @@ pub(super) enum KnobOwner<'a> {
         clip: &'a Clip,
         knobs: &'a [Knob],
     },
+    /// Инструмент клипа.
+    Instrument {
+        selection: &'a InspectorSelection<'a>,
+        clip: &'a Clip,
+        instrument: &'a Instrument,
+    },
     /// Физика выделенных клипов: видны ручки первого, а правка достаётся всем, кто в ней участвует.
     Physics {
         selection: &'a InspectorSelection<'a>,
@@ -164,6 +172,7 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone { .. }
             | Self::Particles { .. }
             | Self::Force { .. }
+            | Self::Instrument { .. }
             | Self::Physics { .. } => None,
         }
     }
@@ -175,6 +184,7 @@ impl<'a> KnobOwner<'a> {
             Self::Copies { .. } => CopiesKnob::all(),
             Self::Particles { .. } => ParticleKnob::all(),
             Self::Physics { .. } => PhysicsKnob::all(),
+            Self::Instrument { instrument, .. } => instrument.knobs(),
             Self::Paint { knobs, .. }
             | Self::Outside { knobs, .. }
             | Self::Pins { knobs, .. }
@@ -196,6 +206,7 @@ impl<'a> KnobOwner<'a> {
             Self::Particles { .. } => Some("particles"),
             Self::Force { .. } => Some("particles-force"),
             Self::Physics { .. } => Some("physics"),
+            Self::Instrument { instrument, .. } => instrument.node().map(|node| node.id().as_str()),
             _ => {
                 let settings = self.effect()?.settings()?;
                 Some(settings.effect().id().as_str())
@@ -215,6 +226,7 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone { selection, .. }
             | Self::Particles { selection, .. }
             | Self::Force { selection, .. }
+            | Self::Instrument { selection, .. }
             | Self::Physics { selection, .. } => Some(selection),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
@@ -235,6 +247,7 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone { .. }
             | Self::Particles { .. }
             | Self::Force { .. }
+            | Self::Instrument { .. }
             | Self::Physics { .. } => None,
         }
     }
@@ -260,6 +273,7 @@ impl<'a> KnobOwner<'a> {
             | Self::Pins { knobs, .. }
             | Self::Zone { knobs, .. }
             | Self::Force { knobs, .. } => knobs.iter().collect(),
+            Self::Instrument { instrument, .. } => instrument.knobs().iter().collect(),
             Self::Particles {
                 selection,
                 clip,
@@ -340,6 +354,7 @@ impl<'a> KnobOwner<'a> {
             Self::Pins { .. } => Some(KeyframeParameter::Pin(key)),
             Self::Copies { .. } | Self::Zone { .. } => Some(KeyframeParameter::Copies(key)),
             Self::Physics { .. } => Some(KeyframeParameter::Physics(key)),
+            Self::Instrument { .. } => Some(KeyframeParameter::Instrument(key)),
             Self::Particles { .. } | Self::Force { .. } => Some(KeyframeParameter::Simulation(key)),
             Self::Cut(_) | Self::Edge { .. } | Self::Offered { .. } => None,
         }
@@ -385,6 +400,9 @@ impl<'a> KnobOwner<'a> {
             Self::Physics {
                 selection, clip, ..
             } => clip.parameter_at(KeyframeParameter::Physics(key), selection.playhead()),
+            Self::Instrument {
+                selection, clip, ..
+            } => clip.parameter_at(KeyframeParameter::Instrument(key), selection.playhead()),
         }
     }
 
@@ -542,6 +560,9 @@ impl<'a> KnobOwner<'a> {
             | Self::Force {
                 selection, clip, ..
             } => command_for_particles(clip, key, &value, selection.moment()),
+            Self::Instrument {
+                selection, clip, ..
+            } => command_for_instrument(clip, key, &value, selection.moment()),
             Self::Physics { selection, .. } => {
                 let moment = selection.moment();
                 let clips = selection.clips();
@@ -579,6 +600,7 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone { .. }
             | Self::Particles { .. }
             | Self::Force { .. }
+            | Self::Instrument { .. }
             | Self::Physics { .. } => None,
         }
     }
@@ -603,6 +625,7 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone { .. }
             | Self::Particles { .. }
             | Self::Force { .. }
+            | Self::Instrument { .. }
             | Self::Physics { .. } => None,
         }
     }
@@ -626,6 +649,7 @@ impl<'a> KnobOwner<'a> {
             | Self::Zone { .. }
             | Self::Particles { .. }
             | Self::Force { .. }
+            | Self::Instrument { .. }
             | Self::Physics { .. } => None,
         }
     }

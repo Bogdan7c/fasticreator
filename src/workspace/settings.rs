@@ -10,10 +10,11 @@
 // Импортируем разбор и запись TOML: файл настроек читает и правит человек.
 use super::{
     black_box::BlackBoxSettings, charts::ChartSettings, history::HistorySettings,
-    noise::NoiseSettings, object_masks::ObjectMaskSettings, occupied::OccupiedSettings,
-    originals::OriginalsSettings, proxies::ProxySettings, render_cache::RenderCacheSettings,
-    smooth::SmoothSettings, sound_graphs::SoundGraphSettings, storage::StorageSettings,
-    tables::TableSettings, templates::TemplateSettings, tracking::TrackingSettings,
+    noise::NoiseSettings, notes::NoteSettings, object_masks::ObjectMaskSettings,
+    occupied::OccupiedSettings, originals::OriginalsSettings, proxies::ProxySettings,
+    render_cache::RenderCacheSettings, smooth::SmoothSettings, sound_graphs::SoundGraphSettings,
+    storage::StorageSettings, tables::TableSettings, templates::TemplateSettings,
+    tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -322,6 +323,9 @@ pub struct WorkspaceSettings {
     /// Плавные кадры.
     #[serde(default)]
     pub smooth_motion: SmoothSettings,
+    /// Сетка нот и новые клипы с инструментом.
+    #[serde(default, skip_serializing_if = "NoteSettings::is_usual")]
+    pub notes: NoteSettings,
     /// Как считать инструменты и обработку звука. Своей страницы в окне нет.
     #[serde(default, skip_serializing_if = "SoundGraphSettings::is_usual")]
     pub sound_graphs: SoundGraphSettings,
@@ -494,6 +498,7 @@ impl WorkspaceSettings {
             noise: NoiseSettings::default(),
             detail: DetailSettings::default(),
             smooth_motion: SmoothSettings::default(),
+            notes: NoteSettings::default(),
             sound_graphs: SoundGraphSettings::default(),
             object_masks: ObjectMaskSettings::default(),
             storage: StorageSettings::default(),

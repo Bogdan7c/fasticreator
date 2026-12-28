@@ -64,6 +64,9 @@ mod voice_take;
 mod volume_line;
 // Раскрываемые keyframe-lanes и их pointer-ввод.
 mod keyframes;
+/// Ноты выбранного инструмента.
+mod notes;
+mod notes_on_clip;
 // Тесты геометрии панели: настоящий кадр таймлайна без окна.
 #[cfg(test)]
 mod tests;
@@ -206,6 +209,9 @@ pub fn show(
     if state.timeline.keys.drag().is_some() && !document_gesture.is_open() {
         state.timeline.keys.cancel_drag();
     }
+    if state.timeline.notes.hand.is_some() && !document_gesture.is_open() {
+        state.timeline.notes.hand = None;
+    }
     if state.timeline.speed_line.drag().is_some() && !document_gesture.is_open() {
         state.timeline.speed_line.release();
     }
@@ -240,11 +246,13 @@ pub fn show(
             toolbar: config.layout.timeline_toolbar_height,
             path: path_bar::height(trail) + ends_height,
             keyframes: keyframes::area_height(state, config),
+            notes: notes::area_height(state, config, document),
         },
     );
     // Щелчок по дорожкам или линейке — уже не про ключ: следующий Delete удалит клип, а не его.
     if ui.rect_contains_pointer(sections.body) && ui.input(|input| input.pointer.any_pressed()) {
         state.timeline.keys.clear_selection();
+        state.timeline.notes.clear_selection();
     }
     // Рабочий диапазон проекта нужен линейке, прокрутке, вписыванию и плейхеду.
     // Перетаскивание укорачивает проект, и вид, прижатый к его концу, уезжал бы под рукой.
@@ -293,7 +301,7 @@ pub fn show(
         .split_top_bottom_at_y(sections.path.bottom() - ends_height);
     actions.extend(path_bar::show(ui, path_area, trail, document, config));
     // Колесо мыши над телом: горизонтальная прокрутка и зум вокруг курсора.
-    handle_wheel(ui, state, frame, project, clips_width);
+    handle_wheel(ui, state, (frame, sections.notes), project, clips_width);
     // Автопрокрутка: у краёв вида таймлайн сам везёт окно за курсором.
     follow_pointer_edges(ui, state, frame, project, clips_width);
     // При воспроизведении playhead остаётся в viewport, не меняя ручной зум или document.
@@ -358,6 +366,15 @@ pub fn show(
         // Последняя точка закрывает фазу скраббинга.
         ruler::ScrubPhase::End(at) => TimelineAction::Transport(TransportAction::EndScrub(at)),
     }));
+    notes::show(
+        ui,
+        sections.notes,
+        (frame, view),
+        state,
+        config,
+        document,
+        &mut actions,
+    );
     // Полоса горизонтальной прокрутки: своё окно времени вместо встроенной прокрутки.
     scrollbar::show(
         ui,
@@ -540,7 +557,7 @@ fn autoscroll_speed(distance_to_edge: f32) -> f32 {
 fn handle_wheel(
     ui: &Ui,
     state: &mut UiState,
-    frame: TimelineFrame,
+    (frame, notes): (TimelineFrame, Rect),
     project: TimeSpan,
     clips_width: f32,
 ) {
@@ -550,7 +567,8 @@ fn handle_wheel(
     };
     // Область тела: линейка и дорожки вместе.
     let body = frame.ruler().union(frame.tracks());
-    if !body.contains(pointer) {
+    // Сетка нот стоит в том же времени, и колесо над ней ведёт его так же.
+    if !body.contains(pointer) && !notes.contains(pointer) {
         return;
     }
     // Управление масштабом идёт модификатором: без него колесо прокручивает дорожки по вертикали.

@@ -1,0 +1,101 @@
+//! Стол нот: что выбрано в сетке под таймлайном, что держит рука и докуда сетка прокручена.
+use crate::{
+    model::{
+        ids::{ClipId, NoteId},
+        pattern::Note,
+        time::Time,
+    },
+    workspace::NoteSettings,
+};
+
+/// Что рука делает с нотами.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoteHand {
+    /// Ставит новую: начало уже есть, а длину ведёт рука.
+    Drawing { note: Note, round: i64 },
+    /// Двигает выбранные. Запомнены они такими, какими были при нажатии.
+    Moving {
+        round: i64,
+        grabbed: NoteId,
+        held: Vec<(NoteId, Note)>,
+        pressed_at: Time,
+        pressed_pitch: i32,
+    },
+    /// Тянет за правый край выбранных.
+    Stretching {
+        round: i64,
+        grabbed: NoteId,
+        held: Vec<(NoteId, Note)>,
+        pressed_at: Time,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NoteDesk {
+    pub choices: NoteSettings,
+    /// Нижняя видимая нота. `None` — ту, с которой удобно начать, выберет сама сетка.
+    pub lowest: Option<f32>,
+    /// Сколько строк колесо уже накрутило, но ещё не хватает на целую.
+    pub rolled: f32,
+    /// Клип, чьи ноты показаны. У другого — своё место прокрутки и свой выбор.
+    clip: Option<ClipId>,
+    selected: Vec<NoteId>,
+    pub hand: Option<NoteHand>,
+    /// Клип, дорожку которого пора показать: сетка только что раскрылась и могла её закрыть.
+    unseen: Option<ClipId>,
+}
+
+impl NoteDesk {
+    /// Показывает ноты этого клипа.
+    pub fn show(&mut self, clip: ClipId) {
+        if self.clip != Some(clip) {
+            *self = Self {
+                choices: self.choices,
+                clip: Some(clip),
+                unseen: Some(clip),
+                ..Self::default()
+            };
+        }
+    }
+
+    /// Просьба показать дорожку клипа. Отдаётся один раз: дальше человек прокручивает сам.
+    pub fn take_unseen(&mut self) -> Option<ClipId> {
+        self.unseen.take()
+    }
+
+    /// Инструмент больше не выбран: выбранный снова покажет себя заново.
+    pub fn close(&mut self) {
+        self.clip = None;
+        self.unseen = None;
+    }
+
+    pub fn selected(&self) -> &[NoteId] {
+        &self.selected
+    }
+
+    pub fn is_selected(&self, note: NoteId) -> bool {
+        self.selected.contains(&note)
+    }
+
+    pub fn select(&mut self, notes: Vec<NoteId>) {
+        self.selected = notes;
+    }
+
+    pub fn toggle_selected(&mut self, note: NoteId) {
+        match self.selected.iter().position(|one| *one == note) {
+            Some(index) => {
+                self.selected.remove(index);
+            }
+            None => self.selected.push(note),
+        }
+    }
+
+    /// Забывает ноты, которых больше нет: их убрали отменой или другой рукой.
+    pub fn keep_known(&mut self, is_known: impl Fn(NoteId) -> bool) {
+        self.selected.retain(|note| is_known(*note));
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+    }
+}

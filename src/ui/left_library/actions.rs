@@ -169,6 +169,8 @@ pub enum LibraryAction {
     },
     /// Титр с бегущим числом.
     CreateCounter,
+    /// Поставить инструмент у плейхеда.
+    PlaceInstrument(Id),
     CreateStyledTitle(StylePlace),
     // Создать ручной subtitle: он не смешивается с title catalog.
     CreateSubtitle,

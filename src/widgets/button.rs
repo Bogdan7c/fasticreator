@@ -142,6 +142,11 @@ pub fn list_button(ui: &mut Ui, label: &str, config: &AppConfig) -> Response {
     toggle_with(ui, label, Selection::Selected, Tail::Arrow, config)
 }
 
+/// То же, но спокойное: список стоит среди других ручек строки и внимания не требует.
+pub fn quiet_list_button(ui: &mut Ui, label: &str, config: &AppConfig) -> Response {
+    toggle_with(ui, label, Selection::Normal, Tail::Arrow, config)
+}
+
 fn toggle_with(
     ui: &mut Ui,
     label: &str,

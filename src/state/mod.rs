@@ -8,6 +8,7 @@ use crate::model::settings::FrameRate;
 // Подмодуль корневого UI-состояния приложения.
 pub mod key_desk;
 pub mod motion_sound;
+pub mod note_desk;
 pub mod recording;
 pub mod row_maker;
 pub mod ui_state;
