@@ -5,7 +5,7 @@ use crate::editor::EditorCommand;
 use crate::model::ids::TrackId;
 use crate::model::project::GapPolicy;
 use crate::model::time::TimeRange;
-use crate::state::player::TransportAction;
+use crate::state::player::{PlayOrder, TransportAction};
 use crate::ui::editor_request::RangeEdit;
 use crate::workspace::FrameChoice;
 
@@ -43,7 +43,7 @@ impl EditorApp {
                 self.apply_transport_action(match edit {
                     RangeEdit::GoToStart => TransportAction::Seek(range.start()),
                     RangeEdit::GoToEnd => TransportAction::Seek(range.end()),
-                    _ => TransportAction::PlayRange(range),
+                    _ => TransportAction::Play(PlayOrder::over(range)),
                 });
             }
         }

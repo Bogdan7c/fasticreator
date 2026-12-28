@@ -46,6 +46,58 @@ fn play_moves_the_playhead_and_pause_keeps_it() {
     assert_eq!(app.state.player.playhead(), seconds(1.0));
 }
 
+/// Пустить дважды — не то же, что нажать пробел дважды: играющее играет дальше, без новой подготовки, а стоящее стоит.
+#[test]
+fn to_play_and_to_pause_are_harmless_to_repeat() {
+    let (mut app, context) = demo_app();
+    let play = Action::Play(PlayOrder::FROM_HERE);
+    app.apply_transport_action(play);
+    run_frame(&context, &mut app, Vec::new(), 1.0);
+    app.apply_transport_action(play);
+    run_frame(&context, &mut app, Vec::new(), 2.0);
+    assert_eq!(app.state.player.playhead(), seconds(2.0));
+    let (plays, seeks) = {
+        let player = app.fake_playback().state();
+        (player.plays, player.seeks)
+    };
+    assert_eq!((plays, seeks), (1, 0), "показ пустили заново");
+    for _ in 0..2 {
+        app.apply_transport_action(Action::Pause);
+        run_frame(&context, &mut app, Vec::new(), 3.0);
+        assert!(!app.state.player.is_playing());
+        assert_eq!(app.state.player.playhead(), seconds(2.0));
+    }
+    // Пауза ничего не помнит: пустили снова — играет до конца монтажа, а не до прежнего места.
+    app.apply_transport_action(play);
+    run_frame(&context, &mut app, Vec::new(), 4.0);
+    assert!(app.state.player.is_playing());
+}
+
+/// Названное место, скорость и остановка действуют вместе, в обе стороны.
+#[test]
+fn playback_runs_from_a_place_to_a_place_at_a_speed() {
+    let (mut app, context) = demo_app();
+    let order = |from, until, rate| {
+        Action::Play(PlayOrder {
+            from: Some(seconds(from)),
+            until: Some(seconds(until)),
+            rate: PlayRate::new(rate),
+        })
+    };
+    app.apply_transport_action(order(1.0, 3.0, 2.0));
+    run_frame(&context, &mut app, Vec::new(), 0.5);
+    assert_eq!(app.state.player.playhead(), seconds(2.0));
+    run_frame(&context, &mut app, Vec::new(), 5.0);
+    assert_eq!(app.state.player.playhead(), seconds(3.0));
+    assert!(!app.state.player.is_playing());
+    app.apply_transport_action(order(3.0, 1.0, -1.0));
+    run_frame(&context, &mut app, Vec::new(), 6.0);
+    assert_eq!(app.state.player.playhead(), seconds(2.0));
+    run_frame(&context, &mut app, Vec::new(), 9.0);
+    assert_eq!(app.state.player.playhead(), seconds(1.0));
+    assert!(!app.state.player.is_playing());
+}
+
 #[test]
 fn repeated_shuttle_doubles_and_the_other_side_starts_over() {
     let (mut app, _) = demo_app();

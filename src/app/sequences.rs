@@ -232,9 +232,7 @@ impl EditorApp {
         let playhead = playhead
             .or(known.map(|place| place.playhead))
             .unwrap_or(Time::ZERO);
-        if self.state.player.is_playing() {
-            self.apply_transport_action(TransportAction::TogglePlayback);
-        }
+        self.apply_transport_action(TransportAction::Pause);
         self.apply_transport_action(TransportAction::Seek(playhead));
     }
 }

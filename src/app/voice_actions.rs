@@ -10,7 +10,7 @@ use crate::model::ids::TrackId;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{MediaPlace, Project};
 use crate::model::time::TimeRange;
-use crate::state::player::TransportAction;
+use crate::state::player::{PlayOrder, TransportAction};
 use crate::state::voice::VoiceView;
 use crate::ui::notices;
 use egui::{Context, Key, Modifiers};
@@ -41,9 +41,7 @@ impl EditorApp {
     }
 
     fn pause_playback(&mut self) {
-        if self.state.player.is_playing() {
-            self.route_playback_transport(TransportAction::TogglePlayback);
-        }
+        self.route_playback_transport(TransportAction::Pause);
     }
 
     fn finish_voice_recording(&mut self) {
@@ -114,7 +112,10 @@ impl EditorApp {
         }
         self.wind_up_voice_recording();
         // Пробел значит «стоп»: монтаж уже остановлен, и пускать его снова незачем.
-        action == TransportAction::TogglePlayback
+        matches!(
+            action,
+            TransportAction::TogglePlayback | TransportAction::Pause
+        )
     }
 
     /// Escape отменяет отсчёт, а идущую запись заканчивает: сказанное не пропадает.
@@ -183,7 +184,7 @@ impl EditorApp {
         if self.state.player.playhead() >= end {
             return Accompaniment::Nothing;
         }
-        self.route_playback_transport(TransportAction::TogglePlayback);
+        self.route_playback_transport(TransportAction::Play(PlayOrder::FROM_HERE));
         Accompaniment::Montage
     }
 

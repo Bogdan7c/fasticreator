@@ -63,18 +63,75 @@ pub enum PreviewFramePresence {
     Retained,
 }
 
+/// Скорость показа: 1 — обычная, отрицательная — назад. Нуля не бывает: стоять — это [`TransportAction::Pause`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayRate(f64);
+
+impl PlayRate {
+    pub const USUAL: Self = Self(1.0);
+    /// Медленнее звук монтажа уже не растянуть. Не настройка: это граница самого проигрывателя.
+    pub const SLOWEST: f64 = 0.1;
+    /// Быстрее глаз уже ничего не различает.
+    pub const FASTEST: f64 = 8.0;
+
+    /// `None` — такой скорости не бывает.
+    pub fn new(rate: f64) -> Option<Self> {
+        let is_real = (Self::SLOWEST..=Self::FASTEST).contains(&rate.abs());
+        is_real.then_some(Self(rate))
+    }
+
+    pub const fn value(self) -> f64 {
+        self.0
+    }
+
+    pub fn is_backward(self) -> bool {
+        self.0 < 0.0
+    }
+}
+
+/// Как пустить показ. Неназванное остаётся как есть, поэтому пустая просьба к тому, что уже играет, ничего не меняет.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PlayOrder {
+    /// `None` — с места, где стоит плейхед, а из самого конца монтажа — с начала.
+    pub from: Option<Time>,
+    /// Где остановиться. `None` — в конце монтажа.
+    pub until: Option<Time>,
+    /// `None` — с прежней, если показ идёт, а если стоял — с обычной.
+    pub rate: Option<PlayRate>,
+}
+
+impl PlayOrder {
+    /// С места, где стоит плейхед.
+    pub const FROM_HERE: Self = Self {
+        from: None,
+        until: None,
+        rate: None,
+    };
+
+    /// Проиграть отрезок один раз и встать на его конце.
+    pub const fn over(range: TimeRange) -> Self {
+        Self {
+            from: Some(range.start()),
+            until: Some(range.end()),
+            rate: Some(PlayRate::USUAL),
+        }
+    }
+}
+
 // Намерение транспорта, независимое от конкретной панели ввода.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 // Объявляем все операции над единственным состоянием транспорта.
 pub enum TransportAction {
-    // Переключить play/pause.
+    /// Пустить. Повтор безвреден.
+    Play(PlayOrder),
+    /// Остановить. Повтор безвреден.
+    Pause,
+    /// Клавиша и кнопка человека: стоит — [`Self::Play`], играет — [`Self::Pause`].
     TogglePlayback,
     // Перемотка: повторное нажатие в ту же сторону ускоряет её.
     Shuttle(ShuttleDirection),
     // Перейти к введённому таймкоду или к одиночному клику.
     Seek(Time),
-    /// Проиграть отрезок один раз и встать на его конце.
-    PlayRange(TimeRange),
     // Перейти к началу последовательности.
     GoToStart,
     // Перейти к концу последовательности.

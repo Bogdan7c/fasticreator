@@ -44,8 +44,8 @@ use crate::{
     state::{
         levels::PlaybackLevels,
         player::{
-            ClockSnapshot, ClockState, PlayerState, PreviewFramePresence, PreviewStatus,
-            ShuttleDirection, TransportAction,
+            ClockSnapshot, ClockState, PlayOrder, PlayRate, PlayerState, PreviewFramePresence,
+            PreviewStatus, ShuttleDirection, TransportAction,
         },
     },
     ui::notices,
@@ -68,9 +68,6 @@ use media_engine::{
 };
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
 use trace::{FrameTrace, PlanTrace, RevisionId};
-
-/// Быстрее восьмикратной скорости глаз уже ничего не различает.
-const MAX_SHUTTLE_RATE: f64 = 8.0;
 
 /// Документ, каким он виден в окне, и то, что о нём посчитано.
 #[derive(Clone, Copy)]
@@ -911,7 +908,12 @@ impl PlaybackBridge {
     }
 
     fn stop_at_range_end(&mut self, player: &mut PlayerState) {
-        let Some(stop) = self.stop_at.filter(|stop| self.position >= *stop) else {
+        let is_backward = self.rate < 0.0;
+        let is_reached = |stop: &MediaTime| match is_backward {
+            true => self.position <= *stop,
+            false => self.position >= *stop,
+        };
+        let Some(stop) = self.stop_at.filter(is_reached) else {
             return;
         };
         self.stop_at = None;
@@ -987,8 +989,34 @@ impl PlaybackBridge {
         }
     }
 
+    /// Чего человек хочет клавишей: что играет — остановить, что стоит — пустить. Пробный монтаж всегда звучит.
+    fn resolved(&self, action: TransportAction) -> TransportAction {
+        match action {
+            TransportAction::TogglePlayback if self.is_running() || self.trial.is_some() => {
+                TransportAction::Pause
+            }
+            TransportAction::TogglePlayback => TransportAction::Play(PlayOrder::FROM_HERE),
+            other => other,
+        }
+    }
+
+    /// Есть ли чем играть и что.
+    pub(super) fn is_ready(&self) -> bool {
+        self.device.is_some() && self.loaded.is_some()
+    }
+
+    /// Где показ сам остановится раньше конца монтажа.
+    pub(super) fn stops_at(&self) -> Option<Time> {
+        self.stop_at.map(to_project_time)
+    }
+
     fn transport(&mut self, action: TransportAction, player: &mut PlayerState) {
         player.apply_view_action(action);
+        let is_running = self.is_running();
+        // Уже играет, и ничего другого не просят: перезапуск был бы слышен заминкой.
+        if is_running && action == TransportAction::Play(PlayOrder::FROM_HERE) {
+            return;
+        }
         let (Some(device), Some(loaded)) = (&mut self.device, &self.loaded) else {
             return;
         };
@@ -999,35 +1027,25 @@ impl PlaybackBridge {
         match action {
             TransportAction::FitToView | TransportAction::SetPreviewZoom(_) => return,
             TransportAction::ToggleAudioMonitoring => device.set_muted(!player.monitor_audio),
-            TransportAction::PlayRange(range) => {
-                self.rate = 1.0;
-                device.seek(to_media_time(range.start()));
-                device.play(self.rate);
-                self.position = to_media_time(range.start());
-                self.stop_at = Some(to_media_time(range.end()));
-                return;
-            }
-            TransportAction::TogglePlayback => {
-                if matches!(
-                    self.phase,
-                    PlaybackPhase::Playing | PlaybackPhase::Buffering
-                ) {
-                    device.pause();
-                } else {
+            // Переключатель к этому месту уже стал одним из двух.
+            TransportAction::TogglePlayback => return,
+            TransportAction::Play(PlayOrder { from, until, rate }) => {
+                let usual = if is_running { self.rate } else { 1.0 };
+                self.rate = rate.map_or(usual, PlayRate::value);
+                let is_at_the_end = self.position >= to_media_time(loaded.plan.duration());
+                match from {
+                    Some(from) => device.seek(to_media_time(from)),
                     // В конце монтажа играть нечего: начинаем с начала, как все проигрыватели.
-                    if self.position >= to_media_time(loaded.plan.duration()) {
-                        device.seek(MediaTime::ZERO);
-                    }
-                    self.rate = 1.0;
-                    device.play(self.rate);
+                    None if is_at_the_end && self.rate > 0.0 => device.seek(MediaTime::ZERO),
+                    None => {}
                 }
+                device.play(self.rate);
+                self.stop_at = until.map(to_media_time);
             }
+            TransportAction::Pause if is_running => device.pause(),
+            TransportAction::Pause => return,
             TransportAction::Shuttle(direction) => {
-                let running = matches!(
-                    self.phase,
-                    PlaybackPhase::Playing | PlaybackPhase::Buffering
-                );
-                match shuttle_rate(running.then_some(self.rate), direction) {
+                match shuttle_rate(is_running.then_some(self.rate), direction) {
                     Some(rate) => {
                         self.rate = rate;
                         device.play(rate);
@@ -1084,7 +1102,9 @@ fn shuttle_rate(current: Option<f64>, direction: ShuttleDirection) -> Option<f64
         ShuttleDirection::Backward => -1.0,
     };
     Some(match current {
-        Some(rate) if rate * sign > 0.0 => (rate * 2.0).clamp(-MAX_SHUTTLE_RATE, MAX_SHUTTLE_RATE),
+        Some(rate) if rate * sign > 0.0 => {
+            (rate * 2.0).clamp(-PlayRate::FASTEST, PlayRate::FASTEST)
+        }
         _ => sign,
     })
 }
@@ -1116,10 +1136,13 @@ impl EditorApp {
     }
 
     pub(super) fn route_playback_transport(&mut self, action: TransportAction) {
+        // Доиграть монтаж мог и без единого кадра окна: прежде чем решать, смотрят, что с показом сейчас.
+        self.playback.observe(&mut self.state.player);
+        let action = self.playback.resolved(action);
         let was_on_trial = !changes_view_only(action) && self.playback.end_trial();
         self.sync_playback_plan();
-        // Пробел значит «стоп»: документ уже стоит на месте, где дослушали.
-        if was_on_trial && action == TransportAction::TogglePlayback {
+        // «Стоп» уже исполнен: документ стоит на месте, где дослушали.
+        if was_on_trial && action == TransportAction::Pause {
             return;
         }
         self.playback.transport(action, &mut self.state.player);
