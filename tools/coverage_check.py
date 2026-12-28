@@ -29,7 +29,7 @@ SUMMARY_END = "<!-- summary:end -->"
 
 # Области идут в порядке сводки; у каждой свой файл, и id строки начинается с имени области.
 AREAS = (
-    "project media timeline clip title graphic effect color motion physics particles tracking sound music "
+    "project variant media timeline clip title graphic effect color motion physics particles tracking sound music "
     "speech template table playback preview export settings jobs diagnostics window"
 ).split()
 

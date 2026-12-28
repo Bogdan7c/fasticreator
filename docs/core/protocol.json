@@ -4,6 +4,987 @@
     {
       "can_cancel": false,
       "history": "none",
+      "id": "variant.make",
+      "input": {
+        "$defs": {
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Завести ветку.",
+        "properties": {
+          "at": {
+            "anyOf": [{"$ref":"#/$defs/Revision"},{"type":"null"}],
+            "description": "От какой её версии. `None` — от нынешней."
+          },
+          "name": {"description":"Как её назвать: от одного до 128 знаков.","type":"string"},
+          "parent": {
+            "default": 1,
+            "description": "От какой ветки она растёт. Не названа — от главной.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["name"],
+        "title": "MakeVariant",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {
+        "$defs": {
+          "ConnectorId": {
+            "description": "Подключение, которое владелец завёл в настройках: ему выдают права.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Ветка проекта.",
+        "properties": {
+          "id": {"format":"uint64","minimum":0,"type":"integer"},
+          "is_chosen": {"description":"Её ли сейчас показывает тот, кто спрашивает.","type":"boolean"},
+          "is_unsaved": {
+            "description": "Есть ли в ней то, чего нет в файле. `None` — это ещё сверяют.",
+            "type": ["boolean","null"]
+          },
+          "is_yours": {
+            "description": "Завёл ли её тот, кто спрашивает: такую он правит по праву `edit_own_variant`.",
+            "type": "boolean"
+          },
+          "made_by": {
+            "anyOf": [{"$ref":"#/$defs/ConnectorId"},{"type":"null"}],
+            "description": "Коннектор, который её завёл. `None` — человек."
+          },
+          "name": {"description":"`None` — это главная, или на названия нет права.","type":["string","null"]},
+          "parent": {
+            "description": "Из какой ветки она выросла и куда её принимают. `None` — это главная.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
+          "revision": {"$ref":"#/$defs/Revision"}
+        },
+        "required": ["id","is_yours","revision","is_chosen"],
+        "title": "Variant",
+        "type": "object"
+      },
+      "refusals": ["variant.not_found","variant.bad_name","variant.too_many","revision.forgotten","revision.unknown"],
+      "rights": ["edit_own_variant","read_project"],
+      "summary": "Заводит ветку от названной версии другой ветки. Исходные файлы не копируются. Для правки своей ветки нужно право edit_own_variant."
+    },
+    {
+      "can_cancel": false,
+      "history": "none",
+      "id": "variant.rename",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"description":"От одного до 128 знаков.","type":"string"},
+          "variant": {"format":"uint64","minimum":0,"type":"integer"}
+        },
+        "required": ["variant","name"],
+        "title": "RenameVariant",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
+      "refusals": ["variant.not_found","variant.bad_name","variant.is_main"],
+      "rights": ["edit_own_variant"],
+      "summary": "Называет ветку иначе."
+    },
+    {
+      "can_cancel": false,
+      "history": "none",
+      "id": "variant.remove",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Действие над одной веткой: убрать её или показывать.",
+        "properties": {"variant":{"format":"uint64","minimum":0,"type":"integer"}},
+        "required": ["variant"],
+        "title": "OneVariant",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
+      "refusals": ["variant.not_found","variant.is_main","variant.has_children","variant.in_hand","variant.not_yours"],
+      "rights": ["edit_own_variant"],
+      "summary": "Убирает ветку вместе со всем, что в ней не приняли. Жесты, аренды и работы на ней кончаются. Чужую убирает только владелец."
+    },
+    {
+      "can_cancel": false,
+      "history": "none",
+      "id": "variant.choose",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Действие над одной веткой: убрать её или показывать.",
+        "properties": {"variant":{"format":"uint64","minimum":0,"type":"integer"}},
+        "required": ["variant"],
+        "title": "OneVariant",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
+      "refusals": ["variant.not_found"],
+      "rights": ["read_project"],
+      "summary": "Какую ветку показывать этому клиенту. Документ от этого не меняется."
+    },
+    {
+      "can_cancel": false,
+      "history": "one_step",
+      "id": "variant.accept",
+      "input": {
+        "$defs": {
+          "Choice": {
+            "description": "Что из чужой работы берут.",
+            "oneOf": [
+              {"enum":["everything"],"type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Только это и то, без чего оно не живёт.",
+                "properties": {"only":{"items":{"$ref":"#/$defs/Pick"},"type":"array"}},
+                "required": ["only"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Всё, кроме этого и того, что без него не живёт.",
+                "properties": {"except":{"items":{"$ref":"#/$defs/Pick"},"type":"array"}},
+                "required": ["except"],
+                "type": "object"
+              }
+            ]
+          },
+          "EditMode": {
+            "oneOf": [
+              {"enum":["apply"],"type":"string"},
+              {
+                "const": "dry_run",
+                "description": "Тот же путь до конца, но без последствий: ответ расскажет, что изменилось бы.",
+                "type": "string"
+              }
+            ]
+          },
+          "FormatId": {"description":"Формат кадра.","maxLength":128,"minLength":1,"type":"string"},
+          "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
+          "ObjectId": {
+            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+            "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+            "type": "string"
+          },
+          "Pick": {
+            "description": "Часть чужой работы: объект со всем, что в нём поменяли, или одно его свойство.",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {"object":{"$ref":"#/$defs/ObjectId"}},
+                "required": ["object"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {"part":{"$ref":"#/$defs/Unit"}},
+                "required": ["part"],
+                "type": "object"
+              }
+            ]
+          },
+          "Place": {
+            "additionalProperties": false,
+            "description": "Адрес правки или чтения. Открытое в чьём-то окне сюда не подставляется: адрес всегда явный.",
+            "properties": {
+              "format": {
+                "anyOf": [{"$ref":"#/$defs/FormatId"},{"type":"null"}],
+                "description": "`None` — основной формат кадра."
+              },
+              "look": {"anyOf":[{"$ref":"#/$defs/LookId"},{"type":"null"}],"description":"`None` — основной вид."},
+              "sequence": {"$ref":"#/$defs/Sequence","default":"root"},
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant"],
+            "type": "object"
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "Sequence": {
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "Unit": {
+            "additionalProperties": false,
+            "description": "Часть документа, о которой спорят и на которую смотрят. Меньше неё независимых частей не бывает: два края клипа — это\nодна часть, а два его ключа — две.",
+            "properties": {
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "part": {
+                "description": "Имя части. Чаще всего это путь внутри чтения объекта, как в `Touched::properties`: «fades», «look.opacity». Ключ\nручки назван вместе с моментом: «animation.opacity@1.5s». `None` — объект целиком.",
+                "type": ["string","null"]
+              },
+              "place": {
+                "$ref": "#/$defs/Place",
+                "description": "Один и тот же клип в двух видах графики и в двух форматах кадра — разные настройки."
+              }
+            },
+            "required": ["object","place"],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Принять работу из одной ветки в другую: из выросшей в её родителя или свежее из родителя в выросшую.",
+        "properties": {
+          "at": {
+            "anyOf": [{"$ref":"#/$defs/Revision"},{"type":"null"}],
+            "description": "Версия `from`, на которую смотрели, когда решали. `None` — нынешняя."
+          },
+          "choice": {"$ref":"#/$defs/Choice","default":"everything"},
+          "from": {"description":"Чью работу берут.","format":"uint64","minimum":0,"type":"integer"},
+          "into": {
+            "description": "Куда. `None` — туда, откуда `from` выросла.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
+          "label": {"description":"Как назвать запись истории.","type":["string","null"]},
+          "mode": {"$ref":"#/$defs/EditMode","default":"apply"},
+          "prevails": {
+            "description": "Споры, решённые в пользу этой работы: части, как их назвало сравнение. Без этого поверх сделанного в `into` ничего не\nляжет. Решает владелец, а о своей ветке — и тот, кто её завёл. Где спора нет, не меняет ничего.",
+            "items": {"$ref":"#/$defs/Pick"},
+            "type": "array"
+          }
+        },
+        "required": ["from"],
+        "title": "AcceptWork",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {
+        "$defs": {
+          "Change": {"enum":["created","changed","removed"],"type":"string"},
+          "Consequence": {
+            "description": "То, чего команда прямо не просила: убралась опустевшая дорожка, проект принял частоту первого видео.",
+            "properties": {
+              "kind": {"description":"Постоянное имя последствия: «track.removed_when_empty».","type":"string"},
+              "object": {"anyOf":[{"$ref":"#/$defs/ObjectId"},{"type":"null"}]}
+            },
+            "required": ["kind"],
+            "type": "object"
+          },
+          "EditMode": {
+            "oneOf": [
+              {"enum":["apply"],"type":"string"},
+              {
+                "const": "dry_run",
+                "description": "Тот же путь до конца, но без последствий: ответ расскажет, что изменилось бы.",
+                "type": "string"
+              }
+            ]
+          },
+          "FormatId": {"description":"Формат кадра.","maxLength":128,"minLength":1,"type":"string"},
+          "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
+          "Named": {
+            "properties": {"as":{"type":["string","null"]},"object":{"$ref":"#/$defs/ObjectId"}},
+            "required": ["object"],
+            "type": "object"
+          },
+          "ObjectId": {
+            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+            "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+            "type": "string"
+          },
+          "OperationId": {
+            "description": "Ключ повтора. Его придумывает клиент: тот же ключ с тем же содержимым второй раз ничего не меняет.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "Place": {
+            "additionalProperties": false,
+            "description": "Адрес правки или чтения. Открытое в чьём-то окне сюда не подставляется: адрес всегда явный.",
+            "properties": {
+              "format": {
+                "anyOf": [{"$ref":"#/$defs/FormatId"},{"type":"null"}],
+                "description": "`None` — основной формат кадра."
+              },
+              "look": {"anyOf":[{"$ref":"#/$defs/LookId"},{"type":"null"}],"description":"`None` — основной вид."},
+              "sequence": {"$ref":"#/$defs/Sequence","default":"root"},
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant","sequence"],
+            "type": "object"
+          },
+          "Pulled": {
+            "description": "Часть, которую взяли или оставили не по просьбе.",
+            "properties": {
+              "unit": {"$ref":"#/$defs/Unit"},
+              "with": {
+                "anyOf": [{"$ref":"#/$defs/Unit"},{"type":"null"}],
+                "description": "Вместе с чем. `None` — без неё сломался бы сам документ."
+              }
+            },
+            "required": ["unit"],
+            "type": "object"
+          },
+          "Receipt": {
+            "description": "Правка подтверждена. На экране её при этом может ещё не быть.",
+            "properties": {
+              "consequences": {"items":{"$ref":"#/$defs/Consequence"},"type":"array"},
+              "created": {
+                "description": "Созданное, по именам из `as` и без имён, по порядку команд.",
+                "items": {"$ref":"#/$defs/Named"},
+                "type": "array"
+              },
+              "gesture": {
+                "description": "Жест, который эта правка закончила.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
+              "mode": {"$ref":"#/$defs/EditMode"},
+              "operation": {"$ref":"#/$defs/OperationId"},
+              "repeated": {
+                "default": false,
+                "description": "Правка пришла из повтора: применена она была раньше.",
+                "type": "boolean"
+              },
+              "revision": {
+                "$ref": "#/$defs/Revision",
+                "description": "Версия после правки. У пробного прогона — версия, от которой он считался."
+              },
+              "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"}
+            },
+            "required": ["operation","revision","mode","repeated"],
+            "type": "object"
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "Sequence": {
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "Touched": {
+            "description": "Объект, который стал другим. Список считается сравнением документов, а не со слов команды.",
+            "properties": {
+              "change": {"$ref":"#/$defs/Change"},
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "place": {
+                "$ref": "#/$defs/Place",
+                "description": "Монтаж, вид и формат, к которым относится перемена: один клип в двух видах графики — это разные настройки.\nУ того, что ни в одном монтаже не стоит (файлы, таблицы, сам проект), — главный монтаж."
+              },
+              "properties": {
+                "description": "Изменённые свойства. Пусто у созданного и удалённого. Имя — путь внутри чтения этого объекта: «fades»,\n«look.opacity» (постоянное значение ручки), «animation.opacity» (её ключи или то, кто её ведёт).",
+                "items": {"type":"string"},
+                "type": "array"
+              }
+            },
+            "required": ["object","place","change"],
+            "type": "object"
+          },
+          "Unit": {
+            "additionalProperties": false,
+            "description": "Часть документа, о которой спорят и на которую смотрят. Меньше неё независимых частей не бывает: два края клипа — это\nодна часть, а два его ключа — две.",
+            "properties": {
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "part": {
+                "description": "Имя части. Чаще всего это путь внутри чтения объекта, как в `Touched::properties`: «fades», «look.opacity». Ключ\nручки назван вместе с моментом: «animation.opacity@1.5s». `None` — объект целиком.",
+                "type": ["string","null"]
+              },
+              "place": {
+                "$ref": "#/$defs/Place",
+                "description": "Один и тот же клип в двух видах графики и в двух форматах кадра — разные настройки."
+              }
+            },
+            "required": ["object","place"],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Работа принята: одной записью истории той ветки, куда её брали.",
+        "properties": {
+          "at": {"$ref":"#/$defs/Revision","description":"Версия `from`, из которой её взяли."},
+          "from": {"format":"uint64","minimum":0,"type":"integer"},
+          "into": {"format":"uint64","minimum":0,"type":"integer"},
+          "left": {
+            "description": "Брать это разрешали, но таким, как в работе, оно не стало: без оставленного не живёт или документ поправил его сам.",
+            "items": {"$ref":"#/$defs/Pulled"},
+            "type": "array"
+          },
+          "overruled": {
+            "description": "Что в `into` уступило: эти споры решили в пользу принятого. Отмена принятия всё вернёт.",
+            "items": {"$ref":"#/$defs/Unit"},
+            "type": "array"
+          },
+          "pulled": {
+            "description": "Взято сверх названного: без этого названное не живёт.",
+            "items": {"$ref":"#/$defs/Pulled"},
+            "type": "array"
+          },
+          "receipt": {"$ref":"#/$defs/Receipt"},
+          "taken": {"items":{"$ref":"#/$defs/Unit"},"type":"array"}
+        },
+        "required": ["from","into","at","receipt","taken"],
+        "title": "AcceptedWork",
+        "type": "object"
+      },
+      "refusals": [
+        "variant.not_found",
+        "variant.same",
+        "variant.not_related",
+        "variant.work_moved_on",
+        "variant.not_your_dispute",
+        "variant.nothing_to_accept",
+        "variant.pick_not_changed",
+        "variant.cannot_part",
+        "revision.forgotten",
+        "revision.unknown",
+        "document.moves_on"
+      ],
+      "rights": ["merge","read_project"],
+      "summary": "Принимает работу из ветки в ту, откуда она выросла, или свежее оттуда в неё: всю или выбранную часть. В истории это одна запись. Чужое поверх не затирается: о том, что поменяли обе, приходит спор."
+    },
+    {
+      "can_cancel": false,
+      "history": "one_step",
+      "id": "history.revert",
+      "input": {
+        "$defs": {
+          "EditMode": {
+            "oneOf": [
+              {"enum":["apply"],"type":"string"},
+              {
+                "const": "dry_run",
+                "description": "Тот же путь до конца, но без последствий: ответ расскажет, что изменилось бы.",
+                "type": "string"
+              }
+            ]
+          },
+          "Reach": {
+            "description": "Сколько чужой работы отменить.",
+            "oneOf": [
+              {"const":"this_edit","description":"Одну эту правку.","type":"string"},
+              {
+                "const": "from_here_on",
+                "description": "Её и всё, что тот же автор сделал в этой ветке после неё.",
+                "type": "string"
+              }
+            ]
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Отменить правку, кто бы её ни сделал. Чужую — только владелец.",
+        "properties": {
+          "edit": {"$ref":"#/$defs/Revision","description":"Которую: [`PastEdit::revision`]."},
+          "mode": {"$ref":"#/$defs/EditMode","default":"apply"},
+          "reach": {"$ref":"#/$defs/Reach","default":"this_edit"},
+          "variant": {"default":1,"format":"uint64","minimum":0,"type":"integer"}
+        },
+        "required": ["edit"],
+        "title": "RevertWork",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {
+        "$defs": {
+          "Change": {"enum":["created","changed","removed"],"type":"string"},
+          "ClientId": {
+            "description": "Номер подключения. Его выдаёт ядро: имя из сообщения клиента личностью не считается.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "Consequence": {
+            "description": "То, чего команда прямо не просила: убралась опустевшая дорожка, проект принял частоту первого видео.",
+            "properties": {
+              "kind": {"description":"Постоянное имя последствия: «track.removed_when_empty».","type":"string"},
+              "object": {"anyOf":[{"$ref":"#/$defs/ObjectId"},{"type":"null"}]}
+            },
+            "required": ["kind"],
+            "type": "object"
+          },
+          "EditMode": {
+            "oneOf": [
+              {"enum":["apply"],"type":"string"},
+              {
+                "const": "dry_run",
+                "description": "Тот же путь до конца, но без последствий: ответ расскажет, что изменилось бы.",
+                "type": "string"
+              }
+            ]
+          },
+          "FormatId": {"description":"Формат кадра.","maxLength":128,"minLength":1,"type":"string"},
+          "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
+          "Named": {
+            "properties": {"as":{"type":["string","null"]},"object":{"$ref":"#/$defs/ObjectId"}},
+            "required": ["object"],
+            "type": "object"
+          },
+          "ObjectId": {
+            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+            "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+            "type": "string"
+          },
+          "OperationId": {
+            "description": "Ключ повтора. Его придумывает клиент: тот же ключ с тем же содержимым второй раз ничего не меняет.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "Place": {
+            "additionalProperties": false,
+            "description": "Адрес правки или чтения. Открытое в чьём-то окне сюда не подставляется: адрес всегда явный.",
+            "properties": {
+              "format": {
+                "anyOf": [{"$ref":"#/$defs/FormatId"},{"type":"null"}],
+                "description": "`None` — основной формат кадра."
+              },
+              "look": {"anyOf":[{"$ref":"#/$defs/LookId"},{"type":"null"}],"description":"`None` — основной вид."},
+              "sequence": {"$ref":"#/$defs/Sequence","default":"root"},
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant","sequence"],
+            "type": "object"
+          },
+          "Receipt": {
+            "description": "Правка подтверждена. На экране её при этом может ещё не быть.",
+            "properties": {
+              "consequences": {"items":{"$ref":"#/$defs/Consequence"},"type":"array"},
+              "created": {
+                "description": "Созданное, по именам из `as` и без имён, по порядку команд.",
+                "items": {"$ref":"#/$defs/Named"},
+                "type": "array"
+              },
+              "gesture": {
+                "description": "Жест, который эта правка закончила.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
+              "mode": {"$ref":"#/$defs/EditMode"},
+              "operation": {"$ref":"#/$defs/OperationId"},
+              "repeated": {
+                "default": false,
+                "description": "Правка пришла из повтора: применена она была раньше.",
+                "type": "boolean"
+              },
+              "revision": {
+                "$ref": "#/$defs/Revision",
+                "description": "Версия после правки. У пробного прогона — версия, от которой он считался."
+              },
+              "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"}
+            },
+            "required": ["operation","revision","mode","repeated"],
+            "type": "object"
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "Sequence": {
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "Touched": {
+            "description": "Объект, который стал другим. Список считается сравнением документов, а не со слов команды.",
+            "properties": {
+              "change": {"$ref":"#/$defs/Change"},
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "place": {
+                "$ref": "#/$defs/Place",
+                "description": "Монтаж, вид и формат, к которым относится перемена: один клип в двух видах графики — это разные настройки.\nУ того, что ни в одном монтаже не стоит (файлы, таблицы, сам проект), — главный монтаж."
+              },
+              "properties": {
+                "description": "Изменённые свойства. Пусто у созданного и удалённого. Имя — путь внутри чтения этого объекта: «fades»,\n«look.opacity» (постоянное значение ручки), «animation.opacity» (её ключи или то, кто её ведёт).",
+                "items": {"type":"string"},
+                "type": "array"
+              }
+            },
+            "required": ["object","place","change"],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Чужая работа отменена: одной записью истории того, кто отменял.",
+        "properties": {
+          "client": {"anyOf":[{"$ref":"#/$defs/ClientId"},{"type":"null"}],"description":"Чьей она была."},
+          "receipt": {"$ref":"#/$defs/Receipt"},
+          "undone": {
+            "description": "Операции, которые отменили, от последней к первой.",
+            "items": {"$ref":"#/$defs/OperationId"},
+            "type": "array"
+          },
+          "variant": {"format":"uint64","minimum":0,"type":"integer"}
+        },
+        "required": ["variant","receipt","undone"],
+        "title": "RevertedWork",
+        "type": "object"
+      },
+      "refusals": ["variant.not_found","history.no_such_edit","history.not_yours","document.moves_on"],
+      "rights": ["edit_own_variant"],
+      "summary": "Отменяет правку, даже если после неё были другие: одну или вместе со всеми следующими того же автора. Чужую отменяет только владелец. Держится за неё что-то более позднее — приходит спор."
+    },
+    {
+      "can_cancel": false,
+      "history": "none",
+      "id": "variant.list",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Вход чтения, которому условия не нужны.",
+        "title": "NoInput",
+        "type": "object"
+      },
+      "kind": "query",
+      "output": {
+        "$defs": {
+          "ConnectorId": {
+            "description": "Подключение, которое владелец завёл в настройках: ему выдают права.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "Variant": {
+            "description": "Ветка проекта.",
+            "properties": {
+              "id": {"format":"uint64","minimum":0,"type":"integer"},
+              "is_chosen": {"description":"Её ли сейчас показывает тот, кто спрашивает.","type":"boolean"},
+              "is_unsaved": {
+                "description": "Есть ли в ней то, чего нет в файле. `None` — это ещё сверяют.",
+                "type": ["boolean","null"]
+              },
+              "is_yours": {
+                "description": "Завёл ли её тот, кто спрашивает: такую он правит по праву `edit_own_variant`.",
+                "type": "boolean"
+              },
+              "made_by": {
+                "anyOf": [{"$ref":"#/$defs/ConnectorId"},{"type":"null"}],
+                "description": "Коннектор, который её завёл. `None` — человек."
+              },
+              "name": {"description":"`None` — это главная, или на названия нет права.","type":["string","null"]},
+              "parent": {
+                "description": "Из какой ветки она выросла и куда её принимают. `None` — это главная.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
+              "revision": {"$ref":"#/$defs/Revision"}
+            },
+            "required": ["id","is_yours","revision","is_chosen"],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "items": {"$ref":"#/$defs/Variant"},
+        "title": "Array_of_Variant",
+        "type": "array"
+      },
+      "refusals": ["variant.not_found"],
+      "rights": ["read_project"],
+      "summary": "Ветки проекта, которые клиенту видно, главная первой."
+    },
+    {
+      "can_cancel": false,
+      "history": "none",
+      "id": "variant.compare",
+      "input": {
+        "$defs": {
+          "Side": {
+            "description": "Чья это перемена в сравнении двух веток.",
+            "oneOf": [
+              {"const":"dispute","description":"Обе поменяли это, и сойтись им нельзя.","type":"string"},
+              {
+                "const": "theirs",
+                "description": "Поменяли в сравниваемой ветке: это можно принять.",
+                "type": "string"
+              },
+              {"const":"ours","description":"Поменяли в той, с которой сравнивают.","type":"string"},
+              {"const":"same","description":"Поменяли в обеих одинаково.","type":"string"}
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "С чем сравнить ветку, названную в месте чтения.",
+        "properties": {
+          "only": {"description":"Только такие перемены. Пусто — все.","items":{"$ref":"#/$defs/Side"},"type":"array"},
+          "with": {
+            "description": "`None` — с той, из которой она выросла.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "title": "CompareVariants",
+        "type": "object"
+      },
+      "kind": "query",
+      "output": {
+        "$defs": {
+          "Difference": {
+            "description": "Одна часть, в которой ветки разошлись.",
+            "properties": {
+              "base": {
+                "description": "Что было, когда ветки расходились. `None` — части или объекта тогда не было; то же и ниже."
+              },
+              "because_of": {
+                "anyOf": [{"$ref":"#/$defs/Unit"},{"type":"null"}],
+                "description": "С чем спорит, если это не та же часть."
+              },
+              "ours": {"description":"Что сейчас в ветке, с которой сравнивают."},
+              "rule": {
+                "description": "Правило документа, которое нарушили бы обе вместе. Имена те же, что у причин отказа.",
+                "type": ["string","null"]
+              },
+              "side": {"$ref":"#/$defs/Side"},
+              "theirs": {"description":"Что в сравниваемой."},
+              "title": {
+                "description": "Имя объекта, каким его видит человек. `None` — своего имени у него нет, или на названия нет права.",
+                "type": ["string","null"]
+              },
+              "unit": {"$ref":"#/$defs/Unit"}
+            },
+            "required": ["side","unit"],
+            "type": "object"
+          },
+          "FormatId": {"description":"Формат кадра.","maxLength":128,"minLength":1,"type":"string"},
+          "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
+          "ObjectId": {
+            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+            "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+            "type": "string"
+          },
+          "Place": {
+            "additionalProperties": false,
+            "description": "Адрес правки или чтения. Открытое в чьём-то окне сюда не подставляется: адрес всегда явный.",
+            "properties": {
+              "format": {
+                "anyOf": [{"$ref":"#/$defs/FormatId"},{"type":"null"}],
+                "description": "`None` — основной формат кадра."
+              },
+              "look": {"anyOf":[{"$ref":"#/$defs/LookId"},{"type":"null"}],"description":"`None` — основной вид."},
+              "sequence": {"$ref":"#/$defs/Sequence","default":"root"},
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant","sequence"],
+            "type": "object"
+          },
+          "Sequence": {
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "Side": {
+            "description": "Чья это перемена в сравнении двух веток.",
+            "oneOf": [
+              {"const":"dispute","description":"Обе поменяли это, и сойтись им нельзя.","type":"string"},
+              {
+                "const": "theirs",
+                "description": "Поменяли в сравниваемой ветке: это можно принять.",
+                "type": "string"
+              },
+              {"const":"ours","description":"Поменяли в той, с которой сравнивают.","type":"string"},
+              {"const":"same","description":"Поменяли в обеих одинаково.","type":"string"}
+            ]
+          },
+          "Unit": {
+            "additionalProperties": false,
+            "description": "Часть документа, о которой спорят и на которую смотрят. Меньше неё независимых частей не бывает: два края клипа — это\nодна часть, а два его ключа — две.",
+            "properties": {
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "part": {
+                "description": "Имя части. Чаще всего это путь внутри чтения объекта, как в `Touched::properties`: «fades», «look.opacity». Ключ\nручки назван вместе с моментом: «animation.opacity@1.5s». `None` — объект целиком.",
+                "type": ["string","null"]
+              },
+              "place": {
+                "$ref": "#/$defs/Place",
+                "description": "Один и тот же клип в двух видах графики и в двух форматах кадра — разные настройки."
+              }
+            },
+            "required": ["object","place"],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "items": {"$ref":"#/$defs/Difference"},
+        "title": "Array_of_Difference",
+        "type": "array"
+      },
+      "refusals": ["variant.not_found","variant.same"],
+      "rights": ["read_project"],
+      "summary": "Чем ветка из места чтения отличается от той, откуда выросла: по объектам и свойствам, со значениями с обеих сторон и до расхождения. Споры первыми."
+    },
+    {
+      "can_cancel": false,
+      "history": "none",
+      "id": "history.list",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Вход чтения, которому условия не нужны.",
+        "title": "NoInput",
+        "type": "object"
+      },
+      "kind": "query",
+      "output": {
+        "$defs": {
+          "ClientId": {
+            "description": "Номер подключения. Его выдаёт ядро: имя из сообщения клиента личностью не считается.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "OperationId": {
+            "description": "Ключ повтора. Его придумывает клиент: тот же ключ с тем же содержимым второй раз ничего не меняет.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "PastEdit": {
+            "description": "Правка, которую помнит история ветки.",
+            "properties": {
+              "client": {
+                "anyOf": [{"$ref":"#/$defs/ClientId"},{"type":"null"}],
+                "description": "Кто её сделал. `None` — того клиента ядро уже не помнит."
+              },
+              "from_variant": {
+                "description": "Из какой ветки эту работу приняли. `None` — её сделали здесь.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
+              "is_standing": {
+                "description": "Стоит ли она в документе. Нет — автор её отменил и ещё может вернуть.",
+                "type": "boolean"
+              },
+              "is_yours": {"description":"Своя ли она тому, кто спрашивает.","type":"boolean"},
+              "label": {"description":"Как она названа. `None` — на названия нет права.","type":["string","null"]},
+              "operation": {"anyOf":[{"$ref":"#/$defs/OperationId"},{"type":"null"}]},
+              "revision": {
+                "$ref": "#/$defs/Revision",
+                "description": "Версия, которой она вышла в последний раз: сделали, отменили или повторили. По ней её и называют."
+              }
+            },
+            "required": ["revision","is_yours","is_standing"],
+            "type": "object"
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "items": {"$ref":"#/$defs/PastEdit"},
+        "title": "Array_of_PastEdit",
+        "type": "array"
+      },
+      "refusals": ["variant.not_found"],
+      "rights": ["read_project"],
+      "summary": "Правки ветки, которые помнит история, от новых к старым."
+    },
+    {
+      "can_cancel": false,
+      "history": "none",
       "id": "job.cancel",
       "input": {
         "additionalProperties": false,
@@ -216,6 +1197,12 @@
             {
               "properties": {
                 "event": {"const":"edited","type":"string"},
+                "from_variant": {
+                  "description": "Из какой ветки эту работу приняли. `None` — её сделали здесь.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": ["integer","null"]
+                },
                 "label": {"type":"string"},
                 "revision": {"$ref":"#/$defs/Revision"},
                 "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"},
@@ -240,8 +1227,29 @@
               "type": "object"
             },
             {
-              "properties": {"event":{"const":"variants_changed","type":"string"}},
-              "required": ["event"],
+              "description": "Отменили работу, не спрашивая её автора: он узнаёт об этом отсюда.",
+              "properties": {
+                "event": {"const":"reverted","type":"string"},
+                "of": {
+                  "anyOf": [{"$ref":"#/$defs/ClientId"},{"type":"null"}],
+                  "description": "Чья она была. `None` — того клиента ядро уже не помнит."
+                },
+                "revision": {"$ref":"#/$defs/Revision"},
+                "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"},
+                "undone": {"description":"От последней к первой.","items":{"$ref":"#/$defs/OperationId"},"type":"array"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","revision","undone","touched"],
+              "type": "object"
+            },
+            {
+              "description": "Список веток стал другим. Как ветку зовут, говорит чтение `variant.list`: право на названия сверяют там.",
+              "properties": {
+                "change": {"$ref":"#/$defs/VariantChange"},
+                "event": {"const":"variants_changed","type":"string"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","change"],
               "type": "object"
             },
             {
@@ -1130,6 +2138,17 @@
           "required": ["object","place"],
           "type": "object"
         },
+        "VariantChange": {
+          "description": "Что стало с веткой.",
+          "oneOf": [
+            {"enum":["made","renamed","removed"],"type":"string"},
+            {
+              "const": "accepted",
+              "description": "Из неё приняли работу, вернули принятую или дали ей свежее: сравнивать её надо заново.",
+              "type": "string"
+            }
+          ]
+        },
         "Version": {
           "description": "Версия языка сообщений. Старшее число меняется, когда прежний клиент перестал бы понимать ответы.",
           "properties": {
@@ -1834,6 +2853,8 @@
     "gesture.too_many": "Незаконченных жестов у клиента уже слишком много.",
     "group.nothing_visible": "Среди выбранного нет ничего, что видно в кадре.",
     "history.moved_on": "После названной версии клиент правил ещё: снять пришлось бы не то, о чём он просил.",
+    "history.no_such_edit": "Такой правки в этой ветке история не помнит, или её уже отменили.",
+    "history.not_yours": "Чужую работу отменяет только владелец.",
     "history.nothing_left": "Отменять или повторять нечего.",
     "hits.rejected": "Удары этого клипа не слышны: в физике он не участвует, или высота и длина ответа не те.",
     "instrument.not_found": "Инструмента с таким номером нет, или в паттерне их несколько, а чья нота, не сказано.",
@@ -1991,7 +3012,20 @@
     "value.unreadable": "Значение не похоже на то, что здесь ждут.",
     "value.wrong_length": "В списке не столько значений, сколько нужно.",
     "value.wrong_type": "Значение другого типа.",
-    "variant.not_found": "Такого варианта у проекта нет.",
+    "variant.bad_name": "Имя ветки — от одного до 128 печатных знаков.",
+    "variant.cannot_part": "Взятое отдельно от остального сломало бы документ.",
+    "variant.has_children": "Из этой ветки выросла другая: сначала убирают её.",
+    "variant.in_hand": "В этой ветке рука владельца ведёт вещь. Убирают её, когда он закончит.",
+    "variant.is_main": "Главную ветку не называют иначе и не убирают.",
+    "variant.not_found": "Такой ветки у проекта нет.",
+    "variant.not_related": "Работу принимают между веткой и той, из которой она выросла.",
+    "variant.not_your_dispute": "Спор с чужой работой решает владелец.",
+    "variant.not_yours": "Чужую ветку убирает только владелец: вернуть её было бы нечем.",
+    "variant.nothing_to_accept": "Принимать нечего: в названном ветки не расходятся.",
+    "variant.pick_not_changed": "Названного среди перемен этой ветки нет.",
+    "variant.same": "Ветку не сравнивают с ней самой.",
+    "variant.too_many": "Веток у проекта столько, сколько разрешил владелец.",
+    "variant.work_moved_on": "Часть этой работы уже приняли после названной версии. Сравнить надо заново.",
     "window.busy": "Окно редактора не взялось за просьбу вовремя. Ничего не сделано.",
     "zone.not_found": "Такой зоны у копий нет."
   }
