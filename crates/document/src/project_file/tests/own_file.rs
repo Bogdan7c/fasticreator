@@ -461,6 +461,43 @@ fn a_counter_does_not_adopt_a_foreign_variant() {
     assert_eq!(fs::read(&path).unwrap(), theirs);
 }
 
+/// Запись в только что заведённый файл сорвалась. Пустой он и остался — его убирают, а положили туда что-то или открыли его — уже нет.
+#[test]
+fn only_a_blank_nobody_took_is_removed() {
+    let folder = TempDir::new("own-file-blank");
+    let path = folder.file("film.fcreator");
+    fs::write(&path, "").unwrap();
+    let ours = OwnFile::at(&path);
+    let neighbour = OwnFile::at(&path);
+    let seen = Consent::Seen(FilePrint::of(&[]));
+    neighbour.save(&prepared(&film(1)), seen, &WRITER).unwrap();
+    assert_eq!(ours.remove_blank(), Removal::NotOurs, "в нём проект");
+    fs::write(&path, "").unwrap();
+    assert_eq!(ours.remove_blank(), Removal::NotOurs, "его держат");
+    drop(neighbour);
+    assert!(path.exists());
+    assert_eq!(ours.remove_blank(), Removal::Removed);
+    assert_eq!(ours.remove_blank(), Removal::NotOurs, "нечего убирать");
+    assert!(folder.entries().is_empty(), "{:?}", folder.entries());
+}
+
+/// Файл держат, и та же программа открыла его ещё раз: замок у них общий. Прочитанное вот-вот станет чьим-то проектом, и убирать его уже
+/// нельзя. Раздумали — можно.
+#[test]
+fn a_file_opened_again_here_is_not_removed() {
+    let folder = TempDir::new("own-file-again");
+    let path = folder.file("film.fcreator");
+    save_document(&film(1), &path, &WRITER).unwrap();
+    let (_, ours) = OwnFile::read(&path, None).unwrap();
+    let (_, again) = OwnFile::read(&path, Some(&ours)).unwrap();
+    assert_eq!(ours.remove(), Removal::NotOurs);
+    assert!(path.exists());
+    assert_eq!(again.trouble(), None);
+    assert!(again.is_as_we_left());
+    drop(again);
+    assert_eq!(ours.remove(), Removal::Removed);
+}
+
 /// Убирают только своё: то самое, что оставили, и пока его никто не открыл.
 #[test]
 fn only_our_own_untouched_file_is_removed() {

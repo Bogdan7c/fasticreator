@@ -192,24 +192,41 @@ impl OwnFile {
 
     /// Убирает файл, если в нём лежит ровно то, что мы оставили, и больше никто его не открыл. Сомневаются — оставляют.
     pub fn remove(&self) -> Removal {
-        let removal = self.remove_held();
+        let left = self.left().filter(|_| self.hold().is_ok());
+        let no_lock = match self.state().guard {
+            Guard::Impossible(why) => Some(why),
+            Guard::Held(_) | Guard::Elsewhere | Guard::Unreadable | Guard::None => None,
+        };
+        let removal = match (left, no_lock) {
+            (None, _) => Removal::NotOurs,
+            // Без замка не узнать, не открыт ли он у кого-нибудь.
+            (Some(_), Some(why)) => Removal::Refused(why),
+            (Some(left), None) => self.remove_holding(left),
+        };
         self.let_go();
         removal
     }
 
-    fn remove_held(&self) -> Removal {
-        let Some(left) = self.left().filter(|_| self.hold().is_ok()) else {
-            return Removal::NotOurs;
+    /// Убирает пустой файл, который завели под запись, а она сорвалась. Терять в нём нечего, поэтому хватает сверки и там, где замков не
+    /// бывает.
+    pub fn remove_blank(&self) -> Removal {
+        let removal = match self.hold() {
+            Ok(()) => self.remove_holding(FilePrint::of(&[])),
+            Err(_) => Removal::NotOurs,
         };
-        // Без замка не узнать, не открыт ли он у кого-нибудь.
-        if let Guard::Impossible(why) = self.state().guard {
-            return Removal::Refused(why);
+        self.let_go();
+        removal
+    }
+
+    fn remove_holding(&self, expected: FilePrint) -> Removal {
+        if self.state().guard.is_shared() {
+            return Removal::NotOurs;
         }
         let found = match Found::at(&self.real) {
             Ok(found) => found,
             Err(why) => return Removal::Refused(why.kind()),
         };
-        if !found.is_some_and(|found| found.print == left && found.is_still_at(&self.real)) {
+        if !found.is_some_and(|found| found.print == expected && found.is_still_at(&self.real)) {
             return Removal::NotOurs;
         }
         match std::fs::remove_file(&self.real) {
@@ -310,6 +327,11 @@ impl State {
 }
 
 impl Guard {
+    /// Открыт ли этот файл в этой же программе ещё раз: замок у них тогда общий.
+    fn is_shared(&self) -> bool {
+        matches!(self, Self::Held(lock) if Arc::strong_count(lock) > 1)
+    }
+
     fn of(real: &Path, now_open: Option<&OwnFile>) -> Self {
         // Свой же замок второй раз не взять: система не знает, что просит тот же самый.
         if let Some(own) = now_open.filter(|own| own.real == real)

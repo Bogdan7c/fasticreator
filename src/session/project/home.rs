@@ -222,13 +222,21 @@ impl ProjectHome {
     /// Кладёт работу в копию, где уже лежит прежняя работа того же проекта. `None` — писать туда больше нельзя: копия уже не его, или её
     /// прямо сейчас записывают своим файлом, и запись легла бы поверх.
     pub fn take_in(&self, copy: &KeptCopy, work: &Work) -> Option<Result<(), NotKept>> {
-        let is_free = {
-            let place = whole(&self.0.place);
-            let is_known = place.copies.iter().any(|known| known.is_same(copy));
-            let is_claimed = place.claimed.as_deref() == Some(copy.file().real());
-            place.turn == work.turn && is_known && !is_claimed
+        let _turn = self.try_turn(copy.file().real())?;
+        let is_copy = whole(&self.0.place).has_copy(copy, work.turn);
+        is_copy.then(|| copy.take_in(work))
+    }
+
+    /// Убирает копию проекта `turn`, если всё, что в ней есть, к мигу `saved` лежит в другом надёжном месте. `false` — помнить о ней ещё надо.
+    ///
+    /// Очередь у файла одна и у того, кто его пишет, и у того, кто убирает. Что он — всё ещё копия, а не дом проекта, смотрят, уже заняв её:
+    /// начали писать в него проект раньше — это видно, начнут позже — подождут, пока его уберут, и заведут заново.
+    fn clean_away(&self, copy: &KeptCopy, turn: u64, saved: Moment) -> bool {
+        let Some(_turn) = self.try_turn(copy.file().real()) else {
+            return false;
         };
-        is_free.then(|| copy.take_in(work))
+        let is_copy = whole(&self.0.place).has_copy(copy, turn);
+        is_copy && copy.is_not_needed(saved)
     }
 
     /// Работа проекта `turn` легла ещё и в эту копию.
@@ -278,7 +286,7 @@ impl ProjectHome {
             place.copies.clone()
         };
         let done = copies.into_iter().filter(is_spare);
-        self.forget_copies(done.filter(|copy| copy.is_not_needed(saved)), turn);
+        self.forget_copies(done.filter(|copy| self.clean_away(copy, turn, saved)), turn);
     }
 
     /// Копии своё отслужили. Диска к этому мигу уже не касаются.
@@ -362,6 +370,16 @@ impl ProjectHome {
     pub fn read(&self, path: PathBuf) -> Result<ProjectFile, LoadError> {
         let held = self.held_files();
         let now_open = held.iter().find(|file| file.is_at(&path));
+        // Копию прямо сейчас могут убирать: дожидаются, чем это кончится. А прочли раньше — убирать её уже не станут.
+        let is_copy = |file: &Arc<OwnFile>| {
+            let place = whole(&self.0.place);
+            place
+                .copies
+                .iter()
+                .any(|copy| Arc::ptr_eq(copy.file(), file))
+        };
+        let copy = now_open.filter(|file| is_copy(file));
+        let _turn = copy.map(|file| self.take_turn(file.real()));
         ProjectFile::read(path, now_open.map(|file| &**file))
     }
 
@@ -515,6 +533,7 @@ impl ProjectHome {
             return false;
         }
         let (mut former, mut kept) = (None, None);
+        let mut moved_in = Vec::new();
         if let What::Project { begin, view, .. } = &saving.what {
             place.claimed = None;
             // Место занято не нами: повтор туда же ничего не изменит, и в следующий раз о месте спросят снова.
@@ -526,6 +545,9 @@ impl ProjectHome {
                 .filter(|_| stored.is_err() && !is_taken)
                 .map(ChosenFile::once_tried);
             if stored.is_ok() {
+                // Записали прямо в копию: домом она становится под тем же замком, под которым перестаёт быть копией.
+                let is_home_now = |copy: &mut KeptCopy| copy.file().real() == saving.file.real();
+                moved_in = place.copies.extract_if(.., is_home_now).collect();
                 kept = Some((begin.at, place.copies.clone()));
                 place.choices_in_file = begin.at.choices;
                 former = place.own.replace(Own {
@@ -553,17 +575,12 @@ impl ProjectHome {
         if let Some(former) = former.filter(|former| !Arc::ptr_eq(&former.file, &saving.file)) {
             former.file.let_go();
         }
+        moved_in.iter().for_each(KeptCopy::is_a_project_now);
         let Some((saved, copies)) = kept else {
             return true;
         };
         // Работа всех веток легла в свой файл. Копия, в которой за это время появилось что-то новее, остаётся.
-        let is_done = |copy: &KeptCopy| {
-            let is_own_now = Arc::ptr_eq(copy.file(), &saving.file);
-            if is_own_now {
-                copy.is_a_project_now();
-            }
-            is_own_now || copy.is_not_needed(saved)
-        };
+        let is_done = |copy: &KeptCopy| self.clean_away(copy, saving.turn, saved);
         self.forget_copies(copies.into_iter().filter(is_done), saving.turn);
         true
     }
@@ -593,6 +610,20 @@ impl ProjectHome {
         }
     }
 
+    /// Занимает файл, если его сейчас никто не пишет и не убирает. Ждать здесь нельзя: тот, кто пишет, может ждать зависшего диска.
+    fn try_turn(&self, real: &Path) -> Option<Turn<'_>> {
+        let mut paths = whole(&self.0.written_now);
+        if paths.iter().any(|path| path == real) {
+            return None;
+        }
+        paths.push(real.to_owned());
+        drop(paths);
+        Some(Turn {
+            home: &self.0,
+            path: real.to_owned(),
+        })
+    }
+
     /// Есть ли работа, которой нет в файле.
     pub fn has_work(&self, host: &Host) -> bool {
         !has_nothing_to_lose(host.file_state())
@@ -619,6 +650,16 @@ impl Place {
         let chosen = || Some(self.chosen.as_ref()?.path().to_owned());
         let former = || Some(self.copies.first()?.former()?.to_owned());
         own.or_else(chosen).or_else(former)
+    }
+
+    /// Копия ли это проекта `turn`. Файл, где проект живёт или куда его прямо сейчас пишут, копией не считается никогда.
+    fn has_copy(&self, copy: &KeptCopy, turn: u64) -> bool {
+        let real = copy.file().real();
+        let own = self.own.as_ref().map(|own| own.file.real());
+        let mut homes = [own, self.claimed.as_deref()].into_iter().flatten();
+        self.turn == turn
+            && !homes.any(|home| home == real)
+            && self.copies.iter().any(|known| known.is_same(copy))
     }
 
     fn has_unkept_view(&self) -> bool {

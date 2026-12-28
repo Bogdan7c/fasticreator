@@ -213,9 +213,9 @@ impl KeptCopy {
         let print = match (saved, file.left()) {
             (Ok(_), Some(print)) => print,
             (saved, _) => {
-                // Пустого файла под именем проекта не оставляют. А непустой положили туда уже не мы.
-                if fs::metadata(&path).is_ok_and(|found| found.len() == 0) {
-                    let _ = fs::remove_file(&path);
+                // Пустого файла под именем проекта не оставляют. А непустой или занятый — уже не наш.
+                if let Removal::Refused(why) = file.remove_blank() {
+                    say(format_args!("{} stays empty: {why}", path.display()));
                 }
                 return Err(saved.err().unwrap_or(NotKept::NoPlace));
             }
@@ -314,7 +314,9 @@ impl KeptCopy {
     /// Проект, каким он был в миг `saved`, лёг в другое надёжное место. Копию убирают, если в ней нет ничего новее — ни работы, ни выбора
     /// ветки, — лежит то самое, что мы оставили, и никто её не открыл. `false` — помнить о ней ещё надо: там есть и то, чего больше нигде
     /// нет, или диск её не отдал, и убирать придётся снова.
-    pub fn is_not_needed(&self, saved: Moment) -> bool {
+    ///
+    /// Что файл — ещё копия, а не дом проекта, знает [`ProjectHome`]: зовут отсюда только его.
+    pub(super) fn is_not_needed(&self, saved: Moment) -> bool {
         // Занято — в копию пишут прямо сейчас, и пишут то, чего в файле ещё не было.
         let Ok(inside) = self.inside.try_lock() else {
             return false;
