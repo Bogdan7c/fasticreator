@@ -354,6 +354,15 @@ fn a_disk_that_hangs_at_the_end_does_not_take_the_work() {
     let kept = kept_in(&bench.folder);
     assert_eq!(markers_in(&kept[0]), before + 1);
     drop(frees);
+    // Диск ожил, и повисшая запись дошла до конца: работа теперь и в своём файле, а замка после неё нет.
+    let is_locked = || {
+        let names = bench.folder.entries();
+        names.iter().any(|name| name.ends_with(".lock"))
+    };
+    while markers_in(&bench.film) == before || is_locked() {
+        assert!(began.elapsed() < PATIENCE, "запись так и висит");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// Диск медленный, но живой. Сначала работа на всякий случай ложится в сторону; потом служба дожидается чужой записи, дописывает
