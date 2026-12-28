@@ -14,7 +14,7 @@ use super::{
     occupied::OccupiedSettings, originals::OriginalsSettings, proxies::ProxySettings,
     recent::RecentProjects, render_cache::RenderCacheSettings, smooth::SmoothSettings,
     sound_graphs::SoundGraphSettings, storage::StorageSettings, tables::TableSettings,
-    templates::TemplateSettings, tracking::TrackingSettings,
+    templates::TemplateSettings, tracking::TrackingSettings, variants::VariantSettings,
 };
 use crate::saving::Autosaving;
 use serde::{Deserialize, Serialize};
@@ -331,6 +331,9 @@ pub struct WorkspaceSettings {
     /// Сетка нот и новые клипы с инструментом.
     #[serde(default, skip_serializing_if = "NoteSettings::is_usual")]
     pub notes: NoteSettings,
+    /// Панель сравнения веток.
+    #[serde(default, skip_serializing_if = "VariantSettings::is_usual")]
+    pub variants: VariantSettings,
     /// Как считать инструменты и обработку звука. Своей страницы в окне нет.
     #[serde(default, skip_serializing_if = "SoundGraphSettings::is_usual")]
     pub sound_graphs: SoundGraphSettings,
@@ -520,6 +523,7 @@ impl WorkspaceSettings {
             detail: DetailSettings::default(),
             smooth_motion: SmoothSettings::default(),
             notes: NoteSettings::default(),
+            variants: VariantSettings::default(),
             sound_graphs: SoundGraphSettings::default(),
             object_masks: ObjectMaskSettings::default(),
             storage: StorageSettings::default(),

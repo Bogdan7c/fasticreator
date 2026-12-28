@@ -45,6 +45,8 @@ pub struct ConnectorView {
     pub problems: Vec<FolderProblem>,
     /// Кто сейчас подключён через него.
     pub clients: Vec<ClientView>,
+    /// Под какими номерами он приходил, пока дверь открыта: по ним узнают его правки в истории.
+    pub people: Vec<ClientId>,
     pub last_deed: Option<Deed>,
     /// Когда он подключался в последний раз: секунды от начала 1970 года.
     pub last_seen: Option<u64>,
@@ -82,6 +84,11 @@ impl DoorDesk {
                 access: Access::read(&connector.grants),
                 problems: rights.problems().to_vec(),
                 clients: clients.remove(id).unwrap_or_default(),
+                people: self
+                    .watch
+                    .as_ref()
+                    .map(|watch| watch.people(id))
+                    .unwrap_or_default(),
                 last_deed: self.watch.as_ref().and_then(|watch| watch.deed(id)),
                 last_seen: seen_now.or(connector.last_seen),
                 connector,

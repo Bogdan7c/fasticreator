@@ -14,7 +14,10 @@ use crate::{
     personal_home::usual_cache,
     saving::Autosaving,
     state::settings_window::SettingsPage,
-    ui::settings::{self, SettingsAction, SettingsView},
+    ui::{
+        connections::ConnectionsView,
+        settings::{self, SettingsAction, SettingsView},
+    },
 };
 use std::path::{Path, PathBuf};
 
@@ -45,6 +48,7 @@ impl EditorApp {
             let every = self.config.background.diagnostics_interval;
             ui.ctx().request_repaint_after(every);
         }
+        let past = door.as_ref().and_then(|door| self.connector_past(door));
         let settings = self.workspace.settings();
         let chosen = settings.storage.folder.clone();
         let next_cache_home = chosen.unwrap_or_else(usual_cache);
@@ -58,7 +62,10 @@ impl EditorApp {
             cache_home: cache_home(),
             next_cache_home: &next_cache_home,
             diagnostics: diagnostics.as_ref(),
-            door: door.as_ref(),
+            connections: door.as_ref().map(|door| ConnectionsView {
+                door,
+                past: past.as_ref(),
+            }),
         };
         let actions = settings::show(ui, &mut self.state.settings, &self.config, &view);
         for action in actions {

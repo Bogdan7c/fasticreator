@@ -32,6 +32,24 @@ pub fn core_refusal_text(refusal: &Refusal) -> &'static str {
             "The editor core has failed, so editing is off. Save the project under a new name and open it again."
         }
         Some(reasons::CRASHED) => "This edit has failed inside the editor. The project is intact.",
+        Some(reasons::VARIANT_NOT_FOUND) => "This variant is already gone.",
+        Some(reasons::VARIANT_NAME) => "A name is 1 to 128 characters long.",
+        Some(reasons::TOO_MANY_VARIANTS) => {
+            "The project has as many variants as the settings allow. Remove one you no longer need."
+        }
+        Some(reasons::VARIANT_HAS_CHILDREN) => {
+            "Another variant grew from this one. Remove that one first."
+        }
+        Some(reasons::VARIANT_IN_HAND) => {
+            "Something is being dragged in this variant. Finish that first."
+        }
+        Some(
+            reasons::VARIANT_WORK_MOVED_ON
+            | reasons::VARIANT_PICK_NOT_CHANGED
+            | reasons::REVISION_FORGOTTEN,
+        ) => "The variant has changed meanwhile. Look at the list again.",
+        Some(reasons::VARIANT_NOTHING_TO_ACCEPT) => "There is nothing left to take.",
+        Some(reasons::HISTORY_NO_SUCH_EDIT) => "This change is already undone or too old to undo.",
         _ => match refusal.code {
             RefusalCode::Conflict => SOMEONE_WAS_FASTER,
             RefusalCode::Busy | RefusalCode::NotReady => "The project is busy. Try again.",
@@ -51,6 +69,14 @@ mod tests {
             reasons::DOCUMENT_MOVES_ON,
             reasons::SESSION_DAMAGED,
             reasons::CRASHED,
+            reasons::VARIANT_NOT_FOUND,
+            reasons::VARIANT_NAME,
+            reasons::TOO_MANY_VARIANTS,
+            reasons::VARIANT_HAS_CHILDREN,
+            reasons::VARIANT_IN_HAND,
+            reasons::VARIANT_WORK_MOVED_ON,
+            reasons::VARIANT_NOTHING_TO_ACCEPT,
+            reasons::HISTORY_NO_SUCH_EDIT,
         ]
         .map(|reason| core_refusal_text(&Refusal::new(RefusalCode::Failed).because(reason)));
         let unknown = core_refusal_text(&Refusal::new(RefusalCode::Failed));

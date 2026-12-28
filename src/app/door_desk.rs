@@ -1,17 +1,23 @@
 //! Дверь для чужих программ в живом окне: включает каналы по настройкам и меняет проект, когда об этом просят снаружи.
 //!
 //! Странице настроек достаётся готовое: снимок [`EditorApp::door_view`] и просьбы [`EditorApp::apply_connections`].
-use super::{EditorApp, close::CloseState, file_dialogs::FilePurpose};
+use super::{EditorApp, close::CloseState, file_dialogs::FilePurpose, variant_reading::names_of};
 use crate::{
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
         project::{Errand, Next, Unsaved},
     },
-    state::connections::NewSecret,
-    ui::connections::{self, ConnectionsAction},
+    state::connections::{ConnectorPast, NewSecret, StandingEdit},
+    ui::{
+        connections::{self, ConnectionsAction},
+        notices,
+        variants::{MAIN, changes, name_of},
+    },
 };
 use kernel::reasons;
-use protocol::{ConnectorId, Refusal, RefusalCode};
+use protocol::{
+    ClientId, ConnectorId, EditMode, PastEdit, Reach, Refusal, RefusalCode, RevertWork, Revision,
+};
 use std::path::Path;
 
 impl EditorApp {
@@ -53,7 +59,116 @@ impl EditorApp {
             ConnectionsAction::ChooseFolder(connector) => {
                 self.ask_for_file(FilePurpose::DoorFolder(connector));
             }
+            ConnectionsAction::Revert {
+                connector,
+                edit,
+                reach,
+            } => self.revert_connector(&connector, edit, reach),
         }
+    }
+
+    /// Правки программы, чей список раскрыт, которые ещё стоят в показанной ветке.
+    pub(super) fn connector_past(&self, door: &DoorView) -> Option<ConnectorPast> {
+        let undoing = self.state.settings.connections.undoing.as_ref()?;
+        let edits = self.standing_edits(door, &undoing.connector).into_iter();
+        let variants = self.controller.variants();
+        let shown = variants.iter().find(|own| own.is_chosen);
+        let name_of_variant = |id| {
+            let from = variants.iter().find(|own| own.id == id);
+            from.map_or(MAIN, name_of)
+        };
+        let edits = edits.map(|edit| StandingEdit {
+            revision: edit.revision,
+            words: match (edit.from_variant, edit.label) {
+                (Some(from), _) => format!("Took work from “{}”", name_of_variant(from)),
+                (None, Some(label)) => connections::edit_words(&label),
+                (None, None) => "A change".to_owned(),
+            },
+        });
+        Some(ConnectorPast {
+            connector: undoing.connector.clone(),
+            variant: shown.map_or(MAIN, name_of).to_owned(),
+            edits: edits.collect(),
+        })
+    }
+
+    /// От новых к старым. Программа могла уходить и возвращаться: номер у неё каждый раз свой.
+    fn standing_edits(&self, door: &DoorView, connector: &ConnectorId) -> Vec<PastEdit> {
+        let known = door.connectors.iter();
+        let mut known = known.filter(|known| known.connector.id == *connector);
+        let people = known.next().map(|known| known.people.clone());
+        let people = people.unwrap_or_default();
+        let past = match self.controller.past() {
+            Ok(past) => past,
+            Err(refusal) => {
+                eprintln!("История ветки не прочиталась: {:?}", refusal.reason);
+                Vec::new()
+            }
+        };
+        let is_its = |edit: &PastEdit| edit.client.is_some_and(|by| people.contains(&by));
+        let past = past.into_iter();
+        past.filter(|edit| edit.is_standing && is_its(edit))
+            .collect()
+    }
+
+    /// Отменяет работу программы. Не вышло — причина остаётся в её карточке, пока не удастся следующая отмена.
+    fn revert_connector(&mut self, connector: &ConnectorId, edit: Revision, reach: Reach) {
+        let door = self.door_view();
+        let variant = self.controller.variant();
+        let edits = self.standing_edits(&door, connector);
+        let mut works = vec![(edit, reach)];
+        if reach == Reach::FromHereOn {
+            // Ядро снимает следующие правки того же подключения. Приходила программа не раз — у каждого своё начало.
+            let later = edits.iter().filter(|own| own.revision >= edit);
+            let mut starts: Vec<(Option<ClientId>, Revision)> = Vec::new();
+            for own in later {
+                match starts.iter_mut().find(|(by, _)| *by == own.client) {
+                    Some((_, start)) => *start = own.revision.min(*start),
+                    None => starts.push((own.client, own.revision)),
+                }
+            }
+            works = starts
+                .into_iter()
+                .map(|(_, start)| (start, reach))
+                .collect();
+        }
+        let mut undone = 0;
+        let mut problem = None;
+        for (edit, reach) in works {
+            let work = RevertWork {
+                variant,
+                edit,
+                reach,
+                mode: EditMode::Apply,
+            };
+            match self.controller.revert_work(work) {
+                Ok(done) => undone += done.undone.len().max(1),
+                Err(refusal) => {
+                    problem = Some(self.unreverted(&refusal));
+                    break;
+                }
+            }
+        }
+        if undone > 0 {
+            self.resync_selection();
+            self.resync_marker();
+            self.sync_playback_plan();
+            let mut known = door.connectors.iter();
+            let known = known.find(|known| known.connector.id == *connector);
+            let name = known.map_or("the program", |known| known.connector.name.as_str());
+            self.state
+                .notify(format!("Undid {} of “{name}”.", changes(undone)));
+        }
+        if let Some(undoing) = &mut self.state.settings.connections.undoing {
+            undoing.problem = problem;
+        }
+    }
+
+    fn unreverted(&self, refusal: &Refusal) -> String {
+        notices::unreverted_text(refusal, |units| {
+            let document = self.controller.stored_document();
+            names_of(units, [document, document])
+        })
     }
 
     /// Просьба владельца. Секрет в ответе показывают один раз, а отказ остаётся на странице, пока не удастся следующая.

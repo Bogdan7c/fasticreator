@@ -60,13 +60,18 @@ pub fn strong_width(painter: &Painter, text: &str, size: f32) -> f32 {
     galley.size().x.ceil()
 }
 
-fn strong_galley(painter: &Painter, text: &str, size: f32, color: Color32) -> Arc<Galley> {
-    let format = TextFormat {
+/// Плотная часть строки, в которой есть и обычный текст.
+pub fn strong_format(size: f32, color: Color32) -> TextFormat {
+    TextFormat {
         font_id: FontId::proportional(size),
         color,
         coords: VariationCoords::new([(WEIGHT_AXIS, STRONG_WEIGHT)]),
         ..TextFormat::default()
-    };
+    }
+}
+
+fn strong_galley(painter: &Painter, text: &str, size: f32, color: Color32) -> Arc<Galley> {
+    let format = strong_format(size, color);
     painter.layout_job(LayoutJob::single_section(text.to_owned(), format))
 }
 

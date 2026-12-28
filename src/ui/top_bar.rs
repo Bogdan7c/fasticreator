@@ -18,7 +18,11 @@ use std::path::Path;
 // Импортируем системное время: подсказка показывает, когда проект был записан.
 use std::time::SystemTime;
 
-use egui::{Align2, Id, PointerButton, Response, Sense, Ui};
+use egui::{
+    Align, Align2, Id, Layout, PointerButton, Pos2, Rangef, Rect, Response, Sense, Ui, UiBuilder,
+    Vec2,
+};
+use protocol::Variant;
 
 use crate::config::AppConfig;
 // Импортируем состояние сохранности: шапка показывает его словами из notices.
@@ -27,11 +31,14 @@ use crate::state::UiState;
 // Импортируем настройки рабочего пространства: меню Layout показывает их текущие значения.
 use crate::workspace::{WorkspaceAction, WorkspaceSettings};
 // Импортируем меню файла, меню компоновки и надписи: тексты живут в notices.
-use crate::ui::{file_menu, layout_menu, notices};
+use crate::ui::{
+    file_menu, layout_menu, notices,
+    variants::{VariantWish, menu as variant_menu},
+};
 // Импортируем кнопки шапки.
 use crate::theme::fonts;
 use crate::theme::shape::BUTTON_HEIGHT;
-use crate::widgets::button::{ButtonLook, labelled_button};
+use crate::widgets::button::{ButtonLook, labelled_button, list_width};
 use crate::widgets::chrome::{icon_button, logo};
 use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
@@ -46,6 +53,9 @@ const PINNED_INSET: f32 = 8.0;
 const ITEM_SPACING: f32 = 4.0;
 // Отступ между кнопками окна и меню компоновки.
 const GROUP_GAP: f32 = 6.0;
+/// Размер имени проекта и расстояние от него до кнопки с веткой.
+const NAME_SIZE: f32 = 13.0;
+const NAME_GAP: f32 = 10.0;
 // Начальная догадка ширины закреплённого блока: по ней рисуется самый первый кадр.
 // Догадка с запасом: слишком узкая на первом кадре сдвинула бы кнопки влево.
 const PINNED_WIDTH_GUESS: f32 = 420.0;
@@ -62,13 +72,17 @@ pub struct FileStatus<'a> {
     pub autosave: bool,
     /// Проекты для `Open recent`.
     pub recent: &'a [std::path::PathBuf],
+    /// Ветки проекта, главная первой: кнопка с ними видна, когда их больше одной.
+    pub variants: &'a [Variant],
 }
 
 // Что шапка просит у приложения.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TopBarAction {
     // Выбранный пункт меню File.
     File(file_menu::FileMenuChoice),
+    /// Просьба из списка веток.
+    Variant(VariantWish),
     // Открыть диалог export: шапка не знает ни параметров, ни provider capabilities.
     OpenExport,
     // Открыть модальную таблицу реально подключённых shortcut-ов.
@@ -98,21 +112,12 @@ pub fn show(
     let mut actions = Vec::new();
     // Полный прямоугольник шапки: от него отсчитываются зоны.
     let full = ui.max_rect();
-    // Имя проекта рисуем по центру шапки.
-    fonts::paint_strong(
-        ui.painter(),
-        full.center(),
-        Align2::CENTER_CENTER,
-        &state.project_name,
-        13.0,
-        config.theme.text_primary,
-    );
     // Перемещение окна начинается по всей шапке: закреплённые кнопки отменяют его сами.
     let titlebar_response = ui.interact(full, Id::new("window_titlebar"), Sense::click_and_drag());
     // Отклики контролов шапки: по ним видно, что под курсором кнопка, а не свободное место.
     let mut controls: Vec<Response> = Vec::new();
     // Делим шапку на прокручиваемую полосу и закреплённый блок у правого края.
-    let (strip_choice, (button_responses, layout_choice)) = bar_with_pinned_right(
+    let (strip_choice, (button_responses, layout_choice), free) = bar_with_pinned_right(
         // Место отрисовки: вся шапка.
         ui,
         // Постоянный ключ полосы: он помнит прокрутку и измеренную ширину блока.
@@ -202,13 +207,19 @@ pub fn show(
             // Меню компоновки: видимость панелей, масштаб интерфейса и возврат компоновки.
             // Оно закреплено: если панель скрыта или утянута, вернуть компоновку должно быть можно.
             let layout = layout_menu::show(pinned, config, workspace);
+            // Место между полосой и закреплённым блоком: в нём стоит имя проекта.
+            let free = Rangef::new(row.min_rect().right(), pinned.min_rect().left());
             // Отдаём выбор меню File, отклики кнопок и выбор меню компоновки.
             (
                 menu,
                 ([close, maximize, minimize, export, shortcuts], layout),
+                free,
             )
         },
     );
+    let (variants, wish) = name_and_variants(ui, state, config, file.variants, (full, free));
+    controls.extend(variants);
+    actions.extend(wish.map(TopBarAction::Variant));
     // Выбор пункта меню File исполняет приложение: шапка только сообщает решение.
     if let Some(choice) = strip_choice {
         // Запоминаем выбранный пункт.
@@ -261,6 +272,58 @@ pub fn show(
     }
     // Отдаём действия приложению.
     actions
+}
+
+/// Имя проекта посередине шапки, а рядом — кнопка с веткой, если веток несколько. В узком окне они съезжают в свободное место,
+/// и имя уступает кнопке.
+fn name_and_variants(
+    ui: &mut Ui,
+    state: &mut UiState,
+    config: &AppConfig,
+    variants: &[Variant],
+    (full, free): (Rect, Rangef),
+) -> (Option<Response>, Option<VariantWish>) {
+    let name = state.project_name.clone();
+    let has_button = variant_menu::is_needed(variants);
+    let button = if has_button {
+        let shown = variants.iter().find(|own| own.is_chosen);
+        let shown = shown.map_or(crate::ui::variants::MAIN, crate::ui::variants::name_of);
+        let label = variant_menu::shortened(ui, shown, config.layout.variants.button_text);
+        list_width(ui, &label) + NAME_GAP
+    } else {
+        0.0
+    };
+    let ink = config.theme.text_primary;
+    let room = (free.span() - button - 2.0 * GROUP_GAP).max(0.0);
+    let mut width = fonts::strong_width(ui.painter(), &name, NAME_SIZE);
+    let mut label = name;
+    if width > room {
+        label = variant_menu::shortened(ui, &label, room);
+        width = fonts::strong_width(ui.painter(), &label, NAME_SIZE).min(room);
+    }
+    let whole = width + button;
+    let middle = full.center().x;
+    let least = free.min + GROUP_GAP;
+    let most = (free.max - GROUP_GAP - whole).max(least);
+    let left = (middle - whole / 2.0).clamp(least, most);
+    let center = Pos2::new(left + width / 2.0, full.center().y);
+    fonts::paint_strong(
+        ui.painter(),
+        center,
+        Align2::CENTER_CENTER,
+        &label,
+        NAME_SIZE,
+        ink,
+    );
+    if !has_button {
+        return (None, None);
+    }
+    let corner = Pos2::new(left + width + NAME_GAP, full.top());
+    let place = Rect::from_min_size(corner, Vec2::new(button, full.height()));
+    let line = Layout::left_to_right(Align::Center);
+    let mut place = ui.new_child(UiBuilder::new().max_rect(place).layout(line));
+    let (button, wish) = variant_menu::show(&mut place, config, variants, &mut state.variants);
+    (Some(button), wish)
 }
 
 // Тесты шапки: кнопка закрытия нажимается, а перетаскивание окна начинается отдельно от кнопок.
@@ -327,6 +390,7 @@ mod tests {
                         // Автоматическое сохранение выключено.
                         autosave: false,
                         recent: &[],
+                        variants: &[],
                     };
                     // Запоминаем действия кадра.
                     actions = show(

@@ -20,14 +20,13 @@ mod tracking;
 use crate::{
     config::AppConfig,
     engine::{cache_care::CacheKind, format_trials::FormatTrials},
-    session::door::DoorView,
     state::{
         settings_window::{Measuring, RecipeCheck, SettingsPage, SettingsWindow},
         track_tool::NetworkView,
     },
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::{
-        connections::{self, ConnectionsAction},
+        connections::{self, ConnectionsAction, ConnectionsView},
         inspector::TrackRequest,
     },
     widgets::dialog::dialog,
@@ -102,7 +101,7 @@ pub struct SettingsView<'a> {
     /// Только когда открыта страница «Diagnostics».
     pub diagnostics: Option<&'a diagnostics::DiagnosticsView>,
     /// Только когда открыта страница «Connections».
-    pub door: Option<&'a DoorView>,
+    pub connections: Option<ConnectionsView<'a>>,
 }
 
 /// Рисует окно поверх редактора и возвращает его просьбы.
@@ -155,10 +154,11 @@ pub fn show(
                 }
                 SettingsPage::Diagnostics => diagnostics::show(list, config, view, &mut actions),
                 SettingsPage::Connections => {
-                    if let Some(door) = view.door {
+                    if let Some(connections) = view.connections {
                         let settings = &view.settings.door;
                         let page = &mut window.connections;
-                        actions.extend(connections::show(list, config, settings, door, page));
+                        let asked = connections::show(list, config, settings, connections, page);
+                        actions.extend(asked);
                     }
                 }
                 SettingsPage::Storage => {

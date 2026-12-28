@@ -42,11 +42,53 @@ pub fn wish(question: &Question) -> String {
     }
 }
 
+/// Как зовут правку. Программа могла назвать её сама, а не назвала — вместо имени стоят команды: «marker.add, clip.move».
+pub fn edit(label: &str) -> String {
+    let commands: Option<Vec<_>> = label.split(", ").map(command).collect();
+    match commands.as_deref() {
+        Some([only]) => only.clone(),
+        Some([first, rest @ ..]) => format!("{first} and {} more", rest.len()),
+        Some([]) | None => label.to_owned(),
+    }
+}
+
+/// Команда словами: «Marker added». `None` — это не команда, а чьё-то имя.
+fn command(name: &str) -> Option<String> {
+    let is_word = |word: &str| {
+        let mut letters = word.bytes();
+        !word.is_empty() && letters.all(|letter| letter.is_ascii_lowercase() || letter == b'_')
+    };
+    let (object, deed) = name.split_once('.')?;
+    if !is_word(object) || !is_word(deed) {
+        return None;
+    }
+    let verb = match deed.split('_').next().unwrap_or_default() {
+        "add" | "insert" | "make" | "paste" | "place" => "added",
+        "remove" | "delete" | "clear" | "dissolve" => "removed",
+        "move" | "shift" => "moved",
+        "rename" => "renamed",
+        "split" => "split",
+        _ => "changed",
+    };
+    let object = object.replace('_', " ");
+    Some(crate::ui::variants::words::raised(&format!(
+        "{object} {verb}"
+    )))
+}
+
+pub fn what_to_undo(variant: &str) -> String {
+    format!("What it changed in “{variant}”, latest first. Your own changes stay.")
+}
+
+pub fn nothing_to_undo(variant: &str) -> String {
+    format!("Nothing of its own is left in “{variant}”.")
+}
+
 pub fn deed(deed: &Deed, now: SystemTime) -> String {
     let what = match &deed.what {
         What::Edited { label, objects, .. } => match objects {
-            0 | 1 => label.clone(),
-            _ => format!("{label} · {objects} objects"),
+            0 | 1 => edit(label),
+            _ => format!("{} · {objects} objects", edit(label)),
         },
         What::SteppedBack { .. } => "Took back its own change".to_owned(),
         What::Acted(action) => match action.as_str() {
@@ -127,6 +169,19 @@ mod tests {
         for right in Right::ALL {
             assert_ne!(told(right), "asks for permission", "{right:?}");
         }
+    }
+
+    #[test]
+    fn an_edit_without_a_name_is_told_by_its_commands() {
+        assert_eq!(edit("marker.add"), "Marker added");
+        assert_eq!(edit("clip.set_look"), "Clip changed");
+        assert_eq!(edit("effect_folder.remove"), "Effect folder removed");
+        assert_eq!(
+            edit("clip.move, clip.trim, title.write"),
+            "Clip moved and 2 more"
+        );
+        assert_eq!(edit("Tighter cut"), "Tighter cut");
+        assert_eq!(edit("Fix v1.2, again"), "Fix v1.2, again");
     }
 
     #[test]

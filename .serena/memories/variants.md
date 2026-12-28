@@ -25,6 +25,12 @@ Human-readable: `docs/core/variants.md` (places, rights, cases, costs). Contract
 
 ## Window and SDK
 - `src/app/window_variants.rs`: methods of `WindowController`, no drawing. `state::client_view::Seat {variant, place}` travels with every late request (tracking, imports, relink, aim): the answer lands in the branch it was asked from. `known_version()` = latest over all branches.
+- Drawing never talks to the kernel: `src/ui/variants/{menu,panel,dispute,naming}.rs` return `VariantWish`; `src/app/variant_desk.rs` carries it out. The panel replaces the inspector (`inspector_panel::show`), choice lives in `state/variants.rs` `Taking` (ticks and verdicts are kept by `Unit`, so they survive a new comparison).
+- `src/app/variant_comparer.rs`: one worker thread, one task at a time (compare a pair, rehearse an acceptance with `DryRun`), started with the second branch, answers carry `world` (project counter). `next_task` picks the open panel first. A dead thread is told once.
+- `src/app/variant_reading/`: kernel `Difference`s to rows. Every unit must stand in exactly one row or dispute (tests check it). `ChangeRow::brings` = new track / file / insides of a new graphic that came with a clip: taken along, never decides the tick.
+- `src/ui/variants/words.rs` + `words/{nouns,values}.rs`: words from knob descriptions; a new named part of the document needs a noun (test `every_named_part_of_the_document_has_a_word`).
+- `LivePreview::Variant` shows another branch in the player only. `follow_shown()` closes tools when the shown branch changed, also from outside.
+- File-only settings `[variants]` (`src/workspace/variants.rs`). Undo of a program's work: `ui/connections/undoing.rs`, `door_desk::revert_connector` (a program may have come under several `ClientId`s: `ConnectorView::people`).
 - `crates/client/src/variants.rs`; conversation in `docs/core/clients.md` §8 is replayed by `tests/guide.rs`.
 
-Tests: `crates/kernel/tests/{variants,accepting,reverting,branch_rights,branch_files,crossings,workshop}.rs`, `lock_memory.rs`, `src/app/window_variants_tests.rs`, `crates/client/tests/branches.rs`. Costs: `cargo run --release -p kernel --example variant_cost`.
+Tests: `crates/kernel/tests/{variants,accepting,reverting,branch_rights,branch_files,crossings,workshop}.rs`, `lock_memory.rs`, `src/app/{window_variants,variant_panel}_tests.rs`, `src/app/variant_reading/tests.rs`, `src/app/door_tests/undoing.rs`, `crates/client/tests/branches.rs`. Costs: `cargo run --release -p kernel --example variant_cost`.

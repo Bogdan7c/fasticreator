@@ -118,7 +118,7 @@ pub fn menu_marked_row(
 }
 
 /// Галочка у правого края строки.
-fn paint_check(ui: &Ui, row: egui::Rect, config: &AppConfig) {
+pub(crate) fn paint_check(ui: &Ui, row: egui::Rect, config: &AppConfig) {
     let center = Pos2::new(row.right() - ROW_TEXT_INSET - CHECK_RADIUS, row.center().y);
     let stroke = Stroke::new(CHECK_STROKE, config.theme.text_primary);
     let bottom = center + Vec2::new(-CHECK_RADIUS * 0.2, CHECK_RADIUS * 0.7);

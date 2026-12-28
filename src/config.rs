@@ -56,6 +56,7 @@ pub struct LayoutConfig {
     pub curves: CurvesLayout,
     pub notes: NotesLayout,
     pub inspector_rows: InspectorRowsLayout,
+    pub variants: VariantsLayout,
 }
 
 /// Как сжимаются ряды инспектора в узкой панели.
@@ -67,6 +68,26 @@ pub struct InspectorRowsLayout {
     pub shortest_slider: f32,
     /// Уже этого столбец названий не делается.
     pub narrowest_label: f32,
+}
+
+/// Меню веток в шапке и панель «Take changes».
+#[derive(Debug, Clone)]
+pub struct VariantsLayout {
+    pub menu_width: f32,
+    /// Выше этого список веток прокручивается.
+    pub menu_height: f32,
+    /// Дальше этого имя ветки на кнопке в шапке обрезается.
+    pub button_text: f32,
+    /// Отступ ветки, которая выросла не из главной, и дел под строкой меню.
+    pub indent: f32,
+    /// Строка объекта и строка одной его перемены.
+    pub object_row: f32,
+    pub change_row: f32,
+    /// Сторона галочки.
+    pub tick: f32,
+    /// Обводка клипа на таймлайне и штрих с пробелом у убранного.
+    pub mark: f32,
+    pub dash: [f32; 2],
 }
 
 /// Сетка нот под дорожками.
@@ -270,6 +291,17 @@ impl Default for LayoutConfig {
                 roomy_slider: 56.0,
                 shortest_slider: 24.0,
                 narrowest_label: 60.0,
+            },
+            variants: VariantsLayout {
+                menu_width: 250.0,
+                menu_height: 420.0,
+                button_text: 150.0,
+                indent: 24.0,
+                object_row: 28.0,
+                change_row: 26.0,
+                tick: 16.0,
+                mark: 2.0,
+                dash: [4.0, 3.0],
             },
         }
     }

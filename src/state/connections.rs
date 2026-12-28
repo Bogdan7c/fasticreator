@@ -1,6 +1,6 @@
 //! Что открыто на странице «Connections». К проекту и к правам это не относится: закрыли окно настроек — забыли.
 use crate::session::door::Profile;
-use protocol::{ConnectorId, Secret};
+use protocol::{ConnectorId, Revision, Secret};
 
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionsPage {
@@ -15,6 +15,32 @@ pub struct ConnectionsPage {
     pub secret: Option<NewSecret>,
     /// Почему последняя просьба не прошла.
     pub problem: Option<String>,
+    /// Чьи правки отменяют.
+    pub undoing: Option<Undoing>,
+}
+
+/// Раскрытый список правок программы.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undoing {
+    pub connector: ConnectorId,
+    /// Почему последняя отмена не прошла.
+    pub problem: Option<String>,
+}
+
+/// Правки программы, которые ещё стоят в показанной ветке, от новых к старым.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectorPast {
+    pub connector: ConnectorId,
+    /// Как зовут ветку.
+    pub variant: String,
+    pub edits: Vec<StandingEdit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandingEdit {
+    /// По ней правку и называют ядру.
+    pub revision: Revision,
+    pub words: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

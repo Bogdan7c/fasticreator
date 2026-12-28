@@ -32,6 +32,7 @@ impl EditorApp {
             || self.state.shortcuts_open()
             || self.state.settings.is_open()
             || self.state.effect_source.is_some()
+            || self.state.variants.is_asking()
     }
 
     fn keyboard_owner(&self, context: &Context) -> KeyboardOwner {

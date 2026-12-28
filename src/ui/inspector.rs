@@ -80,7 +80,7 @@ mod tracks;
 
 pub use effect_list::EffectListRequest;
 pub use effect_presets::PresetRequest;
-pub use live_preview::{LivePreview, PreviewPlace};
+pub use live_preview::{LivePreview, OtherVariant, PreviewPlace};
 pub use masks::MaskRequest;
 pub(super) use open_correction::{OpenCorrection, with_open_correction};
 pub use titles::{FontTarget, TitleRequest};

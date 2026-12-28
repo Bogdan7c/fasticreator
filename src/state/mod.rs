@@ -80,6 +80,8 @@ pub mod speed_line;
 pub mod steadiness;
 pub mod table_view;
 pub mod transcript;
+/// Ветки проекта: меню и панель «Take changes».
+pub mod variants;
 pub mod voice;
 // Подмодуль работы с маркерами линейки: выбор и перетаскивание.
 pub mod marker;

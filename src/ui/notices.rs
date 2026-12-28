@@ -7,12 +7,14 @@ mod effects;
 mod speech;
 mod tables;
 mod templates;
+mod variants;
 
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use speech::*;
 pub(crate) use tables::*;
 pub(crate) use templates::*;
+pub(crate) use variants::*;
 // Слова к причинам отказа общие с запуском без окна.
 pub(crate) use crate::refusal_words::*;
 

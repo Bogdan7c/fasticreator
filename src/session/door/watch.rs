@@ -112,6 +112,14 @@ impl Watch {
         lock(&self.known).deeds.get(connector).cloned()
     }
 
+    /// Клиенты, которые приходили через этот коннектор, и ушедшие тоже.
+    pub fn people(&self, connector: &ConnectorId) -> Vec<ClientId> {
+        let known = lock(&self.known);
+        let people = known.clients.iter();
+        let people = people.filter(|(_, own)| *own == connector);
+        people.map(|(client, _)| *client).collect()
+    }
+
     /// Когда коннекторы подключались с тех пор, как дверь открыли.
     pub fn seen(&self) -> BTreeMap<ConnectorId, SystemTime> {
         lock(&self.known).seen.clone()

@@ -12,7 +12,6 @@
 /// Ветки глазами окна.
 #[path = "window_variants.rs"]
 mod variants;
-#[cfg(test)]
 pub(super) use variants::NotShown;
 
 use crate::editor::{
@@ -139,6 +138,11 @@ impl WindowController {
 
     pub(super) const fn home(&self) -> &ProjectHome {
         &self.home
+    }
+
+    /// Связь окна для потока, который сравнивает ветки: читает и примеряет он от того же лица, но кадра не держит.
+    pub(super) fn line_for_reading(&self) -> (Session, Link) {
+        (self.session.clone(), self.link)
     }
 
     /// Новое ухо на те же новости: им ждут в стороне от окна.

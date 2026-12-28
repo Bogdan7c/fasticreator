@@ -1,5 +1,7 @@
 //! Чужая программа и живое окно: каналы включаются настройками, проект меняется по просьбе снаружи тем же путём, что и по
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
+mod undoing;
+
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::{
     app::save_flow::SaveFlow,

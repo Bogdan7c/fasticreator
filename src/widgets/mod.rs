@@ -38,5 +38,6 @@ pub mod physics_art;
 pub mod segmented;
 pub mod shape_art;
 pub mod swatches;
+pub mod tick;
 pub mod tone_strip;
 pub mod wheel;

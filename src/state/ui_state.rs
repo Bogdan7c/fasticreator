@@ -67,6 +67,8 @@ pub struct UiState {
     pub player: PlayerState,
     // Режим и временные данные editor-overlay поверх preview.
     pub canvas: CanvasState,
+    /// Ветки проекта: меню, их имена и панель «Take changes».
+    pub variants: super::variants::VariantsView,
     /// Таблица, открытая вместо таймлайна.
     pub tables: super::table_view::TableView,
     /// Что выбрано в панели «по одному на строку».

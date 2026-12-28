@@ -1,13 +1,15 @@
 //! Чужие программы: страница «Connections» в настройках и плашка с их просьбой поверх редактора.
 mod question;
+mod undoing;
 mod words;
 
 pub use question::show as show_question;
+pub use words::edit as edit_words;
 
 use crate::{
     config::AppConfig,
     session::door::{Access, ConnectorView, DoorAction, DoorSettings, DoorView, Level, Profile},
-    state::connections::{ConnectionsPage, NewSecret},
+    state::connections::{ConnectionsPage, ConnectorPast, NewSecret},
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::settings::{
         SettingsAction,
@@ -24,7 +26,7 @@ use egui::{
     Align, ComboBox, Frame, Label, Layout, Margin, RichText, Sense, Stroke, TextEdit, Ui, Vec2,
     WidgetInfo, WidgetType,
 };
-use protocol::{ConnectorId, Decision};
+use protocol::{ConnectorId, Decision, Reach, Revision};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SEGMENTS_WIDTH: f32 = 350.0;
@@ -39,13 +41,27 @@ pub enum ConnectionsAction {
     Ask(DoorAction),
     /// Выбрать папку, где этой программе можно читать и писать.
     ChooseFolder(ConnectorId),
+    /// Отменить правку этой программы: одну или вместе со всеми её следующими.
+    Revert {
+        connector: ConnectorId,
+        edit: Revision,
+        reach: Reach,
+    },
+}
+
+/// Что страница читает в одном кадре.
+#[derive(Clone, Copy)]
+pub struct ConnectionsView<'a> {
+    pub door: &'a DoorView,
+    /// Правки той программы, чей список раскрыт.
+    pub past: Option<&'a ConnectorPast>,
 }
 
 pub fn show(
     ui: &mut Ui,
     config: &AppConfig,
     settings: &DoorSettings,
-    view: &DoorView,
+    ConnectionsView { door: view, past }: ConnectionsView<'_>,
     page: &mut ConnectionsPage,
 ) -> Vec<SettingsAction> {
     let mut asked = Vec::new();
@@ -78,7 +94,7 @@ pub fn show(
         for connector in &view.connectors {
             // Кнопки одинаковы у всех карточек: без имени egui спутал бы их.
             ui.push_id(connector.connector.id.as_str(), |ui| {
-                card(ui, config, connector, page, &mut asked);
+                card(ui, config, (connector, past), page, &mut asked);
             });
             ui.add_space(6.0);
         }
@@ -158,7 +174,7 @@ fn secret_card(ui: &mut Ui, config: &AppConfig, new: &NewSecret) -> bool {
 fn card(
     ui: &mut Ui,
     config: &AppConfig,
-    view: &ConnectorView,
+    (view, past): (&ConnectorView, Option<&ConnectorPast>),
     page: &mut ConnectionsPage,
     asked: &mut Vec<ConnectionsAction>,
 ) {
@@ -198,6 +214,10 @@ fn card(
         ui.colored_label(theme.text_secondary, standing(view));
         if let Some(deed) = &view.last_deed {
             ui.colored_label(theme.text_secondary, words::deed(deed, SystemTime::now()));
+        }
+        if !view.people.is_empty() {
+            ui.add_space(4.0);
+            undoing::show(ui, config, id, page, past, asked);
         }
         if is_open {
             ui.add_space(6.0);

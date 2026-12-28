@@ -13,6 +13,12 @@ mod services;
 mod shortened;
 mod sound_keeper;
 mod transcript;
+/// Поток, который сравнивает ветки и примеряет приём работы.
+mod variant_comparer;
+/// Хозяин веток в окне.
+mod variant_desk;
+/// Сравнение ядра готовыми строками панели.
+mod variant_reading;
 
 use crate::library::CreativeEntry;
 use egui::{Key, Modifiers, ViewportCommand};
@@ -53,7 +59,7 @@ use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::project::{ClipClipboard, Project};
-use crate::state::{UiState, client_view::Seat};
+use crate::state::{UiState, client_view::Seat, variants::Naming};
 #[cfg(test)]
 use crate::{editor::DocumentOrigin, model::window_view::WindowView};
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
@@ -272,6 +278,8 @@ pub struct EditorApp {
     tables: table_desk::TableDesk,
     /// Физика, посчитанная впрок и закреплённая за проектом.
     physics: physics_desk::PhysicsDesk,
+    /// Рабочие ветки проекта.
+    variants: variant_desk::VariantDesk,
     templates: template_desk::TemplateDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
     inspector_shows_tiles: bool,
@@ -609,6 +617,7 @@ impl EditorApp {
             drawings: drawing_desk::DrawingDesk::default(),
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
+            variants: variant_desk::VariantDesk::default(),
             templates: template_desk::TemplateDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
@@ -755,6 +764,8 @@ impl EditorApp {
         self.state.rows = Default::default();
         self.rows = Default::default();
         self.tables.forget_project();
+        self.variants.forget_project();
+        self.state.variants = Default::default();
         self.drawings.forget_project();
         // Выделение библиотеки проверяется: прежних адресов в новом проекте нет.
         self.state.library.clear_card();
@@ -886,6 +897,7 @@ impl EditorApp {
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
         self.follow_door();
+        self.follow_variants(ui.ctx());
         self.pump_media(ui);
         // Файлы, брошенные в окно снаружи, попадают в очередь импорта до отрисовки библиотеки.
         self.follow_dropped_files(ui);
@@ -910,6 +922,7 @@ impl EditorApp {
         }
         // Читаем ввод жеста до отрисовки панелей: Escape отменяет жест, начатый раньше.
         self.follow_gesture_input(ui);
+        self.follow_changes_key(ui);
         // Shortcut-ы проходят после Escape жеста, но до панелей: они не создают второй
         // монтажный путь и не получают события, удержанные TextEdit, modal или popup.
         self.follow_editor_shortcuts(ui);
@@ -993,6 +1006,7 @@ impl EditorApp {
         self.show_effect_source(ui);
         self.show_dialog_wait(ui);
         self.show_door_question(ui);
+        self.show_variant_questions(ui);
         self.show_drop_hint(ui);
         // Правки панелей уже в документе: видно, куда увела ручку рука.
         self.follow_recording(ui.ctx());
@@ -1054,6 +1068,7 @@ impl EditorApp {
                         other => self.apply_file_choice(other, frame_time),
                     }
                 }
+                top_bar::TopBarAction::Variant(wish) => self.follow_variant_wish(wish),
                 // Диалог берёт current document defaults и provider capabilities только при открытии.
                 // Кнопка идёт тем же путём, что и клавиша: открытая обрезка сначала принимается.
                 top_bar::TopBarAction::OpenExport => {
@@ -1334,6 +1349,9 @@ impl EditorApp {
                     self.state
                         .notify("Autosave starts after you save the project once.");
                 }
+            }
+            FileMenuChoice::NewVariant => {
+                self.state.variants.naming = Some(Naming::new_variant());
             }
             FileMenuChoice::OpenProjectSettings => self.open_project_settings(),
             FileMenuChoice::OpenSettings => self.open_settings(),
@@ -2427,6 +2445,8 @@ mod row_tests;
 mod source_color_tests;
 #[cfg(test)]
 mod table_tests;
+#[cfg(test)]
+mod variant_panel_tests;
 #[cfg(test)]
 mod window_variants_tests;
 // Тесты компоновки окна: размеры панелей, прокрутка инспектора и масштаб интерфейса.

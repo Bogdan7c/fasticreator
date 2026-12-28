@@ -59,7 +59,9 @@ use crate::state::timeline::TimelineTool;
 // но этому модулю нужно вернуть только документные действия.
 use super::keyframes;
 use super::volume_line::{self, VolumeLineView};
-use super::{blade, clip_menu, fade_handles, fall_marks, fine_trim, groups, speed_line};
+use super::{
+    blade, clip_menu, fade_handles, fall_marks, fine_trim, groups, speed_line, variant_marks,
+};
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
 
@@ -227,6 +229,9 @@ pub fn show_clips(
         fall_marks::paint(&painter, rect, place, owner, &ctx.config.theme);
         if track.locked() {
             draw_lock_hatch(&painter, rect, &ctx.config.theme);
+        }
+        if let Some(mark) = state.variants.mark_of(clip.id()) {
+            variant_marks::paint(&painter, rect, mark, ctx.config);
         }
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);

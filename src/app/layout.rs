@@ -73,6 +73,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 // Включено ли автоматическое сохранение.
                 autosave: app.save.autosave_enabled(),
                 recent: app.workspace.recent_projects(),
+                variants: app.controller.variants(),
             };
             // Шапка возвращает действия: меню файла, меню компоновки и кнопки окна.
             top_bar::show(

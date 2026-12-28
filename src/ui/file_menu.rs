@@ -39,6 +39,8 @@ pub enum FileMenuChoice {
     Save,
     // Сохранить проект под выбранным именем.
     SaveAs,
+    /// Завести рабочую ветку: копию проекта, в которой пробуют.
+    NewVariant,
     // Включить или выключить автоматическое сохранение.
     ToggleAutosave,
     /// Размер кадра, частота и звук этого проекта.
@@ -126,6 +128,9 @@ pub fn show(
         {
             // Запоминаем выбранный пункт.
             choice = Some(FileMenuChoice::SaveAs);
+        }
+        if menu_hint_row(ui, "New Variant…", "", config).clicked() {
+            choice = Some(FileMenuChoice::NewVariant);
         }
         // Отделяем работу с файлом от автоматического сохранения.
         menu_separator(ui, config);

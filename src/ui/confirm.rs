@@ -117,6 +117,33 @@ pub fn show_file_dialog_wait(ui: &mut Ui, config: &AppConfig) -> bool {
     .is_some()
 }
 
+/// Ответ на вопрос о том, чего не вернуть.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalAnswer {
+    Keep,
+    Remove,
+}
+
+/// Точно ли убрать: отмены у этого не будет.
+pub fn show_removal(
+    ui: &mut Ui,
+    config: &AppConfig,
+    title: &str,
+    question: &str,
+) -> Option<RemovalAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("removal"),
+        (title, question),
+        &[
+            ("Keep", ButtonRole::Main, RemovalAnswer::Keep),
+            ("Remove", ButtonRole::Secondary, RemovalAnswer::Remove),
+        ],
+        RemovalAnswer::Keep,
+    )
+}
+
 // Общее окно вопроса: затемняет рабочую область, забирает ввод и отдаёт выбранный ответ.
 fn ask<Answer: Copy>(
     ui: &mut Ui,

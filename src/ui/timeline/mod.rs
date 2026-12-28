@@ -60,6 +60,7 @@ mod speed_line;
 mod track_effects;
 mod track_role;
 mod track_sound;
+mod variant_marks;
 mod voice_take;
 mod volume_line;
 // Раскрываемые keyframe-lanes и их pointer-ввод.

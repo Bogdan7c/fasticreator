@@ -10,6 +10,7 @@ use super::panel_chrome::PanelMargins;
 use crate::editor::EditorAction;
 use crate::state::player::TransportAction;
 use crate::ui::inspector::{self, InspectorOutcome, PivotRequest};
+use crate::ui::variants::panel;
 use crate::widgets::chrome::panel_surface_frame;
 use crate::workspace::{PanelId, PanelSlot};
 use egui::{Panel, Rect, Ui, UiBuilder};
@@ -47,6 +48,12 @@ pub(super) fn reserve(
 
 /// Рисует свойства выделенного на отведённом месте и исполняет то, о чём они просят.
 pub(super) fn show(app: &mut EditorApp, ui: &mut Ui, place: Option<Rect>) {
+    if app.state.variants.taking.is_some() {
+        if let Some(place) = place {
+            show_changes(app, ui, place);
+        }
+        return follow(app, InspectorOutcome::default(), ui.ctx());
+    }
     let outcome = place.map_or_else(InspectorOutcome::default, |place| {
         let mut content = ui.new_child(UiBuilder::new().id_salt("inspector").max_rect(place));
         content.shrink_clip_rect(place);
@@ -64,6 +71,20 @@ pub(super) fn show(app: &mut EditorApp, ui: &mut Ui, place: Option<Rect>) {
         )
     });
     follow(app, outcome, ui.ctx());
+}
+
+/// На месте инспектора — работа другой ветки: её сравнивают и принимают.
+fn show_changes(app: &mut EditorApp, ui: &mut Ui, place: Rect) {
+    let mut content = ui.new_child(UiBuilder::new().id_salt("variant_changes").max_rect(place));
+    content.shrink_clip_rect(place);
+    let settings = app.workspace.settings().variants;
+    let Some(taking) = &mut app.state.variants.taking else {
+        return;
+    };
+    let wishes = panel::show(&mut content, &app.config, settings, taking);
+    for wish in wishes {
+        app.follow_variant_wish(wish);
+    }
 }
 
 /// Документ и окно меняются только здесь: сам инспектор их лишь читает.
@@ -130,6 +151,7 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
     }
     let hovered = app.take_effect_preview(context);
     let preview = app.with_still_title(outcome.preview.or(hovered).or(app.shown_row()));
+    let preview = app.peeked_variant().or(preview);
     app.show_live_preview(preview, context);
     if let Some(request) = outcome.request {
         app.invoke_editor_action(request, context);

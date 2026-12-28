@@ -2,6 +2,8 @@
 use super::blend::BlendPreview;
 use crate::editor::{EditorCommand, Rehearsal};
 use crate::model::motion::MotionKind;
+use std::sync::Arc;
+
 use crate::model::{
     clip_style::StyleEdit,
     creative::{EffectKind, EffectPlacement},
@@ -42,6 +44,24 @@ pub enum LivePreview {
         /// Насколько видно спрятанное, от нуля до единицы.
         share: f32,
     },
+    /// Не правка, а другая ветка проекта целиком.
+    Variant(OtherVariant),
+}
+
+/// Ветка, какой её видно с места окна. Равны только одинаковые снимки: сверять их содержимое каждый кадр было бы дорого.
+#[derive(Debug, Clone)]
+pub struct OtherVariant(Arc<Project>);
+
+impl OtherVariant {
+    pub fn new(seen: &Arc<Project>) -> Self {
+        Self(Arc::clone(seen))
+    }
+}
+
+impl PartialEq for OtherVariant {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// На чём показать эффект из библиотеки.
@@ -74,6 +94,9 @@ impl LivePreview {
 
     /// Каким документ станет после щелчка, если смотреть из места `place`. Сам он при этом не меняется.
     pub fn applied_to(&self, document: &Project, place: Place, knowledge: &Knowledge) -> Project {
+        if let Self::Variant(other) = self {
+            return Project::clone(&other.0);
+        }
         let commands = self.commands(document, place, knowledge);
         let tried = Rehearsal::of(document, place, commands, knowledge);
         for refused in tried.refused() {
@@ -85,7 +108,11 @@ impl LivePreview {
             Self::Motion(parts) => seen.auditioning(parts, knowledge),
             Self::ForTracking { unmasked, hidden } => seen.unmasked(unmasked, *hidden, knowledge),
             Self::Revealed { clip, share } => seen.revealing(*clip, *share, knowledge),
-            Self::Blend(_) | Self::Titles(_) | Self::NewEffect { .. } | Self::Edit(_) => seen,
+            Self::Blend(_)
+            | Self::Titles(_)
+            | Self::NewEffect { .. }
+            | Self::Edit(_)
+            | Self::Variant(_) => seen,
         }
     }
 
@@ -120,7 +147,10 @@ impl LivePreview {
                 command.into_iter().collect()
             }
             Self::Edit(command) => vec![(**command).clone()],
-            Self::Motion(_) | Self::ForTracking { .. } | Self::Revealed { .. } => Vec::new(),
+            Self::Motion(_)
+            | Self::ForTracking { .. }
+            | Self::Revealed { .. }
+            | Self::Variant(_) => Vec::new(),
         }
     }
 }

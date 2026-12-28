@@ -11,13 +11,6 @@ use protocol::{
 
 /// Почему окно осталось в прежней ветке.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "этим пользуется панель веток: рисуют её следующим шагом"
-    )
-)]
 pub enum NotShown {
     /// Сначала надо закончить перетаскивание.
     GestureOpen,
@@ -50,13 +43,6 @@ impl WindowController {
 }
 
 /// Просьбы панели.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "этим пользуется панель веток: рисуют её следующим шагом"
-    )
-)]
 impl WindowController {
     /// Все ветки проекта, главная первой. Своего похода к ядру не стоит: список обновляют новости.
     pub fn variants(&self) -> &[Variant] {
@@ -117,6 +103,13 @@ impl WindowController {
 
     /// Чем `variant` отличается от той, из которой выросла: споры первыми. Считается в вызвавшем потоке: у проекта в тысячи
     /// клипов это десятки миллисекунд, поэтому каждый кадр спрашивать об этом незачем.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "панель сравнивает в своём потоке: `variant_comparer`"
+        )
+    )]
     pub fn compare_variants(
         &self,
         variant: VariantId,

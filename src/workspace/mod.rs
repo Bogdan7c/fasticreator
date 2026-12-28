@@ -39,6 +39,7 @@ pub mod sound_graphs;
 mod tables;
 mod templates;
 pub mod tracking;
+mod variants;
 
 // Подмодуль тестов рабочего пространства: собирается только для cargo test.
 #[cfg(test)]
@@ -75,6 +76,7 @@ pub use proxies::{ProxyChoice, ProxyMeasure, ProxySettings, ProxySize};
 pub use smooth::SmoothSettings;
 pub use storage::{KeepFor, StorageSettings};
 pub use tracking::{DropPlace, HiddenFace, NetworkUse, TrackingSettings};
+pub use variants::VariantSettings;
 
 pub use store::{LoadOutcome, WorkspaceError, WorkspaceStore};
 
@@ -369,6 +371,12 @@ impl Workspace {
         self.pending_at = Some(self.clock + WRITE_DELAY_SECONDS);
     }
 
+    /// Сколько перемен ветки показать сразу, как если бы так стояло в файле.
+    #[cfg(test)]
+    pub(crate) fn pretend_variants(&mut self, variants: VariantSettings) {
+        self.settings.variants = variants;
+    }
+
     /// Будто эти границы частот прочитаны из файла настроек: своего поля в окне у них нет.
     #[cfg(test)]
     pub(crate) fn pretend_pitch(&mut self, pitch: settings::PitchSettings) {
@@ -609,6 +617,7 @@ impl Workspace {
             templates: self.settings.templates.clone(),
             key_panel: self.settings.key_panel,
             notes: self.settings.notes,
+            variants: self.settings.variants,
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             smooth_motion: self.settings.smooth_motion,
