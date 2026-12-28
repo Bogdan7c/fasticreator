@@ -16,7 +16,7 @@ pub use aside::Aside;
 pub use last_save::{AtTheEnd, Kept, LastSave, WhyAside};
 pub use signals::{Ending, Stop};
 
-use std::time::Duration;
+use std::{fmt, io::Write as _, time::Duration};
 
 /// Сколько ждать диска, на который пишут в последний раз. Не настройка: исправный отвечает за доли секунды, а систему, которая
 /// ждать не станет, выбирает не человек. После этого работа ложится копией в личную папку, и на неё ещё должно остаться время.
@@ -24,3 +24,9 @@ pub const DISK_ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 
 /// Как часто смотреть, закончилось ли начатое.
 pub const LOOKS_EVERY: Duration = Duration::from_millis(5);
+
+/// Говорит тому, кто читает терминал. Терминала к этому мигу может уже не быть: `eprintln!` на его месте уронил бы поток, который
+/// бережёт работу.
+pub fn say(words: fmt::Arguments<'_>) {
+    let _ = writeln!(std::io::stderr(), "{words}");
+}

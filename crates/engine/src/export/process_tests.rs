@@ -255,6 +255,29 @@ fn hung_helper_is_killed_after_cancel_wherever_it_hangs() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Программу заканчивает система. Зависшего помощника останавливают за отпущенный срок, а не за обычный, и ждущий экспорт уже не
+/// начинается.
+#[test]
+fn nothing_outlives_a_program_that_is_told_to_end() {
+    let folder = folder("export-ending");
+    let runner = HelperProcess {
+        program: "sh".into(),
+        arguments: vec!["-c".into(), "exec sleep 60".into()],
+        wake: Arc::new(|| {}),
+        cancel_patience: Duration::from_secs(60),
+    };
+    let mut queue = ExportQueue::new(Box::new(runner), 100);
+    submit(&mut queue, &folder.join("movie.mp4"));
+    submit(&mut queue, &folder.join("next.mp4"));
+    queue.poll();
+    let began = std::time::Instant::now();
+    queue.stop_all(Duration::from_millis(100));
+    wait(&mut queue, |phase| *phase == ExportPhase::Cancelled);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert!(!queue.has_work());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn missing_program_is_reported_instead_of_waiting_forever() {
     let folder = folder("export-missing");

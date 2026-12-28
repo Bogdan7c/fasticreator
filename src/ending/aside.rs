@@ -3,6 +3,7 @@
 //!
 //! О новой копии человеку скажут при следующем запуске. Рядом с ней для этого лежит пустая отметка `.имя.new`: сказали — отметку
 //! убирают, а сама копия остаётся человеку.
+use super::say;
 use crate::{
     model::project::Project,
     personal_home::Home,
@@ -52,7 +53,7 @@ impl Aside {
         }
         // Копия уже цела. Без отметки о ней не скажут при запуске, но это не повод считать её потерянной.
         if let Err(error) = File::create(mark_of(&copy)) {
-            eprintln!("The copy is not marked as new: {error}");
+            say(format_args!("The copy is not marked as new: {error}"));
         }
         Ok(copy)
     }
@@ -90,10 +91,10 @@ impl Aside {
             if let Err(error) = fs::remove_file(&file)
                 && error.kind() != ErrorKind::NotFound
             {
-                eprintln!(
+                say(format_args!(
                     "{} is not needed any more, but it stays: {error}",
                     file.display()
-                );
+                ));
             }
         }
     }
@@ -120,7 +121,10 @@ impl Aside {
     /// Человек о копии знает.
     pub fn told(copy: &Path) {
         if let Err(error) = fs::remove_file(mark_of(copy)) {
-            eprintln!("{} will be told about again: {error}", copy.display());
+            say(format_args!(
+                "{} will be told about again: {error}",
+                copy.display()
+            ));
         }
     }
 }

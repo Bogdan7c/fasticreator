@@ -3,6 +3,7 @@ use super::args::Launcher;
 use crate::{
     ending::{
         Aside, AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LOOKS_EVERY, LastSave, Stop, WhyAside,
+        say,
     },
     engine::{
         format_trials::FormatTrials,
@@ -213,7 +214,7 @@ impl Service {
         };
         let copy = copy.display();
         let Some(own) = self.home.path() else {
-            eprintln!("The project is kept in {copy}");
+            say(format_args!("The project is kept in {copy}"));
             return Ok(());
         };
         let why = match &why {
@@ -275,7 +276,7 @@ fn tell(told: Told) {
         Told::Stuck(trouble) => NotWritten::NotOurs(trouble),
         Told::Ended(_) => return,
     };
-    eprintln!("The project was not saved: {}", words(&why));
+    say(format_args!("The project was not saved: {}", words(&why)));
 }
 
 /// Видеокарта службы: улучшать кадры, считать звук и писать недостающее просят те же настройки, что у окна.

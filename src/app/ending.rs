@@ -5,14 +5,15 @@
 //! окну никто не закажет. А вот проститься по-хорошему — дописать голос, настройки, отпустить помощников — может только главный.
 use super::{EditorApp, close::CloseState};
 use crate::{
-    ending::{Aside, AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LOOKS_EVERY, LastSave, Stop},
+    ending::{Aside, AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LOOKS_EVERY, LastSave, Stop, say},
     export::ExportDesk,
     session::project::ProjectHome,
 };
 use kernel::Host;
 use std::{
+    path::PathBuf,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -29,18 +30,24 @@ const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(3);
 /// То, без чего работу не сберечь. Общее у главного потока и у того, который слышит систему.
 #[derive(Clone)]
 pub(super) struct LastWork {
-    save: Arc<Mutex<LastSave>>,
+    save: Arc<Mutex<Save>>,
     home: ProjectHome,
     exports: ExportDesk,
     /// Просят второй раз: дальше никого не ждут.
     is_hurried: Arc<AtomicBool>,
 }
 
+struct Save {
+    last: LastSave,
+    /// Копия, о которой тому, кто читает терминал, уже сказали.
+    told: Option<PathBuf>,
+}
+
 impl LastWork {
     pub(super) fn of(host: Host, home: ProjectHome, exports: ExportDesk) -> Self {
-        let save = LastSave::new(host, home.clone(), AtTheEnd::AskAutosaving);
+        let last = LastSave::new(host, home.clone(), AtTheEnd::AskAutosaving);
         Self {
-            save: Arc::new(Mutex::new(save)),
+            save: Arc::new(Mutex::new(Save { last, told: None })),
             home,
             exports,
             is_hurried: Arc::default(),
@@ -48,24 +55,30 @@ impl LastWork {
     }
 
     pub(super) fn keep_copies_in(&self, aside: Aside) {
-        self.change(|save| save.keep_copies_in(Some(aside)));
+        self.save().last.keep_copies_in(Some(aside));
     }
 
-    fn change<Done>(&self, how: impl FnOnce(&mut LastSave) -> Done) -> Done {
+    fn save(&self) -> MutexGuard<'_, Save> {
         // Упавший поток мог не дописать копию, но её тогда и не запомнил.
-        how(&mut self.save.lock().unwrap_or_else(PoisonError::into_inner))
+        self.save.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Бережёт то, чего ещё не сберегли. `false` — работа пропала: класть её некуда.
     fn keep(&self) -> bool {
         let is_hurried = || self.is_hurried.load(Ordering::Acquire);
-        match self.change(|save| save.keep(DISK_ANSWERS_WITHIN, &is_hurried)) {
+        let mut save = self.save();
+        match save.last.keep(DISK_ANSWERS_WITHIN, &is_hurried) {
             Ok(Kept::InFile) => {}
+            Ok(Kept::Aside { copy, .. }) if save.told.as_ref() == Some(&copy) => {}
             Ok(Kept::Aside { copy, why }) => {
-                eprintln!("The project is kept in {}: {why}", copy.display());
+                say(format_args!(
+                    "The project is kept in {}: {why}",
+                    copy.display()
+                ));
+                save.told = Some(copy);
             }
             Err(error) => {
-                eprintln!("The project is lost: {error:#}");
+                say(format_args!("The project is lost: {error:#}"));
                 return false;
             }
         }

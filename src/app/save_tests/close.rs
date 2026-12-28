@@ -32,7 +32,7 @@ fn frame(context: &Context, app: &mut EditorApp, time: f64) -> egui::FullOutput 
     run_frame_output(context, app, raw_input(Vec::new(), time))
 }
 
-fn answer_button(
+pub(super) fn answer_button(
     context: &Context,
     app: &mut EditorApp,
     label: &str,
@@ -247,7 +247,10 @@ fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
 }
 
 /// Приложение с проектом, у которого уже есть файл и правка поверх него.
-fn saved_and_edited(path: &std::path::Path, writer: Box<dyn ProjectWriter>) -> EditorApp {
+pub(super) fn saved_and_edited(
+    path: &std::path::Path,
+    writer: Box<dyn ProjectWriter>,
+) -> EditorApp {
     let mut app = app_with_files(None, Some(path.to_owned()), writer);
     edit_document(&mut app, 1.0);
     app.apply_file_choice(FileMenuChoice::Save, 0.0);

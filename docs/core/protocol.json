@@ -275,6 +275,16 @@
               "type": "object"
             },
             {
+              "description": "В файл проекта сейчас не записать, и вот почему: причина — имя из общего словаря. Работа при этом цела и остаётся в\nпамяти. `None` — беда прошла.",
+              "properties": {
+                "event": {"const":"file_trouble","type":"string"},
+                "reason": {"type":["string","null"]},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant"],
+              "type": "object"
+            },
+            {
               "description": "Жест снят не его хозяином: другой убрал то, что тот правил, или упал расчёт. Приходит хозяину; дальше он правит\nзаново, другим жестом.",
               "properties": {
                 "event": {"const":"gesture_lost","type":"string"},
@@ -1053,6 +1063,10 @@
             "can_undo": {"description":"Есть ли этому клиенту что отменить и что повторить.","type":"boolean"},
             "event": {"$ref":"#/$defs/EventNumber","description":"Событие, после которого подписка ничего не упустит."},
             "file": {"$ref":"#/$defs/FileState"},
+            "file_trouble": {
+              "description": "Почему в файл сейчас не записать: имя из общего словаря, как в событии `file_trouble`. `None` — ничто не мешает.",
+              "type": ["string","null"]
+            },
             "gesture": {
               "anyOf": [{"$ref":"#/$defs/OpenGesture"},{"type":"null"}],
               "description": "Открытый жест этого клиента и номер последней показанной пробы."
@@ -1794,7 +1808,7 @@
       ],
       "title": "ClientMessage"
     },
-    "version": {"major":0,"minor":2}
+    "version": {"major":0,"minor":3}
   },
   "reasons": {
     "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",
@@ -1877,10 +1891,12 @@
     "field.not_here": "Поле верное, но здесь ему не место: у такого вида вещей его не бывает.",
     "field.unknown": "Такого поля у операции нет.",
     "file.busy": "Файл проекта сейчас пишут.",
+    "file.changed_outside": "Файл проекта с тех пор изменила другая программа. Он цел, а работа осталась в памяти. Записать поверх: project.save_as в этот же файл с if_exists = replace; взять то, что в файле: project.open.",
     "file.exists": "Такой файл уже есть. Записать поверх него: if_exists = replace.",
     "file.never_saved": "Проект ещё не записывали в файл.",
     "file.not_read": "Файл не прочитался. Открытый проект прежний.",
     "file.not_written": "Файл не записался. Прежний цел.",
+    "file.open_elsewhere": "Этот файл открыт в другом окне или в службе, и пишет в него оно. Здесь проект можно сохранить под другим именем: project.save_as.",
     "file.wrong_name": "Имя файла проекта кончается на .fcreator.",
     "follow.rejected": "Такой клип или маска за этим предметом ехать не могут.",
     "force.not_found": "Такой силы у частиц нет.",

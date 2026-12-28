@@ -336,6 +336,26 @@ fn a_stuck_write_does_not_take_the_confirmed_work_with_it() {
     assert!(saving.join().unwrap().is_err(), "ответить уже некому");
 }
 
+/// Диск перестал отвечать в самый последний миг. Ждут его недолго, а вся работа ложится в стороне: сеть и съёмный диск не должны
+/// забирать её с собой.
+#[test]
+fn a_disk_that_hangs_at_the_end_does_not_take_the_work() {
+    let mut bench = Bench::new();
+    let before = markers_in(&bench.film);
+    mark(&bench.connect(), "1s").unwrap();
+    let frees = Frees(Arc::clone(&bench.disk));
+    bench.service.disk_answers_within = Duration::from_millis(100);
+    bench.service.patience = Duration::from_millis(100);
+    let began = Instant::now();
+    let ended = bench.service.serve_until(&asked(1), NO_AUTOSAVE);
+    let said = ended.unwrap_err().to_string();
+    assert!(said.contains("the disk does not answer"), "{said}");
+    assert!(began.elapsed() < Duration::from_secs(5), "ждали диска");
+    let kept = kept_in(&bench.folder);
+    assert_eq!(markers_in(&kept[0]), before + 1);
+    drop(frees);
+}
+
 /// Диск медленный, но живой. Служба дожидается чужой записи и дописывает то, что вышло после неё, в тот же файл.
 #[test]
 fn a_slow_write_is_waited_for_and_the_rest_is_saved_after_it() {

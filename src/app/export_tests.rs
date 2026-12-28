@@ -107,6 +107,25 @@ fn existing_file_is_replaced_only_after_the_second_press() {
     assert_eq!(stage.if_taken(), IfTaken::Replace, "человек согласился");
 }
 
+/// Окно закрывает система: ни экспорта, ни его помощника после окна не остаётся. Помощника дожидаются — он убирает недописанное.
+#[test]
+fn an_ending_window_leaves_no_export_behind() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    assert_eq!(stage.started(), 1);
+    let runner = stage.app.fake_exports.clone();
+    let leaving = std::thread::spawn(move || {
+        while runner.script().cancelled == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        runner.send(RunEvent::Cancelled);
+    });
+    stage.app.end_by_system();
+    assert_eq!(stage.phase(), ExportPhase::Cancelled, "помощник уже ушёл");
+    leaving.join().unwrap();
+}
+
 /// Окно выбора файла, где всегда выбирают одно и то же.
 struct VideoPicker(PathBuf);
 

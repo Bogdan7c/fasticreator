@@ -2475,6 +2475,8 @@ mod panel_geometry_tests;
 mod icon_sheet_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
+mod ending_tests;
+#[cfg(test)]
 mod save_tests;
 // Тесты жестов таймлайна сквозным путём: панель → действие → документ.
 #[cfg(test)]

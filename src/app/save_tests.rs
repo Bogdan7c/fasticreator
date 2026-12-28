@@ -21,7 +21,7 @@ use super::*;
 // Импортируем подставной выбор файла: системный диалог в тестах не открывается.
 use crate::app::picker::FilePicker;
 // Импортируем решения потока работы с файлом.
-use crate::saving::PendingIntent;
+use crate::saving::{FileChoice, PendingIntent};
 // Импортируем команду монтажа: правка документа идёт тем же путём, что и из панели.
 use crate::editor::EditorCommand;
 // Импортируем состояние сохранности: тесты проверяют его словами пользователя.
@@ -42,6 +42,7 @@ const SAVE_WAIT_STEPS: usize = 2_000;
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
 mod branding;
 mod close;
+mod foreign;
 mod identity;
 mod kept_view;
 mod mid_gesture;

@@ -302,6 +302,51 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
     assert_eq!(load_document(&film).unwrap().view, view);
 }
 
+/// Проект открыт в другом окне. Гость слышит об этом сразу после открытия, сохранить поверх не может ничем, а под другим именем —
+/// пожалуйста. Другое окно закрыли, и файл с тех пор прежний — пишут в него отсюда.
+#[test]
+fn a_file_open_elsewhere_is_not_written_from_here() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.act(NEW, json!({})).unwrap();
+    let elsewhere = ProjectHome::default();
+    let taken = elsewhere.read(film.clone()).unwrap();
+    let trouble = |desk: &Desk| {
+        let asked = desk
+            .session
+            .handle(desk.guest, RequestId(0), Request::Situation);
+        let ServerMessage::Situation { situation, .. } = asked else {
+            panic!("ответ не об обстановке: {asked:?}");
+        };
+        situation.file_trouble
+    };
+    desk.act(OPEN, json!({ "path": film })).unwrap();
+    assert_eq!(
+        trouble(&desk).as_deref(),
+        Some(reasons::FILE_OPEN_ELSEWHERE)
+    );
+    desk.mark(1.0);
+    let marks = desk.markers();
+    assert_eq!(desk.refused(SAVE, json!({})), reasons::FILE_OPEN_ELSEWHERE);
+    let replace = json!({ "path": film, "if_exists": "replace" });
+    let refusal = desk.act(SAVE_AS, replace).unwrap_err();
+    assert_eq!(
+        refusal.reason.as_deref(),
+        Some(reasons::FILE_OPEN_ELSEWHERE)
+    );
+    assert_eq!(markers_in(&film), marks - 1);
+    drop(taken);
+    desk.act(SAVE, json!({})).unwrap();
+    assert_eq!(markers_in(&film), marks);
+    assert_eq!(trouble(&desk), None);
+    // Теперь занят он здесь, и отпускают его вместе с проектом.
+    let other = |home: &ProjectHome| home.read(film.clone()).unwrap().place.trouble();
+    assert_eq!(other(&elsewhere), Some(FileTrouble::OpenElsewhere));
+    desk.act(NEW, json!({})).unwrap();
+    assert_eq!(other(&elsewhere), None);
+}
+
 /// Запись начали, а проект сменили раньше, чем до файла дошла очередь. В файле прежнего — его же содержимое, места нынешнего
 /// она не трогает. А занял нынешний этот самый файл — запоздалая запись его не затирает.
 #[test]

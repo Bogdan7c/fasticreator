@@ -1,6 +1,6 @@
 //! Последняя запись проекта. Работа ложится в свой файл, а нельзя туда — копией в личную папку. Звать можно много раз: берегут
 //! только то, чего ещё не сберегли, а копия, ставшая ненужной, исчезает.
-use super::{Aside, LOOKS_EVERY};
+use super::{Aside, LOOKS_EVERY, say};
 use crate::{
     editor::AutosaveScope,
     project_file::{AtomicProjectWriter, DEFAULT_FILE_NAME},
@@ -102,6 +102,20 @@ impl LastSave {
 
     /// Пишет в свой файл. `None` — всё, что было, в нём лежит.
     fn save(&self, is_over: &dyn Fn() -> bool) -> Option<WhyAside> {
+        loop {
+            match self.save_once(is_over) {
+                // Опередило автосохранение, или за время записи вышла ещё одна правка: пробуют, пока есть время.
+                Some(WhyAside::ChangedMeanwhile | WhyAside::NotWritten(NotWritten::Busy))
+                    if !is_over() =>
+                {
+                    std::thread::sleep(LOOKS_EVERY);
+                }
+                done => return done,
+            }
+        }
+    }
+
+    fn save_once(&self, is_over: &dyn Fn() -> bool) -> Option<WhyAside> {
         // Файл уже пишут: свою запись начнут, когда та кончится.
         while self.host.file_state() == FileState::Saving {
             if is_over() {
@@ -167,7 +181,9 @@ fn count(host: &Host, home: &ProjectHome) {
     if let Some(saving) = saving
         && let Err(why) = saving.carry_out(host, &AtomicProjectWriter::new())
     {
-        eprintln!("The counter of numbers was not saved: {why:?}");
+        say(format_args!(
+            "The counter of numbers was not saved: {why:?}"
+        ));
     }
 }
 
@@ -182,7 +198,7 @@ fn in_time<Done: Send + 'static>(
         // Не дождались — и рассказывать некому.
         .spawn(move || drop(tell.send(work())));
     if let Err(error) = working {
-        eprintln!("The last save did not start: {error}");
+        say(format_args!("The last save did not start: {error}"));
     }
     loop {
         match told.recv_timeout(LOOKS_EVERY) {

@@ -51,7 +51,13 @@ const ORDER: &[&str] = &[
 
 /// Модули `crates/document/src/lib.rs` снизу вверх. Программа берёт их в корне (`use document::{model, …}`)
 /// и зовёт по-прежнему `crate::model::…`: для неё они ниже любого своего модуля.
-const DOCUMENT_ORDER: &[&str] = &["atomic_file", "model", "project_file", "editor"];
+const DOCUMENT_ORDER: &[&str] = &[
+    "atomic_file",
+    "file_lock",
+    "model",
+    "project_file",
+    "editor",
+];
 
 /// Модули `crates/engine/src/lib.rs`, которые программа берёт в корне по тому же правилу; сам крейт — тоже.
 const ENGINE_LENT: &[&str] = &[

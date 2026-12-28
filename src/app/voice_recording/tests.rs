@@ -1,8 +1,10 @@
 //! Запись голоса глазами человека: клавиша, отсчёт, дубль на монтаже и в проигрывателе.
 use super::super::editing_tests::{Window, seconds};
 use crate::editor::EditorCommand;
+use crate::ending::Aside;
 use crate::engine::recorder::fake::FakeMicrophone;
 use crate::model::project::{Clip, TrackKind, TrackState};
+use crate::project_file::load_document;
 use crate::state::voice::{MicrophoneSound, VoiceStage};
 use crate::test_support::TempDir;
 use crate::ui::notices;
@@ -420,4 +422,25 @@ fn the_button_shows_what_it_will_do() {
     );
     booth.window.click("Stop recording");
     assert_eq!(booth.stage(), None);
+}
+
+/// Компьютер гасят, пока человек говорит. Сказанное встаёт на монтаж и вместе с ним доходит до копии проекта, а микрофон
+/// больше не слушает.
+#[test]
+fn a_take_survives_the_system_ending_the_window() {
+    let mut booth = Booth::new();
+    booth.window.seek(1.0);
+    let (opened, started) = booth.roll();
+    booth.speak(1.0, 0.5);
+    booth.will_give(opened, started - opened + 1.0);
+    let aside = Aside::within(booth._folder.path());
+    let app = booth.window.app();
+    app.last_work.keep_copies_in(aside.clone());
+    app.end_by_system();
+    assert!(app.voice.is_none());
+    let copy = load_document(&aside.untold()[0]).unwrap().document;
+    assert_eq!(copy, *app.document());
+    let clips = copy.tracks().iter().flat_map(|track| track.clips());
+    let voices = clips.filter(|clip| clip.name().starts_with("Voice"));
+    assert_eq!(voices.count(), 1);
 }

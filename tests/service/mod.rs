@@ -201,6 +201,13 @@ impl Service {
         Client::connect(Local::at(&self.address), entrance, settings())
     }
 
+    /// Убивает на месте: проститься служба не успеет.
+    pub fn kill(mut self) {
+        let mut program = self.program.take().unwrap();
+        program.kill().unwrap();
+        program.wait().unwrap();
+    }
+
     /// Просит закончить, как это делает система, и ждёт конца.
     pub fn stop(mut self) -> Output {
         let program = self.program.take().unwrap();
@@ -243,6 +250,20 @@ pub fn mark(client: &Client, at: &str) -> Result<Receipt, Error> {
     let revision = client.situation()?.revision;
     let edit = client.edit(Place::root(VariantId(1)), revision);
     edit.command("marker.add", json!({ "at": at })).send()
+}
+
+/// Копии работы, которые служба положила в стороне.
+pub fn copies_of(machine: &Machine) -> Vec<PathBuf> {
+    let folder = machine.0.file("data/fasticreator/Unsaved projects");
+    let entries = std::fs::read_dir(folder).into_iter().flatten();
+    let files = entries.map(|entry| entry.unwrap().path());
+    // Рядом с каждой лежит отметка для окна.
+    files
+        .filter(|file| {
+            file.extension()
+                .is_some_and(|extension| extension == "fcreator")
+        })
+        .collect()
 }
 
 pub fn markers_in(path: &Path) -> usize {

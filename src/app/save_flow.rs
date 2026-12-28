@@ -184,6 +184,15 @@ impl SaveFlow {
         self.scribe.save_itself(wanted);
     }
 
+    /// Больше ничего не пишет сам.
+    pub fn stop_saving_itself(&self) {
+        let wanted = self.home.autosaving();
+        self.scribe.save_itself(Autosaving {
+            is_on: false,
+            ..wanted
+        });
+    }
+
     /// Срок автосохранения вышел: ждать настоящего проверкам некогда.
     #[cfg(test)]
     pub fn time_is_up(&self) {
