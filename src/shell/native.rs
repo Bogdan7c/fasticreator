@@ -8,7 +8,11 @@ use super::{
     frame_policy::{DropAction, DroppedFramePolicy},
     gpu::{DrawOutcome, Renderer, UiFrame},
 };
-use crate::{app::EditorApp, ending::Stop, gpu_textures::GpuSession};
+use crate::{
+    app::{EditorApp, Farewell},
+    ending::Stop,
+    gpu_textures::GpuSession,
+};
 
 /// Дошёл ли кадр до видеокарты.
 enum NativeFrameOutcome {
@@ -216,6 +220,13 @@ impl WindowRuntime {
             .min()
     }
 
+    /// Показывает окно человеку: у него спрашивают то, чего без него не решить.
+    fn call_the_person(&mut self) {
+        self.window.set_minimized(false);
+        self.window.focus_window();
+        self.repaint_by(Instant::now());
+    }
+
     /// Оставляет ближайший из сроков перерисовки.
     fn repaint_by(&mut self, at: Instant) {
         self.repaint_at = Some(self.repaint_at.map_or(at, |planned| planned.min(at)));
@@ -373,7 +384,7 @@ impl NativeHost {
     /// Прощается с редактором раньше, чем его разрушат. Человек закрыл его сам — здесь делать уже нечего.
     fn end_editor(&mut self) {
         if let Some(editor) = &mut self.editor {
-            editor.end_by_system();
+            editor.end_without_a_window();
         }
     }
 
@@ -444,10 +455,11 @@ impl ApplicationHandler<Call> for NativeHost {
                 }
             }
             Call::EndOfWork => {
-                if let Some(editor) = &mut self.editor {
-                    editor.end_by_system();
+                let farewell = self.editor.as_mut().map(EditorApp::end_by_system);
+                match (farewell, &mut self.runtime) {
+                    (Some(Farewell::PersonDecides), Some(runtime)) => runtime.call_the_person(),
+                    _ => event_loop.exit(),
                 }
-                event_loop.exit();
             }
         }
     }

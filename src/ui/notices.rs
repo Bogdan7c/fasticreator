@@ -34,6 +34,7 @@ use crate::editor::{DocumentChange, HistoryOutcome, SaveState};
 use crate::font_shelf::ShelfError;
 use crate::model::project::{FoldedPicture, LostOnUnfold};
 use crate::personal_file::KeepError;
+use crate::project_file::FileTrouble;
 use std::borrow::Cow;
 // Импортируем события медиасервиса и причины его отказа.
 use crate::media::{CancelReason, MediaEvent, MediaFailure};
@@ -456,6 +457,15 @@ fn media_failure_text(error: MediaFailure) -> &'static str {
     }
 }
 
+/// Подпись в шапке, когда в файл не записать.
+pub const fn file_trouble_label(trouble: FileTrouble) -> &'static str {
+    match trouble {
+        FileTrouble::ChangedOutside { .. } => CHANGED_OUTSIDE_STATE,
+        FileTrouble::OpenElsewhere => OPEN_ELSEWHERE_STATE,
+        FileTrouble::LockUnreadable => LOCK_UNREADABLE_STATE,
+    }
+}
+
 // Подпись состояния сохранности проекта для шапки окна.
 // Время последней записи приходит от файла проекта, а не от часов отрисовки.
 pub fn save_state_label(state: SaveState) -> &'static str {
@@ -563,6 +573,13 @@ pub fn save_event_text(
         SaveEvent::ProjectOpened {
             path, unresolved, ..
         } => Some(open_notice(path, unresolved.len())),
+        SaveEvent::VersionKept { copy } => Some(format!(
+            "The changed file is open. Your version is kept in {}",
+            copy.display()
+        )),
+        SaveEvent::VersionNotKept { why } => Some(format!(
+            "Your version could not be kept as a copy: {why}. Nothing was changed."
+        )),
         // Отказ чтения называет путь и причину.
         SaveEvent::OpenFailed { path, error } => Some(format!(
             "Could not open {}: {}",

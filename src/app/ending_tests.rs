@@ -1,12 +1,12 @@
 //! Окно закрывает система. Здесь это настоящий отдельный процесс, и сигнал ему шлёт настоящая система; нет у него только экрана:
 //! кадров никто не заказывает, как у свёрнутого окна. Смотрят на файлы, которые после процесса остались.
-use super::*;
+use super::{ending::ENDS_WITHIN, *};
 use crate::{
-    editor::EditorCommand,
-    ending::Stop,
+    editor::{EditorCommand, SaveState},
+    ending::{PLACE_ANSWERS_WITHIN, Stop},
     model::time::Time,
     project_file::{load_document, save_document},
-    session::project::ProjectHome,
+    session::project::{ProjectHome, SafePlaces},
     test_support::TempDir,
     ui::confirm::CopyAnswer,
     workspace::WorkspaceStore,
@@ -127,8 +127,8 @@ fn app_in(folder: &Path) -> EditorApp {
     let store = WorkspaceStore::at(folder.join("workspace.toml"));
     let document = Fixture::default_fixture().into_project();
     let services = EngineServices::for_tests();
-    let app = EditorApp::build(AppConfig::default(), document, store, services).unwrap();
-    app.last_work.keep_copies_in(Aside::within(folder));
+    let mut app = EditorApp::build(AppConfig::default(), document, store, services).unwrap();
+    app.keep_copies_in(SafePlaces::within(folder));
     app
 }
 
@@ -168,7 +168,13 @@ fn the_window_itself() {
     }
     // Правка, которая вышла, пока окно прощалось.
     mark(&mut app, 103.0);
-    app.end_by_system();
+    if app.end_by_system() == Farewell::PersonDecides {
+        println!("undecided");
+        std::io::stdout().flush().unwrap();
+        loop {
+            std::thread::sleep(PATIENCE);
+        }
+    }
 }
 
 fn film_in(folder: &TempDir) -> PathBuf {
@@ -183,7 +189,7 @@ fn markers_in(path: &Path) -> usize {
 }
 
 fn copies_in(folder: &TempDir) -> Vec<PathBuf> {
-    Aside::within(folder.path()).untold()
+    SafePlaces::within(folder.path()).untold(&[])
 }
 
 /// Свой файл у проекта есть. По любому из трёх сигналов в нём лежит всё подтверждённое, рядом не остаётся ни копий, ни замка, а
@@ -223,8 +229,6 @@ fn work_without_a_file_is_offered_at_the_next_start() {
     assert_eq!(markers_in(copy), 3, "и то, что вышло, пока окно прощалось");
 
     let mut next = app_in(folder.path());
-    let aside = Aside::within(folder.path());
-    next.look_for_copies(&aside);
     let context = egui::Context::default();
     let draw = |app: &mut EditorApp, time| tests::run_frame(&context, app, Vec::new(), time);
     draw(&mut next, 0.0);
@@ -234,8 +238,12 @@ fn work_without_a_file_is_offered_at_the_next_start() {
     assert!(shown("Open") && shown("Show in folder"));
     next.answer_copy_question(CopyAnswer::Open);
     assert_eq!(next.document().markers().len(), 3);
-    assert_eq!(next.save.location(), Some(&**copy));
-    assert!(aside.untold().is_empty(), "второй раз не спросят");
+    assert_eq!(next.save.location(), None, "копия проекту не дом");
+    assert_eq!(next.controller.save_state(), SaveState::Dirty);
+    assert!(
+        copies_in(&folder).is_empty(),
+        "пока она открыта, другим окнам её не предлагают"
+    );
 }
 
 /// Закрыли терминал, из которого окно запускали: рассказать, где лежит копия, уже некому. Работе это не вредит.
@@ -348,7 +356,7 @@ fn a_killed_window_holds_nobody() {
     next.save.open_file(film.clone(), &mut next.save_events);
     next.flush_save_events();
     mark(&mut next, 1.0);
-    next.end_by_system();
+    assert_eq!(next.end_by_system(), Farewell::Done);
     assert_eq!(markers_in(&film), 1);
     assert_eq!(folder.entries().first().unwrap(), "film.fcreator");
 }
@@ -364,10 +372,73 @@ fn an_ending_window_does_not_write_into_a_file_of_another_process() {
     second.save.open_file(film.clone(), &mut second.save_events);
     second.flush_save_events();
     mark(&mut second, 1.0);
-    second.end_by_system();
+    assert_eq!(second.end_by_system(), Farewell::Done);
     assert_eq!(markers_in(&film), 0);
     assert_eq!(markers_in(&copies_in(&other)[0]), 1);
     editor.send(Signal::TERM);
     assert!(editor.ended().success());
     assert_eq!(markers_in(&film), 3);
+}
+
+/// Личная папка зависла: запись копии оттуда не возвращается. Второй просьбе это не помеха, и работа лежит в следующем месте.
+#[test]
+fn a_hung_personal_folder_does_not_hold_the_ending() {
+    let folder = TempDir::new("window-hung-folder");
+    let copies = folder.file("Unsaved projects");
+    std::fs::create_dir(&copies).unwrap();
+    let editor = Editor::start(&folder, "");
+    // Канал вместо черновика: открыть его для записи нельзя, пока никто не читает, и попытка висит вечно.
+    let process = editor.program.id();
+    let drafts = (0..300).map(|number| format!("Untitled.fcreator.{process}.{number}.tmp"));
+    let made = std::process::Command::new("mkfifo")
+        .current_dir(&copies)
+        .args(drafts)
+        .status();
+    assert!(made.unwrap().success());
+    editor.send(Signal::TERM);
+    std::thread::sleep(Duration::from_millis(100));
+    let asked = Instant::now();
+    editor.send(Signal::TERM);
+    editor.ended();
+    // Не услышь её поток, который пишет копию, он ждал бы полного срока этого места.
+    let waited = asked.elapsed();
+    assert!(waited < PLACE_ANSWERS_WITHIN * 3 / 4, "ждали {waited:?}");
+    assert_eq!(copies_in(&folder).len(), 1, "а вторая попытка удалась");
+}
+
+/// Диск полон: проекту на нём места нет, а короткой записке ещё есть. Сама себя такая работа не выбрасывает: окно спрашивает человека и
+/// ждёт, сколько бы ни прошло. Попросили второй раз — уходит, а о пропаже рассказывает следующий запуск, один раз.
+#[test]
+fn work_that_fits_nowhere_waits_for_the_person() {
+    let folder = TempDir::new("window-full-disk");
+    let film = film_in(&folder);
+    let before = std::fs::read(&film).unwrap();
+    let mut shell = std::process::Command::new("sh");
+    // Больше килобайта этому процессу не записать ни в один файл.
+    let full = "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\"";
+    shell
+        .args(["-c", full])
+        .arg(std::env::current_exe().unwrap());
+    let mut editor = Editor::start_as(shell, &folder, "", Stdio::inherit());
+    editor.send(Signal::TERM);
+    editor.hear("undecided");
+    std::thread::sleep(ENDS_WITHIN + Duration::from_secs(1));
+    assert!(editor.program.try_wait().unwrap().is_none(), "окно ушло");
+    editor.send(Signal::TERM);
+    let asked = Instant::now();
+    assert!(!editor.ended().success(), "о потере говорит и код");
+    assert!(asked.elapsed() < Duration::from_secs(5), "второй раз ждали");
+    assert_eq!(std::fs::read(&film).unwrap(), before);
+    assert!(copies_in(&folder).is_empty());
+
+    let mut next = app_in(folder.path());
+    let context = egui::Context::default();
+    let draw = |app: &mut EditorApp, time| tests::run_frame(&context, app, Vec::new(), time);
+    draw(&mut next, 0.0);
+    let texts = draw(&mut next, 0.1);
+    assert!(texts.iter().any(|text| text == notices::LOST_TITLE));
+    let named = |text: &String| text.starts_with("\u{201c}film\u{201d}: ");
+    assert!(texts.iter().any(named), "{texts:?}");
+    next.lost_work_is_told();
+    assert!(SafePlaces::within(folder.path()).lost().is_empty());
 }

@@ -2,14 +2,14 @@
 //!
 //! Один способ замены на весь проект: и файл проекта, и настройки рабочего пространства
 //! доверяют ему. Читатель видит либо прежнее содержимое файла, либо новое целиком:
-//! неудачная запись не оставляет обрезанный файл и не портит предыдущий.
+//! неудачная запись не оставляет обрезанный файл и не портит предыдущий. Права и, где можно, владелец у нового те же.
 //!
 //! Модуль намеренно ничего не знает о содержимом: он получает готовые байты и путь.
 //! Поэтому причины отказа остаются простыми (`io::Error`), а свой язык ошибок
 //! («документ не собирается», «версия не поддерживается») живёт у владельца формата.
 
 // Импортируем работу с файлами: создание временного файла и его переименование.
-use std::fs::{self, File};
+use std::fs::{self, Metadata, OpenOptions};
 // Импортируем запись байтов: содержимое пишется целиком и сбрасывается на диск.
 use std::io::Write;
 // Импортируем пути: модуль работает с путями, а не со строками.
@@ -46,8 +46,10 @@ pub fn replace_if<Why>(
     // Временный файл лежит рядом с целевым:
     // замена в одном каталоге не пересекает границу файловых систем и потому атомарна.
     let temporary = temporary_path(path);
+    // Прежнего могло и не быть: тогда права новому раздаёт система.
+    let former = fs::metadata(path).ok();
     // Пишем байты во временный файл: прежнее содержимое в это время не тронуто.
-    if let Err(error) = write_temporary(&temporary, bytes) {
+    if let Err(error) = write_temporary(&temporary, bytes, former.as_ref()) {
         // Убираем следы неудачной записи.
         discard_temporary(&temporary);
         // Сообщаем причину отказа вызывающему коду.
@@ -74,11 +76,23 @@ fn write_temporary(
     temporary: &Path,
     // Готовое содержимое файла.
     bytes: &[u8],
+    // Файл, на место которого он встанет.
+    former: Option<&Metadata>,
 ) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    // Пока права прежнего файла не выданы, черновика не видит никто, кроме нас: прежний мог быть закрыт от чужих.
+    #[cfg(unix)]
+    if former.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
     // Создаём временный файл: отсутствие каталога и запрет доступа видны здесь.
-    let mut file = File::create(temporary)?;
+    let mut file = options.open(temporary)?;
     // Пишем содержимое целиком.
     file.write_all(bytes)?;
+    if let Some(former) = former {
+        crate::file_look::take_after(&file, former);
+    }
     // Сбрасываем данные на диск до замены: иначе замена могла бы открыть пустой файл.
     file.sync_all()?;
     // Файл закрывается здесь же: дескриптор не должен мешать замене.
@@ -158,5 +172,21 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         // Целевого файла не появилось.
         assert!(!path.exists());
+    }
+
+    /// Файл в общей папке: права у него и после записи прежние, и никто из тех, кто с ним работал, доступа не теряет.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_has_the_rights_of_the_former() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = TempDir::new("atomic-rights");
+        let path = directory.file("film.fcreator");
+        replace(&path, b"first").unwrap();
+        for mode in [0o664, 0o600, 0o640] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            replace(&path, b"second").unwrap();
+            let now = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(now, mode, "{now:o}");
+        }
     }
 }

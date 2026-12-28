@@ -1,10 +1,16 @@
 //! Слова о работе, которой не место в своём файле.
+use crate::{
+    refusal_words::not_kept_text,
+    session::project::{Lost, NotKept},
+};
 use std::path::PathBuf;
 
 pub const CHANGED_OUTSIDE_TITLE: &str = "This file was changed by another program.";
 /// Чего стоит каждый ответ: два из трёх оставляют чью-то работу.
 pub const CHANGED_OUTSIDE_QUESTION: &str = "Save your version under another name, replace the changed file with it, \
-     or open the changed file and leave your version behind.";
+     or open the changed file. In that case your version is kept as a copy.";
+/// То же в шапке, рядом с именем.
+pub const CHANGED_OUTSIDE_STATE: &str = "Changed by another program";
 pub const SAVE_AS: &str = "Save as\u{2026}";
 pub const REPLACE_FILE: &str = "Replace it";
 pub const OPEN_THAT_VERSION: &str = "Open that version";
@@ -12,6 +18,37 @@ pub const OPEN_THAT_VERSION: &str = "Open that version";
 pub const OPEN_ELSEWHERE_TITLE: &str = "This project is already open in another window.";
 pub const OPEN_ELSEWHERE_QUESTION: &str =
     "That window saves the file. Your changes can be saved under another name.";
+
+pub const OPEN_ELSEWHERE_STATE: &str = "Open in another window";
+
+pub const LOCK_UNREADABLE_TITLE: &str = "Another user may have this project open.";
+pub const LOCK_UNREADABLE_QUESTION: &str = "The lock file beside the project belongs to them and cannot be read, so nothing is \
+     written to the project. Your changes can be saved under another name.";
+pub const LOCK_UNREADABLE_STATE: &str = "Locked by another user";
+
+/// Открыли копию спасённой работы.
+pub const RESCUED_HINT: &str = "It has no file of its own until you save it.";
+
+pub const HOMELESS_TITLE: &str = "Your work could not be saved anywhere.";
+pub const CLOSE_ANYWAY: &str = "Close without saving";
+
+pub const LOST_TITLE: &str = "Some work could not be saved last time.";
+pub const LOST_SEEN: &str = "OK";
+
+/// `why` — почему не вышло. Сказать это надо до того, как человек выберет место.
+pub fn homeless_text(why: &NotKept) -> String {
+    format!(
+        "Fasticreator was asked to close, but {}. Save the project on another disk, or it will be lost.",
+        not_kept_text(why)
+    )
+}
+
+pub fn lost_work_text(lost: &[&Lost]) -> String {
+    let lines = lost
+        .iter()
+        .map(|lost| format!("\u{201c}{}\u{201d}: {}.", lost.project, lost.why));
+    lines.collect::<Vec<_>>().join("\n")
+}
 
 pub const KEPT_COPY_TITLE: &str = "Fasticreator kept a copy of your unsaved work.";
 pub const OPEN_COPY: &str = "Open";

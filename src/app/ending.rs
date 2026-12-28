@@ -3,11 +3,15 @@
 //! Спрашивать здесь некого, поэтому решают сами: подтверждённая работа ложится в свой файл, а нельзя туда — копией в личную папку.
 //! Бережёт её отдельный поток, раньше всего остального: главный в этот миг может ждать видеокарту или кадр, которого свёрнутому
 //! окну никто не закажет. А вот проститься по-хорошему — дописать голос, настройки, отпустить помощников — может только главный.
+//!
+//! Одно исключение: диск полон, и работу не положить никуда. Тогда окно остаётся и спрашивает, пока система не убьёт его сама.
 use super::{EditorApp, close::CloseState};
 use crate::{
-    ending::{Aside, AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LOOKS_EVERY, LastSave, Stop, say},
+    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LOOKS_EVERY, LastSave, Stop},
     export::ExportDesk,
-    session::project::ProjectHome,
+    refusal_words::not_kept_text,
+    session::project::{NotKept, ProjectHome},
+    terminal::say,
 };
 use kernel::Host;
 use std::{
@@ -22,7 +26,7 @@ use std::{
 /// Сколько всего времени у окна на прощание. Не настройка: терпение здесь не у человека, а у системы. По умолчанию systemd ждёт
 /// полторы минуты, но многие сборки, и CachyOS среди них, — десять секунд, а потом убивает. Оставшихся двух хватает, чтобы
 /// сберечь работу, если главный поток так и не ответил.
-const ENDS_WITHIN: Duration = Duration::from_secs(8);
+pub(super) const ENDS_WITHIN: Duration = Duration::from_secs(8);
 
 /// Сколько из этого времени у помощника экспорта, чтобы убрать недописанное. Зависшего останавливают силой.
 const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(3);
@@ -33,14 +37,55 @@ pub(super) struct LastWork {
     save: Arc<Mutex<Save>>,
     home: ProjectHome,
     exports: ExportDesk,
-    /// Просят второй раз: дальше никого не ждут.
-    is_hurried: Arc<AtomicBool>,
+    signs: Arc<Signs>,
 }
 
 struct Save {
     last: LastSave,
     /// Копия, о которой тому, кто читает терминал, уже сказали.
     told: Option<PathBuf>,
+}
+
+/// Что два потока говорят друг другу о прощании.
+#[derive(Default)]
+struct Signs {
+    /// До какого мига система, скорее всего, подождёт. `None` — никто не торопит.
+    until: Mutex<Option<Instant>>,
+    /// Просят второй раз: дальше никого не ждут.
+    is_asked_again: AtomicBool,
+    /// Работу не положить никуда. Сама программа её не выбрасывает.
+    is_homeless: AtomicBool,
+    /// Человек решил остаться.
+    person_stays: AtomicBool,
+}
+
+impl Signs {
+    fn begin(&self) {
+        *self.until() = Some(Instant::now() + ENDS_WITHIN);
+        self.person_stays.store(false, Ordering::Release);
+    }
+
+    fn until(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.until.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_out_of_time(&self) -> bool {
+        self.until().is_some_and(|until| Instant::now() >= until)
+    }
+
+    fn is_hurried(&self) -> bool {
+        self.is_asked_again.load(Ordering::Acquire) || self.is_out_of_time()
+    }
+}
+
+/// Чем кончилось прощание.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "работа могла остаться только в памяти"]
+pub(crate) enum Farewell {
+    /// Всё сбережено и остановлено: окну пора исчезнуть.
+    Done,
+    /// Работу не положить никуда, и окно спрашивает человека.
+    PersonDecides,
 }
 
 impl LastWork {
@@ -50,12 +95,8 @@ impl LastWork {
             save: Arc::new(Mutex::new(Save { last, told: None })),
             home,
             exports,
-            is_hurried: Arc::default(),
+            signs: Arc::default(),
         }
-    }
-
-    pub(super) fn keep_copies_in(&self, aside: Aside) {
-        self.save().last.keep_copies_in(Some(aside));
     }
 
     fn save(&self) -> MutexGuard<'_, Save> {
@@ -63,26 +104,48 @@ impl LastWork {
         self.save.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Бережёт то, чего ещё не сберегли. `false` — работа пропала: класть её некуда.
-    fn keep(&self) -> bool {
-        let is_hurried = || self.is_hurried.load(Ordering::Acquire);
+    /// Бережёт то, чего ещё не сберегли. Ошибка — положить некуда.
+    fn keep(&self) -> Result<(), NotKept> {
+        self.keep_while(&|| self.signs.is_hurried())
+    }
+
+    fn keep_while(&self, is_hurried: &dyn Fn() -> bool) -> Result<(), NotKept> {
         let mut save = self.save();
-        match save.last.keep(DISK_ANSWERS_WITHIN, &is_hurried) {
-            Ok(Kept::InFile) => {}
-            Ok(Kept::Aside { copy, .. }) if save.told.as_ref() == Some(&copy) => {}
+        let kept = save.last.keep(DISK_ANSWERS_WITHIN, is_hurried);
+        let is_homeless = kept.is_err();
+        self.signs.is_homeless.store(is_homeless, Ordering::Release);
+        match kept {
+            Ok(Kept::InFile) => Ok(()),
+            Ok(Kept::Aside { copy, .. }) if save.told.as_ref() == Some(&copy) => Ok(()),
             Ok(Kept::Aside { copy, why }) => {
                 say(format_args!(
                     "The project is kept in {}: {why}",
                     copy.display()
                 ));
                 save.told = Some(copy);
+                Ok(())
             }
-            Err(error) => {
-                say(format_args!("The project is lost: {error:#}"));
-                return false;
+            Err(why) => {
+                say(format_args!(
+                    "The project is not saved anywhere: {}",
+                    not_kept_text(&why)
+                ));
+                Err(why)
             }
         }
-        true
+    }
+
+    /// Человек остаётся со своей работой. Следующую просьбу системы слушают как первую.
+    pub(super) fn person_stays(&self) {
+        *self.signs.until() = None;
+        self.signs.person_stays.store(true, Ordering::Release);
+        self.is_settled();
+    }
+
+    /// Судьбу работы человек решил сам: записал её или отказался от неё.
+    pub(super) fn is_settled(&self) {
+        self.signs.is_homeless.store(false, Ordering::Release);
+        self.save().last.is_settled();
     }
 
     /// Останавливает экспорты и ждёт, пока помощник уйдёт.
@@ -90,7 +153,7 @@ impl LastWork {
         self.exports.queue().stop_all(HELPER_LEAVES_WITHIN);
         // Очередь двигают и дальше: зависшего помощника останавливает она.
         let until = Instant::now() + HELPER_LEAVES_WITHIN + Duration::from_millis(500);
-        while Instant::now() < until && !self.is_hurried.load(Ordering::Acquire) {
+        while Instant::now() < until && !self.signs.is_hurried() {
             let mut queue = self.exports.queue();
             queue.advance();
             if !queue.has_work() {
@@ -103,16 +166,31 @@ impl LastWork {
 
     /// Ждёт просьбы системы и ведёт программу до конца.
     fn listen(&self, stop: &Stop, ask_the_window: impl Fn()) {
-        stop.wait();
-        let until = Instant::now() + ENDS_WITHIN;
-        self.keep();
-        ask_the_window();
-        // Простится окно само — программа кончится вместе с ним, и сюда уже никто не вернётся.
-        while Instant::now() < until && !stop.is_asked_again() {
-            std::thread::sleep(LOOKS_EVERY);
+        let signs = &self.signs;
+        let is_asked_again = || {
+            if stop.is_asked_again() {
+                signs.is_asked_again.store(true, Ordering::Release);
+            }
+            signs.is_asked_again.load(Ordering::Acquire)
+        };
+        loop {
+            stop.wait();
+            signs.begin();
+            // Не вышло — окно узнает об этом само и спросит человека.
+            let _ = self.keep_while(&|| is_asked_again() || signs.is_out_of_time());
+            ask_the_window();
+            // Простится окно само — программа кончится вместе с ним, и сюда уже никто не вернётся. А работу, которой нет нигде, кроме
+            // памяти, не бросают: ждут, что решит человек, пока ждёт система.
+            let is_homeless = || signs.is_homeless.load(Ordering::Acquire);
+            let stays = || signs.person_stays.load(Ordering::Acquire);
+            while !is_asked_again() && !stays() && (!signs.is_out_of_time() || is_homeless()) {
+                std::thread::sleep(LOOKS_EVERY);
+            }
+            if is_asked_again() || !stays() {
+                break;
+            }
         }
-        self.is_hurried.store(true, Ordering::Release);
-        let is_kept = self.keep();
+        let is_kept = self.keep().is_ok();
         // Помощник остановится сам, когда вместе с нами закроется его канал. Зависшего добить некому, кроме нас.
         self.exports.queue().stop_all(Duration::ZERO);
         self.exports.queue().advance();
@@ -136,22 +214,37 @@ impl EditorApp {
         Ok(())
     }
 
-    /// Заканчивает без вопросов и без кадров. Зовут и тогда, когда окно пропало само: соединение с экраном или видеокарта. После
-    /// обычного закрытия делать здесь нечего.
-    pub(crate) fn end_by_system(&mut self) {
+    /// Заканчивает без вопросов и без кадров. Спрашивает только тогда, когда работу не положить никуда: выбросить её за человека
+    /// окно не вправе.
+    pub(crate) fn end_by_system(&mut self) -> Farewell {
         if self.close == CloseState::Complete {
-            return;
+            return Farewell::Done;
         }
-        // Дальше ждут микрофона и чужих программ, а времени может и не хватить.
-        self.last_work.keep();
+        // Дальше ждут микрофона и чужих программ, а времени может и не хватить. О неудаче скажет вторая попытка.
+        let _ = self.last_work.keep();
         self.keep_voice_take_now();
         self.errands.give_up();
         self.engine_ports.pause();
         self.door.close();
         self.follow_others();
         // Дубль голоса и правка чужой программы вышли уже после первой записи.
-        self.last_work.keep();
+        if let Err(why) = self.last_work.keep() {
+            // Окно остаётся, и дверь следующий кадр откроет снова.
+            self.engine_ports.resume();
+            self.homeless = Some(why);
+            return Farewell::PersonDecides;
+        }
         self.shut_down();
         self.last_work.stop_exports();
+        Farewell::Done
+    }
+
+    /// Окна уже нет: пропало соединение с экраном или видеокарта. Спросить негде, и о работе, которой не нашлось места, расскажет
+    /// следующий запуск. После обычного закрытия делать здесь нечего.
+    pub(crate) fn end_without_a_window(&mut self) {
+        if self.end_by_system() == Farewell::PersonDecides {
+            self.shut_down();
+            self.last_work.stop_exports();
+        }
     }
 }

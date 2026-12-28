@@ -184,7 +184,6 @@ use file_dialogs::FilePurpose;
 use picker::FilePicker;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
-use crate::ending::Aside;
 use crate::project_file::FileTrouble;
 use crate::saving::{Autosaving, SaveEvent, UnsavedChoice};
 use save_flow::{Replacement, SaveFlow};
@@ -200,6 +199,7 @@ use confirm::UnsavedAnswer;
 use crate::gpu_textures::GpuSession;
 use crate::ui::project_settings::{self, ProjectSettingsWindow};
 use editor_actions::EditorActionRequest;
+pub(crate) use ending::Farewell;
 use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
 pub(crate) use start::StartRequest;
@@ -209,7 +209,9 @@ use crate::engine::ports::{LentCard, exports::Finished};
 use crate::session::{
     EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
-    project::{Errands, Next, ProjectActions, ProjectFile, ProjectHome},
+    project::{
+        Errands, KeptCopy, Next, NotKept, ProjectActions, ProjectFile, ProjectHome, SafePlaces,
+    },
 };
 use kernel::{MayLose, Opened, Refused, reasons};
 use media_engine::export::IfTaken;
@@ -220,8 +222,10 @@ pub struct EditorApp {
     close: close::CloseState,
     /// Последняя запись, если закроет окно система.
     last_work: ending::LastWork,
-    /// Копии работы, оставшиеся с прошлых запусков: о них человеку ещё не сказали.
-    kept_copies: Vec<std::path::PathBuf>,
+    /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
+    left_over: kept_work::LeftOver,
+    /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
+    homeless: Option<NotKept>,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
     #[cfg(test)]
     fake_playback: Option<crate::engine::fake::FakePlayback>,
@@ -431,10 +435,7 @@ impl EditorApp {
         let favorites = app.workspace.settings().favorite_effects.iter();
         app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
-        if let Some(aside) = Aside::usual() {
-            app.look_for_copies(&aside);
-            app.last_work.keep_copies_in(aside);
-        }
+        app.keep_copies_in(SafePlaces::usual());
         app.state.effect_presets = EffectPresets::load(settings_folder.clone());
         app.state.curves = CurveShelf::load(settings_folder.clone());
         app.state.title_styles = TitleStyles::load(settings_folder);
@@ -560,7 +561,8 @@ impl EditorApp {
                 controller.home().clone(),
                 exports.clone(),
             ),
-            kept_copies: Vec::new(),
+            left_over: Default::default(),
+            homeless: None,
             #[cfg(test)]
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(
@@ -706,7 +708,7 @@ impl EditorApp {
     #[cfg(test)]
     pub fn replace_document(&mut self, document: Project, origin: DocumentOrigin) {
         let next = match origin {
-            DocumentOrigin::New => Next::New(Box::new(document)),
+            DocumentOrigin::New | DocumentOrigin::Rescued => Next::New(Box::new(document)),
             DocumentOrigin::File {
                 written_at,
                 identity,
@@ -1015,7 +1017,8 @@ impl EditorApp {
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
         self.show_file_question(ui);
-        self.show_copy_question(ui);
+        self.show_homeless_question(ui);
+        self.show_left_over(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
         self.show_export_dialog(ui);
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
@@ -1091,6 +1094,7 @@ impl EditorApp {
                     self.invoke_editor_action(EditorActionRequest::ExportVideo, context)
                 }
                 // Справка не меняет документ и не живёт в проектном файле.
+                top_bar::TopBarAction::AskAboutFile => self.save.ask_about_file(),
                 top_bar::TopBarAction::OpenShortcuts => self.state.set_shortcuts_open(true),
                 // Действие меню компоновки: панели, масштаб интерфейса и возврат компоновки.
                 top_bar::TopBarAction::Layout(action) => {
@@ -1405,6 +1409,10 @@ impl EditorApp {
             // Отказаться от действия.
             UnsavedAnswer::Cancel => UnsavedChoice::Cancel,
         };
+        if choice == UnsavedChoice::Cancel {
+            // Просила закрыть, может быть, система, а человек решил остаться.
+            self.last_work.person_stays();
+        }
         // Имя проекта нужно, если пользователь выбрал сохранение.
         let project_name = self.state.project_name.clone();
         // Применяем выбор пользователя.
@@ -1470,7 +1478,6 @@ impl EditorApp {
                 unresolved,
                 may_lose,
             } => {
-                let name = picker::project_name_from_path(&path);
                 let opened_from = path.clone();
                 let file = ProjectFile {
                     path,
@@ -1482,7 +1489,13 @@ impl EditorApp {
                     unresolved,
                 };
                 self.replace_project(Next::File(Box::new(file)), may_lose)?;
-                self.workspace.remember_project(&opened_from);
+                let rescued = self.controller.home().rescued_from();
+                let former = rescued.as_ref().and_then(KeptCopy::former);
+                let name = picker::project_name_from_path(former.unwrap_or(&opened_from));
+                if rescued.is_none() {
+                    // Копия — не место для проекта: среди недавних её не держат.
+                    self.workspace.remember_project(&opened_from);
+                }
                 self.physics.is_other_document = true;
                 // Шапка показывает имя открытого файла, а не прежнее название.
                 self.state.set_project_name(name);
@@ -1490,12 +1503,16 @@ impl EditorApp {
                 let fonts = notices::missing_fonts_text(&missing);
                 let unreadable = effect_checks::missing_effects(self.controller.document());
                 let effects = notices::missing_effects_text(&unreadable);
-                let elsewhere =
-                    self.controller.home().trouble() == Some(FileTrouble::OpenElsewhere);
-                let elsewhere = elsewhere.then(|| notices::OPEN_ELSEWHERE_TITLE.to_owned());
-                let losses: Vec<_> = elsewhere.into_iter().chain(fonts).chain(effects).collect();
+                let elsewhere = match self.controller.home().trouble() {
+                    Some(FileTrouble::OpenElsewhere) => Some(notices::OPEN_ELSEWHERE_TITLE),
+                    Some(FileTrouble::LockUnreadable) => Some(notices::LOCK_UNREADABLE_TITLE),
+                    Some(FileTrouble::ChangedOutside { .. }) | None => None,
+                };
+                let rescued = rescued.map(|_| notices::RESCUED_HINT);
+                let news = elsewhere.into_iter().chain(rescued).map(str::to_owned);
+                let losses: Vec<_> = news.chain(fonts).chain(effects).collect();
                 if !losses.is_empty() {
-                    // Строка сообщений одна: о чужом окне, потерянных файлах, шрифтах и эффектах она
+                    // Строка сообщений одна: о чужом окне, спасённой работе, потерянных файлах, шрифтах и эффектах она
                     // говорит сразу.
                     let opened = text.unwrap_or_default();
                     let opened = opened.trim_end_matches('.');

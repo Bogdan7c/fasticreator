@@ -33,6 +33,8 @@ impl EditorApp {
             || self.state.shortcuts_open()
             || self.state.settings.is_open()
             || self.state.effect_source.is_some()
+            || self.homeless.is_some()
+            || self.left_over.is_asked()
     }
 
     fn keyboard_owner(&self, context: &Context) -> KeyboardOwner {

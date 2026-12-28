@@ -7,13 +7,14 @@
 //! файл настроек рабочего пространства. Здесь остаётся только язык ошибок файла проекта.
 
 // Импортируем пути: исполнитель записи работает с путями, а не со строками.
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 // Импортируем системное время: время успешной записи берётся в момент замены файла.
 use std::time::SystemTime;
 
 // Импортируем причину отказа записи.
 use super::error::WriteError;
-use super::print::FilePrint;
+use super::print::{FilePrint, Found};
 // Импортируем кодирование документа в байты файла.
 use super::write::{ProjectRecord, encode};
 use crate::atomic_file::ReplaceError;
@@ -39,6 +40,8 @@ pub enum Over {
     /// Только то, что оставили там сами. Файла нет вовсе — его пишут заново: ничьей работы это не затрёт, а своя, которую
     /// человек считает сохранённой, без файла осталась бы в одной памяти.
     Known(FilePrint),
+    /// То же, но файла нет вовсе — и не нужно: ради того, что пишут, пропавший файл не заводят.
+    Present(FilePrint),
     /// Ничего: место должно быть свободно.
     Nothing,
 }
@@ -48,14 +51,12 @@ impl Over {
     fn check(self, path: &Path) -> Result<(), WriteError> {
         match self {
             Self::Anything => Ok(()),
-            Self::Known(known) => match FilePrint::on_disk(path) {
-                Ok(Some(found)) if found != known => Err(WriteError::Changed {
-                    path: path.to_owned(),
-                    found,
-                }),
-                Ok(_) => Ok(()),
-                // Сверить не с чем — не заменяют: там могла лежать чужая работа.
-                Err(error) => Err(not_written(path, &error)),
+            Self::Known(known) => match look(path, known)? {
+                Lies::Known | Lies::Gone => Ok(()),
+            },
+            Self::Present(known) => match look(path, known)? {
+                Lies::Known => Ok(()),
+                Lies::Gone => Err(not_written(path, ErrorKind::NotFound)),
             },
             // Ссылка в никуда тоже занимает имя.
             Self::Nothing if path.symlink_metadata().is_ok() => Err(WriteError::PlaceTaken {
@@ -66,10 +67,42 @@ impl Over {
     }
 }
 
-fn not_written(path: &Path, error: &std::io::Error) -> WriteError {
+/// Сколько раз перечитывать файл, который меняют прямо под нами. Не настройка: дважды подряд попадают только в того, кто пишет не
+/// переставая, а заменить его работу всё равно нельзя.
+const LOOKS: usize = 3;
+
+/// Что лежит на месте, которое собираются занять.
+enum Lies {
+    Known,
+    Gone,
+}
+
+/// Сверяет файл с отпечатком `known`. Чтение длится, и за это время файл могли подменить: поэтому последним, перед самой заменой,
+/// смотрят, тот ли это ещё файл.
+fn look(path: &Path, known: FilePrint) -> Result<Lies, WriteError> {
+    for _ in 0..LOOKS {
+        // Сверить не с чем — не заменяют: там могла лежать чужая работа.
+        let found = Found::at(path).map_err(|error| not_written(path, error.kind()))?;
+        let Some(found) = found else {
+            return Ok(Lies::Gone);
+        };
+        if found.print != known {
+            return Err(WriteError::Changed {
+                path: path.to_owned(),
+                found: found.print,
+            });
+        }
+        if found.is_still_at(path) {
+            return Ok(Lies::Known);
+        }
+    }
+    Err(not_written(path, ErrorKind::ResourceBusy))
+}
+
+fn not_written(path: &Path, kind: ErrorKind) -> WriteError {
     WriteError::Write {
         path: path.to_owned(),
-        kind: error.kind(),
+        kind,
     }
 }
 
@@ -96,12 +129,12 @@ impl AtomicProjectWriter {
 
 // Реализация типажа записи для настоящего файла.
 impl ProjectWriter for AtomicProjectWriter {
-    /// Байты сначала целиком ложатся во временный файл и на диск, и только потом смотрят, что лежит на месте: между взглядом и
-    /// заменой остаётся одно переименование.
+    /// Байты сначала целиком ложатся во временный файл и на диск, и только потом смотрят, что лежит на месте: между последним
+    /// взглядом и заменой остаётся одно переименование.
     fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
         crate::atomic_file::replace_if(path, bytes, || over.check(path)).map_err(|refused| {
             match refused {
-                ReplaceError::Disk(error) => not_written(path, &error),
+                ReplaceError::Disk(error) => not_written(path, error.kind()),
                 ReplaceError::Refused(why) => why,
             }
         })

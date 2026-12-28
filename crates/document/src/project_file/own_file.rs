@@ -9,7 +9,7 @@ use super::{
     CounterError, LoadError, LoadedProject, ProjectRecord, ProjectWriter, SavedFile, WriteError,
     atomic::{Over, save_over},
     load_document,
-    print::FilePrint,
+    print::{FilePrint, Found},
     raise_counter,
 };
 use crate::{
@@ -25,10 +25,19 @@ use std::{
 /// Почему в свой файл сейчас не записать, хотя диск исправен.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileTrouble {
-    /// С тех пор, как мы его прочли или записали, файл изменила другая программа.
-    ChangedOutside,
+    /// С тех пор, как мы его прочли или записали, файл изменила другая программа. `found` — что там лежало, когда это увидели.
+    ChangedOutside { found: FilePrint },
     /// Проект открыт ещё где-то: в другом окне или в службе. Писать будет он.
     OpenElsewhere,
+    /// Рядом лежит замок другого пользователя, и прочесть его нам не дают. Возможно, проект открыт у него.
+    LockUnreadable,
+}
+
+impl FileTrouble {
+    /// Та же ли это беда. Чужая запись могла смениться ещё раз — беда всё равно прежняя.
+    pub fn is_like(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
 }
 
 /// Что разрешили заменить.
@@ -46,6 +55,7 @@ pub enum Consent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotStored {
     OpenElsewhere,
+    LockUnreadable,
     File(WriteError),
     /// Не дописан один счёт номеров. Работа человека в файле лежит.
     Counter(CounterError),
@@ -56,7 +66,10 @@ impl NotStored {
     pub const fn trouble(&self) -> Option<FileTrouble> {
         match self {
             Self::OpenElsewhere => Some(FileTrouble::OpenElsewhere),
-            Self::File(WriteError::Changed { .. }) => Some(FileTrouble::ChangedOutside),
+            Self::LockUnreadable => Some(FileTrouble::LockUnreadable),
+            Self::File(WriteError::Changed { found, .. }) => {
+                Some(FileTrouble::ChangedOutside { found: *found })
+            }
             Self::File(_) | Self::Counter(_) => None,
         }
     }
@@ -87,6 +100,7 @@ struct State {
 enum Guard {
     Held(Arc<FileLock>),
     Elsewhere,
+    Unreadable,
     /// Ещё не запирали, или замков здесь не бывает.
     None,
 }
@@ -151,12 +165,23 @@ impl OwnFile {
         self.trouble()
     }
 
-    /// Человек согласился заменить чужую запись — ту, о которой ему сказали. Поменялась она и после этого — спросят снова.
-    pub fn agree_to_replace(&self) {
+    /// Человек согласился заменить чужую запись `seen` — ту, о которой ему сказали. Лежит там уже другая — спросят снова, сколько бы
+    /// раз мы сами на неё ни взглянули за это время.
+    pub fn agree_to_replace(&self, seen: FilePrint) {
         let mut state = self.state();
-        if let Some(foreign) = state.foreign.take() {
-            state.left = Some(foreign);
-        }
+        state.left = Some(seen);
+        state.foreign = None;
+    }
+
+    /// Убирает файл, если в нём лежит ровно то, что мы оставили, и больше никто его не открыл. Сомневаются — оставляют: `false`.
+    pub fn remove(&self) -> bool {
+        let is_ours = self.hold().is_ok() && matches!(self.state().guard, Guard::Held(_));
+        let left = self.state().left.filter(|_| is_ours);
+        let found = Found::at(&self.real).ok().flatten();
+        let is_same = |found: Found| Some(found.print) == left && found.is_still_at(&self.real);
+        let is_removed = found.is_some_and(is_same) && std::fs::remove_file(&self.real).is_ok();
+        self.let_go();
+        is_removed
     }
 
     /// Отпускает файл: проект из него ушёл. Запоздавшая запись запрёт его заново сама.
@@ -211,14 +236,15 @@ impl OwnFile {
             return Ok(());
         }
         let guard = Guard::of(&self.real, None);
-        let is_elsewhere = matches!(guard, Guard::Elsewhere);
+        let held = match guard {
+            Guard::Elsewhere => Err(NotStored::OpenElsewhere),
+            Guard::Unreadable => Err(NotStored::LockUnreadable),
+            Guard::Held(_) | Guard::None => Ok(()),
+        };
         // Прежний замок отпускают уже без своего.
         let former = std::mem::replace(&mut self.state().guard, guard);
         drop(former);
-        if is_elsewhere {
-            return Err(NotStored::OpenElsewhere);
-        }
-        Ok(())
+        held
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -229,10 +255,14 @@ impl OwnFile {
 
 impl State {
     fn trouble(&self) -> Option<FileTrouble> {
-        if matches!(self.guard, Guard::Elsewhere) {
-            return Some(FileTrouble::OpenElsewhere);
+        match self.guard {
+            Guard::Elsewhere => Some(FileTrouble::OpenElsewhere),
+            Guard::Unreadable => Some(FileTrouble::LockUnreadable),
+            Guard::Held(_) | Guard::None => {
+                let found = self.foreign?;
+                Some(FileTrouble::ChangedOutside { found })
+            }
         }
-        self.foreign.map(|_| FileTrouble::ChangedOutside)
     }
 }
 
@@ -247,6 +277,7 @@ impl Guard {
         match FileLock::take(real) {
             Ok(lock) => Self::Held(Arc::new(lock)),
             Err(NoLock::Taken) => Self::Elsewhere,
+            Err(NoLock::Unreadable) => Self::Unreadable,
             Err(NoLock::Unavailable(_)) => Self::None,
         }
     }

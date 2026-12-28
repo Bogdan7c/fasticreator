@@ -411,7 +411,7 @@ fn quit_key_closes_an_untouched_project_at_once() {
 }
 
 /// Диск, который чинят и ломают по ходу проверки.
-struct RepairableDisk(Arc<std::sync::atomic::AtomicBool>);
+pub(super) struct RepairableDisk(pub(super) Arc<std::sync::atomic::AtomicBool>);
 
 impl ProjectWriter for RepairableDisk {
     fn write(

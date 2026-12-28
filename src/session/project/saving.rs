@@ -104,8 +104,11 @@ pub enum NotWritten {
 
 const fn told(trouble: FileTrouble) -> &'static str {
     match trouble {
-        FileTrouble::ChangedOutside => "the file was changed by another program",
+        FileTrouble::ChangedOutside { .. } => "the file was changed by another program",
         FileTrouble::OpenElsewhere => "the project is open in another window",
+        FileTrouble::LockUnreadable => {
+            "the lock beside the file belongs to another user and cannot be read"
+        }
     }
 }
 
@@ -129,6 +132,7 @@ impl From<StoreError> for NotWritten {
             (None, NotStored::File(error)) => Self::File(error),
             (None, NotStored::Counter(error)) => Self::Counter(error),
             (None, NotStored::OpenElsewhere) => Self::NotOurs(FileTrouble::OpenElsewhere),
+            (None, NotStored::LockUnreadable) => Self::NotOurs(FileTrouble::LockUnreadable),
         }
     }
 }

@@ -121,7 +121,7 @@ fn an_ending_window_leaves_no_export_behind() {
         std::thread::sleep(std::time::Duration::from_millis(50));
         runner.send(RunEvent::Cancelled);
     });
-    stage.app.end_by_system();
+    assert_eq!(stage.app.end_by_system(), Farewell::Done);
     assert_eq!(stage.phase(), ExportPhase::Cancelled, "помощник уже ушёл");
     leaving.join().unwrap();
 }

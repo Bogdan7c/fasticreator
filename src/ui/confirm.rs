@@ -119,6 +119,11 @@ pub fn show_changed_outside(ui: &mut Ui, config: &AppConfig) -> Option<FileChoic
         &[
             (notices::SAVE_AS, ButtonRole::Main, FileChoice::SaveAs),
             (
+                notices::UNSAVED_CANCEL,
+                ButtonRole::Secondary,
+                FileChoice::Later,
+            ),
+            (
                 notices::REPLACE_FILE,
                 ButtonRole::Secondary,
                 FileChoice::Replace,
@@ -139,10 +144,29 @@ pub fn show_open_elsewhere(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice
         notices::OPEN_ELSEWHERE_TITLE,
         notices::OPEN_ELSEWHERE_QUESTION,
     );
+    ask_for_another_name(ui, config, Id::new("file_open_elsewhere"), texts)
+}
+
+/// Рядом с проектом лежит чужой замок, и прочесть его нам не дают.
+pub fn show_lock_unreadable(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice> {
+    let texts = (
+        notices::LOCK_UNREADABLE_TITLE,
+        notices::LOCK_UNREADABLE_QUESTION,
+    );
+    ask_for_another_name(ui, config, Id::new("file_lock_unreadable"), texts)
+}
+
+/// Писать в файл не нам: остаётся другое имя.
+fn ask_for_another_name(
+    ui: &mut Ui,
+    config: &AppConfig,
+    id: Id,
+    texts: (&str, &str),
+) -> Option<FileChoice> {
     ask(
         ui,
         config,
-        Id::new("file_open_elsewhere"),
+        id,
         texts,
         &[
             (notices::SAVE_AS, ButtonRole::Main, FileChoice::SaveAs),
@@ -154,6 +178,52 @@ pub fn show_open_elsewhere(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice
         ],
         FileChoice::Later,
     )
+}
+
+/// Что делать с работой, которую негде сберечь, когда система просит закончить.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomelessAnswer {
+    /// Человек знает место, куда она поместится.
+    SaveAs,
+    /// Окно остаётся, и работа вместе с ним.
+    Stay,
+    CloseAnyway,
+}
+
+pub fn show_homeless(ui: &mut Ui, config: &AppConfig, text: &str) -> Option<HomelessAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("homeless_work"),
+        (notices::HOMELESS_TITLE, text),
+        &[
+            (notices::SAVE_AS, ButtonRole::Main, HomelessAnswer::SaveAs),
+            (
+                notices::UNSAVED_CANCEL,
+                ButtonRole::Secondary,
+                HomelessAnswer::Stay,
+            ),
+            (
+                notices::CLOSE_ANYWAY,
+                ButtonRole::Secondary,
+                HomelessAnswer::CloseAnyway,
+            ),
+        ],
+        HomelessAnswer::Stay,
+    )
+}
+
+/// Рассказывает о работе, пропавшей в прошлый раз. `true` — человек прочёл.
+pub fn show_lost_work(ui: &mut Ui, config: &AppConfig, text: &str) -> bool {
+    ask(
+        ui,
+        config,
+        Id::new("lost_work"),
+        (notices::LOST_TITLE, text),
+        &[(notices::LOST_SEEN, ButtonRole::Main, ())],
+        (),
+    )
+    .is_some()
 }
 
 /// Что делать с копией работы, оставшейся с прошлого раза.

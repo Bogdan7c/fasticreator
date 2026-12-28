@@ -44,6 +44,6 @@ pub fn raise_counter(
     let reached = reached.max(document.free_number());
     let record = ProjectRecord::of_project(&document, identity).seen_as(view);
     let bytes = encode(record.counted_to(reached)).map_err(CounterError::Unwritable)?;
-    // Заменяют ровно то, что сейчас прочли.
-    put(&bytes, path, Over::Known(print), writer).map_err(CounterError::Unwritable)
+    // Заменяют ровно то, что сейчас прочли. Файл убрали — ради одного счёта его не воскрешают.
+    put(&bytes, path, Over::Present(print), writer).map_err(CounterError::Unwritable)
 }

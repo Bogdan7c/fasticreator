@@ -1,18 +1,18 @@
 //! Файл проекта, который трогаем не только мы: другая программа, второе окно, ссылка. Чужая работа цела, своя не пропадает, а
 //! спрашивают один раз и только тогда, когда выбор за человеком.
 use super::{
-    close::{answer_button, saved_and_edited, wait_for_close},
+    close::{RepairableDisk, answer_button, saved_and_edited, wait_for_close},
     *,
 };
-use crate::{project_file::encode, ui::notices};
+use crate::{project_file::encode, session::project::SafePlaces, ui::notices};
 use std::path::Path;
 
-fn writer() -> Box<AtomicProjectWriter> {
+pub(super) fn writer() -> Box<AtomicProjectWriter> {
     Box::new(AtomicProjectWriter::new())
 }
 
 /// Чужая запись: проект с этим числом меток.
-fn foreign(markers: u32) -> Vec<u8> {
+pub(super) fn foreign(markers: u32) -> Vec<u8> {
     let mut other = EditorApp::for_tests(AppConfig::default());
     for second in 1..=markers {
         edit_document(&mut other, f64::from(second) * 10.0);
@@ -20,22 +20,22 @@ fn foreign(markers: u32) -> Vec<u8> {
     encode(other.document()).unwrap()
 }
 
-fn markers_in(path: &Path) -> usize {
+pub(super) fn markers_in(path: &Path) -> usize {
     load_document(path).unwrap().document.markers().len()
 }
 
-fn save(app: &mut EditorApp) {
+pub(super) fn save(app: &mut EditorApp) {
     app.apply_file_choice(FileMenuChoice::Save, 0.0);
     wait_for_save(app);
 }
 
 /// Срок автосохранения вышел, и писарь закончил.
-fn time_is_up(app: &mut EditorApp) {
+pub(super) fn time_is_up(app: &mut EditorApp) {
     app.save_flow().time_is_up();
     wait_for_save(app);
 }
 
-fn asks(context: &Context, app: &mut EditorApp, title: &str) -> bool {
+pub(super) fn asks(context: &Context, app: &mut EditorApp, title: &str) -> bool {
     // Окно вопроса первый кадр только измеряет себя.
     let _ = run_frame(context, app, Vec::new(), 1.0);
     let texts = run_frame(context, app, Vec::new(), 1.1);
@@ -43,7 +43,7 @@ fn asks(context: &Context, app: &mut EditorApp, title: &str) -> bool {
 }
 
 /// Второе окно той же программы: свой документ, свой владелец файла.
-fn second_window(path: &Path) -> EditorApp {
+pub(super) fn second_window(path: &Path) -> EditorApp {
     let mut app = app_with_files(Some(path.to_owned()), None, writer());
     app.apply_file_choice(FileMenuChoice::Open, 0.0);
     app
@@ -62,6 +62,8 @@ fn a_file_changed_outside_is_asked_about_and_every_answer_is_kept() {
         let folder = TempDir::new("changed-outside");
         let (path, other) = (folder.file("film.fcreator"), folder.file("mine.fcreator"));
         let mut app = saved_and_edited(&path, writer());
+        let copies = SafePlaces::within(folder.path());
+        app.keep_copies_in(copies.clone());
         app.save.use_picker(Box::new(ScriptedPicker {
             open: None,
             save: Some(other.clone()),
@@ -91,7 +93,13 @@ fn a_file_changed_outside_is_asked_about_and_every_answer_is_kept() {
         let (own, in_file) = (app.document().markers().len(), markers_in(&path));
         match answer {
             "Replace it" => assert_eq!((own, in_file), (2, 2)),
-            "Open that version" => assert_eq!((own, in_file), (5, 5)),
+            "Open that version" => {
+                assert_eq!((own, in_file), (5, 5));
+                let kept = copies.untold(&[]);
+                assert_eq!(markers_in(&kept[0]), 2, "своя версия лежит копией");
+                let notice = app.state.last_notice.clone().unwrap();
+                assert!(notice.contains(&*kept[0].to_string_lossy()), "{notice}");
+            }
             _ => {
                 assert_eq!((own, in_file), (2, 5));
                 assert_eq!(markers_in(&other), 2);
@@ -120,6 +128,74 @@ fn consent_to_replace_does_not_cover_what_came_later() {
     assert_eq!(fs::read(&path).unwrap(), later);
     let context = Context::default();
     assert!(asks(&context, &mut app, notices::CHANGED_OUTSIDE_TITLE));
+}
+
+/// Первая запись нового проекта сорвалась: диск полон. Пока его освобождали, под выбранным именем появился чужой проект. Повтор его
+/// не затирает, сколько бы раз ни пробовал, а человека о месте спросят снова.
+#[test]
+fn a_repeated_first_save_does_not_replace_what_appeared_meanwhile() {
+    let folder = TempDir::new("first-save-again");
+    let path = folder.file("film.fcreator");
+    let is_well = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let disk = RepairableDisk(is_well.clone());
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(disk));
+    edit_document(&mut app, 1.0);
+    save(&mut app);
+    assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
+    let theirs = foreign(5);
+    fs::write(&path, &theirs).unwrap();
+    is_well.store(true, Ordering::Relaxed);
+    time_is_up(&mut app);
+    assert!(fs::read(&path).unwrap() == theirs, "срок автосохранения");
+    save(&mut app);
+    assert_eq!(app.document().markers().len(), 1);
+    assert_ne!(app.controller.save_state(), SaveState::NeverSaved);
+}
+
+/// То же, но место так и осталось свободным: повтор доводит дело до конца без вопросов.
+#[test]
+fn a_repeated_first_save_takes_the_free_place() {
+    let folder = TempDir::new("first-save-free");
+    let path = folder.file("film.fcreator");
+    let is_well = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let disk = RepairableDisk(is_well.clone());
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(disk));
+    edit_document(&mut app, 1.0);
+    save(&mut app);
+    is_well.store(true, Ordering::Relaxed);
+    time_is_up(&mut app);
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    assert_eq!(markers_in(&path), 1);
+}
+
+/// Вопрос на экране, а файл меняют ещё раз, и автосохранение успевает на него взглянуть. Отвечает человек на то, что видел: новую
+/// версию его «Replace it» не затирает, о ней спрашивают снова.
+#[test]
+fn autosave_does_not_move_the_consent_to_a_newer_version() {
+    let folder = TempDir::new("consent-moved");
+    let path = folder.file("film.fcreator");
+    let mut app = saved_and_edited(&path, writer());
+    fs::write(&path, foreign(5)).unwrap();
+    save(&mut app);
+    let context = Context::default();
+    assert!(asks(&context, &mut app, notices::CHANGED_OUTSIDE_TITLE));
+    let later = foreign(6);
+    fs::write(&path, &later).unwrap();
+    time_is_up(&mut app);
+    // Щелчок по надписи в шапке мог прийти мгновением раньше вопроса: ответ на него тоже согласия не двигает.
+    app.save_flow().ask_about_file();
+    wait_for_save(&mut app);
+    app.answer_file_question(FileChoice::Replace);
+    wait_for_save(&mut app);
+    assert_eq!(fs::read(&path).unwrap(), later);
+    assert!(asks(
+        &Context::default(),
+        &mut app,
+        notices::CHANGED_OUTSIDE_TITLE
+    ));
+    app.answer_file_question(FileChoice::Replace);
+    wait_for_save(&mut app);
+    assert_eq!(markers_in(&path), 2, "а на неё согласились отдельно");
 }
 
 /// На чужую запись наткнулось автосохранение. Человек тянет клип и ни о чём не просил: вопрос ждёт, пока он отпустит мышь, и
@@ -236,7 +312,7 @@ fn the_second_window_does_not_write_until_the_first_is_closed() {
     assert_eq!(markers_in(&path), 3);
 }
 
-fn close_without_saving(app: &mut EditorApp) {
+pub(super) fn close_without_saving(app: &mut EditorApp) {
     app.request_close();
     if app.save.question().is_some() {
         app.apply_unsaved_answer(UnsavedAnswer::Discard);

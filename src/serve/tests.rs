@@ -3,7 +3,7 @@
 use super::{channels, service::Service};
 use crate::{
     config::AppConfig,
-    ending::{Aside, Ending, Stop},
+    ending::{Ending, Stop},
     export::{RunEvent, fake::FakeRunner},
     model::{
         fixtures::{Fixture, FixtureId},
@@ -17,7 +17,7 @@ use crate::{
     session::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
-        project::ProjectHome,
+        project::{ProjectHome, SafePlaces},
     },
     test_support::{DirectEdits, TempDir},
     workspace::WorkspaceSettings,
@@ -124,8 +124,9 @@ impl Bench {
         let writes = Box::new(runner.clone());
         let service = Service::open_with(home, writes, Some(film.clone()), &settings, None);
         let mut service = service.unwrap();
-        let aside = Aside::within(folder.path());
-        service.last_save.keep_copies_in(Some(aside));
+        service
+            .home
+            .keep_copies_in(SafePlaces::within(folder.path()));
         // Помощник проверок отмену слышит, но о конце сам не говорит.
         service.helper_leaves_within = Duration::from_millis(200);
         let door = DoorSettings {
@@ -193,9 +194,13 @@ impl Bench {
     }
 }
 
+fn untold_in(own: &Path) -> Vec<PathBuf> {
+    SafePlaces::within(own).untold(&[])
+}
+
 /// Копии, лежащие в стороне. О каждой скажут при следующем запуске окна.
 fn kept_in(folder: &TempDir) -> Vec<PathBuf> {
-    Aside::within(folder.path()).untold()
+    untold_in(folder.path())
 }
 
 fn mark(client: &Client, at: &str) -> Result<Receipt, Error> {
@@ -375,9 +380,9 @@ fn a_slow_write_is_waited_for_and_the_rest_is_saved_after_it() {
     let frees = Frees(Arc::clone(&bench.disk));
     let saving = bench.stuck_while_saving();
     // Диск оживает, когда копия уже лежит: служба к этому времени ждёт.
-    let aside = Aside::within(bench.folder.path());
+    let own = bench.folder.path().to_owned();
     let freeing = std::thread::spawn(move || {
-        while aside.untold().is_empty() {
+        while untold_in(&own).is_empty() {
             std::thread::sleep(Duration::from_millis(1));
         }
         drop(frees);
@@ -430,4 +435,32 @@ fn the_service_opens_the_channels_this_system_has() {
         why.contains("web = true") && why.contains("--stdin"),
         "{why}"
     );
+}
+
+/// Служба положила копию и ждёт медленный диск. Копию тем временем открыли в другом окне, поправили и сохранили. Диск ожил, и вся
+/// работа службы легла в свой файл, но чужой копии она уже не хозяйка.
+#[test]
+fn a_copy_somebody_works_with_is_not_removed() {
+    let mut bench = Bench::new();
+    bench.service.disk_answers_within = Duration::from_millis(500);
+    let before = markers_in(&bench.film);
+    let frees = Frees(Arc::clone(&bench.disk));
+    let saving = bench.stuck_while_saving();
+    let folder = bench.folder.path().to_owned();
+    let freeing = std::thread::spawn(move || {
+        while untold_in(&folder).is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let copy = untold_in(&folder).remove(0);
+        let theirs = Project::new(Default::default());
+        save_document(&theirs, &copy, &AtomicProjectWriter::new()).unwrap();
+        drop(frees);
+        copy
+    });
+    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
+    let copy = freeing.join().unwrap();
+    assert_eq!(markers_in(&bench.film), before + 2);
+    let kept = load_document(&copy).unwrap().document;
+    assert_eq!(kept.clip_count(), 0, "правка человека цела");
+    drop(saving.join().unwrap());
 }

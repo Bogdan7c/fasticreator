@@ -499,7 +499,7 @@ impl Host {
 fn identity_of(origin: &DocumentOrigin, ports: &Ports) -> ProjectIdentity {
     let known = match origin {
         DocumentOrigin::File { identity, .. } => *identity,
-        DocumentOrigin::New => None,
+        DocumentOrigin::New | DocumentOrigin::Rescued => None,
     };
     known.unwrap_or_else(|| ProjectIdentity::new(ports.identities.fresh()))
 }

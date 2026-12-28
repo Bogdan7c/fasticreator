@@ -1,10 +1,11 @@
 //! Запись голоса глазами человека: клавиша, отсчёт, дубль на монтаже и в проигрывателе.
 use super::super::editing_tests::{Window, seconds};
+use crate::app::Farewell;
 use crate::editor::EditorCommand;
-use crate::ending::Aside;
 use crate::engine::recorder::fake::FakeMicrophone;
 use crate::model::project::{Clip, TrackKind, TrackState};
 use crate::project_file::load_document;
+use crate::session::project::SafePlaces;
 use crate::state::voice::{MicrophoneSound, VoiceStage};
 use crate::test_support::TempDir;
 use crate::ui::notices;
@@ -433,12 +434,12 @@ fn a_take_survives_the_system_ending_the_window() {
     let (opened, started) = booth.roll();
     booth.speak(1.0, 0.5);
     booth.will_give(opened, started - opened + 1.0);
-    let aside = Aside::within(booth._folder.path());
+    let places = SafePlaces::within(booth._folder.path());
     let app = booth.window.app();
-    app.last_work.keep_copies_in(aside.clone());
-    app.end_by_system();
+    app.keep_copies_in(places.clone());
+    assert_eq!(app.end_by_system(), Farewell::Done);
     assert!(app.voice.is_none());
-    let copy = load_document(&aside.untold()[0]).unwrap().document;
+    let copy = load_document(&places.untold(&[])[0]).unwrap().document;
     assert_eq!(copy, *app.document());
     let clips = copy.tracks().iter().flat_map(|track| track.clips());
     let voices = clips.filter(|clip| clip.name().starts_with("Voice"));

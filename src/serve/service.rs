@@ -1,10 +1,7 @@
 //! Сама служба: сессия с проектом, дверь и забота о том, чтобы работа не пропала.
 use super::args::Launcher;
 use crate::{
-    ending::{
-        Aside, AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LOOKS_EVERY, LastSave, Stop, WhyAside,
-        say,
-    },
+    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LOOKS_EVERY, LastSave, Stop, WhyAside},
     engine::{
         format_trials::FormatTrials,
         ports::{OwnCard, exports::Finished},
@@ -12,16 +9,17 @@ use crate::{
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
     project_file::{AtomicProjectWriter, FileTrouble},
-    refusal_words::{load_error_text, write_error_text},
+    refusal_words::{load_error_text, not_kept_text, write_error_text},
     saving::Autosaving,
     session::{
         ClientSettings, EnginePorts, Keeper,
         door::{DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
-            Ended, NotWritten, ProjectActions, ProjectHome, ReplacesItself, Scribe, StoreError,
-            Told,
+            Ended, NotWritten, ProjectActions, ProjectHome, ReplacesItself, SafePlaces, Scribe,
+            StoreError, Told,
         },
     },
+    terminal::say,
     workspace::WorkspaceSettings,
 };
 use anyhow::Context as _;
@@ -45,7 +43,7 @@ const EXPORT_LOOKS_EVERY: Duration = Duration::from_millis(100);
 
 pub(super) struct Service {
     host: Host,
-    home: ProjectHome,
+    pub(super) home: ProjectHome,
     /// Кадры, звук и экспорт. Видеокарту открывает первая просьба о них.
     pub(super) engine: EnginePorts,
     pub(super) desk: DoorDesk,
@@ -103,14 +101,19 @@ impl Service {
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
         home.tell_trouble(&host);
-        if home.trouble() == Some(FileTrouble::OpenElsewhere) {
-            eprintln!(
+        match home.trouble() {
+            Some(FileTrouble::OpenElsewhere) => eprintln!(
                 "The project is already open in another window, so nothing is written to its file \
                  while that window has it"
-            );
+            ),
+            Some(FileTrouble::LockUnreadable) => eprintln!(
+                "The lock beside the project belongs to another user and cannot be read, so \
+                 nothing is written to the project"
+            ),
+            Some(FileTrouble::ChangedOutside { .. }) | None => {}
         }
-        let mut last_save = LastSave::new(host.clone(), home.clone(), AtTheEnd::SaveTheFile);
-        last_save.keep_copies_in(Aside::usual());
+        home.keep_copies_in(SafePlaces::usual());
+        let last_save = LastSave::new(host.clone(), home.clone(), AtTheEnd::SaveTheFile);
         Ok(Self {
             _keeper: Keeper::of_dues(host.clone())?,
             desk: DoorDesk::closed(&host, folder, OwnerIs::Away),
@@ -204,7 +207,7 @@ impl Service {
     fn save(&mut self, stop: &Stop) -> anyhow::Result<Kept> {
         let is_hurried = || stop.is_asked_again();
         let kept = self.last_save.keep(self.disk_answers_within, &is_hurried);
-        kept.context("the project is lost")
+        kept.map_err(|why| anyhow::anyhow!("the project is lost: {}", not_kept_text(&why)))
     }
 
     /// Говорит, где теперь лежит работа. Копия вместо своего файла — ошибка, если файл у проекта есть.
@@ -273,8 +276,8 @@ fn tell(told: Told) {
             is_counter: false,
             ..
         }) => StoreError::NotStored(why).into(),
-        Told::Stuck(trouble) => NotWritten::NotOurs(trouble),
-        Told::Ended(_) => return,
+        Told::Stuck(trouble, _) => NotWritten::NotOurs(trouble),
+        Told::Ended(_) | Told::PutAside { .. } => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));
 }

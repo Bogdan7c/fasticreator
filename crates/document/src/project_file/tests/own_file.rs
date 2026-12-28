@@ -2,8 +2,8 @@
 use crate::{
     model::{fixtures::FixtureId, project::Project, time::Time},
     project_file::{
-        AtomicProjectWriter, Consent, FileTrouble, NotStored, OwnFile, WriteError, encode,
-        load_document, save_document,
+        AtomicProjectWriter, Consent, FilePrint, FileTrouble, NotStored, OwnFile, WriteError,
+        encode, load_document, save_document,
     },
     test_support::{TempDir, fixture_project},
 };
@@ -41,7 +41,15 @@ fn save(file: &OwnFile, project: &Project) -> Result<(), NotStored> {
 
 fn is_changed(refused: Result<(), NotStored>) -> bool {
     let trouble = refused.unwrap_err().trouble();
-    trouble == Some(FileTrouble::ChangedOutside)
+    matches!(trouble, Some(FileTrouble::ChangedOutside { .. }))
+}
+
+/// Соглашается заменить то, что лежит в файле, когда о нём спросили.
+fn agree(file: &OwnFile) {
+    let Some(FileTrouble::ChangedOutside { found }) = file.trouble() else {
+        panic!("спрашивать не о чем");
+    };
+    file.agree_to_replace(found);
 }
 
 fn markers_in(path: &Path) -> usize {
@@ -60,7 +68,8 @@ fn work_of_another_program_is_never_written_over() {
     fs::write(&path, "someone's work").unwrap();
     for _ in 0..2 {
         assert!(is_changed(save(&file, &film(3))));
-        assert_eq!(file.trouble(), Some(FileTrouble::ChangedOutside));
+        let found = FilePrint::of(b"someone's work");
+        assert_eq!(file.trouble(), Some(FileTrouble::ChangedOutside { found }));
         assert_eq!(fs::read(&path).unwrap(), b"someone's work");
     }
     assert_eq!(
@@ -134,11 +143,14 @@ fn consent_covers_only_the_version_it_was_given_for() {
     let file = opened(&path);
     fs::write(&path, "first").unwrap();
     assert!(is_changed(save(&file, &film(1))));
-    file.agree_to_replace();
+    let first = FilePrint::of(b"first");
     fs::write(&path, "second").unwrap();
+    // Мы сами на файл уже взглянули, а человек — ещё нет: согласие он даёт на то, что видел.
+    assert!(file.look_again().is_some());
+    file.agree_to_replace(first);
     assert!(is_changed(save(&file, &film(1))));
     assert_eq!(fs::read(&path).unwrap(), b"second");
-    file.agree_to_replace();
+    agree(&file);
     save(&file, &film(1)).unwrap();
     assert_eq!(markers_in(&path), 1);
 }
@@ -277,4 +289,113 @@ fn a_read_only_folder_opens_and_is_guarded_by_the_print() {
     fs::write(&path, "someone's work").unwrap();
     assert!(is_changed(save(&file, &film(1))));
     assert_eq!(fs::read(&path).unwrap(), b"someone's work");
+}
+
+/// Ждёт, пока эта программа откроет файл для чтения. Больше его здесь никто не открывает.
+#[cfg(target_os = "linux")]
+fn wait_until_it_is_read(path: &Path) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let is_open = || {
+        let files = fs::read_dir("/proc/self/fd").unwrap();
+        let mut leads = files.filter_map(|file| fs::read_link(file.ok()?.path()).ok());
+        leads.any(|lead| lead == path)
+    };
+    while !is_open() {
+        assert!(std::time::Instant::now() < until, "файл так и не открыли");
+    }
+}
+
+/// Проект большой, и сверка длится. Пока его дочитывают, облачная папка кладёт на его место чужую версию. Прочли мы прежнюю, и она
+/// своя, но заменять-то пришлось бы уже чужую.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_replaced_while_it_is_being_checked_survives() {
+    use crate::project_file::{Over, ProjectWriter as _};
+    let folder = TempDir::new("own-file-replaced");
+    let path = folder.path().canonicalize().unwrap().join("film.fcreator");
+    let (ours, theirs) = (vec![b'a'; 64 << 20], folder.file("theirs"));
+    fs::write(&path, &ours).unwrap();
+    fs::write(&theirs, "someone's work").unwrap();
+    let known = Over::Known(FilePrint::of(&ours));
+    let refused = std::thread::scope(|scope| {
+        let writing = scope.spawn(|| WRITER.write(&path, b"mine", known));
+        wait_until_it_is_read(&path);
+        fs::rename(&theirs, &path).unwrap();
+        writing.join().unwrap()
+    });
+    assert_eq!(fs::read(&path).unwrap(), b"someone's work");
+    assert!(
+        matches!(refused, Err(WriteError::Changed { .. })),
+        "{refused:?}"
+    );
+}
+
+/// В общей папке замок оставил другой пользователь, и прочесть его нам не дают. Держит ли он кого-нибудь, не узнать — значит, писать
+/// нельзя, и сказано об этом честно.
+#[cfg(unix)]
+#[test]
+fn a_lock_of_another_user_is_respected() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = TempDir::new("own-file-other-user");
+    let path = written(&folder, &film(0));
+    let lock = folder.file(".film.fcreator.lock");
+    fs::write(&lock, "").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o000)).unwrap();
+    let file = opened(&path);
+    assert!(save(&file, &film(1)).is_err());
+    assert_eq!(markers_in(&path), 0);
+    assert_eq!(file.trouble(), Some(FileTrouble::LockUnreadable));
+    fs::remove_file(&lock).unwrap();
+    assert_eq!(file.look_again(), None);
+    save(&file, &film(1)).unwrap();
+}
+
+/// Дописывали один счёт номеров, а проект тем временем убрали. Ради счёта его не воскрешают.
+#[test]
+fn a_counter_does_not_bring_a_removed_file_back() {
+    use crate::project_file::{Over, ProjectWriter, raise_counter};
+    /// Файл убирают, когда его уже прочли, но ещё не заменили.
+    struct RemovedMeanwhile;
+    impl ProjectWriter for RemovedMeanwhile {
+        fn write(
+            &self,
+            path: &Path,
+            bytes: &[u8],
+            over: Over,
+        ) -> Result<std::time::SystemTime, WriteError> {
+            fs::remove_file(path).unwrap();
+            WRITER.write(path, bytes, over)
+        }
+    }
+    let folder = TempDir::new("own-file-counter-gone");
+    let path = written(&folder, &film(0));
+    let known = load_document(&path).unwrap().document;
+    let reached = known.free_number() + 5;
+    let raised = raise_counter(&path, (&known, reached), &RemovedMeanwhile);
+    assert!(raised.is_err());
+    assert!(!path.exists());
+}
+
+/// Убирают только своё: то самое, что оставили, и пока его никто не открыл.
+#[test]
+fn only_our_own_untouched_file_is_removed() {
+    let folder = TempDir::new("own-file-remove");
+    let path = written(&folder, &film(0));
+    let ours = opened(&path);
+    save(&ours, &film(1)).unwrap();
+    ours.let_go();
+    let reader = opened(&path);
+    assert!(!ours.remove(), "его открыли");
+    assert!(path.exists());
+    save(&reader, &film(2)).unwrap();
+    drop(reader);
+    assert!(!ours.remove(), "его поправили");
+    assert_eq!(markers_in(&path), 2);
+    let ours = opened(&path);
+    assert!(ours.remove());
+    assert!(folder.entries().is_empty(), "{:?}", folder.entries());
+    // В своём же файле может лежать и то, чего мы никогда не видели.
+    fs::write(&path, "someone's work").unwrap();
+    assert!(!OwnFile::at(&path).remove());
+    assert!(path.exists());
 }

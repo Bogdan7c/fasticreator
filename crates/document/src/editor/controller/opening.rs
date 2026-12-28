@@ -41,7 +41,7 @@ impl Opening {
         // Прежние файлы хранят дорожки, опустевшие после удалений. Уборка — не правка
         // пользователя: точка сохранения ниже берётся уже с чистого документа.
         document.stand_back();
-        if matches!(origin, DocumentOrigin::File { .. }) {
+        if !matches!(origin, DocumentOrigin::New) {
             document.remove_all_empty_tracks();
         }
         document.adopt_numbers();
@@ -50,6 +50,7 @@ impl Opening {
         let mut savepoint = match origin {
             // Новый проект ещё не записывали: файла нет.
             DocumentOrigin::New => SavePoint::new(&document),
+            DocumentOrigin::Rescued => SavePoint::rescued(&document),
             // Прочитанный файл: время его записи приходит от файла.
             DocumentOrigin::File { written_at, .. } => SavePoint::from_file(&document, written_at),
         };
@@ -74,7 +75,7 @@ impl EditorController {
     ) -> DocumentRevision {
         let known = match origin {
             DocumentOrigin::File { identity, .. } => identity,
-            DocumentOrigin::New => None,
+            DocumentOrigin::New | DocumentOrigin::Rescued => None,
         };
         let identity = known.or_else(|| self.fresh_identity().map(ProjectIdentity::new));
         drop(self.open(Opening::of(document, origin, identity)));

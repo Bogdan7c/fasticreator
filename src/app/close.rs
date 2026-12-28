@@ -70,6 +70,8 @@ impl EditorApp {
             self.request_close();
             return false;
         }
+        self.controller.home().part_with_copy();
+        self.last_work.is_settled();
         self.shut_down();
         context.send_viewport_cmd(egui::ViewportCommand::Close);
         true

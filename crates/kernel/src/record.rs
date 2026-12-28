@@ -198,6 +198,7 @@ pub(crate) fn file_trouble(reason: Option<&str>) {
         None => 0,
         Some(reasons::FILE_CHANGED_OUTSIDE) => 1,
         Some(reasons::FILE_OPEN_ELSEWHERE) => 2,
+        Some(reasons::FILE_LOCK_UNREADABLE) => 4,
         Some(_) => 3,
     };
     trace::event(&FILE_TROUBLE).value(Value::code(why)).send();

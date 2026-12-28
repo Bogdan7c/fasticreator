@@ -1,17 +1,27 @@
 //! Последняя запись проекта. Работа ложится в свой файл, а нельзя туда — копией в личную папку. Звать можно много раз: берегут
 //! только то, чего ещё не сберегли, а копия, ставшая ненужной, исчезает.
-use super::{Aside, LOOKS_EVERY, say};
+//!
+//! Диска нигде не ждут без срока: и свой файл, и каждую копию пишет отдельный поток. Зависшая сеть не уносит работу с собой, а
+//! вторая просьба системы слышна всегда.
+use super::{HURRIED_PLACE_ANSWERS_WITHIN, LOOKS_EVERY, PLACE_ANSWERS_WITHIN};
 use crate::{
     editor::AutosaveScope,
-    project_file::{AtomicProjectWriter, DEFAULT_FILE_NAME},
-    session::project::{Destination, NotWritten, ProjectHome, has_nothing_to_lose, write},
+    project_file::AtomicProjectWriter,
+    refusal_words::not_kept_text,
+    session::project::{
+        Destination, KeptCopy, Lost, NotKept, NotWritten, ProjectHome, Work, has_nothing_to_lose,
+        write,
+    },
+    terminal::say,
 };
-use anyhow::Context as _;
 use kernel::{Cause, Host};
 use protocol::{FileState, Revision};
 use std::{
-    path::{Path, PathBuf},
-    sync::mpsc::{RecvTimeoutError, sync_channel},
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc::{RecvTimeoutError, sync_channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -54,50 +64,67 @@ pub enum WhyAside {
 pub struct LastSave {
     host: Host,
     home: ProjectHome,
-    aside: Option<Aside>,
     own_file: AtTheEnd,
     copy: Option<Copy>,
+    /// Записка о том, что работа пропала. Нашлось место — записки не остаётся.
+    lost: Option<PathBuf>,
 }
 
-/// Копия, которую мы же и оставили.
+/// Копия, в которой лежит работа.
 struct Copy {
-    path: PathBuf,
-    version: Revision,
+    kept: KeptCopy,
+    /// `None` — из этой копии проект открыли, и нынешнего в ней ещё нет.
+    version: Option<Revision>,
 }
 
 impl LastSave {
-    pub fn new(host: Host, home: ProjectHome, own_file: AtTheEnd) -> Self {
+    pub const fn new(host: Host, home: ProjectHome, own_file: AtTheEnd) -> Self {
         Self {
             host,
             home,
-            aside: None,
             own_file,
             copy: None,
+            lost: None,
         }
     }
 
-    /// Куда класть копию. `None` — личной папки у пользователя нет, и беречь работу, которой не место в файле, негде.
-    pub fn keep_copies_in(&mut self, aside: Option<Aside>) {
-        self.aside = aside;
-    }
-
-    /// Бережёт подтверждённое: чей-либо незаконченный жест в него не входит. Диска ждут не дольше `patience`, а когда просят
-    /// поторопиться, не ждут вовсе. Ошибка — беречь негде.
+    /// Бережёт подтверждённое: чей-либо незаконченный жест в него не входит. Своего файла ждут не дольше `patience`, а когда просят
+    /// поторопиться, не ждут вовсе. Ошибка — работы нет нигде, кроме памяти, и следующий запуск об этом скажет.
     pub fn keep(
         &mut self,
         patience: Duration,
         is_hurried: &dyn Fn() -> bool,
-    ) -> anyhow::Result<Kept> {
+    ) -> Result<Kept, NotKept> {
         let until = Instant::now() + patience;
         let is_over = || Instant::now() >= until || is_hurried();
         let Some(why) = self.save(&is_over) else {
             if let Some(copy) = self.copy.take() {
-                Aside::forget(&copy.path);
+                in_time(&waits_for_place(is_hurried), move || {
+                    copy.kept.is_not_needed();
+                });
             }
+            self.is_settled();
             return Ok(Kept::InFile);
         };
-        let copy = self.keep_aside()?;
-        Ok(Kept::Aside { copy, why })
+        match self.keep_aside(is_hurried) {
+            Ok(copy) => {
+                self.is_settled();
+                Ok(Kept::Aside { copy, why })
+            }
+            Err(why) => {
+                self.note_lost(&why, is_hurried);
+                Err(why)
+            }
+        }
+    }
+
+    /// Пропавшей работы больше нет: она сбережена, или человек решил её судьбу сам.
+    pub fn is_settled(&mut self) {
+        if let Some(note) = self.lost.take()
+            && let Err(error) = std::fs::remove_file(&note)
+        {
+            say(format_args!("{} stays: {error}", note.display()));
+        }
     }
 
     /// Пишет в свой файл. `None` — всё, что было, в нём лежит.
@@ -152,26 +179,78 @@ impl LastSave {
         }
     }
 
-    fn keep_aside(&mut self) -> anyhow::Result<PathBuf> {
-        let aside = self.aside.as_ref().context("there is no personal folder")?;
-        // Версию узнают раньше документа: новая правка между ними попадёт в копию, а копию потом перепишут ещё раз.
-        let version = self.host.revision();
-        if let Some(copy) = &mut self.copy {
-            if copy.version != version {
-                aside.write(&self.host.confirmed(), &copy.path)?;
-                copy.version = version;
-            }
-            return Ok(copy.path.clone());
+    /// Кладёт копию туда, где получится. Ошибка — первая: дальше пробовали уже запасные места.
+    fn keep_aside(&mut self, is_hurried: &dyn Fn() -> bool) -> Result<PathBuf, NotKept> {
+        // Проект открыли из копии: в неё же он и вернётся.
+        let rescued = || {
+            let kept = self.home.rescued_from()?;
+            let version = None;
+            Some(Copy { kept, version })
+        };
+        let former = self.copy.take().or_else(rescued);
+        if let Some(copy) = &former
+            && copy.version == Some(self.host.revision())
+        {
+            let path = copy.kept.path().to_owned();
+            self.copy = former;
+            return Ok(path);
         }
-        let own = self.home.path();
-        let named = own.as_deref().unwrap_or(Path::new(DEFAULT_FILE_NAME));
-        let name = named.file_stem().unwrap_or_default().to_string_lossy();
-        let path = aside.keep(&self.host.confirmed(), &name)?;
-        self.copy = Some(Copy {
-            path: path.clone(),
-            version,
+        let work = Arc::new(Work::of(&self.host, &self.home));
+        let version = Some(work.version);
+        let mut first = None;
+        // Прежнюю копию за это время могли открыть и поправить. Тогда её не трогают, а рядом встаёт новая.
+        if let Some(Copy { kept, .. }) = former {
+            let (copy, work) = (kept.clone(), work.clone());
+            let renewed = in_time(&waits_for_place(is_hurried), move || copy.renew(&work));
+            match renewed.unwrap_or(Err(NotKept::TooSlow)) {
+                Ok(()) => {
+                    let path = kept.path().to_owned();
+                    self.copy = Some(Copy { kept, version });
+                    return Ok(path);
+                }
+                Err(why) => first = Some(why),
+            }
+        }
+        for place in self.home.safe_places().in_order(&work) {
+            let work = work.clone();
+            let kept = in_time(&waits_for_place(is_hurried), move || place.keep(&work));
+            match kept.unwrap_or(Err(NotKept::TooSlow)) {
+                Ok(kept) => {
+                    let path = kept.path().to_owned();
+                    self.copy = Some(Copy { kept, version });
+                    return Ok(path);
+                }
+                Err(why) => _ = first.get_or_insert(why),
+            }
+        }
+        Err(first.unwrap_or(NotKept::NoPlace))
+    }
+
+    fn note_lost(&mut self, why: &NotKept, is_hurried: &dyn Fn() -> bool) {
+        if self.lost.is_some() {
+            return;
+        }
+        let lost = Lost {
+            project: Work::of(&self.host, &self.home).name().to_owned(),
+            why: not_kept_text(why),
+        };
+        let places = self.home.safe_places();
+        let noted = in_time(&waits_for_place(is_hurried), move || {
+            places.note_lost(&lost)
         });
-        Ok(path)
+        self.lost = noted.flatten();
+    }
+}
+
+/// Сколько ещё ждать одного места, если начали сейчас.
+fn waits_for_place(is_hurried: &dyn Fn() -> bool) -> impl Fn() -> bool {
+    let began = Instant::now();
+    move || {
+        let patience = match is_hurried() {
+            true => HURRIED_PLACE_ANSWERS_WITHIN,
+            false => PLACE_ANSWERS_WITHIN,
+        };
+        began.elapsed() >= patience
     }
 }
 
@@ -188,17 +267,17 @@ fn count(host: &Host, home: &ProjectHome) {
 }
 
 /// Делает дело в стороне и ждёт его, пока не пора. `None` — не дождались: зависший диск не должен унести с собой и копию.
-fn in_time<Done: Send + 'static>(
+pub fn in_time<Done: Send + 'static>(
     is_over: &dyn Fn() -> bool,
     work: impl FnOnce() -> Done + Send + 'static,
 ) -> Option<Done> {
     let (tell, told) = sync_channel(1);
     let working = std::thread::Builder::new()
-        .name("last-save".to_owned())
+        .name("disk-in-time".to_owned())
         // Не дождались — и рассказывать некому.
         .spawn(move || drop(tell.send(work())));
     if let Err(error) = working {
-        say(format_args!("The last save did not start: {error}"));
+        say(format_args!("The disk was not asked: {error}"));
     }
     loop {
         match told.recv_timeout(LOOKS_EVERY) {

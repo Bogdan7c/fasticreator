@@ -4,29 +4,28 @@
 //! | --- | --- |
 //! | `signals` | Просьбы системы закончить |
 //! | `last_save` | Последняя запись: в свой файл, а не вышло — копией в стороне |
-//! | `aside` | Папка с такими копиями и то, о каких из них человеку ещё не сказали |
+//!
+//! Где лежат копии и как о них узнаёт человек, решает [`SafePlaces`](crate::session::project::SafePlaces).
 //!
 //! Правила одни у окна и у службы без окна. Сначала бережётся то, что уже подтверждено, и только потом чего-нибудь ждут: сколько
 //! времени дано, никто не скажет, а не успевшего система убивает.
-mod aside;
 mod last_save;
 mod signals;
 
-pub use aside::Aside;
-pub use last_save::{AtTheEnd, Kept, LastSave, WhyAside};
+pub use last_save::{AtTheEnd, Kept, LastSave, WhyAside, in_time};
 pub use signals::{Ending, Stop};
 
-use std::{fmt, io::Write as _, time::Duration};
+use std::time::Duration;
 
 /// Сколько ждать диска, на который пишут в последний раз. Не настройка: исправный отвечает за доли секунды, а систему, которая
 /// ждать не станет, выбирает не человек. После этого работа ложится копией в личную папку, и на неё ещё должно остаться время.
 pub const DISK_ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 
+/// Сколько ждать каждого места для копии. Не настройка по той же причине: зависшее место не должно отнять время у следующего.
+pub const PLACE_ANSWERS_WITHIN: Duration = Duration::from_secs(2);
+
+/// Столько ждут копии, когда просят поторопиться. Исправному диску этого довольно, а совсем не ждать значило бы потерять работу.
+const HURRIED_PLACE_ANSWERS_WITHIN: Duration = Duration::from_millis(300);
+
 /// Как часто смотреть, закончилось ли начатое.
 pub const LOOKS_EVERY: Duration = Duration::from_millis(5);
-
-/// Говорит тому, кто читает терминал. Терминала к этому мигу может уже не быть: `eprintln!` на его месте уронил бы поток, который
-/// бережёт работу.
-pub fn say(words: fmt::Arguments<'_>) {
-    let _ = writeln!(std::io::stderr(), "{words}");
-}

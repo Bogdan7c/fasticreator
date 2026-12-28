@@ -1,5 +1,8 @@
 //! Проект, прочитанный из файла: документ и всё, что файл рассказал о нём.
-use super::home::At;
+use super::{
+    copies::KeptCopy,
+    home::{At, Lives},
+};
 use crate::{
     editor::DocumentOrigin,
     model::{identity::ProjectIdentity, ids::MediaId, project::Project, window_view::WindowView},
@@ -40,21 +43,24 @@ impl ProjectFile {
         })
     }
 
-    /// Документ — сессии, а место файла и взгляд — программе.
+    /// Документ — сессии, а место файла и взгляд — программе. Копия спасённой работы проекту не место: своего файла у неё ещё нет.
     pub fn split(self) -> (Opened, At) {
-        let origin = DocumentOrigin::File {
-            written_at: self.written_at,
-            identity: self.identity,
+        let (origin, lives) = match KeptCopy::at(&self.path, &self.place) {
+            Some(copy) => (DocumentOrigin::Rescued, Lives::InCopy(copy)),
+            None => {
+                let origin = DocumentOrigin::File {
+                    written_at: self.written_at,
+                    identity: self.identity,
+                };
+                let (path, file) = (self.path, self.place);
+                (origin, Lives::InFile { path, file })
+            }
         };
         let opened = Opened {
             document: self.document,
             origin,
         };
-        let at = At {
-            path: self.path,
-            file: self.place,
-            view: self.view,
-        };
-        (opened, at)
+        let view = self.view;
+        (opened, At { lives, view })
     }
 }

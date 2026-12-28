@@ -118,6 +118,23 @@ impl SaveFlow {
         }
     }
 
+    /// Закрывает окно, когда работа ляжет туда, куда сейчас укажет человек.
+    pub fn close_after_saving_as(
+        &mut self,
+        project_name: &str,
+        controller: &mut WindowController,
+        events: &mut Vec<SaveEvent>,
+    ) {
+        self.after_write = Some(Waiting::writing(PendingIntent::CloseWindow));
+        self.ask_where_to_save(project_name, controller, events);
+    }
+
+    /// Закрывает окно вместе с работой, которую сберечь негде: человек об этом знает.
+    pub fn close_losing_all(&mut self, controller: &WindowController) {
+        self.parted_at = Some(controller.known_version());
+        self.close_approved = true;
+    }
+
     /// Записывает ли проект себя сам: включено автосохранение, есть куда писать и писать туда можно.
     fn keeps_itself(&self) -> bool {
         self.autosave_enabled() && self.has_file() && self.home.trouble().is_none()

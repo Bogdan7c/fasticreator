@@ -347,6 +347,41 @@ fn a_file_open_elsewhere_is_not_written_from_here() {
     assert_eq!(other(&elsewhere), None);
 }
 
+/// Гость открывает копию спасённой работы. Своего файла у неё нет: она не сохранена, и место ей называют заново. Нашлось — копии
+/// больше нет.
+#[test]
+fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let marks = desk.markers();
+    let copy = desk
+        .home
+        .safe_places()
+        .keep(&Work::of(&desk.host, &desk.home));
+    let copy = copy.unwrap().path().to_owned();
+    let inside = desk.file("copy.fcreator");
+    // Гостю открыта одна папка: копию вместе с запиской кладут туда.
+    let note = |path: &Path| {
+        path.with_file_name(format!(
+            ".{}.note",
+            path.file_name().unwrap().to_str().unwrap()
+        ))
+    };
+    std::fs::rename(note(&copy), note(&inside)).unwrap();
+    std::fs::rename(&copy, &inside).unwrap();
+    let discard = json!({ "path": inside, "unsaved": "discard" });
+    desk.act(OPEN, discard).unwrap();
+    assert_eq!(desk.markers(), marks);
+    assert_eq!(desk.host.file_state(), FileState::Unsaved);
+    assert_eq!(desk.refused(SAVE, json!({})), reasons::PROJECT_NOT_NAMED);
+    let film = desk.file("home.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    assert_eq!(markers_in(&film), marks);
+    assert!(!inside.exists() && !note(&inside).exists());
+}
+
 /// Запись начали, а проект сменили раньше, чем до файла дошла очередь. В файле прежнего — его же содержимое, места нынешнего
 /// она не трогает. А занял нынешний этот самый файл — запоздалая запись его не затирает.
 #[test]

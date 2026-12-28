@@ -5,7 +5,8 @@
 //! остался бы на прежнем, а на сетевых дисках Windows запертого файла не прочёл бы никто другой.
 //!
 //! Уходя, хозяин соседний файл убирает. Остаётся он только после падения и ничего не значит: следующий хозяин займёт его и уберёт
-//! за собой.
+//! за собой. Права у него те же, что у самого файла: кому можно открыть проект, тому можно увидеть и то, что он занят.
+use crate::file_look;
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, ErrorKind},
@@ -27,6 +28,9 @@ pub struct FileLock {
 pub enum NoLock {
     /// Файл держит другой.
     Taken,
+    /// Замок есть, а прочесть его нам не дают: его завёл другой пользователь. Держит ли он кого-нибудь, не узнать, поэтому считают,
+    /// что держит.
+    Unreadable,
     /// Замков здесь не бывает: папка только для чтения, или диск их не знает.
     Unavailable(io::Error),
 }
@@ -36,7 +40,9 @@ impl FileLock {
     pub fn take(path: &Path) -> Result<Self, NoLock> {
         let beside = beside(path);
         for _ in 0..TRIES {
-            let (file, is_ours) = open(&beside).map_err(NoLock::Unavailable)?;
+            let Some((file, whose)) = open(&beside, path)? else {
+                continue;
+            };
             let lock = Self {
                 file,
                 path: beside.clone(),
@@ -50,10 +56,14 @@ impl FileLock {
                     return Err(NoLock::Taken);
                 }
                 Err(TryLockError::Error(error)) => {
-                    if !is_ours {
+                    if whose != Whose::Ours {
                         lock.leave_alone();
                     }
-                    return Err(NoLock::Unavailable(error));
+                    return Err(match whose {
+                        // Некоторые сети запирают только то, во что можно писать.
+                        Whose::ReadOnly => NoLock::Unreadable,
+                        Whose::Ours | Whose::Shared => NoLock::Unavailable(error),
+                    });
                 }
             }
         }
@@ -90,21 +100,43 @@ fn beside(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Открывает соседний файл и отвечает, завели ли его мы.
-fn open(path: &Path) -> io::Result<(File, bool)> {
+/// Кто завёл соседний файл и что нам с ним можно.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// Мы сами и только что.
+    Ours,
+    /// Не мы, но писать в него можно и нам.
+    Shared,
+    /// Другой пользователь: писать туда нам нельзя, да и незачем.
+    ReadOnly,
+}
+
+/// Открывает файл замка `path`, соседа файла `film`. `None` — его как раз убрали: пробуют снова.
+fn open(path: &Path, film: &Path) -> Result<Option<(File, Whose)>, NoLock> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     match options.clone().create_new(true).open(path) {
-        Ok(file) => return Ok((file, true)),
+        Ok(file) => {
+            // Самого файла может ещё и не быть.
+            if let Ok(film) = fs::metadata(film) {
+                file_look::take_after(&file, &film);
+            }
+            return Ok(Some((file, Whose::Ours)));
+        }
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
+        Err(error) => return Err(NoLock::Unavailable(error)),
     }
-    let opened = match options.clone().create(true).truncate(false).open(path) {
-        // Его завёл другой пользователь: писать туда нам нельзя, но и незачем.
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => File::open(path),
-        opened => opened,
+    let is_refused = |error: &io::Error| error.kind() == ErrorKind::PermissionDenied;
+    let opened = match options.open(path) {
+        Err(error) if is_refused(&error) => File::open(path).map(|file| (file, Whose::ReadOnly)),
+        opened => opened.map(|file| (file, Whose::Shared)),
     };
-    opened.map(|file| (file, false))
+    match opened {
+        Ok(opened) => Ok(Some(opened)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) if is_refused(&error) => Err(NoLock::Unreadable),
+        Err(error) => Err(NoLock::Unavailable(error)),
+    }
 }
 
 #[cfg(unix)]
@@ -206,5 +238,45 @@ mod tests {
         fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o500)).unwrap();
         let taken = FileLock::take(&folder.file("film.fcreator"));
         assert!(matches!(taken, Err(NoLock::Unavailable(_))), "{taken:?}");
+    }
+
+    /// Общая папка, и замок в ней завёл другой пользователь. Не прочесть его — не значит, что проект свободен.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_that_cannot_be_read_is_not_a_free_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = TempDir::new("file-lock-of-another");
+        let film = folder.file("film.fcreator");
+        fs::write(&film, "").unwrap();
+        fs::write(beside(&film), "").unwrap();
+        let allow = |mode| {
+            fs::set_permissions(beside(&film), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o000);
+        let taken = FileLock::take(&film);
+        assert!(matches!(taken, Err(NoLock::Unreadable)), "{taken:?}");
+        assert!(beside(&film).exists(), "чужого не убирают");
+        // Читать можно, а писать нет: этого замку хватает.
+        allow(0o444);
+        let lock = FileLock::take(&film).unwrap();
+        assert!(is_taken(&film));
+        drop(lock);
+    }
+
+    /// Кому можно открыть проект, тому видно и то, что он занят.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_is_as_open_as_the_file_it_guards() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = TempDir::new("file-lock-rights");
+        let film = folder.file("film.fcreator");
+        fs::write(&film, "").unwrap();
+        for mode in [0o664, 0o600] {
+            fs::set_permissions(&film, fs::Permissions::from_mode(mode)).unwrap();
+            let lock = FileLock::take(&film).unwrap();
+            let now = fs::metadata(beside(&film)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(now, mode, "{now:o}");
+            drop(lock);
+        }
     }
 }

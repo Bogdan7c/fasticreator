@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 /// в списке исключений. Переставить модуль можно осознанной правкой этого списка.
 const ORDER: &[&str] = &[
     // Чистое: понадобится ядру, а движку уже нужно.
+    "terminal",
     "personal_home",
     "identity",
     "lut_file",
@@ -52,6 +53,7 @@ const ORDER: &[&str] = &[
 /// Модули `crates/document/src/lib.rs` снизу вверх. Программа берёт их в корне (`use document::{model, …}`)
 /// и зовёт по-прежнему `crate::model::…`: для неё они ниже любого своего модуля.
 const DOCUMENT_ORDER: &[&str] = &[
+    "file_look",
     "atomic_file",
     "file_lock",
     "model",

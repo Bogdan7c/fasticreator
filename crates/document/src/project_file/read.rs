@@ -162,8 +162,16 @@ pub(super) fn read_record(path: &Path) -> Result<(Decoded, FilePrint), LoadError
             // Вид отказа ввода-вывода.
             kind: error.kind(),
         })?;
-    // Разбираем документ без обращения к диску.
-    Ok((decode_record(&bytes)?, FilePrint::of(&bytes)))
+    // Разбираем документ без обращения к диску. Отпечаток считают рядом: открытия большого проекта он не удлиняет.
+    std::thread::scope(|scope| {
+        let printing = std::thread::Builder::new()
+            .name("file-print".to_owned())
+            .spawn_scoped(scope, || FilePrint::of(&bytes));
+        let decoded = decode_record(&bytes)?;
+        let print = printing.ok().and_then(|printing| printing.join().ok());
+        // Второго потока система могла и не дать: тогда считают здесь же.
+        Ok((decoded, print.unwrap_or_else(|| FilePrint::of(&bytes))))
+    })
 }
 
 /// Разбирает файл, у которого все номера заменены по правилу `numbers`: такой документ можно влить в

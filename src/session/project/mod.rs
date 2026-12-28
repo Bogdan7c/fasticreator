@@ -10,8 +10,10 @@
 //! | `saving` | Одна начатая запись |
 //! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
 //! | `names` | Как называется файл проекта |
+//! | `copies` | Копии работы, которой нет места в своём файле: куда их кладут и как узнают |
 //! | `errands` | Просьбы чужих программ, которые исполняет окно |
 //! | `described` | Имена, входы и права действий |
+mod copies;
 mod described;
 mod errands;
 mod file;
@@ -22,6 +24,7 @@ mod scribe;
 #[cfg(test)]
 mod tests;
 
+pub use copies::{KeptCopy, Lost, NotKept, SafePlaces, Work};
 pub use described::Unsaved;
 pub use errands::{Errand, Errands};
 pub use file::ProjectFile;
@@ -99,7 +102,11 @@ impl ProjectActions {
         self.write(to, asked).map_err(|refusal| {
             let is_about_place = matches!(
                 refusal.reason.as_deref(),
-                Some(reasons::FILE_EXISTS | reasons::FILE_OPEN_ELSEWHERE)
+                Some(
+                    reasons::FILE_EXISTS
+                        | reasons::FILE_OPEN_ELSEWHERE
+                        | reasons::FILE_LOCK_UNREADABLE
+                )
             );
             if is_about_place {
                 refusal.in_field("path")
@@ -257,16 +264,17 @@ pub fn has_nothing_to_lose(file: FileState) -> bool {
 /// Беда с файлом именем из словаря причин.
 const fn reason_of(trouble: FileTrouble) -> &'static str {
     match trouble {
-        FileTrouble::ChangedOutside => reasons::FILE_CHANGED_OUTSIDE,
+        FileTrouble::ChangedOutside { .. } => reasons::FILE_CHANGED_OUTSIDE,
         FileTrouble::OpenElsewhere => reasons::FILE_OPEN_ELSEWHERE,
+        FileTrouble::LockUnreadable => reasons::FILE_LOCK_UNREADABLE,
     }
 }
 
 fn not_ours(trouble: FileTrouble) -> Refusal {
     let code = match trouble {
-        FileTrouble::ChangedOutside => RefusalCode::Conflict,
+        FileTrouble::ChangedOutside { .. } => RefusalCode::Conflict,
         // Не «занято»: тот, кто держит файл, может держать его весь день, и повторять просьбу незачем.
-        FileTrouble::OpenElsewhere => RefusalCode::NotAllowedHere,
+        FileTrouble::OpenElsewhere | FileTrouble::LockUnreadable => RefusalCode::NotAllowedHere,
     };
     Refusal::new(code).because(reason_of(trouble))
 }

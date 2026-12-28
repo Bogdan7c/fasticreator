@@ -3,6 +3,7 @@
 //! Срок считает он сам, а не кадр окна. Свёрнутому и закрытому другим окну рабочий стол кадров не заказывает, и всё, что ждёт
 //! кадра, в нём стоит; а работа человека обязана дойти до файла и тогда. У окна и у службы писарь один и тот же.
 use super::{
+    copies::{KeptCopy, NotKept, Work},
     home::ProjectHome,
     saving::{Saving, StoreError},
 };
@@ -12,6 +13,7 @@ use crate::{
     saving::{Autosaving, SaveReason},
 };
 use kernel::Host;
+use protocol::Revision;
 use std::{
     path::PathBuf,
     sync::{
@@ -27,8 +29,14 @@ use std::{
 #[derive(Debug)]
 pub enum Told {
     Ended(Ended),
-    /// Срок вышел, и записать есть что, а в файл нельзя. Об одной беде говорят один раз и пробуют дальше: она может пройти сама.
-    Stuck(FileTrouble),
+    /// В файл нельзя. Вышел срок — об одной беде говорят один раз и пробуют дальше: она может пройти сама. Спросил человек —
+    /// отвечают каждый раз.
+    Stuck(FileTrouble, SaveReason),
+    /// Работу положили в сторону. `version` — та, что в копии.
+    PutAside {
+        version: Revision,
+        copy: Result<KeptCopy, NotKept>,
+    },
 }
 
 /// Чем кончилась запись. Проект за это время могли и сменить: тогда ответ не о нынешнем.
@@ -44,6 +52,10 @@ pub struct Ended {
 
 enum Job {
     Write(Saving, SaveReason),
+    /// Человек спрашивает, что с файлом.
+    LookAgain,
+    /// Человек расстаётся со своей работой, но просит её не терять.
+    PutAside,
     /// Человек включил автосохранение, выключил или поменял срок.
     NewChoice,
     /// Проверкам ждать настоящего срока некогда.
@@ -93,6 +105,18 @@ impl Scribe {
     pub fn write(&self, saving: Saving, reason: SaveReason) {
         self.unfinished.fetch_add(1, Ordering::AcqRel);
         self.send(Job::Write(saving, reason));
+    }
+
+    /// Проверяет, не прошла ли беда с файлом. Не прошла — расскажет о ней.
+    pub fn look_again(&self) {
+        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.send(Job::LookAgain);
+    }
+
+    /// Кладёт нынешнюю работу копией в сторону и рассказывает, где она.
+    pub fn put_aside(&self) {
+        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.send(Job::PutAside);
     }
 
     /// Осталось ли что-нибудь, о чём ещё не рассказали. Ядро узнаёт о конце записи мгновением раньше.
@@ -169,6 +193,19 @@ impl Desk {
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
                 Ok(Job::NewChoice) => {}
+                Ok(Job::LookAgain) => {
+                    if let Some(trouble) = self.home.look_again(&self.host) {
+                        (self.tell)(Told::Stuck(trouble, SaveReason::User));
+                    }
+                    self.unfinished.fetch_sub(1, Ordering::AcqRel);
+                }
+                Ok(Job::PutAside) => {
+                    let work = Work::of(&self.host, &self.home);
+                    let copy = self.home.safe_places().keep(&work);
+                    let version = work.version;
+                    (self.tell)(Told::PutAside { version, copy });
+                    self.unfinished.fetch_sub(1, Ordering::AcqRel);
+                }
                 #[cfg(test)]
                 Ok(Job::TimeIsUp) => {
                     self.save_itself();
@@ -201,17 +238,23 @@ impl Desk {
     }
 
     fn save_itself(&mut self) {
-        // Файл не наш, а в проекте ничего нового: ради одного взгляда или счёта номеров диск не трогают и человека не зовут.
-        if self.home.trouble().is_some() && !self.home.has_work(&self.host) {
-            return;
-        }
-        if let Some(trouble) = self.home.look_again(&self.host) {
-            let news = Some((self.home.turn(), trouble));
-            if self.told != news {
-                self.told = news;
-                (self.tell)(Told::Stuck(trouble));
+        let has_work = self.home.has_work(&self.host);
+        if let Some(trouble) = self.home.trouble() {
+            // В проекте ничего нового: ради одного взгляда или счёта номеров чужой файл не перечитывают. А спросить у замка не стоит
+            // ничего, и окно узнает, что файл освободился.
+            if !has_work && matches!(trouble, FileTrouble::ChangedOutside { .. }) {
+                return;
             }
-            return;
+            if let Some(trouble) = self.home.look_again(&self.host) {
+                let turn = self.home.turn();
+                let is_known =
+                    |(known, told): (u64, FileTrouble)| known == turn && told.is_like(trouble);
+                if has_work && !self.told.is_some_and(is_known) {
+                    self.told = Some((turn, trouble));
+                    (self.tell)(Told::Stuck(trouble, SaveReason::Autosave));
+                }
+                return;
+            }
         }
         self.told = None;
         let scope = AutosaveScope::Everything;

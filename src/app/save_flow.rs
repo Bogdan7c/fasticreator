@@ -41,7 +41,7 @@ use crate::model::settings::ProjectSettings;
 // Импортируем чтение файла и причину отказа чтения.
 use crate::project_file::{NotStored, ProjectWriter};
 // События этого потока и просьбы, которые он откладывает: их объясняет интерфейс.
-use crate::saving::{Autosaving, PendingIntent, SaveEvent, SaveReason, UnsavedChoice};
+use crate::saving::{Autosaving, PendingIntent, SaveEvent, UnsavedChoice};
 use crate::session::project::{
     ChosenFile, Destination, Ended, NotBegun, ProjectHome, Scribe, StoreError, Told,
 };
@@ -73,6 +73,8 @@ pub struct SaveFlow {
     question: Option<PendingIntent>,
     /// Вопрос о файле, в который не записать.
     stuck: Option<Stuck>,
+    /// Файл с чужой версией, который откроют, когда своя ляжет копией в сторону.
+    to_take: Option<PathBuf>,
     // Действие, которое ждёт окончания записи.
     after_write: Option<Waiting>,
     /// Проект, который откроют, когда несохранённое будет в безопасности. `None` — файл спросят у человека.
@@ -108,6 +110,7 @@ impl SaveFlow {
             picked: None,
             question: None,
             stuck: None,
+            to_take: None,
             after_write: None,
             to_open: None,
             close_approved: false,
@@ -372,7 +375,8 @@ impl SaveFlow {
             self.chosen = self.home.chosen();
             match told {
                 Told::Ended(ended) => self.follow_ended(ended, controller, events),
-                Told::Stuck(trouble) => self.is_stuck(trouble, SaveReason::Autosave),
+                Told::Stuck(trouble, reason) => self.is_stuck(trouble, reason),
+                Told::PutAside { version, copy } => self.follow_put_aside(version, copy, events),
             }
         }
         if !is_writing {
@@ -418,7 +422,10 @@ impl SaveFlow {
         match (trouble, why) {
             (Some(trouble), _) => self.is_stuck_at(path, trouble, reason),
             (None, NotStored::File(error)) => events.push(SaveEvent::WriteFailed { path, error }),
-            (None, NotStored::Counter(_) | NotStored::OpenElsewhere) => {}
+            (
+                None,
+                NotStored::Counter(_) | NotStored::OpenElsewhere | NotStored::LockUnreadable,
+            ) => {}
         }
     }
 
@@ -532,7 +539,9 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
     ) {
         let name = suggested_file_name(project_name);
-        let suggested = match self.location().and_then(Path::parent) {
+        // Спасённой работе предлагают то самое место, где она жила.
+        let known = self.home.lives_at();
+        let suggested = match known.as_deref().and_then(Path::parent) {
             Some(folder) => folder.join(name),
             None => PathBuf::from(name),
         };

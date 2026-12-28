@@ -14,32 +14,41 @@ pub fn is_project_name(path: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChosenFile {
     /// Имя набрали целиком. Такой файл уже был — диалог спросил, заменить ли.
-    AsTyped(PathBuf),
-    /// Расширение дописали мы, и о таком файле диалог не спрашивал: чужого там не заменят.
-    Completed(PathBuf),
+    Agreed(PathBuf),
+    /// Согласия заменить чужое здесь нет: расширение дописали мы, и о таком файле диалог не спрашивал, или запись уже сорвалась, а
+    /// положить туда с тех пор могли что угодно.
+    OnlyIfFree(PathBuf),
 }
 
 impl ChosenFile {
     pub fn of(typed: PathBuf) -> Self {
         if is_project_name(&typed) {
-            return Self::AsTyped(typed);
+            return Self::Agreed(typed);
         }
         let mut named = typed.into_os_string();
         named.push(".");
         named.push(FILE_EXTENSION);
-        Self::Completed(named.into())
+        Self::OnlyIfFree(named.into())
+    }
+
+    /// Попытка была. Согласие заменить чужое на неё и ушло: следующей хватит только свободного места.
+    #[must_use]
+    pub fn once_tried(self) -> Self {
+        match self {
+            Self::Agreed(path) | Self::OnlyIfFree(path) => Self::OnlyIfFree(path),
+        }
     }
 
     pub fn path(&self) -> &Path {
         match self {
-            Self::AsTyped(path) | Self::Completed(path) => path,
+            Self::Agreed(path) | Self::OnlyIfFree(path) => path,
         }
     }
 
     pub fn destination(&self) -> Destination<'_> {
         match self {
-            Self::AsTyped(path) => Destination::File(path),
-            Self::Completed(path) => Destination::FreeFile(path),
+            Self::Agreed(path) => Destination::File(path),
+            Self::OnlyIfFree(path) => Destination::FreeFile(path),
         }
     }
 }
@@ -53,12 +62,12 @@ mod tests {
     fn a_former_extension_is_kept_and_a_missing_one_is_added() {
         for known in ["/x/Trip.fcreator", "/x/Trip.fcut", "/x/Trip.OCUT"] {
             let chosen = ChosenFile::of(known.into());
-            assert_eq!(chosen, ChosenFile::AsTyped(known.into()));
+            assert_eq!(chosen, ChosenFile::Agreed(known.into()));
         }
         for unknown in ["/x/Trip", "/x/Trip v1.2"] {
             let named = format!("{unknown}.fcreator");
             let chosen = ChosenFile::of(unknown.into());
-            assert_eq!(chosen, ChosenFile::Completed(named.into()));
+            assert_eq!(chosen, ChosenFile::OnlyIfFree(named.into()));
         }
     }
 }
