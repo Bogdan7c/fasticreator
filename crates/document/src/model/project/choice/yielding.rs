@@ -16,7 +16,8 @@ use std::collections::BTreeSet;
 pub struct Verdict {
     /// Части, в которых верх берёт другая сторона: как их назвало сравнение.
     pub prevails: Vec<Pick>,
-    /// Наша сторона, какой он её тогда видел. Поменяли с тех пор спорное ещё раз — о новом он не решал, и это снова спор.
+    /// Наша сторона, какой он её тогда видел. Поменяли с тех пор спорное ещё раз — о новом он не решал, и это снова спор, даже если сводить
+    /// теперь можно и без него.
     pub seen: Project,
 }
 
@@ -37,8 +38,10 @@ impl Sides<'_> {
         knowledge: &Knowledge,
     ) -> Result<Yielded, Vec<Dispute>> {
         let prevails = verdict.map_or(&[][..], |verdict| &verdict.prevails);
-        let unseen = verdict.map(|verdict| self.disputed_since(&verdict.seen));
-        let unseen = unseen.unwrap_or_default();
+        let unseen = verdict.map(|verdict| self.unseen_by(verdict));
+        if let Some(unseen) = unseen.filter(|unseen| !unseen.is_empty()) {
+            return Err(unseen);
+        }
         let mut yielding: BTreeSet<Unit> = BTreeSet::new();
         let mut given: Option<Chosen> = None;
         // С каждым кругом уступает что-то ещё, поэтому кругов не больше, чем перемен.
@@ -56,9 +59,7 @@ impl Sides<'_> {
                 }
                 Err(disputes) => disputes,
             };
-            let decided = disputes.iter().filter(|one| {
-                one.is_decided_by(prevails) && !unseen.contains(&known_as(one.theirs))
-            });
+            let decided = disputes.iter().filter(|one| one.is_decided_by(prevails));
             let before = yielding.len();
             yielding.extend(decided.map(|one| known_as(one.ours)));
             if yielding.len() == before {
@@ -71,13 +72,19 @@ impl Sides<'_> {
         }
     }
 
-    /// Перемены другой стороны, с которыми спорит то, что наша сделала уже после `seen`: ещё раз поменяла то же, убрала вещь
+    /// Решённое, в котором наша сторона поменяла что-то уже после того, как её видели: ещё раз поставила своё, вернула как было, убрала вещь
     /// целиком или положила новое на то, что там убирают. Остальная её работа решению не мешает.
-    fn disputed_since(self, seen: &Project) -> BTreeSet<Unit> {
-        let late = self.ours.claims_since(seen);
+    fn unseen_by(self, verdict: &Verdict) -> Vec<Dispute> {
+        let late = self.ours.claims_since(&verdict.seen);
         let theirs = self.theirs.claims_since(self.base);
         let disputed = theirs.disputed_by(&late).into_iter();
-        disputed.map(|(own, _)| known_as(own.unit)).collect()
+        let disputes = disputed.map(|(theirs, late)| Dispute {
+            reason: Reason::SamePart,
+            ours: late.unit,
+            theirs: theirs.unit,
+        });
+        let decided = disputes.filter(|one| one.is_decided_by(&verdict.prevails));
+        decided.collect()
     }
 
     /// Начало, в котором наши перемены `units` уже сделаны. `None` — с ними пришлось бы взять и другое, что мы сделали: слияние

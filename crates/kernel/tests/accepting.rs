@@ -399,6 +399,54 @@ fn a_settled_dispute_does_not_cover_what_nobody_saw() {
     }
 }
 
+/// Решили спор, а главную тем временем вернули к тому, что было до ветки. Спорить стало не с чем, но и решали не об этом: этого человек не
+/// видел. Поменяли туда и обратно — перед ним то же самое, и решение в силе.
+#[test]
+fn a_settled_dispute_does_not_outlive_what_was_seen() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let was = window.opacity(&clips[0]);
+    let made = ann.branch("bright");
+    ann.send_in(made, "theirs", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    window.send("mine", vec![fade(&clips[0], 60.0)]).unwrap();
+    let settled = window.settling(made);
+    ann.send("back", vec![fade(&clips[0], was)]).unwrap();
+    let refused = window.accept("settle", &settled);
+    assert_eq!(window.opacity(&clips[0]), was, "{refused:?}");
+    let conflict = refused.unwrap_err();
+    assert_eq!(conflict.code, RefusalCode::Conflict);
+    assert_eq!(conflict.conflicts.len(), 1);
+    assert_eq!(conflict.conflicts[0].part.as_deref(), Some(OPACITY));
+    ann.send("as it was", vec![fade(&clips[0], 60.0)]).unwrap();
+    window.accept("now", &settled).unwrap();
+    assert_eq!(window.opacity(&clips[0]), 40.0);
+}
+
+/// Из двух споров решили один, а второй ушёл сам: в главной вернули как было. О нём никто и не решал, поэтому решение первого в силе.
+#[test]
+fn a_dispute_that_went_away_does_not_spoil_the_settled_one() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let made = ann.branch("bright");
+    let both = |opacity, angle| vec![fade(&clips[0], opacity), turn(&clips[0], angle)];
+    ann.send_in(made, "theirs", both(40.0, 10.0)).unwrap();
+    window.send("mine", both(60.0, 20.0)).unwrap();
+    let mut settled = window.settling(made);
+    let is_opacity =
+        |pick: &Pick| matches!(pick, Pick::Part(unit) if unit.part.as_deref() == Some(OPACITY));
+    settled.prevails.retain(is_opacity);
+    assert_eq!(settled.prevails.len(), 1);
+    let refused = window.accept("both", &settled).unwrap_err();
+    assert_eq!(refused.conflicts.len(), 1);
+    assert_eq!(refused.conflicts[0].part.as_deref(), Some(ROTATION));
+    window.send("back", vec![turn(&clips[0], 0.0)]).unwrap();
+    window.accept("now", &settled).unwrap();
+    assert_eq!(window.opacity(&clips[0]), 40.0);
+}
+
 /// Решать не глядя нельзя: без обеих сравнённых версий ядро не знает, о чём решили. Поправили тем временем другое — решение в силе.
 #[test]
 fn a_settled_dispute_names_what_was_seen() {
