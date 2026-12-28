@@ -93,6 +93,7 @@ fn requests(clips: &[String], start: Revision) -> Vec<Request> {
         },
         Request::Gesture(GestureStep::Begin {
             gesture,
+            expected: next(4),
             place: place(),
         }),
         Request::Gesture(GestureStep::Show {
@@ -108,6 +109,7 @@ fn requests(clips: &[String], start: Revision) -> Vec<Request> {
         Request::Gesture(GestureStep::Cancel { gesture }),
         Request::Act(Action {
             operation: operation("count"),
+            seen: EventNumber(0),
             action: "count.up".to_owned(),
             input: Value::Null,
         }),

@@ -7,6 +7,7 @@ use common::{
     desk::{Client, Desk, MAIN, clips, command, fade, mark, package},
     mirror::Mirror,
 };
+use document::editor::SaveTarget;
 use kernel::*;
 use protocol::*;
 use serde_json::json;
@@ -236,4 +237,53 @@ fn a_client_is_met_with_everything_it_needs() {
     assert_eq!(list, known);
     // У другого запуска той же программы отпечаток тот же: список незачем перечитывать.
     assert_eq!(Desk::new().session.capabilities().1, print);
+}
+
+/// Клиент прочитал прежнюю версию или ту, что лежит в файле, и подписался с места, которое назвало чтение. Все версии после неё
+/// он узнаёт, ни одной не пропустив.
+#[test]
+fn a_subscription_from_an_old_reading_misses_nothing() {
+    let desk = Desk::new();
+    let ann = desk.editor("ann");
+    let clips = clips(&desk.document());
+    let mut made = vec![desk.revision()];
+    for step in 0..6 {
+        if step == 3 {
+            let save = SaveTarget::OwnFile;
+            let begin = desk.host.begin_save(save, Cause::kernel()).unwrap();
+            // Пока файл писали, документ ушёл дальше.
+            let ahead = vec![fade(&clips[1], 7.0)];
+            made.push(ann.send("ahead", ahead).unwrap().revision);
+            let written = std::time::SystemTime::UNIX_EPOCH;
+            assert!(desk.host.complete_save(begin.ticket, written));
+        }
+        let commands = vec![fade(&clips[0], f64::from(step))];
+        let edited = ann.send(&format!("edit-{step}"), commands).unwrap();
+        made.push(edited.revision);
+    }
+    let follow = |page: PageOf| {
+        let reader = desk.come("ann");
+        reader.listen_after(&[Topic::Document], Some(page.event));
+        let heard = reader.hear();
+        assert_eq!(heard.gap, None);
+        let versions = heard.events.iter().filter_map(|event| match event.body {
+            EventBody::Edited { revision, .. } => Some(revision),
+            _ => None,
+        });
+        let versions: Vec<_> = versions.collect();
+        let after = made.iter().copied();
+        let after: Vec<_> = after.filter(|own| *own > page.revision).collect();
+        assert_eq!(versions, after, "после версии {:?}", page.revision);
+        desk.session.disconnect(reader.link);
+    };
+    let read = |state, at| ann.read_as("clip.list", json!({}), state, at).unwrap();
+    for at in &made {
+        let page = read(DocumentState::Confirmed, Some(*at));
+        assert_eq!(page.revision, *at);
+        follow(page);
+    }
+    let saved = read(DocumentState::Saved, None);
+    assert_eq!(saved.revision, made[3]);
+    follow(saved);
+    follow(read(DocumentState::Confirmed, None));
 }

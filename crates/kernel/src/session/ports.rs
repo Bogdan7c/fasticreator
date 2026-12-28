@@ -1,5 +1,11 @@
 //! Порты сессии: всё, что она просит у программы. Зовут их только вне замка.
-use crate::{jobs::JobOrder, leases::Offer, rights::Files, time::Clock};
+use super::files::AllowedFile;
+use crate::{
+    jobs::JobOrder,
+    leases::Offer,
+    rights::{Files, RealPath},
+    time::Clock,
+};
 use document::model::identity::IdentitySource;
 use operations::Access;
 use protocol::{Capability, ClientId, OperationId, Place, Refusal, RefusalCode, Right, Value};
@@ -15,11 +21,21 @@ pub struct Ports {
     pub resources: Arc<dyn Resources>,
 }
 
-/// Кто просит и под каким ключом.
+/// Кто просит, под каким ключом и до каких файлов его пустили.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
     pub client: ClientId,
     pub operation: OperationId,
+    pub files: Vec<AllowedFile>,
+}
+
+impl Asked {
+    /// Куда на самом деле ведёт путь, который назвал клиент. Открывать и писать надо сюда: ссылку за это время могли
+    /// перевести на другой файл. `None` — о таком файле действие в [`Actions::access`] не предупредило, и права на него нет.
+    pub fn real(&self, sent: &str) -> Option<&RealPath> {
+        let mut files = self.files.iter();
+        Some(&files.find(|file| file.sent == sent)?.real)
+    }
 }
 
 /// Чем закончилось действие.
@@ -34,8 +50,16 @@ pub enum Acted {
 ///
 /// Зовут вне замка, поэтому действие вправе само обратиться к сессии: открыть проект, начать запись.
 pub trait Actions: Send + Sync {
-    /// Что программа умеет. Список спрашивают один раз, когда сессия открывается.
+    /// Что программа умеет вообще. Список спрашивают один раз: он не меняется, а годится ли действие сейчас, говорит
+    /// [`Self::ready`].
     fn list(&self) -> Vec<Capability>;
+
+    /// Можно ли сделать это сейчас. Спрашивают и ради списка доступного, и перед самим действием, поэтому ответ у них один.
+    /// Отказ с кодом, после которого повторяют, повтору не мешает.
+    fn ready(&self, action: &str) -> Result<(), Refusal> {
+        let _ = action;
+        Ok(())
+    }
 
     /// Файлы и права, которых требует именно этот вход, сверх названных в описании действия.
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
@@ -43,7 +67,7 @@ pub trait Actions: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Права уже проверены. Под одним ключом действие зовут один раз.
+    /// Права уже проверены. Под одним ключом действие зовут один раз. Файлы открывают по настоящим путям: [`Asked::real`].
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal>;
 }
 

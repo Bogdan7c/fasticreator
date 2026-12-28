@@ -39,7 +39,7 @@ pub use opening::{Former, Opening};
 use super::{
     Basis, CommandOutcome, DocumentRevision,
     author::{Author, Signature},
-    chores::Leftovers,
+    chores::{Leftovers, Turn},
     command::EditorCommand,
     error::CommandError,
     foreseen::Foreseen,
@@ -89,6 +89,8 @@ pub struct EditorController {
     identities: Option<Box<dyn IdentitySource>>,
     /// Прежнее, которое осталось освободить.
     pub(super) leftovers: Leftovers,
+    /// Каким по счёту открыт этот документ.
+    pub(super) opened: Turn,
 }
 
 /// Куда в истории ложится подтверждённая правка.
@@ -131,6 +133,7 @@ impl EditorController {
             knowledge: Knowledge::default(),
             identities: None,
             leftovers: Leftovers::default(),
+            opened: Turn::default(),
         }
     }
 

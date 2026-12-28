@@ -23,7 +23,7 @@ use crate::{
     time::Now,
 };
 use protocol::{ClientId, EventNumber, GestureId, Refusal, ResourceId, SessionId};
-use std::time::Duration;
+use std::{any::Any, time::Duration};
 
 /// Клиенты, права, события, работы, аренды и память об ответах.
 ///
@@ -49,6 +49,25 @@ pub struct Hub {
     last_question: u64,
     for_executors: Bell,
     for_tick: Bell,
+    /// Забытые ответы и новости. Освобождают их вне замка: правка тысяч клипов оставляет такие же большие следы.
+    spent: Spent,
+}
+
+/// То, что больше никому не нужно.
+#[derive(Default)]
+#[must_use = "лишнее освобождают вне замка"]
+pub(crate) struct Spent(Vec<Box<dyn Any + Send>>);
+
+impl Spent {
+    pub fn leave<Gone: Any + Send>(&mut self, gone: Gone) {
+        self.0.push(Box::new(gone));
+    }
+
+    pub fn leave_all<Gone: Any + Send>(&mut self, gone: Vec<Gone>) {
+        if !gone.is_empty() {
+            self.leave(gone);
+        }
+    }
 }
 
 /// Что сессия освобождает сама, уже вне замка. Каждый номер приходит сюда ровно один раз, чем бы дело ни
@@ -85,7 +104,13 @@ impl Hub {
             last_question: 0,
             for_executors,
             for_tick,
+            spent: Spent::default(),
         }
+    }
+
+    /// Всё, что стало лишним с прошлого раза.
+    pub(crate) fn take_spent(&mut self) -> Spent {
+        std::mem::take(&mut self.spent)
     }
 
     pub fn session(&self) -> &SessionId {
@@ -156,7 +181,8 @@ impl Hub {
         self.jobs.check_on_executors(now.running);
         let limits = &self.limits.operations;
         for client in self.clients.iter_mut() {
-            client.operations.forget_old(now.running, limits);
+            let gone = client.operations.forget_old(now.running, limits);
+            self.spent.leave_all(gone);
         }
         self.settle_up();
         self.forget_the_gone();

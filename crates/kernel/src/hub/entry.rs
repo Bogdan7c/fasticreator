@@ -145,7 +145,7 @@ impl Hub {
         };
         client.presence = Presence::Away { since: now };
         client.turn += 1;
-        client.mailbox = None;
+        self.spent.leave(client.mailbox.take());
         let gestures = std::mem::take(&mut client.gestures);
         let closed = client.questions.clear();
         // Старый слушатель проснётся и узнает, что его подключения больше нет.
@@ -198,7 +198,7 @@ impl Hub {
     }
 
     fn forget(&mut self, id: ClientId) {
-        self.clients.remove(id);
+        self.spent.leave(self.clients.remove(id));
         self.jobs.forget_client(id);
         record::forgotten(id);
     }

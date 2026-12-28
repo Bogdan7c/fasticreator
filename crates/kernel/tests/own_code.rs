@@ -261,11 +261,15 @@ fn a_helper_inside_has_only_its_own_rights() {
 fn a_named_edit_of_own_code_is_applied_once() {
     let desk = Desk::new();
     let ann = desk.editor("ann");
+    let seen = desk.session.view(ann.link).unwrap().revision;
     let once = |seconds: f64| {
-        let print = Fingerprint::of_typed(&format!("{seconds}"));
-        let name = (common::operation("mark"), print);
+        let key = OnceKey {
+            operation: common::operation("mark"),
+            fingerprint: Fingerprint::of_typed(&format!("{seconds}")),
+            seen,
+        };
         let package = Package::at(HERE);
-        desk.session.run_once(ann.link, name, &package, |batch| {
+        desk.session.run_once(ann.link, &key, &package, |batch| {
             batch.take(marker(seconds)).map(drop)
         })
     };
@@ -283,6 +287,30 @@ fn a_named_edit_of_own_code_is_applied_once() {
     };
     assert_eq!(refusal.code, RefusalCode::OperationMismatch);
     assert_eq!(desk.document().markers().len(), 1);
+}
+
+/// Код решил править, глядя на прежний проект, а споров искать не просил. В новом его правки всё равно нет.
+#[test]
+fn a_named_edit_does_not_land_in_the_next_project() {
+    let desk = Desk::new();
+    let ann = desk.editor("ann");
+    let key = OnceKey {
+        operation: common::operation("mark"),
+        fingerprint: Fingerprint::of_typed(&"mark"),
+        seen: desk.session.view(ann.link).unwrap().revision,
+    };
+    desk.host
+        .open(common::desk::opened(common::desk::film()))
+        .unwrap();
+    let package = Package::at(HERE);
+    let late = desk.session.run_once(ann.link, &key, &package, |batch| {
+        batch.take(marker(1.0)).map(drop)
+    });
+    let Err(Refused::ByKernel(refusal)) = late else {
+        panic!("правка легла в чужой проект");
+    };
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::PROJECT_REPLACED));
+    assert!(desk.document().markers().is_empty());
 }
 
 /// Отмена окна не трогает чужого, как и у всех.

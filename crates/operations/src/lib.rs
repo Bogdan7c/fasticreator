@@ -22,8 +22,8 @@ pub use commands::{
 };
 pub use fault::Fault;
 pub use language::{
-    Access, Aim, Probe, access_of, availability, capabilities, hide_content, probe, refusals_of,
-    rights_of,
+    Access, Aim, HIDDEN, Probe, access_of, availability, capabilities, hide_content, probe,
+    refusals_of, rights_of, settle_files,
 };
 pub use names::Names;
 pub use package::{

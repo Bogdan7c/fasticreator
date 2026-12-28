@@ -6,7 +6,7 @@ use common::*;
 use kernel::*;
 use protocol::*;
 use serde_json::json;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 fn request(text: Value) -> Fingerprint {
     let request: Request = serde_json::from_value(text).unwrap();
@@ -15,18 +15,27 @@ fn request(text: Value) -> Fingerprint {
 
 fn export(id: &str, input: Value) -> Operation {
     let request = request(json!({
-        "do": "act", "operation": id, "action": "export.start", "input": input
+        "do": "act", "operation": id, "seen": 0, "action": "export.start", "input": input
     }));
     Operation {
         project: ProjectId::new("film").unwrap(),
         id: operation(id),
         fingerprint: request,
-        based_on: None,
+        based_on: BasedOn::Nothing,
     }
 }
 
 fn need() -> Need {
     Need::new(Right::Export)
+}
+
+fn done(output: Value) -> Reply {
+    Reply::Done(Arc::new(output))
+}
+
+/// Ответ, каким его запоминают: отдадут его, только пока у клиента есть право на само действие.
+fn kept(output: Value) -> Kept {
+    Kept::done(Arc::new(output)).on(vec![need()])
 }
 
 fn client(hub: &mut Hub, name: &str) -> Link {
@@ -38,30 +47,45 @@ fn the_same_request_gets_the_same_answer() {
     let mut hub = hub();
     let link = client(&mut hub, "one");
     let first = export("key", json!({"path": "/a.mp4", "size": [1920, 1080]}));
-    assert_eq!(hub.recall(link, &need(), &first, at(0)), Ok(Recall::New));
-    let reply = Reply::Done(json!({"job": 7}));
-    hub.remember(link, &first, reply.clone(), at(0));
+    assert_eq!(hub.recall(link, &first, at(0)), Ok(Recall::New));
+    hub.remember(link, &first, kept(json!({"job": 7})), at(0));
     // Те же поля в другом порядке — та же просьба.
     let same = export("key", json!({"size": [1920, 1080], "path": "/a.mp4"}));
-    let repeated = hub.recall(link, &need(), &same, at(1)).unwrap();
-    assert_eq!(repeated, Recall::Repeated(reply));
+    let repeated = hub.recall(link, &same, at(1)).unwrap();
+    assert_eq!(repeated, Recall::Repeated(done(json!({"job": 7}))));
 
     let other = export("key", json!({"path": "/b.mp4", "size": [1920, 1080]}));
     let changed = (
         RefusalCode::OperationMismatch,
         reasons::OPERATION_CHANGED.to_owned(),
     );
-    assert_eq!(code(hub.recall(link, &need(), &other, at(1))), changed);
+    assert_eq!(code(hub.recall(link, &other, at(1))), changed);
     // Ключ принадлежит клиенту и проекту.
     let neighbour = client(&mut hub, "two");
-    let answer = hub.recall(neighbour, &need(), &other, at(1));
+    let answer = hub.recall(neighbour, &other, at(1));
     assert_eq!(answer, Ok(Recall::New));
     let elsewhere = Operation {
         project: ProjectId::new("other film").unwrap(),
         ..other
     };
-    let answer = hub.recall(link, &need(), &elsewhere, at(1));
+    let answer = hub.recall(link, &elsewhere, at(1));
     assert_eq!(answer, Ok(Recall::New));
+}
+
+/// Под ключом остаётся первый ответ, что бы ни пришло следом. Иначе отказ стёр бы квитанцию сделанного, и дело сделали бы ещё раз.
+#[test]
+fn the_first_answer_stays() {
+    let mut hub = hub();
+    let link = client(&mut hub, "one");
+    let first = export("key", json!({"path": "/a.mp4"}));
+    hub.remember(link, &first, kept(json!("done")), at(0));
+    let other = export("key", json!({"path": "/b.mp4"}));
+    for late in [&first, &other] {
+        let refusal = Refusal::new(RefusalCode::OperationMismatch);
+        hub.remember(link, late, refusal, at(0));
+        let answer = hub.recall(link, &first, at(0));
+        assert_eq!(answer, Ok(Recall::Repeated(done(json!("done")))));
+    }
 }
 
 /// Повтор после «подожди» должен исполниться, а не получить «подожди» навсегда.
@@ -70,13 +94,14 @@ fn only_final_answers_are_remembered() {
     let mut hub = hub();
     let link = client(&mut hub, "one");
     let wait = export("wait", json!({}));
-    let busy = Reply::Refused(Box::new(Refusal::new(RefusalCode::NotReady)));
+    let busy = Refusal::new(RefusalCode::NotReady);
     hub.remember(link, &wait, busy, at(0));
-    assert_eq!(hub.recall(link, &need(), &wait, at(0)), Ok(Recall::New));
+    assert_eq!(hub.recall(link, &wait, at(0)), Ok(Recall::New));
     let wrong = export("wrong", json!({}));
-    let refused = Reply::Refused(Box::new(Refusal::new(RefusalCode::OutOfRange)));
+    let refused = Refusal::new(RefusalCode::OutOfRange);
     hub.remember(link, &wrong, refused.clone(), at(0));
-    let answer = hub.recall(link, &need(), &wrong, at(0));
+    let answer = hub.recall(link, &wrong, at(0));
+    let refused = Reply::Refused(Arc::new(refused));
     assert_eq!(answer, Ok(Recall::Repeated(refused)));
 }
 
@@ -99,26 +124,22 @@ fn a_forgotten_answer_is_an_unknown_outcome() {
         reasons::OPERATION_FORGOTTEN.to_owned(),
     );
     let remember = |hub: &mut Hub, index: usize, now| {
-        assert_eq!(
-            hub.recall(link, &need(), &keys[index], now),
-            Ok(Recall::New)
-        );
-        let reply = Reply::Done(json!(index));
-        hub.remember(link, &keys[index], reply, now);
+        assert_eq!(hub.recall(link, &keys[index], now), Ok(Recall::New));
+        hub.remember(link, &keys[index], kept(json!(index)), now);
     };
     for index in 0..3 {
         remember(&mut hub, index, at(index as u64));
     }
-    assert_eq!(code(hub.recall(link, &need(), &keys[0], at(3))), unknown);
-    let kept = hub.recall(link, &need(), &keys[1], at(3));
-    assert_eq!(kept, Ok(Recall::Repeated(Reply::Done(json!(1)))));
+    assert_eq!(code(hub.recall(link, &keys[0], at(3))), unknown);
+    let kept = hub.recall(link, &keys[1], at(3));
+    assert_eq!(kept, Ok(Recall::Repeated(done(json!(1)))));
     // Ответу, который помещается, выходит срок.
     assert_eq!(hub.next_deadline(), Some(Duration::from_secs(101)));
-    assert_eq!(code(hub.recall(link, &need(), &keys[1], at(101))), unknown);
-    assert!(hub.recall(link, &need(), &keys[2], at(101)).is_ok());
+    assert_eq!(code(hub.recall(link, &keys[1], at(101))), unknown);
+    assert!(hub.recall(link, &keys[2], at(101)).is_ok());
     // Новой операции память о старых не мешает.
     remember(&mut hub, 3, at(101));
-    assert!(hub.recall(link, &need(), &keys[3], at(101)).is_ok());
+    assert!(hub.recall(link, &keys[3], at(101)).is_ok());
 }
 
 /// Ответ о правке тысяч клипов тяжёл. Он вытесняет старые, но сам остаётся: его повтор вероятнее всего.
@@ -129,8 +150,7 @@ fn a_huge_answer_makes_room_for_itself() {
     let mut hub = hub_with(few);
     let link = client(&mut hub, "one");
     let keys = ["small", "huge", "next"].map(|id| export(id, json!({})));
-    let done = Reply::Done(json!(null));
-    hub.remember(link, &keys[0], done.clone(), at(0));
+    hub.remember(link, &keys[0], kept(json!(null)), at(0));
     let clip = |id| Touched {
         object: ObjectId::Clip(id),
         place: Place::root(VariantId(1)),
@@ -147,18 +167,18 @@ fn a_huge_answer_makes_room_for_itself() {
         repeated: false,
         gesture: None,
     };
-    hub.remember(link, &keys[1], Reply::Receipt(Box::new(receipt)), at(0));
+    hub.remember(link, &keys[1], receipt, at(0));
     let unknown = RefusalCode::OutcomeUnknown;
-    assert_eq!(code(hub.recall(link, &need(), &keys[0], at(0))).0, unknown);
-    let repeated = hub.recall(link, &need(), &keys[1], at(0)).unwrap();
+    assert_eq!(code(hub.recall(link, &keys[0], at(0))).0, unknown);
+    let repeated = hub.recall(link, &keys[1], at(0)).unwrap();
     let Recall::Repeated(Reply::Receipt(receipt)) = repeated else {
         panic!("квитанция на месте");
     };
     assert!(receipt.repeated);
     assert_eq!(receipt.touched.len(), 1000);
-    hub.remember(link, &keys[2], done, at(0));
-    assert_eq!(code(hub.recall(link, &need(), &keys[1], at(0))).0, unknown);
-    assert!(hub.recall(link, &need(), &keys[2], at(0)).is_ok());
+    hub.remember(link, &keys[2], kept(json!(null)), at(0));
+    assert_eq!(code(hub.recall(link, &keys[1], at(0))).0, unknown);
+    assert!(hub.recall(link, &keys[2], at(0)).is_ok());
 }
 
 /// Право забрали. Прежний ответ — тоже выдача, и её больше нет.
@@ -168,11 +188,10 @@ fn a_repeat_does_not_go_around_a_revoked_right() {
     let owner = join_owner(&mut hub, at(0));
     let link = client(&mut hub, "one");
     let done = export("key", json!({}));
-    let reply = Reply::Done(json!({"path": "/films/a.mp4"}));
-    hub.remember(link, &done, reply, at(0));
+    hub.remember(link, &done, kept(json!({"path": "/films/a.mp4"})), at(0));
     hub.set_rights(owner, &connector("one"), Rights::default(), at(1))
         .unwrap();
-    let refusal = code(hub.recall(link, &need(), &done, at(1)));
+    let refusal = code(hub.recall(link, &done, at(1)));
     let not_granted = reasons::NOT_GRANTED.to_owned();
     assert_eq!(refusal, (RefusalCode::Forbidden, not_granted));
 }
@@ -185,8 +204,8 @@ fn typed_requests_are_told_apart_too() {
     assert_ne!(same, Fingerprint::of_typed(&("cut", 7, 121)));
 }
 
-fn receipt(id: &str, revision: u64) -> Reply {
-    Reply::Receipt(Box::new(Receipt {
+fn receipt(id: &str, revision: u64) -> Receipt {
+    Receipt {
         operation: operation(id),
         revision: Revision(revision),
         mode: EditMode::Apply,
@@ -195,7 +214,7 @@ fn receipt(id: &str, revision: u64) -> Reply {
         consequences: Vec::new(),
         repeated: false,
         gesture: None,
-    }))
+    }
 }
 
 /// Стёрлась и отметка о ключе. Правка, которая смотрела на версию тех времён, могла быть уже выполнена: её не
@@ -208,21 +227,21 @@ fn an_edit_from_a_forgotten_time_is_never_new() {
     let mut hub = hub_with(few);
     let link = client(&mut hub, "one");
     let edit = |index: u64| Operation {
-        based_on: Some(Revision(index)),
+        based_on: BasedOn::Revision(Revision(index)),
         ..export(&format!("edit-{index}"), json!({}))
     };
     for index in 0..10 {
-        let answer = hub.recall(link, &need(), &edit(index), at(0));
+        let answer = hub.recall(link, &edit(index), at(0));
         assert_eq!(answer, Ok(Recall::New), "{index}");
         let reply = receipt(&format!("edit-{index}"), index + 1);
         hub.remember(link, &edit(index), reply, at(0));
     }
     for index in 0..9 {
-        let answer = code(hub.recall(link, &need(), &edit(index), at(0)));
+        let answer = code(hub.recall(link, &edit(index), at(0)));
         assert_eq!(answer.0, RefusalCode::OutcomeUnknown, "{index}");
     }
     assert!(matches!(
-        hub.recall(link, &need(), &edit(9), at(0)),
+        hub.recall(link, &edit(9), at(0)),
         Ok(Recall::Repeated(_))
     ));
 }
@@ -233,21 +252,21 @@ fn an_edit_from_a_forgotten_time_is_never_new() {
 fn a_request_of_the_former_project_is_not_done_again() {
     let mut hub = hub();
     let link = client(&mut hub, "one");
-    let done = export("save", json!({}));
-    hub.remember(link, &done, Reply::Done(json!("saved")), at(0));
+    let first = export("save", json!({}));
+    hub.remember(link, &first, kept(json!("saved")), at(0));
     let elsewhere = |operation: Operation| Operation {
         project: ProjectId::new("next film").unwrap(),
         ..operation
     };
-    let answer = code(hub.recall(link, &need(), &elsewhere(done.clone()), at(0)));
+    let answer = code(hub.recall(link, &elsewhere(first.clone()), at(0)));
     let former = reasons::OPERATION_OF_FORMER_PROJECT.to_owned();
     assert_eq!(answer, (RefusalCode::OutcomeUnknown, former));
     let other = elsewhere(export("save", json!({"as": "copy"})));
-    let answer = hub.recall(link, &need(), &other, at(0));
+    let answer = hub.recall(link, &other, at(0));
     assert_eq!(answer, Ok(Recall::New));
-    hub.remember(link, &other, Reply::Done(json!("copied")), at(0));
-    for (operation, reply) in [(done, "saved"), (other, "copied")] {
-        let answer = hub.recall(link, &need(), &operation, at(0));
-        assert_eq!(answer, Ok(Recall::Repeated(Reply::Done(json!(reply)))));
+    hub.remember(link, &other, kept(json!("copied")), at(0));
+    for (operation, reply) in [(first, "saved"), (other, "copied")] {
+        let answer = hub.recall(link, &operation, at(0));
+        assert_eq!(answer, Ok(Recall::Repeated(done(json!(reply)))));
     }
 }

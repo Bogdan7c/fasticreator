@@ -1,7 +1,7 @@
 //! Одна правка от начала до конца. Путь у неё один, кто бы её ни прислал: чужой клиент текстом или окно своими типами.
 //!
 //! ```text
-//! под замком   повтор? → права → откуда правят
+//! под замком   повтор? → живо ли подключение → права → откуда правят
 //! снаружи      исполнить пакет на снимке, сравнить, взвесить, составить ответ и новость
 //! под замком   повтор? → права ещё раз → выпустить → новость → запомнить ответ
 //! ```
@@ -10,16 +10,18 @@
 use super::{
     Session,
     disputes::Sight,
+    files::{Demands, access_of_all, plain},
     lock::shielded,
-    state::{Inside, told},
+    state::{Inside, edit_right, sight_rights, told},
     waiting::Awaited,
 };
 use crate::{
     clients::Link,
-    events::{Cause, News},
-    operations::{Fingerprint, Operation, Recall, Reply},
+    detail::ToldRefusal,
+    events::Cause,
+    operations::{BasedOn, Fingerprint, Kept, Recall, Reply},
     reasons, record,
-    rights::{Need, Permit, RealPath},
+    rights::{Need, Permit},
     time::Now,
 };
 use document::{
@@ -32,16 +34,76 @@ use document::{
         project::{Place, Project},
     },
 };
-use operations::{Access, Report, Unborn, label_of, touched_between};
+use operations::{Report, Unborn, label_of, touched_between};
 use protocol::{
-    Change, EditMode, EventBody, Named as Created, OperationId, Receipt, Refusal, RefusalCode,
-    Revision, Right, Touched,
+    Change, Command, EditMode, EventBody, GestureId, Named as Created, OperationId, Receipt,
+    Refusal, RefusalCode, Revision, Right, Touched,
 };
+use std::{cell::RefCell, sync::Arc};
+
+/// Чья это просьба и как её узнать, если пришлют ещё раз.
+#[derive(Clone, Debug)]
+pub(super) struct Case {
+    pub link: Link,
+    /// Имя операции. Не назвал её клиент — имя дала сессия: по нему её отменяют и находят в журнале.
+    pub operation: OperationId,
+    /// `None` — повторять нечем: имя дала сессия.
+    pub key: Option<Key>,
+    /// Пробный прогон. Ключа он не занимает — под ним ещё придёт сама правка, — а об отказе знает один клиент.
+    pub is_trial: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Key {
+    pub fingerprint: Fingerprint,
+    pub based_on: Since,
+}
+
+/// По чему поздний повтор отличают от новой просьбы.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Since {
+    Seen(BasedOn),
+    /// Подтверждают этот жест: пока он открыт, подтверждения ещё не было.
+    Gesture(GestureId),
+}
+
+impl Case {
+    /// Просьба чужого клиента под его ключом.
+    pub fn sent(
+        link: Link,
+        operation: &OperationId,
+        fingerprint: Fingerprint,
+        based_on: Since,
+    ) -> Self {
+        Self {
+            link,
+            operation: operation.clone(),
+            key: Some(Key {
+                fingerprint,
+                based_on,
+            }),
+            is_trial: false,
+        }
+    }
+
+    /// Просьба без ключа: повторить её нечем.
+    pub fn unnamed(link: Link, operation: OperationId) -> Self {
+        Self {
+            link,
+            operation,
+            key: None,
+            is_trial: false,
+        }
+    }
+
+    pub fn cause(&self) -> Cause {
+        Cause::operation(self.link.client(), self.operation.clone())
+    }
+}
 
 /// Просьба, которую надо выполнить: кто, где, от какой версии и на каких правах.
 pub(super) struct Order {
-    pub link: Link,
-    pub name: Name,
+    pub case: Case,
     pub place: Place,
     /// Версия, которую видел клиент. `None` — нынешняя: окно правит то, что показывает.
     pub expected: Option<Revision>,
@@ -52,20 +114,20 @@ pub(super) struct Order {
     pub label: Option<String>,
 }
 
-/// Как зовётся операция.
-pub(super) enum Name {
-    /// Имя дал клиент: повтор под ним получит прежний ответ.
-    Given(OperationId, Fingerprint),
-    /// Клиент её не назвал. Имя даст сессия, повторять такую нечем.
-    Unnamed,
-}
-
 /// Каких прав операция требует.
 pub(super) enum Means {
-    /// Известны заранее: их видно по присланному тексту.
-    Known(Vec<Need>),
-    /// Их назовут сами команды, когда пакет исполнят.
-    Commands,
+    /// Их видно по присланному тексту.
+    Sent(Demands),
+    /// Команды собирает код внутри программы. Он видит документ целиком, поэтому и прав ему нужно столько же, сколько
+    /// снимку, а чего требуют сами команды, видно, когда пакет исполнен.
+    OwnCode,
+}
+
+/// Права кода внутри программы, который правит документ.
+pub(super) fn own_code_needs() -> Vec<Need> {
+    let mut needs = vec![edit_right()];
+    needs.extend(sight_rights());
+    needs
 }
 
 /// Куда правка ляжет в истории.
@@ -86,49 +148,72 @@ pub(super) struct Carried<T> {
 /// Дело не вышло. `F` — то, о чём подробности знает только сам документ.
 pub(super) enum Halt<F> {
     /// Уже выполнена раньше.
-    Repeated(Box<Reply>),
-    /// Ядро уже рассказало об этом отказе: права оно проверяет само.
+    Repeated(Reply),
+    /// Рассказывать об этом и запоминать нечего: ядро рассказало само, или подключения больше нет.
     Told(Refusal),
-    Refused(Refusal),
+    Refused(ToldRefusal),
     Failed(Box<F>),
 }
 
 impl<F> From<Refusal> for Halt<F> {
     fn from(refusal: Refusal) -> Self {
-        Self::Refused(refusal)
+        Self::Refused(refusal.into())
     }
 }
 
 /// Правку не подготовить, и всё, что нужно, чтобы рассказать почему.
 pub(super) struct Unready<E> {
     pub why: Unprepared<E>,
+    /// Где правили.
+    pub place: Place,
     pub sight: Sight,
-    pub operation: OperationId,
     /// Номера созданного, которые так и остались ничьими.
     pub unborn: Unborn,
+    /// Права, на которых просьбу приняли: на них держится и ответ на неё.
+    pub needs: Vec<Need>,
+    /// Что из пакета успело исполниться и команда, на которой он споткнулся.
+    pub ran: Vec<EditorCommand>,
 }
 
 /// Клиента пустили к документу.
-pub(super) struct Admitted {
-    pub operation: OperationId,
-    pub author: Author,
-    pub permits: Vec<Permit>,
-    pub stand: Standpoint,
-    pub world: u64,
-    pub attempts: u32,
-    pub sight: Sight,
-    pub is_owner: bool,
+struct Admitted {
+    author: Author,
+    permits: Vec<Permit>,
+    stand: Standpoint,
+    world: u64,
+    attempts: u32,
+    sight: Sight,
+    is_owner: bool,
 }
 
-/// То, что составлено снаружи и под замком только расходится по местам.
-struct Composed {
-    label: String,
+/// То, что составлено снаружи и под замком только расходится по местам. Версии в квитанциях ещё нет: её назовёт выпуск.
+pub(super) struct Composed {
     /// Для новости.
-    touched: Vec<Touched>,
+    pub touched: Vec<Touched>,
     /// Для клиента.
-    receipt: Receipt,
+    pub receipt: Receipt,
     /// Для памяти о повторах.
-    kept: Receipt,
+    pub kept: Receipt,
+    /// На чём ответ держится.
+    pub needs: Vec<Need>,
+}
+
+impl Composed {
+    pub fn of(receipt: Receipt, permits: &[Permit]) -> Self {
+        Self {
+            touched: receipt.touched.clone(),
+            kept: receipt.clone(),
+            receipt,
+            needs: permits.iter().flat_map(Permit::needs).collect(),
+        }
+    }
+}
+
+/// Правка, готовая выйти.
+struct Release {
+    ready: Ready,
+    label: String,
+    composed: Composed,
 }
 
 enum Step {
@@ -137,176 +222,151 @@ enum Step {
     Again(Box<Standpoint>),
 }
 
-pub(super) fn edit_right() -> Need {
-    Need::new(Right::EditDirectly).in_variant(super::MAIN)
-}
-
-impl Name {
-    /// Под чем ядро помнит ответ.
-    pub fn memo(&self, inside: &Inside, based_on: Option<Revision>) -> Option<Operation> {
-        match self {
-            Self::Given(id, fingerprint) => Some(Operation {
-                project: inside.world.key(),
-                id: id.clone(),
-                fingerprint: *fingerprint,
-                based_on,
-            }),
-            Self::Unnamed => None,
-        }
-    }
-}
-
-impl Order {
-    fn memo(&self, inside: &Inside) -> Option<Operation> {
-        // Пробу повторяют сколько угодно, и ключ она не занимает: под ним придёт сама правка.
-        let is_kept = self.mode == EditMode::Apply;
-        let memo = is_kept.then(|| self.name.memo(inside, self.expected));
-        memo.flatten()
-    }
-}
-
 impl Inside {
-    /// Не была ли эта операция уже выполнена.
-    pub fn recall<F>(
+    /// Первый взгляд на просьбу чужого клиента: не повтор ли это, живо ли подключение, не слишком ли она велика и может ли
+    /// клиент просить о таком вообще. Дальше уже идут на диск, в документ и к программе.
+    ///
+    /// Повтор раньше всего остального: что бы ни случилось с тех пор с подключением, правами и пределами, ответ на сделанное —
+    /// прежний ответ.
+    pub fn look_first<F>(
         &mut self,
-        link: Link,
-        need: &Need,
-        memo: Option<&Operation>,
+        case: &Case,
+        commands: &[Command],
+        rights: impl IntoIterator<Item = Right>,
         now: Now,
     ) -> Result<(), Halt<F>> {
-        let Some(memo) = memo else {
-            return Ok(());
-        };
-        match self.hub.recall(link, need, memo, now) {
-            Ok(Recall::New) => Ok(()),
-            Ok(Recall::Repeated(reply)) => Err(Halt::Repeated(Box::new(reply))),
-            Err(refusal) if refusal.code == RefusalCode::Forbidden => Err(Halt::Told(refusal)),
-            Err(refusal) => Err(Halt::Refused(refusal)),
-        }
+        self.recall(case, now)?;
+        self.check_here(case.link)?;
+        check_size(commands, self.limits.commands_in_edit)?;
+        self.check_rights_at_all(case.link, Some(&case.operation), rights, now)?;
+        Ok(())
     }
 
     fn admit<F>(&mut self, order: &Order, now: Now) -> Result<Admitted, Halt<F>> {
-        let link = order.link;
-        self.recall(link, &edit_right(), order.memo(self).as_ref(), now)?;
+        let link = order.case.link;
+        self.recall(&order.case, now)?;
+        self.check_here(link)?;
         let author = self.author_of(link)?;
         self.check_sound()?;
-        let operation = match &order.name {
-            Name::Given(id, _) => id.clone(),
-            Name::Unnamed => self.name_an_operation()?,
+        let operation = Some(&order.case.operation);
+        let permits = match &order.means {
+            Means::Sent(demands) => self.permit(link, demands, operation, order.mode, now)?,
+            Means::OwnCode => {
+                let demands = Demands::of(own_code_needs());
+                self.permit(link, &demands, operation, order.mode, now)?
+            }
         };
-        let needs = match &order.means {
-            Means::Known(needs) => needs.as_slice(),
-            Means::Commands => &[edit_right()],
-        };
-        let needs: Vec<_> = needs
-            .iter()
-            .map(|need| need.clone().for_operation(operation.clone()))
-            .collect();
-        let permits = match order.mode {
-            EditMode::Apply => self.hub.authorize_all(link, &needs, now),
-            EditMode::DryRun => self.hub.foresee_all(link, &needs, now).map(|()| Vec::new()),
-        };
+        if let Some(Since::Seen(BasedOn::Revision(seen))) = order.case.key.map(|key| key.based_on) {
+            // Решали, глядя на прежний проект: в новом это была бы другая правка, даже если споров с ней не искать.
+            self.check_seen(seen)
+                .map_err(|refusal| refusal.in_field("expected"))?;
+        }
         Ok(Admitted {
             author,
-            permits: permits.map_err(Halt::Told)?,
+            permits,
             stand: self.standpoint(author, order.expected)?,
             world: self.world.number,
             attempts: self.limits.attempts.get(),
             sight: self.sight_of(link, now)?,
             is_owner: self.is_owner(link),
-            operation,
         })
     }
 
-    pub fn sight_of(&mut self, link: Link, now: Now) -> Result<Sight, Refusal> {
-        Ok(Sight {
-            content: self.content_for(link, super::MAIN, now)?,
-            people: self.people.by_author(),
-            most: self.limits.conflicts_told,
-        })
+    fn may_release<F>(
+        &mut self,
+        order: &Order,
+        admitted: &Admitted,
+        now: Now,
+    ) -> Result<(), Halt<F>> {
+        self.recall(&order.case, now)?;
+        self.check_sound()?;
+        self.check_world(admitted.world)?;
+        self.hub.confirm_all(&admitted.permits, now)?;
+        Ok(())
     }
 
     fn release<F>(
         &mut self,
         order: &Order,
         admitted: &Admitted,
-        ready: Ready,
-        composed: Composed,
+        release: Release,
         now: Now,
     ) -> Result<Step, Halt<F>> {
-        let link = order.link;
-        let memo = order.memo(self);
-        self.recall(link, &edit_right(), memo.as_ref(), now)?;
-        self.check_sound()?;
-        self.check_world(admitted.world)?;
-        self.hub.confirm_all(&admitted.permits, now)?;
-        let operation = &admitted.operation;
-        let signature = Signature::named(admitted.author, Named::new(operation.as_str()));
+        let checked = self.may_release(order, admitted, now);
+        let Release {
+            ready,
+            label,
+            composed,
+        } = self.keep_if(checked, release)?;
+        let case = &order.case;
+        let signature = Signature::named(admitted.author, Named::new(case.operation.as_str()));
         let before = self.revision();
-        let released = match order.entry {
-            // Условие то же, что у окна: за это время не было ни чужой правки, ни своего жеста.
-            Entry::Completes(since)
-                if since == before && !self.hands.contains_key(&admitted.author) =>
-            {
-                self.editor.release_completing(ready, &signature)
-            }
-            Entry::Own | Entry::Completes(_) => self.editor.release(ready, &signature),
+        // Условие то же, что у окна: за это время не было ни чужой правки, ни своего жеста.
+        let completes = matches!(order.entry, Entry::Completes(since) if since == before)
+            && !self.hands.contains_key(&admitted.author);
+        let released = if completes {
+            self.editor.release_completing(ready, &signature)
+        } else {
+            self.editor.release(ready, &signature)
         };
         let Ok(outcome) = released else {
+            self.spent.leave(composed);
             let stand = self.standpoint(admitted.author, order.expected)?;
             return Ok(Step::Again(Box::new(stand)));
         };
         let revision = told(outcome.revision());
-        let Composed {
+        // Пустая правка документа не меняет: рассказывать другим не о чем.
+        let body = (revision != before).then_some(move |touched| EventBody::Edited {
+            variant: super::MAIN,
+            revision,
             label,
+            touched,
+        });
+        if body.is_some() {
+            record::applied(case.link.client(), &case.operation, revision);
+        }
+        let receipt = self.announce(case, revision, composed, body, now);
+        self.no_longer_waits(case.link.client(), &case.operation);
+        Ok(Step::Released(Box::new(outcome), receipt))
+    }
+
+    /// Правка, отмена или жест вышли: новость уходит всем, ответ — в память, квитанция — клиенту. Всё это уже составлено, и
+    /// здесь его только раздают, сколько бы оно ни весило.
+    pub fn announce(
+        &mut self,
+        case: &Case,
+        revision: Revision,
+        composed: Composed,
+        body: Option<impl FnOnce(Vec<Touched>) -> EventBody>,
+        now: Now,
+    ) -> Receipt {
+        let Composed {
             touched,
             receipt,
             kept,
+            needs,
         } = composed;
-        let at = |receipt| Receipt {
+        match body {
+            Some(body) => self.tell_version(case, revision, body(touched), now),
+            None => self.spent.leave(touched),
+        }
+        let kept = Receipt { revision, ..kept };
+        match self.memo_of(case) {
+            Some(memo) => {
+                let kept = Kept::from(kept).on(needs);
+                self.hub.remember(case.link, &memo, kept, now);
+            }
+            None => self.spent.leave(kept),
+        }
+        Receipt {
             revision,
             ..receipt
-        };
-        // Пустая правка документа не меняет: рассказывать другим не о чем.
-        if revision != before {
-            let cause = Cause::operation(link.client(), operation.clone());
-            let body = EventBody::Edited {
-                variant: super::MAIN,
-                revision,
-                label,
-                touched,
-            };
-            self.hub.publish(News::new(cause, body), now);
-            record::applied(link.client(), operation, revision);
-        }
-        if let Some(memo) = memo {
-            let reply = Reply::Receipt(Box::new(at(kept)));
-            self.hub.remember(link, &memo, reply, now);
-        }
-        self.no_longer_waits(link.client(), operation);
-        Ok(Step::Released(Box::new(outcome), at(receipt)))
-    }
-
-    /// Запоминает отказ и рассказывает о нём.
-    pub fn refuse(
-        &mut self,
-        link: Link,
-        operation: &OperationId,
-        memo: Option<&Operation>,
-        refusal: &Refusal,
-        now: Now,
-    ) {
-        let cause = Cause::operation(link.client(), operation.clone());
-        self.hub.publish_refusal(cause, refusal, now);
-        if let Some(memo) = memo {
-            let reply = Reply::Refused(Box::new(refusal.clone()));
-            self.hub.remember(link, memo, reply, now);
         }
     }
 }
 
-/// Команды, которые пакет исполнил, вместе с тем, что рассказал о нём клиент.
-type Kept<T> = (T, Vec<EditorCommand>);
+/// Рассказ клиента о пакете и команды, которые тот исполнил.
+type Ran<T> = (T, Vec<EditorCommand>);
 
 impl Session {
     /// Выполняет пакет: `commands` собирает его поверх документа и рассказывает о нём, `report` переводит рассказ на язык
@@ -321,26 +381,34 @@ impl Session {
         let mut admitted = self.within(|inside, now| inside.admit(order, now))?;
         let reads = reads(&admitted.stand)?;
         // Окно видит, на что соглашается, и ему хватает прошлого ответа службы. Остальным нужен окончательный.
-        let is_shown = admitted.is_owner && matches!(order.means, Means::Commands);
+        let is_shown = admitted.is_owner && matches!(order.means, Means::OwnCode);
         let ground = |stand: Standpoint| if is_shown { stand.as_shown() } else { stand };
         admitted.stand = ground(admitted.stand);
-        let keeping = |batch: &mut Batch| -> Result<Kept<T>, E> {
+        // Команды помнит сам пакет: чужой код, который его собирает, до них не доберётся.
+        let ran = RefCell::new(Vec::new());
+        let keeping = |batch: &mut Batch| -> Result<Ran<T>, E> {
             batch.keep_commands();
-            let told = commands(batch)?;
-            Ok((told, batch.take_commands()))
+            let told = commands(batch);
+            let passed = batch.commands().iter();
+            let stumbled = batch.stumbled().map(|(command, _)| command);
+            let all: Vec<_> = passed.chain(stumbled).cloned().collect();
+            ran.replace(all.clone());
+            Ok((told?, all))
         };
         for _ in 0..admitted.attempts {
             let prepared = shielded(|| admitted.stand.prepare(order.place, &reads, keeping))?;
-            let (ready, (told, kept)) = prepared.map_err(|why| {
+            let (ready, (told, all)) = prepared.map_err(|why| {
                 Halt::Failed(Box::new(Unready {
                     why,
+                    place: order.place,
                     sight: admitted.sight.clone(),
-                    operation: admitted.operation.clone(),
                     unborn: Unborn::beyond(admitted.stand.current()),
+                    needs: admitted.permits.iter().flat_map(Permit::needs).collect(),
+                    ran: ran.take(),
                 }))
             })?;
             let report = report(&admitted.stand, &ready, &told);
-            let receipt = receipt(&admitted, order.mode, report);
+            let receipt = receipt(order, &admitted.stand, report);
             if order.mode == EditMode::DryRun {
                 return Ok(Carried {
                     outcome: None,
@@ -348,15 +416,13 @@ impl Session {
                     receipt,
                 });
             }
-            self.check_commands(order, &mut admitted, &kept)?;
-            let composed = Composed {
-                label: order.label.clone().unwrap_or_else(|| label_of(&kept)),
-                touched: receipt.touched.clone(),
-                kept: receipt.clone(),
-                receipt,
+            self.check_commands(order, &mut admitted, &all)?;
+            let release = Release {
+                ready,
+                label: order.label.clone().unwrap_or_else(|| label_of(&all)),
+                composed: Composed::of(receipt, &admitted.permits),
             };
-            let step =
-                self.within(|inside, now| inside.release(order, &admitted, ready, composed, now))?;
+            let step = self.within(|inside, now| inside.release(order, &admitted, release, now))?;
             match step {
                 Step::Released(outcome, receipt) => {
                     self.tidy();
@@ -369,11 +435,7 @@ impl Session {
                 Step::Again(stand) => admitted.stand = ground(*stand),
             }
         }
-        Err(Halt::Refused(
-            Refusal::new(RefusalCode::Busy)
-                .because(reasons::DOCUMENT_MOVES_ON)
-                .with("attempts", admitted.attempts),
-        ))
+        Err(moves_on(admitted.attempts).into())
     }
 
     /// Права, которых требуют сами команды: файл с диска, чужой шейдер. У владельца есть все.
@@ -383,93 +445,164 @@ impl Session {
         admitted: &mut Admitted,
         commands: &[EditorCommand],
     ) -> Result<(), Halt<F>> {
-        if admitted.is_owner || !matches!(order.means, Means::Commands) {
+        if admitted.is_owner || !matches!(order.means, Means::OwnCode) {
             return Ok(());
         }
-        let needs = self.needs_of_commands(&operations::record(commands))?;
-        let more: Vec<_> = needs
-            .into_iter()
-            .filter(|need| *need != edit_right())
-            .map(|need| need.for_operation(admitted.operation.clone()))
-            .collect();
-        if more.is_empty() {
-            return Ok(());
-        }
-        let permits = self.within(|inside, now| inside.hub.authorize_all(order.link, &more, now));
-        admitted.permits.extend(permits.map_err(Halt::Told)?);
+        let more = self.permit_own_commands(&order.case, commands, &admitted.permits)?;
+        admitted.permits.extend(more);
         Ok(())
     }
 
-    /// Права пакета. Пути раскрывают здесь, вне замка: это поход на диск.
-    pub(super) fn needs_of_commands(
+    /// Разрешения на команды, которые собрал код внутри программы, сверх тех, что у него уже есть.
+    pub(super) fn permit_own_commands<F>(
         &self,
-        commands: &[protocol::Command],
-    ) -> Result<Vec<Need>, Refusal> {
-        let access = commands
-            .iter()
-            .flat_map(|command| operations::access_of(&command.op, &command.input));
-        let mut needs = vec![edit_right()];
-        for access in access {
-            // Какой вариант правят, решает место правки, а не команда.
-            if access.right != Right::EditOwnVariant {
-                needs.push(self.need_of(access)?);
-            }
+        case: &Case,
+        commands: &[EditorCommand],
+        held: &[Permit],
+    ) -> Result<Vec<Permit>, Halt<F>> {
+        let is_held = |right: Right| {
+            let mut held = held.iter().flat_map(Permit::needs);
+            held.any(|need| need.right == plain(right) && need.path.is_none())
+        };
+        let mut access = access_of_all(&operations::record(commands));
+        access.retain(|one| one.path.is_some() || !is_held(one.right));
+        if access.is_empty() {
+            return Ok(Vec::new());
         }
-        needs.dedup();
-        Ok(needs)
+        let rights: Vec<_> = access.iter().map(|one| one.right).collect();
+        let (link, operation) = (case.link, Some(&case.operation));
+        self.within(|inside, now| inside.check_rights_at_all(link, operation, rights, now))?;
+        let mut demands = self.demands_of_edit(access)?;
+        // Второй раз о том же не спрашивают: согласие «один раз» уже потрачено.
+        demands.needs.retain(|need| {
+            let mut held = held.iter();
+            !held.any(|permit| permit.is_for(need))
+        });
+        // Файл назван через ссылку — правки не будет, и согласия владельца она не тратит. Но куда ссылка ведёт, говорят только
+        // тому, кому туда можно.
+        let is_real = demands.check_real();
+        let mode = if is_real.is_ok() {
+            EditMode::Apply
+        } else {
+            EditMode::DryRun
+        };
+        let permits =
+            self.within(|inside, now| inside.permit(link, &demands, operation, mode, now))?;
+        is_real?;
+        Ok(permits)
     }
 
-    pub(super) fn need_of(&self, access: Access) -> Result<Need, Refusal> {
-        let need = Need::new(access.right);
-        let Some(path) = access.path else {
-            return Ok(match access.right {
-                Right::ReadFiles | Right::WriteFiles => need,
-                _ => need.in_variant(super::MAIN),
-            });
+    /// Чем дело кончилось — ответом. `failed` рассказывает о неудаче, подробности которой знает только сам документ.
+    ///
+    /// `Err` — отказ или прежний ответ на ту же просьбу.
+    pub(super) fn conclude<T, F>(
+        &self,
+        case: &Case,
+        done: Result<T, Halt<F>>,
+        failed: impl FnOnce(F) -> Closing,
+    ) -> Result<T, Reply> {
+        let closing = match done {
+            Ok(done) => return Ok(done),
+            Err(Halt::Repeated(reply)) => return Err(reply),
+            Err(Halt::Told(refusal)) => return Err(Reply::Refused(Arc::new(refusal))),
+            Err(Halt::Refused(told)) => Closing::on(Vec::new(), told),
+            Err(Halt::Failed(why)) => failed(*why),
         };
-        let files = &self.0.ports.files;
-        let real = shielded(|| RealPath::find(files.as_ref(), path.as_ref()))?;
-        Ok(need.at(real.map_err(|problem| problem.refusal())?))
+        Err(match self.close(case, closing) {
+            Ok(refusal) => Reply::Refused(refusal),
+            Err(reply) => reply,
+        })
     }
 
     /// Общий конец всякой неудачи: рассказать о ней и запомнить, если повтор обязан получить то же.
-    pub(super) fn close_refused(
-        &self,
-        link: Link,
-        name: &Name,
-        based_on: Option<Revision>,
-        refusal: Refusal,
-        awaited: Option<Awaited>,
-    ) -> Refusal {
+    ///
+    /// `Err` — та же просьба успела пройти соседним путём, и ответ у них обязан быть один: вот он.
+    pub(super) fn close(&self, case: &Case, closing: Closing) -> Result<Arc<Refusal>, Reply> {
+        let Closing {
+            told,
+            needs,
+            awaited,
+        } = closing;
+        if case.is_trial {
+            return Ok(told.refusal);
+        }
+        let kept = Kept::from(told.clone()).on(needs);
+        let awaited = awaited.map(Arc::new);
+        let is_about_link = told.refusal.reason.as_deref() == Some(reasons::CONNECTION_CLOSED);
         self.within(|inside, now| {
-            let memo = name.memo(inside, based_on);
-            let cause = memo.as_ref().map(|memo| memo.id.clone());
-            let cause = cause.map_or_else(|| inside.name_an_operation(), Ok);
-            if let Ok(operation) = cause {
-                inside.refuse(link, &operation, memo.as_ref(), &refusal, now);
+            let memo = inside.memo_of(case);
+            if let Some(memo) = &memo
+                && let Ok(Recall::Repeated(reply)) = inside.hub.recall(case.link, memo, now)
+            {
+                return Err(reply);
+            }
+            // Подключения больше нет, и о самой просьбе это ничего не говорит.
+            if !is_about_link {
+                inside.hub.publish_refusal(case.cause(), told.clone(), now);
+            }
+            if let Some(memo) = memo {
+                inside.hub.remember(case.link, &memo, kept, now);
             }
             if let Some(awaited) = &awaited {
-                inside.await_answers(awaited.clone());
+                inside.await_answers(Arc::clone(awaited));
             }
-        });
+            Ok(())
+        })?;
         if let Some(awaited) = awaited {
             // Ответы могли прийти, пока отказ составляли: тогда о них рассказали бы без этой просьбы.
             self.tell_those(vec![awaited]);
         }
-        refusal
+        Ok(told.refusal)
     }
 }
 
-fn receipt(admitted: &Admitted, mode: EditMode, report: Report) -> Receipt {
+/// Отказ и всё, что нужно, чтобы его закрыть.
+pub(super) struct Closing {
+    pub told: ToldRefusal,
+    /// На чём он держится: права, с которыми клиент увидел то, о чём в нём сказано.
+    pub needs: Vec<Need>,
+    /// Чего просьбе не хватило.
+    pub awaited: Option<Awaited>,
+}
+
+impl Closing {
+    pub fn on(needs: Vec<Need>, told: impl Into<ToldRefusal>) -> Self {
+        Self {
+            told: told.into(),
+            needs,
+            awaited: None,
+        }
+    }
+}
+
+/// Предел один для правки и для пробы под рукой: команд в обеих бывает поровну.
+pub(super) fn check_size(commands: &[Command], most: u32) -> Result<(), Refusal> {
+    if commands.len() <= most as usize {
+        return Ok(());
+    }
+    Err(Refusal::new(RefusalCode::OutOfRange)
+        .because(reasons::TOO_MANY_COMMANDS)
+        .in_field("commands")
+        .with("most", most))
+}
+
+/// Документ каждый раз уходил вперёд, пока правку готовили.
+pub(super) fn moves_on(attempts: u32) -> Refusal {
+    Refusal::new(RefusalCode::Busy)
+        .because(reasons::DOCUMENT_MOVES_ON)
+        .with("attempts", attempts)
+}
+
+fn receipt(order: &Order, stand: &Standpoint, report: Report) -> Receipt {
     let Report {
         created,
         touched,
         consequences,
     } = report;
     Receipt {
-        operation: admitted.operation.clone(),
-        revision: told(admitted.stand.revision()),
-        mode,
+        operation: order.case.operation.clone(),
+        revision: told(stand.revision()),
+        mode: order.mode,
         created,
         touched,
         consequences,

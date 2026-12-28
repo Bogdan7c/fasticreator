@@ -1,6 +1,7 @@
 //! Что из событий видно клиенту. Решают право и вид поля, а не поиск по тексту.
 use super::Posted;
 use crate::{
+    detail::{Detail, seen_within},
     jobs::JobView,
     rights::{Found, Need, Permit, Questions, Rights, Spending},
     time::Now,
@@ -17,6 +18,22 @@ pub(crate) struct Eyes<'a> {
     pub rights: &'a Rights,
     pub questions: &'a Questions,
     pub now: Now,
+}
+
+/// Событие глазами клиента: само и то, что в нём предстоит спрятать.
+pub(crate) struct Seen {
+    event: Arc<Event>,
+    is_bare: bool,
+}
+
+impl Seen {
+    pub fn into_event(self) -> Arc<Event> {
+        if self.is_bare {
+            Arc::new(without_content(&self.event))
+        } else {
+            self.event
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,6 +84,7 @@ impl Eyes<'_> {
             EventBody::Asked { question } => question.client == self.client,
             EventBody::Answered { to, .. }
             | EventBody::AnswerEnded { to, .. }
+            | EventBody::GestureLost { to, .. }
             | EventBody::AnswersReady { to, .. } => *to == self.client,
             _ => false,
         }
@@ -74,20 +92,42 @@ impl Eyes<'_> {
 
     fn is_personal(&self, event: &Event, body: &EventBody) -> bool {
         match body {
-            EventBody::ClientJoined { .. } | EventBody::ClientLeft | EventBody::Refused { .. } => {
-                event.client == Some(self.client)
-            }
+            EventBody::ClientJoined { .. }
+            | EventBody::ClientLeft
+            | EventBody::Refused { .. }
+            | EventBody::Acted { .. } => event.client == Some(self.client),
             // Незнакомый вид события не показывают никому, кроме владельца.
             _ => self.is_addressed(event),
         }
     }
 
-    pub fn view(&self, posted: &Posted) -> Option<Arc<Event>> {
-        match self.sight(posted) {
-            Sight::Hidden => None,
-            Sight::Full => Some(Arc::clone(&posted.event)),
-            Sight::WithoutContent => Some(Arc::new(without_content(&posted.event))),
+    pub fn view(&self, posted: &Posted) -> Option<Seen> {
+        let sight = self.sight(posted);
+        (sight != Sight::Hidden).then(|| Seen {
+            event: self.with_values_he_sees(posted),
+            is_bare: sight == Sight::WithoutContent,
+        })
+    }
+
+    /// Когда отказ составляли, клиенту могло быть видно больше, чем сейчас.
+    fn with_values_he_sees(&self, posted: &Posted) -> Arc<Event> {
+        if let EventBody::Refused { refusal } = &posted.event.body {
+            let seen = seen_within(refusal, posted.detail, |variant| self.detail(variant));
+            if !Arc::ptr_eq(&seen, refusal) {
+                return Arc::new(Event {
+                    number: posted.event.number,
+                    client: posted.event.client,
+                    operation: posted.event.operation.clone(),
+                    body: EventBody::Refused { refusal: seen },
+                });
+            }
         }
+        Arc::clone(&posted.event)
+    }
+
+    /// Сколько клиенту сейчас видно в этом варианте.
+    pub fn detail(&self, variant: VariantId) -> Detail {
+        Detail::allowed(|right| self.sees(right, Some(variant)))
     }
 
     pub fn job(&self, told: JobView) -> Option<Job> {

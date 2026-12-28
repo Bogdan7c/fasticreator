@@ -89,6 +89,8 @@ impl EditorController {
             document,
             savepoint,
         } = opening;
+        // Дела, которые взяли у прежнего проекта и ещё не вернули, к новому не относятся.
+        self.opened = self.opened.next();
         // Жесты относились к прежнему проекту и не переносятся на новый.
         self.gestures.clear();
         self.typing.clear();

@@ -36,6 +36,11 @@ impl EditorController {
         })
     }
 
+    /// Самая старая версия, которую ещё помнят: от более ранней не правят и не читают.
+    pub const fn oldest_revision(&self) -> DocumentRevision {
+        self.versions.since()
+    }
+
     /// Последняя версия, которую выпустил этот автор.
     pub fn last_revision_of(&self, author: Author) -> Option<DocumentRevision> {
         self.versions.last_of(author)

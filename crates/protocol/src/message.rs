@@ -100,8 +100,12 @@ pub struct Page {
 pub struct PageOf {
     pub place: Place,
     pub revision: Revision,
-    /// Событие, после которого подписка ничего не упустит.
+    /// Событие, после которого подписка не упустит ничего, что случилось после этой версии. У прежней версии и у лежащей в
+    /// файле оно тоже прежнее.
     pub event: EventNumber,
+    /// Чья проба учтена: жест спросившего и её номер. `None` — в ответе только подтверждённое.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<OpenGesture>,
     pub items: Value,
     /// `None` — это всё.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,6 +203,9 @@ pub struct OpenGesture {
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub operation: OperationId,
+    /// Последнее событие, которое клиент видел, когда решил это сделать. Ответы хранятся ограниченно, и поздний повтор
+    /// отличают от новой просьбы по нему, как у правки — по `expected`.
+    pub seen: EventNumber,
     pub action: String,
     #[serde(default)]
     pub input: Value,
@@ -210,6 +217,8 @@ pub struct Action {
 pub enum GestureStep {
     Begin {
         gesture: GestureId,
+        /// Версия, которую клиент видел. Правки после неё не помеха, а вот в другой проект жест не попадёт.
+        expected: Revision,
         place: Place,
     },
     /// Новая проба целиком заменяет прошлую. `number` растёт: опоздавшая проба не затрёт свежую.
@@ -319,6 +328,8 @@ pub enum ServerMessage {
     Capabilities {
         id: RequestId,
         list: Vec<Capability>,
+        /// Все причины отказа и что они значат: и те, что названы у самих возможностей, и общие для любой просьбы.
+        reasons: BTreeMap<String, String>,
     },
     Availability {
         id: RequestId,

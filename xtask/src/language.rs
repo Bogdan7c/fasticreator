@@ -1,6 +1,5 @@
-//! Описание языка правок и чтений лежит в репозитории, чтобы перемена языка была видна в разнице. Собирает его сам
-//! крейт `operations` из типов, которыми разбирает присланное, поэтому разойтись с программой файл не может — только
-//! отстать.
+//! Описания языка и сообщений лежат в репозитории, чтобы их перемена была видна в разнице. Собирают их сами крейты из
+//! типов, которыми разбирают присланное, поэтому разойтись с программой файл не может — только отстать.
 
 use crate::check::cargo_program;
 use anyhow::{Context, Result, bail};
@@ -11,7 +10,28 @@ use std::{
     process::{Command, Stdio},
 };
 
-const FILE: &str = "docs/core/language.json";
+/// Файл и пример, который его печатает.
+struct Described {
+    what: &'static str,
+    file: &'static str,
+    package: &'static str,
+    example: &'static str,
+}
+
+const ALL: [Described; 2] = [
+    Described {
+        what: "язык правок",
+        file: "docs/core/language.json",
+        package: "operations",
+        example: "language",
+    },
+    Described {
+        what: "сообщения ядра",
+        file: "docs/core/protocol.json",
+        package: "kernel",
+        example: "protocol",
+    },
+];
 /// Больше строк разницы в выводе не помогает: целиком её покажет git после записи.
 const SHOWN_LINES: usize = 80;
 
@@ -23,45 +43,57 @@ pub enum Purpose {
 }
 
 pub fn run(root: &Path, purpose: Purpose) -> Result<()> {
-    println!("\n==> язык правок: {FILE}");
-    let assembled = assembled(root)?;
-    let path = root.join(FILE);
+    ALL.iter()
+        .try_for_each(|described| run_one(root, described, purpose))
+}
+
+fn run_one(root: &Path, described: &Described, purpose: Purpose) -> Result<()> {
+    let Described { what, file, .. } = described;
+    println!("\n==> {what}: {file}");
+    let assembled = assembled(root, described)?;
+    let path = root.join(file);
     match purpose {
         Purpose::Write => {
-            fs::write(&path, &assembled).with_context(|| format!("не записался {FILE}"))?;
+            fs::write(&path, &assembled).with_context(|| format!("не записался {file}"))?;
             println!("записан");
             Ok(())
         }
         Purpose::Compare => {
-            let known = fs::read(&path).with_context(|| format!("не прочитался {FILE}"))?;
+            let known = fs::read(&path).with_context(|| format!("не прочитался {file}"))?;
             if known == assembled {
                 println!("описание совпадает с программой");
                 return Ok(());
             }
-            show_difference(root, &assembled)?;
-            bail!("язык изменился, а {FILE} — нет: cargo xtask language --write");
+            show_difference(root, file, &assembled)?;
+            bail!("{what}: программа изменилась, а {file} — нет: cargo xtask language --write");
         }
     }
 }
 
-fn assembled(root: &Path) -> Result<Vec<u8>> {
+fn assembled(root: &Path, described: &Described) -> Result<Vec<u8>> {
+    let Described {
+        package, example, ..
+    } = described;
     let done = Command::new(cargo_program())
         .current_dir(root)
         .args(["run", "--quiet", "--locked"])
-        .args(["--package", "operations", "--example", "language"])
+        .args(["--package", package, "--example", example])
         .stderr(Stdio::inherit())
         .output()
-        .context("не запустилась сборка описания языка")?;
+        .with_context(|| format!("не запустилась сборка описания: {package}, {example}"))?;
     if !done.status.success() {
-        bail!("описание языка не собралось: {}", done.status);
+        bail!(
+            "описание не собралось: {package}, {example}: {}",
+            done.status
+        );
     }
     Ok(done.stdout)
 }
 
-fn show_difference(root: &Path, assembled: &[u8]) -> Result<()> {
+fn show_difference(root: &Path, file: &str, assembled: &[u8]) -> Result<()> {
     let mut git = Command::new("git")
         .current_dir(root)
-        .args(["diff", "--no-index", "--unified=1", "--", FILE, "-"])
+        .args(["diff", "--no-index", "--unified=1", "--", file, "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -73,7 +105,7 @@ fn show_difference(root: &Path, assembled: &[u8]) -> Result<()> {
     let shown = git.wait_with_output().context("git diff не ответил")?;
     let written = writer.join();
     if !matches!(written, Ok(Ok(()))) {
-        bail!("git diff не принял описание языка");
+        bail!("git diff не принял описание");
     }
     let difference = String::from_utf8_lossy(&shown.stdout);
     for line in difference.lines().take(SHOWN_LINES) {

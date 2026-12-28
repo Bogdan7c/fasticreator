@@ -160,4 +160,15 @@ impl Permit {
     pub fn client(&self) -> ClientId {
         self.client
     }
+
+    /// Всё, на что оно выдано.
+    pub(crate) fn needs(&self) -> Vec<Need> {
+        let also = self.also.iter().flat_map(Self::needs);
+        std::iter::once(self.need.clone()).chain(also).collect()
+    }
+
+    /// То ли это право, какая бы операция его ни просила.
+    pub(crate) fn is_for(&self, need: &Need) -> bool {
+        need.is_answered_by(&self.need) || self.also.iter().any(|also| also.is_for(need))
+    }
 }

@@ -7,12 +7,15 @@ pub struct Reason {
     pub meaning: &'static str,
 }
 
+/// Заводит причины и их список. Имени без объяснения в нём не бывает.
+#[macro_export]
 macro_rules! reasons {
     ($($(#[$note:meta])* $name:ident = $text:literal, $meaning:literal;)+) => {
         $($(#[$note])* pub const $name: &str = $text;)+
 
-        /// Все причины языка.
-        pub const ALL: &[Reason] = &[$(Reason { name: $text, meaning: $meaning }),+];
+        /// Все причины этого словаря.
+        pub const ALL: &[$crate::reasons::Reason] =
+            &[$($crate::reasons::Reason { name: $text, meaning: $meaning }),+];
     };
 }
 

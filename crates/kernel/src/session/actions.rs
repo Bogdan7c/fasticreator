@@ -1,31 +1,35 @@
 //! Действия вне документа и ресурсы на время. Делает их программа, а права, повторы и работы ведёт сессия.
 use super::{
     Session,
+    files::Demands,
     host::name_inputs,
     lock::shielded,
-    package::{Halt, Name},
-    ports::{Acted, Asked},
+    package::{Case, Halt},
+    ports::{Acted, Asked, Supply, not_available},
     state::Inside,
 };
 use crate::{
     clients::Link,
-    operations::{Operation, Reply},
-    reasons,
-    rights::{Because, Need, Permit},
+    detail::ToldRefusal,
+    events::News,
+    operations::Kept,
+    reasons, record,
+    rights::{Need, Permit},
     time::Now,
 };
+use operations::Access;
 use protocol::{
-    Action, Capability, CapabilityKind, HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode,
-    Right, Value,
+    Action, Capability, CapabilityKind, EditMode, EventBody, HistoryEffect, JobId, Lease, Place,
+    Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::{any::Any, convert::Infallible, sync::Arc};
 
 /// Отменить работу: единственное действие, которое сессия делает сама. Реестр работ у неё.
 const CANCEL_JOB: &str = "job.cancel";
 
 /// Действия самой сессии.
-pub(super) fn own_actions() -> Vec<Capability> {
+pub fn own_actions() -> Vec<Capability> {
     vec![Capability {
         id: CANCEL_JOB.to_owned(),
         kind: CapabilityKind::Action,
@@ -50,6 +54,8 @@ pub(super) fn own_actions() -> Vec<Capability> {
     }]
 }
 
+type Halted = Halt<Infallible>;
+
 /// Действию разрешили начаться.
 struct Admission {
     permits: Vec<Permit>,
@@ -57,51 +63,48 @@ struct Admission {
     world: u64,
 }
 
-impl Inside {
-    /// Чего клиенту не хватает для этих прав. Ничего не тратит и владельца не спрашивает.
-    pub fn lacks(
-        &mut self,
-        link: Link,
-        rights: &[Right],
-        now: Now,
-    ) -> Result<Option<Refusal>, Refusal> {
-        for right in rights {
-            let right = match right {
-                Right::EditOwnVariant => Right::EditDirectly,
-                own => *own,
-            };
-            let need = Need::new(right).in_variant(super::MAIN);
-            let verdict = self.hub.explain(link, &need, now)?;
-            // Право ограничено местом, а места ещё не назвали: хватит ли его, скажет сама просьба.
-            let is_open = verdict.because == Because::PlaceNotNamed;
-            if verdict.decision == protocol::Decision::Deny && !is_open {
-                return Ok(Some(verdict.refusal(&need)));
+/// Чем действие кончилось. Составлено снаружи: ответ бывает велик.
+enum Ended {
+    Done(Arc<Value>, Kept),
+    Ordered(Box<crate::jobs::JobOrder>),
+    Refused(ToldRefusal, Kept),
+}
+
+impl Ended {
+    fn of(acted: Result<Acted, Refusal>) -> Self {
+        match acted {
+            Ok(Acted::Done(output)) => {
+                let output = Arc::new(output);
+                Self::Done(Arc::clone(&output), Kept::done(output))
             }
+            Ok(Acted::Ordered(order)) => Self::Ordered(order),
+            Err(refusal) => Self::refused(refusal),
         }
-        Ok(None)
     }
 
+    fn refused(refusal: Refusal) -> Self {
+        let told = ToldRefusal::from(refusal);
+        Self::Refused(told.clone(), told.into())
+    }
+}
+
+impl Inside {
     fn begin_action(
         &mut self,
-        link: Link,
-        action: &Action,
-        name: &Name,
-        needs: &[Need],
+        case: &Case,
+        demands: &Demands,
         now: Now,
-    ) -> Result<Admission, Halt<()>> {
-        let memo = name.memo(self, None);
-        // Право на прежний ответ — то же, что на само действие. Действие без прав открыто всем подключённым.
-        let need = needs.first().cloned();
-        let need = need.unwrap_or_else(|| Need::new(Right::ReadProject));
-        self.recall(link, &need, memo.as_ref(), now)?;
-        let key = (link.client(), action.operation.clone());
+    ) -> Result<Admission, Halted> {
+        let link = case.link;
+        self.recall(case, now)?;
+        self.check_here(link)?;
+        let key = (link.client(), case.operation.clone());
         if self.underway.contains(&key) {
-            return Err(Halt::Told(
-                Refusal::new(RefusalCode::Busy).because(reasons::OPERATION_UNDERWAY),
-            ));
+            let underway = Refusal::new(RefusalCode::Busy).because(reasons::OPERATION_UNDERWAY);
+            return Err(Halt::Told(underway));
         }
-        let permits = self.hub.authorize_all(link, needs, now);
-        let permits = permits.map_err(Halt::Told)?;
+        let operation = Some(&case.operation);
+        let permits = self.permit(link, demands, operation, EditMode::Apply, now)?;
         self.underway.insert(key);
         Ok(Admission {
             permits,
@@ -109,107 +112,141 @@ impl Inside {
         })
     }
 
-    /// Дело сделано, что бы за это время ни случилось с клиентом: ответ запоминают, а вернувшийся его получит.
+    /// Дело сделано, что бы за это время ни случилось с клиентом: ответ запоминают, а вернувшийся его получит. Запоминают под
+    /// тем же замком, где снимают отметку «ещё делается»: иначе между ними проскочил бы повтор.
     fn end_action(
         &mut self,
-        link: Link,
+        case: &Case,
         action: &Action,
-        name: &Name,
-        admission: Admission,
-        acted: Result<Acted, Refusal>,
+        (admission, ended): (Admission, Ended),
         now: Now,
-    ) -> Result<Value, Refusal> {
+    ) -> Result<Arc<Value>, Halted> {
+        let link = case.link;
         self.underway
-            .remove(&(link.client(), action.operation.clone()));
-        let output = match acted {
-            Ok(Acted::Done(output)) => Ok(output),
-            Ok(Acted::Ordered(mut order)) => {
-                order.operation = Some(action.operation.clone());
+            .remove(&(link.client(), case.operation.clone()));
+        let Admission { permits, world } = admission;
+        let needs = permits.iter().flat_map(Permit::needs).collect();
+        let (ended, job) = match ended {
+            Ended::Ordered(mut order) => {
+                order.operation = Some(case.operation.clone());
                 // Заказывали для того проекта, при котором действие начали, а сейчас мог открыться другой.
-                name_inputs(&mut order.versions, admission.world);
-                let permits = admission.permits;
-                let ordered = self.hub.order_permitted_job(link, permits, *order, now);
-                ordered.map(|JobId(job)| json!({ "job": job }))
-            }
-            Err(refusal) => Err(refusal),
-        };
-        // Действие могло открыть другой проект: ответ о нём помнит уже он.
-        let memo: Option<Operation> = name.memo(self, None);
-        match &output {
-            Ok(output) => {
-                if let Some(memo) = memo {
-                    let reply = Reply::Done(output.clone());
-                    self.hub.remember(link, &memo, reply, now);
+                name_inputs(&mut order, world);
+                match self.hub.order_permitted_job(link, permits, *order, now) {
+                    Ok(job) => {
+                        let output = Arc::new(json!({ "job": job.0 }));
+                        let kept = Kept::done(Arc::clone(&output));
+                        (Ended::Done(output, kept), Some(job))
+                    }
+                    Err(refusal) => (Ended::refused(refusal), None),
                 }
             }
+            other => (other, None),
+        };
+        let (done, kept) = match ended {
+            Ended::Done(output, kept) => {
+                record::acted(link.client(), &case.operation);
+                let body = EventBody::Acted {
+                    action: action.action.clone(),
+                    job,
+                };
+                self.hub.publish(News::new(case.cause(), body), now);
+                (Ok(output), kept)
+            }
+            Ended::Refused(told, kept) => {
+                let refusal = Refusal::clone(&told.refusal);
+                self.hub.publish_refusal(case.cause(), told, now);
+                (Err(Halt::Told(refusal)), kept)
+            }
+            Ended::Ordered(_) => return Err(Halt::Told(super::typed::unexpected())),
+        };
+        // Действие могло открыть другой проект: ответ о нём помнит уже он.
+        if let Some(memo) = self.memo_of(case) {
+            self.hub.remember(link, &memo, kept.on(needs), now);
+        }
+        done
+    }
+
+    fn lend(
+        &mut self,
+        link: Link,
+        (need, world): (&Need, u64),
+        supply: Supply,
+        now: Now,
+    ) -> Result<Lease, Refusal> {
+        let Supply { offer, resource } = supply;
+        // Кадр прежнего проекта новому не принадлежит.
+        let checked = self.check_world(world);
+        let lent = checked.and_then(|()| self.hub.lend(link, need, offer, now));
+        match lent {
+            Ok(lease) => {
+                self.lent.insert(lease.id, resource);
+                Ok(lease)
+            }
             Err(refusal) => {
-                self.refuse(link, &action.operation, memo.as_ref(), refusal, now);
+                // Чужой код в `Drop` под замок не пускают, как и любой другой.
+                self.spent.leave(resource);
+                Err(refusal)
             }
         }
-        output
     }
 }
 
 impl Session {
-    pub(super) fn act(&self, link: Link, action: &Action, name: &Name) -> Result<Value, Halt<()>> {
+    pub(super) fn act(&self, case: &Case, action: &Action) -> Result<Arc<Value>, Halted> {
         let id = action.action.as_str();
-        if id == CANCEL_JOB {
-            return self.cancel_by_action(link, action, name);
-        }
         let known = self.actions();
-        let Some(capability) = known.iter().find(|own| own.id == id) else {
+        let capability = known.iter().find(|own| own.id == id);
+        let rights = capability.map(|own| own.rights.as_slice());
+        self.within(|inside, now| {
+            let rights = rights.unwrap_or_default().iter().copied();
+            inside.look_first(case, &[], rights, now)?;
+            Ok::<_, Halted>(inside.check_event(action.seen)?)
+        })?;
+        if id == CANCEL_JOB {
+            return self.cancel_by_action(case, action);
+        }
+        let Some(capability) = capability else {
             // Программе без действий назвать нечего вовсе, и это не ошибка в имени.
             let refusal = if known.is_empty() {
-                super::ports::not_available(reasons::ACTION_NOT_AVAILABLE)
+                not_available(reasons::ACTION_NOT_AVAILABLE)
             } else {
                 Refusal::new(RefusalCode::UnknownOperation).because(reasons::ACTION_UNKNOWN)
             };
-            return Err(Halt::Refused(refusal.with("action", id)));
+            return Err(refusal.with("action", id).into());
         };
         let port = &self.0.ports.actions;
+        shielded(|| port.ready(id))??;
         let more = shielded(|| port.access(id, &action.input))??;
         let rights = capability.rights.iter();
-        let mut needs: Vec<Need> = Vec::new();
-        for access in rights
-            .map(|right| operations::Access::from(*right))
-            .chain(more)
-        {
-            let need = self.need_of(access)?;
-            let need = need.for_operation(action.operation.clone());
-            // Право на файл без имени файла ничего не разрешает: названо и оно, и сам файл — хватит второго.
-            needs.retain(|known| known.right != need.right || known.path.is_some());
-            needs.push(need);
-        }
-        let admission =
-            self.within(|inside, now| inside.begin_action(link, action, name, &needs, now))?;
+        let mut demands = self.demands_of(rights.map(|right| Access::from(*right)).chain(more))?;
+        // Право на файл без имени файла ничего не разрешает: названо и оно, и сам файл — хватит второго.
+        let named: Vec<_> = demands.files.iter().map(|file| file.right).collect();
+        demands
+            .needs
+            .retain(|need| need.path.is_some() || !named.contains(&need.right));
+        let admission = self.within(|inside, now| inside.begin_action(case, &demands, now))?;
         let asked = Asked {
-            client: link.client(),
-            operation: action.operation.clone(),
+            client: case.link.client(),
+            operation: case.operation.clone(),
+            files: demands.files,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));
         // Что успело выполниться до падения, не знает никто. Повторять такое само собой нельзя.
         let acted = acted.unwrap_or_else(|_| {
             Err(Refusal::new(RefusalCode::OutcomeUnknown).because(reasons::ACTION_CRASHED))
         });
-        self.within(|inside, now| inside.end_action(link, action, name, admission, acted, now))
-            .map_err(Halt::Told)
+        let ended = Ended::of(acted);
+        self.within(|inside, now| inside.end_action(case, action, (admission, ended), now))
     }
 
-    fn cancel_by_action(
-        &self,
-        link: Link,
-        action: &Action,
-        name: &Name,
-    ) -> Result<Value, Halt<()>> {
+    fn cancel_by_action(&self, case: &Case, action: &Action) -> Result<Arc<Value>, Halted> {
         let job = action.input.get("job").and_then(Value::as_u64);
         let job = job.ok_or_else(|| Refusal::new(RefusalCode::Malformed).in_field("job"))?;
         self.within(|inside, now| {
-            let admission = inside.begin_action(link, action, name, &[], now)?;
-            let cancelled = inside.hub.cancel_job(link, JobId(job), now);
-            let acted = cancelled.map(|()| Acted::Done(Value::Null));
-            inside
-                .end_action(link, action, name, admission, acted, now)
-                .map_err(Halt::Told)
+            let admission = inside.begin_action(case, &Demands::default(), now)?;
+            let cancelled = inside.hub.cancel_job(case.link, JobId(job), now);
+            let ended = Ended::of(cancelled.map(|()| Acted::Done(Value::Null)));
+            inside.end_action(case, action, (admission, ended), now)
         })
     }
 
@@ -222,29 +259,26 @@ impl Session {
         place: &Place,
     ) -> Result<Lease, Refusal> {
         super::check_variant(place.variant)?;
+        self.within(|inside, _| inside.hub.standing(link).map(drop))?;
         let port = &self.0.ports.resources;
         let right = shielded(|| port.right(resource))?;
         let need = Need::new(right).in_variant(place.variant);
         // Рисовать кадр ради того, кому его не отдадут, незачем.
-        self.within(|inside, now| {
-            inside
-                .hub
-                .foresee_all(link, std::slice::from_ref(&need), now)
+        let world = self.within(|inside, now| {
+            let needs = std::slice::from_ref(&need);
+            inside.hub.foresee_all(link, needs, now)?;
+            Ok::<_, Refusal>(inside.world.number)
         })?;
         let supply = shielded(|| port.supply(link.client(), resource, input, place))??;
-        self.within(|inside, now| {
-            let lease = inside.hub.lend(link, &need, supply.offer, now)?;
-            inside.lent.insert(lease.id, supply.resource);
-            Ok(lease)
-        })
+        self.within(|inside, now| inside.lend(link, (&need, world), supply, now))
     }
 
     /// Сам ресурс под этой арендой: адаптер отдаёт из него байты. Спрашивают перед каждой выдачей — срок мог выйти.
     pub fn resource(
         &self,
         link: Link,
-        resource: protocol::ResourceId,
-    ) -> Result<Arc<dyn std::any::Any + Send + Sync>, Refusal> {
+        resource: ResourceId,
+    ) -> Result<Arc<dyn Any + Send + Sync>, Refusal> {
         self.within(|inside, now| {
             inside.hub.lease(link, resource, now)?;
             let lent = inside.lent.get(&resource).cloned();

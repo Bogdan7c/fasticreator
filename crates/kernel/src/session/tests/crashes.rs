@@ -100,6 +100,7 @@ fn a_crashed_action_has_an_unknown_outcome() {
     let act = |key: &str, name: &str| {
         let action = Action {
             operation: operation(key),
+            seen: EventNumber(0),
             action: name.to_owned(),
             input: Value::Null,
         };
@@ -142,7 +143,10 @@ fn a_crash_under_the_lock_keeps_the_document() {
     assert!(table.host.is_damaged());
     assert!(table.session.undo(table.window).is_err());
     assert_eq!(table.document(), before, "читать можно");
-    let begin = table.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let begin = table
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     assert_eq!(*begin.snapshot, before);
     assert!(
         table

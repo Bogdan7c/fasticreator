@@ -6,7 +6,6 @@ use super::{Session, state::Inside};
 use crate::{reasons, record, time::Now};
 use protocol::{Refusal, RefusalCode};
 use std::{
-    any::Any,
     cell::Cell,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Mutex, MutexGuard},
@@ -53,12 +52,14 @@ thread_local! {
     static IS_INSIDE: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Под замком ли сессии этот поток. Проверкам, которые считают, что под ним делают.
+pub fn is_under_lock() -> bool {
+    IS_INSIDE.with(Cell::get)
+}
+
 /// Чужой код зовут только снаружи: под замком он остановил бы всех, а обратившись к сессии, остановил бы и себя.
 pub(super) fn check_outside() {
-    debug_assert!(
-        !IS_INSIDE.with(Cell::get),
-        "чужой код позвали под замком сессии"
-    );
+    debug_assert!(!is_under_lock(), "чужой код позвали под замком сессии");
 }
 
 /// Отмечает, что поток под замком, и снимает отметку, даже если он упал.
@@ -95,9 +96,6 @@ impl Lock {
     }
 }
 
-/// То, что больше не нужно и освобождается вне замка: документы, наборы ответов, отданное в аренду.
-pub(super) type Spent = Box<dyn Any + Send>;
-
 impl Session {
     /// Единственный вход к состоянию. Который час, узнают до него, а убирают за собой — после.
     pub(super) fn within<T>(&self, quick: impl FnOnce(&mut Inside, Now) -> T) -> T {
@@ -120,7 +118,10 @@ impl Session {
             walks,
             "под замком обошли документ"
         );
-        drop(spent);
+        // Последним отпускают и чужое — отданное в аренду, — а оно вправе и упасть, и само обратиться к сессии.
+        if catch_unwind(AssertUnwindSafe(|| drop(spent))).is_err() {
+            record::crashed();
+        }
         answer
     }
 }

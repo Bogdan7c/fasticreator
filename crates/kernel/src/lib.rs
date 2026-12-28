@@ -16,6 +16,8 @@
 mod accounts;
 mod bell;
 mod clients;
+mod description;
+mod detail;
 mod events;
 mod hub;
 mod jobs;
@@ -31,6 +33,8 @@ mod time;
 
 pub use bell::Ear;
 pub use clients::{Arrival, Connected, Link, Standing, Welcomed};
+pub use description::description_text;
+pub use detail::ToldRefusal;
 pub use events::{Batch, Cause, News};
 pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
 pub use jobs::{JobOrder, JobRun, Outcome, Report, Settled, StopFlag, WhenClientLeaves};
@@ -39,14 +43,15 @@ pub use limits::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
     QueueLimits, SessionLimits,
 };
-pub use operations::{Fingerprint, Operation, Recall, Reply};
+pub use operations::{BasedOn, Fingerprint, Kept, Operation, Recall, Reply};
 pub use owner::{Answer, OwnerDecisions, consult};
 pub use record::operation_number;
 pub use rights::{
     Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
 };
 pub use session::{
-    Acted, Actions, Asked, Frame, Host, Joined, LockCost, NothingHere, Once, Opened, Package,
-    Ports, ProjectTurn, Refused, Resources, Session, Settings, Supply, View,
+    Acted, Actions, AllowedFile, Asked, Frame, Host, Joined, Learned, LockCost, NothingHere, Once,
+    OnceKey, Opened, Package, Ports, ProjectTurn, Refused, Resources, Session, Settings, Supply,
+    View, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

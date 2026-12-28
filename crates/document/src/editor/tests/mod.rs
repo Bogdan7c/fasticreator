@@ -22,6 +22,7 @@ use crate::model::settings::{FrameRate, FrameSize, ProjectSettings, SettingsEdit
 use crate::model::time::{Time, TimeRange};
 
 // Подмодуль тестов истории правок и жестов: шаг 04.
+mod batch_memory;
 mod compounds;
 mod dice;
 mod formats;

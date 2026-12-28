@@ -2,28 +2,37 @@
 //! права, записи, события, журнал и повторы.
 use super::{
     Session,
-    gestures::Commit,
+    commits::{Commit, Trust},
+    disputes::refusal_of,
+    hands::{HandKind, NewHand, Told},
     history::{Disputed, Turn},
     lock::shielded,
-    package::{Carried, Entry, Halt, Means, Name, Order, Unready, report_by_snapshots},
-    state::{Hand, Inside, told},
+    package::{
+        Carried, Case, Closing, Entry, Halt, Means, Order, Since, Unready, moves_on,
+        own_code_needs, report_by_snapshots,
+    },
+    sent::{mismatch, questions_of},
+    state::{Inside, told},
+    waiting::{Awaited, Wanted},
 };
 use crate::{
     clients::Link,
-    operations::{Fingerprint, Reply},
+    operations::{BasedOn, Fingerprint, Reply},
     reasons,
-    rights::Need,
+    rights::Permit,
     time::Now,
 };
 use document::{
     editor::{
-        Batch, CommandError, CommandOutcome, Conflict, Direction, DocumentChange, DocumentRevision,
-        EditorCommand, GestureOutcome, GestureStamp, HistoryOutcome, Unprepared,
+        Author, Batch, CommandError, CommandOutcome, Conflict, Direction, DocumentChange,
+        DocumentRevision, EditorCommand, GestureDraft, GestureOutcome, GestureStamp,
+        HistoryOutcome, Unprepared,
     },
     model::{dispute::Unit, project::Place},
 };
-use operations::{Account, fault_of_gesture};
-use protocol::{EditMode, GestureId, OperationId, Receipt, Refusal, RefusalCode, Right};
+use operations::{PackageFault, Unborn};
+use protocol::{EditMode, OperationId, Receipt, Refusal, RefusalCode};
+use std::sync::Arc;
 
 /// Правка своими типами.
 #[derive(Clone, Debug, Default)]
@@ -65,6 +74,17 @@ impl Package {
     }
 }
 
+/// Ключ повтора у правки своего кода.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnceKey {
+    pub operation: OperationId,
+    /// Отличает повтор от другой правки под тем же ключом.
+    pub fingerprint: Fingerprint,
+    /// Версия, которую код видел, когда решил править. Ответы хранятся ограниченно, и поздний повтор отличают по ней от новой
+    /// просьбы. Споров она не заводит: для этого есть [`Package::seen_at`].
+    pub seen: DocumentRevision,
+}
+
 /// Почему правка не прошла.
 #[derive(Debug)]
 pub enum Refused<E = CommandError> {
@@ -87,7 +107,23 @@ impl<E> From<Refusal> for Refused<E> {
 pub enum Once<T> {
     Done(CommandOutcome, T),
     /// Она уже выполнена раньше. Вот что ядро о ней помнит.
-    Before(Box<Receipt>),
+    Before(Arc<Receipt>),
+}
+
+/// Почему пакет своего кода не прошёл: его собственный отказ и, если споткнулась команда, её отказ словами документа. Первый
+/// уходит вызвавшему, а по второму ядро отвечает и помнит так же, как чужому клиенту.
+struct Stumble<E> {
+    own: E,
+    cause: Option<CommandError>,
+}
+
+impl<E: From<CommandError>> From<CommandError> for Stumble<E> {
+    fn from(cause: CommandError) -> Self {
+        Self {
+            own: cause.clone().into(),
+            cause: Some(cause),
+        }
+    }
 }
 
 /// Кадр жеста.
@@ -108,9 +144,8 @@ impl Session {
         command: EditorCommand,
     ) -> Result<CommandOutcome, Refused> {
         let is_in_hand = self.within(|inside, _| {
-            let author = inside.author_of(link)?;
-            let draft = inside.editor.gesture_draft(author);
-            Ok::<_, Refusal>(draft.is_some_and(|draft| draft.place() == place))
+            let hand = inside.open_hand(link)?;
+            Ok::<_, Refusal>(hand.is_some_and(|(_, hand)| hand.place == place))
         })?;
         if is_in_hand {
             return self.step_in_hand(link, command);
@@ -123,55 +158,64 @@ impl Session {
 
     /// Пакет команд, который сразу становится своей записью истории, что бы ни делала рука: файл разобрался, служба
     /// ответила. `commands` зовут не один раз, поэтому собирать пакет надо по тому, что в нём.
+    ///
+    /// Файл команда вправе назвать только настоящим путём ([`RealPath`](crate::RealPath)): подставить его в чужие команды
+    /// сессии некуда, а по ссылке потом открыли бы не то, на что дали право.
     pub fn run<T, E: From<CommandError>>(
         &self,
         link: Link,
         package: &Package,
         commands: impl Fn(&mut Batch) -> Result<T, E>,
     ) -> Result<(CommandOutcome, T), Refused<E>> {
-        match self.run_named(link, package, Name::Unnamed, commands)? {
+        let case = Case::unnamed(link, self.name_an_operation()?);
+        match self.run_case(case, package, commands)? {
             Once::Done(outcome, told) => Ok((outcome, told)),
             // Повторов у безымянной не бывает.
             Once::Before(_) => Err(unexpected().into()),
         }
     }
 
-    /// То же под ключом повтора: сколько раз её ни пришли, применится она однажды. `fingerprint` отличает повтор от другой
-    /// правки под тем же ключом.
+    /// То же под ключом повтора: сколько раз её ни пришли, применится она однажды.
     pub fn run_once<T, E: From<CommandError>>(
         &self,
         link: Link,
-        (operation, fingerprint): (OperationId, Fingerprint),
+        key: &OnceKey,
         package: &Package,
         commands: impl Fn(&mut Batch) -> Result<T, E>,
     ) -> Result<Once<T>, Refused<E>> {
-        let name = Name::Given(operation, fingerprint);
-        self.run_named(link, package, name, commands)
+        let based_on = Since::Seen(BasedOn::Revision(told(key.seen)));
+        let case = Case::sent(link, &key.operation, key.fingerprint, based_on);
+        self.run_case(case, package, commands)
     }
 
-    fn run_named<T, E: From<CommandError>>(
+    fn run_case<T, E: From<CommandError>>(
         &self,
-        link: Link,
+        case: Case,
         package: &Package,
-        name: Name,
         commands: impl Fn(&mut Batch) -> Result<T, E>,
     ) -> Result<Once<T>, Refused<E>> {
+        let completes = package.completes.map(|since| Entry::Completes(told(since)));
         let order = Order {
-            link,
-            name,
+            case,
             place: package.place,
             expected: package.seen.map(told),
             mode: EditMode::Apply,
-            means: Means::Commands,
-            entry: package
-                .completes
-                .map_or(Entry::Own, |since| Entry::Completes(told(since))),
+            means: Means::OwnCode,
+            entry: completes.unwrap_or(Entry::Own),
             label: None,
         };
         let done = self.carry_out(
             &order,
             |_| Ok(package.reads.clone()),
-            commands,
+            |batch| {
+                commands(batch).map_err(|own| {
+                    let cause = batch.stumbled().map(|(_, cause)| cause.clone());
+                    Stumble {
+                        cause: cause.or_else(|| batch.unanswered()),
+                        own,
+                    }
+                })
+            },
             |stand, ready, _| report_by_snapshots(stand.current(), ready.document()),
         );
         match done {
@@ -181,34 +225,55 @@ impl Session {
                 ..
             }) => Ok(Once::Done(outcome, told)),
             Ok(_) => Err(unexpected().into()),
-            Err(halt) => self.refused(&order, halt),
+            Err(halt) => self.refused(&order.case, halt),
         }
     }
 
-    fn refused<T, E>(&self, order: &Order, halt: Halt<Unready<E>>) -> Result<Once<T>, Refused<E>> {
-        let close = |refusal: Refusal| {
-            self.close_refused(order.link, &order.name, order.expected, refusal, None)
+    fn refused<T, E>(
+        &self,
+        case: &Case,
+        halt: Halt<Unready<Stumble<E>>>,
+    ) -> Result<Once<T>, Refused<E>> {
+        let unready = match halt {
+            Halt::Failed(unready) => *unready,
+            Halt::Repeated(reply) => return repeated(reply),
+            Halt::Told(refusal) => return Err(refusal.into()),
+            Halt::Refused(told) => {
+                let closed = self.close(case, Closing::on(Vec::new(), told));
+                return closed.map_or_else(repeated, |refusal| {
+                    Err(Arc::unwrap_or_clone(refusal).into())
+                });
+            }
         };
-        Err(match halt {
-            Halt::Repeated(reply) => return repeated(*reply),
-            Halt::Told(refusal) => refusal.into(),
-            Halt::Refused(refusal) => close(refusal).into(),
-            // Чем именно не угодила команда, вызвавший узнаёт из ответа, а журналу и владельцу хватает самого отказа.
-            Halt::Failed(unready) => match unready.why {
-                Unprepared::Refused(cause) => {
-                    close(Refusal::new(RefusalCode::NotAllowedHere));
-                    Refused::ByDocument(cause)
-                }
-                Unprepared::Conflict(conflict) => {
-                    close(super::disputes::refusal_of(&conflict, &unready.sight));
-                    Refused::Conflict(conflict)
-                }
-                Unprepared::Overtaken { conflict, .. } => {
-                    close(super::disputes::refusal_of(&conflict, &unready.sight));
-                    Refused::Conflict(conflict)
-                }
-            },
-        })
+        let Unready {
+            why,
+            place,
+            sight,
+            unborn,
+            needs,
+            ran,
+        } = unready;
+        let (closing, refused) = match why {
+            Unprepared::Refused(Stumble { own, cause }) => {
+                let refusal = refusal_of_own(cause.clone(), &ran, &unborn);
+                let wanted = Wanted::Own {
+                    place,
+                    commands: ran,
+                };
+                let closing = Closing {
+                    awaited: Awaited::new(case, wanted, questions_of(cause.as_ref())),
+                    ..Closing::on(needs, refusal)
+                };
+                (closing, Refused::ByDocument(own))
+            }
+            Unprepared::Conflict(conflict) | Unprepared::Overtaken { conflict, .. } => {
+                let closing = Closing::on(needs, refusal_of(&conflict, &sight));
+                (closing, Refused::Conflict(conflict))
+            }
+        };
+        // Та же просьба успела пройти соседним путём: ответ у них один.
+        self.close(case, closing)
+            .map_or_else(repeated, |_| Err(refused))
     }
 
     pub fn undo(&self, link: Link) -> Result<HistoryOutcome, Refusal> {
@@ -225,29 +290,39 @@ impl Session {
         direction: Direction,
     ) -> Result<HistoryOutcome, Refusal> {
         let turn = Turn {
-            link,
-            name: &Name::Unnamed,
+            case: Case::unnamed(link, self.name_an_operation()?),
+            variant: super::MAIN,
             expected: None,
             direction,
+            // Итог шага показывает документ целиком, как и всякий ответ своему коду.
+            needs: own_code_needs(),
         };
-        match self.turn(&turn) {
-            Ok(Carried {
-                outcome: Some(outcome),
-                ..
-            }) => Ok(HistoryOutcome::Restored(outcome)),
-            Ok(_) | Err(Halt::Repeated(_)) => Err(unexpected()),
-            Err(Halt::Refused(refusal))
-                if refusal.reason.as_deref() == Some(reasons::HISTORY_ENDED) =>
+        let mut disputed = None;
+        let done = match self.turn(&turn) {
+            // Нажать «отменить», когда отменять нечего, — не ошибка и не новость.
+            Err(Halt::Refused(told))
+                if told.refusal.reason.as_deref() == Some(reasons::HISTORY_ENDED) =>
             {
-                Ok(HistoryOutcome::NothingToDo)
+                return Ok(HistoryOutcome::NothingToDo);
             }
-            Err(Halt::Failed(disputed)) => {
-                let Disputed { conflict, sight } = *disputed;
-                let refusal = super::disputes::refusal_of(&conflict, &sight);
-                self.close_refused(link, &Name::Unnamed, None, refusal, None);
-                Ok(HistoryOutcome::Disputed(conflict))
+            done => done,
+        };
+        let done = self.conclude(&turn.case, done, |failed| {
+            let Disputed {
+                conflict,
+                sight,
+                needs,
+            } = failed;
+            let closing = Closing::on(needs, refusal_of(&conflict, &sight));
+            disputed = Some(conflict);
+            closing
+        });
+        match (done, disputed) {
+            (_, Some(conflict)) => Ok(HistoryOutcome::Disputed(conflict)),
+            (Ok(Carried { outcome, .. }), None) => {
+                outcome.map(HistoryOutcome::Restored).ok_or_else(unexpected)
             }
-            Err(Halt::Told(refusal) | Halt::Refused(refusal)) => Err(refusal),
+            (Err(reply), None) => Err(refusal_in(reply)),
         }
     }
 
@@ -293,14 +368,14 @@ impl Session {
     fn move_hand<T, E: From<CommandError>>(
         &self,
         link: Link,
-        mut shift: impl FnMut(&mut document::editor::GestureDraft) -> Result<(DocumentChange, T), E>,
+        mut shift: impl FnMut(&mut GestureDraft) -> Result<(DocumentChange, T), E>,
     ) -> Result<Frame<T>, Refused<E>> {
         let attempts = self.within(|inside, _| inside.limits.attempts.get());
         for _ in 0..attempts {
             let draft = self.within(|inside, _| {
                 inside.check_sound()?;
-                let author = inside.author_of(link)?;
-                Ok::<_, Refusal>(inside.editor.gesture_draft(author))
+                let author = inside.open_hand(link)?.map(|(author, _)| author);
+                author.map(|author| inside.draft_of(author)).transpose()
             })?;
             let Some(mut draft) = draft else {
                 return Err(Refused::ByDocument(CommandError::NoGesture.into()));
@@ -314,13 +389,8 @@ impl Session {
             let (before, done) = moved;
             let (change, told) = done.map_err(Refused::ByDocument)?;
             let outcome = draft.outcome(before, change);
-            let put = self.within(|inside, _| {
-                let stamp = inside.editor.put_gesture(draft).ok()?;
-                let author = inside.author_of(link).ok()?;
-                let hand = inside.hands.get_mut(&author)?;
-                hand.told = stamp;
-                Some(stamp)
-            });
+            let shown = (draft.author(), Told::of(&draft));
+            let put = self.within(|inside, _| inside.put_own(link, draft, shown))?;
             if let Some(stamp) = put {
                 return Ok(Frame {
                     outcome,
@@ -329,49 +399,62 @@ impl Session {
                 });
             }
         }
-        Err(Refusal::new(RefusalCode::Busy)
-            .because(reasons::DOCUMENT_MOVES_ON)
-            .into())
+        Err(moves_on(attempts).into())
     }
 
     /// Отпустили: весь жест становится одной записью истории.
     pub fn commit_gesture(&self, link: Link) -> Result<GestureOutcome, Refusal> {
         let (hand, is_owner) = self.within(|inside, _| {
-            let author = inside.author_of(link)?;
-            let hand = inside.hands.get(&author).cloned();
+            let hand = inside.open_hand(link)?;
+            let hand = hand.map(|(_, hand)| (hand.gesture, hand.number));
             Ok::<_, Refusal>((hand, inside.is_owner(link)))
         })?;
-        let Some(hand) = hand else {
+        let Some((gesture, number)) = hand else {
             return Ok(GestureOutcome::AlreadyClosed);
         };
         let commit = Commit {
-            link,
-            gesture: hand.gesture,
-            number: hand.number,
-            name: &Name::Unnamed,
+            case: Case::unnamed(link, self.name_an_operation()?),
+            gesture,
+            number,
+            // Человек видит то, что подтверждает, и отпускает мышь один раз. Помощник на картинку не смотрит: у него спросят и
+            // окончательные ответы служб, и ту ли пробу он подтверждает.
+            trust: if is_owner {
+                Trust::WhatIsShown
+            } else {
+                Trust::WhatWasSeen
+            },
         };
-        // Человек видит то, что подтверждает, и отпускает мышь один раз. Помощник на картинку не смотрит: у него спросят и
-        // окончательные ответы служб, и ту ли пробу он подтверждает.
-        let done = if is_owner {
-            self.commit_as_shown(&commit)
-        } else {
-            self.commit_hand(&commit)
-        };
-        match done {
-            Ok((_, Some(outcome))) => Ok(GestureOutcome::Committed(outcome)),
-            Ok((_, None)) => Ok(GestureOutcome::NothingChanged),
-            Err(Halt::Failed(outcome)) => Ok(*outcome),
-            Err(Halt::Told(refusal) | Halt::Refused(refusal)) => Err(refusal),
-            Err(Halt::Repeated(_)) => Err(unexpected()),
+        let mut lost = None;
+        let done = self.commit_hand(&commit);
+        let done = self.conclude(&commit.case, done, |outcome| {
+            let refusal = match &outcome {
+                GestureOutcome::Lost(cause) => super::hands::lost(cause.clone()),
+                _ => unexpected(),
+            };
+            lost = Some(outcome);
+            Closing::on(Vec::new(), refusal)
+        });
+        match (done, lost) {
+            (_, Some(outcome)) => Ok(outcome),
+            (Ok((_, outcome)), None) => {
+                Ok(outcome.map_or(GestureOutcome::NothingChanged, GestureOutcome::Committed))
+            }
+            (Err(reply), None) => Err(refusal_in(reply)),
         }
     }
 
     pub fn cancel_gesture(&self, link: Link) -> Result<GestureOutcome, Refusal> {
         self.within(|inside, _| {
-            let author = inside.author_of(link)?;
-            let outcome = inside.editor.cancel_gesture_by(author);
-            inside.close_hand(link, author);
-            Ok(outcome)
+            let Some((author, _)) = inside.open_hand(link)? else {
+                return Ok(GestureOutcome::AlreadyClosed);
+            };
+            let has_moved = inside.draft_of(author)?.has_moved();
+            inside.drop_hand(author);
+            Ok(if has_moved {
+                GestureOutcome::Cancelled
+            } else {
+                GestureOutcome::NothingChanged
+            })
         })
     }
 }
@@ -385,42 +468,71 @@ impl Inside {
     ) -> Result<GestureStamp, Refusal> {
         self.check_sound()?;
         let author = self.author_of(link)?;
-        let need = Need::new(Right::EditDirectly).in_variant(super::MAIN);
-        let permit = self.hub.authorize(link, &need, now)?;
-        let opened = self.editor.begin_gesture_by(author, place);
-        let stamp = opened.map_err(|error| Refusal::from(fault_of_gesture(error)))?;
-        // Своих номеров у жестов окна нет. Счёт документа ведёт их один на всех, поэтому двух одинаковых не бывает.
-        let gesture = GestureId(stamp.gesture);
-        if let Err(refusal) = self.hub.begin_gesture(gesture, permit, now) {
-            self.editor.cancel_gesture_by(author);
-            return Err(refusal);
-        }
-        let hand = Hand {
-            client: link.client(),
-            gesture,
-            place: operations::place_name(place, super::MAIN),
-            number: 0,
-            shown: None,
-            told: stamp,
-            names: Account::default(),
+        self.check_hand_is_free(author)?;
+        // Пробу собирает код, который видит документ целиком, и держится она на всех этих правах сразу.
+        let permits = self.hub.authorize_all(link, &own_code_needs(), now)?;
+        let permit = Permit::of_all(permits).ok_or_else(unexpected)?;
+        let new = NewHand {
+            link,
+            gesture: None,
+            place,
+            kind: HandKind::Own,
         };
-        self.hands.insert(author, hand);
-        Ok(stamp)
+        self.start_hand(author, new, permit, now)
     }
+
+    /// `None` — жест подвинули другим путём.
+    fn put_own(
+        &mut self,
+        link: Link,
+        draft: GestureDraft,
+        (author, told): (Author, Told),
+    ) -> Result<Option<GestureStamp>, Refusal> {
+        let is_open = self.open_hand(link).map(|hand| hand.is_some());
+        let draft = self.keep_if(is_open.map(drop), draft)?;
+        let Ok(stamp) = self.editor.put_gesture(draft) else {
+            self.spent.leave(told);
+            return Ok(None);
+        };
+        if let Some(hand) = self.hands.get_mut(&author) {
+            let former = std::mem::replace(&mut hand.told, told);
+            self.spent.leave(former);
+        }
+        Ok(Some(stamp))
+    }
+}
+
+/// Отказ словами языка: такой же получил бы за эти команды чужой клиент.
+fn refusal_of_own(cause: Option<CommandError>, ran: &[EditorCommand], unborn: &Unborn) -> Refusal {
+    let Some(cause) = cause else {
+        return Refusal::new(RefusalCode::NotAllowedHere).because(reasons::REFUSED_BY_AUTHOR);
+    };
+    let sent = operations::record(ran);
+    let refusal = Refusal::from(PackageFault::from(cause).of(&sent));
+    unborn.refusal(Refusal {
+        command: refusal.command.or(ran.len().checked_sub(1)),
+        ..refusal
+    })
 }
 
 fn repeated<T, E>(reply: Reply) -> Result<Once<T>, Refused<E>> {
     match reply {
         Reply::Receipt(receipt) => Ok(Once::Before(receipt)),
-        Reply::Refused(refusal) => Err(Refused::ByKernel(refusal)),
+        Reply::Refused(refusal) => Err(Arc::unwrap_or_clone(refusal).into()),
         // Под ключом правки лежит действие: ключ у клиента один на двоих.
-        Reply::Done(_) => Err(Refusal::new(RefusalCode::OperationMismatch)
-            .because(reasons::OPERATION_CHANGED)
-            .into()),
+        Reply::Done(_) => Err(mismatch().into()),
+    }
+}
+
+/// Отказ на просьбу без ключа: прежних ответов у неё не бывает.
+fn refusal_in(reply: Reply) -> Refusal {
+    match reply {
+        Reply::Refused(refusal) => Arc::unwrap_or_clone(refusal),
+        Reply::Receipt(_) | Reply::Done(_) => unexpected(),
     }
 }
 
 /// Такого ответа здесь не бывает. Молчать об этом нельзя, а падать из-за этого незачем.
-fn unexpected() -> Refusal {
+pub(super) fn unexpected() -> Refusal {
     Refusal::new(RefusalCode::Failed).because(reasons::CRASHED)
 }

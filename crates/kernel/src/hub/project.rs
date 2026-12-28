@@ -17,10 +17,12 @@ impl Hub {
                 .extend(gestures.map(|gesture| (id, gesture)));
         }
         self.leases.end_all(LeaseEnd::OtherProject);
-        let number = self.stream.replace_project(project.clone());
+        let (number, former) = self.stream.replace_project(project.clone());
+        self.spent.leave(former);
         for client in self.clients.iter_mut() {
             if let Some(mailbox) = &mut client.mailbox {
-                mailbox.replace_project(project.clone(), number);
+                let former = mailbox.replace_project(project.clone(), number);
+                self.spent.leave(former);
                 client.bell.ring();
             }
         }

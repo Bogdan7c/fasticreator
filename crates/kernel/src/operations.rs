@@ -1,15 +1,23 @@
 //! Память об ответах: повтор после обрыва получает прежний ответ, а не вторую правку.
-use crate::{limits::OperationLimits, reasons};
-use protocol::{OperationId, ProjectId, Receipt, Refusal, RefusalCode, Request, Revision, Value};
+use crate::{
+    detail::{Detail, ToldRefusal, weight_of_value},
+    limits::OperationLimits,
+    reasons,
+    rights::Need,
+};
+use protocol::{
+    EventNumber, OperationId, ProjectId, Receipt, Refusal, RefusalCode, Request, Revision, Value,
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
     time::Duration,
 };
 
 /// Отпечаток просьбы: по нему повтор отличают от другого содержимого под тем же ключом. Живёт только в
 /// памяти, поэтому рецепт можно менять.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint(u64, u64);
 
 impl Fingerprint {
@@ -33,53 +41,112 @@ impl Fingerprint {
     }
 }
 
+/// По чему поздний повтор отличают от новой просьбы, когда не помнят уже ни ответа, ни ключа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasedOn {
+    /// Версия документа, которую клиент видел.
+    Revision(Revision),
+    /// Последнее событие, которое клиент видел. У действий вне документа версии нет, зато каждое оставляет событие.
+    Event(EventNumber),
+    /// Что дело ещё не сделано, видно по нему самому: жест, который просят подтвердить, открыт.
+    StillOpen,
+    /// Отличить нечем.
+    Nothing,
+}
+
 /// Операция, как её узнают при повторе.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Operation {
     pub project: ProjectId,
     pub id: OperationId,
     pub fingerprint: Fingerprint,
-    /// Версия документа, которую клиент видел. У действий вне документа её нет.
-    pub based_on: Option<Revision>,
+    pub based_on: BasedOn,
 }
 
-/// Чем закончилась операция.
+/// Чем закончилась операция. Копия стоит указателя: ответ о правке тысяч клипов отдают под замком.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
-    Receipt(Box<Receipt>),
+    Receipt(Arc<Receipt>),
     /// Действие вне документа.
-    Done(Value),
-    Refused(Box<Refusal>),
+    Done(Arc<Value>),
+    Refused(Arc<Refusal>),
 }
 
 impl Reply {
-    fn repeated(mut self) -> Self {
-        if let Self::Receipt(receipt) = &mut self {
-            receipt.repeated = true;
-        }
-        self
-    }
-
-    /// Доля предела, которую занимает ответ.
-    fn weight(&self) -> usize {
-        match self {
-            Self::Receipt(receipt) => 1 + receipt.touched.len() + receipt.created.len(),
-            Self::Refused(refusal) => 1 + refusal.conflicts.len(),
-            Self::Done(_) => 1,
-        }
-    }
-
-    /// Версия, которую операция выпустила.
-    fn revision(&self) -> Option<Revision> {
-        match self {
-            Self::Receipt(receipt) => Some(receipt.revision),
-            Self::Done(_) | Self::Refused(_) => None,
-        }
-    }
-
-    /// Отказ «сейчас не время» не запоминают: иначе повтор получал бы его вечно.
+    /// Запоминают не всякий ответ. «Сейчас не время» и «тебе нельзя» — не о самой просьбе: время придёт, право и связь
+    /// вернут, и та же просьба обязана пройти.
     fn is_final(&self) -> bool {
-        !matches!(self, Self::Refused(refusal) if refusal.may_retry())
+        let Self::Refused(refusal) = self else {
+            return true;
+        };
+        !refusal.may_retry() && refusal.code != RefusalCode::Forbidden
+    }
+
+    /// С какого события видно, что операция что-то сделала вне документа. `event` — последнее к тому времени, когда ответ
+    /// запомнили. `None` — вне документа она не сделала ничего.
+    fn acted_by(&self, event: EventNumber) -> Option<EventNumber> {
+        match self {
+            // О сделанном рассказало оно само.
+            Self::Done(_) => Some(event),
+            // Дело упало на полпути, и своего события у него могло не быть: разглядит его только тот, кто видел следующее.
+            Self::Refused(refusal) => (refusal.code == RefusalCode::OutcomeUnknown)
+                .then_some(EventNumber(event.0.saturating_add(1))),
+            Self::Receipt(_) => None,
+        }
+    }
+}
+
+/// Ответ, который запоминают, и права, без которых его не отдают и повтору. Составляют его до замка: большой ответ, чтобы
+/// взвесить, приходится обходить.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    reply: Reply,
+    detail: Detail,
+    needs: Vec<Need>,
+    weight: usize,
+}
+
+impl From<Receipt> for Kept {
+    fn from(receipt: Receipt) -> Self {
+        let named = receipt.touched.len() + receipt.created.len() + receipt.consequences.len();
+        Self::weighing(1 + named, Reply::Receipt(Arc::new(receipt)))
+    }
+}
+
+impl From<ToldRefusal> for Kept {
+    fn from(told: ToldRefusal) -> Self {
+        Self {
+            detail: told.detail,
+            ..Self::weighing(told.weight, Reply::Refused(told.refusal))
+        }
+    }
+}
+
+impl From<Refusal> for Kept {
+    fn from(refusal: Refusal) -> Self {
+        ToldRefusal::from(refusal).into()
+    }
+}
+
+impl Kept {
+    const fn weighing(weight: usize, reply: Reply) -> Self {
+        Self {
+            reply,
+            detail: Detail::Nothing,
+            needs: Vec::new(),
+            weight,
+        }
+    }
+
+    /// Действие вне документа выполнено, и вот что оно ответило.
+    pub fn done(output: Arc<Value>) -> Self {
+        Self::weighing(1 + weight_of_value(&output), Reply::Done(output))
+    }
+
+    /// Прежний ответ — тоже выдача: забрали хоть одно из этих прав, и повтор его уже не получит.
+    #[must_use]
+    pub fn on(self, needs: Vec<Need>) -> Self {
+        Self { needs, ..self }
     }
 }
 
@@ -90,6 +157,13 @@ pub enum Recall {
     New,
     /// Уже выполнена. Клиенту уходит прежний ответ.
     Repeated(Reply),
+}
+
+/// Прежний ответ и то, что надо сверить, прежде чем его отдать.
+pub(crate) struct Former<'a> {
+    pub reply: &'a Reply,
+    pub needs: &'a [Need],
+    pub detail: Detail,
 }
 
 /// Ключ принадлежит клиенту и проекту: у разных клиентов одинаковые ключи не встречаются.
@@ -104,15 +178,16 @@ pub(crate) struct Operations {
     weight: usize,
     forgotten: HashSet<u64>,
     forgotten_order: VecDeque<Forgotten>,
-    /// Правка, которая смотрела на версию раньше этой, могла быть уже выполнена, и об этом больше ничто не напомнит.
-    unsure_before: Option<Revision>,
+    lost: Lost,
 }
 
 struct Stored {
     project: ProjectId,
     fingerprint: Fingerprint,
-    reply: Reply,
+    kept: Kept,
     until: Duration,
+    /// Последнее событие к этому времени.
+    event: EventNumber,
 }
 
 /// Операция, от которой осталась одна отметка.
@@ -120,16 +195,37 @@ struct Stored {
 struct Forgotten {
     key: u64,
     released: Option<Revision>,
+    acted: Option<EventNumber>,
+}
+
+/// Докуда не помнят уже ничего. Просьба, которая смотрела на время раньше этого, могла быть уже выполнена.
+#[derive(Default)]
+struct Lost {
+    released: Option<Revision>,
+    acted: Option<EventNumber>,
+}
+
+impl Lost {
+    fn could_be_done(&self, based_on: BasedOn) -> bool {
+        match based_on {
+            BasedOn::Revision(seen) => self.released.is_some_and(|edge| seen < edge),
+            BasedOn::Event(seen) => self.acted.is_some_and(|edge| seen < edge),
+            BasedOn::StillOpen => false,
+            BasedOn::Nothing => self.released.is_some() || self.acted.is_some(),
+        }
+    }
+}
+
+/// Когда что-то запомнили.
+#[derive(Clone, Copy)]
+pub(crate) struct Moment {
+    pub now: Duration,
+    pub event: EventNumber,
 }
 
 impl Operations {
-    pub fn recall(
-        &mut self,
-        operation: &Operation,
-        now: Duration,
-        limits: &OperationLimits,
-    ) -> Result<Recall, Refusal> {
-        self.forget_old(now, limits);
+    /// `None` — операция новая.
+    pub fn recall(&self, operation: &Operation) -> Result<Option<Former<'_>>, Refusal> {
         let same = self
             .answers
             .get(&operation.id)
@@ -137,7 +233,11 @@ impl Operations {
         let own = same.iter().find(|one| one.project == operation.project);
         if let Some(stored) = own {
             if stored.fingerprint == operation.fingerprint {
-                return Ok(Recall::Repeated(stored.reply.clone().repeated()));
+                return Ok(Some(Former {
+                    reply: &stored.kept.reply,
+                    needs: &stored.kept.needs,
+                    detail: stored.kept.detail,
+                }));
             }
             return Err(Refusal::new(RefusalCode::OperationMismatch)
                 .because(reasons::OPERATION_CHANGED)
@@ -151,47 +251,46 @@ impl Operations {
         {
             return Err(unknown_outcome(reasons::OPERATION_OF_FORMER_PROJECT));
         }
-        let seen_and_edge = operation.based_on.zip(self.unsure_before);
-        let could_be_done = seen_and_edge.is_some_and(|(seen, edge)| seen < edge);
-        if could_be_done || self.forgotten.contains(&short(&operation.id)) {
+        let is_forgotten = self.forgotten.contains(&short(&operation.id));
+        if is_forgotten || self.lost.could_be_done(operation.based_on) {
             return Err(unknown_outcome(reasons::OPERATION_FORGOTTEN));
         }
-        Ok(Recall::New)
+        Ok(None)
     }
 
+    /// Запоминает ответ и отдаёт то, что стало лишним. Первый ответ под ключом остаётся навсегда: чем бы ни кончилась другая
+    /// просьба под тем же ключом, квитанцию выполненной правки она не стирает.
     pub fn remember(
         &mut self,
         operation: &Operation,
-        reply: Reply,
-        now: Duration,
+        kept: Kept,
+        moment: Moment,
         limits: &OperationLimits,
-    ) {
-        if !reply.is_final() {
-            return;
+    ) -> Vec<Kept> {
+        if !kept.reply.is_final() {
+            return vec![kept];
         }
-        let stored = Stored {
+        let same = self.answers.entry(operation.id.clone()).or_default();
+        if same.iter().any(|one| one.project == operation.project) {
+            return vec![kept];
+        }
+        self.weight += kept.weight;
+        same.push(Stored {
             project: operation.project.clone(),
             fingerprint: operation.fingerprint,
-            reply,
-            until: now.saturating_add(limits.kept_for),
-        };
-        self.weight += stored.reply.weight();
-        let same = self.answers.entry(operation.id.clone()).or_default();
-        match same.iter_mut().find(|one| one.project == stored.project) {
-            Some(known) => {
-                self.weight -= known.reply.weight();
-                *known = stored;
-            }
-            None => {
-                same.push(stored);
-                let key = (operation.id.clone(), operation.project.clone());
-                self.order.push_back(key);
-            }
-        }
-        self.forget_old(now, limits);
+            kept: as_repeated(kept),
+            until: moment.now.saturating_add(limits.kept_for),
+            event: moment.event,
+        });
+        let key = (operation.id.clone(), operation.project.clone());
+        self.order.push_back(key);
+        self.forget_old(moment.now, limits)
     }
 
-    pub fn forget_old(&mut self, now: Duration, limits: &OperationLimits) {
+    /// Забывает всё, что старше срока или не помещается. Забытое отдаёт: освобождать большой ответ под замком незачем.
+    #[must_use = "забытое освобождают вне замка"]
+    pub fn forget_old(&mut self, now: Duration, limits: &OperationLimits) -> Vec<Kept> {
+        let mut spent = Vec::new();
         while let Some(until) = self.next_deadline() {
             let is_over_limit = self.weight > limits.answers && self.order.len() > 1;
             if until > now && !is_over_limit {
@@ -200,19 +299,28 @@ impl Operations {
             let Some((id, project)) = self.order.pop_front() else {
                 break;
             };
-            let mut released = None;
+            let mut mark = Forgotten {
+                key: short(&id),
+                released: None,
+                acted: None,
+            };
             if let Some(same) = self.answers.get_mut(&id) {
                 for gone in same.extract_if(.., |one| one.project == project) {
-                    self.weight -= gone.reply.weight();
-                    released = gone.reply.revision();
+                    let reply = &gone.kept.reply;
+                    if let Reply::Receipt(receipt) = reply {
+                        mark.released = Some(receipt.revision);
+                    }
+                    mark.acted = reply.acted_by(gone.event);
+                    self.weight -= gone.kept.weight;
+                    spent.push(gone.kept);
                 }
                 if same.is_empty() {
                     self.answers.remove(&id);
                 }
             }
-            let key = short(&id);
-            self.mark_forgotten(Forgotten { key, released }, limits.forgotten);
+            self.mark_forgotten(mark, limits.forgotten);
         }
+        spent
     }
 
     fn mark_forgotten(&mut self, gone: Forgotten, most: usize) {
@@ -222,7 +330,8 @@ impl Operations {
         while self.forgotten_order.len() > most {
             if let Some(old) = self.forgotten_order.pop_front() {
                 self.forgotten.remove(&old.key);
-                self.unsure_before = self.unsure_before.max(old.released);
+                self.lost.released = self.lost.released.max(old.released);
+                self.lost.acted = self.lost.acted.max(old.acted);
             }
         }
     }
@@ -233,6 +342,15 @@ impl Operations {
         let oldest = same.find(|one| one.project == *project)?;
         Some(oldest.until)
     }
+}
+
+/// Отдадут этот ответ только повтору, и отметку об этом ставят сразу: копировать квитанцию ради неё потом не придётся.
+fn as_repeated(kept: Kept) -> Kept {
+    let mut kept = kept;
+    if let Reply::Receipt(receipt) = &mut kept.reply {
+        Arc::make_mut(receipt).repeated = true;
+    }
+    kept
 }
 
 fn unknown_outcome(reason: &str) -> Refusal {

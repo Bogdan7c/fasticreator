@@ -64,6 +64,11 @@ impl PreparedStep {
 }
 
 impl HistoryStep {
+    /// Версия, поверх которой он лёг бы.
+    pub const fn revision(&self) -> DocumentRevision {
+        self.revision
+    }
+
     /// Считает, каким документ станет после шага.
     pub fn prepare(self) -> Result<PreparedStep, Box<Conflict>> {
         let [from, to] = self.reversal.ends();

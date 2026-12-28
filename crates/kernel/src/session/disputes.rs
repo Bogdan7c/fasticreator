@@ -1,28 +1,29 @@
 //! Спор словами клиента: о какой части речь, какой она была, какая сейчас и какой её хотели сделать.
+use crate::detail::{Detail, ToldRefusal, author_for};
 use document::{
     editor::{Author, Cause, Conflict, Contested},
     model::project::{Project, Reason},
 };
 use operations::{Content, Unborn, object_name, place_name, unit_name, value_of_unit};
-use protocol::{ClientId, Dispute, OperationId, Refusal, RefusalCode, Written};
+use protocol::{ClientId, Dispute, OperationId, Refusal, RefusalCode, Value, Written};
 use std::collections::BTreeMap;
 
 /// Глазами кого рассказывают.
 #[derive(Clone, Debug)]
 pub(super) struct Sight {
-    pub content: Content,
+    pub detail: Detail,
     pub people: BTreeMap<Author, ClientId>,
     /// О скольких частях рассказывать подробно.
     pub most: usize,
 }
 
 /// Отказ-спор. Слов `because` хватает, чтобы понять причину, а части рассказывают подробности.
-pub(super) fn refusal_of(conflict: &Conflict, sight: &Sight) -> Refusal {
+pub(super) fn refusal_of(conflict: &Conflict, sight: &Sight) -> ToldRefusal {
     told_with(Refusal::new(RefusalCode::Conflict), conflict, sight)
 }
 
 /// На нынешней версии правку не выполнить. Причина — у неё самой, а спор говорит, что раньше она проходила.
-pub(super) fn overtaken(refusal: Refusal, conflict: &Conflict, sight: &Sight) -> Refusal {
+pub(super) fn overtaken(refusal: Refusal, conflict: &Conflict, sight: &Sight) -> ToldRefusal {
     let refusal = Refusal {
         code: RefusalCode::Conflict,
         ..refusal
@@ -30,7 +31,7 @@ pub(super) fn overtaken(refusal: Refusal, conflict: &Conflict, sight: &Sight) ->
     told_with(refusal, conflict, sight)
 }
 
-fn told_with(refusal: Refusal, conflict: &Conflict, sight: &Sight) -> Refusal {
+fn told_with(refusal: Refusal, conflict: &Conflict, sight: &Sight) -> ToldRefusal {
     // Номера того, что предложенная правка создала, ещё ничьи.
     let unborn = Unborn::beyond(&conflict.current);
     let told = conflict.contested.iter().take(sight.most);
@@ -43,7 +44,7 @@ fn told_with(refusal: Refusal, conflict: &Conflict, sight: &Sight) -> Refusal {
     if untold > 0 {
         refusal = refusal.with("more_conflicts", untold);
     }
-    unborn.refusal(refusal)
+    ToldRefusal::showing(unborn.refusal(refusal), sight.detail)
 }
 
 fn describe(
@@ -53,8 +54,6 @@ fn describe(
     unborn: &Unborn,
 ) -> protocol::Conflict {
     let own = contested.proposed;
-    let value = |project: &Project| value_of_unit(project, own, sight.content, unborn);
-    let because_of = (contested.current != own).then(|| unit_name(contested.current, super::MAIN));
     let (why, rule) = match &contested.cause {
         Cause::Written => (Dispute::Written, None),
         Cause::Read => (Dispute::Read, None),
@@ -63,7 +62,26 @@ fn describe(
         Cause::Together(Reason::Broken(rule)) => (Dispute::Together, Some(rule.code().to_owned())),
         Cause::Together(Reason::SamePart | Reason::SameSpot) => (Dispute::Together, None),
     };
-    let written = contested.written.as_ref();
+    let value = |project: &Project| -> Option<Value> {
+        let content = match sight.detail {
+            // Отказ «не выполнить» говорит обо всём проекте: пересказывать его целиком незачем.
+            _ if why == Dispute::Impossible => return None,
+            Detail::Nothing => return Some(sight.detail.hidden()),
+            Detail::Project => Content::Hidden,
+            Detail::Content => Content::Shown,
+        };
+        value_of_unit(project, own, content, unborn)
+    };
+    let because_of = (contested.current != own).then(|| unit_name(contested.current, super::MAIN));
+    let changed = contested.written.as_ref().map(|write| {
+        let operation = write.operation.as_ref();
+        let written = Written {
+            at: super::state::told(write.revision),
+            by: sight.people.get(&write.author).copied(),
+            operation: operation.and_then(|own| OperationId::new(own.as_str()).ok()),
+        };
+        author_for(&written, sight.detail)
+    });
     protocol::Conflict {
         object: object_name(own.object),
         place: place_name(own.place, super::MAIN),
@@ -71,17 +89,9 @@ fn describe(
         why,
         rule,
         because_of,
-        // Отказ «не выполнить» говорит обо всём проекте: пересказывать его целиком незачем.
-        base: value(&conflict.base).filter(|_| why != Dispute::Impossible),
-        current: value(&conflict.current).filter(|_| why != Dispute::Impossible),
-        proposed: value(&conflict.proposed).filter(|_| why != Dispute::Impossible),
-        changed: written.map(|write| Written {
-            at: super::state::told(write.revision),
-            by: sight.people.get(&write.author).copied(),
-            operation: write
-                .operation
-                .as_ref()
-                .and_then(|own| OperationId::new(own.as_str()).ok()),
-        }),
+        base: value(&conflict.base),
+        current: value(&conflict.current),
+        proposed: value(&conflict.proposed),
+        changed,
     }
 }

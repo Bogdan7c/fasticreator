@@ -164,6 +164,11 @@ impl EditorController {
         self.gestures.contains_key(&Author::OWNER)
     }
 
+    /// Почему жест этого автора снят, хотя рука его ещё держит. `None` — он на месте или его нет вовсе.
+    pub fn lost_gesture(&self, author: Author) -> Option<&CommandError> {
+        self.gestures.get(&author)?.lost()
+    }
+
     /// Метка открытого жеста этого автора: какой жест и какой его кадр сейчас виден.
     pub fn gesture_stamp(&self, author: Author) -> Option<GestureStamp> {
         self.gestures.get(&author).map(OpenGesture::stamp)

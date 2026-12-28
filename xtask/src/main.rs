@@ -22,8 +22,8 @@ cargo xtask check --profile ci-linux              всё на программн
 cargo xtask check --profile portable              переносимые крейты этой системы
 cargo xtask check --profile mobile --target T     переносимые крейты под Android или iOS
 cargo xtask selftest                              намеренные поломки обязаны дать красное
-cargo xtask language                              описание языка совпадает с программой
-cargo xtask language --write                      записать описание языка заново
+cargo xtask language                              описания языка и сообщений совпадают с программой
+cargo xtask language --write                      записать эти описания заново
 
   --jobs N        сколько тестовых процессов идут одновременно (по умолчанию 2)
   --app-parts N   на сколько процессов делить тесты приложения (по умолчанию 4)

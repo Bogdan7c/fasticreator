@@ -18,12 +18,14 @@ use super::{
     outcome::{CommandOutcome, DocumentChange, DocumentRevision, Snapshots},
     publish::{Edited, tidy_after},
     rebase::Hand,
+    versions::Records,
 };
 use crate::model::{
+    difference::DocumentObject,
     knowledge::{Knowledge, KnowledgeRevision},
     project::{Place, Project},
 };
-use std::ops::Range;
+use std::{collections::BTreeSet, ops::Range};
 
 /// Копия открытого жеста и всё, на чём он лежит. Стоит нескольких указателей.
 #[derive(Debug, Clone)]
@@ -39,6 +41,15 @@ pub struct GestureDraft {
     is_foreign_under: bool,
     saved: Saved,
     edge: Edge,
+}
+
+/// Жест, каким его видел автор: подтверждённый документ, то, что было под рукой, и версия, на которой это лежало. Стоит
+/// нескольких указателей.
+#[derive(Debug, Clone)]
+pub struct SeenGesture {
+    confirmed: Project,
+    shown: Project,
+    revision: DocumentRevision,
 }
 
 /// Жест, готовый стать правкой: порядок наведён, правила документа проверены.
@@ -101,6 +112,43 @@ impl GestureDraft {
     /// Почему жест снят. Пока рука не отпустила, причину получает каждая её правка.
     pub const fn lost(&self) -> Option<&CommandError> {
         self.gesture.lost()
+    }
+
+    /// Каким жест виден сейчас: по этому потом узнают, то же ли под рукой.
+    pub fn seen(&self) -> SeenGesture {
+        SeenGesture {
+            confirmed: self.confirmed.clone(),
+            shown: self.document().clone(),
+            revision: self.revision,
+        }
+    }
+
+    /// Всё ли под рукой осталось таким, каким его видел автор: жест делает то же самое, а его объектов с тех пор никто не
+    /// трогал. Чужая правка рядом — не повод переспрашивать, иначе рядом с работающим человеком жест было бы не подтвердить
+    /// никогда. Правка тех же объектов — повод, даже если вернули прежнее.
+    pub fn is_as_seen(&self, seen: &SeenGesture, records: &Records) -> bool {
+        // Кто что писал в забытых версиях, уже не узнать.
+        if records.since() > seen.revision {
+            return false;
+        }
+        let own = self.document().touched_since(&self.confirmed);
+        if own != seen.shown.touched_since(&seen.confirmed) {
+            return false;
+        }
+        let in_hand: BTreeSet<DocumentObject> = own.iter().map(|touched| touched.object).collect();
+        let mut foreign = records.foreign(seen.revision, self.author);
+        let is_overwritten = foreign.any(|version| {
+            let mut written = version.claims().iter().filter(|one| one.hold.is_write());
+            written.any(|claim| in_hand.contains(&claim.unit.object))
+        });
+        let difference = self.document().touched_since(&seen.shown);
+        let looks_other = difference.iter().any(|one| in_hand.contains(&one.object));
+        !is_overwritten && !looks_other
+    }
+
+    /// Повели ли его вообще.
+    pub fn has_moved(&self) -> bool {
+        self.gesture.has_moved()
     }
 
     /// Номера всего, что жест создал. Пока он не подтверждён, снаружи их не называют.

@@ -2,10 +2,10 @@
 use super::Hub;
 use crate::{
     clients::Link,
-    rights::{Need, Permit},
+    rights::{Because, Need, Permit, Verdict},
     time::Now,
 };
-use protocol::{Decision, Refusal};
+use protocol::{Decision, Refusal, Right, VariantId};
 
 impl Hub {
     /// Разрешает всё или ничего. Ответ владельца «один раз» тратится, только когда не хватает уже ничего: иначе его съедала
@@ -21,6 +21,27 @@ impl Hub {
             .iter()
             .map(|need| self.authorize(link, need, now))
             .collect()
+    }
+
+    /// Каких прав у клиента нет ни на одно место. Зовут раньше, чем идти на диск или спрашивать документ: иначе по самому виду
+    /// отказа клиент узнал бы, что там лежит. Ничего не тратит и владельца не спрашивает.
+    pub fn lacks(
+        &mut self,
+        link: Link,
+        rights: impl IntoIterator<Item = Right>,
+        variant: VariantId,
+        now: Now,
+    ) -> Result<Option<(Need, Verdict)>, Refusal> {
+        for right in rights {
+            let need = Need::new(right).in_variant(variant);
+            let verdict = self.explain(link, &need, now)?;
+            // Право ограничено местом, а места ещё не назвали: хватит ли его, скажет сама просьба.
+            let is_open = verdict.because == Because::PlaceNotNamed;
+            if verdict.decision == Decision::Deny && !is_open {
+                return Ok(Some((need, verdict)));
+            }
+        }
+        Ok(None)
     }
 
     /// Хватило бы прав прямо сейчас. Ничего не тратит, но если владельца надо спросить, спрашивает: пробный прогон говорит о

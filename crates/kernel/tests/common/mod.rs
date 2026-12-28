@@ -3,8 +3,10 @@
 // Каждая проверка собирается отдельно и берёт отсюда своё.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod cut;
 pub mod desk;
 pub mod falling;
+pub mod folder;
 pub mod mirror;
 pub mod program;
 

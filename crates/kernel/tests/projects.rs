@@ -124,10 +124,15 @@ fn a_save_writes_what_was_confirmed() {
     ann.begin(1).unwrap();
     ann.show(1, 1, vec![fade(&clips[1], 1.0)]).unwrap();
     let first = ann.situation().revision;
-    let begin = desk.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let begin = desk
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     assert_eq!(*begin.snapshot, desk.document(), "чужой пробы в файле нет");
     assert!(
-        desk.host.begin_save(SaveTarget::OwnFile).is_none(),
+        desk.host
+            .begin_save(SaveTarget::OwnFile, Cause::kernel())
+            .is_none(),
         "две записи сразу ни к чему"
     );
     assert_eq!(ann.situation().file, FileState::Saving);
@@ -188,7 +193,10 @@ fn coming_back_to_the_file_is_told() {
     ann.send("one", vec![fade(&clips[0], 40.0)]).unwrap();
     ann.undo("undo one", desk.revision()).unwrap();
     assert!(!saved(&ann));
-    let begin = desk.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let begin = desk
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     desk.host.complete_save(begin.ticket, WRITTEN);
     assert!(saved(&ann));
     ann.send("two", vec![fade(&clips[0], 40.0)]).unwrap();
@@ -209,10 +217,16 @@ fn a_copy_has_a_name_of_its_own() {
         Revision(done.revision.0 - 1),
         vec![fade(&clips[0], 40.0)],
     );
-    let begin = desk.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let begin = desk
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     desk.host.complete_save(begin.ticket, WRITTEN);
     assert_eq!(ann.situation().project, own);
-    let copy = desk.host.begin_save(SaveTarget::OtherFile).unwrap();
+    let copy = desk
+        .host
+        .begin_save(SaveTarget::OtherFile, Cause::kernel())
+        .unwrap();
     desk.host.complete_save(copy.ticket, WRITTEN);
     assert_ne!(ann.situation().project, own);
     assert!(
@@ -227,10 +241,16 @@ fn a_copy_has_a_name_of_its_own() {
 fn a_failed_or_foreign_save_saves_nothing() {
     let (desk, ann, clips) = one();
     ann.send("fade", vec![fade(&clips[0], 40.0)]).unwrap();
-    let failed = desk.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let failed = desk
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     assert!(desk.host.fail_save(failed.ticket));
     assert_eq!(ann.situation().file, FileState::Failed);
-    let late = desk.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let late = desk
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     desk.host.open(opened(film())).unwrap();
     ann.send("again", vec![fade(&clips[0], 40.0)]).unwrap();
     assert!(!desk.host.complete_save(late.ticket, WRITTEN));
@@ -280,10 +300,10 @@ fn a_client_is_told_when_its_answers_are_ready() {
 
     let view = desk.session.view(desk.window).unwrap();
     let rough = Falling::still_falls(&view.knowledge, &view.confirmed);
-    assert!(desk.host.learn(view.project, rough.clone()));
+    assert!(desk.host.learn(&view.learned(rough.clone())));
     assert_eq!(ann.news(), []);
     let ready = Falling::fell_by(&rough, &view.confirmed, 100.0);
-    assert!(desk.host.learn(view.project, ready.clone()));
+    assert!(desk.host.learn(&view.learned(ready.clone())));
     let told = EventBody::AnswersReady {
         to: ann.id(),
         waited: common::operation("hold"),
@@ -296,7 +316,7 @@ fn a_client_is_told_when_its_answers_are_ready() {
             .iter()
             .any(|body| matches!(body, EventBody::AnswersReady { .. }))
     );
-    assert!(desk.host.learn(view.project, ready));
+    assert!(desk.host.learn(&view.learned(ready)));
     assert_eq!(ann.news(), [], "второй раз об одном не говорят");
     ann.edit(edit).unwrap();
 }
@@ -316,7 +336,7 @@ fn answers_that_come_with_the_refusal_are_not_missed() {
         let stopped = desk.clock.wait_until_stopped();
         let view = desk.session.view(desk.window).unwrap();
         let ready = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
-        assert!(desk.host.learn(view.project, ready));
+        assert!(desk.host.learn(&view.learned(ready)));
         drop(stopped);
         let refusal = running.join().unwrap().unwrap_err();
         assert_eq!(refusal.code, RefusalCode::NotReady);
@@ -332,12 +352,12 @@ fn a_crash_under_a_gesture_costs_only_the_gesture() {
     let bob = desk.editor("bob");
     let view = desk.session.view(desk.window).unwrap();
     let ready = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
-    desk.host.learn(view.project, ready.clone());
+    desk.host.learn(&view.learned(ready.clone()));
     ann.begin(1).unwrap();
     ann.show(1, 1, vec![scene.hold_on()]).unwrap();
     ann.listen(&[Topic::Clients]);
     desk.host
-        .learn(view.project, Crashes::known(&ready, &view.confirmed));
+        .learn(&view.learned(Crashes::known(&ready, &view.confirmed)));
     let done = bob.send("fade", vec![fade(&scene.boxed, 40.0)]).unwrap();
     assert_eq!(desk.revision(), done.revision);
     assert_eq!(ann.situation().gesture, None);
@@ -360,17 +380,15 @@ fn a_gesture_is_not_confirmed_on_a_rough_answer() {
     let (desk, ann, scene) = falling();
     let view = desk.session.view(desk.window).unwrap();
     let rough = Falling::still_falls(&view.knowledge, &view.confirmed);
-    desk.host.learn(view.project, rough.clone());
+    desk.host.learn(&view.learned(rough.clone()));
     ann.begin(1).unwrap();
     ann.show(1, 1, vec![scene.hold_on()]).unwrap();
     let refusal = ann.commit(1, 1, "commit").unwrap_err();
     assert_eq!(refusal.code, RefusalCode::NotReady);
     assert!(refusal.may_retry());
     ann.listen(&[Topic::Document]);
-    desk.host.learn(
-        view.project,
-        Falling::fell_by(&rough, &view.confirmed, 100.0),
-    );
+    let ready = Falling::fell_by(&rough, &view.confirmed, 100.0);
+    desk.host.learn(&view.learned(ready));
     assert!(matches!(ann.news()[..], [EventBody::AnswersReady { .. }]));
     // Ответ изменил то, что под рукой: сперва клиент видит новое место.
     let recounted = ann.commit(1, 1, "commit").unwrap_err();
@@ -387,7 +405,7 @@ fn a_dropped_gesture_waits_for_nothing() {
     let (desk, ann, scene) = falling();
     let view = desk.session.view(desk.window).unwrap();
     let rough = Falling::still_falls(&view.knowledge, &view.confirmed);
-    desk.host.learn(view.project, rough.clone());
+    desk.host.learn(&view.learned(rough.clone()));
     ann.listen(&[Topic::Document]);
     ann.begin(1).unwrap();
     ann.show(1, 1, vec![scene.hold_on()]).unwrap();
@@ -399,7 +417,7 @@ fn a_dropped_gesture_waits_for_nothing() {
     }));
     assert!(desk.host.awaited().is_empty());
     let ready = Falling::fell_by(&rough, &view.confirmed, 100.0);
-    desk.host.learn(view.project, ready);
+    desk.host.learn(&view.learned(ready));
     assert_eq!(ann.news(), []);
 }
 
@@ -410,7 +428,7 @@ fn late_answers_do_not_reach_the_next_project() {
     let view = desk.session.view(desk.window).unwrap();
     let late = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
     desk.host.open(opened(scene.project)).unwrap();
-    assert!(!desk.host.learn(view.project, late));
+    assert!(!desk.host.learn(&view.learned(late)));
     let now = desk.session.view(desk.window).unwrap();
     assert!(now.knowledge.bodies_of(&now.confirmed).is_none());
 }
@@ -434,7 +452,7 @@ fn a_job_of_the_former_project_is_outdated() {
     let done = || Outcome::Done(None);
     let settled = desk
         .host
-        .finish_job_learning(run, done(), &versions, learned);
+        .finish_job_learning(run, done(), &versions, &view.learned(learned));
     assert_eq!(settled, Settled::Outdated);
 
     let view = desk.session.view(desk.window).unwrap();
@@ -444,7 +462,7 @@ fn a_job_of_the_former_project_is_outdated() {
     let learned = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
     let settled = desk
         .host
-        .finish_job_learning(run, done(), &versions, learned);
+        .finish_job_learning(run, done(), &versions, &view.learned(learned));
     assert_eq!(settled, Settled::Accepted);
     let view = desk.session.view(desk.window).unwrap();
     assert!(view.knowledge.bodies_of(&view.confirmed).is_some());

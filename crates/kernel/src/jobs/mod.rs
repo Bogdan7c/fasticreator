@@ -29,6 +29,24 @@ pub enum WhenClientLeaves {
     Finish,
 }
 
+/// Входы работы к её концу.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Inputs<'a> {
+    Now(&'a InputVersions),
+    /// Документа, для которого считали, больше нет.
+    Gone,
+}
+
+impl Inputs<'_> {
+    fn are_still(self, ordered: &InputVersions) -> bool {
+        let Self::Now(current) = self else {
+            return false;
+        };
+        let mut ordered = ordered.iter();
+        ordered.all(|(name, version)| current.get(name) == Some(version))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobOrder {
     /// Семантическое имя: «media.probe», «export.video».
@@ -447,7 +465,7 @@ impl Jobs {
         &mut self,
         mut run: JobRun,
         outcome: Outcome,
-        current: &InputVersions,
+        current: Inputs<'_>,
         permitted: impl FnOnce(&Permit) -> Result<(), Refusal>,
         now: Duration,
     ) -> Settled {
@@ -455,11 +473,7 @@ impl Jobs {
         let Some(entry) = self.entry_of(&run) else {
             return Settled::Stopped;
         };
-        let is_current = entry
-            .order
-            .versions
-            .iter()
-            .all(|(name, version)| current.get(name) == Some(version));
+        let is_current = current.are_still(&entry.order.versions);
         let still_permitted = entry.permit.as_ref().map_or(Ok(()), permitted);
         let (state, settled) = match (&entry.stage, outcome, still_permitted) {
             (Stage::Stopping { then }, ..) => (then.clone(), Settled::Stopped),

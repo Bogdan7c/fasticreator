@@ -287,6 +287,10 @@ impl Versions {
         })
     }
 
+    pub(super) const fn since(&self) -> DocumentRevision {
+        self.since
+    }
+
     /// Последняя версия, которую выпустил этот автор.
     pub(super) fn last_of(&self, author: Author) -> Option<DocumentRevision> {
         self.last_of.get(&author).copied()

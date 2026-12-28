@@ -365,8 +365,13 @@ impl Client {
     }
 
     pub fn begin(&self, gesture: u64) -> Result<Preview, Refusal> {
+        self.begin_from(gesture, self.revision())
+    }
+
+    pub fn begin_from(&self, gesture: u64, expected: Revision) -> Result<Preview, Refusal> {
         self.gesture(GestureStep::Begin {
             gesture: GestureId(gesture),
+            expected,
             place: Place::root(MAIN),
         })
     }
@@ -393,8 +398,20 @@ impl Client {
     }
 
     pub fn act(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
+        self.act_seeing(EventNumber(0), key, action, input)
+    }
+
+    /// Действие, решённое после события `seen`.
+    pub fn act_seeing(
+        &self,
+        seen: EventNumber,
+        key: &str,
+        action: &str,
+        input: Value,
+    ) -> Result<Value, Refusal> {
         let action = Action {
             operation: super::operation(key),
+            seen,
             action: action.to_owned(),
             input,
         };

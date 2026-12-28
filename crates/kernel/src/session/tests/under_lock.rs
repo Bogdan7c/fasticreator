@@ -2,7 +2,7 @@
 //! обходы документа, и на большом монтаже их внутри не бывает ни одного.
 use super::*;
 use document::editor::{Direction, EditorCommand, SaveTarget};
-use document::model::project::LinkPolicy;
+use document::model::{ids::ClipId, project::LinkPolicy};
 use protocol::{Ask, DocumentState, GestureId, GestureStep, Read, Subscribe, Topic, Unit};
 use std::time::SystemTime;
 
@@ -73,6 +73,7 @@ fn nothing_long_happens_under_the_lock() {
         let step = |step| table.ask(*link, Request::Gesture(step));
         step(GestureStep::Begin {
             gesture,
+            expected: table.host.revision(),
             place: Place::root(MAIN),
         });
         let commands = vec![fade(&clips[100 + at], 5.0)];
@@ -83,14 +84,16 @@ fn nothing_long_happens_under_the_lock() {
         });
         assert!(matches!(shown, ServerMessage::Preview { .. }), "{shown:?}");
     }
-    // Правка окна пересчитывает все восемь жестов.
+    // Правка окна меняет те самые клипы, что под рукой, и все восемь жестов надо показать заново.
+    let held = clips[100..100 + links.len()].iter();
+    let held = held.map(|clip| clip.strip_prefix("clip:").unwrap().parse().unwrap());
+    let held: Vec<ClipId> = held.map(ClipId::from_value).collect();
     table
         .session
         .run(table.window, &Package::default(), |batch| {
-            let clip = batch.document()?.tracks()[0].clips()[0].id();
             batch
                 .run(EditorCommand::SetClipsEnabled {
-                    clips: vec![clip],
+                    clips: held.clone(),
                     enabled: false,
                     links: LinkPolicy::IgnoreLinks,
                 })
@@ -117,7 +120,10 @@ fn nothing_long_happens_under_the_lock() {
     }
     assert!(done.iter().all(|count| *count > 0), "{done:?}");
 
-    let begin = table.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let begin = table
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     table
         .session
         .apply(

@@ -36,6 +36,8 @@ static APPLIED: Label =
     Label::new(Subsystem::Commands, Level::Events, "commands.applied").with_values(&["client"]);
 static UNDONE: Label =
     Label::new(Subsystem::Commands, Level::Events, "commands.undone").with_values(&["client"]);
+static ACTED: Label =
+    Label::new(Subsystem::Commands, Level::Events, "commands.acted").with_values(&["client"]);
 static CRASHED: Label = Label::new(Subsystem::Commands, Level::Events, "commands.crashed");
 static DAMAGED: Label = Label::new(Subsystem::Commands, Level::Events, "session.damaged");
 static OPENED: Label = Label::new(Subsystem::Files, Level::Events, "project.opened");
@@ -158,6 +160,14 @@ fn released(label: &'static Label, client: ClientId, operation: &OperationId, re
         .send();
 }
 
+/// Клиент сделал что-то вне документа.
+pub(crate) fn acted(client: ClientId, operation: &OperationId) {
+    trace::event(&ACTED)
+        .about(operation_number(client, operation))
+        .value(number(client))
+        .send();
+}
+
 /// Чужой код упал. Что именно, скажет обычный вывод программы: здесь только место в общем порядке.
 pub(crate) fn crashed() {
     trace::event(&CRASHED).send();
@@ -173,9 +183,10 @@ pub(crate) fn opened(revision: Revision) {
         .send();
 }
 
-pub(crate) fn saved(revision: Revision) {
+pub(crate) fn saved(revision: Revision, cause: &Cause) {
     trace::event(&SAVED)
         .about(trace::RevisionId::new(revision.0))
+        .caused_by(origin(cause.client, cause.operation.as_ref()))
         .send();
 }
 

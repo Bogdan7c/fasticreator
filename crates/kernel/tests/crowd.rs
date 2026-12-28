@@ -22,7 +22,7 @@ use document::{
     },
     project_file::{decode, encode},
 };
-use kernel::{NothingHere, Package, Refused, reasons};
+use kernel::{Cause, NothingHere, Package, Refused, reasons};
 use protocol::*;
 use std::{
     collections::BTreeMap,
@@ -251,7 +251,9 @@ impl Guest<'_> {
     fn drag(&mut self) {
         let gesture = self.dice.below(1 << 30);
         if let Err(refusal) = self.client.begin(gesture) {
-            panic!("жест не начать: {refusal:?}");
+            // Проект сменили, пока клиент целился: в новом он нажал бы не на то.
+            assert_eq!(reason(&refusal), reasons::PROJECT_REPLACED, "{refusal:?}");
+            return;
         }
         let mut cells = Vec::new();
         let frames = 1 + self.dice.below(4);
@@ -372,7 +374,11 @@ fn work_in_the_window(stage: &Stage) {
                 }
             }
             _ => {
-                if let Some(begin) = stage.desk.host.begin_save(SaveTarget::OwnFile) {
+                if let Some(begin) = stage
+                    .desk
+                    .host
+                    .begin_save(SaveTarget::OwnFile, Cause::kernel())
+                {
                     let written = encode(&*begin.snapshot).unwrap();
                     assert_eq!(decode(&written).unwrap(), *begin.snapshot);
                     stage
@@ -617,7 +623,10 @@ fn a_crowd_leaves_exactly_what_was_promised() {
     assert_eq!(copy.objects, Mirror::read(&desk.editor("reader")).objects);
 
     // И всё это ложится в файл и открывается из него равным.
-    let begin = desk.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let begin = desk
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     let written = encode(&*begin.snapshot).unwrap();
     assert!(desk.host.complete_save(begin.ticket, SystemTime::now()));
     assert_eq!(*begin.snapshot, document);

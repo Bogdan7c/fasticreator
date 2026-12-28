@@ -38,11 +38,13 @@ use super::command::EditorCommand;
 use super::error::CommandError;
 use super::outcome::{CommandOutcome, DocumentChange, DocumentRevision};
 use super::rebase::{Hand, Seen};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// Открытый жест: где он начат, что рука уже сделала и как от этого выглядит документ.
 ///
 /// Подтверждённый документ жест не трогает. То, что видно под рукой, — отдельный снимок поверх него.
+///
+/// Копия стоит нескольких указателей, сколько бы команд рука ни прислала: снимают её под замком.
 #[derive(Debug, Clone)]
 pub struct OpenGesture {
     /// Каким по счёту жестом документа он открыт.
@@ -57,15 +59,15 @@ pub struct OpenGesture {
     /// Монтаж, вид и формат, в которых ведут рукой: с места на место жест не переходит.
     place: Place,
     // Изменения жеста: из них собирается описание единственной записи истории.
-    changes: Vec<DocumentChange>,
+    changes: Arc<Vec<DocumentChange>>,
     /// Правки руки по порядку: по ним жест повторяется поверх чужой правки.
-    steps: Vec<Step>,
+    steps: Arc<Vec<Step>>,
     /// Подтверждённый документ с шагами руки. От него считается каждый кадр предпросмотра.
     base: Project,
     /// Какой основу видел автор, когда сам в последний раз что-то в неё добавил. Чужое сюда не входит.
     at_start: Project,
     /// Последний кадр предпросмотра.
-    preview: Option<Preview>,
+    preview: Option<Arc<Preview>>,
     /// Номера кадров предпросмотра: все они зовут созданное одинаково.
     preview_numbers: Numbers,
     /// То, что видно: `base` вместе с кадром предпросмотра.
@@ -94,7 +96,7 @@ struct Step {
 /// клиент — пакет.
 #[derive(Debug, Clone)]
 struct Deed {
-    commands: Vec<EditorCommand>,
+    commands: Arc<[EditorCommand]>,
     seen: Seen,
 }
 
@@ -112,8 +114,8 @@ impl OpenGesture {
             moves: 0,
             laid_on: revision,
             place,
-            changes: Vec::new(),
-            steps: Vec::new(),
+            changes: Arc::default(),
+            steps: Arc::default(),
             base: confirmed.clone(),
             at_start: confirmed.clone(),
             preview: None,
@@ -159,7 +161,7 @@ impl OpenGesture {
     pub(super) fn commands(&self) -> impl Iterator<Item = &EditorCommand> {
         let steps = self.steps.iter().map(|step| &step.deed);
         let deeds = steps.chain(self.preview.iter().map(|preview| &preview.deed));
-        deeds.flat_map(|deed| &deed.commands)
+        deeds.flat_map(|deed| &*deed.commands)
     }
 
     /// Документ, от которого считается перетаскивание: кадр предпросмотра в него не входит.
@@ -183,7 +185,7 @@ impl OpenGesture {
     /// Номера, которые жест держит. Когда он закончился ничем, их возвращают.
     pub(crate) fn held_numbers(&self) -> Numbers {
         let mut held = self.preview_numbers.clone();
-        for step in &self.steps {
+        for step in &*self.steps {
             held.add(step.numbers.clone());
         }
         held
@@ -199,7 +201,7 @@ impl OpenGesture {
         self.check()?;
         self.moves += 1;
         let deed = Deed {
-            commands: vec![command],
+            commands: Arc::new([command]),
             seen: self.seen(),
         };
         let mut numbers = Numbers::default();
@@ -208,7 +210,7 @@ impl OpenGesture {
             self.base = base;
             self.at_start = self.base.clone();
             self.note(&change);
-            self.steps.push(Step { deed, numbers });
+            Arc::make_mut(&mut self.steps).push(Step { deed, numbers });
             self.has_moved = true;
         }
         self.show_over_base(hand);
@@ -223,7 +225,7 @@ impl OpenGesture {
     ) -> Result<DocumentChange, CommandError> {
         self.check()?;
         let deed = Deed {
-            commands: vec![command],
+            commands: Arc::new([command]),
             seen: self.seen(),
         };
         let (shown, change) = repeat(&self.base, &deed, &mut self.preview_numbers, hand)?;
@@ -240,11 +242,11 @@ impl OpenGesture {
         let done = perform(&self.base, &mut self.preview_numbers, hand, |batch| {
             batch.keep_commands();
             let told = commands(batch)?;
-            Ok::<_, E>((batch.take_commands(), told))
+            Ok::<_, E>((batch.give_commands(), told))
         });
         let (shown, change, (commands, told)) = done?;
         let deed = Deed {
-            commands,
+            commands: commands.into(),
             seen: self.seen(),
         };
         Ok((self.show_deed(deed, shown, change), told))
@@ -252,10 +254,10 @@ impl OpenGesture {
 
     fn show_deed(&mut self, deed: Deed, shown: Project, change: DocumentChange) -> DocumentChange {
         self.moves += 1;
-        self.preview = Some(Preview {
+        self.preview = Some(Arc::new(Preview {
             deed,
             change: change.clone(),
-        });
+        }));
         if self.show(shown) {
             change
         } else {
@@ -313,7 +315,7 @@ impl OpenGesture {
             return Ok(());
         };
         let (shown, change) = repeat(&self.base, &preview.deed, &mut self.preview_numbers, hand)?;
-        preview.change = change;
+        Arc::make_mut(preview).change = change;
         self.put_on_screen(shown);
         Ok(())
     }
@@ -324,7 +326,7 @@ impl OpenGesture {
         // один и тот же объект и описывается одной записью, а не сотней.
         if !self.changes.contains(change) {
             // Новое для жеста изменение попадает в описание.
-            self.changes.push(change.clone());
+            Arc::make_mut(&mut self.changes).push(change.clone());
         }
     }
 
@@ -362,9 +364,9 @@ impl OpenGesture {
     }
 
     fn repeat(&mut self, hand: Hand<'_>) -> Result<(), CommandError> {
-        self.changes.clear();
+        self.changes = Arc::default();
         for at in 0..self.steps.len() {
-            let Step { deed, numbers } = &mut self.steps[at];
+            let Step { deed, numbers } = &mut Arc::make_mut(&mut self.steps)[at];
             let (base, change) = repeat(&self.base, deed, numbers, hand)?;
             self.base = base;
             self.note(&change);
@@ -375,8 +377,8 @@ impl OpenGesture {
     // Описание всего жеста для единственной записи истории.
     pub(crate) fn take_description(self) -> DocumentChange {
         // Схлопываем накопленные изменения: пустой жест остаётся no-op.
-        let mut changes = self.changes;
-        changes.extend(self.preview.map(|preview| preview.change));
+        let mut changes = Arc::unwrap_or_clone(self.changes);
+        changes.extend(self.preview.map(|preview| preview.change.clone()));
         DocumentChange::group(changes)
     }
 }

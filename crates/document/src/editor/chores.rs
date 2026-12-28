@@ -2,7 +2,8 @@
 //!
 //! Все они обходят документ, а кое-какие зовут и расчёты служб. Поэтому под замком дело только берут — это несколько
 //! указателей, — делают его снаружи ([`Chore::work`]) и приносят обратно ([`EditorController::accept`]). Кто успел первым,
-//! тот и прав: опоздавшее просто выбрасывают. Окно, которое правит документ само, делает то же подряд.
+//! тот и прав: опоздавшее просто выбрасывают. Дело прежнего проекта в новом — тоже опоздавшее, каким бы оно ни было. Окно,
+//! которое правит документ само, делает то же подряд.
 use super::{
     EditorController,
     author::Author,
@@ -17,9 +18,30 @@ use super::{
 use crate::model::project::Project;
 use std::{any::Any, sync::Arc};
 
+/// Каким по счёту у этого владельца открыт документ, к которому дело относится.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Turn(u64);
+
+impl Turn {
+    pub(super) const fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
 /// Одно дело вместе со всем, что для него нужно.
 #[derive(Debug)]
-pub struct Chore(Kind);
+pub struct Chore {
+    of: Turn,
+    kind: Kind,
+}
+
+/// О чём дело: чтобы разобраться с тем, на котором упал расчёт.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subject {
+    of: Turn,
+    /// Чей жест пересчитывают и какой именно. `None` — дело о самом документе.
+    gesture: Option<(Author, u64)>,
+}
 
 #[derive(Debug)]
 enum Kind {
@@ -49,7 +71,10 @@ enum Chain {
 /// Сделанное дело.
 #[derive(Debug)]
 #[must_use = "без EditorController::accept дело останется несделанным"]
-pub struct Done(Outcome);
+pub struct Done {
+    of: Turn,
+    outcome: Outcome,
+}
 
 #[derive(Debug)]
 enum Outcome {
@@ -64,6 +89,13 @@ enum Outcome {
     Compared(IsSaved, Project),
 }
 
+impl Subject {
+    /// Чей жест пересчитывали. `None` — дело было о самом документе.
+    pub fn gesture_of(self) -> Option<Author> {
+        self.gesture.map(|(author, _)| author)
+    }
+}
+
 /// То, что больше никому не нужно: прежние снимки, отвергнутые правки, забытые шаги. Освобождать это — тоже труд, и под
 /// замком ему не место.
 #[derive(Debug, Default)]
@@ -71,17 +103,19 @@ enum Outcome {
 pub struct Leftovers(Vec<Box<dyn Any + Send>>);
 
 impl Chore {
-    /// Чей жест пересчитывают. `None` — дело о самом документе.
-    pub fn gesture_of(&self) -> Option<Author> {
-        match &self.0 {
-            Kind::Gesture(draft) => Some(draft.author()),
-            _ => None,
+    pub fn subject(&self) -> Subject {
+        Subject {
+            of: self.of,
+            gesture: match &self.kind {
+                Kind::Gesture(draft) => Some((draft.author(), draft.stamp().gesture)),
+                _ => None,
+            },
         }
     }
 
     /// Делает долгую часть. Владельцу документа ничто не мешает работать дальше.
     pub fn work(self) -> Done {
-        Done(match self.0 {
+        let outcome = match self.kind {
             Kind::Gesture(mut draft) => {
                 draft.catch_up();
                 Outcome::Gesture(draft)
@@ -97,7 +131,11 @@ impl Chore {
                 Outcome::Step(step, measured)
             }
             Kind::Compare(saved, document) => Outcome::Compared(saved.compare(&document), document),
-        })
+        };
+        Done {
+            of: self.of,
+            outcome,
+        }
     }
 }
 
@@ -159,7 +197,19 @@ impl EditorController {
             .or_else(version)
             .or_else(close)
             .or_else(step)
-            .map(Chore)
+            .map(|kind| Chore {
+                of: self.opened,
+                kind,
+            })
+    }
+
+    /// К тому ли документу дело относится и открыт ли ещё жест, о котором оно.
+    pub fn still_has(&self, subject: Subject) -> bool {
+        let has_gesture = subject.gesture.is_none_or(|(author, number)| {
+            let open = self.gesture_stamp(author);
+            open.is_some_and(|open| open.gesture == number)
+        });
+        subject.of == self.opened && has_gesture
     }
 
     fn has_old_versions(&self) -> bool {
@@ -172,7 +222,11 @@ impl EditorController {
 
     /// Принимает сделанное. Если тем временем всё изменилось, оно никому не нужно: [`Self::next_chore`] назовёт дело заново.
     pub fn accept(&mut self, done: Done) {
-        match done.0 {
+        if done.of != self.opened {
+            // Номера записей, версий и жестов у каждого проекта свои: чужое дело нашло бы здесь тёзку.
+            return self.leave(done);
+        }
+        match done.outcome {
             // Жест успели подвинуть: догонит он уже с нового места.
             Outcome::Gesture(draft) => {
                 let _ = self.put_gesture(*draft);

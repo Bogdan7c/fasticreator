@@ -196,10 +196,11 @@ fn an_action_that_opens_a_project_is_not_repeated() {
     assert_eq!(ann.act("open", "project.open", json!({})).unwrap(), first);
     assert_eq!(studio.done.lock().unwrap().len(), 1);
     // Сделанное в прежнем проекте за сделанное в этом не выдают.
-    let save = ann.act("save", "project.save", json!({}));
-    save.unwrap();
+    let seen = ann.situation().event;
+    let save = || ann.act_seeing(seen, "save", "project.save", json!({}));
+    save().unwrap();
     desk.host.open(opened(film())).unwrap();
-    let late = ann.act("save", "project.save", json!({}));
+    let late = save();
     assert_eq!(code(late).1, reasons::OPERATION_OF_FORMER_PROJECT);
 }
 
@@ -211,8 +212,8 @@ fn an_action_underway_is_not_started_again() {
     std::thread::scope(|threads| {
         let (clock, client) = (desk.clock.clone(), ann.clone());
         let running = threads.spawn(move || {
-            // Второй вход — запомнить итог: само действие уже выполнено.
-            clock.stop_me_before_entry(2);
+            // Третий вход — запомнить итог: само действие уже выполнено.
+            clock.stop_me_before_entry(3);
             client.act("save", "project.save", json!({}))
         });
         let stopped = desk.clock.wait_until_stopped();
@@ -241,7 +242,7 @@ fn a_job_ordered_for_the_former_project_is_outdated() {
     std::thread::scope(|threads| {
         let (clock, client) = (desk.clock.clone(), ann.clone());
         let running = threads.spawn(move || {
-            clock.stop_me_before_entry(2);
+            clock.stop_me_before_entry(3);
             client.act("order", ORDER, order(Priority::Interactive, &[]))
         });
         let stopped = desk.clock.wait_until_stopped();
@@ -255,7 +256,8 @@ fn a_job_ordered_for_the_former_project_is_outdated() {
         desk.host.finish_job(run, Outcome::Done(None), &current)
     };
     assert_eq!(finish(), Settled::Outdated);
-    ann.act("now", ORDER, order(Priority::Interactive, &[]))
+    let seen = ann.situation().event;
+    ann.act_seeing(seen, "now", ORDER, order(Priority::Interactive, &[]))
         .unwrap();
     assert_eq!(finish(), Settled::Accepted);
 }

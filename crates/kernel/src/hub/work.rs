@@ -3,7 +3,7 @@ use super::Hub;
 use crate::{
     clients::Link,
     events::{Cause, News},
-    jobs::{Customer, JobOrder, JobRun, Outcome, Report, Settled},
+    jobs::{Customer, Inputs, JobOrder, JobRun, Outcome, Report, Settled},
     record,
     rights::{Need, Permit},
     time::Now,
@@ -135,6 +135,26 @@ impl Hub {
         run: JobRun,
         outcome: Outcome,
         current: &InputVersions,
+        now: Now,
+    ) -> Settled {
+        self.settle_job(run, outcome, Inputs::Now(current), now)
+    }
+
+    /// То же, когда документа, для которого считали, больше нет: результат уже ни о чём.
+    pub(crate) fn finish_job_for_nothing(
+        &mut self,
+        run: JobRun,
+        outcome: Outcome,
+        now: Now,
+    ) -> Settled {
+        self.settle_job(run, outcome, Inputs::Gone, now)
+    }
+
+    fn settle_job(
+        &mut self,
+        run: JobRun,
+        outcome: Outcome,
+        current: Inputs<'_>,
         now: Now,
     ) -> Settled {
         let now = self.advance(now);

@@ -1,8 +1,66 @@
 //! Общие дела, которые правка оставляет после себя: чужие жесты поверх новой версии, вес истории, лишнее прошлое.
-use super::{Session, lock::shielded};
-use crate::{events::Cause, reasons};
-use document::editor::{Chore, Done};
-use protocol::{Refusal, RefusalCode};
+use super::{
+    Session,
+    hands::{HandKind, crashed, lost},
+    lock::shielded,
+    state::Inside,
+};
+use crate::{events::Cause, time::Now};
+use document::editor::{Author, ChoreSubject, Done};
+use protocol::Refusal;
+use std::sync::Arc;
+
+/// Сделанное дело и то, о чём оно было.
+struct Finished {
+    about: ChoreSubject,
+    /// `None` — расчёт упал.
+    done: Option<Done>,
+}
+
+impl Inside {
+    fn accept_chore(&mut self, finished: Finished, now: Now) {
+        let Finished { about, done } = finished;
+        match (done, about.gesture_of()) {
+            (Some(done), author) => {
+                self.editor.accept(done);
+                if let Some(author) = author {
+                    self.end_if_lost(author, now);
+                }
+            }
+            // Упало дело прежнего проекта или уже снятого жеста: нынешний ни при чём.
+            (None, _) if !self.editor.still_has(about) => {}
+            (None, Some(author)) => self.end_alone(author, crashed(), now),
+            // Считать собственное прошлое ядро обязано уметь: раз не вышло, верить его памяти нельзя.
+            (None, None) => self.is_damaged = true,
+        }
+    }
+
+    /// Чужая правка сняла жест. Чужому клиенту говорят об этом сразу, а свой код узнает, когда спросит.
+    fn end_if_lost(&mut self, author: Author, now: Now) {
+        let kind = self.hands.get(&author).map(|hand| hand.kind);
+        if kind != Some(HandKind::Sent) {
+            return;
+        }
+        if let Some(cause) = self.editor.lost_gesture(author).cloned() {
+            self.end_alone(author, lost(cause), now);
+        }
+    }
+
+    /// Хозяин в это время ни о чём не просил, поэтому об отказе рассказывают и событием.
+    fn end_alone(&mut self, author: Author, refusal: Refusal, now: Now) {
+        let refusal = Arc::new(refusal);
+        let client = self.hands.get(&author).map(|hand| hand.client);
+        self.lose_hand(author, Arc::clone(&refusal), now);
+        match client {
+            Some(client) => self
+                .hub
+                .publish_refusal(Cause::client(client), &*refusal, now),
+            None => {
+                self.editor.cancel_gesture_by(author);
+            }
+        }
+    }
+}
 
 /// Сколько дел за раз сделает тот, кто их разбирает.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,13 +89,13 @@ impl Session {
         let Some(most) = most else {
             return;
         };
-        let mut done = None;
+        let mut finished = None;
         let mut count = 0;
         loop {
             let is_over = share == Share::Own && count >= most;
-            let chore = self.within(|inside, _| {
-                if let Some(done) = done.take() {
-                    inside.editor.accept(done);
+            let chore = self.within(|inside, now| {
+                if let Some(finished) = finished.take() {
+                    inside.accept_chore(finished, now);
                 }
                 // Дело, на котором ядро упало, осталось бы первым навсегда.
                 let is_sound = !inside.is_damaged;
@@ -53,37 +111,11 @@ impl Session {
             let Some(chore) = chore else {
                 return;
             };
-            done = self.do_chore(chore);
+            let about = chore.subject();
+            // Пересчёт жеста зовёт расчёты служб, а они вправе упасть.
+            let done = shielded(|| chore.work()).ok();
+            finished = Some(Finished { about, done });
             count += 1;
-        }
-    }
-
-    /// Пересчёт жеста зовёт расчёты служб, а они вправе упасть. Виноват в этом жест, а не документ: снимают только его.
-    fn do_chore(&self, chore: Chore) -> Option<Done> {
-        let author = chore.gesture_of();
-        match shielded(|| chore.work()) {
-            Ok(done) => Some(done),
-            Err(_) => {
-                self.within(|inside, now| {
-                    let hand = author.and_then(|author| inside.hands.remove(&author));
-                    match (author, hand) {
-                        (Some(author), hand) => {
-                            inside.editor.cancel_gesture_by(author);
-                            let refusal = Refusal::new(RefusalCode::Failed)
-                                .because(reasons::GESTURE_LOST)
-                                .with("why", reasons::CRASHED);
-                            if let Some(hand) = hand {
-                                inside.hub.drop_gesture(hand.client, hand.gesture);
-                                let cause = Cause::client(hand.client);
-                                inside.hub.publish_refusal(cause, &refusal, now);
-                            }
-                        }
-                        // Считать собственное прошлое ядро обязано уметь: раз не вышло, верить его памяти нельзя.
-                        (None, _) => inside.is_damaged = true,
-                    }
-                });
-                None
-            }
         }
     }
 }

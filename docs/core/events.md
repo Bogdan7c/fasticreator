@@ -149,7 +149,8 @@
 | `commands.crashed` | events | событие | — | — | — | Чужой код упал рядом с документом: подготовка правки, порт программы, расчёт службы |
 | `session.damaged` | events | событие | — | — | — | Само ядро упало под замком: править больше нельзя, читать и сохранять можно |
 | `project.opened` | events | событие | — | revision | — | Открыт другой проект; версия — его первая |
-| `project.saved` | events | событие | — | revision | — | Эта версия лежит в файле |
+| `commands.acted` | events | событие | client: count | operation | — | Клиент сделал что-то вне документа: сохранил, вывел, открыл |
+| `project.saved` | events | событие | — | revision | operation | Эта версия лежит в файле. Причины нет, если сохранила сама программа |
 | `commands.repeated` | events | событие | client: count | operation | — | Команда пришла второй раз и второй раз не выполнялась |
 | `jobs.changed` | telemetry | событие | state: code, event: count | job | operation, job | Состояние работы изменилось |
 | `jobs.over` | events | событие | state: code, event: count, ran_ms: count, memory: bytes | job | operation, job | Работа закончилась |

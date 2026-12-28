@@ -1,11 +1,12 @@
 //! События. Поток один и пронумерован; клиент видит те, на которые подписан и имеет право.
 use crate::{
-    ClientId, ClientKind, ClientName, Decision, EventNumber, Grant, Job, OperationId, ProjectId,
-    Question, QuestionId, Refusal, Revision, Shown, Touched, VariantId,
+    ClientId, ClientKind, ClientName, Decision, EventNumber, GestureId, Grant, Job, JobId,
+    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, Shown, Touched, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -65,6 +66,13 @@ pub enum EventBody {
         variant: VariantId,
         revision: Revision,
     },
+    /// Жест снят не его хозяином: другой убрал то, что тот правил, или упал расчёт. Приходит хозяину; дальше он правит
+    /// заново, другим жестом.
+    GestureLost {
+        to: ClientId,
+        gesture: GestureId,
+        refusal: Arc<Refusal>,
+    },
     /// Ответов служб, которых не хватило операции, дождались: её можно прислать ещё раз. Приходит тому, кто её прислал, и
     /// может обогнать сам отказ: ответы пришли, пока его составляли.
     AnswersReady {
@@ -121,7 +129,15 @@ pub enum EventBody {
         to: ClientId,
     },
     Refused {
-        refusal: Refusal,
+        refusal: Arc<Refusal>,
+    },
+    /// Клиент сделал что-то вне документа: сохранил, вывел, открыл. Видят это он сам и владелец. Что именно вышло, сказано
+    /// в ответе на просьбу: там бывают пути и названия.
+    Acted {
+        action: String,
+        /// Работа, которую действие завело.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<JobId>,
     },
     Diagnostic {
         reading: Value,
@@ -136,6 +152,7 @@ impl EventBody {
             | Self::VariantsChanged
             | Self::Saved { .. }
             | Self::Unsaved { .. }
+            | Self::GestureLost { .. }
             | Self::AnswersReady { .. } => Topic::Document,
             Self::Job { .. } => Topic::Jobs,
             Self::Playback { .. } => Topic::Playback,
@@ -146,7 +163,8 @@ impl EventBody {
             | Self::Asked { .. }
             | Self::Answered { .. }
             | Self::AnswerEnded { .. }
-            | Self::Refused { .. } => Topic::Clients,
+            | Self::Refused { .. }
+            | Self::Acted { .. } => Topic::Clients,
             Self::Diagnostic { .. } => Topic::Diagnostics,
         }
     }

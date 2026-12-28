@@ -46,7 +46,7 @@ impl Hub {
                 })
             }
             Err(refusal) => {
-                self.note_refusal(need.cause(link.client), &refusal);
+                self.note_refusal(need.cause(link.client), &(&refusal).into());
                 Err(refusal)
             }
         }

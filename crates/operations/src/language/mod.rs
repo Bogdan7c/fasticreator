@@ -256,38 +256,70 @@ pub fn rights_of(operation: &str, input: &Value) -> BTreeSet<Right> {
 
 /// То же вместе с файлами: выдача на одну папку не открывает другую.
 pub fn access_of(operation: &str, input: &Value) -> BTreeSet<Access> {
+    let mut needed = BTreeSet::new();
+    each_access(operation, &mut input.clone(), &mut |right, value| {
+        needed.insert(Access {
+            right,
+            path: value.map(|path| path.clone()),
+        });
+    });
+    needed
+}
+
+/// Ставит вместо присланных путей настоящие. В документ обязан лечь тот путь, на который дали право: по присланному позже
+/// открыли бы файл, куда ссылка ведёт к тому времени. `real` отвечает, куда ведёт присланный; `None` — оставить как есть.
+pub fn settle_files(
+    operation: &str,
+    input: &mut Value,
+    real: &mut dyn FnMut(&str) -> Option<String>,
+) {
+    each_access(operation, input, &mut |_, sent| {
+        if let Some(sent) = sent
+            && let Some(settled) = real(sent)
+        {
+            *sent = settled;
+        }
+    });
+}
+
+/// Обходит вход и называет каждое право, которого тот требует, вместе с путём, если право нужно на файл.
+fn each_access(
+    operation: &str,
+    input: &mut Value,
+    visit: &mut dyn FnMut(Right, Option<&mut String>),
+) {
     let Some(command) = LANGUAGE.commands.get(operation) else {
-        let reading = LANGUAGE.readings.contains_key(operation);
-        let rights = READING.iter().copied().filter(|_| reading);
-        return rights.map(Access::from).collect();
+        if LANGUAGE.readings.contains_key(operation) {
+            READING.iter().for_each(|right| visit(*right, None));
+        }
+        return;
     };
-    let mut needed: BTreeSet<Access> = EDITING.iter().copied().map(Access::from).collect();
-    let mut visited = input.clone();
+    EDITING.iter().for_each(|right| visit(*right, None));
     LANGUAGE
         .inputs
-        .walk(&command.input, &mut visited, &mut |rules, value| {
+        .walk(&command.input, input, &mut |rules, value| {
             if let Some(own) = rules.get("x-rights").filter(|_| !value.is_null()) {
                 // Имена прав в пометках сверены тестом с их перечислением.
                 let own = serde_json::from_value::<Vec<Right>>(own.clone());
-                needed.extend(own.unwrap_or_default().into_iter().map(|right| Access {
-                    right,
-                    path: match right {
-                        Right::ReadFiles => value.as_str().map(str::to_owned),
-                        _ => None,
-                    },
-                }));
+                for right in own.unwrap_or_default() {
+                    match value {
+                        Value::String(path) if right == Right::ReadFiles => {
+                            visit(right, Some(path));
+                        }
+                        _ => visit(right, None),
+                    }
+                }
             }
             Step::Inside
         });
     // В группе лежат другие операции: у каждой свои права.
-    let nested = input.get("commands").and_then(Value::as_array);
+    let nested = input.get_mut("commands").and_then(Value::as_array_mut);
     for nested in nested.into_iter().flatten() {
-        let name = nested.get("op").and_then(Value::as_str);
-        if let Some((name, input)) = name.zip(nested.get("input")) {
-            needed.extend(access_of(name, input));
+        let name = nested.get("op").and_then(Value::as_str).map(str::to_owned);
+        if let Some((name, input)) = name.zip(nested.get_mut("input")) {
+            each_access(&name, input, visit);
         }
     }
-    needed
 }
 
 /// Убирает из ответа тексты, названия и пути. Отсекает по схеме, а не поиском по словам.
@@ -437,7 +469,7 @@ pub fn description() -> Value {
             about
         })
         .collect();
-    sorted(&json!({
+    json!({
         "about": "Язык правок и чтений проекта. Файл собран командой `cargo xtask language --write`, руками его не правят. \
                   Поле, которого нет среди required, можно не называть: чего ждать, сказано в его default. В ответе \
                   пропущенное поле значит то же, а поле без default — что у объекта этого нет.",
@@ -463,7 +495,7 @@ pub fn description() -> Value {
         // Сам язык от проекта не зависит: начальные значения здесь для кадра, который у нового проекта.
         "knobs": value_of(&knob_families(ProjectSettings::default().frame_size())),
         "effects": effects,
-    }))
+    })
 }
 
 /// Чем отказывают итогу пакета, когда каждая его команда прошла: правила самого документа.
@@ -498,10 +530,15 @@ pub const COMMON_REFUSALS: &[&str] = &[
 /// насколько мелко видна разница.
 const LINE: usize = 110;
 
-/// Описание языка текстом: короткое — одной строкой, длинное — по полям.
+/// Описание языка текстом.
 pub fn description_text() -> String {
+    printed(&description())
+}
+
+/// Описание так, как оно лежит в репозитории: поля по алфавиту, короткое — одной строкой, длинное — по полям.
+pub fn printed(description: &Value) -> String {
     let mut text = String::new();
-    print_into(&description(), 0, &mut text);
+    print_into(&sorted(description), 0, &mut text);
     text.push('\n');
     text
 }

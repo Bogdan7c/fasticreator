@@ -5,11 +5,11 @@ use super::{
     Session, Shared,
     lock::{Lock, LockCost},
     ports::Ports,
-    state::{Inside, told},
+    state::{Inside, Writing, told},
 };
 use crate::{
     bell::Ear,
-    events::News,
+    events::{Cause, News},
     hub::Hub,
     jobs::{JobOrder, JobRun, Outcome, Report, Settled},
     limits::{HubLimits, SessionLimits},
@@ -24,7 +24,7 @@ use document::{
     },
     model::{
         identity::ProjectIdentity,
-        knowledge::{Knowledge, Question},
+        knowledge::{Knowledge, KnowledgeRevision, Question},
         project::Project,
     },
 };
@@ -33,7 +33,7 @@ use protocol::{
     SessionId,
 };
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, atomic::AtomicU64},
     time::{Duration, SystemTime},
 };
 
@@ -60,29 +60,56 @@ pub struct Settings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProjectTurn(pub(super) u64);
 
+/// Ответы, которые принесла служба. Считала она в стороне, и ответить тем временем могла другая: поэтому рядом с набором лежит
+/// снимок, от которого та считала, и в документ идёт только разница между ними.
+#[derive(Clone, Debug)]
+pub struct Learned {
+    pub about: ProjectTurn,
+    /// Что было известно, когда служба взялась за дело.
+    pub seen: Knowledge,
+    /// Тот же набор вместе с её ответами.
+    pub told: Knowledge,
+}
+
 /// Имя, под которым среди версий входа работы лежит номер проекта.
 const PROJECT_INPUT: &str = "project";
 
-/// Работа, которая назвала версии своих входов, считает для документа. Проект — тоже её вход: результат для прежнего в
+/// Работа, которая назвала свой документ или версии входов, считает для него. Проект — тоже её вход: результат для прежнего в
 /// новый не ложится. `project` — каким по счёту он открыт.
-pub(super) fn name_inputs(versions: &mut InputVersions, project: u64) {
-    if !versions.is_empty() {
-        versions.insert(PROJECT_INPUT.to_owned(), project);
+pub(super) fn name_inputs(order: &mut JobOrder, project: u64) {
+    if order.input.is_some() || !order.versions.is_empty() {
+        order.versions.insert(PROJECT_INPUT.to_owned(), project);
     }
 }
 
 impl Inside {
     fn replace(&mut self, opening: Opening, project: ProjectId, now: Now) {
         let former = self.editor.open(opening);
-        self.spent.push(Box::new(former));
+        self.spent.leave(former);
         self.enter_world(project, now);
         record::opened(self.revision());
+    }
+
+    /// Нынешний набор ответов. `None` — проект, о котором спрашивают, уже закрыт.
+    fn known_about(&self, about: ProjectTurn) -> Option<Knowledge> {
+        let is_current = self.world.number == about.0;
+        is_current.then(|| self.editor.knowledge().clone())
+    }
+
+    /// Не сменился ли набор с тех пор, как его видели с версией `seen`.
+    fn knows_as_of(&self, about: ProjectTurn, seen: KnowledgeRevision) -> bool {
+        self.world.number == about.0 && self.editor.knowledge().revision() == seen
     }
 
     fn learn(&mut self, knowledge: Knowledge) {
         let former = self.editor.knowledge().clone();
         self.editor.learn(knowledge);
-        self.spent.push(Box::new(former));
+        self.spent.leave(former);
+    }
+
+    fn begin_writing(&mut self, ticket: SaveTicket, cause: Cause) {
+        let version = self.current();
+        self.writing.insert(ticket, Writing { version, cause });
     }
 }
 
@@ -114,6 +141,7 @@ impl Host {
             lock: Lock::new(inside),
             ports,
             capabilities: OnceLock::new(),
+            names_given: AtomicU64::new(0),
         }))))
     }
 
@@ -136,14 +164,14 @@ impl Host {
         Ok(project)
     }
 
-    /// Начинает запись в файл: пишут подтверждённое, без чьих-либо жестов. `None` — запись уже идёт.
-    pub fn begin_save(&self, target: SaveTarget) -> Option<SaveBegin> {
+    /// Начинает запись в файл: пишут подтверждённое, без чьих-либо жестов. `None` — запись уже идёт. `cause` — кто попросил:
+    /// его назовут, когда файл запишут.
+    pub fn begin_save(&self, target: SaveTarget, cause: Cause) -> Option<SaveBegin> {
         // Личность для копии берут заранее: под замком порт не спрашивают. Не понадобилась — не жалко.
         let copy = self.0.0.ports.identities.fresh();
         self.0.within(|inside, _| {
             let begin = inside.editor.begin_save_naming(target, Some(copy))?;
-            let revision = inside.revision();
-            inside.writing.insert(begin.ticket, revision);
+            inside.begin_writing(begin.ticket, cause);
             Some(begin)
         })
     }
@@ -152,8 +180,7 @@ impl Host {
         self.0.within(|inside, _| {
             let begin = inside.editor.begin_autosave(scope)?;
             if let AutosaveBegin::Project(begin) = &begin {
-                let revision = inside.revision();
-                inside.writing.insert(begin.ticket, revision);
+                inside.begin_writing(begin.ticket, Cause::kernel());
             }
             Some(begin)
         })
@@ -164,13 +191,14 @@ impl Host {
         let is_own = self.0.within(|inside, now| {
             let is_own = inside.editor.accept_save(ticket, written_at);
             // Счёт номеров дописывают молча: человек сохранял раньше.
-            if let Some(revision) = inside.writing.remove(&ticket).filter(|_| is_own) {
+            if let Some(written) = inside.writing.remove(&ticket).filter(|_| is_own) {
                 let identity = inside.editor.identity();
                 if let Some(Ok(project)) = identity.map(name_of) {
                     inside.world.project = project;
                 }
-                inside.tell_saved(revision, now);
-                record::saved(revision);
+                let Writing { version, cause } = written;
+                record::saved(version.revision, &cause);
+                inside.tell_saved(version, cause, now);
             }
             is_own
         });
@@ -189,20 +217,28 @@ impl Host {
 
     /// Пришли ответы служб. Тот, чьей просьбе их не хватало, узнаёт, когда дождался всех. `false` — они о проекте, которого
     /// уже нет: номера в новом свои, и чужие ответы к ним не относятся.
-    pub fn learn(&self, about: ProjectTurn, knowledge: Knowledge) -> bool {
-        let is_current = self.0.within(|inside, _| {
-            let is_current = inside.world.number == about.0;
-            if is_current {
-                inside.learn(knowledge);
-            } else {
-                inside.spent.push(Box::new(knowledge));
+    pub fn learn(&self, learned: &Learned) -> bool {
+        loop {
+            let known = self.0.within(|inside, _| inside.known_about(learned.about));
+            let Some(known) = known else {
+                return false;
+            };
+            let joined = known.joined_by(&learned.seen, &learned.told);
+            let has_learned = self.0.within(|inside, _| {
+                let is_same = inside.knows_as_of(learned.about, known.revision());
+                if is_same {
+                    inside.learn(joined);
+                } else {
+                    inside.spent.leave(joined);
+                }
+                is_same
+            });
+            // Не вышло — за это время ответила другая служба. Стоять на месте все сразу здесь не могут.
+            if has_learned {
+                self.0.tell_who_waited();
+                return true;
             }
-            is_current
-        });
-        if is_current {
-            self.0.tell_who_waited();
         }
-        is_current
     }
 
     /// Который проект открыт сейчас.
@@ -258,7 +294,7 @@ impl Host {
     /// Программа заводит работу сама.
     pub fn order_job(&self, mut order: JobOrder) -> Result<JobId, Refusal> {
         self.0.within(|inside, now| {
-            name_inputs(&mut order.versions, inside.world.number);
+            name_inputs(&mut order, inside.world.number);
             inside.hub.order_own_job(order, now)
         })
     }
@@ -288,7 +324,11 @@ impl Host {
     /// Работа закончена. `current` — нынешние версии входов: разошлись с заказанными — результат уже не о том. Проект среди
     /// них сверяет сама сессия.
     pub fn finish_job(&self, run: JobRun, outcome: Outcome, current: &InputVersions) -> Settled {
-        self.finish(run, outcome, current, None)
+        let mut current = current.clone();
+        self.0.within(|inside, now| {
+            current.insert(PROJECT_INPUT.to_owned(), inside.world.number);
+            inside.hub.finish_job(run, outcome, &current, now)
+        })
     }
 
     /// То же, когда работа посчитала ответы службы: документ узнаёт их, только если результат принят, и под тем же замком.
@@ -297,34 +337,47 @@ impl Host {
         run: JobRun,
         outcome: Outcome,
         current: &InputVersions,
-        learned: Knowledge,
-    ) -> Settled {
-        self.finish(run, outcome, current, Some(learned))
-    }
-
-    fn finish(
-        &self,
-        run: JobRun,
-        outcome: Outcome,
-        current: &InputVersions,
-        learned: Option<Knowledge>,
+        learned: &Learned,
     ) -> Settled {
         let mut current = current.clone();
-        let has_learned = learned.is_some();
-        let settled = self.0.within(|inside, now| {
-            current.insert(PROJECT_INPUT.to_owned(), inside.world.number);
-            let settled = inside.hub.finish_job(run, outcome, &current, now);
-            match learned {
-                Some(learned) if settled == Settled::Accepted => inside.learn(learned),
-                Some(late) => inside.spent.push(Box::new(late)),
-                None => {}
+        let mut finishing = Some((run, outcome));
+        loop {
+            let known = self.0.within(|inside, _| inside.known_about(learned.about));
+            let joined = known.map(|known| {
+                let joined = known.joined_by(&learned.seen, &learned.told);
+                (known.revision(), joined)
+            });
+            let settled = self.0.within(|inside, now| {
+                let is_current = |(seen, _): &(KnowledgeRevision, Knowledge)| {
+                    inside.knows_as_of(learned.about, *seen)
+                };
+                let is_current = joined.as_ref().map(is_current);
+                // Набор сводили с прежним, а проект ещё тот же: сводят заново.
+                if is_current == Some(false) && inside.world.number == learned.about.0 {
+                    inside.spent.leave(joined);
+                    return None;
+                }
+                let (run, outcome) = finishing.take()?;
+                current.insert(PROJECT_INPUT.to_owned(), inside.world.number);
+                let settled = if is_current == Some(true) {
+                    inside.hub.finish_job(run, outcome, &current, now)
+                } else {
+                    // Ответы о проекте, которого нет, не нужны, какие бы версии работа ни назвала.
+                    inside.hub.finish_job_for_nothing(run, outcome, now)
+                };
+                match joined {
+                    Some((_, joined)) if settled == Settled::Accepted => inside.learn(joined),
+                    late => inside.spent.leave(late),
+                }
+                Some(settled)
+            });
+            if let Some(settled) = settled {
+                if settled == Settled::Accepted {
+                    self.0.tell_who_waited();
+                }
+                return settled;
             }
-            settled
-        });
-        if has_learned && settled == Settled::Accepted {
-            self.0.tell_who_waited();
         }
-        settled
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

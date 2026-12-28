@@ -35,7 +35,10 @@ fn the_journal_leads_from_a_version_to_its_request() {
     ann.begin(1).unwrap();
     ann.show(1, 1, vec![fade(&clips[0], 30.0)]).unwrap();
     let dragged = ann.commit(1, 1, "drag").unwrap().revision;
-    let begin = desk.host.begin_save(SaveTarget::OwnFile).unwrap();
+    let begin = desk
+        .host
+        .begin_save(SaveTarget::OwnFile, Cause::kernel())
+        .unwrap();
     desk.host
         .complete_save(begin.ticket, std::time::SystemTime::now());
     desk.host.open(opened(film())).unwrap();

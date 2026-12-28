@@ -1,6 +1,7 @@
 //! Кто подключён, кто ушёл и может вернуться.
 use crate::{
     bell::{Bell, Ear},
+    detail::{Detail, ToldRefusal},
     events::{Eyes, Mailbox},
     limits::ClientLimits,
     operations::Operations,
@@ -10,7 +11,7 @@ use crate::{
 };
 use protocol::{
     ClientId, ClientKind, ClientName, ConnectorId, Delivery, EventNumber, GestureId, Grant,
-    Greeting, Participant, Refusal, RefusalCode, RefusalNote, Version,
+    Greeting, Participant, Refusal, RefusalCode, RefusalNote, VariantId, Version,
 };
 use std::{
     collections::BTreeMap,
@@ -123,7 +124,12 @@ impl Client {
         }
     }
 
-    pub fn participant(&self, grants: Vec<Grant>) -> Participant {
+    /// `allowed` — сколько документа видно тому, кому рассказывают.
+    pub fn participant(
+        &self,
+        grants: Vec<Grant>,
+        allowed: impl Fn(VariantId) -> Detail,
+    ) -> Participant {
         Participant {
             id: self.id,
             name: self.name.clone(),
@@ -134,7 +140,7 @@ impl Client {
             },
             is_here: self.is_here(),
             grants,
-            refusals: self.refusals.notes(),
+            refusals: self.refusals.notes(allowed),
         }
     }
 }
@@ -144,7 +150,9 @@ impl Client {
 pub(crate) struct Refusals(Vec<Noted>);
 
 struct Noted {
-    note: RefusalNote,
+    told: ToldRefusal,
+    times: u64,
+    last: EventNumber,
     told_at: Duration,
 }
 
@@ -152,11 +160,12 @@ impl Refusals {
     /// Записывает отказ и отвечает, стоит ли рассказывать о нём событием.
     pub fn note(
         &mut self,
-        refusal: &Refusal,
+        told: &ToldRefusal,
         event: EventNumber,
         now: Duration,
         limits: &ClientLimits,
     ) -> bool {
+        let refusal = &told.refusal;
         let is_same = |known: &Refusal| {
             (
                 known.code,
@@ -170,10 +179,10 @@ impl Refusals {
                 &refusal.object,
             )
         };
-        let known = self.0.iter_mut().find(|noted| is_same(&noted.note.refusal));
+        let known = self.0.iter_mut().find(|noted| is_same(&noted.told.refusal));
         if let Some(noted) = known {
-            noted.note.times += 1;
-            noted.note.last = event;
+            noted.times += 1;
+            noted.last = event;
             let is_time = now >= noted.told_at.saturating_add(limits.same_refusal_after);
             if is_time {
                 noted.told_at = now;
@@ -181,11 +190,9 @@ impl Refusals {
             return is_time;
         }
         self.0.push(Noted {
-            note: RefusalNote {
-                refusal: refusal.clone(),
-                times: 1,
-                last: event,
-            },
+            told: told.clone(),
+            times: 1,
+            last: event,
             told_at: now,
         });
         if self.0.len() > limits.refusals {
@@ -194,8 +201,13 @@ impl Refusals {
         true
     }
 
-    pub fn notes(&self) -> Vec<RefusalNote> {
-        self.0.iter().map(|noted| noted.note.clone()).collect()
+    pub fn notes(&self, allowed: impl Fn(VariantId) -> Detail) -> Vec<RefusalNote> {
+        let notes = self.0.iter().map(|noted| RefusalNote {
+            refusal: noted.told.within(&allowed),
+            times: noted.times,
+            last: noted.last,
+        });
+        notes.collect()
     }
 }
 
@@ -217,8 +229,9 @@ impl Clients {
         self.list.insert(client.id, client);
     }
 
-    pub fn remove(&mut self, id: ClientId) {
-        self.list.remove(&id);
+    #[must_use = "клиента вместе с памятью об ответах освобождают вне замка"]
+    pub fn remove(&mut self, id: ClientId) -> Option<Client> {
+        self.list.remove(&id)
     }
 
     pub fn get(&self, id: ClientId) -> Option<&Client> {

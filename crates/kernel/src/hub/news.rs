@@ -2,14 +2,15 @@
 use super::Hub;
 use crate::{
     clients::Link,
-    events::{Batch, Cause, Mailbox, News},
+    detail::ToldRefusal,
+    events::{Batch, Cause, Mailbox, News, Overflow, Unread},
     reasons, record,
     rights::Permit,
     time::Now,
 };
 use protocol::{
-    ClientId, EventBody, EventNumber, Grant, Job, Lease, Participant, Question, Refusal,
-    RefusalCode, RefusalNote, Right, Subscribe, Topic, Value, VariantId,
+    ClientId, EventNumber, Grant, Job, Lease, Participant, Question, Refusal, RefusalCode,
+    RefusalNote, Right, Subscribe, Topic, Value, VariantId,
 };
 use std::collections::BTreeMap;
 
@@ -52,7 +53,8 @@ impl Hub {
     }
 
     pub(super) fn tell(&mut self, news: News, permit: Option<Permit>) -> EventNumber {
-        let posted = self.stream.add(news, permit, self.limits.events.kept);
+        let (posted, forgotten) = self.stream.add(news, permit, self.limits.events.kept);
+        self.spent.leave_all(forgotten);
         for client in self.clients.iter_mut() {
             let Some(mut mailbox) = client.mailbox.take() else {
                 continue;
@@ -60,8 +62,10 @@ impl Hub {
             let rights = &self.accounts.of(&client.standing).rights;
             let eyes = client.eyes(rights, self.now);
             if eyes.is_for_him(&posted, mailbox.topics()) {
-                if let Err(gap) = mailbox.put(posted.clone(), self.limits.events.waiting) {
+                let put = mailbox.put(posted.clone(), self.limits.events.waiting);
+                if let Err(Overflow { gap, lost }) = put {
                     record::events_lost(client.id, &gap);
+                    self.spent.leave_all(lost);
                 }
                 client.bell.ring();
             }
@@ -91,8 +95,10 @@ impl Hub {
             Some(Ok(missed)) => {
                 let missed = missed.into_iter();
                 for posted in missed.filter(|posted| eyes.is_for_him(posted, &wanted.topics)) {
-                    if let Err(gap) = mailbox.put(posted.clone(), self.limits.events.waiting) {
+                    let put = mailbox.put(posted.clone(), self.limits.events.waiting);
+                    if let Err(Overflow { gap, lost }) = put {
                         record::events_lost(link.client, &gap);
+                        self.spent.leave_all(lost);
                     }
                 }
             }
@@ -104,7 +110,7 @@ impl Hub {
         if !mailbox.is_empty() {
             client.bell.ring();
         }
-        client.mailbox = Some(mailbox);
+        self.spent.leave(client.mailbox.replace(mailbox));
         Ok(Subscribed {
             event: self.stream.last(),
             closed,
@@ -112,13 +118,24 @@ impl Hub {
     }
 
     pub fn unsubscribe(&mut self, link: Link) -> Result<(), Refusal> {
-        self.clients.here_mut(link)?.mailbox = None;
+        let mailbox = self.clients.here_mut(link)?.mailbox.take();
+        self.spent.leave(mailbox);
         Ok(())
     }
 
     /// Отдаёт не больше `most` событий. Прочитанное из очереди уходит; если связь оборвётся раньше, чем клиент
     /// его получит, он назовёт в новой подписке последний известный ему номер.
     pub fn read_events(&mut self, link: Link, most: usize, now: Now) -> Result<Batch, Refusal> {
+        self.take_events(link, most, now).map(Unread::into_batch)
+    }
+
+    /// То же, но прятать в событиях лишнее оставляет вызвавшему: большое событие при этом копируют.
+    pub(crate) fn take_events(
+        &mut self,
+        link: Link,
+        most: usize,
+        now: Now,
+    ) -> Result<Unread, Refusal> {
         let now = self.advance(now);
         let last = self.stream.last();
         let client = self.clients.here_mut(link)?;
@@ -159,7 +176,7 @@ impl Hub {
             questions: questions
                 .filter(|question| is_owner || question.client == client.id)
                 .collect(),
-            refusals: client.refusals.notes(),
+            refusals: client.refusals.notes(|variant| eyes.detail(variant)),
             playback: self
                 .stream
                 .playback()
@@ -169,33 +186,29 @@ impl Hub {
             participants: participants
                 .map(|other| {
                     let rights = &self.accounts.of(&other.standing).rights;
-                    other.participant(rights.grants(now.unix_seconds))
+                    let watcher = |variant| eyes.detail(variant);
+                    other.participant(rights.grants(now.unix_seconds), watcher)
                 })
                 .collect(),
         })
     }
 
     /// Рассказывает об отказе самому клиенту и владельцу. Одинаковые отказы подряд только считаются.
-    pub fn publish_refusal(&mut self, cause: Cause, refusal: &Refusal, now: Now) {
+    pub fn publish_refusal(&mut self, cause: Cause, refusal: impl Into<ToldRefusal>, now: Now) {
         self.advance(now);
-        self.note_refusal(cause, refusal);
+        self.note_refusal(cause, &refusal.into());
     }
 
-    pub(super) fn note_refusal(&mut self, cause: Cause, refusal: &Refusal) {
-        record::refused(&cause, refusal);
+    pub(super) fn note_refusal(&mut self, cause: Cause, told: &ToldRefusal) {
+        record::refused(&cause, &told.refusal);
         let last = self.stream.last();
         let limits = &self.limits.clients;
         let is_worth_telling = cause
             .client
             .and_then(|id: ClientId| self.clients.get_mut(id))
-            .is_none_or(|client| {
-                client
-                    .refusals
-                    .note(refusal, last, self.now.running, limits)
-            });
+            .is_none_or(|client| client.refusals.note(told, last, self.now.running, limits));
         if is_worth_telling {
-            let refusal = refusal.clone();
-            self.post(News::new(cause, EventBody::Refused { refusal }));
+            self.post(News::refused(cause, told));
         }
     }
 }

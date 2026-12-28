@@ -1,0 +1,1949 @@
+{
+  "about": "Сообщения ядра и чужого клиента. Файл собран из кода: cargo xtask language --write.",
+  "actions": [
+    {
+      "can_cancel": false,
+      "history": "none",
+      "id": "job.cancel",
+      "input": {
+        "additionalProperties": false,
+        "properties": {"job":{"minimum":1,"type":"integer"}},
+        "required": ["job"],
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {"type":"null"},
+      "refusals": ["job.not_cancellable","job.is_over","job.forgotten"],
+      "rights": [],
+      "summary": "Отменяет свою работу. Владелец отменяет любую."
+    }
+  ],
+  "messages": {
+    "to_client": {
+      "$defs": {
+        "Availability": {
+          "description": "Можно ли это сделать прямо сейчас. Считается тем же путём, что и само действие.",
+          "oneOf": [
+            {"enum":["ready"],"type":"string"},
+            {
+              "additionalProperties": false,
+              "properties": {"refused":{"$ref":"#/$defs/Refusal"}},
+              "required": ["refused"],
+              "type": "object"
+            }
+          ]
+        },
+        "Capability": {
+          "properties": {
+            "can_cancel": {"type":"boolean"},
+            "history": {"$ref":"#/$defs/HistoryEffect"},
+            "id": {
+              "description": "Постоянное имя по смыслу: «clip.speed.set». Подписи кнопок и места в меню в нём нет.",
+              "type": "string"
+            },
+            "input": {"description":"JSON Schema входа и выхода: типы, единицы, пределы, умолчания."},
+            "kind": {"$ref":"#/$defs/CapabilityKind"},
+            "output": true,
+            "refusals": {"description":"Постоянные имена причин отказа.","items":{"type":"string"},"type":"array"},
+            "rights": {"items":{"$ref":"#/$defs/Right"},"type":"array"},
+            "summary": {"description":"Одна фраза для того, кто видит список впервые.","type":"string"}
+          },
+          "required": ["id","kind","summary","input","output","rights","history","can_cancel"],
+          "type": "object"
+        },
+        "CapabilityKind": {
+          "oneOf": [
+            {"const":"command","description":"Меняет документ, едет в пакете правки.","type":"string"},
+            {"const":"query","description":"Только читает.","type":"string"},
+            {
+              "const": "action",
+              "description": "Делает что-то вне документа: открывает, проигрывает, меняет настройку.",
+              "type": "string"
+            },
+            {"const":"job","description":"Заводит долгую работу.","type":"string"}
+          ]
+        },
+        "Change": {"enum":["created","changed","removed"],"type":"string"},
+        "ClientId": {
+          "description": "Номер подключения. Его выдаёт ядро: имя из сообщения клиента личностью не считается.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ClientKind": {
+          "description": "Каким путём клиент пришёл.",
+          "oneOf": [
+            {"const":"window","description":"Окно редактора.","type":"string"},
+            {"const":"script","description":"Сценарий внутри редактора.","type":"string"},
+            {"const":"program","description":"Программа на этом же компьютере.","type":"string"},
+            {"const":"web","description":"Клиент из сети или браузера.","type":"string"}
+          ]
+        },
+        "ClientName": {
+          "description": "Как клиент просит себя называть. Прав имя не даёт.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ColorMeaning": {
+          "description": "Что означают числа картинки.",
+          "properties": {
+            "primaries": {"type":"string"},
+            "stage": {"description":"Стадия: «source», «working», «graded», «composited», «display».","type":"string"},
+            "transfer": {"type":"string"}
+          },
+          "required": ["stage","primaries","transfer"],
+          "type": "object"
+        },
+        "Conflict": {
+          "description": "Два изменения одного и того же.",
+          "properties": {
+            "base": {
+              "description": "Значение в общей версии. `None` — свойства или объекта тогда не было; то же и ниже."
+            },
+            "because_of": {
+              "anyOf": [{"$ref":"#/$defs/Unit"},{"type":"null"}],
+              "description": "Из-за чего правка не проходит, если это не она же: хозяин объекта, его сосед или другая часть."
+            },
+            "changed": {
+              "anyOf": [{"$ref":"#/$defs/Written"},{"type":"null"}],
+              "description": "Кто и когда изменил это последним. `None` — виновата не одна запись, а то, что из неё вышло."
+            },
+            "current": true,
+            "object": {"$ref":"#/$defs/ObjectId"},
+            "part": {
+              "description": "Часть объекта, см. [`Unit::part`]. `None` — спор о самом объекте: один его убрал, другой изменил.",
+              "type": ["string","null"]
+            },
+            "place": {"$ref":"#/$defs/Place"},
+            "proposed": true,
+            "rule": {
+              "description": "Правило документа, которое нарушили бы обе правки вместе. Имена те же, что у причин отказа.",
+              "type": ["string","null"]
+            },
+            "why": {"$ref":"#/$defs/Dispute"}
+          },
+          "required": ["object","place","why"],
+          "type": "object"
+        },
+        "ConnectorId": {
+          "description": "Подключение, которое владелец завёл в настройках: ему выдают права.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "Consequence": {
+          "description": "То, чего команда прямо не просила: убралась опустевшая дорожка, проект принял частоту первого видео.",
+          "properties": {
+            "kind": {"description":"Постоянное имя последствия: «track.removed_when_empty».","type":"string"},
+            "object": {"anyOf":[{"$ref":"#/$defs/ObjectId"},{"type":"null"}]}
+          },
+          "required": ["kind"],
+          "type": "object"
+        },
+        "CopyCost": {
+          "description": "Чего стоит отдать ресурс таким путём.",
+          "properties": {
+            "bytes": {"format":"uint64","minimum":0,"type":"integer"},
+            "on_card": {"description":"Копий внутри видеопамяти.","format":"uint32","minimum":0,"type":"integer"},
+            "to_processor": {
+              "description": "Чтений с карты в память процессора.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": ["on_card","to_processor","bytes"],
+          "type": "object"
+        },
+        "Decision": {
+          "oneOf": [
+            {"enum":["ask","allow"],"type":"string"},
+            {"const":"deny","description":"Не названное не разрешено.","type":"string"}
+          ]
+        },
+        "Delivery": {
+          "description": "Каким путём данные дойдут до клиента.",
+          "oneOf": [
+            {"const":"shared","description":"Та же память видеокарты в этом процессе.","type":"string"},
+            {"const":"exported","description":"Память видеокарты, открытая другому процессу.","type":"string"},
+            {"const":"raw","description":"Сырые числа после чтения с карты.","type":"string"},
+            {"const":"encoded","description":"Сжатая картинка или звук.","type":"string"}
+          ]
+        },
+        "Dispute": {
+          "description": "Почему правку не приняли.",
+          "oneOf": [
+            {
+              "const": "written",
+              "description": "Туда же писал другой, даже если вернул прежнее.",
+              "type": "string"
+            },
+            {
+              "const": "read",
+              "description": "Другой изменил то, что клиент назвал основанием решения.",
+              "type": "string"
+            },
+            {
+              "const": "differs",
+              "description": "На нынешней версии та же правка сделала бы не то, что на прежней.",
+              "type": "string"
+            },
+            {
+              "const": "impossible",
+              "description": "На нынешней версии её не выполнить: причина рядом, в самом отказе.",
+              "type": "string"
+            },
+            {
+              "const": "together",
+              "description": "Сошлись бы обе, но вместе нарушили бы правило или заняли одно место.",
+              "type": "string"
+            }
+          ]
+        },
+        "EditMode": {
+          "oneOf": [
+            {"enum":["apply"],"type":"string"},
+            {
+              "const": "dry_run",
+              "description": "Тот же путь до конца, но без последствий: ответ расскажет, что изменилось бы.",
+              "type": "string"
+            }
+          ]
+        },
+        "Event": {
+          "oneOf": [
+            {
+              "properties": {
+                "event": {"const":"edited","type":"string"},
+                "label": {"type":"string"},
+                "revision": {"$ref":"#/$defs/Revision"},
+                "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","revision","label","touched"],
+              "type": "object"
+            },
+            {
+              "description": "Правку сняли или вернули. Это новая версия, а не возврат номера.",
+              "properties": {
+                "event": {"const":"undone","type":"string"},
+                "revision": {"$ref":"#/$defs/Revision"},
+                "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"},
+                "undone": {
+                  "$ref": "#/$defs/OperationId",
+                  "description": "Операция, которую обратили: у отмены это правка, у повтора — сама отмена."
+                },
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","revision","undone","touched"],
+              "type": "object"
+            },
+            {
+              "properties": {"event":{"const":"variants_changed","type":"string"}},
+              "required": ["event"],
+              "type": "object"
+            },
+            {
+              "description": "Эта версия лежит в файле. Следующие могли и не попасть: о них скажет [`Unsaved`](Self::Unsaved).",
+              "properties": {
+                "event": {"const":"saved","type":"string"},
+                "project": {
+                  "$ref": "#/$defs/ProjectId",
+                  "description": "Личность проекта. Записали его отдельной копией — у копии она своя."
+                },
+                "revision": {"$ref":"#/$defs/Revision"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","revision","project"],
+              "type": "object"
+            },
+            {
+              "description": "В документе появилось то, чего в файле нет.",
+              "properties": {
+                "event": {"const":"unsaved","type":"string"},
+                "revision": {"$ref":"#/$defs/Revision"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","revision"],
+              "type": "object"
+            },
+            {
+              "description": "Жест снят не его хозяином: другой убрал то, что тот правил, или упал расчёт. Приходит хозяину; дальше он правит\nзаново, другим жестом.",
+              "properties": {
+                "event": {"const":"gesture_lost","type":"string"},
+                "gesture": {"format":"uint64","minimum":0,"type":"integer"},
+                "refusal": {"$ref":"#/$defs/Refusal"},
+                "to": {"$ref":"#/$defs/ClientId"}
+              },
+              "required": ["event","to","gesture","refusal"],
+              "type": "object"
+            },
+            {
+              "description": "Ответов служб, которых не хватило операции, дождались: её можно прислать ещё раз. Приходит тому, кто её прислал, и\nможет обогнать сам отказ: ответы пришли, пока его составляли.",
+              "properties": {
+                "event": {"const":"answers_ready","type":"string"},
+                "to": {"$ref":"#/$defs/ClientId"},
+                "waited": {"$ref":"#/$defs/OperationId"}
+              },
+              "required": ["event","to","waited"],
+              "type": "object"
+            },
+            {
+              "properties": {"event":{"const":"job","type":"string"},"job":{"$ref":"#/$defs/Job"}},
+              "required": ["event","job"],
+              "type": "object"
+            },
+            {
+              "description": "Идёт ли показ, откуда и с какой скоростью. Названий и путей в `state` не кладут: событие видят и без права на\nсодержимое.",
+              "properties": {
+                "event": {"const":"playback","type":"string"},
+                "state": true,
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","state"],
+              "type": "object"
+            },
+            {
+              "description": "Судьба кадра. `late_by_us` — на сколько он опоздал, если опоздал.",
+              "properties": {
+                "event": {"const":"frame","type":"string"},
+                "late_by_us": {"format":"uint64","minimum":0,"type":["integer","null"]},
+                "revision": {"$ref":"#/$defs/Revision"},
+                "shown": {"$ref":"#/$defs/Shown"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["event","variant","revision","shown"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "event": {"const":"client_joined","type":"string"},
+                "kind": {"$ref":"#/$defs/ClientKind"},
+                "name": {"$ref":"#/$defs/ClientName"}
+              },
+              "required": ["event","name","kind"],
+              "type": "object"
+            },
+            {
+              "properties": {"event":{"const":"client_left","type":"string"}},
+              "required": ["event"],
+              "type": "object"
+            },
+            {
+              "description": "Права клиента изменились: старые больше не действуют. Видят это он сам и владелец. Скрытое раньше ядро не\nдосылает: если стало можно больше, состояние надо перечитать. Здесь только действующие выдачи: закончился срок\nодной из них — событие приходит снова.",
+              "properties": {
+                "event": {"const":"rights_changed","type":"string"},
+                "grants": {"items":{"$ref":"#/$defs/Grant"},"type":"array"},
+                "of": {"$ref":"#/$defs/ClientId"}
+              },
+              "required": ["event","of","grants"],
+              "type": "object"
+            },
+            {
+              "description": "Владельца просят решить. Ответа ждут не дольше срока, названного в вопросе.",
+              "properties": {"event":{"const":"asked","type":"string"},"question":{"$ref":"#/$defs/Question"}},
+              "required": ["event","question"],
+              "type": "object"
+            },
+            {
+              "description": "Вопрос закрыт. Владелец промолчал или клиент ушёл — это тоже запрет.",
+              "properties": {
+                "decision": {"$ref":"#/$defs/Decision"},
+                "event": {"const":"answered","type":"string"},
+                "expires_in_ms": {
+                  "description": "Сколько действует ответ. `None` — владелец не отвечал, спрашивать можно снова.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": ["integer","null"]
+                },
+                "question": {"$ref":"#/$defs/QuestionId"},
+                "to": {"$ref":"#/$defs/ClientId","description":"Кому отвечали."}
+              },
+              "required": ["event","question","to","decision"],
+              "type": "object"
+            },
+            {
+              "description": "Данное владельцем разрешение закончилось. Поток событий, который на нём держался, закрыт: чего клиент с тех\nпор не видит, ему не дошлют, и копию состояния надо считать устаревшей.",
+              "properties": {
+                "event": {"const":"answer_ended","type":"string"},
+                "question": {"$ref":"#/$defs/QuestionId"},
+                "to": {"$ref":"#/$defs/ClientId"}
+              },
+              "required": ["event","question","to"],
+              "type": "object"
+            },
+            {
+              "properties": {"event":{"const":"refused","type":"string"},"refusal":{"$ref":"#/$defs/Refusal"}},
+              "required": ["event","refusal"],
+              "type": "object"
+            },
+            {
+              "description": "Клиент сделал что-то вне документа: сохранил, вывел, открыл. Видят это он сам и владелец. Что именно вышло, сказано\nв ответе на просьбу: там бывают пути и названия.",
+              "properties": {
+                "action": {"type":"string"},
+                "event": {"const":"acted","type":"string"},
+                "job": {
+                  "description": "Работа, которую действие завело.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": ["integer","null"]
+                }
+              },
+              "required": ["event","action"],
+              "type": "object"
+            },
+            {
+              "properties": {"event":{"const":"diagnostic","type":"string"},"reading":true},
+              "required": ["event","reading"],
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "client": {
+              "anyOf": [{"$ref":"#/$defs/ClientId"},{"type":"null"}],
+              "description": "Чьё действие к этому привело. `None` — само ядро."
+            },
+            "number": {"$ref":"#/$defs/EventNumber"},
+            "operation": {"anyOf":[{"$ref":"#/$defs/OperationId"},{"type":"null"}]}
+          },
+          "required": ["number"],
+          "type": "object"
+        },
+        "EventNumber": {
+          "description": "Место события в общем потоке ядра. Номер один на всех, поэтому клиент видит и пропуски. Дырка без [`Gap`]\nзначит одно из двух: событие было не для него или было мимолётным и устарело раньше, чем он его прочёл.\nСколько выброшено мимолётных, говорит [`Told`]. Важное и последнее состояние показа или работы без\n[`Gap`] не пропадают.\n\n[`Gap`]: crate::Gap\n[`Told`]: crate::Told",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "FileState": {
+          "description": "Лежит ли документ в файле.",
+          "oneOf": [
+            {"enum":["unsaved","saving","saved"],"type":"string"},
+            {"const":"never_saved","description":"Файла ещё нет.","type":"string"},
+            {"const":"failed","description":"Последняя запись не удалась, и файл отстал.","type":"string"}
+          ]
+        },
+        "FormatId": {"description":"Формат кадра.","maxLength":128,"minLength":1,"type":"string"},
+        "Gap": {
+          "description": "Событий, которых клиент ждал, уже не будет. Названное в `topics` надо перечитать; дальше события идут после\n`resume_after`.",
+          "properties": {
+            "lost": {
+              "description": "`None` — сколько их было, уже не узнать.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer","null"]
+            },
+            "project": {
+              "anyOf": [{"$ref":"#/$defs/ProjectId"},{"type":"null"}],
+              "description": "Открыт другой проект: всё, что клиент знал о прежнем, к нему не относится. `None` — проект тот же."
+            },
+            "resume_after": {"$ref":"#/$defs/EventNumber"},
+            "topics": {"items":{"$ref":"#/$defs/Topic"},"type":"array"}
+          },
+          "required": ["topics","resume_after"],
+          "type": "object"
+        },
+        "Grant": {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {"$ref":"#/$defs/Decision"},
+            "right": {"$ref":"#/$defs/Right"},
+            "scope": {"$ref":"#/$defs/Scope","default":{"folders":[],"most_bytes":null,"until":null,"variants":[]}}
+          },
+          "required": ["right","decision","scope"],
+          "type": "object"
+        },
+        "HistoryEffect": {"enum":["none","one_step"],"type":"string"},
+        "Job": {
+          "oneOf": [
+            {
+              "description": "Стоит в очереди. `ahead` — сколько работ раньше неё, если это известно.",
+              "properties": {
+                "ahead": {"format":"uint32","minimum":0,"type":["integer","null"]},
+                "state": {"const":"queued","type":"string"}
+              },
+              "required": ["state"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "progress": {
+                  "description": "Доля от нуля до единицы. `None` — работа не знает, сколько осталось.",
+                  "format": "float",
+                  "type": ["number","null"]
+                },
+                "state": {"const":"running","type":"string"}
+              },
+              "required": ["state"],
+              "type": "object"
+            },
+            {
+              "description": "Уступает место показу.",
+              "properties": {"state":{"const":"paused","type":"string"}},
+              "required": ["state"],
+              "type": "object"
+            },
+            {
+              "description": "Велено остановиться, но исполнитель этого ещё не подтвердил: память и видеокарта пока заняты.",
+              "properties": {"state":{"const":"stopping","type":"string"}},
+              "required": ["state"],
+              "type": "object"
+            },
+            {
+              "properties": {"result":true,"state":{"const":"done","type":"string"}},
+              "required": ["state"],
+              "type": "object"
+            },
+            {
+              "description": "Работа закончилась, но её вход с тех пор изменился: результат не применён.",
+              "properties": {"state":{"const":"outdated","type":"string"}},
+              "required": ["state"],
+              "type": "object"
+            },
+            {
+              "properties": {"refusal":{"$ref":"#/$defs/Refusal"},"state":{"const":"failed","type":"string"}},
+              "required": ["state","refusal"],
+              "type": "object"
+            },
+            {
+              "properties": {"state":{"const":"cancelled","type":"string"}},
+              "required": ["state"],
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "after": {
+              "description": "Без чего эта работа не начнётся.",
+              "items": {"format":"uint64","minimum":0,"type":"integer"},
+              "type": "array"
+            },
+            "can_cancel": {"type":"boolean"},
+            "cost": {"$ref":"#/$defs/JobCost","default":{"memory_bytes":0,"run_ms":0}},
+            "id": {"format":"uint64","minimum":0,"type":"integer"},
+            "input": {
+              "anyOf": [{"$ref":"#/$defs/JobInput"},{"type":"null"}],
+              "description": "Версия, для которой работают. `None` — работа не зависит от документа."
+            },
+            "kind": {
+              "description": "Семантическое имя: «media.probe», «physics.solve», «export.video».",
+              "type": "string"
+            },
+            "limits": {"$ref":"#/$defs/JobLimits","default":{}},
+            "operation": {"anyOf":[{"$ref":"#/$defs/OperationId"},{"type":"null"}]},
+            "outlives_client": {"description":"Доделывается ли она, когда заказчик отключился.","type":"boolean"},
+            "owner": {"anyOf":[{"$ref":"#/$defs/ClientId"},{"type":"null"}],"description":"`None` — завело само ядро."},
+            "priority": {"$ref":"#/$defs/Priority"},
+            "versions": {"additionalProperties":{"format":"uint64","minimum":0,"type":"integer"},"type":"object"}
+          },
+          "required": ["id","kind","priority","can_cancel","outlives_client","limits","cost"],
+          "type": "object"
+        },
+        "JobCost": {
+          "description": "Сколько работа уже заняла.",
+          "properties": {
+            "memory_bytes": {
+              "description": "Наибольшее из названного исполнителем.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "run_ms": {"format":"uint64","minimum":0,"type":"integer"}
+          },
+          "required": ["run_ms","memory_bytes"],
+          "type": "object"
+        },
+        "JobInput": {
+          "properties": {"revision":{"$ref":"#/$defs/Revision"},"variant":{"format":"uint64","minimum":0,"type":"integer"}},
+          "required": ["variant","revision"],
+          "type": "object"
+        },
+        "JobLimits": {
+          "description": "Сколько работе можно занять. `None` — предела нет.",
+          "properties": {
+            "memory_bytes": {"format":"uint64","minimum":0,"type":["integer","null"]},
+            "run_ms": {
+              "description": "Время счёта. Ожидание в очереди и пауза в него не входят.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer","null"]
+            }
+          },
+          "type": "object"
+        },
+        "Lease": {
+          "description": "Ресурс в аренде. Кончился срок, отозвано право или отключился клиент — ядро забирает его само.",
+          "oneOf": [
+            {
+              "properties": {
+                "color": {"$ref":"#/$defs/ColorMeaning"},
+                "height": {"format":"uint32","minimum":0,"type":"integer"},
+                "pixel": {"type":"string"},
+                "shape": {"const":"picture","type":"string"},
+                "width": {"format":"uint32","minimum":0,"type":"integer"}
+              },
+              "required": ["shape","width","height","pixel","color"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "channels": {"format":"uint16","maximum":65535,"minimum":0,"type":"integer"},
+                "first_frame": {"format":"int64","type":"integer"},
+                "frames": {"format":"uint32","minimum":0,"type":"integer"},
+                "rate": {"format":"uint32","minimum":0,"type":"integer"},
+                "shape": {"const":"sound","type":"string"}
+              },
+              "required": ["shape","first_frame","frames","rate","channels"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "bytes": {"format":"uint64","minimum":0,"type":"integer"},
+                "meaning": {"type":"string"},
+                "shape": {"const":"buffer","type":"string"},
+                "stride": {"format":"uint32","minimum":0,"type":"integer"}
+              },
+              "required": ["shape","bytes","stride","meaning"],
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "cost": {"$ref":"#/$defs/CopyCost"},
+            "delivery": {"$ref":"#/$defs/Delivery"},
+            "expires_in_ms": {"format":"uint64","minimum":0,"type":"integer"},
+            "id": {"format":"uint64","minimum":0,"type":"integer"},
+            "is_draft": {
+              "description": "Черновик ли это: снято качество, физика не досчитана, показана проба.",
+              "type": "boolean"
+            },
+            "revision": {"$ref":"#/$defs/Revision"},
+            "variant": {"format":"uint64","minimum":0,"type":"integer"}
+          },
+          "required": ["id","variant","revision","delivery","cost","is_draft","expires_in_ms"],
+          "type": "object"
+        },
+        "Limits": {
+          "properties": {
+            "commands_in_edit": {"format":"uint32","minimum":0,"type":"integer"},
+            "events_waiting": {"format":"uint32","minimum":0,"type":"integer"},
+            "largest_message_bytes": {"format":"uint64","minimum":0,"type":"integer"},
+            "operations_kept_s": {
+              "description": "Сколько секунд ядро помнит ответ на ключ повтора.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "requests_at_once": {"format":"uint32","minimum":0,"type":"integer"}
+          },
+          "required": ["largest_message_bytes","commands_in_edit","requests_at_once","events_waiting","operations_kept_s"],
+          "type": "object"
+        },
+        "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
+        "Named": {
+          "properties": {"as":{"type":["string","null"]},"object":{"$ref":"#/$defs/ObjectId"}},
+          "required": ["object"],
+          "type": "object"
+        },
+        "ObjectId": {
+          "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+          "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+          "type": "string"
+        },
+        "OpenGesture": {
+          "properties": {
+            "gesture": {"format":"uint64","minimum":0,"type":"integer"},
+            "number": {"format":"uint64","minimum":0,"type":"integer"}
+          },
+          "required": ["gesture","number"],
+          "type": "object"
+        },
+        "OperationId": {
+          "description": "Ключ повтора. Его придумывает клиент: тот же ключ с тем же содержимым второй раз ничего не меняет.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "PageOf": {
+          "description": "Ответ на чтение списка.",
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/EventNumber",
+              "description": "Событие, после которого подписка не упустит ничего, что случилось после этой версии. У прежней версии и у лежащей в\nфайле оно тоже прежнее."
+            },
+            "items": true,
+            "next": {"description":"`None` — это всё.","type":["string","null"]},
+            "place": {"$ref":"#/$defs/Place"},
+            "preview": {
+              "anyOf": [{"$ref":"#/$defs/OpenGesture"},{"type":"null"}],
+              "description": "Чья проба учтена: жест спросившего и её номер. `None` — в ответе только подтверждённое."
+            },
+            "revision": {"$ref":"#/$defs/Revision"}
+          },
+          "required": ["place","revision","event","items"],
+          "type": "object"
+        },
+        "Participant": {
+          "description": "Подключение глазами владельца.",
+          "properties": {
+            "connector": {"anyOf":[{"$ref":"#/$defs/ConnectorId"},{"type":"null"}],"description":"`None` — сам владелец."},
+            "grants": {"items":{"$ref":"#/$defs/Grant"},"type":"array"},
+            "id": {"$ref":"#/$defs/ClientId"},
+            "is_here": {"description":"`false` — связь оборвалась, и ядро ещё ждёт его обратно.","type":"boolean"},
+            "kind": {"$ref":"#/$defs/ClientKind"},
+            "name": {"$ref":"#/$defs/ClientName"},
+            "refusals": {"items":{"$ref":"#/$defs/RefusalNote"},"type":"array"}
+          },
+          "required": ["id","name","kind","is_here","grants"],
+          "type": "object"
+        },
+        "Place": {
+          "additionalProperties": false,
+          "description": "Адрес правки или чтения. Открытое в чьём-то окне сюда не подставляется: адрес всегда явный.",
+          "properties": {
+            "format": {
+              "anyOf": [{"$ref":"#/$defs/FormatId"},{"type":"null"}],
+              "description": "`None` — основной формат кадра."
+            },
+            "look": {"anyOf":[{"$ref":"#/$defs/LookId"},{"type":"null"}],"description":"`None` — основной вид."},
+            "sequence": {"$ref":"#/$defs/Sequence","default":"root"},
+            "variant": {"format":"uint64","minimum":0,"type":"integer"}
+          },
+          "required": ["variant","sequence"],
+          "type": "object"
+        },
+        "PlaybackOf": {
+          "properties": {"state":true,"variant":{"format":"uint64","minimum":0,"type":"integer"}},
+          "required": ["variant","state"],
+          "type": "object"
+        },
+        "Preview": {
+          "description": "Проба жеста: что стало бы другим. Созданное названо именами вроде «clip:new-1»: номера оно получит, когда жест\nподтвердят.",
+          "properties": {
+            "consequences": {"items":{"$ref":"#/$defs/Consequence"},"type":"array"},
+            "created": {"items":{"$ref":"#/$defs/Named"},"type":"array"},
+            "gesture": {"format":"uint64","minimum":0,"type":"integer"},
+            "number": {
+              "description": "Номер показанной пробы: его и подтверждают. Ноль — показывать ещё нечего.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {"$ref":"#/$defs/Revision","description":"Версия, поверх которой она лежит."},
+            "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"}
+          },
+          "required": ["gesture","number","revision"],
+          "type": "object"
+        },
+        "Priority": {
+          "oneOf": [
+            {"enum":["background"],"type":"string"},
+            {"const":"idle","description":"Впрок, когда больше нечего делать.","type":"string"},
+            {"const":"interactive","description":"Человек ждёт ответа.","type":"string"}
+          ]
+        },
+        "ProjectId": {
+          "description": "Личность проекта. У независимой копии файла она своя.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "Question": {
+          "description": "Чего клиент просит у владельца. Владелец решает ровно об этом: ответ не открывает ни соседней папки, ни\nдругого варианта.",
+          "properties": {
+            "bytes": {
+              "default": 0,
+              "description": "Сколько байт уйдёт клиенту. Ноль — дело не в них.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "client": {"$ref":"#/$defs/ClientId"},
+            "expires_in_ms": {"format":"uint64","minimum":0,"type":"integer"},
+            "id": {"$ref":"#/$defs/QuestionId"},
+            "path": {"description":"Файл или папка после раскрытия ссылок.","type":["string","null"]},
+            "right": {"$ref":"#/$defs/Right"},
+            "variant": {"format":"uint64","minimum":0,"type":["integer","null"]}
+          },
+          "required": ["id","client","right","bytes","expires_in_ms"],
+          "type": "object"
+        },
+        "QuestionId": {"description":"Вопрос владельцу.","format":"uint64","minimum":0,"type":"integer"},
+        "Receipt": {
+          "description": "Правка подтверждена. На экране её при этом может ещё не быть.",
+          "properties": {
+            "consequences": {"items":{"$ref":"#/$defs/Consequence"},"type":"array"},
+            "created": {
+              "description": "Созданное, по именам из `as` и без имён, по порядку команд.",
+              "items": {"$ref":"#/$defs/Named"},
+              "type": "array"
+            },
+            "gesture": {
+              "description": "Жест, который эта правка закончила.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer","null"]
+            },
+            "mode": {"$ref":"#/$defs/EditMode"},
+            "operation": {"$ref":"#/$defs/OperationId"},
+            "repeated": {
+              "default": false,
+              "description": "Правка пришла из повтора: применена она была раньше.",
+              "type": "boolean"
+            },
+            "revision": {
+              "$ref": "#/$defs/Revision",
+              "description": "Версия после правки. У пробного прогона — версия, от которой он считался."
+            },
+            "touched": {"items":{"$ref":"#/$defs/Touched"},"type":"array"}
+          },
+          "required": ["operation","revision","mode","repeated"],
+          "type": "object"
+        },
+        "Refusal": {
+          "description": "Отказ возвращают из каждой функции ядра, поэтому он держится меньше 128 байт: имена лежат в `Box<str>`.",
+          "properties": {
+            "code": {"$ref":"#/$defs/RefusalCode"},
+            "command": {
+              "description": "Которая команда пакета отказала, с нуля.",
+              "format": "uint",
+              "minimum": 0,
+              "type": ["integer","null"]
+            },
+            "conflicts": {"items":{"$ref":"#/$defs/Conflict"},"type":"array"},
+            "details": {
+              "additionalProperties": true,
+              "description": "Числа и имена к причине: предел, занятый отрезок, допустимые значения.",
+              "type": "object"
+            },
+            "field": {"description":"Поле входа, в котором дело: «keys[2].at».","type":["string","null"]},
+            "missing_right": {"anyOf":[{"$ref":"#/$defs/Right"},{"type":"null"}],"description":"Какого права не хватило."},
+            "object": {"anyOf":[{"$ref":"#/$defs/ObjectId"},{"type":"null"}]},
+            "reason": {
+              "description": "Постоянное имя причины внутри кода: «track.locked», «clip.too_short».",
+              "type": ["string","null"]
+            }
+          },
+          "required": ["code"],
+          "type": "object"
+        },
+        "RefusalCode": {
+          "oneOf": [
+            {
+              "const": "malformed",
+              "description": "Сообщение не разобралось или значение не того вида.",
+              "type": "string"
+            },
+            {"const":"incompatible","description":"Стороны говорят на разных версиях языка.","type":"string"},
+            {"const":"unknown_operation","description":"Такой операции нет.","type":"string"},
+            {"const":"not_found","description":"Объекта, файла или работы нет.","type":"string"},
+            {"const":"out_of_range","description":"Значение вне допустимого.","type":"string"},
+            {
+              "const": "not_allowed_here",
+              "description": "Правило документа не даёт этого сделать: дорожка заперта, место занято, склейки нет.",
+              "type": "string"
+            },
+            {
+              "const": "conflict",
+              "description": "Прочитанное или записываемое изменил кто-то другой.",
+              "type": "string"
+            },
+            {"const":"not_ready","description":"Нужный ответ службы ещё не посчитан.","type":"string"},
+            {"const":"forbidden","description":"Права на это нет.","type":"string"},
+            {
+              "const": "needs_confirmation",
+              "description": "Право есть, но владелец просил спрашивать, и ответа ещё нет.",
+              "type": "string"
+            },
+            {
+              "const": "operation_mismatch",
+              "description": "Тот же ключ повтора пришёл с другим содержимым.",
+              "type": "string"
+            },
+            {
+              "const": "outcome_unknown",
+              "description": "Ключ повтора слишком старый: применена ли операция, неизвестно. Состояние надо перечитать.",
+              "type": "string"
+            },
+            {"const":"busy","description":"Очередь или предел клиента исчерпаны.","type":"string"},
+            {
+              "const": "unavailable",
+              "description": "Устройства, кодера или модели на этой машине нет.",
+              "type": "string"
+            },
+            {"const":"cancelled","description":"Работу отменили.","type":"string"},
+            {"const":"failed","description":"Диск, сеть или видеокарта подвели.","type":"string"}
+          ]
+        },
+        "RefusalNote": {
+          "description": "В чём клиенту отказали. Одинаковые отказы не повторяются, а считаются.",
+          "properties": {
+            "last": {
+              "$ref": "#/$defs/EventNumber",
+              "description": "Последнее событие к тому моменту, когда так отказали в последний раз."
+            },
+            "refusal": {"$ref":"#/$defs/Refusal"},
+            "times": {"format":"uint64","minimum":0,"type":"integer"}
+          },
+          "required": ["refusal","times","last"],
+          "type": "object"
+        },
+        "RequestId": {
+          "description": "Номер вопроса внутри одного подключения: по нему клиент узнаёт ответ.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "Revision": {
+          "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "Right": {
+          "oneOf": [
+            {
+              "enum": [
+                "read_frames",
+                "read_sound",
+                "read_settings",
+                "merge",
+                "save_project",
+                "export",
+                "control_playback",
+                "change_settings",
+                "read_files",
+                "write_files",
+                "microphone"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "read_project",
+              "description": "Структура проекта, свойства, состояние работ.",
+              "type": "string"
+            },
+            {
+              "const": "read_content",
+              "description": "Тексты титров и речи, ячейки таблиц, названия и пути файлов.",
+              "type": "string"
+            },
+            {"const":"read_sources","description":"Исходные файлы целиком.","type":"string"},
+            {"const":"read_telemetry","description":"Счётчики и причины задержек.","type":"string"},
+            {
+              "const": "read_deep",
+              "description": "Промежуточные картинки и буферы, полный журнал.",
+              "type": "string"
+            },
+            {"const":"edit_own_variant","description":"Завести свой вариант и править его.","type":"string"},
+            {
+              "const": "edit_directly",
+              "description": "Править чужой вариант, в том числе главный.",
+              "type": "string"
+            },
+            {
+              "const": "engineering",
+              "description": "Профилирование, бюджеты, переключение алгоритмов, пробные рендеры, очистка кеша.",
+              "type": "string"
+            },
+            {"const":"compile_shaders","description":"Собрать и испытать чужой шейдер.","type":"string"},
+            {
+              "const": "network",
+              "description": "Скачивание моделей и любое другое обращение наружу.",
+              "type": "string"
+            },
+            {"const":"run_programs","description":"Запуск внешних программ и расширений.","type":"string"}
+          ]
+        },
+        "Scope": {
+          "additionalProperties": false,
+          "description": "Где право действует. Пустой список — нигде не ограничено этим признаком.",
+          "properties": {
+            "folders": {
+              "default": [],
+              "description": "Папки, внутри которых можно читать или писать. Пути сверяются после раскрытия ссылок.",
+              "items": {"type":"string"},
+              "type": "array"
+            },
+            "most_bytes": {
+              "default": null,
+              "description": "Сколько байт можно отдать всего. Счёт общий на коннектор: ни новое подключение, ни правка выдачи его не\nобнуляют. Отданное, пока предела не было, в него не входит.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer","null"]
+            },
+            "until": {
+              "default": null,
+              "description": "Секунды от начала 1970 года, после которых права нет.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": ["integer","null"]
+            },
+            "variants": {"default":[],"items":{"format":"uint64","minimum":0,"type":"integer"},"type":"array"}
+          },
+          "required": ["variants","folders","most_bytes","until"],
+          "type": "object"
+        },
+        "Sequence": {
+          "description": "В каком монтаже действует правка.",
+          "oneOf": [
+            {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+            {
+              "additionalProperties": false,
+              "description": "Внутренность составного клипа или графики.",
+              "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+              "required": ["compound"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+              "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+              "required": ["new"],
+              "type": "object"
+            }
+          ]
+        },
+        "SessionId": {
+          "description": "Один запуск ядра. Номера клиентов, событий и работ действуют только внутри него.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "Shown": {
+          "description": "Дошёл ли кадр до глаз. Отправка карте показом не считается.",
+          "oneOf": [
+            {"enum":["submitted","dropped"],"type":"string"},
+            {"const":"queued","description":"Очередь показа приняла кадр.","type":"string"},
+            {"const":"on_screen","description":"Система подтвердила показ.","type":"string"},
+            {"const":"unknown","description":"Система о показе не сообщает.","type":"string"}
+          ]
+        },
+        "Situation": {
+          "description": "Всё, что ядро знает для этого клиента, кроме самого документа. С него начинают и к нему возвращаются после\n[`Gap`]: конец работы, отказ и показ в нём есть всегда.",
+          "properties": {
+            "can_redo": {"type":"boolean"},
+            "can_undo": {"description":"Есть ли этому клиенту что отменить и что повторить.","type":"boolean"},
+            "event": {"$ref":"#/$defs/EventNumber","description":"Событие, после которого подписка ничего не упустит."},
+            "file": {"$ref":"#/$defs/FileState"},
+            "gesture": {
+              "anyOf": [{"$ref":"#/$defs/OpenGesture"},{"type":"null"}],
+              "description": "Открытый жест этого клиента и номер последней показанной пробы."
+            },
+            "grants": {"items":{"$ref":"#/$defs/Grant"},"type":"array"},
+            "jobs": {"items":{"$ref":"#/$defs/Job"},"type":"array"},
+            "leases": {"items":{"$ref":"#/$defs/Lease"},"type":"array"},
+            "participants": {
+              "description": "Кто ещё работает с проектом. Видит только владелец.",
+              "items": {"$ref":"#/$defs/Participant"},
+              "type": "array"
+            },
+            "playback": {
+              "description": "Показ каждого варианта, который клиент видит.",
+              "items": {"$ref":"#/$defs/PlaybackOf"},
+              "type": "array"
+            },
+            "project": {"$ref":"#/$defs/ProjectId"},
+            "questions": {
+              "description": "Вопросы без ответа: владельцу — все, остальным — свои.",
+              "items": {"$ref":"#/$defs/Question"},
+              "type": "array"
+            },
+            "refusals": {
+              "description": "В чём этому клиенту отказали.",
+              "items": {"$ref":"#/$defs/RefusalNote"},
+              "type": "array"
+            },
+            "revision": {"$ref":"#/$defs/Revision"},
+            "variant": {"format":"uint64","minimum":0,"type":"integer"}
+          },
+          "required": [
+            "project",
+            "variant",
+            "revision",
+            "event",
+            "file",
+            "can_undo",
+            "can_redo",
+            "grants",
+            "jobs",
+            "leases",
+            "playback",
+            "questions",
+            "refusals",
+            "participants"
+          ],
+          "type": "object"
+        },
+        "Told": {
+          "description": "До этого места клиенту рассказано всё, что ему положено. Приходит вслед за событиями; с этим номером\nподписываются заново после обрыва.",
+          "properties": {
+            "thinned": {
+              "default": 0,
+              "description": "Сколько мимолётных новостей выброшено с прошлого раза: клиент не успевал их читать.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "up_to": {"$ref":"#/$defs/EventNumber"}
+          },
+          "required": ["up_to","thinned"],
+          "type": "object"
+        },
+        "Topic": {
+          "oneOf": [
+            {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
+            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"}
+          ]
+        },
+        "Touched": {
+          "description": "Объект, который стал другим. Список считается сравнением документов, а не со слов команды.",
+          "properties": {
+            "change": {"$ref":"#/$defs/Change"},
+            "object": {"$ref":"#/$defs/ObjectId"},
+            "place": {
+              "$ref": "#/$defs/Place",
+              "description": "Монтаж, вид и формат, к которым относится перемена: один клип в двух видах графики — это разные настройки.\nУ того, что ни в одном монтаже не стоит (файлы, таблицы, сам проект), — главный монтаж."
+            },
+            "properties": {
+              "description": "Изменённые свойства. Пусто у созданного и удалённого. Имя — путь внутри чтения этого объекта: «fades»,\n«look.opacity» (постоянное значение ручки), «animation.opacity» (её ключи или то, кто её ведёт).",
+              "items": {"type":"string"},
+              "type": "array"
+            }
+          },
+          "required": ["object","place","change"],
+          "type": "object"
+        },
+        "Unit": {
+          "additionalProperties": false,
+          "description": "Часть документа, о которой спорят и на которую смотрят. Меньше неё независимых частей не бывает: два края клипа — это\nодна часть, а два его ключа — две.",
+          "properties": {
+            "object": {"$ref":"#/$defs/ObjectId"},
+            "part": {
+              "description": "Имя части. Чаще всего это путь внутри чтения объекта, как в `Touched::properties`: «fades», «look.opacity». Ключ\nручки назван вместе с моментом: «animation.opacity@1.5s». `None` — объект целиком.",
+              "type": ["string","null"]
+            },
+            "place": {
+              "$ref": "#/$defs/Place",
+              "description": "Один и тот же клип в двух видах графики и в двух форматах кадра — разные настройки."
+            }
+          },
+          "required": ["object","place"],
+          "type": "object"
+        },
+        "Version": {
+          "description": "Версия языка сообщений. Старшее число меняется, когда прежний клиент перестал бы понимать ответы.",
+          "properties": {
+            "major": {"format":"uint16","maximum":65535,"minimum":0,"type":"integer"},
+            "minor": {"format":"uint16","maximum":65535,"minimum":0,"type":"integer"}
+          },
+          "required": ["major","minor"],
+          "type": "object"
+        },
+        "Welcome": {
+          "properties": {
+            "capabilities": {
+              "description": "Отпечаток списка возможностей: не изменился — перечитывать список незачем.",
+              "type": "string"
+            },
+            "client": {
+              "$ref": "#/$defs/ClientId",
+              "description": "Ключи повтора действуют только под этим номером. Номер новый — что стало с операциями, на которые не\nпришёл ответ, неизвестно, и состояние надо перечитать."
+            },
+            "deliveries": {
+              "description": "Пути, которые есть и у клиента, и у этого подключения.",
+              "items": {"$ref":"#/$defs/Delivery"},
+              "type": "array"
+            },
+            "grants": {"items":{"$ref":"#/$defs/Grant"},"type":"array"},
+            "limits": {"$ref":"#/$defs/Limits"},
+            "project": {"$ref":"#/$defs/ProjectId"},
+            "session": {"$ref":"#/$defs/SessionId"},
+            "version": {"$ref":"#/$defs/Version"}
+          },
+          "required": ["version","session","client","project","grants","limits","capabilities"],
+          "type": "object"
+        },
+        "Written": {
+          "description": "Чья запись мешает.",
+          "properties": {
+            "at": {"$ref":"#/$defs/Revision"},
+            "by": {
+              "anyOf": [{"$ref":"#/$defs/ClientId"},{"type":"null"}],
+              "description": "`None` — того клиента ядро уже не помнит."
+            },
+            "operation": {"anyOf":[{"$ref":"#/$defs/OperationId"},{"type":"null"}]}
+          },
+          "required": ["at"],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Welcome",
+          "properties": {"type":{"const":"welcome","type":"string"}},
+          "required": ["type"],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "list": {"items":{"$ref":"#/$defs/Capability"},"type":"array"},
+            "reasons": {
+              "additionalProperties": {"type":"string"},
+              "description": "Все причины отказа и что они значат: и те, что названы у самих возможностей, и общие для любой просьбы.",
+              "type": "object"
+            },
+            "type": {"const":"capabilities","type":"string"}
+          },
+          "required": ["type","id","list","reasons"],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "list": {"additionalProperties":{"$ref":"#/$defs/Availability"},"type":"object"},
+            "revision": {"$ref":"#/$defs/Revision","description":"Версия, на которой операции пробовали."},
+            "type": {"const":"availability","type":"string"}
+          },
+          "required": ["type","id","revision","list"],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "situation": {"$ref":"#/$defs/Situation"},
+            "type": {"const":"situation","type":"string"}
+          },
+          "required": ["type","id","situation"],
+          "type": "object"
+        },
+        {
+          "description": "Подписка действует. События, которые клиент ещё не видел, идут после `event`.",
+          "properties": {
+            "closed": {
+              "description": "Темы, на которые у клиента нет права. Из них придёт только его собственное.",
+              "items": {"$ref":"#/$defs/Topic"},
+              "type": "array"
+            },
+            "event": {"$ref":"#/$defs/EventNumber"},
+            "id": {"$ref":"#/$defs/RequestId"},
+            "type": {"const":"subscribed","type":"string"}
+          },
+          "required": ["type","id","event"],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "page": {"$ref":"#/$defs/PageOf"},
+            "type": {"const":"page","type":"string"}
+          },
+          "required": ["type","id","page"],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "receipt": {"$ref":"#/$defs/Receipt"},
+            "type": {"const":"receipt","type":"string"}
+          },
+          "required": ["type","id","receipt"],
+          "type": "object"
+        },
+        {
+          "description": "Жест идёт, и вот что под ним видно.",
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "preview": {"$ref":"#/$defs/Preview"},
+            "type": {"const":"preview","type":"string"}
+          },
+          "required": ["type","id","preview"],
+          "type": "object"
+        },
+        {
+          "description": "Действие выполнено. Если оно завело долгую работу, её номер лежит в ответе.",
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "output": {"default":null},
+            "type": {"const":"done","type":"string"}
+          },
+          "required": ["type","id","output"],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {"$ref":"#/$defs/RequestId"},
+            "lease": {"$ref":"#/$defs/Lease"},
+            "type": {"const":"lease","type":"string"}
+          },
+          "required": ["type","id","lease"],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "anyOf": [{"$ref":"#/$defs/RequestId"},{"type":"null"}],
+              "description": "`None` — отказ не на вопрос: приветствие не принято или сообщение не разобралось."
+            },
+            "refusal": {"$ref":"#/$defs/Refusal"},
+            "type": {"const":"refused","type":"string"}
+          },
+          "required": ["type","refusal"],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Event",
+          "properties": {"type":{"const":"event","type":"string"}},
+          "required": ["type"],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Gap",
+          "properties": {"type":{"const":"gap","type":"string"}},
+          "required": ["type"],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Told",
+          "properties": {"type":{"const":"told","type":"string"}},
+          "required": ["type"],
+          "type": "object"
+        }
+      ],
+      "title": "ServerMessage"
+    },
+    "to_kernel": {
+      "$defs": {
+        "ClientId": {
+          "description": "Номер подключения. Его выдаёт ядро: имя из сообщения клиента личностью не считается.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ClientName": {
+          "description": "Как клиент просит себя называть. Прав имя не даёт.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "Command": {
+          "additionalProperties": false,
+          "description": "Одна команда пакета.",
+          "properties": {
+            "as": {
+              "description": "Имя созданного для следующих команд пакета: им зовут всё, что создала команда.",
+              "type": ["string","null"]
+            },
+            "input": {
+              "default": null,
+              "description": "Вход по схеме операции. Вместо номера объекта можно написать `{\"$created\": \"имя\"}`: это то, что\nсоздала более ранняя команда этого же пакета."
+            },
+            "op": {"description":"Имя операции из списка возможностей.","type":"string"}
+          },
+          "required": ["op"],
+          "type": "object"
+        },
+        "Delivery": {
+          "description": "Каким путём данные дойдут до клиента.",
+          "oneOf": [
+            {"const":"shared","description":"Та же память видеокарты в этом процессе.","type":"string"},
+            {"const":"exported","description":"Память видеокарты, открытая другому процессу.","type":"string"},
+            {"const":"raw","description":"Сырые числа после чтения с карты.","type":"string"},
+            {"const":"encoded","description":"Сжатая картинка или звук.","type":"string"}
+          ]
+        },
+        "DocumentState": {
+          "description": "Какое состояние документа читают.",
+          "oneOf": [
+            {"enum":["confirmed"],"type":"string"},
+            {"const":"saved","description":"То, что лежит в файле.","type":"string"},
+            {
+              "const": "with_my_preview",
+              "description": "Подтверждённое вместе с незаконченным жестом спросившего. Чужих проб здесь не бывает.",
+              "type": "string"
+            }
+          ]
+        },
+        "EditMode": {
+          "oneOf": [
+            {"enum":["apply"],"type":"string"},
+            {
+              "const": "dry_run",
+              "description": "Тот же путь до конца, но без последствий: ответ расскажет, что изменилось бы.",
+              "type": "string"
+            }
+          ]
+        },
+        "EventNumber": {
+          "description": "Место события в общем потоке ядра. Номер один на всех, поэтому клиент видит и пропуски. Дырка без [`Gap`]\nзначит одно из двух: событие было не для него или было мимолётным и устарело раньше, чем он его прочёл.\nСколько выброшено мимолётных, говорит [`Told`]. Важное и последнее состояние показа или работы без\n[`Gap`] не пропадают.\n\n[`Gap`]: crate::Gap\n[`Told`]: crate::Told",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "FormatId": {"description":"Формат кадра.","maxLength":128,"minLength":1,"type":"string"},
+        "GestureStep": {
+          "description": "Живая правка: ползунок под рукой, клип в движении. В истории она станет одной записью.",
+          "oneOf": [
+            {
+              "properties": {
+                "expected": {
+                  "$ref": "#/$defs/Revision",
+                  "description": "Версия, которую клиент видел. Правки после неё не помеха, а вот в другой проект жест не попадёт."
+                },
+                "gesture": {"format":"uint64","minimum":0,"type":"integer"},
+                "place": {"$ref":"#/$defs/Place"},
+                "step": {"const":"begin","type":"string"}
+              },
+              "required": ["step","gesture","expected","place"],
+              "type": "object"
+            },
+            {
+              "description": "Новая проба целиком заменяет прошлую. `number` растёт: опоздавшая проба не затрёт свежую.",
+              "properties": {
+                "commands": {"items":{"$ref":"#/$defs/Command"},"type":"array"},
+                "gesture": {"format":"uint64","minimum":0,"type":"integer"},
+                "number": {"format":"uint64","minimum":0,"type":"integer"},
+                "step": {"const":"show","type":"string"}
+              },
+              "required": ["step","gesture","number","commands"],
+              "type": "object"
+            },
+            {
+              "description": "Подтверждает пробу с этим номером, а не ту, что пришла последней.",
+              "properties": {
+                "gesture": {"format":"uint64","minimum":0,"type":"integer"},
+                "number": {"format":"uint64","minimum":0,"type":"integer"},
+                "operation": {"$ref":"#/$defs/OperationId"},
+                "step": {"const":"commit","type":"string"}
+              },
+              "required": ["step","gesture","number","operation"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "gesture": {"format":"uint64","minimum":0,"type":"integer"},
+                "step": {"const":"cancel","type":"string"}
+              },
+              "required": ["step","gesture"],
+              "type": "object"
+            }
+          ]
+        },
+        "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
+        "ObjectId": {
+          "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+          "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+          "type": "string"
+        },
+        "OperationId": {
+          "description": "Ключ повтора. Его придумывает клиент: тот же ключ с тем же содержимым второй раз ничего не меняет.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "Page": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {"description":"Откуда продолжать: значение `next` прошлого ответа.","type":["string","null"]},
+            "most": {"format":"uint32","minimum":0,"type":"integer"}
+          },
+          "required": ["most"],
+          "type": "object"
+        },
+        "Place": {
+          "additionalProperties": false,
+          "description": "Адрес правки или чтения. Открытое в чьём-то окне сюда не подставляется: адрес всегда явный.",
+          "properties": {
+            "format": {
+              "anyOf": [{"$ref":"#/$defs/FormatId"},{"type":"null"}],
+              "description": "`None` — основной формат кадра."
+            },
+            "look": {"anyOf":[{"$ref":"#/$defs/LookId"},{"type":"null"}],"description":"`None` — основной вид."},
+            "sequence": {"$ref":"#/$defs/Sequence","default":"root"},
+            "variant": {"format":"uint64","minimum":0,"type":"integer"}
+          },
+          "required": ["variant"],
+          "type": "object"
+        },
+        "RequestId": {
+          "description": "Номер вопроса внутри одного подключения: по нему клиент узнаёт ответ.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "Resume": {
+          "additionalProperties": false,
+          "description": "Прежнее место клиента. Продолжить события ему поможет [`Subscribe::after`].",
+          "properties": {"client":{"$ref":"#/$defs/ClientId"},"session":{"$ref":"#/$defs/SessionId"}},
+          "required": ["session","client"],
+          "type": "object"
+        },
+        "Revision": {
+          "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "Sequence": {
+          "description": "В каком монтаже действует правка.",
+          "oneOf": [
+            {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+            {
+              "additionalProperties": false,
+              "description": "Внутренность составного клипа или графики.",
+              "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+              "required": ["compound"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+              "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+              "required": ["new"],
+              "type": "object"
+            }
+          ]
+        },
+        "SessionId": {
+          "description": "Один запуск ядра. Номера клиентов, событий и работ действуют только внутри него.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "Topic": {
+          "oneOf": [
+            {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
+            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"}
+          ]
+        },
+        "Unit": {
+          "additionalProperties": false,
+          "description": "Часть документа, о которой спорят и на которую смотрят. Меньше неё независимых частей не бывает: два края клипа — это\nодна часть, а два его ключа — две.",
+          "properties": {
+            "object": {"$ref":"#/$defs/ObjectId"},
+            "part": {
+              "description": "Имя части. Чаще всего это путь внутри чтения объекта, как в `Touched::properties`: «fades», «look.opacity». Ключ\nручки назван вместе с моментом: «animation.opacity@1.5s». `None` — объект целиком.",
+              "type": ["string","null"]
+            },
+            "place": {
+              "$ref": "#/$defs/Place",
+              "description": "Один и тот же клип в двух видах графики и в двух форматах кадра — разные настройки."
+            }
+          },
+          "required": ["object","place"],
+          "type": "object"
+        },
+        "Version": {
+          "description": "Версия языка сообщений. Старшее число меняется, когда прежний клиент перестал бы понимать ответы.",
+          "properties": {
+            "major": {"format":"uint16","maximum":65535,"minimum":0,"type":"integer"},
+            "minor": {"format":"uint16","maximum":65535,"minimum":0,"type":"integer"}
+          },
+          "required": ["major","minor"],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Первое сообщение клиента. Имя нужно, чтобы показать его человеку, прав оно не даёт.",
+          "properties": {
+            "deliveries": {
+              "description": "Какими путями клиент умеет брать кадры, звук и буферы.",
+              "items": {"$ref":"#/$defs/Delivery"},
+              "type": "array"
+            },
+            "name": {"$ref":"#/$defs/ClientName"},
+            "resume": {
+              "anyOf": [{"$ref":"#/$defs/Resume"},{"type":"null"}],
+              "description": "Кем клиент был до обрыва. Пустят ли его обратно, решает подключение, а не эти слова."
+            },
+            "type": {"const":"hello","type":"string"},
+            "version": {"$ref":"#/$defs/Version"}
+          },
+          "required": ["type","version","name"],
+          "type": "object"
+        },
+        {
+          "oneOf": [
+            {"properties":{"do":{"const":"capabilities","type":"string"}},"required":["do"],"type":"object"},
+            {
+              "description": "Что можно сделать прямо сейчас. Операции пробуют на копии документа, поэтому ответ не расходится с делом.",
+              "properties": {
+                "at": {
+                  "description": "Момент монтажа, о котором речь: «1.5s». `None` — начало.",
+                  "type": ["string","null"]
+                },
+                "do": {"const":"availability","type":"string"},
+                "objects": {
+                  "description": "К чему операция относится, самое важное первым: выбранный клип, дорожка, файл.",
+                  "items": {"$ref":"#/$defs/ObjectId"},
+                  "type": "array"
+                },
+                "operations": {
+                  "description": "Имена операций. Пусто — все, что знает ядро.",
+                  "items": {"type":"string"},
+                  "type": "array"
+                },
+                "place": {"$ref":"#/$defs/Place"}
+              },
+              "required": ["do","place"],
+              "type": "object"
+            },
+            {
+              "description": "Права, работы, аренды, вопросы и показ одним снимком.",
+              "properties": {"do":{"const":"situation","type":"string"}},
+              "required": ["do"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "at": {
+                  "anyOf": [{"$ref":"#/$defs/Revision"},{"type":"null"}],
+                  "description": "Версия, которую надо прочитать. `None` — нынешняя."
+                },
+                "do": {"const":"read","type":"string"},
+                "input": {"default":null},
+                "page": {"anyOf":[{"$ref":"#/$defs/Page"},{"type":"null"}]},
+                "place": {"$ref":"#/$defs/Place"},
+                "query": {"type":"string"},
+                "state": {"$ref":"#/$defs/DocumentState","default":"confirmed"}
+              },
+              "required": ["do","query","place"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "commands": {"items":{"$ref":"#/$defs/Command"},"type":"array"},
+                "do": {"const":"edit","type":"string"},
+                "expected": {
+                  "$ref": "#/$defs/Revision",
+                  "description": "Версия, по которой клиент принимал решение. Чужие правки после неё не помеха, пока не касаются\nпрочитанного и записываемого."
+                },
+                "label": {
+                  "description": "Как назвать запись истории. `None` — ядро назовёт её по командам.",
+                  "type": ["string","null"]
+                },
+                "mode": {"$ref":"#/$defs/EditMode","default":"apply"},
+                "operation": {"$ref":"#/$defs/OperationId"},
+                "place": {"$ref":"#/$defs/Place"},
+                "reads": {
+                  "description": "На чём клиент построил решение, хотя сама правка этого не трогает: «выключаю X, потому что Y включён». Другой\nизменил это после `expected` — правка не пройдёт.",
+                  "items": {"$ref":"#/$defs/Unit"},
+                  "type": "array"
+                }
+              },
+              "required": ["do","operation","place","expected","commands"],
+              "type": "object"
+            },
+            {
+              "description": "Снимает последнюю операцию этого клиента, не трогая чужих. `expected` — версия, которую он видел: опоздавшая просьба\nне снимет того, что клиент сделал позже.",
+              "properties": {
+                "do": {"const":"undo","type":"string"},
+                "expected": {"$ref":"#/$defs/Revision"},
+                "operation": {"$ref":"#/$defs/OperationId"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["do","operation","variant","expected"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "do": {"const":"redo","type":"string"},
+                "expected": {"$ref":"#/$defs/Revision"},
+                "operation": {"$ref":"#/$defs/OperationId"},
+                "variant": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["do","operation","variant","expected"],
+              "type": "object"
+            },
+            {
+              "$ref": "#/$defs/GestureStep",
+              "properties": {"do":{"const":"gesture","type":"string"}},
+              "required": ["do"],
+              "type": "object"
+            },
+            {
+              "description": "Действие вне документа.",
+              "properties": {
+                "action": {"type":"string"},
+                "do": {"const":"act","type":"string"},
+                "input": {"default":null},
+                "operation": {"$ref":"#/$defs/OperationId"},
+                "seen": {
+                  "$ref": "#/$defs/EventNumber",
+                  "description": "Последнее событие, которое клиент видел, когда решил это сделать. Ответы хранятся ограниченно, и поздний повтор\nотличают от новой просьбы по нему, как у правки — по `expected`."
+                }
+              },
+              "required": ["do","operation","seen","action"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "after": {
+                  "anyOf": [{"$ref":"#/$defs/EventNumber"},{"type":"null"}],
+                  "description": "Последнее известное событие. `None` — только новые."
+                },
+                "do": {"const":"subscribe","type":"string"},
+                "topics": {"items":{"$ref":"#/$defs/Topic"},"type":"array"}
+              },
+              "required": ["do","topics"],
+              "type": "object"
+            },
+            {"properties":{"do":{"const":"unsubscribe","type":"string"}},"required":["do"],"type":"object"},
+            {
+              "description": "Взять кадр, звук или буфер в аренду.",
+              "properties": {
+                "do": {"const":"acquire","type":"string"},
+                "input": {"default":null},
+                "place": {"$ref":"#/$defs/Place"},
+                "resource": {"type":"string"}
+              },
+              "required": ["do","resource","place"],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "do": {"const":"release","type":"string"},
+                "resource": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["do","resource"],
+              "type": "object"
+            }
+          ],
+          "properties": {"id":{"$ref":"#/$defs/RequestId"},"type":{"const":"request","type":"string"}},
+          "required": ["type","id"],
+          "type": "object"
+        }
+      ],
+      "title": "ClientMessage"
+    },
+    "version": {"major":0,"minor":1}
+  },
+  "reasons": {
+    "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",
+    "action.not_available_here": "Эта программа таких действий не умеет.",
+    "action.unknown": "Действия с таким именем нет.",
+    "answer.not_ready": "Нужное правке ещё не посчитано. Повторить можно, когда расчёт ответит.",
+    "chart.no_numbers": "В таблице нет ни одного числа, по которому можно рисовать.",
+    "clip.material_missing": "Файла, потока или графики, которые клип показывает, в проекте нет.",
+    "clip.no_room_to_trim": "Кончился материал или место.",
+    "clip.not_adjacent": "Клипы не стоят встык.",
+    "clip.not_caption": "Клип — не субтитр из речи.",
+    "clip.not_compound": "Клип — не графика.",
+    "clip.not_found": "Клипа с таким номером нет.",
+    "clip.not_group": "Клип — не группа.",
+    "clip.not_shape": "Клип — не фигура.",
+    "clip.not_text": "Клип — не титр.",
+    "clip.nothing_to_slip": "У клипа нет материала, который можно сдвинуть.",
+    "clip.object_lost": "Клип, маска или линия идут за предметом, которого в проекте нет.",
+    "clip.path_and_axes": "Место клипа ведут сразу путь и отдельные оси.",
+    "clip.source_before_start": "Клип начинается раньше начала материала.",
+    "clip.split_outside": "Точка разреза вне клипа.",
+    "clip.tie_circle": "Клипы держатся друг за друга по кругу.",
+    "clip.tie_lost": "Клип держится за другой, которого рядом нет.",
+    "clip.too_many_marks": "Булавок, зон или сил на клипе больше, чем бывает.",
+    "clip.too_short": "С такой скоростью от клипа не осталось бы и кадра.",
+    "clip.trim_outside": "Край ушёл бы за другой край клипа.",
+    "clipboard.empty": "Копировать нечего.",
+    "clipboard.no_effects": "У скопированного клипа нет правок картинки.",
+    "compound.empty": "У графики нет длины или содержимого.",
+    "compound.in_use": "Графика стоит на таймлайне.",
+    "compound.into_itself": "Графика оказалась бы внутри самой себя.",
+    "compound.is_open": "Графика сейчас открыта сама.",
+    "compound.name_empty": "Имя графики пустое.",
+    "compound.not_found": "Графики с таким номером нет.",
+    "compound.retimed": "Разобрать можно только графику с обычной скоростью и направлением.",
+    "connection.closed": "Это подключение закончилось. Просьбу можно прислать заново через новое.",
+    "connection.guests_closed": "Внешний вход выключен.",
+    "connection.too_many": "Чужих клиентов подключено столько, сколько разрешил владелец.",
+    "connection.version": "Клиент говорит на другой версии языка сообщений.",
+    "copies.guide_rejected": "По этому клипу копии не поставить: он не фигура.",
+    "copies.rejected": "Повторять нечего: своей картинки у клипа нет.",
+    "copies.too_many_zones": "Больше зон у копий не бывает.",
+    "created.name_taken": "Имя созданного в этом пакете уже занято.",
+    "created.not_there": "Команда с таким именем не создала объекта этого вида.",
+    "created.unknown": "Ни одна прежняя команда пакета так своё не назвала.",
+    "cut.not_here": "После этого клипа ничего не вырезано.",
+    "document.moves_on": "Документ всё время уходит вперёд: правку готовили столько раз, сколько велено.",
+    "effect.code_broken": "Описание эффекта не разобралось.",
+    "effect.has_no_code": "Кода у этой правки нет: это таблица цвета или эффект, от которого осталось одно имя.",
+    "effect.not_found": "Правки с таким номером у клипа нет.",
+    "effect.place_not_found": "Соседа, возле которого просили поставить правку, нет.",
+    "effect.unknown": "Эффекта с таким именем нет ни у программы, ни в проекте.",
+    "effect.unsupported": "Такому клипу эта правка не подходит.",
+    "effect_folder.not_found": "Папки правок с таким номером нет.",
+    "effects.folder_torn": "Папка правок разорвана чужой правкой или осталась пустой.",
+    "event.unknown": "События с таким номером ещё не было.",
+    "events.not_subscribed": "Клиент не подписан на события.",
+    "field.missing": "Обязательное поле не названо.",
+    "field.not_here": "Поле верное, но здесь ему не место: у такого вида вещей его не бывает.",
+    "field.unknown": "Такого поля у операции нет.",
+    "file.never_saved": "Проект ещё не записывали в файл.",
+    "follow.rejected": "Такой клип или маска за этим предметом ехать не могут.",
+    "force.not_found": "Такой силы у частиц нет.",
+    "format.not_found": "Такого формата кадра в проекте нет.",
+    "formula.rejected": "В формуле ошибка, её ссылка пропала или сама зависит от этой ручки.",
+    "gap.not_here": "Под этой точкой дорожки нет пустого места между клипами.",
+    "gesture.absent": "Показывать пробную правку негде: жест не открыт.",
+    "gesture.exists": "Жест с таким номером у клиента уже открыт.",
+    "gesture.late_show": "Проба опоздала: уже показана более свежая.",
+    "gesture.lost": "Жест снят: другой убрал то, что он правил, или упал расчёт. Почему, сказано в why.",
+    "gesture.open": "Идёт жест: сначала его заканчивают.",
+    "gesture.other_number": "Подтверждают не ту пробу, что показана последней.",
+    "gesture.over": "Такого жеста у клиента нет или он уже закончен.",
+    "gesture.recounted": "Чужая правка или ответ службы изменили то, что под рукой. Новая проба рядом, в preview.",
+    "gesture.too_many": "Незаконченных жестов у клиента уже слишком много.",
+    "group.nothing_visible": "Среди выбранного нет ничего, что видно в кадре.",
+    "history.moved_on": "После названной версии клиент правил ещё: снять пришлось бы не то, о чём он просил.",
+    "history.nothing_left": "Отменять или повторять нечего.",
+    "job.dependency_failed": "Не получилась работа, на которой стоит эта.",
+    "job.executor_lost": "Исполнитель работы пропал, не сказав, чем кончилось.",
+    "job.forgotten": "Работа была, но её итог уже забыт.",
+    "job.is_over": "Работа уже закончена.",
+    "job.memory_limit": "Работа заняла больше памяти, чем ей дали.",
+    "job.not_cancellable": "Такую работу не отменить.",
+    "job.not_ready": "Работа ещё ждёт других.",
+    "job.queue_full": "Очередь работ этого клиента полна.",
+    "job.time_limit": "У работы вышло время.",
+    "job.wrong_state": "Из этого состояния работу так не перевести.",
+    "kernel.crashed": "Расчёт или часть программы упали посреди дела. Документ цел.",
+    "key.not_found": "Ключа в этот момент нет.",
+    "key.outside_clip": "Момент лежит за краем клипа.",
+    "key.place_taken": "В этот момент уже стоит другой ключ.",
+    "knob.not_animated": "У клипа нет такой ручки, или она не анимируется.",
+    "knob.unknown": "Такой ручки здесь нет.",
+    "knob.value_wrong": "Значение не того вида, какой нужен этой ручке.",
+    "layer.nothing_beneath": "Под слоем нет ничего, что он мог бы изменить.",
+    "layer.on_main_track": "Главная дорожка — самая нижняя: слою под ней менять нечего.",
+    "lead.rejected": "Эта ручка не может вести ту.",
+    "lease.delivery": "Этим путём подключение ресурсов не отдаёт.",
+    "lease.over": "Такой аренды у клиента нет или она закончилась.",
+    "lease.too_large": "Ресурс не помещается в память, которую клиенту дали.",
+    "lease.too_many": "Клиент держит столько ресурсов, сколько можно.",
+    "link.needs_two": "Связывают хотя бы два клипа.",
+    "link.same_track": "Связанные клипы лежат на одной дорожке.",
+    "link.track_locked": "Связанный клип лежит на запертой дорожке.",
+    "link.trim_unsupported": "Связанным клипам такую подрезку не сделать.",
+    "link_group.not_found": "Связанных между собой клипов с таким номером нет.",
+    "look.astray": "Вид графики помнит клип, которого в ней нет или который стоит уже иначе.",
+    "look.clips_differ": "В одном из видов эти клипы другие: в новой графике их значения пропали бы.",
+    "look.not_found": "Такого вида у графики нет.",
+    "lut.broken": "Числа таблицы цвета не складываются в таблицу.",
+    "lut.expected": "Действие относится к таблице цвета, а выбран другой эффект.",
+    "lut.unknown": "Таблицы цвета с таким отпечатком в проекте нет.",
+    "marker.frame_taken": "На этом кадре уже стоит маркер.",
+    "marker.name_too_long": "Имя маркера слишком длинное.",
+    "marker.not_found": "Маркера с таким номером нет.",
+    "marker.same_moment": "Два маркера в одной точке.",
+    "mask.needs_picture": "Маска ограничивает картинку, а у клипа только звук.",
+    "mask.not_found": "Маски с таким номером нет.",
+    "mask.shape_wrong": "Маске такой фигуры это не подходит: из этих точек контура не построить, или своего места у неё нет.",
+    "matte.rejected": "Этой картинкой клип не вырезать.",
+    "measure.unknown": "Меру не назвали, а снять её не с чего: в этот момент у клипов ничего не видно.",
+    "media.frame_without_picture": "Размер кадра назван у файла без картинки.",
+    "media.has_no_length": "Длина файла нулевая.",
+    "media.has_no_picture": "У файла нет картинки.",
+    "media.has_no_stream": "Такого потока в файле нет.",
+    "media.has_no_streams": "У файла нет ни картинки, ни звука.",
+    "media.in_use": "Файл стоит на таймлайне.",
+    "media.name_empty": "Имя файла пустое.",
+    "media.not_found": "Файла с таким номером в библиотеке нет.",
+    "media.number_taken": "Файл с таким номером уже есть.",
+    "media.path_empty": "Путь к файлу пустой.",
+    "media.too_short": "Клип выходит за конец файла.",
+    "motion.not_found": "Движения с таким номером нет.",
+    "motion.rejected": "Такое движение клипу не подходит.",
+    "name.empty": "Имя пустое.",
+    "numbers.taken": "Документ успел измениться: правку надо посчитать заново.",
+    "object.number_not_issued": "Такого номера проект ещё не выдавал.",
+    "object.number_twice": "Одним номером названы двое.",
+    "object.unreadable": "Имя объекта не разобралось.",
+    "object.wrong_kind": "Назван объект другого вида.",
+    "operation.changed": "Под этим ключом уже приходила другая просьба.",
+    "operation.forgotten": "Выполнена ли эта операция, ядро уже не помнит. Состояние надо перечитать.",
+    "operation.former_project": "Та же просьба выполнена в проекте, который с тех пор закрыли.",
+    "operation.underway": "То же самое под этим ключом ещё делается.",
+    "operation.unknown": "Операции с таким именем нет.",
+    "outside.knob_not_found": "Такой ручки графика наружу не показывает, или вынести её нельзя.",
+    "package.empty": "В пакете нет ни одной команды.",
+    "package.refused_by_author": "Код программы, который собирал пакет, сам от него отказался.",
+    "package.too_large": "Команд в пакете больше, чем разрешил владелец.",
+    "page.broken": "Продолжение списка не разобралось.",
+    "parent.rejected": "Клип не может принадлежать этому.",
+    "part.unknown": "У объекта такого вида нет части с таким именем.",
+    "particles.absent": "У клипа нет частиц.",
+    "particles.clip_rejected": "Из этого клипа частицам лететь неоткуда, или он не годится им в картинки.",
+    "particles.too_many_forces": "Больше сил у частиц не бывает.",
+    "path.broken_link": "Путь идёт через ссылку в никуда.",
+    "path.is_link": "Файл назван через ссылку. Настоящий путь рядом, в real.",
+    "path.not_absolute": "Путь начинается не от корня.",
+    "path.unreadable": "Путь не прочитать.",
+    "physics.rejected": "Такому клипу физика не подходит, или в этой роли он участвовать не может.",
+    "pin.not_found": "Такой булавки у клипа нет.",
+    "pin.rejected": "Приколоть нечего, такой булавки нет или их уже слишком много.",
+    "place.format_gone": "Формата кадра, в котором просили править, больше нет.",
+    "place.look_gone": "Вида графики, в котором просили править, больше нет.",
+    "place.sequence_gone": "Монтажа, в котором просили править, больше нет.",
+    "project.replaced": "Открыт другой проект. Номера объектов и версий прежнего к нему не относятся.",
+    "range.empty": "Конец отрезка не позже начала.",
+    "range.nothing_to_cut": "В выделенном времени нечего вырезать.",
+    "range.out_of_order": "Отрезки идут не по порядку или заходят друг на друга.",
+    "reading.unknown": "Такого чтения нет.",
+    "record.broken": "Запись в формате проекта испорчена.",
+    "record.too_new": "Запись сделана более новой версией программы.",
+    "resource.not_available_here": "Эта программа таких ресурсов не отдаёт.",
+    "revision.forgotten": "Версию, от которой правят или которую читают, ядро уже не помнит. Документ надо перечитать.",
+    "revision.not_here": "Прежнюю версию читают только у подтверждённого.",
+    "revision.unknown": "Такой версии ещё не было.",
+    "right.already_known": "Права этого коннектора в этой сессии уже названы.",
+    "right.bytes_spent": "Отдано столько байт, сколько разрешил владелец.",
+    "right.denied": "Владелец прямо запретил.",
+    "right.expired": "Срок права вышел.",
+    "right.not_granted": "Такого права не выдавали.",
+    "right.other_variant": "Право выдано на другой вариант проекта.",
+    "right.outside_folders": "Файл лежит вне папок, на которые выдано право.",
+    "right.owner_asked": "Владельца спросили. Ту же просьбу присылают ещё раз, когда он ответит.",
+    "right.owner_only": "Это может только владелец.",
+    "right.owner_said_no": "Владелец ответил «нет».",
+    "right.place_not_named": "Право ограничено местом, а место в просьбе не названо.",
+    "right.too_many_questions": "Вопросов владельцу без ответа уже слишком много.",
+    "session.damaged": "Само ядро упало. Править нельзя, пока проект не откроют заново.",
+    "settings.audio_format_zero": "Частота звука или число каналов нулевые.",
+    "settings.frame_rate_zero": "Частота кадров нулевая.",
+    "settings.frame_size_zero": "Сторона кадра нулевая.",
+    "shape.unrelated": "У фигур этих видов нет общих ручек.",
+    "speech.fix_empty": "Исправление без текста или с пустым отрезком.",
+    "speed.wrong": "Такой скорости не бывает, или точки кривой не складываются.",
+    "spot.taken": "Место занято другим клипом.",
+    "table.cell_not_found": "Такой строки или колонки в таблице нет.",
+    "table.follows_file": "Таблица идёт за файлом: правку руками он затёр бы.",
+    "table.full": "Больше ячеек таблица не вмещает.",
+    "table.not_found": "Таблицы с таким номером нет.",
+    "target.missing": "В этом месте нет объекта, к которому операция относится.",
+    "text.range_wrong": "Отрезок не лежит внутри текста или режет букву.",
+    "time.negative": "Момент раньше начала.",
+    "time.out_of_range": "Момент выходит за пределы таймлайна.",
+    "track.clips_out_of_order": "Клипы дорожки идут не по времени.",
+    "track.locked": "Дорожка заперта.",
+    "track.not_found": "Дорожки с таким номером нет.",
+    "track.wrong_kind": "Клип такого вида на эту дорожку не встаёт.",
+    "tracked_object.not_found": "Отслеженного предмета с таким номером нет.",
+    "transition.joint_wrong": "Здесь нет склейки или края, на котором мог бы стоять переход.",
+    "transition.kind_wrong": "Этот эффект — не переход.",
+    "transition.misplaced": "Переход стоит не на склейке, длиннее своих клипов или делит склейку с другим.",
+    "transition.no_material": "На такую длину перехода не хватает материала.",
+    "transition.not_found": "Перехода с таким номером нет.",
+    "transition.place_taken": "На этом месте уже стоит переход.",
+    "value.not_finite": "Не число или бесконечность.",
+    "value.out_of_range": "Число вне допустимого.",
+    "value.unknown_name": "Такого имени в списке допустимых нет.",
+    "value.unreadable": "Значение не похоже на то, что здесь ждут.",
+    "value.wrong_length": "В списке не столько значений, сколько нужно.",
+    "value.wrong_type": "Значение другого типа.",
+    "variant.not_found": "Такого варианта у проекта нет.",
+    "zone.not_found": "Такой зоны у копий нет."
+  }
+}

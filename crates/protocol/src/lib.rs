@@ -37,3 +37,17 @@ pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown
 pub use rights::{Decision, Grant, Question, Right, Scope};
 
 pub use serde_json::Value;
+
+/// Схема сообщений в обе стороны. Лежит в репозитории, и перемена языка видна в ней как разница.
+pub fn schema() -> Value {
+    use schemars::generate::SchemaSettings;
+    let to_kernel = SchemaSettings::draft2020_12().for_deserialize();
+    let to_client = SchemaSettings::draft2020_12().for_serialize();
+    let to_kernel = to_kernel.into_generator();
+    let to_client = to_client.into_generator();
+    serde_json::json!({
+        "version": VERSION,
+        "to_kernel": to_kernel.into_root_schema_for::<ClientMessage>(),
+        "to_client": to_client.into_root_schema_for::<ServerMessage>(),
+    })
+}
