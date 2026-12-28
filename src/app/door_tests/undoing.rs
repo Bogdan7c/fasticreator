@@ -88,7 +88,16 @@ fn everything_from_one_edit_on_is_undone_at_once() {
         entrance,
         Settings::named("Helper").unwrap(),
     );
-    mark(&again.unwrap(), "4s").unwrap();
+    let again = again.unwrap();
+    mark(&again, "4s").unwrap();
+    // Чья это работа, окно узнаёт от сторожа двери: он живёт в своём потоке.
+    while !bench.window.app().door_view().connectors[0]
+        .people
+        .contains(&again.id())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    drop(again);
     bench.window.settle();
     let from_here = buttons(&bench.window, "Undo from here on");
     assert_eq!(from_here.len(), 3, "после последней правки снимать нечего");

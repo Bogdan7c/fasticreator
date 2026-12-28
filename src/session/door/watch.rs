@@ -176,7 +176,7 @@ impl Watcher {
             let batch = self.session.read_events(self.owner, NEWS_AT_ONCE)?;
             // После разрыва кто здесь, спрашивают заново; пропущенные дела показывать уже поздно.
             if batch.gap.is_some() {
-                self.learn_who_is_here();
+                self.learn_who_is_here(None);
             }
             let has_changed = batch.events.iter().filter(|event| self.take(event)).count() > 0;
             if has_changed || batch.gap.is_some() {
@@ -192,7 +192,7 @@ impl Watcher {
     fn take(&self, event: &Event) -> bool {
         let what = match &event.body {
             EventBody::ClientJoined { .. } => {
-                self.learn_who_is_here();
+                self.learn_who_is_here(event.client);
                 return true;
             }
             EventBody::Asked { question } => {
@@ -242,7 +242,9 @@ impl Watcher {
         true
     }
 
-    fn learn_who_is_here(&self) {
+    /// `joined` — о чьём приходе только что услышали; `None` — новости прослушали, и кто приходил, неизвестно. Он мог успеть и уйти:
+    /// ядро ушедших помнит, и работа его остаётся подписанной.
+    fn learn_who_is_here(&self, joined: Option<ClientId>) {
         let answer = self
             .session
             .handle(self.owner, RequestId(0), Request::Situation);
@@ -251,10 +253,13 @@ impl Watcher {
         };
         let mut known = lock(&self.known);
         for participant in situation.participants {
-            if let Some(connector) = participant.connector.filter(|_| participant.is_here) {
+            let Some(connector) = participant.connector else {
+                continue;
+            };
+            if participant.is_here || joined == Some(participant.id) {
                 known.seen.insert(connector.clone(), SystemTime::now());
-                known.clients.insert(participant.id, connector);
             }
+            known.clients.insert(participant.id, connector);
         }
     }
 }

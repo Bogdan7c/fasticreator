@@ -19,7 +19,11 @@ use protocol::{
     VariantId,
 };
 use serde_json::json;
-use std::{path::PathBuf, sync::mpsc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, mpsc},
+    time::Instant,
+};
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -275,6 +279,44 @@ fn the_window_sees_who_is_connected_and_what_they_did() {
     assert_eq!(refused.refusal().unwrap().code, RefusalCode::Forbidden);
     let refusals = &program.seen(&watcher.0).clients[0].refusals;
     assert!(!refusals.is_empty());
+}
+
+/// Программа пришла, поправила и ушла, пока сторож был занят. Работа всё равно её: человек видит, чья она, и может отменить.
+#[test]
+fn the_work_of_a_program_that_left_at_once_is_still_its_own() {
+    let folder = TempDir::new("door-short-visit");
+    let is_held = Arc::new(Mutex::new(()));
+    let (waits, held) = mpsc::channel();
+    let gate = Arc::clone(&is_held);
+    let wake = OwnerIs::AtTheWindow(Arc::new(move || {
+        // Проверка кончилась — рассказывать некому.
+        let _ = waits.send(());
+        drop(gate.lock());
+    }));
+    let mut program = Program::with(&folder, wake);
+    program.open(&folder);
+    let helper = program.add("Helper", Level::Edit);
+    let other = program.add("Other", Level::Watch);
+    // Пока замок у проверки, сторож стоит на первой же новости.
+    let hold = is_held.lock().unwrap();
+    while held.try_recv().is_ok() {}
+    let _here = program.connect(&other).unwrap();
+    held.recv_timeout(PATIENCE).unwrap();
+    let client = program.connect(&helper).unwrap();
+    mark(&client, "1s").unwrap();
+    let was = client.id();
+    drop(client);
+    wait("программа ушла", || {
+        program.seen(&helper.0).clients.is_empty()
+    });
+    drop(hold);
+    wait(
+        "сторож узнал, чья это работа",
+        || program.seen(&helper.0).last_deed.is_some(),
+    );
+    let seen = program.seen(&helper.0);
+    assert_eq!(seen.people, [was]);
+    assert!(seen.last_seen.is_some(), "а приходила она только что");
 }
 
 /// Отключили в окне — связь рвётся сразу; включили — права и секрет прежние.
