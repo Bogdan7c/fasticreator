@@ -325,6 +325,7 @@ impl Panel<'_, '_, '_, '_> {
             ui,
             described.knob(),
             Pos2::new(top.x, row.key_slot.center().y),
+            config,
         );
         if let Some(value) = row.value {
             self.rows

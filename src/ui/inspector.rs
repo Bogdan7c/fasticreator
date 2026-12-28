@@ -14,6 +14,7 @@ mod blend;
 mod chart;
 mod color_button;
 mod color_tools;
+mod columns;
 mod compound;
 mod copies;
 mod ear_rows;

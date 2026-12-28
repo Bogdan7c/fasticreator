@@ -39,7 +39,7 @@ use property::{
 /// Имена и постоянные части ID полей вектора.
 const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 /// Поля вектора из четырёх чисел сжимаются до этой ширины.
-const NARROWEST_FIELD: f32 = 34.0;
+pub(super) const NARROWEST_FIELD: f32 = 34.0;
 const REROLL_BUTTON: f32 = 20.0;
 const GROUP_ARROW: f32 = 4.0;
 /// Группа для ручек, которые нужны редко: сначала она свёрнута.
@@ -280,7 +280,7 @@ pub(super) fn show_knob(ui: &mut Ui, panel: &KnobPanel<'_>, knob: &Knob, edits: 
             let named = (parameter, knob);
             outside::explain_knob(ui, config, selection, named, label, &mut edits.ready);
         }
-        _ => explain(ui, knob, label),
+        _ => explain(ui, knob, label, config),
     }
     edits.commands.extend(if sends_home {
         owner.send_home(knob)

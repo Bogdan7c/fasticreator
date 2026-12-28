@@ -92,7 +92,7 @@ impl EarRows<'_> {
         let left = ui.cursor().left();
         let row = number_row(ui, self.config, spec, shown, self.availability, drag);
         let middle = Pos2::new(left, row.key_slot.center().y);
-        explain(ui, described.knob(), middle);
+        explain(ui, described.knob(), middle, self.config);
         let mut changed = ear.clone();
         parameter.write(&mut changed, row.value?);
         Some(changed)

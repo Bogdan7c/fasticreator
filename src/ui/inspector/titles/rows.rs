@@ -1,11 +1,12 @@
 //! Строки свойств титра. Правка действует на все выделенные титры.
+use super::super::columns::label_width;
 use super::super::{
     color_button::{Alpha, color_button},
     keys::keyframe_controls,
     lead,
     place::spot_grid,
     rows::{
-        DragLifecycle, Edits, Home, LABEL_WIDTH, NumberRowSpec, TypedRange, choice_row, combo_row,
+        DragLifecycle, Edits, Home, NumberRowSpec, TypedRange, choice_row, combo_row,
         key_slot, label_column, number_row, reset_beside,
     },
     selection_view::{InspectorSelection, PropertyValue},
@@ -260,7 +261,8 @@ impl TitleRows<'_, '_> {
                 }
             },
         );
-        let place = Rect::from_min_size(row.min, Vec2::new(LABEL_WIDTH, row.height()));
+        let width = label_width(ui, ui.available_width(), self.config);
+        let place = Rect::from_min_size(row.min, Vec2::new(width, row.height()));
         ui.interact(place, ui.make_persistent_id("hold-about"), Sense::hover())
             .on_hover_text("This point stays where it is when the text gets longer or shorter");
         if let Some(spot) = chosen.filter(|spot| current != Some(*spot)) {

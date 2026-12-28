@@ -3,11 +3,12 @@
 //! В покое об этом ничего не напоминает: предложения лежат в меню ромбика под правой кнопкой. У
 //! ведомой ручки вместо ромбика стоит цепочка, и щелчок по ней раскрывает настройку прямо под
 //! строкой. Пересчёт записан так, как о нём говорят: «пока та идёт от — до, эта идёт от — до».
+use super::columns::label_width;
 use super::ear_rows::EarRows;
 use super::formula::{self, FormulaRows};
 use super::outside;
 use super::rows::{
-    Edits, Home, LABEL_WIDTH, NumberRowSpec, ROW_HEIGHT, TypedRange, combo_row, details_open,
+    Edits, Home, NumberRowSpec, ROW_HEIGHT, TypedRange, combo_row, details_open,
     label_column, number_row,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
@@ -701,7 +702,8 @@ impl LeadRows<'_> {
             }
         });
         let place = row.response.rect;
-        let label = Rect::from_min_size(place.min, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
+        let width = label_width(ui, ui.available_width(), self.config);
+        let label = Rect::from_min_size(place.min, Vec2::new(width, ROW_HEIGHT));
         ui.interact(label, ui.id().with(words.salts), Sense::hover())
             .on_hover_text(words.hint);
         changed

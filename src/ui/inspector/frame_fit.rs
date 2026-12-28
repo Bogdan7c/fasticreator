@@ -1,7 +1,8 @@
 //! Как клип стоит в показанном формате кадра: посадка, видимость и предмет, за которым едет кадр.
 use super::{
     place::spot_grid,
-    rows::{Edits, LABEL_WIDTH, combo_row, label_column},
+    columns::label_width,
+    rows::{Edits, combo_row, label_column},
     sections::SWITCH_INSET,
     selection_view::InspectorSelection,
 };
@@ -134,7 +135,8 @@ fn fit_row(
             },
         });
     }
-    let name = Rect::from_min_size(row.min, Vec2::new(LABEL_WIDTH, row.height()));
+    let width = label_width(ui, ui.available_width(), config);
+    let name = Rect::from_min_size(row.min, Vec2::new(width, row.height()));
     ui.interact(name, ui.make_persistent_id("frame-fit"), Sense::hover())
         .on_hover_text(format!(
             "How the clip stands in {}. Auto fills the frame with footage and keeps titles by their edge",

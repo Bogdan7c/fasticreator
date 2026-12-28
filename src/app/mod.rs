@@ -2335,6 +2335,8 @@ mod beside_tests;
 #[cfg(test)]
 mod chart_tests;
 #[cfg(test)]
+mod narrow_inspector_tests;
+#[cfg(test)]
 mod compound_tests;
 #[cfg(test)]
 mod copies_tests;

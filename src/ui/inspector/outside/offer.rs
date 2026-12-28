@@ -12,7 +12,8 @@ use crate::{
     },
     ui::inspector::{
         formula, lead,
-        rows::{Edits, LABEL_WIDTH, ROW_HEIGHT, label_column, section_header},
+        columns::label_width,
+        rows::{Edits, ROW_HEIGHT, label_column, section_header},
         selection_view::InspectorSelection,
     },
     widgets::{
@@ -132,11 +133,12 @@ pub(in crate::ui::inspector) fn explain_knob(
     let has_label = !matches!(knob.kind(), KnobKind::Curve(_) | KnobKind::Range(_));
     let offer = Offer::of(selection, OutsideWhat::Knob(parameter));
     if !has_label || offer.is_none() && !formula::suits(selection, parameter) {
-        super::super::rows::explain(ui, knob, left_middle);
+        super::super::rows::explain(ui, knob, left_middle, config);
         return;
     }
-    let center = left_middle + Vec2::new(LABEL_WIDTH / 2.0, 0.0);
-    let place = Rect::from_center_size(center, Vec2::new(LABEL_WIDTH, ROW_HEIGHT));
+    let width = label_width(ui, ui.available_width(), config);
+    let center = left_middle + Vec2::new(width / 2.0, 0.0);
+    let place = Rect::from_center_size(center, Vec2::new(width, ROW_HEIGHT));
     let id = ui.make_persistent_id(("knob-label", parameter));
     let label = ui.interact(place, id, Sense::click());
     Popup::context_menu(&label).show(|menu| {
