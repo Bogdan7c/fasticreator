@@ -1,8 +1,9 @@
-//! Всё, что услышано в файлах проекта, и уровни, посчитанные из этого.
+//! Всё, что услышано в файлах и инструментах проекта, и уровни, посчитанные из этого.
 use super::{Hears, Levels};
 use crate::model::{
     knowledge::{Joining, Told},
     media::MediaContentKey,
+    project::PlayedKey,
 };
 use std::{
     collections::HashMap,
@@ -17,9 +18,30 @@ pub trait SoundSpectrum: Debug + Send + Sync {
     fn power_between(&self, low: f32, high: f32) -> Vec<f32>;
 }
 
+/// Чей это звук.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SoundKey {
+    /// Файл. Ключ — его содержимое: после перепривязки прежний звук не годится.
+    File(MediaContentKey),
+    /// Клип с инструментом, который так играет.
+    Played(PlayedKey),
+}
+
+impl From<MediaContentKey> for SoundKey {
+    fn from(file: MediaContentKey) -> Self {
+        Self::File(file)
+    }
+}
+
+impl From<PlayedKey> for SoundKey {
+    fn from(played: PlayedKey) -> Self {
+        Self::Played(played)
+    }
+}
+
 /// Чей уровень, между какими частотами и на что откликается. Частоты — битами: так их можно
 /// искать.
-type LevelsKey = (MediaContentKey, [u32; 2], Hears);
+type LevelsKey = (SoundKey, [u32; 2], Hears);
 
 /// Столько посчитанных уровней помнится. Больше бывает, только пока человек тянет границу частот:
 /// тогда счёт просто начинается заново.
@@ -27,12 +49,12 @@ const MOST_LEVELS: usize = 64;
 
 #[derive(Debug, Default)]
 struct Shelf {
-    /// `None` — файл не читается: просить его снова незачем.
-    files: HashMap<MediaContentKey, Option<Arc<dyn SoundSpectrum>>>,
+    /// `None` — звук не читается: просить его снова незачем.
+    sounds: HashMap<SoundKey, Option<Arc<dyn SoundSpectrum>>>,
     levels: Mutex<HashMap<LevelsKey, Arc<Levels>>>,
 }
 
-/// Услышанное. Копия дешёвая. Ключ — содержимое файла: после перепривязки прежний звук не годится.
+/// Услышанное. Копия дешёвая.
 #[derive(Debug, Clone, Default)]
 pub struct HeardSounds(Arc<Shelf>);
 
@@ -44,22 +66,22 @@ impl PartialEq for HeardSounds {
 }
 
 impl HeardSounds {
-    /// То же и ещё один файл. `None` вместо звука — файл не читается.
+    /// То же и ещё один звук. `None` вместо него — он не читается.
     #[must_use]
-    pub fn with(&self, file: MediaContentKey, sound: Option<Arc<dyn SoundSpectrum>>) -> Self {
-        let mut files = self.0.files.clone();
-        files.insert(file, sound);
+    pub fn with(&self, key: impl Into<SoundKey>, sound: Option<Arc<dyn SoundSpectrum>>) -> Self {
+        let mut sounds = self.0.sounds.clone();
+        sounds.insert(key.into(), sound);
         Self(Arc::new(Shelf {
-            files,
+            sounds,
             levels: Mutex::default(),
         }))
     }
 
     /// Услышанное здесь вместе с тем, что выяснила служба, глядя на `seen`: принесла она `told`. `None` — нового ничего.
     pub(in crate::model) fn joined_by(&self, seen: &Self, told: &Self) -> Option<Self> {
-        let listed = |own: &Self| -> Vec<(MediaContentKey, Option<Arc<dyn SoundSpectrum>>)> {
-            let files = own.0.files.iter();
-            files.map(|(file, sound)| (*file, sound.clone())).collect()
+        let listed = |own: &Self| -> Vec<(SoundKey, Option<Arc<dyn SoundSpectrum>>)> {
+            let sounds = own.0.sounds.iter();
+            sounds.map(|(key, sound)| (*key, sound.clone())).collect()
         };
         let [now, seen, told] = [self, seen, told].map(listed);
         let joining = Joining {
@@ -72,32 +94,32 @@ impl HeardSounds {
             (None, None) => true,
             _ => false,
         };
-        let files = joining.joined(is_same)?.into_iter().collect();
+        let sounds = joining.joined(is_same)?.into_iter().collect();
         Some(Self(Arc::new(Shelf {
-            files,
+            sounds,
             levels: Mutex::default(),
         })))
     }
 
-    /// Пробовали ли уже этот файл прослушать.
-    pub fn knows(&self, file: MediaContentKey) -> bool {
-        self.0.files.contains_key(&file)
+    /// Пробовали ли это уже прослушать.
+    pub fn knows(&self, key: impl Into<SoundKey>) -> bool {
+        self.0.sounds.contains_key(&key.into())
     }
 
-    /// Уровни файла между двумя частотами.
+    /// Уровни звука между двумя частотами.
     pub(in crate::model) fn levels(
         &self,
-        file: MediaContentKey,
+        sound: SoundKey,
         (low, high): (f32, f32),
         hears: Hears,
     ) -> Told<Arc<Levels>> {
-        let sound = match self.0.files.get(&file) {
+        let key = (sound, [low.to_bits(), high.to_bits()], hears);
+        let sound = match self.0.sounds.get(&sound) {
             None => return Told::NotReady,
-            // Файл не читается: другого ответа о нём не будет.
+            // Звук не читается: другого ответа о нём не будет.
             Some(None) => return Told::Exact(None),
             Some(Some(sound)) => sound,
         };
-        let key = (file, [low.to_bits(), high.to_bits()], hears);
         // Уровни пересчитываемы: чужая паника их не портит.
         let mut known = self.0.levels.lock().unwrap_or_else(PoisonError::into_inner);
         if known.len() >= MOST_LEVELS && !known.contains_key(&key) {

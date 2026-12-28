@@ -15,6 +15,7 @@ fn shown_profile(timeline: &Timeline) -> Option<Profile> {
         VisualContent::Media(segment) => match &segment.material {
             Material::File(_) => segment.profile,
             Material::Montage(inside) => shown_profile(inside),
+            Material::Silence => None,
         },
         other => panic!("{other:?}"),
     }

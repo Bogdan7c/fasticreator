@@ -1,12 +1,19 @@
 use super::*;
 use crate::model::{
     clip_style::StyleEdit,
-    ear::{Hears, SoundSpectrum},
+    ear::{Hears, SoundKey, SoundSpectrum},
     ids::CompoundId,
+    instrument::{Instrument, InstrumentKind},
     keyframe::StyleParameter,
     media::{MediaSourceSpec, MediaStreams},
     motion::{Cycle, CycleKind, Motion, MotionKind, Subject},
-    project::{ClipSpec, LinkPolicy, MotionEdit, Speed, TrackId, TrackState},
+    pattern::Note,
+    performance::{Hits, Repeats},
+    physics::{Physics, PhysicsRole},
+    project::{
+        ClipSpec, InstrumentPlace, LinkPolicy, MediaPlace, MotionEdit, NewPlay, NewTrackPlace,
+        NoteChange, NoteEdit, PatternEdit, PerformanceEdit, Speed, TrackId, TrackState,
+    },
     time::TimeRange,
 };
 
@@ -87,8 +94,8 @@ impl Scene {
         self.hear(wanted[0], Some(Arc::new(Drum)));
     }
 
-    fn hear(&mut self, file: MediaContentKey, sound: Option<Arc<dyn SoundSpectrum>>) {
-        let heard = self.knowledge.heard().with(file, sound);
+    fn hear(&mut self, key: SoundKey, sound: Option<Arc<dyn SoundSpectrum>>) {
+        let heard = self.knowledge.heard().with(key, sound);
         self.knowledge = self.knowledge.with_heard(heard);
         self.project.tie_together(&self.knowledge);
     }
@@ -299,4 +306,65 @@ fn a_wave_under_sound_costs() {
         std::hint::black_box(motions.turns_at((at, seconds(6.0)), actor, 200, |_| true));
     }
     eprintln!("одна волна: {:?}", started.elapsed() / 1_000);
+}
+
+/// Титр прыгает под инструмент. Слушают то, что слышно: сдвинутый клип звучит как прежде, а с другой нотой — уже нет.
+#[test]
+fn a_title_jumps_to_an_instrument() {
+    let mut scene = scene();
+    let beat = |at: i64| sound::Anchor::Beat(sound::Beat::new(at, 0, 1));
+    let placed = scene.project.place_instrument(InstrumentPlace {
+        instrument: Instrument::new(InstrumentKind::ours("bell")),
+        timeline: range(2.0, 12.0),
+        place: MediaPlace::NewTrack(NewTrackPlace::Bottom),
+        plays: NewPlay::Notes {
+            notes: vec![Note::new(beat(0), beat(1), 60.0)],
+            length: None,
+            repeats: Repeats::Round,
+        },
+    });
+    let placed = placed.unwrap();
+    let mut clips = scene.project.tracks().iter().flat_map(Track::clips);
+    let bell = clips.find(|clip| clip.performance().is_some());
+    let bell = bell.unwrap().id();
+    let track = scene.project.track_of_clip(bell).unwrap().id();
+    scene.listen_to(EarSource::Track(track), (20.0, 150.0));
+    let wanted = scene.project.unheard_sounds(&scene.knowledge);
+    let [SoundKey::Played(key)] = wanted[..] else {
+        panic!("{wanted:?}");
+    };
+    assert_eq!(scene.project.player_of(key), Some((SequenceId::Root, bell)));
+    scene.hear(wanted[0], Some(Arc::new(Drum)));
+    // Удары идут от начала клипа, а он начинается со второй секунды.
+    assert!((scene.growth(5.0) - 15.0).abs() < 0.5);
+    let project = &mut scene.project;
+    project.move_clip(bell, track, seconds(2.5)).unwrap();
+    scene.project.tie_together(&scene.knowledge);
+    assert_eq!(scene.project.unheard_sounds(&scene.knowledge), []);
+    assert!(scene.growth(5.5) > 14.0 && scene.growth(5.4) < 2.0);
+
+    let change = NoteChange {
+        pitch: Some(72.0),
+        ..NoteChange::default()
+    };
+    let edit = PatternEdit::Notes(vec![NoteEdit::Change {
+        note: placed.notes[0],
+        change,
+    }]);
+    let project = &mut scene.project;
+    project.edit_pattern(placed.pattern.unwrap(), edit).unwrap();
+    project.tie_together(&scene.knowledge);
+    let wanted = project.unheard_sounds(&scene.knowledge);
+    assert!(matches!(wanted[..], [SoundKey::Played(other)] if other != key));
+    assert_eq!(scene.growth(5.5), 0.0);
+
+    // Что слышно в ударах, знает только физика: такой клип молчит и ничего не ждёт.
+    let texts = scene.project.track_of_clip(scene.title).unwrap().id();
+    let falling = ClipSpec::text("Bang", "Bang", range(11.0, 14.0));
+    let falling = falling.with_physics(Physics::new(PhysicsRole::Solid));
+    let falling = scene.project.add_clip(texts, falling).unwrap();
+    let hits = PerformanceEdit::PlayHits(Hits::of(vec![falling]));
+    scene.project.edit_performance(bell, hits).unwrap();
+    scene.project.tie_together(&scene.knowledge);
+    assert_eq!(scene.project.unheard_sounds(&scene.knowledge), []);
 }

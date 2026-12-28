@@ -7,8 +7,7 @@ use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     model::{
-        ear::{Ear, EarParameter, EarSource, Hears, PitchBorders, PitchRange},
-        media::MediaContentKey,
+        ear::{Ear, EarParameter, EarSource, Hears, PitchBorders, PitchRange, SoundKey},
         project::{Clip, TrackKind},
         time::{TICKS_PER_SECOND, Time},
     },
@@ -194,11 +193,7 @@ fn is_silent(clip: &Clip, ear: &Ear) -> bool {
 }
 
 /// Почему клип пока ничего не слышит. `knows` — пробовали ли уже прослушать файл.
-fn trouble(
-    clip: &Clip,
-    ear: &Ear,
-    knows: impl Fn(MediaContentKey) -> bool,
-) -> Option<&'static str> {
+fn trouble(clip: &Clip, ear: &Ear, knows: impl Fn(SoundKey) -> bool) -> Option<&'static str> {
     let files = ear.tied().map(|tied| tied.files_within(clip.duration()));
     let files = files.unwrap_or_default();
     if files.is_empty() {

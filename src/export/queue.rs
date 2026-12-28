@@ -2,7 +2,10 @@
 //!
 //! Одновременно работает одна задача: видеоблок у видеокарты один.
 use super::request::{ExportRequest, ExportValidationError};
-use crate::engine::{cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe};
+use crate::engine::{
+    cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe,
+    sound_graphs::SoundChoices,
+};
 use crate::helper_channel::HelperFailure;
 use crate::model::project::Project;
 use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
@@ -41,6 +44,7 @@ pub(crate) struct ExportSnapshot {
     recipe: CutoutRecipe,
     /// Как рисовать плавные кадры.
     smooth: SmoothRecipe,
+    sound: SoundChoices,
     /// Как чистить шум.
     noise: NoiseLook,
     /// Как прибавлять детали.
@@ -72,6 +76,11 @@ impl ExportSnapshot {
 
     pub(crate) const fn smooth(&self) -> SmoothRecipe {
         self.smooth
+    }
+
+    /// Как считать графы звука.
+    pub(crate) const fn sound(&self) -> SoundChoices {
+        self.sound
     }
 
     pub(crate) const fn noise(&self) -> NoiseLook {
@@ -180,6 +189,7 @@ impl ExportQueue {
                 prepared,
                 recipe: shelves.recipe.as_ref().clone(),
                 smooth: SmoothRecipe::of(&shelves.smooth),
+                sound: *shelves.sounds.choices(),
                 noise: shelves.clean.look(),
                 detail: shelves.detail.look(),
                 kept_physics: shelves.physics.beside_project.clone(),

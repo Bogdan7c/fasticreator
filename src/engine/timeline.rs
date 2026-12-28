@@ -6,10 +6,12 @@ pub(super) mod fall;
 mod falls;
 mod knocks;
 mod matter;
+mod music;
 mod picture;
 mod pins;
 mod silhouette;
 mod simulations;
+mod sound_path;
 
 pub(super) use dust_air::Air;
 
@@ -19,6 +21,7 @@ use super::plan::{
     track::{PlaybackClip, SelectedStream},
 };
 use super::shelves::Shelves;
+use super::sound_graphs::SoundGraphs;
 use super::{
     automation::SoundAutomation, cutouts::Footage, effect_permits::EffectPermits, effects,
     frame_look::FrameLook, masks::Moment, motion,
@@ -43,6 +46,7 @@ use media_engine::{
 };
 use picture::MontagePicture;
 pub(in crate::engine) use silhouette::silhouette_timeline;
+use sound_path::{Piece, SoundPath, Studio, has_nodes, sound_path};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -63,7 +67,7 @@ pub(crate) const fn to_project_time(at: MediaTime) -> Time {
     Time::from_ticks(at.ticks())
 }
 
-fn to_media_range(range: TimeRange) -> MediaRange {
+pub(super) fn to_media_range(range: TimeRange) -> MediaRange {
     MediaRange::new(to_media_time(range.start()), to_media_time(range.end()))
 }
 
@@ -77,6 +81,39 @@ pub(crate) fn build_timeline(
 ) -> Timeline {
     let materials = Materials::new(plan, offline, automation, shelves, permits);
     open_timeline(plan, &materials)
+}
+
+/// Монтаж из одного клипа с инструментом, см. [`music::alone`]. `None` — играть нечего.
+pub(super) fn instrument_alone(clip: &PlaybackClip, graphs: &SoundGraphs) -> Option<Timeline> {
+    let format = AudioFormat {
+        sample_rate: AudioSettings::default().sample_rate_hz(),
+        channels: MOST_CHANNELS,
+    };
+    let sound = music::alone(clip, Studio { graphs, format })?;
+    // Картинки здесь нет, и кадра никто не спросит.
+    let empty = MontagePlan::default();
+    let nothing = PixelSize {
+        width: 0,
+        height: 0,
+    };
+    Some(Timeline {
+        canvas: nothing,
+        material_frame: nothing,
+        frame_rate: FrameRate {
+            numerator: 1,
+            denominator: 1,
+        },
+        audio: format,
+        duration: sound.range.end,
+        after_end: empty.after_end(),
+        visual_tracks: Vec::new(),
+        felt_tracks: Vec::new(),
+        audio_tracks: Vec::new(),
+        master: MasterOutput::default(),
+        audio_clips: vec![sound],
+        audio_layers: Vec::new(),
+        reckoning: falls::reckoning_of(&empty),
+    })
 }
 
 /// Собирает таймлайны один за другим, пока монтаж правят. Составной клип, который не изменился,
@@ -108,6 +145,8 @@ struct Built {
     dressed: DressedMontages,
     /// Удары ещё считались: звуков в этой сборке не хватает.
     awaits_hits: bool,
+    /// Какие графы звука были тогда готовы.
+    graphs_edition: u64,
 }
 
 /// Собственное содержимое копий по номеру клипа. Внутри вложенной графики клип с одним номером бывает
@@ -134,11 +173,13 @@ impl TimelineBuilder {
         Some(open_timeline(&built.plan, &materials))
     }
 
-    /// Не хватает ли последней сборке звуков ударов, которые теперь уже известны.
-    pub(crate) fn has_new_hits(&self) -> bool {
-        self.previous
-            .as_ref()
-            .is_some_and(|built| built.awaits_hits && !knocks::awaits(&built.plan))
+    /// Доспело ли то, чего не хватало последней сборке: удары, которые физика ещё считала, или графы звука, за которые
+    /// до сих пор играл процессор.
+    pub(crate) fn is_outdated(&self, shelves: &Shelves) -> bool {
+        self.previous.as_ref().is_some_and(|built| {
+            built.graphs_edition != shelves.sounds.edition()
+                || built.awaits_hits && !knocks::awaits(&built.plan)
+        })
     }
 
     pub(crate) fn build(
@@ -151,8 +192,11 @@ impl TimelineBuilder {
     ) -> Timeline {
         let mut materials = Materials::new(plan, offline, automation, shelves, permits);
         materials.hurries = true;
+        // Спрашивают до сборки: граф, который доспеет посреди неё, соберут следующей.
+        let graphs_edition = shelves.sounds.edition();
         materials.previous = self.previous.take().filter(|previous| {
             !previous.awaits_hits
+                && previous.graphs_edition == graphs_edition
                 && previous.permits == *permits
                 && previous.suits(plan, &materials.files)
         });
@@ -165,6 +209,7 @@ impl TimelineBuilder {
             montages: materials.montages.into_inner(),
             dressed: materials.dressed.into_inner(),
             awaits_hits: knocks::awaits(plan),
+            graphs_edition,
         });
         timeline
     }
@@ -229,15 +274,12 @@ fn montage_timeline(
             numerator: u32::try_from(rate.numerator()).unwrap_or(u32::MAX),
             denominator: u32::try_from(rate.denominator()).unwrap_or(u32::MAX),
         },
-        audio: AudioFormat {
-            sample_rate: settings.audio().sample_rate_hz(),
-            channels: sound_channels(plan),
-        },
+        audio: materials.audio_format(),
         duration: to_media_time(montage.duration()),
         after_end: montage.after_end(),
         visual_tracks: picture.tracks(),
         felt_tracks: picture.felt_tracks(),
-        audio_tracks: audio_tracks(montage, materials.automation).collect(),
+        audio_tracks: audio_tracks(montage, materials).collect(),
         master: MasterOutput::default(),
         // Клипы молчащей дорожки остаются: выключить звук посреди волны без щелчка движок может,
         // только пока дорожка у него есть. Читать её файлы он при этом не станет.
@@ -245,6 +287,7 @@ fn montage_timeline(
             // У стоп-кадра звука нет: время в нём стоит.
             .filter(|(_, clip)| clip.motion() != ClipMotion::Hold)
             .filter_map(|(height, clip)| audio_clip(height, clip, materials, &transitions, &seams))
+            .chain(music::instruments(montage, materials, &transitions))
             .chain(knocks::knocks(
                 montage,
                 materials,
@@ -252,7 +295,7 @@ fn montage_timeline(
             ))
             .collect(),
         audio_layers: sounding_clips(montage, PlaybackTrack::contributes_to_output)
-            .filter_map(|(height, clip)| audio_layer(height, clip))
+            .filter_map(|(height, clip)| audio_layer(height, clip, materials))
             .collect(),
         reckoning: falls::reckoning_of(montage),
     }
@@ -270,9 +313,9 @@ fn tracks_from_below(montage: &MontagePlan) -> impl Iterator<Item = (usize, &Pla
 
 fn audio_tracks(
     montage: &MontagePlan,
-    automation: &SoundAutomation,
+    materials: &Materials<'_>,
 ) -> impl Iterator<Item = AudioTrack> {
-    tracks_from_below(montage).map(|(height, track)| AudioTrack {
+    tracks_from_below(montage).map(move |(height, track)| AudioTrack {
         id: track.id().value(),
         height,
         gain: if track.clips_are_heard() {
@@ -281,13 +324,28 @@ fn audio_tracks(
             0.0
         },
         balance: Balance::new(f32::from(track.mix().balance.percent()) / 100.0),
-        effects: track_effects(track),
-        automation: automation.ducking(track.id()),
+        effects: track_effects(track, montage, materials),
+        automation: materials.automation.ducking(track.id()),
     })
 }
 
 /// Ручки эффектов дорожки во времени не меняются.
-fn track_effects(track: &PlaybackTrack) -> Effects<AudioEffect> {
+fn track_effects(
+    track: &PlaybackTrack,
+    montage: &MontagePlan,
+    materials: &Materials<'_>,
+) -> Effects<AudioEffect> {
+    if has_nodes(track.effects())
+        && let Ok(within) = TimeRange::new(Time::ZERO, montage.duration())
+    {
+        let piece = Piece {
+            within,
+            effects: track.effects(),
+        };
+        if let Some(path) = sound_path(None, &[piece], &[], materials.studio()) {
+            return path.effects;
+        }
+    }
     working_effects(track.effects(), |effect| {
         effects::audio_effect(effect, Time::ZERO)
     })
@@ -400,6 +458,20 @@ impl<'plan> Materials<'plan> {
             previous: None,
             hurries: false,
             look: FrameLook::Finished,
+        }
+    }
+
+    fn studio(&self) -> Studio<'_> {
+        Studio {
+            graphs: &self.shelves.sounds,
+            format: self.audio_format(),
+        }
+    }
+
+    fn audio_format(&self) -> AudioFormat {
+        AudioFormat {
+            sample_rate: self.plan.settings().audio().sample_rate_hz(),
+            channels: sound_channels(self.plan),
         }
     }
 
@@ -685,17 +757,23 @@ fn audio_clip(
     let segment = segment.started_earlier(before);
     range.start = range.start.saturating_sub(before);
     range.end = range.end.saturating_add(after);
+    let path = sound_of(clip, materials);
+    // Спад гасит весь звук вместе с хвостом, а без спада эхо доигрывает за концом клипа.
+    let falls = after > MediaTime::ZERO || clip.fades().fade_out() > Time::ZERO;
+    let tail = if falls { MediaTime::ZERO } else { path.tail };
+    range.end = range.end.saturating_add(tail);
     Some(AudioClip {
         id: clip.id().value(),
         height,
         range,
+        tail,
         cleaning: materials.cleaning(clip, &segment.material),
         segment,
         style: Arc::new(ClipVoice {
             look: ClipLook(clip.clone()),
             levelling: materials.automation.levelling(clip.id()),
         }),
-        effects: sound_effects(clip),
+        effects: path.effects,
         // На склейке с переходом громкостью управляет он.
         fade_in: fade_length(before, clip.fades().fade_in()).max(seams.before(clip.id())),
         fade_out: fade_length(after, clip.fades().fade_out()).max(seams.after(clip.id())),
@@ -745,15 +823,25 @@ impl Seams {
 /// Перевод одного эффекта на язык движка.
 pub(super) type Translate<E> = Arc<dyn Fn(&EffectInstance, &Moment<'_>) -> Option<E> + Send + Sync>;
 
-fn sound_effects(clip: &PlaybackClip) -> Effects<AudioEffect> {
-    clip_effects(
-        clip,
-        // Звуку вырезать нечего.
-        None,
-        Arc::new(|effect: &EffectInstance, at: &Moment<'_>| {
-            effects::audio_effect(effect, at.local)
-        }),
-    )
+/// Путь звука клипа через его эффекты.
+fn sound_of(clip: &PlaybackClip, materials: &Materials<'_>) -> SoundPath {
+    let piece = Piece {
+        within: clip.timeline(),
+        effects: clip.effects(),
+    };
+    let with_nodes = has_nodes(clip.effects());
+    let with_nodes = with_nodes.then(|| sound_path(None, &[piece], &[clip], materials.studio()));
+    with_nodes.flatten().unwrap_or_else(|| SoundPath {
+        effects: clip_effects(
+            clip,
+            // Звуку вырезать нечего.
+            None,
+            Arc::new(|effect: &EffectInstance, at: &Moment<'_>| {
+                effects::audio_effect(effect, at.local)
+            }),
+        ),
+        tail: MediaTime::ZERO,
+    })
 }
 
 /// Включённые эффекты клипа, которые понимает `translate`.
@@ -814,7 +902,11 @@ impl<E: SideBySide> EffectSource<E> for ClipEffects<E> {
 }
 
 /// Слой на звуковой дорожке: меняет звук всех дорожек под ней.
-fn audio_layer(height: usize, clip: &PlaybackClip) -> Option<AudioLayer> {
+fn audio_layer(
+    height: usize,
+    clip: &PlaybackClip,
+    materials: &Materials<'_>,
+) -> Option<AudioLayer> {
     if clip.selected_stream() != SelectedStream::Adjustment(MediaKind::Audio) {
         return None;
     }
@@ -823,7 +915,7 @@ fn audio_layer(height: usize, clip: &PlaybackClip) -> Option<AudioLayer> {
         height,
         range: to_media_range(clip.timeline()),
         style: Arc::new(ClipLook(clip.clone())),
-        effects: sound_effects(clip),
+        effects: sound_of(clip, materials).effects,
         fade_in: to_media_time(clip.fades().fade_in()),
         fade_out: to_media_time(clip.fades().fade_out()),
     })

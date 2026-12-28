@@ -8,6 +8,7 @@ use crate::engine::{
     cutouts::CutoutRecipe,
     shelves::{FootageLooks, Shelves},
     smooth_frames::SmoothRecipe,
+    sound_graphs::SoundChoices,
 };
 use crate::model::project::Project;
 use crate::project_file::{self, ProjectRecord};
@@ -45,6 +46,8 @@ pub(super) struct ExportTask {
     pub(super) noise: NoiseLook,
     /// Как прибавлять детали.
     pub(super) detail: DetailLook,
+    /// Как считать инструменты и обработку звука.
+    pub(super) sound: SoundChoices,
     /// Папка с физикой, закреплённой за проектом.
     pub(super) kept_physics: Option<PathBuf>,
 }
@@ -75,6 +78,7 @@ impl ExportTask {
             smooth: snapshot.smooth(),
             noise: snapshot.noise(),
             detail: snapshot.detail(),
+            sound: snapshot.sound(),
         })
     }
 

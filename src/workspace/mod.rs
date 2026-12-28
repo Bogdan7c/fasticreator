@@ -33,6 +33,7 @@ pub mod noise;
 pub mod object_masks;
 pub mod occupied;
 pub mod smooth;
+pub mod sound_graphs;
 mod tables;
 mod templates;
 pub mod tracking;
@@ -572,6 +573,7 @@ impl Workspace {
             gaps: self.settings.gaps,
             tracking: std::mem::take(&mut self.settings.tracking),
             smooth_motion: self.settings.smooth_motion,
+            sound_graphs: self.settings.sound_graphs,
             noise: self.settings.noise,
             detail: self.settings.detail,
             object_masks: std::mem::take(&mut self.settings.object_masks),

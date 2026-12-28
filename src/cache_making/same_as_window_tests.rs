@@ -11,6 +11,7 @@ use crate::{
         effect_permits::EffectPermits,
         plan::PlaybackPlan,
         shelves::{FootageLooks, Shelves},
+        sound_graphs::{SoundChoices, SoundGraphs},
     },
     model::{
         detail::DetailCare,
@@ -56,6 +57,10 @@ pub(crate) fn every_choice_reaches_the_helper(
         let mut shelves = Shelves::of_system(looks);
         shelves.recipe = Arc::new(recipe);
         shelves.physics.beside_project = Some(folder.path().join("kept"));
+        shelves.sounds = SoundGraphs::on_processor(SoundChoices {
+            longest_tail: std::time::Duration::from_secs(7),
+            ..SoundChoices::default()
+        });
         shelves
     };
     let usual = Shown::of(&in_window(&project, &window(|_, _| {})));
@@ -68,7 +73,7 @@ pub(crate) fn every_choice_reaches_the_helper(
             Shown::of(&timeline) == shown,
             "{choice}: помощник собрал другой монтаж"
         );
-        // Закреплённая физика на этом монтаже не видна. Словами сверяются все полки, в том числе будущие.
+        // Закреплённая физика и настройки звука на этом монтаже не видны. Словами сверяются все полки, в том числе будущие.
         assert_eq!(format!("{shelves:?}"), format!("{window:?}"), "{choice}");
     }
 }

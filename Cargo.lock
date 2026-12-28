@@ -1295,6 +1295,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sheets",
+ "sound",
  "svg-picture",
  "template-file",
  "thiserror 2.0.20",

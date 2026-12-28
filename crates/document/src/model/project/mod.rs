@@ -196,7 +196,7 @@ pub use place::{Place, PlaceGone};
 pub use placement::{EditPlan, EditStep, PlacedClip, Placement, PlannedClip, ShiftPlan};
 pub use playing::{
     InstrumentEdit, InstrumentPlace, MusicEdit, NewPlay, NoteChange, NoteEdit, PatternEdit,
-    PerformanceEdit, PlacedInstrument, Placing, PlayedNote,
+    PerformanceEdit, PlacedInstrument, Placing, PlayedKey, PlayedNote,
 };
 pub use presence::ClipFades;
 pub use recording::{HandCare, KnobTake};

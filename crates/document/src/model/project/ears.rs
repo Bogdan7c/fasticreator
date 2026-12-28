@@ -4,8 +4,8 @@
 //! его клипу после каждой правки и после каждого прослушанного файла. Дальше клип отвечает сам.
 use super::{Clip, ClipContent, ClipMotion, Project, SequenceId, Track, TrackKind};
 use crate::model::{
-    ear::{Ear, EarSource, Levels},
-    ids::{ClipId, MotionId},
+    ear::{Ear, EarSource, Levels, SoundKey},
+    ids::{ClipId, InstrumentId, MotionId},
     keyframe::KeyframeParameter,
     knowledge::{Knowledge, Question, Seen},
     media::{MediaContentKey, MediaKind},
@@ -43,10 +43,11 @@ struct SoundPiece {
 
 #[derive(Debug, PartialEq)]
 enum PieceSound {
-    File {
-        file: MediaContentKey,
+    /// Файл или инструмент.
+    Own {
+        key: SoundKey,
         levels: Seen<Arc<Levels>>,
-        /// Размах сильного удара среди всех кусков этого файла в монтаже. Ноль — в них тишина.
+        /// Размах сильного удара среди всех кусков этого файла или клипов этого инструмента в монтаже. Ноль — в них тишина.
         full: f32,
     },
     /// Составной клип: внутри у него свой монтаж.
@@ -82,7 +83,7 @@ impl SoundMontage {
             .collect()
     }
 
-    fn files(&self, found: &mut Vec<(MediaContentKey, bool)>) {
+    fn files(&self, found: &mut Vec<(SoundKey, bool)>) {
         for piece in &self.pieces {
             piece.files(found);
         }
@@ -90,7 +91,7 @@ impl SoundMontage {
 
     fn is_heard(&self) -> bool {
         self.pieces.iter().any(|piece| match &piece.sound {
-            PieceSound::File { levels, .. } => levels.peek().is_some(),
+            PieceSound::Own { levels, .. } => levels.peek().is_some(),
             PieceSound::Montage(inner) => inner.is_heard(),
         })
     }
@@ -135,9 +136,9 @@ impl SoundMontage {
 }
 
 impl SoundPiece {
-    fn files(&self, found: &mut Vec<(MediaContentKey, bool)>) {
+    fn files(&self, found: &mut Vec<(SoundKey, bool)>) {
         match &self.sound {
-            PieceSound::File { file, levels, .. } => found.push((*file, levels.peek().is_some())),
+            PieceSound::Own { key, levels, .. } => found.push((*key, levels.peek().is_some())),
             PieceSound::Montage(inner) => inner.files(found),
         }
     }
@@ -149,13 +150,19 @@ impl SoundPiece {
         if !is_sounding {
             return 0.0;
         }
-        let source = clip.source_time_at(at);
         let level = match &self.sound {
-            PieceSound::File { levels, full, .. } => match levels.get() {
-                Some(levels) if *full > 0.0 => (levels.at(source) / full).min(1.0),
+            PieceSound::Own { key, levels, full } => match levels.get() {
+                Some(levels) if *full > 0.0 => {
+                    let heard = match key {
+                        SoundKey::File(_) => clip.source_time_at(at),
+                        // Инструмент слушали уже на его местах: скорость клипа в них есть.
+                        SoundKey::Played(_) => clip.local_time(at),
+                    };
+                    (levels.at(heard) / full).min(1.0)
+                }
                 _ => 0.0,
             },
-            PieceSound::Montage(inner) => inner.level(source),
+            PieceSound::Montage(inner) => inner.level(clip.source_time_at(at)),
         };
         level * clip.relative_loudness_at(clip.local_time(at))
     }
@@ -224,8 +231,8 @@ impl TiedSound {
         through.fold(own, |at, clip| clip.timeline_time_of(at))
     }
 
-    /// Файлы, которые звучат, пока на экране клип длиной `length`, и слышно ли их уже.
-    pub fn files_within(&self, length: Time) -> Vec<(MediaContentKey, bool)> {
+    /// Файлы и инструменты, которые звучат, пока на экране клип длиной `length`, и слышно ли их уже.
+    pub fn files_within(&self, length: Time) -> Vec<(SoundKey, bool)> {
         let mut found = Vec::new();
         let (start, end) = (self.heard_time(Time::ZERO), self.heard_time(length));
         for piece in self.montage.within(start.min(end), start.max(end)) {
@@ -234,8 +241,8 @@ impl TiedSound {
         found
     }
 
-    /// Файлы, которые это движение слушает, и слышно ли их уже.
-    pub fn files(&self) -> Vec<(MediaContentKey, bool)> {
+    /// Файлы и инструменты, которые это движение слушает, и слышно ли их уже.
+    pub fn files(&self) -> Vec<(SoundKey, bool)> {
         let mut found = Vec::new();
         self.montage.files(&mut found);
         found
@@ -308,8 +315,8 @@ impl Clip {
 }
 
 impl Project {
-    /// Файлы, которые ждёт хоть одно движение и которых ещё никто не слушал.
-    pub fn unheard_sounds(&self, knowledge: &Knowledge) -> Vec<MediaContentKey> {
+    /// Звуки, которые ждёт хоть одно движение и которых ещё никто не слушал.
+    pub fn unheard_sounds(&self, knowledge: &Knowledge) -> Vec<SoundKey> {
         let mut wanted = Vec::new();
         for (_, ear) in self.ears() {
             let files = ear.tied().map(|tied| tied.files()).unwrap_or_default();
@@ -322,13 +329,8 @@ impl Project {
         wanted
     }
 
-    /// Файлы, которых ещё никто не слушал, для движения, которое только примеряют.
-    pub fn unheard_by(
-        &self,
-        clip: ClipId,
-        ear: &Ear,
-        knowledge: &Knowledge,
-    ) -> Vec<MediaContentKey> {
+    /// То же для движения, которое только примеряют.
+    pub fn unheard_by(&self, clip: ClipId, ear: &Ear, knowledge: &Knowledge) -> Vec<SoundKey> {
         let place = (self.open_sequence(), clip);
         let found = self.sound_for(place, ear, knowledge, &mut HashMap::new());
         let files = found.map(|sound| sound.files()).unwrap_or_default();
@@ -539,14 +541,14 @@ impl Project {
                     let Some(source) = self.media_source(*media) else {
                         continue;
                     };
-                    let file = source.content_key();
-                    let heard = knowledge.heard();
-                    let told = heard.levels(file, (ear.low, ear.high), ear.hears);
-                    PieceSound::File {
-                        file,
-                        levels: knowledge.admit(told, || Question::Sound(file)),
-                        full: 0.0,
-                    }
+                    PieceSound::heard(source.content_key().into(), ear, knowledge)
+                }
+                ClipContent::Instrument(_) => {
+                    // Чего инструмент не играет, того и не слышно.
+                    let Some(played) = self.played_key(clip) else {
+                        continue;
+                    };
+                    PieceSound::heard(played.into(), ear, knowledge)
                 }
                 ClipContent::Compound(compound) => {
                     let inner = SequenceId::Compound(*compound);
@@ -565,7 +567,6 @@ impl Project {
                 | ClipContent::Shape(_)
                 | ClipContent::Adjustment
                 | ClipContent::Group { .. }
-                | ClipContent::Instrument(_)
                 | ClipContent::Force => {
                     continue;
                 }
@@ -584,23 +585,71 @@ impl Project {
     }
 }
 
-/// Узнаёт, какой удар считать сильным. Куски одного файла судят вместе: разрез песни не должен
-/// ничего менять.
+impl PieceSound {
+    fn heard(key: SoundKey, ear: &Ear, knowledge: &Knowledge) -> Self {
+        let told = knowledge.heard();
+        let told = told.levels(key, (ear.low, ear.high), ear.hears);
+        Self::Own {
+            key,
+            levels: knowledge.admit(told, || Question::Sound(key)),
+            full: 0.0,
+        }
+    }
+}
+
+/// Чьи куски судят вместе: разрез песни не должен ничего менять.
+#[derive(PartialEq, Eq, Hash)]
+enum Loud {
+    File(MediaContentKey),
+    Instrument(InstrumentId),
+}
+
+impl SoundPiece {
+    fn judged_with(&self) -> Option<Loud> {
+        match &self.sound {
+            PieceSound::Own { key, .. } => match key {
+                SoundKey::File(file) => Some(Loud::File(*file)),
+                SoundKey::Played(_) => {
+                    let own = self.clip.performance()?;
+                    Some(Loud::Instrument(own.instrument()))
+                }
+            },
+            PieceSound::Montage(_) => None,
+        }
+    }
+}
+
+/// Узнаёт, какой удар считать сильным.
 fn weigh(pieces: &mut [SoundPiece]) {
     let mut parts: HashMap<MediaContentKey, Vec<TimeSpan>> = HashMap::new();
     for piece in pieces.iter() {
-        if let PieceSound::File { file, .. } = &piece.sound {
+        if let Some(Loud::File(file)) = piece.judged_with() {
             parts
-                .entry(*file)
+                .entry(file)
                 .or_default()
                 .push(piece.clip.source_range());
         }
     }
+    let mut loud: HashMap<Loud, f32> = HashMap::new();
+    for piece in pieces.iter() {
+        let (Some(whose), PieceSound::Own { levels, .. }) = (piece.judged_with(), &piece.sound)
+        else {
+            continue;
+        };
+        let own = |levels: &Arc<Levels>| match &whose {
+            Loud::File(file) => levels.full_within(parts.get(file)?),
+            Loud::Instrument(_) => {
+                levels.full_within(&[TimeSpan::new(Time::ZERO, piece.clip.duration())])
+            }
+        };
+        let full = levels.peek().and_then(own).unwrap_or(0.0);
+        let known = loud.entry(whose).or_default();
+        *known = known.max(full);
+    }
     for piece in pieces {
-        if let PieceSound::File { file, levels, full } = &mut piece.sound {
-            let found = levels.peek();
-            let found = found.and_then(|levels| levels.full_within(parts.get(file)?));
-            *full = found.unwrap_or(0.0);
+        let own = piece.judged_with().and_then(|whose| loud.get(&whose));
+        if let (Some(own), PieceSound::Own { full, .. }) = (own.copied(), &mut piece.sound) {
+            *full = own;
         }
     }
 }

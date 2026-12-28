@@ -449,11 +449,11 @@ impl PlaybackBridge {
             && loaded.steady == *knowledge.steady_pictures()
             && loaded.heard == *knowledge.heard()
             && !sound.has_news()
-            && !self.builder.has_new_hits()
+            && !self.builder.is_outdated(&self.shelves)
         {
             return None;
         }
-        let has_new_hits = self.builder.has_new_hits();
+        let is_outdated = self.builder.is_outdated(&self.shelves);
         let device = self.device.as_mut()?;
         let trial = self.trial.clone();
         let (stored, seen) = trial.as_ref().map_or((stored, seen), |trial| {
@@ -519,12 +519,12 @@ impl PlaybackBridge {
                     && old.detailed == detailed
                     && old.plan.has_same_playback_as(&plan)
             });
-        if same && !sound.has_news() && !has_new_hits {
+        if same && !sound.has_news() && !is_outdated {
             return Some(told);
         }
         // Новый файл мог ничего не изменить: тогда и проигрывателю сообщать нечего.
         let retuned = sound.consider(&plan);
-        if same && !retuned && !has_new_hits {
+        if same && !retuned && !is_outdated {
             return Some(told);
         }
         let settings = plan.settings();

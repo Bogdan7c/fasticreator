@@ -3,6 +3,7 @@ use crate::engine::{
     cutouts::CutoutRecipe,
     shelves::{FootageLooks, Shelves},
     smooth_frames::SmoothRecipe,
+    sound_graphs::{SoundChoices, SoundGraphs},
 };
 use crate::{
     model::{
@@ -79,6 +80,8 @@ pub(crate) struct OpenMontage {
     noise: NoiseLook,
     /// Как прибавлять детали.
     detail: DetailLook,
+    /// Как считать графы звука. В кадрах их не слышно, но монтаж у помощника тот же, что в окне.
+    sound: SoundChoices,
     /// Папка с физикой, закреплённой за проектом.
     kept_physics: Option<PathBuf>,
 }
@@ -138,6 +141,7 @@ impl OpenMontage {
             smooth: SmoothRecipe::of(&shelves.smooth),
             noise: shelves.clean.look(),
             detail: shelves.detail.look(),
+            sound: *shelves.sounds.choices(),
         })
     }
 
@@ -148,7 +152,10 @@ impl OpenMontage {
             detail: self.detail,
             smooth: self.smooth,
         };
-        Shelves::of_task(looks, self.recipe.clone(), self.kept_physics.clone())
+        Shelves {
+            sounds: SoundGraphs::on_processor(self.sound),
+            ..Shelves::of_task(looks, self.recipe.clone(), self.kept_physics.clone())
+        }
     }
 
     pub(super) fn project(&self) -> Result<Project, String> {

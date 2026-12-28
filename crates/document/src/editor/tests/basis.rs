@@ -440,7 +440,7 @@ fn a_command_waits_for_the_heard_sound() {
     let refused = scene.hooked(&scene.project, Basis::Final(&nothing));
     assert_eq!(
         refused,
-        Err(CommandError::NotReady(vec![Question::Sound(file)]))
+        Err(CommandError::NotReady(vec![Question::Sound(file.into())]))
     );
     let heard = nothing.with_heard(nothing.heard().with(file, Some(Arc::new(Drum))));
     scene

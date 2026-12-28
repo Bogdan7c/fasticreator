@@ -1,9 +1,9 @@
 //! Звук ударов: у падающего клипа каждый удар слышен, а сильный — громче.
-use super::{Materials, PlaybackPlan, to_media_time};
+use super::{Materials, PlaybackPlan, music, to_media_time};
 use crate::{
     engine::plan::{MontagePlan, track::PlaybackClip},
     model::{
-        ids::MediaId,
+        ids::{ClipId, MediaId},
         physics::{Physics, PhysicsKnob, Strike},
         time::{TICKS_PER_SECOND, Time},
     },
@@ -15,7 +15,7 @@ use media_engine::{
         Retouch, StyleSource, VisualStyle,
     },
 };
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 /// Удары ближе этого друг к другу ухо слышит как один: из них звучит самый сильный.
 const TOGETHER: Time = Time::from_ticks(TICKS_PER_SECOND / 40);
@@ -26,13 +26,8 @@ pub(super) fn knocks(
     materials: &Materials<'_>,
     height: usize,
 ) -> Vec<AudioClip> {
-    let tracks = montage.visual().tracks().iter();
-    let clips = tracks
-        .filter(|track| track.contributes_to_output())
-        .flat_map(|track| track.clips())
-        .filter(|clip| clip.enabled());
     let mut knocks = Vec::new();
-    for clip in clips {
+    for clip in shown(montage) {
         let Some((physics, media)) = clip.physics().and_then(|own| Some((own, own.sound()?)))
         else {
             continue;
@@ -40,20 +35,38 @@ pub(super) fn knocks(
         let Some(sound) = Sound::of(materials, media) else {
             continue;
         };
-        let least = physics.number_at(PhysicsKnob::HitLeast, Time::ZERO) / 100.0;
-        for (number, strike) in heard(clip, materials.hurries, least).iter().enumerate() {
+        for (number, strike) in audible(clip, materials.hurries).iter().enumerate() {
             knocks.extend(sound.at(strike, volume_of(physics), (clip, number), height));
         }
     }
     knocks
 }
 
+/// Клипы, которые видно: предмет скрытой дорожки не стучит.
+fn shown(montage: &MontagePlan) -> impl Iterator<Item = &PlaybackClip> {
+    let tracks = montage.visual().tracks().iter();
+    tracks
+        .filter(|track| track.contributes_to_output())
+        .flat_map(|track| track.clips())
+        .filter(|clip| clip.enabled())
+}
+
+/// Те из клипов `wanted`, чьи столкновения слышны.
+pub(super) fn struck<'a>(
+    montage: &'a MontagePlan,
+    wanted: &'a [ClipId],
+) -> impl Iterator<Item = &'a PlaybackClip> {
+    shown(montage).filter(|clip| clip.physics().is_some() && wanted.contains(&clip.id()))
+}
+
 /// Ждут ли звуки расчёта, который ещё идёт. Окну ждать нельзя: оно соберёт монтаж ещё раз, когда удары досчитаются.
 pub(super) fn awaits(plan: &PlaybackPlan) -> bool {
-    let mut clips = plan.every_montage().flat_map(MontagePlan::clips);
-    clips.any(|clip| {
-        let sounds = clip.physics().is_some_and(|own| own.sound().is_some());
-        sounds && clip.is_still_falling()
+    plan.every_montage().any(|montage| {
+        let listened: HashSet<ClipId> = music::listened(montage).collect();
+        montage.clips().any(|clip| {
+            let sounds = clip.physics().is_some_and(|own| own.sound().is_some());
+            (sounds || listened.contains(&clip.id())) && clip.is_still_falling()
+        })
     })
 }
 
@@ -61,8 +74,11 @@ fn volume_of(physics: &Physics) -> f32 {
     physics.number_at(PhysicsKnob::HitVolume, Time::ZERO) / 100.0
 }
 
-/// Удары, которые слышно. Из слившихся остаётся самый сильный.
-fn heard(clip: &PlaybackClip, hurries: bool, least: f32) -> Vec<Strike> {
+/// Удары клипа, которые слышно, по порядку. Из слившихся остаётся самый сильный.
+pub(super) fn audible(clip: &PlaybackClip, hurries: bool) -> Vec<Strike> {
+    let least = clip.physics().map_or(0.0, |physics| {
+        physics.number_at(PhysicsKnob::HitLeast, Time::ZERO) / 100.0
+    });
     let strikes = if hurries {
         clip.known_strikes()
     } else {
@@ -120,6 +136,7 @@ impl<'a> Sound<'a> {
             id: id_of(clip.id().value(), number),
             height,
             range: MediaRange::new(start, to_media_time(end)),
+            tail: MediaTime::ZERO,
             segment: MediaSegment {
                 material: self.material.clone(),
                 profile: file.color.profile(),
@@ -144,7 +161,7 @@ impl<'a> Sound<'a> {
 }
 
 /// Номер, которого нет ни у одного клипа документа: свои номера он раздаёт подряд от единицы.
-const fn id_of(clip: u64, number: usize) -> u64 {
+pub(super) const fn id_of(clip: u64, number: usize) -> u64 {
     const OWN: u64 = 1 << 63;
     OWN | clip << 20 | number as u64
 }

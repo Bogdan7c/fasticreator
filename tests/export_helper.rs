@@ -149,6 +149,11 @@ fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) ->
             "duration_ticks": 2 * SECOND, "frame_size": null, "path": path
         })
     };
+    let time = |milliseconds: u32| {
+        json!({
+            "secs": milliseconds / 1000, "nanos": milliseconds % 1000 * 1_000_000
+        })
+    };
     let project = json!({
         "format": "fasticreator-project", "version": 2,
         "project": {
@@ -175,6 +180,11 @@ fn task_with_tracks(output: &Path, video: &Path, movie: Movie, tracks: Value) ->
         // Чем готовить кадры впрок: в этих роликах готовить нечего, поэтому всё по умолчанию.
         "prepared": FilmStyle::default(), "noise": NoiseLook::default(),
         "detail": DetailLook::default(), "kept_physics": null,
+        "sound": {
+            "live_block": 256, "live_blocks_ahead": 8, "patience": time(20), "start_patience": time(200),
+            "longest_catch_up": time(10_000), "file_block": 4096, "quiet_db": -90.0,
+            "late_is_heard": false, "longest_tail": time(30_000)
+        },
         "smooth": {"look": SmoothLook::default(), "shutter": 0.5},
         "recipe": {
             "follower": "", "edge": "", "detail": 0, "soft_reach": 0.0, "hair_reach": 0.0,

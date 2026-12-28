@@ -12,8 +12,8 @@ use super::{
     black_box::BlackBoxSettings, charts::ChartSettings, history::HistorySettings,
     noise::NoiseSettings, object_masks::ObjectMaskSettings, occupied::OccupiedSettings,
     originals::OriginalsSettings, proxies::ProxySettings, render_cache::RenderCacheSettings,
-    smooth::SmoothSettings, storage::StorageSettings, tables::TableSettings,
-    templates::TemplateSettings, tracking::TrackingSettings,
+    smooth::SmoothSettings, sound_graphs::SoundGraphSettings, storage::StorageSettings,
+    tables::TableSettings, templates::TemplateSettings, tracking::TrackingSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -322,6 +322,9 @@ pub struct WorkspaceSettings {
     /// Плавные кадры.
     #[serde(default)]
     pub smooth_motion: SmoothSettings,
+    /// Как считать инструменты и обработку звука. Своей страницы в окне нет.
+    #[serde(default, skip_serializing_if = "SoundGraphSettings::is_usual")]
+    pub sound_graphs: SoundGraphSettings,
     /// Вырезание предметов.
     #[serde(default)]
     pub object_masks: ObjectMaskSettings,
@@ -491,6 +494,7 @@ impl WorkspaceSettings {
             noise: NoiseSettings::default(),
             detail: DetailSettings::default(),
             smooth_motion: SmoothSettings::default(),
+            sound_graphs: SoundGraphSettings::default(),
             object_masks: ObjectMaskSettings::default(),
             storage: StorageSettings::default(),
             black_box: BlackBoxSettings::default(),

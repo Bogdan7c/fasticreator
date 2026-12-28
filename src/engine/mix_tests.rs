@@ -120,7 +120,7 @@ fn an_unchanged_compound_is_handed_over_as_the_same_montage() {
         );
         match &timeline.audio_clips[0].segment.material {
             Material::Montage(inside) => (inside.clone(), timeline),
-            Material::File(_) => panic!("ждали составной клип"),
+            Material::File(_) | Material::Silence => panic!("ждали составной клип"),
         }
     };
     let (first, _) = build(&montage.project);

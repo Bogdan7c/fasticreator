@@ -322,7 +322,10 @@ fn keys_belong_to_the_clip_and_constants_to_the_instrument() {
     let document = editor.document();
     assert_eq!(shown(document, clip, 0.5), 50.0);
     assert_eq!(shown(document, halves[1], 2.5), 30.0);
-    reopened(document);
+    // Открытый проект отвечает о ручках до всякой правки.
+    let opened = reopened(document);
+    assert_eq!(shown(&opened, clip, 0.5), 50.0);
+    assert_eq!(shown(&opened, halves[1], 2.5), 30.0);
 
     // Сняли анимацию: ручка осталась на значении, и слышат его обе половины.
     let stop = EditorCommand::StopClipAnimation {

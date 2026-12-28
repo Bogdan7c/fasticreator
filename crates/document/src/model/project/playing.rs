@@ -5,6 +5,7 @@
 //! в один паттерн и звучат одним инструментом; у копии клипа и то и другое своё.
 mod edits;
 mod placing;
+mod print;
 
 use super::{Clip, ClipContent, ClipOpError, ClipSpec, Project, SequenceId, Speed, Track};
 use crate::model::{
@@ -23,6 +24,7 @@ pub use edits::{
     PerformanceEdit, PlacedInstrument,
 };
 pub use placing::{Placing, PlayedNote};
+pub use print::PlayedKey;
 use std::sync::Arc;
 
 impl ClipSpec {

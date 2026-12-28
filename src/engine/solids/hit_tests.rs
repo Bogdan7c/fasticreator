@@ -152,7 +152,7 @@ fn the_window_hears_hits_when_they_are_ready() {
     let automation = Arc::default();
     let mut build = || {
         let timeline = builder.build(&plan, &offline, &automation, &shelves, &permits);
-        (timeline.audio_clips.len(), builder.has_new_hits())
+        (timeline.audio_clips.len(), builder.is_outdated(&shelves))
     };
     build();
     let bodies = plan.bodies().unwrap();

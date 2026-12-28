@@ -413,6 +413,8 @@ impl Project {
         for (compound, looks) in looks {
             project.restore_looks(compound, looks, &mut claims)?;
         }
+        // По найденному инструменту клип отвечает о своих ручках: без этого открытый проект молчал бы до первой правки.
+        project.tie_instruments();
         // Привязка к предмету, которого в файле нет, не повод отнимать у человека проект.
         project.drop_lost_follows();
         project.drop_lost_parents_everywhere();

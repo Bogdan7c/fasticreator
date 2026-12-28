@@ -41,7 +41,7 @@ use std::{
 use super::timeline::{to_media_time, to_project_time};
 
 /// Подробность формы волны: хватает на масштаб, где секунда занимает сотню пикселей.
-const WAVEFORM_PEAKS_PER_SECOND: u32 = 100;
+pub(super) const WAVEFORM_PEAKS_PER_SECOND: u32 = 100;
 /// Сколько держать файлы открытыми после последней миниатюры.
 const IDLE_SOURCES: Duration = Duration::from_secs(2);
 
