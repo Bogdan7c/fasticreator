@@ -51,6 +51,42 @@ fn what_does_not_fit_is_refused_before_it_is_made() {
     }
 }
 
+/// Основной кадр в предел не помещается, а маленький формат того же монтажа — помещается. Цена у каждого своя, и маленькому
+/// чужой размер не мешает.
+#[test]
+fn a_small_format_costs_as_much_as_it_weighs() {
+    let small = 640 * 360 * 4;
+    let bench = Bench::measured(drawn_film(), small);
+    let editor = bench.program("editor", &[Right::ReadProject, Right::EditDirectly]);
+    let size = json!({ "width": 640, "height": 360 });
+    editor.edit(
+        "small",
+        "format.add",
+        json!({ "name": "Small", "size": size }),
+    );
+    let format = bench.host.confirmed().formats().iter().next().unwrap().id();
+    let format = json!({ "variant": 1, "format": format.as_str() });
+    let format: Place = serde_json::from_value(format).unwrap();
+    let program = bench.program("saver", &TO_SEE);
+    let lent = program.lease_at("project.frame", json!({ "at": "1s" }), format);
+    let lent = lent.unwrap();
+    assert!(matches!(
+        lent.shape,
+        ResourceShape::Picture {
+            width: 640,
+            height: 360,
+            ..
+        }
+    ));
+    assert_eq!(program.bytes(&lent).len() as u64, small);
+    let release = Request::Release { resource: lent.id };
+    assert!(matches!(program.ask(release), ServerMessage::Done { .. }));
+    // Основной кадр крупнее, и ему в том же пределе места нет.
+    let whole = json!({ "at": "1s", "within": { "width": 1280, "height": 720 } });
+    let refused = program.lease("project.frame", whole).unwrap_err();
+    assert_eq!(reason(&refused), reasons::LEASE_TOO_LARGE);
+}
+
 /// Цену звука называют раньше, чем смотрят на длину монтажа: слишком длинный участок не готовят и не считают в байтах.
 #[test]
 fn a_piece_that_is_too_long_is_refused_without_a_price() {

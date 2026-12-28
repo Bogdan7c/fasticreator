@@ -97,17 +97,33 @@ fn telling() -> TellingLimits {
     }
 }
 
+/// Видеокарта проверок и пустые полки в этой папке.
+fn kit_in(folder: &TempDir) -> Kit {
+    Kit {
+        gpu: media_engine::test_support::gpu(),
+        shelves: crate::shelves::Shelves::within(folder.path()),
+        prepared: FilmStyle::default(),
+    }
+}
+
 impl Bench {
     fn new(project: Project) -> Self {
         let folder = TempDir::new("ports");
-        let gpu = media_engine::test_support::gpu();
-        let shelves = crate::shelves::Shelves::within(folder.path());
-        let kit = Kit {
-            gpu,
-            shelves,
-            prepared: FilmStyle::default(),
-        };
+        let kit = kit_in(&folder);
         Self::with(project, Some(kit), folder, settings())
+    }
+
+    /// Стол с картой, где одному клиенту отведено столько памяти, а сторона картинки не ограничена.
+    fn measured(project: Project, bytes: u64) -> Self {
+        let folder = TempDir::new("ports");
+        let kit = kit_in(&folder);
+        let mut settings = settings();
+        settings.hub.leases.bytes_per_client = bytes;
+        let limits = ServingLimits {
+            picture_side: NonZeroU32::new(1_920).unwrap(),
+            ..serving()
+        };
+        Self::over(project, Some(kit), folder, (settings, limits))
     }
 
     /// Стол, где на всё, что отдано одному клиенту, отведено столько памяти, а карты нет: до неё дело дойти не должно.
@@ -123,10 +139,19 @@ impl Bench {
     }
 
     fn with(project: Project, kit: Option<Kit>, folder: TempDir, settings: Settings) -> Self {
+        Self::over(project, kit, folder, (settings, serving()))
+    }
+
+    fn over(
+        project: Project,
+        kit: Option<Kit>,
+        folder: TempDir,
+        (settings, limits): (Settings, ServingLimits),
+    ) -> Self {
         let shop: Arc<dyn Workshop> = Arc::new(TestShop { kit });
         let runner = FakeRunner::default();
         let desk = ExportDesk::new(Box::new(runner.clone()), 100);
-        let resources = Arc::new(MediaResources::new(Arc::clone(&shop), serving()));
+        let resources = Arc::new(MediaResources::new(Arc::clone(&shop), limits));
         let exports = Arc::new(ExportActions::new(Arc::clone(&shop), desk.clone()));
         let diagnostics = Arc::new(Diagnostics::new(shop, telling()));
         let ports = Ports {
@@ -215,10 +240,14 @@ impl Program {
     }
 
     fn lease(&self, resource: &str, input: Value) -> Result<Lease, Refusal> {
+        self.lease_at(resource, input, Place::root(VariantId(1)))
+    }
+
+    fn lease_at(&self, resource: &str, input: Value, place: Place) -> Result<Lease, Refusal> {
         let request = Request::Acquire {
             resource: resource.to_owned(),
             input,
-            place: Place::root(VariantId(1)),
+            place,
         };
         match self.ask(request) {
             ServerMessage::Lease { lease, .. } => Ok(lease),

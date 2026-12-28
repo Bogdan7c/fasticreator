@@ -3,24 +3,20 @@
 //! Помощников два: один пишет ролик, другой считает кадры впрок. Задания у них свои, а рассказывают о работе
 //! они одинаково, поэтому ни один из них не знает о другом ради общего языка.
 use crate::refusal::EngineRefusal;
-use media_engine::error::EngineError;
+use media_engine::{error::EngineError, export::DraftFile};
 use serde::{Deserialize, Serialize};
 
-/// Что помощник сообщает в stdout. Всё, кроме `Progress`, — последнее сообщение.
+/// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Cancelled` или `Failed`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum HelperMessage {
     /// Доля готового от 0 до 1.
     Progress(f64),
+    /// Заведён временный файл: упадёт помощник — убирать его редактору.
+    Draft(DraftFile),
     Finished,
     Cancelled,
     Failed(HelperFailure),
-}
-
-impl HelperMessage {
-    pub(crate) const fn is_last(&self) -> bool {
-        !matches!(self, Self::Progress(_))
-    }
 }
 
 /// Почему помощник не доделал работу.

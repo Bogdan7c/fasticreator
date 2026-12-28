@@ -32,7 +32,10 @@ fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::Filter => "An effect could not be applied.",
         EngineRefusal::NotWritten => "Export failed.",
         EngineRefusal::PlaceTaken { file } => {
-            return format!("{file} already exists, and it was not to be replaced.");
+            return format!(
+                "Another {file} appeared in the folder meanwhile, so it was left alone. Export again to \
+                 replace it, or choose another name."
+            );
         }
         EngineRefusal::FolderChanged => "The folder for this file was moved or replaced.",
         EngineRefusal::NotPlayable => "This project cannot be played.",

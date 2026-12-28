@@ -95,7 +95,7 @@ operations::reasons! {
     ENGINE_FAILED = "engine.failed", "Движок не справился. Почему, сказано в why.";
     ENGINE_BUSY = "engine.busy", "Просьб о кадрах или звуке ждёт столько, сколько разрешено. Повторить немного позже.";
     ENGINE_CLOSING = "engine.closing", "Редактор закрывается: ни кадров, ни звука он больше не делает.";
-    CARD_NOT_OPENED = "card.not_opened", "Видеокарта не открылась, и считать не на чем. Почему, сказано в why.";
+    CARD_NOT_OPENED = "card.not_opened", "Видеокарта не открылась, и считать не на чем. Вид беды сказан в why; подробности видит владелец.";
     MOMENT_OUTSIDE = "moment.outside", "Этого места в монтаже нет: оно раньше начала или позже конца.";
     PICTURE_TOO_LARGE = "picture.too_large", "Такую большую картинку здесь не отдают. Предел стороны — в most.";
     SOUND_TOO_LONG = "sound.too_long", "Столько звука за раз не отдают. Предел в отсчётах — в most.";

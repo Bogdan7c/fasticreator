@@ -7,7 +7,7 @@ use crate::test_support::TempDir;
 use crate::ui::editor_request::RangeEdit;
 use crate::ui::top_bar::TopBarAction;
 use egui::Context;
-use media_engine::error::EngineError;
+use media_engine::{error::EngineError, export::IfTaken};
 use std::path::{Path, PathBuf};
 
 /// Приложение с открытым окном экспорта, которое предлагает файл в своей папке.
@@ -50,6 +50,12 @@ impl Stage {
 
     fn started(&self) -> usize {
         self.app.fake_exports.script().started.len()
+    }
+
+    /// Можно ли заменить файл, по последнему заданию.
+    fn if_taken(&self) -> IfTaken {
+        let script = self.app.fake_exports.script();
+        script.started.last().unwrap().request().publishing.if_taken
     }
 
     fn phase(&self) -> ExportPhase {
@@ -96,6 +102,23 @@ fn existing_file_is_replaced_only_after_the_second_press() {
     assert_eq!(stage.started(), 0);
     stage.press("Export video");
     assert_eq!(stage.started(), 1);
+    assert_eq!(stage.if_taken(), IfTaken::Replace, "человек согласился");
+}
+
+/// Файла при нажатии не было, и о замене никто не спрашивал. Появился он позже — его не тронут, а человеку скажут словами.
+#[test]
+fn a_file_that_appeared_after_the_press_is_left_alone() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    assert_eq!(stage.if_taken(), IfTaken::Refuse);
+    std::fs::write(stage.file(), "чужой ролик").unwrap();
+    let error = EngineError::PlaceTaken(stage.file());
+    stage.send(RunEvent::Failed((&error).into()));
+    assert!(stage.sees("Another film.mp4 appeared in the folder meanwhile"));
+    // Повтор того же задания согласием не становится.
+    stage.press("Retry");
+    assert_eq!(stage.started(), 1);
+    assert!(stage.sees("already exists"));
 }
 
 #[test]

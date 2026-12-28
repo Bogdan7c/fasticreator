@@ -81,6 +81,16 @@ impl EnginePorts {
         queue.has_work()
     }
 
+    /// Программа собралась закрыться и сейчас будет ждать, пока чужие программы закончат. Кадров и звука они уже не дождутся:
+    /// ждущим отказ сразу, начатое бросают. Передумали — [`resume`](Self::resume).
+    pub fn pause(&self) {
+        self.resources.pause();
+    }
+
+    pub fn resume(&self) {
+        self.resources.resume();
+    }
+
     /// Отменяет экспорты клиентов, бросает начатый кадр и отпускает видеокарту. Дальше на любую просьбу — отказ.
     pub fn close(&mut self) {
         self.worker = None;

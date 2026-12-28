@@ -45,6 +45,17 @@ pub(crate) trait Incoming: Send {
     /// Разговор перешёл дальше.
     fn enter(&mut self, stage: Stage, largest_message_bytes: usize);
 
+    /// Говорить собеседник закончил, но мог ещё ждать ответов. Ждёт, пока он не уйдёт совсем или связь не оборвут с этой
+    /// стороны. `false` — такого этот канал не узнаёт: у stdin и stdout концы разные.
+    fn wait_until_gone(&mut self) -> bool {
+        false
+    }
+
+    /// Ушёл ли собеседник совсем, хотя сказанное им ещё не дочитано. Не ждёт.
+    fn is_gone(&mut self) -> bool {
+        false
+    }
+
     /// Дочитывает и выбрасывает: закрой связь раньше — и собеседник потерял бы последний ответ.
     fn discard(&mut self, at_most: Duration);
 }

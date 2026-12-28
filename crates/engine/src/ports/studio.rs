@@ -51,7 +51,17 @@ struct Desk<Order> {
     /// Флаг того, что делают сейчас.
     making: Option<Arc<AtomicBool>>,
     thread: Option<JoinHandle<()>>,
-    is_closed: bool,
+    door: Door,
+}
+
+/// Берут ли сейчас просьбы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Door {
+    Open,
+    /// Программа, может быть, закрывается: никого не берут, но потом могут начать снова.
+    Paused,
+    /// Навсегда.
+    Closed,
 }
 
 struct Shared<Order> {
@@ -90,7 +100,7 @@ impl<C: Craft> Studio<C> {
                     waiting: VecDeque::new(),
                     making: None,
                     thread: None,
-                    is_closed: false,
+                    door: Door::Open,
                 }),
                 moved: Condvar::new(),
             }),
@@ -107,7 +117,7 @@ impl<C: Craft> Studio<C> {
         let (answer, made) = sync_channel(1);
         {
             let mut desk = self.shared.desk();
-            if desk.is_closed {
+            if desk.door != Door::Open {
                 return Err(closing());
             }
             if desk.waiting.len() >= self.terms.waiting.get() {
@@ -142,25 +152,48 @@ impl<C: Craft> Studio<C> {
             })
     }
 
-    /// Больше ничего не делать. Ждущим отказ сразу, начатому — просьба перестать; дожидаются только его.
+    /// Пока ничего не делать. Ждущим отказ сразу, начатому — просьба перестать; новым тоже отказ. Никого не ждёт.
+    pub fn pause(&self) {
+        self.shut(Door::Paused);
+    }
+
+    /// Снова брать просьбы. Закрытую насовсем не откроет.
+    pub fn resume(&self) {
+        let mut desk = self.shared.desk();
+        if desk.door == Door::Paused {
+            desk.door = Door::Open;
+        }
+    }
+
+    /// Больше ничего не делать. То же, что [`pause`](Self::pause), только навсегда и вместе с потоком: дожидаются одного
+    /// начатого.
     pub fn close(&self) {
-        let (left, thread) = {
+        self.shut(Door::Closed);
+        let thread = self.shared.desk().thread.take();
+        if let Some(thread) = thread
+            && thread.join().is_err()
+        {
+            eprintln!("{}: поток упал", self.name);
+        }
+    }
+}
+
+impl<C: Craft> Studio<C> {
+    fn shut(&self, door: Door) {
+        let left = {
             let mut desk = self.shared.desk();
-            desk.is_closed = true;
+            if desk.door != Door::Closed {
+                desk.door = door;
+            }
             if let Some(making) = &desk.making {
                 making.store(true, Ordering::Release);
             }
-            (std::mem::take(&mut desk.waiting), desk.thread.take())
+            std::mem::take(&mut desk.waiting)
         };
         self.shared.moved.notify_all();
         for errand in left {
             // Просивший мог уйти сам.
             let _ = errand.answer.send(Err(closing()));
-        }
-        if let Some(thread) = thread
-            && thread.join().is_err()
-        {
-            eprintln!("{}: поток упал", self.name);
         }
     }
 }
@@ -233,7 +266,7 @@ enum Next<Order> {
 
 /// Ждёт просьбы. `at_most` — сколько ждать, прежде чем отдохнуть; уже отдыхающий ждёт сколько угодно.
 fn next_errand<Order>(shared: &Shared<Order>, at_most: Option<Duration>) -> Next<Order> {
-    let is_idle = |desk: &mut Desk<Order>| desk.waiting.is_empty() && !desk.is_closed;
+    let is_idle = |desk: &mut Desk<Order>| desk.waiting.is_empty() && desk.door != Door::Closed;
     let desk = shared.desk();
     let mut desk = match at_most {
         Some(at_most) => {
@@ -245,7 +278,7 @@ fn next_errand<Order>(shared: &Shared<Order>, at_most: Option<Duration>) -> Next
             waited.unwrap_or_else(PoisonError::into_inner)
         }
     };
-    if desk.is_closed {
+    if desk.door == Door::Closed {
         return Next::Leave;
     }
     let Some(errand) = desk.waiting.pop_front() else {
@@ -415,6 +448,38 @@ mod tests {
             }
         });
         assert_eq!(BEGUN.load(Ordering::SeqCst), 1, "начали следующий");
+    }
+
+    /// Программа собралась закрыться, но передумала. На это время никого не берут и начатое бросают, а потом всё как прежде: тем
+    /// же потоком и тем же мастером.
+    #[test]
+    fn a_paused_studio_refuses_at_once_and_starts_again() {
+        static BEGUN: AtomicUsize = AtomicUsize::new(0);
+        let kit = kit();
+        let studio = Studio::new("test-pause", terms(8), || Patient);
+        let closing = (
+            RefusalCode::Unavailable,
+            Some(reasons::ENGINE_CLOSING.to_owned()),
+        );
+        std::thread::scope(|scope| {
+            let ask = || reason(studio.make(&BEGUN, kit.clone(), &Arc::default()));
+            for round in 1..=2 {
+                let asked: Vec<_> = (0..3).map(|_| scope.spawn(ask)).collect();
+                wait_until("одного начали, двое ждут", || {
+                    BEGUN.load(Ordering::SeqCst) == round && waiting(&studio) == 2
+                });
+                studio.pause();
+                for asked in asked {
+                    assert_eq!(asked.join().unwrap(), closing);
+                }
+                assert_eq!(ask(), closing, "взяли на паузе");
+                assert_eq!(BEGUN.load(Ordering::SeqCst), round, "начали следующий");
+                studio.resume();
+            }
+            studio.close();
+            studio.resume();
+            assert_eq!(ask(), closing, "закрытую открыли снова");
+        });
     }
 
     /// Ждать может немного: лишнему сразу говорят «занято», и повторить он может позже.

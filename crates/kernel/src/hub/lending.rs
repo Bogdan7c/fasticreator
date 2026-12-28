@@ -18,6 +18,20 @@ impl Hub {
         Ok(self.clients.here(link)?.deliveries.clone())
     }
 
+    /// Собеседник ответов больше не услышит: связь с его стороны закрыта. Отдавать ему некуда, поэтому кадры и звук для него
+    /// бросают на полпути и новых не начинают. Правки и работы, которые ядро уже взяло, идут своим чередом.
+    pub fn stop_delivering(&mut self, link: Link, now: Now) {
+        self.advance(now);
+        if self.clients.here(link).is_err() {
+            return;
+        }
+        if let Some(client) = self.clients.get_mut(link.client) {
+            client.deliveries.clear();
+        }
+        self.leases.end_all_of(link.client);
+        self.settle_up();
+    }
+
     /// Занимает место под ресурс, которого ещё нет: делать его начинают, только когда ясно, что его будет куда отдать. `bytes` —
     /// сколько он займёт самое большее.
     pub fn reserve(
@@ -28,7 +42,11 @@ impl Hub {
         now: Now,
     ) -> Result<Reserved, Refusal> {
         self.advance(now);
-        let standing = self.clients.here(link)?.standing.clone();
+        let client = self.clients.here(link)?;
+        if client.deliveries.is_empty() {
+            return Err(no_such_way());
+        }
+        let standing = client.standing.clone();
         // Место раньше права: иначе отказ «занято» истратил бы и байты, и разрешение «один раз».
         self.leases
             .has_room(link.client, bytes, &self.limits.leases)?;
@@ -123,6 +141,13 @@ impl Hub {
                 .with("bytes", offer.cost.bytes));
         }
         Ok(())
+    }
+
+    /// Место бросили, не сказав ни слова: упал тот, кто делал.
+    pub(super) fn return_abandoned(&mut self) {
+        for begun in self.leases.take_abandoned() {
+            self.return_room(&begun);
+        }
     }
 
     fn return_room(&mut self, begun: &Begun) {

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     frame_look::FrameLook,
-    model::project::{Place, Project},
+    model::project::{FrameFormat, Place, Project, SequenceId},
     plan::Purpose,
     timeline::to_media_time,
     whole_montage::Show,
@@ -212,8 +212,7 @@ enum Handing {
     Bytes { side: u32 },
 }
 
-/// Разбирает просьбу в потоке клиента: ошибка в ней мастера не отвлекает. Первым отвечает, сколько байт кадр займёт самое
-/// большее.
+/// Разбирает просьбу в потоке клиента: ошибка в ней мастера не отвлекает. Первым отвечает, сколько байт кадр займёт.
 pub(super) fn order(
     wanted: &Wanted<'_>,
     limits: &ServingLimits,
@@ -237,7 +236,7 @@ pub(super) fn order(
     // Клипы называют в том монтаже, о котором просьба, и кадр у него может быть свой.
     let seen = standing_at(document, wanted.place)?;
     let look = input.look.read(&Around::new(&seen, &names, knowledge))?;
-    let bytes = most_bytes(&seen, wanted.place, (input.within, handing))?;
+    let bytes = price_of(&seen, wanted.place, (input.within, handing))?;
     let order = FrameOrder {
         need: Need {
             frozen: wanted.frozen.clone(),
@@ -254,28 +253,24 @@ pub(super) fn order(
     Ok((bytes, order))
 }
 
-/// Больше этого готовый кадр не займёт. Настоящий размер скажет собранный монтаж, а собирать его ради цены незачем: кадр у
-/// него — проекта, материала или названного формата.
-fn most_bytes(
+/// Сколько займёт готовый кадр. Собирать ради цены весь монтаж незачем: размер кадра видно и по документу. `seen` открыт на
+/// монтаже, о котором просьба.
+fn price_of(
     seen: &Project,
     place: Place,
     (within, handing): (Option<Room>, Handing),
 ) -> Result<u64, Refusal> {
-    let settings = seen.settings();
-    let format = place.format.and_then(|format| seen.formats().get(format));
-    let mut frames = vec![settings.frame_size(), settings.material_frame()];
-    frames.extend(format.map(|format| format.size()));
-    let sizes = frames.into_iter().map(|frame| {
-        let canvas = PixelSize {
-            width: frame.width(),
-            height: frame.height(),
-        };
-        size_of(canvas, within, handing).map(bytes_of)
-    });
-    let sizes: Vec<_> = sizes.collect();
-    let largest = sizes.iter().flatten().max().copied();
-    // Не влезает ни один — отказ у них общий.
-    largest.map_or_else(|| sizes.into_iter().next().unwrap_or(Ok(0)), Ok)
+    // Формат бывает только у главного монтажа: содержимое составного клипа живёт в своём кадре.
+    let format = place
+        .format
+        .filter(|_| place.sequence == SequenceId::Root)
+        .and_then(|format| seen.formats().get(format));
+    let frame = format.map_or_else(|| seen.settings().frame_size(), FrameFormat::size);
+    let canvas = PixelSize {
+        width: frame.width(),
+        height: frame.height(),
+    };
+    size_of(canvas, within, handing).map(bytes_of)
 }
 
 fn bytes_of(size: PixelSize) -> u64 {

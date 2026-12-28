@@ -2357,6 +2357,7 @@ dependencies = [
  "ffmpeg-next",
  "figures",
  "formula",
+ "getrandom 0.4.3",
  "gpu",
  "half",
  "lettering",

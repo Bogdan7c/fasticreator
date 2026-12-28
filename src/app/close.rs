@@ -60,9 +60,13 @@ impl EditorApp {
         }
         // После этого править больше некому. Правка, успевшая раньше, без спроса не пропадёт.
         self.errands.give_up();
+        // Раньше двери: она ждёт, пока чужие программы закончат, а кадры, которые стоят в очереди, начались бы за это время.
+        self.engine_ports.pause();
         self.door.close();
         self.follow_others();
         if self.save.has_new_work(&self.controller) {
+            // Окно остаётся, и дверь следующий кадр откроет снова.
+            self.engine_ports.resume();
             self.request_close();
             return false;
         }

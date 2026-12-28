@@ -8,6 +8,8 @@ use crate::{
     cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe,
     sound_graphs::SoundChoices,
 };
+#[cfg(any(test, feature = "test-support"))]
+use media_engine::export::{IfTaken, Publishing};
 use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
 use std::{
     path::{Path, PathBuf},
@@ -65,13 +67,16 @@ impl ExportSnapshot {
         &self.project
     }
 
-    /// Тот же заказ, каким его сделала бы кнопка в окне: в этот файл, который человек согласился заменить. Проверкам есть с
-    /// чем сравнить.
+    /// Тот же заказ, каким его сделала бы кнопка в окне: в этот файл, которого при нажатии ещё не было. Проверкам есть с чем
+    /// сравнить.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn ordered_from_the_window(mut self, output: &Path) -> Self {
         output.clone_into(&mut self.request.output);
-        self.request.publishing = Default::default();
+        self.request.publishing = Publishing {
+            if_taken: IfTaken::Refuse,
+            folder: None,
+        };
         self
     }
 
@@ -528,6 +533,26 @@ mod tests {
             [started[0].project(), started[1].project()],
             [&first, &second]
         );
+        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);
+    }
+
+    /// Отменили, а файл уже на месте: он готов, и это правда — и для окна, и для того, кто следит за попыткой.
+    #[test]
+    fn a_file_written_before_the_cancel_arrived_is_a_success() {
+        let (mut queue, runner) = queue();
+        let project = demo();
+        let request = request(&project, "/tmp/a.mp4");
+        let begun = queue.submit_watched(request, &project, FilmStyle::default(), &shelves());
+        let (id, attempt) = begun.unwrap();
+        queue.poll();
+        queue.cancel(id);
+        assert_eq!(attempt.phase(), ExportPhase::Cancelling);
+        runner.send(RunEvent::Finished);
+        let file = "a.mp4".to_owned();
+        assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
+        assert_eq!(attempt.phase(), ExportPhase::Succeeded);
+        queue.cancel(id);
+        queue.cancel_attempt(&attempt);
         assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);
     }
 

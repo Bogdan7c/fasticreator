@@ -26,7 +26,10 @@ use media_engine::{
     cleaning::clean_now,
     copies::{CopyLook, CopyNeed, CopyPart, CopyShelf},
     error::EngineError,
-    export::{Container, ExportSettings, SoundTrack, VideoCodec, export},
+    export::{
+        Container, DraftFile, ExportErrand, ExportSettings, ExportWatch, SoundTrack, VideoCodec,
+        export_for,
+    },
     reshape::SpareSpace,
     smooth::{SmoothNeed, SmoothShelf},
     steady::steady_known,
@@ -222,10 +225,32 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         SpareSpace::Bars
     };
     let timeline = timeline.in_shape_of(settings.size, spare);
-    export(&gpu, &timeline, &settings, cancel, &mut |done| {
-        report(cleaned + (1.0 - cleaned) * done);
-    })?;
+    let mut telling = Telling {
+        progress: &mut |done| report(cleaned + (1.0 - cleaned) * done),
+        cancel,
+    };
+    let errand = ExportErrand::default();
+    export_for(errand, &gpu, &timeline, &settings, cancel, &mut telling)?;
     Ok(())
+}
+
+/// Рассказывает редактору, как идёт запись.
+struct Telling<'a> {
+    progress: &'a mut dyn FnMut(f64),
+    cancel: &'a AtomicBool,
+}
+
+impl ExportWatch for Telling<'_> {
+    fn begun(&mut self, draft: &DraftFile) {
+        if send(&HelperMessage::Draft(draft.clone())).is_err() {
+            // Редактора больше нет, и убирать за нами некому: дальше не пишем.
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn progress(&mut self, done: f64) {
+        (self.progress)(done);
+    }
 }
 
 /// Монтаж, который ляжет в файл, и полки, откуда он берёт готовое. Титры и маски едут за выправленным кадром, поэтому

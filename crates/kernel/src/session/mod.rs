@@ -129,7 +129,9 @@ impl Session {
         self.0.capabilities.get_or_init(|| {
             let (language, print_of_language) = &*LANGUAGE;
             let mut all = language.clone();
-            // Свои списки даёт программа. Упала — такого у неё нет, а документ открыт.
+            // Свои списки даёт программа. Упала — такого у неё нет, а документ открыт и язык правок на месте
+            // (`a_crash_of_the_list_leaves_the_language`). Молча падение не проходит, хотя здесь его и не видно: `shielded`
+            // пишет в журнал событие `commands.crashed`, а слова паники уходят в поток ошибок.
             let mut add = |list: Vec<Capability>| {
                 let from = all.len();
                 all.extend(list);

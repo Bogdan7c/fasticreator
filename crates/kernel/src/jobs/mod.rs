@@ -55,7 +55,8 @@ pub enum ResultIs {
     /// Проекта, для которого считали: другому он не нужен.
     #[default]
     ForItsProject,
-    /// Сам по себе: видео записано в файл, какой бы проект ни был открыт теперь.
+    /// Сам по себе: видео записано в файл, какой бы проект ни был открыт теперь. Это уже случилось, и просьба остановиться,
+    /// которая пришла следом, случившегося не отменяет.
     OnItsOwn,
 }
 
@@ -483,6 +484,8 @@ impl Jobs {
             self.settle(id, then, now);
         } else if entry.shift(Stage::Stopping { then }, now).is_ok() {
             self.changes.push(entry.view(entry.state(), now));
+            // Исполнитель узнаёт сразу: иначе он успел бы записать файл, право на который уже отозвали.
+            self.for_executors.ring();
         }
     }
 
@@ -501,7 +504,11 @@ impl Jobs {
         };
         let is_current = current.are_still(&entry.order.versions);
         let still_permitted = entry.permit.as_ref().map_or(Ok(()), permitted);
+        let is_fact = entry.order.result == ResultIs::OnItsOwn;
         let (state, settled) = match (&entry.stage, outcome, still_permitted) {
+            (_, Outcome::Done(result), _) if is_fact => {
+                (JobState::Done { result }, Settled::Accepted)
+            }
             (Stage::Stopping { then }, ..) => (then.clone(), Settled::Stopped),
             (_, Outcome::Stopped, _) => (JobState::Cancelled, Settled::Stopped),
             (_, Outcome::Failed(refusal), _) | (_, Outcome::Done(_), Err(refusal)) => {

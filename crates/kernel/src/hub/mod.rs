@@ -192,6 +192,7 @@ impl Hub {
     /// Время ядра назад не ходит.
     fn advance(&mut self, now: Now) -> Now {
         self.now = now.not_before(self.now);
+        self.return_abandoned();
         self.now
     }
 

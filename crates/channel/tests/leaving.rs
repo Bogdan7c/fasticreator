@@ -1,0 +1,251 @@
+//! Клиент ушёл посреди долгого ответа. Тот, кто отвечает, занят расчётом и сам этого не заметит: перестать ему велит читатель.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod common;
+
+use common::*;
+use kernel::*;
+use protocol::*;
+use serde_json::json;
+use std::{
+    io::{BufRead as _, BufReader, Write as _},
+    net::TcpStream,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tungstenite::Message;
+
+/// Ушедшего замечают намного раньше. Сам расчёт длится [`PATIENCE`], вшестеро дольше.
+const SOON: Duration = Duration::from_secs(10);
+
+/// Считает долго и смотрит, ждут ли ещё ответа.
+#[derive(Default)]
+struct Slow {
+    begun: AtomicUsize,
+    stopped: AtomicUsize,
+}
+
+impl Slow {
+    fn wait(what: &str, count: &AtomicUsize, expected: usize) {
+        let until = Instant::now() + SOON;
+        while count.load(Ordering::SeqCst) < expected {
+            assert!(Instant::now() < until, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn wait_until_begun(&self) {
+        Self::wait("расчёт начат", &self.begun, 1);
+    }
+
+    fn wait_until_stopped(&self) {
+        Self::wait("расчёт брошен", &self.stopped, 1);
+    }
+}
+
+impl Resources for Slow {
+    /// `{"takes_ms": N}` — сколько считать.
+    fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
+        let takes = wanted.input["takes_ms"].as_u64().map(Duration::from_millis);
+        let delivery = wanted.deliveries[0];
+        let revision = wanted.frozen.revision;
+        Ok(Prepared::new(4, move |stop: &Arc<AtomicBool>| {
+            self.begun.fetch_add(1, Ordering::SeqCst);
+            let until = Instant::now() + takes.unwrap_or(PATIENCE);
+            while Instant::now() < until {
+                if stop.load(Ordering::SeqCst) {
+                    self.stopped.fetch_add(1, Ordering::SeqCst);
+                    return Err(Refusal::new(RefusalCode::Unavailable));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(Supply {
+                offer: Offer {
+                    variant: VariantId(1),
+                    revision,
+                    shape: ResourceShape::Buffer {
+                        bytes: 4,
+                        stride: 4,
+                        meaning: "test".to_owned(),
+                    },
+                    delivery,
+                    cost: CopyCost {
+                        bytes: 4,
+                        ..CopyCost::default()
+                    },
+                    is_draft: false,
+                    inputs: String::new(),
+                    lacking: Vec::new(),
+                    keep_for: PATIENCE,
+                },
+                resource: Arc::new(LentBytes(vec![0; 4].into())),
+            })
+        }))
+    }
+}
+
+fn table() -> (Bench, Arc<Slow>) {
+    let slow = Arc::<Slow>::default();
+    let mut bench = Bench::with(Setting {
+        resources: slow.clone(),
+        ..Setting::default()
+    });
+    let mut rights = TO_EDIT.to_vec();
+    rights.push(Right::ReadFrames);
+    bench.connector("helper", allow(&rights));
+    (bench, slow)
+}
+
+fn greeting() -> [Value; 2] {
+    [
+        json!({ "type": "knock", "connector": "helper", "secret": secret_of("helper").reveal() }),
+        json!({
+            "type": "hello", "version": VERSION, "name": "By hand", "deliveries": ["raw"],
+        }),
+    ]
+}
+
+fn frame(id: u64, input: &Value) -> Value {
+    json!({
+        "type": "request", "id": id, "do": "acquire", "resource": "project.frame",
+        "input": input, "place": { "variant": 1 },
+    })
+}
+
+fn marking(id: u64, bench: &Bench) -> Value {
+    json!({
+        "type": "request", "id": id, "do": "edit", "operation": format!("leaving-{id}"),
+        "place": { "variant": 1 }, "expected": bench.host.revision(),
+        "commands": [{ "op": "marker.add", "input": { "at": format!("{id}.3s") } }],
+    })
+}
+
+#[cfg(unix)]
+mod local {
+    use super::*;
+    use std::{net::Shutdown, os::unix::net::UnixStream};
+
+    fn come_in(local: &channel::LocalDoor) -> BufReader<UnixStream> {
+        let mut socket = BufReader::new(UnixStream::connect(local.path()).unwrap());
+        say(&mut socket, &greeting());
+        assert_eq!(hear(&mut socket)["type"], "welcome");
+        socket
+    }
+
+    fn say(socket: &mut BufReader<UnixStream>, messages: &[Value]) {
+        // Одним куском: россыпь мелких записей заняла бы всё место в сокете, и писавший ждал бы, пока её прочитают.
+        let lines: String = messages.iter().map(|own| format!("{own}\n")).collect();
+        socket.get_mut().write_all(lines.as_bytes()).unwrap();
+    }
+
+    fn hear(socket: &mut BufReader<UnixStream>) -> Value {
+        let mut line = String::new();
+        socket.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    /// Программа прислала правку, попросила кадр и упала. Правка исполнена, а кадр бросают на полпути и второго не начинают.
+    #[test]
+    fn a_program_that_vanished_stops_its_frame_and_keeps_its_edit() {
+        let (bench, slow) = table();
+        let before = bench.markers();
+        let local = bench.open_local();
+        let mut socket = come_in(&local);
+        let asked = [
+            marking(1, &bench),
+            frame(2, &json!({})),
+            frame(3, &json!({})),
+        ];
+        say(&mut socket, &asked);
+        slow.wait_until_begun();
+        drop(socket);
+        slow.wait_until_stopped();
+        bench.wait("правка исполнена", || {
+            bench.markers() == before + 1
+        });
+        assert!(bench.door.wait_until_empty(SOON));
+        assert_eq!(
+            slow.begun.load(Ordering::SeqCst),
+            1,
+            "начали кадр для ушедшего"
+        );
+    }
+
+    /// Просьб прислано больше, чем берут вперёд: канала в это время не читают, но об уходе всё равно узнают.
+    #[test]
+    fn a_program_that_asked_for_too_much_is_noticed_too() {
+        let (bench, slow) = table();
+        let local = bench.open_local();
+        let mut socket = come_in(&local);
+        let many: Vec<Value> = (1..=20).map(|id| frame(id, &json!({}))).collect();
+        say(&mut socket, &many);
+        slow.wait_until_begun();
+        drop(socket);
+        slow.wait_until_stopped();
+        assert!(bench.door.wait_until_empty(SOON));
+        assert_eq!(slow.begun.load(Ordering::SeqCst), 1);
+    }
+
+    /// Сценарий оболочки сказал всё и закрыл свою половину, но ответа ждёт: его дождётся.
+    #[test]
+    fn a_program_that_only_finished_speaking_gets_its_answer() {
+        let (bench, slow) = table();
+        let local = bench.open_local();
+        let mut socket = come_in(&local);
+        say(&mut socket, &[frame(1, &json!({ "takes_ms": 300 }))]);
+        socket.get_ref().shutdown(Shutdown::Write).unwrap();
+        assert_eq!(hear(&mut socket)["type"], "lease");
+        assert_eq!(slow.stopped.load(Ordering::SeqCst), 0);
+        drop(socket);
+        assert!(bench.door.wait_until_empty(SOON));
+    }
+}
+
+/// Страницу закрыли, не попрощавшись, или попрощавшись как следует: разницы нет.
+#[test]
+fn a_page_that_left_stops_its_frame() {
+    for says_goodbye in [false, true] {
+        let (bench, slow) = table();
+        let web = bench.open_web();
+        let line = TcpStream::connect(web.address()).unwrap();
+        let address = format!("ws://{}/", web.address());
+        let (mut socket, _) = tungstenite::client(address, line).unwrap();
+        for message in greeting() {
+            socket.send(Message::text(message.to_string())).unwrap();
+        }
+        assert!(socket.read().unwrap().to_string().contains("welcome"));
+        let asked = frame(1, &json!({}));
+        socket.send(Message::text(asked.to_string())).unwrap();
+        slow.wait_until_begun();
+        if says_goodbye {
+            socket.close(None).unwrap();
+            socket.flush().unwrap();
+            slow.wait_until_stopped();
+        }
+        drop(socket);
+        slow.wait_until_stopped();
+        assert!(bench.door.wait_until_empty(SOON));
+    }
+}
+
+/// Связь рвёт владелец. Поток, который дала программа, прервать нечем, но считать для него всё равно перестают.
+#[test]
+fn a_cut_line_stops_its_frame_even_over_streams() {
+    let (bench, slow) = table();
+    let (from, mut asks) = std::io::pipe().unwrap();
+    let (answers, to) = std::io::pipe().unwrap();
+    let door = bench.door.clone();
+    let connector = ConnectorId::new("helper").unwrap();
+    let talk = std::thread::spawn(move || door.converse(from, to, connector));
+    let [_, hello] = greeting();
+    writeln!(asks, "{hello}\n{}", frame(1, &json!({}))).unwrap();
+    let mut welcome = String::new();
+    BufReader::new(answers).read_line(&mut welcome).unwrap();
+    slow.wait_until_begun();
+    bench.door.end_all();
+    slow.wait_until_stopped();
+    assert!(bench.door.wait_until_empty(SOON));
+    talk.join().unwrap().unwrap();
+}

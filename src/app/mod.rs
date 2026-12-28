@@ -206,6 +206,7 @@ use crate::session::{
     project::{Errands, Next, ProjectActions, ProjectFile, ProjectHome},
 };
 use kernel::{MayLose, Opened, Refused, reasons};
+use media_engine::export::IfTaken;
 use protocol::Refusal;
 use std::sync::Arc;
 
@@ -1120,12 +1121,22 @@ impl EditorApp {
     }
 
     /// Каждый запрос — свой файл. Начинаются либо все, либо ни один.
-    fn start_export(&mut self, requests: Vec<ExportRequest>) {
+    fn start_export(&mut self, mut requests: Vec<ExportRequest>) {
         let known = requests.iter().map(|request| &request.output);
-        let taken: Vec<_> = known.filter(|file| file.exists()).cloned().collect();
+        // Ссылка в никуда тоже занимает имя.
+        let taken = known.filter(|file| file.symlink_metadata().is_ok());
+        let taken: Vec<_> = taken.cloned().collect();
         if taken.iter().any(|file| !self.export_ui.may_replace(file)) {
             self.export_ui.ask_to_replace(taken);
             return;
+        }
+        // Заменить можно только то, что человек видел и на что согласился. Появится файл позже — его не тронут.
+        for request in &mut requests {
+            request.publishing.if_taken = if taken.contains(&request.output) {
+                IfTaken::Replace
+            } else {
+                IfTaken::Refuse
+            };
         }
         // Отмена при открытом окне экспорта могла увести внутрь составного клипа.
         let project = match self

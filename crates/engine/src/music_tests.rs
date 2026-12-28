@@ -55,7 +55,7 @@ pub(crate) fn clip_named(project: &Project, name: &str) -> ClipId {
     clips.find(|clip| clip.name() == name).unwrap().id()
 }
 
-fn wire(clip: ClipId) -> String {
+pub(crate) fn wire(clip: ClipId) -> String {
     ObjectId::Clip(clip.value()).to_string()
 }
 
@@ -645,7 +645,7 @@ fn an_edit_under_the_playhead_keeps_the_rest_of_the_sound() {
 }
 
 /// Квадрат падает на пол, а барабан и колокол отвечают на его удар.
-fn falling() -> Value {
+pub(crate) fn falling() -> Value {
     let answers = |name: &str, sound: &str, hits: Value| {
         json!({"op": "instrument.place", "input": {"new": {
             "name": name, "sound": {"name": sound}, "timeline": {"start": "0s", "end": "6s"},

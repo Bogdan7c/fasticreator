@@ -174,7 +174,9 @@ impl Service {
                 eprintln!("The project was not saved: {}", words(&why));
             }
         };
-        // Сначала уходят гости: на правку, которая выйдет после этого, квитанции уже никто не получит.
+        // Кадров и звука ждать уже незачем, а дальше уходят гости: на правку, которая выйдет после этого, квитанции никто не
+        // получит.
+        self.engine.pause();
         self.desk.shut();
         self.wait_for_started_work(stop);
         let saved = self.save_for_the_last_time();

@@ -144,6 +144,24 @@ fn a_right_revoked_while_waiting_stops_the_order() {
     assert_eq!(bench.runner.script().started.len(), 1);
 }
 
+/// Видео уже лежало на месте, когда программа передумала, а владелец отозвал право. Итог — готово: файл есть, и клиент это
+/// узнаёт.
+#[test]
+fn a_video_that_is_already_written_is_done_despite_a_cancel() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("one", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    program
+        .act("stop", "job.cancel", json!({ "job": job }))
+        .unwrap();
+    program.wait_for_job(job, |state| matches!(state, JobState::Stopping));
+    bench.runner.send(RunEvent::Finished);
+    let done = program.wait_for_job(job, JobState::is_over);
+    assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
+}
+
 /// Экспорт программы сорвался, человек запустил его снова из своего списка. Программа узнаёт о своём срыве, а не о чужом
 /// успехе.
 #[test]

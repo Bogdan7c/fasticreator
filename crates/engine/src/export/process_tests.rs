@@ -94,14 +94,88 @@ fn a_refusal_reaches_the_queue_as_a_code_or_as_the_words_of_the_helper() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Имя временного файла у помощников этих проверок.
+const DRAFT: &str = ".fasticreator-test.part";
+
+/// Помощник завёл временный файл в папке и рассказал о нём.
+fn begins_in(folder: &Path) -> String {
+    format!(
+        r#"cd {} && echo x > {DRAFT}
+        set -- $(stat -c '%d %i' {DRAFT})
+        echo "{{\"draft\":{{\"name\":\"{DRAFT}\",\"file\":{{\"device\":$1,\"number\":$2}}}}}}"
+        echo '{{"progress":0.5}}'"#,
+        folder.display()
+    )
+}
+
+fn has_begun(phase: &ExportPhase) -> bool {
+    matches!(phase, ExportPhase::Running { progress } if *progress > 0.0)
+}
+
+fn names(folder: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    names
+}
+
+/// Папку переименовали посреди записи, на её место поставили другую, и в ней лежит чужой файл под тем же именем. Помощник упал:
+/// своё убрано там, где он писал, чужое цело.
+#[test]
+fn debris_is_removed_from_the_folder_it_was_written_to() {
+    let root = folder("export-swapped");
+    let (own, moved) = (root.join("own"), root.join("moved"));
+    std::fs::create_dir(&own).unwrap();
+    let mut queue = queue(&format!("{}\nexec sleep 60", begins_in(&own)));
+    submit(&mut queue, &own.join("movie.mp4"));
+    wait(&mut queue, has_begun);
+    assert_eq!(names(&own), [DRAFT]);
+    std::fs::rename(&own, &moved).unwrap();
+    std::fs::create_dir(&own).unwrap();
+    std::fs::write(own.join(DRAFT), "чужое").unwrap();
+    let id = queue.jobs()[0].id();
+    queue.cancel(id);
+    wait(&mut queue, |phase| *phase == ExportPhase::Cancelled);
+    assert_eq!(names(&moved), <[String; 0]>::default());
+    assert_eq!(std::fs::read_to_string(own.join(DRAFT)).unwrap(), "чужое");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Помощник поставил готовый файл на место, но сказать об этом не успел: упал, или его добили после отмены. Видео есть, и числится
+/// оно готовым.
+#[test]
+fn a_published_file_is_a_success_whatever_happened_next() {
+    let folder = folder("export-published");
+    let film = folder.join("movie.mp4");
+    for (ending, is_cancelled) in [("kill -ABRT $$", false), ("exec sleep 60", true)] {
+        let publishes = format!("{}\nmv {DRAFT} movie.mp4", begins_in(&folder));
+        let mut queue = queue(&format!(
+            "{publishes}\necho '{{\"progress\":1.0}}'\n{ending}"
+        ));
+        submit(&mut queue, &film);
+        if is_cancelled {
+            wait(
+                &mut queue,
+                |phase| matches!(phase, ExportPhase::Running { progress } if *progress == 1.0),
+            );
+            let id = queue.jobs()[0].id();
+            queue.cancel(id);
+        }
+        let news = wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
+        let file = "movie.mp4".to_owned();
+        assert_eq!(news, [ExportNews::Finished { file }]);
+        assert_eq!(names(&folder), ["movie.mp4"]);
+        std::fs::remove_file(&film).unwrap();
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn crashed_helper_is_a_failure_and_leaves_no_debris() {
     let folder = folder("export-crash");
     // Так же падает настоящий помощник: драйвер обрывает его посреди записи.
-    let mut queue = queue(&format!(
-        "echo x > {}/.movie.mp4.$$.part\nkill -ABRT $$",
-        folder.display()
-    ));
+    let mut queue = queue(&format!("{}\nkill -ABRT $$", begins_in(&folder)));
     submit(&mut queue, &folder.join("movie.mp4"));
     let news = wait(&mut queue, |phase| matches!(phase, ExportPhase::Failed(_)));
     let [ExportNews::Failed { reason, .. }] = &news[..] else {

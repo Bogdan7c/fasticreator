@@ -75,6 +75,13 @@ impl Session {
         self.tidy();
     }
 
+    /// Собеседник закрыл связь со своей стороны и ответов не услышит, хотя присланное им ещё исполняют: кадры и звук для него
+    /// бросают сразу, не дожидаясь [`disconnect`](Self::disconnect).
+    pub fn stop_delivering(&self, link: Link) {
+        self.within(|inside, now| inside.hub.stop_delivering(link, now));
+        self.tidy();
+    }
+
     /// Владелец отключает клиента насовсем.
     pub fn expel(&self, by: Link, client: ClientId) -> Result<(), Refusal> {
         let done = self.within(|inside, now| inside.hub.expel(by, client, now));

@@ -3,6 +3,7 @@ use crate::{
     shelves::{FootageLooks, Shelves},
     sound_graphs::{SoundChoices, SoundGraphs},
 };
+use gpu::{GpuError, GpuFault};
 use kernel::reasons;
 use media_engine::{Gpu, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
@@ -99,11 +100,8 @@ impl Workshop for OwnCard {
         if let Some(kit) = &*opened {
             return Ok(kit.clone());
         }
-        let gpu = Gpu::headless(Validation::from_environment()).map_err(|error| {
-            Refusal::new(RefusalCode::Unavailable)
-                .because(reasons::CARD_NOT_OPENED)
-                .with("why", error.to_string())
-        })?;
+        let gpu = Gpu::headless(Validation::from_environment());
+        let gpu = gpu.map_err(|error| not_opened(&error))?;
         let shelves = Shelves {
             sounds: SoundGraphs::of_helper(gpu.clone(), self.sound),
             ..Shelves::of_system(self.looks)
@@ -116,5 +114,35 @@ impl Workshop for OwnCard {
                 prepared,
             })
             .clone())
+    }
+}
+
+/// Клиенту — причина и вид беды. Слова драйвера, в которых бывают пути и имена устройств, остаются владельцу.
+fn not_opened(error: &GpuError) -> Refusal {
+    eprintln!("Видеокарта для клиентов не открылась: {error}");
+    let kind = match error.fault() {
+        GpuFault::Unavailable => "no_card",
+        GpuFault::Lost => "lost",
+        GpuFault::OutOfMemory => "out_of_memory",
+        GpuFault::Timeout => "timeout",
+        GpuFault::Shader => "shader",
+        GpuFault::Other => "other",
+    };
+    Refusal::new(RefusalCode::Unavailable)
+        .because(reasons::CARD_NOT_OPENED)
+        .with("why", kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_that_did_not_open_is_named_and_not_quoted() {
+        let words = "cannot load /home/anna/drivers/libvulkan.so".to_owned();
+        let refusal = not_opened(&GpuError::Unavailable(words));
+        assert_eq!(refusal.reason.as_deref(), Some(reasons::CARD_NOT_OPENED));
+        assert_eq!(refusal.details["why"], "no_card");
+        assert!(!format!("{refusal:?}").contains("anna"));
     }
 }

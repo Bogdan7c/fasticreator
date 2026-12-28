@@ -45,6 +45,8 @@ pub(crate) struct Call {
     line: Box<dyn Hangup>,
     /// Будит того, кто отвечает клиенту.
     speaker: OnceLock<Waker>,
+    /// Бросает то, что делают для клиента, который ничего больше не услышит.
+    delivery: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Call {
@@ -53,6 +55,7 @@ impl Call {
             is_over: AtomicBool::new(false),
             line,
             speaker: OnceLock::new(),
+            delivery: OnceLock::new(),
         })
     }
 
@@ -60,7 +63,21 @@ impl Call {
     pub fn end(&self) {
         self.is_over.store(true, Ordering::Release);
         self.line.hang_up();
+        self.nobody_hears();
         self.wake_speaker();
+    }
+
+    /// Собеседник ушёл совсем или его отключили. Тот, кто отвечает, может в это время долго считать кадр или звук, и сам об
+    /// этом не узнает: считать велят перестать отсюда.
+    pub fn nobody_hears(&self) {
+        if let Some(stop) = self.delivery.get() {
+            stop();
+        }
+    }
+
+    pub fn stops_delivery_by(&self, stop: impl Fn() + Send + Sync + 'static) {
+        // Заводят его один раз, после приветствия.
+        let _ = self.delivery.set(Box::new(stop));
     }
 
     pub fn is_over(&self) -> bool {

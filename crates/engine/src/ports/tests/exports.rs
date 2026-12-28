@@ -1,7 +1,11 @@
 //! Экспорт работой ядра: закреплённая версия, ход, отмена, итог и общая с окном очередь.
 use super::*;
 use crate::export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent};
-use media_engine::{error::EngineError, export::IfTaken, reshape::SpareSpace};
+use media_engine::{
+    error::EngineError,
+    export::{IfTaken, Publishing},
+    reshape::SpareSpace,
+};
 
 pub(super) const TO_EXPORT: [Right; 4] = [
     Right::ReadProject,
@@ -30,7 +34,10 @@ pub(super) fn wait_for_start(bench: &Bench, count: usize) {
 /// Тот же запрос, что соберёт окно экспорта, если в нём ничего не менять.
 pub(super) fn as_from_the_window(project: &Project, output: &str) -> ExportRequest {
     ExportRequest {
-        publishing: Default::default(),
+        publishing: Publishing {
+            if_taken: IfTaken::Refuse,
+            folder: None,
+        },
         output: output.into(),
         range: TimeRange::new(Time::ZERO, project.content_duration()).unwrap(),
         frame_size: project.settings().material_frame(),

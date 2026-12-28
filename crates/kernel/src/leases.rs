@@ -15,7 +15,7 @@ use protocol::{
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -49,12 +49,15 @@ pub(crate) enum LeaseEnd {
     OtherProject = 5,
 }
 
-/// Место под ресурс, который ещё делают. Его либо отдают в аренду, либо возвращают: само оно не освободится.
+/// Место под ресурс, который ещё делают. Его отдают в аренду или возвращают, а брошенное возвращается само, раньше следующего
+/// дела ядра: занятым навсегда оно не остаётся.
 #[derive(Debug)]
-#[must_use = "занятое место возвращают: lend_reserved или give_up"]
+#[must_use = "брошенное место тут же возвращается"]
 pub struct Reserved {
     number: u64,
     stop: Arc<AtomicBool>,
+    /// Живо, пока живо это место: по нему ядро и узнаёт, что его бросили.
+    _keeper: Arc<()>,
 }
 
 impl Reserved {
@@ -73,6 +76,7 @@ pub(crate) struct Begun {
     pub toll: Option<Toll>,
     pub ended: Option<LeaseEnd>,
     stop: Arc<AtomicBool>,
+    keeper: Weak<()>,
 }
 
 impl Begun {
@@ -84,6 +88,7 @@ impl Begun {
             toll,
             ended: None,
             stop: Arc::default(),
+            keeper: Weak::new(),
         }
     }
 
@@ -161,14 +166,25 @@ impl Leases {
         self.last_begun + 1
     }
 
-    pub fn begin(&mut self, begun: Begun) -> Reserved {
+    pub fn begin(&mut self, mut begun: Begun) -> Reserved {
         self.last_begun += 1;
+        let keeper = Arc::new(());
+        begun.keeper = Arc::downgrade(&keeper);
         let reserved = Reserved {
             number: self.last_begun,
             stop: Arc::clone(&begun.stop),
+            _keeper: keeper,
         };
         self.begun.insert(self.last_begun, begun);
         reserved
+    }
+
+    /// Места, которые бросили, не отдав и не вернув.
+    pub fn take_abandoned(&mut self) -> Vec<Begun> {
+        let abandoned = self
+            .begun
+            .extract_if(.., |_, begun| begun.keeper.strong_count() == 0);
+        abandoned.map(|(_, begun)| begun).collect()
     }
 
     /// Ресурс сделали или бросили: место больше не числится за тем, кто делал.

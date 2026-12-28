@@ -199,7 +199,7 @@ impl ExportDraft {
         let chosen = self.chosen();
         let whole = ExportRequest {
             output: output.clone(),
-            // Согласие заменить готовый файл окно спрашивает само, вторым нажатием.
+            // Можно ли заменить готовый файл, окно решит при нажатии: тогда и видно, есть ли он.
             publishing: Default::default(),
             range,
             row: None,

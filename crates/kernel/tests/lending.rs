@@ -42,6 +42,47 @@ fn a_slow_client_does_not_keep_a_frame_past_its_time() {
     assert!(hub.take_cleanup().is_empty());
 }
 
+/// Тот, кто делал, пропал вместе с занятым местом. Место, байты и согласие «один раз» возвращаются сами.
+#[test]
+fn an_abandoned_place_returns_by_itself() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let link = join_guest(
+        &mut hub,
+        "client",
+        vec![grant(Right::ReadFrames, Decision::Ask)],
+        at(0),
+    );
+    let need = Need::new(Right::ReadFrames);
+    let most = hub.limits().leases.bytes_per_client;
+    hub.reserve(link, &need, most, at(0)).unwrap_err();
+    let question = hub.questions(owner, at(0)).unwrap().remove(0).id;
+    hub.answer(owner, question, Answer::Once, at(0)).unwrap();
+    // Согласие одно, а место бросают дважды.
+    drop(hub.reserve(link, &need, most, at(0)).unwrap());
+    drop(hub.reserve(link, &need, most, at(1)).unwrap());
+    let kept = hub.reserve(link, &need, most, at(1)).unwrap();
+    let busy = hub.reserve(link, &need, 1, at(1)).unwrap_err();
+    assert_eq!(busy.code, RefusalCode::Busy, "живое место занято");
+    hub.give_up(kept, at(1));
+}
+
+/// Клиент закрыл связь, а присланное им ещё исполняют. Кадров ему больше не делают, начатый велят бросить, а сам он на месте.
+#[test]
+fn nothing_is_made_for_those_who_cannot_hear() {
+    let mut hub = hub();
+    let link = viewer(&mut hub, "gone");
+    let need = Need::new(Right::ReadFrames);
+    let lease = take(&mut hub, link, 10, 3, at(0)).unwrap();
+    let begun = hub.reserve(link, &need, 10, at(0)).unwrap();
+    hub.stop_delivering(link, at(1));
+    assert!(begun.stop().load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(hub.take_cleanup().resources, [lease.id]);
+    let refused = hub.reserve(link, &need, 10, at(1)).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some(reasons::LEASE_DELIVERY));
+    assert!(hub.standing(link).is_ok());
+}
+
 #[test]
 fn a_resource_comes_back_exactly_once() {
     let mut hub = hub();

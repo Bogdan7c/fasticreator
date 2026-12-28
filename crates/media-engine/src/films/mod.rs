@@ -95,13 +95,13 @@ impl FilmWriter {
         let (muxer, track) = match &recipe.coder {
             FilmCoder::Card(format) => {
                 let plan = recipe.card_plan(*format, size, source_rate, FRAME_RATE);
-                let mut muxer = Muxer::create(&file.temporary, plan.container, path)?;
+                let mut muxer = Muxer::create(&file.way_in(), plan.container, path)?;
                 let track = VideoTrack::open(&mut muxer, &plan)?;
                 (muxer, Track::Card(track))
             }
             FilmCoder::Processor(name) => {
                 let container = ProcessorTrack::container(name)?;
-                let mut muxer = Muxer::create(&file.temporary, container, path)?;
+                let mut muxer = Muxer::create(&file.way_in(), container, path)?;
                 let track =
                     ProcessorTrack::open(&mut muxer, name, recipe, size, source_rate, FRAME_RATE)?;
                 (muxer, Track::Processor(Box::new(track)))

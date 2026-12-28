@@ -13,6 +13,10 @@
 //! Причина внутри процесса не найдена. После сброса видеоблока Mesa завершает весь процесс
 //! (`abort`), а вместе с редактором пропали бы несохранённые правки.
 mod audio;
+#[cfg(target_os = "linux")]
+mod folder;
+#[cfg(any(test, not(target_os = "linux")))]
+mod folder_elsewhere;
 pub(crate) mod muxer;
 mod place;
 #[cfg(any(test, feature = "test-support"))]
@@ -32,7 +36,7 @@ use crate::{
 };
 use muxer::{Muxer, drain};
 pub(crate) use place::UnfinishedFile;
-pub use place::{FolderMark, IfTaken, Publishing, unfinished_path};
+pub use place::{DraftFile, DraftOfAnother, FolderMark, IfTaken, Publishing};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -117,6 +121,26 @@ trait PictureTrack {
     fn finish(&mut self, muxer: &mut Muxer) -> Result<()>;
 }
 
+/// Кому рассказывают, как идёт экспорт.
+pub trait ExportWatch {
+    /// Заведён временный файл. Обычно он пропадает сам, но если процесс упадёт, убирать его придётся тому, кто это услышал.
+    fn begun(&mut self, draft: &DraftFile);
+
+    /// Доля готового от 0 до 1.
+    fn progress(&mut self, done: f64);
+}
+
+/// Слушает того, кому нужна одна доля.
+struct OnlyProgress<'a>(&'a mut dyn FnMut(f64));
+
+impl ExportWatch for OnlyProgress<'_> {
+    fn begun(&mut self, _: &DraftFile) {}
+
+    fn progress(&mut self, done: f64) {
+        (self.0)(done);
+    }
+}
+
 /// Что записывают и чем рисуют.
 #[derive(Clone, Copy)]
 struct Source<'a> {
@@ -140,25 +164,25 @@ pub fn export(
         timeline,
         settings,
         cancel,
-        progress,
+        &mut OnlyProgress(progress),
     )
 }
 
-/// То же, что [`export`], но журнал знает, чья это просьба.
+/// То же, что [`export`], но журнал знает, чья это просьба, а `watch` — ещё и какой файл пишут.
 pub fn export_for(
     errand: ExportErrand,
     gpu: &gpu::Gpu,
     timeline: &Timeline,
     settings: &ExportSettings,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f64),
+    watch: &mut dyn ExportWatch,
 ) -> Result<()> {
     let source = Source {
         gpu,
         timeline,
         settings,
     };
-    export_by(errand, &source, cancel, progress, |muxer| {
+    export_by(errand, &source, cancel, watch, |muxer| {
         video::VideoTrack::open(muxer, &settings.into())
     })
 }
@@ -168,7 +192,7 @@ fn export_by<Picture: PictureTrack>(
     errand: ExportErrand,
     source: &Source<'_>,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f64),
+    watch: &mut dyn ExportWatch,
     open_picture: impl FnOnce(&mut Muxer) -> Result<Picture>,
 ) -> Result<()> {
     let Source {
@@ -181,9 +205,15 @@ fn export_by<Picture: PictureTrack>(
     let outcome = is_valid.and_then(|()| {
         crate::ff::ensure_initialized()?;
         let unfinished = UnfinishedFile::on(&settings.path, &settings.publishing)?;
-        let mut muxer = Muxer::create(&unfinished.temporary, settings.container, &settings.path)?;
+        watch.begun(unfinished.draft());
+        let mut muxer = Muxer::create(&unfinished.way_in(), settings.container, &settings.path)?;
         let picture = open_picture(&mut muxer)?;
-        write_file(source, &mut story, muxer, picture, cancel, progress)?;
+        write_file(source, &mut story, muxer, picture, cancel, watch)?;
+        // Последний миг, когда ещё можно передумать: право отозвали или человек нажал «Отмена», пока дописывался хвост. Дальше
+        // файл есть, и просьба о нём уже ничего не меняет.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
         unfinished.publish()
     });
     story.end(&outcome);
@@ -218,7 +248,7 @@ fn write_file(
     mut muxer: Muxer,
     mut picture: impl PictureTrack,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f64),
+    watch: &mut dyn ExportWatch,
 ) -> Result<()> {
     let Source {
         gpu,
@@ -267,7 +297,7 @@ fn write_file(
         }
         whole.end();
         story.frame_is_written();
-        progress((index + 1) as f64 / frames as f64);
+        watch.progress((index + 1) as f64 / frames as f64);
     }
     picture.finish(&mut muxer)?;
     if let Some(sound) = &mut sound {

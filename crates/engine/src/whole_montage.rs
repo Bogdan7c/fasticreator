@@ -9,12 +9,12 @@ use crate::{
     effect_trial::{HelperJudge, permits_now},
     frame_look::FrameLook,
     model::{
-        ids::MediaId,
+        ids::{ClipId, MediaId},
         knowledge::Knowledge,
         project::{ClipContent, Project},
         time::{Time, TimeRange},
     },
-    plan::{MontagePlan, PlaybackPlan, Purpose, SnapshotError},
+    plan::{MontagePlan, PlaybackPlan, Purpose, SnapshotError, track::PlaybackClip},
     project_file::unresolved_sources,
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
@@ -185,33 +185,120 @@ pub(crate) fn sources_within(
         }
         let answers_hits = clip.performance().is_some_and(|own| own.hits().is_some());
         if side == Side::Sound && answers_hits {
-            // Удары считает физика, и началась она раньше отрезка.
-            if let Ok(before) = TimeRange::new(Time::ZERO, range.end()) {
-                sources_within(plan, montage, before, Side::Picture, visit);
+            sources_of_hits(plan, montage, range.end(), visit);
+        }
+        sources_of(plan, clip, side, visit);
+    }
+}
+
+/// Материалы самого клипа.
+fn sources_of(
+    plan: &PlaybackPlan,
+    clip: &PlaybackClip,
+    side: Side,
+    visit: &mut dyn FnMut(MediaId),
+) {
+    match clip.content() {
+        ClipContent::Media(source) => visit(*source),
+        ClipContent::Compound(compound) => {
+            let Some(inner) = plan.compound(*compound) else {
+                return;
+            };
+            // У пустого содержимого нет и материалов.
+            if let Ok(whole) = TimeRange::new(Time::ZERO, inner.duration()) {
+                sources_within(plan, inner, whole, side, visit);
             }
         }
-        match clip.content() {
-            ClipContent::Media(source) => visit(*source),
-            ClipContent::Compound(compound) => {
-                let Some(inner) = plan.compound(*compound) else {
-                    continue;
-                };
-                // У пустого содержимого нет и материалов.
-                if let Ok(whole) = TimeRange::new(Time::ZERO, inner.duration()) {
-                    sources_within(plan, inner, whole, side, visit);
-                }
-            }
-            // Картинку частицы держит сам клип: больше её взять негде.
-            ClipContent::Simulation(simulation) => {
-                simulation.media().into_iter().for_each(&mut *visit)
-            }
-            ClipContent::Text { .. }
-            | ClipContent::Shape(_)
-            | ClipContent::Adjustment
-            | ClipContent::Group { .. }
-            | ClipContent::Matter
-            | ClipContent::Instrument(_)
-            | ClipContent::Force => {}
-        }
+        // Картинку частицы держит сам клип: больше её взять негде.
+        ClipContent::Simulation(simulation) => simulation.media().into_iter().for_each(visit),
+        ClipContent::Text { .. }
+        | ClipContent::Shape(_)
+        | ClipContent::Adjustment
+        | ClipContent::Group { .. }
+        | ClipContent::Matter
+        | ClipContent::Instrument(_)
+        | ClipContent::Force => {}
+    }
+}
+
+/// Материалы, от которых зависят удары, слышные до момента `end`: физика началась раньше любого отрезка. Важны только те, кто
+/// в ней участвует, и предметы, форму которых берёт вещество. Фон, мимо которого все падают, на удары не влияет.
+fn sources_of_hits(
+    plan: &PlaybackPlan,
+    montage: &MontagePlan,
+    end: Time,
+    visit: &mut dyn FnMut(MediaId),
+) {
+    let Ok(before) = TimeRange::new(Time::ZERO, end) else {
+        return;
+    };
+    let takes_part = |clip: &&PlaybackClip| clip.enabled() && clip.timeline().intersects(before);
+    let tracks = montage.visual().tracks();
+    let shown = tracks.iter().filter(|track| track.contributes_to_output());
+    let shown = shown.flat_map(|track| track.clips()).filter(takes_part);
+    let own: Vec<_> = shown.filter(|clip| clip.physics().is_some()).collect();
+    // Сосуд и источник вещество видит и на скрытой дорожке.
+    let poured = own.iter().filter_map(|clip| clip.physics());
+    let poured = poured.filter(|physics| physics.comes_from().needs_object());
+    let forms = poured.filter_map(|physics| physics.grips()[0].as_ref());
+    let forms: HashSet<ClipId> = forms.flat_map(|grip| grip.pieces.iter().copied()).collect();
+    let all = tracks.iter().flat_map(|track| track.clips());
+    let forms = all.filter(|clip| forms.contains(&clip.id()));
+    for clip in own.iter().copied().chain(forms) {
+        clip.listened_files().for_each(&mut *visit);
+        sources_of(plan, clip, Side::Picture, visit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        physics::Physics,
+        project::{ClipSpec, MediaPlace, NewTrackPlace, Speed},
+    };
+    use crate::music_tests::{after, clip_named, falling, opened};
+    use crate::test_support::DirectEdits;
+    use serde_json::json;
+
+    /// Ящик падает, барабан отвечает на удар, а рядом лежат два потерянных ролика. Звуку важен только тот, с которым ящик
+    /// может столкнуться.
+    #[test]
+    fn hits_depend_only_on_those_who_collide() {
+        let mut project = opened(falling());
+        let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(6.0).unwrap()).unwrap();
+        let mut lost = |name: &str| {
+            let streams = MediaStreams::only(MediaKind::Video);
+            let source = MediaSourceSpec::new(name, streams, range.end());
+            let source = project.add_source(source).unwrap();
+            let clip = ClipSpec::media(name, source, range, Time::ZERO, Speed::NORMAL);
+            let place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+            project.insert_media(clip, place).unwrap();
+            source
+        };
+        let (_background, floor) = (lost("Фон"), lost("Пол"));
+        let sources = |project: &Project, range| {
+            let plan = PlaybackPlan::snapshot(project).unwrap();
+            let mut found = Vec::new();
+            let mut visit = |source| found.push(source);
+            sources_within(&plan, plan.montage(), range, Side::Sound, &mut visit);
+            found.dedup();
+            found
+        };
+        assert_eq!(sources(&project, range), [], "никто из них не участвует");
+        let clip = clip_named(&project, "Пол");
+        let obstacle = Physics::default();
+        project.set_clip_physics(clip, Some(obstacle)).unwrap();
+        assert_eq!(sources(&project, range), [floor]);
+        // Барабан молчит — и удары никому не нужны.
+        let quiet = after(
+            &project,
+            json!([{"op": "clip.delete", "input": {"clips": [
+                crate::music_tests::wire(clip_named(&project, "Барабан")),
+                crate::music_tests::wire(clip_named(&project, "Капель")),
+            ]}}]),
+        );
+        assert_eq!(sources(&quiet, range), []);
     }
 }
