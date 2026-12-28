@@ -68,10 +68,10 @@ fn a_save_knows_what_it_holds() {
     let made = ann.branch("bright");
     let begin = desk.host.begin_save(SaveTarget::OwnFile, Cause::kernel());
     let begin = begin.unwrap();
-    assert_eq!(begin.version, desk.host.work_version());
+    assert_eq!(begin.at.work, desk.host.work_version());
     ann.send_in(made, "fade", vec![fade(&clip, 40.0)]).unwrap();
-    let (kept, version) = desk.host.work();
-    assert!(version > begin.version);
+    let (kept, now) = desk.host.work();
+    assert!(now.work > begin.at.work);
     let of_branch = |list: &[SavedVariant]| list[0].document.clone();
     assert_ne!(
         of_branch(&kept.variants.list),
@@ -81,7 +81,28 @@ fn a_save_knows_what_it_holds() {
         .host
         .complete_save(begin.ticket, SystemTime::UNIX_EPOCH);
     assert!(ended);
-    assert_eq!(desk.host.work_version(), version);
+    assert_eq!(desk.host.work().1, now);
+}
+
+/// Выбор ветки — не работа: согласия расстаться с ней он не отменяет, спрашивать о нём нечего. Но миг это уже другой: копия, снятая
+/// после, открылась бы не там, где файл.
+#[test]
+fn a_chosen_branch_is_another_moment_but_not_new_work() {
+    let (desk, ann, _) = desk();
+    let window = desk.owner();
+    let made = ann.branch("bright");
+    let before = desk.host.work().1;
+    window.choose("look", made).unwrap();
+    let after = desk.host.work().1;
+    assert_eq!(after.work, before.work);
+    assert!(after.covers(before) && !before.covers(after));
+    window.choose("the same", made).unwrap();
+    ann.choose("her own", MAIN).unwrap();
+    assert_eq!(desk.host.work().1, after, "показанная ветка прежняя");
+    // Ветку убрали, и показывают снова ту, из которой она выросла.
+    window.drop_branch("drop", made).unwrap();
+    let closed = desk.host.work().1;
+    assert!(closed.choices > after.choices && closed.covers(after));
 }
 
 /// Человека спросили о потере, а чужая программа тем временем закрыла ветку, в которой была самая свежая правка, и завела другую работу.

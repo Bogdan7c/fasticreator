@@ -6,7 +6,7 @@
 //! Главная ветка есть всегда и потому лежит отдельно: искать её и не найти нельзя.
 use super::{
     bases::Base,
-    saving::WorkVersion,
+    saving::{Moment, WorkVersion},
     state::{Released, named, told},
 };
 use crate::reasons;
@@ -131,7 +131,9 @@ pub(super) struct Branches {
     /// Номер, который получит следующая. Прежние не возвращаются: по ним помнят ответы, ссылки и права.
     next: u64,
     /// Какую показывает человек.
-    pub shown: VariantId,
+    shown: VariantId,
+    /// Сколько раз он выбирал другую.
+    choices: u64,
     /// Сколько раз менялось то, что лежит рядом с документами: список веток, их имена и начала.
     changes: u64,
     /// Самая поздняя версия, какая была у закрытых веток.
@@ -159,6 +161,7 @@ impl Branches {
             grown: BTreeMap::new(),
             next: Variants::default().next,
             shown: VariantId::MAIN,
+            choices: 0,
             changes: 0,
             closed_at: Revision(0),
             changes_in_file: 0,
@@ -231,6 +234,7 @@ impl Branches {
         let former = std::mem::take(&mut self.grown).into_values().collect();
         self.next = variants.next;
         self.shown = VariantId(variants.shown);
+        self.choices = 0;
         let is_shared = self.main.editor.is_shared();
         let mut grown_from = Vec::with_capacity(variants.list.len());
         for saved in variants.list {
@@ -298,7 +302,7 @@ impl Branches {
         let gone = self.grown.remove(&variant)?;
         self.closed_at = self.closed_at.max(gone.branch.revision());
         if self.shown == variant {
-            self.shown = gone.parent;
+            self.show(gone.parent);
         }
         self.share_the_past();
         self.touch();
@@ -310,6 +314,17 @@ impl Branches {
         let grown = self.grown.iter();
         let grown = grown.filter(move |(_, grown)| grown.parent == parent);
         grown.map(|(variant, _)| *variant)
+    }
+
+    pub const fn shown(&self) -> VariantId {
+        self.shown
+    }
+
+    pub fn show(&mut self, variant: VariantId) {
+        if self.shown != variant {
+            self.shown = variant;
+            self.choices += 1;
+        }
     }
 
     /// Список веток, имя или начало стало другим: в файле этого ещё нет.
@@ -331,6 +346,13 @@ impl Branches {
     /// закрытых веток помнят, а перемены самих веток считают отдельно: иначе назад пошёл бы и этот счёт.
     pub fn work_version(&self) -> WorkVersion {
         WorkVersion(self.latest().max(self.closed_at).0 + self.changes)
+    }
+
+    pub fn moment(&self) -> Moment {
+        Moment {
+            work: self.work_version(),
+            choices: self.choices,
+        }
     }
 
     /// Предел памяти на прошлое — один на проект. Половина его — главной: сколько бы веток рядом ни завели, шаги отмены у

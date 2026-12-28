@@ -5,6 +5,8 @@
 //! cargo run --release -p kernel --example variant_cost
 //! ```
 //!
+//! И сколько собирают файл проекта, у которого веток много: пока собирают, на диск ещё ничего не легло.
+//!
 //! Память считает распределитель программы: всё взятое минус всё отданное.
 #![allow(
     clippy::unwrap_used,
@@ -69,12 +71,45 @@ fn main() {
     for edited in [0, 1, 30, 300, 3000] {
         measure(edited);
     }
+    println!("файл с {MANY} ветками, тронуто клипов в каждой: вес, сколько собирали");
+    for edited in [0, 30, 300, 3000] {
+        measure_the_file(edited);
+    }
+}
+
+/// Столько веток у проекта, чей файл меряют.
+const MANY: usize = 32;
+
+/// Собирает файл пять раз и называет среднее по величине.
+fn measure_the_file(edited: usize) {
+    let desk = big_desk();
+    let client = desk.owner();
+    let all = clips(&desk.document());
+    for number in 0..MANY {
+        let made = client.branch(&format!("branch {number}"));
+        if edited > 0 {
+            let some = &all[..edited.min(all.len())];
+            let work = turned(some, 7.0 + number as f64);
+            let key = format!("work {number}");
+            client.send_in(made, &key, work).unwrap();
+        }
+    }
+    let mut took = [Duration::ZERO; 5];
+    let mut bytes = 0;
+    for took in &mut took {
+        let started = Instant::now();
+        bytes = file_of(&desk, true);
+        *took = started.elapsed();
+    }
+    took.sort_unstable();
+    println!("{edited:>5}: {} КБ, {:.0?}", bytes / 1024, took[2]);
 }
 
 fn big_desk() -> Desk {
     let film = Fixture::load(FixtureId::ManyClips).into_project();
     let mut roomy = settings();
     roomy.session.commands_in_edit = 10_000;
+    roomy.session.variants = MANY;
     Desk::on(film, roomy, |ports| Ports {
         clock: Arc::new(SystemClock::started_now()),
         ..ports

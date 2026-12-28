@@ -162,6 +162,28 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
     serde_json::to_vec_pretty(&envelope).map_err(WriteError::not_serializable)
 }
 
+/// Готовый текст файла: собран в памяти, на диск ещё не лёг. У большого проекта это самая долгая часть записи, и там, где диска ждут не
+/// дольше срока, её делают заранее.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PreparedFile(Vec<u8>);
+
+impl PreparedFile {
+    pub fn of<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Self, WriteError> {
+        encode(record).map(Self)
+    }
+
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for PreparedFile {
+    /// Проект целиком в журнале никому не нужен.
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "PreparedFile({} bytes)", self.0.len())
+    }
+}
+
 // Описываем документ целиком.
 fn project_file(project: &Project, next_number: Option<u64>) -> ProjectFile {
     // Файл всегда описывает главный монтаж, даже если сейчас открыт составной клип.

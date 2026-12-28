@@ -9,18 +9,17 @@ use super::ProjectHome;
 use crate::{
     project_file::{
         AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, NotStored, OwnFile,
-        ProjectRecord, WriteError,
+        PreparedFile, ProjectRecord, WriteError,
     },
     terminal::say,
 };
-use kernel::{Host, Whole, WorkVersion};
-use protocol::VariantId;
+use kernel::{Host, Moment, Whole};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
 /// Чем кончаются имена записок.
@@ -30,21 +29,23 @@ pub(super) const NOTE: &str = ".note";
 #[derive(Debug, Clone)]
 pub struct Work {
     pub project: Whole,
-    /// Всё до этого места в неё вошло.
-    pub version: WorkVersion,
+    /// Всё до этого мига в неё вошло.
+    pub at: Moment,
     /// Который это проект по счёту: пока копию пишут, его могли и сменить.
     pub turn: u64,
     /// Имя проекта, каким его знает человек.
     name: String,
     /// Файл, в котором проект живёт или куда его собирались записать.
     former: Option<PathBuf>,
+    /// Текст копии. Собирают его один раз, сколько бы мест потом ни пробовали.
+    file: OnceLock<Result<PreparedFile, WriteError>>,
 }
 
 impl Work {
     /// Подтверждённое на этот миг.
     pub fn of(host: &Host, home: &ProjectHome) -> Self {
         // Проект могли сменить посреди этих строк: работа одного и номер другого вместе не живут.
-        let ((project, version), turn) = loop {
+        let ((project, at), turn) = loop {
             let turn = home.turn();
             let work = host.work();
             if home.turn() == turn {
@@ -55,7 +56,7 @@ impl Work {
         let named = former.as_deref().unwrap_or(Path::new(DEFAULT_FILE_NAME));
         Self {
             project,
-            version,
+            at,
             turn,
             name: named
                 .file_stem()
@@ -63,22 +64,24 @@ impl Work {
                 .to_string_lossy()
                 .into_owned(),
             former,
+            file: OnceLock::new(),
         }
     }
 
     #[cfg(test)]
     pub(super) fn for_tests(
         project: impl Into<Whole>,
-        version: WorkVersion,
+        at: Moment,
         name: &str,
         former: Option<&Path>,
     ) -> Self {
         Self {
             project: project.into(),
-            version,
+            at,
             turn: 0,
             name: name.to_owned(),
             former: former.map(Path::to_owned),
+            file: OnceLock::new(),
         }
     }
 
@@ -90,10 +93,19 @@ impl Work {
         self.former.as_deref()
     }
 
-    fn record(&self) -> ProjectRecord<'_> {
-        // Личности у копии нет: она появится, когда копию откроют, и с прежним проектом её не спутают.
-        ProjectRecord::of_project(&self.project.document, None)
-            .with_variants(&self.project.variants)
+    /// Собирает копию в памяти, если она ещё не собрана. Диска не касается: зовут это раньше, чем начинают его ждать.
+    pub fn prepare(&self) {
+        // Не собралась — об этом скажет сама запись.
+        let _ = self.prepared();
+    }
+
+    fn prepared(&self) -> Result<&PreparedFile, NotKept> {
+        let file = self.file.get_or_init(|| {
+            // Личности у копии нет: она появится, когда копию откроют, и с прежним проектом её не спутают.
+            let record = ProjectRecord::of_project(&self.project.document, None);
+            PreparedFile::of(record.with_variants(&self.project.variants))
+        });
+        file.as_ref().map_err(|why| NotKept::File(why.clone()))
     }
 }
 
@@ -163,26 +175,10 @@ pub struct KeptCopy {
 /// Что в копии лежит.
 #[derive(Debug)]
 struct Inside {
-    /// `None` — то, с чего открыли проект: любая правка новее.
-    held: Option<Held>,
+    /// Каким проект был, когда его сюда положили. `None` — то, с чего открыли проект: любая правка новее.
+    held: Option<Moment>,
     /// Что об этом сказано в записке.
     print: FilePrint,
-}
-
-/// Которая это работа. Показанная ветка — не правка, но копия обязана открыться на ней же.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Held {
-    version: WorkVersion,
-    shown: VariantId,
-}
-
-impl Held {
-    const fn of(work: &Work) -> Self {
-        Self {
-            version: work.version,
-            shown: VariantId(work.project.variants.shown),
-        }
-    }
 }
 
 impl KeptCopy {
@@ -204,7 +200,10 @@ impl KeptCopy {
         let writer = AtomicProjectWriter::new();
         // Кроме пустого места, которое сами и завели, заменять здесь нечего.
         let consent = Consent::Seen(FilePrint::of(&[]));
-        let saved = file.save(work.record(), consent, &writer);
+        let saved = work.prepared().and_then(|ready| {
+            let saved = file.save(ready, consent, &writer);
+            saved.map_err(not_kept)
+        });
         let print = match (saved, file.left()) {
             (Ok(_), Some(print)) => print,
             (saved, _) => {
@@ -212,10 +211,10 @@ impl KeptCopy {
                 if fs::metadata(&path).is_ok_and(|found| found.len() == 0) {
                     let _ = fs::remove_file(&path);
                 }
-                return Err(saved.map_or_else(not_kept, |_| NotKept::NoPlace));
+                return Err(saved.err().unwrap_or(NotKept::NoPlace));
             }
         };
-        let held = Some(Held::of(work));
+        let held = Some(work.at);
         let copy = Self {
             path,
             file,
@@ -277,18 +276,26 @@ impl KeptCopy {
         self.inside.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Та ли это работа, которую сюда клали. Диска не касается.
+    pub fn holds(&self, work: &Work) -> bool {
+        // Занято — в копию пишут прямо сейчас. Диск при этом мог и зависнуть, а ждать его здесь некому.
+        let inside = self.inside.try_lock();
+        inside.is_ok_and(|inside| inside.held == Some(work.at))
+    }
+
     /// Кладёт сюда и эту работу. Лежит уже — только убеждается, что копия на месте: убрать её могли и мимо нас. Пишет поверх прежней
     /// записи — своей: копию могли открыть и поправить, и тогда она уже не наша.
     pub fn take_in(&self, work: &Work) -> Result<(), NotKept> {
         let mut inside = self.inside();
-        let held = Some(Held::of(work));
+        let held = Some(work.at);
         let is_here = inside.held == held;
         if is_here && self.has_our_note(inside.print) && self.file.is_as_we_left() {
             return Ok(());
         }
+        let ready = work.prepared()?;
         let saved = self
             .file
-            .save(work.record(), Consent::OwnWork, &AtomicProjectWriter::new());
+            .save(ready, Consent::OwnWork, &AtomicProjectWriter::new());
         saved.map_err(not_kept)?;
         *inside = Inside {
             held,
@@ -298,14 +305,14 @@ impl KeptCopy {
         Ok(())
     }
 
-    /// Вся работа до места `saved` легла в свой файл. Копию убирают, если в ней нет ничего новее, лежит то самое, что мы оставили, и
-    /// никто её не открыл. `false` — в ней есть и то, чего в файле нет: она ещё нужна.
-    pub fn is_not_needed(&self, saved: WorkVersion) -> bool {
+    /// Проект, каким он был в миг `saved`, лёг в другое надёжное место. Копию убирают, если в ней нет ничего новее — ни работы, ни выбора
+    /// ветки, — лежит то самое, что мы оставили, и никто её не открыл. `false` — там есть и то, чего больше нигде нет: она ещё нужна.
+    pub fn is_not_needed(&self, saved: Moment) -> bool {
         // Занято — в копию пишут прямо сейчас, и пишут то, чего в файле ещё не было.
         let Ok(inside) = self.inside.try_lock() else {
             return false;
         };
-        if inside.held.is_some_and(|held| held.version > saved) {
+        if inside.held.is_some_and(|held| !saved.covers(held)) {
             return false;
         }
         if self.file.remove() {

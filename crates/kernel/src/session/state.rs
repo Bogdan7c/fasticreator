@@ -306,7 +306,7 @@ impl Inside {
     pub fn chosen_by(&self, link: Link) -> VariantId {
         let chosen = self.chosen.get(&link.client());
         let usual = if self.is_owner(link) {
-            self.branches.shown
+            self.branches.shown()
         } else {
             VariantId::MAIN
         };

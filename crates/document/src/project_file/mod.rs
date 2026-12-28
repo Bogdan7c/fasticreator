@@ -83,7 +83,7 @@ pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
 // Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.
 pub use fragment::{decode_fragment, encode_fragment};
 pub use variants::{LAST_VARIANT, MAIN_VARIANT, MOST_VARIANTS, SavedVariant, Variants};
-pub use write::{ProjectRecord, encode};
+pub use write::{PreparedFile, ProjectRecord, encode};
 pub use {numbers::Renumbering, read::decode, read::decode_renumbered};
 
 /// Куски формата для личных полок: кривая, стиль титра и ручки эффекта лежат там теми же записями, что и

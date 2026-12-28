@@ -222,3 +222,36 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     assert_eq!(markers_in(&film), 1);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }
+
+/// Пока файл медленно пишут, перешли в другую ветку, и система попросила закончить: копия открылась бы на новой. Запоздавшая запись о
+/// переходе не знает, и копия остаётся. Записали и его — копии больше нет.
+#[test]
+fn a_late_save_does_not_remove_a_copy_that_shows_another_branch() {
+    let (folder, own) = (
+        TempDir::new("variant-late-look"),
+        TempDir::new("variant-late-look-own"),
+    );
+    let film = folder.file("film.fcreator");
+    let places = SafePlaces::within(own.path());
+    let mut app = app_with_files(None, None, writer());
+    app.keep_copies_in(places.clone());
+    let made = app.controller.make_variant("Bright").unwrap();
+    edit_document(&mut app, 1.0);
+    let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
+    let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
+    let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
+    assert!(app.show_variant(made));
+    let mut last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);
+    let kept = last.keep(Duration::from_millis(50), &|| false).unwrap();
+    let Kept::Aside { copy, .. } = kept else {
+        panic!("своего файла ещё нет");
+    };
+    let shown = |path: &Path| load_document(path).unwrap().variants.shown;
+    slow.carry_out(&host, &AtomicProjectWriter::new()).unwrap();
+    assert_eq!(shown(&film), MAIN.0, "дошла старая версия");
+    assert!(copy.exists(), "а новый выбор лежит только здесь");
+    assert_eq!(shown(&copy), made.0);
+    write(&host, &home, Destination::OwnFile, Cause::kernel()).unwrap();
+    assert_eq!(shown(&film), made.0);
+    assert!(places.untold(&[]).is_empty() && !copy.exists());
+}

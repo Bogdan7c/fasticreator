@@ -5,12 +5,16 @@ use crate::{
     editor::{CountBegin, SaveTicket},
     model::window_view::WindowView,
     project_file::{
-        Consent, CounterError, FileTrouble, NotStored, OwnFile, ProjectRecord, ProjectWriter,
-        WriteError,
+        Consent, CounterError, FileTrouble, NotStored, OwnFile, PreparedFile, ProjectRecord,
+        ProjectWriter, WriteError,
     },
 };
 use kernel::{Cause, Host, ProjectSave};
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::SystemTime,
+};
 
 /// Проекта не держит: пока пишут, он правится дальше.
 pub struct Saving {
@@ -29,6 +33,8 @@ pub(super) enum What {
         /// Все ветки, снятые разом.
         begin: ProjectSave,
         view: WindowView,
+        /// Текст файла: собирают его один раз.
+        file: OnceLock<Result<PreparedFile, WriteError>>,
     },
     /// Один счёт номеров: человек об этой записи не просил.
     Counter(CountBegin),
@@ -58,6 +64,14 @@ impl Saving {
         &self.path
     }
 
+    /// Собирает файл в памяти. Диска не касается: кто ждёт его не дольше срока, зовёт это раньше, чем начинает ждать.
+    pub fn prepare(&self) {
+        if let What::Project { begin, view, file } = &self.what {
+            // Не собрался — об этом скажет сама запись.
+            let _ = prepared(begin, *view, file);
+        }
+    }
+
     /// Пишет файл и рассказывает ядру, чем это кончилось.
     pub fn carry_out(&self, host: &Host, writer: &dyn ProjectWriter) -> Result<(), StoreError> {
         let stored = self.store(writer);
@@ -74,15 +88,25 @@ impl Saving {
             return Err(StoreError::Superseded);
         }
         let stored = match &self.what {
-            What::Project { begin, view } => {
-                let record = ProjectRecord::of_project(&begin.snapshot, begin.identity);
-                let record = record.seen_as(*view).with_variants(&begin.variants);
-                self.file.save(record, self.consent, writer)
-            }
+            What::Project { begin, view, file } => match prepared(begin, *view, file) {
+                Ok(ready) => self.file.save(ready, self.consent, writer),
+                Err(why) => Err(NotStored::File(why.clone())),
+            },
             What::Counter(begin) => self.file.count((&begin.in_file, begin.reached), writer),
         };
         stored.map_err(StoreError::NotStored)
     }
+}
+
+fn prepared<'a>(
+    begin: &ProjectSave,
+    view: WindowView,
+    file: &'a OnceLock<Result<PreparedFile, WriteError>>,
+) -> &'a Result<PreparedFile, WriteError> {
+    file.get_or_init(|| {
+        let record = ProjectRecord::of_project(&begin.snapshot, begin.identity);
+        PreparedFile::of(record.seen_as(view).with_variants(&begin.variants))
+    })
 }
 
 /// Почему проект не лёг в файл.

@@ -19,7 +19,7 @@ use std::{
 };
 
 /// Сколько ждать каждого места для копии. Не настройка: исправный диск отвечает за доли секунды, а зависшее место не должно отнять
-/// время у следующего.
+/// время у следующего. Сама копия к этому мигу уже собрана.
 pub const PLACE_ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 
 const FOLDER: &str = "Unsaved projects";
@@ -333,6 +333,8 @@ impl SafePlaces {
         wanted: Lifetime,
         patience: &dyn Fn() -> Duration,
     ) -> Result<KeptCopy, NotKept> {
+        // Срок дан диску, а не сборке: копия большого проекта собирается дольше, чем его ждут второпях.
+        work.prepare();
         let mut first = None;
         for place in self.in_order(work) {
             let work = work.clone();

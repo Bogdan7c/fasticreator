@@ -6,7 +6,7 @@
 //!
 //! Можно ли писать в сам файл, решает [`OwnFile`]: диска он касается без этого замка.
 use super::{
-    copies::KeptCopy,
+    copies::{KeptCopy, Work},
     file::ProjectFile,
     has_nothing_to_lose,
     names::ChosenFile,
@@ -22,11 +22,11 @@ use crate::{
     },
     saving::Autosaving,
 };
-use kernel::{AutosaveStart, Cause, Host, MayLose, Opened, WorkVersion, reasons};
+use kernel::{AutosaveStart, Cause, Host, MayLose, Moment, Opened, WorkVersion, reasons};
 use protocol::{Refusal, VariantId};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -57,6 +57,8 @@ struct Place {
     chosen: Option<ChosenFile>,
     /// Взгляд, записанный в файле.
     look: Look,
+    /// Которым по счёту был выбор ветки, когда файл записали. Открытый проект начинает этот счёт с нуля.
+    choices_in_file: u64,
     /// Как смотрит окно сейчас. `None` — окна нет.
     seen_as: Option<Look>,
     /// Который это проект по счёту.
@@ -86,6 +88,14 @@ struct Own {
     /// Имя, под которым файл знает человек.
     path: PathBuf,
     file: Arc<OwnFile>,
+}
+
+/// До какого места дошла работа открытого проекта.
+#[derive(Debug, Clone, Copy)]
+pub struct Reached {
+    /// Который это проект по счёту.
+    turn: u64,
+    work: WorkVersion,
 }
 
 /// Место прочитанного файла и взгляд, записанный в нём.
@@ -160,7 +170,7 @@ impl ProjectHome {
         }))
     }
 
-    pub(super) fn writer(&self) -> &dyn ProjectWriter {
+    pub fn writer(&self) -> &dyn ProjectWriter {
         &*self.0.writer
     }
 
@@ -205,14 +215,41 @@ impl ProjectHome {
         copy.leave();
     }
 
-    /// Вся работа до места `saved` лежит в надёжном месте: в своём файле или в копии `but`. Прочие копии, в которых новее нет ничего, убирают.
-    pub fn is_safe(&self, saved: WorkVersion, but: Option<&KeptCopy>) {
-        let (copies, turn) = {
-            let place = whole(&self.0.place);
-            (place.copies.clone(), place.turn)
+    /// Какой проект открыт и до какого места дошла его работа: одно без другого ничего не значит.
+    pub fn reached(&self, host: &Host) -> Reached {
+        // Проект меняют под этим же замком.
+        let place = whole(&self.0.place);
+        Reached {
+            turn: place.turn,
+            work: host.work_version(),
+        }
+    }
+
+    /// Вся работа до места `reached` лежит в своём файле. Копии, в которых новее нет ничего, убирают.
+    pub fn is_safe_in_file(&self, reached: Reached) {
+        let choices = whole(&self.0.place).choices_in_file;
+        let saved = Moment {
+            work: reached.work,
+            choices,
         };
-        let is_other = |copy: &KeptCopy| but.is_none_or(|but| !but.is_same(copy));
-        let done = copies.into_iter().filter(is_other);
+        self.is_safe(reached.turn, saved, |_| true);
+    }
+
+    /// То же, а лежит она в копии `kept`: остаётся одна эта.
+    pub fn is_safe_in_copy(&self, work: &Work, kept: &KeptCopy) {
+        self.is_safe(work.turn, work.at, |copy| !copy.is_same(kept));
+    }
+
+    /// Копии другого проекта не трогают: пока один берегли, открыть могли и другой, и сбережённое — не о нём.
+    fn is_safe(&self, turn: u64, saved: Moment, is_spare: impl Fn(&KeptCopy) -> bool) {
+        let copies = {
+            let place = whole(&self.0.place);
+            if place.turn != turn {
+                return;
+            }
+            place.copies.clone()
+        };
+        let done = copies.into_iter().filter(is_spare);
         self.forget_copies(done.filter(|copy| copy.is_not_needed(saved)), turn);
     }
 
@@ -381,7 +418,11 @@ impl ProjectHome {
             let begin = host.begin_save(target.kind, cause).ok_or(NotBegun::Busy)?;
             place.claimed = Some(target.own.file.real().to_owned());
             let view = view.unwrap_or(place.look.window);
-            let what = What::Project { begin, view };
+            let what = What::Project {
+                begin,
+                view,
+                file: OnceLock::new(),
+            };
             return Ok(self.saving(turn, target.own, target.consent, what));
         }
     }
@@ -412,7 +453,11 @@ impl ProjectHome {
         let what = match begun? {
             AutosaveStart::Project(begin) => {
                 place.claimed = Some(own.file.real().to_owned());
-                What::Project { begin, view }
+                What::Project {
+                    begin,
+                    view,
+                    file: OnceLock::new(),
+                }
             }
             AutosaveStart::Counter(begin) => What::Counter(begin),
         };
@@ -446,7 +491,7 @@ impl ProjectHome {
             return false;
         }
         let (mut former, mut kept) = (None, None);
-        if let What::Project { begin, view } = &saving.what {
+        if let What::Project { begin, view, .. } = &saving.what {
             place.claimed = None;
             // Место занято не нами: повтор туда же ничего не изменит, и в следующий раз о месте спросят снова.
             let is_taken =
@@ -457,7 +502,8 @@ impl ProjectHome {
                 .filter(|_| stored.is_err() && !is_taken)
                 .map(ChosenFile::once_tried);
             if stored.is_ok() {
-                kept = Some((begin.version, place.copies.clone()));
+                kept = Some((begin.at, place.copies.clone()));
+                place.choices_in_file = begin.at.choices;
                 former = place.own.replace(Own {
                     path: saving.path.clone(),
                     file: saving.file.clone(),

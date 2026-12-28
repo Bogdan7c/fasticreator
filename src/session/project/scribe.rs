@@ -201,7 +201,7 @@ impl Desk {
                 }
                 Ok(Job::PutAside) => {
                     let work = Arc::new(Work::of(&self.host, &self.home));
-                    let version = work.version;
+                    let version = work.at.work;
                     // С этой версией расстаются насовсем: копия до перезагрузки её не заменит. А зависшее место не держит ни
                     // человека, который ждёт чужую версию, ни окно, которое закрывают.
                     let places = self.home.safe_places();

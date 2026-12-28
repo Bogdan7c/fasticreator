@@ -5,7 +5,7 @@ use crate::{
     project_file::{AtomicProjectWriter, OwnFile, load_document, save_document},
     test_support::{DirectEdits as _, TempDir},
 };
-use kernel::WorkVersion;
+use kernel::{Moment, WorkVersion};
 use std::fs::File;
 
 /// Работа с таким числом меток из проекта `former`.
@@ -17,8 +17,15 @@ fn work(markers: u32, former: Option<&Path>) -> Work {
     }
     let named = former.unwrap_or(Path::new("Untitled.fcreator"));
     let name = named.file_stem().unwrap().to_str().unwrap();
-    let version = WorkVersion(markers.into());
-    Work::for_tests(document, version, name, former)
+    Work::for_tests(document, moment(markers.into()), name, former)
+}
+
+/// Сколько сделано, столько и маркеров, а ветку здесь не выбирают.
+const fn moment(work: u64) -> Moment {
+    Moment {
+        work: WorkVersion(work),
+        choices: 0,
+    }
 }
 
 fn markers_in(path: &Path) -> usize {
@@ -60,7 +67,7 @@ fn copies_do_not_replace_each_other_and_are_told_about_once() {
     assert_eq!(names(&places.untold(&[])), ["Trip.fcreator"]);
     assert!(second.path().exists(), "сама копия остаётся");
     assert_eq!(opened(second.path()).former(), Some(film), "и помнит место");
-    first.is_not_needed(WorkVersion(9));
+    first.is_not_needed(moment(9));
     assert!(places.untold(&[]).is_empty() && !first.path().exists());
 }
 
@@ -92,13 +99,13 @@ fn a_copy_in_other_hands_is_left_alone() {
     let copy = places.keep_calmly(work(1, None)).unwrap();
     let reader = opened(copy.path());
     assert!(places.untold(&[]).is_empty(), "человек уже смотрит на неё");
-    copy.is_not_needed(WorkVersion(9));
+    copy.is_not_needed(moment(9));
     assert!(copy.take_in(&work(2, None)).is_err());
     assert_eq!(markers_in(copy.path()), 1);
     reader.let_go();
     let theirs = work(5, None).project.document;
     save_document(&theirs, copy.path(), &AtomicProjectWriter::new()).unwrap();
-    copy.is_not_needed(WorkVersion(9));
+    copy.is_not_needed(moment(9));
     assert!(copy.take_in(&work(2, None)).is_err());
     assert_eq!(markers_in(copy.path()), 5);
 }
@@ -240,8 +247,8 @@ fn a_copy_goes_only_with_all_it_holds() {
     let places = SafePlaces::within(own.path());
     let copy = places.keep_calmly(work(1, None)).unwrap();
     copy.take_in(&work(3, None)).unwrap();
-    assert!(!copy.is_not_needed(WorkVersion(2)));
+    assert!(!copy.is_not_needed(moment(2)));
     assert_eq!(markers_in(copy.path()), 3);
-    assert!(copy.is_not_needed(WorkVersion(3)));
+    assert!(copy.is_not_needed(moment(3)));
     assert!(!copy.path().exists() && !note_of(copy.path()).exists());
 }

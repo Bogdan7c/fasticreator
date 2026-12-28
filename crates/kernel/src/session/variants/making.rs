@@ -320,7 +320,7 @@ impl Inside {
         }
         self.stand_in(link, variant);
         if self.is_owner(link) {
-            self.branches.shown = variant;
+            self.branches.show(variant);
         }
         let body = EventBody::Acted {
             action: action.to_owned(),

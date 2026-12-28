@@ -45,6 +45,22 @@ impl From<Project> for Whole {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WorkVersion(pub u64);
 
+/// Каким проект был в один миг: до какого места дошла работа и какую ветку показывали. Выбор ветки — не работа, расставаясь с ним, никого
+/// не спрашивают, но файл открывается на ней же, и поэтому в счёт он входит.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub work: WorkVersion,
+    /// Сколько раз показанную ветку меняли с тех пор, как проект открыли.
+    pub choices: u64,
+}
+
+impl Moment {
+    /// Нет ли в `other` чего-нибудь новее.
+    pub fn covers(self, other: Self) -> bool {
+        other.work <= self.work && other.choices <= self.choices
+    }
+}
+
 /// Начатая запись. Метку возвращают вместе с тем, чем она кончилась.
 #[derive(Clone, Debug)]
 pub struct ProjectSave {
@@ -52,8 +68,8 @@ pub struct ProjectSave {
     /// Главная ветка.
     pub snapshot: Arc<Project>,
     pub variants: Variants,
-    /// Всё до этого места в снимок вошло.
-    pub version: WorkVersion,
+    /// Всё до этого мига в снимок вошло.
+    pub at: Moment,
     /// Личность, с которой проект записывают.
     pub identity: Option<ProjectIdentity>,
 }
@@ -78,7 +94,7 @@ impl Branches {
             document: grown.branch.editor.confirmed_document().clone(),
         });
         Variants {
-            shown: self.shown.0,
+            shown: self.shown().0,
             next: self.next(),
             list: list.collect(),
         }
@@ -148,7 +164,7 @@ impl Inside {
             ticket: begin.ticket,
             snapshot: begin.snapshot,
             variants,
-            version: self.branches.work_version(),
+            at: self.branches.moment(),
             identity: begin.identity,
         }
     }
@@ -266,10 +282,10 @@ impl Inside {
 }
 
 impl Host {
-    /// Весь проект вместе с ветками и место, до которого в нём дошла работа. Записи этим не начинают: так берут копию на крайний
+    /// Весь проект вместе с ветками и миг, в который его взяли. Записи этим не начинают: так берут копию на крайний
     /// случай. Одной главной отдельно не отдают: положи её кто-нибудь в файл, и непринятая работа веток пропала бы молча.
-    pub fn work(&self) -> (Whole, WorkVersion) {
-        self.inside(|inside| (inside.whole(), inside.branches.work_version()))
+    pub fn work(&self) -> (Whole, Moment) {
+        self.inside(|inside| (inside.whole(), inside.branches.moment()))
     }
 
     pub fn work_version(&self) -> WorkVersion {

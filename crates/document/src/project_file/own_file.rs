@@ -6,9 +6,9 @@
 //!
 //! Читает и пишет диск тот поток, который попросил. Двое сразу один файл не пишут: очередь держит хозяин проекта.
 use super::{
-    CounterError, InFile, LoadError, LoadedProject, ProjectRecord, ProjectWriter, SavedFile,
+    CounterError, InFile, LoadError, LoadedProject, PreparedFile, ProjectWriter, SavedFile,
     WriteError,
-    atomic::{Over, save_over},
+    atomic::{Over, put},
     load_document,
     print::{FilePrint, Found},
     raise_counter,
@@ -197,7 +197,7 @@ impl OwnFile {
 
     pub fn save(
         &self,
-        record: ProjectRecord<'_>,
+        file: &PreparedFile,
         consent: Consent,
         writer: &dyn ProjectWriter,
     ) -> Result<SystemTime, NotStored> {
@@ -212,7 +212,7 @@ impl OwnFile {
             // Своего там ещё не было — значит, и заменять нечего.
             Consent::OwnWork => self.state().left.map_or(Over::Nothing, Over::Known),
         };
-        let saved = save_over(record, &self.real, over, writer);
+        let saved = put(file.bytes(), &self.real, over, writer);
         if let Err(WriteError::Changed { found, .. }) = &saved {
             self.state().foreign = Some(*found);
         }

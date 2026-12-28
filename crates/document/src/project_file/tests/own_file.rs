@@ -3,8 +3,8 @@ use crate::{
     model::{fixtures::FixtureId, project::Project, time::Time},
     project_file::{
         AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, NotStored, Over,
-        OwnFile, ProjectRecord, ProjectWriter, SavedVariant, Variants, WriteError, encode,
-        load_document, save_document,
+        OwnFile, PreparedFile, ProjectRecord, ProjectWriter, SavedVariant, Variants, WriteError,
+        encode, load_document, save_document,
     },
     test_support::{TempDir, fixture_project},
 };
@@ -26,6 +26,10 @@ fn film(markers: u32) -> Project {
     project
 }
 
+fn prepared(project: &Project) -> PreparedFile {
+    PreparedFile::of(project).unwrap()
+}
+
 fn written(folder: &TempDir, project: &Project) -> PathBuf {
     let path = folder.file("film.fcreator");
     save_document(project, &path, &WRITER).unwrap();
@@ -37,7 +41,7 @@ fn opened(path: &Path) -> OwnFile {
 }
 
 fn save(file: &OwnFile, project: &Project) -> Result<(), NotStored> {
-    let saved = file.save(project.into(), Consent::OwnWork, &WRITER);
+    let saved = file.save(&prepared(project), Consent::OwnWork, &WRITER);
     saved.map(drop)
 }
 
@@ -56,7 +60,7 @@ fn asked_about(file: &OwnFile) -> FilePrint {
 
 /// Записывает поверх чужого: согласие дали на `seen`.
 fn replace(file: &OwnFile, project: &Project, seen: FilePrint) -> Result<(), NotStored> {
-    let saved = file.save(project.into(), Consent::Seen(seen), &WRITER);
+    let saved = file.save(&prepared(project), Consent::Seen(seen), &WRITER);
     saved.map(drop)
 }
 
@@ -180,7 +184,7 @@ fn consent_is_spent_by_a_failed_write() {
     fs::write(&path, "theirs").unwrap();
     assert!(is_changed(save(&file, &film(1))));
     let consent = Consent::Seen(asked_about(&file));
-    let failed = file.save((&film(1)).into(), consent, &Full);
+    let failed = file.save(&prepared(&film(1)), consent, &Full);
     assert!(matches!(
         failed,
         Err(NotStored::File(WriteError::Write { .. }))
@@ -239,7 +243,7 @@ fn a_free_place_is_not_taken_from_anyone() {
     let folder = TempDir::new("own-file-free");
     let path = folder.file("new.fcreator");
     let file = OwnFile::at(&path);
-    let put = |consent| file.save((&film(1)).into(), consent, &WRITER);
+    let put = |consent| file.save(&prepared(&film(1)), consent, &WRITER);
     fs::write(&path, "someone's work").unwrap();
     let refused = put(Consent::FreePlace).unwrap_err();
     assert!(matches!(
@@ -253,7 +257,7 @@ fn a_free_place_is_not_taken_from_anyone() {
     drop(file);
     let elsewhere = opened(&path);
     let seen = FilePrint::on_disk(&path).unwrap().unwrap();
-    let taken = OwnFile::at(&path).save((&film(2)).into(), Consent::Seen(seen), &WRITER);
+    let taken = OwnFile::at(&path).save(&prepared(&film(2)), Consent::Seen(seen), &WRITER);
     assert_eq!(taken, Err(NotStored::OpenElsewhere));
     drop(elsewhere);
 }
