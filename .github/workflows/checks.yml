@@ -35,8 +35,6 @@ jobs:
         run: rustup toolchain install
       - run: cargo xtask check --fast
       - run: cargo xtask selftest
-      - name: Инвентарь возможностей не ссылается на то, чего нет
-        run: python3 tools/coverage_check.py
 
   linux:
     name: linux (всё на программной видеокарте)
@@ -54,7 +52,7 @@ jobs:
       - name: Пакеты
         run: >-
           pacman -Syu --noconfirm --needed
-          base-devel clang cmake pkgconf git rustup
+          base-devel clang cmake python pkgconf git rustup
           ffmpeg alsa-lib fontconfig wayland libxkbcommon
           vulkan-icd-loader vulkan-swrast vulkan-validation-layers
           ttf-dejavu noto-fonts noto-fonts-emoji

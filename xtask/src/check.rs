@@ -58,11 +58,32 @@ fn whole(root: &Path, request: &Request, video_block: VideoBlock) -> Result<()> 
     keeping_tree_clean(root, || suites::run(root, &parallel))
 }
 
-/// Быстрые проверки идут все, даже если первая упала: обе дешёвые.
+/// Быстрые проверки идут все, даже если первая упала: они дешёвые.
 fn static_checks(root: &Path) -> Result<()> {
+    let rules = source_rules(root);
+    let inventory = inventory(root);
+    rules.and(inventory)
+}
+
+fn source_rules(root: &Path) -> Result<()> {
     let format = cargo(root, ["fmt", "--all"], &["--check"]);
     let rules = architecture_rules(root);
     format.and(rules)
+}
+
+/// Инвентарь возможностей не ссылается на то, чего нет, и знает о каждом входе программы.
+fn inventory(root: &Path) -> Result<()> {
+    const SCRIPT: &str = "tools/coverage_check.py";
+    println!("\n==> python3 {SCRIPT}");
+    let status = Command::new("python3")
+        .current_dir(root)
+        .arg(SCRIPT)
+        .status()
+        .with_context(|| format!("не запустился python3 {SCRIPT}"))?;
+    if !status.success() {
+        bail!("инвентарь возможностей: {status}");
+    }
+    Ok(())
 }
 
 fn architecture_rules(root: &Path) -> Result<()> {
@@ -85,7 +106,8 @@ fn architecture_rules(root: &Path) -> Result<()> {
 }
 
 fn portable(root: &Path) -> Result<()> {
-    static_checks(root)?;
+    // Инвентарь от системы не зависит: его сверяют там, где собирают всё.
+    source_rules(root)?;
     language::run(root, Purpose::Compare)?;
     let workspace = architecture::crates::Workspace::read(root, Lockfile::MustMatch)?;
     let windows = cfg!(target_os = "windows");
