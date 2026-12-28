@@ -418,7 +418,11 @@ fn closed_channel_stops_the_export_and_keeps_the_previous_file() {
     let output = folder.join("film.mp4");
     std::fs::write(&output, "прежний ролик").unwrap();
     let mut helper = Helper::start(&task(&output, &quadrants(), H264_MP4));
-    assert!(helper.next().unwrap()["progress"].is_f64());
+    // Сначала помощник называет свой временный файл: по нему убирают, если он упадёт.
+    let mut said = std::iter::from_fn(|| helper.next());
+    assert!(said.next().unwrap()["draft"].is_object());
+    assert!(said.next().unwrap()["progress"].is_f64());
+    assert_eq!(names(&folder).len(), 2, "пишется рядом с прежним файлом");
     helper.close();
     let (messages, code) = helper.finish();
     assert_eq!(messages.last(), Some(&json!("cancelled")), "{messages:?}");
