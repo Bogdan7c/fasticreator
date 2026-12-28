@@ -735,23 +735,32 @@ fn an_ending_program_takes_no_more_work_with_branches_from_clients() {
     ann.send_in(made, "two", vec![turn(&clips[1], 12.0)])
         .unwrap();
     let stood = window.revision_of(MAIN);
-    let begun_before = std::thread::scope(|threads| {
-        let (clock, client) = (desk.clock.clone(), ann.clone());
-        let running = threads.spawn(move || {
-            clock.stop_me_before_entry(3);
-            client.accept("race", &everything_of(made))
-        });
-        let stopped = desk.clock.wait_until_stopped();
-        desk.host.refuse_edits(NoEdits::Ending);
-        drop(stopped);
-        running.join().unwrap()
-    });
     let told = (
         RefusalCode::Unavailable,
         reasons::SESSION_CLOSING.to_owned(),
     );
-    assert_eq!(code(begun_before), told);
     let edit = (MAIN, before.receipt.revision);
+    // Всё уже посчитано, осталось выпустить.
+    for is_acceptance in [true, false] {
+        let refused = std::thread::scope(|threads| {
+            let (clock, client) = (desk.clock.clone(), ann.clone());
+            let running = threads.spawn(move || {
+                clock.stop_me_before_entry(3);
+                if is_acceptance {
+                    code(client.accept("late accept", &everything_of(made)))
+                } else {
+                    code(client.revert("late revert", edit, Reach::ThisEdit))
+                }
+            });
+            let stopped = desk.clock.wait_until_stopped();
+            desk.host.refuse_edits(NoEdits::Ending);
+            drop(stopped);
+            running.join().unwrap()
+        });
+        assert_eq!(refused, told);
+        desk.host.accept_edits(NoEdits::Ending);
+    }
+    desk.host.refuse_edits(NoEdits::Ending);
     let rename = json!({ "variant": made, "name": "dark" });
     let refused = [
         code(ann.accept("accept", &everything_of(made))),

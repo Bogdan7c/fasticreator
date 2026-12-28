@@ -50,8 +50,10 @@ const MANUAL: &str = "manual";
 const IN_BRANCH: &str = "in-branch";
 /// Чужая программа правит проект без остановки. Каждую подтверждённую правку она называет вслух.
 const EDITED: &str = "edited";
-/// Она же правит свою ветку и каждую правку тут же принимает в главную. Вслух называет принятое.
+/// Она же принимает в главную сделанное в своей ветке. Вслух называет принятое.
 const ACCEPTED: &str = "accepted";
+/// Столько меток ждут принятия: до конца окна их не перебрать.
+const MARKS_AHEAD: u64 = 5000;
 /// Личная папка закрыта, а временная папка системы лежит в памяти.
 const IN_MEMORY: &str = "in-memory";
 
@@ -249,19 +251,22 @@ fn mark_in(variant: u64, number: u64, expected: Revision) -> Value {
     })
 }
 
-/// Причина отказа. `None` — сделано.
-fn refused(asker: &(Session, Link), request: Value) -> Option<String> {
+fn told((session, link): &(Session, Link), request: Value) -> ServerMessage {
     let request = serde_json::from_value(request).unwrap();
-    match asker.0.handle(asker.1, RequestId(1), request) {
+    session.handle(*link, RequestId(1), request)
+}
+
+/// Причина отказа. `None` — сделано.
+fn refused(program: &(Session, Link), request: Value) -> Option<String> {
+    match told(program, request) {
         ServerMessage::Receipt { .. } | ServerMessage::Done { .. } => None,
         ServerMessage::Refused { refusal, .. } => Some(refusal.reason.unwrap().into()),
         other => panic!("{other:?}"),
     }
 }
 
-fn seen_by((session, link): &(Session, Link)) -> EventNumber {
-    let request = serde_json::from_value(json!({ "do": "situation" })).unwrap();
-    match session.handle(*link, RequestId(1), request) {
+fn seen_by(program: &(Session, Link)) -> EventNumber {
+    match told(program, json!({ "do": "situation" })) {
         ServerMessage::Situation { situation, .. } => situation.event,
         other => panic!("{other:?}"),
     }
@@ -279,30 +284,39 @@ fn edit_without_a_pause(host: &Host) {
     });
 }
 
-/// То же в ветках: метку она ставит в своей, а в главную та попадает принятием.
+/// То же в ветках: метки давно стоят в своей, а в главную попадают принятием, по одной. Отказали — она просит о той же ещё раз.
 fn accept_without_a_pause(host: &Host) {
     let program = program_in_a_hurry(host);
     // Проект за это время не сменится: одного взгляда на него хватит всем просьбам.
     let seen = seen_by(&program);
-    let act = move |number: u64, action: &str, input: Value| {
+    let act = move |number: usize, action: &str, input: Value| {
         json!({
             "do": "act", "operation": format!("{action}-{number}"), "action": action, "seen": seen, "input": input,
         })
     };
     let make = act(0, "variant.make", json!({ "name": "In a hurry" }));
-    assert_eq!(refused(&program, make), None);
-    let made = 2;
+    let made = match told(&program, make) {
+        ServerMessage::Done { output, .. } => output["id"].clone(),
+        other => panic!("{other:?}"),
+    };
+    let marks = (1..=MARKS_AHEAD).map(
+        |number| json!({ "op": "marker.add", "input": { "at": format!("{}s", 200 + number) } }),
+    );
+    let edit = json!({
+        "do": "edit", "operation": "marks", "place": { "variant": made }, "expected": host.revision(),
+        "commands": marks.collect::<Vec<_>>(),
+    });
+    let ServerMessage::Receipt { receipt, .. } = told(&program, edit) else {
+        panic!("метки не встали");
+    };
+    let marks: Vec<_> = receipt.created.into_iter().map(|own| own.object).collect();
     std::thread::spawn(move || {
-        for number in 1_u64.. {
-            let read = json!({ "do": "read", "query": "project.get", "place": { "variant": made }, "input": {} });
-            let read = serde_json::from_value(read).unwrap();
-            let expected = match program.0.handle(program.1, RequestId(1), read) {
-                ServerMessage::Page { page, .. } => page.revision,
-                other => panic!("{other:?}"),
-            };
-            let accept = act(number, "variant.accept", json!({ "from": made }));
-            let refusal = refused(&program, mark_in(made, number, expected));
-            let refusal = refusal.or_else(|| refused(&program, accept));
+        let mut taken = 0;
+        for number in 1.. {
+            let mark = json!({ "only": [{ "object": marks[taken] }] });
+            let input = json!({ "from": made, "choice": mark });
+            let refusal = refused(&program, act(number, "variant.accept", input));
+            taken += usize::from(refusal.is_none());
             println!("{}", refusal.as_deref().unwrap_or(CONFIRMED));
         }
     });
