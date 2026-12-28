@@ -160,10 +160,10 @@ fn undoing_and_redoing_an_acceptance_costs_nothing() {
     }
 }
 
-/// Принял один и замолчал, а другой принимает без конца. Своё первый ещё может снять, поэтому помнить поздние приёмы приходится, но забытые
-/// историей складываются в один, и список не растёт. Сняли первый — в начале остаётся всё, что принесли остальные.
+/// Принял один и замолчал, а другой принимает без конца. Своё первый ещё может снять, поэтому поздние приёмы помнят, хотя история их уже
+/// забыла. Снял — в начале остаётся всё, что принесли остальные. Забыли и его — помнить больше нечего.
 #[test]
-fn forgotten_acceptances_do_not_pile_up_behind_an_old_one() {
+fn forgotten_acceptances_wait_for_the_old_one_before_them() {
     let limits = HistoryLimits {
         states: NonZeroUsize::new(4).unwrap(),
         ..HistoryLimits::default()
@@ -191,13 +191,14 @@ fn forgotten_acceptances_do_not_pile_up_behind_an_old_one() {
         let value = round as f64;
         write(&table, &format!("{round}"), made, fade(&clips[1], value));
         accept(table.window, &format!("accept {round}"));
-        let kept = table.session.within(|inside, _| {
+    }
+    let kept = || {
+        table.session.within(|inside, _| {
             let grown = inside.branches.grown(made).unwrap();
             grown.base.steps_kept()
-        });
-        // Её приём, забытые одним и те, что ещё помнят.
-        assert!(kept <= 1 + limits.states.get(), "круг {round}: {kept}");
-    }
+        })
+    };
+    assert_eq!(kept(), 1 + ROUNDS);
     let undo = Request::Undo {
         operation: operation("ann changes her mind"),
         variant: VariantId::MAIN,
@@ -211,6 +212,19 @@ fn forgotten_acceptances_do_not_pile_up_behind_an_old_one() {
     });
     assert_eq!(opacity_in(&base, &clips[0]), was);
     assert_eq!(opacity_in(&base, &clips[1]), ROUNDS as f32);
+    // Она взялась за другое, и её приём тоже забыли.
+    for at in 0..limits.states.get() {
+        let mark = Command {
+            op: "marker.add".to_owned(),
+            input: json!({ "at": format!("{at}s") }),
+            created_as: None,
+        };
+        let edit = edit(&format!("mark {at}"), table.host.revision(), vec![mark]);
+        let done = table.ask(ann, Request::Edit(edit));
+        assert!(matches!(done, ServerMessage::Receipt { .. }), "{done:?}");
+        table.host.tick();
+    }
+    assert!(kept() < limits.states.get(), "{}", kept());
 }
 
 fn opacity_in(document: &Project, clip: &str) -> f32 {

@@ -7,7 +7,10 @@
 //! нет, как бы и в каком порядке их ни отменяли, а вернули — он снова на своём месте. Поменяли одно и то же двое — верх у позднего.
 //!
 //! Правка истории живёт — живёт и её приём: его ещё можно снять. Забыли правку — снять его больше нечем: первый в списке уходит в корень, а
-//! отменённый исчезает. Снимки приёмов входят в общий предел прошлого: память у них с историей одна.
+//! отменённый исчезает. Историю чистят у каждого автора свою, и забытый может стоять за живым. Такой остаётся на месте: в корне его перекрыл
+//! бы ранний, а склей его с соседом — пропало бы то, что они поменяли туда и обратно. Уходит он вместе с тем, кто перед ним.
+//!
+//! Снимки приёмов входят в общий предел прошлого: память у них с историей одна.
 use super::{
     branches::Branches,
     state::{Inside, named, told},
@@ -173,7 +176,7 @@ impl Base {
     }
 
     /// Каким начало станет, когда обратят правки `levers`. `None` — приёмов за ними нет.
-    fn shift(&self, child: VariantId, levers: &[Lever]) -> Option<Shift> {
+    fn shift(&self, child: VariantId, levers: &BTreeSet<Lever>) -> Option<Shift> {
         let is_turned = |step: &Step| step.lever.is_some_and(|lever| levers.contains(&lever));
         let first = self.steps.iter().position(is_turned)?;
         // Сосед перед первым из них свой вид не меняет, но весит теперь иначе.
@@ -212,22 +215,6 @@ impl Base {
             self.root = self.steps[last].change.now.clone();
         }
         gone.extend(self.steps.drain(..settled));
-        // Забытые подряд, за которыми ещё стоит живой, складываются в один: сколько бы раз ни приняли после него, помнят одно и то же.
-        for at in (1..self.steps.len()).rev() {
-            let [one, next] = [&self.steps[at - 1], &self.steps[at]];
-            let is_one = one.lever.is_none()
-                && next.lever.is_none()
-                && one.change.to.is_same(&next.change.from);
-            if is_one {
-                // Кто тем временем складывал начало заново, видел их порознь.
-                self.number += 1;
-                let next = self.steps.remove(at);
-                let one = &mut self.steps[at - 1].change;
-                one.to = next.change.to.clone();
-                one.now = next.change.now.clone();
-                gone.push(next);
-            }
-        }
         gone
     }
 }
@@ -303,7 +290,7 @@ fn weights_of(before: &Project, changes: &[(u64, Change)]) -> Vec<Beside> {
 impl Branches {
     /// Начала, которые сдвинутся, если в ветке `variant` обратить правки, вышедшие версиями `published`.
     pub fn shifts_of(&self, variant: VariantId, published: &[Revision]) -> Vec<Shift> {
-        let levers: Vec<Lever> = published.iter().map(|own| (variant, *own)).collect();
+        let levers: BTreeSet<Lever> = published.iter().map(|own| (variant, *own)).collect();
         let shifts = self.each_grown();
         shifts
             .filter_map(|(child, grown)| grown.base.shift(child, &levers))
@@ -331,6 +318,7 @@ impl Inside {
         shifted: Vec<Shifted>,
         now: Now,
     ) {
+        let turned: BTreeSet<Lever> = published.iter().map(|own| (variant, *own)).collect();
         for Shifted { child, changes, .. } in shifted {
             let Some(grown) = self.branches.grown_mut(child) else {
                 self.spent.leave(changes);
@@ -343,24 +331,28 @@ impl Inside {
             }
             grown.base.number += 1;
             let mut steps = std::mem::take(&mut grown.base.steps);
-            for (number, change, weight) in changes {
-                // Пока считали, его могли и забыть: тогда он уже в корне или нигде.
-                let Some(step) = steps.iter_mut().find(|step| step.number == number) else {
-                    self.spent.leave((change, weight));
-                    continue;
-                };
-                self.let_go_of(step);
-                let former = std::mem::replace(&mut step.change, change);
-                let weighed = std::mem::replace(&mut step.weight, weight);
-                self.spent.leave((former, weighed));
-            }
+            let mut former = Vec::with_capacity(changes.len());
+            let mut counted = changes.into_iter().peekable();
+            // Оба списка стоят по порядку: проходят их один раз, сколько бы приёмов ни помнили.
             for step in &mut steps {
-                let is_turned =
-                    |(own, revision): &Lever| *own == variant && published.contains(revision);
-                if step.lever.as_ref().is_some_and(is_turned) {
+                // Пока считали, какой-то могли и забыть: он уже в корне или нигде.
+                former.extend(std::iter::from_fn(|| {
+                    counted.next_if(|(number, ..)| *number < step.number)
+                }));
+                if let Some((number, change, weight)) =
+                    counted.next_if(|(number, ..)| *number == step.number)
+                {
+                    self.let_go_of(step);
+                    let change = std::mem::replace(&mut step.change, change);
+                    let weight = std::mem::replace(&mut step.weight, weight);
+                    former.push((number, change, weight));
+                }
+                if step.lever.is_some_and(|lever| turned.contains(&lever)) {
                     step.lever = Some((variant, released));
                 }
             }
+            former.extend(counted);
+            self.spent.leave(former);
             self.put_steps(child, steps);
             self.branches.touch();
             self.tell_variant(Cause::kernel(), child, VariantChange::Accepted, now);

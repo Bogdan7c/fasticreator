@@ -19,7 +19,7 @@ mod common;
 
 use common::{
     branch::everything_of,
-    desk::{Desk, clips, fade, settings, turn},
+    desk::{Client, Desk, clips, fade, settings, turn},
 };
 use document::{
     model::fixtures::{Fixture, FixtureId},
@@ -29,6 +29,7 @@ use kernel::*;
 use protocol::*;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
+    num::NonZeroUsize,
     sync::{
         Arc,
         atomic::{AtomicIsize, Ordering},
@@ -71,10 +72,36 @@ fn main() {
     for edited in [0, 1, 30, 300, 3000] {
         measure(edited);
     }
+    println!(
+        "снять старый приём, после которого другой принял и забыл столько раз: время (под замком)"
+    );
+    for later in [10, 100, 1000] {
+        measure_an_old_acceptance(later);
+    }
     println!("файл с {MANY} ветками, тронуто клипов в каждой: вес, сколько собирали");
     for edited in [0, 30, 300, 3000] {
         measure_the_file(edited);
     }
+}
+
+/// Столько состояний помнят у каждого автора, пока меряют старый приём.
+const SHORT_MEMORY: NonZeroUsize = NonZeroUsize::new(5).unwrap();
+
+fn measure_an_old_acceptance(later: usize) {
+    let desk = big_desk(SHORT_MEMORY);
+    let (ann, window) = (desk.editor("ann"), desk.owner());
+    let all = clips(&desk.document());
+    let made = ann.branch("long");
+    let take = |client: &Client, key: usize| {
+        let work = vec![fade(&all[key], 40.0)];
+        ann.send_in(made, &format!("work {key}"), work).unwrap();
+        let key = format!("accept {key}");
+        client.accept(&key, &everything_of(made)).unwrap();
+    };
+    take(&ann, 0);
+    (1..=later).for_each(|key| take(&window, key));
+    let (_, undoing) = timed(&desk, || ann.undo_in(VariantId::MAIN, "undo").unwrap());
+    println!("{later:>5}: {undoing}");
 }
 
 /// Столько веток у проекта, чей файл меряют.
@@ -82,7 +109,7 @@ const MANY: usize = 32;
 
 /// Собирает файл пять раз и называет среднее по величине.
 fn measure_the_file(edited: usize) {
-    let desk = big_desk();
+    let desk = big_desk(settings().history.states);
     let client = desk.owner();
     let all = clips(&desk.document());
     for number in 0..MANY {
@@ -105,9 +132,10 @@ fn measure_the_file(edited: usize) {
     println!("{edited:>5}: {} КБ, {:.0?}", bytes / 1024, took[2]);
 }
 
-fn big_desk() -> Desk {
+fn big_desk(states: NonZeroUsize) -> Desk {
     let film = Fixture::load(FixtureId::ManyClips).into_project();
     let mut roomy = settings();
+    roomy.history.states = states;
     roomy.session.commands_in_edit = 10_000;
     roomy.session.variants = MANY;
     Desk::on(film, roomy, |ports| Ports {
@@ -131,7 +159,7 @@ fn turned(clips: &[String], by: f64) -> Vec<Command> {
 }
 
 fn measure(edited: usize) {
-    let desk = big_desk();
+    let desk = big_desk(settings().history.states);
     let client = desk.owner();
     let all = clips(&desk.document());
     let some = &all[..edited.min(all.len())];

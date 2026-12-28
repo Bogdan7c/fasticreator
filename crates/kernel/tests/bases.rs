@@ -18,10 +18,10 @@ const ROTATION: &str = "look.rotation";
 
 /// Сколько раз пробовать, если не сказано иначе: `FASTICREATOR_RANDOM_EDITS=300`.
 const USUAL_RUNS: u64 = 40;
+/// Прогулка, на которой забытые приёмы увели значение и вернули, а сняли потом тот, что стоял перед ними.
+const THERE_AND_BACK: [u64; 1] = [558];
 /// Сколько дел за прогулку.
 const ROUNDS: usize = 24;
-/// Сколько состояний помнят в прогулке с короткой памятью.
-const SHORT_MEMORY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
 /// Чем ветка и главная отличаются. Сделанное обеими одинаково сюда не входит.
 fn offered(client: &Client, made: VariantId) -> Vec<(Side, String)> {
@@ -181,6 +181,93 @@ fn acceptances_undone_out_of_order_leave_no_trace() {
     assert_eq!(base[OPACITY], json!(was));
 }
 
+/// Историю чистят у каждого автора свою, поэтому забыть могут поздние приёмы, а ранний ещё можно снять. Поздние дважды поменяли одно и то же
+/// и вернули как было: они всё равно были, и с ранним их работа не уходит.
+#[test]
+fn forgotten_acceptances_outlive_the_one_undone_before_them() {
+    let desk = remembering(3);
+    let (ann, window) = (desk.editor("ann"), desk.owner());
+    let clip = clips(&desk.document()).remove(0);
+    let made = ann.branch("bright");
+    // Одно и то же поставили обе стороны, и с первым приёмом это стало общим.
+    window.send("main's", vec![fade(&clip, 70.0)]).unwrap();
+    let work = vec![fade(&clip, 70.0), mark(1.0)];
+    ann.send_in(made, "branch's", work).unwrap();
+    window.accept("first", &everything_of(made)).unwrap();
+    for (key, value) in [("second", 50.0), ("third", 70.0)] {
+        ann.send_in(made, &format!("{key} work"), vec![fade(&clip, value)])
+            .unwrap();
+        ann.accept(key, &everything_of(made)).unwrap();
+    }
+    for at in 0..3 {
+        let own = vec![mark(10.0 + f64::from(at))];
+        ann.send(&format!("own {at}"), own).unwrap();
+        desk.host.tick();
+    }
+    let known = ann.past(MAIN).into_iter().filter(|edit| edit.is_yours);
+    let mut known = known.filter_map(|edit| edit.operation);
+    assert!(!known.any(|own| ["second", "third"].contains(&own.as_str())));
+    window.undo_in(MAIN, "changed my mind").unwrap();
+    assert_eq!(look_of_the_start(&desk, &clip).0, 70.0);
+}
+
+/// Прозрачность и поворот клипа в начале ветки.
+fn look_of_the_start(desk: &Desk, clip: &str) -> (f32, f32) {
+    let (whole, _) = desk.host.work();
+    let ObjectId::Clip(id) = clip.parse().unwrap() else {
+        panic!("это клип");
+    };
+    let base = &whole.variants.list[0].base;
+    let style = base.clip(ClipId::from_value(id)).unwrap().style();
+    (style.opacity, style.rotation)
+}
+
+/// Пока отмену считали, история забыла другой приём той же ветки: он ушёл в корень. Отменённый снимается всё равно, а забытый остаётся.
+#[test]
+fn a_step_forgotten_while_another_is_undone_changes_nothing() {
+    let desk = remembering(3);
+    let (ann, window) = (desk.editor("ann"), desk.owner());
+    let clip = clips(&desk.document()).remove(0);
+    let made = ann.branch("bright");
+    let was = look_of_the_start(&desk, &clip).0;
+    window.send("fresh", vec![turn(&clip, 15.0)]).unwrap();
+    let refresh = AcceptWork {
+        into: Some(made),
+        ..everything_of(MAIN)
+    };
+    window.accept("refresh", &refresh).unwrap();
+    ann.send_in(made, "work", vec![fade(&clip, 40.0)]).unwrap();
+    let accepted = ann.accept("accept", &everything_of(made)).unwrap();
+    let seen = accepted.receipt.revision;
+    assert_eq!(look_of_the_start(&desk, &clip), (40.0, 15.0));
+    std::thread::scope(|threads| {
+        let (clock, client) = (desk.clock.clone(), ann.clone());
+        let running = threads.spawn(move || {
+            // Отмену уже посчитали, осталось выпустить.
+            clock.stop_me_before_entry(2);
+            client.undo("undo", seen)
+        });
+        let stopped = desk.clock.wait_until_stopped();
+        for at in 0..3 {
+            let own = vec![mark(10.0 + f64::from(at))];
+            window.send_in(made, &format!("own {at}"), own).unwrap();
+        }
+        desk.host.tick();
+        let mut known = window.past(made).into_iter();
+        assert!(!known.any(|edit| edit.from_variant.is_some()), "забыли");
+        drop(stopped);
+        running.join().unwrap().unwrap();
+    });
+    assert_eq!(look_of_the_start(&desk, &clip), (was, 15.0));
+}
+
+/// Сессия, которая помнит столько состояний у каждого автора.
+fn remembering(states: usize) -> Desk {
+    let mut settings = settings();
+    settings.history.states = NonZeroUsize::new(states).unwrap();
+    Desk::on(film(), settings, |ports| ports)
+}
+
 /// Яркость и поворот клипов, которые правят обе стороны.
 type Knobs = BTreeMap<(String, &'static str), Value>;
 
@@ -235,6 +322,8 @@ struct Walk {
     people: [Client; 2],
     clips: Vec<String>,
     made: VariantId,
+    /// Тот из двоих, кто почти всё время молчит.
+    quiet: Option<usize>,
     dice: Dice,
     keys: u64,
     model: Model,
@@ -253,12 +342,12 @@ struct Tally {
 
 impl Walk {
     fn new(run: u64) -> Self {
-        // У каждой второй прогулки память короткая: приёмы то и дело забывают, и снять их уже нельзя, а начало обязано помнить.
-        let mut settings = settings();
-        if run % 2 == 1 {
-            settings.history.states = SHORT_MEMORY;
-        }
-        let desk = Desk::on(film(), settings, |ports| ports);
+        // Помнят от двух состояний до пяти: приёмы то и дело забывают, и снять их уже нельзя, а начало обязано помнить. У каждой пятой
+        // прогулки память обычная.
+        let desk = match run % 5 {
+            4 => Desk::new(),
+            short => remembering(2 + short as usize),
+        };
         let (ann, window) = (desk.editor("ann"), desk.owner());
         let clips = clips(&desk.document());
         let made = ann.branch("bright");
@@ -267,6 +356,7 @@ impl Walk {
             people: [window, ann],
             clips: clips.into_iter().take(2).collect(),
             made,
+            quiet: [None, Some(0), Some(1)][run as usize / 5 % 3],
             dice: Dice::new(run + 1),
             keys: 0,
             model: Model {
@@ -289,6 +379,15 @@ impl Walk {
         usize::try_from(self.dice.below(sides as u64)).unwrap()
     }
 
+    /// Кто за это берётся. Тихий почти ничего не делает: его приёмы помнят, когда поздние приёмы другого уже забыты.
+    fn person(&mut self) -> usize {
+        let is_usual = self.roll(8) != 0;
+        match self.quiet.filter(|_| is_usual) {
+            Some(quiet) => 1 - quiet,
+            None => self.roll(2),
+        }
+    }
+
     fn side(&mut self) -> VariantId {
         [MAIN, self.made][self.roll(2)]
     }
@@ -302,7 +401,7 @@ impl Walk {
             0 => fade(&clip, value),
             _ => turn(&clip, value),
         };
-        let (who, side, key) = (self.roll(2), self.side(), self.key());
+        let (who, side, key) = (self.person(), self.side(), self.key());
         self.people[who].send_in(side, &key, vec![change]).unwrap();
     }
 
@@ -327,7 +426,7 @@ impl Walk {
 
     /// Принимает работу вверх или свежее вниз. Споры решают в пользу принимаемого.
     fn accept(&mut self) -> bool {
-        let (who, into) = (self.roll(2), self.side());
+        let (who, into) = (self.person(), self.side());
         let up = self.people[who].settling(self.made);
         let work = if into == MAIN {
             up
@@ -340,8 +439,9 @@ impl Walk {
                 ..up
             }
         };
-        // Чужую работу в споре решает только владелец, а свою ветку — и тот, кто её завёл.
-        let who = if into == MAIN { 0 } else { who };
+        // Спор в главной решает только владелец, а в своей ветке — и тот, кто её завёл.
+        let is_settled = into == MAIN && !work.prevails.is_empty();
+        let who = if is_settled { 0 } else { who };
         let (before, key) = (self.base(), self.key());
         let Ok(done) = self.people[who].accept(&key, &work) else {
             return false;
@@ -360,7 +460,7 @@ impl Walk {
 
     /// Шаг по своей истории: какая запись перевернулась, видно по её состоянию до и после.
     fn step(&mut self) -> bool {
-        let (who, side, key) = (self.roll(2), self.side(), self.key());
+        let (who, side, key) = (self.person(), self.side(), self.key());
         let is_back = self.roll(3) != 0;
         let person = &self.people[who];
         let past = person.past(side);
@@ -429,7 +529,7 @@ fn runs() -> Vec<u64> {
             Some((from, to)) => (number(from)..number(to)).collect(),
             None => (0..number(&asked)).collect(),
         },
-        Err(_) => (0..USUAL_RUNS).collect(),
+        Err(_) => (0..USUAL_RUNS).chain(THERE_AND_BACK).collect(),
     }
 }
 
