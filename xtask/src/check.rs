@@ -137,9 +137,10 @@ fn portable(root: &Path) -> Result<()> {
                 ["build", "--locked"],
                 &with(&complete, &["--examples"]),
             )?;
+            // До конца, даже если крейт упал: на чужой системе каждый прогон идёт долго, и ошибки нужны сразу все.
             cargo(
                 root,
-                ["test", "--locked"],
+                ["test", "--locked", "--no-fail-fast"],
                 &with(&complete, &["--all-targets"]),
             )?;
         }
@@ -150,7 +151,7 @@ fn portable(root: &Path) -> Result<()> {
                 ["clippy", "--locked"],
                 &with(&only, &["--", "-D", "warnings"]),
             )?;
-            cargo(root, ["test", "--locked"], &only)?;
+            cargo(root, ["test", "--locked", "--no-fail-fast"], &only)?;
         }
         Ok(())
     })
