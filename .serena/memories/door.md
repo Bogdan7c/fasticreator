@@ -9,7 +9,8 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 - `src/session/project/copies.rs`: `Work`, `KeptCopy`, recognised by the hidden note `.name.note` (former file, told or not, SHA-256 print of the copy). Print differs or the note is broken: an ordinary project, never removed. `KeptCopy` knows the revision it holds; `is_not_needed(saved)` removes it only when the saved snapshot is not older. `ProjectHome` owns the copies of the open project (`copies`), so any covering save removes them. A copy opens as `DocumentOrigin::Rescued`: dirty, no file of its own.
 - `src/session/project/places.rs`: `SafePlaces` (personal `Unsaved projects`, beside the project, private folder in the system temp), `Lifetime`: a system temp folder on tmpfs is `UntilRestart`, which is not "saved" (`ending::NotSafe`), the window keeps asking. `Lost` notes `.name.pid.lost`. Rights of a copy and its note: 0600 and no wider than the project. Every place is waited for with a limit (`in_time.rs`).
 - `src/ending/`: the end asked for by the system, shared by the window and the service. `Stop` (signals), `LastSave` (own file, else a copy; every disk wait has a limit). Window part: `src/app/ending.rs`; questions about files and copies: `src/app/kept_work.rs`, `src/app/save_flow/stuck.rs`.
-- `src/serve/`: `--serve [project] [--stdin]`, `--connectors`.
+- `src/serve/`: `--serve [project] [--stdin]`, `--connectors`. `following.rs`: the running service obeys changed settings (autosave, black box, channels).
+- Rights to settings are in no level: `--read-settings`, `--change-settings` (`Access::grants_with`), such a connector is "own" on the Connections page. Settings for outside programs: `mem:settings`.
 - Window: `src/ui/connections/` (page and question card), `src/app/door_desk.rs`, `src/state/connections.rs`.
 
 ## Invariants
@@ -25,4 +26,4 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 - With autosave off the window never writes its own file at the end, only a copy; the service always writes its own file.
 - Without a window the owner is `Away` and every question is answered "no" at once.
 
-Tests: `src/session/door/tests.rs`, `src/app/door_tests.rs`, `src/session/project/tests.rs`, `src/app/ending_tests.rs` (the window as a real child process: re-runs the test binary with `FASTICREATOR_TEST_WINDOW`), `tests/{serve,one_writer,web_bench,guide}.rs`, `crates/client/tests`, `crates/channel/tests`.
+Tests: `src/session/door/tests.rs`, `src/app/door_tests.rs` (+ `door_tests/settings.rs`), `src/session/project/tests.rs`, `src/app/ending_tests.rs` (the window as a real child process: re-runs the test binary with `FASTICREATOR_TEST_WINDOW`), `tests/{serve,serve_settings,one_writer,web_bench,guide}.rs`, `crates/client/tests`, `crates/channel/tests`.

@@ -1,6 +1,6 @@
 # Settings window and disk cache
 
-- Settings window: `state/settings_window.rs` (page, usage), `ui/settings/*` (pages return `SettingsAction`), `app/settings_desk.rs` executes. File → Settings…, Ctrl+,. Values live in `workspace.toml` (`WorkspaceSettings`, `[tracking]`, `[storage]`); `reset_layout` must keep every non-layout section.
+- Settings window: `state/settings_window.rs` (page, usage), `ui/settings/*` (pages return `SettingsAction`), `app/settings_desk.rs` executes. File → Settings…, Ctrl+,. Values, their owner and the file: `mem:settings`.
 - Cache home: `engine/cache_folder.rs`. Chosen once at start (`choose_cache_home`, before `EngineServices::on_gpu`); a new folder works after a restart. Helper processes get it through `share_cache_home` (env `FASTICREATOR_CACHE`): use it for every new helper.
 - `engine/cache_care.rs`: `CacheKind` owns folder names; a thread tidies by `Allowance` (expired `outdated`-marked frames, work unused for N days, 5 % of room for new work taken only from outdated or foreign pieces, then the hard limit; only 16-hex names) and clears a kind. Whatever reads a cached file calls `media_engine::used_mark::mark_as_used`. After clearing, `PlaybackBridge::forget_ready_work` makes the open project ask again. A new cache kind = new `CacheKind` variant. `effect-trials` is NOT cache: it remembers shaders that hung the GPU.
 - Render cache design, format measurements and order of work: `docs/render-cache.md`.
