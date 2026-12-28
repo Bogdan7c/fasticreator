@@ -5,7 +5,7 @@
 //! длинный инспектор прокручивается, скрытая панель освобождает место, масштаб доходит до окна.
 
 // Импортируем всё из родительского модуля приложения.
-use super::*;
+use super::{editing_tests::Window, *};
 // Импортируем настройки рабочего пространства и их действия.
 use crate::workspace::{PanelId, UiScale, WorkspaceAction};
 // Импортируем типы кадра без окна и события ввода.
@@ -13,6 +13,7 @@ use egui::{
     Context, Event, Modifiers, MouseWheelUnit, Pos2, RawInput, Rect, TouchPhase, Vec2,
     ViewportCommand, ViewportId,
 };
+use egui_kittest::kittest::Queryable as _;
 // Импортируем конфиг: из него берутся размеры панелей и шапки.
 use crate::config::AppConfig;
 
@@ -474,4 +475,28 @@ fn panel_content_does_not_widen_the_panels() {
         size.x - library - inspector,
         "центр не совпал с остатком окна",
     );
+}
+
+/// Длинное сообщение не наезжает на соседей: его обрезают, а целиком оно в подсказке.
+#[test]
+fn a_long_notice_stays_between_its_neighbours() {
+    let mut window = Window::new();
+    let long = "The settings file has a mistake. ".repeat(12);
+    window
+        .app()
+        .state
+        .notify_with(long.trim(), "131:6: key with no value");
+    window.settle();
+    let notice = window.harness.get_by_label(long.trim());
+    let version = window.harness.get_by_label("Fasticreator 0.1");
+    let (shown, next) = (notice.rect(), version.rect());
+    assert!(
+        shown.right() < next.left(),
+        "{shown:?} наезжает на {next:?}"
+    );
+    assert!(shown.width() > 200.0, "места ей всё же дали: {shown:?}");
+    notice.hover();
+    window.harness.run_steps(40);
+    let is_told = |text: &str| window.harness.query_all_by_label_contains(text).count() > 0;
+    assert!(is_told("131:6: key with no value"));
 }

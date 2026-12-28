@@ -43,21 +43,31 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
             row.label(quiet(format!("Proxies: {ready} of {whole}")))
                 .on_hover_text("Light copies of heavy files are made while you are not editing");
         }
-        // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
-        if let Some(notice) = &state.last_notice {
-            let label = row.label(
-                RichText::new(notice)
-                    .size(TEXT_SIZE)
-                    .color(config.theme.text_primary),
-            );
-            if let Some(detail) = state.notice_detail() {
-                label.on_hover_text(detail);
-            }
-        }
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(SIDE_INSET);
             right.label(quiet("Fasticreator 0.1".to_owned()));
+            // Сообщению — всё, что осталось между соседями.
+            right.with_layout(Layout::left_to_right(Align::Center), |rest| {
+                notice(rest, state, config);
+            });
         });
     });
     asks_for_settings
+}
+
+/// Сообщение живёт несколько секунд и должно быть заметно, пока оно есть. Длинное обрезано, а целиком — в подсказке, вместе с
+/// подробностью.
+fn notice(ui: &mut Ui, state: &UiState, config: &AppConfig) {
+    let Some(text) = &state.last_notice else {
+        return;
+    };
+    let shown = RichText::new(text)
+        .size(TEXT_SIZE)
+        .color(config.theme.text_primary);
+    let shown = Label::new(shown).truncate().show_tooltip_when_elided(false);
+    let label = ui.add(shown);
+    match state.notice_detail() {
+        Some(detail) => label.on_hover_text(format!("{text}\n{detail}")),
+        None => label.on_hover_text(text),
+    };
 }
