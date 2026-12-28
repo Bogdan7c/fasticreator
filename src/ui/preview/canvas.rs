@@ -537,8 +537,12 @@ fn held_area(document: &KnownProject<'_>, clip: &Clip, at: Time, mode: CanvasMod
     let is_graphic = clip.compound().is_some_and(|it| document.is_graphic(it));
     let is_title = clip.text_presentation().is_some();
     let is_picture = mode == CanvasMode::Transform && clip.media_source().is_some();
-    let is_tight =
-        is_picture || is_title || is_graphic || clip.is_group() || clip.is_force() || clip.is_matter();
+    let is_tight = is_picture
+        || is_title
+        || is_graphic
+        || clip.is_group()
+        || clip.is_force()
+        || clip.is_matter();
     let inside = is_tight.then(|| untouched_area(document, clip, at, document.knowledge()));
     inside.flatten().unwrap_or(LaidArea {
         center: MaskVector::ZERO,

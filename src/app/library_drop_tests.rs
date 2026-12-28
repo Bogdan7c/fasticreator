@@ -153,7 +153,6 @@ fn a_drop_above_the_top_track_makes_a_new_one() {
     }
 }
 
-
 /// Дорожки прокручены: файл встаёт на ту дорожку, над которой его отпустили.
 #[test]
 fn a_drop_on_scrolled_tracks_lands_under_the_pointer() {

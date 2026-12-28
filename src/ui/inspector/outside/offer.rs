@@ -11,8 +11,8 @@ use crate::{
         project::{OutsideListEdit, SequenceId},
     },
     ui::inspector::{
-        formula, lead,
         columns::label_width,
+        formula, lead,
         rows::{Edits, ROW_HEIGHT, label_column, section_header},
         selection_view::InspectorSelection,
     },

@@ -8,8 +8,8 @@ use super::ear_rows::EarRows;
 use super::formula::{self, FormulaRows};
 use super::outside;
 use super::rows::{
-    Edits, Home, NumberRowSpec, ROW_HEIGHT, TypedRange, combo_row, details_open,
-    label_column, number_row,
+    Edits, Home, NumberRowSpec, ROW_HEIGHT, TypedRange, combo_row, details_open, label_column,
+    number_row,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::{

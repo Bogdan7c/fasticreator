@@ -1,8 +1,8 @@
 //! Состояние интерфейса, разбитое по зонам окна, плюс общие утилиты времени.
 //! Каждая зона владеет своим состоянием, root UiState только собирает их.
 // Импортируем точное время документа.
-use typed_number::is_decimal_mark;
 use crate::model::time::{TICKS_PER_SECOND, Time};
+use typed_number::is_decimal_mark;
 // Импортируем частоту кадров проекта.
 use crate::model::settings::FrameRate;
 
@@ -13,9 +13,9 @@ pub mod motion_sound;
 pub mod note_desk;
 pub mod recording;
 pub mod row_maker;
-pub mod ui_state;
 /// Набор чисел: какие знаки считаются десятичной точкой.
 pub(crate) mod typed_number;
+pub mod ui_state;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
 pub use ui_state::{EditorInputZone, UiState};
 /// Пояснения к эффектам.

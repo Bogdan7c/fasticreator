@@ -10,10 +10,7 @@ use super::{
     keys::keyframe_controls,
     lead,
     outside::offer_row,
-    rows::{
-        Edits, RIGHT_MARGIN, ROW_HEIGHT, combo_row, key_slot,
-        label_column, reset_beside,
-    },
+    rows::{Edits, RIGHT_MARGIN, ROW_HEIGHT, combo_row, key_slot, label_column, reset_beside},
     sections::{clip_spec, show_clip_number},
     selection_view::{InspectorSelection, PropertyValue},
 };

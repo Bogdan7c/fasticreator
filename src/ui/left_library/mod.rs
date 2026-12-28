@@ -21,9 +21,7 @@ use crate::media::payload::Waveform;
 // Импортируем frame texture handle: панель рисует заимствованный ресурс, не владея им.
 use egui::load::SizedTexture;
 // Импортируем библиотеку: вкладки, запрос показа и адреса карточек.
-use crate::library::{
-    AudioShelf, CardView, EffectShelf, LibraryTab, collect_cards, resolve_card,
-};
+use crate::library::{AudioShelf, CardView, EffectShelf, LibraryTab, collect_cards, resolve_card};
 // Импортируем очередь импорта и путь материала: файлы ждут разбора в ней.
 use crate::library::ImportQueue;
 // Импортируем идентификатор источника: по нему панель отмечает недоступные файлы.

@@ -186,8 +186,7 @@ pub fn show(
     if !marker_takes_input {
         // Текущая позиция нужна только для действительно начатого click/drag события.
         let pointer = response.interact_pointer_pos();
-        let shown_frame =
-            |position: Pos2| pointed_time(document, frame, view, modes, position.x);
+        let shown_frame = |position: Pos2| pointed_time(document, frame, view, modes, position.x);
         // Начало drag объявляет фазу скраббинга до промежуточных обновлений.
         if response.drag_started()
             && let Some(position) = pointer

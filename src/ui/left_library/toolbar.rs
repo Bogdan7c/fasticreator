@@ -241,13 +241,19 @@ pub(super) fn labelled_icon_button(
     let style = ControlStyle::tool(theme);
     painter.rect_filled(rect, SMALL_RADIUS, style.fill(state));
     let icon = egui::Rect::from_center_size(
-        egui::Pos2::new(rect.left() + LABEL_INSET + SMALL_ICON / 2.0, rect.center().y),
+        egui::Pos2::new(
+            rect.left() + LABEL_INSET + SMALL_ICON / 2.0,
+            rect.center().y,
+        ),
         Vec2::splat(SMALL_ICON),
     );
     let ink = style.text(state);
     draw_icon(&painter, icon, kind, ink);
     painter.galley_with_override_text_color(
-        egui::Pos2::new(icon.right() + LABEL_GAP, rect.center().y - text.size().y / 2.0),
+        egui::Pos2::new(
+            icon.right() + LABEL_GAP,
+            rect.center().y - text.size().y / 2.0,
+        ),
         text,
         ink,
     );

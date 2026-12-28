@@ -6,8 +6,8 @@ use super::super::{
     lead,
     place::spot_grid,
     rows::{
-        DragLifecycle, Edits, Home, NumberRowSpec, TypedRange, choice_row, combo_row,
-        key_slot, label_column, number_row, reset_beside,
+        DragLifecycle, Edits, Home, NumberRowSpec, TypedRange, choice_row, combo_row, key_slot,
+        label_column, number_row, reset_beside,
     },
     selection_view::{InspectorSelection, PropertyValue},
 };

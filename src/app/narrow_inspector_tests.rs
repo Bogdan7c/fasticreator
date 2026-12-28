@@ -64,7 +64,10 @@ const KEY_PLACE: f32 = 60.0;
 fn crowded_numbers(window: &mut Window) -> Vec<Rect> {
     let inside = inspector(window);
     let role = egui::accesskit::Role::SpinButton;
-    let fields = window.harness.get_all_by_role(role).map(|field| field.rect());
+    let fields = window
+        .harness
+        .get_all_by_role(role)
+        .map(|field| field.rect());
     let inside_panel = fields.filter(|field| field.left() >= inside.left());
     let crowded = inside_panel.filter(|field| field.right() > inside.right() - KEY_PLACE);
     crowded.collect()
@@ -93,7 +96,11 @@ fn a_chart_in_the_inspector_fits_half_a_screen() {
 fn a_video_clip_in_the_inspector_fits_half_a_screen() {
     let mut window = Window::new();
     let document = window.app().controller.known().clone();
-    let clip = document.tracks().iter().flat_map(|track| track.clips()).next();
+    let clip = document
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .next();
     let clip = clip.expect("клип с видео").id();
     window.app().state.select_clip(clip);
     window.harness.set_size(HALF_SCREEN);

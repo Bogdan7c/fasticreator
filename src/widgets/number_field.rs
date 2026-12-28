@@ -21,8 +21,8 @@ use egui::{
     text::{CCursor, CCursorRange},
 };
 
-use crate::state::typed_number::is_decimal_mark;
 use crate::config::AppConfig;
+use crate::state::typed_number::is_decimal_mark;
 use crate::widgets::control::{
     Availability, ControlState, Focus, InteractionPhase, Selection, allocate_control_with_id,
     focus_stroke,

@@ -1,7 +1,7 @@
 //! Как клип стоит в показанном формате кадра: посадка, видимость и предмет, за которым едет кадр.
 use super::{
-    place::spot_grid,
     columns::label_width,
+    place::spot_grid,
     rows::{Edits, combo_row, label_column},
     sections::SWITCH_INSET,
     selection_view::InspectorSelection,

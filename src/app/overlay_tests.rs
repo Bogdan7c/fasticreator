@@ -10,17 +10,17 @@ use super::tests::{
     text_center, text_centers,
 };
 // Импортируем production config, документные действия и цвет фигур для поиска handles.
+use super::DocumentOrigin;
 use crate::config::AppConfig;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::keyframe::StyleParameter;
-use crate::model::time::Time;
-use crate::state::canvas::CanvasMode;
-use super::DocumentOrigin;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
+use crate::model::project::Speed;
 use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project};
 use crate::model::settings::FrameSize;
+use crate::model::time::Time;
 use crate::model::time::TimeRange;
-use crate::model::project::Speed;
+use crate::state::canvas::CanvasMode;
 use crate::test_support::DirectEdits;
 use egui::{Context, Event, Key, Pos2, Rect, Shape, Vec2};
 
@@ -472,7 +472,11 @@ fn the_selection_frame_follows_a_square_picture() {
         .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
         .unwrap();
     app.replace_document(document, DocumentOrigin::New);
-    let clip = app.document().tracks().iter().flat_map(|track| track.clips());
+    let clip = app
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips());
     let clip = clip.map(|clip| clip.id()).next().unwrap();
     app.state.select_clip(clip);
     let context = Context::default();
