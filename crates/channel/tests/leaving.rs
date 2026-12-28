@@ -117,7 +117,7 @@ fn frame(id: u64, input: &Value) -> Value {
 #[cfg(unix)]
 mod local {
     use super::*;
-    use std::{net::Shutdown, os::unix::net::UnixStream};
+    use std::{io::Read as _, net::Shutdown, os::unix::net::UnixStream};
 
     fn marking(id: u64, bench: &Bench) -> Value {
         json!({
@@ -200,6 +200,47 @@ mod local {
         assert_eq!(slow.stopped.load(Ordering::SeqCst), 0);
         drop(socket);
         assert!(bench.door.wait_until_empty(SOON));
+    }
+
+    /// Дверь прощается, пока программе ещё считают кадр. Обо всём, что случилось до этого мига, она услышит, сколько бы новостей ни
+    /// накопилось, и ждать, пока она уйдёт сама, никто не станет. А тот, кому считают слишком долго, держит дверь не дольше срока.
+    #[test]
+    fn a_parting_door_tells_the_last_news() {
+        // Больше, чем рассказывают за один раз.
+        const EDITS: usize = 100;
+        let (bench, slow) = table();
+        let local = bench.open_local();
+        let come_in_and_ask = |input: Value| {
+            let mut socket = come_in(&local);
+            let subscribe =
+                json!({ "type": "request", "id": 1, "do": "subscribe", "topics": ["document"] });
+            let begun = slow.begun.load(Ordering::SeqCst);
+            say(&mut socket, &[subscribe, frame(2, &input)]);
+            Slow::wait("расчёт начат", &slow.begun, begun + 1);
+            socket
+        };
+        let mut socket = come_in_and_ask(json!({ "takes_ms": 200 }));
+        for number in 0..EDITS {
+            bench.owner_marks(f64::from(u32::try_from(number).unwrap()));
+        }
+        bench.door.part_with_all(SOON);
+        let mut said = String::new();
+        socket.read_to_string(&mut said).unwrap();
+        assert_eq!(said.matches("\"edited\"").count(), EDITS, "{said}");
+
+        // Ожидание даже по секунде на каждого сюда не поместится.
+        let began = Instant::now();
+        for _ in 0..12 {
+            let _silent = come_in(&local);
+            bench.door.part_with_all(SOON);
+        }
+        assert!(began.elapsed() < SOON, "ждали, пока клиент закроет сам");
+
+        let _socket = come_in_and_ask(json!({}));
+        let began = Instant::now();
+        bench.door.part_with_all(Duration::from_millis(50));
+        assert!(began.elapsed() < SOON, "ждали того, кому ещё считают");
+        slow.wait_until_stopped();
     }
 }
 

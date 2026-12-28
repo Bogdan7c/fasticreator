@@ -96,8 +96,8 @@ pub enum DoorAnswer {
 pub enum DoorError {
     #[error(transparent)]
     Connectors(#[from] ConnectorsError),
-    /// Ядро отказало: вопрос уже закрыт, клиент ушёл.
-    #[error("the editor core refused: {:?}", .0.reason)]
+    /// Ядро отказало.
+    #[error("the program has already left, or its question is closed")]
     Core(Box<Refusal>),
     /// Дверь сейчас закрыта: ни клиентов, ни вопросов нет.
     #[error("the door is closed")]
@@ -113,6 +113,9 @@ impl From<Refusal> for DoorError {
 /// Сколько ждать начатого, когда программа закрывается. Не настройка: дольше человек ждать окна не станет, а ядро начатую
 /// правку доделает и без связи.
 const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// Сколько из этого отдают на последние новости тому, кто слушает медленно. Обещаний здесь нет: не успел — связь рвут.
+const LAST_NEWS_WITHIN: Duration = Duration::from_secs(1);
 
 /// Чужая программа живёт в своём процессе: видеопамять ей не отдать, поэтому кадр и звук едут байтами.
 const DELIVERIES: [Delivery; 1] = [Delivery::Raw];
@@ -269,9 +272,14 @@ impl DoorDesk {
         self.door.wait_until_empty(Duration::ZERO)
     }
 
-    /// Закрывает каналы и рвёт все связи. Квитанции на то, что выйдет после этого, уже никто не получит. Следующий
+    /// Прощается со всеми и закрывает каналы. Квитанции на то, что выйдет после этого, уже никто не получит. Следующий
     /// [`follow`](Self::follow) откроет дверь снова.
     pub fn shut(&mut self) {
+        self.door.part_with_all(LAST_NEWS_WITHIN);
+        self.cut();
+    }
+
+    fn cut(&mut self) {
         self.settings = DoorSettings::default();
         self.gates = Gates::default();
         self.door.end_all();
@@ -290,7 +298,7 @@ impl DoorDesk {
 impl Drop for DoorDesk {
     fn drop(&mut self) {
         // Ждать здесь некого: кому это важно, закрыл дверь раньше.
-        self.shut();
+        self.cut();
         self.stop_watching();
     }
 }
