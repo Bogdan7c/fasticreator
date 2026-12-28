@@ -137,6 +137,23 @@ fn a_drop_on_a_taken_place_above_the_montage_hides_nobody() {
     }
 }
 
+/// Линейка лежит вплотную над верхней дорожкой: брошенное туда встаёт на новую дорожку сверху, а не
+/// пропадает и не лезет в верхнюю.
+#[test]
+fn a_drop_above_the_top_track_makes_a_new_one() {
+    for above in [6.0_f32, 14.0] {
+        let mut scene = Scene::new();
+        let x = scene.chip.left() + scene.chip.width() / 4.0;
+        let to = Pos2::new(x, scene.chip.top() - above);
+        drag_from_to(&scene.context, &mut scene.app, scene.card, to);
+        let tracks = scene.app.document().tracks();
+        let clips: Vec<_> = tracks.iter().map(|track| track.clips().len()).collect();
+        assert_eq!(clips, [1, 1], "на {above} точек выше плашки");
+        assert_eq!(tracks[0].clips()[0].start(), secs(1.0));
+    }
+}
+
+
 /// Дорожки прокручены: файл встаёт на ту дорожку, над которой его отпустили.
 #[test]
 fn a_drop_on_scrolled_tracks_lands_under_the_pointer() {
