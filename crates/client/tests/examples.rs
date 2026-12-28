@@ -3,12 +3,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use common::*;
+use client::protocol::Right;
+use common::{
+    studio::{Exports, HEIGHT, Studio, WIDTH, export_one},
+    *,
+};
 use std::{
     io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpStream,
     path::PathBuf,
     process::{Child, Command, Output, Stdio},
+    sync::Arc,
 };
 
 /// Примеры собираются вместе с проверками и лежат рядом с ними.
@@ -58,6 +63,51 @@ fn the_minimal_client_edits_hears_and_undoes() {
     assert!(said.contains("not allowed to edit"), "{said}");
     let output = minimal(&local, "nobody");
     assert!(!output.status.success());
+}
+
+/// Кадр и звук ложатся в файлы, которые читает кто угодно, а экспорт доходит до конца.
+#[test]
+fn the_media_example_writes_a_frame_and_a_sound_and_waits_for_the_video() {
+    let mut bench = Bench::with(Setting {
+        resources: Arc::new(Studio::new()),
+        actions: Arc::new(Exports),
+        ..Setting::default()
+    });
+    let rights = [
+        Right::ReadProject,
+        Right::ReadFrames,
+        Right::ReadSound,
+        Right::Export,
+    ];
+    bench.connector("renderer", allow(&rights));
+    let local = bench.open_local();
+    let folder = std::env::temp_dir().join(format!("fcreator-media-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let host = bench.host.clone();
+    let exporting = std::thread::spawn(move || export_one(&host));
+    let mut command = example("media");
+    command.arg("renderer").arg(&folder).arg(local.path());
+    command.env("FASTICREATOR_SECRET", secret_of("renderer").reveal());
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    exporting.join().unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(said.contains("export: done"), "{said}");
+
+    let own = Studio::new();
+    let read = |name: &str| std::fs::read(folder.join(name)).unwrap();
+    let picture = read("frame.ppm");
+    let head = format!("P6\n{WIDTH} {HEIGHT}\n255\n");
+    let points = picture.strip_prefix(head.as_bytes()).unwrap();
+    let expected = own.pixels.chunks(4).flat_map(|point| &point[..3]);
+    assert!(points.iter().eq(expected));
+    let sound = read("sound.wav");
+    let length = u32::from_le_bytes(sound[4..8].try_into().unwrap());
+    assert_eq!(length as usize + 8, sound.len());
+    let samples = sound[44..].as_chunks::<4>().0.iter();
+    let samples = samples.map(|own| f32::from_le_bytes(*own));
+    assert!(samples.eq(own.samples.iter().copied()));
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 struct Running(Child);
