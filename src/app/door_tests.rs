@@ -349,6 +349,10 @@ fn a_connection_is_made_by_hand_on_the_page() {
         made.access.as_ref().map(|access| access.level),
         Some(Level::Suggest)
     );
+    // Длинный секрет не выталкивает кнопку за край карточки.
+    let page = window.harness.get_by_label("Turn off").rect();
+    let copy = window.harness.get_by_label("Copy secret").rect();
+    assert!(copy.right() <= page.right() + 80.0, "{copy:?} {page:?}");
     let secret = window
         .app()
         .state

@@ -21,8 +21,8 @@ use crate::{
     workspace::WorkspaceAction,
 };
 use egui::{
-    Align, ComboBox, Frame, Layout, Margin, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Align, ComboBox, Frame, Label, Layout, Margin, RichText, Sense, Stroke, TextEdit, Ui, Vec2,
+    WidgetInfo, WidgetType,
 };
 use protocol::{ConnectorId, Decision};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -132,11 +132,13 @@ fn secret_card(ui: &mut Ui, config: &AppConfig, new: &NewSecret) -> bool {
         ] {
             ui.horizontal(|line| {
                 line.colored_label(config.theme.text_secondary, label);
-                line.monospace(text);
                 line.with_layout(Layout::right_to_left(Align::Center), |end| {
                     if button(end, config, &format!("Copy {}", label.to_lowercase())) {
                         end.ctx().copy_text(text.to_owned());
                     }
+                    // Секрет длиннее карточки. Целиком его никто не читает, а кнопка обязана остаться на виду.
+                    let shown = Label::new(RichText::new(text).monospace()).truncate();
+                    end.with_layout(Layout::left_to_right(Align::Center), |rest| rest.add(shown));
                 });
             });
         }
@@ -204,11 +206,11 @@ fn standing(view: &ConnectorView) -> String {
     parts.push(if !view.connector.is_on {
         "turned off".to_owned()
     } else if view.clients.is_empty() {
-        match view.connector.last_seen {
+        match view.last_seen {
             Some(seen) => {
                 let past = UNIX_EPOCH + std::time::Duration::from_secs(seen);
                 let past = SystemTime::now().duration_since(past).unwrap_or_default();
-                format!("connected {}", words::ago(past))
+                format!("last seen {}", words::ago(past))
             }
             None => "never connected".to_owned(),
         }
