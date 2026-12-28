@@ -23,7 +23,7 @@ use crate::{
     workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked},
 };
 use anyhow::Context as _;
-use kernel::{Host, Opened};
+use kernel::{Host, NoEdits, Opened};
 use protocol::{ConnectorId, FileState};
 use std::{
     path::PathBuf,
@@ -207,7 +207,7 @@ impl Service {
         );
         let ending = stop.wait();
         // Сначала перестают принимать: просьба, на которую ответили бы «готово» после последней записи, осталась бы только в памяти.
-        self.host.refuse_edits();
+        self.host.refuse_edits(NoEdits::Ending);
         self.settings.stop_accepting();
         self.settings_keeper = None;
         // Дальше настройки уже никого не касаются: с этого мига открывать каналы и сохранять по сроку некому.

@@ -43,6 +43,15 @@ use std::{
 #[derive(Clone)]
 pub struct Host(Session);
 
+/// Почему чужих правок сейчас не берут.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NoEdits {
+    /// Программа заканчивает.
+    Ending,
+    /// Человек закрывает этот проект или открывает другой, и чем это кончится, ещё не решено: просьбу стоит повторить.
+    Parting,
+}
+
 /// Рукоятка, которая сессию не держит.
 #[derive(Clone, Default)]
 pub struct WeakHost(Weak<Shared>);
@@ -489,15 +498,15 @@ impl Host {
         }
     }
 
-    /// Программа заканчивает. С этого мига чужим клиентам отвечают отказом, а всё, что подтвердили раньше, в документе уже есть:
-    /// последней записи ничего не догонять. Владелец правит и дальше.
-    pub fn refuse_edits(&self) {
-        self.0.within(|inside, _| inside.is_closing = true);
+    /// С этого мига чужим клиентам отвечают отказом, а всё, что подтвердили раньше, в документе уже есть: последней записи никого не
+    /// догонять. Владелец правит и дальше.
+    pub fn refuse_edits(&self, why: NoEdits) {
+        self.0.within(|inside, _| inside.no_edits.insert(why));
     }
 
-    /// Программа всё-таки остаётся.
-    pub fn accept_edits(&self) {
-        self.0.within(|inside, _| inside.is_closing = false);
+    /// Этой причины больше нет.
+    pub fn accept_edits(&self, why: NoEdits) {
+        self.0.within(|inside, _| inside.no_edits.remove(&why));
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

@@ -2,6 +2,7 @@
 use super::{
     disputes::Sight,
     hands::{Fallen, Hand},
+    host::NoEdits,
     lock::LockCost,
     package::{Case, Halt, Since},
     waiting::Awaited,
@@ -51,8 +52,8 @@ pub(super) struct Inside {
     pub in_file: Option<Released>,
     /// Падение под замком: править больше нельзя.
     pub is_damaged: bool,
-    /// Программа заканчивает: правок от чужих клиентов больше не берут.
-    pub is_closing: bool,
+    /// Почему правок от чужих клиентов сейчас не берут. Пусто — берут.
+    pub no_edits: BTreeSet<NoEdits>,
     /// Кто-то уже разбирает общие дела.
     pub is_tidying: bool,
     pub cost: LockCost,
@@ -179,7 +180,7 @@ impl Inside {
             writing: BTreeMap::new(),
             in_file,
             is_damaged: false,
-            is_closing: false,
+            no_edits: BTreeSet::new(),
             is_tidying: false,
             cost: LockCost::default(),
             spent: Spent::default(),
@@ -257,10 +258,14 @@ impl Inside {
     /// [`Host::refuse_edits`](super::Host::refuse_edits) чужих правок в документе уже не прибавится.
     pub fn check_taken(&self, link: Link) -> Result<(), Refusal> {
         self.check_sound()?;
-        if self.is_closing && !self.is_owner(link) {
-            return Err(Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING));
-        }
-        Ok(())
+        let why = self.no_edits.first().filter(|_| !self.is_owner(link));
+        Err(match why {
+            None => return Ok(()),
+            Some(NoEdits::Ending) => {
+                Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING)
+            }
+            Some(NoEdits::Parting) => Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY),
+        })
     }
 
     /// Можно ли сейчас править.

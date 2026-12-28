@@ -1459,6 +1459,9 @@ impl EditorApp {
             }
         }
         events.append(&mut later);
+        if events.is_empty() {
+            self.save.follow_clients(&self.controller);
+        }
     }
 
     /// Отказать может только замена проекта: тогда в окне всё по-прежнему.

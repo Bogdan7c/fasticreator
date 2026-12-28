@@ -1,16 +1,22 @@
 //! Чужая программа и живое окно: каналы включаются настройками, проект меняется по просьбе снаружи тем же путём, что и по
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
+mod never_stops;
 mod settings;
 
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::preferences::touched::Touched;
 use crate::{
+    editor::{EditorAction, EditorCommand},
+    model::time::Time,
     project_file::AtomicProjectWriter,
     saving::{PendingIntent, UnsavedChoice},
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
     state::settings_window::SettingsPage,
     test_support::TempDir,
-    ui::connections::{ConnectionsAction, words},
+    ui::{
+        confirm::UnsavedAnswer,
+        connections::{ConnectionsAction, words},
+    },
     workspace::WorkspaceAction,
 };
 use client::{
@@ -292,8 +298,8 @@ fn a_program_opens_another_project_in_the_window() {
     assert_eq!(refused.reason(), Some("window.busy"));
 }
 
-/// Человек закрывает сохранённый проект, а чужая программа успевает поправить его. Правка не пропадает молча: об этом
-/// спрашивают.
+/// Человек закрывает сохранённый проект. Чужой программе с этого мига велят подождать, а правка, которую он успел сделать сам, молча не
+/// пропадает: о ней спрашивают, и пока он думает, программа правит дальше.
 #[test]
 fn closing_the_window_never_loses_a_late_edit_from_outside() {
     let mut bench = Bench::new();
@@ -302,7 +308,9 @@ fn closing_the_window_never_loses_a_late_edit_from_outside() {
     let app = bench.window.app();
     app.request_close();
     assert_eq!(app.close, CloseState::Open);
-    mark(&helper, "1s").unwrap();
+    let refused = mark(&helper, "1s").unwrap_err();
+    assert_eq!(refused.reason(), Some(reasons::WINDOW_BUSY));
+    mark_by_hand(app, 1.0);
     bench.window.harness.step();
     let app = bench.window.app();
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
@@ -312,10 +320,18 @@ fn closing_the_window_never_loses_a_late_edit_from_outside() {
     bench.window.settle();
     mark(&helper, "2s").unwrap();
     bench.window.settle();
+    bench.window.app().request_close();
+    bench.window.harness.step();
+    mark(&helper, "3s").unwrap();
+    answer(bench.window.app(), UnsavedChoice::Cancel);
+    bench.window.settle();
+    bench.window.settle();
     // Увидел и эту правку, согласился потерять — окно закрывается, и править больше некому.
     let app = bench.window.app();
     app.request_close();
-    answer(app, UnsavedChoice::Discard);
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    let refused = mark(&helper, "4s").unwrap_err();
+    assert_eq!(refused.reason(), Some(reasons::WINDOW_BUSY));
     bench.window.harness.step();
     assert_eq!(bench.window.app().close, CloseState::Complete);
     assert_eq!(bench.window.app().door_view().local, GateView::Off);
@@ -339,7 +355,7 @@ fn the_card_of_the_window_serves_programs_until_it_is_really_closed() {
     assert_eq!(frame().unwrap().width, 64);
 
     bench.window.app().request_close();
-    mark(&helper, "1s").unwrap();
+    mark_by_hand(bench.window.app(), 1.0);
     bench.window.harness.step();
     let app = bench.window.app();
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
@@ -476,14 +492,20 @@ fn a_closing_window_refuses_frames_before_it_waits_for_programs() {
     talk.join().unwrap().unwrap();
 }
 
+/// Правка самого человека.
+fn mark_by_hand(app: &mut EditorApp, at: f64) {
+    let at = Time::try_from_secs_f64(at).unwrap();
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::AddMarker { at })]);
+}
+
 fn answer(app: &mut EditorApp, choice: UnsavedChoice) {
     let name = app.state.project_name.clone();
     let (controller, events) = (&mut app.controller, &mut app.save_events);
     app.save.answer_unsaved(choice, &name, controller, events);
 }
 
-/// Файл уже выбран и прочитан, но кадр, который откроет его, ещё не наступил. Правка, получившая квитанцию в этот миг, цела:
-/// последнее слово — за замком ядра, а не за тем, что окно видело раньше.
+/// Файл уже выбран и прочитан, но кадр, который откроет его, ещё не наступил. Чужой программе велят подождать, а правка, которая всё же
+/// вышла в этот миг, цела: последнее слово — за замком ядра, а не за тем, что окно видело раньше.
 #[test]
 fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
     for intent in [PendingIntent::OpenProject, PendingIntent::NewProject] {
@@ -491,7 +513,7 @@ fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
         let helper = bench.helper();
         let film = bench.saves_as(&helper, "Film.fcreator");
         let picker = SlowPicker {
-            chosen: film,
+            chosen: Some(film),
             meanwhile: Arc::default(),
         };
         let app = bench.window.app();
@@ -503,7 +525,9 @@ fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
         }
         assert!(!app.save_events.is_empty(), "замена уже решена");
         let before = app.document().markers().len();
-        mark(&helper, "4s").unwrap();
+        let refused = mark(&helper, "4s").unwrap_err();
+        assert_eq!(refused.reason(), Some(reasons::WINDOW_BUSY));
+        mark_by_hand(app, 4.0);
         bench.window.settle();
         assert_eq!(bench.markers(), before + 1, "{intent:?}");
         assert_eq!(bench.window.app().save.question(), Some(intent));
@@ -538,7 +562,8 @@ fn consent_to_lose_work_does_not_cover_an_edit_not_seen_yet() {
 
 /// Диалог, в котором человек долго выбирает файл. За это время чужая программа правит открытый проект.
 struct SlowPicker {
-    chosen: PathBuf,
+    /// `None` — человек передумал.
+    chosen: Option<PathBuf>,
     meanwhile: Arc<Mutex<Option<Client>>>,
 }
 
@@ -547,7 +572,7 @@ impl FilePicker for SlowPicker {
         if let Some(helper) = self.meanwhile.lock().unwrap().take() {
             mark(&helper, "3s").unwrap();
         }
-        Some(self.chosen.clone())
+        self.chosen.clone()
     }
     fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
         None
@@ -575,7 +600,7 @@ fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
     let helper = bench.helper();
     let film = bench.saves_as(&helper, "Film.fcreator");
     let picker = SlowPicker {
-        chosen: film,
+        chosen: Some(film),
         meanwhile: Arc::new(Mutex::new(Some(helper))),
     };
     let app = bench.window.app();

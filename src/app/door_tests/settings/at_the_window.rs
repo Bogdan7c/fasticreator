@@ -101,14 +101,14 @@ fn the_person_opens_the_settings_to_a_program_on_the_page() {
     );
 }
 
-/// Окно собралось закрыться и осталось: чужая правка успела раньше. И проект, и настройки снова меняют.
+/// Окно собралось закрыться и осталось: человек успел поправить проект. И его, и настройки снова меняют.
 #[test]
 fn a_window_that_stays_takes_changes_again() {
     let mut bench = Bench::keeping_settings();
     let (helper, _) = bench.helper_with(CHANGES);
     bench.saves_as(&helper, "Film.fcreator");
     bench.window.app().request_close();
-    mark(&helper, "1s").unwrap();
+    mark_by_hand(bench.window.app(), 1.0);
     bench.window.harness.step();
     assert_eq!(bench.window.app().close, CloseState::Open);
     let app = bench.window.app();

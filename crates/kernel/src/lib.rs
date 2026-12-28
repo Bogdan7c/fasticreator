@@ -53,8 +53,8 @@ pub use rights::{
 };
 pub use session::{
     Acted, Actions, AllowedFile, Asked, Frame, Frozen, Host, Joined, Learned, LentBytes, LockCost,
-    MayLose, NothingHere, Once, OnceKey, Opened, Package, Piece, Ports, Prepared, ProjectTurn,
-    Reading, ReadingAsked, Readings, Refused, Resources, Session, Settings, Supply, View, Wanted,
-    WeakHost, is_under_lock, own_actions,
+    MayLose, NoEdits, NothingHere, Once, OnceKey, Opened, Package, Piece, Ports, Prepared,
+    ProjectTurn, Reading, ReadingAsked, Readings, Refused, Resources, Session, Settings, Supply,
+    View, Wanted, WeakHost, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

@@ -15,7 +15,7 @@ use crate::{
     terminal::say,
     workspace::SettingsHome,
 };
-use kernel::Host;
+use kernel::{Host, NoEdits};
 use std::{
     path::PathBuf,
     sync::{
@@ -118,13 +118,13 @@ impl LastWork {
     /// С этого мига ни правок, ни настроек от чужих программ не принимают. Зовут раньше последней записи: всё, на что им ответили
     /// «готово», в неё попадёт. Человек правит и дальше.
     pub(super) fn stop_accepting(&self) {
-        self.host.refuse_edits();
+        self.host.refuse_edits(NoEdits::Ending);
         self.settings.stop_accepting();
     }
 
     /// Окно остаётся.
     pub(super) fn accept_again(&self) {
-        self.host.accept_edits();
+        self.host.accept_edits(NoEdits::Ending);
         self.settings.accept_again();
     }
 

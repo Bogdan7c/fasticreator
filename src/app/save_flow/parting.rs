@@ -6,6 +6,7 @@ use crate::{
     saving::{PendingIntent, SaveEvent},
     session::project::has_nothing_to_lose,
 };
+use kernel::NoEdits;
 use std::path::PathBuf;
 
 /// Просьба, которая ждёт конца записи.
@@ -48,6 +49,22 @@ impl Waiting {
 }
 
 impl SaveFlow {
+    /// Пока человек расстаётся с проектом, чужие программы его не правят: каждая их правка требовала бы ещё одной записи, и до конца дело
+    /// могло бы не дойти. Остался вопрос или выбор файла — их принимают снова: ответа можно ждать часами. Кроме второго вопроса
+    /// подряд: сохранять человек уже отказался, а чужие правки возвращали бы этот вопрос без конца.
+    ///
+    /// Зовут, когда события файла применены: замена проекта, которая их ждала, уже случилась.
+    pub fn follow_clients(&self, controller: &WindowController) {
+        let waits_for_write = self.after_write.is_some() && !self.dialogs.is_open();
+        let is_asked_again = self.question.is_some() && self.has_refused_to_save;
+        let host = controller.host();
+        if waits_for_write || is_asked_again || self.close_approved {
+            host.refuse_edits(NoEdits::Parting);
+        } else {
+            host.accept_edits(NoEdits::Parting);
+        }
+    }
+
     /// Расстаётся с проектом, а несохранённое сначала бережёт.
     pub(super) fn request(
         &mut self,
@@ -55,6 +72,7 @@ impl SaveFlow {
         controller: &mut WindowController,
         events: &mut Vec<SaveEvent>,
     ) {
+        controller.host().refuse_edits(NoEdits::Parting);
         // Чужая правка могла выйти после прошлого взгляда окна: решать по нему — значит потерять её молча.
         controller.look();
         let state = controller.save_state();
@@ -70,6 +88,7 @@ impl SaveFlow {
             self.after_write = Some(Waiting::writing(intent));
         } else {
             self.question = Some(intent);
+            self.follow_clients(controller);
         }
     }
 
