@@ -565,6 +565,39 @@ fn wind_blows_within_its_clip_and_a_stranger_is_silent() {
     assert!(project.clip(clip_named(&project, "Чужой")).is_some());
 }
 
+/// Переход между клипами ветра — наложение: один стихает, другой нарастает, и провала посередине нет.
+#[test]
+fn wind_does_not_drop_in_the_middle_of_a_transition() {
+    let wind = |name: &str, start: &str, end: &str, place: Value| {
+        json!({"op": "instrument.place", "as": name, "input": {"new": {
+            "name": name, "sound": {"name": "wind"},
+            "timeline": {"start": start, "end": end}, "place": place}}})
+    };
+    let project = opened(json!([
+        wind("first", "0s", "2s", json!({"new_track": "bottom"})),
+        wind("second", "2s", "4s", json!({"track": {"$created": "first"}})),
+        {"op": "transition.add", "input": {"duration": "1s",
+            "joint": {"cut": {"outgoing": {"$created": "first"}, "incoming": {"$created": "second"}}},
+            "kind": {"named": {"name": "cross_dissolve"}}}},
+    ]));
+    let montage = timeline(&project);
+    assert_eq!(montage.audio_clips.len(), 2);
+    let steady = timeline(&opened(json!([wind(
+        "one",
+        "0s",
+        "4s",
+        json!({"new_track": "bottom"})
+    )])));
+    let middle = |montage: &Timeline| {
+        let sound = heard(montage, 4.0);
+        let part = piece(&sound, 1.95, 2.05);
+        part.iter().map(|value| value * value).sum::<f32>().sqrt()
+    };
+    // Ветер у обоих клипов один и тот же, и посередине перехода обе половины складываются.
+    let share = middle(&montage) / middle(&steady);
+    assert!((1.2..1.6).contains(&share), "{share}");
+}
+
 /// Ключи ручки инструмента и обработки слышны в свои моменты.
 #[test]
 fn keys_of_an_instrument_and_of_its_effect_are_heard() {

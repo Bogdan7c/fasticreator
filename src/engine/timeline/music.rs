@@ -159,6 +159,16 @@ impl<'a> Performer<'a> {
         self.clip.timeline()
     }
 
+    /// Когда клип слышно вместе с половинами переходов.
+    fn heard(&self) -> MediaRange {
+        let within = to_media_range(self.within());
+        let (before, after) = self.halves;
+        MediaRange::new(
+            within.start.saturating_sub(before),
+            within.end.saturating_add(after),
+        )
+    }
+
     /// Нарастает ли звук в начале клипа: прежнему хвосту под ним не звучать.
     fn rises(&self) -> bool {
         self.halves.0 > MediaTime::ZERO || self.clip.fades().fade_in() > Time::ZERO
@@ -203,8 +213,7 @@ impl Company<'_> {
         let clips: Vec<&PlaybackClip> = self.0.iter().map(|own| own.clip).collect();
         let player = self.player(first.node, montage, materials.hurries)?;
         let path = sound_path(Some(player), &pieces, &clips, materials.studio())?;
-        let start = to_media_time(first.within().start()).saturating_sub(first.halves.0);
-        let end = to_media_time(last.within().end()).saturating_add(last.halves.1);
+        let (start, end) = (first.heard().start, last.heard().end);
         let tail = if last.falls() {
             MediaTime::ZERO
         } else {
@@ -241,7 +250,7 @@ impl Company<'_> {
         let performances = self.0.iter().map(|own| own.performance).collect();
         if sound_nodes::wakes(node) == Wakes::Itself {
             let gate = gate()?;
-            let within = self.0.iter().map(Performer::within);
+            let within = self.0.iter().map(Performer::heard);
             let score = Score::default().with_curve(key_at(1), gate.1, open_within(within));
             return Some(Player {
                 nodes: vec![node, gate.0],
@@ -309,10 +318,10 @@ fn gate() -> Option<(&'static Node, Id)> {
 const GATE: i64 = TICKS_PER_SECOND / 250;
 
 /// Кривая задвижки: открыта внутри клипов. Клипы, стоящие вплотную, её не закрывают.
-fn open_within(clips: impl Iterator<Item = TimeRange>) -> Vec<Point> {
+fn open_within(clips: impl Iterator<Item = MediaRange>) -> Vec<Point> {
     let mut stretches: Vec<(i64, i64)> = Vec::new();
     for clip in clips {
-        let (start, end) = (clip.start().ticks(), clip.end().ticks());
+        let (start, end) = (clip.start.ticks(), clip.end.ticks());
         match stretches.last_mut() {
             Some(last) if last.1 == start => last.1 = end,
             _ => stretches.push((start, end)),
