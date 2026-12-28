@@ -65,8 +65,8 @@ use crate::font_shelf::FontShelf;
 use crate::sound_balance::SoundBalancer;
 use crate::title_styles::TitleStyles;
 use crate::workspace::{
-    BROUGHT_BACK, LastWriting, SettingsHome, SettingsKeeper, SettingsPort, Workspace,
-    WorkspaceStore, as_asked, complaint_detail, complaint_text,
+    SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked,
+    complaint_detail, complaint_text,
 };
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
@@ -374,8 +374,6 @@ pub struct EditorApp {
     workspace: Workspace,
     /// Пишет настройки на диск и замечает чужие правки. В проверках его нет, пока проверка не заведёт сама.
     settings_keeper: Option<SettingsKeeper>,
-    /// Идёт с того мига, как решено закрыться.
-    last_settings: Option<LastWriting>,
     /// Какая палитра уже отдана egui.
     applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
@@ -416,8 +414,7 @@ impl EditorApp {
         let document = fixture.into_project();
         // Собираем приложение из выбранного документа, места настроек и движка.
         let wake = gpu.wake.clone();
-        let home =
-            SettingsHome::load(store, (&config.background).into()).bring_back(&SafePlaces::usual());
+        let home = SettingsHome::load(store, (&config.background).into());
         // Движок открывает кеш сразу, поэтому место выбирают раньше него.
         let settings = home.now();
         let storage = &settings.storage;
@@ -713,7 +710,6 @@ impl EditorApp {
             clipboard: None,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
-            last_settings: None,
             settings_keeper: None,
             // Тема ещё не отдана контексту: это случится в первом кадре.
             applied_theme: None,
@@ -958,8 +954,6 @@ impl EditorApp {
                 Some(detail) => self.state.notify_with(text, detail),
                 None => self.state.notify(text),
             }
-        } else if self.workspace.home().take_return() {
-            self.state.notify(BROUGHT_BACK);
         }
         // Читаем ввод жеста до отрисовки панелей: Escape отменяет жест, начатый раньше.
         self.follow_gesture_input(ui);

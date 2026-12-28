@@ -1,6 +1,5 @@
 //! Беда с файлом настроек словами: одними и теми же в окне и в терминале службы.
-use super::{WorkspaceError, home::LastWrite};
-use crate::session::project::Lifetime;
+use super::WorkspaceError;
 use std::io::ErrorKind;
 
 /// Что случилось и что будет с переменами. Файл, которого программа не поняла, она не трогает, и об этом сказано прямо.
@@ -66,27 +65,6 @@ pub fn complaint_line(error: &WorkspaceError) -> String {
         Some(detail) => format!("{text} ({detail})"),
         None => text,
     }
-}
-
-/// Перемены прошлого запуска, которых файл тогда не принял.
-pub const BROUGHT_BACK: &str =
-    "Your last changes to the settings were not saved when the editor closed. They are back now.";
-
-/// Чем кончилась последняя запись. `None` — всё в файле, и говорить не о чем.
-pub(super) fn last_write_text(last: &LastWrite) -> Option<String> {
-    let (why, place) = match last {
-        LastWrite::InFile => return None,
-        LastWrite::Aside { why, note, lives } => {
-            let until = match lives {
-                Lifetime::Lasting => "The next start brings them back",
-                Lifetime::UntilRestart => "They last only until the computer restarts",
-            };
-            let place = format!("The last changes are kept in {}. {until}.", note.display());
-            (why, place)
-        }
-        LastWrite::Nowhere { why } => (why, "The last changes are lost.".to_owned()),
-    };
-    Some(format!("{} {place}", complaint_line(why)))
 }
 
 const fn io_error_text(kind: ErrorKind) -> &'static str {

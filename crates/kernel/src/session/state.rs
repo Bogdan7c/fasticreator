@@ -51,6 +51,8 @@ pub(super) struct Inside {
     pub in_file: Option<Released>,
     /// Падение под замком: править больше нельзя.
     pub is_damaged: bool,
+    /// Программа заканчивает: правок от чужих клиентов больше не берут.
+    pub is_closing: bool,
     /// Кто-то уже разбирает общие дела.
     pub is_tidying: bool,
     pub cost: LockCost,
@@ -90,6 +92,9 @@ pub(super) struct World {
     /// Его первая версия.
     pub first: Released,
 }
+
+/// Имя вместо проекта у дел самой программы: настройки не принадлежат ни одному.
+const PROGRAM: &str = "program";
 
 /// Проект, с которым сессия началась: версий раньше его первой не было ни у кого.
 const FIRST_WORLD: u64 = 1;
@@ -174,6 +179,7 @@ impl Inside {
             writing: BTreeMap::new(),
             in_file,
             is_damaged: false,
+            is_closing: false,
             is_tidying: false,
             cost: LockCost::default(),
             spent: Spent::default(),
@@ -224,6 +230,7 @@ impl Inside {
     /// Под чем ядро помнит ответ. `None` — повторять такую просьбу нечем.
     pub fn memo_of(&self, case: &Case) -> Option<Operation> {
         let kept = case.key.as_ref()?;
+        let mut project = self.world.key();
         let based_on = match kept.based_on {
             Since::Seen(based_on) => based_on,
             Since::Gesture(gesture) => {
@@ -233,13 +240,27 @@ impl Inside {
                     BasedOn::Nothing
                 }
             }
+            Since::Program => {
+                project = ProjectId::new(PROGRAM).unwrap_or(project);
+                BasedOn::StillOpen
+            }
         };
         Some(Operation {
-            project: self.world.key(),
+            project,
             id: case.operation.clone(),
             fingerprint: kept.fingerprint,
             based_on,
         })
+    }
+
+    /// Можно ли выпустить правку этого клиента. Смотрят под тем же замком, под которым она выйдет: после
+    /// [`Host::refuse_edits`](super::Host::refuse_edits) чужих правок в документе уже не прибавится.
+    pub fn check_taken(&self, link: Link) -> Result<(), Refusal> {
+        self.check_sound()?;
+        if self.is_closing && !self.is_owner(link) {
+            return Err(Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING));
+        }
+        Ok(())
     }
 
     /// Можно ли сейчас править.

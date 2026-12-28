@@ -844,9 +844,9 @@ fn autosave_choice_survives_a_restart() {
     // Окно закрыли сразу после выбора: файл дописывают, когда его уже нет.
     let close = |mut app: EditorApp| {
         app.shut_down();
-        let last_settings = app.take_last_settings().unwrap();
+        let settings = app.settings_home();
         drop(app);
-        last_settings.wait(&|| false);
+        settings.write_last(&|| false);
     };
     let mut app = start();
     assert!(

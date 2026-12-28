@@ -489,6 +489,17 @@ impl Host {
         }
     }
 
+    /// Программа заканчивает. С этого мига чужим клиентам отвечают отказом, а всё, что подтвердили раньше, в документе уже есть:
+    /// последней записи ничего не догонять. Владелец правит и дальше.
+    pub fn refuse_edits(&self) {
+        self.0.within(|inside, _| inside.is_closing = true);
+    }
+
+    /// Программа всё-таки остаётся.
+    pub fn accept_edits(&self) {
+        self.0.within(|inside, _| inside.is_closing = false);
+    }
+
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.
     pub fn is_damaged(&self) -> bool {
         self.0.within(|inside, _| inside.is_damaged)

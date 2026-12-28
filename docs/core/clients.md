@@ -187,6 +187,7 @@ secret: fcreator_…
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
 `window.busy`. `seen` в просьбе — последнее событие, о котором вы знаете: действие, посланное до смены проекта, к новому не применится.
+У `settings.set` и `settings.reset` его не нужно: настройки не часть проекта. Пришлёте — на него не посмотрят.
 
 ### Кадр и звук
 
@@ -245,11 +246,11 @@ secret: fcreator_…
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"read","query":"settings.get","input":{"names":["noise.strength","interface.theme"]},"place":{"variant":1}}
 ← {"type":"page","id":1,"page":{"items":{"version":1,"values":{"noise.strength":100,"interface.theme":"dark"}}}}
-→ {"type":"request","id":2,"do":"act","operation":"quiet-1","seen":2,"action":"settings.set","input":{"values":{"noise.strength":60,"interface.theme":"light"},"expected":1}}
+→ {"type":"request","id":2,"do":"act","operation":"quiet-1","action":"settings.set","input":{"values":{"noise.strength":60,"interface.theme":"light"},"expected":1}}
 ← {"type":"done","id":2,"output":{"version":2,"changed":["interface.theme","noise.strength"]}}
-→ {"type":"request","id":3,"do":"act","operation":"quiet-2","seen":2,"action":"settings.set","input":{"values":{"noise.strength":500}}}
+→ {"type":"request","id":3,"do":"act","operation":"quiet-2","action":"settings.set","input":{"values":{"noise.strength":500}}}
 ← {"type":"refused","id":3,"refusal":{"code":"out_of_range","reason":"settings.out_of_range","field":"settings.noise.strength","details":{"least":1.0,"most":100.0}}}
-→ {"type":"request","id":4,"do":"act","operation":"quiet-3","seen":2,"action":"settings.reset","input":{"names":["noise.strength"]}}
+→ {"type":"request","id":4,"do":"act","operation":"quiet-3","action":"settings.reset","input":{"names":["noise.strength"]}}
 ← {"type":"done","id":4,"output":{"version":3,"changed":["noise.strength"]}}
 → {"type":"request","id":5,"do":"read","query":"settings.get","input":{"names":["door"]},"place":{"variant":1}}
 ← {"type":"refused","id":5,"refusal":{"code":"forbidden","reason":"settings.owner_only","field":"settings.door"}}
@@ -269,8 +270,8 @@ secret: fcreator_…
   несколько событий в секунду, а не сотни, и последнее всегда о том, на чём он остановился.
 - `trouble` в ответе — перемена действует, но в файл не легла: файл настроек сломан (`settings.file_damaged`), его писала программа новее
   (`settings.file_newer`) или не пустил диск (`settings.not_written`). Сломанный файл никто не перезаписывает, пока человек его не починит.
-- Редактор закрывается — перемен он больше не берёт: `settings.closing`. Всё, на что он ответил «готово» раньше, запишется, и событие о последней
-  перемене придёт до конца связи.
+- Редактор закрывается — ни правок, ни настроек он больше не берёт: `session.closing`. То, на что он ответил «готово» раньше, войдёт в последнюю
+  запись. События о последних переменах он отправит, пока связь жива, но ждать их не обещает.
 - Экспорт, расчёт и кадр, которые уже начались, доделывают с прежними настройками.
 
 ### Что внутри редактора

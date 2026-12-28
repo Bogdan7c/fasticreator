@@ -24,7 +24,7 @@ use crate::{
     ending::Stop,
     engine::cache_folder::choose_cache_home,
     personal_home::usual_cache,
-    session::{door::DoorSettings, project::SafePlaces},
+    session::door::DoorSettings,
     workspace::{SettingsHome, WorkspaceStore, usual_diagnostics_folder},
 };
 use args::{Asked, Launcher, Line};
@@ -71,8 +71,7 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
         launcher,
         workspace,
     } = asked;
-    let home = SettingsHome::load(store(workspace), (&AppConfig::default().background).into())
-        .bring_back(&SafePlaces::usual());
+    let home = SettingsHome::load(store(workspace), (&AppConfig::default().background).into());
     let settings = home.now();
     let guests = match launcher {
         Some(launcher) => Guests::Launcher(launcher),

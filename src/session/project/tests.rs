@@ -125,7 +125,7 @@ impl Desk {
         };
         let request = Request::Act(Action {
             operation: OperationId::new(format!("act-{number}")).unwrap(),
-            seen: situation.event,
+            seen: Some(situation.event),
             action: action.to_owned(),
             input,
         });

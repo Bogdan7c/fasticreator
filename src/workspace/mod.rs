@@ -59,7 +59,7 @@ pub use crate::preferences::{
 };
 pub use asked::as_asked;
 pub use black_box::{BlackBoxSettings, Detail, usual_folder as usual_diagnostics_folder};
-pub use home::{LastWriting, SettingsHome, SettingsKeeper};
+pub use home::{SettingsHome, SettingsKeeper};
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 pub use memory::{KeyPanelView, PanelId, WindowMemory};
 pub use noise::NoiseSettings;
@@ -78,4 +78,4 @@ pub use storage::{KeepFor, StorageSettings};
 pub use store::{WorkspaceError, WorkspaceStore};
 pub use tracking::{DropPlace, HiddenFace, NetworkUse, TrackingSettings};
 pub use window::{PanelSlot, Workspace, WorkspaceAction, panel_axis_size};
-pub use words::{BROUGHT_BACK, complaint_detail, complaint_line, complaint_text};
+pub use words::{complaint_detail, complaint_line, complaint_text};

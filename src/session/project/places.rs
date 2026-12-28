@@ -130,33 +130,6 @@ impl Place {
         self.kind != Kind::Temporary || ours.is_some_and(|ours| is_private(ours).unwrap_or(false))
     }
 
-    /// Кладёт записку под свободным именем: прежнюю мог оставить другой запуск, и её ещё не прочли.
-    fn put_note(&self, name: &str, ending: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-        self.prepare()?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        // Записка — для одного хозяина, как и копия работы. Права у неё те, с какими завели файл.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        for number in 1_u32.. {
-            let note = self.folder.join(format!(".{name}-{number}{ending}"));
-            match options.open(&note) {
-                Ok(_) => {}
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-            return match document::atomic_file::replace(&note, bytes) {
-                Ok(_) => Ok(note),
-                Err(error) => {
-                    // Пустой записки не оставляют.
-                    let _ = fs::remove_file(&note);
-                    Err(error)
-                }
-            };
-        }
-        Err(ErrorKind::AlreadyExists.into())
-    }
-
     /// Файлы с этим окончанием: о ком записка и она сама.
     fn notes(&self, ending: &str) -> Vec<(String, PathBuf)> {
         let entries = self.is_trusted().then(|| fs::read_dir(&self.folder).ok());
@@ -371,47 +344,6 @@ impl SafePlaces {
             }
         }
         Err(first.unwrap_or(NotKept::NoPlace))
-    }
-
-    /// Кладёт маленькую записку `.имя<ending>` туда, где она проживёт дольше всего, и говорит, сколько. Каждого места ждут не дольше
-    /// `patience`. Рядом с проектом её не кладут: она не о нём.
-    pub fn put_note(
-        &self,
-        name: &str,
-        ending: &'static str,
-        bytes: &Arc<[u8]>,
-        patience: &dyn Fn() -> Duration,
-    ) -> Result<(PathBuf, Lifetime), NotKept> {
-        let mut first = None;
-        for wanted in [Lifetime::Lasting, Lifetime::UntilRestart] {
-            for place in self.known() {
-                let (name, bytes) = (name.to_owned(), bytes.clone());
-                let put = move || {
-                    let is_wanted = place.lifetime() == wanted;
-                    is_wanted.then(|| place.put_note(&name, ending, &bytes))
-                };
-                match within(patience, put) {
-                    Some(Some(Ok(note))) => return Ok((note, wanted)),
-                    Some(Some(Err(error))) => _ = first.get_or_insert(error.into()),
-                    Some(None) => {}
-                    None => _ = first.get_or_insert(NotKept::TooSlow),
-                }
-            }
-        }
-        Err(first.unwrap_or(NotKept::NoPlace))
-    }
-
-    /// Записки с этим окончанием, самая старая первая.
-    pub fn notes(&self, ending: &str) -> Vec<PathBuf> {
-        let notes = self.known().flat_map(|place| place.notes(ending));
-        let mut notes: Vec<_> = notes
-            .map(|(_, note)| {
-                let written_at = fs::metadata(&note).and_then(|note| note.modified());
-                (written_at.ok(), note)
-            })
-            .collect();
-        notes.sort_unstable();
-        notes.into_iter().map(|(_, note)| note).collect()
     }
 
     /// Надёжная копия без спешки: проверкам торопиться некуда.

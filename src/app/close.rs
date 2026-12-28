@@ -3,7 +3,7 @@
 use super::EditorApp;
 use crate::{
     ui::confirm::{self, ExportCloseAnswer},
-    workspace::LastWriting,
+    workspace::SettingsHome,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,14 +11,14 @@ pub(super) enum CloseState {
     Open,
     /// Идёт экспорт: пользователь решает, бросить его или остаться.
     AsksAboutExport,
-    /// Движок остановлен, настройки дописываются, окну отправлена команда закрыться.
+    /// Движок остановлен, окну отправлена команда закрыться.
     Complete,
 }
 
 impl EditorApp {
-    /// Последняя запись настроек. Ждать её тому, кто уже убрал окно.
-    pub(crate) fn take_last_settings(&mut self) -> Option<LastWriting> {
-        self.last_settings.take()
+    /// Настройки, которые последний раз пишет тот, кто уже убрал окно: [`SettingsHome::write_last`].
+    pub(crate) fn settings_home(&self) -> SettingsHome {
+        self.workspace.home().clone()
     }
 
     /// Просьба закрыть окно от системы или из меню. Вопрос об экспорте идёт первым, но сам
@@ -70,14 +70,13 @@ impl EditorApp {
         self.errands.give_up();
         // Раньше двери: она ждёт, пока чужие программы закончат, а кадры, которые стоят в очереди, начались бы за это время.
         self.engine_ports.pause();
-        // И тоже раньше двери: последнюю новость о настройках гости ещё услышат, а новой просьбы записать уже некому.
-        self.workspace.home().stop_accepting();
+        self.last_work.stop_accepting();
         self.door.close();
         self.follow_others();
         if self.save.has_new_work(&self.controller) {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
-            self.workspace.home().accept_again();
+            self.last_work.accept_again();
             self.request_close();
             return false;
         }
@@ -89,9 +88,6 @@ impl EditorApp {
     }
 
     /// Закрытие решено: останавливает всё, что работает за окном. Открыть заново уже ничего нельзя.
-    ///
-    /// Настройки дописывает отдельный поток, и ждут его, когда окна на экране уже нет: диск, который не отвечает, и файл, который
-    /// держит другая программа, не должны его там удерживать.
     pub(super) fn shut_down(&mut self) {
         // Человек мог и отказаться сохранять: передумать за него автосохранение уже не должно.
         self.save.stop_saving_itself();
@@ -104,8 +100,6 @@ impl EditorApp {
         self.cache_desk.stop();
         self.transcript.shutdown();
         self.black_box.stop();
-        let places = self.controller.home().safe_places();
-        self.last_settings = Some(LastWriting::begin(self.workspace.home(), places));
         // Другое окно с этим же проектом ждёт, когда сможет в него писать.
         self.controller.home().let_go();
         self.close = CloseState::Complete;

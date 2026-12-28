@@ -98,7 +98,7 @@ fn a_crashed_action_has_an_unknown_outcome() {
     let act = |key: &str, name: &str| {
         let action = Action {
             operation: operation(key),
-            seen: EventNumber(0),
+            seen: Some(EventNumber(0)),
             action: name.to_owned(),
             input: Value::Null,
         };

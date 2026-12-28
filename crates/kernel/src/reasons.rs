@@ -14,6 +14,7 @@ operations::reasons! {
     GREETING_FIRST = "connection.greeting_first", "Подключение начинают с knock, если этому каналу он нужен, и hello.";
     GREETING_LATE = "connection.greeting_late", "Подключение не представилось вовремя.";
     DOOR_CROWDED = "connection.crowded", "Подключений сейчас столько, сколько дверь выдерживает.";
+    SESSION_CLOSING = "session.closing", "Программа заканчивает и ни правок, ни настроек больше не принимает: записать их было бы уже некому.";
 
     // Сообщения.
     MESSAGE_TOO_LARGE = "message.too_large", "Сообщение больше предела. Его не разбирали, а связь закончена.";
@@ -123,7 +124,6 @@ operations::reasons! {
     SETTING_TOO_LARGE = "settings.too_large", "Столько текста или строк настройка не держит.";
     SETTING_OUT_OF_RANGE = "settings.out_of_range", "Число за пределами настройки. Пределы рядом, в least и most.";
     SETTINGS_MOVED_ON = "settings.moved_on", "После версии, которую назвал клиент, кто-то уже менял эти же настройки. Их надо перечитать.";
-    SETTINGS_CLOSING = "settings.closing", "Редактор закрывается: записать эту перемену было бы уже некому.";
     SETTING_FOLDER = "settings.folder_not_usable", "Такой папки нет, или писать в неё нельзя.";
     SETTINGS_FILE_DAMAGED = "settings.file_damaged", "Файл настроек не разобрать, и трогать его программа не стала. Перемена действует, но в файл попадёт, только когда его починят.";
     SETTINGS_FILE_NEWER = "settings.file_newer", "Файл настроек записала более новая программа, и трогать его эта не стала. Перемена действует до закрытия.";

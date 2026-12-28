@@ -20,7 +20,7 @@ use crate::{
         },
     },
     terminal::say,
-    workspace::{LastWriting, SettingsHome, SettingsKeeper, SettingsPort, as_asked},
+    workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked},
 };
 use anyhow::Context as _;
 use kernel::{Host, Opened};
@@ -206,24 +206,23 @@ impl Service {
             },
         );
         let ending = stop.wait();
-        // Просьба, на которую ответят «готово» после этого мига, осталась бы только в памяти. А о том, что приняли раньше, гости
-        // ещё услышат.
+        // Сначала перестают принимать: просьба, на которую ответили бы «готово» после последней записи, осталась бы только в памяти.
+        self.host.refuse_edits();
         self.settings.stop_accepting();
         self.settings_keeper = None;
-        let last_settings = LastWriting::begin(&self.settings, self.home.safe_places());
         // Дальше настройки уже никого не касаются: с этого мига открывать каналы и сохранять по сроку некому.
         let Obeys {
             scribe, black_box, ..
         } = following.stop();
-        // Кадров и звука ждать уже незачем, а дальше уходят гости: на правку, которая выйдет после этого, квитанции никто не
-        // получит.
+        // Кадров и звука ждать уже незачем.
         self.engine.pause();
-        lock(&self.desk).shut();
-        // Сначала то, что подтверждено уже сейчас: сколько система будет ждать, неизвестно. О неудаче скажет последняя запись.
+        // Подтверждённое бережётся раньше, чем чего-нибудь ждут: сколько будет ждать система, неизвестно. О неудаче скажет вторая
+        // запись: к ней доделают и то, что успели начать.
         drop(self.save(stop));
+        self.settings.write_last(&|| stop.is_asked_again());
+        lock(&self.desk).shut();
         self.wait_for_started_work(stop);
         let saved = self.save(stop);
-        last_settings.wait(&|| stop.is_asked_again());
         if ending == Ending::LeftAlone {
             self.finish_exports(stop);
         }

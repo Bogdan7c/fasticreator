@@ -101,7 +101,7 @@ fn the_person_opens_the_settings_to_a_program_on_the_page() {
     );
 }
 
-/// Окно собралось закрыться и осталось: чужая правка успела раньше. Настройки снова меняют.
+/// Окно собралось закрыться и осталось: чужая правка успела раньше. И проект, и настройки снова меняют.
 #[test]
 fn a_window_that_stays_takes_changes_again() {
     let mut bench = Bench::keeping_settings();
@@ -116,4 +116,5 @@ fn a_window_that_stays_takes_changes_again() {
     answer(app, UnsavedChoice::Cancel);
     bench.window.settle();
     set(&helper, json!({ "noise.strength": 50 })).unwrap();
+    mark(&helper, "2s").unwrap();
 }

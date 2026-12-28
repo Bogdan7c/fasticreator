@@ -143,6 +143,12 @@ impl Actions for AllActions {
         self.owner_of(action)?.ready(action)
     }
 
+    fn is_about_project(&self, action: &str) -> bool {
+        // Чужого здесь нет: остальные действия у самой сессии, а о незнакомом скажут дальше.
+        let owner = self.owner_of(action);
+        owner.map_or(true, |owner| owner.is_about_project(action))
+    }
+
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         self.owner_of(action)?.access(action, input)
     }

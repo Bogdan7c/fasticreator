@@ -7,9 +7,7 @@ use crate::{
     black_box::BlackBox,
     session::{door::DoorDesk, project::Scribe},
     terminal::say,
-    workspace::{
-        BROUGHT_BACK, SettingsHome, WorkspaceSettings, complaint_line, usual_diagnostics_folder,
-    },
+    workspace::{SettingsHome, WorkspaceSettings, complaint_line, usual_diagnostics_folder},
 };
 use channel::LocalChannel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -52,9 +50,6 @@ impl Following {
             }
             if let Some(trouble) = settings.take_complaint() {
                 say(format_args!("{}", complaint_line(&trouble)));
-            }
-            if settings.take_return() {
-                say(format_args!("{BROUGHT_BACK}"));
             }
         };
         // Первый раз — самому: пока службу собирали, настройки могли смениться, а файл их — оказаться сломанным.

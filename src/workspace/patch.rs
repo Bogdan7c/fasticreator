@@ -4,13 +4,12 @@ use super::{
     registry::{Key, Setting},
     store::{FORMAT_VERSION, VERSION, WorkspaceError, leaves_of},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike};
 
 /// Что стало с одним ключом.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Change {
     /// `null` — значения нет: в файле его не записать, и ключ уходит.
     pub value: Value,
@@ -18,8 +17,7 @@ pub(super) struct Change {
 }
 
 /// Как перемену записать.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Way {
     /// Человек выбрал своё: ключ стоит в файле.
     Chosen,

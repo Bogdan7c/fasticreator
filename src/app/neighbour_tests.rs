@@ -91,7 +91,7 @@ impl Neighbour {
         let request = Request::Act(Action {
             operation: OperationId::new(format!("neighbour-{}", self.sent)).unwrap(),
             // Действие относится к проекту, который программа видит сейчас.
-            seen: self.situation().event,
+            seen: Some(self.situation().event),
             action: action.to_owned(),
             input,
         });

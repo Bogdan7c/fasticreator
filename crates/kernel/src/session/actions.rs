@@ -21,8 +21,8 @@ use crate::{
 };
 use operations::Access;
 use protocol::{
-    Action, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, HistoryEffect, JobId,
-    Lease, Place, Refusal, RefusalCode, ResourceId, Value,
+    Action, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, EventNumber,
+    HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
@@ -221,7 +221,13 @@ impl Inside {
 }
 
 impl Session {
-    pub(super) fn act(&self, case: &Case, action: &Action) -> Result<Arc<Value>, Halted> {
+    /// `seen` — что клиент видел последним. `None` — до проекта этому действию дела нет.
+    pub(super) fn act(
+        &self,
+        case: &Case,
+        action: &Action,
+        seen: Option<EventNumber>,
+    ) -> Result<Arc<Value>, Halted> {
         let id = action.action.as_str();
         let known = self.actions();
         let capability = known.iter().find(|own| own.id == id);
@@ -229,7 +235,8 @@ impl Session {
         self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             inside.look_first(case, &[], rights, now)?;
-            Ok::<_, Halted>(inside.check_event(action.seen)?)
+            let is_known = seen.map_or(Ok(()), |seen| inside.check_event(seen));
+            is_known.map_err(Halted::from)
         })?;
         if id == CANCEL_JOB {
             return self.cancel_by_action(case, action);

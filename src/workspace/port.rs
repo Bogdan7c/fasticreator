@@ -229,6 +229,10 @@ impl Actions for SettingsPort {
         ]
     }
 
+    fn is_about_project(&self, _: &str) -> bool {
+        false
+    }
+
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let mut needed = Vec::new();
         for (setting, value) in wish(action, input)?.values {
@@ -471,7 +475,7 @@ fn not_set(why: NotSet) -> Refusal {
             .in_field("expected")
             .with("version", version)
             .with("names", json!(names)),
-        NotSet::Ending => Refusal::new(RefusalCode::Unavailable).because(reasons::SETTINGS_CLOSING),
+        NotSet::Ending => Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING),
     }
 }
 
@@ -512,7 +516,7 @@ fn action(id: &str, summary: &str, properties: Value, required: &[&str]) -> Capa
         reasons::SETTING_OUT_OF_RANGE,
         reasons::SETTING_TOO_LARGE,
         reasons::SETTINGS_MOVED_ON,
-        reasons::SETTINGS_CLOSING,
+        reasons::SESSION_CLOSING,
         reasons::SETTING_FOLDER,
         reasons::OUTSIDE_FOLDERS,
     ];

@@ -78,8 +78,6 @@ pub struct Contents {
     pub memory: WindowMemory,
     /// Какие ключи пропустили.
     pub skipped: Option<WorkspaceError>,
-    /// Всё написанное как есть, вместе с незнакомым.
-    pub(super) written: Value,
 }
 
 impl Contents {
@@ -155,12 +153,6 @@ impl WorkspaceStore {
             place: Place::InMemory,
             legacy_path: None,
         }
-    }
-
-    /// Тот же путь, каким бы его ни назвали: `--workspace` принимает и короткий.
-    pub(super) fn absolute(&self) -> Option<PathBuf> {
-        let path = self.path()?;
-        Some(std::path::absolute(path).unwrap_or_else(|_| path.to_owned()))
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
@@ -280,8 +272,6 @@ impl WorkspaceStore {
                 Ok(_) => {
                     return Ok(Written {
                         found,
-                        // Собрали мы его из разобранного, и прочтётся он так же.
-                        now: read_text(&text)?.written,
                         stamp: self.stamp(),
                     });
                 }
@@ -298,8 +288,6 @@ impl WorkspaceStore {
 pub(super) struct Written {
     /// Что лежало в нём до этого: там могли быть чужие перемены. `None` — файла не было.
     pub found: Option<Contents>,
-    /// Что лежит теперь.
-    pub now: Value,
     pub stamp: Option<FileStamp>,
 }
 
@@ -423,7 +411,6 @@ impl Reading {
         Contents {
             settings,
             memory,
-            written: self.file,
             skipped: (!is_whole).then_some(WorkspaceError::Skipped {
                 unknown,
                 impossible,

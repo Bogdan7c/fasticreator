@@ -13,24 +13,22 @@ mod news;
 mod tests;
 
 pub use keeper::SettingsKeeper;
-pub use last_write::{LastWrite, LastWriting};
 
 use super::{
     WindowMemory, WorkspaceError, WorkspaceSettings, WorkspaceStore,
     patch::{Change, Changes, changes_between},
-    registry::{self, Key, Setting},
+    registry::{self, Setting},
     store::{Contents, Loaded},
 };
 use crate::{
     config::BackgroundProgressConfig,
     preferences::{
         described::Audience,
-        tree::{at, put, settings_of, tree_of},
+        tree::{put, settings_of, tree_of},
     },
 };
 use document::file_stamp::FileStamp;
 use kernel::{Cause, Host, WeakHost};
-use last_write::Aside;
 use news::News;
 use serde_json::Value;
 use std::{
@@ -108,20 +106,12 @@ struct Known {
     seen: Option<FileStamp>,
     /// Каким он был при прошлом взгляде, если с тех пор его ещё не читали.
     glimpsed: Option<FileStamp>,
-    /// Что в нём тогда стояло.
-    in_file: Value,
     news: News,
     /// Перемена или беда, о которой ещё не знает тот, кто по настройкам живёт.
     is_fresh: bool,
     complaint: Complaint,
     /// Программа заканчивает: перемен от чужих больше не принимают.
     is_ending: bool,
-    /// Записка о том, чего файл не принял.
-    aside: Option<Aside>,
-    /// Записки прошлых запусков, чьи перемены уже действуют, но в файл ещё не легли.
-    brought_back: Vec<PathBuf>,
-    is_return_told: bool,
-    said_last: Option<LastWrite>,
     is_over: bool,
 }
 
@@ -195,13 +185,9 @@ impl SettingsHome {
     /// Читает файл. Не вышло — работа идёт на исходных значениях, а причину скажет [`take_complaint`](Self::take_complaint).
     pub fn load(store: WorkspaceStore, pace: Pace) -> Self {
         let Loaded {
-            contents:
-                Contents {
-                    settings,
-                    memory,
-                    written,
-                    ..
-                },
+            contents: Contents {
+                settings, memory, ..
+            },
             trouble,
             stamp,
         } = store.load();
@@ -218,15 +204,10 @@ impl SettingsHome {
             look_at: Instant::now() + pace.looks_every,
             seen: stamp,
             glimpsed: None,
-            in_file: written,
             news: News::default(),
             is_fresh: false,
             complaint,
             is_ending: false,
-            aside: None,
-            brought_back: Vec::new(),
-            is_return_told: false,
-            said_last: None,
             is_over: false,
         };
         Self(Arc::new(Shared {
@@ -367,16 +348,11 @@ impl SettingsHome {
         let changed = self.settle(&mut known, tree, cause, Origin::Here);
         if wanted == Wanted::Reset {
             // Сброс — и о ключе, который держал в файле исходное значение: человек просит забыть сам выбор.
-            let keys = values.iter().map(|(setting, usual)| (&setting.key, usual));
-            let stands = |key: &Key| at(&known.in_file, &key.0).is_some();
-            let forgotten: Changes = keys
-                .filter(|(key, _)| stands(key) || known.unwritten.contains_key(key))
-                .map(|(key, usual)| (key.clone(), Change::forgotten(usual)))
-                .collect();
-            if !forgotten.is_empty() {
-                known.owe(forgotten, self.0.pace);
-                self.0.bell.notify_all();
-            }
+            let forgotten = values
+                .iter()
+                .map(|(setting, usual)| (setting.key.clone(), Change::forgotten(usual)));
+            known.owe(forgotten.collect(), self.0.pace);
+            self.0.bell.notify_all();
         }
         Ok(changed)
     }
@@ -494,14 +470,6 @@ impl SettingsHome {
                 if let Some(found) = &written.found {
                     self.accept(&mut known, found, &changes);
                 }
-                known.in_file = written.now;
-                let mut served = Vec::new();
-                if known.unwritten.is_empty() {
-                    served = std::mem::take(&mut known.brought_back);
-                    served.extend(known.aside.take().map(|aside| aside.path));
-                }
-                drop(known);
-                served.iter().for_each(|note| last_write::forget(note));
                 Ok(())
             }
             Err(error) => {
@@ -527,13 +495,7 @@ impl SettingsHome {
                 put(&mut tree, &key.0, change.value.clone());
             }
         }
-        known.in_file = found.written.clone();
-        self.accept_tree(known, &tree, Cause::kernel());
-    }
-
-    /// Ставит на место то, что в файле уже есть или о чём в него напишут отдельно.
-    fn accept_tree(&self, known: &mut Known, tree: &Value, cause: Cause) {
-        self.settle(known, held(tree), cause, Origin::File);
+        self.settle(known, held(&tree), Cause::kernel(), Origin::File);
     }
 
     /// Смотрит, не записал ли файл кто-то другой. Читают его, когда он перестал меняться: редакторы текста пишут не мигом, и

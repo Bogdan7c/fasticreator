@@ -224,35 +224,25 @@ fn a_damaged_file_survives_the_service() {
     assert!(output.status.success(), "{output:?}");
     let said = String::from_utf8(output.stderr).unwrap();
     assert!(
-        said.contains("settings file has a mistake on line 2"),
+        said.contains("settings file has a mistake on line 2")
+            && said.contains("the last changes are lost"),
         "{said}"
     );
     assert_eq!(text_of(&machine), text);
-
-    // Человек починил файл, и перемена, которой он тогда не принял, на месте.
-    machine.write_settings("[noise]\nframes = 2\n");
-    let service = machine.serve(None);
-    let client = service.connect(&helper).unwrap();
-    assert_eq!(value(&client, "noise.strength"), 5);
-    assert_eq!(value(&client, "noise.frames"), 2);
-    let output = service.stop();
-    let said = String::from_utf8(output.stderr).unwrap();
-    assert!(said.contains("They are back now"), "{said}");
-    assert!(text_of(&machine).contains("strength = 5"));
-    let service = machine.serve(None);
-    assert_eq!(String::from_utf8(service.stop().stderr).unwrap(), "");
 }
 
-/// Службе велели закончить посреди потока просьб. Ответила «готово» — значит, записала и всем об этом рассказала; остальным честно
-/// отказано.
+/// Службе велели закончить посреди потока просьб о проекте и о настройках. На что ответила «готово», то записала и об этом рассказала;
+/// остальным честно отказано. Последнего события настройкам не нужно: они не часть проекта.
 #[test]
 fn what_the_service_confirmed_at_its_end_is_in_the_file() {
     const ASKED: u64 = 4000;
     let machine = Machine::new("settings-last-words");
     let helper = machine.connector(CHANGES);
-    let service = machine.serve(None);
+    let film = machine.film();
+    let service = machine.serve(Some(&film));
     let listener = service.connect(&helper).unwrap();
     listener.subscribe(&[Topic::Settings]).unwrap();
+    let expected = listener.situation().unwrap().revision;
     let socket = UnixStream::connect(&service.address).unwrap();
     socket.set_read_timeout(Some(PATIENCE)).unwrap();
     let (connector, secret) = &helper;
@@ -261,14 +251,19 @@ fn what_the_service_confirmed_at_its_end_is_in_the_file() {
         json!({ "type": "hello", "version": { "major": 0, "minor": 4 }, "name": "In a hurry" }),
     ];
     // Просьбы идут, не дожидаясь ответов: конец застанет службу посреди них.
-    lines.extend((1..=ASKED).map(|number| {
-        json!({
-            "type": "request", "id": number, "do": "act", "operation": format!("hurry-{number}"), "seen": 1,
+    lines.extend((1..=ASKED).map(|number| match is_about_project(number) {
+        true => json!({
+            "type": "request", "id": number, "do": "edit", "operation": format!("hurry-{number}"),
+            "place": { "variant": 1 }, "expected": expected,
+            "commands": [{ "op": "marker.add", "input": { "at": format!("{number}s") } }],
+        }),
+        false => json!({
+            "type": "request", "id": number, "do": "act", "operation": format!("hurry-{number}"),
             "action": "settings.set", "input": { "values": { "noise.strength": strength_at(number) } },
-        })
+        }),
     }));
     let mut asks = socket.try_clone().unwrap();
-    let (confirmed, refused) = std::thread::scope(|scope| {
+    let (edits, confirmed, refused) = std::thread::scope(|scope| {
         scope.spawn(move || {
             for line in lines {
                 // Служба ушла раньше, чем её обо всём попросили.
@@ -277,7 +272,7 @@ fn what_the_service_confirmed_at_its_end_is_in_the_file() {
                 }
             }
         });
-        let (mut confirmed, mut refused) = ((0, 0), Vec::new());
+        let (mut edits, mut confirmed, mut refused) = (0, (0, 0), Vec::new());
         let mut service = Some(service);
         for line in BufReader::new(&socket).lines() {
             let Ok(line) = line else { break };
@@ -285,28 +280,39 @@ fn what_the_service_confirmed_at_its_end_is_in_the_file() {
             let Some(number) = answer["id"].as_u64() else {
                 continue;
             };
-            if answer["type"] == "done" {
-                assert!(refused.is_empty(), "после отказа ничего уже не принимают");
-                confirmed = (number, answer["output"]["version"].as_u64().unwrap());
-            } else {
-                refused.push(answer["refusal"]["reason"].clone());
+            let kind = is_about_project(number);
+            match answer["type"].as_str() {
+                Some("refused") => refused.push((kind, answer["refusal"]["reason"].clone())),
+                _ if refused.iter().any(|(former, _)| *former == kind) => {
+                    panic!("после отказа приняли: {answer}")
+                }
+                Some("receipt") => edits += 1,
+                _ => confirmed = (number, answer["output"]["version"].as_u64().unwrap()),
             }
             if number == 40 {
                 let service = service.take().unwrap();
                 scope.spawn(move || assert!(service.stop().status.success()));
             }
         }
-        (confirmed, refused)
+        (edits, confirmed, refused)
     });
     let (number, version) = confirmed;
+    // Сороковая просьба была о проекте.
     assert!(
-        (40..ASKED).contains(&number),
+        (39..ASKED).contains(&number),
         "служба ушла не посреди просьб"
     );
     assert!(
-        refused.iter().all(|why| *why == "settings.closing"),
+        [true, false]
+            .iter()
+            .all(|kind| refused.iter().any(|(own, _)| own == kind)),
+        "отказали и правкам, и настройкам"
+    );
+    assert!(
+        refused.iter().all(|(_, why)| *why == "session.closing"),
         "{refused:?}"
     );
+    assert_eq!(markers_in(&film), edits);
     let written = format!("strength = {}", strength_at(number));
     assert!(
         text_of(&machine).contains(&written),
@@ -320,6 +326,11 @@ fn what_the_service_confirmed_at_its_end_is_in_the_file() {
         }
     }
     assert_eq!(told, version, "о последней перемене рассказали");
+}
+
+/// Просьбы идут вперемешку: через одну правка проекта.
+fn is_about_project(number: u64) -> bool {
+    number.is_multiple_of(2)
 }
 
 /// Каждая просьба меняет значение, и ни одна не возвращает к исходному.
