@@ -12,7 +12,7 @@ use crate::{
     bell::Ear,
     events::{Cause, News},
     hub::Hub,
-    jobs::{JobOrder, JobRun, Outcome, Report, Settled},
+    jobs::{JobOrder, JobRun, Outcome, Report, ResultIs, Settled},
     limits::{HubLimits, SessionLimits},
     reasons, record,
     rights::Rights,
@@ -108,7 +108,8 @@ const PROJECT_INPUT: &str = "project";
 /// Работа, которая назвала свой документ или версии входов, считает для него. Проект — тоже её вход: результат для прежнего в
 /// новый не ложится. `project` — каким по счёту он открыт.
 pub(super) fn name_inputs(order: &mut JobOrder, project: u64) {
-    if order.input.is_some() || !order.versions.is_empty() {
+    let has_inputs = order.input.is_some() || !order.versions.is_empty();
+    if has_inputs && order.result == ResultIs::ForItsProject {
         order.versions.insert(PROJECT_INPUT.to_owned(), project);
     }
 }

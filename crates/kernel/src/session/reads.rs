@@ -74,6 +74,7 @@ impl View {
 pub struct Frozen {
     pub document: Project,
     pub knowledge: Knowledge,
+    pub variant: VariantId,
     pub revision: Revision,
     pub project: ProjectTurn,
 }
@@ -180,6 +181,7 @@ impl Inside {
         Frozen {
             document: self.editor.confirmed_document().clone(),
             knowledge: self.editor.knowledge().clone(),
+            variant: super::MAIN,
             revision: self.revision(),
             project: ProjectTurn(self.world.number),
         }

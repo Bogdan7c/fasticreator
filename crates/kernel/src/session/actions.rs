@@ -141,6 +141,8 @@ impl Inside {
                 order.operation = Some(case.operation.clone());
                 // Заказывали для того проекта, при котором действие начали, а сейчас мог открыться другой.
                 name_inputs(&mut order, world);
+                // Отказали — поручение освобождают уже вне замка: внутри бывает целый проект.
+                self.spent.leave(order.errand.clone());
                 match self.hub.order_permitted_job(link, permits, *order, now) {
                     Ok(job) => {
                         let output = Arc::new(json!({ "job": job.0 }));
