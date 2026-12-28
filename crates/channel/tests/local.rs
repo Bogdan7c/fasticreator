@@ -135,6 +135,35 @@ fn a_script_that_sends_everything_and_hangs_up_gets_every_answer() {
     assert_eq!(bench.markers(), before + 20);
 }
 
+/// Строка длиннее предела: ответ приходит раньше, чем она кончилась, и разговор на этом закончен. У чужака предел меньше.
+#[test]
+fn an_endless_line_is_cut_before_it_ends() {
+    let mut bench = Bench::new();
+    let secret = bench.connector("script", allow(&TO_EDIT));
+    let local = bench.open_local();
+    let knock = json!({ "type": "knock", "connector": "script", "secret": secret.reveal() });
+    let hello = json!({ "type": "hello", "version": VERSION, "name": "Shell" });
+    let most = door_limits().largest_message_bytes;
+    for (greeting, sent) in [
+        (String::new(), 100_000),
+        (format!("{knock}\n{hello}\n"), most + 1),
+    ] {
+        let mut socket = UnixStream::connect(local.path()).unwrap();
+        socket.set_read_timeout(Some(PATIENCE)).unwrap();
+        socket.write_all(greeting.as_bytes()).unwrap();
+        // Перевода строки не будет никогда.
+        let _ = socket.write_all("x".repeat(sent).as_bytes());
+        let mut answers = BufReader::new(socket).lines();
+        if !greeting.is_empty() {
+            assert!(answers.next().unwrap().unwrap().contains("welcome"));
+        }
+        let last: Value = serde_json::from_str(&answers.next().unwrap().unwrap()).unwrap();
+        assert_eq!(last["refusal"]["reason"], "message.too_large");
+        // Дальше только конец: недочитанное чужое может вернуться и обрывом.
+        assert!(!matches!(answers.next(), Some(Ok(_))));
+    }
+}
+
 /// Локальный канал закрыли — его гости отключены, а соседний канал цел.
 #[test]
 fn closing_one_door_leaves_the_other_open() {

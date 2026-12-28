@@ -4,12 +4,13 @@ use crate::{
     model::{project::Project, settings::ProjectSettings},
     personal_home::Home,
     project_file::FILE_EXTENSION,
+    refusal_words::{load_error_text, write_error_text},
     saving::AUTOSAVE_INTERVAL,
     session::{
         ClientSettings, Keeper,
         door::{Access, DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
-            ProjectActions, ProjectFile, ProjectHome, ReplacesItself, autosave,
+            NotWritten, ProjectActions, ProjectFile, ProjectHome, ReplacesItself, autosave,
             has_nothing_to_lose, write,
         },
     },
@@ -53,7 +54,7 @@ impl Service {
         let opened = match project {
             Some(path) => {
                 let file = ProjectFile::read(path.clone());
-                let file = file.map_err(|error| anyhow::anyhow!("{error:?}"));
+                let file = file.map_err(|error| anyhow::anyhow!(load_error_text(&error)));
                 let file = file.with_context(|| format!("{} cannot be opened", path.display()))?;
                 let (opened, place) = file.split();
                 home.settle(Some(place));
@@ -111,7 +112,7 @@ impl Service {
             .spawn(move || {
                 let end = door.converse(std::io::stdin(), std::io::stdout(), connector);
                 if let Err(error) = end {
-                    eprintln!("Разговор через stdin не начался: {error}");
+                    eprintln!("The talk through stdin did not start: {error}");
                 }
                 // Некому просить — служба уже заканчивает.
                 let _ = asks.send(());
@@ -123,7 +124,7 @@ impl Service {
     pub fn serve_until(mut self, stop: &Stop, saves_itself: bool) -> anyhow::Result<()> {
         while !stop.is_asked_within(AUTOSAVE_INTERVAL) {
             if saves_itself && let Err(why) = autosave(&self.host, &self.home) {
-                eprintln!("Проект не сохранён сам: {why}");
+                eprintln!("The project was not saved: {}", words(&why));
             }
         }
         // Сначала уходят гости: после последнего сохранения править уже некому.
@@ -140,7 +141,7 @@ impl Service {
             return self.save_aside();
         };
         if let Err(why) = write(&self.host, &self.home, &path, Cause::kernel()) {
-            eprintln!("{} is not saved: {why}", path.display());
+            eprintln!("{} was not saved: {}", path.display(), words(&why));
             return self.save_aside();
         }
         Ok(())
@@ -166,5 +167,13 @@ impl Service {
         while self.host.file_state() == FileState::Saving && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+/// Почему проект не лёг в файл — словами для того, кто читает терминал.
+fn words(why: &NotWritten) -> String {
+    match why {
+        NotWritten::File(error) => write_error_text(error),
+        other => other.to_string(),
     }
 }

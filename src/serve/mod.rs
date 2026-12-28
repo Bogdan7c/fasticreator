@@ -102,7 +102,7 @@ fn settings(file: Option<PathBuf>) -> (WorkspaceSettings, Option<PathBuf>) {
     let store = file.map_or_else(WorkspaceStore::from_system, WorkspaceStore::at);
     let loaded = store.load(&AppConfig::default().layout);
     if let LoadOutcome::Rejected { error, .. } = &loaded {
-        eprintln!("Настройки не прочитались, работаю с обычными: {error:?}");
+        eprintln!("The settings were not read, the usual ones are in use: {error:?}");
     }
     (loaded.into_settings(), store.folder())
 }

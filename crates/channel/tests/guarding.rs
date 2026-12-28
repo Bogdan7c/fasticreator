@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use channel::{DoorLimits, Way, Why};
+use channel::{DoorLimits, Pass, SecretPrint, Way, Why};
 use common::*;
 use protocol::*;
 use serde_json::json;
@@ -126,6 +126,7 @@ fn a_wrong_secret_and_an_unknown_connector_look_the_same() {
     let guess = "guessed-secret-guessed-secret-guessed";
     let right = secret_of("helper");
     let mut answers = Vec::new();
+    let mut printed = String::new();
     for (name, secret) in [
         ("helper", guess),
         ("nobody", right.reveal()),
@@ -135,13 +136,15 @@ fn a_wrong_secret_and_an_unknown_connector_look_the_same() {
         let mut socket = shake(web.address(), "/", &[]).unwrap();
         say(&mut socket, knock(name, secret));
         answers.push(hear(&mut socket).unwrap());
+        // Отказанный ещё не ушёл, и владелец видит его в списке — без имени, которым тот назвался.
+        printed += &format!("{:?}", bench.door.connections());
         assert_eq!(hear(&mut socket), None, "связь закончена");
     }
     assert_eq!(reason(&answers[0]), "connection.not_admitted");
     assert!(answers.iter().all(|answer| *answer == answers[0]));
 
     let turned = bench.door.turned_away();
-    let printed = format!("{turned:?} {:?}", bench.door.connections());
+    printed += &format!("{turned:?}");
     for hidden in [guess, right.reveal(), "nobody"] {
         assert!(!printed.contains(hidden), "{printed}");
     }
@@ -225,6 +228,23 @@ fn the_address_takes_no_words() {
     let length = format!("Content-Length: {}", body.len());
     assert!(head.contains(&length), "{answer}");
     assert!(!answer.contains("Access-Control"), "{answer}");
+}
+
+/// Пропуск отобрали — связь рвётся здесь же, даже если права в ядре остались прежними. Остальных это не касается.
+#[test]
+fn a_connection_without_its_pass_is_cut_at_once() {
+    let bench = at_the_table(door_limits());
+    let web = bench.open_web();
+    let mut helper = come_in(web.address(), "helper", &[]);
+    let mut other = come_in(web.address(), "other", &[]);
+    bench.door.set_passes(vec![Pass {
+        connector: ConnectorId::new("other").unwrap(),
+        secret: SecretPrint::of(&secret_of("other")),
+        pages: Vec::new(),
+    }]);
+    assert_eq!(hear(&mut helper), None);
+    say(&mut other, situation(1));
+    assert_eq!(hear(&mut other).unwrap()["type"], "situation");
 }
 
 /// Предел стоит раньше разбора и раньше памяти: у чужака он свой, маленький.

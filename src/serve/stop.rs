@@ -32,7 +32,7 @@ impl Stop {
                     Ok(_) if asks_by_signal.send(()).is_err() => return,
                     Ok(_) => {}
                     Err(error) => {
-                        eprintln!("Сигналы системы больше не слышны: {error}");
+                        eprintln!("The signals of the system are not heard any more: {error}");
                         return;
                     }
                 }

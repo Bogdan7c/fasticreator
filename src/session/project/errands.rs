@@ -4,7 +4,7 @@ use kernel::reasons;
 use protocol::{Refusal, RefusalCode};
 use std::{
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     time::Duration,
@@ -32,7 +32,7 @@ impl Reply {
 }
 
 /// Кем просьбу будит окно.
-type Wake = Box<dyn Fn() + Send + Sync>;
+type Wake = Arc<dyn Fn() + Send + Sync>;
 
 struct Waiting {
     number: u64,
@@ -71,7 +71,7 @@ impl Errands {
 
     /// Как разбудить окно, когда просьба появится.
     pub fn wake_by(&self, wake: impl Fn() + Send + Sync + 'static) {
-        self.desk().wake = Some(Box::new(wake));
+        self.desk().wake = Some(Arc::new(wake));
     }
 
     /// Окно берётся за самую давнюю. Ждать оно никого не будет: просьб обычно нет.
@@ -99,7 +99,10 @@ impl Errands {
                 answer: Reply(answer),
             },
         });
-        if let Some(wake) = &desk.wake {
+        let wake = desk.wake.clone();
+        // Чужой код зовут без замка.
+        drop(desk);
+        if let Some(wake) = wake {
             wake();
         }
         (number, answered)

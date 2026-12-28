@@ -293,6 +293,19 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
     assert_eq!(ProjectFile::read(film).unwrap().view, view);
 }
 
+/// Пока писали прежний проект, открыли другой: файл прежнего ему не достаётся, иначе следующее сохранение затёрло бы его.
+#[test]
+fn a_late_write_does_not_give_its_file_to_the_next_project() {
+    let home = ProjectHome::default();
+    let late = home.starts_moving(Path::new("/films/former.fcreator"));
+    let next = PathBuf::from("/films/next.fcreator");
+    home.settle(Some((next.clone(), WindowView::USUAL)));
+    home.moved(late);
+    assert_eq!(home.path(), Some(next));
+    home.moved(home.starts_moving(Path::new("/films/moved.fcreator")));
+    assert_eq!(home.path().unwrap(), Path::new("/films/moved.fcreator"));
+}
+
 /// Окно взялось за просьбу, спросило человека и отказало: отказ доходит до того, кто просил.
 #[test]
 fn the_window_answers_the_one_who_asked() {

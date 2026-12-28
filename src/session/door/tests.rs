@@ -12,8 +12,11 @@ use crate::{
     test_support::TempDir,
 };
 use client::{Client, Entrance, Error, Local, Settings, Web};
-use kernel::{Link, reasons};
-use protocol::{Decision, EventBody, Place, Receipt, RefusalCode, Right, VariantId};
+use kernel::{Arrival, Link, Standing, reasons};
+use protocol::{
+    ClientKind, ClientName, Decision, EventBody, Greeting, Place, Receipt, RefusalCode, Right,
+    VariantId,
+};
 use serde_json::json;
 use std::{path::PathBuf, sync::mpsc, time::Instant};
 
@@ -97,6 +100,25 @@ impl Program {
         let connectors = self.desk.view().connectors;
         let mut known = connectors.into_iter();
         known.find(|one| one.connector.id == *id).unwrap()
+    }
+
+    /// Что ядро разрешило бы тому, кто придёт от этого коннектора.
+    fn rights_in_the_core(&self, id: &ConnectorId) -> Vec<Grant> {
+        let session = self.host.session();
+        let joined = session.connect(Arrival {
+            greeting: Greeting {
+                version: protocol::VERSION,
+                name: ClientName::new("Probe").unwrap(),
+                resume: None,
+                deliveries: Vec::new(),
+            },
+            standing: Standing::Guest(id.clone()),
+            kind: ClientKind::Program,
+            deliveries: Vec::new(),
+        });
+        let joined = joined.unwrap();
+        session.disconnect(joined.link);
+        joined.welcome.grants
     }
 
     fn owner_marks(&self) {
@@ -270,6 +292,8 @@ fn a_disconnected_program_is_cut_off_at_once_and_can_be_let_in_again() {
         .unwrap();
     assert!(mark(&client, "2s").is_err());
     assert!(matches!(program.connect(&helper), Err(Error::Refused(_))));
+    // Прав нет и в самом ядре: на прежние не опереться и тому, кто уже внутри.
+    assert_eq!(program.rights_in_the_core(&id), []);
     let turned_away = program.desk.view().turned_away;
     assert!(!turned_away.is_empty());
     program

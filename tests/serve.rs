@@ -104,6 +104,7 @@ fn a_program_that_started_the_service_talks_through_its_streams() {
             let mut command = command_at(&home);
             command.arg("--serve").arg(&film);
             command.args(["--stdin", "--level", level]);
+            command.stderr(Stdio::null());
             command
         });
         Client::connect(launch, Entrance::Vouched, settings()).unwrap()
