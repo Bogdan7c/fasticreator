@@ -21,6 +21,8 @@ pub enum Topic {
     Frames,
     Clients,
     Diagnostics,
+    /// Настройки программы.
+    Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -149,6 +151,14 @@ pub enum EventBody {
     Diagnostic {
         reading: Value,
     },
+    /// Настройки программы стали другими, кто бы их ни сменил: владелец, чужая программа или файл. Здесь только имена, каждое
+    /// из чтения `settings.list`: сами значения читают через `settings.get`, и права сверят там. О закрытых настройках событие
+    /// молчит.
+    SettingsChanged {
+        /// Растёт с каждой переменой и считается с запуска программы.
+        version: u64,
+        names: Vec<String>,
+    },
 }
 
 impl EventBody {
@@ -174,6 +184,7 @@ impl EventBody {
             | Self::Refused { .. }
             | Self::Acted { .. } => Topic::Clients,
             Self::Diagnostic { .. } => Topic::Diagnostics,
+            Self::SettingsChanged { .. } => Topic::Settings,
         }
     }
 

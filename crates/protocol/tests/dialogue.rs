@@ -321,6 +321,10 @@ fn every_answer_survives_the_wire() {
             variant: VariantId(1),
             reason: Some("file.changed_outside".to_owned()),
         }),
+        event(EventBody::SettingsChanged {
+            version: 7,
+            names: vec!["noise.strength".to_owned()],
+        }),
         event(EventBody::AnswersReady {
             to: ClientId(2),
             waited: operation.clone(),

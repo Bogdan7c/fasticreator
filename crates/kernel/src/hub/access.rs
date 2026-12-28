@@ -1,7 +1,7 @@
 //! Права: проверка, вопрос владельцу, отзыв.
 use super::Hub;
 use crate::{
-    clients::{Link, Standing},
+    clients::{Client, Link, Standing},
     events::{Cause, News},
     owner::Answer,
     reasons, record,
@@ -82,6 +82,14 @@ impl Hub {
             because,
             ..verdict
         })
+    }
+
+    /// Можно ли это клиенту прямо сейчас. Как и [`explain`](Self::explain), прав не тратит и владельца не спрашивает; ушедшему
+    /// нельзя ничего.
+    pub fn lets(&mut self, client: ClientId, need: &Need, now: Now) -> bool {
+        let link = self.clients.get(client).map(Client::link);
+        let verdict = link.map(|link| self.explain(link, need, now));
+        verdict.is_some_and(|told| told.is_ok_and(|told| told.decision == Decision::Allow))
     }
 
     /// Владелец меняет права коннектора: всех, кто через него подключён, и тех, кто ещё придёт. Отдельного

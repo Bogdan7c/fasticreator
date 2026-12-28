@@ -116,6 +116,17 @@ operations::reasons! {
     INCIDENT_STILL_RECORDING = "incident.still_recording", "Время после беды ещё идёт: рассказ будет через несколько секунд.";
     INCIDENT_ON_DISK = "incident.on_disk_only", "Память выключена, и записи о том времени лежат только в файлах.";
 
+    // Настройки программы.
+    SETTING_UNKNOWN = "settings.unknown", "Настройки с таким именем нет. Имена перечисляет settings.list.";
+    SETTING_CLOSED = "settings.owner_only", "Эту настройку видит и меняет только владелец в своём окне: она открывает доступ, решает, что запишется на диск, следит за работой или требует прочитать предупреждение.";
+    SETTING_WRONG_VALUE = "settings.wrong_value", "У этой настройки таких значений не бывает. Каким бывает значение, говорит schema в settings.list.";
+    SETTING_OUT_OF_RANGE = "settings.out_of_range", "Число за пределами настройки. Пределы рядом, в least и most.";
+    SETTINGS_MOVED_ON = "settings.moved_on", "После версии, которую назвал клиент, кто-то уже менял эти же настройки. Их надо перечитать.";
+    SETTING_FOLDER = "settings.folder_not_usable", "Такой папки нет, или писать в неё нельзя.";
+    SETTINGS_FILE_DAMAGED = "settings.file_damaged", "Файл настроек не разобрать, и трогать его программа не стала. Перемена действует, но в файл попадёт, только когда его починят.";
+    SETTINGS_FILE_NEWER = "settings.file_newer", "Файл настроек записала более новая программа, и трогать его эта не стала. Перемена действует до закрытия.";
+    SETTINGS_NOT_WRITTEN = "settings.not_written", "Файл настроек пока не записался. Перемена действует, запись повторят.";
+
     // Файл проекта.
     PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.";
     PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";

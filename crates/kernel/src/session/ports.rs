@@ -150,6 +150,8 @@ pub trait Resources: Send + Sync {
 
 /// Чтение, на которое отвечает программа.
 pub struct ReadingAsked<'a> {
+    /// Кто просит. Часть ответа бывает закрыта от одних и открыта другим: о ней спрашивают у [`Host::lets`](super::Host::lets).
+    pub client: ClientId,
     pub query: &'a str,
     pub input: &'a Value,
     pub page: Option<&'a Page>,

@@ -386,3 +386,43 @@ fn a_refusal_does_not_tell_what_is_behind_the_wall() {
     );
     ask(&own.path("film.mp4")).unwrap();
 }
+
+/// Программа узнаёт, показать ли клиенту путь. Прав это не тратит, владельца не спрашивает и до следующей перемены прав ничего
+/// не обещает.
+#[test]
+fn the_program_learns_whether_a_path_may_be_shown() {
+    let folder = Folder::new("lets");
+    let own = folder.file("own.mp4", "own");
+    // Ссылка внутри своей папки, ведущая наружу, наружу и ведёт.
+    let outside = folder.file("outside.mp4", "outside");
+    std::fs::create_dir_all(folder.place().join("allowed")).unwrap();
+    let link = folder.link("allowed/link.mp4", "outside.mp4");
+    std::fs::rename(&own, folder.place().join("allowed/own.mp4")).unwrap();
+    let mut inside = common::allow(Right::ReadFiles);
+    inside.scope.folders = vec![folder.path("allowed")];
+    let desk = Desk::new();
+    let ann = desk.join("ann", vec![inside]);
+    let asks = common::grant(Right::ReadFiles, Decision::Ask);
+    let bob = desk.join("bob", vec![asks]);
+    let lets = |client: &Client, path: Option<&str>| {
+        let access = Access {
+            right: Right::ReadFiles,
+            path: path.map(str::to_owned),
+        };
+        desk.host.lets(client.id(), access)
+    };
+    let own = folder.path("allowed/own.mp4");
+    assert!(lets(&ann, Some(&own)));
+    for closed in [&outside, &link, "own.mp4"] {
+        assert!(!lets(&ann, Some(closed)), "{closed}");
+    }
+    assert!(!lets(&ann, None), "право ограничено папкой, а место не названо");
+    assert!(!lets(&bob, Some(&own)));
+    assert_eq!(bob.situation().questions, [], "владельца не беспокоят");
+    desk.host
+        .set_rights(&common::connector("ann"), Rights::default());
+    assert!(!lets(&ann, Some(&own)));
+    let gone = ClientId(9_999);
+    let access = Access::from(Right::ReadFiles);
+    assert!(!desk.host.lets(gone, access));
+}

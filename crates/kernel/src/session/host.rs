@@ -29,9 +29,10 @@ use document::{
         project::Project,
     },
 };
+use operations::Access;
 use protocol::{
-    ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
-    Revision, SessionId, VariantId,
+    ClientId, ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal,
+    RefusalCode, Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -365,6 +366,12 @@ impl Host {
             inside.hub.set_limits(hub);
             inside.limits = session;
         });
+    }
+
+    /// Открыто ли клиенту это право в этом месте прямо сейчас. Порт программы спрашивает так о той части ответа, без которой
+    /// остальное всё равно отдаст: путь в настройке без права на него просто не показывают.
+    pub fn lets(&self, client: ClientId, access: Access) -> bool {
+        self.0.lets(client, access)
     }
 
     /// Новость, о которой знает только программа: показ, судьба кадра, замер.

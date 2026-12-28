@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use kernel::*;
 use protocol::*;
-use std::{num::NonZeroUsize, time::Duration};
+use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
 fn few_events(waiting: usize, kept: usize) -> Hub {
     let mut few = limits();
@@ -319,6 +319,34 @@ fn rights_are_checked_again_when_events_are_shown() {
     assert_eq!(hear(&mut hub, deep, at(5)).events.len(), 1);
 }
 
+/// О настройках узнаёт тот, кому их открыли, и ровно до тех пор, пока право не отобрали.
+#[test]
+fn news_of_the_settings_needs_its_own_right() {
+    let mut hub = hub();
+    let changed = || {
+        from_kernel(EventBody::SettingsChanged {
+            version: 2,
+            names: vec!["noise.strength".to_owned()],
+        })
+    };
+    let topics = [Topic::Settings];
+    let curious = join_guest(&mut hub, "curious", vec![allow(Right::ReadProject)], at(0));
+    let own = vec![allow(Right::ReadSettings)];
+    let panel = join_guest(&mut hub, "panel", own, at(0));
+    listen(&mut hub, curious, &topics, at(0));
+    listen(&mut hub, panel, &topics, at(0));
+    hub.publish(changed(), at(1));
+    assert_eq!(hear(&mut hub, curious, at(1)).events, []);
+    assert_eq!(hear(&mut hub, panel, at(1)).events.len(), 1);
+
+    let panel_name = ConnectorId::new("panel").unwrap();
+    hub.publish(changed(), at(2));
+    hub.set_rights_by_program(&panel_name, Rights::default(), at(2));
+    let heard = hear(&mut hub, panel, at(2)).events;
+    let is_about_settings = |event: &Arc<Event>| event.body.topic() == Topic::Settings;
+    assert!(!heard.iter().any(is_about_settings), "{heard:?}");
+}
+
 #[test]
 fn a_subscription_names_the_topics_it_cannot_open() {
     let mut hub = hub();
@@ -329,7 +357,12 @@ fn a_subscription_names_the_topics_it_cannot_open() {
         after: None,
     };
     let answer = hub.subscribe(link, &wanted, at(0)).unwrap();
-    let closed = [Topic::Frames, Topic::Clients, Topic::Diagnostics];
+    let closed = [
+        Topic::Frames,
+        Topic::Clients,
+        Topic::Diagnostics,
+        Topic::Settings,
+    ];
     assert_eq!(answer.closed, closed);
     let owner = join_owner(&mut hub, at(0));
     let answer = hub.subscribe(owner, &wanted, at(0)).unwrap();

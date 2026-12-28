@@ -413,6 +413,21 @@
               "properties": {"event":{"const":"diagnostic","type":"string"},"reading":true},
               "required": ["event","reading"],
               "type": "object"
+            },
+            {
+              "description": "Настройки программы стали другими, кто бы их ни сменил: владелец, чужая программа или файл. Здесь только имена, каждое\nиз чтения `settings.list`: сами значения читают через `settings.get`, и права сверят там. О закрытых настройках событие\nмолчит.",
+              "properties": {
+                "event": {"const":"settings_changed","type":"string"},
+                "names": {"items":{"type":"string"},"type":"array"},
+                "version": {
+                  "description": "Растёт с каждой переменой и считается с запуска программы.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": ["event","version","names"],
+              "type": "object"
             }
           ],
           "properties": {
@@ -1134,7 +1149,8 @@
         "Topic": {
           "oneOf": [
             {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
-            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"}
+            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"},
+            {"const":"settings","description":"Настройки программы.","type":"string"}
           ]
         },
         "Touched": {
@@ -1581,7 +1597,8 @@
         "Topic": {
           "oneOf": [
             {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
-            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"}
+            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"},
+            {"const":"settings","description":"Настройки программы.","type":"string"}
           ]
         },
         "Unit": {
@@ -1808,7 +1825,7 @@
       ],
       "title": "ClientMessage"
     },
-    "version": {"major":0,"minor":3}
+    "version": {"major":0,"minor":4}
   },
   "reasons": {
     "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",
@@ -2054,8 +2071,17 @@
     "right.too_many_questions": "Вопросов владельцу без ответа уже слишком много.",
     "session.damaged": "Само ядро упало. Править нельзя, пока проект не откроют заново.",
     "settings.audio_format_zero": "Частота звука или число каналов нулевые.",
+    "settings.file_damaged": "Файл настроек не разобрать, и трогать его программа не стала. Перемена действует, но в файл попадёт, только когда его починят.",
+    "settings.file_newer": "Файл настроек записала более новая программа, и трогать его эта не стала. Перемена действует до закрытия.",
+    "settings.folder_not_usable": "Такой папки нет, или писать в неё нельзя.",
     "settings.frame_rate_zero": "Частота кадров нулевая.",
     "settings.frame_size_zero": "Сторона кадра нулевая.",
+    "settings.moved_on": "После версии, которую назвал клиент, кто-то уже менял эти же настройки. Их надо перечитать.",
+    "settings.not_written": "Файл настроек пока не записался. Перемена действует, запись повторят.",
+    "settings.out_of_range": "Число за пределами настройки. Пределы рядом, в least и most.",
+    "settings.owner_only": "Эту настройку видит и меняет только владелец в своём окне: она открывает доступ, решает, что запишется на диск, следит за работой или требует прочитать предупреждение.",
+    "settings.unknown": "Настройки с таким именем нет. Имена перечисляет settings.list.",
+    "settings.wrong_value": "У этой настройки таких значений не бывает. Каким бывает значение, говорит schema в settings.list.",
     "shape.unrelated": "У фигур этих видов нет общих ручек.",
     "sound.too_long": "Столько звука за раз не отдают. Предел в отсчётах — в most.",
     "speech.fix_empty": "Исправление без текста или с пустым отрезком.",
