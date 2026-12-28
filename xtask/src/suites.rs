@@ -3,7 +3,7 @@
 
 use crate::{
     architecture::{Lockfile, crates::Workspace},
-    check::cargo_program,
+    check::{cargo, cargo_program},
     unverified::{Kind, LIST, Unverified},
 };
 use anyhow::{Context, Result, bail};
@@ -156,6 +156,12 @@ fn execute_all(programs: &[Program], parallel: &Parallel, unverified: &Unverifie
 
 /// Собирает все тестовые программы и читает из сообщений cargo, где они лежат.
 fn build(root: &Path) -> Result<Vec<Program>> {
+    // Проверки запускают примеры как чужие программы, а `test --all-targets` собирает их только в тестовом виде.
+    cargo(
+        root,
+        ["build", "--workspace", "--examples", "--locked"],
+        &[],
+    )?;
     println!("\n==> сборка тестов");
     let output = Command::new(cargo_program())
         .current_dir(root)
