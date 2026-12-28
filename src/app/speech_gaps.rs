@@ -129,7 +129,7 @@ impl EditorApp {
                 self.stop_trial();
             }
             GapsAction::SetRules(rules) => {
-                self.change_settings(|own| own.gaps = rules.into());
+                self.change_section(rules.map(Into::into), |own| &mut own.gaps);
             }
             GapsAction::Toggle(gap) => self.toggle_gap(gap),
             GapsAction::Return(gap) => self.return_gap(gap),

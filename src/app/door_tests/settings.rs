@@ -1,4 +1,6 @@
 //! Настройки живого окна по просьбе чужой программы: через настоящий сокет, со своими правами и той же дорогой, что у человека.
+mod at_the_window;
+
 use super::*;
 use crate::{
     engine::ports::exports::Finished,
@@ -6,6 +8,7 @@ use crate::{
     theme::{ThemeChoice, ThemeMode},
     workspace::{SettingsHome, UiScale, Workspace, WorkspaceSettings, WorkspaceStore},
 };
+use media_engine::films::FilmQuality;
 use protocol::{Page, Read, Refusal};
 
 const READS: [Right; 1] = [Right::ReadSettings];
@@ -486,9 +489,13 @@ fn an_export_keeps_the_settings_it_was_ordered_with() {
         helper.act("export.video", json!({ "path": path })).unwrap();
     };
     let usual = WorkspaceSettings::default().noise.look().neighbours;
+    let known = WorkspaceSettings::default().render_cache.quality;
+    let better = FilmQuality::High;
+    assert_ne!(known, better);
     export("first.mp4");
     // Окно за всё это время не нарисовало ни кадра.
-    set(&helper, json!({ "noise.frames": usual - 1 })).unwrap();
+    let asked = json!({ "noise.frames": usual - 1, "render_cache.quality": better });
+    set(&helper, asked).unwrap();
     export("second.mp4");
     let runner = bench.window.app().fake_exports.clone();
     let started = |count: usize, window: &mut Window| {
@@ -508,9 +515,10 @@ fn an_export_keeps_the_settings_it_was_ordered_with() {
         .script()
         .started
         .iter()
-        .map(|snapshot| snapshot.noise().neighbours)
+        .map(|snapshot| (snapshot.noise().neighbours, snapshot.prepared().quality))
         .collect();
-    assert_eq!(looks, [usual, usual - 1]);
+    // Чем писать недостающие кадры, решают в тот же миг.
+    assert_eq!(looks, [(usual, known), (usual - 1, better)]);
 }
 
 /// Надпись, а не файл: потерянный файл остановил бы экспорт раньше помощника.
@@ -583,7 +591,7 @@ fn a_damaged_file_is_named_and_left_alone() {
     // Человек видит то же самое словами.
     bench.window.settle();
     let notice = bench.window.app().state.last_notice.clone();
-    assert!(notice.unwrap_or_default().contains("damaged at 2:"));
+    assert!(notice.unwrap_or_default().contains("mistake on line 2"));
 }
 
 /// Список читают страницами, как и всё длинное.

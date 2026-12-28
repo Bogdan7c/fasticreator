@@ -8,12 +8,14 @@
 //! | `registry` | Имена, места в файле, пределы и исходные значения, взятые у полей |
 //! | `store`, `patch` | Файл `workspace.toml`: разбор по ключам и правка поверх того, что в нём лежит |
 //! | `port` | Настройки для чужих программ: `settings.list`, `settings.get`, `settings.set`, `settings.reset` |
+//! | `asked` | Как считать для чужих программ: спрашивают в миг просьбы |
 //! | `window` | Рабочее место окна: панели, масштаб и его память |
 //! | `words` | Беда с файлом словами: одна на окно и службу |
 //! | `limits`, `auto_layout` | Геометрия компоновки: числа без egui |
 //! | остальные | Разделы настроек |
 //!
 //! Новая настройка — это поле с описанием внутри `described!`. Реестр, файл, пределы и чужие программы узнают о ней сами.
+mod asked;
 pub mod auto_layout;
 /// Что редактор помнит о себе.
 pub mod black_box;
@@ -55,8 +57,9 @@ pub use crate::preferences::{
     DetailSettings, FrameFormatSettings, FrameSnapSettings, KeepCare, ProxyWish, RecordingSettings,
     scopes,
 };
+pub use asked::as_asked;
 pub use black_box::{BlackBoxSettings, Detail, usual_folder as usual_diagnostics_folder};
-pub use home::{SettingsHome, SettingsKeeper};
+pub use home::{LastWriting, SettingsHome, SettingsKeeper};
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 pub use memory::{KeyPanelView, PanelId, WindowMemory};
 pub use noise::NoiseSettings;
@@ -75,4 +78,4 @@ pub use storage::{KeepFor, StorageSettings};
 pub use store::{WorkspaceError, WorkspaceStore};
 pub use tracking::{DropPlace, HiddenFace, NetworkUse, TrackingSettings};
 pub use window::{PanelSlot, Workspace, WorkspaceAction, panel_axis_size};
-pub use words::complaint_text;
+pub use words::{BROUGHT_BACK, complaint_detail, complaint_line, complaint_text};

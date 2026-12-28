@@ -580,11 +580,15 @@ fn the_last_visit_survives_a_restart() {
 
 #[test]
 fn a_level_is_recognized_by_its_grants() {
-    for level in Level::ALL {
+    use SettingsAccess::{Change, Closed, See};
+    let settings = [Closed, See, Change].into_iter().cycle();
+    let every = Level::ALL.into_iter().flat_map(|level| [level; 3]);
+    for (level, settings) in every.zip(settings) {
         let access = Access {
             until: Some(2_000_000_000),
             folders: vec!["/tmp/films".to_owned()],
             export: Decision::Ask,
+            settings,
             ..Access::usual(level)
         };
         let expected = if level == Level::NoAccess {

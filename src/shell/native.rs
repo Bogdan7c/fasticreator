@@ -12,6 +12,7 @@ use crate::{
     app::{EditorApp, Farewell},
     ending::Stop,
     gpu_textures::GpuSession,
+    workspace::LastWriting,
 };
 
 /// Дошёл ли кадр до видеокарты.
@@ -57,6 +58,8 @@ struct NativeHost {
     settings: WindowSettings,
     runtime: Option<WindowRuntime>,
     failure: Option<anyhow::Error>,
+    /// Последняя запись настроек: её ждут, когда окна уже нет.
+    last_settings: Option<LastWriting>,
 }
 
 /// Все объекты одной GPU-сессии живут вместе; повторный resumed их не создаёт.
@@ -90,6 +93,7 @@ pub(crate) fn run(
         settings,
         runtime: None,
         failure: None,
+        last_settings: None,
     };
     // Цикл остаётся нашим и после возврата: при ошибке соединения winit не зовёт `exiting`,
     // а окно, буфер обмена и бросок файлов обязаны исчезнуть раньше соединения с дисплеем.
@@ -99,8 +103,13 @@ pub(crate) fn run(
     let failure = host.failure.take();
     // Рабочий стол закрылся раньше нас: спросить уже некого, а работу сберечь можно.
     host.end_editor();
+    let last_settings = host.last_settings.take();
     drop(host);
     drop(event_loop);
+    // Окна на экране уже нет: настройки дописываются, никого не задерживая. О неудаче скажет и следующий запуск.
+    if let Some(writing) = last_settings {
+        writing.wait(&|| false);
+    }
     outcome?;
     failure.map_or(Ok(()), Err)
 }
@@ -385,6 +394,7 @@ impl NativeHost {
     fn end_editor(&mut self) {
         if let Some(editor) = &mut self.editor {
             editor.end_without_a_window();
+            self.last_settings = editor.take_last_settings().or(self.last_settings.take());
         }
     }
 

@@ -14,14 +14,17 @@ use crate::{
     personal_home::{self, Home},
     preferences::tree::{at, put, settings_of, tree_of},
 };
-use document::file_lock::{FileLock, NoLock};
+use document::{
+    file_lock::{FileLock, NoLock},
+    file_stamp::FileStamp,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    fs::{self, Metadata},
+    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 // Имя файла настроек рабочего пространства.
@@ -55,6 +58,8 @@ pub enum WorkspaceError {
         unknown: Vec<String>,
         impossible: Vec<String>,
     },
+    /// На месте файла ссылка, а на том её конце ничего нет: диск не подключён или папку переставили. Файлом её не подменяют.
+    LinkLeadsNowhere { path: PathBuf, to: PathBuf },
     /// Запись не удалась: папка недоступна, места нет, файл слишком долго держит другая программа.
     Write { path: PathBuf, kind: ErrorKind },
 }
@@ -73,6 +78,8 @@ pub struct Contents {
     pub memory: WindowMemory,
     /// Какие ключи пропустили.
     pub skipped: Option<WorkspaceError>,
+    /// Всё написанное как есть, вместе с незнакомым.
+    pub(super) written: Value,
 }
 
 impl Contents {
@@ -93,30 +100,7 @@ pub struct Loaded {
     pub contents: Contents,
     /// Почему файл не принят или что в нём пропущено. Обычный первый запуск ни на что не жалуется.
     pub trouble: Option<WorkspaceError>,
-    pub(super) stamp: Option<Stamp>,
-}
-
-/// Приметы файла: сменились — его кто-то записал.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Stamp {
-    length: u64,
-    written_at: Option<SystemTime>,
-    /// Какой это файл по счёту на диске: безопасная замена ставит на место прежнего новый.
-    number: u64,
-}
-
-impl Stamp {
-    fn of(facts: &Metadata) -> Self {
-        #[cfg(unix)]
-        let number = std::os::unix::fs::MetadataExt::ino(facts);
-        #[cfg(not(unix))]
-        let number = 0;
-        Self {
-            length: facts.len(),
-            written_at: facts.modified().ok(),
-            number,
-        }
-    }
+    pub(super) stamp: Option<FileStamp>,
 }
 
 /// Место файла настроек.
@@ -173,7 +157,13 @@ impl WorkspaceStore {
         }
     }
 
-    fn path(&self) -> Option<&Path> {
+    /// Тот же путь, каким бы его ни назвали: `--workspace` принимает и короткий.
+    pub(super) fn absolute(&self) -> Option<PathBuf> {
+        let path = self.path()?;
+        Some(std::path::absolute(path).unwrap_or_else(|_| path.to_owned()))
+    }
+
+    pub(super) fn path(&self) -> Option<&Path> {
         match &self.place {
             Place::File(path) => Some(path),
             _ => None,
@@ -195,6 +185,14 @@ impl WorkspaceStore {
         let stamp = self.stamp();
         let mut read_path = path;
         let mut text = fs::read_to_string(path);
+        if is_missing(&text)
+            && let Err(trouble) = real_place(path)
+        {
+            return Loaded {
+                trouble: Some(trouble),
+                ..Loaded::default()
+            };
+        }
         if is_missing(&text)
             && let Some(legacy) = &self.legacy_path
         {
@@ -224,9 +222,8 @@ impl WorkspaceStore {
     }
 
     /// Приметы файла сейчас. `None` — файла нет.
-    pub(super) fn stamp(&self) -> Option<Stamp> {
-        let facts = fs::metadata(self.path()?).ok()?;
-        Some(Stamp::of(&facts))
+    pub(super) fn stamp(&self) -> Option<FileStamp> {
+        FileStamp::at(self.path()?)
     }
 
     /// Накладывает перемены на то, что лежит в файле сейчас. Пишут по очереди: пока идёт одна запись, другая программа ждёт, а
@@ -243,7 +240,7 @@ impl WorkspaceStore {
             Place::InMemory => return Ok(Written::default()),
         };
         // Настройки держат и ссылкой в свою папку с настройками: ссылка должна остаться ссылкой.
-        let real = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let real = real_place(path)?;
         let failed = |error: &io::Error| WorkspaceError::Write {
             path: path.clone(),
             kind: error.kind(),
@@ -253,7 +250,7 @@ impl WorkspaceStore {
         }
         let _turn = take_turn(&real).map_err(|error| failed(&error))?;
         for _ in 0..MOST_TRIES {
-            let before = stamp_of(&real);
+            let before = FileStamp::at(&real);
             let (text, found) = match fs::read_to_string(&real) {
                 Ok(text) => {
                     let found = read_text(&text)?;
@@ -273,15 +270,18 @@ impl WorkspaceStore {
                 None => whole().into_iter().chain(changes.clone()).collect(),
             };
             let text = patch::patched(&text, &changes)?;
-            // Редактор текста замков не знает: сохранили в нём, пока мы считали, — накладываем заново, уже на его работу.
+            // Редактор текста замков не знает: сохранили в нём, пока мы считали, — накладываем заново, уже на его работу. Сверяют
+            // вплотную к переименованию, как и файл проекта: незаметной остаётся только запись между двумя соседними вызовами.
             let is_same = || {
-                let is_same = stamp_of(&real) == before;
+                let is_same = FileStamp::at(&real) == before;
                 is_same.then_some(()).ok_or(())
             };
             match atomic_file::replace_if(&real, text.as_bytes(), is_same) {
                 Ok(_) => {
                     return Ok(Written {
                         found,
+                        // Собрали мы его из разобранного, и прочтётся он так же.
+                        now: read_text(&text)?.written,
                         stamp: self.stamp(),
                     });
                 }
@@ -298,7 +298,9 @@ impl WorkspaceStore {
 pub(super) struct Written {
     /// Что лежало в нём до этого: там могли быть чужие перемены. `None` — файла не было.
     pub found: Option<Contents>,
-    pub stamp: Option<Stamp>,
+    /// Что лежит теперь.
+    pub now: Value,
+    pub stamp: Option<FileStamp>,
 }
 
 /// Столько раз подряд файл успевал сменить кто-то другой. Не настройка: дальше ждут следующего раза.
@@ -324,8 +326,22 @@ fn take_turn(path: &Path) -> io::Result<Option<FileLock>> {
     }
 }
 
-fn stamp_of(path: &Path) -> Option<Stamp> {
-    fs::metadata(path).ok().as_ref().map(Stamp::of)
+/// Файл, на который указывает этот путь. Нет ещё никакого — им станет сам путь.
+fn real_place(path: &Path) -> Result<PathBuf, WorkspaceError> {
+    match fs::canonicalize(path) {
+        Ok(real) => Ok(real),
+        Err(error) if error.kind() == ErrorKind::NotFound => match fs::read_link(path) {
+            Ok(to) => Err(WorkspaceError::LinkLeadsNowhere {
+                path: path.to_owned(),
+                to,
+            }),
+            Err(_) => Ok(path.to_owned()),
+        },
+        Err(error) => Err(WorkspaceError::Write {
+            path: path.to_owned(),
+            kind: error.kind(),
+        }),
+    }
 }
 
 fn is_missing(text: &io::Result<String>) -> bool {
@@ -407,6 +423,7 @@ impl Reading {
         Contents {
             settings,
             memory,
+            written: self.file,
             skipped: (!is_whole).then_some(WorkspaceError::Skipped {
                 unknown,
                 impossible,

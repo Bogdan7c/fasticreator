@@ -838,9 +838,15 @@ fn autosave_choice_survives_a_restart() {
             crate::app::services::EngineServices::for_tests(),
         )
         .unwrap();
-        // Окно закрыли сразу после выбора: дописывает его сторож настроек.
         app.keep_settings().unwrap();
         app
+    };
+    // Окно закрыли сразу после выбора: файл дописывают, когда его уже нет.
+    let close = |mut app: EditorApp| {
+        app.shut_down();
+        let last_settings = app.take_last_settings().unwrap();
+        drop(app);
+        last_settings.wait(&|| false);
     };
     let mut app = start();
     assert!(
@@ -849,7 +855,7 @@ fn autosave_choice_survives_a_restart() {
     );
     app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let _ = run_frame(&Context::default(), &mut app, Vec::new(), 0.6);
-    drop(app);
+    close(app);
     let mut app = start();
     assert!(!app.save_flow().autosave_enabled());
     app.apply_file_choice(FileMenuChoice::ToggleAutosave);
@@ -859,6 +865,6 @@ fn autosave_choice_survives_a_restart() {
         "у проекта ещё нет файла: {notice}"
     );
     let _ = run_frame(&Context::default(), &mut app, Vec::new(), 1.1);
-    drop(app);
+    close(app);
     assert!(start().save_flow().autosave_enabled());
 }

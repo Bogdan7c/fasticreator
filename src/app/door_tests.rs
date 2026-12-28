@@ -3,6 +3,7 @@
 mod settings;
 
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
+use crate::preferences::touched::Touched;
 use crate::{
     project_file::AtomicProjectWriter,
     saving::{PendingIntent, UnsavedChoice},
@@ -61,7 +62,11 @@ impl Bench {
     /// Правка настроек, какой её пришлёт панель.
     fn set(&mut self, settings: DoorSettings) {
         let context = self.window.harness.ctx.clone();
-        let change = WorkspaceAction::SetDoor(Box::new(settings));
+        let shown = self.window.app().workspace.settings().door.clone();
+        let Some(touched) = Touched::between(shown, settings) else {
+            return;
+        };
+        let change = WorkspaceAction::SetDoor(Box::new(touched));
         self.window.app().apply_workspace_action(change, &context);
         self.window.settle();
     }

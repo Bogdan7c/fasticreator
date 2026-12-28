@@ -1,17 +1,15 @@
 //! Сторож настроек: свой поток, который пишет файл, когда рука остановилась, замечает чужие записи и рассказывает о переменах.
 //! Кадра окна он не ждёт: свёрнутое окно кадров не рисует, а выбор человека обязан дойти до файла и тогда.
 use super::{Known, SettingsHome};
-use kernel::News as Told;
 use std::{
     sync::{MutexGuard, PoisonError},
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
-/// Пока он жив, настройки доходят до файла и до клиентов. Уходя, дописывает начатое.
+/// Пока он жив, настройки доходят до файла и до клиентов. Уходит он не прощаясь: последнюю запись ведёт
+/// [`LastWriting`](super::LastWriting), а ждать здесь зависшего диска значило бы держать окно на экране.
 pub struct SettingsKeeper {
     home: SettingsHome,
-    thread: Option<JoinHandle<()>>,
 }
 
 /// Дело, которому пришёл срок.
@@ -28,13 +26,10 @@ enum Duty {
 impl SettingsKeeper {
     pub fn start(home: SettingsHome) -> std::io::Result<Self> {
         let own = home.clone();
-        let thread = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("settings".to_owned())
             .spawn(move || own.keep())?;
-        Ok(Self {
-            home,
-            thread: Some(thread),
-        })
+        Ok(Self { home })
     }
 }
 
@@ -42,12 +37,6 @@ impl Drop for SettingsKeeper {
     fn drop(&mut self) {
         self.home.known().is_over = true;
         self.home.0.bell.notify_all();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            eprintln!("Сторож настроек упал раньше, чем его остановили");
-        }
-        self.home.write_now();
     }
 }
 
@@ -84,25 +73,18 @@ impl SettingsHome {
                 Duty::Leave => return,
                 Duty::Sleep(length) => known = self.asleep(known, length),
                 duty => {
-                    let news = match duty {
-                        Duty::Tell => Some(known.news.take(Instant::now())),
-                        _ => None,
-                    };
                     // Диска, ядра и чужого кода под замком не касаются.
                     drop(known);
-                    match (duty, news) {
-                        (_, Some((cause, body))) => {
-                            if let Some(host) = self.host() {
-                                host.publish(Told::new(cause, body));
-                            }
-                        }
-                        (Duty::Call, _) => {
+                    match duty {
+                        Duty::Tell => self.tell(),
+                        Duty::Call => {
                             if let Some(follower) = self.0.follower.get() {
                                 follower(&self);
                             }
                         }
-                        (Duty::Write, _) if !self.is_file_busy() => self.write_now(),
-                        (Duty::Look, _) => self.look(),
+                        // Беду с файлом уже записали: расскажет о ней тот, кого позовут.
+                        Duty::Write if !self.is_file_busy() => drop(self.write_now()),
+                        Duty::Look => self.look(),
                         _ => {}
                     }
                     known = self.known();

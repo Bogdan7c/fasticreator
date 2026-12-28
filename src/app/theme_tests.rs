@@ -57,7 +57,10 @@ fn the_chosen_theme_repaints_the_window_and_survives_a_restart() {
 
     choose(&mut first, "Light");
     assert!(brightness(&mut first) > LIGHT_ABOVE);
+    first.state_mut().shut_down();
+    let last_settings = first.state_mut().take_last_settings().unwrap();
     drop(first);
+    last_settings.wait(&|| false);
 
     let mut second = window(&settings);
     assert!(

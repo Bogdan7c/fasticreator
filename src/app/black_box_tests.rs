@@ -4,6 +4,7 @@
 use super::{
     EditorApp, black_box_desk::recorder_settings, editing_tests::Window, picker::FilePicker,
 };
+use crate::preferences::touched::Touched;
 use crate::{
     black_box::{BlackBox, Cause, DiskState, Happening, Incident, Step},
     editor::{DocumentOrigin, EditorCommand},
@@ -66,8 +67,11 @@ impl Bench {
         let recorder = settings.recorder(None);
         let journal = Recorder::new(recorder.rings()).unwrap();
         let context = window.harness.ctx.clone();
-        let change = WorkspaceAction::SetBlackBox(Box::new(settings));
-        window.app().apply_workspace_action(change, &context);
+        let usual = BlackBoxSettings::default();
+        if let Some(touched) = Touched::between(usual, settings) {
+            let change = WorkspaceAction::SetBlackBox(Box::new(touched));
+            window.app().apply_workspace_action(change, &context);
+        }
         window.app().black_box = BlackBox::on(journal.clone(), recorder);
         let writer = journal.writer(&WRITER).unwrap();
         Self {

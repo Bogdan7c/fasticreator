@@ -2,7 +2,7 @@
 
 Human-readable: `docs/core/clients.md` §8, `docs/core/contracts.md` §7. The same ports serve the window and `--serve`; `src/session/engine_ports.rs` (`EnginePorts`) wires them, `EnginePorts::absent()` is for programs that compute nothing.
 
-- `Workshop` = whose card: `LentCard` (window lends gpu + shelves every frame while the door is open, `EditorApp::lend_card`), `OwnCard` (service opens `Gpu::headless` on the first request and remembers a refusal in the answer `card.not_opened`).
+- `Workshop` = `AsAsked` over a `Card`: it asks the settings at the moment of every request (`workspace::as_asked`, one for the window and the service). `Card` = whose card: `LentCard` (window lends gpu, shelves and format trials every frame while the door is open, `EditorApp::lend_card`), `OwnCard` (service opens `Gpu::headless` on the first request and remembers a refusal in the answer `card.not_opened`).
 - Two steps: `MediaResources::prepare` parses and names the exact bytes (no card needed), the kernel reserves room, only then `Prepared.make(&stop)` runs. `stop` goes up when the client left, lost the right, the project changed or the program closes; check it with `studio::go_on` before every expensive step.
 - `Studio` = one worker thread per kind (frames, sound) with a short queue (`[clients] engine_waiting`, refusal `engine.busy`); rests after `engine_rest_seconds`; `close()` refuses all who wait at once, stops the current errand, later requests get `engine.closing`.
 - `frames.rs`: resource `project.frame`. In-process client gets `SharedFrame` (video memory, no copy); another process gets bytes through `media_engine::render::Handout`, the only read-out path besides tests. Limits of size live in `ServingLimits`, never in the engine.

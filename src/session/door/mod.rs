@@ -23,7 +23,7 @@ mod tests;
 mod view;
 mod watch;
 
-pub use access::{Access, Level};
+pub use access::{Access, Level, SettingsAccess};
 pub use connectors::{Connector, ConnectorsError};
 pub use profiles::Profile;
 pub use settings::DoorSettings;

@@ -83,7 +83,7 @@ impl ExportSnapshot {
         self
     }
 
-    pub(crate) const fn prepared(&self) -> FilmStyle {
+    pub const fn prepared(&self) -> FilmStyle {
         self.prepared
     }
 

@@ -4,18 +4,30 @@ use super::{
     registry::{Key, Setting},
     store::{FORMAT_VERSION, VERSION, WorkspaceError, leaves_of},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike};
 
 /// Что стало с одним ключом.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Change {
-    /// `null` — значения нет.
+    /// `null` — значения нет: в файле его не записать, и ключ уходит.
     pub value: Value,
-    /// Значение исходное. В файле такое не держат: новая сборка с лучшим исходным его бы уже не поменяла. Но если человек
-    /// что-то написал рядом с ключом, ключ остаётся вместе с его словами.
-    pub is_usual: bool,
+    pub way: Way,
+}
+
+/// Как перемену записать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Way {
+    /// Человек выбрал своё: ключ стоит в файле.
+    Chosen,
+    /// Значение исходное. Нового ключа ради него не заводят: сборка с лучшим исходным его бы уже не поменяла. А стоящий ключ
+    /// остаётся на месте вместе со словами рядом.
+    Usual,
+    /// Попросили сбросить: ключ уходит, даже если исходное значение он и держал.
+    Forgotten,
 }
 
 /// Перемены файла.
@@ -65,7 +77,17 @@ impl Change {
         let now = now.unwrap_or(&Value::Null);
         Self {
             value: now.clone(),
-            is_usual: now.is_null() || Some(now) == usual,
+            way: match now.is_null() || Some(now) == usual {
+                true => Way::Usual,
+                false => Way::Chosen,
+            },
+        }
+    }
+
+    pub fn forgotten(usual: &Value) -> Self {
+        Self {
+            value: usual.clone(),
+            way: Way::Forgotten,
         }
     }
 }
@@ -99,38 +121,39 @@ pub(super) fn patched(text: &str, changes: &Changes) -> Result<String, Workspace
             words.trim_end()
         ))?;
     }
+    // Слова об ушедших ключах, которым не нашлось соседа.
+    let mut orphans = String::new();
     let version = file.get(VERSION).and_then(Item::as_integer);
     if version != Some(FORMAT_VERSION.into()) {
-        PIXEL_SIZES.iter().for_each(|name| {
-            file.remove(name);
-        });
+        for name in PIXEL_SIZES {
+            remove(file.as_table_mut(), name, &mut orphans);
+        }
         set(
             file.as_table_mut(),
             VERSION,
             i64::from(FORMAT_VERSION).into(),
         );
     }
-    let mut orphans = String::new();
-    for (key, Change { value, is_usual }) in changes {
+    for (key, Change { value, way }) in changes {
         let Some((name, sections)) = key.0.split_last() else {
             continue;
         };
-        if !is_usual {
-            if let Some(value) = written(value) {
-                set(
-                    section_for_writing(file.as_table_mut(), sections),
-                    name,
-                    value,
-                );
+        let value = written(value).filter(|_| *way != Way::Forgotten);
+        match (value, way) {
+            (Some(value), Way::Chosen) => {
+                let section = section_for_writing(file.as_table_mut(), sections);
+                set(section, name, value);
             }
-            continue;
-        }
-        let Some(section) = section_if_any(file.as_table_mut(), sections) else {
-            continue;
-        };
-        match written(value) {
-            Some(value) if !comments_of(section, name).is_empty() => set(section, name, value),
-            _ => remove(section, name, &mut orphans),
+            (value, _) => {
+                let Some(section) = section_if_any(file.as_table_mut(), sections) else {
+                    continue;
+                };
+                match value {
+                    Some(value) if section.contains_key(name) => set(section, name, value),
+                    Some(_) => {}
+                    None => remove(section, name, &mut orphans),
+                }
+            }
         }
     }
     let mut text = file.to_string();

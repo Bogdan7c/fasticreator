@@ -7,11 +7,12 @@ use crate::preferences::{
     described::{Audience, Described, Field, Limits},
     tree::{at, tree_of},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
 
 /// Место в файле: `noise.frames`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Key(pub Vec<String>);
 
 impl Key {

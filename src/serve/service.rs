@@ -6,10 +6,7 @@ use super::{
 use crate::{
     black_box::BlackBox,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
-    engine::{
-        format_trials::FormatTrials,
-        ports::{AsAsked, OwnCard, exports::Finished},
-    },
+    engine::ports::{OwnCard, exports::Finished},
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
     project_file::{AtomicProjectWriter, FileTrouble},
@@ -23,14 +20,14 @@ use crate::{
         },
     },
     terminal::say,
-    workspace::{SettingsHome, SettingsKeeper, SettingsPort},
+    workspace::{LastWriting, SettingsHome, SettingsKeeper, SettingsPort, as_asked},
 };
 use anyhow::Context as _;
 use kernel::{Host, Opened};
 use protocol::{ConnectorId, FileState};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -106,7 +103,8 @@ impl Service {
         let actions = Arc::new(ProjectActions::new(home.clone(), replaces.clone()));
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
-        let card = Arc::new(own_card(&settings_home));
+        let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
+        let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
         let mut engine = EnginePorts::new(card, desk, &settings.clients);
         engine.follow(&black_box);
         let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())));
@@ -208,8 +206,12 @@ impl Service {
             },
         );
         let ending = stop.wait();
-        // Дальше настройки уже никого не касаются: с этого мига открывать каналы и сохранять по сроку некому.
+        // Просьба, на которую ответят «готово» после этого мига, осталась бы только в памяти. А о том, что приняли раньше, гости
+        // ещё услышат.
+        self.settings.stop_accepting();
         self.settings_keeper = None;
+        let last_settings = LastWriting::begin(&self.settings, self.home.safe_places());
+        // Дальше настройки уже никого не касаются: с этого мига открывать каналы и сохранять по сроку некому.
         let Obeys {
             scribe, black_box, ..
         } = following.stop();
@@ -221,6 +223,7 @@ impl Service {
         drop(self.save(stop));
         self.wait_for_started_work(stop);
         let saved = self.save(stop);
+        last_settings.wait(&|| stop.is_asked_again());
         if ending == Ending::LeftAlone {
             self.finish_exports(stop);
         }
@@ -330,24 +333,6 @@ fn tell(told: Told) {
         Told::Ended(_) | Told::PutAside { .. } => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));
-}
-
-/// Видеокарта службы: улучшать кадры, считать звук и писать недостающее просят те же настройки, что у окна.
-fn own_card(settings: &SettingsHome) -> AsAsked<OwnCard> {
-    let now = settings.now();
-    // Что умеет эта видеокарта, записано на диске и само не меняется.
-    let trials = OnceLock::new();
-    let home = settings.clone();
-    let card = OwnCard::new(
-        now.footage_looks(),
-        now.sound_graphs.choices(),
-        move |gpu| {
-            let trials = trials.get_or_init(|| FormatTrials::of_card(&gpu.card()));
-            home.now().render_cache.style(trials)
-        },
-    );
-    let home = settings.clone();
-    AsAsked::new(Arc::new(card), move || home.now().footage_looks())
 }
 
 /// Почему проект не лёг в файл — словами для того, кто читает терминал.

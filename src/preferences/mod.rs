@@ -12,6 +12,7 @@ mod pages;
 mod recording;
 /// Расстановка цветовых приборов.
 pub mod scopes;
+pub mod touched;
 pub mod tree;
 
 pub use detail::DetailSettings;

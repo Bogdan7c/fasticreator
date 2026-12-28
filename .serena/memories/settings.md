@@ -19,9 +19,13 @@ Binding contract: `docs/core/contracts.md` §8 "Настройки". For outside
 - Nothing speaks about closed settings or about paths the client may not see: answers, events, refusals, journal. Refusals name the setting, never a value.
 - Owner's silly number goes to the edge; a client gets `settings.out_of_range`. All or nothing.
 - Only changed keys are written over what lies in the file now, under the file lock and with a check right before the replacement: comments, order and unknown keys survive. A damaged or newer file is never written. An unknown or impossible key is skipped and named, the rest works.
+- A key that stands in the file changes in place, also back to the usual value; only a reset (`Wanted::Reset`) takes it out. A link to a missing file is never replaced.
+- The end follows the rule of the project (`src/ending`): `stop_accepting` (clients get `settings.closing`, the last event leaves) -> `LastWriting::begin` (own thread, 3 s) -> `wait` when the window is gone. What was not written lies as `.<n>.settings` beside the copies of work and `bring_back` returns it at the next start unless the file changed that key since. The thread that hears the system (`src/app/ending.rs`) writes settings too, so a hung window loses nothing. `SettingsKeeper` writes nothing when dropped.
+- A panel that edits a whole section hands over `Touched {shown, wanted}`, applied by `change_section`: only what the person touched changes.
+- Clients of the engine ask how to compute at the moment of the request: `workspace::as_asked`, the same for the window and the service.
 - One write per rest of the hand (`settings_write_delay`), never later than `settings_write_deadline`. Look and write never overlap (`turn_at_the_file`).
 - Work already started keeps its settings (export snapshots).
 - Outside names differ from the file for the flat old keys (`scale` -> `interface.scale`, `autosave` -> `project.autosave`...): see `.named(...)`.
 
 ## Tests
-`src/app/door_tests/settings.rs` (real socket + live window), `tests/serve_settings.rs` (real processes, one file), `src/workspace/{home/tests,file_tests,tests}.rs`, `registry.rs`, `tests/guide.rs` (dialog `with the settings`). A window under test does not start the keeper thread: call `app.keep_settings()` when the test needs the file, the news or another program.
+`src/app/door_tests/settings.rs` and `settings/at_the_window.rs` (real socket + live window), `src/app/ending_tests.rs` (window as a process), `tests/serve_settings.rs` (real processes, one file), `src/workspace/{home/tests,file_tests,tests}.rs`, `registry.rs`, `tests/guide.rs` (dialog `with the settings`). A window under test does not start the keeper thread: call `app.keep_settings()` when the test needs the file, the news or another program, and `shut_down()` + `take_last_settings()` + `wait` when it needs the end.

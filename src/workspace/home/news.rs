@@ -25,10 +25,14 @@ impl News {
         self.cause = Some(if is_same { cause } else { Cause::kernel() });
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
     /// Когда рассказывать. `None` — нечего.
     pub fn due(&self, every: Duration, now: Instant) -> Option<Instant> {
         let next = self.told_at.map_or(now, |told| told + every);
-        (!self.names.is_empty()).then_some(next)
+        (!self.is_empty()).then_some(next)
     }
 
     /// Отдаёт накопленное одной новостью. В ней имена и версия: значений в событиях не бывает.

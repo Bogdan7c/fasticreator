@@ -6,7 +6,7 @@
 use super::{
     SettingsPage,
     kind::{Kind, fits},
-    tree::{at, put, settings_of, tree_of},
+    tree::{at, put, settings_of, shortest, tree_of},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -71,7 +71,18 @@ macro_rules! limits_of {
         }
     )*};
 }
-limits_of!(u8, u32, u64, usize, f32);
+limits_of!(u8, u32, u64, usize);
+
+/// Предел 0.1 — это 0.1, а не ближайшее к нему число одинарной точности: иначе самой границы, названной человеком, не приняли бы.
+impl From<RangeInclusive<f32>> for Limits {
+    fn from(range: RangeInclusive<f32>) -> Self {
+        let declared = |edge: f32| shortest(edge.into()).unwrap_or_else(|| edge.into());
+        Self {
+            least: declared(*range.start()),
+            most: declared(*range.end()),
+        }
+    }
+}
 
 impl Limits {
     pub fn hold(self, number: f64) -> f64 {

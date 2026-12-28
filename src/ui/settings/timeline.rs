@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, row},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     widgets::{
@@ -45,9 +46,8 @@ pub(super) fn show(
     if wanted.clip == OccupiedChoice::FreeTrack {
         press(ui, config, &mut wanted);
     }
-    if wanted != current {
-        actions.push(SettingsAction::SetOccupied(wanted));
-    }
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetOccupied));
 }
 
 fn press(ui: &mut Ui, config: &AppConfig, wanted: &mut OccupiedSettings) {

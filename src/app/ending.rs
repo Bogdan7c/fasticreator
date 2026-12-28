@@ -13,6 +13,7 @@ use crate::{
     refusal_words::not_kept_text,
     session::project::{LOOKS_EVERY, ProjectHome},
     terminal::say,
+    workspace::{LastWriting, SettingsHome},
 };
 use kernel::Host;
 use std::{
@@ -37,6 +38,7 @@ const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(3);
 pub(super) struct LastWork {
     save: Arc<Mutex<Save>>,
     home: ProjectHome,
+    settings: SettingsHome,
     exports: ExportDesk,
     signs: Arc<Signs>,
 }
@@ -90,11 +92,17 @@ pub(crate) enum Farewell {
 }
 
 impl LastWork {
-    pub(super) fn of(host: Host, home: ProjectHome, exports: ExportDesk) -> Self {
+    pub(super) fn of(
+        host: Host,
+        home: ProjectHome,
+        settings: SettingsHome,
+        exports: ExportDesk,
+    ) -> Self {
         let last = LastSave::new(host, home.clone(), AtTheEnd::AskAutosaving);
         Self {
             save: Arc::new(Mutex::new(Save { last, told: None })),
             home,
+            settings,
             exports,
             signs: Arc::default(),
         }
@@ -143,6 +151,11 @@ impl LastWork {
         }
     }
 
+    /// Начинает писать настройки, которые ещё ждут своего срока.
+    fn write_settings(&self) -> LastWriting {
+        LastWriting::begin(&self.settings, self.home.safe_places())
+    }
+
     /// Человек остаётся со своей работой. Следующую просьбу системы слушают как первую.
     pub(super) fn person_stays(&self) {
         *self.signs.until() = None;
@@ -184,9 +197,13 @@ impl LastWork {
         loop {
             stop.wait();
             signs.begin();
+            let is_hurried = || is_asked_again() || signs.is_out_of_time();
+            // Настройки пишут рядом: зависший диск одного не отнимает времени у другого.
+            let settings = self.write_settings();
             // Не вышло — окно узнает об этом само и спросит человека.
-            let _ = self.keep_while(&|| is_asked_again() || signs.is_out_of_time());
+            let _ = self.keep_while(&is_hurried);
             ask_the_window();
+            settings.wait(&is_hurried);
             // Простится окно само — программа кончится вместе с ним, и сюда уже никто не вернётся. А работу, которой не нашлось надёжного
             // места, не бросают: ждут, что решит человек, пока ждёт система.
             let is_homeless = || signs.is_homeless.load(Ordering::Acquire);
@@ -198,7 +215,9 @@ impl LastWork {
                 break;
             }
         }
+        let settings = self.write_settings();
         let is_kept = self.keep().is_ok();
+        settings.wait(&|| signs.is_hurried());
         // Помощник остановится сам, когда вместе с нами закроется его канал. Зависшего добить некому, кроме нас.
         self.exports.queue().stop_all(Duration::ZERO);
         self.exports.queue().advance();
@@ -233,12 +252,14 @@ impl EditorApp {
         self.keep_voice_take_now();
         self.errands.give_up();
         self.engine_ports.pause();
+        self.workspace.home().stop_accepting();
         self.door.close();
         self.follow_others();
         // Дубль голоса и правка чужой программы вышли уже после первой записи.
         if let Err(why) = self.last_work.keep() {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
+            self.workspace.home().accept_again();
             self.homeless = Some(why);
             return Farewell::PersonDecides;
         }

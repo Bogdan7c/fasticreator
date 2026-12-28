@@ -7,26 +7,30 @@
 //!
 //! Память окна здесь только проходит насквозь: файл у неё с настройками общий, а хозяин свой.
 mod keeper;
+mod last_write;
 mod news;
 #[cfg(test)]
 mod tests;
 
 pub use keeper::SettingsKeeper;
+pub use last_write::{LastWrite, LastWriting};
 
 use super::{
     WindowMemory, WorkspaceError, WorkspaceSettings, WorkspaceStore,
-    patch::{Changes, changes_between},
-    registry::{self, Setting},
-    store::{Contents, Loaded, Stamp},
+    patch::{Change, Changes, changes_between},
+    registry::{self, Key, Setting},
+    store::{Contents, Loaded},
 };
 use crate::{
     config::BackgroundProgressConfig,
     preferences::{
         described::Audience,
-        tree::{put, settings_of, tree_of},
+        tree::{at, put, settings_of, tree_of},
     },
 };
+use document::file_stamp::FileStamp;
 use kernel::{Cause, Host, WeakHost};
+use last_write::Aside;
 use news::News;
 use serde_json::Value;
 use std::{
@@ -77,6 +81,8 @@ struct Shared {
     /// К файлу подходят по одному: сторож и окно, которое закрывают, могли бы взяться за него разом. Прочитанное до чужой записи и
     /// принятое после неё отменило бы её в памяти.
     at_the_file: Mutex<()>,
+    /// Рассказывают тоже по одному: вторая новость не должна обогнать первую.
+    telling: Mutex<()>,
     /// Кому рассказывать. Сессия появляется позже настроек, с которыми её заводят.
     host: OnceLock<WeakHost>,
     /// Кто живёт по этим настройкам: окно или служба.
@@ -99,13 +105,23 @@ struct Known {
     waits_since: Option<Instant>,
     look_at: Instant,
     /// Каким файл видели, когда читали или писали его в последний раз.
-    seen: Option<Stamp>,
+    seen: Option<FileStamp>,
     /// Каким он был при прошлом взгляде, если с тех пор его ещё не читали.
-    glimpsed: Option<Stamp>,
+    glimpsed: Option<FileStamp>,
+    /// Что в нём тогда стояло.
+    in_file: Value,
     news: News,
     /// Перемена или беда, о которой ещё не знает тот, кто по настройкам живёт.
     is_fresh: bool,
     complaint: Complaint,
+    /// Программа заканчивает: перемен от чужих больше не принимают.
+    is_ending: bool,
+    /// Записка о том, чего файл не принял.
+    aside: Option<Aside>,
+    /// Записки прошлых запусков, чьи перемены уже действуют, но в файл ещё не легли.
+    brought_back: Vec<PathBuf>,
+    is_return_told: bool,
+    said_last: Option<LastWrite>,
     is_over: bool,
 }
 
@@ -138,11 +154,25 @@ pub struct Changed {
     pub trouble: Option<WorkspaceError>,
 }
 
-/// Кто-то менял названное после версии, которую видел просящий.
+/// Почему просьбу не исполнили.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MovedOn {
-    pub version: u64,
-    pub names: Vec<&'static str>,
+pub enum NotSet {
+    /// Кто-то менял названное после версии, которую видел просящий.
+    MovedOn {
+        version: u64,
+        names: Vec<&'static str>,
+    },
+    /// Программа заканчивает, и записать это было бы уже некому.
+    Ending,
+}
+
+/// Чего просят у названных настроек.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wanted {
+    /// Принять эти значения.
+    Values,
+    /// Вернуться к исходным и забыть, что стояло в файле.
+    Reset,
 }
 
 /// Настройки одной версии.
@@ -165,9 +195,13 @@ impl SettingsHome {
     /// Читает файл. Не вышло — работа идёт на исходных значениях, а причину скажет [`take_complaint`](Self::take_complaint).
     pub fn load(store: WorkspaceStore, pace: Pace) -> Self {
         let Loaded {
-            contents: Contents {
-                settings, memory, ..
-            },
+            contents:
+                Contents {
+                    settings,
+                    memory,
+                    written,
+                    ..
+                },
             trouble,
             stamp,
         } = store.load();
@@ -184,9 +218,15 @@ impl SettingsHome {
             look_at: Instant::now() + pace.looks_every,
             seen: stamp,
             glimpsed: None,
+            in_file: written,
             news: News::default(),
             is_fresh: false,
             complaint,
+            is_ending: false,
+            aside: None,
+            brought_back: Vec::new(),
+            is_return_told: false,
+            said_last: None,
             is_over: false,
         };
         Self(Arc::new(Shared {
@@ -195,6 +235,7 @@ impl SettingsHome {
             known: Mutex::new(known),
             bell: Condvar::new(),
             at_the_file: Mutex::default(),
+            telling: Mutex::default(),
             host: OnceLock::new(),
             follower: OnceLock::new(),
         }))
@@ -298,9 +339,13 @@ impl SettingsHome {
         &self,
         cause: Cause,
         expected: Option<u64>,
+        wanted: Wanted,
         values: &[(&'static Setting, Value)],
-    ) -> Result<Changed, MovedOn> {
+    ) -> Result<Changed, NotSet> {
         let mut known = self.known();
+        if known.is_ending {
+            return Err(NotSet::Ending);
+        }
         // Версии, которой ещё не было, верить нельзя: её запомнили в прошлый запуск, а счёт с тех пор начат заново.
         let expected = expected.map(|seen| if seen > known.version { 0 } else { seen });
         let is_moved = |name: &&str| {
@@ -310,7 +355,7 @@ impl SettingsHome {
         let names = values.iter().map(|(setting, _)| setting.name.as_str());
         let names: Vec<_> = names.filter(is_moved).collect();
         if !names.is_empty() {
-            return Err(MovedOn {
+            return Err(NotSet::MovedOn {
                 version: known.version,
                 names,
             });
@@ -319,7 +364,21 @@ impl SettingsHome {
         for (setting, value) in values {
             put(&mut tree, &setting.key.0, value.clone());
         }
-        Ok(self.settle(&mut known, tree, cause, Origin::Here))
+        let changed = self.settle(&mut known, tree, cause, Origin::Here);
+        if wanted == Wanted::Reset {
+            // Сброс — и о ключе, который держал в файле исходное значение: человек просит забыть сам выбор.
+            let keys = values.iter().map(|(setting, usual)| (&setting.key, usual));
+            let stands = |key: &Key| at(&known.in_file, &key.0).is_some();
+            let forgotten: Changes = keys
+                .filter(|(key, _)| stands(key) || known.unwritten.contains_key(key))
+                .map(|(key, usual)| (key.clone(), Change::forgotten(usual)))
+                .collect();
+            if !forgotten.is_empty() {
+                known.owe(forgotten, self.0.pace);
+                self.0.bell.notify_all();
+            }
+        }
+        Ok(changed)
     }
 
     /// Ставит на место новые настройки и записывает всё, что из этого следует. Не изменилось ничего — не делает ничего.
@@ -384,14 +443,32 @@ impl SettingsHome {
         turn.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Пишет в файл всё, чего там ещё нет, не дожидаясь срока. Нечего писать — диска не касается.
-    pub fn write_now(&self) {
+    /// Рассказывает клиентам накопленное, не дожидаясь срока.
+    fn tell(&self) {
+        // Очередь ничего не хранит: упавший перед нами ничего не испортил.
+        let turn = self.0.telling.lock();
+        let _turn = turn.unwrap_or_else(PoisonError::into_inner);
+        let news = {
+            let mut known = self.known();
+            if known.news.is_empty() {
+                return;
+            }
+            known.news.take(Instant::now())
+        };
+        if let Some(host) = self.host() {
+            host.publish(kernel::News::new(news.0, news.1));
+        }
+    }
+
+    /// Пишет в файл всё, чего там ещё нет, не дожидаясь срока. Нечего писать — диска не касается. Не вышло — перемены остаются
+    /// ждать, а беду видно и всем остальным.
+    pub fn write_now(&self) -> Result<(), WorkspaceError> {
         let _turn = self.turn_at_the_file();
         let (changes, settings, memory) = {
             let mut known = self.known();
             (known.write_at, known.waits_since) = (None, None);
             if known.unwritten.is_empty() {
-                return;
+                return Ok(());
             }
             (
                 known.unwritten.clone(),
@@ -417,10 +494,20 @@ impl SettingsHome {
                 if let Some(found) = &written.found {
                     self.accept(&mut known, found, &changes);
                 }
+                known.in_file = written.now;
+                let mut served = Vec::new();
+                if known.unwritten.is_empty() {
+                    served = std::mem::take(&mut known.brought_back);
+                    served.extend(known.aside.take().map(|aside| aside.path));
+                }
+                drop(known);
+                served.iter().for_each(|note| last_write::forget(note));
+                Ok(())
             }
             Err(error) => {
-                known.is_fresh |= known.complaint.note(Some(error));
+                known.is_fresh |= known.complaint.note(Some(error.clone()));
                 known.write_at = Some(Instant::now() + TRIES_AGAIN_AFTER);
+                Err(error)
             }
         }
     }
@@ -440,7 +527,13 @@ impl SettingsHome {
                 put(&mut tree, &key.0, change.value.clone());
             }
         }
-        self.settle(known, held(&tree), Cause::kernel(), Origin::File);
+        known.in_file = found.written.clone();
+        self.accept_tree(known, &tree, Cause::kernel());
+    }
+
+    /// Ставит на место то, что в файле уже есть или о чём в него напишут отдельно.
+    fn accept_tree(&self, known: &mut Known, tree: &Value, cause: Cause) {
+        self.settle(known, held(tree), cause, Origin::File);
     }
 
     /// Смотрит, не записал ли файл кто-то другой. Читают его, когда он перестал меняться: редакторы текста пишут не мигом, и

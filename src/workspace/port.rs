@@ -4,7 +4,7 @@
 //!
 //! Отказ называет имя и причину, но не значение: ни прежнего, ни присланного.
 use super::{
-    home::{Changed, MovedOn, Seen, SettingsHome},
+    home::{Changed, NotSet, Seen, SettingsHome, Wanted},
     registry::{self, Setting},
     storage,
     store::WorkspaceError,
@@ -58,6 +58,7 @@ struct ResetInput {
 
 /// Чего просят: значения уже примерены к своим настройкам.
 struct Wish {
+    wanted: Wanted,
     values: Vec<(&'static Setting, Value)>,
     expected: Option<u64>,
 }
@@ -150,12 +151,12 @@ impl SettingsPort {
             values.push((setting, settled(setting, &value, asked)?));
         }
         let cause = Cause::operation(asked.client, asked.operation.clone());
-        let changed = self.home.set(cause, wish.expected, &values);
+        let changed = self.home.set(cause, wish.expected, wish.wanted, &values);
         let Changed {
             version,
             names,
             trouble,
-        } = changed.map_err(moved_on)?;
+        } = changed.map_err(not_set)?;
         let mut told = json!({ "version": version, "changed": names });
         tell_trouble(&mut told, trouble.as_ref());
         Ok(Acted::Done(told))
@@ -276,6 +277,7 @@ fn wish(action: &str, input: &Value) -> Result<Wish, Refusal> {
                 Ok::<_, Refusal>((setting, checked(setting, value)?))
             });
             Ok(Wish {
+                wanted: Wanted::Values,
                 values: values.collect::<Result<_, _>>()?,
                 expected,
             })
@@ -284,6 +286,7 @@ fn wish(action: &str, input: &Value) -> Result<Wish, Refusal> {
             let ResetInput { names, expected } = read(input)?;
             let values = named(&names)?.into_iter();
             Ok(Wish {
+                wanted: Wanted::Reset,
                 values: values.map(|own| (own, own.usual().clone())).collect(),
                 expected,
             })
@@ -461,12 +464,15 @@ const fn reason_of(trouble: &WorkspaceError) -> &'static str {
     }
 }
 
-fn moved_on(MovedOn { version, names }: MovedOn) -> Refusal {
-    Refusal::new(RefusalCode::Conflict)
-        .because(reasons::SETTINGS_MOVED_ON)
-        .in_field("expected")
-        .with("version", version)
-        .with("names", json!(names))
+fn not_set(why: NotSet) -> Refusal {
+    match why {
+        NotSet::MovedOn { version, names } => Refusal::new(RefusalCode::Conflict)
+            .because(reasons::SETTINGS_MOVED_ON)
+            .in_field("expected")
+            .with("version", version)
+            .with("names", json!(names)),
+        NotSet::Ending => Refusal::new(RefusalCode::Unavailable).because(reasons::SETTINGS_CLOSING),
+    }
 }
 
 fn names_schema(told: &str) -> Value {
@@ -506,6 +512,7 @@ fn action(id: &str, summary: &str, properties: Value, required: &[&str]) -> Capa
         reasons::SETTING_OUT_OF_RANGE,
         reasons::SETTING_TOO_LARGE,
         reasons::SETTINGS_MOVED_ON,
+        reasons::SETTINGS_CLOSING,
         reasons::SETTING_FOLDER,
         reasons::OUTSIDE_FOLDERS,
     ];
@@ -536,5 +543,39 @@ fn capability(
         history: HistoryEffect::None,
         can_cancel: false,
         refusals: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Пределы человек объявил дробью: 0.1 и есть 0.1, а не ближайшее к нему число другой точности.
+    #[test]
+    fn every_limit_is_a_value_that_may_be_set() {
+        let mut checked_limits = 0;
+        for setting in registry::settings() {
+            let Some(limits) = setting.field.how.limits else {
+                continue;
+            };
+            for edge in [limits.least, limits.most] {
+                let written = match edge.fract() == 0.0 {
+                    true => Value::from(edge as i64),
+                    false => edge
+                        .to_string()
+                        .parse()
+                        .map_or(Value::Null, |edge: f64| edge.into()),
+                };
+                let taken = checked(setting, written.clone());
+                assert!(taken.is_ok(), "{}: {written}", setting.name);
+                checked_limits += 1;
+            }
+        }
+        assert!(checked_limits > 50);
+        for name in ["tables.count_seconds", "charts.seconds"] {
+            let setting = registry::find(name).unwrap();
+            assert!(checked(setting, json!(0.1)).is_ok(), "{name}");
+            assert_eq!(setting.schema()["minimum"], 0.1, "{name}");
+        }
     }
 }

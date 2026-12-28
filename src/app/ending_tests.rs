@@ -12,6 +12,7 @@ use crate::{
     ui::confirm::CopyAnswer,
     workspace::{SettingsHome, WorkspaceStore},
 };
+use document::file_lock::FileLock;
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
     io::{BufRead as _, BufReader, Write as _},
@@ -126,8 +127,17 @@ fn mark(app: &mut EditorApp, at: f64) {
     app.apply_actions(vec![marker]);
 }
 
+/// Есть такая папка — настройки лежат в ней: её можно закрыть, не закрывая остального.
+const OWN_SETTINGS: &str = "settings";
+
+fn settings_in(folder: &Path) -> PathBuf {
+    let own = folder.join(OWN_SETTINGS);
+    let folder = if own.exists() { &own } else { folder };
+    folder.join("workspace.toml")
+}
+
 fn app_in(folder: &Path) -> EditorApp {
-    let settings = SettingsHome::at(folder.join("workspace.toml"));
+    let settings = SettingsHome::at(settings_in(folder)).bring_back(&SafePlaces::within(folder));
     let document = Fixture::default_fixture().into_project();
     let services = EngineServices::for_tests();
     let mut app = EditorApp::build(AppConfig::default(), document, settings, services).unwrap();
@@ -345,8 +355,8 @@ fn a_hung_window_still_keeps_the_work_and_obeys_the_second_signal() {
     assert!(asked.elapsed() < Duration::from_secs(5), "второй раз ждали");
     assert_eq!(
         folder.entries(),
-        ["film.fcreator"],
-        "замок отпущен, настройки писать было некому"
+        ["film.fcreator", "workspace.toml"],
+        "замок отпущен, и настройки записаны без главного потока"
     );
 }
 
@@ -368,6 +378,7 @@ fn a_killed_window_holds_nobody() {
     mark(&mut next, 1.0);
     assert_eq!(next.end_by_system(), Farewell::Done);
     assert_eq!(markers_in(&film), 1);
+    next.take_last_settings().unwrap().wait(&|| false);
     assert_eq!(folder.entries().first().unwrap(), "film.fcreator");
 }
 
@@ -474,4 +485,76 @@ fn a_copy_in_memory_does_not_let_the_window_go() {
     assert!(places.lost().is_empty());
     let copies = places.untold(&[]);
     assert_eq!(markers_in(&copies[0]), 3);
+}
+
+/// Настройку сменили, а записать её не дали: папка закрыта. Окно — и живое, и зависшее — уходит, а выбор человека действует при
+/// следующем запуске и ложится в файл. Человеку об этом сказано.
+#[test]
+fn a_setting_that_could_not_be_written_is_back_at_the_next_start() {
+    for mood in ["", HUNG] {
+        let folder = TempDir::new("window-settings-closed");
+        film_in(&folder);
+        let own = folder.file(OWN_SETTINGS);
+        std::fs::create_dir(&own).unwrap();
+        let close = |mode| {
+            let rights = std::os::unix::fs::PermissionsExt::from_mode(mode);
+            std::fs::set_permissions(&own, rights).unwrap();
+        };
+        close(0o500);
+        let mut editor = Editor::start_telling(&folder, mood, Stdio::piped());
+        let complains = editor.program.stderr.take().unwrap();
+        editor.send(Signal::TERM);
+        editor.ended();
+        let said = std::io::read_to_string(complains).unwrap();
+        assert!(said.contains("The next start brings them back"), "{said}");
+        close(0o700);
+
+        let usual = crate::workspace::WorkspaceSettings::default().hover_previews;
+        let mut next = app_in(folder.path());
+        assert_ne!(
+            next.workspace.settings().hover_previews,
+            usual,
+            "окно: {mood}"
+        );
+        let context = egui::Context::default();
+        let texts = tests::run_frame(&context, &mut next, Vec::new(), 0.0);
+        let is_told = |text: &String| text == crate::workspace::BROUGHT_BACK;
+        assert!(texts.iter().any(is_told), "{texts:?}");
+        // Пока перемена не в файле, записку берегут: до него может и не дойти.
+        assert_eq!(notes_in(&folder), 1);
+        next.workspace.flush();
+        assert_eq!(notes_in(&folder), 0);
+        let written = WorkspaceStore::at(settings_in(folder.path())).load();
+        assert_ne!(written.contents.settings.hover_previews, usual);
+    }
+}
+
+/// Сколько записок о несохранённых настройках ждёт следующего запуска.
+fn notes_in(folder: &TempDir) -> usize {
+    SafePlaces::within(folder.path()).notes(".settings").len()
+}
+
+/// Файл настроек держит другая программа. Окно из-за этого на экране не остаётся: ждут файла, когда его уже нет, и не дольше срока.
+#[test]
+fn a_busy_settings_file_does_not_hold_the_closing_window() {
+    let folder = TempDir::new("window-settings-busy");
+    let mut app = app_in(folder.path());
+    app.keep_settings().unwrap();
+    app.change_settings(|own| own.noise.strength = 33);
+    let turn = FileLock::take(&settings_in(folder.path())).unwrap();
+    app.save.close_losing_all(&app.controller);
+    let context = egui::Context::default();
+    let began = Instant::now();
+    assert!(app.follow_close_approval(&context));
+    let last_settings = app.take_last_settings().unwrap();
+    drop(app);
+    let window_held = began.elapsed();
+    assert!(window_held < Duration::from_secs(1), "{window_held:?}");
+
+    last_settings.wait(&|| false);
+    let whole = began.elapsed();
+    assert!(whole < Duration::from_secs(6), "{whole:?}");
+    drop(turn);
+    let next = app_in(folder.path());
+    assert_eq!(next.workspace.settings().noise.strength, 33);
 }

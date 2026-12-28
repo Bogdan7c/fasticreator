@@ -10,7 +10,11 @@ use client::{
 };
 use serde_json::{Value, json};
 use service::*;
-use std::path::PathBuf;
+use std::{
+    io::{BufRead as _, BufReader, Write as _},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+};
 
 const CHANGES: &[&str] = &["--level", "edit", "--change-settings"];
 
@@ -219,6 +223,106 @@ fn a_damaged_file_survives_the_service() {
     let output = service.stop();
     assert!(output.status.success(), "{output:?}");
     let said = String::from_utf8(output.stderr).unwrap();
-    assert!(said.contains("settings file is damaged at 2:"), "{said}");
+    assert!(
+        said.contains("settings file has a mistake on line 2"),
+        "{said}"
+    );
     assert_eq!(text_of(&machine), text);
+
+    // Человек починил файл, и перемена, которой он тогда не принял, на месте.
+    machine.write_settings("[noise]\nframes = 2\n");
+    let service = machine.serve(None);
+    let client = service.connect(&helper).unwrap();
+    assert_eq!(value(&client, "noise.strength"), 5);
+    assert_eq!(value(&client, "noise.frames"), 2);
+    let output = service.stop();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("They are back now"), "{said}");
+    assert!(text_of(&machine).contains("strength = 5"));
+    let service = machine.serve(None);
+    assert_eq!(String::from_utf8(service.stop().stderr).unwrap(), "");
+}
+
+/// Службе велели закончить посреди потока просьб. Ответила «готово» — значит, записала и всем об этом рассказала; остальным честно
+/// отказано.
+#[test]
+fn what_the_service_confirmed_at_its_end_is_in_the_file() {
+    const ASKED: u64 = 4000;
+    let machine = Machine::new("settings-last-words");
+    let helper = machine.connector(CHANGES);
+    let service = machine.serve(None);
+    let listener = service.connect(&helper).unwrap();
+    listener.subscribe(&[Topic::Settings]).unwrap();
+    let socket = UnixStream::connect(&service.address).unwrap();
+    socket.set_read_timeout(Some(PATIENCE)).unwrap();
+    let (connector, secret) = &helper;
+    let mut lines = vec![
+        json!({ "type": "knock", "connector": connector, "secret": secret }),
+        json!({ "type": "hello", "version": { "major": 0, "minor": 4 }, "name": "In a hurry" }),
+    ];
+    // Просьбы идут, не дожидаясь ответов: конец застанет службу посреди них.
+    lines.extend((1..=ASKED).map(|number| {
+        json!({
+            "type": "request", "id": number, "do": "act", "operation": format!("hurry-{number}"), "seen": 1,
+            "action": "settings.set", "input": { "values": { "noise.strength": strength_at(number) } },
+        })
+    }));
+    let mut asks = socket.try_clone().unwrap();
+    let (confirmed, refused) = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for line in lines {
+                // Служба ушла раньше, чем её обо всём попросили.
+                if writeln!(asks, "{line}").is_err() {
+                    return;
+                }
+            }
+        });
+        let (mut confirmed, mut refused) = ((0, 0), Vec::new());
+        let mut service = Some(service);
+        for line in BufReader::new(&socket).lines() {
+            let Ok(line) = line else { break };
+            let answer: Value = serde_json::from_str(&line).unwrap();
+            let Some(number) = answer["id"].as_u64() else {
+                continue;
+            };
+            if answer["type"] == "done" {
+                assert!(refused.is_empty(), "после отказа ничего уже не принимают");
+                confirmed = (number, answer["output"]["version"].as_u64().unwrap());
+            } else {
+                refused.push(answer["refusal"]["reason"].clone());
+            }
+            if number == 40 {
+                let service = service.take().unwrap();
+                scope.spawn(move || assert!(service.stop().status.success()));
+            }
+        }
+        (confirmed, refused)
+    });
+    let (number, version) = confirmed;
+    assert!(
+        (40..ASKED).contains(&number),
+        "служба ушла не посреди просьб"
+    );
+    assert!(
+        refused.iter().all(|why| *why == "settings.closing"),
+        "{refused:?}"
+    );
+    let written = format!("strength = {}", strength_at(number));
+    assert!(
+        text_of(&machine).contains(&written),
+        "{written}: {}",
+        text_of(&machine)
+    );
+    let mut told = 0;
+    while let Ok(Some(News::Event(event))) = listener.next_news(PATIENCE) {
+        if let EventBody::SettingsChanged { version, .. } = event.body {
+            told = version;
+        }
+    }
+    assert_eq!(told, version, "о последней перемене рассказали");
+}
+
+/// Каждая просьба меняет значение, и ни одна не возвращает к исходному.
+fn strength_at(number: u64) -> u64 {
+    number % 90 + 1
 }

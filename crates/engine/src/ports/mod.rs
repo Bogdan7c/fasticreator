@@ -26,7 +26,7 @@ mod tests;
 mod workshop;
 
 pub use frames::SharedFrame;
-pub use workshop::{AsAsked, Kit, LentCard, OwnCard, Workshop};
+pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};
 
 use frames::FrameCraft;
 use kernel::{Prepared, Resources, Wanted, reasons};

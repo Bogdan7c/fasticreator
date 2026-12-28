@@ -4,6 +4,7 @@ use super::{
     models::model_choice,
     rows::{hint, number, row, switch, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     state::track_tool::NetworkView,
@@ -69,9 +70,8 @@ pub(super) fn show(
     }
     network(ui, config, view.network, actions);
     dropping(ui, config, &mut wanted);
-    if wanted != *current {
-        actions.push(SettingsAction::SetTracking(wanted));
-    }
+    let touched = Touched::between(current.clone(), wanted);
+    actions.extend(touched.map(SettingsAction::SetTracking));
 }
 
 /// Бросок титров и клипов на картинку.

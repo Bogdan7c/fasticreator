@@ -4,6 +4,7 @@ use super::rows::{
     number_row,
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     state::recording::RecordRequest,
@@ -187,7 +188,7 @@ fn help(ui: &mut Ui, config: &AppConfig, selection: &InspectorSelection<'_>, edi
             }
         });
     }
-    if settings != desk.settings {
-        edits.recording = Some(RecordRequest::Settings(settings));
+    if let Some(touched) = Touched::between(desk.settings, settings) {
+        edits.recording = Some(RecordRequest::Settings(touched));
     }
 }

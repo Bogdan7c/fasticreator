@@ -1,11 +1,16 @@
 //! Хозяин настроек: одна дорога для всех, один файл на двоих и рассказ, который не заваливает клиентов.
 use super::*;
 use crate::{
+    model::project::Project,
+    session::{
+        self, ClientSettings,
+        project::{Lifetime, SafePlaces},
+    },
     test_support::TempDir,
     workspace::{UiScale, store::FILE_NAME},
 };
 use document::file_lock::FileLock;
-use protocol::{ClientId, EventBody};
+use protocol::{ClientId, EventBody, Request, RequestId, ServerMessage, Subscribe, Topic};
 use std::{
     fs,
     sync::atomic::{AtomicUsize, Ordering},
@@ -39,9 +44,10 @@ fn set(
     expected: Option<u64>,
     name: &str,
     value: Value,
-) -> Result<Changed, MovedOn> {
+) -> Result<Changed, NotSet> {
     let setting = registry::find(name).unwrap();
-    home.set(Cause::client(ClientId(7)), expected, &[(setting, value)])
+    let asks = Cause::client(ClientId(7));
+    home.set(asks, expected, Wanted::Values, &[(setting, value)])
 }
 
 /// Ползунок под рукой: сотни шагов, а файл пишут один раз, когда рука остановилась.
@@ -176,7 +182,7 @@ fn a_look_and_a_write_never_overlap() {
             }
             let strength = 1 + (step % 90) as u8;
             change(&home, |own| own.noise.strength = strength);
-            home.write_now();
+            home.write_now().unwrap();
             // Отменить записанное мог бы и взгляд, начатый раньше: ему дают договорить.
             std::thread::sleep(Duration::from_micros(200));
             assert_eq!(home.now().noise.strength, strength);
@@ -190,16 +196,22 @@ fn an_old_version_stops_only_those_who_touch_the_same() {
     let seen = home.seen().version;
     set(&home, Some(seen), "noise.strength", 10.into()).unwrap();
     // Чужая перемена этого же — отказ с именем, и ничего не поменялось.
-    let refused = set(&home, Some(seen), "noise.strength", 20.into()).unwrap_err();
-    assert_eq!(refused.names, ["noise.strength"]);
+    let moved_on = |home: &SettingsHome| {
+        Err(NotSet::MovedOn {
+            version: home.seen().version,
+            names: vec!["noise.strength"],
+        })
+    };
+    let refused = set(&home, Some(seen), "noise.strength", 20.into());
+    assert_eq!(refused, moved_on(&home));
     assert_eq!(home.now().noise.strength, 10);
     // Другого никто не трогал.
     set(&home, Some(seen), "noise.frames", 3.into()).unwrap();
     let now = home.seen().version;
     set(&home, Some(now), "noise.strength", 20.into()).unwrap();
     // Номер из прошлого запуска, когда счёт был другим.
-    let refused = set(&home, Some(900), "noise.strength", 30.into()).unwrap_err();
-    assert_eq!(refused.version, home.seen().version);
+    let refused = set(&home, Some(900), "noise.strength", 30.into());
+    assert_eq!(refused, moved_on(&home));
 }
 
 /// Два хозяина одного файла: окно и служба. Каждый меняет своё, и целы перемены обоих.
@@ -216,13 +228,13 @@ fn two_programs_change_different_keys_and_keep_each_other() {
         scope.spawn(|| {
             for strength in 1..40 {
                 change(&one, |own| own.noise.strength = strength);
-                one.write_now();
+                one.write_now().unwrap();
             }
         });
         scope.spawn(|| {
             for percent in 11..50 {
                 change(&two, |own| own.proxies.heavy_percent = percent);
-                two.write_now();
+                two.write_now().unwrap();
             }
         });
     });
@@ -278,8 +290,9 @@ fn a_hand_made_edit_reaches_the_open_program() {
     wait_for("жалоба", || home.known().complaint.about.is_some());
     assert_eq!(home.now().noise.frames, 3);
     assert_eq!(home.now().scale, UiScale::Percent150);
-    // Уходя, программа дописывает своё.
+    // Уходя, программа дописывает своё, даже когда сторожа уже нет.
     drop(keeper);
+    assert_eq!(last_write(&home, &SafePlaces::default()), LastWrite::InFile);
     assert!(fs::read_to_string(&path).unwrap().contains("strength = 5"));
 }
 
@@ -316,4 +329,239 @@ fn news_of_a_slider_is_told_a_few_times() {
     news.add(&["noise.frames"], 301, Cause::client(ClientId(1)));
     news.add(&["noise.strength"], 302, Cause::client(ClientId(2)));
     assert_eq!(news.take(due).0, Cause::kernel());
+}
+
+/// Программа заканчивает: новых просьб не берут, а о том, что взяли, рассказывают сразу, хоть срок новости и не вышел.
+#[test]
+fn an_ending_program_refuses_and_tells_the_last_news() {
+    let home = SettingsHome::in_memory();
+    let project = Project::new(Default::default());
+    let host = session::open(project, &ClientSettings::default(), Default::default()).unwrap();
+    let link = session::connect_window(&host.session()).unwrap().link;
+    let subscribe = Request::Subscribe(Subscribe {
+        topics: vec![Topic::Settings],
+        after: None,
+    });
+    let answer = host.session().handle(link, RequestId(1), subscribe);
+    assert!(matches!(answer, ServerMessage::Subscribed { .. }));
+    home.serve(&host);
+    for strength in [30, 20] {
+        set(&home, None, "noise.strength", strength.into()).unwrap();
+    }
+    home.stop_accepting();
+    let told = host.session().read_events(link, 100).unwrap().events;
+    let versions = told.iter().filter_map(|event| match event.body {
+        EventBody::SettingsChanged { version, .. } => Some(version),
+        _ => None,
+    });
+    // Сторожа здесь нет, и рассказать больше некому.
+    assert_eq!(versions.collect::<Vec<_>>(), [3]);
+    let refused = set(&home, None, "noise.strength", 10.into());
+    assert_eq!(refused, Err(NotSet::Ending));
+    assert_eq!(home.now().noise.strength, 20);
+    // Окно могло и остаться.
+    home.accept_again();
+    set(&home, None, "noise.strength", 10.into()).unwrap();
+    assert_eq!(home.now().noise.strength, 10);
+}
+
+fn last_write(home: &SettingsHome, places: &SafePlaces) -> LastWrite {
+    let writing = LastWriting::begin(home, places.clone());
+    writing.wait(&|| false).unwrap()
+}
+
+/// Папка настроек закрыта до самого конца. Несохранённое ложится в сторону и возвращается, кроме того, что файл за это время поменял сам.
+#[cfg(unix)]
+#[test]
+fn what_the_file_did_not_take_comes_back_unless_the_file_is_newer() {
+    let directory = TempDir::new("home-aside");
+    let own = directory.file("own");
+    fs::create_dir(&own).unwrap();
+    let path = own.join(FILE_NAME);
+    let close = |mode| {
+        let rights = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        fs::set_permissions(&own, rights).unwrap();
+    };
+    let places = SafePlaces::within(&directory.file("personal"));
+    fs::write(
+        &path,
+        "version = 2\nmatter_seconds = 7\n[noise]\nstrength = 40\n",
+    )
+    .unwrap();
+    let open = || SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK).bring_back(&places);
+    let home = open();
+    change(&home, |own| {
+        own.noise.strength = 33;
+        own.matter_seconds = 9.0;
+        // Закрытое чужим программам — такая же перемена.
+        own.door.web_port = 5555;
+        own.motion_seconds = Some(2.0);
+    });
+    let memory = WindowMemory {
+        mixer_visible: true,
+        ..home.memory()
+    };
+    home.remember(&memory);
+    close(0o500);
+    let last = last_write(&home, &places);
+    let LastWrite::Aside { note, lives, .. } = &last else {
+        panic!("{last:?}");
+    };
+    assert_eq!(*lives, Lifetime::Lasting);
+    let rights = fs::metadata(note).unwrap().permissions();
+    let mode = std::os::unix::fs::PermissionsExt::mode(&rights);
+    assert_eq!(mode & 0o777, 0o600, "записка — для одного хозяина");
+    // Конец бывает и в два приёма: второй записки о том же не нужно.
+    assert_eq!(last_write(&home, &places), last);
+    assert_eq!(places.notes(".settings").len(), 1);
+    close(0o700);
+
+    // Человек поправил файл, пока программы не было.
+    let by_hand = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        by_hand.replace("matter_seconds = 7", "matter_seconds = 3"),
+    )
+    .unwrap();
+    let next = open();
+    let now = next.now();
+    assert_eq!((now.noise.strength, now.door.web_port), (33, 5555));
+    assert_eq!((now.matter_seconds, now.motion_seconds), (3.0, Some(2.0)));
+    assert!(next.memory().mixer_visible);
+    assert!(
+        next.take_return() && !next.take_return(),
+        "говорят один раз"
+    );
+    next.write_now().unwrap();
+    assert!(
+        places.notes(".settings").is_empty(),
+        "записка своё отслужила"
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("matter_seconds = 3"), "{text}");
+    assert!(text.contains("strength = 33"), "{text}");
+    assert!(!open().take_return());
+}
+
+/// Файл сломан и при следующем запуске: записка ждёт, пока его починят. Записок другого файла не трогают вовсе.
+#[test]
+fn the_note_waits_for_a_file_that_can_be_read() {
+    let directory = TempDir::new("home-aside-damaged");
+    let path = directory.file(FILE_NAME);
+    let places = SafePlaces::within(&directory.file("personal"));
+    let open = |path: &PathBuf| {
+        SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK).bring_back(&places)
+    };
+    fs::write(&path, "version = 2\n").unwrap();
+    let home = open(&path);
+    change(&home, |own| own.noise.strength = 33);
+    fs::write(&path, "version = 2\n[noise\n").unwrap();
+    assert!(matches!(
+        last_write(&home, &places),
+        LastWrite::Aside { .. }
+    ));
+
+    let usual = WorkspaceSettings::default().noise.strength;
+    assert_eq!(open(&path).now().noise.strength, usual);
+    let other = directory.file("other.toml");
+    assert_eq!(open(&other).now().noise.strength, usual);
+    assert_eq!(places.notes(".settings").len(), 1);
+    fs::write(&path, "version = 2\n").unwrap();
+    assert_eq!(open(&path).now().noise.strength, 33);
+}
+
+/// Некуда положить и записку: об этом говорят прямо, а не молчат.
+#[test]
+fn a_change_with_no_place_at_all_is_named_lost() {
+    let directory = TempDir::new("home-nowhere");
+    let path = directory.file(FILE_NAME);
+    fs::write(&path, "version = 2\n[noise\n").unwrap();
+    let home = SettingsHome::load(WorkspaceStore::at(path), QUICK);
+    change(&home, |own| own.noise.strength = 33);
+    let last = last_write(&home, &SafePlaces::default());
+    let LastWrite::Nowhere { why } = &last else {
+        panic!("{last:?}");
+    };
+    assert!(matches!(why, WorkspaceError::Malformed { .. }));
+    let text = crate::workspace::words::last_write_text(&last).unwrap();
+    assert!(
+        text.contains("mistake on line 2") && text.contains("lost"),
+        "{text}"
+    );
+}
+
+/// Сброс забывает сам выбор: ключ уходит из файла, даже если стояло в нём исходное значение.
+#[test]
+fn a_reset_takes_the_key_out_of_the_file() {
+    let directory = TempDir::new("home-reset");
+    let path = directory.file(FILE_NAME);
+    let usual = WorkspaceSettings::default().noise;
+    let text = format!(
+        "version = 2\n[noise]\n# тихо\nstrength = 40\nframes = {}\n",
+        usual.frames
+    );
+    fs::write(&path, text).unwrap();
+    let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+    let named = ["noise.strength", "noise.frames"].map(|name| {
+        let setting = registry::find(name).unwrap();
+        (setting, setting.usual().clone())
+    });
+    let changed = home.set(Cause::kernel(), None, Wanted::Reset, &named);
+    assert_eq!(changed.unwrap().names, ["noise.strength"]);
+    home.write_now().unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        !text.contains("strength =") && !text.contains("frames ="),
+        "{text}"
+    );
+    assert!(text.contains("# тихо"), "{text}");
+}
+
+/// Файл переписали на месте, и вышел он той же длины с тем же временем: так поступает копирование с сохранением времени. Он всё
+/// равно другой.
+#[cfg(unix)]
+#[test]
+fn a_file_of_the_same_length_and_time_is_still_noticed() {
+    let directory = TempDir::new("home-same-look");
+    let path = directory.file(FILE_NAME);
+    fs::write(&path, "version = 2\n[noise]\nstrength = 40\n").unwrap();
+    let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+    let written_at = fs::metadata(&path).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    fs::write(&path, "version = 2\n[noise]\nstrength = 41\n").unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(written_at).unwrap();
+    home.look();
+    home.look();
+    assert_eq!(home.now().noise.strength, 41);
+}
+
+/// Диск не отвечает вовсе: на месте файла канал, открыть который нельзя, пока в него никто не пишет. Ждут его до срока, а перемены
+/// ложатся в сторону.
+#[cfg(unix)]
+#[test]
+fn a_disk_that_never_answers_is_not_waited_for() {
+    let directory = TempDir::new("home-hung-disk");
+    let path = directory.file(FILE_NAME);
+    let places = SafePlaces::within(&directory.file("personal"));
+    let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+    change(&home, |own| own.noise.strength = 33);
+    let made = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(made.unwrap().success());
+    let began = Instant::now();
+    let last = LastWriting::begin(&home, places.clone()).wait(&|| false);
+    let waited = began.elapsed();
+    let Some(LastWrite::Aside { why, .. }) = last else {
+        panic!("{last:?}");
+    };
+    let WorkspaceError::Write { kind, .. } = why else {
+        panic!("{why:?}");
+    };
+    assert_eq!(kind, std::io::ErrorKind::TimedOut);
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    // Просят поторопиться — ждут куда меньше.
+    let began = Instant::now();
+    LastWriting::begin(&home, places).wait(&|| true).unwrap();
+    let waited = began.elapsed();
+    assert!(waited < Duration::from_secs(2), "{waited:?}");
 }

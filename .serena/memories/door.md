@@ -10,7 +10,7 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 - `src/session/project/places.rs`: `SafePlaces` (personal `Unsaved projects`, beside the project, private folder in the system temp), `Lifetime`: a system temp folder on tmpfs is `UntilRestart`, which is not "saved" (`ending::NotSafe`), the window keeps asking. `Lost` notes `.name.pid.lost`. Rights of a copy and its note: 0600 and no wider than the project. Every place is waited for with a limit (`in_time.rs`).
 - `src/ending/`: the end asked for by the system, shared by the window and the service. `Stop` (signals), `LastSave` (own file, else a copy; every disk wait has a limit). Window part: `src/app/ending.rs`; questions about files and copies: `src/app/kept_work.rs`, `src/app/save_flow/stuck.rs`.
 - `src/serve/`: `--serve [project] [--stdin]`, `--connectors`. `following.rs`: the running service obeys changed settings (autosave, black box, channels).
-- Rights to settings are in no level: `--read-settings`, `--change-settings` (`Access::grants_with`), such a connector is "own" on the Connections page. Settings for outside programs: `mem:settings`.
+- Rights to settings are in no level: `Access.settings` (`SettingsAccess`), two switches on the Connections page or `--read-settings`, `--change-settings`. Settings for outside programs: `mem:settings`.
 - Window: `src/ui/connections/` (page and question card), `src/app/door_desk.rs`, `src/state/connections.rs`.
 
 ## Invariants

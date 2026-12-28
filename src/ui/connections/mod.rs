@@ -4,9 +4,12 @@ mod words;
 
 pub use question::show as show_question;
 
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
-    session::door::{Access, ConnectorView, DoorAction, DoorSettings, DoorView, Level, Profile},
+    session::door::{
+        Access, ConnectorView, DoorAction, DoorSettings, DoorView, Level, Profile, SettingsAccess,
+    },
     state::connections::{ConnectionsPage, NewSecret},
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::settings::{
@@ -91,9 +94,9 @@ pub fn show(
     });
     let asked = asked.into_iter().map(SettingsAction::Connections);
     let mut actions: Vec<_> = asked.collect();
-    if wanted != *settings {
+    if let Some(touched) = Touched::between(settings.clone(), wanted) {
         // Настройка идёт тем же входом, что и остальные настройки окна.
-        let change = WorkspaceAction::SetDoor(Box::new(wanted));
+        let change = WorkspaceAction::SetDoor(Box::new(touched));
         actions.push(SettingsAction::Workspace(change));
     }
     actions
@@ -368,6 +371,21 @@ fn limits(
             }
         });
     });
+    let settings = access.settings;
+    if switch(ui, config, words::SEE_SETTINGS, settings.sees()) {
+        access.settings = match settings.sees() {
+            true => SettingsAccess::Closed,
+            false => SettingsAccess::See,
+        };
+    }
+    if switch(ui, config, words::CHANGE_SETTINGS, settings.changes()) {
+        // Менять вслепую нельзя, поэтому одно право включает и другое. А видеть можно и не меняя.
+        access.settings = match settings.changes() {
+            true => SettingsAccess::See,
+            false => SettingsAccess::Change,
+        };
+    }
+    hint(ui, config, words::ABOUT_SETTINGS);
     row(ui, config, "Files", |knob| {
         if button(knob, config, "Add folder…") {
             asked.push(ConnectionsAction::ChooseFolder(view.connector.id.clone()));

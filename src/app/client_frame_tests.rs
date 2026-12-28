@@ -1,7 +1,10 @@
 //! Кадр, который видит человек, и кадр, который получает чужая программа, — один и тот же до точки.
 use super::*;
 use crate::{
-    engine::ports::{LentCard, SharedFrame},
+    engine::{
+        format_trials::FormatTrials,
+        ports::{LentCard, SharedFrame},
+    },
     export::{ExportDesk, HelperProcess},
     model::{
         clip_style::ClipStyle,
@@ -9,6 +12,7 @@ use crate::{
         shape::{Shape, ShapeKind},
     },
     session::{ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions},
+    workspace::{SettingsHome, as_asked},
 };
 use kernel::{Arrival, DiskFiles, Host, Link, Opened, Rights, Standing};
 use protocol::{
@@ -84,7 +88,9 @@ fn a_client_gets_the_very_frame_the_window_shows() {
 
     let card = Arc::<LentCard>::default();
     let shelves = Shelves::within("/nonexistent");
-    card.lend(&gpu(), &shelves, media_engine::films::FilmStyle::default());
+    let trials = FormatTrials::within("/nonexistent".into(), "test card");
+    card.lend(&gpu(), &shelves, &trials);
+    let card = Arc::new(as_asked(&SettingsHome::in_memory(), card));
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());

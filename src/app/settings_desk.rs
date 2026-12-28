@@ -1,5 +1,6 @@
 //! Окно настроек: исполняет его просьбы и присматривает за кешем.
 use super::{EditorApp, black_box_desk::recorder_settings, file_dialogs::FilePurpose};
+use crate::preferences::touched::Touched;
 use crate::{
     engine::{cache_care::Allowance, cache_folder::cache_home},
     model::{
@@ -164,6 +165,22 @@ impl EditorApp {
         self.follow_settings();
     }
 
+    /// То же для раздела, который панель отдаёт целиком: из него берут только то, что человек тронул. Сличают с тем, что ему
+    /// показали, а не с нынешним: соседнее поле за это время могла сменить чужая программа.
+    pub(super) fn change_section<Section>(
+        &mut self,
+        touched: Touched<Section>,
+        section: impl Fn(&mut WorkspaceSettings) -> &mut Section,
+    ) {
+        let mut shown = WorkspaceSettings::clone(self.workspace.settings());
+        *section(&mut shown) = touched.shown;
+        let home = self.workspace.home();
+        home.change_as_owner(self.controller.person(), &shown, |own| {
+            *section(own) = touched.wanted;
+        });
+        self.follow_settings();
+    }
+
     /// С этого мига настройки сами доходят до файла и до других программ, рисует окно кадры или нет.
     pub(super) fn keep_settings(&mut self) -> std::io::Result<()> {
         let keeper = SettingsKeeper::start(self.workspace.home().clone())?;
@@ -237,9 +254,9 @@ impl EditorApp {
                 self.change_settings(|own| own.pause_on_scrub = pauses);
             }
             WorkspaceAction::SetBlackBox(wanted) => {
-                self.change_settings(|own| own.black_box = *wanted);
+                self.change_section(*wanted, |own| &mut own.black_box);
             }
-            WorkspaceAction::SetDoor(wanted) => self.change_settings(|own| own.door = *wanted),
+            WorkspaceAction::SetDoor(wanted) => self.change_section(*wanted, |own| &mut own.door),
         }
     }
 
@@ -271,33 +288,33 @@ impl EditorApp {
                 self.change_settings(|own| own.motion_seconds = seconds);
             }
             SettingsAction::SetTracking(tracking) => {
-                self.change_settings(|own| own.tracking = tracking);
+                self.change_section(tracking, |own| &mut own.tracking);
             }
-            SettingsAction::SetDetail(detail) => self.change_settings(|own| own.detail = detail),
-            SettingsAction::SetNoise(noise) => self.change_settings(|own| own.noise = noise),
+            SettingsAction::SetDetail(detail) => self.change_section(detail, |own| &mut own.detail),
+            SettingsAction::SetNoise(noise) => self.change_section(noise, |own| &mut own.noise),
             SettingsAction::SetSmoothMotion(motion) => {
-                self.change_settings(|own| own.smooth_motion = motion);
+                self.change_section(motion, |own| &mut own.smooth_motion);
             }
             SettingsAction::SetObjectMasks(masks) => {
-                self.change_settings(|own| own.object_masks = masks);
+                self.change_section(masks, |own| &mut own.object_masks);
             }
             SettingsAction::SetRenderCache(wanted) => {
-                self.change_settings(|own| own.render_cache = wanted);
+                self.change_section(wanted, |own| &mut own.render_cache);
             }
             SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),
             SettingsAction::SetProxies(proxies) => {
-                self.change_settings(|own| own.proxies = proxies);
+                self.change_section(proxies, |own| &mut own.proxies);
             }
             SettingsAction::CheckProxyFormat(recipe) => self.cache_desk.check_recipe(recipe),
             SettingsAction::SetOriginals(originals) => {
-                self.change_settings(|own| own.originals = originals);
+                self.change_section(originals, |own| &mut own.originals);
             }
             SettingsAction::SetOccupied(occupied) => {
-                self.change_settings(|own| own.occupied = occupied);
+                self.change_section(occupied, |own| &mut own.occupied);
             }
             SettingsAction::SetStorage(storage) => {
-                self.change_settings(|own| own.storage = storage);
+                self.change_section(storage, |own| &mut own.storage);
             }
             SettingsAction::ChooseCacheFolder => self.ask_for_file(FilePurpose::CacheFolder),
             SettingsAction::UseUsualCacheFolder => self.use_cache_folder(None),

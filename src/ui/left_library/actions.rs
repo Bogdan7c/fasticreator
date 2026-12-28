@@ -17,6 +17,7 @@ use crate::model::project::{Material, SourceEdit};
 use crate::model::shape::ShapeKind;
 use crate::model::speech_fixes::SpeechFix;
 use crate::model::time::{Time, TimeRange};
+use crate::preferences::touched::Touched;
 use crate::spoken::gaps::{CutGap, GapKey, GapRules};
 use crate::state::effect_note::EffectAction;
 use crate::state::speech_selection::WordSpan;
@@ -64,7 +65,7 @@ pub enum TranscriptAction {
 pub enum GapsAction {
     Open,
     Close,
-    SetRules(GapRules),
+    SetRules(Touched<GapRules>),
     /// Не трогать это место или снова укоротить его вместе с другими.
     Toggle(GapKey),
     /// Вернуть вырезанную паузу.

@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, row, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     widgets::{
@@ -87,7 +88,6 @@ pub(super) fn show(
         config,
         "Finer detail keeps more hair and takes longer. Existing masks are refined again.",
     );
-    if wanted != *current {
-        actions.push(SettingsAction::SetObjectMasks(wanted));
-    }
+    let touched = Touched::between(current.clone(), wanted);
+    actions.extend(touched.map(SettingsAction::SetObjectMasks));
 }

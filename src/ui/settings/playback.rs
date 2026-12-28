@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, row, switch},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     theme::fonts,
@@ -86,7 +87,6 @@ fn originals(
     if switch(ui, config, "Repeat", wanted.repeat) {
         wanted.repeat = !wanted.repeat;
     }
-    if wanted != current {
-        actions.push(SettingsAction::SetOriginals(wanted));
-    }
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetOriginals));
 }

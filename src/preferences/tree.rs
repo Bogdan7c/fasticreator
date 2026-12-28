@@ -54,7 +54,7 @@ fn shorten(tree: &mut Value) {
 }
 
 /// `None` — число двойной точности, и сокращать его нельзя.
-fn shortest(number: f64) -> Option<f64> {
+pub(super) fn shortest(number: f64) -> Option<f64> {
     let single = number as f32;
     let is_single = f64::from(single) == number;
     is_single.then(|| single.to_string().parse().ok()).flatten()

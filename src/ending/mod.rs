@@ -5,6 +5,8 @@
 //! | `signals` | Просьбы системы закончить |
 //! | `last_save` | Последняя запись: в свой файл, а не вышло — копией в стороне |
 //!
+//! По тому же правилу уходят и настройки, но ведёт их запись хозяин: [`LastWriting`](crate::workspace::LastWriting).
+//!
 //! Где лежат копии и как о них узнаёт человек, решает [`SafePlaces`](crate::session::project::SafePlaces).
 //!
 //! Правила одни у окна и у службы без окна. Сначала бережётся то, что уже подтверждено, и только потом чего-нибудь ждут: сколько
@@ -22,4 +24,4 @@ use std::time::Duration;
 pub const DISK_ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 
 /// Столько ждут копии, когда просят поторопиться. Исправному диску этого довольно, а совсем не ждать значило бы потерять работу.
-const HURRIED_PLACE_ANSWERS_WITHIN: Duration = Duration::from_millis(300);
+pub const HURRIED_PLACE_ANSWERS_WITHIN: Duration = Duration::from_millis(300);

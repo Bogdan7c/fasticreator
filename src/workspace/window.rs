@@ -7,6 +7,7 @@ use super::{
     BlackBoxSettings, KeyPanelView, NotesView, PanelId, PanelPlan, PanelRequest, SettingsHome,
     UiScale, WindowMemory, WorkspaceError, WorkspaceSettings,
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::LayoutConfig, preferences::scopes::ScopeSettings, session::door::DoorSettings,
     theme::ThemeChoice,
@@ -43,9 +44,9 @@ pub enum WorkspaceAction {
     SetTheme(ThemeChoice),
     SetPauseOnScrub(bool),
     /// Что редактор помнит о себе.
-    SetBlackBox(Box<BlackBoxSettings>),
+    SetBlackBox(Box<Touched<BlackBoxSettings>>),
     /// Кого пускать снаружи: каналы, адрес и пределы.
-    SetDoor(Box<DoorSettings>),
+    SetDoor(Box<Touched<DoorSettings>>),
 }
 
 /// Рабочее место одного окна.
@@ -271,9 +272,11 @@ impl Workspace {
         self.remember();
     }
 
-    /// Пишет на диск сейчас же: закрывающемуся окну ждать некогда.
+    /// Пишет на диск сейчас же: проверке ждать незачем.
+    #[cfg(test)]
     pub fn flush(&self) {
-        self.home.write_now();
+        // Беду расскажет `take_new_complaint`.
+        let _ = self.home.write_now();
     }
 }
 

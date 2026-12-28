@@ -65,7 +65,8 @@ use crate::font_shelf::FontShelf;
 use crate::sound_balance::SoundBalancer;
 use crate::title_styles::TitleStyles;
 use crate::workspace::{
-    SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, complaint_text,
+    BROUGHT_BACK, LastWriting, SettingsHome, SettingsKeeper, SettingsPort, Workspace,
+    WorkspaceStore, as_asked, complaint_detail, complaint_text,
 };
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
@@ -206,7 +207,7 @@ use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
 
-use crate::engine::ports::{AsAsked, LentCard, exports::Finished};
+use crate::engine::ports::{LentCard, exports::Finished};
 use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
@@ -373,6 +374,8 @@ pub struct EditorApp {
     workspace: Workspace,
     /// Пишет настройки на диск и замечает чужие правки. В проверках его нет, пока проверка не заведёт сама.
     settings_keeper: Option<SettingsKeeper>,
+    /// Идёт с того мига, как решено закрыться.
+    last_settings: Option<LastWriting>,
     /// Какая палитра уже отдана egui.
     applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
@@ -413,7 +416,8 @@ impl EditorApp {
         let document = fixture.into_project();
         // Собираем приложение из выбранного документа, места настроек и движка.
         let wake = gpu.wake.clone();
-        let home = SettingsHome::load(store, (&config.background).into());
+        let home =
+            SettingsHome::load(store, (&config.background).into()).bring_back(&SafePlaces::usual());
         // Движок открывает кеш сразу, поэтому место выбирают раньше него.
         let settings = home.now();
         let storage = &settings.storage;
@@ -545,10 +549,7 @@ impl EditorApp {
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
-        let asked = AsAsked::new(lent_card.clone(), {
-            let home = workspace.home().clone();
-            move || home.now().footage_looks()
-        });
+        let asked = as_asked(workspace.home(), lent_card.clone());
         let engine_ports = EnginePorts::new(Arc::new(asked), exports.clone(), &clients);
         let opened = Opened::new(document);
         let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
@@ -577,6 +578,7 @@ impl EditorApp {
             last_work: ending::LastWork::of(
                 controller.host().clone(),
                 controller.home().clone(),
+                workspace.home().clone(),
                 exports.clone(),
             ),
             left_over: Default::default(),
@@ -711,6 +713,7 @@ impl EditorApp {
             clipboard: None,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
+            last_settings: None,
             settings_keeper: None,
             // Тема ещё не отдана контексту: это случится в первом кадре.
             applied_theme: None,
@@ -950,7 +953,13 @@ impl EditorApp {
         self.follow_settings();
         // Причину отказа настроек компоновки показываем словами, а не прячем.
         if let Some(error) = self.workspace.take_new_complaint() {
-            self.state.notify(complaint_text(&error));
+            let text = complaint_text(&error);
+            match complaint_detail(&error) {
+                Some(detail) => self.state.notify_with(text, detail),
+                None => self.state.notify(text),
+            }
+        } else if self.workspace.home().take_return() {
+            self.state.notify(BROUGHT_BACK);
         }
         // Читаем ввод жеста до отрисовки панелей: Escape отменяет жест, начатый раньше.
         self.follow_gesture_input(ui);

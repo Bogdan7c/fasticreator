@@ -1,7 +1,7 @@
 //! Файл настроек на настоящем диске: что из него берут, чего в нём не трогают и как он переживает прежние имена и форматы.
 use super::{
     SettingsHome, UiScale, WindowMemory, Workspace, WorkspaceError, WorkspaceSettings,
-    WorkspaceStore,
+    WorkspaceStore, complaint_text,
     patch::{Changes, changes_between},
     registry,
     store::{Contents, FILE_NAME, Loaded, read_text},
@@ -28,7 +28,8 @@ fn home_at(store: WorkspaceStore) -> SettingsHome {
 /// Меняет настройку и сразу пишет файл.
 fn change(home: &SettingsHome, edit: impl FnOnce(&mut WorkspaceSettings)) {
     home.change_as_owner(Cause::kernel(), &home.now(), edit);
-    home.write_now();
+    // Записать удаётся не всегда, и о беде здесь спрашивают хозяина.
+    let _ = home.write_now();
 }
 
 fn contents(text: &str) -> Contents {
@@ -138,32 +139,35 @@ fn a_save_in_the_middle_of_a_write_is_not_lost() {
     assert!(written.found.is_some());
 }
 
-/// Исходное значение в файле не держат, но слова человека рядом с ключом дороже этого правила.
+/// Ключ, который уже стоит в файле, при возврате к исходному меняется на месте: слова рядом с ним остаются о нём. А нового ключа
+/// ради исходного значения не заводят.
 #[test]
-fn a_usual_value_leaves_the_file_unless_the_person_wrote_about_it() {
+fn a_usual_value_changes_its_key_in_place_and_brings_no_new_one() {
     let directory = TempDir::new("settings-usual");
     let path = directory.file(FILE_NAME);
     fs::write(&path, BY_HAND).unwrap();
     let home = home_at(WorkspaceStore::at(path.clone()));
     let usual = WorkspaceSettings::default();
+    change(&home, |own| own.matter_seconds = 7.0);
+    let before = read(&path);
+    assert!(before.contains("matter_seconds = 7"), "{before}");
     change(&home, |own| {
         own.pause_on_scrub = usual.pause_on_scrub;
         own.noise = usual.noise;
         own.theme = usual.theme;
+        own.matter_seconds = usual.matter_seconds;
+        own.keep_music = usual.keep_music;
     });
-    let text = read(&path);
-    assert!(!text.contains("pause_on_scrub"), "{text}");
-    assert!(!text.contains("frames"), "{text}");
-    for word in [
-        "# Мои настройки, не трогать!",
-        "# тёмная",
-        "# вернуть зимой",
-        "# тихий зал",
-    ] {
-        assert!(text.contains(word), "пропало «{word}»: {text}");
-    }
-    let found = contents(&text).settings;
-    assert_eq!((found.theme, found.noise), (usual.theme, usual.noise));
+    let expected = before
+        .replace("theme = \"light\"", "theme = \"dark\"")
+        .replace("pause_on_scrub = false", "pause_on_scrub = true")
+        .replace("strength = 40", "strength = 100")
+        .replace("frames = 3", &format!("frames = {}", usual.noise.frames))
+        .replace(
+            "matter_seconds = 7",
+            &format!("matter_seconds = {}", usual.matter_seconds),
+        );
+    assert_eq!(read(&path), expected);
 }
 
 /// Ключ, которого не стало совсем, уносит только себя.
@@ -324,7 +328,7 @@ fn a_file_we_do_not_understand_is_never_rewritten() {
         assert!(home.seen().trouble.is_some_and(|error| is_expected(&error)));
         // Починили — перемена легла поверх починенного.
         fs::write(&path, "version = 2\nscale = \"125\"\n").unwrap();
-        home.write_now();
+        home.write_now().unwrap();
         let found = contents(&read(&path)).settings;
         assert_eq!(
             (found.scale, found.pause_on_scrub),
@@ -495,4 +499,55 @@ fn looking_for_settings_creates_nothing_and_a_named_file_has_no_neighbours() {
     write_former(&directory, "version = 2\nscale = \"125\"\n");
     let named = directory.file(&format!("fasticreator/{FILE_NAME}"));
     assert_eq!(WorkspaceStore::at(named).load(), Loaded::default());
+}
+
+/// Файл настроек — ссылка в папку, которой сейчас нет: диск не подключён. Ссылку файлом не подменяют, об этом говорят, а вернулась
+/// папка — перемена ложится в настоящий файл.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_missing_file_is_never_replaced() {
+    let directory = TempDir::new("settings-lost-link");
+    let (path, real) = (
+        directory.file(FILE_NAME),
+        directory.file("dotfiles/real.toml"),
+    );
+    std::os::unix::fs::symlink(&real, &path).unwrap();
+    let home = home_at(WorkspaceStore::at(path.clone()));
+    let complaint = home.take_complaint().expect("о пропаже говорят сразу");
+    assert!(
+        complaint_text(&complaint).contains("real.toml"),
+        "{complaint:?}"
+    );
+    change(&home, |own| own.noise.strength = 55);
+    assert!(path.symlink_metadata().unwrap().is_symlink());
+    assert!(!real.exists(), "и папку на том конце не заводят");
+    assert!(home.seen().trouble.is_some());
+
+    fs::create_dir(real.parent().unwrap()).unwrap();
+    fs::write(&real, BY_HAND).unwrap();
+    home.write_now().unwrap();
+    assert_eq!(
+        read(&real),
+        BY_HAND.replace("strength = 40", "strength = 55")
+    );
+    assert!(path.symlink_metadata().unwrap().is_symlink());
+    assert_eq!(home.seen().trouble, None);
+}
+
+/// Человек писал и возле размеров панелей, которых новый формат не берёт: слова остаются в файле.
+#[test]
+fn words_about_former_sizes_survive_the_new_format() {
+    let directory = TempDir::new("settings-former-words");
+    let path = directory.file(FILE_NAME);
+    let text = "version = 1\n# узкая библиотека\nlibrary_width = 200.0 # для ноутбука\n\
+                pause_on_scrub = false\ntimeline_height = 268.0 # низкий\n";
+    fs::write(&path, text).unwrap();
+    let home = home_at(WorkspaceStore::at(path.clone()));
+    change(&home, |own| own.noise.strength = 55);
+    let text = read(&path);
+    assert!(!text.contains("library_width = "), "{text}");
+    for words in ["# узкая библиотека", "# для ноутбука", "# низкий"]
+    {
+        assert!(text.contains(words), "пропало «{words}»: {text}");
+    }
 }
