@@ -14,68 +14,37 @@ use super::{
 use crate::model::{ids::TrackId, knowledge::Knowledge};
 use std::collections::BTreeSet;
 
-/// Как одна из правок сдвинула начало.
-#[derive(Debug, Clone)]
-pub struct Step {
-    pub from: Project,
-    pub to: Project,
-}
-
 impl Sides<'_> {
-    /// Сводит два начала в одно: к `ours` добавляется всё, что поменяли в `theirs`. О чём они спорят, остаётся как в `ours`, и только
-    /// оно: верни мы из-за одного свойства весь документ — вместе с ним пропало бы и то, о чём никто не спорил.
-    ///
-    /// `later` — шаги, которыми начало пришло к `ours`. Поменяли в них то же самое, значит, это уже их дело, даже если значение в итоге
-    /// вышло прежним: по одним снимкам этого не видно.
-    pub fn merge_starts(self, later: &[Step], knowledge: &Knowledge) -> Project {
-        let mut disputed = self.changed_again(later);
+    /// Приём поверх начала, в котором нет чего-то, что было при нём: он сделал из `base` `ours`, а перед ним теперь `theirs`. О чём они
+    /// спорят, остаётся как у него, и только оно: верни мы из-за одного свойства весь документ — вместе с ним пропало бы и то, о чём
+    /// никто не спорил.
+    pub fn merge_starts(self, knowledge: &Knowledge) -> Project {
+        let mut disputed: BTreeSet<Pick> = BTreeSet::new();
+        let mut undisputed: Option<Project> = None;
         // С каждым кругом спорного больше, поэтому кругов не больше, чем перемен.
         loop {
-            let known = disputed.len();
-            let chosen = if disputed.is_empty() {
-                None
-            } else {
-                let yielding = self.base.changes_at(self.theirs, &disputed);
-                let choice = Choice::Except(yielding);
-                match self.base.choose(self.theirs, &choice, knowledge) {
-                    Ok(chosen) => Some(chosen.document),
-                    // Кроме спорного, там ничего и не меняли.
-                    Err(_) => return self.ours.clone(),
-                }
-            };
             let sides = Sides {
-                theirs: chosen.as_ref().unwrap_or(self.theirs),
+                theirs: undisputed.as_ref().unwrap_or(self.theirs),
                 ..self
             };
-            match sides.merge(knowledge) {
+            let disputes = match sides.merge(knowledge) {
                 Ok(mut merged) if merged.unconfirmed_numbers().is_empty() => {
                     merged.leave_numbers();
                     return merged;
                 }
                 // Пересчёт завёл новое, а выдать ему номер некому: начало никто не выпускает. Сегодня он при слиянии ничего не заводит.
                 Ok(_) => return self.ours.clone(),
-                Err(disputes) => disputed.extend(disputes.iter().map(Dispute::of_theirs)),
-            }
-            if disputed.len() == known {
-                return self.ours.clone();
+                Err(disputes) => disputes,
+            };
+            let known = disputed.len();
+            disputed.extend(disputes.iter().map(Dispute::of_theirs));
+            let choice = Choice::Except(self.base.changes_at(self.theirs, &disputed));
+            match self.base.choose(self.theirs, &choice, knowledge) {
+                Ok(chosen) if disputed.len() > known => undisputed = Some(chosen.document),
+                // Кроме спорного, там ничего и не меняли.
+                _ => return self.ours.clone(),
             }
         }
-    }
-
-    /// Что из перемен другой стороны поменяли и эти шаги.
-    fn changed_again(self, later: &[Step]) -> BTreeSet<Pick> {
-        if later.is_empty() {
-            return BTreeSet::new();
-        }
-        let theirs = self.theirs.claims_since(self.base);
-        let again = later.iter().flat_map(|step| {
-            let changed = step.to.claims_since(&step.from);
-            let disputed = theirs.disputed_by(&changed).into_iter();
-            disputed
-                .map(|(own, _)| Pick::Part(own.unit))
-                .collect::<Vec<_>>()
-        });
-        again.collect()
     }
 
     /// Начало, в котором лишних дорожек ровно столько, сколько их есть у обеих сторон. `None` — такое оно и есть, и это почти всегда.

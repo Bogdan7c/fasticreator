@@ -1,7 +1,8 @@
 //! Снимки в началах веток держат вместе с историей: предел у прошлого один, а с забытой правкой уходит и её снимок.
 use super::*;
 use crate::session::variants::{ACCEPT, MAKE};
-use protocol::Action;
+use document::model::ids::ClipId;
+use protocol::{Action, ObjectId};
 
 /// Столько памяти у прошлого всего проекта. Половина его — главной ветки.
 const BUDGET: usize = 1 << 18;
@@ -68,7 +69,7 @@ fn accepted_work_is_paid_for_from_the_budget_of_the_past() {
             let main = &inside.branches.main().editor;
             let grown = inside.branches.grown(made).unwrap();
             (
-                grown.base.passages_kept(),
+                grown.base.steps_kept(),
                 main.past().count(),
                 main.history_size(),
             )
@@ -157,6 +158,67 @@ fn undoing_and_redoing_an_acceptance_costs_nothing() {
             assert_eq!(size(), settled, "круг {round}, последней: {is_last}");
         }
     }
+}
+
+/// Принял один и замолчал, а другой принимает без конца. Своё первый ещё может снять, поэтому помнить поздние приёмы приходится, но забытые
+/// историей складываются в один, и список не растёт. Сняли первый — в начале остаётся всё, что принесли остальные.
+#[test]
+fn forgotten_acceptances_do_not_pile_up_behind_an_old_one() {
+    let limits = HistoryLimits {
+        states: NonZeroUsize::new(4).unwrap(),
+        ..HistoryLimits::default()
+    };
+    let table = Table::new(FixtureId::MixedMedia, limits, Arc::new(NothingHere));
+    let ann = table.join("ann");
+    let clips = table.clips();
+    let was = opacity_in(&table.document(), &clips[0]);
+    act(&table, "make", MAKE, json!({ "name": "bright" }));
+    let made = VariantId(2);
+    let accept = |link, key: &str| {
+        let accept = Action {
+            operation: operation(key),
+            action: ACCEPT.to_owned(),
+            input: json!({ "from": made }),
+            seen: EventNumber(0),
+        };
+        let done = table.ask(link, Request::Act(accept));
+        assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");
+        table.host.tick();
+    };
+    write(&table, "ann's", made, fade(&clips[0], 40.0));
+    accept(ann, "ann's work");
+    for round in 1..=ROUNDS {
+        let value = round as f64;
+        write(&table, &format!("{round}"), made, fade(&clips[1], value));
+        accept(table.window, &format!("accept {round}"));
+        let kept = table.session.within(|inside, _| {
+            let grown = inside.branches.grown(made).unwrap();
+            grown.base.steps_kept()
+        });
+        // Её приём, забытые одним и те, что ещё помнят.
+        assert!(kept <= 1 + limits.states.get(), "круг {round}: {kept}");
+    }
+    let undo = Request::Undo {
+        operation: operation("ann changes her mind"),
+        variant: VariantId::MAIN,
+        expected: table.host.revision(),
+    };
+    let done = table.ask(ann, undo);
+    assert!(matches!(done, ServerMessage::Receipt { .. }), "{done:?}");
+    let base = table.session.within(|inside, _| {
+        let grown = inside.branches.grown(made).unwrap();
+        grown.base.document().clone()
+    });
+    assert_eq!(opacity_in(&base, &clips[0]), was);
+    assert_eq!(opacity_in(&base, &clips[1]), ROUNDS as f32);
+}
+
+fn opacity_in(document: &Project, clip: &str) -> f32 {
+    let Ok(ObjectId::Clip(id)) = clip.parse() else {
+        panic!("это клип: {clip}");
+    };
+    let clip = document.clip(ClipId::from_value(id)).unwrap();
+    clip.style().opacity
 }
 
 /// Веток в проекте сотни, и открывают его всё равно под одним коротким входом: документов там не обходят.

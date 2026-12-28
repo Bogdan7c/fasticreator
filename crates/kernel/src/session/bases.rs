@@ -1,11 +1,13 @@
 //! Начало ветки: документ, от которого отсчитана её работа.
 //!
 //! Приняли часть работы — она становится частью начала, и сравнение её больше не показывает. Отменили принятие — начало обязано
-//! вернуться, иначе принятое выглядело бы удалённым в родителе и при первом же обновлении пропало бы из самой ветки. Поэтому
-//! рядом с началом лежат переходы: какая правка его сдвинула и куда вернётся, если её обратят.
+//! вернуться, иначе принятое выглядело бы удалённым в родителе и при первом же обновлении пропало бы из самой ветки.
 //!
-//! Переходы идут цепочкой: каждый начинается там, где кончился прошлый, а последний кончается нынешним началом. Правка живёт в
-//! истории — живёт и её переход, поэтому снимки в нём входят в общий предел прошлого: память у них одна.
+//! Поэтому начало не чинят, а складывают: из корня и по порядку из приёмов, которые сейчас в силе. Отменённого приёма в этой сумме просто
+//! нет, как бы и в каком порядке их ни отменяли, а вернули — он снова на своём месте. Поменяли одно и то же двое — верх у позднего.
+//!
+//! Правка истории живёт — живёт и её приём: его ещё можно снять. Забыли правку — снять его больше нечем: первый в списке уходит в корень, а
+//! отменённый исчезает. Снимки приёмов входят в общий предел прошлого: память у них с историей одна.
 use super::{
     branches::Branches,
     state::{Inside, named, told},
@@ -15,21 +17,23 @@ use document::{
     editor::Beside,
     model::{
         knowledge::Knowledge,
-        project::{Project, Sides, Step},
+        project::{Project, Sides},
     },
 };
 use protocol::{Refusal, RefusalCode, Revision, VariantChange, VariantId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Начало ветки.
 pub(super) struct Base {
-    pub document: Project,
-    /// Которое оно по счёту: по нему узнают, что начало подвинули, пока работу готовили.
+    /// Что было до первого из приёмов, которые ещё помнят.
+    root: Project,
+    /// Приёмы по порядку, снятые тоже.
+    steps: Vec<Step>,
+    /// Которое начало по счёту: по нему узнают, что его подвинули, пока работу готовили.
     pub number: u64,
     /// Версии самой ветки и её родителя, работа которых в начало уже вошла. Более ранние сравнивать с ним нельзя: принятое
     /// позже выглядело бы в них удалённым.
     since: Since,
-    passages: Vec<Passage>,
 }
 
 #[derive(Clone, Copy)]
@@ -38,25 +42,50 @@ struct Since {
     parents: Revision,
 }
 
-/// Правка, которая сдвинула начало.
-///
-/// Снимки начала стоят цепочкой: от самого раннего, куда вернёт первый переход, до нынешнего. Платят за каждый один раз: за тот,
-/// куда переход возвращает, — он сам, а за тот, к которому привёл, — только если дальше в цепочке стоит уже другой.
-#[derive(Clone)]
-struct Passage {
-    /// Которым стало начало вместе с ней. Второго такого перехода нет.
+/// Правка истории: в чьей она и какой версией вышла в последний раз.
+type Lever = (VariantId, Revision);
+
+/// Приём, который помнят.
+struct Step {
+    /// Второго такого у ветки нет.
     number: u64,
-    /// В чьей истории она лежит и какой версией вышла в последний раз.
-    variant: VariantId,
-    revision: Revision,
-    /// Каким начало стало вместе с ней и каким вернётся, если её обратить.
-    reached: Project,
-    back: Project,
-    /// Чем то, куда начало вернётся, тяжелее того, каким оно стало.
+    change: Change,
+    /// Правка, которая его снимет или вернёт. `None` — её забыли, и он останется каким есть.
+    lever: Option<Lever>,
+    /// Чем его снимки тяжелее соседних.
     weight: Beside,
-    /// Чем то, каким оно стало, тяжелее следующего снимка в цепочке. Пока за переходом идёт следующий, это один и тот же
-    /// снимок, и держать нечего; а ушёл следующий — между ними остаётся разрыв.
-    gap: Beside,
+    /// С какой правкой этот вес забудут. За забытого платит тот, кто перед ним: пока его могут снять, держат и этого.
+    paid_by: Option<Lever>,
+}
+
+/// Что приём сделал с началом.
+#[derive(Clone)]
+struct Change {
+    /// Каким начало было, когда принимали, и каким стало.
+    from: Project,
+    to: Project,
+    is_standing: bool,
+    /// Каким начало стоит после него сейчас.
+    now: Project,
+}
+
+impl Change {
+    /// Начало `before` вместе с этим приёмом.
+    fn over(&self, before: &Project, knowledge: &Knowledge) -> Project {
+        if !self.is_standing {
+            return before.clone();
+        }
+        if before.is_same(&self.from) {
+            return self.to.clone();
+        }
+        // Раньше него что-то сняли или вернули.
+        let sides = Sides {
+            base: &self.from,
+            ours: &self.to,
+            theirs: before,
+        };
+        sides.merge_starts(knowledge)
+    }
 }
 
 /// Начало, каким его взяли из-под замка.
@@ -66,7 +95,7 @@ pub(super) struct TakenBase {
     pub number: u64,
 }
 
-/// Новое начало и вес прежнего, которое теперь помнит только переход.
+/// Новое начало и вес прежнего, которое теперь помнит только приём.
 pub(super) struct Moved {
     to: Project,
     weight: Beside,
@@ -97,11 +126,17 @@ impl Base {
     /// Начало новой ветки. `own` — её первая версия, `parents` — версия родителя, от которой она выросла.
     pub const fn new(document: Project, own: Revision, parents: Revision) -> Self {
         Self {
-            document,
+            root: document,
+            steps: Vec::new(),
             number: 0,
             since: Since { own, parents },
-            passages: Vec::new(),
         }
+    }
+
+    pub fn document(&self) -> &Project {
+        self.steps
+            .last()
+            .map_or(&self.root, |step| &step.change.now)
     }
 
     /// Работа родителя вошла в начало до этой его версии.
@@ -111,14 +146,14 @@ impl Base {
 
     pub fn taken(&self) -> TakenBase {
         TakenBase {
-            document: self.document.clone(),
+            document: self.document().clone(),
             number: self.number,
         }
     }
 
     #[cfg(test)]
-    pub const fn passages_kept(&self) -> usize {
-        self.passages.len()
+    pub const fn steps_kept(&self) -> usize {
+        self.steps.len()
     }
 
     /// Можно ли брать работу из версии `at`: не раньше ли она того, что уже приняли.
@@ -136,118 +171,143 @@ impl Base {
             .in_field("at")
             .with("revision", since.0))
     }
+
+    /// Каким начало станет, когда обратят правки `levers`. `None` — приёмов за ними нет.
+    fn shift(&self, child: VariantId, levers: &[Lever]) -> Option<Shift> {
+        let is_turned = |step: &Step| step.lever.is_some_and(|lever| levers.contains(&lever));
+        let first = self.steps.iter().position(is_turned)?;
+        // Сосед перед первым из них свой вид не меняет, но весит теперь иначе.
+        let from = first.saturating_sub(1);
+        let before = from.checked_sub(1);
+        let before = before.map_or(&self.root, |at| &self.steps[at].change.now);
+        let changes = self.steps[from..].iter().map(|step| {
+            let change = step.change.clone();
+            let is_standing = change.is_standing != is_turned(step);
+            (
+                step.number,
+                Change {
+                    is_standing,
+                    ..change
+                },
+            )
+        });
+        Some(Shift {
+            child,
+            number: self.number,
+            before: before.clone(),
+            changes: changes.collect(),
+        })
+    }
+
+    /// Забывает то, что больше не снять и не вернуть. Документов не обходит.
+    fn forget(&mut self, is_forgotten: impl Fn(Lever) -> bool) -> Vec<Step> {
+        for step in &mut self.steps {
+            step.lever = step.lever.filter(|lever| !is_forgotten(*lever));
+        }
+        let is_lost = |step: &mut Step| step.lever.is_none() && !step.change.is_standing;
+        let mut gone: Vec<Step> = self.steps.extract_if(.., is_lost).collect();
+        let settled = self.steps.iter().position(|step| step.lever.is_some());
+        let settled = settled.unwrap_or(self.steps.len());
+        if let Some(last) = settled.checked_sub(1) {
+            self.root = self.steps[last].change.now.clone();
+        }
+        gone.extend(self.steps.drain(..settled));
+        // Забытые подряд, за которыми ещё стоит живой, складываются в один: сколько бы раз ни приняли после него, помнят одно и то же.
+        for at in (1..self.steps.len()).rev() {
+            let [one, next] = [&self.steps[at - 1], &self.steps[at]];
+            let is_one = one.lever.is_none()
+                && next.lever.is_none()
+                && one.change.to.is_same(&next.change.from);
+            if is_one {
+                // Кто тем временем складывал начало заново, видел их порознь.
+                self.number += 1;
+                let next = self.steps.remove(at);
+                let one = &mut self.steps[at - 1].change;
+                one.to = next.change.to.clone();
+                one.now = next.change.now.clone();
+                gone.push(next);
+            }
+        }
+        gone
+    }
 }
 
-/// Начало, которое сдвинется, когда обратят правки, принёсшие в него чужую работу.
+/// Начало, которое станет другим, когда обратят правки истории.
 pub(super) struct Shift {
     /// Чьё оно.
     child: VariantId,
-    base: TakenBase,
-    /// Обращаемые переходы, от последнего к первому: так начало и отступает.
-    passages: Vec<Retreat>,
-    /// Что остаётся: приёмы и отмены, от последней к первой.
-    standing: Vec<Step>,
-    parting: Vec<Parting>,
-}
-
-struct Retreat {
-    passage: Passage,
-    /// Сколько из [`Shift::standing`] вышло после него.
-    later: usize,
-}
-
-/// Переход, за которым стоит обращаемый: когда тот уйдёт, соседом станет другой снимок.
-struct Parting {
+    /// При каком начале его взяли.
     number: u64,
-    reached: Project,
-    /// Снимок, который встанет следом.
-    next: Project,
+    /// Начало перед первым из этих приёмов.
+    before: Project,
+    /// Приёмы, какими они станут: одни сняты, другие возвращены. Каким после каждого выйдет начало, ещё не посчитано.
+    changes: Vec<(u64, Change)>,
 }
 
 /// Посчитанный сдвиг.
 pub(super) struct Shifted {
     child: VariantId,
-    /// При каком начале его считали.
     number: u64,
-    base: Moved,
-    /// Разрывы, которые останутся за переходами с такими номерами.
-    gaps: BTreeMap<u64, Beside>,
+    changes: Vec<(u64, Change, Beside)>,
 }
 
 impl Shift {
-    /// Считает новое начало. Это обход документа: зовут вне замка.
+    /// Складывает начало заново. Это обход документа: зовут вне замка.
     pub fn count(self, knowledge: &Knowledge) -> Shifted {
-        let former = self.base.document;
-        let parting = self.parting.iter();
-        let gaps = parting.map(|one| (one.number, Beside::of(&one.reached, &one.next)));
-        let gaps = gaps.collect();
-        let mut document = former.clone();
-        for Retreat { passage, later } in self.passages {
-            if document.is_same(&passage.reached) {
-                document = passage.back;
-                continue;
-            }
-            // После этого принятия было ещё одно. Из начала уходит только то, что принесла обращаемая правка.
-            let sides = Sides {
-                base: &passage.reached,
-                ours: &document,
-                theirs: &passage.back,
-            };
-            // Что поменяли и после него, то остаётся: там записано последнее, что у веток было общим.
-            document = sides.merge_starts(&self.standing[..later], knowledge);
+        let mut changes = self.changes;
+        let mut now = self.before.clone();
+        for (_, change) in &mut changes {
+            now = change.over(&now, knowledge);
+            change.now = now.clone();
         }
+        let weights = weights_of(&self.before, &changes);
+        let changes = changes.into_iter().zip(weights);
         Shifted {
             child: self.child,
-            number: self.base.number,
-            base: Moved::to(document, &former),
-            gaps,
+            number: self.number,
+            changes: changes
+                .map(|((number, change), weight)| (number, change, weight))
+                .collect(),
         }
     }
+}
+
+/// Чем снимки каждого приёма тяжелее соседних. Каждый снимок взвешивают один раз: лежит он и у соседа — платит за него сосед.
+fn weights_of(before: &Project, changes: &[(u64, Change)]) -> Vec<Beside> {
+    let document = changes.last().map_or(before, |(_, change)| &change.now);
+    let (mut next, mut next_now) = (document, document);
+    let mut weights = Vec::with_capacity(changes.len());
+    for (at, (_, change)) in changes.iter().enumerate().rev() {
+        let Change { from, to, now, .. } = change;
+        let mut weight = Beside::default();
+        if change.is_standing {
+            weight.absorb(Beside::of(from, to));
+            weight.absorb(Beside::of(to, next));
+            // Начало после него сложили заново, и такого снимка нет больше ни у кого.
+            if !now.is_same(to) && !now.is_same(next) {
+                weight.absorb(Beside::of(now, next_now));
+            }
+            next = from;
+        } else {
+            let before = at.checked_sub(1).map_or(before, |at| &changes[at].1.now);
+            weight.absorb(Beside::of(to, from));
+            weight.absorb(Beside::of(from, before));
+        }
+        next_now = now;
+        weights.push(weight);
+    }
+    weights.reverse();
+    weights
 }
 
 impl Branches {
     /// Начала, которые сдвинутся, если в ветке `variant` обратить правки, вышедшие версиями `published`.
     pub fn shifts_of(&self, variant: VariantId, published: &[Revision]) -> Vec<Shift> {
-        let shifts = self.each_grown().filter_map(|(child, grown)| {
-            let is_over =
-                |one: &&Passage| one.variant == variant && published.contains(&one.revision);
-            let mut passages = Vec::new();
-            let mut standing = Vec::new();
-            let mut parting = Vec::new();
-            // Новый переход встанет в конец и вернёт к нынешнему началу: за последним оставшимся пойдёт оно.
-            let mut next = &grown.base.document;
-            let mut is_after_over = false;
-            for passage in grown.base.passages.iter().rev() {
-                if is_over(&passage) {
-                    passages.push(Retreat {
-                        passage: passage.clone(),
-                        later: standing.len(),
-                    });
-                    is_after_over = true;
-                    continue;
-                }
-                standing.push(Step {
-                    from: passage.back.clone(),
-                    to: passage.reached.clone(),
-                });
-                if std::mem::take(&mut is_after_over) {
-                    parting.push(Parting {
-                        number: passage.number,
-                        reached: passage.reached.clone(),
-                        next: next.clone(),
-                    });
-                }
-                next = &passage.back;
-            }
-            (!passages.is_empty()).then(|| Shift {
-                child,
-                base: grown.base.taken(),
-                passages,
-                standing,
-                parting,
-            })
-        });
-        shifts.collect()
+        let levers: Vec<Lever> = published.iter().map(|own| (variant, *own)).collect();
+        let shifts = self.each_grown();
+        shifts
+            .filter_map(|(child, grown)| grown.base.shift(child, &levers))
+            .collect()
     }
 
     /// Все ли начала стоят там же, где стояли, когда сдвиг считали. Убранной ветке двигать уже нечего.
@@ -263,24 +323,17 @@ impl Inside {
     /// Правки, вышедшие в `variant` версиями `published`, обращены версией `released`: начала веток идут за ними, а кто ветки
     /// сравнивал, узнаёт, что делать это надо заново.
     ///
-    /// Сколько бы правок ни обратили разом, запись в истории теперь одна, и переход при ней один: её отмена вернёт начало прямо
-    /// туда, где оно стояло.
+    /// Сколько бы правок ни обратили разом, запись в истории теперь одна, и снимет или вернёт она сразу все их приёмы.
     pub fn follow_the_bases(
         &mut self,
-        (variant, released): (VariantId, Revision),
+        (variant, released): Lever,
         published: &[Revision],
         shifted: Vec<Shifted>,
         now: Now,
     ) {
-        for Shifted {
-            child, base, gaps, ..
-        } in shifted
-        {
-            let is_over =
-                |one: &Passage| one.variant == variant && published.contains(&one.revision);
-            self.drop_passages(child, is_over, gaps);
+        for Shifted { child, changes, .. } in shifted {
             let Some(grown) = self.branches.grown_mut(child) else {
-                self.spent.leave(base);
+                self.spent.leave(changes);
                 continue;
             };
             if grown.parent == variant {
@@ -288,18 +341,40 @@ impl Inside {
             } else {
                 grown.base.since.own = released;
             }
-            self.put_base(child, base, (variant, released));
+            grown.base.number += 1;
+            let mut steps = std::mem::take(&mut grown.base.steps);
+            for (number, change, weight) in changes {
+                // Пока считали, его могли и забыть: тогда он уже в корне или нигде.
+                let Some(step) = steps.iter_mut().find(|step| step.number == number) else {
+                    self.spent.leave((change, weight));
+                    continue;
+                };
+                self.let_go_of(step);
+                let former = std::mem::replace(&mut step.change, change);
+                let weighed = std::mem::replace(&mut step.weight, weight);
+                self.spent.leave((former, weighed));
+            }
+            for step in &mut steps {
+                let is_turned =
+                    |(own, revision): &Lever| *own == variant && published.contains(revision);
+                if step.lever.as_ref().is_some_and(is_turned) {
+                    step.lever = Some((variant, released));
+                }
+            }
+            self.put_steps(child, steps);
+            self.branches.touch();
             self.tell_variant(Cause::kernel(), child, VariantChange::Accepted, now);
         }
     }
 
-    /// Работу приняли: начало выросшей ветки сдвигается, а переход помнят, пока его помнит история.
+    /// Работу приняли: у начала выросшей ветки стало одним приёмом больше.
     pub fn move_base(&mut self, child: VariantId, base: Moved, passed: Passed) {
         let Some(grown) = self.branches.grown_mut(child) else {
             self.spent.leave(base);
             return;
         };
-        grown.base.since = if passed.from == child {
+        let own = &mut grown.base;
+        own.since = if passed.from == child {
             Since {
                 own: passed.at,
                 parents: passed.released,
@@ -310,104 +385,81 @@ impl Inside {
                 parents: passed.at,
             }
         };
-        self.put_base(child, base, (passed.into, passed.released));
-    }
-
-    /// Ставит новое начало и кладёт переход к нему при правке, вышедшей в `variant` версией `revision`.
-    fn put_base(
-        &mut self,
-        child: VariantId,
-        base: Moved,
-        (variant, revision): (VariantId, Revision),
-    ) {
         let Moved { to, weight } = base;
-        if let Some(holder) = self.branches.get_mut(variant) {
-            holder.editor.hold_beside(named(revision), &weight);
-        }
-        let Some(grown) = self.branches.grown_mut(child) else {
-            return;
-        };
-        let base = &mut grown.base;
-        let back = std::mem::replace(&mut base.document, to);
-        base.number += 1;
-        base.passages.push(Passage {
-            number: base.number,
-            variant,
-            revision,
-            reached: base.document.clone(),
-            back,
+        let from = own.document().clone();
+        own.number += 1;
+        let step = Step {
+            number: own.number,
+            change: Change {
+                from,
+                now: to.clone(),
+                to,
+                is_standing: true,
+            },
+            lever: Some((passed.into, passed.released)),
             weight,
-            gap: Beside::default(),
-        });
+            paid_by: None,
+        };
+        let mut steps = std::mem::take(&mut own.steps);
+        steps.push(step);
+        self.put_steps(child, steps);
         self.branches.touch();
     }
 
-    /// Убирает переходы, которые больше не понадобятся. Перед ушедшим остаётся разрыв. Сколько в нём, знает `gaps`, а не
-    /// взвесили заранее — в нём всё, что держал ушедший: больше там быть не может. Освобождают снимки вне замка.
-    fn drop_passages(
-        &mut self,
-        child: VariantId,
-        is_over: impl Fn(&Passage) -> bool,
-        mut gaps: BTreeMap<u64, Beside>,
-    ) {
+    /// Кладёт приёмы на место и приписывает вес каждого той правке, с которой его забудут.
+    fn put_steps(&mut self, child: VariantId, mut steps: Vec<Step>) {
+        let mut payer = None;
+        for step in &mut steps {
+            payer = step.lever.or(payer);
+            if step.paid_by == payer {
+                continue;
+            }
+            self.let_go_of(step);
+            if let Some((variant, revision)) = payer
+                && let Some(holder) = self.branches.get_mut(variant)
+            {
+                holder.editor.hold_beside(named(revision), &step.weight);
+                step.paid_by = payer;
+            }
+        }
+        if let Some(grown) = self.branches.grown_mut(child) {
+            grown.base.steps = steps;
+        }
+    }
+
+    /// За снимки этого приёма больше никто не платит.
+    fn let_go_of(&mut self, step: &mut Step) {
+        if let Some((variant, revision)) = step.paid_by.take()
+            && let Some(holder) = self.branches.get_mut(variant)
+        {
+            holder.editor.let_go_beside(named(revision), &step.weight);
+        }
+    }
+
+    /// Правок, о которых `is_forgotten`, история больше не помнит. Освобождают снимки вне замка.
+    fn forget_steps(&mut self, child: VariantId, is_forgotten: impl Fn(Lever) -> bool) {
         let Some(grown) = self.branches.grown_mut(child) else {
             return;
         };
-        if !grown.base.passages.iter().any(&is_over) {
-            return;
+        let mut gone = grown.base.forget(is_forgotten);
+        let steps = std::mem::take(&mut grown.base.steps);
+        for step in &mut gone {
+            self.let_go_of(step);
         }
-        let mut kept: Vec<Passage> = Vec::with_capacity(grown.base.passages.len());
-        let mut dropped = Vec::new();
-        // За кем разрыв уже поставлен: следующие ушедшие подряд в него входят.
-        let mut settled = None;
-        for passage in std::mem::take(&mut grown.base.passages) {
-            if !is_over(&passage) {
-                kept.push(passage);
-                continue;
-            }
-            if let Some(holder) = self.branches.get_mut(passage.variant) {
-                let revision = named(passage.revision);
-                holder.editor.let_go_beside(revision, &passage.weight);
-                holder.editor.let_go_beside(revision, &passage.gap);
-            }
-            let last = kept.last_mut();
-            if let Some(last) = last.filter(|last| settled != Some(last.number)) {
-                let gap = if let Some(gap) = gaps.remove(&last.number) {
-                    settled = Some(last.number);
-                    gap
-                } else {
-                    let mut gap = last.gap.clone();
-                    gap.absorb(passage.weight.clone());
-                    gap.absorb(passage.gap.clone());
-                    gap
-                };
-                if let Some(holder) = self.branches.get_mut(last.variant) {
-                    let revision = named(last.revision);
-                    holder.editor.let_go_beside(revision, &last.gap);
-                    holder.editor.hold_beside(revision, &gap);
-                }
-                last.gap = gap;
-            }
-            dropped.push(passage);
-        }
-        if let Some(grown) = self.branches.grown_mut(child) {
-            grown.base.passages = kept;
-        }
-        self.spent.leave(dropped);
+        self.put_steps(child, steps);
+        self.spent.leave(gone);
     }
 
-    /// Ветку убирают: снимки её начала больше не держит ни чья история.
+    /// Ветку убирают: снимки её начала больше не держит ничья история.
     pub fn let_go_of_the_base(&mut self, child: VariantId) {
-        self.drop_passages(child, |_| true, BTreeMap::new());
+        self.forget_steps(child, |_| true);
     }
 
-    /// История ветки `variant` забыла правки: обратить их больше нельзя, и переходы при них не нужны.
+    /// История ветки `variant` забыла правки: обратить их больше нельзя.
     pub fn forget_with_history(&mut self, variant: VariantId) {
+        let is_own = |step: &Step| step.lever.is_some_and(|(own, _)| own == variant);
         let grown = self.branches.each_grown();
-        let concerned = grown.filter(|(_, grown)| {
-            let mut passages = grown.base.passages.iter();
-            passages.any(|one| one.variant == variant)
-        });
+        let concerned = grown.filter(|(_, grown)| grown.base.steps.iter().any(is_own));
         let concerned: Vec<_> = concerned.map(|(child, _)| child).collect();
         let Some(branch) = self.branches.get(variant).filter(|_| !concerned.is_empty()) else {
             return;
@@ -415,9 +467,9 @@ impl Inside {
         let known = branch.editor.past().map(|edit| told(edit.revision));
         let known: BTreeSet<_> = known.collect();
         for child in concerned {
-            let is_forgotten =
-                |one: &Passage| one.variant == variant && !known.contains(&one.revision);
-            self.drop_passages(child, is_forgotten, BTreeMap::new());
+            self.forget_steps(child, |(own, revision)| {
+                own == variant && !known.contains(&revision)
+            });
         }
     }
 }

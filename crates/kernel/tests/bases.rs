@@ -6,20 +6,22 @@ mod common;
 use common::{
     Dice,
     branch::{everything_of, only, property},
-    desk::{Client, Desk, MAIN, clips, fade, mark, turn},
+    desk::{Client, Desk, MAIN, clips, fade, film, mark, settings, turn},
 };
 use document::model::ids::ClipId;
 use protocol::*;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroUsize};
 
 const OPACITY: &str = "look.opacity";
 const ROTATION: &str = "look.rotation";
 
 /// Сколько раз пробовать, если не сказано иначе: `FASTICREATOR_RANDOM_EDITS=300`.
 const USUAL_RUNS: u64 = 40;
-/// Сколько раз подряд принимают.
-const ROUNDS: usize = 5;
+/// Сколько дел за прогулку.
+const ROUNDS: usize = 24;
+/// Сколько состояний помнят в прогулке с короткой памятью.
+const SHORT_MEMORY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
 /// Чем ветка и главная отличаются. Сделанное обеими одинаково сюда не входит.
 fn offered(client: &Client, made: VariantId) -> Vec<(Side, String)> {
@@ -146,34 +148,136 @@ fn an_undone_acceptance_holds_nothing() {
     assert_eq!(base[OPACITY], json!(was));
 }
 
+/// Отменили последний приём, потом первый, а средний стоит. Обратный ход третьего — не чья-то поздняя работа: в начале снова то, что было до
+/// всех троих, и вернувшаяся к первому значению ветка предлагает его как новое.
+#[test]
+fn acceptances_undone_out_of_order_leave_no_trace() {
+    let desk = Desk::new();
+    let (ann, window) = (desk.editor("ann"), desk.owner());
+    let clip = clips(&desk.document()).remove(0);
+    let was = window.opacity(&clip);
+    let made = ann.branch("bright");
+    let work = [fade(&clip, 20.0), mark(1.0), fade(&clip, 40.0)];
+    let accepted: Vec<_> = work
+        .into_iter()
+        .enumerate()
+        .map(|(at, change)| {
+            ann.send_in(made, &format!("work {at}"), vec![change])
+                .unwrap();
+            let key = format!("accept {at}");
+            let done = window.accept(&key, &everything_of(made)).unwrap();
+            (MAIN, done.receipt.revision)
+        })
+        .collect();
+    for at in [2, 0] {
+        let key = format!("revert {at}");
+        window.revert(&key, accepted[at], Reach::ThisEdit).unwrap();
+    }
+    assert_eq!(window.opacity(&clip), was);
+    ann.send_in(made, "again", vec![fade(&clip, 20.0)]).unwrap();
+    let mut found = window.compare(made).into_iter();
+    let found = found.find(|one| one.unit.part.as_deref() == Some(OPACITY));
+    let base = found.unwrap().base.unwrap();
+    assert_eq!(base[OPACITY], json!(was));
+}
+
 /// Яркость и поворот клипов, которые правят обе стороны.
 type Knobs = BTreeMap<(String, &'static str), Value>;
 
-struct Rounds {
+/// Один приём, как его помнит модель: что было общим до него и что стало.
+struct Taken {
+    before: Knobs,
+    after: Knobs,
+    is_standing: bool,
+}
+
+/// Чем должно быть начало: исходное и по порядку всё, что поменяли приёмы, которые сейчас в силе. Отменённого приёма для него просто нет.
+struct Model {
+    start: Knobs,
+    taken: Vec<Taken>,
+    /// Какая правка истории снимает и возвращает какие приёмы: по версии, которой она вышла в последний раз.
+    levers: BTreeMap<(VariantId, Revision), Vec<usize>>,
+}
+
+impl Model {
+    fn base(&self) -> Knobs {
+        let mut base = self.start.clone();
+        for step in self.taken.iter().filter(|step| step.is_standing) {
+            let changed = step.after.iter();
+            let changed = changed.filter(|(knob, value)| step.before[knob] != **value);
+            base.extend(changed.map(|(knob, value)| (knob.clone(), value.clone())));
+        }
+        base
+    }
+
+    /// Правки, вышедшие версиями `former`, обратили, и теперь за всё это отвечает одна, вышедшая версией `released`.
+    fn turn(&mut self, variant: VariantId, former: &[Revision], released: Revision) {
+        let mut held = Vec::new();
+        for revision in former {
+            held.extend(
+                self.levers
+                    .remove(&(variant, *revision))
+                    .unwrap_or_default(),
+            );
+        }
+        for at in &held {
+            self.taken[*at].is_standing ^= true;
+        }
+        self.levers
+            .entry((variant, released))
+            .or_default()
+            .extend(held);
+    }
+}
+
+struct Walk {
     desk: Desk,
-    ann: Client,
-    window: Client,
+    people: [Client; 2],
     clips: Vec<String>,
     made: VariantId,
     dice: Dice,
     keys: u64,
+    model: Model,
+    told: String,
 }
 
-impl Rounds {
+/// Сколько раз чего вышло: прогулка без отмен ничего не проверила бы.
+#[derive(Debug, Default)]
+struct Tally {
+    accepted: u64,
+    reverted: u64,
+    stepped: u64,
+    /// Приёмов стояло несколько, а сняли не последний.
+    out_of_order: u64,
+}
+
+impl Walk {
     fn new(run: u64) -> Self {
-        let desk = Desk::new();
+        // У каждой второй прогулки память короткая: приёмы то и дело забывают, и снять их уже нельзя, а начало обязано помнить.
+        let mut settings = settings();
+        if run % 2 == 1 {
+            settings.history.states = SHORT_MEMORY;
+        }
+        let desk = Desk::on(film(), settings, |ports| ports);
         let (ann, window) = (desk.editor("ann"), desk.owner());
         let clips = clips(&desk.document());
         let made = ann.branch("bright");
-        Self {
+        let mut walk = Self {
             desk,
-            ann,
-            window,
+            people: [window, ann],
             clips: clips.into_iter().take(2).collect(),
             made,
             dice: Dice::new(run + 1),
             keys: 0,
-        }
+            model: Model {
+                start: Knobs::new(),
+                taken: Vec::new(),
+                levers: BTreeMap::new(),
+            },
+            told: String::new(),
+        };
+        walk.model.start = walk.base();
+        walk
     }
 
     fn key(&mut self) -> String {
@@ -181,21 +285,25 @@ impl Rounds {
         format!("key {}", self.keys)
     }
 
-    fn roll(&mut self, sides: u64) -> usize {
-        usize::try_from(self.dice.below(sides)).unwrap()
+    fn roll(&mut self, sides: usize) -> usize {
+        usize::try_from(self.dice.below(sides as u64)).unwrap()
+    }
+
+    fn side(&mut self) -> VariantId {
+        [MAIN, self.made][self.roll(2)]
     }
 
     /// Значений мало нарочно: стороны часто ставят одно и то же и часто возвращают прежнее.
-    fn edit(&mut self, variant: VariantId) {
-        let at = self.roll(self.clips.len() as u64);
+    fn edit(&mut self) {
+        let at = self.roll(self.clips.len());
         let clip = self.clips[at].clone();
         let value = [0.0, 20.0, 40.0][self.roll(3)];
         let change = match self.roll(2) {
             0 => fade(&clip, value),
             _ => turn(&clip, value),
         };
-        let key = self.key();
-        self.ann.send_in(variant, &key, vec![change]).unwrap();
+        let (who, side, key) = (self.roll(2), self.side(), self.key());
+        self.people[who].send_in(side, &key, vec![change]).unwrap();
     }
 
     /// Начало ветки, каким оно ляжет в файл.
@@ -216,73 +324,145 @@ impl Rounds {
         });
         knobs.collect()
     }
+
+    /// Принимает работу вверх или свежее вниз. Споры решают в пользу принимаемого.
+    fn accept(&mut self) -> bool {
+        let (who, into) = (self.roll(2), self.side());
+        let up = self.people[who].settling(self.made);
+        let work = if into == MAIN {
+            up
+        } else {
+            AcceptWork {
+                from: MAIN,
+                into: Some(into),
+                at: up.into_at,
+                into_at: up.at,
+                ..up
+            }
+        };
+        // Чужую работу в споре решает только владелец, а свою ветку — и тот, кто её завёл.
+        let who = if into == MAIN { 0 } else { who };
+        let (before, key) = (self.base(), self.key());
+        let Ok(done) = self.people[who].accept(&key, &work) else {
+            return false;
+        };
+        self.told += &format!("{key}: {who} принял в {into:?}\n");
+        self.model.taken.push(Taken {
+            before,
+            after: self.base(),
+            is_standing: true,
+        });
+        let lever = (into, done.receipt.revision);
+        let at = self.model.taken.len() - 1;
+        self.model.levers.entry(lever).or_default().push(at);
+        true
+    }
+
+    /// Шаг по своей истории: какая запись перевернулась, видно по её состоянию до и после.
+    fn step(&mut self) -> bool {
+        let (who, side, key) = (self.roll(2), self.side(), self.key());
+        let is_back = self.roll(3) != 0;
+        let person = &self.people[who];
+        let past = person.past(side);
+        let done = if is_back {
+            person.undo_in(side, &key)
+        } else {
+            person.redo_in(side, &key)
+        };
+        let Ok(receipt) = done else {
+            return false;
+        };
+        // Назад — последняя, что стоит. Вперёд — та, которую сняли последней: сняв, ей дали новую версию.
+        let own = past.iter().filter(|edit| edit.is_yours);
+        let own = own.filter(|edit| edit.is_standing == is_back);
+        let turned = [own.map(|edit| edit.revision).max().unwrap()];
+        assert!(
+            !person
+                .past(side)
+                .iter()
+                .any(|edit| turned[0] == edit.revision)
+        );
+        self.told += &format!("{key}: {who} шагнул в {side:?}, назад: {is_back}, {turned:?}\n");
+        self.model.turn(side, &turned, receipt.revision);
+        true
+    }
+
+    /// Владелец отменяет правку, чья бы она ни была, одну или с продолжением.
+    fn revert(&mut self) -> bool {
+        let (side, key) = (self.side(), self.key());
+        let past = self.people[0].past(side);
+        let standing: Vec<_> = past.iter().filter(|edit| edit.is_standing).collect();
+        if standing.is_empty() {
+            return false;
+        }
+        let first = standing[self.roll(standing.len())];
+        let reach = [Reach::ThisEdit, Reach::FromHereOn][self.roll(2)];
+        let Ok(done) = self.people[0].revert(&key, (side, first.revision), reach) else {
+            return false;
+        };
+        let is_undone = |edit: &&&PastEdit| match reach {
+            Reach::ThisEdit => edit.revision == first.revision,
+            Reach::FromHereOn => edit.client == first.client && edit.revision >= first.revision,
+        };
+        let undone = standing.iter().filter(is_undone);
+        let undone: Vec<_> = undone.map(|edit| edit.revision).collect();
+        // Отменённых владельцем правок в истории больше нет: вернуть их может только он, своим Ctrl+Z.
+        let mut left = self.people[0].past(side).into_iter();
+        assert!(!left.any(|edit| undone.contains(&edit.revision)));
+        self.told += &format!("{key}: отменили {undone:?} в {side:?}\n");
+        self.model.turn(side, &undone, done.receipt.revision);
+        true
+    }
+
+    fn is_out_of_order(&self) -> bool {
+        let steps = self.model.taken.iter();
+        let mut after_first_gone = steps.skip_while(|step| step.is_standing);
+        after_first_gone.any(|step| step.is_standing)
+    }
 }
 
-/// Прогулки, на которых поздний приём увёл значение и вернул к тому, что принёс ранний: по снимкам этого не видно, и ранний забирал его с
-/// собой.
-const THERE_AND_BACK: [u64; 4] = [1078, 1557, 2005, 2552];
-
-/// Ветку принимали много раз подряд и отменили один из приёмов в середине. Начало помнит всё, что сдвинули приёмы после него, а чего они
-/// не трогали, то стоит таким, каким было до отменённого. Передумали — начало снова там, где стояло.
-#[test]
-fn any_acceptance_undone_takes_back_only_its_own() {
+/// Какие прогулки делать.
+fn runs() -> Vec<u64> {
     let number = |text: &str| -> u64 { text.trim().parse().unwrap() };
-    let runs: Vec<u64> = match std::env::var("FASTICREATOR_RANDOM_EDITS") {
+    match std::env::var("FASTICREATOR_RANDOM_EDITS") {
         Ok(asked) => match asked.split_once("..") {
             Some((from, to)) => (number(from)..number(to)).collect(),
             None => (0..number(&asked)).collect(),
         },
-        Err(_) => (0..USUAL_RUNS).chain(THERE_AND_BACK).collect(),
-    };
-    // Отмены, после которых у начала нашлось и что вернуть, и что оставить.
-    let mut mixed = 0;
-    for run in runs {
-        let mut rounds = Rounds::new(run);
-        let mut bases = vec![rounds.base()];
-        let mut accepted = Vec::new();
-        for _ in 0..ROUNDS {
-            for _ in 0..=rounds.roll(3) {
-                let made = rounds.made;
-                rounds.edit(made);
-            }
-            if rounds.roll(2) == 0 {
-                rounds.edit(MAIN);
-            }
-            let (key, work) = (rounds.key(), rounds.window.settling(rounds.made));
-            let Ok(done) = rounds.window.accept(&key, &work) else {
-                continue;
-            };
-            accepted.push(done.receipt.revision);
-            bases.push(rounds.base());
-        }
-        if accepted.len() < 2 {
-            continue;
-        }
-        let early = rounds.roll(accepted.len() as u64 - 1);
-        let stood = rounds.base();
-        let (key, edit) = (rounds.key(), (MAIN, accepted[early]));
-        if rounds.window.revert(&key, edit, Reach::ThisEdit).is_err() {
-            // За неё держится более поздняя правка главной.
-            continue;
-        }
-        let later = |knob| {
-            let steps = bases[early + 1..].windows(2);
-            steps.into_iter().any(|step| step[0][knob] != step[1][knob])
-        };
-        let now = rounds.base();
-        let (mut kept, mut returned) = (false, false);
-        for (knob, value) in &now {
-            let own = &bases[early][knob];
-            let wanted = if later(knob) { &stood[knob] } else { own };
-            assert_eq!(value, wanted, "прогон {run}: {knob:?} из {bases:#?}");
-            let is_moved = own != &stood[knob];
-            kept |= is_moved && later(knob);
-            returned |= is_moved && !later(knob);
-        }
-        mixed += u64::from(kept && returned);
-        let key = rounds.key();
-        rounds.window.undo_in(MAIN, &key).unwrap();
-        assert_eq!(rounds.base(), stood, "прогон {run}");
+        Err(_) => (0..USUAL_RUNS).collect(),
     }
-    assert!(mixed > 0);
+}
+
+/// Принимают вверх и вниз, отменяют чужое и своё в любом порядке, ходят по истории туда и обратно. Начало всё время ровно такое, какое
+/// выходит из исходного и приёмов, которые сейчас в силе.
+#[test]
+fn the_start_is_made_of_the_acceptances_that_stand() {
+    let mut tally = Tally::default();
+    for run in runs() {
+        let mut walk = Walk::new(run);
+        for _ in 0..ROUNDS {
+            for _ in 0..=walk.roll(2) {
+                walk.edit();
+            }
+            match walk.roll(5) {
+                0..2 => tally.accepted += u64::from(walk.accept()),
+                2 => tally.stepped += u64::from(walk.step()),
+                _ => tally.reverted += u64::from(walk.revert()),
+            }
+            tally.out_of_order += u64::from(walk.is_out_of_order());
+            let (now, wanted) = (walk.base(), walk.model.base());
+            assert_eq!(now, wanted, "прогон {run}\n{}", walk.told);
+        }
+    }
+    if std::env::var_os("FASTICREATOR_RANDOM_EDITS").is_some() {
+        println!("{tally:?}");
+    }
+    for count in [
+        tally.accepted,
+        tally.stepped,
+        tally.reverted,
+        tally.out_of_order,
+    ] {
+        assert!(count > 0, "{tally:?}");
+    }
 }
