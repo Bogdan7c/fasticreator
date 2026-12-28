@@ -4,9 +4,10 @@ use sound::{Course, Note, NoteId, Pitch};
 
 /// Допуск узлов, у которых фаза складывается из падающей высоты или подвижной задержки: −90 дБ, последний бит
 /// 16-битного звука. Лишние обороты там — дробное число, и его последние разряды драйвер вправе округлить по-своему.
+/// У зала они к тому же ходят по кругу и складываются: на Radeon набегает 1,1e-5.
 /// Остальным узлам хватает общего допуска, он в пятнадцать раз строже.
 const SWEPT: f32 = 3e-5;
-const SWEPT_NODES: [&str; 4] = ["bell", "drum", "impact", "chorus"];
+const SWEPT_NODES: [&str; 5] = ["bell", "drum", "impact", "chorus", "reverb"];
 
 fn allowed(name: &str) -> f32 {
     if SWEPT_NODES.contains(&name) {
@@ -14,6 +15,13 @@ fn allowed(name: &str) -> f32 {
     } else {
         AGREEMENT
     }
+}
+
+/// Допуск, пока ручки ведут. Длина эха округлена до целого отсчёта, и на самой границе видеокарта и процессор изредка округляют
+/// в разные стороны. Лишний отсчёт достаётся ленте малой долей, через миг она сходится снова, но на шуме это видно: 5e-4.
+/// Просмотр и экспорт считает одна видеокарта, и между ними такой разницы нет.
+fn allowed_in_motion(name: &str) -> f32 {
+    if name == "echo" { 1e-3 } else { allowed(name) }
 }
 
 fn alone(name: &str) -> Graph {
@@ -82,7 +90,7 @@ const NEW_NODES: [&str; 13] = [
 
 /// Сверяет узел в этом формате. `block` — длина блока файла.
 #[track_caller]
-fn compare(gpu: &Gpu, name: &str, score: Score, format: AudioFormat, block: u32) {
+fn compare(gpu: &Gpu, name: &str, score: Score, (format, block): (AudioFormat, u32), allowed: f32) {
     const FRAMES: usize = 16_000;
     let mut settings = settings();
     settings.file.block_frames = block;
@@ -94,7 +102,7 @@ fn compare(gpu: &Gpu, name: &str, score: Score, format: AudioFormat, block: u32)
     let about = format!("{name}, {format:?}, блок {block}");
     let top = loudest(&expected);
     assert!((0.02..4.0).contains(&top), "{about}: громкость {top}");
-    assert_close(&told, &expected, allowed(name), &about);
+    assert_close(&told, &expected, allowed, &about);
     assert_only_the_card(&show);
 }
 
@@ -104,14 +112,20 @@ fn the_card_plays_every_instrument_like_the_processor() {
     let _punctual = toil::punctual_card();
     let gpu = card();
     for name in NEW_NODES {
-        compare(&gpu, name, phrase(48_000, name), STEREO, 4096);
+        compare(
+            &gpu,
+            name,
+            phrase(48_000, name),
+            (STEREO, 4096),
+            allowed(name),
+        );
         for (sample_rate, block) in [(44_100, 4096), (48_000, 256)] {
             let format = AudioFormat {
                 sample_rate,
                 ..STEREO
             };
             let score = moving(phrase(sample_rate, name), sample_rate, name);
-            compare(&gpu, name, score, format, block);
+            compare(&gpu, name, score, (format, block), allowed_in_motion(name));
         }
     }
     assert_lawful(&gpu);
@@ -125,7 +139,13 @@ fn the_card_plays_other_layouts_like_the_processor() {
     for name in NEW_NODES.into_iter().filter(|name| *name != "stereo") {
         for channels in [1, 6] {
             let format = AudioFormat { channels, ..STEREO };
-            compare(&gpu, name, phrase(48_000, name), format, 4096);
+            compare(
+                &gpu,
+                name,
+                phrase(48_000, name),
+                (format, 4096),
+                allowed(name),
+            );
         }
     }
     assert_lawful(&gpu);

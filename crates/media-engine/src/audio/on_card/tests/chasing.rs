@@ -213,7 +213,8 @@ fn a_stuck_card_does_not_silence_the_first_piece() {
     assert!(loudest(&listening.told) > AUDIBLE);
     let report = show.graph().report();
     assert_eq!(report.missed_blocks, 0, "{report:?}");
-    assert!(report.rough_blocks > 0, "{report:?}");
+    // Звучит эталон. Точный он или с коротким прогревом, зависит от того, сколько успел процессор.
+    assert!(report.reference_blocks > 0, "{report:?}");
     let most = GraphSettings::default().live.start_patience * 3;
     assert!(listening.slowest < most, "{:?}", listening.slowest);
     gpu.wait(stuck, Duration::from_secs(20)).unwrap();

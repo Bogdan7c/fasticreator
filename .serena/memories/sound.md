@@ -65,3 +65,11 @@ Done on clips, see `mem:neural`.
 - A graph never submits by itself: it loads a `gpu::Draft` into `on_card/convoy.rs` (one `Convoy` per mix), and the mixer sends one departure per piece. One early departure at a time, at most `MOST_UNDERWAY` in flight. The convoy asks `Gpu::has_room(Lane::Sound)`: amdgpu blocks inside vkQueueSubmit once 32 jobs are in flight.
 - `audio/gathering.rs` feeds all graphs before the clips are mixed; whoever adds work there must enter the clip in the journal (`CurrentWork::enter_clip`).
 - Tests that occupy the card on purpose own it alone (`tests/toil.rs`, `punctual_card()`); lavapipe does not show either bug, so run `audio::on_card` on the Radeon.
+
+## Sound graph: notes, instruments, effects (28.12.2026)
+- `crates/sound`: `Note{id: NoteId{note, place}, from, to, pitch, strength, expressions}`, `Score::plus_notes / with_beats / with_strikes`; built-in nodes in `crates/sound/nodes/*` (pad, bass, bell, drum, impact, wind; filter, reverb, echo, chorus, saturate, stereo, duck), each with a processor reference in `reference/kernels`. Node ranges live in `node.toml`; user text in `docs/media-engine.md`.
+- Live start with a long warm-up: a walk with a short warm-up (or the reference) sounds at once, the exact walk catches up in slices (`warm_up_slice`) and takes over smoothly; snapshots (`snapshots.rs`) make jumps back exact at once. Events `sound.graph.rough / exact / chase_given_up`.
+- Measure on a real card: `cargo run --release -p media-engine --example sound_graph_cost -- 15 256 song` (fails when no sound came).
+- Tests that fake a busy card use `on_card/tests/toil.rs`: one submission never exceeds 400 ms, longer ones are split. A single 4 s job made amdgpu reset the compute queue.
+- Design of instruments, patterns and notes in the project and the groundwork for a full studio: `docs/core/instruments.md`.
+
