@@ -389,6 +389,73 @@ fn a_reset_takes_the_key_out_of_the_file() {
     assert!(text.contains("# тихо"), "{text}");
 }
 
+/// Сброс забывает то, что видел сбрасывающий, а не то, что другая программа выбрала после: чужое остаётся в файле и действует. Нечего
+/// забывать — нечего и писать.
+#[test]
+fn a_reset_does_not_touch_a_newer_choice_of_another_program() {
+    let directory = TempDir::new("home-reset-late");
+    let strength = |text: &str| format!("version = 2\n[noise]\n{text}");
+    let reset = |home: &SettingsHome| {
+        let setting = registry::find("noise.strength").unwrap();
+        let named = [(setting, setting.usual().clone())];
+        home.set(Cause::kernel(), None, Wanted::Reset, &named)
+            .unwrap();
+    };
+    for (number, before) in ["", "strength = 40\n"].into_iter().enumerate() {
+        for looks_first in [false, true] {
+            let path = directory.file(&format!("{number}-{looks_first}.toml"));
+            fs::write(&path, strength(before)).unwrap();
+            let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+            reset(&home);
+            let theirs = strength("strength = 50\n");
+            fs::write(&path, &theirs).unwrap();
+            if looks_first {
+                home.look();
+                home.look();
+            }
+            // Рядом с опоздавшим сбросом пишется и соседняя перемена.
+            change(&home, |own| own.noise.frames = 2);
+            home.write_now().unwrap();
+            home.look();
+            home.look();
+            assert_eq!(home.now().noise.strength, 50, "{before:?} {looks_first}");
+            let text = fs::read_to_string(&path).unwrap();
+            assert_eq!(text, format!("{theirs}frames = 2\n"));
+        }
+    }
+    let path = directory.file("missing.toml");
+    let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+    reset(&home);
+    home.write_now().unwrap();
+    assert!(!path.exists(), "забывать было нечего");
+}
+
+/// Настройку сбросили, пока её прежняя перемена ложилась в файл: к концу ключа в нём нет.
+#[test]
+fn a_reset_during_a_write_is_not_lost() {
+    let directory = TempDir::new("home-reset-writing");
+    let path = directory.file(FILE_NAME);
+    let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
+    set(&home, None, "noise.strength", 33.into()).unwrap();
+    std::thread::scope(|scope| {
+        let turn = FileLock::take(&path).unwrap();
+        let writing = scope.spawn(|| home.write_now());
+        wait_for("запись началась", || {
+            home.known().write_at.is_none()
+        });
+        let setting = registry::find("noise.strength").unwrap();
+        let named = [(setting, setting.usual().clone())];
+        home.set(Cause::kernel(), None, Wanted::Reset, &named)
+            .unwrap();
+        drop(turn);
+        writing.join().unwrap().unwrap();
+    });
+    assert!(fs::read_to_string(&path).unwrap().contains("strength = 33"));
+    home.write_now().unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("strength ="));
+    assert_eq!(home.now(), Arc::default());
+}
+
 /// Файл переписали на месте, и вышел он той же длины с тем же временем: так поступает копирование с сохранением времени. Он всё
 /// равно другой.
 #[cfg(unix)]

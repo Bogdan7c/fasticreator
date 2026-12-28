@@ -4,6 +4,7 @@ use super::{
     registry::{Key, Setting},
     store::{FORMAT_VERSION, VERSION, WorkspaceError, leaves_of},
 };
+use crate::preferences::tree::at;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike};
@@ -80,6 +81,12 @@ impl Change {
                 false => Way::Chosen,
             },
         }
+    }
+
+    /// Касается ли перемена того, что лежит в файле сейчас. Сброс убирает только то, что видел сбрасывающий: сменил ключ кто-то ещё —
+    /// остаётся чужое, его выбрали позже.
+    pub fn is_about(&self, key: &Key, seen: &Value, now: &Value) -> bool {
+        self.way != Way::Forgotten || at(seen, &key.0) == at(now, &key.0)
     }
 
     pub fn forgotten(usual: &Value) -> Self {

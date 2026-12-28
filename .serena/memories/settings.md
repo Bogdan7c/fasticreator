@@ -19,7 +19,7 @@ Binding contract: `docs/core/contracts.md` §8 "Настройки". For outside
 - Nothing speaks about closed settings or about paths the client may not see: answers, events, refusals, journal. Refusals name the setting, never a value.
 - Owner's silly number goes to the edge; a client gets `settings.out_of_range`. All or nothing.
 - Only changed keys are written over what lies in the file now, under the file lock and with a check right before the replacement: comments, order and unknown keys survive. A damaged or newer file is never written. An unknown or impossible key is skipped and named, the rest works.
-- A key that stands in the file changes in place, also back to the usual value; only a reset (`Wanted::Reset`) takes it out. A link to a missing file is never replaced.
+- A key that stands in the file changes in place, also back to the usual value; only a reset (`Wanted::Reset`) takes it out, and only the value the resetter saw (`Known::in_file`, `Change::is_about`): a newer choice of another program stays, nothing in the file means nothing to write. A link to a missing file is never replaced.
 - The end: order of `mem:door` (refuse -> project -> settings). `stop_accepting` (clients get `session.closing`, the last event is published), then `write_last`: one try, 3 s, after the project and when the window is gone; a failure goes to the terminal. Nothing unsaved is kept aside or brought back: it could undo a newer choice (decided 2026-12-28). `SettingsKeeper` writes nothing when dropped.
 - `settings.*` actions belong to the program, not to the project: `Actions::is_about_project` is false, `seen` is ignored.
 - A panel that edits a whole section hands over `Touched {shown, wanted}`, applied by `change_section`: only what the person touched changes.

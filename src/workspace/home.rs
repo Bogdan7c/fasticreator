@@ -17,14 +17,14 @@ pub use keeper::SettingsKeeper;
 use super::{
     WindowMemory, WorkspaceError, WorkspaceSettings, WorkspaceStore,
     patch::{Change, Changes, changes_between},
-    registry::{self, Setting},
+    registry::{self, Key, Setting},
     store::{Contents, Loaded},
 };
 use crate::{
     config::BackgroundProgressConfig,
     preferences::{
         described::Audience,
-        tree::{put, settings_of, tree_of},
+        tree::{at, put, settings_of, tree_of},
     },
 };
 use document::file_stamp::FileStamp;
@@ -106,6 +106,8 @@ struct Known {
     seen: Option<FileStamp>,
     /// Каким он был при прошлом взгляде, если с тех пор его ещё не читали.
     glimpsed: Option<FileStamp>,
+    /// Что в нём тогда стояло.
+    in_file: Value,
     news: News,
     /// Перемена или беда, о которой ещё не знает тот, кто по настройкам живёт.
     is_fresh: bool,
@@ -185,9 +187,13 @@ impl SettingsHome {
     /// Читает файл. Не вышло — работа идёт на исходных значениях, а причину скажет [`take_complaint`](Self::take_complaint).
     pub fn load(store: WorkspaceStore, pace: Pace) -> Self {
         let Loaded {
-            contents: Contents {
-                settings, memory, ..
-            },
+            contents:
+                Contents {
+                    settings,
+                    memory,
+                    written,
+                    ..
+                },
             trouble,
             stamp,
         } = store.load();
@@ -204,6 +210,7 @@ impl SettingsHome {
             look_at: Instant::now() + pace.looks_every,
             seen: stamp,
             glimpsed: None,
+            in_file: written,
             news: News::default(),
             is_fresh: false,
             complaint,
@@ -347,12 +354,18 @@ impl SettingsHome {
         }
         let changed = self.settle(&mut known, tree, cause, Origin::Here);
         if wanted == Wanted::Reset {
-            // Сброс — и о ключе, который держал в файле исходное значение: человек просит забыть сам выбор.
-            let forgotten = values
-                .iter()
-                .map(|(setting, usual)| (setting.key.clone(), Change::forgotten(usual)));
-            known.owe(forgotten.collect(), self.0.pace);
-            self.0.bell.notify_all();
+            // Сброс — и о ключе, который держал в файле исходное значение: человек просит забыть сам выбор. А о ключе, которого в файле
+            // нет, забывать нечего: появится он там — значит, его выбрал кто-то другой.
+            let keys = values.iter().map(|(setting, usual)| (&setting.key, usual));
+            let stands = |key: &Key| at(&known.in_file, &key.0).is_some();
+            let forgotten: Changes = keys
+                .filter(|(key, _)| stands(key) || known.unwritten.contains_key(key))
+                .map(|(key, usual)| (key.clone(), Change::forgotten(usual)))
+                .collect();
+            if !forgotten.is_empty() {
+                known.owe(forgotten, self.0.pace);
+                self.0.bell.notify_all();
+            }
         }
         Ok(changed)
     }
@@ -440,7 +453,7 @@ impl SettingsHome {
     /// ждать, а беду видно и всем остальным.
     pub fn write_now(&self) -> Result<(), WorkspaceError> {
         let _turn = self.turn_at_the_file();
-        let (changes, settings, memory) = {
+        let (changes, seen, settings, memory) = {
             let mut known = self.known();
             (known.write_at, known.waits_since) = (None, None);
             if known.unwritten.is_empty() {
@@ -448,11 +461,13 @@ impl SettingsHome {
             }
             (
                 known.unwritten.clone(),
+                known.in_file.clone(),
                 known.settings.clone(),
                 known.memory.clone(),
             )
         };
-        let written = self.0.store.change(&changes, || whole(&settings, &memory));
+        let whole = || whole(&settings, &memory);
+        let written = self.0.store.change(&changes, &seen, whole);
         let mut known = self.known();
         match written {
             Ok(written) => {
@@ -470,6 +485,7 @@ impl SettingsHome {
                 if let Some(found) = &written.found {
                     self.accept(&mut known, found, &changes);
                 }
+                known.in_file = written.now;
                 Ok(())
             }
             Err(error) => {
@@ -490,7 +506,12 @@ impl SettingsHome {
         for setting in all.iter().filter(|own| found.is_impossible(&own.key)) {
             put(&mut tree, &setting.key.0, setting.value_in(&before).clone());
         }
-        for (key, change) in written.iter().chain(&known.unwritten) {
+        // Своё незаписанное новее, кроме сброса, которого файл не дождался: ключ в нём уже сменили.
+        let seen = std::mem::replace(&mut known.in_file, found.written.clone());
+        let stays = |key: &Key, change: &Change| change.is_about(key, &seen, &found.written);
+        known.unwritten.retain(|key, change| stays(key, change));
+        let written = written.iter().filter(|(key, change)| stays(key, change));
+        for (key, change) in written.chain(&known.unwritten) {
             if all.iter().any(|own| key.0.starts_with(&own.key.0)) {
                 put(&mut tree, &key.0, change.value.clone());
             }

@@ -78,6 +78,8 @@ pub struct Contents {
     pub memory: WindowMemory,
     /// Какие ключи пропустили.
     pub skipped: Option<WorkspaceError>,
+    /// Всё написанное как есть, вместе с незнакомым.
+    pub(super) written: Value,
 }
 
 impl Contents {
@@ -219,10 +221,12 @@ impl WorkspaceStore {
     }
 
     /// Накладывает перемены на то, что лежит в файле сейчас. Пишут по очереди: пока идёт одна запись, другая программа ждёт, а
-    /// потом читает уже новое. Файла нет — собирают новый: `whole` отдаёт всё, что в нём обязано быть.
+    /// потом читает уже новое. Файла нет — собирают новый: `whole` отдаёт всё, что в нём обязано быть. `seen` — что в файле стояло, когда
+    /// его видели в последний раз.
     pub(super) fn change(
         &self,
         changes: &Changes,
+        seen: &Value,
         whole: impl Fn() -> Changes,
     ) -> Result<Written, WorkspaceError> {
         let path = match &self.place {
@@ -256,8 +260,12 @@ impl WorkspaceStore {
                     });
                 }
             };
-            let changes = match found {
-                Some(_) => changes.clone(),
+            let changes = match &found {
+                Some(found) => {
+                    let mut changes = changes.clone();
+                    changes.retain(|key, change| change.is_about(key, seen, &found.written));
+                    changes
+                }
                 // Перемены новее всего остального.
                 None => whole().into_iter().chain(changes.clone()).collect(),
             };
@@ -272,6 +280,8 @@ impl WorkspaceStore {
                 Ok(_) => {
                     return Ok(Written {
                         found,
+                        // Собрали мы его из разобранного, и прочтётся он так же.
+                        now: read_text(&text)?.written,
                         stamp: self.stamp(),
                     });
                 }
@@ -288,6 +298,8 @@ impl WorkspaceStore {
 pub(super) struct Written {
     /// Что лежало в нём до этого: там могли быть чужие перемены. `None` — файла не было.
     pub found: Option<Contents>,
+    /// Что лежит теперь.
+    pub now: Value,
     pub stamp: Option<FileStamp>,
 }
 
@@ -411,6 +423,7 @@ impl Reading {
         Contents {
             settings,
             memory,
+            written: self.file,
             skipped: (!is_whole).then_some(WorkspaceError::Skipped {
                 unknown,
                 impossible,

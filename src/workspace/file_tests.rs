@@ -131,7 +131,9 @@ fn a_save_in_the_middle_of_a_write_is_not_lost() {
         fs::write(&path, BY_HAND).unwrap();
         Changes::new()
     };
-    let written = store.change(&changes, whole).unwrap();
+    let written = store
+        .change(&changes, &serde_json::Value::Null, whole)
+        .unwrap();
     assert_eq!(
         read(&path),
         BY_HAND.replace("strength = 40", "strength = 55")
