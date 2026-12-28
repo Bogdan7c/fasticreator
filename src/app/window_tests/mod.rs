@@ -32,6 +32,10 @@ use protocol::{
     window::{WindowChoice, WindowState},
 };
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Окно с дверью и программа, которой можно править и управлять показом.
 struct Desk {
@@ -72,6 +76,27 @@ impl Desk {
 
     fn act(&mut self, action: &str, input: Value) -> Result<Value, Error> {
         self.bench.act(&self.client, action, input)
+    }
+
+    /// Просьба уже стоит в очереди, а кадра ещё не было: `meanwhile` — что случилось в этот миг.
+    fn queued<T: Send>(
+        &mut self,
+        ask: impl FnOnce(Client) -> T + Send,
+        meanwhile: impl FnOnce(&mut Self),
+    ) -> T {
+        let errands = self.app().errands.clone();
+        let client = self.client.clone();
+        std::thread::scope(|scope| {
+            let asking = scope.spawn(|| ask(client));
+            let until = Instant::now() + PATIENCE;
+            while errands.waiting() == 0 {
+                assert!(Instant::now() < until, "просьба не дошла");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            meanwhile(self);
+            self.window().settle();
+            asking.join().unwrap()
+        })
     }
 
     /// Просьба, которую обязаны исполнить.

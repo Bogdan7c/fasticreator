@@ -5,9 +5,11 @@ use crate::{
     model::{
         keyframe::{KeyframeParameter, StyleParameter},
         project::LinkPolicy,
+        time::TimeRange,
     },
 };
 use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable as _;
 use kernel::reasons;
 use operations::reasons as language;
 use protocol::{Place, Sequence, VariantId, window::ChosenKey};
@@ -135,7 +137,7 @@ fn a_choice_of_a_program_never_moves_the_delete_of_the_person() {
     assert_eq!(desk.count(TrackKind::Video), 0);
 }
 
-/// Человек ничего не выбирал: ни Delete, ни Ctrl+X, ни Shift+Delete чужого выбора не стирают. А выбрал сам клавишей — стирают.
+/// Человек ничего не выбирал: ни Delete, ни Shift+Delete чужого выбора не стирают. А выбрал сам клавишей — стирают.
 #[test]
 fn what_only_a_program_chose_is_never_deleted_by_a_key() {
     let mut desk = Desk::new();
@@ -144,7 +146,6 @@ fn what_only_a_program_chose_is_never_deleted_by_a_key() {
         (Modifiers::NONE, Key::Delete),
         (Modifiers::NONE, Key::Backspace),
         (Modifiers::SHIFT, Key::Delete),
-        (Modifiers::CTRL, Key::X),
     ] {
         desk.select(WindowChoice::Clips(vec![clip(first)]));
         desk.window().press(modifiers, key);
@@ -290,4 +291,67 @@ fn a_transition_is_chosen_by_its_name() {
         desk.refused("window.select", wrong),
         language::OBJECT_WRONG_KIND
     );
+}
+
+/// Ctrl+X: система присылает его не клавишей, а готовым «вырезать».
+fn cut(desk: &mut Desk) {
+    desk.window().harness.event(egui::Event::Cut);
+    desk.window().settle();
+}
+
+/// Ctrl+X берёт в буфер то, что выбирал человек, а не то, что выбрала программа.
+#[test]
+fn a_cut_takes_what_the_person_chose() {
+    let mut desk = Desk::new();
+    let (first, second) = (desk.video(0), desk.video(1));
+    desk.select(WindowChoice::Clips(vec![clip(first)]));
+    cut(&mut desk);
+    assert!(desk.app().clipboard.is_none(), "в буфере чужой выбор");
+    assert_eq!(desk.count(TrackKind::Video), 2);
+
+    let at = desk.window().point_at(6.0);
+    desk.window()
+        .click_at(at, egui::PointerButton::Primary, Modifiers::NONE);
+    let own = desk.app().state.selection().clips().to_vec();
+    assert!(own.contains(&second) && !own.contains(&first));
+    let own = desk.app().document().copy_clip_fragment(&own).unwrap();
+    desk.select(WindowChoice::Clips(vec![clip(first)]));
+    cut(&mut desk);
+    assert_eq!(desk.app().clipboard, Some(own));
+    assert_eq!(desk.count(TrackKind::Video), 1);
+}
+
+/// Отрезок времени на месте стёртого не кончается: второй Delete под чужим выбором нового куска не вырезает.
+#[test]
+fn a_stretch_of_the_person_is_deleted_once() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    let stretch = TimeRange::new(seconds(1.0), seconds(2.0)).unwrap();
+    desk.app().state.select_range(stretch);
+    desk.select(WindowChoice::Clips(vec![clip(first)]));
+    desk.window().press(Modifiers::SHIFT, Key::Delete);
+    let left = desk.app().document().content_duration();
+    assert_eq!(left, seconds(7.0));
+    desk.window().press(Modifiers::SHIFT, Key::Delete);
+    assert_eq!(desk.app().document().content_duration(), left);
+    assert!(desk.notice().contains("Nothing deleted"));
+}
+
+/// Человек щёлкнул по заголовку в инспекторе: сам он ничего не выбирал, но выбор программы видел, и Delete относится к нему.
+#[test]
+fn any_click_gives_the_delete_back_to_the_screen() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    desk.select(WindowChoice::Clips(vec![clip(first)]));
+    assert!(desk.app().state.delete_hold().is_some());
+    let title = desk.window().harness.get_by_label("Layout").rect();
+    desk.window().click_at(
+        title.center(),
+        egui::PointerButton::Primary,
+        Modifiers::NONE,
+    );
+    assert_eq!(desk.state().chosen.clips, [clip(first)]);
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.count(TrackKind::Video), 1);
+    assert_ne!(desk.video(0), first);
 }

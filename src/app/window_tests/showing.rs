@@ -195,6 +195,28 @@ fn what_a_program_just_made_is_found() {
     assert_eq!(desk.state().chosen.marker, Some(made.unwrap()));
 }
 
+/// То же, когда правка и просьба пришли между двумя шагами одного кадра: новое догоняют прямо перед просьбой.
+#[test]
+fn what_was_made_within_the_frame_is_found() {
+    let mut desk = Desk::new();
+    let marker = desk.queued(
+        |client| {
+            let place = Place::root(VariantId::MAIN);
+            let now = client.situation().unwrap().revision;
+            let edit = client.edit(place, now);
+            let receipt = edit.command("marker.add", json!({ "at": "7s" })).send();
+            let marker = receipt.unwrap().created.first().unwrap().object.clone();
+            let chosen = client.select(WindowChoice::Marker(marker.clone()));
+            chosen.map(|()| marker)
+        },
+        |desk| {
+            let context = desk.window().harness.ctx.clone();
+            desk.app().follow_door(&context);
+        },
+    );
+    assert_eq!(desk.state().chosen.marker, Some(marker.unwrap()));
+}
+
 /// Вид графики и формат кадра — часть места: программа называет их, и окно их надевает.
 #[test]
 fn a_look_and_a_format_are_shown_by_the_place() {

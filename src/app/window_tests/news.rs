@@ -11,7 +11,6 @@ use crate::{
 use client::News;
 use kernel::reasons;
 use protocol::{CapabilityKind, ClientId, EventBody, Topic, window::WindowPart};
-use std::time::{Duration, Instant};
 
 /// Что рассказали об окне к этому мигу.
 fn heard(client: &Client) -> Vec<(Option<ClientId>, Vec<WindowPart>, String, bool)> {
@@ -89,6 +88,33 @@ fn a_change_is_told_with_its_author() {
     assert_eq!(heard(&desk.client), [], "в покое рассказывать нечего");
 }
 
+/// Программа выбрала, и тут же другое выбрал человек. Срок новостей не вышел, но сложить их в одну нельзя: автор у каждой свой.
+#[test]
+fn news_of_two_authors_are_never_one() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    let settings = ClientSettings {
+        window_milliseconds: 60_000,
+        ..ClientSettings::default()
+    };
+    desk.app().workspace.pretend_clients(settings);
+    desk.client.subscribe(&[Topic::Playback]).unwrap();
+    // Первая новость уходит сразу, а дальше срок уже идёт.
+    desk.done(
+        "window.range",
+        json!({ "choose": { "span": { "from": "1s", "to": "2s" } } }),
+    );
+    heard(&desk.client);
+    desk.select(WindowChoice::Clips(vec![clip(first)]));
+    assert_eq!(heard(&desk.client), [], "срок ещё не вышел");
+    desk.app().state.select_nothing();
+    desk.window().settle();
+    let told = heard(&desk.client);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, Some(desk.client.id()));
+    assert_eq!(told[0].1, [WindowPart::Chosen]);
+}
+
 /// Пока показ идёт, о его ходе рассказывают через заданный промежуток, а частые перемены складываются.
 #[test]
 fn the_rate_of_news_is_what_the_person_set() {
@@ -104,11 +130,13 @@ fn the_rate_of_news_is_what_the_person_set() {
     desk.done("player.play", json!({ "from": "0s" }));
     let begun = desk.app().state.player.playhead();
     let is_early = |at: Time| at < seconds(4.5);
+    let version = desk.state().version;
     let mut frames = 0;
     while is_early(desk.app().state.player.playhead()) {
         desk.window().harness.step();
         frames += 1;
     }
+    assert_eq!(desk.state().version, version, "ход показа — не перемена");
     let told = heard(&desk.client);
     let walked = desk.app().state.player.playhead().as_secs_f64() - begun.as_secs_f64();
     let most = walked.ceil() as usize + 2;
@@ -175,21 +203,15 @@ fn a_wish_about_the_former_project_is_not_done_in_the_new_one() {
     let mut desk = Desk::new();
     let first = desk.video(0);
     let input = json!({ "choose": { "clips": [clip(first)] } });
-    let errands = desk.app().errands.clone();
-    let client = desk.client.clone();
-    let refusal = std::thread::scope(|scope| {
-        let asking = scope.spawn(|| client.act("window.select", input));
-        let until = Instant::now() + Duration::from_secs(60);
-        while errands.waiting() == 0 {
-            assert!(Instant::now() < until, "просьба не дошла");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let twin = desk.app().document().clone();
-        let origin = crate::editor::DocumentOrigin::New;
-        desk.app().replace_document(twin, origin);
-        desk.window().settle();
-        asking.join().unwrap().unwrap_err()
-    });
+    let refused = desk.queued(
+        |client| client.act("window.select", input),
+        |desk| {
+            let twin = desk.app().document().clone();
+            let origin = crate::editor::DocumentOrigin::New;
+            desk.app().replace_document(twin, origin);
+        },
+    );
+    let refusal = refused.unwrap_err();
     assert_eq!(refusal.reason(), Some(reasons::PROJECT_REPLACED));
     assert!(desk.app().state.selection().clips().is_empty());
 }

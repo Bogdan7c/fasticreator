@@ -136,3 +136,20 @@ fn an_open_form_is_told_and_its_file_name_is_not() {
     assert_eq!(form.path, None);
     assert_eq!(desk.state().busy, Some(WindowBusy::Question));
 }
+
+/// Просьбу приняли, пока человек был свободен, а взялось за неё окно, когда он уже начал: решает окно, а не прежний снимок.
+#[test]
+fn a_hand_that_came_first_is_not_interrupted() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    let input = json!({ "choose": { "clips": [clip(first)] } });
+    let refused = desk.queued(
+        |client| client.act("window.select", input),
+        |desk| desk.app().apply_actions(vec![EditorAction::BeginGesture]),
+    );
+    let refused = refused.unwrap_err();
+    let refusal = refused.refusal().unwrap();
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
+    assert_eq!(refusal.details["doing"], json!(WindowBusy::Gesture));
+    assert!(desk.app().state.selection().clips().is_empty());
+}
