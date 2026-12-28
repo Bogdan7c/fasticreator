@@ -14,6 +14,16 @@ use std::{
 
 const PAGE: &str = include_str!("../crates/client/examples/web/index.html");
 
+/// Придерживает ответ на следующее чтение: он уже пришёл и состояние в нём прежнее, а страница получит его позже.
+const HOLD_THE_NEXT_READ: &str = "
+    window.held = [];
+    const hear = editor.hear.bind(editor);
+    editor.hear = (message) => {
+      if (message.type === 'page' && held.length === 0) held.push(message); else hear(message);
+    };
+    window.letGo = () => { editor.hear = hear; hear(held[0]); return 'gone'; };
+    'ready'";
+
 /// Отдаёт страницу с этого адреса, пока идёт проверка.
 fn hosted() -> String {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -43,9 +53,7 @@ fn connect(page: &mut browser::Page<'_>, web: &str, (connector, secret): &(Strin
 
 #[test]
 fn the_web_bench_works_in_a_real_browser() {
-    let Some(mut browser) = browser::open() else {
-        return;
-    };
+    let mut browser = browser::open();
     let machine = Machine::new("web-bench");
     let film = machine.film();
     let before = markers_in(&film);
@@ -73,6 +81,25 @@ fn the_web_bench_works_in_a_real_browser() {
     let helper = service.connect(&beside).unwrap();
     mark(&helper, "7s").unwrap();
     page.wait_for_words("events", "edited by someone else");
+    page.wait_for_words("markers", &(before + 1).to_string());
+
+    // Правка вышла, пока страница читает прежнее состояние: ответ на чтение её ещё не знает, и страница читает ещё раз.
+    // Ответ придерживают, пока не придёт событие.
+    page.run(HOLD_THE_NEXT_READ);
+    mark(&helper, "8s").unwrap();
+    page.wait_for("String(held.length)", "1");
+    let known = page.text("revision");
+    page.run("byId('events').replaceChildren()");
+    mark(&helper, "9s").unwrap();
+    page.wait_for_words("events", "edited by someone else");
+    assert_eq!(page.text("revision"), known, "ответ ещё придержан");
+    page.run("letGo()");
+    page.wait_for_words("markers", &(before + 3).to_string());
+    let undone = helper.situation().unwrap().revision;
+    let undone = helper.undo(client::protocol::VariantId(1), undone).unwrap();
+    helper
+        .undo(client::protocol::VariantId(1), undone.revision)
+        .unwrap();
     page.wait_for_words("markers", &(before + 1).to_string());
 
     page.click("mark");
@@ -114,9 +141,7 @@ fn the_web_bench_works_in_a_real_browser() {
 /// Та же страница с другого адреса — чужая, хотя секрет у неё верный: браузеру отказывают раньше, чем он его пошлёт.
 #[test]
 fn a_page_from_another_address_is_turned_away() {
-    let Some(mut browser) = browser::open() else {
-        return;
-    };
+    let mut browser = browser::open();
     let machine = Machine::new("web-foreign");
     machine.let_the_web_in();
     let on_page = machine.connector(&["--level", "edit", "--page", &hosted()]);

@@ -15,21 +15,64 @@ use std::{
 };
 
 /// Чьими глазами ядро видит просьбу: ключи повтора действуют только у одного клиента одного ядра.
-type Asker = (Option<SessionId>, Option<ClientId>);
+#[derive(Clone, PartialEq, Eq)]
+struct Asker {
+    session: SessionId,
+    client: ClientId,
+    /// Сколько ядро помнит ответ на ключ.
+    remembers_for: Duration,
+}
+
+/// Кем и когда просьбу послали впервые. Для другого клиента, другого запуска ядра или позже срока её ключ — новый, и повтор
+/// исполнил бы её второй раз.
+pub(crate) struct Sent {
+    by: Asker,
+    at: Instant,
+    /// Была посылка, на которую так и не ответили: исполнена она или нет, неизвестно.
+    is_in_doubt: bool,
+}
+
+impl Sent {
+    fn by(asker: Asker) -> Self {
+        Self {
+            by: asker,
+            at: Instant::now(),
+            is_in_doubt: false,
+        }
+    }
+
+    fn is_remembered_by(&self, asker: &Asker) -> bool {
+        self.by == *asker && self.at.elapsed() < asker.remembers_for
+    }
+
+    pub const fn is_in_doubt(&self) -> bool {
+        self.is_in_doubt
+    }
+}
 
 impl Link {
-    /// Просит и ждёт ответа. Оборвалась связь — просит ещё раз: ключ у просьбы прежний, и второй раз её не исполнят.
-    pub fn ask(&self, message: &mut ClientMessage) -> Result<ServerMessage, Error> {
+    /// Просит и ждёт ответа. Оборвалась связь — просит ещё раз: ключ у просьбы прежний, и второй раз её не исполнят. `sent` —
+    /// кем её посылали раньше: ту же просьбу повторяют и другим вызовом.
+    pub fn ask(
+        &self,
+        message: &mut ClientMessage,
+        sent: &mut Option<Sent>,
+    ) -> Result<ServerMessage, Error> {
         let shared = &self.shared;
         let until = Instant::now() + shared.settings.answer_within;
-        let mut asked_by: Option<Asker> = None;
         loop {
             let (turn, asker) = shared.wait_for_line(until)?;
-            if let Some(former) = &asked_by {
-                may_repeat(message, *former == asker)?;
+            // На каждую прежнюю посылку ответили отказом — значит, эта первая: повторять ещё нечего.
+            match sent {
+                Some(former) if former.is_in_doubt => {
+                    may_repeat(message, former.is_remembered_by(&asker))?;
+                }
+                _ => *sent = None,
             }
-            asked_by = Some(asker);
+            let sent = sent.get_or_insert_with(|| Sent::by(asker));
+            let was_in_doubt = std::mem::replace(&mut sent.is_in_doubt, true);
             if let Some(answer) = shared.ask_on(turn, message, until)? {
+                sent.is_in_doubt = was_in_doubt;
                 return Ok(answer);
             }
         }
@@ -127,14 +170,30 @@ impl Link {
         }
     }
 
-    /// Начинает следить за работой.
-    pub fn watch_job(&self, job: JobId) -> Result<(), Error> {
-        self.shared.state().jobs.insert(job, None);
-        self.listen_too(Topic::Jobs)
+    /// Начинает следить за работой. Отдаёт номер последнего известия о ней: ждать надо следующего.
+    pub fn watch_job(&self, job: JobId) -> Result<u64, Error> {
+        let heard = {
+            let mut state = self.shared.state();
+            let watched = state.jobs.entry(job).or_default();
+            watched.watchers += 1;
+            watched.words
+        };
+        let listens = self.listen_too(Topic::Jobs);
+        if listens.is_err() {
+            self.forget_job(job);
+        }
+        listens.map(|()| heard)
     }
 
+    /// Больше не следит. О работе забывают, когда не следит никто.
     pub fn forget_job(&self, job: JobId) {
-        self.shared.state().jobs.remove(&job);
+        let mut state = self.shared.state();
+        if let Some(watched) = state.jobs.get_mut(&job) {
+            watched.watchers -= 1;
+            if watched.watchers == 0 {
+                state.jobs.remove(&job);
+            }
+        }
     }
 
     /// Сколько раз события рвались: услышанное до разрыва надо перечитать.
@@ -142,18 +201,29 @@ impl Link {
         self.shared.state().gaps
     }
 
-    /// Ждёт следующего известия о работе. `None` — события рвались, и о ней надо спросить заново.
-    pub fn next_word_of(&self, job: JobId, gaps: u64) -> Result<Option<Job>, Error> {
-        let mut word = None;
+    /// Ждёт известия о работе новее, чем `heard`, и передвигает его. `None` — события рвались, и о ней надо спросить заново.
+    pub fn next_word_of(
+        &self,
+        job: JobId,
+        gaps: u64,
+        heard: &mut u64,
+    ) -> Result<Option<Job>, Error> {
         loop {
             let until = Instant::now() + self.settings().answer_within;
+            let mut word = None;
             let state = self.shared.state();
             let state = self.shared.wait_while(state, until, |state| {
-                word = state.jobs.get_mut(&job).and_then(Option::take);
+                let watched = state.jobs.get(&job);
+                word = watched
+                    .filter(|watched| watched.words > *heard)
+                    .and_then(|watched| Some((watched.words, watched.last.clone()?)));
                 word.is_none() && state.gaps == gaps && !matches!(state.phase, Phase::Over(_))
             });
-            match (word.take(), &state.phase) {
-                (Some(word), _) => return Ok(Some(word)),
+            match (word, &state.phase) {
+                (Some((number, word)), _) => {
+                    *heard = number;
+                    return Ok(Some(word));
+                }
                 (None, Phase::Over(over)) => return Err(over.error()),
                 (None, _) if state.gaps != gaps => return Ok(None),
                 // Работа идёт сколько идёт.
@@ -170,11 +240,13 @@ impl Shared {
         });
         match &state.phase {
             Phase::Here => {
-                let welcome = state.welcome.as_ref();
-                let asker = (
-                    welcome.map(|known| known.session.clone()),
-                    welcome.map(|known| known.client),
-                );
+                // Без ответа на приветствие сюда не попадают.
+                let welcome = state.welcome.as_ref().ok_or(Error::Disconnected)?;
+                let asker = Asker {
+                    session: welcome.session.clone(),
+                    client: welcome.client,
+                    remembers_for: Duration::from_secs(welcome.limits.operations_kept_s),
+                };
                 Ok((state.turn, asker))
             }
             Phase::Over(over) => Err(over.error()),
@@ -280,8 +352,8 @@ pub(crate) fn request(request: Request) -> ClientMessage {
     }
 }
 
-/// Можно ли прислать ещё раз то, на что не ответили. `is_same` — ядро помнит нас прежними.
-fn may_repeat(message: &ClientMessage, is_same: bool) -> Result<(), Error> {
+/// Можно ли прислать ещё раз то, что уже посылали. `is_remembered` — ядро помнит и нас, и ответ.
+fn may_repeat(message: &ClientMessage, is_remembered: bool) -> Result<(), Error> {
     let ClientMessage::Request { request, .. } = message else {
         return Ok(());
     };
@@ -292,7 +364,7 @@ fn may_repeat(message: &ClientMessage, is_same: bool) -> Result<(), Error> {
         )
         | Request::Release { .. } => Err(Error::Disconnected),
         keyed => match key_of(keyed) {
-            Some(operation) if !is_same => Err(Error::OutcomeUnknown {
+            Some(operation) if !is_remembered => Err(Error::OutcomeUnknown {
                 operation: operation.clone(),
             }),
             _ => Ok(()),

@@ -20,9 +20,6 @@ const NAMES: [&str; 5] = [
     "chrome",
 ];
 
-/// Согласие не проверять страницу: молча проверка не пропускается никогда.
-const WITHOUT_BROWSER: &str = "FASTICREATOR_WITHOUT_BROWSER";
-
 /// Дольше закрытия браузера не ждут: проверка уже сказала своё.
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 
@@ -33,21 +30,13 @@ pub struct Browser {
     _profile: TempDir,
 }
 
-/// `None` — человек сам сказал, что браузера нет.
-pub fn open() -> Option<Browser> {
+/// Нет браузера или он не запустился — проверка падает. Чем это кончится на машине CI, записано в `ci-unverified.txt`.
+pub fn open() -> Browser {
     let folders = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&folders)
         .flat_map(|folder| NAMES.map(|name| folder.join(name)))
         .find(|path| path.is_file());
-    let Some(path) = found else {
-        assert!(
-            std::env::var_os(WITHOUT_BROWSER).is_some(),
-            "веб-стенд проверяет Chromium, а его нет; пропустить проверку: {WITHOUT_BROWSER}=1"
-        );
-        eprintln!("НЕ ПРОВЕРЕНО: веб-стенд, нет Chromium");
-        return None;
-    };
-    Some(Browser::start(path))
+    Browser::start(found.expect("веб-стенд проверяет Chromium, а в PATH его нет"))
 }
 
 impl Browser {
@@ -72,7 +61,7 @@ impl Browser {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let program = command.spawn().unwrap();
+        let mut program = command.spawn().unwrap();
         // Порт и путь браузер записывает в свой профиль, когда готов слушать.
         let told = profile.file("DevToolsActivePort");
         let address = || {
@@ -81,6 +70,9 @@ impl Browser {
             Some((port.parse::<u16>().ok()?, path.to_owned()))
         };
         wait("браузер запустился", || {
+            // Песочница браузера бывает под запретом: тогда он выходит сразу, и весь срок его не ждут.
+            let left = program.try_wait().unwrap();
+            assert_eq!(left, None, "браузер вышел, не начав слушать");
             address().is_some()
         });
         let (port, path) = address().unwrap();
@@ -178,9 +170,8 @@ impl Page<'_> {
     }
 
     pub fn wait_for(&mut self, script: &str, expected: &str) {
-        let page = std::cell::RefCell::new(self);
         wait(&format!("{script} = {expected}"), || {
-            page.borrow_mut().run(script) == expected
+            self.run(script) == expected
         });
     }
 

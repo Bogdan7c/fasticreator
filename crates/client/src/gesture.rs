@@ -65,7 +65,7 @@ impl Gesture {
             number: self.shown,
             operation: self.client.new_operation()?,
         }));
-        let done = self.client.receipt(&mut commit);
+        let done = self.client.receipt(&mut commit, &mut None);
         match &done {
             Ok(_) => self.is_open = false,
             Err(error) => {

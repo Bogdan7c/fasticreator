@@ -25,13 +25,18 @@ impl Client {
     /// Ждёт конца работы и рассказывает о её ходе. Чем она кончилась, сказано в [`Job::state`]: отменённая и сорвавшаяся —
     /// тоже конец.
     pub fn wait_for_job(&self, job: JobId, mut changed: impl FnMut(&Job)) -> Result<Job, Error> {
-        self.link.watch_job(job)?;
-        let done = self.follow_job(job, &mut changed);
+        let heard = self.link.watch_job(job)?;
+        let done = self.follow_job(job, heard, &mut changed);
         self.link.forget_job(job);
         done
     }
 
-    fn follow_job(&self, job: JobId, changed: &mut impl FnMut(&Job)) -> Result<Job, Error> {
+    fn follow_job(
+        &self,
+        job: JobId,
+        mut heard: u64,
+        changed: &mut impl FnMut(&Job),
+    ) -> Result<Job, Error> {
         loop {
             let gaps = self.link.gaps();
             let jobs = self.situation()?.jobs;
@@ -42,7 +47,7 @@ impl Client {
                 if now.state.is_over() {
                     return Ok(now);
                 }
-                match self.link.next_word_of(job, gaps)? {
+                match self.link.next_word_of(job, gaps, &mut heard)? {
                     Some(word) => now = word,
                     // События рвались: спрашивают заново.
                     None => break,

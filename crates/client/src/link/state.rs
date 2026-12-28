@@ -55,6 +55,15 @@ pub(super) enum Asked {
     Answered(Box<ServerMessage>),
 }
 
+/// Работа, за которой следят. Следить могут несколько сразу, поэтому услышанное не забирают: каждый помнит, до какого по счёту
+/// известия он дошёл.
+#[derive(Default)]
+pub(super) struct Watched {
+    pub watchers: usize,
+    pub words: u64,
+    pub last: Option<Job>,
+}
+
 pub(super) struct State {
     pub phase: Phase,
     /// Которая это связь. Сообщения и концы прежних к нынешней не относятся.
@@ -72,7 +81,7 @@ pub(super) struct State {
     pub news: Queue,
     decisions: BTreeMap<QuestionId, Decided>,
     /// Работы, за которыми следят, и последнее, что о них сказано.
-    pub jobs: BTreeMap<JobId, Option<Job>>,
+    pub jobs: BTreeMap<JobId, Watched>,
     /// Растёт с каждым разрывом событий: услышанное до него могло устареть.
     pub gaps: u64,
 }
@@ -101,8 +110,9 @@ impl State {
         RequestId(self.last_request)
     }
 
-    pub fn decision(&mut self, question: QuestionId) -> Option<Decided> {
-        self.decisions.remove(&question)
+    /// Ответ остаётся на месте: одного вопроса могут ждать несколько.
+    pub fn decision(&self, question: QuestionId) -> Option<Decided> {
+        self.decisions.get(&question).copied()
     }
 
     /// Разбирает одно сообщение ядра.
@@ -177,7 +187,8 @@ impl State {
             }
             EventBody::Job { job } => {
                 if let Some(known) = self.jobs.get_mut(&job.id) {
-                    *known = Some(Job::clone(job));
+                    known.words += 1;
+                    known.last = Some(Job::clone(job));
                 }
             }
             _ => {}

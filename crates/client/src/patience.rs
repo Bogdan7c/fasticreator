@@ -1,7 +1,7 @@
 //! Отказы, которые ещё не ответ: «позже» и «спросили владельца».
 use crate::{
     Client, Error, OwnerDecides,
-    link::{Decided, request},
+    link::{Decided, Sent, request},
 };
 use protocol::{ClientMessage, QuestionId, Refusal, RefusalCode, Request, ServerMessage};
 use std::time::{Duration, Instant};
@@ -16,14 +16,19 @@ const NEWS_ON_THE_WAY: Duration = Duration::from_secs(2);
 
 impl Client {
     pub(crate) fn ask(&self, wanted: Request) -> Result<ServerMessage, Error> {
-        self.ask_again(&mut request(wanted))
+        self.ask_again(&mut request(wanted), &mut None)
     }
 
-    pub(crate) fn ask_again(&self, message: &mut ClientMessage) -> Result<ServerMessage, Error> {
+    /// `sent` — посылали ли её раньше: см. [`Sent`].
+    pub(crate) fn ask_again(
+        &self,
+        message: &mut ClientMessage,
+        sent: &mut Option<Sent>,
+    ) -> Result<ServerMessage, Error> {
         let give_up = Instant::now() + self.link.settings().retry_for;
         let mut pause = FIRST_PAUSE;
         loop {
-            let refusal = match self.link.ask(message)? {
+            let refusal = match self.link.ask(message, sent)? {
                 ServerMessage::Refused { refusal, .. } => refusal,
                 answer => return Ok(answer),
             };

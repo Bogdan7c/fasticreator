@@ -18,8 +18,9 @@ pub enum Error {
     /// перечитать.
     #[error("the editor no longer remembers this client: the outcome of {operation} is unknown")]
     OutcomeUnknown { operation: OperationId },
-    /// Ответа не было дольше [`Settings::answer_within`](crate::Settings::answer_within). Повторить правку можно тем же
-    /// [`Edit`](crate::Edit): ключ у него прежний.
+    /// Ответа не было дольше [`Settings::answer_within`](crate::Settings::answer_within). Исполнена ли просьба, неизвестно.
+    /// Повторить правку можно тем же [`Edit`](crate::Edit): второй раз она не применится. О любой другой просьбе надо
+    /// перечитать состояние.
     #[error("no answer in time")]
     TooLate,
     /// Разговор закончили сами: [`Client::close`](crate::Client::close).

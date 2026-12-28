@@ -204,7 +204,7 @@ pub fn markers_in(path: &Path) -> usize {
     load_document(path).unwrap().document.markers().len()
 }
 
-pub fn wait(what: &str, ready: impl Fn() -> bool) {
+pub fn wait(what: &str, mut ready: impl FnMut() -> bool) {
     let until = Instant::now() + PATIENCE;
     while !ready() {
         assert!(Instant::now() < until, "не дождались: {what}");

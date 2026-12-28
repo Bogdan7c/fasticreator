@@ -9,6 +9,7 @@ use client::{
     protocol::*,
 };
 use common::*;
+use kernel::{DiskFiles, Rights};
 use serde_json::json;
 use std::{
     io::{self, ErrorKind},
@@ -101,6 +102,154 @@ fn a_forgotten_client_is_told_that_the_outcome_is_unknown() {
     // На этот раз она прошла, и перечитать это можно тут же.
     assert_eq!(bench.markers(), before + 1);
     mark(&helper, "3s").unwrap();
+}
+
+/// Связь жива, а квитанция пропадает: программа не дождётся её за срок.
+struct SwallowsReceipt {
+    incoming: Box<dyn Incoming>,
+    is_due: Arc<AtomicBool>,
+}
+
+impl Incoming for SwallowsReceipt {
+    fn receive(&mut self) -> io::Result<Option<ServerMessage>> {
+        loop {
+            let message = self.incoming.receive()?;
+            let is_receipt = matches!(message, Some(ServerMessage::Receipt { .. }));
+            if !is_receipt || !self.is_due.swap(false, Ordering::SeqCst) {
+                return Ok(message);
+            }
+        }
+    }
+}
+
+/// Программа, у которой пропадает одна квитанция, когда попросят. Остальные ответы приходят задолго до срока.
+fn impatient(bench: &Bench, web: &channel::WebDoor, is_due: &Arc<AtomicBool>) -> Client {
+    let (door, at, is_due) = (
+        bench.door.clone(),
+        Web::at(web.address()),
+        Arc::clone(is_due),
+    );
+    let dial = move || {
+        wait("прежняя связь закончилась", || {
+            door.connections().is_empty()
+        });
+        at.dial().map(|line| Line {
+            incoming: Box::new(SwallowsReceipt {
+                incoming: line.incoming,
+                is_due: Arc::clone(&is_due),
+            }),
+            ..line
+        })
+    };
+    let settings = Settings {
+        answer_within: Duration::from_secs(3),
+        ..settings("helper")
+    };
+    Client::connect(dial, entrance("helper"), settings).unwrap()
+}
+
+fn marked(client: &Client, at: &str) -> client::Edit {
+    let revision = client.situation().unwrap().revision;
+    client
+        .edit(place(), revision)
+        .command("marker.add", json!({ "at": at }))
+}
+
+/// Срок вышел, а правка применена. Тот же пакет посылают ещё раз — метка одна, и ответ на неё находится.
+#[test]
+fn an_edit_sent_again_after_the_time_ran_out_is_applied_once() {
+    let mut bench = Bench::new();
+    bench.connector("helper", allow(&TO_EDIT));
+    let web = bench.open_web();
+    let is_due = Arc::new(AtomicBool::new(true));
+    let helper = impatient(&bench, &web, &is_due);
+    let before = bench.markers();
+    let edit = marked(&helper, "2s");
+    assert!(matches!(edit.send(), Err(Error::TooLate)));
+    assert_eq!(bench.markers(), before + 1, "применена, хотя ответа и нет");
+    // Копия пакета — тот же пакет.
+    assert!(edit.clone().send().unwrap().repeated);
+    assert!(edit.send().unwrap().repeated);
+    assert_eq!(bench.markers(), before + 1);
+    // А дополненный — уже другой: старым ответом за него не отвечают и прежних команд второй раз не применяют.
+    let longer = edit.command("marker.add", json!({ "at": "3s" }));
+    let refused = longer.send().unwrap_err();
+    assert_eq!(refused.reason(), Some("operation.changed"));
+    assert_eq!(bench.markers(), before + 1);
+}
+
+/// То же, но между посылками ядро нас забыло. Под новым номером прежний ключ ничего не значит, и повтор был бы второй меткой.
+#[test]
+fn an_edit_in_doubt_is_not_sent_by_another_client() {
+    let mut hub = hub_limits();
+    hub.clients.remembered = 0;
+    let mut bench = Bench::with(Setting {
+        hub,
+        ..Setting::default()
+    });
+    bench.connector("helper", allow(&TO_EDIT));
+    let web = bench.open_web();
+    let is_due = Arc::new(AtomicBool::new(true));
+    let helper = impatient(&bench, &web, &is_due);
+    let (id, before) = (helper.id(), bench.markers());
+    let edit = marked(&helper, "2s");
+    assert!(matches!(edit.send(), Err(Error::TooLate)));
+    bench.door.end_all();
+    // Ответ приходит уже под новым номером.
+    helper.situation().unwrap();
+    assert_ne!(helper.id(), id);
+    for _ in 0..2 {
+        let unknown = edit.send();
+        assert!(
+            matches!(unknown, Err(Error::OutcomeUnknown { .. })),
+            "{unknown:?}"
+        );
+        assert_eq!(bench.markers(), before + 1);
+    }
+    // Судьба другого пакета известна, и новый номер ему не помеха: применённый не посылают, отказанный применяют.
+    let applied = marked(&helper, "3s");
+    applied.send().unwrap();
+    bench.host.set_rights(
+        &ConnectorId::new("helper").unwrap(),
+        Rights::read(&DiskFiles, allow(&TO_EDIT[..2])),
+    );
+    let refused = marked(&helper, "4s");
+    assert!(matches!(refused.send(), Err(Error::Refused(_))));
+    bench.host.set_rights(
+        &ConnectorId::new("helper").unwrap(),
+        Rights::read(&DiskFiles, allow(&TO_EDIT)),
+    );
+    bench.door.end_all();
+    helper.situation().unwrap();
+    assert!(applied.send().unwrap().repeated);
+    assert_eq!(bench.markers(), before + 2);
+    refused.send().unwrap();
+    assert_eq!(bench.markers(), before + 3);
+}
+
+/// Ответ на ключ ядро помнит не вечно. Позже этого срока повторять нельзя даже тому же клиенту.
+#[test]
+fn an_edit_in_doubt_is_not_sent_after_the_kernel_forgot_the_key() {
+    let mut hub = hub_limits();
+    hub.operations.kept_for = Duration::from_secs(1);
+    let mut bench = Bench::with(Setting {
+        hub,
+        ..Setting::default()
+    });
+    bench.connector("helper", allow(&TO_EDIT));
+    let web = bench.open_web();
+    let is_due = Arc::new(AtomicBool::new(true));
+    let helper = impatient(&bench, &web, &is_due);
+    let before = bench.markers();
+    let edit = marked(&helper, "2s");
+    // Ответа ждут дольше, чем помнят ключ.
+    assert!(matches!(edit.send(), Err(Error::TooLate)));
+    let unknown = edit.send();
+    assert!(
+        matches!(unknown, Err(Error::OutcomeUnknown { .. })),
+        "{unknown:?}"
+    );
+    assert_eq!(bench.markers(), before + 1);
 }
 
 /// Пока связи не было, владелец правил. Вернувшийся слышит всё по порядку, каждое событие один раз.

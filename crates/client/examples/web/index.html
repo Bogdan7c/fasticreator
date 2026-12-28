@@ -121,7 +121,8 @@ let place = null;
 let heard = 0;
 /** Версия, которую человек видит на странице: от неё он и правит. */
 let revision = 0;
-let reading = null;
+let isReading = false;
+let isStale = false;
 
 async function read() {
   const { situation } = await editor.ask("situation", {});
@@ -137,9 +138,24 @@ async function read() {
   return situation;
 }
 
-/** Событий бывает много разом, а перечитать достаточно один раз после последнего. */
-function readSoon() {
-  reading ??= Promise.resolve().then(read).catch((refusal) => show("answer", words(refusal))).finally(() => { reading = null; });
+/**
+ * Событий бывает много разом, а перечитать достаточно один раз после последнего. Событие, пришедшее посреди чтения, ответ мог
+ * ещё не застать: после него читают снова.
+ */
+async function readSoon() {
+  isStale = true;
+  if (isReading) return;
+  isReading = true;
+  try {
+    while (isStale) {
+      isStale = false;
+      await read();
+    }
+  } catch (refusal) {
+    show("answer", words(refusal));
+  } finally {
+    isReading = false;
+  }
 }
 
 function told(message) {

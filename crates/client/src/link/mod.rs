@@ -7,7 +7,7 @@ mod keeping;
 mod news;
 mod state;
 
-pub(crate) use asking::request;
+pub(crate) use asking::{Sent, request};
 pub use news::{News, Return, Subscription};
 pub(crate) use state::Decided;
 

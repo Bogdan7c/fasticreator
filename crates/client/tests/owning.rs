@@ -10,6 +10,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
+        mpsc,
     },
     time::Duration,
 };
@@ -171,6 +172,48 @@ fn revoked_rights_cut_the_subscription_and_the_leases_at_once() {
         lent.load(Ordering::SeqCst) == 0
     });
     drop(picture);
+}
+
+/// За одной работой следят двое, и заканчивается она для обоих. Один отчёт достаётся каждому, а не тому, кто успел раньше.
+#[test]
+fn two_wait_for_the_same_job_and_both_hear_its_end() {
+    let mut bench = Bench::with(Setting {
+        actions: Arc::new(Orders),
+        ..Setting::default()
+    });
+    bench.connector("helper", allow(&[Right::ReadProject, Right::Export]));
+    let web = bench.open_web();
+    let helper = come_by_web(&web, "helper").unwrap();
+    let output = helper.act("test.count", json!({})).unwrap();
+    let job = JobId(output["job"].as_u64().unwrap());
+    // Оба ждут в своих потоках и рассказывают сюда всё, что услышали: зависший проверку не вешает.
+    let (says, heard) = mpsc::channel();
+    for who in 0..2 {
+        let (helper, says) = (helper.clone(), says.clone());
+        std::thread::spawn(move || {
+            let done = helper.wait_for_job(job, |job| {
+                says.send((who, job.state.clone())).unwrap();
+            });
+            done.unwrap();
+        });
+    }
+    let both_hear = |is_it: fn(&JobState) -> bool| {
+        let mut waiting = vec![0, 1];
+        while !waiting.is_empty() {
+            let (who, told) = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+            if is_it(&told) {
+                waiting.retain(|one| *one != who);
+            }
+        }
+    };
+    both_hear(|state| matches!(state, JobState::Queued { .. }));
+    let run = bench.host.start_next_job(&["test.count"]).unwrap();
+    both_hear(|state| matches!(state, JobState::Running { .. }));
+    let settled = bench
+        .host
+        .finish_job(run, Outcome::Done(None), &InputVersions::new());
+    assert_eq!(settled, kernel::Settled::Accepted);
+    both_hear(|state| matches!(state, JobState::Done { .. }));
 }
 
 /// Работу заказали, следят за её ходом и отменяют.
