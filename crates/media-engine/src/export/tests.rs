@@ -44,6 +44,7 @@ fn project() -> Timeline {
         height: 0,
         id: 2,
         range: range(0.0, 2.0),
+        tail: MediaTime::ZERO,
         segment: segment(click, 0.0),
         style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
         effects: Effects::default(),

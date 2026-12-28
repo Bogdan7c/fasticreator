@@ -309,6 +309,7 @@ mod tests {
             id: 1,
             height: 0,
             range: range(0.0, 6.0),
+            tail: MediaTime::ZERO,
             segment: segment(path, 0.0),
             style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
             effects: Effects::default(),

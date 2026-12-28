@@ -83,7 +83,7 @@ impl Timeline {
                     voice: cleaning.voice.clone(),
                     pieces: pieces_of(clip, focus),
                 }),
-                (Material::File(_), None) => {}
+                (Material::File(_), None) | (Material::Silence, _) => {}
             }
         }
     }
@@ -99,7 +99,9 @@ fn distance(clip: &AudioClip, at: MediaTime) -> MediaTime {
 /// Куски файла, которые слышны в клипе: от `focus` к краям.
 fn pieces_of(clip: &AudioClip, focus: MediaTime) -> Vec<Piece> {
     // Ход клипа направления не меняет, поэтому крайние места материала — на краях клипа.
-    let ends = [MediaTime::ZERO, clip.range.duration()].map(|at| clip.segment.source_time(at));
+    // В хвосте материал молчит: чистить там нечего.
+    let heard = clip.range.duration().saturating_sub(clip.tail);
+    let ends = [MediaTime::ZERO, heard].map(|at| clip.segment.source_time(at));
     let first = ends[0].min(ends[1]).saturating_sub(MARGIN);
     let last = ends[0].max(ends[1]).saturating_add(MARGIN);
     let mut pieces: Vec<_> = pieces_between(first, last).collect();

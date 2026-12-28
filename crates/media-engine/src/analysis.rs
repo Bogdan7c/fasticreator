@@ -1,9 +1,10 @@
 //! Сведения о файле и форма волны — всё, что нужно библиотеке и дорожкам до показа.
 use crate::{
+    audio::AudioMixer,
     decode::audio::{AudioReader, AudioShape},
     error::{EngineError, Result},
-    time::{FrameRate, MediaTime},
-    timeline::{AudioFormat, PixelSize, PlaybackSpeed},
+    time::{FrameRate, MediaRange, MediaTime},
+    timeline::{AudioFormat, PixelSize, PlaybackSpeed, Timeline},
 };
 use ffmpeg_next::{Rational, codec, color, ffi, format, media};
 use std::{
@@ -15,6 +16,7 @@ mod bands;
 mod camera;
 mod loudness;
 
+use bands::BandMeter;
 use loudness::ProfileMeter;
 
 pub use bands::{SoundBands, hear_bands};
@@ -177,6 +179,56 @@ pub fn listen(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result
     Ok(HeardFile {
         peaks: peaks.finish(),
         loudness: loudness.finish(),
+    })
+}
+
+/// Что слышно в монтаже, который ни в каком файле не лежит.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HeardMontage {
+    pub sound: HeardFile,
+    pub bands: SoundBands,
+}
+
+/// Слушает отрезок `range` монтажа за один раз: и волну, и громкость, и частоты. Время услышанного идёт от начала
+/// отрезка. Монтаж, часть которого не прозвучала, — отказ: по тишине вместо звука судить нельзя.
+pub fn listen_to_montage(
+    timeline: &Timeline,
+    range: MediaRange,
+    peaks_per_second: u32,
+    cancel: &AtomicBool,
+) -> Result<HeardMontage> {
+    let mut mixer = AudioMixer::new();
+    let mut peaks = PeakMeter::new(peaks_per_second);
+    let mut loudness = ProfileMeter::new(HEARING);
+    let mut bands = BandMeter::new(HEARING);
+    let channels = usize::from(HEARING.channels);
+    let sample = |at: MediaTime| at.to_samples(HEARING.sample_rate);
+    let (mut at, end) = (sample(range.start), sample(range.end));
+    let mut block = vec![0.0; LISTENING_BLOCK];
+    while at < end {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
+        let left = usize::try_from(end - at).unwrap_or(usize::MAX);
+        let frames = left.min(LISTENING_BLOCK / channels);
+        let portion = &mut block[..frames * channels];
+        let mut issues = mixer.mix(timeline, HEARING, at, portion);
+        if let Some(issue) = issues.pop() {
+            return Err(issue.error);
+        }
+        for frame in portion.chunks_exact(channels) {
+            peaks.push(frame);
+            loudness.push(frame);
+            bands.push(frame);
+        }
+        at += frames as i64;
+    }
+    Ok(HeardMontage {
+        sound: HeardFile {
+            peaks: peaks.finish(),
+            loudness: loudness.finish(),
+        },
+        bands: bands.finish(),
     })
 }
 

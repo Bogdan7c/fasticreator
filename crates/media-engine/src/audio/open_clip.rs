@@ -25,6 +25,7 @@ enum OpenMaterial {
     /// Файл, голос которого очищают от шума.
     Voice(OpenVoice),
     Montage(Desk),
+    Silence,
 }
 
 impl OpenMaterial {
@@ -44,6 +45,7 @@ impl OpenMaterial {
             (Material::Montage(timeline), _) => {
                 Self::Montage(Desk::new(timeline.clone(), listener.clone()))
             }
+            (Material::Silence, _) => Self::Silence,
         }
     }
 
@@ -57,7 +59,7 @@ impl OpenMaterial {
                 None => open.source() == path.as_path(),
             },
             // Содержимое составного клипа обновляется на ходу, см. [`Self::refresh`].
-            (Self::Montage(_), Material::Montage(_)) => true,
+            (Self::Montage(_), Material::Montage(_)) | (Self::Silence, Material::Silence) => true,
             _ => false,
         }
     }
@@ -74,15 +76,17 @@ impl OpenMaterial {
         }
     }
 
-    fn reader(&self, shape: AudioShape) -> Result<AudioReader> {
-        match self {
-            Self::File(path) => AudioReader::open(path, shape),
-            Self::Voice(open) => Ok(AudioReader::over(open.sound()?, shape)),
+    /// `None` — читать нечего.
+    fn reader(&self, shape: AudioShape) -> Result<Option<AudioReader>> {
+        Ok(Some(match self {
+            Self::File(path) => AudioReader::open(path, shape)?,
+            Self::Voice(open) => AudioReader::over(open.sound()?, shape),
             Self::Montage(desk) => {
                 let sound = desk.sound(shape.format);
-                Ok(AudioReader::over(sound, shape))
+                AudioReader::over(sound, shape)
             }
-        }
+            Self::Silence => return Ok(None),
+        }))
     }
 }
 
@@ -92,6 +96,8 @@ enum Voice {
     Steady(AudioReader),
     /// Скорость меняется по ходу или ведёт за собой высоту.
     Stretched(StretchedSound),
+    /// Материал молчит от начала до конца.
+    Silent,
 }
 
 /// По чему видно, что открытый читатель годится: остальное он узнаёт при каждом чтении.
@@ -154,10 +160,10 @@ impl OpenClip {
         let kind = VoiceKind::of(segment, format);
         let material = OpenMaterial::new(clip, listener, before.map(|open| &open.material));
         let reader = material.reader(kind.shape.clone())?;
-        let voice = if kind.stretched {
-            Voice::Stretched(StretchedSound::new(reader))
-        } else {
-            Voice::Steady(reader)
+        let voice = match reader {
+            None => Voice::Silent,
+            Some(reader) if kind.stretched => Voice::Stretched(StretchedSound::new(reader)),
+            Some(reader) => Voice::Steady(reader),
         };
         Ok(Self {
             material,
@@ -250,7 +256,7 @@ impl OpenClip {
         heard.is_some_and(|heard| places.contains(&heard.until))
     }
 
-    /// Читает исходный звук клипа с отсчёта `at`; за концом файла — тишина.
+    /// Читает исходный звук клипа с отсчёта `at`; за концом файла и в хвосте клипа — тишина.
     fn read_source(
         voice: &mut Voice,
         format: AudioFormat,
@@ -259,8 +265,16 @@ impl OpenClip {
         at: i64,
         target: &mut [f32],
     ) -> Result<()> {
+        let channels = usize::from(format.channels.max(1));
+        let (target, silence) = target
+            .split_at_mut(frames_before_tail(clip, format, at, target.len() / channels) * channels);
+        silence.fill(0.0);
+        if target.is_empty() {
+            return Ok(());
+        }
         let jumped = *next_sample != at;
         match voice {
+            Voice::Silent => target.fill(0.0),
             Voice::Steady(reader) => {
                 if jumped {
                     let position = MediaTime::from_samples(at, format.sample_rate);
@@ -276,7 +290,8 @@ impl OpenClip {
                 sound.read(&clip.segment, target)?;
             }
         }
-        *next_sample = at + (target.len() / usize::from(format.channels.max(1))) as i64;
+        *next_sample = at + (target.len() / channels) as i64;
+        fade_material_out(clip, format, at, target);
         Ok(())
     }
 
@@ -300,6 +315,35 @@ impl OpenClip {
         self.effects.feed(&request, i64::MAX, |at, portion| {
             Self::read_source(voice, format, next_sample, clip, at, portion)
         })
+    }
+}
+
+/// Сколько из `frames` отсчётов с отсчёта `at` от начала клипа материал ещё не молчит.
+fn frames_before_tail(clip: &AudioClip, format: AudioFormat, at: i64, frames: usize) -> usize {
+    // У клипа без хвоста эффекты заглядывают и за его конец: там лежит продолжение файла, как и раньше.
+    if clip.tail <= MediaTime::ZERO {
+        return frames;
+    }
+    let sample = |at: MediaTime| at.to_samples(format.sample_rate);
+    let silent_from = sample(clip.range.end.saturating_sub(clip.tail)) - sample(clip.range.start);
+    usize::try_from(silent_from - at).unwrap_or(0).min(frames)
+}
+
+/// У клипа с хвостом спадает сам материал: эффекты слышат его ровный конец, а не обрыв, и дальше звучат сами.
+fn fade_material_out(clip: &AudioClip, format: AudioFormat, at: i64, target: &mut [f32]) {
+    let length = clip.fade_out.to_samples(format.sample_rate);
+    if clip.tail <= MediaTime::ZERO || length <= 0 {
+        return;
+    }
+    let channels = usize::from(format.channels.max(1));
+    let sample = |at: MediaTime| at.to_samples(format.sample_rate);
+    let end = sample(clip.range.end.saturating_sub(clip.tail)) - sample(clip.range.start);
+    for (frame, values) in target.chunks_mut(channels).enumerate() {
+        let left = end - at - frame as i64;
+        if left < length {
+            let share = left.max(0) as f32 / length as f32;
+            values.iter_mut().for_each(|value| *value *= share);
+        }
     }
 }
 

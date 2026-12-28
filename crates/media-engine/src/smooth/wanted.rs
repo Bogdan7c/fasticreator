@@ -80,6 +80,7 @@ impl Timeline {
                 }
                 let shown = outer.unwrap_or(clip.range);
                 match &segment.material {
+                    Material::Silence => {}
                     Material::Montage(inner) => {
                         // Составной клип показывают со своего места и своим ходом: нужен он весь.
                         let whole = MediaRange::new(MediaTime::ZERO, inner.duration);

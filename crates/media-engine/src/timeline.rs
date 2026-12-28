@@ -252,6 +252,8 @@ pub enum Material {
     File(PathBuf),
     /// Другой монтаж целиком: составной клип.
     Montage(Arc<Timeline>),
+    /// Ничего: клип звучит одними своими эффектами. Так играет инструмент — граф, который создаёт звук сам.
+    Silence,
 }
 
 /// Секунд исходника на секунду монтажа, точной дробью. Отрицательная скорость — обратный
@@ -459,13 +461,17 @@ pub struct AudioClip {
     pub id: u64,
     /// Место дорожки снизу: слой меняет только те клипы, что лежат ниже него.
     pub height: usize,
+    /// Когда клип слышно, вместе с хвостом.
     pub range: MediaRange,
+    /// Последняя часть `range`, где материал уже молчит, а эффекты ещё звучат: эхо и зал доигрывают за концом клипа.
+    pub tail: MediaTime,
     pub segment: MediaSegment,
     /// Очистка голоса: действует до скорости, эффектов и громкости.
     pub cleaning: Option<VoiceCleaning>,
     pub style: Arc<dyn StyleSource>,
     pub effects: Effects<AudioEffect>,
     pub fade_in: MediaTime,
+    /// Спад к концу клипа. У клипа с хвостом спадает материал, до эффектов: они доигрывают сами.
     pub fade_out: MediaTime,
 }
 

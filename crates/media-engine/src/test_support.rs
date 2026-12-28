@@ -163,6 +163,7 @@ pub fn audio_clip(id: u64, path: PathBuf, start: f64, end: f64, source_start: f6
         id,
         height: 0,
         range: range(start, end),
+        tail: MediaTime::ZERO,
         segment: segment(path, source_start),
         style: Arc::new(FixedStyle(VisualStyle::default(), 1.0)),
         effects: Effects::default(),

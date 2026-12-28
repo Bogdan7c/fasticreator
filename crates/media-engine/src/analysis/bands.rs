@@ -166,7 +166,7 @@ fn center(band: usize) -> f32 {
     (low * high).sqrt()
 }
 
-struct BandMeter {
+pub(super) struct BandMeter {
     filters: Filters,
     /// Два фильтра подряд помнят каждый своё.
     memory: [Memory; 2],
@@ -178,7 +178,7 @@ struct BandMeter {
 }
 
 impl BandMeter {
-    fn new(format: AudioFormat) -> Self {
+    pub(super) fn new(format: AudioFormat) -> Self {
         Self {
             filters: Filters::new(format.sample_rate as f32),
             memory: [Memory::EMPTY; 2],
@@ -189,7 +189,7 @@ impl BandMeter {
         }
     }
 
-    fn push(&mut self, frame: &[f32]) {
+    pub(super) fn push(&mut self, frame: &[f32]) {
         let together = frame.iter().sum::<f32>() / frame.len() as f32;
         let mut sound = [together; BANDS];
         for memory in &mut self.memory {
@@ -213,7 +213,7 @@ impl BandMeter {
 
     /// Узкий фильтр отвечает с опозданием, и тем большим, чем ниже звук: у баса это целый кадр.
     /// Поэтому замеры каждой полосы сдвигаются обратно, на свой удар.
-    fn finish(mut self) -> SoundBands {
+    pub(super) fn finish(mut self) -> SoundBands {
         let late: [usize; BANDS] = std::array::from_fn(|band| {
             let seconds = 2.0 * SHARPNESS / (std::f32::consts::PI * center(band));
             (seconds * SoundBands::STEPS_PER_SECOND as f32).round() as usize

@@ -49,7 +49,7 @@ impl Timeline {
                         let whole = MediaRange::new(MediaTime::ZERO, inner.duration);
                         inner.collect_copies(whole, Some(shown), wanted, seen, needs);
                     }
-                    Material::Montage(_) => {}
+                    Material::Montage(_) | Material::Silence => {}
                     Material::File(source) => {
                         let Some(look) = wanted(segment) else {
                             continue;

@@ -52,6 +52,8 @@ fn same_material(one: &AudioClip, other: &AudioClip) -> bool {
         (Material::File(one), Material::File(other)) => one == other,
         // Содержимое составного клипа обновляется на ходу, это всё ещё он.
         (Material::Montage(_), Material::Montage(_)) => true,
+        // Звук такого клипа — его граф, и он продолжается сам.
+        (Material::Silence, Material::Silence) => true,
         _ => false,
     }
 }
