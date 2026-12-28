@@ -156,6 +156,19 @@ fn a_service_keeps_every_shelf_without_a_window() {
         let input = json!({ "shelf": shelf, "path": machine.0.file(file) });
         client.act("shelf.import", input).unwrap();
     }
+    // Прочитанное с полки сразу годится правке: ничего переписывать программе не нужно.
+    let content = |shelf: &str, name: &str| {
+        let own = json!({ "shelf": shelf, "name": name });
+        read(&client, "shelf.get", own).unwrap()["content"].clone()
+    };
+    for kind in [
+        json!({ "own": { "code": content("effects", "my_blur") } }),
+        json!({ "lut": { "table": content("luts", "Warm.cube") } }),
+    ] {
+        let input = json!({ "clip": graphic, "kind": kind });
+        let created = send(&client, "effect.add", input);
+        assert!(created.iter().any(|id| id.starts_with("effect:")));
+    }
     let out = machine.0.file("out");
     std::fs::create_dir(&out).unwrap();
     for (shelf, name) in [
