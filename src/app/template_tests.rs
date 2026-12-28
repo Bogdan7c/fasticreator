@@ -298,6 +298,10 @@ fn the_template_folder_button_opens_the_folder() {
         OPENED.lock().unwrap().push(path.to_owned());
         Ok(())
     };
+    // Свои шаблоны лежат ниже встроенных.
+    let button = studio.window.harness.get_by_label("Open folder");
+    button.scroll_to_me();
+    studio.window.settle();
     studio.window.click("Open folder");
     let folder = studio.folder.file("data").join("templates");
     assert!(folder.is_dir());
