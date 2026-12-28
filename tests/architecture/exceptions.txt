@@ -29,6 +29,7 @@ bypass | src/app/scope_desk.rs | workspace.apply | 1 | CORE-04 | настрой�
 bypass | src/app/settings_desk.rs | workspace.apply | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/settings_desk.rs | workspace.set_detail | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/settings_desk.rs | workspace.set_key_panel | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
+bypass | src/app/settings_desk.rs | workspace.set_notes | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/settings_desk.rs | workspace.set_motion_seconds | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/settings_desk.rs | workspace.set_noise | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
 bypass | src/app/settings_desk.rs | workspace.set_object_masks | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
