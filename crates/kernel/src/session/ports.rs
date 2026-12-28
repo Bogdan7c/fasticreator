@@ -1,5 +1,5 @@
 //! Порты сессии: всё, что она просит у программы. Зовут их только вне замка.
-use super::{files::AllowedFile, reads::Frozen};
+use super::{files::AllowedFile, host::ProjectTurn, reads::Frozen};
 use crate::{
     jobs::JobOrder,
     leases::Offer,
@@ -7,7 +7,7 @@ use crate::{
     time::Clock,
 };
 use document::model::{identity::IdentitySource, project::Place};
-use operations::Access;
+use operations::{Access, Content};
 use protocol::{
     Capability, ClientId, Delivery, OperationId, Page, Refusal, RefusalCode, Right, Value,
     VariantId,
@@ -33,6 +33,8 @@ pub struct Ports {
 pub struct Asked {
     pub client: ClientId,
     pub operation: OperationId,
+    /// При каком проекте действие разрешили. Делают его уже без замка, и к тому мигу мог открыться другой.
+    pub project: ProjectTurn,
     /// Ветка, в которой проверены права: названная входом или та, которую показывает клиент. О другой действие знать не должно.
     /// У действия над всем проектом ([`ActsOn::Whole`]) это главная.
     pub variant: VariantId,
@@ -83,6 +85,13 @@ pub trait Actions: Send + Sync {
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let (_, _) = (action, input);
         Ok(Vec::new())
+    }
+
+    /// Почему здесь нет действия, которое у редактора вообще бывает. В списке его нет, но «окна у этой программы нет» и «такого
+    /// имени не бывает» — разные ответы. `None` — имя незнакомо.
+    fn why_absent(&self, action: &str) -> Option<Refusal> {
+        let _ = action;
+        None
     }
 
     /// Права уже проверены. Под одним ключом действие зовут один раз. Файлы открывают по настоящим путям: [`Asked::real`].
@@ -163,6 +172,8 @@ pub trait Resources: Send + Sync {
 /// Чтение, на которое отвечает программа.
 pub struct ReadingAsked<'a> {
     pub query: &'a str,
+    /// Открыты ли этому клиенту тексты и названия. Скрытое ответ называет скрытым, а не отдаёт.
+    pub content: Content,
     pub input: &'a Value,
     pub page: Option<&'a Page>,
     /// Документ на тот миг, когда проверили права. Ответ, которому он нужен, берут отсюда: версия в ответе — его.
@@ -186,6 +197,12 @@ pub trait Readings: Send + Sync {
     fn ready(&self, query: &str) -> Result<(), Refusal> {
         let _ = query;
         Ok(())
+    }
+
+    /// Почему здесь нет чтения, которое у редактора вообще бывает: то же, что у действий.
+    fn why_absent(&self, query: &str) -> Option<Refusal> {
+        let _ = query;
+        None
     }
 
     /// Права уже проверены.

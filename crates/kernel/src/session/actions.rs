@@ -2,7 +2,7 @@
 use super::{
     Session,
     files::Demands,
-    host::name_inputs,
+    host::{ProjectTurn, name_inputs},
     lock::shielded,
     package::{Case, Halt},
     ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
@@ -109,11 +109,14 @@ impl Inside {
         &mut self,
         case: &Case,
         demands: &Demands,
+        world: u64,
         now: Now,
     ) -> Result<Admission, Halted> {
         let link = case.link;
         self.recall(case, now)?;
         self.check_here(link)?;
+        // Пока раскрывали пути, мог открыться другой проект: просили не о нём.
+        self.check_world(world)?;
         let key = (link.client(), case.operation.clone());
         if self.underway.contains(&key) {
             let underway = Refusal::new(RefusalCode::Busy).because(reasons::OPERATION_UNDERWAY);
@@ -262,7 +265,7 @@ impl Session {
             }
             _ => None,
         };
-        let ground = self.within(|inside, now| {
+        let (ground, world) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
                 ActsOn::OneVariant => {
@@ -275,12 +278,15 @@ impl Session {
                 }
             };
             inside.check_event(action.seen)?;
-            Ok::<_, Halted>(ground)
+            Ok::<_, Halted>((ground, inside.world.number))
         })?;
         if id == CANCEL_JOB {
             return self.cancel_by_action(case, action);
         }
         let Some(capability) = capability else {
+            if let Some(refusal) = shielded(|| self.0.ports.actions.why_absent(id))? {
+                return Err(refusal.with("action", id).into());
+            }
             // Программе без действий назвать нечего вовсе, и это не ошибка в имени.
             let refusal = if known.is_empty() {
                 not_available(reasons::ACTION_NOT_AVAILABLE)
@@ -300,8 +306,10 @@ impl Session {
         demands
             .needs
             .retain(|need| need.path.is_some() || !named.contains(&need.right));
-        let admission = self.within(|inside, now| inside.begin_action(case, &demands, now))?;
+        let admission =
+            self.within(|inside, now| inside.begin_action(case, &demands, world, now))?;
         let asked = Asked {
+            project: ProjectTurn(admission.world),
             client: case.link.client(),
             operation: case.operation.clone(),
             variant: ground.variant(),
@@ -320,7 +328,8 @@ impl Session {
         let job = action.input.get("job").and_then(Value::as_u64);
         let job = job.ok_or_else(|| Refusal::new(RefusalCode::Malformed).in_field("job"))?;
         self.within(|inside, now| {
-            let admission = inside.begin_action(case, &Demands::default(), now)?;
+            let world = inside.world.number;
+            let admission = inside.begin_action(case, &Demands::default(), world, now)?;
             let cancelled = inside.hub.cancel_job(case.link, JobId(job), now);
             let ended = Ended::of(cancelled.map(|()| Acted::Done(Value::Null)));
             inside.end_action(case, action, (admission, ended), now)

@@ -2,7 +2,7 @@
 use crate::{
     ClientId, ClientKind, ClientName, Decision, EventNumber, GestureId, Grant, Job, JobId,
     OperationId, ProjectId, Question, QuestionId, Refusal, Revision, Shown, Touched, VariantChange,
-    VariantId,
+    VariantId, window::WindowPart,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,7 @@ pub enum Topic {
     /// Подтверждённые правки, варианты, сохранение.
     Document,
     Jobs,
+    /// Показ и окно редактора: что в нём открыто, выбрано и играет.
     Playback,
     Frames,
     Clients,
@@ -114,6 +115,20 @@ pub enum EventBody {
         variant: VariantId,
         state: Value,
     },
+    /// Окно редактора стало другим: открыли другое место, выбрали, пустили, взялись за правку. Кто это сделал, говорит `client`:
+    /// окно или программа, чью просьбу оно исполнило. Здесь только то, что не выдаёт названий, остальное читают через
+    /// `window.state`. Приходит не чаще заданного, поэтому частые перемены сложены в одну.
+    WindowChanged {
+        /// Ветка, на которой окно открыто.
+        variant: VariantId,
+        /// Число из снимка. Между событиями оно растёт и больше чем на единицу.
+        version: u64,
+        /// Что стало другим с прошлого события.
+        changed: Vec<WindowPart>,
+        /// Где плейхед. Пока показ идёт, об одном его ходе рассказывают через равные промежутки.
+        at: String,
+        is_playing: bool,
+    },
     /// Судьба кадра. `late_by_us` — на сколько он опоздал, если опоздал.
     Frame {
         variant: VariantId,
@@ -183,7 +198,7 @@ impl EventBody {
             | Self::GestureLost { .. }
             | Self::AnswersReady { .. } => Topic::Document,
             Self::Job { .. } => Topic::Jobs,
-            Self::Playback { .. } => Topic::Playback,
+            Self::Playback { .. } | Self::WindowChanged { .. } => Topic::Playback,
             Self::Frame { .. } => Topic::Frames,
             Self::ClientJoined { .. }
             | Self::ClientLeft
@@ -201,7 +216,10 @@ impl EventBody {
     /// состояний показа и работы выбрасывают только те, после которых есть новые.
     pub const fn can_be_thinned(&self) -> bool {
         match self {
-            Self::Playback { .. } | Self::Frame { .. } | Self::Diagnostic { .. } => true,
+            Self::Playback { .. }
+            | Self::WindowChanged { .. }
+            | Self::Frame { .. }
+            | Self::Diagnostic { .. } => true,
             Self::Job { job } => !job.state.is_over(),
             _ => false,
         }

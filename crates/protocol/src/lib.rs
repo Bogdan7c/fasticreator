@@ -20,6 +20,7 @@ mod refusal;
 mod resource;
 mod rights;
 mod variant;
+pub mod window;
 
 pub use bytes::Bytes;
 pub use capability::{ActsOn, Availability, Capability, CapabilityKind, HistoryEffect};

@@ -128,6 +128,13 @@ fn every_kind_of_news_stays_in_its_variant() {
                 variant: id,
                 state: "paused".into(),
             },
+            EventBody::WindowChanged {
+                variant: id,
+                version: 1,
+                changed: Vec::new(),
+                at: "0s".to_owned(),
+                is_playing: false,
+            },
             frame(variant),
         ]
     };

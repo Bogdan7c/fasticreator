@@ -1414,6 +1414,36 @@
               "type": "object"
             },
             {
+              "description": "Окно редактора стало другим: открыли другое место, выбрали, пустили, взялись за правку. Кто это сделал, говорит `client`:\nокно или программа, чью просьбу оно исполнило. Здесь только то, что не выдаёт названий, остальное читают через\n`window.state`. Приходит не чаще заданного, поэтому частые перемены сложены в одну.",
+              "properties": {
+                "at": {
+                  "description": "Где плейхед. Пока показ идёт, об одном его ходе рассказывают через равные промежутки.",
+                  "type": "string"
+                },
+                "changed": {
+                  "description": "Что стало другим с прошлого события.",
+                  "items": {"$ref":"#/$defs/WindowPart"},
+                  "type": "array"
+                },
+                "event": {"const":"window_changed","type":"string"},
+                "is_playing": {"type":"boolean"},
+                "variant": {
+                  "description": "Ветка, на которой окно открыто.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Число из снимка. Между событиями оно растёт и больше чем на единицу.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": ["event","variant","version","changed","at","is_playing"],
+              "type": "object"
+            },
+            {
               "description": "Судьба кадра. `late_by_us` — на сколько он опоздал, если опоздал.",
               "properties": {
                 "event": {"const":"frame","type":"string"},
@@ -2230,8 +2260,13 @@
         },
         "Topic": {
           "oneOf": [
-            {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
-            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"}
+            {"enum":["jobs","frames","clients","diagnostics"],"type":"string"},
+            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"},
+            {
+              "const": "playback",
+              "description": "Показ и окно редактора: что в нём открыто, выбрано и играет.",
+              "type": "string"
+            }
           ]
         },
         "Touched": {
@@ -2318,6 +2353,11 @@
           },
           "required": ["version","session","client","project","grants","limits","capabilities"],
           "type": "object"
+        },
+        "WindowPart": {
+          "description": "Часть снимка: по ней решают, перечитывать ли его.",
+          "enum": ["place","player","range","chosen","open","tools","export","busy"],
+          "type": "string"
         },
         "Written": {
           "description": "Чья запись мешает.",
@@ -2697,8 +2737,13 @@
         },
         "Topic": {
           "oneOf": [
-            {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
-            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"}
+            {"enum":["jobs","frames","clients","diagnostics"],"type":"string"},
+            {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"},
+            {
+              "const": "playback",
+              "description": "Показ и окно редактора: что в нём открыто, выбрано и играет.",
+              "type": "string"
+            }
           ]
         },
         "Unit": {
@@ -3143,6 +3188,10 @@
     "place.format_gone": "Формата кадра, в котором просили править, больше нет.",
     "place.look_gone": "Вида графики, в котором просили править, больше нет.",
     "place.sequence_gone": "Монтажа, в котором просили править, больше нет.",
+    "player.no_device": "Проигрывателя нет: видеокарта не открылась, или окно закрывается.",
+    "player.no_such_speed": "Такой скорости у показа не бывает. Пределы — в least и most, назад играют с тем же числом и минусом.",
+    "player.not_loaded": "Монтаж в проигрыватель ещё не загружен. Повторить немного позже.",
+    "player.nothing_to_play": "Играть нечего: монтаж пуст, или в эту сторону от названного места ничего нет.",
     "project.not_named": "Проект ещё не записывали. Имя файла даёт project.save_as.",
     "project.replaced": "Открыт другой проект. Номера объектов и версий прежнего к нему не относятся.",
     "project.unsaved": "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.",
@@ -3179,6 +3228,10 @@
     "shape.unrelated": "У фигур этих видов нет общих ручек.",
     "sound.too_long": "Столько звука за раз не отдают. Предел в отсчётах — в most.",
     "speech.fix_empty": "Исправление без текста или с пустым отрезком.",
+    "speech.no_gaps": "Пауз и запинок, которые можно пропустить, не нашлось.",
+    "speech.no_words": "В этом отрезке никто не говорит.",
+    "speech.not_heard": "Речь монтажа ещё не расслышана целиком: слов и пауз не найти. Слушает её человек, кнопкой в окне.",
+    "speech.not_shortened": "Монтаж без пауз не собрался: причину окно показало человеку.",
     "speed.wrong": "Такой скорости не бывает, или точки кривой не складываются.",
     "spot.taken": "Место занято другим клипом.",
     "table.cell_not_found": "Такой строки или колонки в таблице нет.",
@@ -3222,7 +3275,14 @@
     "variant.same": "Ветку не сравнивают с ней самой.",
     "variant.too_many": "Веток у проекта столько, сколько разрешил владелец.",
     "variant.work_moved_on": "Часть этой работы уже приняли после названной версии. Сравнить надо заново.",
-    "window.busy": "Окно редактора не взялось за просьбу вовремя. Ничего не сделано.",
+    "window.absent": "Редактор запущен без окна: показывать, выбирать и проигрывать здесь негде.",
+    "window.busy": "Окно редактора не взялось за просьбу вовремя, или человек занят: чем, сказано в doing. Ничего не сделано, просьбу можно повторить.",
+    "window.cannot_open": "Объекты такого вида сами не открываются.",
+    "window.clip_out_of_sight": "Клип сейчас не виден на кадре: плейхед стоит не на нём, или дорожка спрятана.",
+    "window.not_ready": "Окно ещё не показало ни одного кадра. Повторить немного позже.",
+    "window.other_montage": "Этот объект стоит в другом монтаже. Где он, сказано в place: сначала window.show с этим местом.",
+    "window.other_variant": "Этого объекта в открытой ветке нет, он есть в другой. Где он, сказано в place: сначала window.show с этим местом.",
+    "window.several_clips": "Ключи выбирают у одного клипа, а названы разные.",
     "zone.not_found": "Такой зоны у копий нет."
   }
 }

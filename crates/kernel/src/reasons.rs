@@ -150,7 +150,24 @@ operations::reasons! {
     FILE_OPEN_ELSEWHERE = "file.open_elsewhere", "Этот файл открыт в другом окне или в службе, и пишет в него оно. Здесь проект можно сохранить под другим именем: project.save_as.";
     FILE_LOCK_UNREADABLE = "file.lock_unreadable", "Рядом с файлом лежит замок другого пользователя, и прочесть его нельзя: возможно, проект открыт у него. Здесь его можно сохранить под другим именем: project.save_as.";
     FILE_NOT_READ = "file.not_read", "Файл не прочитался. Открытый проект прежний.";
-    WINDOW_BUSY = "window.busy", "Окно редактора не взялось за просьбу вовремя. Ничего не сделано.";
+    WINDOW_BUSY = "window.busy", "Окно редактора не взялось за просьбу вовремя, или человек занят: чем, сказано в doing. Ничего не сделано, просьбу можно повторить.";
+
+    // Окно редактора и показ.
+    WINDOW_ABSENT = "window.absent", "Редактор запущен без окна: показывать, выбирать и проигрывать здесь негде.";
+    WINDOW_NOT_READY = "window.not_ready", "Окно ещё не показало ни одного кадра. Повторить немного позже.";
+    WINDOW_OTHER_VARIANT = "window.other_variant", "Этого объекта в открытой ветке нет, он есть в другой. Где он, сказано в place: сначала window.show с этим местом.";
+    WINDOW_OTHER_MONTAGE = "window.other_montage", "Этот объект стоит в другом монтаже. Где он, сказано в place: сначала window.show с этим местом.";
+    WINDOW_CLIP_OUT_OF_SIGHT = "window.clip_out_of_sight", "Клип сейчас не виден на кадре: плейхед стоит не на нём, или дорожка спрятана.";
+    WINDOW_CANNOT_OPEN = "window.cannot_open", "Объекты такого вида сами не открываются.";
+    WINDOW_SEVERAL_CLIPS = "window.several_clips", "Ключи выбирают у одного клипа, а названы разные.";
+    PLAYER_NO_DEVICE = "player.no_device", "Проигрывателя нет: видеокарта не открылась, или окно закрывается.";
+    PLAYER_NOT_LOADED = "player.not_loaded", "Монтаж в проигрыватель ещё не загружен. Повторить немного позже.";
+    PLAYER_NOTHING_TO_PLAY = "player.nothing_to_play", "Играть нечего: монтаж пуст, или в эту сторону от названного места ничего нет.";
+    PLAYER_SPEED = "player.no_such_speed", "Такой скорости у показа не бывает. Пределы — в least и most, назад играют с тем же числом и минусом.";
+    SPEECH_NOT_HEARD = "speech.not_heard", "Речь монтажа ещё не расслышана целиком: слов и пауз не найти. Слушает её человек, кнопкой в окне.";
+    SPEECH_NO_WORDS = "speech.no_words", "В этом отрезке никто не говорит.";
+    SPEECH_NOT_SHORTENED = "speech.not_shortened", "Монтаж без пауз не собрался: причину окно показало человеку.";
+    SPEECH_NO_GAPS = "speech.no_gaps", "Пауз и запинок, которые можно пропустить, не нашлось.";
 
     // Работы.
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";
