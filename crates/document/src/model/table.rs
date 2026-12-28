@@ -2,9 +2,10 @@
 //!
 //! Ячейки живут в самом проекте. Файл рядом нужен, только чтобы следить за его правками: потеряется файл —
 //! диаграммы останутся.
-use crate::model::difference::{Compare, Property, compares};
+use crate::model::difference::{Compare, DocumentObject, Property, compares};
 use crate::model::ids::TableId;
 use crate::model::inherit::{Inherit, Way, pick_each};
+use crate::model::wanted::{Picked, Wanted};
 use crate::model::weight::{Weight, weighs, whole};
 use sheets::{DecimalMark, NumberReader, Reading, Sheet};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -45,6 +46,11 @@ impl Compare for Table {
     fn changed_since(&self, before: &Self) -> Vec<Property> {
         // Прочитанные числа считаются по самим ячейкам.
         self.spec.changed_since(&before.spec)
+    }
+
+    fn take(&mut self, now: &Self, wanted: Wanted<'_>) {
+        self.spec.take(&now.spec, wanted);
+        self.read_again();
     }
 }
 
@@ -164,6 +170,14 @@ impl Tables {
     /// Одна ли это память: ответ стоит сравнения указателей.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Берёт у `now` выбранное: таблицы, каждую целиком.
+    pub(crate) fn take(&mut self, now: &Self, picked: Picked<'_>) {
+        if !self.is_same(now) {
+            let own = Arc::make_mut(&mut self.0);
+            picked.whole(own, &now.0, DocumentObject::Table);
+        }
     }
 
     /// Байты таблиц, которых у `other` нет.

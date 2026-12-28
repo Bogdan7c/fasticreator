@@ -91,6 +91,8 @@ pub mod table;
 pub mod tracking;
 pub mod volume_scale;
 /// Сколько памяти занимают части документа.
+/// Что из чужой правки берут.
+pub(crate) mod wanted;
 pub(crate) mod weight;
 pub mod window_view;
 // Подмодуль маркеров линейки: отмеченные точки времени внутри проекта.

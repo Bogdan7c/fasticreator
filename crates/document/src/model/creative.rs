@@ -57,7 +57,7 @@ pub use stack::{
     MissingPlace, StackPart,
 };
 
-use crate::model::difference::{Compare, Detail, Property, compares};
+use crate::model::difference::{Compare, Detail, DocumentObject, Property, compares};
 use crate::model::effect_name::EffectName;
 use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::{ClipId, EffectId, FolderId, TransitionId};
@@ -66,6 +66,7 @@ use crate::model::keyframe::{KeyframeError, KnobKeyframes, TrackEdit, changes_sm
 use crate::model::lut::LutSettings;
 use crate::model::mask::MaskStack;
 use crate::model::time::Time;
+use crate::model::wanted::{Picked, Wanted};
 use crate::model::weight::{SharedPart, weighs};
 use effect_catalog::{Effect, EffectFiles, KnobValues, Role, Settings};
 use property::{Id, Knob, KnobValue};
@@ -304,6 +305,29 @@ impl EffectInstance {
             .curves_since(&before.keyframes, detail, |knob| knob);
         changed.extend(keys);
         changed
+    }
+
+    /// Та же правка с выбранным у `now`: ручками, кривыми, масками и остальным.
+    pub(crate) fn with_taken(&self, now: &Self, picked: Picked<'_>) -> Self {
+        let object = DocumentObject::Effect(self.id);
+        let has = |property| picked.takes(object, property);
+        let wanted = Wanted::of(&has);
+        let mut own = self.clone();
+        own.take(now, wanted);
+        // Постоянные значения согласованы между собой и берутся вместе, а с ними и таблица цвета.
+        let mut knobs = now
+            .kind
+            .settings()
+            .into_iter()
+            .flat_map(|settings| settings.effect().knobs());
+        let takes_values = knobs.any(|knob| wanted.has(Property::Knob(knob.id())));
+        if takes_values || wanted.has_field("kind") {
+            own.kind = now.kind.clone();
+        }
+        own.keyframes.take(&now.keyframes, |knob| knob, wanted);
+        own.masks
+            .take(&now.masks, picked.order_of(object, "masks"), picked);
+        own
     }
 }
 

@@ -27,6 +27,7 @@ pub fn raise_counter(
 ) -> Result<SystemTime, CounterError> {
     let Decoded {
         document,
+        variants,
         identity,
         view,
         is_current_version,
@@ -39,7 +40,9 @@ pub fn raise_counter(
     }
     // Другое окно могло уйти дальше, а назад счёт не идёт.
     let reached = reached.max(document.free_number());
-    let record = ProjectRecord::of_project(&document, identity).seen_as(view);
+    let record = ProjectRecord::of_project(&document, identity)
+        .seen_as(view)
+        .with_variants(&variants);
     let bytes = encode(record.counted_to(reached)).map_err(CounterError::Unwritable)?;
     writer.write(path, &bytes).map_err(CounterError::Unwritable)
 }

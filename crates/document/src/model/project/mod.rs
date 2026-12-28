@@ -110,6 +110,8 @@ mod retime;
 mod ripple;
 mod ripple_start;
 // Что верно в документе всегда, кто бы его ни правил.
+mod choice;
+mod comparison;
 mod merge;
 pub(crate) mod rules;
 // Разрез нескольких клипов в одной точке.
@@ -167,6 +169,9 @@ pub use adjustment::stream_of;
 pub use animate::MotionEdit;
 pub use beside::LineUp;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
+use choice::take_montage;
+pub use choice::{CannotChoose, Choice, Chosen, Pick, Pulled, Yielded};
+pub use comparison::{Difference, Whose};
 #[cfg(any(test, feature = "test-support"))]
 pub use compound::FoldedClips;
 pub use compound::{
@@ -1177,9 +1182,18 @@ points_to_shared!(Track => parts::Track);
 impl Track {
     /// Одинаковы ли дорожки во всём, кроме клипов.
     fn is_set_like(&self, other: &Self) -> bool {
+        self.name == other.name && self.is_tuned_like(other)
+    }
+
+    /// То же, но имя, которое дала программа, не в счёт: дорожки она перенумеровывает сама.
+    fn is_untouched_since(&self, was: &Self) -> bool {
+        let is_automatic = self.has_automatic_name() && was.has_automatic_name();
+        (is_automatic || self.name == was.name) && self.is_tuned_like(was)
+    }
+
+    fn is_tuned_like(&self, other: &Self) -> bool {
         self.id == other.id
             && self.kind == other.kind
-            && self.name == other.name
             && self.visible == other.visible
             && self.locked == other.locked
             && self.muted == other.muted

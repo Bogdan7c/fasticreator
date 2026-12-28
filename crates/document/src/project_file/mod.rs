@@ -38,6 +38,8 @@ pub(crate) mod motions;
 mod numbers;
 mod outside;
 mod particles;
+/// Отличия одной записи от другой.
+mod patch;
 // Подмодуль разбора файла в документ.
 mod read;
 // Подмодуль схемы файла: имена полей и версия формата.
@@ -55,6 +57,8 @@ mod steadiness;
 mod tables;
 pub(crate) mod text;
 mod tracking;
+/// Рабочие ветки рядом с проектом.
+mod variants;
 /// Вид окна рядом с документом.
 mod view;
 mod write;
@@ -72,6 +76,7 @@ pub use read::{load_document, unresolved_sources};
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
 // Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.
 pub use fragment::{decode_fragment, encode_fragment};
+pub use variants::{MAIN_VARIANT, SavedVariant, Variants};
 pub use write::{ProjectRecord, encode};
 pub use {numbers::Renumbering, read::decode, read::decode_renumbered};
 

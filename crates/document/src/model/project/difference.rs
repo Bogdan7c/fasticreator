@@ -330,9 +330,26 @@ impl Project {
     /// Какие части документа заняла правка, превратившая `before` в этот снимок. Выведенное из остального сюда не входит:
     /// его посчитают заново, что бы ни сошлось.
     pub fn claims_since(&self, before: &Self) -> Claims {
+        Claims::of(self.written_since(before))
+    }
+
+    /// Те же перемены до раскладки по частям: каждая помнит и свойство, и на что опирается.
+    pub(super) fn written_since(&self, before: &Self) -> Vec<Written> {
         let mut written = self.differences_from(before, Detail::Writes);
         self.note_leans(before, &mut written);
-        Claims::of(written)
+        written
+    }
+
+    /// Стоят ли виды графики на том же содержимом. Сам вид мог и не поменяться, а своё в нём — да: в основе поставили ключ, вид
+    /// остался без него, и теперь это уже его отличие.
+    fn has_same_ground_under_looks(&self, before: &Self) -> bool {
+        let with_looks = self.compounds().iter();
+        let mut with_looks = with_looks.filter(|graphic| graphic.looks().len() > 1);
+        with_looks.all(|graphic| {
+            let inside = SequenceId::Compound(graphic.id());
+            let montages = [self, before].map(|document| document.montage(inside));
+            matches!(montages, [Some(now), Some(was)] if now.is_same(&was))
+        })
     }
 
     fn differences_from(&self, before: &Self, detail: Detail) -> Vec<Written> {
@@ -427,7 +444,9 @@ impl Project {
         if !self.band.is_same(&before.band) {
             found.band(both.map(Self::band));
         }
-        if !self.compounds.has_same_list(&before.compounds) {
+        let looks_stand_alike =
+            found.detail == Detail::Report || self.has_same_ground_under_looks(before);
+        if !self.compounds.has_same_list(&before.compounds) || !looks_stand_alike {
             found.compare(
                 both.map(|one| by_number(Place::MAIN, one.compounds(), Compound::id)),
                 |compound, (place, _)| (place, DocumentObject::Compound(compound)),

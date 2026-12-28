@@ -3,7 +3,9 @@
 //! Номер выдаёт счётчик проекта, и второй раз его не получит никто: по нему вещь зовут ключи и команды. Человеку такие
 //! числа ни к чему. Он видит подпись, которая идёт подряд внутри клипа: «Zone 1», «Zone 2».
 use super::{
+    difference::DocumentObject,
     inherit::{Inherit, Way, pick},
+    wanted::Picked,
     weight::{PlainList, Weight},
 };
 use std::{
@@ -107,6 +109,22 @@ impl<N: Copy> Weight for Marks<N> {
 }
 
 impl<N: Copy + Ord> Marks<N> {
+    /// Берёт у `now` выбранные новые вещи и убирает выбранные убранные. Подпись новой едет вместе с ней.
+    pub(super) fn take(
+        &mut self,
+        now: &Self,
+        object: impl Fn(N) -> DocumentObject,
+        picked: Picked<'_>,
+    ) {
+        for (number, label) in &now.labels {
+            if picked.creates(object(*number)) {
+                self.labels.insert(*number, *label);
+            }
+        }
+        self.labels
+            .retain(|number, _| !picked.removes(object(*number)));
+    }
+
     /// Разводит одинаковые подписи; `base` — от кого часть вещей пришла.
     pub(super) fn part_labels(&mut self, base: Option<&Self>) {
         let labels = self.labels.iter_mut();

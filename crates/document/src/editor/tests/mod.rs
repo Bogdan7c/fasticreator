@@ -22,9 +22,11 @@ use crate::model::settings::{FrameRate, FrameSize, ProjectSettings, SettingsEdit
 use crate::model::time::{Time, TimeRange};
 
 // Подмодуль тестов истории правок и жестов: шаг 04.
+mod accepting;
 mod batch_memory;
+pub(crate) mod choosing;
 mod compounds;
-mod dice;
+pub(crate) mod dice;
 mod formats;
 mod heavy;
 mod history;
@@ -32,17 +34,19 @@ mod labels;
 mod leans;
 mod look_numbers;
 mod looks;
-mod merging;
+pub(crate) mod merging;
 mod music;
 mod numbers;
 mod pairs;
 mod places;
 mod property_edits;
+mod reverting;
 mod rules;
 mod several_hands;
 mod sharing;
 mod touched;
 mod touched_inside;
+mod yielding;
 
 // Переводим секунды теста в точное время документа.
 fn seconds(value: f64) -> Time {

@@ -3,9 +3,11 @@ use super::{Mask, MaskShape, MaskTemplate};
 use crate::model::inherit::{Inherit, Way, merge_listed, pick, pick_listed};
 use crate::model::weight::weighs;
 use crate::model::{
+    difference::DocumentObject,
     ids::{IdAllocator, MaskId},
     keyframe::KeyframeError,
     time::Time,
+    wanted::{Picked, TakesOrder},
 };
 
 /// Маски в порядке действия: следующая складывается с результатом предыдущих.
@@ -27,6 +29,16 @@ impl Inherit for MaskStack {
 }
 
 impl MaskStack {
+    /// Берёт у `now` выбранные маски: каждую целиком.
+    pub(crate) fn take(&mut self, now: &Self, order: TakesOrder, picked: Picked<'_>) {
+        let whole = |own: &Mask, now: &Mask| {
+            let is_taken = picked.touches(DocumentObject::Mask(own.id()));
+            if is_taken { now } else { own }.clone()
+        };
+        let lists = [self.masks.as_slice(), now.masks.as_slice()];
+        self.masks = picked.listed(lists, Mask::id, DocumentObject::Mask, order, whole);
+    }
+
     pub(crate) const fn from_masks(masks: Vec<Mask>) -> Self {
         Self { masks }
     }

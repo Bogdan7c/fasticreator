@@ -198,10 +198,33 @@ impl<V: PartialEq> KeyframeTrack<V> {
     }
 }
 
+impl<V: Clone + PartialEq> KeyframeTrack<V> {
+    /// Берёт у `now` ключи в выбранные моменты. Ключа в этот момент там нет — не станет и здесь.
+    ///
+    /// Последний ключ при этом остаётся: анимация без ключей — уже другая анимация, и об этом просят прямо.
+    pub(super) fn take(&mut self, now: &Self, is_wanted: impl Fn(Time) -> bool) {
+        let before = self.keys.clone();
+        let moments = now.moments_since(self);
+        for at in moments.into_iter().filter(|at| is_wanted(*at)) {
+            self.keys.retain(|key| key.at != at);
+            let fresh = now.keys.iter().filter(|key| key.at == at);
+            self.keys.extend(fresh.cloned());
+        }
+        self.keys.sort_by_key(|key| key.at);
+        if self.keys.is_empty() && !now.keys.is_empty() {
+            self.keys = before;
+        }
+    }
+}
+
 impl<V> KeyframeTrack<V> {
     /// То же ли у кривых строение: обе есть и дальше последнего ключа идут одинаково.
     pub(super) fn is_built_like(&self, other: &Self) -> bool {
         self.repeat == other.repeat && self.keys.is_empty() == other.keys.is_empty()
+    }
+
+    pub(super) const fn is_empty(&self) -> bool {
+        self.keys.is_empty()
     }
 }
 

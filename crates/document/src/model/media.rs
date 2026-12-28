@@ -4,9 +4,10 @@
 
 // Импортируем причину отказа модели: источник тоже валидируется.
 use crate::model::creative::EffectStack;
-use crate::model::difference::{Compare, Property};
+use crate::model::difference::{Compare, DocumentObject, Property};
 use crate::model::error::ModelError;
 use crate::model::inherit::{Inherit, Way, merge_listed, pick};
+use crate::model::wanted::{Picked, TakesOrder};
 // Импортируем устойчивые идентификаторы: реестр адресует источники, а план удаления — клипы.
 use crate::model::ids::{ClipId, MediaId};
 // Импортируем размер видеокадра: library thumbnail берёт пропорции из источника, не из проекта.
@@ -570,6 +571,39 @@ impl MediaLibrary {
             }
         }
         self.sources.rejoin(&before.sources);
+    }
+
+    /// Берёт у `now` выбранное: новые и убранные файлы, имя, общие правки. Остальное приходит от разбора вместе с самим
+    /// файлом, поэтому и берётся вместе.
+    pub(crate) fn take(&mut self, now: &Self, picked: Picked<'_>) {
+        if self.is_same(now) {
+            return;
+        }
+        let take = |own: &MediaSource, now: &MediaSource| {
+            let object = DocumentObject::Media(own.id());
+            let is_of_file = |property: &Property| *property != Property::Field("name");
+            let changed = now.changed_since(own).into_iter().filter(is_of_file);
+            let is_relinked = changed.into_iter().any(|own| picked.takes(object, own));
+            let mut taken = if is_relinked { now } else { own }.clone();
+            let takes_name = picked.takes(object, Property::Field("name"));
+            let name = if takes_name { now } else { own }.name.clone();
+            let mut corrections = own.corrections.clone();
+            corrections.take(&now.corrections, picked.order_of(object, "effects"), picked);
+            if taken.name != name || taken.corrections != corrections {
+                taken.name = name;
+                taken.corrections = corrections;
+            }
+            taken
+        };
+        let lists = [self.sources(), now.sources()];
+        let sources = picked.listed(
+            lists,
+            MediaSource::id,
+            DocumentObject::Media,
+            TakesOrder::No,
+            take,
+        );
+        self.sources = sources.into();
     }
 
     /// Файлы двух правок. Имя и общие правки файла меняют порознь, а остальное приходит от разбора вместе с самим файлом.

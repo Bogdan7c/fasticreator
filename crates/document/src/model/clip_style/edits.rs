@@ -9,6 +9,7 @@ use crate::model::{
     difference::Property,
     keyframe::{KeyframeError, StyleParameter, exact_value, write_parameters},
     mask::MaskVector,
+    wanted::Wanted,
 };
 
 /// Одно свойство вида и его новое значение.
@@ -105,6 +106,31 @@ impl ClipStyle {
             StyleEdit::AutoReframe(*auto_reframe),
         );
         edits
+    }
+
+    /// Берёт у `now` выбранные свойства. Дрожь округления, как и в записях, правкой не считается.
+    pub(crate) fn take(&mut self, now: &Self, wanted: Wanted<'_>) {
+        let edits = now.settled_on(self).edits_since(self).into_iter();
+        let edits: Vec<_> = edits.filter(|edit| wanted.has(edit.property())).collect();
+        if edits.is_empty() {
+            return;
+        }
+        // Под замком пропорций второй оси нет, а хранится она вместе с ним.
+        let takes_scale = |edit: &StyleEdit| {
+            matches!(
+                edit,
+                StyleEdit::Number(StyleParameter::Scale | StyleParameter::ScaleY, _)
+                    | StyleEdit::UniformScale(_)
+            )
+        };
+        let taken = self.with_edits(&edits);
+        debug_assert!(taken.is_ok(), "значения взяты у верного документа");
+        if let Ok(taken) = taken {
+            *self = taken;
+        }
+        if edits.iter().any(takes_scale) {
+            self.scale_y = now.scale_y;
+        }
     }
 
     /// Этот же вид после правок. Не число — отказ целиком.

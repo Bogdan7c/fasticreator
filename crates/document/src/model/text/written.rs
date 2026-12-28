@@ -3,7 +3,10 @@
 //! Строка, отрезки со своим видом и времена слов держатся друг за друга, поэтому названы рядом, а остальное оформление
 //! разложено на то, что меняют порознь: шрифт, размер, цвет, каждый слой.
 use super::{TextFormat, TextLook, TextParameter, TextPresentation, TextStyle};
-use crate::model::difference::{Detail, Property};
+use crate::model::{
+    difference::{Detail, Property},
+    wanted::Wanted,
+};
 
 /// Под этим именем у клипа лежат ручки титра.
 pub(crate) const TEXT: &str = "text";
@@ -63,6 +66,73 @@ impl TextPresentation {
         let keys = keys.into_iter().map(|key| key.of_part(TEXT));
         own.chain(keys).collect()
     }
+
+    /// Берёт у `now` выбранные из этих частей.
+    pub(crate) fn take_parts(&mut self, now: &Self, wanted: Wanted<'_>) {
+        // Перечислены все поля: забытое новое поле не соберётся.
+        let Self {
+            kind,
+            style,
+            parts,
+            keyframes,
+            words,
+        } = self;
+        wanted.put(KIND, kind, &now.kind);
+        wanted.put(PARTS, parts, &now.parts);
+        wanted.put(WORDS, words, &now.words);
+        take_style(style, &now.style, wanted);
+        let of_text = |property: Property| wanted.has(property.of_part(TEXT));
+        keyframes.take(
+            &now.keyframes,
+            |parameter| parameter.described().knob().id(),
+            Wanted::of(&of_text),
+        );
+    }
+}
+
+fn take_style(own: &mut TextStyle, now: &TextStyle, wanted: Wanted<'_>) {
+    let TextStyle {
+        format,
+        look,
+        room,
+        counter,
+    } = own;
+    let TextFormat {
+        font,
+        size,
+        letter_spacing,
+        line_spacing,
+        alignment,
+    } = format;
+    let TextLook {
+        color,
+        gradient,
+        blur,
+        outline,
+        glow,
+        shadow,
+        plate,
+        spoken,
+    } = look;
+    wanted.put("text.room", room, &now.room);
+    wanted.put("text.counter", counter, &now.counter);
+    wanted.put("text.font", font, &now.format.font);
+    wanted.put("text.size", size, &now.format.size);
+    wanted.put(
+        "text.letter_spacing",
+        letter_spacing,
+        &now.format.letter_spacing,
+    );
+    wanted.put("text.line_spacing", line_spacing, &now.format.line_spacing);
+    wanted.put("text.alignment", alignment, &now.format.alignment);
+    wanted.put("text.fill", color, &now.look.color);
+    wanted.put("text.gradient", gradient, &now.look.gradient);
+    wanted.put("text.blur", blur, &now.look.blur);
+    wanted.put("text.outline", outline, &now.look.outline);
+    wanted.put("text.glow", glow, &now.look.glow);
+    wanted.put("text.shadow", shadow, &now.look.shadow);
+    wanted.put("text.plate", plate, &now.look.plate);
+    wanted.put("text.spoken", spoken, &now.look.spoken);
 }
 
 fn style_since(

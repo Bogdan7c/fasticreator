@@ -8,6 +8,7 @@ use super::{
     settled,
 };
 use crate::model::difference::{Detail, Property};
+use crate::model::wanted::Wanted;
 use crate::model::weight::weighs;
 use crate::model::{
     clip_style::ClipStyle, frame_place::Refit, inherit::inherits, knobs, lead::Lead,
@@ -45,6 +46,20 @@ impl ClipKeyframes {
             changed.push(Property::Field("path"));
         }
         changed
+    }
+
+    /// Берёт у `now` выбранные кривые. Путь — одна ручка на обе оси, и ведущая у него тоже одна.
+    pub(in crate::model) fn take_wanted(&mut self, now: &Self, wanted: Wanted<'_>) {
+        let id = |parameter: StyleParameter| parameter.described().knob().id();
+        self.numbers.take(&now.numbers, id, wanted);
+        if wanted.has_field("path") {
+            self.path = now.path.clone();
+            self.place_lead.clone_from(&now.place_lead);
+        } else {
+            let place = knobs::POSITION.id();
+            self.path
+                .take(&now.path, |at| wanted.has(Property::Key("", place, at)));
+        }
     }
 }
 

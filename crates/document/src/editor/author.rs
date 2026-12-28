@@ -46,6 +46,8 @@ pub struct Signature {
     pub author: Author,
     /// `None` — операцию не назвали: так у окна.
     pub operation: Option<Operation>,
+    /// Как клиент назвал запись истории.
+    pub label: Option<Arc<str>>,
 }
 
 impl Signature {
@@ -56,6 +58,7 @@ impl Signature {
         Self {
             author,
             operation: None,
+            label: None,
         }
     }
 
@@ -63,6 +66,16 @@ impl Signature {
         Self {
             author,
             operation: Some(operation),
+            label: None,
+        }
+    }
+
+    /// Та же подпись, и записи истории дано имя.
+    #[must_use]
+    pub fn labelled(self, label: &str) -> Self {
+        Self {
+            label: Some(label.into()),
+            ..self
         }
     }
 }

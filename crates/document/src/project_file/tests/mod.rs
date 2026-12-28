@@ -7,6 +7,7 @@
 mod round_trip;
 // Подмодуль проверок при чтении файла.
 mod validation;
+mod variants;
 mod view;
 // Подмодуль записи и чтения настоящих файлов.
 mod storage;

@@ -10,6 +10,7 @@ use crate::model::{
     instrument::Instrument,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     time::{TICKS_PER_SECOND, Time},
+    wanted::{Picked, Wanted},
     weight::Weight,
 };
 use property::{Id, Knob, KnobValue};
@@ -289,6 +290,18 @@ impl Performance {
         fields
             .chain(keyframes.curves_since(&before.keyframes, detail, |knob| knob))
             .collect()
+    }
+}
+
+impl Performance {
+    /// Берёт у `now` выбранное у партии клипа `clip`. Самого инструмента в клипе нет: его найдёт проект.
+    pub(in crate::model) fn take_all(&mut self, now: &Self, clip: ClipId, picked: Picked<'_>) {
+        let has = |property| picked.takes_in_part(clip, INSTRUMENT, property, |_| None);
+        let wanted = Wanted::of(&has);
+        wanted.put(INSTRUMENT, &mut self.instrument, &now.instrument);
+        wanted.put(PLAYS, &mut self.plays, &now.plays);
+        wanted.put(PLAYS, &mut self.resting, &now.resting);
+        self.keyframes.take(&now.keyframes, |knob| knob, wanted);
     }
 }
 

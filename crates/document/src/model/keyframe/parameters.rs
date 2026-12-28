@@ -8,6 +8,7 @@ use crate::model::{
     inherit::{Inherit, Way, pick, pick_each},
     lead::Lead,
     time::Time,
+    wanted::Wanted,
 };
 use property::{Id, Knob};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +51,34 @@ impl<K: Ord + Copy, V: PartialEq> ParameterTracks<K, V> {
         }
         changed
     }
+}
+
+impl<K: Ord + Copy, V: Clone + PartialEq> ParameterTracks<K, V> {
+    /// Берёт у `now` выбранные кривые: целиком, вместе с ведущей, или отдельные ключи.
+    pub(in crate::model) fn take(&mut self, now: &Self, id: impl Fn(K) -> Id, wanted: Wanted<'_>) {
+        let tracks = self.tracks.keys().chain(now.tracks.keys());
+        let leads = self.leads.keys().chain(now.leads.keys());
+        let knobs: BTreeSet<K> = tracks.chain(leads).copied().collect();
+        for knob in knobs {
+            let name = id(knob);
+            if wanted.has(Property::Keys(name)) {
+                put_entry(&mut self.tracks, &now.tracks, knob);
+                put_entry(&mut self.leads, &now.leads, knob);
+            } else if let Some((own, now)) = self.tracks.get_mut(&knob).zip(now.tracks.get(&knob)) {
+                own.take(now, |at| wanted.has(Property::Key("", name, at)));
+            }
+        }
+        // Из кривой могли взять одни убранные ключи: пустых дорожек не хранят.
+        self.tracks.retain(|_, track| !track.is_empty());
+    }
+}
+
+/// Запись под этим ключом становится такой же, как в `now`. Там её нет — не станет и здесь.
+fn put_entry<K: Ord, T: Clone>(own: &mut BTreeMap<K, T>, now: &BTreeMap<K, T>, key: K) {
+    match now.get(&key) {
+        Some(entry) => own.insert(key, entry.clone()),
+        None => own.remove(&key),
+    };
 }
 
 impl<K: Ord, V> Default for ParameterTracks<K, V> {

@@ -12,11 +12,12 @@ pub(super) use fit::land_in;
 use super::{Clip, ClipOpError, EditOutcome, Project, SequenceId, Track};
 use crate::model::weight::{Weight, weighs};
 use crate::model::{
-    difference::{Property, compares},
+    difference::{Compare, DocumentObject, Property, compares},
     frame_place::{Fit, PlacePart},
     ids::ClipId,
     inherit::{inherits, merge_listed, pick},
     settings::FrameSize,
+    wanted::{Picked, TakesOrder, Wanted},
 };
 use property::Id;
 
@@ -138,6 +139,25 @@ impl Formats {
         let zone = (*main_zone != before.main_zone).then_some("main_zone");
         let changed = list.then_some("formats").into_iter().chain(zone);
         changed.map(Property::Field).collect()
+    }
+
+    /// Берёт у `now` выбранное: новые и убранные форматы, их поля и края основного кадра.
+    pub(in crate::model::project) fn take(&mut self, now: &Self, picked: Picked<'_>) {
+        let take = |own: &FrameFormat, now: &FrameFormat| {
+            let has = |property| picked.takes(DocumentObject::Format(own.id), property);
+            let mut taken = own.clone();
+            taken.take(now, Wanted::of(&has));
+            taken
+        };
+        let has = |property| picked.takes(DocumentObject::Project, property);
+        Wanted::of(&has).put("main_zone", &mut self.main_zone, &now.main_zone);
+        self.list = picked.listed(
+            [&self.list, &now.list],
+            FrameFormat::id,
+            DocumentObject::Format,
+            TakesOrder::No,
+            take,
+        );
     }
 
     /// Форматы двух правок: `[один, было, другой]`.

@@ -32,12 +32,20 @@ use property::KnobValue;
 /// Сколько последовательностей прогнать, если не сказано иначе.
 const USUAL_RUNS: u64 = 12;
 
-/// Числа последовательностей для одной проверки.
-pub(super) fn runs() -> std::ops::Range<u64> {
-    let asked = std::env::var("FASTICREATOR_RANDOM_EDITS").ok();
-    0..asked
-        .and_then(|runs| runs.parse().ok())
-        .unwrap_or(USUAL_RUNS)
+/// Числа последовательностей для одной проверки. `FASTICREATOR_RANDOM_EDITS` — сколько их (`300`) или какие именно (`693..694`):
+/// так одну неудачную повторяют отдельно, а следующий раз идут по новым.
+pub(crate) fn runs() -> std::ops::Range<u64> {
+    let Ok(asked) = std::env::var("FASTICREATOR_RANDOM_EDITS") else {
+        return 0..USUAL_RUNS;
+    };
+    let number = |text: &str| -> u64 {
+        let known = text.trim().parse();
+        known.unwrap_or_else(|_| panic!("FASTICREATOR_RANDOM_EDITS: не число в «{asked}»"))
+    };
+    match asked.split_once("..") {
+        Some((from, to)) => number(from)..number(to),
+        None => 0..number(&asked),
+    }
 }
 
 /// Сколько видов правок бросает сама [`random_command`]; остальные перестраивают монтаж.
@@ -46,15 +54,15 @@ const USUAL_SIDES: usize = 52;
 const REBUILT_SIDES: usize = USUAL_SIDES + rebuilding::SIDES;
 
 /// Простой повторяемый генератор: качества случайности тесту хватает, а зависимости нет.
-pub(super) struct Dice(u64);
+pub(crate) struct Dice(u64);
 
 impl Dice {
-    pub(super) fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         // Соседние числа иначе дали бы похожие начала.
         Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5DEE_CE66)
     }
 
-    pub(super) fn roll(&mut self, sides: usize) -> usize {
+    pub(crate) fn roll(&mut self, sides: usize) -> usize {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -82,7 +90,7 @@ impl Dice {
 }
 
 /// Документ со всем, что бывает: файлы, звук, титры, составной клип с двумя видами и второй формат кадра.
-pub(super) fn rich_document() -> Project {
+pub(crate) fn rich_document() -> Project {
     let mut controller = Viewer::new(Fixture::load(FixtureId::MixedMedia).into_project());
     let titles = clips_where(controller.document(), |clip| {
         clip.text_presentation().is_some()
@@ -105,20 +113,20 @@ pub(super) fn rich_document() -> Project {
     controller.confirmed_document().clone()
 }
 
-pub(super) fn clips_where(document: &Project, wanted: impl Fn(&Clip) -> bool) -> Vec<ClipId> {
+pub(crate) fn clips_where(document: &Project, wanted: impl Fn(&Clip) -> bool) -> Vec<ClipId> {
     let clips = document.tracks().iter().flat_map(Track::clips);
     clips.filter(|clip| wanted(clip)).map(Clip::id).collect()
 }
 
 /// Документ после дороги через файл: каким его откроют.
-pub(super) fn reopened(document: &Project) -> Result<Project, String> {
+pub(crate) fn reopened(document: &Project) -> Result<Project, String> {
     let bytes = encode(document).map_err(|error| format!("{error:?}"))?;
     let opened = decode(&bytes).map_err(|error| format!("{error:?}"))?;
     Ok(EditorController::new(opened).confirmed_document().clone())
 }
 
 /// Место для правки: чаще главный монтаж, реже внутренность графики, её второй вид или другой формат.
-pub(super) fn random_place(dice: &mut Dice, document: &Project) -> Place {
+pub(crate) fn random_place(dice: &mut Dice, document: &Project) -> Place {
     let compound = document.compounds().first();
     match (dice.roll(8), compound) {
         (0, _) => Place {
@@ -135,7 +143,7 @@ pub(super) fn random_place(dice: &mut Dice, document: &Project) -> Place {
 }
 
 /// Случайная правка документа `seen`, каким его видно с места правки. `None` — выпало то, чему здесь нет цели.
-pub(super) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCommand> {
+pub(crate) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCommand> {
     let clips = clips_where(seen, |_| true);
     let clip = dice.pick(&clips)?;
     let known = seen.clip(clip)?;
@@ -435,7 +443,7 @@ fn random_text(dice: &mut Dice) -> Option<TextEdit> {
 }
 
 /// Чем документы отличаются: строки их описаний, которых нет у другого. Нужно только сообщению о поломке.
-pub(super) fn told_apart(one: &Project, other: &Project) -> String {
+pub(crate) fn told_apart(one: &Project, other: &Project) -> String {
     let lines = |document: &Project| -> Vec<String> {
         let tracks: Vec<_> = document.sequences().collect();
         let clips = tracks.iter().flat_map(|(_, montage)| montage.clips());

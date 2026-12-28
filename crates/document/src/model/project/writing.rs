@@ -61,6 +61,27 @@ impl Project {
     }
 }
 
+impl Project {
+    /// Этот же документ, но всё, что в нём такое же, как в `other`, у них общее, и счёт номеров тоже: так лежат две ветки
+    /// одного проекта. Сюда приходит документ, прочитанный отдельно.
+    #[must_use]
+    pub(crate) fn sharing_with(mut self, other: &Self) -> Self {
+        self.rejoin(other);
+        if self.tables == other.tables {
+            self.tables = other.tables.clone();
+        }
+        if self.objects == other.objects {
+            self.objects = other.objects.clone();
+        }
+        self.band.rejoin(&other.band);
+        if self.music == other.music {
+            self.music = other.music.clone();
+        }
+        self.ids = self.ids.joined_with(&other.ids);
+        self
+    }
+}
+
 impl Shared<Montage> {
     /// Клип для правки. Сначала его находят, не отделяя от соседних снимков ни монтажа, ни дорожек.
     pub(super) fn clip_mut(&mut self, clip: ClipId) -> Option<&mut Clip> {

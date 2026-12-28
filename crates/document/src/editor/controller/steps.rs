@@ -90,11 +90,15 @@ impl EditorController {
     /// То же, но чужие жесты и лишнее прошлое ждут, пока до них дойдут: [`Self::next_chore`].
     pub fn release_step(
         &mut self,
-        step: PreparedStep,
+        mut step: PreparedStep,
         signature: &Signature,
     ) -> Result<CommandOutcome, Outdated> {
         let is_known = self.history.has(&step.reversal);
-        if step.revision != self.revision || step.author != signature.author || !is_known {
+        let is_current =
+            step.revision == self.revision && step.author == signature.author && is_known;
+        // Шаг сводят с чужими правками, и документ мог завести при этом новое: звуковую половину копии, дорожку под ней. Номера
+        // у него обязаны стать занятыми, иначе следующая правка раздала бы их ещё раз.
+        if !is_current || step.document.confirm_numbers().is_err() {
             self.leave(step);
             return Err(Outdated);
         }

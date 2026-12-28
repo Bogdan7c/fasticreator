@@ -21,7 +21,7 @@ pub use past::{PastKeys, PastSpan};
 pub use preset::ParticlePreset;
 
 use super::{
-    difference::{Compare, Detail, Property, changed_knobs, compares},
+    difference::{Compare, Detail, DocumentObject, Property, changed_knobs, compares},
     ids::{ClipId, MediaId},
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
@@ -30,6 +30,7 @@ use super::{
 };
 use crate::model::inherit::{Inherit, Way, pick, pick_each};
 use crate::model::marks::Marks;
+use crate::model::wanted::{Picked, Wanted};
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, holds};
@@ -114,6 +115,18 @@ pub struct SimulationParts {
 impl Simulation {
     pub(in crate::model) fn part_labels(&mut self, base: Option<&Self>) {
         self.forces.part_labels(base.map(|base| &base.forces));
+    }
+
+    /// Берёт у `now` выбранное у частиц клипа `clip`: ручки, связи и силы.
+    pub(in crate::model) fn take_all(&mut self, now: &Self, clip: ClipId, picked: Picked<'_>) {
+        let object = |force| DocumentObject::Force { clip, force };
+        self.forces.take(&now.forces, object, picked);
+        let owner = |knob| ForceKnob::from_id(knob).map(|(force, _)| object(force));
+        let has = |property| picked.takes_in_part(clip, "particles", property, owner);
+        let wanted = Wanted::of(&has);
+        self.take(now, wanted);
+        wanted.put_values(&mut self.values, &now.values);
+        self.keyframes.take(&now.keyframes, |knob| knob, wanted);
     }
 
     /// Все отличия от `before`, вместе с ручками. Сами силы сюда не входят.

@@ -7,19 +7,19 @@ use crate::{
         difference::DocumentObject,
         dispute::{Claims, Part, Unit},
         knowledge::Knowledge,
-        project::{Place, Sides},
+        project::{Place, Sides, Track},
     },
 };
 use std::collections::BTreeSet;
 
 /// Правка над снимком, номера которой уже закреплены.
-pub(super) fn edited(base: &Project, place: Place, command: EditorCommand) -> Option<Project> {
+pub(crate) fn edited(base: &Project, place: Place, command: EditorCommand) -> Option<Project> {
     let prepared = Prepared::on(base, place, command, Basis::AsShown(&Knowledge::default()));
     Some(prepared.ok()?.confirm().unwrap().document)
 }
 
 /// Что правка записала. Имён дорожек нет: их программа меняет и сама.
-fn written(claims: &Claims) -> BTreeSet<Unit> {
+pub(crate) fn written(claims: &Claims) -> BTreeSet<Unit> {
     let written = claims.iter().filter(|claim| claim.hold.is_write());
     let units = written.map(|claim| claim.unit);
     let is_name = |unit: &Unit| {
@@ -48,7 +48,7 @@ fn written(claims: &Claims) -> BTreeSet<Unit> {
 
 /// То, что следует из обеих правок сразу, и ни одна такого не записывала: дорожка, с которой каждый унёс по клипу, новая
 /// длина графики вместе с местом её копий, ручки графики, которую другой тем временем обернул своей, новая середина титра.
-fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
+pub(crate) fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
     let length = |document: &Project, id| document.compound(id).map(|one| one.length());
     let graphics = merged.compounds().iter().map(|one| one.id());
     let changed = graphics.filter(|id| {
@@ -70,21 +70,27 @@ fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
             });
         }
     }
-    let tracks = |document: &Project| -> BTreeSet<_> {
+    let tracks = |document: &Project, is_wanted: fn(&Track) -> bool| -> BTreeSet<_> {
         let montages = document.sequences();
         let tracks = montages.flat_map(|(sequence, montage)| {
-            let tracks = montage.tracks().iter();
+            let tracks = montage.tracks().iter().filter(|track| is_wanted(track));
             tracks.map(move |track| (sequence, track.id()))
         });
         tracks.collect()
     };
-    let kept = &tracks(sides.ours) & &tracks(sides.theirs);
-    for (sequence, track) in &kept - &tracks(merged) {
-        units.insert(Unit {
-            object: DocumentObject::Track(track),
-            place: Place::of(sequence),
-            part: Part::Whole,
-        });
+    let has_clips = |track: &Track| !track.clips().is_empty();
+    let kept = &tracks(sides.ours, has_clips) & &tracks(sides.theirs, has_clips);
+    let gone = &kept - &tracks(merged, |_| true);
+    for (sequence, montage) in sides.base.sequences() {
+        let place = Place::of(sequence);
+        let own = montage.tracks().iter();
+        for track in own.filter(|track| gone.contains(&(sequence, track.id()))) {
+            // Убирают только нетронутую, поэтому и эффекты на ней прежние: ушли они вместе с нею.
+            let effects = track.effects().instances().iter().map(|one| one.id());
+            let effects = effects.map(DocumentObject::Effect);
+            let objects = effects.chain([DocumentObject::Track(track.id())]);
+            units.extend(objects.map(|object| Unit::of_whole(object, place)));
+        }
     }
     for (sequence, montage) in merged.sequences() {
         let pivot = |document: &Project, id| {
@@ -133,7 +139,7 @@ fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
 }
 
 /// Документ после нескольких случайных правок: спорить есть о чём.
-fn random_base(dice: &mut Dice) -> Project {
+pub(crate) fn random_base(dice: &mut Dice) -> Project {
     let mut document = rich_document();
     for _ in 0..dice.roll(6) {
         let place = random_place(dice, &document);
@@ -145,11 +151,31 @@ fn random_base(dice: &mut Dice) -> Project {
     document
 }
 
+/// То же самое поменяли в основе графики. Повернули основу и вид одинаково — своего у вида больше нет, и называть нечего.
+pub(crate) fn is_told_in_base(unit: &Unit, changed: &BTreeSet<Unit>) -> bool {
+    let place = Place::of(unit.place.sequence);
+    unit.place.look.is_some() && changed.contains(&Unit { place, ..*unit })
+}
+
 /// Две случайные правки либо спорят, либо сходятся, и тогда обе целиком на месте. Чью назвали первой, не важно.
 #[test]
 fn random_pairs_of_edits_meet_without_a_loss() {
+    let [merged, disputed] = meet_by_twos(runs());
+    assert!(merged > 50 && disputed > 3, "{merged} и {disputed}");
+}
+
+/// Случаи, на которых эта проверка уже падала. 20522: с дорожки, на которой лежал эффект, оба унесли по клипу. 53563: один
+/// вывел титр из-под графики, другой её удлинил, и спор зависел от того, кого назвали первым.
+#[test]
+fn rare_pairs_meet_without_a_loss() {
+    let [merged, _] = meet_by_twos([20_522, 53_563]);
+    assert!(merged > 0);
+}
+
+/// Сколько пар сошлось и сколько спорит.
+fn meet_by_twos(runs: impl IntoIterator<Item = u64>) -> [usize; 2] {
     let (mut merged_count, mut disputed) = (0, 0);
-    for run in runs() {
+    for run in runs {
         let mut dice = Dice::new(run + 50_000);
         let base = random_base(&mut dice);
         for step in 0..40 {
@@ -195,28 +221,21 @@ fn random_pairs_of_edits_meet_without_a_loss() {
                 (&base, &theirs, [&ours, &merged]),
             ] {
                 let recounted = recounted(&merged, sides);
-                // Основу и вид повернули одинаково: своего у вида больше нет, и называть нечего.
                 let both = written(&ours.claims_since(&base));
                 let both = &both | &written(&theirs.claims_since(&base));
-                let is_told_in_base = |unit: &Unit| {
-                    let place = Place::of(unit.place.sequence);
-                    unit.place.look.is_some() && both.contains(&Unit { place, ..*unit })
-                };
                 let written = |claims: &Claims| -> BTreeSet<Unit> {
                     let units = &written(claims) - &recounted;
                     let units = units.into_iter();
-                    units.filter(|unit| !is_told_in_base(unit)).collect()
+                    units.filter(|unit| !is_told_in_base(unit, &both)).collect()
                 };
                 let wanted = written(&own.claims_since(start));
                 let found = written(&to.claims_since(from));
-                assert_eq!(found, wanted, "{told}правка дошла не вся");
+                let apart: Vec<_> = found.symmetric_difference(&wanted).collect();
+                assert_eq!(apart, Vec::<&Unit>::new(), "{told}правка дошла не вся");
             }
         }
     }
-    assert!(
-        merged_count > 50 && disputed > 3,
-        "{merged_count} и {disputed}"
-    );
+    [merged_count, disputed]
 }
 
 /// Правки, которые меняют сам клип и ничего не создают: их итог можно сверить с теми же правками подряд.

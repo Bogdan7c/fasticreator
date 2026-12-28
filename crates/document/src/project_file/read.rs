@@ -94,6 +94,7 @@ use super::schema::{
     MediaStreamsFile, PinsFile, ProjectFile, RangeFile, RationalFile, SettingsFile, SoundRoleFile,
     SourceFile, SpeechFixFile, StyleFile, TrackFile, TrackKindFile, TransitionFile,
 };
+use super::variants::{Variants, variants_of};
 use super::view::ViewFile;
 
 // Сколько знаков чужого имени формата попадает в сообщение об отказе.
@@ -105,6 +106,8 @@ const MAX_REPORTED_FORMAT_LENGTH: usize = 32;
 pub struct LoadedProject {
     // Прочитанный документ: он уже проверен целиком.
     pub document: Project,
+    /// Рабочие ветки проекта.
+    pub variants: Variants,
     /// Личность проекта. `None` — файл записан раньше, чем они появились, или документ записали без неё.
     pub identity: Option<ProjectIdentity>,
     /// Как на проект смотрели, когда его записывали.
@@ -119,6 +122,7 @@ pub struct LoadedProject {
 pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
     let Decoded {
         document,
+        variants,
         identity,
         view,
         is_current_version: _,
@@ -131,17 +135,24 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         // Из метаданных нужно именно время последнего изменения.
         .and_then(|metadata| metadata.modified().ok());
     // Отмечаем источники, файлы которых недоступны.
-    let unresolved_sources = unresolved_sources(&document);
+    let mut unresolved = unresolved_sources(&document);
+    // Файл могли принести и в одну лишь ветку.
+    for variant in &variants.list {
+        unresolved.extend(unresolved_sources(&variant.document));
+    }
+    unresolved.sort_unstable();
+    unresolved.dedup();
     // Отдаём документ вместе с фактами окружения.
     Ok(LoadedProject {
         // Проверенный документ.
         document,
+        variants,
         identity,
         view,
         // Время записи файла.
         written_at,
         // Источники без доступного файла.
-        unresolved_sources,
+        unresolved_sources: unresolved,
     })
 }
 
@@ -157,7 +168,7 @@ pub(super) fn read_record(path: &Path) -> Result<Decoded, LoadError> {
             kind: error.kind(),
         })?;
     // Разбираем документ без обращения к диску.
-    decode_record(&bytes)
+    decode_record(&bytes, Reads::Everything)
 }
 
 /// Разбирает файл, у которого все номера заменены по правилу `numbers`: такой документ можно влить в
@@ -168,19 +179,28 @@ pub fn decode_renumbered(bytes: &[u8], numbers: Renumbering) -> Result<Project, 
 
 // Разбираем байты файла в документ.
 pub fn decode(bytes: &[u8]) -> Result<Project, LoadError> {
-    decode_record(bytes).map(|decoded| decoded.document)
+    decode_record(bytes, Reads::MainOnly).map(|decoded| decoded.document)
+}
+
+/// Что из файла нужно.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    Everything,
+    /// Один главный документ: ветки шаблону и помощнику ни к чему.
+    MainOnly,
 }
 
 /// Всё, что рассказал файл.
 pub(super) struct Decoded {
     pub(super) document: Project,
+    pub(super) variants: Variants,
     pub(super) identity: Option<ProjectIdentity>,
     pub(super) view: WindowView,
     /// Записан ли файл этой версией формата, а не прежней.
     pub(super) is_current_version: bool,
 }
 
-fn decode_record(bytes: &[u8]) -> Result<Decoded, LoadError> {
+fn decode_record(bytes: &[u8], reads: Reads) -> Result<Decoded, LoadError> {
     // Читаем шапку: имя формата и версию.
     let header: FileHeader = serde_json::from_slice(bytes)
         // Повреждённый текст сообщается с позицией.
@@ -211,16 +231,37 @@ fn decode_record(bytes: &[u8]) -> Result<Decoded, LoadError> {
     let view = envelope.view.unwrap_or(ViewFile {
         preview_quality: former.unwrap_or_default(),
     });
-    // Превращаем описание файла в описание документа: здесь проверяются отдельные значения.
-    let parts = restore_parts(envelope.project)?;
-    // Собираем документ: здесь проверяются связи, диапазоны и занятые номера.
-    let document = Project::restore(parts).map_err(LoadError::Restore)?;
+    let document = document_of(envelope.project)?;
+    let written = envelope.variants.filter(|_| reads == Reads::Everything);
+    let variants = match written {
+        Some(written) if !written.list.is_empty() => {
+            // Отличия отсчитаны от записи главной ветки, какой она лежит в этом самом файле.
+            let main: ProjectOnly = serde_json::from_slice(bytes).map_err(malformed)?;
+            variants_of(written, &main.project, &document, document_of)?
+        }
+        Some(written) => variants_of(written, &serde_json::Value::Null, &document, document_of)?,
+        None => Variants::default(),
+    };
     Ok(Decoded {
         document,
+        variants,
         identity,
         view: view.into(),
         is_current_version: header.version == FORMAT_VERSION && header.format == FORMAT_NAME,
     })
+}
+
+/// Запись главной ветки как есть.
+#[derive(serde::Deserialize)]
+struct ProjectOnly {
+    project: serde_json::Value,
+}
+
+fn document_of(file: ProjectFile) -> Result<Project, LoadError> {
+    // Превращаем описание файла в описание документа: здесь проверяются отдельные значения.
+    let parts = restore_parts(file)?;
+    // Собираем документ: здесь проверяются связи, диапазоны и занятые номера.
+    Project::restore(parts).map_err(LoadError::Restore)
 }
 
 fn identity_of(file: &IdentityFile) -> Option<ProjectIdentity> {

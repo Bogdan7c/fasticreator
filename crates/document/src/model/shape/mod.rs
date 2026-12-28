@@ -27,6 +27,7 @@ use super::{
     tracking::Follow,
 };
 use crate::model::inherit::{Inherit, Way, pick, pick_each};
+use crate::model::wanted::{Picked, Wanted};
 use crate::model::weight::{SharedPart, Weight, weighs};
 use effect_catalog::KnobValues;
 use figures::Outlines;
@@ -99,6 +100,15 @@ impl Shape {
             .into_iter()
             .chain(knobs)
             .collect()
+    }
+
+    /// Берёт у `now` выбранное у фигуры клипа `clip`.
+    pub(in crate::model) fn take_all(&mut self, now: &Self, clip: ClipId, picked: Picked<'_>) {
+        let has = |property| picked.takes_in_part(clip, "shape", property, |_| None);
+        let wanted = Wanted::of(&has);
+        self.take(now, wanted);
+        wanted.put_values(&mut self.values, &now.values);
+        self.keyframes.take(&now.keyframes, |knob| knob, wanted);
     }
 
     pub fn new(kind: ShapeKind) -> Self {

@@ -6,10 +6,11 @@
 //! Место ноты отсчитано от начала паттерна, и у каждого её края своя опора. Поставленное по сетке живёт в долях такта и едет
 //! вслед за темпом, свободное — во времени и стоит на месте.
 use crate::model::{
-    difference::{Compare, Property, compares},
+    difference::{Compare, DocumentObject, Property, compares},
     ids::{InstrumentId, NoteId, PatternId},
     inherit::{Inherit, Way, pick},
     register::{Entry, Register},
+    wanted::{Picked, Wanted},
     weight::{SharedPart, Weight, whole},
 };
 use property::{Id, KnobValue};
@@ -273,6 +274,37 @@ impl Compare for Pattern {
             (*length != before.length).then_some("length"),
         ];
         fields.into_iter().flatten().map(Property::Field).collect()
+    }
+
+    fn take(&mut self, now: &Self, wanted: Wanted<'_>) {
+        wanted.put("name", &mut self.name, &now.name);
+        wanted.put("length", &mut self.length, &now.length);
+    }
+}
+
+impl Pattern {
+    /// Берёт у `now` выбранное: имя, длину круга и ноты, каждую целиком.
+    pub(in crate::model) fn take_all(
+        &mut self,
+        now: &Self,
+        pattern: PatternId,
+        picked: Picked<'_>,
+    ) {
+        let has = |property| picked.takes(DocumentObject::Pattern(pattern), property);
+        self.take(now, Wanted::of(&has));
+        let known: Vec<InstrumentId> = self.parts.keys().chain(now.parts.keys()).copied().collect();
+        for instrument in known {
+            let nothing = Part::default();
+            let theirs = now.parts.get(&instrument).unwrap_or(&nothing);
+            let had = self.parts.get(&instrument).cloned();
+            let mut part = had.clone().unwrap_or_default();
+            // Нота переходит к другому инструменту вместе с собой: у прежнего её при этом не остаётся.
+            picked.whole(Arc::make_mut(&mut part.0), &theirs.0, DocumentObject::Note);
+            // Пустая партия живёт у того, у кого была: заводят её вместе с паттерном.
+            if had.is_some() || !part.is_empty() {
+                self.parts.insert(instrument, part);
+            }
+        }
     }
 }
 

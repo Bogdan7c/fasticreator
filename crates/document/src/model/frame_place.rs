@@ -313,6 +313,18 @@ impl FramePlaces {
         });
         changed.collect()
     }
+
+    /// Берёт у `now` своё в выбранных форматах: в каждом целиком.
+    pub(crate) fn take(&mut self, now: &Self, is_wanted: impl Fn(Id) -> bool) {
+        let formats: BTreeSet<Id> = self.own.keys().chain(now.own.keys()).copied().collect();
+        for format in formats.into_iter().filter(|format| is_wanted(*format)) {
+            match now.own.get(&format) {
+                Some(own) => self.own.insert(format, own.clone()),
+                None => self.own.remove(&format),
+            };
+        }
+    }
+
     pub(crate) fn restored(own: BTreeMap<Id, OwnPlace>) -> Self {
         Self { own, fitted: None }
     }

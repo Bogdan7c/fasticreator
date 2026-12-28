@@ -16,6 +16,7 @@ use crate::model::{
     project::Place,
     simulation::ForceNumber,
     time::Time,
+    wanted::Wanted,
 };
 use effect_catalog::KnobValues;
 use property::Id;
@@ -138,6 +139,9 @@ pub(crate) trait Compare {
     const FIELDS: &'static [&'static str];
 
     fn changed_since(&self, before: &Self) -> Vec<Property>;
+
+    /// Берёт у `now` выбранные из этих свойств. Взяли все отличия — отличий не осталось.
+    fn take(&mut self, now: &Self, wanted: Wanted<'_>);
 }
 
 /// Ручки, у которых стало другим постоянное значение или ключи. Сначала то, что было, потом то, что стало.
@@ -168,6 +172,10 @@ macro_rules! compares {
                         .then_some($crate::model::difference::Property::Field(stringify!($field))),
                 )*];
                 fields.into_iter().flatten().collect()
+            }
+
+            fn take(&mut self, now: &Self, wanted: $crate::model::wanted::Wanted<'_>) {
+                $(wanted.put(stringify!($field), &mut self.$field, &now.$field);)*
             }
         }
     };

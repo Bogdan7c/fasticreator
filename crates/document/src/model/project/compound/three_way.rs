@@ -1,10 +1,12 @@
 //! Слияние составных клипов: сам список, их содержимое и виды.
 use super::{Compound, Compounds, Look, Montage, SequenceId, looks::BaseClips};
 use crate::model::{
+    ids::CompoundId,
     inherit::{merge_listed, pick},
-    project::merge_montage,
+    project::{Place, merge_montage},
     shared::Shared,
 };
+use property::Id;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Содержимое одной графики у каждой из сторон: `[наше, было, их]`.
@@ -89,8 +91,17 @@ fn merge_compound(
     }
 }
 
-fn clips_of(montage: Option<&Shared<Montage>>) -> BaseClips<'_> {
+/// Клипы монтажа по номерам.
+pub(super) fn clips_of(montage: Option<&Shared<Montage>>) -> BaseClips<'_> {
     let tracks = montage.into_iter().flat_map(|montage| &montage.tracks);
     let clips = tracks.flat_map(super::Track::clips);
     clips.map(|clip| (clip.id(), clip)).collect()
+}
+
+/// Место вида `look` графики `compound`.
+pub(super) fn look_at(compound: CompoundId, look: Id) -> Place {
+    Place {
+        look: Some(look),
+        ..Place::of(SequenceId::Compound(compound))
+    }
 }

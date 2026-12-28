@@ -16,6 +16,7 @@ use super::{
     author::{Author, Operation, Signature},
     conflict::{Conflict, Contested, note_latest},
     outcome::{CommandOutcome, DocumentChange, DocumentRevision},
+    reverting::Unwanted,
     versions::Version,
     weights::{Measured, Memory, Neighbours, Weights},
 };
@@ -148,6 +149,19 @@ impl Entry {
         self.state = state;
         self.settled = Vec::new();
     }
+}
+
+/// Одна правка из истории, как о ней рассказывают.
+#[derive(Debug, Clone, Copy)]
+pub struct PastEdit<'a> {
+    pub signature: &'a Signature,
+    /// Как правка называет себя сама.
+    pub change: &'a DocumentChange,
+    pub place: Place,
+    /// Версия, которой она вышла в последний раз: сделали, отменили или повторили.
+    pub revision: DocumentRevision,
+    /// Стоит ли она в документе. Нет — автор её отменил и ещё может вернуть.
+    pub is_standing: bool,
 }
 
 /// Куда шагают по истории.
@@ -299,6 +313,10 @@ impl History {
 
     pub const fn limits(&self) -> HistoryLimits {
         self.limits
+    }
+
+    pub(super) const fn set_limits(&mut self, limits: HistoryLimits) {
+        self.limits = limits;
     }
 
     /// Сколько состояний помнят вместе с тем, от которого история началась.
@@ -507,19 +525,73 @@ impl History {
             }
             Direction::Forward => Some(entry),
         };
-        Some(Reversal {
+        let change = told.map_or(DocumentChange::Unchanged, |entry| entry.change.clone());
+        Some(self.reversal(at, direction, change))
+    }
+
+    fn reversal(&self, at: usize, direction: Direction, change: DocumentChange) -> Reversal {
+        let entry = &self.entries[at];
+        let after = self.entries.get(at + 1);
+        Reversal {
             entry: entry.number,
             direction,
             last: Arc::clone(&entry.last),
             settled: entry.settled.clone(),
             place: entry.place,
-            change: told.map_or(DocumentChange::Unchanged, |entry| entry.change.clone()),
+            change,
             before: self.document_before(at).clone(),
-            after: self
-                .entries
-                .get(at + 1)
-                .map(|next| next.pair().without.clone()),
+            after: after.map(|next| next.pair().without.clone()),
+        }
+    }
+
+    /// Каким документ стал с версией `revision`: историю помнят и там, где версий не хранят.
+    pub(super) fn document_at(&self, revision: DocumentRevision) -> Option<&Project> {
+        let mut entries = self.entries.iter();
+        let published = entries.find(|entry| entry.last.revision == revision)?;
+        let [document, _] = published.last.ends();
+        Some(document)
+    }
+
+    /// Всё, что ещё помнят, от старого к новому.
+    pub(super) fn past(&self) -> impl DoubleEndedIterator<Item = PastEdit<'_>> {
+        let kept = self.entries.iter();
+        let kept = kept.filter(|entry| entry.state != State::Gone);
+        kept.map(|entry| PastEdit {
+            signature: &entry.signature,
+            change: &entry.change,
+            place: entry.place,
+            revision: entry.last.revision,
+            is_standing: entry.state == State::Done,
         })
+    }
+
+    /// Правки автора, которые стоят в документе, от последней к первой.
+    pub(super) fn standing_of(&self, author: Author, what: Unwanted) -> Vec<Reversal> {
+        let own = (0..self.entries.len()).rev().filter(|at| {
+            let entry = &self.entries[*at];
+            let is_named = match what {
+                Unwanted::Edit(revision) => entry.last.revision == revision,
+                Unwanted::From(revision) => entry.last.revision >= revision,
+            };
+            is_named && entry.state == State::Done && entry.signature.author == author
+        });
+        let own = own.map(|at| self.reversal(at, Direction::Back, DocumentChange::WorkReverted));
+        own.collect()
+    }
+
+    /// Стоит ли правка в документе.
+    pub(super) fn is_standing(&self, entry: EntryNumber) -> bool {
+        let at = self.position_of(entry);
+        at.is_some_and(|at| self.entries[at].state == State::Done)
+    }
+
+    /// Этих правок в документе больше нет, и вернуть их автор не сможет. Из списка их уберут, когда дойдут руки.
+    pub(super) fn give_up(&mut self, entries: &[EntryNumber]) {
+        for entry in &mut self.entries {
+            if entries.contains(&entry.number) {
+                entry.state = State::Gone;
+            }
+        }
     }
 
     /// Отменённое автором всегда стоит после сделанного им: новая правка отменённое стирает.

@@ -72,6 +72,14 @@ impl Prepared {
         Ok((Self::finished(batch)?, told))
     }
 
+    /// Правка, итог которой собрали сведением документов: команд у неё не было. Правила сверил тот, кто сводил.
+    pub(super) const fn joined(document: Project, change: DocumentChange) -> Self {
+        Self {
+            edited: Edited { document, change },
+            leans_on_answers: false,
+        }
+    }
+
     fn finished(batch: Batch) -> Result<Self, CommandError> {
         let knowledge = batch.knowledge().clone();
         let edited = batch.finish(Order::Tidied)?;

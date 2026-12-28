@@ -21,6 +21,7 @@
 //! | --- | --- |
 //! | `controller.rs` | Команды, выпуск версии, открытие другого проекта |
 //! | [`aside`] | Правка, которую готовят в стороне от прежней версии |
+//! | [`branching`] | Ветка: ещё один владелец документа, выросшего из этого |
 //! | [`gestures`] | Жесты, по одному на автора |
 //! | [`opening`] | Другой проект вместо текущего |
 //! | [`saving`] | Запись в файл |
@@ -29,11 +30,13 @@
 //! Методы `release*` выпускают версию и сразу возвращаются: чужие жесты и лишнее прошлое остаются делами
 //! ([`EditorController::next_chore`]). Так документ правят под замком. Остальные доделывают всё сами.
 mod aside;
+mod branching;
 mod gestures;
 mod opening;
 mod saving;
 mod steps;
 
+pub use branching::Sprout;
 pub use opening::{Former, Opening};
 
 use super::{
@@ -45,7 +48,7 @@ use super::{
     foreseen::Foreseen,
     gesture::OpenGesture,
     history::{Edit, History, HistoryLimits, HistorySize},
-    outcome::Snapshots,
+    outcome::{Revisions, Snapshots},
     publish::{Edited, Prepared},
     rebase::Hand,
     savepoint::SavePoint,
@@ -66,6 +69,8 @@ pub struct EditorController {
     pub(super) confirmed: Project,
     // Ревизия документа: растёт только на настоящем изменении и никогда не откатывается назад.
     pub(super) revision: DocumentRevision,
+    /// Откуда берут номер следующей. У веток одного проекта счёт общий.
+    pub(super) revisions: Revisions,
     // История правок: состояния документа для Undo и Redo.
     pub(super) history: History,
     /// Последние версии документа и что каждая записала.
@@ -127,6 +132,7 @@ impl EditorController {
             confirmed: document,
             // До первой команды документ стоит на начальной ревизии.
             revision: DocumentRevision::INITIAL,
+            revisions: Revisions::default(),
             gestures: BTreeMap::new(),
             gestures_begun: 0,
             typing: BTreeSet::new(),
@@ -341,7 +347,7 @@ impl EditorController {
         self.meet(signature.author);
         let before = std::mem::replace(&mut self.confirmed, document);
         // Ревизия растёт вперёд и при отмене: превью не должно принять старый расчёт за свежий.
-        self.revision = self.revision.advanced();
+        self.revision = self.revisions.next();
         let snapshots = [before, self.confirmed.clone()];
         let version = Version::new(self.revision, signature.clone(), snapshots);
         let version = version.claiming(foreseen.claims);

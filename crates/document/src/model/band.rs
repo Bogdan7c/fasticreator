@@ -2,11 +2,13 @@
 //!
 //! Тем же набором ездит скопированный клип: оригинал могли убрать, а вставленная копия обязана играть.
 use crate::model::{
+    difference::{Compare, DocumentObject},
     ids::{IdAllocator, InstrumentId, PatternId},
     inherit::inherits,
     instrument::{Instrument, Instruments},
     pattern::{Pattern, Patterns},
     performance::Performance,
+    wanted::{Picked, Wanted},
     weight::{PartsApart, SharedPart},
 };
 use std::collections::HashMap;
@@ -28,6 +30,24 @@ pub(in crate::model) struct CopiedMusic {
 }
 
 impl Band {
+    /// Берёт у `now` выбранное: инструменты, паттерны и ноты.
+    pub(in crate::model) fn take(&mut self, now: &Self, picked: Picked<'_>) {
+        if self.is_same(now) {
+            return;
+        }
+        let instruments = |id| DocumentObject::Instrument(id);
+        self.instruments
+            .take(&now.instruments, picked, instruments, |id, own, now| {
+                let has = |property| picked.takes(instruments(id), property);
+                own.take(now, Wanted::of(&has));
+            });
+        let patterns = |id| DocumentObject::Pattern(id);
+        self.patterns
+            .take(&now.patterns, picked, patterns, |id, own, now| {
+                own.take_all(now, id, picked);
+            });
+    }
+
     /// Набор из записи. Чего в нём не хватает, скажет проверка документа.
     pub(crate) fn restored(
         instruments: Vec<(InstrumentId, Instrument)>,
@@ -53,6 +73,12 @@ impl Band {
 
     pub(in crate::model) fn is_same(&self, other: &Self) -> bool {
         self.instruments.is_same(&other.instruments) && self.patterns.is_same(&other.patterns)
+    }
+
+    /// Возвращает общими с `before` инструменты и паттерны, которые такие же.
+    pub(in crate::model) fn rejoin(&mut self, before: &Self) {
+        self.instruments.rejoin(&before.instruments);
+        self.patterns.rejoin(&before.patterns);
     }
 
     pub fn is_empty(&self) -> bool {

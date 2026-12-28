@@ -15,7 +15,14 @@ use crate::model::{
     difference::{DocumentObject, ObjectChange, Touched},
     project::{ClipEdge, FoldedPicture, LostOnUnfold, Place, Project},
 };
-use std::{collections::HashSet, fmt};
+use std::{
+    collections::HashSet,
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 // Версия документа: растёт только тогда, когда документ действительно изменился.
 // Ревизия нужна превью и статистике сохранения: по ней видно, актуален ли чужой расчёт.
@@ -37,18 +44,30 @@ impl DocumentRevision {
         self.0
     }
 
-    // Следующая ревизия: документ изменился.
-    #[expect(
-        clippy::expect_used,
-        reason = "счётчик u64 правками не исчерпать, а молчать о повторе номера нельзя"
-    )]
-    pub(super) fn advanced(self) -> Self {
-        // Каждая ревизия уникальна: переполнение u64 на правках недостижимо, но молчать нельзя.
-        Self(
-            self.0
-                .checked_add(1)
-                .expect("счётчик ревизий документа исчерпан"),
-        )
+    #[cfg(test)]
+    pub(super) const fn advanced(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
+/// Счёт версий. Он один на весь проект: у веток проекта номера версий не повторяются, поэтому названная клиентом версия
+/// всегда одна и та же, в какой бы ветке её ни искали.
+#[derive(Debug, Clone)]
+pub(super) struct Revisions(Arc<AtomicU64>);
+
+impl Default for Revisions {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU64::new(
+            DocumentRevision::INITIAL.value() + 1,
+        )))
+    }
+}
+
+impl Revisions {
+    /// Следующая версия: документ изменился. Дойти до конца u64 правками нельзя: при миллионе правок в секунду на это уйдёт
+    /// больше полумиллиона лет.
+    pub(super) fn next(&self) -> DocumentRevision {
+        DocumentRevision(self.0.fetch_add(1, Ordering::Relaxed))
     }
 }
 
@@ -350,6 +369,10 @@ pub enum DocumentChange {
         // Клипы, у которых снята связь.
         clips: Vec<ClipId>,
     },
+    /// Принята работа из другой ветки.
+    WorkAccepted,
+    /// Владелец отменил работу другого клиента.
+    WorkReverted,
     // Группа применилась целиком: части идут в порядке команд.
     Group(Vec<DocumentChange>),
 }

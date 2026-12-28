@@ -34,18 +34,12 @@ pub struct Former {
 impl Opening {
     /// Готовит документ. `identity` — кто этот проект: личность из файла или новая.
     pub fn of(
-        mut document: Project,
+        document: Project,
         origin: DocumentOrigin,
         identity: Option<ProjectIdentity>,
     ) -> Self {
-        // Прежние файлы хранят дорожки, опустевшие после удалений. Уборка — не правка
-        // пользователя: точка сохранения ниже берётся уже с чистого документа.
-        document.stand_back();
-        if matches!(origin, DocumentOrigin::File { .. }) {
-            document.remove_all_empty_tracks();
-        }
-        document.adopt_numbers();
-        document.tie_together(&Knowledge::default());
+        // Уборка — не правка пользователя: точка сохранения ниже берётся уже с чистого документа.
+        let document = tidied(document, origin);
         // Контрольная точка относится к новому документу: файл либо есть, либо его нет.
         let mut savepoint = match origin {
             // Новый проект ещё не записывали: файла нет.
@@ -59,6 +53,18 @@ impl Opening {
             savepoint,
         }
     }
+}
+
+/// Приводит в порядок документ, который только что прочитали или собрали.
+pub(super) fn tidied(mut document: Project, origin: DocumentOrigin) -> Project {
+    document.stand_back();
+    // Прежние файлы хранят дорожки, опустевшие после удалений.
+    if matches!(origin, DocumentOrigin::File { .. }) {
+        document.remove_all_empty_tracks();
+    }
+    document.adopt_numbers();
+    document.tie_together(&Knowledge::default());
+    document
 }
 
 impl EditorController {
@@ -96,7 +102,7 @@ impl EditorController {
         self.typing.clear();
         let savepoint = savepoint.numbered_after(&self.savepoint);
         // Ревизия растёт, а не начинается сначала: превью не примет снимок старого проекта за новый.
-        self.revision = self.revision.advanced();
+        self.revision = self.revisions.next();
         let is_shared = self.versions.is_kept();
         let mut versions = Versions::new(&document, self.revision);
         if is_shared {

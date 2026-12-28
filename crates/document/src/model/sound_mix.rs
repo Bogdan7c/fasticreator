@@ -4,6 +4,7 @@
 
 use super::inherit::inherits;
 use super::sound_care::{Ducking, RoleChoice};
+use super::wanted::Wanted;
 
 /// Сколько делений в одном децибеле.
 const STEPS_PER_DB: f64 = 100.0;
@@ -142,6 +143,22 @@ impl TrackMix {
         ];
         let changed = fields.into_iter().filter(|(is_other, _)| *is_other);
         changed.map(|(_, field)| field)
+    }
+
+    /// Берёт у `now` выбранное: каждую ручку отдельно.
+    pub(crate) fn take(&mut self, now: &Self, wanted: Wanted<'_>) {
+        let Self {
+            volume,
+            balance,
+            solo,
+            role,
+            ducking,
+        } = self;
+        wanted.put("mix.volume", volume, &now.volume);
+        wanted.put("mix.balance", balance, &now.balance);
+        wanted.put("mix.solo", solo, &now.solo);
+        wanted.put("mix.role", role, &now.role);
+        wanted.put("mix.ducking", ducking, &now.ducking);
     }
 
     /// Дорожка, чей звук идёт дальше через дорожку `outer`: каналы умножаются по отдельности,

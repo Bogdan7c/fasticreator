@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 mod center;
 mod chart;
+mod chosen;
 mod detach;
 mod drawing;
 mod dress;
@@ -135,6 +136,10 @@ impl Compound {
         self.looks = looks;
     }
 
+    pub(in crate::model::project) const fn set_streams(&mut self, streams: MediaStreams) {
+        self.streams = streams;
+    }
+
     pub(super) const fn with_ends(mut self, ends: Option<EndLengths>) -> Self {
         self.ends = ends;
         self
@@ -220,7 +225,7 @@ impl<'a> MontageView<'a> {
     }
 
     /// Что в монтаже видно и слышно.
-    fn streams(&self) -> MediaStreams {
+    pub(in crate::model::project) fn streams(&self) -> MediaStreams {
         let shows = |stream| {
             self.clips()
                 .any(|clip| !clip.is_adjustment() && clip.stream() == stream)
@@ -493,11 +498,7 @@ impl Project {
     }
 
     /// Клип монтажа `sequence`, открыт тот или нет.
-    pub(in crate::model::project) fn clip_in(
-        &self,
-        sequence: SequenceId,
-        clip: ClipId,
-    ) -> Option<&Clip> {
+    pub(crate) fn clip_in(&self, sequence: SequenceId, clip: ClipId) -> Option<&Clip> {
         let mut clips = self.montage(sequence)?.clips();
         clips.find(|known| known.id == clip)
     }

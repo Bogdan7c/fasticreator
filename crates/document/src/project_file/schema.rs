@@ -21,6 +21,7 @@ use super::steadiness::SteadinessFile;
 use super::tables::TableEntryFile;
 use super::text::{TextDesignFile, TextPartFile, WordTimeFile};
 use super::tracking::{FollowFile, TrackedObjectFile};
+use super::variants::VariantsFile;
 use super::view::{PreviewQualityFile, ViewFile};
 use crate::model::motion_blur::MotionBlur;
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,7 @@ pub const FORMAT_NAME: &str = "fasticreator-project";
 pub const FORMER_FORMAT_NAMES: [&str; 2] = ["fasticut-project", "opencut-project"];
 /// Версия, с которой пишется каждый файл; прочесть можно её и все прежние. Растёт, когда прежний
 /// редактор не прочёл бы новый файл или молча потерял бы его часть.
-pub const FORMAT_VERSION: u32 = 52;
+pub const FORMAT_VERSION: u32 = 53;
 // Расширение файла проекта.
 pub const FILE_EXTENSION: &str = "fcreator";
 // Прежние расширения остаются в фильтре открытия, новые файлы предлагаются только как .fcreator.
@@ -68,6 +69,9 @@ pub struct FileEnvelope {
     pub view: Option<ViewFile>,
     // Описание документа.
     pub project: ProjectFile,
+    /// Рабочие ветки. Их нет — нет и записи.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<VariantsFile>,
 }
 
 /// Кто этот проект и от кого он отделился.
@@ -1104,6 +1108,7 @@ mod tests {
             version: FORMAT_VERSION,
             identity: None,
             view: None,
+            variants: None,
             // Пустой документ с эталонными настройками.
             project: ProjectFile {
                 next_number: None,

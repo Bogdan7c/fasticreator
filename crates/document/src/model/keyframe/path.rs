@@ -59,6 +59,12 @@ impl MotionPath {
         placed(self).moments_since(&placed(before))
     }
 
+    /// Берёт у `now` точки в выбранные моменты. Усы плавных точек считают заново: соседи у них теперь другие.
+    pub(super) fn take(&mut self, now: &Self, is_wanted: impl Fn(Time) -> bool) {
+        self.0.take(&now.0, is_wanted);
+        self.round();
+    }
+
     /// Плавные точки пересчитываются: из файла приходят только места и усы, поставленные рукой.
     pub fn new(track: KeyframeTrack<PathPoint>) -> Self {
         let mut path = Self(track);

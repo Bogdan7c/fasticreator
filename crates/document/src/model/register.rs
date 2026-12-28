@@ -2,7 +2,9 @@
 //!
 //! Копия дешёвая: история хранит документ целиком, а снимки делят между собой всё, чего правка не коснулась.
 use crate::model::{
+    difference::DocumentObject,
     inherit::{Inherit, Way},
+    wanted::Picked,
     weight::{PartsApart, SharedPart, Weight, whole},
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -42,6 +44,49 @@ impl<T: Entry> Register<T> {
 
     pub(in crate::model) fn put(&mut self, id: T::Id, one: impl Into<Arc<T>>) {
         Arc::make_mut(&mut self.0).insert(id, one.into());
+    }
+
+    /// Возвращает общими с `before` записи, которые такие же.
+    pub(in crate::model) fn rejoin(&mut self, before: &Self) {
+        if self.is_same(before) {
+            return;
+        }
+        if self == before {
+            self.0 = Arc::clone(&before.0);
+            return;
+        }
+        let same = |(id, own): (T::Id, &Arc<T>)| {
+            let known = before.get(id)?;
+            (known == own).then(|| (id, Arc::clone(known)))
+        };
+        let shared: Vec<_> = self.iter().filter_map(same).collect();
+        for (id, known) in shared {
+            self.put(id, known);
+        }
+    }
+
+    /// Берёт у `now` выбранное: новые и убранные объекты, а у общих — то, что возьмёт `take`.
+    pub(in crate::model) fn take(
+        &mut self,
+        now: &Self,
+        picked: Picked<'_>,
+        object: impl Fn(T::Id) -> DocumentObject,
+        take: impl Fn(T::Id, &mut T, &T),
+    ) {
+        for (id, theirs) in now.iter() {
+            match self.get(id) {
+                None if picked.creates(object(id)) => self.put(id, Arc::clone(theirs)),
+                Some(own) if !Arc::ptr_eq(own, theirs) => {
+                    let mut taken = T::clone(own);
+                    take(id, &mut taken, theirs);
+                    if taken != **own {
+                        self.put(id, taken);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.retain(|id| !picked.removes(object(id)));
     }
 
     /// Оставляет только нужное. Когда лишнего нет, память остаётся общей с соседним снимком.

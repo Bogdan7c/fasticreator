@@ -3,13 +3,15 @@
 //! Булавка помнит своё место на несогнутой картинке, а ручка хранит, насколько её от него увели.
 //! Поэтому сброс ручки возвращает картинку, какой она была, а ключи не зависят от того, куда приколото.
 use super::{
-    difference::{Detail, Property, changed_knobs},
+    difference::{Detail, DocumentObject, Property, changed_knobs},
+    ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit},
     mask::MaskVector,
     time::Time,
 };
 use crate::model::inherit::{Inherit, Way, pick_each};
 use crate::model::marks::{merge_labelled, next_label, part_labels};
+use crate::model::wanted::{Picked, Wanted};
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description};
@@ -188,6 +190,28 @@ impl Inherit for Pins {
 }
 
 impl Pins {
+    /// Берёт у `now` выбранное у булавок клипа `clip`: их самих, место каждой и ручки.
+    pub(in crate::model) fn take(&mut self, now: &Self, clip: ClipId, picked: Picked<'_>) {
+        let object = |pin| DocumentObject::Pin { clip, pin };
+        for (number, home) in &now.rests {
+            let object = object(*number);
+            if picked.creates(object) {
+                self.rests.insert(*number, *home);
+            } else if picked.takes(object, Property::Field("mark"))
+                && let Some(own) = self.rests.get_mut(number)
+            {
+                own.rest = home.rest;
+            }
+        }
+        self.rests
+            .retain(|number, _| !picked.removes(object(*number)));
+        let owner = |knob| PinKnob::from_id(knob)?.pin().map(object);
+        let has = |property| picked.takes_in_part(clip, "pins", property, owner);
+        let wanted = Wanted::of(&has);
+        wanted.put_values(&mut self.values, &now.values);
+        self.keyframes.take(&now.keyframes, |knob| knob, wanted);
+    }
+
     /// Разводит одинаковые подписи; `base` — от кого часть булавок пришла.
     pub(in crate::model) fn part_labels(&mut self, base: Option<&Self>) {
         let homes = self.rests.iter_mut();

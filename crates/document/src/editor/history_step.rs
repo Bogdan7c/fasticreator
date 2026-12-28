@@ -64,9 +64,19 @@ impl PreparedStep {
 }
 
 impl HistoryStep {
+    /// Версия, которой обращаемая правка вышла в последний раз.
+    pub fn published(&self) -> DocumentRevision {
+        self.reversal.published()
+    }
+
     /// Версия, поверх которой он лёг бы.
     pub const fn revision(&self) -> DocumentRevision {
         self.revision
+    }
+
+    /// Ответы служб, по которым его сводят с документом.
+    pub const fn knowledge(&self) -> &Knowledge {
+        &self.knowledge
     }
 
     /// Считает, каким документ станет после шага.

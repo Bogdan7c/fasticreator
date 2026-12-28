@@ -16,6 +16,8 @@
 //! - выделение, hover и активный жест интерфейса как таковой живут в состоянии окна,
 //!   а не в содержимом файла проекта.
 
+/// Работа из ветки входит в документ.
+mod acceptance;
 // Подмодуль действий интерфейса: единый маршрут кнопки, shortcut и меню.
 mod action;
 mod applying;
@@ -75,6 +77,7 @@ mod property_edits;
 mod publish;
 mod rebase;
 mod rehearsal;
+mod reverting;
 // Подмодуль контрольной точки сохранения и признака несохранённых правок.
 mod savepoint;
 /// Последние версии документа: кто и что в каждой записал.
@@ -82,7 +85,7 @@ mod versions;
 mod weights;
 // Подмодуль тестов контроллера: собирается только для cargo test.
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // Отдаём наружу действия интерфейса.
 pub use action::EditorAction;
@@ -99,13 +102,14 @@ pub use error::CommandError;
 // Отдаём наружу итоги жеста и причину отказа его начала.
 pub use gesture::{GestureError, GestureOutcome, GestureStamp, StampError};
 // Всё, что нужно нескольким клиентам одного документа.
+pub use acceptance::{Acceptance, NotAccepted, Work};
 pub use aside::{Outdated, Ready, Standpoint, Unprepared};
 pub use author::{Author, Operation, Signature};
 pub use chores::{Chore, Done, Leftovers, Subject as ChoreSubject};
 pub use conflict::{Cause, Conflict, Contested};
 pub use gesture_draft::{FinishedGesture, GestureDraft, SeenGesture};
 // Отдаём наружу историю правок: итоги Undo/Redo и причину отказа.
-pub use history::{Direction, HistoryError, HistoryLimits, HistoryOutcome, HistorySize};
+pub use history::{Direction, HistoryError, HistoryLimits, HistoryOutcome, HistorySize, PastEdit};
 pub use history_step::{HistoryStep, PreparedStep};
 pub use versions::{LastWrite, Records, Write};
 // Отдаём наружу описание изменения и ревизию документа.
@@ -118,6 +122,7 @@ pub use savepoint::{
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_batch_to, apply_to};
 pub use batch::Batch;
-pub use controller::{EditorController, Former, Opening};
+pub use controller::{EditorController, Former, Opening, Sprout};
 pub use publish::{Edited, Prepared};
 pub use rehearsal::Rehearsal;
+pub use reverting::{Reverted, Reverting, Unwanted};

@@ -102,6 +102,12 @@ impl Subject {
 #[must_use = "лишнее освобождают вне замка"]
 pub struct Leftovers(Vec<Box<dyn Any + Send>>);
 
+impl Leftovers {
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl Chore {
     pub fn subject(&self) -> Subject {
         Subject {

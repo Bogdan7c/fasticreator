@@ -1,8 +1,11 @@
 //! Слияние одного вида графики, который правили двое.
-use super::{Clip, Look};
+use super::{Clip, Look, SequenceId};
 use crate::model::{
+    difference::{Compare, DocumentObject},
     ids::ClipId,
     inherit::{Way, pick},
+    project::Place,
+    wanted::{Basket, Wanted},
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -59,5 +62,41 @@ impl Look {
             *own = own.inherited(then, base, Way::Look);
             *own != **base
         });
+    }
+
+    /// Этот вид с выбранным у `now`. Клип вида берут целиком: он помнит отличия от основы, а она у сторон разная.
+    pub(in crate::model::project::compound) fn with_taken(
+        &self,
+        now: &Self,
+        [was, theirs, base]: [&BaseClips<'_>; 3],
+        (place, basket): (Place, &Basket),
+    ) -> Self {
+        let picked = basket.at(place);
+        let object = DocumentObject::Look {
+            compound: match place.sequence {
+                SequenceId::Compound(compound) => compound,
+                SequenceId::Root => return self.clone(),
+            },
+            look: self.id,
+        };
+        let has = |property| picked.takes(object, property);
+        let mut taken = self.clone();
+        taken.take(now, Wanted::of(&has));
+        let ids: BTreeSet<ClipId> = self.clips.keys().chain(now.clips.keys()).copied().collect();
+        let clips = ids.into_iter().filter_map(|id| {
+            let base = *base.get(&id)?;
+            let (from, below) = if basket.takes_look_clip(id, place) {
+                (&now.clips, theirs)
+            } else {
+                (&self.clips, was)
+            };
+            let own = from.get(&id)?;
+            let clip = own
+                .inherited(below.get(&id)?, base, Way::Look)
+                .with_own_labels(Some(base));
+            (clip != *base).then_some((id, clip))
+        });
+        taken.clips = clips.collect();
+        taken
     }
 }

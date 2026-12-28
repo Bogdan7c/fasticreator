@@ -5,6 +5,7 @@
 use crate::model::{
     difference::Property,
     inherit::{Inherit, Way, pick},
+    wanted::Wanted,
     weight::Weight,
 };
 use sound::{Beat, Meter, Tempo, TempoMap};
@@ -279,6 +280,13 @@ impl Music {
             (self.key != before.key).then_some(KEY),
         ];
         fields.into_iter().flatten().map(Property::Field).collect()
+    }
+
+    /// Берёт у `now` выбранное: темп, размер или лад.
+    pub(in crate::model) fn take(&mut self, now: &Self, wanted: Wanted<'_>) {
+        wanted.put(TEMPO, &mut self.tempos, &now.tempos);
+        wanted.put(METER, &mut self.meters, &now.meters);
+        wanted.put(KEY, &mut self.key, &now.key);
     }
 }
 

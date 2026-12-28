@@ -8,7 +8,7 @@ pub use zones::{MOST_ZONES, Zone, ZoneKnob, ZoneNumber, ZoneShape};
 
 use super::{
     clip_style::ClipStyle,
-    difference::{Compare, Detail, Property, changed_knobs, compares},
+    difference::{Compare, Detail, DocumentObject, Property, changed_knobs, compares},
     ids::ClipId,
     keyframe::{KeyframeError, KnobKeyframes, TrackEdit, settled},
     lead::PerCopy,
@@ -18,6 +18,7 @@ use super::{
 };
 use crate::model::inherit::{Inherit, Way, pick, pick_each};
 use crate::model::marks::Marks;
+use crate::model::wanted::{Picked, Wanted};
 use crate::model::weight::weighs;
 use effect_catalog::KnobValues;
 use property::{Id, Knob, KnobValue, description, holds};
@@ -181,6 +182,18 @@ const FILLED_SHARE: f32 = 0.8;
 impl Copies {
     pub(in crate::model) fn part_labels(&mut self, base: Option<&Self>) {
         self.zones.part_labels(base.map(|base| &base.zones));
+    }
+
+    /// Берёт у `now` выбранное у копий клипа `clip`: их ручки, фигуру и зоны.
+    pub(in crate::model) fn take_all(&mut self, now: &Self, clip: ClipId, picked: Picked<'_>) {
+        let object = |zone| DocumentObject::Zone { clip, zone };
+        self.zones.take(&now.zones, object, picked);
+        let owner = |knob| ZoneKnob::from_id(knob).map(|(zone, _)| object(zone));
+        let has = |property| picked.takes_in_part(clip, "copies", property, owner);
+        let wanted = Wanted::of(&has);
+        self.take(now, wanted);
+        wanted.put_values(&mut self.values, &now.values);
+        self.keyframes.take(&now.keyframes, |knob| knob, wanted);
     }
 
     /// Все отличия от `before`, вместе с ручками. Сами зоны сюда не входят.

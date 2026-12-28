@@ -28,10 +28,11 @@ pub use surface::{Corners, SurfaceSight, flattened, projected};
 pub(in crate::model) use path::{Absence, NOWHERE};
 
 use crate::model::{
-    difference::{Compare, Property, compares},
+    difference::{Compare, DocumentObject, Property, compares},
     ids::{MediaId, ObjectId},
     mask::MaskVector,
     time::Time,
+    wanted::{Picked, Wanted},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -107,6 +108,10 @@ impl Compare for TrackedObject {
     fn changed_since(&self, before: &Self) -> Vec<Property> {
         self.spec.changed_since(&before.spec)
     }
+
+    fn take(&mut self, now: &Self, wanted: Wanted<'_>) {
+        self.spec.take(&now.spec, wanted);
+    }
 }
 
 impl TrackedObject {
@@ -164,6 +169,14 @@ impl TrackedObjects {
     /// Одна ли это память: ответ стоит сравнения указателей.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Берёт у `now` выбранное: предметы, каждый целиком.
+    pub(crate) fn take(&mut self, now: &Self, picked: Picked<'_>) {
+        if !self.is_same(now) {
+            let own = Arc::make_mut(&mut self.0);
+            picked.whole(own, &now.0, DocumentObject::Tracked);
+        }
     }
 
     /// Байты предметов, которых у `other` нет. Путь предмета общий у всех, кто на него ссылается.

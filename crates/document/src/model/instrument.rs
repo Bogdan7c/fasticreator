@@ -9,6 +9,7 @@ use crate::model::{
     inherit::{Inherit, Way, pick, pick_each},
     register::{Entry, Register},
     sound_nodes::{self, OUR_PROVIDER},
+    wanted::Wanted,
     weight::Weight,
 };
 use effect_catalog::KnobValues;
@@ -161,6 +162,26 @@ impl Compare for Instrument {
         let turned = values.keys().chain(gone);
         let turned = turned.filter(|id| is_same_kind && values.get(id) != before.values.get(id));
         fields.chain(turned.map(|id| Property::Knob(*id))).collect()
+    }
+
+    fn take(&mut self, now: &Self, wanted: Wanted<'_>) {
+        let Self {
+            name,
+            kind,
+            values,
+            state,
+            output,
+        } = self;
+        wanted.put("name", name, &now.name);
+        wanted.put("state", state, &now.state);
+        wanted.put("output", output, &now.output);
+        if wanted.has_field(KIND) {
+            // У другого инструмента и ручки свои.
+            kind.clone_from(&now.kind);
+            values.clone_from(&now.values);
+        } else {
+            wanted.put_values(values, &now.values);
+        }
     }
 }
 

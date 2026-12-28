@@ -6,11 +6,13 @@ use super::{EffectInstance, EffectKeyframes, EffectKind};
 use crate::model::inherit::{Inherit, Way, merge_listed, pick, pick_listed};
 use crate::model::weight::weighs;
 use crate::model::{
+    difference::DocumentObject,
     effect_name::EffectName,
     effects::EffectTarget,
     ids::{EffectId, FolderId, IdAllocator},
     mask::MaskStack,
     time::Time,
+    wanted::{Picked, TakesOrder},
 };
 use effect_catalog::Effect;
 use std::{collections::HashMap, ops::Range, sync::Arc};
@@ -122,6 +124,20 @@ impl Inherit for EffectStack {
 }
 
 impl EffectStack {
+    /// Берёт у `now` выбранное: новые и убранные правки, их свойства и маски. Порядок и папки — одна часть.
+    pub(crate) fn take(&mut self, now: &Self, order: TakesOrder, picked: Picked<'_>) {
+        if order == TakesOrder::Yes {
+            self.folders.clone_from(&now.folders);
+        }
+        self.instances = picked.listed(
+            [&self.instances, &now.instances],
+            EffectInstance::id,
+            DocumentObject::Effect,
+            order,
+            |own, now| own.with_taken(now, picked),
+        );
+    }
+
     pub(crate) const EMPTY: Self = Self {
         instances: Vec::new(),
         folders: Vec::new(),

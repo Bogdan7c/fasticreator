@@ -9,7 +9,7 @@
 mod montage;
 mod registers;
 
-use super::{Place, Project, Rule, SequenceId, TrackKind};
+use super::{Place, Project, Rule, SequenceId, Track, TrackKind};
 use crate::model::{
     difference::DocumentObject,
     dispute::{Claim, Claims, Part, Unit},
@@ -115,9 +115,10 @@ impl Sides<'_> {
         let known: Vec<_> = self.theirs.breaches_since(self.base);
         let breaches = breaches.filter(|breach| !known.contains(breach));
         let broken = breaches.map(|one| (Reason::Broken(one.rule), one.place, one.objects));
+        // Спор — только если место было свободно у обоих: сложенное одним остаётся сложенным, чью правку ни назови первой.
         let clips = merged.crowded_since(self.ours).into_iter();
-        let known = self.theirs.crowded_since(self.base);
-        let clips = clips.filter(|pair| !known.contains(pair)).map(|pair| {
+        let beside = merged.crowded_since(self.theirs);
+        let clips = clips.filter(|pair| beside.contains(pair)).map(|pair| {
             let clips = pair.clips.map(DocumentObject::Clip);
             (Reason::SameSpot, Place::of(pair.sequence), clips.to_vec())
         });
@@ -199,7 +200,7 @@ fn told(reason: Reason, place: Place, objects: &[DocumentObject], claims: [&Clai
 
 impl Project {
     /// Пересчитывает всё, что следует из записанного: длину графики, показанное снаружи, имена дорожек.
-    fn settle(&mut self, sides: Sides<'_>, knowledge: &Knowledge) {
+    pub(super) fn settle(&mut self, sides: Sides<'_>, knowledge: &Knowledge) {
         let stored = self.clone();
         let heard = knowledge.hear(self);
         let mut settled = heard.clone();
@@ -215,6 +216,9 @@ impl Project {
     }
 
     /// Дорожки, с которых один унёс одни клипы, а другой — остальные: рукой одного они ушли бы вместе с последним.
+    ///
+    /// Дорожка, которую кто-то опустошил один и оставил, остаётся. Остаётся и та, на которой тем временем что-то настроили:
+    /// иначе чужой эффект или громкость пропали бы молча.
     fn drop_emptied_tracks(&mut self, sides: Sides<'_>) {
         let held = |project: &Project| -> BTreeSet<_> {
             let montages = project.sequences();
@@ -230,11 +234,14 @@ impl Project {
             return;
         }
         let held = [sides.ours, sides.theirs].map(held);
+        let is_held = |track| held.iter().all(|held| held.contains(&track));
+        let montages = sides.base.sequences();
+        let tracks = montages.flat_map(|(_, montage)| montage.tracks().to_vec());
+        let known: Vec<Track> = tracks.filter(|track| is_held(track.id())).collect();
+        let is_spent = |track: &Track| known.iter().any(|was| track.is_untouched_since(was));
         let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
         for sequence in sequences {
-            let swept = self.in_sequence(sequence, |project| {
-                project.remove_tracks(|track| held.iter().any(|held| held.contains(&track.id())))
-            });
+            let swept = self.in_sequence(sequence, |project| project.remove_tracks(is_spent));
             debug_assert!(swept.is_ok(), "монтаж только что перечислен");
         }
     }

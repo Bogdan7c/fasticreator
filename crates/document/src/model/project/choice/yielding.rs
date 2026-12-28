@@ -1,0 +1,86 @@
+//! Спор, который человек решил в пользу принимаемой работы.
+//!
+//! Мимо слияния решённое не пишут. Берут начало, в котором наша перемена уже есть: тогда эту часть меняет одна другая сторона,
+//! спорить не с кем, и обычное слияние ставит её значение. Наше уступает только в названном. Если вместе с ним пропало бы ещё
+//! что-то, спор остаётся спором.
+use super::{Choice, Chosen, Pick, known_as, parts::Items};
+use crate::model::{
+    dispute::Unit,
+    knowledge::Knowledge,
+    project::{Dispute, Project, Reason, Sides},
+};
+use std::collections::BTreeSet;
+
+/// Обе работы вместе, когда часть споров решена заранее.
+#[derive(Debug, Clone)]
+pub struct Yielded {
+    pub document: Project,
+    /// Наши перемены, которые уступили.
+    pub overruled: Vec<Unit>,
+}
+
+impl Sides<'_> {
+    /// Сводит обе работы, а в спорах о частях `prevails` верх берёт другая сторона. Споры, которых никто не решил, — перечнем.
+    /// Где спора нет, `prevails` ничего не меняет.
+    pub fn merge_yielding(
+        self,
+        prevails: &[Pick],
+        knowledge: &Knowledge,
+    ) -> Result<Yielded, Vec<Dispute>> {
+        let mut yielding: BTreeSet<Unit> = BTreeSet::new();
+        let mut given: Option<Chosen> = None;
+        // С каждым кругом уступает что-то ещё, поэтому кругов не больше, чем перемен.
+        loop {
+            let sides = Sides {
+                base: given.as_ref().map_or(self.base, |given| &given.document),
+                ..self
+            };
+            let disputes = match sides.merge(knowledge) {
+                Ok(document) => {
+                    return Ok(Yielded {
+                        document,
+                        overruled: given.map(|given| given.taken).unwrap_or_default(),
+                    });
+                }
+                Err(disputes) => disputes,
+            };
+            let decided = disputes.iter().filter(|one| one.is_decided_by(prevails));
+            let before = yielding.len();
+            yielding.extend(decided.map(|one| known_as(one.ours)));
+            if yielding.len() == before {
+                return Err(disputes);
+            }
+            let Some(next) = self.base_with_ours(&yielding, knowledge) else {
+                return Err(disputes);
+            };
+            given = Some(next);
+        }
+    }
+
+    /// Начало, в котором наши перемены `units` уже сделаны. `None` — с ними пришлось бы взять и другое, что мы сделали: слияние
+    /// сочло бы его прошлым и молча потеряло. Убранное следом — другое дело: вместе с клипом ушли его эффекты и опустевшая
+    /// дорожка, и вернуться они обязаны вместе с ним.
+    fn base_with_ours(self, units: &BTreeSet<Unit>, knowledge: &Knowledge) -> Option<Chosen> {
+        let picks = units.iter().copied().map(Pick::Part).collect();
+        let choice = Choice::Only(picks);
+        let chosen = self.base.choose(self.ours, &choice, knowledge).ok()?;
+        let ours = Items::between(self.base, self.ours);
+        let gone = ours.list.iter().filter(|item| item.is_gone());
+        let gone: BTreeSet<Unit> = gone.flat_map(|item| &item.units).copied().collect();
+        let mut taken = chosen.taken.iter();
+        let loses_nothing =
+            taken.all(|unit| units.contains(&known_as(*unit)) || gone.contains(unit));
+        loses_nothing.then_some(chosen)
+    }
+}
+
+impl Dispute {
+    /// Решён ли этот спор заранее. Два клипа на одном месте так не решают: уступивший пропал бы целиком.
+    fn is_decided_by(&self, prevails: &[Pick]) -> bool {
+        let is_named = |pick: &Pick| match *pick {
+            Pick::Object(object) => [self.ours.object, self.theirs.object].contains(&object),
+            Pick::Part(unit) => known_as(unit) == known_as(self.theirs),
+        };
+        self.reason == Reason::SamePart && prevails.iter().any(is_named)
+    }
+}

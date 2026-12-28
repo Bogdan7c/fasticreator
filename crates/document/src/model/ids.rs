@@ -222,6 +222,12 @@ impl IdAllocator {
             .map_or(0..0, |draft| draft.from..draft.next)
     }
 
+    /// Счёт, общий с `other`: номера, выданные здесь, считаются выданными и там.
+    pub(crate) fn joined_with(&self, other: &Self) -> Self {
+        other.free.fetch_max(self.next(), Ordering::Relaxed);
+        other.clone()
+    }
+
     /// Начинает черновик, если его ещё нет. Всё, что посчитают от копий этого документа, начнёт с того же номера.
     pub(crate) fn open_draft(&mut self) {
         self.draft_mut();

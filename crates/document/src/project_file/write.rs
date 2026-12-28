@@ -53,6 +53,7 @@ use super::masks::masks_file;
 use super::motions::motions_file;
 use super::outside::choices_file;
 use super::particles::particles_file;
+use super::variants::{Variants, variants_file};
 use crate::model::identity::ProjectIdentity;
 // Импортируем структуры файла и его константы.
 use super::schema::{
@@ -69,6 +70,7 @@ pub struct ProjectRecord<'a> {
     identity: Option<ProjectIdentity>,
     view: WindowView,
     next_number: Option<u64>,
+    variants: Option<&'a Variants>,
 }
 
 impl<'a> ProjectRecord<'a> {
@@ -79,6 +81,7 @@ impl<'a> ProjectRecord<'a> {
             identity,
             view: WindowView::USUAL,
             next_number: Some(document.free_number()),
+            variants: None,
         }
     }
 
@@ -86,6 +89,15 @@ impl<'a> ProjectRecord<'a> {
     #[must_use]
     pub const fn seen_as(self, view: WindowView) -> Self {
         Self { view, ..self }
+    }
+
+    /// То же вместе с рабочими ветками.
+    #[must_use]
+    pub const fn with_variants(self, variants: &'a Variants) -> Self {
+        Self {
+            variants: Some(variants),
+            ..self
+        }
     }
 
     /// То же, но счёт номеров ушёл дальше, чем знает сам документ.
@@ -106,6 +118,7 @@ impl<'a> ProjectRecord<'a> {
             identity: None,
             view: WindowView::USUAL,
             next_number: None,
+            variants: None,
         }
     }
 }
@@ -123,7 +136,18 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         identity,
         view,
         next_number,
+        variants,
     } = record.into();
+    // Нечисловое значение в свойствах клипа — единственная причина отказа здесь.
+    let broken = |error: serde_json::Error| WriteError::NotSerializable {
+        // Пояснение разборщика JSON.
+        message: error.to_string(),
+    };
+    let project = project_file(document, next_number);
+    // Счёт номеров у веток общий с главной, поэтому и записан он у них одинаково: отличием он не станет.
+    let of_variant = |document: &Project| project_file(document, next_number);
+    let variants = variants.map(|variants| variants_file(&project, variants, of_variant));
+    let variants = variants.transpose().map_err(broken)?.flatten();
     // Собираем конверт: шапка с версией плюс описание документа.
     let envelope = FileEnvelope {
         // Имя формата отличает наш файл от чужого.
@@ -136,15 +160,11 @@ pub fn encode<'a>(record: impl Into<ProjectRecord<'a>>) -> Result<Vec<u8>, Write
         }),
         view: (view != WindowView::USUAL).then(|| view.into()),
         // Описание документа.
-        project: project_file(document, next_number),
+        project,
+        variants,
     };
     // Печатаем читаемый JSON: файл проекта должен открываться глазами и сравниваться построчно.
-    serde_json::to_vec_pretty(&envelope)
-        // Нечисловое значение в свойствах клипа — единственная причина отказа здесь.
-        .map_err(|error| WriteError::NotSerializable {
-            // Пояснение разборщика JSON.
-            message: error.to_string(),
-        })
+    serde_json::to_vec_pretty(&envelope).map_err(broken)
 }
 
 // Описываем документ целиком.
