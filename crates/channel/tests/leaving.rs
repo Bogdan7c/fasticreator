@@ -114,10 +114,8 @@ fn frame(id: u64, input: &Value) -> Value {
     })
 }
 
-#[cfg(unix)]
 mod local {
-    use super::*;
-    use std::{net::Shutdown, os::unix::net::UnixStream};
+    use super::{common::caller::Caller, *};
 
     fn marking(id: u64, bench: &Bench) -> Value {
         json!({
@@ -127,20 +125,20 @@ mod local {
         })
     }
 
-    fn come_in(local: &channel::LocalDoor) -> BufReader<UnixStream> {
-        let mut socket = BufReader::new(UnixStream::connect(local.path()).unwrap());
+    fn come_in(local: &channel::LocalDoor) -> BufReader<Caller> {
+        let mut socket = BufReader::new(Caller::come(local));
         say(&mut socket, &greeting());
         assert_eq!(hear(&mut socket)["type"], "welcome");
         socket
     }
 
-    fn say(socket: &mut BufReader<UnixStream>, messages: &[Value]) {
+    fn say(socket: &mut BufReader<Caller>, messages: &[Value]) {
         // Одним куском: россыпь мелких записей заняла бы всё место в сокете, и писавший ждал бы, пока её прочитают.
         let lines: String = messages.iter().map(|own| format!("{own}\n")).collect();
         socket.get_mut().write_all(lines.as_bytes()).unwrap();
     }
 
-    fn hear(socket: &mut BufReader<UnixStream>) -> Value {
+    fn hear(socket: &mut BufReader<Caller>) -> Value {
         let mut line = String::new();
         socket.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
@@ -189,16 +187,50 @@ mod local {
     }
 
     /// Сценарий оболочки сказал всё и закрыл свою половину, но ответа ждёт: его дождётся.
+    #[cfg(unix)]
     #[test]
     fn a_program_that_only_finished_speaking_gets_its_answer() {
         let (bench, slow) = table();
         let local = bench.open_local();
         let mut socket = come_in(&local);
         say(&mut socket, &[frame(1, &json!({ "takes_ms": 300 }))]);
-        socket.get_ref().shutdown(Shutdown::Write).unwrap();
+        socket.get_ref().finish_speaking();
         assert_eq!(hear(&mut socket)["type"], "lease");
         assert_eq!(slow.stopped.load(Ordering::SeqCst), 0);
         drop(socket);
+        assert!(bench.door.wait_until_empty(SOON));
+    }
+
+    /// Просьб больше, чем берут вперёд, и ни одной не закончено, но программа на месте: ей ответят на все, по порядку.
+    #[test]
+    fn a_program_that_waits_for_many_answers_gets_them_all() {
+        let (bench, slow) = table();
+        let local = bench.open_local();
+        let mut socket = come_in(&local);
+        let many: Vec<Value> = (1..=20)
+            .map(|id| frame(id, &json!({ "takes_ms": 30 })))
+            .collect();
+        say(&mut socket, &many);
+        for id in 1..=20 {
+            let answer = hear(&mut socket);
+            assert_eq!(answer["id"], id, "{answer}");
+        }
+        assert_eq!(slow.stopped.load(Ordering::SeqCst), 0);
+    }
+
+    /// Связь рвёт владелец, пока для программы считают кадр: считать перестают, а программа узнаёт о конце.
+    #[test]
+    fn a_cut_line_stops_its_frame() {
+        let (bench, slow) = table();
+        let local = bench.open_local();
+        let mut socket = come_in(&local);
+        say(&mut socket, &[frame(1, &json!({}))]);
+        slow.wait_until_begun();
+        bench.door.end_all();
+        slow.wait_until_stopped();
+        let mut last = String::new();
+        let end = socket.read_line(&mut last);
+        assert!(end.is_err() || last.is_empty(), "{last}");
         assert!(bench.door.wait_until_empty(SOON));
     }
 }

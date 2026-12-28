@@ -13,7 +13,7 @@
 //! | `renewal` | Прежде чем отказать, список пропусков перечитывают, но не чаще положенного |
 //! | `pipe`, `patience` | Граница с каналом и сроки ожидания |
 //! | `bytes`, `inside` | Строки поверх потока байтов; разговор внутри программы |
-//! | `local`, `web` | Слушатели: сокет в личной папке и WebSocket на этом компьютере |
+//! | `local`, `web` | Слушатели: сокет в личной папке (в Windows — именованный канал) и WebSocket на этом компьютере |
 //!
 //! **У подключения два потока.** Один читает и складывает просьбы, другой исполняет их по одной и пишет: сначала ответ, потом
 //! события. Поэтому порядок ответов — порядок просьб, а событие о своей правке приходит после ответа на неё. Клиент, который
@@ -28,10 +28,6 @@ mod greeting;
 mod inside;
 mod limits;
 mod listener;
-#[cfg(unix)]
-mod local;
-#[cfg(not(unix))]
-#[path = "local_elsewhere.rs"]
 mod local;
 mod pass;
 mod patience;
@@ -60,7 +56,7 @@ pub enum LocalChannel {
 
 impl LocalChannel {
     /// Ответ для системы, под которую собрана программа.
-    pub const OF_THIS_SYSTEM: Self = if cfg!(unix) {
+    pub const OF_THIS_SYSTEM: Self = if cfg!(any(unix, windows)) {
         Self::Here
     } else {
         Self::NotOnThisSystem

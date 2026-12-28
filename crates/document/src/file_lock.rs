@@ -19,7 +19,8 @@ const TRIES: usize = 100;
 
 #[derive(Debug)]
 pub struct FileLock {
-    file: File,
+    /// `None` — уже закрыт: дальше только уходят.
+    file: Option<File>,
     path: PathBuf,
 }
 
@@ -39,15 +40,25 @@ impl FileLock {
     /// Запирает файл `path`. Сам файл не трогает, и его может ещё не быть. Никого не ждёт.
     pub fn take(path: &Path) -> Result<Self, NoLock> {
         let beside = beside(path);
+        let mut refused = None;
         for _ in 0..TRIES {
-            let Some((file, whose)) = open(&beside, path)? else {
-                continue;
+            let (file, whose) = match open(&beside, path) {
+                Ok(Some(opened)) => opened,
+                Ok(None) => continue,
+                Err(why) if may_pass(&why) => {
+                    refused = Some(why);
+                    std::thread::yield_now();
+                    continue;
+                }
+                Err(why) => return Err(why),
             };
+            refused = None;
+            let tried = file.try_lock();
             let lock = Self {
-                file,
+                file: Some(file),
                 path: beside.clone(),
             };
-            match lock.file.try_lock() {
+            match tried {
                 // Прежний хозяин мог убрать файл между тем, как мы его открыли и заперли: такой замок никого не удержит.
                 Ok(()) if lock.is_held() => return Ok(lock),
                 Ok(()) => {}
@@ -67,13 +78,14 @@ impl FileLock {
                 }
             }
         }
-        Err(NoLock::Taken)
+        Err(refused.unwrap_or(NoLock::Taken))
     }
 
     /// Держит ли этот замок ещё кого-нибудь. Соседний файл могли убрать, например, уборщик или облачная папка: тогда следующий
     /// запрёт уже другой файл и о нас не узнает.
     pub fn is_held(&self) -> bool {
-        is_same_file(&self.file, &self.path)
+        let is_there = |file: &File| is_same_file(file, &self.path);
+        self.file.as_ref().is_some_and(is_there)
     }
 
     /// Закрывает файл, не убирая его: он чужой.
@@ -84,11 +96,16 @@ impl FileLock {
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        // Убирают запертым: кто успел открыть этот же файл, увидит, что по имени его больше нет, и начнёт заново.
-        if !self.path.as_os_str().is_empty() && self.is_held() {
-            // Не убралось — не беда: пустой файл никого не держит.
-            let _ = fs::remove_file(&self.path);
+        if self.path.as_os_str().is_empty() || !self.is_held() {
+            return;
         }
+        // Обычно убирают запертым: кто успел открыть этот же файл, увидит, что по имени его больше нет, и начнёт заново. Windows
+        // открытого не отдаёт никому, и нам тоже: сначала закрывают. Успел открыть другой — файл уже его, и убрать его не дадут.
+        if cfg!(windows) {
+            self.file = None;
+        }
+        // Не убралось — не беда: пустой файл никого не держит.
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -113,8 +130,7 @@ enum Whose {
 
 /// Открывает файл замка `path`, соседа файла `film`. `None` — его как раз убрали: пробуют снова.
 fn open(path: &Path, film: &Path) -> Result<Option<(File, Whose)>, NoLock> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true);
+    let options = kept_in_place(OpenOptions::new().read(true).write(true));
     match options.clone().create_new(true).open(path) {
         Ok(file) => {
             // Самого файла может ещё и не быть.
@@ -124,19 +140,53 @@ fn open(path: &Path, film: &Path) -> Result<Option<(File, Whose)>, NoLock> {
             return Ok(Some((file, Whose::Ours)));
         }
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) if is_being_removed(&error) => return Ok(None),
         Err(error) => return Err(NoLock::Unavailable(error)),
     }
     let is_refused = |error: &io::Error| error.kind() == ErrorKind::PermissionDenied;
     let opened = match options.open(path) {
-        Err(error) if is_refused(&error) => File::open(path).map(|file| (file, Whose::ReadOnly)),
+        Err(error) if is_refused(&error) => kept_in_place(OpenOptions::new().read(true))
+            .open(path)
+            .map(|file| (file, Whose::ReadOnly)),
         opened => opened.map(|file| (file, Whose::Shared)),
     };
     match opened {
         Ok(opened) => Ok(Some(opened)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound || is_being_removed(&error) => Ok(None),
         Err(error) if is_refused(&error) => Err(NoLock::Unreadable),
         Err(error) => Err(NoLock::Unavailable(error)),
     }
+}
+
+/// Windows разрешает убрать открытый файл из-под имени, если открывший этого не запретил. Замок запрещает: иначе двое запрут два
+/// разных файла под одним именем и оба сочтут себя хозяевами.
+#[cfg(windows)]
+fn kept_in_place(options: &mut OpenOptions) -> OpenOptions {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    /// `FILE_SHARE_READ | FILE_SHARE_WRITE`, без `FILE_SHARE_DELETE`.
+    const READ_AND_WRITE: u32 = 1 | 2;
+    options.share_mode(READ_AND_WRITE).clone()
+}
+
+#[cfg(not(windows))]
+fn kept_in_place(options: &mut OpenOptions) -> OpenOptions {
+    options.clone()
+}
+
+/// Файл убирают прямо сейчас: Windows в этот миг не открывает его тому, кто запрещает удаление (`ERROR_SHARING_VIOLATION`).
+fn is_being_removed(error: &io::Error) -> bool {
+    cfg!(windows) && error.raw_os_error() == Some(32)
+}
+
+/// Не пройдёт ли отказ сам. Имя файла, который убирают, Windows ещё мгновение помнит и отвечает «нет доступа», как и в папке без
+/// права на запись. Различит их только время.
+fn may_pass(why: &NoLock) -> bool {
+    let is_refused = match why {
+        NoLock::Unreadable => true,
+        NoLock::Unavailable(error) => error.kind() == ErrorKind::PermissionDenied,
+        NoLock::Taken => false,
+    };
+    cfg!(windows) && is_refused
 }
 
 #[cfg(unix)]
@@ -148,7 +198,7 @@ fn is_same_file(file: &File, path: &Path) -> bool {
     own.is_some() && own == place(fs::metadata(path))
 }
 
-/// Здесь открытый файл из-под имени не уводят.
+/// Здесь открытый файл из-под имени не уводят: см. [`kept_in_place`].
 #[cfg(not(unix))]
 fn is_same_file(_: &File, path: &Path) -> bool {
     path.exists()
@@ -191,6 +241,7 @@ mod tests {
     }
 
     /// Соседний файл убрали из-под хозяина, и его место занял другой. Прежний это видит, а чужого файла не убирает.
+    #[cfg(unix)]
     #[test]
     fn a_lock_without_its_file_is_not_a_lock() {
         let folder = TempDir::new("file-lock-lost");
@@ -202,6 +253,19 @@ mod tests {
         drop(first);
         assert!(second.is_held());
         assert!(is_taken(&film));
+    }
+
+    /// Из-под хозяина файл не убрать никому.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_lock_cannot_be_removed() {
+        let folder = TempDir::new("file-lock-kept");
+        let film = folder.file("film.fcreator");
+        let lock = FileLock::take(&film).unwrap();
+        assert!(fs::remove_file(beside(&film)).is_err());
+        assert!(lock.is_held() && is_taken(&film));
+        drop(lock);
+        assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     }
 
     /// Толпа берёт и отпускает один замок: двоих сразу у него не бывает.
@@ -227,7 +291,9 @@ mod tests {
                 });
             }
         });
-        assert!(folder.entries().is_empty());
+        // Уходящему на Windows мог помешать тот, кто как раз заглянул в файл: тогда пустой файл остаётся и никого не держит.
+        assert!(cfg!(windows) || folder.entries().is_empty());
+        assert!(FileLock::take(&film).is_ok());
     }
 
     #[cfg(unix)]

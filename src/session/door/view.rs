@@ -31,7 +31,7 @@ pub struct DoorQuestion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateView {
     Off,
-    /// Открыт по этому адресу: путь сокета или `ws://127.0.0.1:47810/`.
+    /// Открыт по этому адресу: путь файла, по которому находят локальный канал, или `ws://127.0.0.1:47810/`.
     Open(String),
     Failed(String),
 }

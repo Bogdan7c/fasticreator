@@ -130,7 +130,7 @@ pub(crate) fn hangup_of<S: Socket>(socket: &S) -> io::Result<Box<dyn Hangup>> {
 }
 
 /// Нужен одному локальному каналу, а он есть не на всякой системе.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn over_socket<S: Socket>(socket: S, stalled_after: Duration) -> io::Result<Pipe> {
     socket.set_writing_limit(Some(stalled_after))?;
     Ok(Pipe {

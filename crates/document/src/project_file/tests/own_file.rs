@@ -140,7 +140,15 @@ fn a_file_that_is_gone_is_written_again() {
     fs::remove_file(&path).unwrap();
     save(&file, &film(1)).unwrap();
     assert_eq!(markers_in(&path), 1);
-    // Исчезла вся папка: заводить её за человека не станут, и это уже беда с диском.
+}
+
+/// Исчезла вся папка: заводить её за человека не станут, и это уже беда с диском. Windows убрать папку с открытым проектом не даёт.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_gone_is_a_failure_to_write() {
+    let folder = TempDir::new("own-file-no-folder");
+    let path = written(&folder, &film(0));
+    let file = opened(&path);
     fs::remove_dir_all(folder.path()).unwrap();
     let lost = save(&file, &film(2)).unwrap_err();
     assert!(matches!(lost, NotStored::File(WriteError::Write { .. })));

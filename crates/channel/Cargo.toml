@@ -24,6 +24,10 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # Чей это процесс на том конце сокета, там ли он ещё и чья папка, в которой сокет лежит.
 rustix = { version = "1.1", default-features = false, features = ["std", "event", "net", "process"] }
 
+[target.'cfg(windows)'.dependencies]
+# Именованный канал вместо сокета Unix.
+pipes = { path = "../pipes" }
+
 [dev-dependencies]
 document = { path = "../document", features = ["test-support"] }
 

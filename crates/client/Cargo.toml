@@ -15,6 +15,10 @@ thiserror.workspace = true
 # WebSocket без TLS и без своего исполнителя.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
+[target.'cfg(windows)'.dependencies]
+# Именованный канал: локальный канал редактора в Windows.
+pipes = { path = "../pipes" }
+
 [dev-dependencies]
 # Настоящая дверь и настоящее ядро: проверки говорят с ними так же, как чужая программа. В саму библиотеку они не входят.
 channel = { path = "../channel" }

@@ -5,6 +5,8 @@
 // Каждая проверка собирается отдельно и берёт отсюда своё.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod caller;
+
 use channel::{
     Door, DoorLimits, LocalDoor, LocalPlace, Loopback, Origin, Pass, SecretPrint, WebDoor, WebPlace,
 };
@@ -189,7 +191,7 @@ impl Bench {
             session,
             window,
             passes: Vec::new(),
-            // Имя сокета Unix не длиннее сотни знаков, поэтому папка лежит неглубоко.
+            // Имя сокета Unix не длиннее сотни знаков, поэтому папка лежит неглубоко. В Windows временная папка внутри личной.
             folder: std::env::temp_dir().join(format!("fcd-{name}")),
             is_over,
             keeper: Some(keeper),
@@ -232,7 +234,7 @@ impl Bench {
     pub fn open_local(&self) -> LocalDoor {
         let place = LocalPlace {
             folder: self.folder.clone(),
-            name: "editor.sock".to_owned(),
+            name: format!("editor.{}", LocalPlace::EXTENSION),
         };
         self.door.open_local(&place).unwrap()
     }

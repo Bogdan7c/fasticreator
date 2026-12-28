@@ -1,0 +1,21 @@
+# Именованные каналы Windows: только для своего пользователя, со сроками и обрывом из другого потока. Нужны двери (`channel`) и
+# библиотеке чужих программ (`client`). На остальных системах крейт пуст: там локальный канал — сокет Unix.
+[package]
+name = "pipes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Канал со своими правами доступа без `unsafe` у нас. Почему она, а не сокеты Unix в Windows, — docs/core/contracts.md, «Локальный канал».
+interprocess = { version = "2.4", features = ["tokio"] }
+# Ждать чтения со сроком и обрывать его Windows умеет только через свой порт завершений; его ведёт эта библиотека.
+tokio = { version = "1.53", default-features = false, features = ["net", "rt"] }
+# Строка прав доступа, как её ждёт Windows. Обе библиотеки уже приходят вместе с другими.
+widestring = "1.2"
+getrandom = "0.4"
+thiserror.workspace = true
+
+[lints]
+workspace = true
