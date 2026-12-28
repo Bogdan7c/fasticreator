@@ -1,11 +1,13 @@
 use super::*;
 use crate::model::{
+    keyframe::StyleParameter,
     outside::OutsideValue,
     project::{ClipSpec, LinkPolicy, OutsideEdit, TrackKind},
     shape::{Shape, ShapeKind},
     text::TextEdit,
     time::TimeRange,
 };
+use property::KnobValue;
 
 /// Графика из звезды и титра правее неё: середина зависит от длины текста.
 struct Badge {
@@ -98,6 +100,63 @@ fn the_pivot_follows_the_middle_when_a_copy_gets_its_own_words() {
     });
     assert!(badge.middle().minus(before).length() > 50.0);
     assert!(badge.pivot().minus(badge.middle()).length() < 0.01);
+}
+
+/// Копия графики лежит в другой графике и к середине показа сжимается к своей точке вращения. Середина наружной зависит от этой
+/// точки, поэтому первой переезжает вложенная, и одной правки хватает обеим.
+#[test]
+fn a_pivot_moves_through_nested_graphics_at_once() {
+    let mut badge = Badge::new();
+    let (nothing, policy) = (Knowledge::default(), LinkPolicy::PreserveLinks);
+    for (at, scale) in [(0.0, 100.0), (2.0, 1.0)] {
+        let at = Time::try_from_secs_f64(at).unwrap();
+        let scale = KnobValue::Number(scale);
+        let parameter = StyleParameter::Scale.into();
+        let keyed = badge
+            .project
+            .set_clip_keyframe(badge.copy, parameter, at, scale);
+        keyed.unwrap();
+    }
+    let folded = badge
+        .project
+        .fold_into_compound(&[badge.copy], policy, &nothing);
+    badge.copy = folded.unwrap().clips[0];
+    badge.project.tie_together(&nothing);
+    badge.put_pivot(badge.middle());
+    let before = badge.pivot();
+    badge.change(|badge| badge.write_inside("Li"));
+    assert!(badge.pivot().minus(before).length() > 50.0);
+    assert!(badge.pivot().minus(badge.middle()).length() < 0.01);
+}
+
+/// У наружной копии свой текст, а открыта сейчас вложенная графика: её монтаж лежит не с остальными. Копия всё равно видит её
+/// содержимое, и мерить есть что.
+#[test]
+fn a_copy_with_its_own_words_sees_the_graphic_that_is_open() {
+    let mut badge = Badge::new();
+    let (nothing, policy) = (Knowledge::default(), LinkPolicy::PreserveLinks);
+    let folded = badge
+        .project
+        .fold_into_compound(&[badge.copy], policy, &nothing);
+    let folded = folded.unwrap();
+    badge.project.tie_together(&nothing);
+    let id = badge.project.face_of(folded.compound)[0].id;
+    let words = OutsideEdit::Put(vec![(id, OutsideValue::Words("Li".to_owned()))]);
+    badge.project.edit_outside(folded.clips[0], words).unwrap();
+    let copy = badge.project.clip(folded.clips[0]).unwrap();
+    let inside = SequenceId::Compound(badge.compound);
+    let opened = badge.project.opened_at(inside).unwrap();
+    let seen = [&badge.project, &opened].map(|project| {
+        let content = project.content_of(copy, Time::ZERO).unwrap();
+        let montage = content.montage(inside).expect("вложенная графика на месте");
+        let parts = montage.clips().count();
+        (
+            parts,
+            ruler::graphic_area(project, copy, Time::ZERO, &nothing),
+        )
+    });
+    assert_eq!(seen[0].0, 2);
+    assert_eq!(seen[0], seen[1]);
 }
 
 /// Правка внутри двигает точку, а картинка увеличенной копии остаётся на месте.

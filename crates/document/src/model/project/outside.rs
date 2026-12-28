@@ -278,7 +278,7 @@ impl Project {
     }
 
     /// Составные клипы в таком порядке, что вложенный идёт раньше того, в котором лежит.
-    fn innermost_first(&self) -> Vec<CompoundId> {
+    pub(super) fn innermost_first(&self) -> Vec<CompoundId> {
         fn visit(
             project: &Project,
             compound: CompoundId,

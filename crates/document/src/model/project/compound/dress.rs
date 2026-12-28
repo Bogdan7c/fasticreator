@@ -35,6 +35,12 @@ impl Project {
     pub fn stage_of(&self, compound: CompoundId) -> Option<Stage> {
         let sequence = SequenceId::Compound(compound);
         let montage = self.montage(sequence)?.to_shared();
+        let mut compounds = self.compounds.clone();
+        let open = self.open_sequence();
+        if open != sequence && open != SequenceId::Root {
+            // Открытый монтаж лежит не с остальными, а этой графике он может быть вложенным: без него в ней было бы пусто.
+            compounds.shelf.insert(open, self.montage.clone());
+        }
         Some(Stage {
             compound,
             content: Self {
@@ -42,7 +48,7 @@ impl Project {
                 media: self.media.clone(),
                 montage,
                 formats: Default::default(),
-                compounds: self.compounds.clone(),
+                compounds,
                 standing: Standing {
                     place: Place::of(sequence),
                     ..Standing::default()

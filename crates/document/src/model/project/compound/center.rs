@@ -23,7 +23,9 @@ impl Project {
     /// `before` — документ до правки. На экране при этом ничего не сдвигается.
     pub(crate) fn keep_centered(&mut self, before: &Self, knowledge: &Knowledge) -> EditOutcome {
         let mut outcome = EditOutcome::Unchanged;
-        let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
+        // От вложенных к наружным: повёрнутая или сжатая деталь стоит на своей точке, и от неё зависит середина того, что снаружи.
+        let inner = self.innermost_first().into_iter();
+        let sequences = inner.map(SequenceId::Compound).chain([SequenceId::Root]);
         for sequence in sequences {
             let moved = self.moved_centers(sequence, before, knowledge);
             if moved.is_empty() {
