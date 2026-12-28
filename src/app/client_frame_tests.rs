@@ -99,6 +99,7 @@ fn a_client_gets_the_very_frame_the_window_shows() {
         Default::default(),
         Arc::new(actions),
         &engine,
+        Default::default(),
     )
     .unwrap();
     let link = insider(&host);

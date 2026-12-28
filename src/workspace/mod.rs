@@ -377,6 +377,12 @@ impl Workspace {
         self.settings.variants = variants;
     }
 
+    /// Будто эти пределы чужих программ прочитаны из файла настроек: своих полей в окне у них нет.
+    #[cfg(test)]
+    pub(crate) fn pretend_clients(&mut self, clients: crate::session::ClientSettings) {
+        self.settings.clients = clients;
+    }
+
     /// Будто эти границы частот прочитаны из файла настроек: своего поля в окне у них нет.
     #[cfg(test)]
     pub(crate) fn pretend_pitch(&mut self, pitch: settings::PitchSettings) {

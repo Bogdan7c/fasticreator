@@ -28,7 +28,7 @@ pub fn wish(question: &Question) -> String {
         Right::EditOwnVariant | Right::EditDirectly | Right::Merge => "wants to change the project",
         Right::SaveProject => "wants to save the project",
         Right::Export => "wants to export a video",
-        Right::ControlPlayback => "wants to control playback",
+        Right::ControlPlayback => "wants to control the window and playback",
         Right::ChangeSettings => "wants to change the editor settings",
         Right::Engineering => "wants to test and measure the editor",
         Right::CompileShaders => "wants to add its own effect",
@@ -121,15 +121,36 @@ pub fn deed(deed: &Deed, now: SystemTime) -> String {
             _ => format!("{} · {objects} objects", edit(label)),
         },
         What::SteppedBack { .. } => "Took back its own change".to_owned(),
-        What::Acted(action) => match action.as_str() {
-            "project.save" | "project.save_as" => "Saved the project".to_owned(),
-            "project.open" => "Opened a project".to_owned(),
-            "project.new" => "Started a new project".to_owned(),
-            other => other.to_owned(),
-        },
+        What::Acted(action) => acted(action).unwrap_or("Used the editor").to_owned(),
     };
     let past = now.duration_since(deed.at).unwrap_or_default();
     format!("Last: {what} · {}", ago(past))
+}
+
+/// Действие словами. `None` — их ещё не придумали: имени из языка сообщений человеку не показывают, и о таком действии напоминает
+/// проверка `every_action_has_words_for_the_person`.
+pub fn acted(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "project.save" | "project.save_as" => "Saved the project",
+        "project.open" => "Opened a project",
+        "project.new" => "Started a new project",
+        "export.video" => "Started a video export",
+        "job.cancel" => "Stopped its own work",
+        "variant.make" => "Made a variant",
+        "variant.rename" => "Renamed a variant",
+        "variant.remove" => "Removed a variant",
+        "variant.choose" => "Looked at a variant",
+        "variant.accept" => "Took work from a variant",
+        "history.revert" => "Took back its own change",
+        "window.show" => "Showed you something in the editor",
+        "window.select" => "Selected something",
+        "window.range" => "Marked a stretch of time",
+        "player.play" => "Started playback",
+        "player.pause" => "Stopped playback",
+        "player.seek" => "Moved the playhead",
+        "player.listen_without_gaps" => "Played the video without its pauses",
+        _ => return None,
+    })
 }
 
 pub fn ago(past: Duration) -> String {

@@ -9,7 +9,9 @@ use crate::{
         sound_care::SoundRole,
     },
     state::{
-        EditorInputZone, player::TransportAction, speech_selection::SelectedWords,
+        EditorInputZone,
+        player::TransportAction,
+        speech_selection::{SelectedWords, WordSpan},
         transcript::MusicOnMontage,
     },
     ui::{left_library::SpeechCorrection, notices},
@@ -52,8 +54,19 @@ impl EditorApp {
         }
     }
 
+    /// Слова от одного до другого в нынешнем тексте. `None` — их там больше нет.
+    pub(super) fn words_of(&self, span: WordSpan) -> Option<SelectedWords<'_>> {
+        SelectedWords::find(&self.state.transcript.lines, span)
+    }
+
     pub(super) fn cut_speech(&mut self) {
-        let Some(words) = self.speech_words() else {
+        if let Some(span) = self.state.speech_selection.span() {
+            self.cut_words(span);
+        }
+    }
+
+    pub(super) fn cut_words(&mut self, span: WordSpan) {
+        let Some(words) = self.words_of(span) else {
             return;
         };
         let document = self.controller.document();

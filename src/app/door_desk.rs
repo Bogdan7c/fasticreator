@@ -2,14 +2,15 @@
 //!
 //! Странице настроек достаётся готовое: снимок [`EditorApp::door_view`] и просьбы [`EditorApp::apply_connections`].
 use super::{
-    EditorApp, close::CloseState, file_dialogs::FilePurpose, variant_reading::names_of,
+    EditorApp, file_dialogs::FilePurpose, variant_reading::names_of,
     window_controller::ShownVersion,
 };
 use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, Unsaved},
+        project::{Errand, Next, Unsaved, Wish},
+        window::busy_with,
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
     ui::{
@@ -18,10 +19,10 @@ use crate::{
         variants::{MAIN, changes, name_of},
     },
 };
-use kernel::reasons;
+use egui::Context;
 use protocol::{
     ClientId, ConnectorId, EditMode, NamedObject, ObjectId, PastEdit, Place, Reach, Refusal,
-    RefusalCode, RevertWork, Revision, Unit, VariantId,
+    RevertWork, Revision, Unit, VariantId,
 };
 use std::{
     path::Path,
@@ -54,17 +55,32 @@ fn name_of_touched(touched: &NamedObject, document: &Project) -> String {
 
 impl EditorApp {
     /// Раз в кадр: дверь следует за настройками, а просьбы снаружи — за человеком.
-    pub(super) fn follow_door(&mut self) {
+    pub(super) fn follow_door(&mut self, context: &Context) {
+        // Человек щёлкнул: дальше Delete относится к тому, что он видит, кто бы это ни выбрал.
+        if self.state.delete_hold().is_some() && context.input(|input| input.pointer.any_pressed())
+        {
+            self.state.release_delete();
+        }
+        // Снимок лежит на столе раньше, чем дверь впустит первого.
+        self.tell_window(context);
         let settings = self.workspace.settings();
         self.door.follow(&settings.door, &settings.clients);
         self.lend_card();
-        while let Some(errand) = self.errands.take() {
-            let Errand {
-                next,
-                unsaved,
-                answer,
-            } = errand;
-            answer.give(self.change_project(next, unsaved));
+        while let Some(Errand { wish, answer }) = self.errands.take() {
+            let done = match wish {
+                Wish::Project { next, unsaved } => {
+                    let done = self.change_project(next, unsaved, context);
+                    self.tell_window(context);
+                    done
+                }
+                Wish::Window { wish, by } => {
+                    let done = self.fulfil(wish, &by, context);
+                    self.tell_window_after(context, &by);
+                    done
+                }
+            };
+            // Получив ответ, программа сразу прочитает снимок: сделанное обязано в нём уже быть.
+            answer.give(done);
         }
     }
 
@@ -285,24 +301,16 @@ impl EditorApp {
     }
 
     /// Открывает другой проект по просьбе чужой программы, тем же путём, что и по просьбе человека.
-    fn change_project(&mut self, next: Next, unsaved: Unsaved) -> Result<(), Refusal> {
-        if self.is_person_busy() {
-            return Err(Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY));
+    fn change_project(
+        &mut self,
+        next: Next,
+        unsaved: Unsaved,
+        context: &Context,
+    ) -> Result<(), Refusal> {
+        if let Some(busy) = self.busy_with(context) {
+            return Err(busy_with(busy));
         }
         let coming = self.save.coming(next, unsaved.may_lose());
         self.apply_save_event(coming)
-    }
-
-    /// Человек посреди дела, которое чужая просьба оборвала бы. Открытые настройки не в счёт: в них смотрят, что программа
-    /// делает.
-    fn is_person_busy(&self) -> bool {
-        self.save.question().is_some()
-            || self.save.asks_now()
-            || self.save.dialog_open()
-            || self.close != CloseState::Open
-            || self.export_ui.is_open()
-            || self.project_settings.is_open()
-            || self.controller.gesture_active()
-            || self.voice.is_some()
     }
 }

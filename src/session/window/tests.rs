@@ -1,0 +1,207 @@
+//! Порт окна без самого окна: снимок, место показа между кадрами, пределы человека и служба, у которой окна нет.
+use super::{
+    super::{ClientSettings, project::Asker},
+    described, *,
+};
+use crate::model::time::Time;
+use operations::Content;
+use protocol::{
+    ObjectId, Place, VariantId,
+    window::{
+        ChosenObjects, ChosenWords, ClipTool, OpenObjects, PlayerSound, PlayerState, WindowState,
+        WindowTools,
+    },
+};
+use serde_json::json;
+use std::collections::BTreeSet;
+
+fn state(busy: Option<WindowBusy>) -> WindowState {
+    WindowState {
+        version: 1,
+        place: Place::root(VariantId::MAIN),
+        player: PlayerState {
+            at: "1s".to_owned(),
+            is_playing: true,
+            rate: 1.0,
+            until: None,
+            sound: PlayerSound::Heard,
+            is_without_gaps: false,
+        },
+        range: None,
+        chosen: ChosenObjects {
+            clips: vec![ObjectId::Clip(3)],
+            words: Some(ChosenWords {
+                from: "1s".to_owned(),
+                to: "2s".to_owned(),
+                text: Some("секрет".to_owned()),
+            }),
+            ..ChosenObjects::default()
+        },
+        open: OpenObjects::default(),
+        tools: WindowTools {
+            on_clips: ClipTool::Select,
+            on_frame: None,
+            links_clips: true,
+            closes_gaps: true,
+            records_motion_of: None,
+        },
+        export: None,
+        busy,
+    }
+}
+
+fn seconds(value: f64) -> Time {
+    Time::try_from_secs_f64(value).unwrap()
+}
+
+fn walking(rate: f64, end: f64, since: Instant) -> WindowTold {
+    WindowTold {
+        state: state(None),
+        walk: Some(Walk {
+            from: seconds(3.0),
+            since,
+            rate,
+            end: seconds(end),
+        }),
+    }
+}
+
+/// Место считают заново для каждого чтения, вперёд и назад, и за конец оно не уходит: там показ уже стоит.
+#[test]
+fn the_playhead_goes_on_between_frames() {
+    let since = Instant::now();
+    let after = |told: &WindowTold, passed: f64| {
+        let now = since + Duration::from_secs_f64(passed);
+        let player = told.seen_by(Content::Shown, now).player;
+        (player.at, player.is_playing)
+    };
+    let forward = walking(2.0, 8.0, since);
+    assert_eq!(after(&forward, 0.0), ("3s".to_owned(), true));
+    assert_eq!(after(&forward, 1.25), ("5.5s".to_owned(), true));
+    assert_eq!(after(&forward, 1.000_3), ("5s".to_owned(), true));
+    assert_eq!(after(&forward, 60.0), ("8s".to_owned(), false));
+    let backward = walking(-1.0, 1.0, since);
+    assert_eq!(after(&backward, 1.5), ("1.5s".to_owned(), true));
+    assert_eq!(after(&backward, 60.0), ("1s".to_owned(), false));
+    // Измерили чуть позже, чем спросили: назад во времени плейхед не прыгает.
+    let ahead = walking(1.0, 8.0, since + Duration::from_secs(1));
+    assert_eq!(after(&ahead, 0.0), ("3s".to_owned(), true));
+}
+
+#[test]
+fn texts_and_names_are_hidden_without_the_right() {
+    let told = walking(1.0, 8.0, Instant::now());
+    let words = |content| {
+        let state = told.seen_by(content, Instant::now());
+        state.chosen.words.unwrap().text
+    };
+    assert_eq!(words(Content::Shown).as_deref(), Some("секрет"));
+    assert_eq!(words(Content::Hidden), None);
+}
+
+/// До первого снимка окно не готово. Занятому отказывают сразу, а пустить и остановить мешают только вопрос и запись голоса.
+#[test]
+fn readiness_is_judged_by_the_last_picture() {
+    let desk = Arc::<WindowDesk>::default();
+    let port = WindowPort::new(desk.clone(), Arc::default());
+    let reason = |action| {
+        Actions::ready(&port, action)
+            .err()?
+            .reason
+            .map(String::from)
+    };
+    let not_ready = Some(reasons::WINDOW_NOT_READY.to_owned());
+    assert_eq!(reason(PLAY), not_ready);
+    let busy = Some(reasons::WINDOW_BUSY.to_owned());
+    for (doing, stops_play) in [
+        (WindowBusy::Gesture, false),
+        (WindowBusy::Crop, false),
+        (WindowBusy::Typing, false),
+        (WindowBusy::MotionRecording, false),
+        (WindowBusy::Question, true),
+        (WindowBusy::VoiceRecording, true),
+    ] {
+        desk.tell(WindowTold {
+            state: state(Some(doing)),
+            walk: None,
+        });
+        assert_eq!(reason(SELECT), busy, "{doing:?}");
+        assert_eq!(reason(SEEK), busy, "{doing:?}");
+        assert_eq!(reason(PLAY).is_some(), stops_play, "{doing:?}");
+        assert_eq!(reason(PAUSE).is_some(), stops_play, "{doing:?}");
+    }
+    desk.tell(WindowTold {
+        state: state(None),
+        walk: None,
+    });
+    assert_eq!(reason(SELECT), None);
+}
+
+/// Что описано, то и разбирают: у каждого действия есть вход, и лишнего поля он не проглотит.
+#[test]
+fn every_described_action_is_read() {
+    let described = described::actions();
+    let ids: BTreeSet<&str> = described.iter().map(|own| own.id.as_str()).collect();
+    assert_eq!(ids.len(), described.len());
+    for action in &described {
+        assert!(described::is_action(&action.id), "{}", action.id);
+        let broken = WindowWish::read(&action.id, &json!({ "nonsense": 1 })).unwrap_err();
+        let reason = broken.reason.as_deref();
+        assert_eq!(reason, Some(reasons::MESSAGE_MALFORMED), "{}", action.id);
+        assert!(action.refusals.contains(&reasons::WINDOW_BUSY.to_owned()));
+    }
+    let unknown = WindowWish::read("window.dance", &json!({})).unwrap_err();
+    assert_eq!(unknown.reason.as_deref(), Some(reasons::ACTION_UNKNOWN));
+    assert_eq!(WindowWish::read(PAUSE, &Value::Null), Ok(WindowWish::Pause));
+}
+
+/// У службы окна нет: в списке этих имён нет, а на прямой вопрос отвечают причиной. Незнакомое имя так и остаётся незнакомым.
+#[test]
+fn a_service_has_no_window() {
+    assert!(Actions::list(&NoWindow).is_empty() && Readings::list(&NoWindow).is_empty());
+    let reason = |refusal: Option<Refusal>| refusal?.reason.map(String::from);
+    let absent = Some(reasons::WINDOW_ABSENT.to_owned());
+    for action in described::actions() {
+        assert_eq!(reason(Actions::why_absent(&NoWindow, &action.id)), absent);
+    }
+    assert_eq!(reason(Readings::why_absent(&NoWindow, STATE)), absent);
+    assert!(Actions::why_absent(&NoWindow, "window.dance").is_none());
+    assert!(Readings::why_absent(&NoWindow, "window.dance").is_none());
+}
+
+/// Как часто рассказывать, решает человек. Нелепое число из файла встаёт на край.
+#[test]
+fn the_pace_comes_from_the_settings() {
+    let usual = ClientSettings::default().of_window();
+    assert_eq!(usual.changes, Duration::from_millis(100));
+    assert_eq!(usual.playhead, Duration::from_millis(250));
+    let set = ClientSettings {
+        window_milliseconds: 0,
+        playhead_milliseconds: 0,
+        ..ClientSettings::default()
+    };
+    let set = set.of_window();
+    assert_eq!(set.changes, Duration::ZERO, "без предела");
+    assert_eq!(set.playhead, Duration::from_millis(16));
+}
+
+/// Окно спит: просьбу забирают назад, и потом она не исполнится неожиданно.
+#[test]
+fn a_wish_nobody_took_is_taken_back() {
+    let errands = Errands::for_tests(Duration::from_millis(1));
+    let host = crate::session::open(
+        crate::model::project::Project::new(Default::default()),
+        &ClientSettings::default(),
+        Default::default(),
+    );
+    let session = host.unwrap().session();
+    let owner = crate::session::connect_window(&session).unwrap().link;
+    let by = Asker {
+        client: owner.client(),
+        operation: protocol::OperationId::new("one").unwrap(),
+        project: session.view(owner).unwrap().project,
+    };
+    let refusal = errands.ask_window(WindowWish::Pause, by).unwrap_err();
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
+    assert!(errands.take().is_none());
+}

@@ -85,6 +85,8 @@ use library_media::LibraryMediaPresentation;
 mod balance_actions;
 mod black_box_desk;
 mod copy_desk;
+/// Куда целит Delete человека.
+mod delete_aim;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
@@ -183,6 +185,8 @@ mod filmstrip;
 mod history_steps;
 /// Окно как клиент документа: своё место и готовое чтение.
 mod window_controller;
+/// Окно для чужих программ.
+mod window_desk;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use file_dialogs::FilePurpose;
@@ -213,9 +217,10 @@ use window_controller::WindowController;
 
 use crate::engine::ports::{LentCard, exports::Finished};
 use crate::session::{
-    EnginePorts, Keeper,
+    EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    window::WindowPort,
 };
 use kernel::{MayLose, Opened, Refused, reasons};
 use media_engine::export::IfTaken;
@@ -312,6 +317,8 @@ pub struct EditorApp {
     /// Дверь для чужих программ и их просьбы, которые может исполнить только окно.
     door: DoorDesk,
     errands: Arc<Errands>,
+    /// Что окно рассказывает о себе чужим программам.
+    window_teller: window_desk::WindowTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -545,7 +552,11 @@ impl EditorApp {
         let lent_card = Arc::<LentCard>::default();
         let engine_ports = EnginePorts::new(lent_card.clone(), exports.clone(), &clients);
         let opened = Opened::new(document);
-        let host = crate::session::start(opened, &clients, history, actions, &engine_ports)?;
+        let window_teller = window_desk::WindowTeller::default();
+        let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
+        let program = ProgramPorts::of(Arc::new(window_port));
+        let host =
+            crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
@@ -562,6 +573,7 @@ impl EditorApp {
         Ok(Self {
             door,
             errands,
+            window_teller,
             keeper: None,
             close: close::CloseState::Open,
             last_work: ending::LastWork::of(
@@ -910,7 +922,7 @@ impl EditorApp {
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
-        self.follow_door();
+        self.follow_door(ui.ctx());
         self.follow_variants(ui.ctx());
         self.pump_media(ui);
         // Файлы, брошенные в окно снаружи, попадают в очередь импорта до отрисовки библиотеки.
@@ -1044,6 +1056,8 @@ impl EditorApp {
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
         }
+        // Панели этого кадра уже сделали всё, о чём их просили: чужим программам рассказывают о том, что вышло.
+        self.tell_window(ui.ctx());
         // Только approval начинает teardown; Cancel и failed save сюда не попадают.
         self.follow_close_approval(ui.ctx());
     }
@@ -2331,7 +2345,10 @@ impl EditorApp {
                 self.state.retain_selection(|clip| !clips.contains(&clip));
             }
             // Новый маркер сразу выбирается: кнопки удаления и переименования готовы к работе.
-            DocumentChange::MarkerAdded { marker } => self.state.marker.select(*marker),
+            DocumentChange::MarkerAdded { marker } => {
+                self.state.release_delete();
+                self.state.marker.select(*marker);
+            }
             // Удалённый маркер не должен остаться выбранным: поле имени тоже закрывается.
             DocumentChange::MarkerDeleted { marker } if self.state.marker.is_selected(*marker) => {
                 self.state.marker.retain(|_| false);

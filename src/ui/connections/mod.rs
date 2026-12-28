@@ -1,7 +1,7 @@
 //! Чужие программы: страница «Connections» в настройках и плашка с их просьбой поверх редактора.
 mod question;
 mod undoing;
-mod words;
+pub(crate) mod words;
 
 pub use question::show as show_question;
 pub use words::{edit as edit_words, touched as touched_words};

@@ -262,8 +262,7 @@ fn drag_range(
         && let Some(origin) = origin
     {
         // Delete после этого относится к отрезку, а не к выбранным раньше клипу или маркеру.
-        state.clear_selection();
-        state.marker.clear();
+        state.focus_range();
         state.timeline.range.begin_drag(frame_edge(origin));
     }
     if !state.timeline.range.is_dragging() {
@@ -343,9 +342,7 @@ fn handle_markers(
         && let (Some(marker), Some(pointer_time)) = (grabbed, press_time)
     {
         // Маркер под курсором становится выбранным: с ним работают кнопки.
-        state.marker.select(marker.id());
-        // Delete относится к тому, что выбрано последним.
-        state.clear_selection();
+        state.select_marker(marker.id());
         // Жест помнит стартовые значения: время маркера и место нажатия.
         state
             .marker
@@ -403,8 +400,7 @@ fn handle_markers(
         match hovered {
             // Маркер под курсором становится выбранным.
             Some(marker) => {
-                state.marker.select(marker.id());
-                state.clear_selection();
+                state.select_marker(marker.id());
             }
             // Клик по пустому месту линейки снимает выбор маркера.
             None => state.marker.clear(),

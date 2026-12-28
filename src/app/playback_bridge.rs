@@ -9,6 +9,7 @@ use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
     shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
 };
+use crate::session::window::Walk;
 use crate::ui::inspector::LivePreview;
 use crate::workspace::SmoothSettings;
 use crate::{
@@ -51,6 +52,7 @@ use crate::{
     ui::notices,
 };
 use effect_catalog::Effect;
+use kernel::reasons;
 use media_engine::{
     cleaning::CleaningProgress,
     denoise::{CleanShelf, NoiseLook},
@@ -66,6 +68,7 @@ use media_engine::{
     steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress},
     veils::VeilProgress,
 };
+use protocol::{Refusal, RefusalCode};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
 use trace::{FrameTrace, PlanTrace, RevisionId};
 
@@ -1000,9 +1003,29 @@ impl PlaybackBridge {
         }
     }
 
-    /// Есть ли чем играть и что.
-    pub(super) fn is_ready(&self) -> bool {
-        self.device.is_some() && self.loaded.is_some()
+    /// Как считать место показа между кадрами. `None` — плейхед стоит или ждёт кадра, либо идёт проба: место документа в ней
+    /// прыгает через вырезанное.
+    pub(super) fn walk(&self) -> Option<Walk> {
+        if self.phase != PlaybackPhase::Playing || self.trial.is_some() {
+            return None;
+        }
+        let montage_end = if self.rate < 0.0 {
+            Time::ZERO
+        } else {
+            self.loaded.as_ref()?.plan.duration()
+        };
+        Some(Walk {
+            from: to_project_time(self.position),
+            since: self.measured_at?,
+            rate: self.rate,
+            end: self.stops_at().unwrap_or(montage_end),
+        })
+    }
+
+    /// Звук вывести некуда: показ идёт молча. Вернётся карта — вернётся и звук.
+    pub(super) fn has_no_sound_device(&self) -> bool {
+        let mut reported = self.reported.iter();
+        reported.any(|error| matches!(error, EngineError::AudioDevice(_)))
     }
 
     /// Где показ сам остановится раньше конца монтажа.
@@ -1133,6 +1156,21 @@ impl EditorApp {
             eprintln!("Playback: {error}");
             self.state.notify(notices::engine_error_text(&error));
         }
+    }
+
+    /// Смотрит, что с показом сейчас: доиграть он мог и без единого кадра окна. Отказ говорит, почему играть нечем.
+    pub(super) fn look_at_player(&mut self) -> Result<(), Refusal> {
+        self.sync_playback_plan();
+        self.playback.observe(&mut self.state.player);
+        if self.playback.device.is_none() {
+            let refusal = Refusal::new(RefusalCode::Unavailable);
+            return Err(refusal.because(reasons::PLAYER_NO_DEVICE));
+        }
+        if self.playback.loaded.is_none() {
+            let refusal = Refusal::new(RefusalCode::NotReady);
+            return Err(refusal.because(reasons::PLAYER_NOT_LOADED));
+        }
+        Ok(())
     }
 
     pub(super) fn route_playback_transport(&mut self, action: TransportAction) {

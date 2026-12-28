@@ -81,6 +81,10 @@ impl KeyDesk {
         self.is_open = !self.is_open;
     }
 
+    pub const fn open(&mut self) {
+        self.is_open = true;
+    }
+
     pub const fn is_open(&self) -> bool {
         self.is_open
     }

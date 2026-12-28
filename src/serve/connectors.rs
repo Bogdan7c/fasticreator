@@ -8,7 +8,7 @@ use super::{
 use crate::{
     model::{project::Project, settings::ProjectSettings},
     session::{
-        ClientSettings, EnginePorts,
+        ClientSettings, EnginePorts, ProgramPorts,
         door::{ConnectorView, DoorAction, DoorAnswer, DoorDesk, Level, OwnerIs, Profile},
         project::{Errands, ProjectActions, ProjectHome},
     },
@@ -160,6 +160,7 @@ impl Desk {
             Default::default(),
             Arc::new(actions),
             &EnginePorts::absent(),
+            ProgramPorts::default(),
         )?;
         let desk = DoorDesk::closed(&host, folder.as_deref(), OwnerIs::Away);
         if let Some(problem) = desk.view().problem {

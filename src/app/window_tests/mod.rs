@@ -1,0 +1,132 @@
+//! Чужая программа и живое окно: видит, что в нём открыто, выбрано и играет, и просит показать, выбрать, пустить. Всё идёт
+//! настоящей дорогой: отдельное подключение по локальному каналу, порт окна, кадр окна, та же функция, что у руки человека.
+//!
+//! | Модуль | О чём проверки |
+//! | --- | --- |
+//! | `choosing` | Выбор, Delete человека и отказы о чужих и пропавших объектах |
+//! | `showing` | Место и предметы в нём |
+//! | `playing` | Показ: пустить, остановить, встать на время, проба без пауз |
+//! | `hand` | Рука важнее: жест, обрезка, набор, вопрос, запись голоса |
+//! | `news` | Чтение без кадров, новости и их предел |
+mod choosing;
+mod hand;
+mod news;
+mod playing;
+mod showing;
+
+use super::super::{
+    EditorApp,
+    door_tests::Bench,
+    editing_tests::{Window, seconds},
+};
+use crate::{
+    editor::{EditorAction, EditorCommand},
+    model::{ids::ClipId, project::TrackKind},
+};
+use client::{Client, Error};
+use protocol::{
+    Decision, Grant, ObjectId, Right, Scope,
+    window::{WindowChoice, WindowState},
+};
+use serde_json::{Value, json};
+
+/// Окно с дверью и программа, которой можно править и управлять показом.
+struct Desk {
+    bench: Bench,
+    client: Client,
+}
+
+impl Desk {
+    /// Видео со звуком, разрезанное на 4-й секунде: два клипа картинки и два звука. Ничего не выбрано, плейхед в начале.
+    fn new() -> Self {
+        let mut window = Window::new();
+        window.seek(4.0);
+        window.press(egui::Modifiers::CTRL, egui::Key::B);
+        window.app().state.select_nothing();
+        window.seek(0.0);
+        Self::around(window)
+    }
+
+    fn around(window: Window) -> Self {
+        let mut bench = Bench::around(window);
+        let client = bench.helper();
+        Self { bench, client }
+    }
+
+    fn app(&mut self) -> &mut EditorApp {
+        self.bench.window.app()
+    }
+
+    fn window(&mut self) -> &mut Window {
+        &mut self.bench.window
+    }
+
+    fn run(&mut self, command: EditorCommand) {
+        let app = self.app();
+        app.apply_actions(vec![EditorAction::Command(command)]);
+        self.window().settle();
+    }
+
+    fn act(&mut self, action: &str, input: Value) -> Result<Value, Error> {
+        self.bench.act(&self.client, action, input)
+    }
+
+    /// Просьба, которую обязаны исполнить.
+    fn done(&mut self, action: &str, input: Value) {
+        let done = self.act(action, input.clone());
+        assert_eq!(done.unwrap(), Value::Null, "{action} {input}");
+    }
+
+    /// Имя причины отказа.
+    fn refused(&mut self, action: &str, input: Value) -> String {
+        let refusal = self.refusal(action, input);
+        refusal.reason.map(String::from).unwrap_or_default()
+    }
+
+    fn refusal(&mut self, action: &str, input: Value) -> protocol::Refusal {
+        let error = self.act(action, input.clone()).unwrap_err();
+        let refusal = error.refusal().cloned();
+        refusal.unwrap_or_else(|| panic!("{action} {input}: {error}"))
+    }
+
+    /// Снимок глазами программы. Окно при этом не рисует: чтение его не ждёт.
+    fn state(&self) -> WindowState {
+        self.client.window().unwrap()
+    }
+
+    fn select(&mut self, choose: WindowChoice) {
+        self.done("window.select", json!({ "choose": choose }));
+    }
+
+    fn video(&mut self, index: usize) -> ClipId {
+        self.window().video(index)
+    }
+
+    fn count(&self, kind: TrackKind) -> usize {
+        self.bench.window.clips(kind).len()
+    }
+
+    fn notice(&mut self) -> String {
+        self.app().state.last_notice.clone().unwrap_or_default()
+    }
+}
+
+fn clip(id: ClipId) -> ObjectId {
+    ObjectId::Clip(id.value())
+}
+
+fn grant(right: Right) -> Grant {
+    Grant {
+        right,
+        decision: Decision::Allow,
+        scope: Scope::default(),
+    }
+}
+
+/// Снимок без счётчика: им рука и просьба различаться вправе.
+fn uncounted(state: WindowState) -> WindowState {
+    WindowState {
+        version: 0,
+        ..state
+    }
+}

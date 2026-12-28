@@ -12,12 +12,13 @@ use crate::{
     refusal_words::{load_error_text, not_kept_text, write_error_text},
     saving::Autosaving,
     session::{
-        ClientSettings, EnginePorts, Keeper,
+        ClientSettings, EnginePorts, Keeper, ProgramPorts,
         door::{DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
+        window::NoWindow,
     },
     terminal::say,
     workspace::WorkspaceSettings,
@@ -97,7 +98,15 @@ impl Service {
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let mut engine = EnginePorts::new(Arc::new(own_card(settings)), desk, &settings.clients);
-        let host = crate::session::start(opened, &settings.clients, history, actions, &engine)?;
+        let program = ProgramPorts::of(Arc::new(NoWindow));
+        let host = crate::session::start(
+            opened,
+            &settings.clients,
+            history,
+            actions,
+            &engine,
+            program,
+        )?;
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
         home.tell_trouble(&host);

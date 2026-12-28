@@ -223,6 +223,12 @@ impl EditorApp {
         self.tables.wants_panel = true;
     }
 
+    /// На место таблицы возвращается монтаж, и клавиши снова его.
+    pub(super) fn close_table(&mut self) {
+        self.state.tables.close();
+        self.state.activate_input_zone(EditorInputZone::Timeline);
+    }
+
     /// Файл изменился: меняются все таблицы, которые за ним идут.
     fn update_tables(&mut self, path: &Path, sheet: &Sheet, oddities: &[Oddity]) {
         let tables = self.controller.document().tables().iter();
@@ -296,10 +302,7 @@ impl EditorApp {
                 TableAction::Undo => self.apply_actions(vec![EditorAction::Undo]),
                 TableAction::Redo => self.apply_actions(vec![EditorAction::Redo]),
                 TableAction::ChooseFile => self.ask_for_file(FilePurpose::RelinkTable(table)),
-                TableAction::Close => {
-                    self.state.tables.close();
-                    self.state.activate_input_zone(EditorInputZone::Timeline);
-                }
+                TableAction::Close => self.close_table(),
             }
         }
     }

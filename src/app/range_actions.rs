@@ -26,14 +26,17 @@ impl EditorApp {
         match edit {
             RangeEdit::SetStart => {
                 self.state.timeline.range.set_start(playhead);
-                self.focus_range();
+                self.state.focus_range();
             }
             RangeEdit::SetEnd => {
                 self.state.timeline.range.set_end(playhead);
-                self.focus_range();
+                self.state.focus_range();
             }
             RangeEdit::AroundClip => self.range_around_clip(),
-            RangeEdit::Clear => self.state.timeline.range.clear(),
+            RangeEdit::Clear => {
+                self.state.release_delete();
+                self.state.timeline.range.clear();
+            }
             RangeEdit::Render => self.render_range(),
             RangeEdit::GoToStart | RangeEdit::GoToEnd | RangeEdit::Play => {
                 let Some(range) = self.selected_range() else {
@@ -79,17 +82,10 @@ impl EditorApp {
             });
         match covered {
             Some(range) => {
-                self.state.timeline.range.set(range);
-                self.focus_range();
+                self.state.select_range(range);
             }
             None => self.state.notify(NO_CLIP_FOR_RANGE),
         }
-    }
-
-    /// Delete относится к тому, что выделено последним: клипы и маркер уступают отрезку.
-    fn focus_range(&mut self) {
-        self.state.clear_selection();
-        self.state.marker.clear();
     }
 
     /// Вырезает отрезок со всех дорожек, кроме `spared`. Отвечает, получилось ли.

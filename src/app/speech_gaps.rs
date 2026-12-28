@@ -88,19 +88,8 @@ impl EditorApp {
         if !self.gaps.is_open {
             return;
         }
-        let transcript = &self.state.transcript;
         let rules = self.workspace.settings().gaps.rules();
-        // Правка на миг возвращает текст к чтению с диска; пробный монтаж текста не меняет.
-        if transcript.stage == TranscriptStage::Done {
-            self.gaps.search(Searched {
-                lines: transcript.lines.clone(),
-                seams: self.transcript.seams().clone(),
-                rules,
-                rate: self.controller.document().settings().frame_rate(),
-            });
-        } else {
-            self.gaps.find_nothing();
-        }
+        self.look_for_gaps(rules);
         if self.playback.trial().is_some() {
             if is_watched {
                 self.retry_shortened();
@@ -115,6 +104,33 @@ impl EditorApp {
             skipped: self.gaps.skipped.clone(),
             is_on_trial: self.playback.trial().is_some(),
         });
+    }
+
+    /// Правка на миг возвращает текст к чтению с диска; пробный монтаж текста не меняет.
+    fn look_for_gaps(&mut self, rules: GapRules) {
+        let transcript = &self.state.transcript;
+        if transcript.stage == TranscriptStage::Done {
+            self.gaps.search(Searched {
+                lines: transcript.lines.clone(),
+                seams: self.transcript.seams().clone(),
+                rules,
+                rate: self.controller.document().settings().frame_rate(),
+            });
+        } else {
+            self.gaps.find_nothing();
+        }
+    }
+
+    /// Есть ли в расслышанной речи паузы и запинки, которые человек не отказался убирать.
+    pub(super) fn finds_gaps(&mut self) -> bool {
+        self.look_for_gaps(self.workspace.settings().gaps.rules());
+        !self.gaps.cuts().is_empty()
+    }
+
+    /// Пускает пробу так же, как кнопка человека: список найденного открыт, и остановить её можно там же.
+    pub(super) fn listen_without_gaps(&mut self) {
+        self.gaps.is_open = true;
+        self.try_shortened();
     }
 
     pub(super) fn apply_gaps_action(&mut self, action: GapsAction) {

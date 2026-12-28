@@ -6,6 +6,7 @@
 //! | `keeper` | Потоки, которые ждут новостей и сроков вместо окна |
 //! | `engine_ports` | Движок для клиентов: кадры, звук, экспорт и диагностика |
 //! | [`project`] | Файл проекта для чужих программ: сохранить, открыть, начать новый |
+//! | [`window`] | Окно для чужих программ: что в нём выбрано и играет, и просьбы к нему |
 //! | [`door`] | Дверь: каналы, коннекторы, их права и секреты |
 //!
 //! Документом владеет сессия. Окно — такой же её клиент, как и любой другой: [`crate::app`] держит связь владельца.
@@ -18,6 +19,7 @@ mod reach_tests;
 mod settings;
 #[cfg(test)]
 mod tests;
+pub mod window;
 
 pub use engine_ports::EnginePorts;
 pub use keeper::Keeper;
@@ -26,10 +28,10 @@ pub use settings::ClientSettings;
 #[cfg(test)]
 use crate::model::project::Project;
 use crate::{editor::HistoryLimits, identity::SystemIdentities, model::identity::IdentitySource};
-use engine_ports::AllActions;
+use engine_ports::{AllActions, AllReadings};
 use kernel::{
-    Actions, Arrival, DiskFiles, Host, Joined, Opened, Ports, Session, Settings, Standing,
-    SystemClock,
+    Actions, Arrival, DiskFiles, Host, Joined, Opened, Ports, Readings, Session, Settings,
+    Standing, SystemClock,
 };
 use project::ProjectActions;
 #[cfg(test)]
@@ -56,16 +58,35 @@ pub fn open(
         history,
         Arc::new(actions),
         &engine,
+        ProgramPorts::default(),
     )
 }
 
-/// Заводит сессию. `actions` — что программа умеет делать с файлом проекта, `engine` — чем она считает.
+/// Порты, о содержимом которых сессия не знает: их приносит программа.
+#[derive(Default)]
+pub struct ProgramPorts {
+    actions: Vec<Arc<dyn Actions>>,
+    readings: Vec<Arc<dyn Readings>>,
+}
+
+impl ProgramPorts {
+    /// Порт, который и отвечает на чтения, и исполняет действия.
+    pub fn of<Port: Actions + Readings + 'static>(port: Arc<Port>) -> Self {
+        Self {
+            actions: vec![port.clone()],
+            readings: vec![port],
+        }
+    }
+}
+
+/// Заводит сессию. `actions` — что программа умеет делать с файлом проекта, `engine` — чем она считает, `program` — всё прочее.
 pub fn start(
     opened: Opened,
     limits: &ClientSettings,
     history: HistoryLimits,
     actions: Arc<ProjectActions>,
     engine: &EnginePorts,
+    program: ProgramPorts,
 ) -> anyhow::Result<Host> {
     let settings = Settings {
         hub: limits.of_clients(),
@@ -75,16 +96,17 @@ pub fn start(
     // Личность запуска: по ней вернувшийся клиент узнаёт, то ли это ядро, что помнит его просьбы.
     let run = SystemIdentities.fresh().to_string();
     let name = SessionId::new(run).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let mut all_actions: Vec<Arc<dyn Actions>> = vec![actions.clone(), engine.exports.clone()];
+    all_actions.extend(program.actions);
+    let mut all_readings: Vec<Arc<dyn Readings>> = vec![engine.diagnostics.clone()];
+    all_readings.extend(program.readings);
     let ports = Ports {
         clock: Arc::new(SystemClock::started_now()),
         files: Arc::new(DiskFiles),
         identities: Arc::new(SystemIdentities),
-        actions: Arc::new(AllActions::of(vec![
-            Arc::clone(&actions) as Arc<dyn Actions>,
-            engine.exports.clone(),
-        ])),
+        actions: Arc::new(AllActions::of(all_actions)),
         resources: engine.resources.clone(),
-        readings: engine.diagnostics.clone(),
+        readings: Arc::new(AllReadings::of(all_readings)),
     };
     let host = Host::open_session(name, opened, settings, ports).map_err(told)?;
     actions.serve(&host);

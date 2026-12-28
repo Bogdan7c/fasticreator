@@ -13,7 +13,7 @@ use crate::{
         time::Time,
         window_view::{PreviewQuality, WindowView},
     },
-    session::{ClientSettings, EnginePorts, connect_window},
+    session::{ClientSettings, EnginePorts, ProgramPorts, connect_window},
     test_support::TempDir,
 };
 use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Session, Standing};
@@ -66,6 +66,7 @@ impl Desk {
             HistoryLimits::default(),
             actions,
             &EnginePorts::absent(),
+            ProgramPorts::default(),
         )
         .unwrap();
         let session = host.session();
@@ -592,8 +593,11 @@ fn the_window_answers_the_one_who_asked() {
         let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
         wakes.recv_timeout(PATIENCE).unwrap();
         let errand = errands.take().unwrap();
-        assert_eq!(errand.unsaved, Unsaved::Discard);
-        assert!(matches!(errand.next, Next::New(_)));
+        let Wish::Project { next, unsaved } = &errand.wish else {
+            panic!("просили о проекте, а не об окне");
+        };
+        assert_eq!(*unsaved, Unsaved::Discard);
+        assert!(matches!(next, Next::New(_)));
         let refusal = Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
         errand.answer.give(Err(refusal.clone()));
         assert_eq!(asking.join().unwrap(), Err(refusal));

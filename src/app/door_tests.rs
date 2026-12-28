@@ -34,16 +34,21 @@ use std::{
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-struct Bench {
+pub(super) struct Bench {
     folder: TempDir,
-    window: Window,
+    pub(super) window: Window,
 }
 
 impl Bench {
     fn new() -> Self {
+        Self::around(Window::new())
+    }
+
+    /// Дверь открывается в уже готовом окне.
+    pub(super) fn around(window: Window) -> Self {
         let mut bench = Self {
             folder: TempDir::new("door-window"),
-            window: Window::new(),
+            window,
         };
         let settings = DoorSettings {
             local: true,
@@ -70,23 +75,27 @@ impl Bench {
     }
 
     /// Чужая программа, которой можно править и трогать файлы одной папки.
-    fn helper(&mut self) -> Client {
+    pub(super) fn helper(&mut self) -> Client {
+        let access = Access {
+            folders: vec![self.folder.path().display().to_string()],
+            ..Access::usual(Level::Edit)
+        };
+        self.guest("Helper", access.grants())
+    }
+
+    /// Программа с этим именем и этими правами.
+    pub(super) fn guest(&mut self, name: &str, grants: Vec<Grant>) -> Client {
         let app = self.window.app();
-        let name = "Helper".to_owned();
+        let name = name.to_owned();
         let profile = Profile::LocalProgram;
         let added = app.door.carry_out(DoorAction::Add { name, profile });
         let Ok(DoorAnswer::Secret { connector, secret }) = added else {
             panic!("коннектор не заведён: {added:?}");
         };
-        let access = Access {
-            folders: vec![self.folder.path().display().to_string()],
-            ..Access::usual(Level::Edit)
-        };
-        let app = self.window.app();
         app.door
             .carry_out(DoorAction::SetGrants {
                 connector: connector.clone(),
-                grants: access.grants(),
+                grants,
             })
             .unwrap();
         let GateView::Open(path) = app.door_view().local else {
@@ -104,10 +113,20 @@ impl Bench {
     }
 
     /// Просьба снаружи, пока окно живёт своей жизнью и рисует кадр за кадром.
-    fn act(&mut self, client: &Client, action: &str, input: Value) -> Result<Value, Error> {
+    pub(super) fn act(
+        &mut self,
+        client: &Client,
+        action: &str,
+        input: Value,
+    ) -> Result<Value, Error> {
+        self.while_it_lives(|| client.act(action, input))
+    }
+
+    /// Что бы программа ни просила, окно тем временем живёт своей жизнью и рисует кадр за кадром.
+    pub(super) fn while_it_lives<T: Send>(&mut self, ask: impl FnOnce() -> T + Send) -> T {
         let window = &mut self.window;
         std::thread::scope(|scope| {
-            let asking = scope.spawn(|| client.act(action, input));
+            let asking = scope.spawn(ask);
             let until = Instant::now() + PATIENCE;
             while !asking.is_finished() {
                 assert!(Instant::now() < until, "просьба так и не исполнилась");
@@ -121,11 +140,21 @@ impl Bench {
     /// Программа просит поставить метку и ждёт, а человек, увидев плашку, нажимает на ней `answer`.
     fn asks(&mut self, client: &Client, at: &str, answer: &str) -> Result<Receipt, Error> {
         const CARD: &str = "Helper wants to change the project";
+        self.answers(CARD, answer, || mark(client, at))
+    }
+
+    /// Программа просит о чём-то и ждёт, а человек, увидев плашку `card`, нажимает на ней `answer`.
+    pub(super) fn answers<T: Send>(
+        &mut self,
+        card: &str,
+        answer: &str,
+        ask: impl FnOnce() -> T + Send,
+    ) -> T {
         let window = &mut self.window;
         let answered = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| mark(client, at));
+            let asking = scope.spawn(ask);
             let until = Instant::now() + PATIENCE;
-            while window.harness.query_by_label(CARD).is_none() {
+            while window.harness.query_by_label(card).is_none() {
                 assert!(Instant::now() < until, "плашки так и нет");
                 window.harness.step();
                 std::thread::sleep(Duration::from_millis(1));
@@ -133,7 +162,12 @@ impl Bench {
             // Первый кадр плашка примеряется к месту: нажимают, когда она встала.
             window.settle();
             press(window, answer);
-            assert!(window.harness.query_by_label(CARD).is_none());
+            assert!(window.harness.query_by_label(card).is_none());
+            while !asking.is_finished() {
+                assert!(Instant::now() < until, "ответа так и нет");
+                window.harness.step();
+                std::thread::sleep(Duration::from_millis(1));
+            }
             asking.join().unwrap()
         });
         self.window.settle();

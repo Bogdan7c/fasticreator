@@ -160,7 +160,7 @@ fn a_blade_cut_is_crossed_out_and_can_be_restored() {
     window.app().state.select_clip(middle);
     window
         .app()
-        .delete_selection(crate::model::project::GapPolicy::Close);
+        .delete_aimed(crate::model::project::GapPolicy::Close);
     window.settle();
     assert_eq!(window.spans(TrackKind::Video), [(0.0, 1.5), (1.5, 7.0)]);
     click_word(&mut window, FIRST, "два", Modifiers::NONE);

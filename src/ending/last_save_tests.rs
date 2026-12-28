@@ -9,7 +9,7 @@ use crate::{
     },
     project_file::{ProjectRecord, SavedVariant, Variants, encode, load_document},
     session::{
-        ClientSettings, EnginePorts, connect_window,
+        ClientSettings, EnginePorts, ProgramPorts, connect_window,
         project::{ProjectActions, ReplacesItself, write},
     },
     test_support::TempDir,
@@ -65,6 +65,7 @@ impl Desk {
             HistoryLimits::default(),
             actions,
             &EnginePorts::absent(),
+            ProgramPorts::default(),
         );
         let host = host.unwrap();
         replaces.serve(&host);
