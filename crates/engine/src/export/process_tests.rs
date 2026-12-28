@@ -1,0 +1,166 @@
+//! Связь с помощником. Вместо него сценарии оболочки: видеокарта не нужна.
+use super::super::queue::{ExportNews, ExportPhase, ExportQueue};
+use super::super::request::tests::{demo, request};
+use super::*;
+use crate::{helper_channel::HelperFailure, refusal::EngineRefusal};
+use media_engine::films::FilmStyle;
+use std::path::Path;
+
+/// Помощник, который прочитал задание и дальше ведёт себя по сценарию.
+fn queue(script: &str) -> ExportQueue {
+    let script = format!("read -r task\n{script}");
+    ExportQueue::new(Box::new(HelperProcess {
+        program: "sh".into(),
+        arguments: vec!["-c".into(), script.into()],
+        wake: Arc::new(|| {}),
+        cancel_patience: Duration::from_millis(200),
+    }))
+}
+
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("fasticreator-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn submit(queue: &mut ExportQueue, output: &Path) {
+    let project = demo();
+    let request = request(&project, output.to_str().unwrap());
+    let shelves = crate::shelves::Shelves::within(std::env::temp_dir());
+    queue
+        .submit(request, &project, FilmStyle::default(), &shelves)
+        .unwrap();
+}
+
+fn wait(queue: &mut ExportQueue, done: impl Fn(&ExportPhase) -> bool) -> Vec<ExportNews> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut news = Vec::new();
+    while !done(queue.jobs()[0].phase()) {
+        assert!(Instant::now() < deadline, "{:?}", queue.jobs()[0].phase());
+        news.extend(queue.poll());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    news
+}
+
+#[test]
+fn helper_receives_the_whole_task_and_its_words_reach_the_queue() {
+    let folder = folder("export-task");
+    let copy = folder.join("task.json");
+    let mut queue = queue(&format!(
+        r#"printf '%s' "$task" > {}
+        echo 'слова драйвера'
+        echo '{{"progress":0.25}}'
+        echo '"finished"'"#,
+        copy.display()
+    ));
+    submit(&mut queue, &folder.join("movie.mp4"));
+    let news = wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
+    let file = "movie.mp4".to_owned();
+    assert_eq!(news, [ExportNews::Finished { file }]);
+    let task: ExportTask = serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
+    assert_eq!(task.montage().unwrap(), demo());
+    assert_eq!(task.output, folder.join("movie.mp4"));
+    assert_eq!((task.width, task.height), (1920, 1080));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_refusal_reaches_the_queue_as_a_code_or_as_the_words_of_the_helper() {
+    let folder = folder("export-refusal");
+    let refusal = EngineRefusal::NoSound {
+        file: "intro.mov".to_owned(),
+    };
+    for (line, expected) in [
+        (
+            r#"{"failed":{"engine":{"no_sound":{"file":"intro.mov"}}}}"#,
+            HelperFailure::Engine(refusal),
+        ),
+        (
+            r#"{"failed":"Missing files: intro.mov"}"#,
+            HelperFailure::Told("Missing files: intro.mov".to_owned()),
+        ),
+    ] {
+        let mut queue = queue(&format!("echo '{line}'"));
+        submit(&mut queue, &folder.join("movie.mp4"));
+        let news = wait(&mut queue, |phase| matches!(phase, ExportPhase::Failed(_)));
+        let file = "movie.mp4".to_owned();
+        let reason = expected;
+        assert_eq!(news, [ExportNews::Failed { file, reason }]);
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn crashed_helper_is_a_failure_and_leaves_no_debris() {
+    let folder = folder("export-crash");
+    // Так же падает настоящий помощник: драйвер обрывает его посреди записи.
+    let mut queue = queue(&format!(
+        "echo x > {}/.movie.mp4.$$.part\nkill -ABRT $$",
+        folder.display()
+    ));
+    submit(&mut queue, &folder.join("movie.mp4"));
+    let news = wait(&mut queue, |phase| matches!(phase, ExportPhase::Failed(_)));
+    let [ExportNews::Failed { reason, .. }] = &news[..] else {
+        panic!("{news:?}");
+    };
+    let HelperFailure::Told(reason) = reason else {
+        panic!("{reason:?}");
+    };
+    assert!(reason.contains("signal: 6"), "{reason}");
+    assert_eq!(
+        std::fs::read_dir(&folder).unwrap().count(),
+        0,
+        "остался обломок"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn cancel_closes_the_channel_and_waits_for_the_answer() {
+    let folder = folder("export-cancel");
+    let mut queue = queue(r#"echo '{"progress":0.1}'; cat; echo '"cancelled"'"#);
+    submit(&mut queue, &folder.join("movie.mp4"));
+    wait(
+        &mut queue,
+        |phase| matches!(phase, ExportPhase::Running { progress } if *progress > 0.0),
+    );
+    let id = queue.jobs()[0].id();
+    queue.cancel(id);
+    assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Cancelling);
+    let news = wait(&mut queue, |phase| *phase == ExportPhase::Cancelled);
+    assert_eq!(news, []);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn hung_helper_is_killed_after_cancel_wherever_it_hangs() {
+    let folder = folder("export-hung");
+    // Первый не слышит отмену, второй уже закрыл вывод, но не выходит.
+    for script in ["exec sleep 60", "exec >&-\nexec sleep 60"] {
+        let mut queue = queue(script);
+        submit(&mut queue, &folder.join("movie.mp4"));
+        queue.poll();
+        // Второму нужно время, чтобы дойти до зависания.
+        std::thread::sleep(Duration::from_millis(100));
+        let id = queue.jobs()[0].id();
+        queue.cancel(id);
+        wait(&mut queue, |phase| *phase == ExportPhase::Cancelled);
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn missing_program_is_reported_instead_of_waiting_forever() {
+    let folder = folder("export-missing");
+    let mut queue = ExportQueue::new(Box::new(HelperProcess {
+        program: "/nonexistent/fasticreator".into(),
+        arguments: Vec::new(),
+        wake: Arc::new(|| {}),
+        cancel_patience: Duration::from_millis(200),
+    }));
+    submit(&mut queue, &folder.join("movie.mp4"));
+    assert!(matches!(&queue.poll()[..], [ExportNews::Failed { .. }]));
+    assert!(!queue.has_work());
+    std::fs::remove_dir_all(folder).unwrap();
+}

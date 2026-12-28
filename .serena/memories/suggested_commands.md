@@ -3,7 +3,7 @@
 - The single check: `cargo xtask check` (fmt, architecture rules, clippy twice, all tests, clean tree); after every edit `cargo xtask check --fast`; as in CI `--profile ci-linux` (software Vulkan). What CI cannot verify: `tests/architecture/ci-unverified.txt`. See `docs/core/checks.md`.
 
 - Fast check: `cargo check -p fasticreator --all-targets`; one area: `cargo test -p fasticreator --bins <filter>`.
-- Suites (independent, can run in parallel after one build): `cargo test -p media-engine`, `cargo test -p fasticreator --bins`, `cargo test -p fasticreator-ui`, native window tests in `tests/`.
+- Suites (independent, can run in parallel after one build): `cargo test -p media-engine`, `cargo test -p engine`, `cargo test -p fasticreator --bins`, `cargo test -p fasticreator-ui`, native window tests in `tests/`.
 - Lint/format: `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.
 - NEVER `cargo test -- --ignored` for the whole workspace or `--ignored export`: encoder tests can hang the GPU. With consent: one at a time, `cargo test -p fasticreator --test export_helper -- --ignored --exact <name>`.
 - Visual goldens: `cargo test -p fasticreator --bins capture_visual_candidates -- --ignored` writes `/tmp/fasticreator-golden-candidates`; look at the images, then copy to `docs/visual-parity/goldens` with the manifest. Do not use UPDATE_SNAPSHOTS.

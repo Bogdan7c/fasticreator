@@ -1,5 +1,5 @@
 //! Тесты всего репозитория: одна сборка, потом тестовые программы идут одновременно. Большая программа
-//! приложения делится по модулям на несколько процессов. `--ignored` не передаётся никогда.
+//! приложения и проверки движка делятся по модулям на несколько процессов. `--ignored` не передаётся никогда.
 
 use crate::{
     architecture::{Lockfile, crates::Workspace},
@@ -17,6 +17,9 @@ use std::{
     sync::{Mutex, PoisonError},
     thread,
 };
+
+/// После приложения больше всего проверок у движка: раньше они были его частью.
+const ENGINE: &str = "engine";
 
 #[derive(Clone, Copy)]
 pub enum VideoBlock {
@@ -37,8 +40,8 @@ struct Program {
     target: String,
     executable: PathBuf,
     folder: PathBuf,
-    /// Программа приложения: самая большая, делится на части.
-    is_application: bool,
+    /// Одна из самых больших: делится на части.
+    is_large: bool,
 }
 
 struct Job<'a> {
@@ -75,7 +78,7 @@ fn execute_all(programs: &[Program], parallel: &Parallel, unverified: &Unverifie
     let mut known = BTreeSet::new();
     for program in programs {
         let name = format!("{} ({})", program.package, program.target);
-        let split = program.is_application && parallel.app_parts.get() > 1;
+        let split = program.is_large && parallel.app_parts.get() > 1;
         // Имена нужны, чтобы поделить программу и чтобы отличить прошедший тест из списка от пропавшего.
         let tests = if split || !unverified.is_empty() {
             list(program)?
@@ -191,14 +194,15 @@ fn build(root: &Path) -> Result<Vec<Program>> {
             .find(|member| member.folder == folder)
             .with_context(|| format!("{} не из этого репозитория", folder.display()))?;
         let target = &message["target"];
-        let is_binary = target["kind"]
+        // Проверки внутри программы или библиотеки, а не из `tests/`.
+        let is_unit_test = target["kind"]
             .as_array()
-            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin" || kind == "lib"));
         programs.push(Program {
             package: package.name.clone(),
             target: target["name"].as_str().unwrap_or("?").to_owned(),
             executable: executable.into(),
-            is_application: folder == root && is_binary,
+            is_large: (folder == root || package.name == ENGINE) && is_unit_test,
             folder: folder.to_path_buf(),
         });
     }
@@ -464,7 +468,7 @@ mod running_tests {
             target: "fake".to_owned(),
             executable,
             folder: folder.clone(),
-            is_application: false,
+            is_large: false,
         }];
         let parallel = Parallel {
             jobs: NonZeroUsize::new(2).unwrap(),

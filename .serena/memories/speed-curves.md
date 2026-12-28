@@ -17,7 +17,7 @@ Speed is a function of the SOURCE moment (`crates/document/src/model/speed_curve
 Version 6 (`project_file/speed.rs`), written only when a clip has points or non-default rendering.
 
 ## Engine
-- `timeline/pace.rs`: `Pace::{Steady, Varying(stretches)}`; stretches come from `src/engine/timeline.rs`.
+- `timeline/pace.rs`: `Pace::{Steady, Varying(stretches)}`; stretches come from `crates/engine/src/timeline.rs`.
 - `decode/stretch.rs`: WSOLA for Keep pitch, sinc resampling for FollowSpeed; cost under 4 % of one core (`sound_cost`, ignored test, run in release).
 - `render/exposure.rs`: Blend frames on the GPU (also motion blur on fast parts); frames never reach the CPU.
 

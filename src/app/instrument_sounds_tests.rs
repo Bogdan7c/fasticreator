@@ -4,9 +4,9 @@ use super::{
     editing_tests::Window,
     motion_tests::{add, drawn, motions},
 };
+use crate::test_support::performed;
 use crate::{
     editor::DocumentOrigin,
-    engine::music_tests::after,
     model::{ear::EarSource, ids::ClipId, motion::MotionPlace},
 };
 use serde_json::json;
@@ -30,14 +30,15 @@ fn settle_heard(window: &mut Window) {
 fn a_clip_jumps_with_a_drum_and_follows_its_notes() {
     let (app, clips) = cut_video_app();
     let clip: ClipId = clips[0];
-    let project = after(
+    let project = performed(
         app.document(),
         json!([{"op": "instrument.place", "input": {"new": {
             "name": "Барабан", "sound": {"name": "drum"}, "values": {"decay": 0.2},
             "timeline": {"start": "0s", "end": "8s"},
             "plays": {"notes": {"length": "1s", "repeats": "round", "notes": [
                 {"from": "0s", "to": "0.1s", "pitch": 33}]}}}}}]),
-    );
+    )
+    .document;
     let track = project.tracks().iter().find(|track| {
         let mut clips = track.clips().iter();
         clips.any(|clip| clip.performance().is_some())
@@ -61,14 +62,15 @@ fn a_clip_jumps_with_a_drum_and_follows_its_notes() {
     let document = window.app().document().clone();
     let note = document.played_notes(&drum)[0].note;
     let (pattern, _) = drum.performance().unwrap().pattern().unwrap();
-    let moved = after(
+    let moved = performed(
         &document,
         json!([{"op": "pattern.edit_notes", "input": {
             "pattern": protocol::ObjectId::Pattern(pattern.value()).to_string(),
             "notes": [{"change": {
                 "note": protocol::ObjectId::Note(note.value()).to_string(),
                 "change": {"from": "0.5s", "to": "0.6s"}}}]}}]),
-    );
+    )
+    .document;
     window.app().replace_document(moved, DocumentOrigin::New);
     window.settle();
     settle_heard(&mut window);

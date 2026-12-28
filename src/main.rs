@@ -3,13 +3,9 @@
 
 // Декларируем модуль приложения с панелями.
 mod app;
-/// Память редактора о своих последних минутах.
-mod black_box;
 mod shell;
 // Субтитры из речи: деление на подписи и запись SRT.
 mod captions;
-// Декларируем работу впрок в отдельном процессе: края кадров, подготовку к экспорту.
-mod cache_making;
 // Декларируем модуль конфига темы и размеров.
 mod config;
 // Библиотека эффектов: встроенные и папка пользователя.
@@ -22,15 +18,7 @@ mod effect_presets;
 mod lut_file;
 // Показ папки средствами рабочего стола.
 mod desktop;
-// Декларируем пробу незнакомых эффектов в отдельном процессе.
-mod effect_trial;
-// Экспорт в видеофайл: очередь задач и отдельный процесс, который кодирует.
-mod export;
 mod file_watch;
-// Декларируем мост к медиадвижку: таймлайн, проигрыватель, разбор файлов.
-mod engine;
-/// Язык, которым помощники рассказывают о работе.
-mod helper_channel;
 // Декларируем кадры движка внутри интерфейса без копирования.
 mod gpu_textures;
 // Рисование интерфейса видеокартой.
@@ -47,17 +35,11 @@ mod preferences;
 /// Слова к причинам отказа: одни и те же в окне и без него.
 mod refusal_words;
 // Сборка сцены сценарием без окна.
-mod scene;
-// Декларируем границу медиасервисов: контракт запросов, мок и службу очереди.
-mod media;
 /// Просьбы и события файла проекта.
 mod saving;
+mod scene;
 /// Редактор без окна: дверь для чужих программ и их список.
 mod serve;
-/// «Сбалансировать звук»: расчёт в своём потоке.
-mod sound_balance;
-/// Речь монтажа: слова на своих местах и паузы между ними.
-mod spoken;
 // Сессия ядра: документ и его клиенты.
 mod session;
 // Декларируем состояние интерфейса.
@@ -70,9 +52,6 @@ mod theme;
 mod font_shelf;
 mod template_shelf;
 mod title_styles;
-// Декларируем общие средства тестов: они собираются только для cargo test.
-#[cfg(test)]
-mod test_support;
 // Декларируем шесть зон интерфейса.
 mod ui;
 // Декларируем настройки рабочего пространства: размеры и видимость панелей, масштаб интерфейса.
@@ -82,6 +61,11 @@ mod widgets;
 
 // Документ живёт своим крейтом, а зовут его части по-прежнему `crate::model::…`.
 use document::{atomic_file, editor, model, project_file};
+// Движок тоже: `crate::engine::…`, `crate::export::…`.
+use engine::{self, black_box, cache_making, effect_trial, export, media, sound_balance, spoken};
+// Общие средства тестов: готовые документы, правки мимо команд и временные папки.
+#[cfg(test)]
+use engine::test_support;
 // Импортируем конфиг по умолчанию.
 use config::AppConfig;
 // Импортируем структуру приложения.
@@ -99,6 +83,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     font_shelf::FontShelf::system().connect();
     // Этот ключ передаёт только сам редактор: человеку он не нужен, поэтому в справке его нет.
     if args.first().is_some_and(|flag| flag == export::HELPER_FLAG) {
+        use_cache_of_window();
         return Ok(export::run_helper(&app::black_box_settings(
             &AppConfig::default(),
             None,
@@ -109,12 +94,14 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .first()
         .is_some_and(|flag| flag == effect_trial::HELPER_FLAG)
     {
+        use_cache_of_window();
         return Ok(effect_trial::run_helper());
     }
     // Собрать проект по сценарию: проба для будущего агента.
     if let Some((flag, rest)) = args.split_first()
         && flag == scene::HELPER_FLAG
     {
+        use_cache_of_window();
         return Ok(scene::run_helper(rest, usual_of_scenes()));
     }
     if let Some((flag, rest)) = args.split_first() {
@@ -130,6 +117,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .first()
         .is_some_and(|flag| flag == cache_making::HELPER_FLAG)
     {
+        use_cache_of_window();
         return Ok(cache_making::run_helper());
     }
     // Разбираем аргументы до открытия окна: неизвестный флаг не должен открывать окно молча.
@@ -192,6 +180,11 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         shell_settings,
     )?;
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Кеш у помощника тот же, что у окна, которое его запустило.
+fn use_cache_of_window() {
+    engine::cache_folder::inherit_cache_home(personal_home::usual_cache());
 }
 
 /// Обычные значения сценария: те же, что у клипов и рисунков, поставленных руками.

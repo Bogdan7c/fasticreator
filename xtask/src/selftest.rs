@@ -175,6 +175,37 @@ const CASES: &[Case] = &[
         expected: &["новое нарушение: crate | document | physics"],
     },
     Case {
+        title: "окно в движке",
+        changes: &[Change::After(
+            "crates/engine/Cargo.toml",
+            "[dependencies]",
+            "egui.workspace = true",
+        )],
+        expected: &["новое нарушение: crate | engine | egui"],
+    },
+    Case {
+        title: "нижний модуль движка называет верхний и правит настройки окна",
+        changes: &[Change::Append(
+            "crates/engine/src/cache_folder.rs",
+            "\nfn probe(app: &mut App) -> Option<crate::export::ExportJobId> { app.workspace.set_proxies(proxies); None }\n",
+        )],
+        expected: &[
+            "новое нарушение: direction | crates/engine/src/cache_folder.rs | export",
+            "bypass | crates/engine/src/cache_folder.rs | workspace.set_proxies",
+        ],
+    },
+    Case {
+        title: "нижний модуль программы называет движок",
+        changes: &[Change::Append(
+            "src/personal_home.rs",
+            "\nuse crate::{engine::plan::PlaybackPlan, media::MediaPath};\n",
+        )],
+        expected: &[
+            "новое нарушение: direction | src/personal_home.rs | engine",
+            "новое нарушение: direction | src/personal_home.rs | media",
+        ],
+    },
+    Case {
         title: "окно в модуле будущего ядра",
         changes: &[Change::Append(
             "src/personal_home.rs",

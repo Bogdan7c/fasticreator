@@ -1,5 +1,5 @@
 //! Слова об отказах движка и его помощников.
-use crate::{engine::refusal::EngineRefusal, helper_channel::HelperFailure};
+use crate::engine::{helper_channel::HelperFailure, refusal::EngineRefusal};
 use media_engine::error::EngineError;
 
 /// Что пошло не так при показе или звуке.

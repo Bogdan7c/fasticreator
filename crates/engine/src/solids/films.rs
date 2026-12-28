@@ -1,0 +1,233 @@
+//! Силуэты того, у чего нет собственного края: картинки с прозрачностью, графики и вырезанного человека.
+//!
+//! Клип один рисуется крошечным кадром, и по нему обводят контур. Сам кадр процессору не нужен: видеокарта отдаёт ему
+//! по байту на точку — какая её доля занята. Размер этого ответа всегда один, каким бы большим ни был материал, а нужен
+//! он один на неподвижный предмет и тридцать в секунду — на тот, чья форма меняется.
+use crate::{
+    effect_permits::EffectPermits,
+    model::{ids::MediaId, mask::MaskVector, time::Time},
+    plan::{Bare, Purpose, World},
+    shelves::Shelves,
+    timeline::silhouette_timeline,
+    timeline::to_media_time,
+};
+use media_engine::{
+    Gpu,
+    cutouts::{CoverageReader, outline_of_coverage},
+    render::{FrameRenderer, RenderPace},
+    stacks::{StackPrint, Survey},
+    timeline::{PixelSize, Timeline},
+};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
+
+/// Шагов расчёта на один кадр силуэта: тридцать кадров в секунду, какой бы ни была частота монтажа.
+pub(super) const STEPS_PER_FRAME: i64 = 2;
+/// Длинная сторона кадра, по которому обводят контур. Поле расстояний тела вдвое грубее.
+const LONG_SIDE: u32 = 256;
+/// Столько плёнок помнят: правка соседнего клипа не заставляет обводить человека заново.
+const REMEMBERED: usize = 16;
+
+/// Замкнутые линии в точках самого клипа, от его середины.
+pub(super) type Rings = Vec<Vec<[f32; 2]>>;
+
+/// Чем рисовать силуэты: те же файлы и готовые маски, из которых собран монтаж.
+#[derive(Clone)]
+pub struct Stock {
+    pub offline: HashSet<MediaId>,
+    pub shelves: Shelves,
+    pub permits: EffectPermits,
+    pub purpose: Purpose,
+}
+
+/// Голый клип, готовый к съёмке силуэта.
+#[derive(Clone)]
+pub(crate) struct Look {
+    timeline: Arc<Timeline>,
+    /// Одинаковые отпечатки — одинаковые силуэты.
+    prints: Vec<StackPrint>,
+    /// Как точки кадра переводятся в точки клипа.
+    zoom: f32,
+    middle: MaskVector,
+}
+
+impl std::fmt::Debug for Look {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_tuple("Look").field(&self.prints).finish()
+    }
+}
+
+impl PartialEq for Look {
+    fn eq(&self, other: &Self) -> bool {
+        self.prints == other.prints && self.zoom == other.zoom && self.middle == other.middle
+    }
+}
+
+impl Stock {
+    /// Собирает съёмку для всех, кому она нужна. `None` у клипа — форму ему пока дать нечему.
+    pub(super) fn dress(&self, world: &mut World) {
+        world.purpose = self.purpose;
+        for member in &mut world.members {
+            member.look = member.bare.as_ref().and_then(|bare| self.look_of(bare));
+        }
+    }
+
+    fn look_of(&self, bare: &Bare) -> Option<Look> {
+        let timeline =
+            silhouette_timeline(&bare.plan, &self.offline, &self.shelves, &self.permits)?;
+        let survey = Survey::of(&timeline);
+        // Предмет ещё вырезают: монтаж соберут заново, когда маска будет готова.
+        if survey.parts.iter().any(|part| part.is_waiting) {
+            return None;
+        }
+        Some(Look {
+            timeline: Arc::new(timeline),
+            prints: survey.prints().collect(),
+            zoom: bare.zoom,
+            middle: bare.middle,
+        })
+    }
+}
+
+/// Какие кадры силуэта нужны: от `first`, подряд. Номера — общие для всего мира.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shots {
+    pub(super) first: i64,
+    pub(super) count: usize,
+}
+
+/// Готовая плёнка.
+pub(super) struct Film {
+    pub(super) shots: Shots,
+    /// `None` — на этом кадре предмета не видно.
+    pub(super) frames: Vec<Option<Rings>>,
+}
+
+impl Film {
+    pub(super) fn frame(&self, number: i64) -> Option<&Rings> {
+        let place = usize::try_from(number - self.shots.first).ok()?;
+        self.frames.get(place)?.as_ref()
+    }
+}
+
+/// Съёмка силуэтов и память о последних. Живёт в потоке расчёта.
+#[derive(Default)]
+pub(super) struct Studio {
+    known: VecDeque<(Look, Vec<Time>, Shots, Arc<Film>)>,
+    tools: Option<(FrameRenderer, CoverageReader)>,
+}
+
+/// Плёнка, которую ещё снимают.
+pub(super) struct Shooting {
+    look: Look,
+    /// Моменты кадров по порядку.
+    moments: Vec<Time>,
+    shots: Shots,
+    frames: Vec<Option<Rings>>,
+}
+
+impl Shooting {
+    pub(super) fn new(look: Look, shots: Shots, moments: Vec<Time>) -> Self {
+        Self {
+            look,
+            moments,
+            shots,
+            frames: Vec::new(),
+        }
+    }
+}
+
+impl Studio {
+    /// Плёнка, снятая раньше.
+    pub(super) fn known(&mut self, wanted: &Shooting) -> Option<Arc<Film>> {
+        let same = self.known.iter().position(|(look, moments, shots, _)| {
+            *look == wanted.look && *shots == wanted.shots && *moments == wanted.moments
+        })?;
+        let entry = self.known.remove(same)?;
+        let film = entry.3.clone();
+        self.known.push_back(entry);
+        Some(film)
+    }
+
+    /// Снимает ещё один кадр. Плёнка — когда снят последний.
+    pub(super) fn shoot(&mut self, gpu: &Gpu, work: &mut Shooting) -> Option<Arc<Film>> {
+        if let Some(at) = work.moments.get(work.frames.len()) {
+            let rings = self
+                .tools(gpu)
+                .and_then(|tools| rings_at(tools, &work.look, *at));
+            work.frames.push(rings.unwrap_or_else(|error| {
+                // Предмет, которого не разглядеть, просто никого не задевает.
+                eprintln!("Силуэт не снялся: {error}");
+                None
+            }));
+        }
+        if work.frames.len() < work.moments.len() {
+            return None;
+        }
+        let film = Arc::new(Film {
+            shots: work.shots,
+            frames: std::mem::take(&mut work.frames),
+        });
+        if self.known.len() >= REMEMBERED {
+            self.known.pop_front();
+        }
+        let moments = std::mem::take(&mut work.moments);
+        self.known
+            .push_back((work.look.clone(), moments, work.shots, film.clone()));
+        Some(film)
+    }
+
+    fn tools(&mut self, gpu: &Gpu) -> Result<&mut (FrameRenderer, CoverageReader), String> {
+        if self.tools.is_none() {
+            let reader = CoverageReader::new(gpu).map_err(|error| error.to_string())?;
+            let renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+            self.tools = Some((renderer, reader));
+        }
+        self.tools
+            .as_mut()
+            .ok_or_else(|| "нечем рисовать".to_owned())
+    }
+
+    /// Отпускает открытые файлы и видеопамять: до следующей правки они не понадобятся.
+    pub(super) fn rest(&mut self) {
+        self.tools = None;
+    }
+}
+
+fn rings_at(
+    (renderer, reader): &mut (FrameRenderer, CoverageReader),
+    look: &Look,
+    at: Time,
+) -> Result<Option<Rings>, String> {
+    let PixelSize { width, height } = look.timeline.canvas;
+    let share = f64::from(LONG_SIDE) / f64::from(width.max(height));
+    let small = |side: u32| ((f64::from(side) * share).round() as u32).max(2);
+    let output = PixelSize {
+        width: small(width),
+        height: small(height),
+    };
+    let frame = renderer
+        .render(&look.timeline, to_media_time(at), output)
+        .map_err(|error| error.to_string())?;
+    if let Some(issue) = frame.issues.first() {
+        return Err(format!("{issue:?}"));
+    }
+    let coverage = reader.read(&frame).map_err(|error| error.to_string())?;
+    let scale = [
+        width as f32 / output.width as f32,
+        height as f32 / output.height as f32,
+    ];
+    let own = |[x, y]: [f32; 2]| {
+        [
+            (x * scale[0] - width as f32 / 2.0) / look.zoom + look.middle.x,
+            (y * scale[1] - height as f32 / 2.0) / look.zoom + look.middle.y,
+        ]
+    };
+    let rings = outline_of_coverage(&coverage).into_iter();
+    let rings: Rings = rings
+        .map(|ring| ring.into_iter().map(own).collect())
+        .collect();
+    Ok((!rings.is_empty()).then_some(rings))
+}

@@ -44,19 +44,19 @@
 | Что | Где |
 |---|---|
 | Лента, снимок, выбор записи | `crates/physics/src/reel.rs`, `Solver::{run, keep, rewind}` |
-| Мир на процессоре: отпечатки, удары, какие куски ленты на месте | `src/engine/solids/track.rs` |
-| Скелеты клипов | `src/engine/solids/rig.rs` → `media_engine::timeline::Skeleton` |
+| Мир на процессоре: отпечатки, удары, какие куски ленты на месте | `crates/engine/src/solids/track.rs` |
+| Скелеты клипов | `crates/engine/src/solids/rig.rs` → `media_engine::timeline::Skeleton` |
 | Поза кадра | `timeline/posture.rs`, `render/posture.rs`, `posture.wgsl` |
 | Копии и частицы за телом или верёвкой | `timeline/lead.rs`, `render/lead.rs`, `carry.wgsl`, `lead.wgsl`, вход `lay_way` в `rope_lay.wgsl` |
 | Разрушение: удар, узор, осколки, дыра | `crates/physics/src/shatter.rs`, `shatter.wgsl`; край формы — `shape.wgsl` |
 | Рисование осколков и их рамка | `render/shards.rs`, `shards.wgsl`, `surround.wgsl` |
-| Вещество: крупинки, сетка, толчки телам | `crates/physics/src/matter.rs`, `matter.wgsl`; источники и число крупинок — `src/engine/solids/matter.rs` |
-| Газ: воздух, копоть и жар | `crates/physics/src/gas.rs`, `gas.wgsl`; источники — `src/engine/solids/gas.rs`; рисование — `render/gas.rs`, `gas_field.wgsl`, `gas_light.wgsl`, `gas_face.wgsl` |
-| Круги на воде: высоты и берега | `crates/physics/src/pond.rs`, `pond.wgsl`; капли — `src/engine/solids/waves.rs`; рисование — `render/waves.rs`, `wave_field.wgsl`, `wave_face.wgsl` |
+| Вещество: крупинки, сетка, толчки телам | `crates/physics/src/matter.rs`, `matter.wgsl`; источники и число крупинок — `crates/engine/src/solids/matter.rs` |
+| Газ: воздух, копоть и жар | `crates/physics/src/gas.rs`, `gas.wgsl`; источники — `crates/engine/src/solids/gas.rs`; рисование — `render/gas.rs`, `gas_field.wgsl`, `gas_light.wgsl`, `gas_face.wgsl` |
+| Круги на воде: высоты и берега | `crates/physics/src/pond.rs`, `pond.wgsl`; капли — `crates/engine/src/solids/waves.rs`; рисование — `render/waves.rs`, `wave_field.wgsl`, `wave_face.wgsl` |
 | Какие тела рядом с клеткой: общее у вещества, газа и воды | `crates/physics/src/near.rs`, `near.wgsl` |
 | Рисование вещества прямо из ленты | `timeline/matter.rs`, `render/matter.rs`, `matter_heap.wgsl`, `matter_smooth.wgsl`, `matter_face.wgsl`, `matter_grit.wgsl` |
-| Вопросы окна | `src/engine/solids/answers.rs`, `render/glance.rs` |
-| Тест на байты и на выброшенные куски | `src/engine/solids/tape_tests.rs` |
+| Вопросы окна | `crates/engine/src/solids/answers.rs`, `render/glance.rs` |
+| Тест на байты и на выброшенные куски | `crates/engine/src/solids/tape_tests.rs` |
 
 Ленты всех миров вместе занимают не больше 512 МБ. Первыми страдают миры, на которые никто не смотрит, потом куски, самые далёкие
 от показанного. Кому выброшенное понадобилось, тот просит расчёт, и кусок проходят ещё раз со снимка перед ним. Следующий по ходу кусок
@@ -64,7 +64,7 @@
 
 ## Физика в файле
 
-`src/engine/solids/kept.rs`. Файл — исключение из правила «не загружать состояние обратно»: он принадлежит потребителю на процессоре, и без
+`crates/engine/src/solids/kept.rs`. Файл — исключение из правила «не загружать состояние обратно»: он принадлежит потребителю на процессоре, и без
 загрузки его не прочесть. В нём описание (отпечаток входа, вид ленты, шаги с их ударами) и куски ленты, каждый сжат отдельно: с диска
 возвращают только тот, до которого дошли. Имя — первые шестнадцать знаков SHA-256 от описания мира. Если имя другое, но тела и записи
 всех шагов те же, файл тоже годится: так переживает правку цвета. Чужой, обрезанный и испорченный файл отвергается, и мир считается

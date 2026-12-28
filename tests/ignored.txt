@@ -70,18 +70,18 @@ src/app/load_tests.rs::long_project_frame_cost | замер, а не прове�
 src/app/playback_tests.rs::write_live_project | готовит файл для ручного запуска
 src/app/title_tests.rs::title_inspector_picture | пишет картинку в FASTICREATOR_GALLERY
 src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generator; inspect images before copying any accepted golden
-src/cache_making/cost_tests.rs::scene_cost | замер, а не проверка
-src/cache_making/frames.rs::tests::frame_by_frame_cost | замер, а не проверка
-src/cache_making/frames.rs::tests::frames_late_for_the_show | замер, а не проверка
-src/engine/music_tests.rs::a_long_song_is_rebuilt | замер скорости: cargo test --release --bin fasticreator -- --ignored --nocapture a_long_song_is_rebuilt
-src/engine/particles_tests.rs::a_crowd_costs | замер, а не проверка
-src/engine/plan/wardrobe_tests.rs::hundred_copies_are_measured | замер времени, а не проверка
-src/engine/solids/gas_tests.rs::gas_scenes | рисует картинки, а не проверяет
-src/engine/solids/matter_tests.rs::matter_scenes | рисует картинки, а не проверяет
-src/engine/solids/picture_tests.rs::limp_frames | рисует картинки, а не проверяет
-src/engine/solids/shard_tests.rs::shard_frames | рисует картинки, а не проверяет
-src/engine/solids/waves_tests.rs::wave_scenes | рисует картинки, а не проверяет
-src/engine/tool_tests.rs::waiting_for_the_first_frame | замер, а не проверка
+crates/engine/src/cache_making/cost_tests.rs::scene_cost | замер, а не проверка
+crates/engine/src/cache_making/frames.rs::tests::frame_by_frame_cost | замер, а не проверка
+crates/engine/src/cache_making/frames.rs::tests::frames_late_for_the_show | замер, а не проверка
+crates/engine/src/music_tests.rs::a_long_song_is_rebuilt | замер скорости: cargo test --release -p engine -- --ignored --nocapture a_long_song_is_rebuilt
+crates/engine/src/particles_tests.rs::a_crowd_costs | замер, а не проверка
+crates/engine/src/plan/wardrobe_tests.rs::hundred_copies_are_measured | замер времени, а не проверка
+crates/engine/src/solids/gas_tests.rs::gas_scenes | рисует картинки, а не проверяет
+crates/engine/src/solids/matter_tests.rs::matter_scenes | рисует картинки, а не проверяет
+crates/engine/src/solids/picture_tests.rs::limp_frames | рисует картинки, а не проверяет
+crates/engine/src/solids/shard_tests.rs::shard_frames | рисует картинки, а не проверяет
+crates/engine/src/solids/waves_tests.rs::wave_scenes | рисует картинки, а не проверяет
+crates/engine/src/tool_tests.rs::waiting_for_the_first_frame | замер, а не проверка
 src/shell/gpu_tests.rs::native_empty_demo_refuse_and_submit | Requires Linux desktop and Vulkan/NV12 GPU; run explicitly for S19 acceptance
 src/shell/gpu_tests.rs::native_input_platform_editor_submit | Requires X11/XWayland desktop and Vulkan/NV12 GPU; synthetic WindowEvent IME is not OS candidates
 tests/export_helper.rs::av1_full_hd_has_no_black_edge | нужен кодер видеокарты; запускать отдельно от остальных

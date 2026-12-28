@@ -1,8 +1,8 @@
-> Partly outdated: real provider is `src/engine/provider.rs`; the mock is test-only. `LongTasks`/`LongTask`/`Progress` are gone (export has its own process). PreviewFrames/Transport no longer go through this boundary (see `mem:media-engine`).
+> Partly outdated: real provider is `crates/engine/src/provider.rs`; the mock is test-only. `LongTasks`/`LongTask`/`Progress` are gone (export has its own process). PreviewFrames/Transport no longer go through this boundary (see `mem:media-engine`).
 
 # Медиасервисы (шаг 05; правки шага 12)
 
-План/статус: `docs/ui-readiness.md` (разделы 2, 3, 5.9, 5.16, 6, 8, 13, 13.1, 21). Код: `src/media/`, адаптер представления `src/app/presentation.rs`, первый настоящий потребитель — `src/app/import_flow.rs` и `src/library/` (`mem:library-media`).
+План/статус: `docs/ui-readiness.md` (разделы 2, 3, 5.9, 5.16, 6, 8, 13, 13.1, 21). Код: `crates/engine/src/media/`, адаптер представления `src/app/presentation.rs`, первый настоящий потребитель — `src/app/import_flow.rs` и `src/library/` (`mem:library-media`).
 
 ## Что это
 
@@ -27,7 +27,7 @@
 - `MediaIntent::replaces` вытесняет прежний `PreviewFrame` и `Transport` того же вида: быстрый seek держит только последний intent. `begin_session` растёт на замене проекта и отменяет прежние запросы с `SessionReplaced`.
 - Отмена только просит: подтверждение приходит событием `Cancelled`.
 - **Шаг 12: разбор идёт по пути файла, а не по `MediaId`** — `MediaIntent::AnalyzeSource { path: MediaPath }`, ответ `MediaEvent::SourceAnalyzed { request, path, report }`. Причина: до подтверждённого разбора источника в документе ещё нет, поэтому идентификатора у него тоже нет; расширение файла не выдаётся за подтверждённый кодек, имя — за длительность.
-- Правило синтетики мока описано в шапке `src/media/mock.rs`: расширение из `MOCK_AUDIO_EXTENSIONS` даёт звук, остальные имена — видео; длительность считается из имени файла детерминированно (`MOCK_MIN_SECONDS` плюс сумма байтов модуло `MOCK_MAX_SPREAD_SECS`). Одинаковые имена дают одинаковый ответ, разные — разный. Отказ разбора объявляется сценарием, а не именем файла.
+- Правило синтетики мока описано в шапке `crates/engine/src/media/mock.rs`: расширение из `MOCK_AUDIO_EXTENSIONS` даёт звук, остальные имена — видео; длительность считается из имени файла детерминированно (`MOCK_MIN_SECONDS` плюс сумма байтов модуло `MOCK_MAX_SPREAD_SECS`). Одинаковые имена дают одинаковый ответ, разные — разный. Отказ разбора объявляется сценарием, а не именем файла.
 
 ## Приложение и библиотека
 
@@ -43,8 +43,8 @@
 
 ## Тесты
 
-- `src/media/tests/service.rs` — очередь, граница, вытеснение, устаревание по документу и сессии, отмена, отказ, прогресс задачи.
-- `src/media/tests/mock.rs` — перестановка ответов по задержкам, различимость синтетических кадров, возможности, правило синтетики отчёта от имени файла, форма волны, транспорт.
+- `crates/engine/src/media/tests/service.rs` — очередь, граница, вытеснение, устаревание по документу и сессии, отмена, отказ, прогресс задачи.
+- `crates/engine/src/media/tests/mock.rs` — перестановка ответов по задержкам, различимость синтетических кадров, возможности, правило синтетики отчёта от имени файла, форма волны, транспорт.
 - `src/app/media_tests.rs` — путь кадра до текстуры, уведомления, смена проекта, живучесть интерфейса при висящих запросах.
 - `src/app/library_tests.rs` — путь импорта целиком (шаг 12).
 

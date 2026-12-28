@@ -25,6 +25,7 @@ use crate::editor::CompoundEdit;
 use crate::effect_presets::EffectPresets;
 use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
 use crate::model::project::SequenceId;
+use crate::personal_home::usual_cache;
 use crate::state::effect_note::EffectSubject;
 use crate::theme::ThemeMode;
 // Импортируем владельца документа, действия интерфейса и итоги истории правок:
@@ -391,7 +392,7 @@ impl EditorApp {
         // Движок открывает кеш сразу, поэтому место выбирают раньше него.
         let settings = store.load(&config.layout).into_settings();
         let storage = &settings.storage;
-        choose_cache_home(storage.folder.clone());
+        choose_cache_home(storage.folder.clone().unwrap_or_else(usual_cache));
         let services = EngineServices::on_gpu(
             gpu,
             &config,

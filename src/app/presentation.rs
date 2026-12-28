@@ -53,24 +53,20 @@ impl PictureLoader {
         context: &egui::Context,
         picture: &FramePicture,
     ) -> Option<Picture> {
-        match picture {
-            FramePicture::Gpu(texture) => self
-                .textures
-                .as_ref()
-                .map(|textures| Picture::Native(textures.register(texture))),
-            #[cfg(test)]
-            FramePicture::Pixels(image) => {
-                let pixels = egui::ColorImage::from_rgba_unmultiplied(
-                    [image.width() as usize, image.height() as usize],
-                    image.pixels(),
-                );
-                Some(Picture::Uploaded(context.load_texture(
-                    "test-picture",
-                    pixels,
-                    egui::TextureOptions::LINEAR,
-                )))
-            }
+        #[cfg(test)]
+        if let Some(image) = picture.pixels() {
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.pixels(),
+            );
+            return Some(Picture::Uploaded(context.load_texture(
+                "test-picture",
+                pixels,
+                egui::TextureOptions::LINEAR,
+            )));
         }
+        let textures = self.textures.as_ref()?;
+        Some(Picture::Native(textures.register(picture.texture()?)))
     }
 }
 
@@ -138,11 +134,7 @@ impl FramePresentation {
         let Some(picture) = self.loader.load(context, &frame.picture) else {
             return;
         };
-        let source = match &frame.picture {
-            FramePicture::Gpu(texture) => Some(texture.clone()),
-            #[cfg(test)]
-            FramePicture::Pixels(_) => None,
-        };
+        let source = frame.picture.texture().cloned();
         self.shown += 1;
         self.current = Some(PresentedFrame {
             number: self.shown,
