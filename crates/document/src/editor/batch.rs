@@ -13,6 +13,7 @@ use super::{
 };
 use crate::model::{
     knowledge::Knowledge,
+    labour,
     project::{Place, Project},
 };
 
@@ -69,11 +70,16 @@ pub struct Batch {
     /// Посчитано ли заново всё, что выводится из остального: ведомые ручки, семья клипов, то, что графика показывает
     /// снаружи. Одной команде это даёт конец пакета, а между командами — [`Self::settle`].
     is_settled: bool,
+    /// Прошедшие команды, если их просили помнить: жесту предстоит их повторять.
+    kept: Option<Vec<EditorCommand>>,
+    /// Команда, на которой пакет споткнулся, и её отказ. Помнят вместе с прошедшими.
+    stumbled: Option<Box<(EditorCommand, CommandError)>>,
 }
 
 impl Batch {
     /// Начинает пакет над копией снимка. Все его команды идут в одном месте.
     pub fn over(snapshot: &Project, place: Place, basis: Basis<'_>) -> Result<Self, CommandError> {
+        labour::note();
         let knowledge = match basis {
             Basis::AsShown(knowledge) => knowledge.clone(),
             Basis::Final(knowledge) => {
@@ -85,6 +91,8 @@ impl Batch {
         let heard = knowledge.hear(snapshot);
         let mut standing = heard.clone();
         standing.stand_at(place).map_err(CommandError::PlaceGone)?;
+        // Отсюда и до конца пакета номера его: чужая правка рядом первого из них уже не сдвинет.
+        standing.begin_numbering();
         Ok(Self {
             place,
             knowledge,
@@ -92,7 +100,30 @@ impl Batch {
             heard,
             steps: Steps::over(&standing),
             is_settled: true,
+            kept: None,
+            stumbled: None,
         })
+    }
+
+    /// Дальше пакет помнит свои команды: по ним его подпишут и спросят права. Забыть уже запомненное нельзя: пакет собирает
+    /// чужой код, и мимо проверки прав он прошёл бы именно так.
+    pub fn keep_commands(&mut self) {
+        self.kept.get_or_insert_with(Vec::new);
+    }
+
+    /// Прошедшие команды по порядку, с настоящими номерами вместо ссылок на созданное. Пусто, если помнить их не просили.
+    pub fn commands(&self) -> &[EditorCommand] {
+        self.kept.as_deref().unwrap_or_default()
+    }
+
+    /// Команда, на которой пакет споткнулся, и почему. `None` — споткнулась не команда или помнить их не просили.
+    pub fn stumbled(&self) -> Option<(&EditorCommand, &CommandError)> {
+        let (command, cause) = &**self.stumbled.as_ref()?;
+        Some((command, cause))
+    }
+
+    pub(super) fn give_commands(&mut self) -> Vec<EditorCommand> {
+        self.kept.take().unwrap_or_default()
     }
 
     /// Весь проект после прошлых команд, поставленный в начало: таким его сравнивают с другими снимками. Порядка здесь ещё
@@ -115,16 +146,25 @@ impl Batch {
     pub fn take(&mut self, command: EditorCommand) -> Result<&DocumentChange, CommandError> {
         self.settle()?;
         let part = self.steps.changes.len();
+        let kept = self.kept.is_some().then(|| command.clone());
         let done = self.steps.take(command, &self.knowledge);
-        // Отказать команда могла как раз потому, что ответа ещё нет: тогда это и есть причина.
-        done.map_err(|cause| self.unanswered().unwrap_or(cause))?;
+        if let Err(cause) = done {
+            // Отказать команда могла как раз потому, что ответа ещё нет: тогда это и есть причина.
+            let cause = self.unanswered().unwrap_or(cause);
+            self.stumbled = kept.map(|command| Box::new((command, cause.clone())));
+            return Err(cause);
+        }
+        self.stumbled = None;
+        if let Some(own) = &mut self.kept {
+            own.extend(kept);
+        }
         let change = &self.steps.changes[part];
         self.is_settled = change.is_unchanged();
         Ok(change)
     }
 
     /// Чего не хватило прошедшим командам и той, что отказала.
-    pub(super) fn unanswered(&self) -> Option<CommandError> {
+    pub fn unanswered(&self) -> Option<CommandError> {
         unanswered(&self.knowledge)
     }
 

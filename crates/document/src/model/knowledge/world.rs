@@ -89,7 +89,7 @@ impl Worlds {
         })
     }
 
-    fn known(&self) -> &[Arc<KnownWorld>] {
+    pub(super) fn known(&self) -> &[Arc<KnownWorld>] {
         match self {
             Self::Known(worlds) => worlds,
             Self::Released => &[],

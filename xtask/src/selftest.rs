@@ -75,52 +75,49 @@ const CASES: &[Case] = &[
         expected: &["у крейта `unlisted` нет правил"],
     },
     Case {
-        title: "новый обход контроллера",
+        title: "окно завело себе второй документ",
         changes: &[Change::Append(
             "src/app/preview.rs",
-            "\nfn probe(app: &mut EditorApp) { app.controller.apply(command); }\n",
+            "\nfn probe(own: &mut crate::editor::EditorController) { own.undo(); }\n",
         )],
-        expected: &["новое нарушение: bypass | src/app/preview.rs | controller.apply"],
+        expected: &["новое нарушение: bypass | src/app/preview.rs | EditorController"],
     },
     Case {
-        title: "обходы через другие методы записи",
+        title: "обходы через методы записи",
         changes: &[Change::Append(
             "src/app/preview.rs",
-            "\nfn probe(app: &mut EditorApp) {\n    app.controller.apply_beside_gesture(command);\n    \
-             app.controller.apply_at(place, command);\n    app.controller.replace_document(other, origin);\n    \
-             app.controller.begin_save();\n    app.workspace_mut().set_proxies(proxies);\n}\n",
+            "\nfn probe(app: &mut EditorApp) {\n    app.workspace_mut().set_proxies(proxies);\n    \
+             app.workspace.set_storage(storage);\n    app.state.curves.save(curve);\n}\n",
         )],
         expected: &[
-            "bypass | src/app/preview.rs | controller.apply_beside_gesture",
-            "bypass | src/app/preview.rs | controller.apply_at",
-            "bypass | src/app/preview.rs | controller.replace_document",
-            "bypass | src/app/preview.rs | controller.begin_save",
             "bypass | src/app/preview.rs | workspace.set_proxies",
+            "bypass | src/app/preview.rs | workspace.set_storage",
+            "bypass | src/app/preview.rs | curves.save",
         ],
     },
     Case {
-        title: "новый метод записи у контроллера сразу под охраной",
+        title: "новый метод записи у настроек сразу под охраной",
         changes: &[
             Change::After(
-                "crates/document/src/editor/controller.rs",
-                "impl EditorController {",
+                "src/workspace/mod.rs",
+                "impl Workspace {",
                 "    pub fn selftest_write<F: Fn(u8) -> u8>(&mut self, _: F) {}",
             ),
             Change::Append(
                 "src/app/preview.rs",
-                "\nfn probe(app: &mut EditorApp) { app.controller.selftest_write(same); }\n",
+                "\nfn probe(app: &mut EditorApp) { app.workspace.selftest_write(same); }\n",
             ),
         ],
-        expected: &["bypass | src/app/preview.rs | controller.selftest_write"],
+        expected: &["bypass | src/app/preview.rs | workspace.selftest_write"],
     },
     Case {
         title: "рабочий код после тестового `const fn`",
         changes: &[Change::Append(
             "crates/document/src/model/ids.rs",
             "\nstruct Probe;\nimpl Probe {\n    #[cfg(test)]\n    const fn absent() {}\n    \
-             fn follow(app: &mut App) { app.controller.apply(command); }\n}\n",
+             fn follow(app: &mut App) { app.workspace.set_proxies(proxies); }\n}\n",
         )],
-        expected: &["bypass | crates/document/src/model/ids.rs | controller.apply"],
+        expected: &["bypass | crates/document/src/model/ids.rs | workspace.set_proxies"],
     },
     Case {
         title: "корень программы звёздочкой",

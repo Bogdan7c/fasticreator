@@ -11,6 +11,8 @@ pub mod reads;
 pub mod reasons;
 mod refusals;
 mod report;
+mod unborn;
+mod units;
 pub mod wire;
 
 pub use commands::{
@@ -20,10 +22,13 @@ pub use commands::{
 };
 pub use fault::Fault;
 pub use language::{
-    Aim, Probe, availability, capabilities, hide_content, probe, refusals_of, rights_of,
+    Access, Aim, HIDDEN, Probe, access_of, availability, capabilities, hide_content, probe,
+    refusals_of, rights_of, settle_files,
 };
 pub use names::Names;
-pub use package::{Account, PackageFault, Performed, Report, Stage, perform, record, run};
+pub use package::{
+    Account, PackageFault, Performed, Report, Stage, label_of, perform, record, run,
+};
 pub use reads::{Answer, Query, Shelf, answer};
 pub use refusals::{
     fault_of_gesture, fault_of_history, fault_of_numbers, fault_of_place, fault_of_waiting,
@@ -31,3 +36,5 @@ pub use refusals::{
 pub use report::{
     CONSEQUENCES, field_path, object_name, place_name, place_of, property_path, touched_between,
 };
+pub use unborn::Unborn;
+pub use units::{Content, unit_name, unit_of, value_of_unit};

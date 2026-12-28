@@ -16,7 +16,7 @@ pub(crate) mod tests;
 mod ties;
 
 use super::{Project, SequenceId, place::Place};
-use crate::model::{difference::DocumentObject, ids::ClipId};
+use crate::model::{difference::DocumentObject, ids::ClipId, labour};
 use changes::Changes;
 use std::fmt;
 
@@ -193,6 +193,7 @@ impl Project {
         if self.is_same(before) {
             return Vec::new();
         }
+        labour::note();
         let found = self.find_breaches(before);
         if found.is_empty() {
             return found;

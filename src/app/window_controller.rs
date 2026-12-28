@@ -1,13 +1,15 @@
 //! Окно как клиент документа: правит его и читает из того места, куда человек смотрит.
 //!
-//! Документ принадлежит [`EditorController`], взгляд — окну ([`ClientView`]). Здесь они встречаются: каждая команда уходит
-//! с открытым местом, а панели и плеер получают готовое чтение этого же места. Перейти в другой монтаж, вид или формат —
-//! значит перечитать документ, а не изменить его.
+//! Документ принадлежит сессии ядра, взгляд — окну ([`ClientView`]). Здесь они встречаются: каждая команда уходит с открытым
+//! местом, а панели и плеер получают готовое чтение этого же места. Перейти в другой монтаж, вид или формат — значит
+//! перечитать документ, а не изменить его.
+//!
+//! У сессии окно берёт снимок ([`View`]) и до следующей перемены читает только его: под замок ради каждой надписи не ходят.
+//! Чужую правку оно видит, когда её увидит ([`WindowController::catch_up`]).
 
 use crate::editor::{
-    AutosaveBegin, AutosaveScope, CommandError, CommandOutcome, DocumentOrigin, DocumentRevision,
-    EditorCommand, EditorController, GestureError, GestureOutcome, HistoryError, HistoryOutcome,
-    SaveBegin, SaveState, SaveTarget, SaveTicket,
+    AutosaveBegin, AutosaveScope, Batch, CommandOutcome, DocumentOrigin, DocumentRevision,
+    EditorCommand, GestureOutcome, HistoryOutcome, SaveBegin, SaveState, SaveTarget, SaveTicket,
 };
 use crate::model::{
     knowledge::{Knowledge, KnownProject},
@@ -16,7 +18,12 @@ use crate::model::{
     window_view::WindowView,
 };
 use crate::state::client_view::ClientView;
-use std::{cell::RefCell, ops::Deref, sync::Arc, time::SystemTime};
+use kernel::{Cause, Ear, Host, Link, Opened, Package, Refused, Session, View};
+use protocol::Refusal;
+use std::{cell::RefCell, sync::Arc, time::SystemTime};
+
+/// Сколько новостей брать за раз. Окну важно лишь, что они были: очередь опустошается вся, а пачка держит её короткой.
+const NEWS_AT_ONCE: usize = 256;
 
 /// Какой документ сейчас виден в окне. Меняется от правки, от каждого кадра жеста и от перехода в другое место.
 ///
@@ -32,9 +39,15 @@ pub(super) enum MoveError {
     Gone(PlaceGone),
 }
 
-#[derive(Debug)]
 pub struct WindowController {
-    editor: EditorController,
+    /// Полная власть над сессией: открыть проект, начать запись, принять ответы служб.
+    host: Host,
+    session: Session,
+    /// Связь владельца: от его имени окно правит.
+    link: Link,
+    ear: Ear,
+    /// Документ и всё, что о нём известно, на миг последнего взгляда.
+    sight: View,
     view: ClientView,
     readings: Readings,
     /// Чтения мест, которых сейчас на экране нет: показанному место в памяти они не занимают.
@@ -52,20 +65,20 @@ pub struct WindowController {
     writing_view: Option<(SaveTicket, WindowView)>,
 }
 
-/// Всё, что от взгляда не зависит, читают у самого владельца документа.
-impl Deref for WindowController {
-    type Target = EditorController;
-
-    fn deref(&self) -> &EditorController {
-        &self.editor
-    }
-}
-
 impl WindowController {
-    pub fn new(editor: EditorController) -> Self {
-        let nothing = Arc::new(editor.document().clone());
+    /// Подключает окно к сессии.
+    pub fn new(host: Host) -> anyhow::Result<Self> {
+        let session = host.session();
+        let joined = crate::session::connect_window(&session)?;
+        let sight = session.view(joined.link);
+        let sight = sight.map_err(|refusal| anyhow::anyhow!("{:?}", refusal.reason))?;
+        let nothing = Arc::new(sight.shown.clone());
         let mut controller = Self {
-            editor,
+            host,
+            session,
+            link: joined.link,
+            ear: joined.ear,
+            sight,
             view: ClientView::default(),
             readings: Readings::default(),
             elsewhere: RefCell::default(),
@@ -77,7 +90,89 @@ impl WindowController {
             writing_view: None,
         };
         controller.read_again();
-        controller
+        Ok(controller)
+    }
+
+    #[cfg(test)]
+    pub fn of(document: Project) -> Self {
+        let host = crate::session::open(document, &Default::default(), Default::default());
+        Self::new(host.unwrap()).unwrap()
+    }
+
+    pub(super) const fn host(&self) -> &Host {
+        &self.host
+    }
+
+    /// Новое ухо на те же новости: им ждут в стороне от окна.
+    pub(super) fn another_ear(&self) -> Result<Ear, Refusal> {
+        self.session.ear(self.link)
+    }
+
+    /// Не изменилось ли что-нибудь без окна: правка другого клиента, сохранение, ответ ядру.
+    /// Отвечает, видно ли это на экране.
+    pub(super) fn catch_up(&mut self) -> bool {
+        if !self.ear.has_news() {
+            return false;
+        }
+        loop {
+            match self.session.read_events(self.link, NEWS_AT_ONCE) {
+                Ok(batch) if batch.events.len() < NEWS_AT_ONCE => break,
+                Ok(_) => {}
+                Err(refusal) => {
+                    eprintln!("Новости ядра не прочитались: {:?}", refusal.reason);
+                    break;
+                }
+            }
+        }
+        let before = self.version;
+        self.follow();
+        self.version != before
+    }
+
+    pub fn knowledge(&self) -> &Knowledge {
+        &self.sight.knowledge
+    }
+
+    /// Документ без жестов: то, что пойдёт в файл.
+    pub fn confirmed_document(&self) -> &Project {
+        &self.sight.confirmed
+    }
+
+    pub fn revision(&self) -> DocumentRevision {
+        self.sight.revision
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.sight.can_undo
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.sight.can_redo
+    }
+
+    pub fn gesture_active(&self) -> bool {
+        self.sight.gesture.is_some()
+    }
+
+    pub fn save_in_progress(&self) -> bool {
+        self.sight.is_writing
+    }
+
+    pub fn is_counting(&self) -> bool {
+        self.sight.is_counting
+    }
+
+    pub fn has_unkept_numbers(&self) -> bool {
+        self.sight.has_unkept_numbers
+    }
+
+    pub fn saved_at(&self) -> Option<SystemTime> {
+        self.sight.saved_at
+    }
+
+    #[cfg(test)]
+    pub fn identity(&self) -> Option<crate::model::identity::ProjectIdentity> {
+        self.sight.identity
     }
 
     /// Документ, каким он виден в окне: вместе с жестом, в открытом виде и формате.
@@ -87,12 +182,12 @@ impl WindowController {
 
     /// Тот же документ, каким он хранится: с жестом, но без взгляда. На нём примеряют правки.
     pub fn stored_document(&self) -> &Project {
-        self.editor.document()
+        &self.sight.shown
     }
 
     /// Документ вместе с посчитанным о нём: так его показывают.
     pub fn known(&self) -> KnownProject<'_> {
-        KnownProject::new(self.document(), self.editor.knowledge())
+        KnownProject::new(self.document(), self.knowledge())
     }
 
     /// Документ, от которого считается перетаскивание: кадр предпросмотра в него не входит.
@@ -122,30 +217,39 @@ impl WindowController {
         if place == self.place() {
             return Ok(Arc::clone(&self.seen));
         }
-        let (document, knowledge) = (self.editor.document(), self.editor.knowledge());
+        let (document, knowledge) = (&self.sight.shown, &self.sight.knowledge);
         let mut readings = self.elsewhere.borrow_mut();
         readings.read(document, place, knowledge)
     }
 
+    /// Берёт у сессии свежий снимок. Отказать владельцу она может, только если упала сама: окно остаётся с прежним.
+    fn look(&mut self) {
+        match self.session.view(self.link) {
+            Ok(sight) => self.sight = sight,
+            Err(refusal) => eprintln!("Ядро не показало документ: {:?}", refusal.reason),
+        }
+    }
+
     /// Перечитывает документ после любой его перемены. Если место убрали, окно оказывается в ближайшем к нему.
     fn read_again(&mut self) {
-        let knowledge = self.editor.knowledge();
+        let knowledge = &self.sight.knowledge;
         let mut read = |document: &Project, place: Place| {
             let place = document.nearest_place(place);
             let seen = self.readings.read(document, place, knowledge);
             // Ближайшее место есть всегда, поэтому запасной путь — документ как он хранится.
             seen.unwrap_or_else(|_| Arc::new(document.clone()))
         };
-        let seen = read(self.editor.document(), self.view.place());
+        let seen = read(&self.sight.shown, self.view.place());
         self.view.stand_at(seen.place());
-        self.before_preview = read(self.editor.document_before_preview(), self.view.place());
+        self.before_preview = read(&self.sight.base, self.view.place());
         self.seen = seen;
-        self.hand_is_ahead = self.editor.gesture_active()
-            && self.editor.document() != self.editor.confirmed_document();
+        self.hand_is_ahead =
+            self.sight.gesture.is_some() && self.sight.shown != self.sight.confirmed;
     }
 
     /// То же после того, что меняет увиденное.
     fn follow(&mut self) {
+        self.look();
         let before = Arc::clone(&self.seen);
         self.read_again();
         if !self.seen.is_same(&before) {
@@ -155,14 +259,12 @@ impl WindowController {
 
     /// Переходит в другое место. Документ, его версия, история и сохранность остаются прежними.
     pub(super) fn go_to(&mut self, place: Place) -> Result<(), MoveError> {
-        if self.editor.gesture_active() {
+        if self.gesture_active() {
             return Err(MoveError::GestureOpen);
         }
-        self.editor
-            .document()
-            .check_place(place)
-            .map_err(MoveError::Gone)?;
-        self.editor.finish_typing();
+        let shown = &self.sight.shown;
+        shown.check_place(place).map_err(MoveError::Gone)?;
+        self.finish_typing();
         self.view.stand_at(place);
         self.follow();
         Ok(())
@@ -175,7 +277,7 @@ impl WindowController {
 
     /// Применяет команду там, куда смотрит окно.
     #[cfg(test)]
-    pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, CommandError> {
+    pub fn apply(&mut self, command: EditorCommand) -> Result<CommandOutcome, Refused> {
         self.apply_at(self.place(), command)
     }
 
@@ -184,8 +286,8 @@ impl WindowController {
         &mut self,
         place: Place,
         command: EditorCommand,
-    ) -> Result<CommandOutcome, CommandError> {
-        let outcome = self.editor.apply(place, command);
+    ) -> Result<CommandOutcome, Refused> {
+        let outcome = self.session.apply(self.link, place, command);
         self.follow();
         outcome
     }
@@ -195,10 +297,8 @@ impl WindowController {
         &mut self,
         place: Place,
         command: EditorCommand,
-    ) -> Result<CommandOutcome, CommandError> {
-        let outcome = self.editor.apply_beside_gesture(place, command);
-        self.follow();
-        outcome
+    ) -> Result<CommandOutcome, Refused> {
+        self.run(&Package::at(place), &command)
     }
 
     /// Дописывает правку, сделанную в месте `place` к версии `since`.
@@ -207,60 +307,80 @@ impl WindowController {
         since: DocumentRevision,
         place: Place,
         command: EditorCommand,
-    ) -> Result<CommandOutcome, CommandError> {
-        let outcome = self.editor.complete(since, place, command);
-        self.follow();
-        outcome
+    ) -> Result<CommandOutcome, Refused> {
+        self.run(&Package::at(place).completing(since), &command)
     }
 
-    pub(super) fn preview(
+    fn run(
         &mut self,
-        command: EditorCommand,
-    ) -> Result<CommandOutcome, CommandError> {
-        let outcome = self.editor.preview(self.place(), command);
+        package: &Package,
+        command: &EditorCommand,
+    ) -> Result<CommandOutcome, Refused> {
+        let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
+        let done = self.session.run(self.link, package, taking);
+        self.follow();
+        done.map(|(outcome, ())| outcome)
+    }
+
+    /// Кадр под рукой. Руки нет — это обычная команда: число в поле набирают без нажатия.
+    pub(super) fn preview(&mut self, command: EditorCommand) -> Result<CommandOutcome, Refused> {
+        if !self.gesture_active() {
+            return self.apply_at(self.place(), command);
+        }
+        let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
+        let frame = self.session.preview(self.link, taking);
+        self.follow();
+        frame.map(|frame| frame.outcome)
+    }
+
+    /// Под рукой некуда встать. Руки нет — и показывать нечего.
+    pub(super) fn preview_nothing(&mut self) -> Result<(), Refused> {
+        if !self.gesture_active() {
+            return Ok(());
+        }
+        let frame = self.session.preview_nothing(self.link);
+        self.follow();
+        frame.map(drop)
+    }
+
+    pub(super) fn begin_gesture(&mut self) -> Result<(), Refusal> {
+        let begun = self.session.begin_gesture(self.link, self.place());
+        self.look();
+        begun.map(drop)
+    }
+
+    pub(super) fn commit_gesture(&mut self) -> Result<GestureOutcome, Refusal> {
+        let outcome = self.session.commit_gesture(self.link);
         self.follow();
         outcome
     }
 
-    pub(super) fn preview_nothing(&mut self) {
-        self.editor.preview_nothing();
-        self.follow();
-    }
-
-    pub(super) fn begin_gesture(&mut self) -> Result<(), GestureError> {
-        self.editor.begin_gesture(self.place())
-    }
-
-    pub(super) fn commit_gesture(&mut self) -> GestureOutcome {
-        let outcome = self.editor.commit_gesture();
-        self.follow();
-        outcome
-    }
-
-    pub(super) fn cancel_gesture(&mut self) -> GestureOutcome {
-        let outcome = self.editor.cancel_gesture();
+    pub(super) fn cancel_gesture(&mut self) -> Result<GestureOutcome, Refusal> {
+        let outcome = self.session.cancel_gesture(self.link);
         self.follow();
         outcome
     }
 
     pub(super) fn finish_typing(&mut self) {
-        self.editor.finish_typing();
+        if let Err(refusal) = self.session.finish_typing(self.link) {
+            eprintln!("Набор текста не закончен: {:?}", refusal.reason);
+        }
     }
 
-    pub(super) fn undo(&mut self) -> Result<HistoryOutcome, HistoryError> {
-        let outcome = self.editor.undo();
+    pub(super) fn undo(&mut self) -> Result<HistoryOutcome, Refusal> {
+        let outcome = self.session.undo(self.link);
         self.go_after(&outcome);
         outcome
     }
 
-    pub(super) fn redo(&mut self) -> Result<HistoryOutcome, HistoryError> {
-        let outcome = self.editor.redo();
+    pub(super) fn redo(&mut self) -> Result<HistoryOutcome, Refusal> {
+        let outcome = self.session.redo(self.link);
         self.go_after(&outcome);
         outcome
     }
 
     /// Шаг истории приводит окно туда, где правку делали.
-    fn go_after(&mut self, outcome: &Result<HistoryOutcome, HistoryError>) {
+    fn go_after(&mut self, outcome: &Result<HistoryOutcome, Refusal>) {
         if let Ok(HistoryOutcome::Restored(step)) = outcome {
             self.view.stand_at(step.place());
         }
@@ -270,7 +390,8 @@ impl WindowController {
     /// Принимает ответы служб. Документ от них не меняется, а увиденное может: клип услышал песню, стрелка в другом
     /// формате нашла свой предмет на выправленном кадре.
     pub(super) fn learn(&mut self, knowledge: Knowledge) {
-        self.editor.learn(knowledge);
+        // Ответы о прежнем проекте сессия отбросит сама: снимок помнит, о котором они.
+        self.host.learn(&self.sight.learned(knowledge));
         self.follow();
     }
 
@@ -280,19 +401,20 @@ impl WindowController {
         document: Project,
         origin: DocumentOrigin,
         view: WindowView,
-    ) {
-        self.editor.replace_document(document, origin);
+    ) -> Result<(), Refusal> {
+        self.host.open(Opened { document, origin })?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
         self.kept_view = view;
         self.writing_view = None;
         self.follow();
+        Ok(())
     }
 
     /// Сохранность, какой её видит человек. Сам документ судит по подтверждённому, а недотянутого в файле нет: окно этого не
     /// скрывает и перед закрытием спрашивает.
     pub fn save_state(&self) -> SaveState {
-        match self.editor.save_state() {
+        match self.sight.file {
             SaveState::Saved | SaveState::NeverSaved if self.hand_is_ahead => SaveState::Dirty,
             state => state,
         }
@@ -304,7 +426,12 @@ impl WindowController {
     }
 
     pub(super) fn begin_save(&mut self, target: SaveTarget) -> Option<SaveBegin> {
-        let begin = self.editor.begin_save(target)?;
+        self.begin_save_for(target, Cause::client(self.link.client()))
+    }
+
+    fn begin_save_for(&mut self, target: SaveTarget, cause: Cause) -> Option<SaveBegin> {
+        let begin = self.host.begin_save(target, cause)?;
+        self.look();
         self.writing_view = Some((begin.ticket, self.view.kept()));
         Some(begin)
     }
@@ -312,10 +439,12 @@ impl WindowController {
     /// То же без просьбы человека. Документ мог и не измениться: тогда пишут ради одного взгляда или одного счёта номеров.
     pub(super) fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<AutosaveBegin> {
         if scope == AutosaveScope::Everything && self.has_unkept_view() {
-            let begin = self.begin_save(SaveTarget::OwnFile);
+            let begin = self.begin_save_for(SaveTarget::OwnFile, Cause::kernel());
             return begin.map(AutosaveBegin::Project);
         }
-        self.editor.begin_autosave(scope)
+        let begin = self.host.begin_autosave(scope);
+        self.look();
+        begin
     }
 
     pub(super) fn complete_save(&mut self, ticket: SaveTicket, written_at: SystemTime) -> bool {
@@ -323,10 +452,14 @@ impl WindowController {
         if let Some((_, view)) = written {
             self.kept_view = view;
         }
-        self.editor.complete_save(ticket, written_at)
+        let is_own = self.host.complete_save(ticket, written_at);
+        self.look();
+        is_own
     }
 
     pub(super) fn fail_save(&mut self, ticket: SaveTicket) -> bool {
-        self.editor.fail_save(ticket)
+        let is_own = self.host.fail_save(ticket);
+        self.look();
+        is_own
     }
 }

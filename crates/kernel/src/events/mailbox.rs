@@ -1,6 +1,6 @@
 //! Очередь одного клиента. Она ограничена, а клиента никто не ждёт.
-use super::{Eyes, Posted, Subject};
-use protocol::{Event, EventNumber, Gap, Topic};
+use super::{Eyes, Posted, Subject, sight::Seen};
+use protocol::{Event, EventNumber, Gap, ProjectId, Topic};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
@@ -35,6 +35,28 @@ pub struct Batch {
     pub has_more: bool,
 }
 
+/// Нужное не поместилось. Вместо него клиент получит разрыв, а само оно больше ни к чему.
+pub(crate) struct Overflow {
+    pub gap: Gap,
+    pub lost: Vec<Posted>,
+}
+
+/// То же, но спрятать в событиях то, чего клиенту не видно, ещё предстоит. Большое событие при этом копируют, поэтому делают
+/// это вне замка.
+pub(crate) struct Unread {
+    events: Vec<Seen>,
+    rest: Batch,
+}
+
+impl Unread {
+    pub fn into_batch(self) -> Batch {
+        Batch {
+            events: self.events.into_iter().map(Seen::into_event).collect(),
+            ..self.rest
+        }
+    }
+}
+
 impl Mailbox {
     pub fn new(topics: Vec<Topic>) -> Self {
         Self {
@@ -64,8 +86,24 @@ impl Mailbox {
         self.gap = Some(gap);
     }
 
+    /// Открыт другой проект: непрочитанное о прежнем клиенту уже не нужно. Прежнюю очередь отдаёт, чтобы её освободили вне
+    /// замка.
+    pub fn replace_project(&mut self, project: ProjectId, number: EventNumber) -> Self {
+        let topics = self.topics.clone();
+        let next = Self {
+            gap: Some(Gap {
+                lost: None,
+                topics: topics.clone(),
+                resume_after: number,
+                project: Some(project),
+            }),
+            ..Self::new(topics)
+        };
+        std::mem::replace(self, next)
+    }
+
     /// Кладёт событие и отвечает, не пришлось ли выбросить нужное.
-    pub fn put(&mut self, posted: Posted, most: NonZeroUsize) -> Result<(), Gap> {
+    pub fn put(&mut self, posted: Posted, most: NonZeroUsize) -> Result<(), Overflow> {
         let subject = posted.subject();
         if let Some(former) = subject.and_then(|subject| self.latest.remove(&subject)) {
             self.passing.insert(former.event.number, former);
@@ -79,7 +117,7 @@ impl Mailbox {
                 self.thinned += 1;
                 return Ok(());
             } else {
-                return Err(self.give_up(&posted));
+                return Err(self.give_up(posted));
             }
         }
         self.weight += posted.weight();
@@ -96,35 +134,40 @@ impl Mailbox {
     }
 
     /// Нужное не помещается. Досказывать половину нет смысла: клиент перечитает снимок и пойдёт дальше.
-    fn give_up(&mut self, newest: &Posted) -> Gap {
+    fn give_up(&mut self, newest: Posted) -> Overflow {
         self.weight = 0;
-        let mut lost = 0;
-        let mut topics: Vec<Topic> = Vec::new();
+        let resume_after = newest.event.number;
         let latest = std::mem::take(&mut self.latest).into_values();
         let waiting = self.important.drain(..).chain(latest);
-        for posted in waiting.chain([newest.clone()]) {
-            lost += 1;
-            topics.push(posted.event.body.topic());
-        }
+        let given_up: Vec<Posted> = waiting.chain([newest]).collect();
+        let mut lost = given_up.len() as u64;
+        let topics = given_up.iter().map(|posted| posted.event.body.topic());
+        let mut topics: Vec<Topic> = topics.collect();
         let mut is_counted = true;
+        let mut project = None;
         if let Some(former) = self.gap.take() {
             is_counted = former.lost.is_some();
             lost += former.lost.unwrap_or(0);
             topics.extend(former.topics);
+            project = former.project;
         }
         topics.sort();
         topics.dedup();
         let gap = Gap {
+            project,
             lost: is_counted.then_some(lost),
             topics,
-            resume_after: newest.event.number,
+            resume_after,
         };
         self.gap = Some(gap.clone());
-        gap
+        Overflow {
+            gap,
+            lost: given_up,
+        }
     }
 
     /// Права сверяются здесь ещё раз: их могли отозвать, пока событие ждало.
-    pub fn read(&mut self, most: usize, eyes: &Eyes<'_>, last: EventNumber) -> Batch {
+    pub fn read(&mut self, most: usize, eyes: &Eyes<'_>, last: EventNumber) -> Unread {
         let gap = self.gap.take();
         let mut events = Vec::new();
         let mut told_up_to = gap.as_ref().map_or(EventNumber(0), |gap| gap.resume_after);
@@ -136,13 +179,14 @@ impl Mailbox {
             events.extend(eyes.view(&posted));
         }
         let has_more = !self.is_empty();
-        Batch {
+        let rest = Batch {
             gap,
-            events,
+            events: Vec::new(),
             told_up_to: if has_more { told_up_to } else { last },
             thinned: std::mem::take(&mut self.thinned),
             has_more,
-        }
+        };
+        Unread { events, rest }
     }
 
     /// Три очереди читаются как одна, по порядку номеров.

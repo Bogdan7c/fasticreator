@@ -4,13 +4,16 @@ mod sight;
 
 pub use mailbox::Batch;
 
-pub(crate) use mailbox::Mailbox;
+pub(crate) use mailbox::{Mailbox, Overflow, Unread};
 pub(crate) use sight::Eyes;
 
-use crate::rights::Permit;
+use crate::{
+    detail::{Detail, ToldRefusal},
+    rights::Permit,
+};
 use protocol::{
-    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, Right, Topic, Value,
-    VariantId,
+    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, ProjectId, Right, Topic,
+    Value, VariantId,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -52,20 +55,44 @@ pub struct News {
     pub body: EventBody,
     /// Право сверх обычного для такого события: например, глубокая диагностика вместо сводной.
     pub also_needs: Option<Right>,
+    /// Сколько документа видно в отказе, о котором новость.
+    detail: Detail,
+    /// Доля предела, которую новость занимает. Считают её заранее, до замка.
+    weight: usize,
 }
 
 impl News {
     pub fn new(cause: Cause, body: EventBody) -> Self {
         Self {
+            weight: weight_of(&body),
             cause,
             body,
             also_needs: None,
+            detail: Detail::Nothing,
+        }
+    }
+
+    /// Клиенту отказали.
+    pub(crate) fn refused(cause: Cause, told: &ToldRefusal) -> Self {
+        let refusal = Arc::clone(&told.refusal);
+        Self {
+            detail: told.detail,
+            weight: told.weight,
+            ..Self::new(cause, EventBody::Refused { refusal })
         }
     }
 
     pub fn needing(mut self, right: Right) -> Self {
         self.also_needs = Some(right);
         self
+    }
+}
+
+/// Событие весит единицу и ещё по единице на каждый названный в нём объект.
+fn weight_of(body: &EventBody) -> usize {
+    1 + match body {
+        EventBody::Edited { touched, .. } | EventBody::Undone { touched, .. } => touched.len(),
+        _ => 0,
     }
 }
 
@@ -76,6 +103,8 @@ pub(crate) struct Posted {
     pub also_needs: Option<Right>,
     /// По какому праву это сделано. Отозвали его — подробностей не увидит и тот, кто заказывал.
     pub permit: Option<Permit>,
+    pub detail: Detail,
+    weight: usize,
 }
 
 /// О чём новость, если от каждой такой нужна только последняя.
@@ -95,11 +124,8 @@ impl Posted {
     }
 
     /// Доля предела, которую занимает событие.
-    pub fn weight(&self) -> usize {
-        1 + match &self.event.body {
-            EventBody::Edited { touched, .. } | EventBody::Undone { touched, .. } => touched.len(),
-            _ => 0,
-        }
+    pub const fn weight(&self) -> usize {
+        self.weight
     }
 }
 
@@ -113,6 +139,8 @@ pub(crate) struct Stream {
     latest: BTreeMap<Subject, Posted>,
     /// Последнее выброшенное из памяти по каждой теме.
     forgotten: BTreeMap<Topic, EventNumber>,
+    /// Какой проект открыли последним и под каким номером.
+    replaced: Option<(EventNumber, ProjectId)>,
 }
 
 impl Stream {
@@ -123,14 +151,32 @@ impl Stream {
             kept_weight: 0,
             latest: BTreeMap::new(),
             forgotten: BTreeMap::new(),
+            replaced: None,
         }
+    }
+
+    /// Новости прежнего проекта к новому не относятся: их отдают, чтобы освободить вне замка. Номер достаётся самой перемене:
+    /// событий под ним нет.
+    pub fn replace_project(&mut self, project: ProjectId) -> (EventNumber, VecDeque<Posted>) {
+        self.last = EventNumber(self.last.0 + 1);
+        let former = std::mem::take(&mut self.kept);
+        self.kept_weight = 0;
+        self.latest.clear();
+        self.replaced = Some((self.last, project));
+        (self.last, former)
     }
 
     pub fn last(&self) -> EventNumber {
         self.last
     }
 
-    pub fn add(&mut self, news: News, permit: Option<Permit>, most_kept: usize) -> Posted {
+    /// Записывает новость. Вместе с ней отдаёт те, которым не осталось места.
+    pub fn add(
+        &mut self,
+        news: News,
+        permit: Option<Permit>,
+        most_kept: usize,
+    ) -> (Posted, Vec<Posted>) {
         self.last = EventNumber(self.last.0 + 1);
         let posted = Posted {
             event: Arc::new(Event {
@@ -141,6 +187,8 @@ impl Stream {
             }),
             also_needs: news.also_needs,
             permit,
+            detail: news.detail,
+            weight: news.weight,
         };
         let subject = posted.subject();
         if !posted.event.body.can_be_thinned() {
@@ -153,14 +201,16 @@ impl Stream {
         } else if let Some(subject) = subject {
             self.latest.insert(subject, posted.clone());
         }
+        let mut forgotten = Vec::new();
         while self.kept_weight > most_kept
             && let Some(old) = self.kept.pop_front()
         {
             self.kept_weight -= old.weight();
             let topic = old.event.body.topic();
             self.forgotten.insert(topic, old.event.number);
+            forgotten.push(old);
         }
-        posted
+        (posted, forgotten)
     }
 
     /// Показ каждого варианта, каким он был в последней новости.
@@ -187,8 +237,11 @@ impl Stream {
             let forgotten = self.forgotten.get(topic);
             forgotten.is_some_and(|number| *number > after)
         };
-        if is_foreign || needed.iter().any(is_forgotten) {
+        let replaced = self.replaced.as_ref();
+        let replaced = replaced.filter(|(number, _)| is_foreign || *number > after);
+        if is_foreign || replaced.is_some() || needed.iter().any(is_forgotten) {
             return Err(Gap {
+                project: replaced.map(|(_, project)| project.clone()),
                 lost: None,
                 topics: needed,
                 resume_after: self.last,

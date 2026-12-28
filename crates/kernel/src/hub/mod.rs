@@ -3,7 +3,9 @@ mod access;
 mod entry;
 mod lending;
 mod news;
+mod project;
 mod repeats;
+mod several;
 mod work;
 
 pub use news::{Snapshot, Subscribed};
@@ -11,7 +13,7 @@ pub use news::{Snapshot, Subscribed};
 use crate::{
     accounts::Accounts,
     bell::{Bell, Ear},
-    clients::{Client, Clients},
+    clients::{Client, Clients, Link, Standing},
     events::Stream,
     jobs::Jobs,
     leases::Leases,
@@ -21,7 +23,7 @@ use crate::{
     time::Now,
 };
 use protocol::{ClientId, EventNumber, GestureId, Refusal, ResourceId, SessionId};
-use std::time::Duration;
+use std::{any::Any, time::Duration};
 
 /// Клиенты, права, события, работы, аренды и память об ответах.
 ///
@@ -47,6 +49,25 @@ pub struct Hub {
     last_question: u64,
     for_executors: Bell,
     for_tick: Bell,
+    /// Забытые ответы и новости. Освобождают их вне замка: правка тысяч клипов оставляет такие же большие следы.
+    spent: Spent,
+}
+
+/// То, что больше никому не нужно.
+#[derive(Default)]
+#[must_use = "лишнее освобождают вне замка"]
+pub(crate) struct Spent(Vec<Box<dyn Any + Send>>);
+
+impl Spent {
+    pub fn leave<Gone: Any + Send>(&mut self, gone: Gone) {
+        self.0.push(Box::new(gone));
+    }
+
+    pub fn leave_all<Gone: Any + Send>(&mut self, gone: Vec<Gone>) {
+        if !gone.is_empty() {
+            self.leave(gone);
+        }
+    }
 }
 
 /// Что сессия освобождает сама, уже вне замка. Каждый номер приходит сюда ровно один раз, чем бы дело ни
@@ -83,7 +104,13 @@ impl Hub {
             last_question: 0,
             for_executors,
             for_tick,
+            spent: Spent::default(),
         }
+    }
+
+    /// Всё, что стало лишним с прошлого раза.
+    pub(crate) fn take_spent(&mut self) -> Spent {
+        std::mem::take(&mut self.spent)
     }
 
     pub fn session(&self) -> &SessionId {
@@ -115,6 +142,31 @@ impl Hub {
         self.for_tick.ear()
     }
 
+    /// Срок, которого сессия ещё не ждёт, наступит раньше обещанного.
+    pub fn ring_for_tick(&self) {
+        self.for_tick.ring();
+    }
+
+    /// Чьё это подключение.
+    pub fn standing(&self, link: Link) -> Result<&Standing, Refusal> {
+        self.clients.here(link).map(|client| &client.standing)
+    }
+
+    /// Будит клиента, когда ему есть что прочитать.
+    pub fn ear(&self, link: Link) -> Result<Ear, Refusal> {
+        self.clients.here(link).map(|client| client.bell.ear())
+    }
+
+    /// Подключён ли этот клиент или ещё может вернуться.
+    pub fn knows(&self, client: ClientId) -> bool {
+        self.clients.get(client).is_some()
+    }
+
+    /// Помнят ли ещё хоть одного чужого клиента: пока да, он вправе отменить своё и сослаться на прежнюю версию.
+    pub fn remembers_guests(&self) -> bool {
+        self.clients.iter().any(|client| !client.is_owner())
+    }
+
     pub fn take_cleanup(&mut self) -> Cleanup {
         Cleanup {
             resources: self.leases.take_returned(),
@@ -129,7 +181,8 @@ impl Hub {
         self.jobs.check_on_executors(now.running);
         let limits = &self.limits.operations;
         for client in self.clients.iter_mut() {
-            client.operations.forget_old(now.running, limits);
+            let gone = client.operations.forget_old(now.running, limits);
+            self.spent.leave_all(gone);
         }
         self.settle_up();
         self.forget_the_gone();

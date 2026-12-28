@@ -8,7 +8,10 @@
 //! только окончательный, см. [`Knowledge::for_command`].
 mod asking;
 mod hearing;
+mod joining;
 mod world;
+
+pub(in crate::model) use joining::Joining;
 
 pub use asking::{Question, Seen, Told};
 pub use world::SeenBodies;

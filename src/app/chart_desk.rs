@@ -63,10 +63,14 @@ impl EditorApp {
         let is_own_step = self.controller.begin_gesture().is_ok();
         let done = self.place_chart(table, kind, at);
         if is_own_step {
-            match done {
+            let closed = match done {
                 Some(_) => self.controller.commit_gesture(),
                 None => self.controller.cancel_gesture(),
             };
+            if let Err(refusal) = closed {
+                self.lose_hand(&refusal);
+                return Vec::new();
+            }
         }
         let Some(done) = done else {
             return Vec::new();

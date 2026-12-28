@@ -137,6 +137,8 @@ pub struct Permit {
     pub(crate) client: ClientId,
     pub(crate) need: Need,
     pub(crate) basis: Basis,
+    /// Разрешения, без которых это ничего не стоит: вывести фильм мало, нужно ещё право на папку.
+    pub(crate) also: Vec<Self>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,7 +149,26 @@ pub(crate) enum Basis {
 }
 
 impl Permit {
+    /// Одно разрешение из нескольких: отозвали любое — кончились все. `None` — прав дело не требовало.
+    pub(crate) fn of_all(permits: Vec<Self>) -> Option<Self> {
+        let mut permits = permits.into_iter();
+        let mut first = permits.next()?;
+        first.also.extend(permits);
+        Some(first)
+    }
+
     pub fn client(&self) -> ClientId {
         self.client
+    }
+
+    /// Всё, на что оно выдано.
+    pub(crate) fn needs(&self) -> Vec<Need> {
+        let also = self.also.iter().flat_map(Self::needs);
+        std::iter::once(self.need.clone()).chain(also).collect()
+    }
+
+    /// То ли это право, какая бы операция его ни просила.
+    pub(crate) fn is_for(&self, need: &Need) -> bool {
+        need.is_answered_by(&self.need) || self.also.iter().any(|also| also.is_for(need))
     }
 }

@@ -1,10 +1,11 @@
-//! Правки мимо владельца: кто зовёт запись документа, настроек и личных полок напрямую.
+//! Правки мимо владельца: кто держит сам документ и кто зовёт запись настроек и личных полок напрямую.
+//!
+//! Документ открытого проекта меняет только сессия ядра, поэтому вне её запрещено даже имя его владельца. У настроек и полок
+//! сессии ещё нет, и там стерегут запись.
 //!
 //! Что считается записью, берётся из кода самого владельца: это все его методы `&mut self`. Новый метод
 //! попадает под правило сам, без правки перечня; руками названы только те, что ничего не меняют.
-//! Ловится вызов по имени получателя; переименованная в локальную переменную ссылка ускользнёт. Настоящая
-//! граница — видимость в крейте `document`: чего он не отдал, того снаружи не позвать. Эта проверка не даёт
-//! множиться обходам через то, что программе пока отдано.
+//! Ловится вызов по имени получателя; переименованная в локальную переменную ссылка ускользнёт.
 
 use super::{Problem, lexer::Tree, ratchet::Finding, source::SourceFile};
 use std::collections::BTreeSet;
@@ -22,31 +23,17 @@ struct Guarded {
 
 /// Владелец документа.
 const EDITOR: &str = "crates/document/src/editor/";
-/// Дверь окна к нему: команды окна уходят отсюда вместе с местом, куда оно смотрит. Записи у двери те же, поэтому и
-/// стерегут их вместе.
-const WINDOW_DOOR: &str = "src/app/window_controller.rs";
+/// Тип, у которого документ меняют напрямую.
+const EDITOR_TYPE: &str = "EditorController";
+/// Кому позволено его держать. Документом открытого проекта владеет сессия ядра, а окно — её клиент. Сценарий собирает свой
+/// отдельный проект ещё до того, как его откроют: клиентов у того нет.
+const EDITOR_HOLDERS: &[&str] = &[
+    "crates/document/src/",
+    "crates/kernel/src/session/",
+    "src/scene/",
+];
 
 const GUARDED: &[Guarded] = &[
-    Guarded {
-        receivers: &["controller", "controller_mut"],
-        owners: &[EDITOR, WINDOW_DOOR],
-        type_names: &["EditorController", "WindowController"],
-        harmless: &[
-            (
-                "learn",
-                "принимает ответы служб: документ, его версия и история остаются прежними",
-            ),
-            (
-                "go_to",
-                "окно смотрит в другое место: документ, его версия и история остаются прежними",
-            ),
-            ("view_mut", "взгляд окна: дорога к открытому монтажу"),
-            (
-                "catch_up_with_view",
-                "взгляд окна: дорога к открытому монтажу",
-            ),
-        ],
-    },
     Guarded {
         receivers: &["workspace", "workspace_mut"],
         owners: &["src/workspace/"],
@@ -214,11 +201,14 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
         {
             note(APPLY_TO.to_owned());
         }
+        if name == EDITOR_TYPE && !EDITOR_HOLDERS.iter().any(|place| file.starts_with(place)) {
+            note(EDITOR_TYPE.to_owned());
+        }
         for watch in watches {
             if watch.guarded.owns(file) {
                 continue;
             }
-            // `EditorController::undo`, переданный как функция, — тоже запись.
+            // `Workspace::flush`, переданный как функция, — тоже запись.
             if watch.guarded.type_names.contains(&name.as_str())
                 && trees.get(at + 1).is_some_and(|next| next.is_punct("::"))
                 && let Some(method) = trees.get(at + 2).and_then(Tree::ident)
@@ -229,7 +219,7 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
             if !watch.guarded.receivers.contains(&name.as_str()) {
                 continue;
             }
-            // Получатель бывает полем (`x.controller`) и методом (`x.controller()`).
+            // Получатель бывает полем (`x.workspace`) и методом (`x.workspace_mut()`).
             let mut next = at + 1;
             if trees
                 .get(next)

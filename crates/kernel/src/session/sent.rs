@@ -1,0 +1,313 @@
+//! Просьбы чужого клиента: правка, отмена, жест и действие. Каждую переводят на язык общего пути, а его итог — в ответ.
+use super::{
+    Session,
+    commits::{Commit, Trust},
+    disputes::{overtaken, refusal_of},
+    files::access_of_all,
+    gestures::{Begin, Show},
+    hands::lost,
+    history::{Disputed, Turn},
+    package::{Case, Closing, Entry, Halt, Means, Order, Since, Unready},
+    state::edit_right,
+    waiting::{Awaited, Wanted},
+};
+use crate::{
+    clients::Link,
+    operations::{BasedOn, Fingerprint, Reply},
+    reasons,
+};
+use document::{
+    editor::{Batch, CommandError, Direction, GestureOutcome, Unprepared},
+    model::knowledge::Question,
+};
+use operations::{Account, PackageFault, Unborn, run, unit_of};
+use protocol::{
+    Action, Edit, EditMode, GestureStep, OperationId, Receipt, Refusal, RefusalCode, RequestId,
+    Revision, ServerMessage, Value, VariantId,
+};
+use std::sync::Arc;
+
+/// Отказ пакета вместе с вопросами, на которые ему не хватило ответов.
+#[derive(Debug)]
+pub(super) struct Faulty {
+    pub fault: PackageFault,
+    pub questions: Vec<Question>,
+}
+
+impl From<CommandError> for Box<Faulty> {
+    fn from(cause: CommandError) -> Self {
+        Self::new(Faulty {
+            questions: questions_of(Some(&cause)),
+            fault: cause.into(),
+        })
+    }
+}
+
+pub(super) fn questions_of(cause: Option<&CommandError>) -> Vec<Question> {
+    match cause {
+        Some(CommandError::NotReady(questions)) => questions.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// Исполняет присланный пакет.
+pub(super) fn run_sent(
+    batch: &mut Batch,
+    commands: &[protocol::Command],
+) -> Result<Account, Box<Faulty>> {
+    run(batch, commands).map_err(|fault| {
+        let questions = questions_of(batch.unanswered().as_ref());
+        Box::new(Faulty { fault, questions })
+    })
+}
+
+/// Отмена или повтор.
+pub(super) struct Step {
+    pub operation: OperationId,
+    pub variant: VariantId,
+    pub expected: Revision,
+    pub direction: Direction,
+}
+
+impl Session {
+    pub(super) fn edit(
+        &self,
+        link: Link,
+        mut edit: Edit,
+        fingerprint: Fingerprint,
+    ) -> Result<Receipt, Refusal> {
+        let based_on = Since::Seen(BasedOn::Revision(edit.expected));
+        let mut case = Case::sent(link, &edit.operation, fingerprint, based_on);
+        if edit.mode == EditMode::DryRun {
+            case.is_trial = true;
+            case.key = None;
+        }
+        let done = self.run_edit(&case, &mut edit);
+        let done = self.conclude(&case, done, |unready| close_unready(&case, &edit, unready));
+        done.or_else(receipt_of)
+    }
+
+    fn run_edit(
+        &self,
+        case: &Case,
+        edit: &mut Edit,
+    ) -> Result<Receipt, Halt<Unready<Box<Faulty>>>> {
+        let access = access_of_all(&edit.commands);
+        self.within(|inside, now| {
+            let rights = access.iter().map(|one| one.right);
+            inside.look_first(case, &edit.commands, rights, now)
+        })?;
+        let place = super::reads::address(&edit.place)?;
+        let demands = self.demands_of_edit(access)?;
+        demands.settle(&mut edit.commands);
+        let edit = &*edit;
+        let order = Order {
+            case: case.clone(),
+            place,
+            expected: Some(edit.expected),
+            mode: edit.mode,
+            means: Means::Sent(demands),
+            entry: Entry::Own,
+            label: edit.label.clone(),
+        };
+        let done = self.carry_out(
+            &order,
+            |stand| {
+                let reads = edit.reads.iter().enumerate();
+                let reads = reads.map(|(at, unit)| {
+                    let refused = |fault| in_reads(at, Refusal::from(fault));
+                    unit_of(unit, stand.document()).map_err(refused)
+                });
+                reads.collect()
+            },
+            |batch| run_sent(batch, &edit.commands),
+            |stand, ready, account| {
+                let snapshots = (stand.current(), ready.document());
+                let report = account.report(snapshots, ready.change(), super::MAIN);
+                match edit.mode {
+                    EditMode::Apply => report,
+                    EditMode::DryRun => Unborn::in_trial(ready.document()).report(report),
+                }
+            },
+        );
+        done.map(|carried| carried.receipt)
+    }
+
+    pub(super) fn step(
+        &self,
+        link: Link,
+        step: Step,
+        fingerprint: Fingerprint,
+    ) -> Result<Receipt, Refusal> {
+        let based_on = Since::Seen(BasedOn::Revision(step.expected));
+        let turn = Turn {
+            case: Case::sent(link, &step.operation, fingerprint, based_on),
+            variant: step.variant,
+            expected: Some(step.expected),
+            direction: step.direction,
+            needs: vec![edit_right()],
+        };
+        let done = self.conclude(&turn.case, self.turn(&turn), |disputed| {
+            let Disputed {
+                conflict,
+                sight,
+                needs,
+            } = disputed;
+            Closing::on(needs, refusal_of(&conflict, &sight))
+        });
+        done.map(|carried| carried.receipt).or_else(receipt_of)
+    }
+
+    pub(super) fn gesture(
+        &self,
+        link: Link,
+        id: RequestId,
+        step: GestureStep,
+        fingerprint: Fingerprint,
+    ) -> Result<ServerMessage, Refusal> {
+        let preview = |preview| ServerMessage::Preview { id, preview };
+        Ok(match step {
+            GestureStep::Begin {
+                gesture,
+                expected,
+                place,
+            } => {
+                let begin = Begin {
+                    gesture,
+                    expected,
+                    place: &place,
+                };
+                preview(self.told(link, self.begin_gesture_of(link, &begin))?)
+            }
+            GestureStep::Show {
+                gesture,
+                number,
+                commands,
+            } => {
+                let show = Show {
+                    gesture,
+                    number,
+                    commands,
+                    fingerprint,
+                };
+                // Отказ в пробе видит тот, кто её прислал. Их бывает по десятку в секунду, и журналу они ни к чему.
+                preview(self.show_gesture(link, show)?)
+            }
+            GestureStep::Commit {
+                gesture,
+                number,
+                operation,
+            } => {
+                let based_on = Since::Gesture(gesture);
+                let commit = Commit {
+                    case: Case::sent(link, &operation, fingerprint, based_on),
+                    gesture,
+                    number,
+                    trust: Trust::WhatWasSeen,
+                };
+                let receipt = self.commit_sent(&commit)?;
+                ServerMessage::Receipt { id, receipt }
+            }
+            GestureStep::Cancel { gesture } => {
+                self.cancel_hand(link, gesture)?;
+                ServerMessage::Done {
+                    id,
+                    output: Value::Null,
+                }
+            }
+        })
+    }
+
+    fn commit_sent(&self, commit: &Commit) -> Result<Receipt, Refusal> {
+        let done = self.commit_hand(commit);
+        let done = self.conclude(&commit.case, done, |outcome| {
+            let refusal = match outcome {
+                GestureOutcome::Lost(cause) => lost(cause),
+                _ => Refusal::new(RefusalCode::NotFound).because(reasons::GESTURE_OVER),
+            };
+            Closing::on(Vec::new(), refusal)
+        });
+        done.map(|(receipt, _)| receipt).or_else(receipt_of)
+    }
+
+    pub(super) fn act_on(
+        &self,
+        link: Link,
+        action: &Action,
+        fingerprint: Fingerprint,
+    ) -> Result<Value, Refusal> {
+        let based_on = Since::Seen(BasedOn::Event(action.seen));
+        let case = Case::sent(link, &action.operation, fingerprint, based_on);
+        let done = self.act(&case, action);
+        let done = self.conclude(
+            &case,
+            done,
+            |never: std::convert::Infallible| match never {},
+        );
+        match done {
+            Ok(output) => Ok(Arc::unwrap_or_clone(output)),
+            Err(Reply::Done(output)) => Ok(Arc::unwrap_or_clone(output)),
+            Err(Reply::Refused(refusal)) => Err(Arc::unwrap_or_clone(refusal)),
+            Err(Reply::Receipt(_)) => Err(mismatch()),
+        }
+    }
+}
+
+fn close_unready(case: &Case, edit: &Edit, unready: Unready<Box<Faulty>>) -> Closing {
+    let Unready {
+        why,
+        place,
+        sight,
+        unborn,
+        needs,
+        ran: _,
+    } = unready;
+    let fault = |fault: PackageFault| unborn.refusal(Refusal::from(fault.of(&edit.commands)));
+    match why {
+        Unprepared::Refused(faulty) => {
+            let Faulty {
+                fault: own,
+                questions,
+            } = *faulty;
+            let refusal = fault(own);
+            let waits = refusal.code == RefusalCode::NotReady;
+            let wanted = || Wanted::Sent {
+                place,
+                commands: edit.commands.clone(),
+            };
+            let awaited = waits.then(|| Awaited::new(case, wanted(), questions));
+            Closing {
+                awaited: awaited.flatten(),
+                ..Closing::on(needs, refusal)
+            }
+        }
+        Unprepared::Conflict(conflict) => Closing::on(needs, refusal_of(&conflict, &sight)),
+        Unprepared::Overtaken { conflict, refusal } => {
+            Closing::on(needs, overtaken(fault(refusal.fault), &conflict, &sight))
+        }
+    }
+}
+
+fn receipt_of(reply: Reply) -> Result<Receipt, Refusal> {
+    match reply {
+        Reply::Receipt(receipt) => Ok(Arc::unwrap_or_clone(receipt)),
+        Reply::Refused(refusal) => Err(Arc::unwrap_or_clone(refusal)),
+        Reply::Done(_) => Err(mismatch()),
+    }
+}
+
+/// Под этим ключом лежит ответ на просьбу другого вида.
+pub(super) fn mismatch() -> Refusal {
+    Refusal::new(RefusalCode::OperationMismatch)
+        .because(reasons::OPERATION_CHANGED)
+        .in_field("operation")
+}
+
+/// Которое из оснований решения не разобралось.
+fn in_reads(at: usize, refusal: Refusal) -> Refusal {
+    let field = match refusal.field.as_deref() {
+        Some(field) => format!("reads[{at}].{field}"),
+        None => format!("reads[{at}]"),
+    };
+    refusal.in_field(field)
+}

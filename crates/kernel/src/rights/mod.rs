@@ -122,9 +122,11 @@ impl Rights {
         let need = permit.need.already_sent();
         let verdict = self.judge(&need, unix_seconds, &Spending::default());
         match (verdict.decision, permit.basis) {
-            (Decision::Allow, _) | (Decision::Ask, Basis::Answer) => Ok(()),
-            _ => Err(verdict.refusal(&need)),
+            (Decision::Allow, _) | (Decision::Ask, Basis::Answer) => {}
+            _ => return Err(verdict.refusal(&need)),
         }
+        let mut also = permit.also.iter();
+        also.try_for_each(|permit| self.honours(permit, unix_seconds))
     }
 
     pub(crate) fn judge(&self, need: &Need, unix_seconds: u64, spent: &Spending) -> Verdict {

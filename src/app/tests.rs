@@ -1019,7 +1019,7 @@ pub(super) fn open_number_field(context: &Context, app: &mut EditorApp, at: Pos2
 
 // Читаем положение клипа по горизонтали: его правит поле «Position X».
 fn clip_position(
-    controller: &crate::editor::EditorController,
+    controller: &super::window_controller::WindowController,
     clip: crate::model::ids::ClipId,
 ) -> f32 {
     // Стиль клипа существует, пока клип есть в документе.

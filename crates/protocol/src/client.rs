@@ -2,6 +2,7 @@
 use crate::{ClientId, ClientName, ConnectorId, EventNumber, Grant, Refusal};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Каким путём клиент пришёл.
 #[derive(
@@ -39,7 +40,7 @@ pub struct Participant {
 /// В чём клиенту отказали. Одинаковые отказы не повторяются, а считаются.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RefusalNote {
-    pub refusal: Refusal,
+    pub refusal: Arc<Refusal>,
     pub times: u64,
     /// Последнее событие к тому моменту, когда так отказали в последний раз.
     pub last: EventNumber,

@@ -1,5 +1,5 @@
 //! Правка документа: пакет команд, который применяется целиком или не применяется вовсе.
-use crate::{GestureId, ObjectId, OperationId, Place, Revision};
+use crate::{GestureId, ObjectId, OperationId, Place, Revision, Unit};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,6 +36,10 @@ pub struct Edit {
     /// Версия, по которой клиент принимал решение. Чужие правки после неё не помеха, пока не касаются
     /// прочитанного и записываемого.
     pub expected: Revision,
+    /// На чём клиент построил решение, хотя сама правка этого не трогает: «выключаю X, потому что Y включён». Другой
+    /// изменил это после `expected` — правка не пройдёт.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<Unit>,
     pub commands: Vec<Command>,
     #[serde(default)]
     pub mode: EditMode,
@@ -95,6 +99,23 @@ pub struct Receipt {
     /// Жест, который эта правка закончила.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gesture: Option<GestureId>,
+}
+
+/// Проба жеста: что стало бы другим. Созданное названо именами вроде «clip:new-1»: номера оно получит, когда жест
+/// подтвердят.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Preview {
+    pub gesture: GestureId,
+    /// Номер показанной пробы: его и подтверждают. Ноль — показывать ещё нечего.
+    pub number: u64,
+    /// Версия, поверх которой она лежит.
+    pub revision: Revision,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created: Vec<Named>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touched: Vec<Touched>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consequences: Vec<Consequence>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

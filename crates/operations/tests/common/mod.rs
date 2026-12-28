@@ -4,7 +4,7 @@ pub mod random;
 pub mod spoil;
 
 use document::{
-    editor::Basis,
+    editor::{Basis, EditorController},
     model::{
         difference::DocumentObject,
         ids::{
@@ -122,6 +122,9 @@ impl Demo {
         demo.name_knobs();
         demo.write_outside();
         demo.differ_in_look_and_format();
+        // Собрано пробами, а дальше это открытый проект: номера его объектов выданы.
+        let opened = EditorController::new(demo.project);
+        demo.project = opened.confirmed_document().clone();
         demo
     }
 

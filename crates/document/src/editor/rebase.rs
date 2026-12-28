@@ -3,7 +3,7 @@
 //! Ручка на экране часто присылает значение целиком: оба нарастания звука, все ручки перехода. Пока жест открыт, другой
 //! меняет соседнее поле того же значения, и повтор жеста вернул бы его назад. Поэтому поле, которого рука не трогала,
 //! берут у документа, на который жест ложится.
-use super::{CommandError, CompoundEdit, EditorCommand, outcome::DocumentChange, publish};
+use super::{CompoundEdit, EditorCommand};
 use crate::model::{
     creative::EffectKind,
     ids::ClipId,
@@ -32,14 +32,6 @@ pub(super) struct Seen {
 }
 
 impl Hand<'_> {
-    pub(super) fn carry_out(
-        self,
-        document: &mut Project,
-        command: EditorCommand,
-    ) -> Result<DocumentChange, CommandError> {
-        publish::carry_out_in_hand(document, self.place, command, self.knowledge)
-    }
-
     /// Та же команда для основы `ground`. Пока основу никто не менял, это она сама.
     pub(super) fn laid_on(
         self,

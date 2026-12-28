@@ -1,46 +1,104 @@
-//! Постоянные имена причин отказа. Слова для человека подбирает адаптер.
+//! Постоянные имена причин отказа самого ядра. Причины документа и языка лежат в `operations::reasons`, а словарь у клиента один:
+//! [`dictionary`].
+use operations::reasons::Reason;
+use std::collections::BTreeMap;
 
-pub const CONNECTION_CLOSED: &str = "connection.closed";
-pub const VERSION: &str = "connection.version";
-pub const GUESTS_CLOSED: &str = "connection.guests_closed";
-pub const TOO_MANY_CLIENTS: &str = "connection.too_many";
-pub const OWNER_ONLY: &str = "right.owner_only";
-pub const RIGHTS_KNOWN: &str = "right.already_known";
+operations::reasons! {
+    // Подключение.
+    CONNECTION_CLOSED = "connection.closed", "Это подключение закончилось. Просьбу можно прислать заново через новое.";
+    VERSION = "connection.version", "Клиент говорит на другой версии языка сообщений.";
+    GUESTS_CLOSED = "connection.guests_closed", "Внешний вход выключен.";
+    TOO_MANY_CLIENTS = "connection.too_many", "Чужих клиентов подключено столько, сколько разрешил владелец.";
 
-pub const NOT_GRANTED: &str = "right.not_granted";
-pub const DENIED: &str = "right.denied";
-pub const OTHER_VARIANT: &str = "right.other_variant";
-pub const OUTSIDE_FOLDERS: &str = "right.outside_folders";
-pub const PLACE_NOT_NAMED: &str = "right.place_not_named";
-pub const EXPIRED: &str = "right.expired";
-pub const BYTES_SPENT: &str = "right.bytes_spent";
-pub const OWNER_SAID_NO: &str = "right.owner_said_no";
-pub const OWNER_ASKED: &str = "right.owner_asked";
-pub const TOO_MANY_QUESTIONS: &str = "right.too_many_questions";
+    // Права.
+    OWNER_ONLY = "right.owner_only", "Это может только владелец.";
+    RIGHTS_KNOWN = "right.already_known", "Права этого коннектора в этой сессии уже названы.";
+    NOT_GRANTED = "right.not_granted", "Такого права не выдавали.";
+    DENIED = "right.denied", "Владелец прямо запретил.";
+    OTHER_VARIANT = "right.other_variant", "Право выдано на другой вариант проекта.";
+    OUTSIDE_FOLDERS = "right.outside_folders", "Файл лежит вне папок, на которые выдано право.";
+    PLACE_NOT_NAMED = "right.place_not_named", "Право ограничено местом, а место в просьбе не названо.";
+    EXPIRED = "right.expired", "Срок права вышел.";
+    BYTES_SPENT = "right.bytes_spent", "Отдано столько байт, сколько разрешил владелец.";
+    OWNER_SAID_NO = "right.owner_said_no", "Владелец ответил «нет».";
+    OWNER_ASKED = "right.owner_asked", "Владельца спросили. Ту же просьбу присылают ещё раз, когда он ответит.";
+    TOO_MANY_QUESTIONS = "right.too_many_questions", "Вопросов владельцу без ответа уже слишком много.";
 
-pub const PATH_NOT_ABSOLUTE: &str = "path.not_absolute";
-pub const PATH_BROKEN_LINK: &str = "path.broken_link";
-pub const PATH_UNREADABLE: &str = "path.unreadable";
+    // Файлы.
+    PATH_NOT_ABSOLUTE = "path.not_absolute", "Путь начинается не от корня.";
+    PATH_BROKEN_LINK = "path.broken_link", "Путь идёт через ссылку в никуда.";
+    PATH_UNREADABLE = "path.unreadable", "Путь не прочитать.";
+    /// Свой код назвал файл через ссылку. Подменить её могут между проверкой и открытием, поэтому называют сразу настоящий.
+    PATH_IS_LINK = "path.is_link", "Файл назван через ссылку. Настоящий путь рядом, в real.";
 
-pub const NOT_SUBSCRIBED: &str = "events.not_subscribed";
-pub const TOO_MANY_GESTURES: &str = "gesture.too_many";
-pub const GESTURE_EXISTS: &str = "gesture.exists";
+    // События.
+    NOT_SUBSCRIBED = "events.not_subscribed", "Клиент не подписан на события.";
+    EVENT_UNKNOWN = "event.unknown", "События с таким номером ещё не было.";
 
-pub const OPERATION_CHANGED: &str = "operation.changed";
-pub const OPERATION_FORGOTTEN: &str = "operation.forgotten";
+    // Повторы.
+    OPERATION_CHANGED = "operation.changed", "Под этим ключом уже приходила другая просьба.";
+    OPERATION_FORGOTTEN = "operation.forgotten", "Выполнена ли эта операция, ядро уже не помнит. Состояние надо перечитать.";
+    OPERATION_OF_FORMER_PROJECT = "operation.former_project", "Та же просьба выполнена в проекте, который с тех пор закрыли.";
+    OPERATION_UNDERWAY = "operation.underway", "То же самое под этим ключом ещё делается.";
+    /// Документ при этом цел.
+    CRASHED = "kernel.crashed", "Расчёт или часть программы упали посреди дела. Документ цел.";
 
-pub const JOB_QUEUE_FULL: &str = "job.queue_full";
-pub const JOB_FORGOTTEN: &str = "job.forgotten";
-pub const JOB_NOT_CANCELLABLE: &str = "job.not_cancellable";
-pub const JOB_IS_OVER: &str = "job.is_over";
-pub const JOB_NOT_READY: &str = "job.not_ready";
-pub const JOB_WRONG_STATE: &str = "job.wrong_state";
-pub const JOB_DEPENDENCY_FAILED: &str = "job.dependency_failed";
-pub const JOB_TIME_LIMIT: &str = "job.time_limit";
-pub const JOB_MEMORY_LIMIT: &str = "job.memory_limit";
-pub const JOB_EXECUTOR_LOST: &str = "job.executor_lost";
+    // Версии и проект.
+    VARIANT_NOT_FOUND = "variant.not_found", "Такого варианта у проекта нет.";
+    REVISION_FORGOTTEN = "revision.forgotten", "Версию, от которой правят или которую читают, ядро уже не помнит. Документ надо перечитать.";
+    REVISION_UNKNOWN = "revision.unknown", "Такой версии ещё не было.";
+    REVISION_NOT_HERE = "revision.not_here", "Прежнюю версию читают только у подтверждённого.";
+    PROJECT_REPLACED = "project.replaced", "Открыт другой проект. Номера объектов и версий прежнего к нему не относятся.";
+    DOCUMENT_MOVES_ON = "document.moves_on", "Документ всё время уходит вперёд: правку готовили столько раз, сколько велено.";
+    /// Читать и сохранять можно.
+    SESSION_DAMAGED = "session.damaged", "Само ядро упало. Править нельзя, пока проект не откроют заново.";
+    TOO_MANY_COMMANDS = "package.too_large", "Команд в пакете больше, чем разрешил владелец.";
+    /// Команды документа тут ни при чём: пакет не стал собирать сам код программы.
+    REFUSED_BY_AUTHOR = "package.refused_by_author", "Код программы, который собирал пакет, сам от него отказался.";
+    NEVER_SAVED = "file.never_saved", "Проект ещё не записывали в файл.";
 
-pub const LEASE_DELIVERY: &str = "lease.delivery";
-pub const LEASE_TOO_MANY: &str = "lease.too_many";
-pub const LEASE_TOO_LARGE: &str = "lease.too_large";
-pub const LEASE_OVER: &str = "lease.over";
+    // Отмена и повтор.
+    HISTORY_ENDED = "history.nothing_left", "Отменять или повторять нечего.";
+    HISTORY_MOVED_ON = "history.moved_on", "После названной версии клиент правил ещё: снять пришлось бы не то, о чём он просил.";
+
+    // Жесты.
+    TOO_MANY_GESTURES = "gesture.too_many", "Незаконченных жестов у клиента уже слишком много.";
+    GESTURE_EXISTS = "gesture.exists", "Жест с таким номером у клиента уже открыт.";
+    GESTURE_LATE = "gesture.late_show", "Проба опоздала: уже показана более свежая.";
+    GESTURE_OTHER_NUMBER = "gesture.other_number", "Подтверждают не ту пробу, что показана последней.";
+    GESTURE_RECOUNTED = "gesture.recounted", "Чужая правка или ответ службы изменили то, что под рукой. Новая проба рядом, в preview.";
+    GESTURE_LOST = "gesture.lost", "Жест снят: другой убрал то, что он правил, или упал расчёт. Почему, сказано в why.";
+    GESTURE_OVER = "gesture.over", "Такого жеста у клиента нет или он уже закончен.";
+
+    // Действия и ресурсы.
+    ACTION_NOT_AVAILABLE = "action.not_available_here", "Эта программа таких действий не умеет.";
+    ACTION_UNKNOWN = "action.unknown", "Действия с таким именем нет.";
+    ACTION_CRASHED = "action.crashed", "Действие упало на полпути. Что из него успело выполниться, неизвестно.";
+    RESOURCE_NOT_AVAILABLE = "resource.not_available_here", "Эта программа таких ресурсов не отдаёт.";
+
+    // Работы.
+    JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";
+    JOB_FORGOTTEN = "job.forgotten", "Работа была, но её итог уже забыт.";
+    JOB_NOT_CANCELLABLE = "job.not_cancellable", "Такую работу не отменить.";
+    JOB_IS_OVER = "job.is_over", "Работа уже закончена.";
+    JOB_NOT_READY = "job.not_ready", "Работа ещё ждёт других.";
+    JOB_WRONG_STATE = "job.wrong_state", "Из этого состояния работу так не перевести.";
+    JOB_DEPENDENCY_FAILED = "job.dependency_failed", "Не получилась работа, на которой стоит эта.";
+    JOB_TIME_LIMIT = "job.time_limit", "У работы вышло время.";
+    JOB_MEMORY_LIMIT = "job.memory_limit", "Работа заняла больше памяти, чем ей дали.";
+    JOB_EXECUTOR_LOST = "job.executor_lost", "Исполнитель работы пропал, не сказав, чем кончилось.";
+
+    // Аренды.
+    LEASE_DELIVERY = "lease.delivery", "Этим путём подключение ресурсов не отдаёт.";
+    LEASE_TOO_MANY = "lease.too_many", "Клиент держит столько ресурсов, сколько можно.";
+    LEASE_TOO_LARGE = "lease.too_large", "Ресурс не помещается в память, которую клиенту дали.";
+    LEASE_OVER = "lease.over", "Такой аренды у клиента нет или она закончилась.";
+}
+
+/// Все причины отказа, какие клиент может встретить: и ядра, и документа, и языка.
+pub fn dictionary() -> BTreeMap<String, String> {
+    let all: [&[Reason]; 2] = [operations::reasons::ALL, ALL];
+    let all = all.into_iter().flatten();
+    all.map(|own| (own.name.to_owned(), own.meaning.to_owned()))
+        .collect()
+}

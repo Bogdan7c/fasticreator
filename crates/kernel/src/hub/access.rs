@@ -42,10 +42,11 @@ impl Hub {
                     client: link.client,
                     need: need.clone(),
                     basis,
+                    also: Vec::new(),
                 })
             }
             Err(refusal) => {
-                self.note_refusal(need.cause(link.client), &refusal);
+                self.note_refusal(need.cause(link.client), &(&refusal).into());
                 Err(refusal)
             }
         }
@@ -181,6 +182,12 @@ impl Hub {
         })
     }
 
+    /// Разрешение, по которому жест начали. Владельца о жесте спрашивают один раз, и подтверждают его по тому же ответу.
+    pub fn permit_of_gesture(&self, link: Link, gesture: GestureId) -> Option<&Permit> {
+        let client = self.clients.here(link).ok()?;
+        client.gestures.get(&gesture)
+    }
+
     /// Клиент начал жест. Саму пробу хранит сессия, ядро помнит, чья она и по какому праву.
     pub fn begin_gesture(
         &mut self,
@@ -217,6 +224,13 @@ impl Hub {
             .gestures
             .remove(&gesture)
             .ok_or_else(|| Refusal::new(RefusalCode::NotFound).with("gesture", gesture.0))
+    }
+
+    /// Сессия сняла жест сама: пересчитать его не вышло.
+    pub fn drop_gesture(&mut self, client: ClientId, gesture: GestureId) {
+        if let Some(client) = self.clients.get_mut(client) {
+            client.gestures.remove(&gesture);
+        }
     }
 
     fn ask_owner(&mut self, client: ClientId, need: &Need) -> Refusal {

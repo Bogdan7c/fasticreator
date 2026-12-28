@@ -22,29 +22,37 @@
 //! | `controller.rs` | Команды, выпуск версии, открытие другого проекта |
 //! | [`aside`] | Правка, которую готовят в стороне от прежней версии |
 //! | [`gestures`] | Жесты, по одному на автора |
+//! | [`opening`] | Другой проект вместо текущего |
 //! | [`saving`] | Запись в файл |
 //! | [`steps`] | Отмена и повтор |
+//!
+//! Методы `release*` выпускают версию и сразу возвращаются: чужие жесты и лишнее прошлое остаются делами
+//! ([`EditorController::next_chore`]). Так документ правят под замком. Остальные доделывают всё сами.
 mod aside;
 mod gestures;
+mod opening;
 mod saving;
 mod steps;
+
+pub use opening::{Former, Opening};
 
 use super::{
     Basis, CommandOutcome, DocumentRevision,
     author::{Author, Signature},
+    chores::{Leftovers, Turn},
     command::EditorCommand,
     error::CommandError,
+    foreseen::Foreseen,
     gesture::OpenGesture,
-    history::{History, HistoryLimits, HistorySize, Published},
+    history::{Edit, History, HistoryLimits, HistorySize},
     outcome::Snapshots,
     publish::{Edited, Prepared},
     rebase::Hand,
-    savepoint::{DocumentOrigin, SavePoint},
+    savepoint::SavePoint,
     versions::{Version, Versions},
-    weights::Memory,
+    weights::{Measured, Memory},
 };
 use crate::model::{
-    dispute::Claims,
     identity::{IdentitySource, ProjectIdentity},
     knowledge::Knowledge,
     project::{Place, Project},
@@ -55,35 +63,39 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug)]
 pub struct EditorController {
     /// Подтверждённый документ: он же стоит под курсором истории. Незаконченный жест в него не входит.
-    confirmed: Project,
+    pub(super) confirmed: Project,
     // Ревизия документа: растёт только на настоящем изменении и никогда не откатывается назад.
-    revision: DocumentRevision,
+    pub(super) revision: DocumentRevision,
     // История правок: состояния документа для Undo и Redo.
-    history: History,
+    pub(super) history: History,
     /// Последние версии документа и что каждая записала.
-    versions: Versions,
+    pub(super) versions: Versions,
     /// Сколько памяти держат история и версии вместе.
-    memory: Memory,
+    pub(super) memory: Memory,
     /// Открытые жесты со своими снимками, по одному на автора. Друг друга они не видят.
-    gestures: BTreeMap<Author, OpenGesture>,
+    pub(super) gestures: BTreeMap<Author, OpenGesture>,
     /// Сколько жестов уже открывали: по этому числу жест узнают.
     gestures_begun: u64,
     /// Кто сейчас набирает текст: следующая его буква продолжает последнюю запись истории.
     typing: BTreeSet<Author>,
     // Контрольная точка сохранения: с ней сравнивается документ для признака dirty.
-    savepoint: SavePoint,
+    pub(super) savepoint: SavePoint,
     /// Посчитанное о документе. Лежит рядом с ним, а не внутри: ни правкой, ни поводом сохраниться не становится.
     ///
     /// Контроллер правит то, что видит человек, поэтому берёт ответы как [`Basis::AsShown`](super::Basis::AsShown):
     /// пока расчёт не дошёл до этого кадра, годится прошлый ответ. Остальным клиентам прошлый не годится.
-    knowledge: Knowledge,
+    pub(super) knowledge: Knowledge,
     /// Откуда берутся личности проектов. `None` — называть их некому: так у сценария и у проверок.
     identities: Option<Box<dyn IdentitySource>>,
+    /// Прежнее, которое осталось освободить.
+    pub(super) leftovers: Leftovers,
+    /// Каким по счёту открыт этот документ.
+    pub(super) opened: Turn,
 }
 
 /// Куда в истории ложится подтверждённая правка.
 #[derive(Clone, Copy)]
-enum Entry {
+pub(super) enum Entry {
     /// Своя запись. Буквы одного набора складываются в одну.
     Own,
     /// Дописывает последнюю: отменяются они вместе.
@@ -120,6 +132,8 @@ impl EditorController {
             typing: BTreeSet::new(),
             knowledge: Knowledge::default(),
             identities: None,
+            leftovers: Leftovers::default(),
+            opened: Turn::default(),
         }
     }
 
@@ -237,7 +251,7 @@ impl EditorController {
         if self.gestures.contains_key(&signature.author) {
             self.typing.remove(&signature.author);
         }
-        Ok(self.confirm(signature, place, edited, Entry::Own, None))
+        Ok(self.confirm(signature, place, edited, Entry::Own))
     }
 
     /// Доделывает правку, результат которой пришёл позже неё: титр бросили на лицо, а путь лица нашёлся через несколько
@@ -254,7 +268,7 @@ impl EditorController {
         }
         let edited = self.prepare(place, &command)?;
         self.finish_typing();
-        Ok(self.confirm(&Signature::OWNER, place, edited, Entry::Last, None))
+        Ok(self.confirm(&Signature::OWNER, place, edited, Entry::Last))
     }
 
     /// Готовит правку над подтверждённым документом и закрепляет её номера. Заняла их правка соседнего снимка — готовит
@@ -269,22 +283,36 @@ impl EditorController {
         }
     }
 
-    /// Делает подготовленную правку новой версией документа; `claims` — см. [`Self::issue`]. Пустая ни версии, ни записи
-    /// истории не оставляет: иначе превью и история обманывались бы.
+    /// Делает подготовленную правку новой версией документа и сразу доделывает всё, что из этого следует.
     fn confirm(
         &mut self,
         signature: &Signature,
         place: Place,
         edited: Edited,
         entry: Entry,
-        claims: Option<Claims>,
+    ) -> CommandOutcome {
+        let outcome = self.release_edited(signature, place, edited, entry, Foreseen::default());
+        self.finish_chores();
+        outcome
+    }
+
+    /// Делает подготовленную правку новой версией документа. Пустая ни версии, ни записи истории не оставляет: иначе
+    /// превью и история обманывались бы.
+    pub(super) fn release_edited(
+        &mut self,
+        signature: &Signature,
+        place: Place,
+        edited: Edited,
+        entry: Entry,
+        foreseen: Foreseen,
     ) -> CommandOutcome {
         let Edited { document, change } = edited;
         let before = self.confirmed.clone();
         if !change.is_unchanged() {
             let before_revision = self.revision;
-            self.issue(signature, document, claims);
-            let published = Published {
+            let foreseen = self.expect(foreseen);
+            self.issue(signature, document, foreseen);
+            let edit = Edit {
                 signature: signature.clone(),
                 change: change.clone(),
                 place,
@@ -293,85 +321,79 @@ impl EditorController {
                 before_revision,
                 revision: self.revision,
             };
-            self.remember(published, entry);
-            self.forget_versions();
+            self.remember(edit, entry);
+            self.memory.expect(Measured::default());
         }
         let after = self.confirmed.clone();
         let snapshots = Snapshots { before, after };
         CommandOutcome::new(self.revision, place, change, snapshots)
     }
 
-    /// Выпускает следующую версию документа: других дорог у неё нет. `claims` — что она заняла, если это уже посчитали.
-    ///
-    /// Жесты пересчитываются поверх неё целиком, чья бы она ни была.
-    fn issue(&mut self, signature: &Signature, document: Project, claims: Option<Claims>) {
+    /// Взвешенное заранее отдаёт памяти: им воспользуются и версии, и история.
+    fn expect(&mut self, mut foreseen: Foreseen) -> Foreseen {
+        self.memory.expect(std::mem::take(&mut foreseen.measured));
+        foreseen
+    }
+
+    /// Выпускает следующую версию документа: других дорог у неё нет. Жесты, чьи бы они ни были, после этого лежат на
+    /// прежней: догнать новую — отдельное дело.
+    fn issue(&mut self, signature: &Signature, document: Project, foreseen: Foreseen) {
         self.meet(signature.author);
         let before = std::mem::replace(&mut self.confirmed, document);
         // Ревизия растёт вперёд и при отмене: превью не должно принять старый расчёт за свежий.
         self.revision = self.revision.advanced();
         let snapshots = [before, self.confirmed.clone()];
         let version = Version::new(self.revision, signature.clone(), snapshots);
-        let version = version.claiming(claims);
+        let version = version.claiming(foreseen.claims);
         // Признак несохранённого считается от содержимого: вернулись к сохранённому — документ снова чистый.
-        self.savepoint.refresh(&self.confirmed);
-        for (author, gesture) in &mut self.gestures {
-            let hand = Hand {
-                place: gesture.place(),
-                knowledge: &self.knowledge,
-            };
-            if *author == signature.author {
-                gesture.replay_on(&self.confirmed, hand);
-            } else {
-                gesture.replay_on_foreign(&self.confirmed, hand);
-            }
-        }
+        let is_saved = foreseen.is_saved.as_ref();
+        self.savepoint.refresh_knowing(&self.confirmed, is_saved);
         self.versions.push(version, &mut self.memory);
     }
 
     /// К документу подключился ещё один клиент. С этой минуты помнят каждую версию: он вправе прислать правку от той, которую
     /// видел. Кто правит сам, о том узнают и без этого.
     pub fn share(&mut self) {
-        self.versions.keep(&mut self.memory);
+        self.begin_sharing();
+        self.finish_chores();
+    }
+
+    /// То же, но память посчитают потом: [`Self::next_chore`].
+    pub fn begin_sharing(&mut self) {
+        self.versions.keep();
     }
 
     /// Снова правит одно окно: прежние версии спросить некому, и память они больше не держат.
     pub fn stop_sharing(&mut self) {
-        while let Some(version) = self.versions.forget_oldest(&mut self.memory) {
-            self.history.settle(&version);
-        }
-        self.versions.stop_keeping(&mut self.memory);
+        self.end_sharing();
+        self.finish_chores();
+    }
+
+    /// То же, но забывают их потом, по одной: [`Self::next_chore`].
+    pub const fn end_sharing(&mut self) {
+        self.versions.close();
+    }
+
+    /// Помнят ли прежние версии для кого-то, кроме окна.
+    pub fn is_shared(&self) -> bool {
+        self.versions.is_kept()
     }
 
     fn meet(&mut self, author: Author) {
         if author != Author::OWNER {
-            self.share();
+            self.begin_sharing();
         }
     }
 
-    /// Прошлое держится в общих пределах. Первыми уходят версии: без них клиент перечитает документ, а без шага человек
-    /// останется без отмены.
-    fn forget_versions(&mut self) {
-        let limits = self.history.limits();
-        while self.versions.count() >= limits.states.get()
-            || (self.memory.bytes() > limits.bytes && self.versions.count() > 1)
-        {
-            let Some(version) = self.versions.forget_oldest(&mut self.memory) else {
-                break;
-            };
-            self.history.settle(&version);
-        }
-        self.history.make_room(&mut self.memory);
-    }
-
-    fn remember(&mut self, published: Published, entry: Entry) {
-        let is_typing = published.change.is_typing();
-        let author = published.signature.author;
+    fn remember(&mut self, edit: Edit, entry: Entry) {
+        let is_typing = edit.change.is_typing();
+        let author = edit.signature.author;
         match entry {
-            Entry::Last => self.history.amend(published, &mut self.memory),
+            Entry::Last => self.history.amend(edit, &mut self.memory),
             Entry::Own if is_typing && self.typing.contains(&author) => {
-                self.history.extend(published, &mut self.memory);
+                self.history.extend(edit, &mut self.memory);
             }
-            Entry::Own => self.history.record(published, &mut self.memory),
+            Entry::Own => self.history.record(edit, &mut self.memory),
         }
         if is_typing && matches!(entry, Entry::Own) {
             self.typing.insert(author);
@@ -380,65 +402,23 @@ impl EditorController {
         }
     }
 
+    /// Та же память, посчитанная заново по снимкам.
+    #[cfg(test)]
+    pub(super) fn recounted_bytes(&self) -> usize {
+        use super::history::recount::{recounted, remembered};
+        let versions = self.versions.weights().map(|_| self.versions.remembered());
+        let chains: Vec<_> = [remembered(&self.history)]
+            .into_iter()
+            .chain(versions)
+            .collect();
+        recounted(&chains)
+    }
+
     /// Сколько состояний помнит история и сколько памяти держит всё прошлое: вместе с версиями для других клиентов.
     pub fn history_size(&self) -> HistorySize {
         HistorySize {
             states: self.history.states(),
             bytes: self.memory.bytes(),
         }
-    }
-
-    // Открываем другой документ вместо текущего: так работают New и Open проекта.
-    // Открытый жест при этом прекращается, а история начинается заново: она принадлежит проекту.
-    // Время записи приходит от файла; у нового проекта файла нет.
-    pub fn replace_document(
-        &mut self,
-        // Документ, который становится живым.
-        mut document: Project,
-        // Откуда документ пришёл: у нового проекта файла нет.
-        origin: DocumentOrigin,
-    ) -> DocumentRevision {
-        // Прежние файлы хранят дорожки, опустевшие после удалений. Уборка — не правка
-        // пользователя: точка сохранения ниже берётся уже с чистого документа.
-        document.stand_back();
-        if matches!(origin, DocumentOrigin::File { .. }) {
-            document.remove_all_empty_tracks();
-        }
-        document.adopt_numbers();
-        document.tie_together(&Knowledge::default());
-        // Жесты относились к прежнему проекту и не переносятся на новый.
-        self.gestures.clear();
-        self.typing.clear();
-        // История нового проекта начинается с его собственного состояния.
-        let limits = self.history.limits();
-        self.memory = Memory::default();
-        self.history = History::new(&document, limits, &mut self.memory);
-        let known = match origin {
-            DocumentOrigin::File { identity, .. } => identity,
-            DocumentOrigin::New => None,
-        };
-        let identity = known.or_else(|| self.fresh_identity().map(ProjectIdentity::new));
-        // Контрольная точка относится к новому документу: файл либо есть, либо его нет.
-        let savepoint = match origin {
-            // Новый проект ещё не записывали: файла нет.
-            DocumentOrigin::New => SavePoint::new(&document),
-            // Прочитанный файл: время его записи приходит от файла.
-            DocumentOrigin::File { written_at, .. } => SavePoint::from_file(&document, written_at),
-        };
-        self.savepoint = savepoint.numbered_after(&self.savepoint);
-        self.savepoint.set_identity(identity);
-        // Номера материалов в другом проекте свои: прежние ответы к нему не относятся.
-        self.knowledge = self.knowledge.for_another_project();
-        // Ревизия растёт, а не начинается сначала: превью не примет снимок старого проекта за новый.
-        self.revision = self.revision.advanced();
-        let is_shared = self.versions.is_kept();
-        self.versions = Versions::new(&document, self.revision);
-        if is_shared {
-            self.share();
-        }
-        // Новый документ становится живым.
-        self.confirmed = document;
-        // Возвращаем ревизию, на которой стоит открытый документ.
-        self.revision
     }
 }

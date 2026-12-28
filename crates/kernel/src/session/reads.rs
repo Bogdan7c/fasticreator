@@ -1,0 +1,375 @@
+//! Чтение: снимок берут под замком вместе с номером события, а разбирают снаружи.
+use super::{
+    Session,
+    files::plain,
+    host::{Learned, ProjectTurn},
+    lock::shielded,
+    state::{Inside, Released, named, sight_rights},
+};
+use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
+use document::{
+    editor::{Author, Basis, Direction, DocumentRevision, GestureDraft, GestureStamp, SaveState},
+    model::{
+        identity::ProjectIdentity,
+        knowledge::Knowledge,
+        project::{Place, Project},
+    },
+};
+use operations::{Aim, Content, Shelf, Stage, Unborn};
+use protocol::{
+    Ask, Availability, CapabilityKind, DocumentState, EventNumber, OpenGesture, PageOf, PlaybackOf,
+    Read, Refusal, RefusalCode, Revision, Right, Situation,
+};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
+
+/// Документ глазами своего кода: окна или помощника внутри программы. Всё снято разом, а стоит несколько указателей.
+#[derive(Clone, Debug)]
+pub struct View {
+    pub confirmed: Project,
+    /// То, что видно: вместе с собственным жестом.
+    pub shown: Project,
+    /// То, от чего считают перетаскивание: без кадра под рукой.
+    pub base: Project,
+    pub revision: DocumentRevision,
+    pub knowledge: Knowledge,
+    /// Который это проект: с ним возвращают ответы, посчитанные по снимку.
+    pub project: ProjectTurn,
+    /// Снимок сделан сразу после этого события.
+    pub event: EventNumber,
+    /// Свой жест этого подключения. Жест другого окна здесь не виден: его двигает и показывает оно само.
+    pub gesture: Option<GestureStamp>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub file: SaveState,
+    pub saved_at: Option<SystemTime>,
+    /// Кто этот проект и чья он копия. `None` — его ещё не назвали.
+    pub identity: Option<ProjectIdentity>,
+    /// Файл сейчас пишут.
+    pub is_writing: bool,
+    /// Сейчас пишут один счёт номеров.
+    pub is_counting: bool,
+    /// Счёт номеров в файле отстал от документа.
+    pub has_unkept_numbers: bool,
+}
+
+impl View {
+    /// Ответы, посчитанные по этому снимку, вместе с тем, от чего их считали: [`Host::learn`](super::Host::learn).
+    pub fn learned(&self, told: Knowledge) -> Learned {
+        Learned {
+            about: self.project,
+            seen: self.knowledge.clone(),
+            told,
+        }
+    }
+}
+
+/// Жест, глазами которого читают.
+struct InHand {
+    draft: GestureDraft,
+    /// Как его знает клиент.
+    named: OpenGesture,
+}
+
+/// Снимок одной версии и всё, что нужно, чтобы его прочитать.
+struct Taken {
+    document: Arc<Project>,
+    hand: Option<InHand>,
+    revision: Revision,
+    knowledge: Knowledge,
+    event: EventNumber,
+    content: Content,
+}
+
+/// Адрес на проводе — адрес документа.
+pub(super) fn address(place: &protocol::Place) -> Result<Place, Refusal> {
+    super::check_variant(place.variant)?;
+    operations::place_of(place).map_err(|fault| Refusal::from(fault).in_field("place"))
+}
+
+/// Которую версию читают: сама она и событие, после которого идёт всё, чего в ней ещё нет.
+type Asked = (Arc<Project>, Released);
+
+impl Inside {
+    fn take(&mut self, link: Link, read: &Read, now: Now) -> Result<Taken, Refusal> {
+        let need = Need::new(Right::ReadProject).in_variant(super::MAIN);
+        // Разрешение на чтение дальше этого замка не живёт: снимок уже снят.
+        let _permit = self.hub.authorize(link, &need, now)?;
+        let author = self.author_of(link)?;
+        let (document, version) = self.document_for(author, read)?;
+        let hand = match read.state {
+            DocumentState::WithMyPreview => self.in_hand(link)?,
+            DocumentState::Confirmed | DocumentState::Saved => None,
+        };
+        let detail = self.detail_for(link, now)?;
+        Ok(Taken {
+            document,
+            hand,
+            revision: version.revision,
+            knowledge: self.editor.knowledge().clone(),
+            event: version.event,
+            content: if detail == Detail::Content {
+                Content::Shown
+            } else {
+                Content::Hidden
+            },
+        })
+    }
+
+    fn in_hand(&mut self, link: Link) -> Result<Option<InHand>, Refusal> {
+        let Some((author, hand)) = self.open_hand(link)? else {
+            return Ok(None);
+        };
+        let named = OpenGesture {
+            gesture: hand.gesture,
+            number: hand.number,
+        };
+        let draft = self.draft_of(author)?;
+        Ok(Some(InHand { draft, named }))
+    }
+
+    fn document_for(&self, author: Author, read: &Read) -> Result<Asked, Refusal> {
+        if let Some(at) = read.at {
+            if read.state != DocumentState::Confirmed {
+                return Err(Refusal::new(RefusalCode::Malformed)
+                    .because(reasons::REVISION_NOT_HERE)
+                    .in_field("at"));
+            }
+            self.check_seen(at)
+                .map_err(|refusal| refusal.in_field("at"))?;
+            let stand = self.editor.standpoint(author, named(at));
+            let stand = stand.ok_or_else(|| self.forgotten("at"))?;
+            let document = Arc::new(stand.document().clone());
+            return Ok((document, self.released_as(at)));
+        }
+        match read.state {
+            DocumentState::Confirmed | DocumentState::WithMyPreview => {
+                let document = Arc::new(self.editor.confirmed_document().clone());
+                // О нынешней версии рассказано всё, что вообще было: пересылать клиенту знакомое незачем.
+                let version = Released {
+                    revision: self.revision(),
+                    event: self.hub.last_event(),
+                };
+                Ok((document, version))
+            }
+            DocumentState::Saved => {
+                let in_file = self.editor.document_in_file().zip(self.in_file);
+                let (document, version) = in_file.ok_or_else(|| {
+                    Refusal::new(RefusalCode::NotFound).because(reasons::NEVER_SAVED)
+                })?;
+                Ok((Arc::clone(document), version))
+            }
+        }
+    }
+
+    fn situation(&mut self, link: Link, now: Now) -> Result<Situation, Refusal> {
+        let author = self.author_of(link)?;
+        let snapshot = self.hub.snapshot(link, now)?;
+        let hand = self.open_hand(link)?.map(|(_, hand)| OpenGesture {
+            gesture: hand.gesture,
+            number: hand.number,
+        });
+        let playback = snapshot.playback.into_iter();
+        Ok(Situation {
+            project: self.world.project.clone(),
+            variant: super::MAIN,
+            revision: self.revision(),
+            event: snapshot.event,
+            file: self.file_state(),
+            can_undo: self.editor.can_step(author, Direction::Back),
+            can_redo: self.editor.can_step(author, Direction::Forward),
+            gesture: hand,
+            grants: snapshot.grants,
+            jobs: snapshot.jobs,
+            leases: snapshot.leases,
+            playback: playback
+                .map(|(variant, state)| PlaybackOf { variant, state })
+                .collect(),
+            questions: snapshot.questions,
+            refusals: snapshot.refusals,
+            participants: snapshot.participants,
+        })
+    }
+
+    fn view(&mut self, link: Link, now: Now) -> Result<(View, Option<GestureDraft>), Refusal> {
+        for need in sight_rights() {
+            let _permit = self.hub.authorize(link, &need, now)?;
+        }
+        let hand = self.in_hand(link)?;
+        let author = self.author_of(link)?;
+        let editor = &self.editor;
+        let confirmed = editor.confirmed_document().clone();
+        let view = View {
+            shown: confirmed.clone(),
+            base: confirmed.clone(),
+            confirmed,
+            revision: editor.revision(),
+            knowledge: editor.knowledge().clone(),
+            project: ProjectTurn(self.world.number),
+            event: self.hub.last_event(),
+            gesture: None,
+            can_undo: editor.can_step(author, Direction::Back),
+            can_redo: editor.can_step(author, Direction::Forward),
+            file: editor.save_state(),
+            saved_at: editor.saved_at(),
+            identity: editor.identity(),
+            is_writing: editor.save_in_progress(),
+            is_counting: editor.is_counting(),
+            has_unkept_numbers: editor.has_unkept_numbers(),
+        };
+        Ok((view, hand.map(|hand| hand.draft)))
+    }
+}
+
+impl Session {
+    /// Документ целиком, без перевода в текст. Для своего кода внутри программы: тексты и названия здесь видны, поэтому
+    /// право на содержимое нужно и ему.
+    pub fn view(&self, link: Link) -> Result<View, Refusal> {
+        let (view, draft) = self.within(|inside, now| inside.view(link, now))?;
+        let Some(mut draft) = draft else {
+            return Ok(view);
+        };
+        // Чужая правка могла выйти только что: показать жест на прежней версии — показать вчерашнее.
+        shielded(|| draft.catch_up())?;
+        Ok(View {
+            shown: draft.document().clone(),
+            base: draft.base().clone(),
+            gesture: Some(draft.stamp()),
+            ..view
+        })
+    }
+
+    pub(super) fn read(&self, link: Link, read: &Read) -> Result<PageOf, Refusal> {
+        super::check_variant(read.place.variant)?;
+        let mut taken = self.within(|inside, now| inside.take(link, read, now))?;
+        shielded(|| {
+            if let Some(hand) = &mut taken.hand {
+                hand.draft.catch_up();
+            }
+            taken.answer(read)
+        })?
+    }
+
+    pub(super) fn situation(&self, link: Link) -> Result<Situation, Refusal> {
+        self.within(|inside, now| inside.situation(link, now))
+    }
+
+    pub(super) fn availability(
+        &self,
+        link: Link,
+        ask: &Ask,
+    ) -> Result<(Revision, BTreeMap<String, Availability>), Refusal> {
+        let place = address(&ask.place)?;
+        let aim = Aim::read(&ask.objects, ask.at.as_deref()).map_err(Refusal::from)?;
+        let read = Read {
+            query: String::new(),
+            input: protocol::Value::Null,
+            place: ask.place.clone(),
+            state: DocumentState::Confirmed,
+            at: None,
+            page: None,
+        };
+        let taken = self.within(|inside, now| inside.take(link, &read, now))?;
+        let (known, _) = self.capabilities();
+        let known: BTreeMap<_, _> = known.iter().map(|own| (own.id.as_str(), own)).collect();
+        let all = || {
+            let done = known.values();
+            let done = done.filter(|own| own.kind != CapabilityKind::Query);
+            done.map(|own| own.id.clone()).collect()
+        };
+        let names: Vec<String> = if ask.operations.is_empty() {
+            all()
+        } else {
+            ask.operations.clone()
+        };
+        let mut said = self.within(|inside, now| {
+            let mut said = BTreeMap::new();
+            for name in &names {
+                let rights = known.get(name.as_str()).map(|own| own.rights.as_slice());
+                let rights = rights.unwrap_or_default().iter().copied().map(plain);
+                let lacking = inside.hub.lacks(link, rights, super::MAIN, now)?;
+                if let Some((need, verdict)) = lacking {
+                    let refusal = verdict.refusal(&need);
+                    said.insert(name.clone(), Availability::Refused(refusal));
+                }
+            }
+            Ok::<_, Refusal>(said)
+        })?;
+        let stage = Stage {
+            snapshot: &taken.document,
+            place,
+            variant: super::MAIN,
+            basis: Basis::Final(&taken.knowledge),
+        };
+        let own_to_program: Vec<&str> = {
+            let actions = self.actions().iter();
+            actions.map(|own| own.id.as_str()).collect()
+        };
+        for name in names {
+            if said.contains_key(&name) {
+                continue;
+            }
+            let kind = known.get(name.as_str()).map(|own| own.kind);
+            let availability = match kind {
+                Some(CapabilityKind::Command) => shielded(|| probe(stage, &name, &aim))?,
+                // Есть ли файл, свободен ли кодек, знает только программа.
+                Some(_) if own_to_program.contains(&name.as_str()) => {
+                    match shielded(|| self.0.ports.actions.ready(&name)) {
+                        Ok(Ok(())) => Availability::Ready,
+                        Ok(Err(refusal)) | Err(refusal) => Availability::Refused(refusal),
+                    }
+                }
+                Some(_) => Availability::Ready,
+                None => Availability::Refused(
+                    Refusal::new(RefusalCode::UnknownOperation).with("got", name.as_str()),
+                ),
+            };
+            said.insert(name, availability);
+        }
+        Ok((taken.revision, said))
+    }
+}
+
+fn probe(stage: Stage<'_>, name: &str, aim: &Aim) -> Availability {
+    let probe = operations::probe(stage, name, aim);
+    probe.map_or_else(
+        || Availability::Refused(Refusal::new(RefusalCode::UnknownOperation)),
+        |probe| probe.availability,
+    )
+}
+
+impl Taken {
+    fn answer(&self, read: &Read) -> Result<PageOf, Refusal> {
+        // Снятый жест ничего не показывает: под ним подтверждённое.
+        let hand = self.hand.as_ref();
+        let hand = hand.filter(|hand| hand.draft.lost().is_none());
+        let unborn = hand.map(|hand| hand.draft.numbers());
+        let unborn = Unborn::numbered(unborn.unwrap_or_default());
+        let place = unborn.real_place(read.place.clone());
+        let document = hand.map_or(&*self.document, |hand| hand.draft.document());
+        let mut input = read.input.clone();
+        // Чтению без условий входа не присылают.
+        if input.is_null() {
+            input = protocol::Value::Object(serde_json::Map::new());
+        }
+        unborn.input(&read.query, &mut input);
+        let shelf = Shelf {
+            document,
+            knowledge: &self.knowledge,
+            place: address(&place)?,
+        };
+        let answer = operations::answer(shelf, &read.query, &input, read.page.as_ref());
+        let mut answer = answer.map_err(|refusal| unborn.refusal(refusal))?;
+        if self.content == Content::Hidden {
+            operations::hide_content(&read.query, &mut answer.items);
+        }
+        unborn.answer(&read.query, &mut answer.items);
+        Ok(PageOf {
+            place: read.place.clone(),
+            revision: self.revision,
+            event: self.event,
+            preview: hand.map(|hand| hand.named),
+            items: answer.items,
+            next: answer.next,
+        })
+    }
+}

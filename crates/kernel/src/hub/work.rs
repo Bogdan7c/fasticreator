@@ -3,9 +3,9 @@ use super::Hub;
 use crate::{
     clients::Link,
     events::{Cause, News},
-    jobs::{Customer, JobOrder, JobRun, Outcome, Report, Settled},
+    jobs::{Customer, Inputs, JobOrder, JobRun, Outcome, Report, Settled},
     record,
-    rights::Need,
+    rights::{Need, Permit},
     time::Now,
 };
 use protocol::{EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
@@ -44,6 +44,33 @@ impl Hub {
             waits_for,
             moment.running,
         );
+        self.settle_up();
+        Ok(id)
+    }
+
+    /// То же по разрешениям, которые клиент уже получил: действие началось раньше, чем выяснилось, что оно долгое. Работа
+    /// держится на всех сразу.
+    pub fn order_permitted_job(
+        &mut self,
+        link: Link,
+        permits: Vec<Permit>,
+        order: JobOrder,
+        now: Now,
+    ) -> Result<JobId, Refusal> {
+        self.confirm_all(&permits, now)?;
+        let customer = Customer {
+            client: link.client,
+            standing: self.clients.here(link)?.standing.clone(),
+        };
+        self.jobs
+            .has_room(Some(&customer.standing), &self.limits.jobs)?;
+        for base in &order.after {
+            self.job(link, *base, now)?;
+        }
+        let waits_for = self.jobs.unfinished(&order.after)?;
+        let permit = Permit::of_all(permits);
+        let now = self.now.running;
+        let id = self.jobs.add(order, Some(customer), permit, waits_for, now);
         self.settle_up();
         Ok(id)
     }
@@ -110,11 +137,31 @@ impl Hub {
         current: &InputVersions,
         now: Now,
     ) -> Settled {
+        self.settle_job(run, outcome, Inputs::Now(current), now)
+    }
+
+    /// То же, когда документа, для которого считали, больше нет: результат уже ни о чём.
+    pub(crate) fn finish_job_for_nothing(
+        &mut self,
+        run: JobRun,
+        outcome: Outcome,
+        now: Now,
+    ) -> Settled {
+        self.settle_job(run, outcome, Inputs::Gone, now)
+    }
+
+    fn settle_job(
+        &mut self,
+        run: JobRun,
+        outcome: Outcome,
+        current: Inputs<'_>,
+        now: Now,
+    ) -> Settled {
         let now = self.advance(now);
         let id = run.id();
         let had_result = matches!(outcome, Outcome::Done(_));
         let (clients, accounts) = (&self.clients, &self.accounts);
-        let permitted = |permit: &crate::Permit| match clients.get(permit.client) {
+        let permitted = |permit: &Permit| match clients.get(permit.client) {
             Some(client) => {
                 let rights = &accounts.of(&client.standing).rights;
                 rights.honours(permit, now.unix_seconds)

@@ -1297,6 +1297,11 @@ impl Project {
         self.ids.next()
     }
 
+    /// Номера, которые взяла неподтверждённая правка этой копии: пока они ничьи.
+    pub fn unconfirmed_numbers(&self) -> std::ops::Range<u64> {
+        self.ids.drafted()
+    }
+
     /// Начинает правку: всё, что она посчитает по копиям документа, нумеруется с одного места.
     pub(crate) fn begin_numbering(&mut self) -> IdAllocator {
         let before = self.ids.clone();

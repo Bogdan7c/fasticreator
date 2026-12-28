@@ -69,3 +69,12 @@ impl Contested {
         }
     }
 }
+
+/// Дописывает спор. О каждой своей части помнят самый поздний.
+pub(super) fn note_latest(contested: &mut Vec<Contested>, next: Contested) {
+    let mut known = contested.iter_mut();
+    match known.find(|one| one.proposed == next.proposed) {
+        Some(known) => *known = next,
+        None => contested.push(next),
+    }
+}

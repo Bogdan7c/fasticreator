@@ -63,6 +63,8 @@ pub mod lut;
 /// Фигуры, нарисованные самим редактором.
 /// Рисунки из файлов.
 pub mod drawing;
+/// Счёт долгой работы над документом: для проверок.
+pub(crate) mod labour;
 /// Ручки графики, вынесенные наружу.
 pub mod outside;
 /// Перекраска графики снаружи.
@@ -102,5 +104,5 @@ pub mod readings;
 pub mod text;
 // Подмодуль наборов данных: воспроизводимые демо-проекты для UI-проверок.
 pub mod fixtures;
-#[cfg(test)]
-pub(crate) mod test_support_bodies;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support_bodies;

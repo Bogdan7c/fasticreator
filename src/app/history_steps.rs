@@ -3,22 +3,23 @@
 use std::collections::HashSet;
 
 use super::{EditorApp, window_controller::WindowController};
-use crate::editor::{HistoryError, HistoryOutcome};
+use crate::editor::HistoryOutcome;
 use crate::model::difference::DocumentObject;
 use crate::model::ids::ClipId;
 use crate::model::project::Project;
 use crate::ui::notices;
+use protocol::Refusal;
 
 impl EditorApp {
     /// Делает шаг по истории и приводит интерфейс в соответствие с вернувшимся документом.
     pub(super) fn step_through_history(
         &mut self,
-        step: fn(&mut WindowController) -> Result<HistoryOutcome, HistoryError>,
+        step: fn(&mut WindowController) -> Result<HistoryOutcome, Refusal>,
         notice: fn(&HistoryOutcome) -> &'static str,
     ) {
         let outcome = match step(&mut self.controller) {
             Ok(outcome) => outcome,
-            Err(error) => return self.state.notify(notices::history_error_text(error)),
+            Err(error) => return self.state.notify(notices::core_refusal_text(&error)),
         };
         if let HistoryOutcome::Restored(step) = &outcome {
             // Клип или маркер мог исчезнуть: выделение не должно на него показывать.

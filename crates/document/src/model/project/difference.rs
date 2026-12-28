@@ -16,6 +16,7 @@ use crate::model::{
     dispute::{Claims, Written},
     ids::{ClipId, MarkerId, TrackId, TransitionId},
     inherit::is_reordered,
+    labour,
     marker::Marker,
     mask::Mask,
     media::MediaSource,
@@ -329,6 +330,7 @@ impl Project {
     }
 
     fn differences_from(&self, before: &Self, detail: Detail) -> Vec<Written> {
+        labour::note();
         let mut found = Found::with(detail);
         let mut own = self.own_changes_since(before);
         if detail == Detail::Writes {

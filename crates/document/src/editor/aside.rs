@@ -14,6 +14,8 @@ use super::{
     author::Author,
     batch::Batch,
     conflict::{Cause, Conflict, Contested},
+    foreseen::{Foreseen, Saved},
+    history::Edge,
     history_step::note_contested,
     outcome::{DocumentChange, DocumentRevision},
     publish::{Halt, Prepared},
@@ -34,10 +36,21 @@ pub struct Standpoint {
     pub(super) author: Author,
     pub(super) expected: Project,
     pub(super) expected_revision: DocumentRevision,
+    /// Нынешний документ. Нумерация правки в нём уже начата.
     pub(super) current: Project,
     pub(super) revision: DocumentRevision,
     pub(super) records: Records,
     pub(super) knowledge: Knowledge,
+    pub(super) certainty: Certainty,
+    pub(super) saved: Saved,
+    pub(super) edge: Edge,
+}
+
+/// По каким ответам служб исполняют правку на нынешней версии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Certainty {
+    Final,
+    AsShown,
 }
 
 /// Почему правку не подготовить.
@@ -58,6 +71,7 @@ pub struct Ready {
     pub(super) place: Place,
     pub(super) revision: DocumentRevision,
     pub(super) claims: Claims,
+    pub(super) foreseen: Foreseen,
     /// Набор ответов, по которому готовили, и нужен ли он был.
     pub(super) knowledge: KnowledgeRevision,
     pub(super) leans_on_answers: bool,
@@ -98,6 +112,26 @@ impl Standpoint {
         &self.records
     }
 
+    pub const fn revision(&self) -> DocumentRevision {
+        self.revision
+    }
+
+    /// Правит окно: оно видит, на что соглашается, поэтому ему годятся и прошлые ответы служб.
+    #[must_use]
+    pub fn as_shown(self) -> Self {
+        Self {
+            certainty: Certainty::AsShown,
+            ..self
+        }
+    }
+
+    fn basis(&self) -> Basis<'_> {
+        match self.certainty {
+            Certainty::Final => Basis::Final(&self.knowledge),
+            Certainty::AsShown => Basis::AsShown(&self.knowledge),
+        }
+    }
+
     /// Готовит пакет: `commands` зовёт [`Batch::run`] столько раз, сколько у него команд. На прежней версии пакет исполняют
     /// дважды, поэтому собирать его надо по тому, что в пакете, а не по памяти о прошлом разе. Рассказ о пакете, который
     /// вернулся вместе с правкой, — о той пробе, что ляжет на нынешнюю версию.
@@ -111,8 +145,7 @@ impl Standpoint {
     ) -> Result<(Ready, T), Unprepared<E>> {
         let is_fresh = self.expected_revision == self.revision;
         // Обе пробы нумеруют созданное одинаково: иначе их не сравнить, а зерно случайной формулы зависит и от номера.
-        let mut current = self.current.clone();
-        current.begin_numbering();
+        let current = &self.current;
         let run = |document: &Project, basis: Basis<'_>| {
             Prepared::numbered(document, place, basis, &commands)
         };
@@ -120,7 +153,7 @@ impl Standpoint {
         let expected = if is_fresh {
             None
         } else {
-            let expected = self.expected.numbered_like(&current);
+            let expected = self.expected.numbered_like(current);
             let run = run(&expected, Basis::AsShown(&self.knowledge));
             Some(run.map_err(|halt| Unprepared::Refused(halt.into_cause()))?)
         };
@@ -130,7 +163,7 @@ impl Standpoint {
             self.check_writes(proposed, &claims, reads)
                 .map_err(Unprepared::Conflict)?;
         }
-        let ready = run(&current, Basis::Final(&self.knowledge));
+        let ready = run(current, self.basis());
         let (prepared, told) = match (ready, proposed) {
             (Ok(prepared), _) => prepared,
             // Ответа ещё нет: спор тут ни при чём, и повторить можно той же правкой.
@@ -151,7 +184,7 @@ impl Standpoint {
             let now = (prepared.document(), &claims);
             if let Err(conflict) = self.check_same_result((&self.expected, proposed), now) {
                 let again = |seen: &Project| {
-                    let seen = seen.numbered_like(&current);
+                    let seen = seen.numbered_like(current);
                     let run = run(&seen, Basis::AsShown(&self.knowledge)).ok();
                     run.map(|(prepared, _)| prepared)
                 };
@@ -160,9 +193,15 @@ impl Standpoint {
                 }
             }
         }
+        let foreseen = Foreseen {
+            claims: None,
+            measured: self.edge.measure(&self.current, prepared.document()),
+            is_saved: Some(self.saved.compare(prepared.document())),
+        };
         let ready = Ready {
             leans_on_answers: prepared.leans_on_answers(),
             prepared,
+            foreseen,
             place,
             revision: self.revision,
             claims,

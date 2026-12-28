@@ -9,7 +9,7 @@
 use super::{
     author::{Author, Operation, Signature},
     outcome::DocumentRevision,
-    weights::{Memory, Weights},
+    weights::{Memory, Weighed, Weights},
 };
 use crate::model::{
     dispute::{Claim, Claims, Unit},
@@ -164,6 +164,8 @@ pub(super) struct Versions {
 struct Kept {
     list: VecDeque<Arc<Version>>,
     weights: Weights,
+    /// Спрашивать о прежних версиях больше некому. Забывают их по одной, поэтому это состояние длится.
+    is_closing: bool,
 }
 
 impl Versions {
@@ -176,13 +178,40 @@ impl Versions {
         }
     }
 
-    /// С нынешней версии начинают помнить каждую.
-    pub(super) fn keep(&mut self, memory: &mut Memory) {
+    /// С нынешней версии начинают помнить каждую. Сколько она весит, скажут позже: [`Self::weights_mut`].
+    pub(super) fn keep(&mut self) {
         let ground = &self.ground;
-        self.kept.get_or_insert_with(|| Kept {
+        let kept = self.kept.get_or_insert_with(|| Kept {
             list: VecDeque::new(),
-            weights: Weights::of(ground, memory),
+            weights: Weights::unweighed(ground),
+            is_closing: false,
         });
+        kept.is_closing = false;
+    }
+
+    /// Помнить прежние версии больше не для кого: их забудут по одной.
+    pub(super) const fn close(&mut self) {
+        if let Some(kept) = &mut self.kept {
+            kept.is_closing = true;
+        }
+    }
+
+    /// Прежние версии доживают последнее.
+    pub(super) fn is_closing(&self) -> bool {
+        self.kept.as_ref().is_some_and(|kept| kept.is_closing)
+    }
+
+    pub(super) fn weights(&self) -> Option<&Weights> {
+        self.kept.as_ref().map(|kept| &kept.weights)
+    }
+
+    pub(super) fn weights_mut(&mut self) -> Option<&mut Weights> {
+        self.kept.as_mut().map(|kept| &mut kept.weights)
+    }
+
+    /// Самая старая из версий, которые ещё помнят.
+    pub(super) fn oldest(&self) -> Option<&Arc<Version>> {
+        self.list().next()
     }
 
     pub(super) fn push(&mut self, version: Version, memory: &mut Memory) {
@@ -207,8 +236,9 @@ impl Versions {
         first.chain(versions).collect()
     }
 
-    pub(super) const fn is_kept(&self) -> bool {
-        self.kept.is_some()
+    /// Помнят ли версии для кого-то, кроме окна.
+    pub(super) fn is_kept(&self) -> bool {
+        self.kept.as_ref().is_some_and(|kept| !kept.is_closing)
     }
 
     /// Сколько прежних версий помнят.
@@ -226,10 +256,10 @@ impl Versions {
         Some(oldest)
     }
 
-    /// Снова правит одно окно. Все прежние версии к этому времени забыты.
-    pub(super) fn stop_keeping(&mut self, memory: &mut Memory) {
+    /// Снова правит одно окно. Все прежние версии к этому времени забыты, а `first` — та, что осталась.
+    pub(super) fn stop_keeping(&mut self, memory: &mut Memory, first: &Weighed) {
         if let Some(kept) = self.kept.take() {
-            kept.weights.release(memory);
+            kept.weights.release(memory, first);
         }
     }
 
@@ -255,6 +285,15 @@ impl Versions {
             document: document.clone(),
             records: self.records(),
         })
+    }
+
+    pub(super) const fn since(&self) -> DocumentRevision {
+        self.since
+    }
+
+    /// Последняя версия, которую выпустил этот автор.
+    pub(super) fn last_of(&self, author: Author) -> Option<DocumentRevision> {
+        self.last_of.get(&author).copied()
     }
 
     /// Правил ли документ после `revision` кто-то, кроме `author`. Ответ точный, даже если сами версии забыты.

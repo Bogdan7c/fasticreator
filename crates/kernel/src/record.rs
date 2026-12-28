@@ -3,6 +3,7 @@
 use crate::{events::Cause, leases::LeaseEnd};
 use protocol::{
     ClientId, EventNumber, Gap, Job, JobState, OperationId, QuestionId, Refusal, ResourceId,
+    Revision,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 use trace::{Label, Level, Subsystem, Value};
@@ -31,6 +32,16 @@ static RETURNED: Label = Label::new(Subsystem::Clients, Level::Telemetry, "clien
     .with_values(&["resource", "why"]);
 static REPEATED: Label =
     Label::new(Subsystem::Commands, Level::Events, "commands.repeated").with_values(&["client"]);
+static APPLIED: Label =
+    Label::new(Subsystem::Commands, Level::Events, "commands.applied").with_values(&["client"]);
+static UNDONE: Label =
+    Label::new(Subsystem::Commands, Level::Events, "commands.undone").with_values(&["client"]);
+static ACTED: Label =
+    Label::new(Subsystem::Commands, Level::Events, "commands.acted").with_values(&["client"]);
+static CRASHED: Label = Label::new(Subsystem::Commands, Level::Events, "commands.crashed");
+static DAMAGED: Label = Label::new(Subsystem::Commands, Level::Events, "session.damaged");
+static OPENED: Label = Label::new(Subsystem::Files, Level::Events, "project.opened");
+static SAVED: Label = Label::new(Subsystem::Files, Level::Events, "project.saved");
 static JOB: Label =
     Label::new(Subsystem::Jobs, Level::Telemetry, "jobs.changed").with_values(&["state", "event"]);
 static JOB_OVER: Label = Label::new(Subsystem::Jobs, Level::Events, "jobs.over")
@@ -129,6 +140,53 @@ pub(crate) fn repeated(client: ClientId, operation: &OperationId) {
     trace::event(&REPEATED)
         .about(operation_number(client, operation))
         .value(number(client))
+        .send();
+}
+
+/// Вышла версия документа.
+pub(crate) fn applied(client: ClientId, operation: &OperationId, revision: Revision) {
+    released(&APPLIED, client, operation, revision);
+}
+
+pub(crate) fn undone(client: ClientId, operation: &OperationId, revision: Revision) {
+    released(&UNDONE, client, operation, revision);
+}
+
+fn released(label: &'static Label, client: ClientId, operation: &OperationId, revision: Revision) {
+    trace::event(label)
+        .about(trace::RevisionId::new(revision.0))
+        .caused_by(operation_number(client, operation))
+        .value(number(client))
+        .send();
+}
+
+/// Клиент сделал что-то вне документа.
+pub(crate) fn acted(client: ClientId, operation: &OperationId) {
+    trace::event(&ACTED)
+        .about(operation_number(client, operation))
+        .value(number(client))
+        .send();
+}
+
+/// Чужой код упал. Что именно, скажет обычный вывод программы: здесь только место в общем порядке.
+pub(crate) fn crashed() {
+    trace::event(&CRASHED).send();
+}
+
+pub(crate) fn session_damaged() {
+    trace::event(&DAMAGED).send();
+}
+
+pub(crate) fn opened(revision: Revision) {
+    trace::event(&OPENED)
+        .about(trace::RevisionId::new(revision.0))
+        .send();
+}
+
+pub(crate) fn saved(revision: Revision, cause: &Cause) {
+    trace::event(&SAVED)
+        .about(trace::RevisionId::new(revision.0))
+        .caused_by(origin(cause.client, cause.operation.as_ref()))
         .send();
 }
 

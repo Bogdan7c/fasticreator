@@ -131,16 +131,39 @@ pub enum ObjectId {
     Transition(u64),
     Marker(u64),
     Compound(u64),
-    Look { compound: u64, look: LookId },
+    Look {
+        compound: u64,
+        look: LookId,
+    },
     Format(FormatId),
     Table(u64),
     TrackedObject(u64),
     LinkGroup(u64),
     // У половин разрезанного клипа номера булавок, зон и сил одни и те же, поэтому клип — часть имени.
-    Pin { clip: u64, pin: u64 },
-    Zone { clip: u64, zone: u64 },
-    Force { clip: u64, force: u64 },
+    Pin {
+        clip: u64,
+        pin: u64,
+    },
+    Zone {
+        clip: u64,
+        zone: u64,
+    },
+    Force {
+        clip: u64,
+        force: u64,
+    },
+    /// То, что создала бы правка, если её подтвердить: «clip:new-2». Настоящего номера у него ещё нет, и называть его
+    /// нельзя: тот достался бы другому. Имя действует внутри одного ответа и внутри своего жеста, в командах — нет.
+    New {
+        kind: ObjectKind,
+        which: u64,
+        /// Вид графики, булавка, зона или сила того, чего ещё нет: «pin:new-2/3». У остального пусто.
+        inside: Option<String>,
+    },
 }
+
+/// Между видом и счётом у того, чего ещё нет.
+const NEW: &str = "new-";
 
 impl ObjectId {
     pub const fn kind(&self) -> ObjectKind {
@@ -165,6 +188,7 @@ impl ObjectId {
             Self::Pin { .. } => ObjectKind::Pin,
             Self::Zone { .. } => ObjectKind::Zone,
             Self::Force { .. } => ObjectKind::Force,
+            Self::New { kind, .. } => *kind,
         }
     }
 }
@@ -193,6 +217,10 @@ impl fmt::Display for ObjectId {
             Self::Pin { clip, pin: part }
             | Self::Zone { clip, zone: part }
             | Self::Force { clip, force: part } => write!(out, "{word}:{clip}/{part}"),
+            Self::New { which, inside, .. } => match inside {
+                Some(inside) => write!(out, "{word}:{NEW}{which}/{inside}"),
+                None => write!(out, "{word}:{NEW}{which}"),
+            },
         }
     }
 }
@@ -231,6 +259,31 @@ fn number(text: &str) -> Result<u64, BadObjectId> {
         .ok_or(BadObjectId)
 }
 
+/// Имя того, чего ещё нет. Виды и форматы зовутся ключами, а не номерами, поэтому у формата такого имени не бывает.
+fn unborn(kind: ObjectKind, rest: &str) -> Result<ObjectId, BadObjectId> {
+    let (which, inside) = match rest.split_once('/') {
+        Some((which, inside)) => (which, Some(inside)),
+        None => (rest, None),
+    };
+    let is_right = match (kind, inside) {
+        (ObjectKind::Project | ObjectKind::Format, _) => false,
+        (ObjectKind::Look, Some(look)) => LookId::new(look).is_ok(),
+        (ObjectKind::Pin | ObjectKind::Zone | ObjectKind::Force, Some(mark)) => {
+            number(mark).is_ok()
+        }
+        (ObjectKind::Look | ObjectKind::Pin | ObjectKind::Zone | ObjectKind::Force, None) => false,
+        (_, inside) => inside.is_none(),
+    };
+    let which = number(which)?;
+    is_right
+        .then_some(ObjectId::New {
+            kind,
+            which,
+            inside: inside.map(str::to_owned),
+        })
+        .ok_or(BadObjectId)
+}
+
 impl FromStr for ObjectId {
     type Err = BadObjectId;
 
@@ -241,6 +294,9 @@ impl FromStr for ObjectId {
         let (word, rest) = text.split_once(':').ok_or(BadObjectId)?;
         let mut kinds = ObjectKind::ALL.iter();
         let kind = kinds.find(|kind| kind.word() == word).ok_or(BadObjectId)?;
+        if let Some(which) = rest.strip_prefix(NEW) {
+            return unborn(*kind, which);
+        }
         let inside = || rest.split_once('/').ok_or(BadObjectId);
         let pair = || {
             let (clip, part) = inside()?;
@@ -291,9 +347,13 @@ impl JsonSchema for ObjectId {
             let pattern = kind.pattern();
             pattern[1..pattern.len() - 1].to_owned()
         });
-        let pattern = format!("^({})$", patterns.collect::<Vec<_>>().join("|"));
+        let pattern = format!(
+            "^({}|[a-z_]+:{NEW}[0-9]+(/[^/]+)?)$",
+            patterns.collect::<Vec<_>>().join("|")
+        );
         json_schema!({
-            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3».",
+            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает \
+                            и то, чего в проекте ещё нет: «clip:new-2».",
             "type": "string",
             "pattern": pattern,
         })
@@ -348,6 +408,35 @@ mod tests {
             objects.iter().map(ToString::to_string).collect();
         assert_eq!(names.len(), objects.len());
         assert!(names.contains("clip:3") && names.contains("look:11/look-2"));
+    }
+
+    /// Имя того, чего ещё нет, не спутать с номером того, что есть.
+    #[test]
+    fn an_unborn_object_has_a_name_of_its_own() {
+        for name in [
+            "clip:new-3",
+            "track:new-1",
+            "pin:new-2/3",
+            "look:new-1/look-2",
+        ] {
+            let object: ObjectId = name.parse().unwrap();
+            assert!(matches!(object, ObjectId::New { .. }), "{name}");
+            assert_eq!(object.to_string(), name);
+            assert_eq!(object.kind().word(), name.split_once(':').unwrap().0);
+        }
+        for broken in [
+            "project:new-1",
+            "format:new-1",
+            "clip:new-",
+            "clip:new-01",
+            "clip:new--1",
+            "clip:new-1/2",
+            "pin:new-1",
+            "pin:new-1/x",
+            "look:new-1/",
+        ] {
+            assert_eq!(broken.parse::<ObjectId>(), Err(BadObjectId), "{broken}");
+        }
     }
 
     #[test]

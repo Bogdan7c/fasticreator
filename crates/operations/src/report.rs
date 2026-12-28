@@ -4,14 +4,14 @@ use document::{
     editor::DocumentChange,
     model::{
         difference::{DocumentObject, ObjectChange, Property, Touched as ModelTouched},
-        ids::CompoundId,
+        ids::{ClipId, CompoundId},
         project::{Clip, FoldedPicture, LostOnUnfold, Place as ModelPlace, Project, SequenceId},
     },
 };
 use property::Id;
 use protocol::{
-    Change, Consequence, FormatId, LookId, ObjectId, ObjectKind, Place, Sequence, Touched,
-    VariantId,
+    Change, Consequence, FormatId, LookId, ObjectId, ObjectKind, Place, RefusalCode, Sequence,
+    Touched, VariantId,
 };
 use std::collections::BTreeSet;
 
@@ -36,6 +36,12 @@ pub fn place_of(place: &Place) -> Result<ModelPlace, Fault> {
         sequence: match place.sequence {
             Sequence::Root => SequenceId::Root,
             Sequence::Compound(compound) => SequenceId::Compound(CompoundId::from_value(compound)),
+            Sequence::New(_) => {
+                return Err(Fault::with_code(
+                    RefusalCode::NotFound,
+                    reasons::SEQUENCE_GONE,
+                ));
+            }
         },
         look: look.transpose()?,
         format: format.transpose()?,
@@ -198,15 +204,13 @@ pub fn touched_between(before: &Project, after: &Project, variant: VariantId) ->
 
 /// Всё, что появилось в проекте после одной команды, главное — первым.
 ///
-/// Папки правок, движения, связи и общие правки сами по себе в отличиях документа не числятся: они части клипов. Новые
-/// среди них узнают по номеру: выданный однажды номер второй раз не достаётся.
+/// Папки правок, движения, связи и общие правки сами по себе в отличиях документа не числятся: они части клипов.
 pub(crate) fn created_by(
     difference: &[ModelTouched],
     before: &Project,
     after: &Project,
     change: &DocumentChange,
 ) -> Vec<ObjectId> {
-    let first_new = before.free_number();
     let mut created = Vec::new();
     let mut known = BTreeSet::new();
     let mut clips = BTreeSet::new();
@@ -219,17 +223,33 @@ pub(crate) fn created_by(
             clips.insert(clip);
         }
     }
-    let clips = after
-        .clips_everywhere()
-        .filter(|clip| clips.contains(&clip.id()));
-    let parts: BTreeSet<_> = clips.flat_map(|clip| new_parts(clip, first_new)).collect();
-    created.extend(parts);
+    created.extend(new_parts(&clips, before, after));
     let main = main_of(change);
     let is_main = |object: &ObjectId| Some(object) == main.as_ref() || is_look_of(object, change);
     if let Some(at) = created.iter().position(is_main) {
         created[..=at].rotate_right(1);
     }
     created
+}
+
+/// Части изменённых клипов, которых прежде не было.
+fn new_parts(clips: &BTreeSet<ClipId>, before: &Project, after: &Project) -> BTreeSet<ObjectId> {
+    let of = |document: &Project| -> BTreeSet<ObjectId> {
+        let own = document.clips_everywhere();
+        let own = own.filter(|clip| clips.contains(&clip.id()));
+        own.flat_map(numbered_parts).collect()
+    };
+    let mut parts = of(after);
+    for known in of(before) {
+        parts.remove(&known);
+    }
+    if !parts.is_empty() {
+        // Связь и общая правка бывают у многих сразу: клип мог войти в давно знакомую.
+        for known in before.clips_everywhere().flat_map(numbered_parts) {
+            parts.remove(&known);
+        }
+    }
+    parts
 }
 
 /// Что из созданного выделило бы окно: на проводе по имени находят его первым.
@@ -249,27 +269,18 @@ fn is_look_of(object: &ObjectId, change: &DocumentChange) -> bool {
     }
 }
 
-/// Новые части клипа, у которых есть свои номера.
-fn new_parts(clip: &Clip, first_new: u64) -> impl Iterator<Item = ObjectId> {
+/// Части клипа, у которых есть свои номера.
+fn numbered_parts(clip: &Clip) -> impl Iterator<Item = ObjectId> {
     let motions = clip.motions().as_slice().iter();
-    let motions = motions.map(|motion| (motion.id().value(), ObjectKind::Motion));
+    let motions = motions.map(|motion| ObjectId::Motion(motion.id().value()));
     let folders = clip.effects().folders().iter();
-    let folders = folders.map(|folder| (folder.id.value(), ObjectKind::EffectFolder));
+    let folders = folders.map(|folder| ObjectId::EffectFolder(folder.id.value()));
     let shared = clip.effects().instances().iter();
     let shared = shared.filter_map(|effect| effect.shared());
-    let shared = shared.map(|shared| (shared.id.value(), ObjectKind::SharedEffect));
+    let shared = shared.map(|shared| ObjectId::SharedEffect(shared.id.value()));
     let link = clip.link().into_iter();
-    let link = link.map(|link| (link.value(), ObjectKind::LinkGroup));
-    let parts = motions.chain(folders).chain(shared).chain(link);
-    parts.filter_map(move |(number, kind)| {
-        let is_new = number >= first_new;
-        is_new.then_some(match kind {
-            ObjectKind::Motion => ObjectId::Motion(number),
-            ObjectKind::EffectFolder => ObjectId::EffectFolder(number),
-            ObjectKind::SharedEffect => ObjectId::SharedEffect(number),
-            _ => ObjectId::LinkGroup(number),
-        })
-    })
+    let link = link.map(|link| ObjectId::LinkGroup(link.value()));
+    motions.chain(folders).chain(shared).chain(link)
 }
 
 /// Постоянные имена последствий и что они значат.

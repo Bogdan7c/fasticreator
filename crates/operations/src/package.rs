@@ -223,6 +223,21 @@ fn run_one(
     Ok(())
 }
 
+/// Как назвать пакет в событии и в истории: операции по порядку, одинаковые подряд — один раз. Слова к ним придумывает тот,
+/// кто показывает.
+pub fn label_of(commands: &[EditorCommand]) -> String {
+    let names = commands
+        .iter()
+        .map(|command| Operation::write(command).name());
+    let mut label = Vec::new();
+    for name in names {
+        if label.last() != Some(&name) {
+            label.push(name);
+        }
+    }
+    label.join(", ")
+}
+
 /// Записывает команды документа пакетом языка: так правка окна попадает в журнал и к другим клиентам.
 pub fn record(commands: &[EditorCommand]) -> Vec<Command> {
     let commands = commands.iter().map(|command| {

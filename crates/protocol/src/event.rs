@@ -1,11 +1,12 @@
 //! События. Поток один и пронумерован; клиент видит те, на которые подписан и имеет право.
 use crate::{
-    ClientId, ClientKind, ClientName, Decision, EventNumber, Grant, Job, OperationId, Question,
-    QuestionId, Refusal, Revision, Shown, Touched, VariantId,
+    ClientId, ClientKind, ClientName, Decision, EventNumber, GestureId, Grant, Job, JobId,
+    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, Shown, Touched, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -48,13 +49,35 @@ pub enum EventBody {
     Undone {
         variant: VariantId,
         revision: Revision,
+        /// Операция, которую обратили: у отмены это правка, у повтора — сама отмена.
         undone: OperationId,
         touched: Vec<Touched>,
     },
     VariantsChanged,
+    /// Эта версия лежит в файле. Следующие могли и не попасть: о них скажет [`Unsaved`](Self::Unsaved).
     Saved {
         variant: VariantId,
         revision: Revision,
+        /// Личность проекта. Записали его отдельной копией — у копии она своя.
+        project: ProjectId,
+    },
+    /// В документе появилось то, чего в файле нет.
+    Unsaved {
+        variant: VariantId,
+        revision: Revision,
+    },
+    /// Жест снят не его хозяином: другой убрал то, что тот правил, или упал расчёт. Приходит хозяину; дальше он правит
+    /// заново, другим жестом.
+    GestureLost {
+        to: ClientId,
+        gesture: GestureId,
+        refusal: Arc<Refusal>,
+    },
+    /// Ответов служб, которых не хватило операции, дождались: её можно прислать ещё раз. Приходит тому, кто её прислал, и
+    /// может обогнать сам отказ: ответы пришли, пока его составляли.
+    AnswersReady {
+        to: ClientId,
+        waited: OperationId,
     },
     Job {
         job: Box<Job>,
@@ -106,7 +129,15 @@ pub enum EventBody {
         to: ClientId,
     },
     Refused {
-        refusal: Refusal,
+        refusal: Arc<Refusal>,
+    },
+    /// Клиент сделал что-то вне документа: сохранил, вывел, открыл. Видят это он сам и владелец. Что именно вышло, сказано
+    /// в ответе на просьбу: там бывают пути и названия.
+    Acted {
+        action: String,
+        /// Работа, которую действие завело.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<JobId>,
     },
     Diagnostic {
         reading: Value,
@@ -119,7 +150,10 @@ impl EventBody {
             Self::Edited { .. }
             | Self::Undone { .. }
             | Self::VariantsChanged
-            | Self::Saved { .. } => Topic::Document,
+            | Self::Saved { .. }
+            | Self::Unsaved { .. }
+            | Self::GestureLost { .. }
+            | Self::AnswersReady { .. } => Topic::Document,
             Self::Job { .. } => Topic::Jobs,
             Self::Playback { .. } => Topic::Playback,
             Self::Frame { .. } => Topic::Frames,
@@ -129,7 +163,8 @@ impl EventBody {
             | Self::Asked { .. }
             | Self::Answered { .. }
             | Self::AnswerEnded { .. }
-            | Self::Refused { .. } => Topic::Clients,
+            | Self::Refused { .. }
+            | Self::Acted { .. } => Topic::Clients,
             Self::Diagnostic { .. } => Topic::Diagnostics,
         }
     }

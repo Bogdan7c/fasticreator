@@ -124,3 +124,75 @@ fn a_rough_answer_is_only_for_looking() {
     assert_eq!(strict.admit(Told::<u8>::NotReady, question).take(), None);
     assert_eq!(strict.unanswered(), [question()]);
 }
+
+/// Две службы взяли один снимок и ответили по очереди. В наборе оба ответа, версия у него новая, а порядок ответов ничего не
+/// меняет.
+#[test]
+fn answers_of_two_services_are_joined() {
+    let (project, question) = filmed();
+    let seen = Knowledge::default();
+    let picture = SteadyPicture::new(Arc::new(Still));
+    let steady = [(question.clone(), Told::Exact(Some(picture)))];
+    let steadied = seen.with_steady_pictures(steady.into_iter().collect());
+    let heard = seen.with_heard(seen.heard().with(question.file, None));
+    let bodies: Arc<dyn Bodies> = Arc::new(TellsRide(Told::NotReady));
+    let fallen = seen.with_bodies(&project, Some(bodies));
+    let services = [&steadied, &heard, &fallen];
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let mut now = seen.clone();
+        for service in order {
+            let next = now.joined_by(&seen, services[service]);
+            assert!(next.revision() > now.revision());
+            now = next;
+        }
+        assert!(matches!(
+            now.steady_pictures().told(&question),
+            Told::Exact(Some(_))
+        ));
+        assert!(now.heard().knows(question.file), "{order:?}");
+        assert!(now.bodies_of(&project).is_some(), "{order:?}");
+    }
+}
+
+/// Служба держит давний снимок и шлёт от него уточнения. Последнее стоит вместо прежнего, а номера у наборов разные, хотя сама
+/// она оба считала следующими за одним.
+#[test]
+fn a_later_answer_from_an_old_snapshot_takes_its_place() {
+    let (project, _) = filmed();
+    let seen = Knowledge::default();
+    let answer = || {
+        let bodies: Arc<dyn Bodies> = Arc::new(TellsRide(Told::NotReady));
+        (seen.with_bodies(&project, Some(bodies.clone())), bodies)
+    };
+    let ((first, _), (second, bodies)) = (answer(), answer());
+    assert_eq!(first.revision(), second.revision());
+    let now = seen.joined_by(&seen, &first);
+    let next = now.joined_by(&seen, &second);
+    assert!(next.revision() > now.revision());
+    assert!(Arc::ptr_eq(next.bodies_of(&project).unwrap(), &bodies));
+}
+
+/// Служба не сказала ничего нового — набор тот же самый, и никого переспрашивать не надо. Убрала свой прежний ответ — его больше
+/// нет, а на то, что тем временем ответили заново, её «убрать» не относится.
+#[test]
+fn a_service_removes_only_what_it_has_seen() {
+    let (project, question) = filmed();
+    let body = || -> Arc<dyn Bodies> { Arc::new(TellsRide(Told::NotReady)) };
+    let seen = Knowledge::default().with_bodies(&project, Some(body()));
+    let heard = seen.with_heard(seen.heard().with(question.file, None));
+    let now = seen.joined_by(&seen, &heard);
+    let same = now.joined_by(&seen, &seen);
+    assert_eq!(same.revision(), now.revision());
+    assert!(same.heard() == now.heard());
+
+    let dropped = seen.watching_only(&[]);
+    let without = now.joined_by(&seen, &dropped);
+    assert!(without.revision() > now.revision());
+    assert!(without.bodies_of(&project).is_none());
+    assert!(without.heard().knows(question.file));
+
+    let fresh = body();
+    let answered = now.with_bodies(&project, Some(fresh.clone()));
+    let kept = answered.joined_by(&seen, &dropped);
+    assert!(Arc::ptr_eq(kept.bodies_of(&project).unwrap(), &fresh));
+}

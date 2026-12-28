@@ -157,6 +157,10 @@ impl Numbers {
         self.0.sort_unstable_by_key(|run| run.start);
     }
 
+    pub(crate) fn runs(&self) -> impl Iterator<Item = Range<u64>> {
+        self.0.iter().cloned()
+    }
+
     fn first(&self) -> Option<u64> {
         self.0.first().map(|run| run.start)
     }
@@ -203,6 +207,13 @@ impl IdAllocator {
         // Нужна только неповторимость номера: сами правки публикует владелец документа.
         let free = || self.free.load(Ordering::Relaxed);
         self.draft.as_ref().map_or_else(free, Draft::next)
+    }
+
+    /// Новые номера черновика.
+    pub(crate) fn drafted(&self) -> Range<u64> {
+        self.draft
+            .as_ref()
+            .map_or(0..0, |draft| draft.from..draft.next)
     }
 
     /// Начинает черновик, если его ещё нет. Всё, что посчитают от копий этого документа, начнёт с того же номера.

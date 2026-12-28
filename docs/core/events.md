@@ -148,6 +148,13 @@
 | `clients.events_lost` | events | событие | client: count, lost: count, resume_after: count | — | — | Клиент не успевал читать |
 | `clients.leased` | telemetry | событие | client: count, resource: count, bytes: bytes | — | — | Клиенту выдан тяжёлый результат |
 | `clients.lease_ended` | telemetry | событие | resource: count, why: code | — | — | Он возвращён |
+| `commands.applied` | events | событие | client: count | revision | operation | Правка клиента вышла новой версией документа |
+| `commands.undone` | events | событие | client: count | revision | operation | Клиент отменил или вернул своё: это тоже новая версия |
+| `commands.crashed` | events | событие | — | — | — | Чужой код упал рядом с документом: подготовка правки, порт программы, расчёт службы |
+| `session.damaged` | events | событие | — | — | — | Само ядро упало под замком: править больше нельзя, читать и сохранять можно |
+| `project.opened` | events | событие | — | revision | — | Открыт другой проект; версия — его первая |
+| `commands.acted` | events | событие | client: count | operation | — | Клиент сделал что-то вне документа: сохранил, вывел, открыл |
+| `project.saved` | events | событие | — | revision | operation | Эта версия лежит в файле. Причины нет, если сохранила сама программа |
 | `commands.repeated` | events | событие | client: count | operation | — | Команда пришла второй раз и второй раз не выполнялась |
 | `jobs.changed` | telemetry | событие | state: code, event: count | job | operation, job | Состояние работы изменилось |
 | `jobs.over` | events | событие | state: code, event: count, ran_ms: count, memory: bytes | job | operation, job | Работа закончилась |
@@ -185,7 +192,7 @@
 | `path` | 1 видеокарта, 2 процессор |
 | `cache` | 1 кадр файла, 2 титр, 3 маска, 4 готовая склейка дорожек |
 | `why` у `sound.card.lost` | 1 сообщила об ошибке, 2 замолчала, 3 не открылась, 4 не вышло свести звук |
-| `why` у `clients.lease_ended` | 1 вернул, 2 вышел срок, 3 клиент ушёл, 4 отняли право |
+| `why` у `clients.lease_ended` | 1 вернул, 2 вышел срок, 3 клиент ушёл, 4 отняли право, 5 открыли другой проект |
 | `code` у кадра и экспорта | 1 нет файла, 2 не открылся, 3 нет дорожки, 4 чтение, 5 фильтр, 6 кодер, 7 запись файла, 8 звуковая карта, 9 микрофон, 10 негодная просьба, 11 не за что зацепиться, 12 поверхность меняется, 13 остановлено, 14 нейросеть; от 101 — отказ видеокарты: 100 и `fault` |
 | `state` | 1 в очереди, 2 идёт, 3 на паузе, 4 останавливается, 5 готова, 6 устарела, 7 сбой, 8 отменена |
 

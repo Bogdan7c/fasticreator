@@ -19,7 +19,7 @@ pub struct Fault {
     reason: &'static str,
     /// От внутреннего к наружному.
     path: Vec<Step>,
-    object: Option<ObjectId>,
+    object: Option<Box<ObjectId>>,
     details: BTreeMap<&'static str, Value>,
 }
 
@@ -57,7 +57,7 @@ impl Fault {
 
     #[must_use]
     pub(crate) fn about(mut self, object: ObjectId) -> Self {
-        self.object = Some(object);
+        self.object = Some(Box::new(object));
         self
     }
 
@@ -106,7 +106,7 @@ impl Fault {
     }
 
     pub(crate) fn is_about(&self, object: &ObjectId) -> bool {
-        self.object.as_ref() == Some(object)
+        self.object.as_deref() == Some(object)
     }
 
     /// Поле одной строкой: «keys[2].at».
@@ -148,7 +148,7 @@ impl From<Fault> for Refusal {
         let field = fault.field();
         let mut refusal = Self::new(fault.code).because(fault.reason);
         if let Some(object) = fault.object {
-            refusal = refusal.about(object);
+            refusal = refusal.about(*object);
         }
         if let Some(field) = field {
             refusal = refusal.in_field(field);

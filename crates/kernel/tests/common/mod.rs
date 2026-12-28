@@ -1,9 +1,14 @@
-//! Общее для проверок ядра: пределы, часы в руках теста и маленькая сессия с настоящим порядком правки.
+//! Общее для проверок ядра: пределы, часы в руках теста, стол с настоящей сессией, программа и зеркало клиента.
 #![allow(dead_code)]
 // Каждая проверка собирается отдельно и берёт отсюда своё.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-pub mod session;
+pub mod cut;
+pub mod desk;
+pub mod falling;
+pub mod folder;
+pub mod mirror;
+pub mod program;
 
 use kernel::*;
 use protocol::*;

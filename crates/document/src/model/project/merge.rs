@@ -14,6 +14,7 @@ use crate::model::{
     difference::DocumentObject,
     dispute::{Claim, Claims, Part, Unit},
     knowledge::Knowledge,
+    labour,
 };
 pub(super) use montage::merge_montage;
 use std::collections::BTreeSet;
@@ -60,6 +61,7 @@ impl Sides<'_> {
 
     /// Сводит обе правки в один документ. Споры — перечнем, и документа тогда нет.
     pub fn merge(self, knowledge: &Knowledge) -> Result<Project, Vec<Dispute>> {
+        labour::note();
         // Сходиться нечему: один из двоих не менял ничего.
         if self.theirs.is_same(self.base) {
             return Ok(self.ours.clone());

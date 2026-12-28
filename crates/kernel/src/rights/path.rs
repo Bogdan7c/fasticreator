@@ -69,6 +69,15 @@ impl PathProblem {
         Refusal::new(RefusalCode::Forbidden).because(reason)
     }
 
+    /// Где именно беда. Ссылок до этого места уже нет, поэтому право на него сверяют, как на любой файл: кому туда нельзя, тот
+    /// не узнает и о беде. `None` — плох сам путь, диска о нём не спрашивали.
+    pub(crate) fn place(&self) -> Option<RealPath> {
+        match self {
+            Self::NotAbsolute => None,
+            Self::BrokenLink(at) | Self::Unreadable { at, .. } => Some(RealPath(at.clone())),
+        }
+    }
+
     fn unreadable(at: &Path, error: &io::Error) -> Self {
         Self::Unreadable {
             at: at.to_path_buf(),
@@ -86,12 +95,12 @@ impl RealPath {
         }
         match files.real_path(path) {
             Ok(real) => Ok(Self(real)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::find_new(files, path),
-            Err(error) => Err(PathProblem::unreadable(path, &error)),
+            // Идут по частям и тогда, когда путь не прочитался: так видно, на каком именно месте.
+            Err(_) => Self::find_by_parts(files, path),
         }
     }
 
-    fn find_new(files: &dyn Files, path: &Path) -> Result<Self, PathProblem> {
+    fn find_by_parts(files: &dyn Files, path: &Path) -> Result<Self, PathProblem> {
         let mut found = PathBuf::new();
         // Сколько последних частей `found` ещё не существует: внутри них ссылок быть не может.
         let mut missing = 0_usize;

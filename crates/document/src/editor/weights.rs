@@ -2,6 +2,9 @@
 //!
 //! Цепочек две — шаги истории и версии, — а память у них одна ([`Memory`]): таблица цвета, которую держат обе, посчитана по
 //! одному разу.
+//!
+//! Взвешивание обходит документ. Пока документ за замком, это делают заранее и снаружи ([`Measured`], [`Weighed`]), а сюда
+//! приносят готовое. Чего не принесли, взвесят на месте: итог от этого не меняется.
 use crate::model::{
     project::Project,
     weight::{Own, SharedPart},
@@ -33,6 +36,54 @@ impl Step {
     }
 }
 
+/// Перемены, взвешенные до выпуска версии: чем один снимок отличается по весу от другого.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Measured(Vec<Between>);
+
+#[derive(Debug, Clone)]
+struct Between {
+    from: Project,
+    to: Project,
+    step: Step,
+}
+
+impl Measured {
+    /// Взвешивает переход, который понадобится цепочке.
+    #[must_use]
+    pub(super) fn with(mut self, from: &Project, to: &Project) -> Self {
+        if !from.is_same(to) && self.find(from, to).is_none() {
+            self.0.push(Between {
+                from: from.clone(),
+                to: to.clone(),
+                step: Step::between(from, to),
+            });
+        }
+        self
+    }
+
+    fn find(&self, from: &Project, to: &Project) -> Option<&Step> {
+        let mut known = self.0.iter();
+        let known = known.find(|one| one.from.is_same(from) && one.to.is_same(to));
+        known.map(|one| &one.step)
+    }
+}
+
+/// Документ и его полный вес: с него цепочка начинается и им же кончается.
+#[derive(Debug, Clone)]
+pub(super) struct Weighed {
+    document: Project,
+    own: Own,
+}
+
+impl Weighed {
+    pub(super) fn of(document: Project) -> Self {
+        Self {
+            own: document.weight(),
+            document,
+        }
+    }
+}
+
 /// Правка в цепочке: документ без неё и с нею. У единственного автора «без неё» — это и есть «с прошлой», и переход
 /// между ними не весит ничего.
 #[derive(Debug, Clone, Default)]
@@ -47,6 +98,9 @@ struct Link {
 #[derive(Debug)]
 pub(super) struct Weights {
     first: Project,
+    /// Посчитан ли уже вес первого. Цепочку, которую завели под замком, взвешивают позже, а до тех пор из неё ничего не
+    /// выбрасывают.
+    is_weighed: bool,
     /// Документ с последней правкой.
     last: Project,
     links: VecDeque<Link>,
@@ -60,23 +114,50 @@ pub(super) struct Neighbours<'a> {
 
 impl Weights {
     pub(super) fn of(document: &Project, memory: &mut Memory) -> Self {
-        memory.gain(&document.weight());
+        let mut weights = Self::unweighed(document);
+        weights.weigh(memory, &Weighed::of(document.clone()));
+        weights
+    }
+
+    /// Цепочка, вес начала которой назовут позже: [`Self::weigh`].
+    pub(super) fn unweighed(document: &Project) -> Self {
         Self {
             first: document.clone(),
+            is_weighed: false,
             last: document.clone(),
             links: VecDeque::new(),
         }
     }
 
-    #[cfg(test)]
+    /// Начало, если его ещё предстоит взвесить.
+    pub(super) const fn waiting_for_weight(&self) -> Option<&Project> {
+        if self.is_weighed {
+            None
+        } else {
+            Some(&self.first)
+        }
+    }
+
+    pub(super) fn weigh(&mut self, memory: &mut Memory, first: &Weighed) {
+        if !self.is_weighed && self.first.is_same(&first.document) {
+            memory.gain(&first.own);
+            self.is_weighed = true;
+        }
+    }
+
     pub(super) const fn first(&self) -> &Project {
         &self.first
     }
 
+    /// Документ, на котором цепочка кончается.
+    pub(super) const fn last(&self) -> &Project {
+        &self.last
+    }
+
     pub(super) fn push(&mut self, memory: &mut Memory, without: &Project, with: &Project) {
         let link = Link {
-            approach: Step::between(&self.last, without),
-            edit: Step::between(without, with),
+            approach: memory.step(&self.last, without),
+            edit: memory.step(without, with),
         };
         memory.gain(&link.approach.brought);
         memory.gain(&link.edit.brought);
@@ -87,6 +168,7 @@ impl Weights {
     /// Забывает самую старую правку: дальше помнят от документа `with`, который она оставила. Общее со следующей
     /// остаётся: его держит она.
     pub(super) fn pop_front(&mut self, memory: &mut Memory, with: &Project) {
+        debug_assert!(self.is_weighed, "сперва взвешивают начало");
         if let Some(oldest) = self.links.pop_front() {
             memory.lose(&oldest.approach.left);
             memory.lose(&oldest.edit.left);
@@ -95,9 +177,12 @@ impl Weights {
     }
 
     /// Цепочки больше нет. Все её правки к этому времени забыты, и держит она одно состояние.
-    pub(super) fn release(self, memory: &mut Memory) {
+    pub(super) fn release(self, memory: &mut Memory, first: &Weighed) {
         debug_assert!(self.links.is_empty(), "сперва забывают правки");
-        memory.lose(&self.first.weight());
+        debug_assert!(self.first.is_same(&first.document), "взвесили не её");
+        if self.is_weighed {
+            memory.lose(&first.own);
+        }
     }
 
     /// Правка `at` теперь переводит `without` в `with`.
@@ -110,8 +195,8 @@ impl Weights {
     ) {
         let before = neighbours.before.unwrap_or(&self.first);
         let link = Link {
-            approach: Step::between(before, without),
-            edit: Step::between(without, with),
+            approach: memory.step(before, without),
+            edit: memory.step(without, with),
         };
         memory.gain(&link.approach.brought);
         memory.gain(&link.edit.brought);
@@ -149,7 +234,7 @@ impl Weights {
         let Some((link, without)) = self.links.get_mut(at).zip(without) else {
             return;
         };
-        let approach = Step::between(before, without);
+        let approach = memory.step(before, without);
         memory.gain(&approach.brought);
         let was = std::mem::replace(&mut link.approach, approach);
         memory.lose(&was.brought);
@@ -170,6 +255,8 @@ pub(super) struct Memory {
     bytes: usize,
     /// Общие части по адресам.
     parts: HashMap<usize, HeldPart>,
+    /// Взвешенное заранее для той версии, которую сейчас выпускают.
+    measured: Measured,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -182,6 +269,19 @@ struct HeldPart {
 impl Memory {
     pub(super) const fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Приносит взвешенное заранее. Отдаёт прежнее: снимки в нём выбрасывают там, где это никого не задержит.
+    pub(super) fn expect(&mut self, measured: Measured) -> Measured {
+        std::mem::replace(&mut self.measured, measured)
+    }
+
+    fn step(&self, from: &Project, to: &Project) -> Step {
+        if from.is_same(to) {
+            return Step::default();
+        }
+        let known = self.measured.find(from, to).cloned();
+        known.unwrap_or_else(|| Step::between(from, to))
     }
 
     fn gain(&mut self, own: &Own) {

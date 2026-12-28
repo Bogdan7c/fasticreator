@@ -122,6 +122,7 @@ fn every_kind_of_news_stays_in_its_variant() {
             EventBody::Saved {
                 variant: id,
                 revision: Revision(2),
+                project: ProjectId::new("film").unwrap(),
             },
             EventBody::Playback {
                 variant: id,
@@ -217,7 +218,7 @@ fn a_refusal_of_the_session_reaches_the_client_and_the_owner() {
         hub.publish_refusal(cause.clone(), &refusal, at(0));
     }
     let told = EventBody::Refused {
-        refusal: refusal.clone(),
+        refusal: refusal.clone().into(),
     };
     for link in [owner, link] {
         let heard = hear(&mut hub, link, at(0));
@@ -226,5 +227,26 @@ fn a_refusal_of_the_session_reaches_the_client_and_the_owner() {
     }
     assert_eq!(hear(&mut hub, other, at(0)).events, []);
     let noted = hub.snapshot(link, at(0)).unwrap().refusals;
-    assert_eq!((noted[0].refusal.clone(), noted[0].times), (refusal, 3));
+    assert_eq!(
+        (noted[0].refusal.clone(), noted[0].times),
+        (refusal.into(), 3)
+    );
+}
+
+/// Дождались ответов служб. Об этом узнаёт тот, кто ждал, на какие бы темы он ни подписался, и больше никто.
+#[test]
+fn only_the_one_who_waited_hears_that_answers_are_ready() {
+    let mut hub = hub();
+    let grants = || vec![allow(Right::ReadProject)];
+    let waited = join_guest(&mut hub, "one", grants(), at(0));
+    let other = join_guest(&mut hub, "two", grants(), at(0));
+    listen(&mut hub, waited, &[Topic::Frames], at(0));
+    listen(&mut hub, other, &EVERY_TOPIC, at(0));
+    let ready = EventBody::AnswersReady {
+        to: waited.client(),
+        waited: operation("pin"),
+    };
+    hub.publish(from_kernel(ready.clone()), at(0));
+    assert_eq!(bodies(&hear(&mut hub, waited, at(0))), [&ready]);
+    assert!(hear(&mut hub, other, at(0)).events.is_empty());
 }

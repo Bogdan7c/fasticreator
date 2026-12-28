@@ -13,12 +13,11 @@
 //! Пока открыт жест, документ на экране уходит вперёд, а история стоит на месте: именно поэтому отмена жеста возвращает
 //! состояние до его начала и не трогает записи.
 use super::{
-    author::{Author, Signature},
-    conflict::{Conflict, Contested},
-    history_step::note_contested,
+    author::{Author, Operation, Signature},
+    conflict::{Conflict, Contested, note_latest},
     outcome::{CommandOutcome, DocumentChange, DocumentRevision},
     versions::Version,
-    weights::{Memory, Neighbours, Weights},
+    weights::{Measured, Memory, Neighbours, Weights},
 };
 use crate::model::{
     dispute::Claims,
@@ -27,7 +26,7 @@ use crate::model::{
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 /// Сколько состояний держит история по умолчанию.
@@ -70,6 +69,8 @@ pub struct HistorySize {
 enum State {
     Done,
     Undone,
+    /// Повторить её уже нельзя: автор правил дальше. Из списка её уберут, когда дойдут руки.
+    Gone,
 }
 
 /// Документ без правки и с нею.
@@ -79,47 +80,72 @@ pub(super) struct Pair {
     pub(super) with: Project,
 }
 
-/// Одна правка.
-#[derive(Debug)]
-struct Entry {
-    signature: Signature,
-    /// Как правка называет себя сама.
-    change: DocumentChange,
-    /// Где она сделана: туда отмена и приводит.
-    place: Place,
-    /// Какими документ видели, когда правку выпустили в последний раз: сделали, отменили или повторили.
-    pair: Pair,
-    published: DocumentRevision,
-    state: State,
-    /// Что займёт шаг, который её обратит. Считают, только когда спросили.
-    claims: OnceLock<Claims>,
-    /// Чем его задели версии, которых уже не помнят.
-    settled: Vec<Contested>,
-}
-
-impl Entry {
-    /// Каким документ стал, когда правку выпустили в последний раз, и каким его вернёт шаг.
-    const fn ends(&self) -> [&Project; 2] {
-        let Pair { without, with } = &self.pair;
-        match self.state {
-            State::Done => [with, without],
-            State::Undone => [without, with],
+impl Pair {
+    /// Откуда и куда ведёт шаг в эту сторону: назад — от документа с правкой к документу без неё.
+    const fn ends(&self, direction: Direction) -> [&Project; 2] {
+        let Self { without, with } = self;
+        match direction {
+            Direction::Back => [with, without],
+            Direction::Forward => [without, with],
         }
     }
+}
 
-    fn claims(&self) -> &Claims {
+/// Как правку выпустили в последний раз: сделали, отменили или повторили. Лежит под общим указателем: с ней уходят из-под
+/// замка и сверяют её с чужими записями там.
+#[derive(Debug)]
+pub(super) struct Published {
+    pair: Pair,
+    revision: DocumentRevision,
+    direction: Direction,
+    /// Какой операцией.
+    operation: Option<Operation>,
+    /// Что займёт шаг, который её обратит. Считают, только когда спросили.
+    claims: OnceLock<Claims>,
+}
+
+impl Published {
+    /// Каким документ стал тогда и каким его вернёт шаг.
+    const fn ends(&self) -> [&Project; 2] {
+        self.pair.ends(self.direction)
+    }
+
+    pub(super) fn claims(&self) -> &Claims {
         self.claims.get_or_init(|| {
             let [from, to] = self.ends();
             to.claims_since(from)
         })
     }
+}
+
+/// Имя записи в истории. Место в списке меняется, когда забывают старое, а имя — нет.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct EntryNumber(u64);
+
+/// Одна правка.
+#[derive(Debug)]
+pub(super) struct Entry {
+    number: EntryNumber,
+    signature: Signature,
+    /// Как правка называет себя сама.
+    change: DocumentChange,
+    /// Где она сделана: туда отмена и приводит.
+    place: Place,
+    last: Arc<Published>,
+    state: State,
+    /// Чем шаг, который её обратит, задели версии, которых уже не помнят.
+    settled: Vec<Contested>,
+}
+
+impl Entry {
+    fn pair(&self) -> &Pair {
+        &self.last.pair
+    }
 
     /// Правку выпустили заново: всё, что знали о её шаге, относится к прошлому разу.
-    fn publish(&mut self, pair: Pair, state: State, revision: DocumentRevision) {
-        self.pair = pair;
+    fn publish(&mut self, last: Published, state: State) {
+        self.last = Arc::new(last);
         self.state = state;
-        self.published = revision;
-        self.claims = OnceLock::new();
         self.settled = Vec::new();
     }
 }
@@ -136,26 +162,78 @@ pub enum Direction {
 /// Правка, которую предстоит обратить, и всё, что для этого нужно знать.
 #[derive(Debug, Clone)]
 pub(super) struct Reversal {
-    /// Место записи в истории. Верно, пока документ в той же версии.
-    pub(super) at: usize,
+    pub(super) entry: EntryNumber,
     pub(super) direction: Direction,
-    pub(super) pair: Pair,
-    /// Версия, после которой чужие записи мешают шагу.
-    pub(super) published: DocumentRevision,
+    pub(super) last: Arc<Published>,
     /// Чем шаг задели версии, которых уже не помнят.
     pub(super) settled: Vec<Contested>,
     pub(super) place: Place,
     /// Описание для интерфейса.
     pub(super) change: DocumentChange,
+    /// Соседи записи в цепочке снимков: документ с прошлой правкой и документ без следующей.
+    before: Project,
+    after: Option<Project>,
 }
 
 impl Reversal {
     /// Каким документ был сразу после обращаемой правки и каким — до неё.
-    pub(super) const fn ends(&self) -> [&Project; 2] {
-        let Pair { without, with } = &self.pair;
-        match self.direction {
-            Direction::Back => [with, without],
-            Direction::Forward => [without, with],
+    pub(super) fn ends(&self) -> [&Project; 2] {
+        self.last.ends()
+    }
+
+    /// Версия, после которой чужие записи мешают шагу.
+    pub(super) fn published(&self) -> DocumentRevision {
+        self.last.revision
+    }
+
+    /// Операция, которую обратит шаг: правку, её отмену или повтор — смотря что выпустили последним.
+    pub(super) fn operation(&self) -> Option<&Operation> {
+        self.last.operation.as_ref()
+    }
+
+    /// Взвешивает всё, что понадобится истории, когда шаг переведёт документ из `current` в `next`.
+    pub(super) fn measure(&self, current: &Project, next: &Project) -> Measured {
+        let pair = self.turned(current, next);
+        let measured = Measured::default()
+            .with(&self.before, &pair.without)
+            .with(&pair.without, &pair.with)
+            .with(current, next);
+        match &self.after {
+            Some(after) => measured.with(&pair.with, after),
+            None => measured,
+        }
+    }
+
+    /// Документ без правки и с нею после шага.
+    fn turned(&self, current: &Project, next: &Project) -> Pair {
+        let (without, with) = match self.direction {
+            Direction::Back => (next, current),
+            Direction::Forward => (current, next),
+        };
+        Pair {
+            without: without.clone(),
+            with: with.clone(),
+        }
+    }
+}
+
+/// Последняя запись истории глазами того, кто готовит следующую: по ней заранее взвешивают то, что ляжет рядом.
+#[derive(Debug, Clone)]
+pub(super) struct Edge {
+    last: Project,
+    /// Документ с предпоследней правкой и документ без последней: набор текста её продолжает, и цепочка сойдётся здесь.
+    joint: Option<[Project; 2]>,
+}
+
+impl Edge {
+    /// Взвешивает новую запись: документ из `current` стал `next`.
+    pub(super) fn measure(&self, current: &Project, next: &Project) -> Measured {
+        let measured = Measured::default()
+            .with(&self.last, current)
+            .with(current, next);
+        match &self.joint {
+            Some([before, without]) => measured.with(before, without).with(without, next),
+            None => measured,
         }
     }
 }
@@ -164,6 +242,8 @@ impl Reversal {
 #[derive(Debug)]
 pub struct History {
     entries: VecDeque<Entry>,
+    /// Сколько записей уже заводили.
+    numbered: u64,
     // Когда история начинает забывать самые старые записи.
     limits: HistoryLimits,
     weights: Weights,
@@ -172,11 +252,49 @@ pub struct History {
 impl History {
     // Открываем историю над готовым документом: отменять ещё нечего.
     pub fn new(document: &Project, limits: HistoryLimits, memory: &mut Memory) -> Self {
+        Self::over(Weights::of(document, memory), limits)
+    }
+
+    /// То же, но сколько весит документ, скажут позже: [`Self::weights_mut`].
+    pub(super) fn unweighed(document: &Project, limits: HistoryLimits) -> Self {
+        Self::over(Weights::unweighed(document), limits)
+    }
+
+    const fn over(weights: Weights, limits: HistoryLimits) -> Self {
         Self {
             entries: VecDeque::new(),
+            numbered: 0,
             limits,
-            weights: Weights::of(document, memory),
+            weights,
         }
+    }
+
+    pub(super) const fn weights(&self) -> &Weights {
+        &self.weights
+    }
+
+    pub(super) const fn weights_mut(&mut self) -> &mut Weights {
+        &mut self.weights
+    }
+
+    /// Что нужно знать, чтобы заранее взвесить следующую запись.
+    pub(super) fn edge(&self, author: Author) -> Edge {
+        let last = self.entries.back();
+        let own = last.filter(|last| last.signature.author == author);
+        let joint = own.map(|last| {
+            let before = self.document_before(self.entries.len() - 1);
+            [before.clone(), last.pair().without.clone()]
+        });
+        Edge {
+            last: self.weights.last().clone(),
+            joint,
+        }
+    }
+
+    /// Документ, на котором кончается всё, что лежит в цепочке до записи `at`.
+    fn document_before(&self, at: usize) -> &Project {
+        let previous = at.checked_sub(1).and_then(|at| self.entries.get(at));
+        previous.map_or_else(|| self.weights.first(), |entry| &entry.pair().with)
     }
 
     pub const fn limits(&self) -> HistoryLimits {
@@ -190,7 +308,7 @@ impl History {
 
     /// Продолжает последнюю запись тем же изменением: отмена вернёт сразу к его началу. Если последняя запись про другое,
     /// чужая или после неё документ менял кто-то ещё, заводится новая.
-    pub(super) fn extend(&mut self, edit: Published, memory: &mut Memory) {
+    pub(super) fn extend(&mut self, edit: Edit, memory: &mut Memory) {
         let continues = |last: &Entry| {
             last.change == edit.change
                 && last.place == edit.place
@@ -205,7 +323,7 @@ impl History {
 
     /// Последняя запись теперь кончается этим состоянием, а описание у неё прежнее. Если дописывать нечего — правок ещё не
     /// было, часть их отменена или последняя чужая, — это обычная новая запись.
-    pub(super) fn amend(&mut self, edit: Published, memory: &mut Memory) {
+    pub(super) fn amend(&mut self, edit: Edit, memory: &mut Memory) {
         let is_own = |last: &Entry| last.signature.author == edit.signature.author;
         if self.last_done(edit.before_revision).is_some_and(is_own) {
             self.replace_last(edit, memory);
@@ -217,81 +335,118 @@ impl History {
     /// Последняя запись, если документ и сейчас такой, каким она его оставила.
     fn last_done(&self, revision: DocumentRevision) -> Option<&Entry> {
         let last = self.entries.back()?;
-        (last.state == State::Done && last.published == revision).then_some(last)
+        (last.state == State::Done && last.last.revision == revision).then_some(last)
     }
 
-    fn replace_last(&mut self, edit: Published, memory: &mut Memory) {
+    fn replace_last(&mut self, edit: Edit, memory: &mut Memory) {
         let at = self.entries.len() - 1;
-        let without = self.entries[at].pair.without.clone();
-        let with = edit.after;
-        let pair = Pair { without, with };
-        self.put(at, (pair, State::Done), edit.revision, memory);
+        let entry = &self.entries[at];
+        let last = Published {
+            pair: Pair {
+                without: entry.pair().without.clone(),
+                with: edit.after,
+            },
+            revision: edit.revision,
+            direction: Direction::Back,
+            // Запись зовётся операцией, которой начата: отмена вернёт к её началу.
+            operation: entry.signature.operation.clone(),
+            claims: OnceLock::new(),
+        };
+        self.put(at, last, State::Done, memory);
     }
 
     /// Запоминает новую правку. Отменённое этим же автором повторить уже нельзя, а чужое остаётся: его повтор сверят с тем,
     /// что записано с тех пор. Лишнее после этого убирает [`Self::make_room`].
-    pub(super) fn record(&mut self, edit: Published, memory: &mut Memory) {
+    pub(super) fn record(&mut self, edit: Edit, memory: &mut Memory) {
         let author = edit.signature.author;
-        for at in (0..self.entries.len()).rev() {
-            let entry = &self.entries[at];
+        for entry in &mut self.entries {
             if entry.state == State::Undone && entry.signature.author == author {
-                self.drop_entry(at, memory);
+                entry.state = State::Gone;
             }
         }
         self.weights.push(memory, &edit.before, &edit.after);
+        self.numbered += 1;
         self.entries.push_back(Entry {
+            number: EntryNumber(self.numbered),
+            last: Arc::new(Published {
+                pair: Pair {
+                    without: edit.before,
+                    with: edit.after,
+                },
+                revision: edit.revision,
+                direction: Direction::Back,
+                operation: edit.signature.operation.clone(),
+                claims: OnceLock::new(),
+            }),
             signature: edit.signature,
             change: edit.change,
             place: edit.place,
-            pair: Pair {
-                without: edit.before,
-                with: edit.after,
-            },
-            published: edit.revision,
             state: State::Done,
-            claims: OnceLock::new(),
             settled: Vec::new(),
         });
     }
 
-    fn drop_entry(&mut self, at: usize, memory: &mut Memory) {
+    fn drop_entry(&mut self, at: usize, memory: &mut Memory) -> Option<Entry> {
         if at == 0 {
-            if let Some(oldest) = self.entries.pop_front() {
-                self.weights.pop_front(memory, &oldest.pair.with);
-            }
-            return;
+            let oldest = self.entries.pop_front()?;
+            self.weights.pop_front(memory, &oldest.pair().with);
+            return Some(oldest);
         }
         let neighbours = neighbours(&self.entries, at);
         self.weights.remove(memory, at, &neighbours);
-        self.entries.remove(at);
+        self.entries.remove(at)
     }
 
     /// Правку `at` выпустили заново, и документы без неё и с нею теперь такие.
-    fn put(
-        &mut self,
-        at: usize,
-        (pair, state): (Pair, State),
-        revision: DocumentRevision,
-        memory: &mut Memory,
-    ) {
+    fn put(&mut self, at: usize, last: Published, state: State, memory: &mut Memory) {
         let neighbours = neighbours(&self.entries, at);
-        let known = &self.entries[at].pair;
+        let (known, pair) = (self.entries[at].pair(), &last.pair);
         if !(known.without.is_same(&pair.without) && known.with.is_same(&pair.with)) {
             let documents = [&pair.without, &pair.with];
             self.weights.replace(memory, at, documents, &neighbours);
         }
-        self.entries[at].publish(pair, state, revision);
+        self.entries[at].publish(last, state);
     }
 
     /// Забывает самые старые шаги, пока прошлое не уложится в оба предела.
+    #[cfg(test)]
     pub(super) fn make_room(&mut self, memory: &mut Memory) {
-        while let Some(author) = self.has_too_much(memory) {
-            let mut entries = self.entries.iter();
-            let Some(oldest) = entries.position(|entry| entry.signature.author == author) else {
-                return;
-            };
-            self.drop_entry(oldest, memory);
+        while let Some(at) = self.excess(memory) {
+            self.drop_entry(at, memory);
         }
+    }
+
+    /// Запись, которой в истории больше не место: повторить её уже нельзя, или её автору пора забыть самый старый шаг.
+    fn excess(&self, memory: &Memory) -> Option<usize> {
+        let mut entries = self.entries.iter();
+        let gone = entries.position(|entry| entry.state == State::Gone);
+        gone.or_else(|| {
+            let author = self.has_too_much(memory)?;
+            let mut entries = self.entries.iter();
+            entries.position(|entry| entry.signature.author == author)
+        })
+    }
+
+    /// Лишняя запись и всё, что нужно, чтобы её забыть. `None` — лишних нет.
+    pub(super) fn superfluous(&self, memory: &Memory) -> Option<Superfluous> {
+        let at = self.excess(memory)?;
+        // Самую старую забывают вместе с началом цепочки, и взвешивать там нечего.
+        let after = self.entries.get(at + 1).filter(|_| at > 0);
+        Some(Superfluous {
+            entry: self.entries[at].number,
+            before: self.document_before(at).clone(),
+            after: after.map(|entry| entry.pair().without.clone()),
+        })
+    }
+
+    /// Забывает запись. Её уже могли забыть и без нас.
+    pub(super) fn forget(&mut self, entry: EntryNumber, memory: &mut Memory) -> Option<Entry> {
+        let at = self.position_of(entry)?;
+        self.drop_entry(at, memory)
+    }
+
+    fn position_of(&self, entry: EntryNumber) -> Option<usize> {
+        self.entries.iter().position(|one| one.number == entry)
     }
 
     /// Чьи шаги пора забывать: того, у кого их больше положенного, а когда не хватает памяти — того, чьи занимают больше
@@ -317,20 +472,26 @@ impl History {
         heavy.filter(|_| is_heavy).map(|(author, _)| *author)
     }
 
-    /// Версию забывают. Задела ли она шаг другого автора, выясняют сейчас: потом спросить будет не у кого.
-    pub(super) fn settle(&mut self, version: &Version) {
-        let touched = |entry: &&mut Entry| {
-            entry.signature.author != version.author() && entry.published < version.revision()
-        };
-        let mut touched = self.entries.iter_mut().filter(touched).peekable();
-        if touched.peek().is_none() {
-            return;
-        }
-        let written = version.claims().by_object();
-        for entry in touched {
-            let mut settled = std::mem::take(&mut entry.settled);
-            note_contested(&mut settled, entry.claims(), (version, &written));
-            entry.settled = settled;
+    /// Шаги других авторов, сделанные раньше этой версии: её скоро забудут, и задела ли она их, выясняют сейчас. Потом
+    /// спросить будет не у кого.
+    pub(super) fn older_than(&self, version: &Version) -> Vec<(EntryNumber, Arc<Published>)> {
+        let others = self.entries.iter().filter(|entry| {
+            entry.state != State::Gone
+                && entry.signature.author != version.author()
+                && entry.last.revision < version.revision()
+        });
+        let others = others.map(|entry| (entry.number, Arc::clone(&entry.last)));
+        others.collect()
+    }
+
+    /// Записывает, чем забытая версия задела шаг. Правку тем временем могли выпустить заново: тогда это уже не о ней.
+    pub(super) fn settle(&mut self, entry: EntryNumber, of: &Arc<Published>, news: Vec<Contested>) {
+        let mut entries = self.entries.iter_mut();
+        let entry = entries.find(|one| one.number == entry && Arc::ptr_eq(&one.last, of));
+        if let Some(entry) = entry {
+            for next in news {
+                note_latest(&mut entry.settled, next);
+            }
         }
     }
 
@@ -347,13 +508,17 @@ impl History {
             Direction::Forward => Some(entry),
         };
         Some(Reversal {
-            at,
+            entry: entry.number,
             direction,
-            pair: entry.pair.clone(),
-            published: entry.published,
+            last: Arc::clone(&entry.last),
             settled: entry.settled.clone(),
             place: entry.place,
             change: told.map_or(DocumentChange::Unchanged, |entry| entry.change.clone()),
+            before: self.document_before(at).clone(),
+            after: self
+                .entries
+                .get(at + 1)
+                .map(|next| next.pair().without.clone()),
         })
     }
 
@@ -368,31 +533,35 @@ impl History {
         }
     }
 
+    /// Помнят ли ещё правку, которую обращает шаг.
+    pub(super) fn has(&self, reversal: &Reversal) -> bool {
+        let at = self.position_of(reversal.entry);
+        at.is_some_and(|at| Arc::ptr_eq(&self.entries[at].last, &reversal.last))
+    }
+
     /// Шаг сделан: документ из `before` стал `after`.
     pub(super) fn turn(
         &mut self,
         reversal: &Reversal,
         [before, after]: [Project; 2],
-        revision: DocumentRevision,
+        (revision, operation): (DocumentRevision, Option<Operation>),
         memory: &mut Memory,
     ) {
-        let (pair, state) = match reversal.direction {
-            Direction::Back => (
-                Pair {
-                    without: after,
-                    with: before,
-                },
-                State::Undone,
-            ),
-            Direction::Forward => (
-                Pair {
-                    without: before,
-                    with: after,
-                },
-                State::Done,
-            ),
+        let Some(at) = self.position_of(reversal.entry) else {
+            return;
         };
-        self.put(reversal.at, (pair, state), revision, memory);
+        let (direction, state) = match reversal.direction {
+            Direction::Back => (Direction::Forward, State::Undone),
+            Direction::Forward => (Direction::Back, State::Done),
+        };
+        let last = Published {
+            pair: reversal.turned(&before, &after),
+            revision,
+            direction,
+            operation,
+            claims: OnceLock::new(),
+        };
+        self.put(at, last, state, memory);
     }
 
     /// Есть ли автору куда шагнуть.
@@ -405,14 +574,29 @@ impl History {
 fn neighbours(entries: &VecDeque<Entry>, at: usize) -> Neighbours<'_> {
     let before = at.checked_sub(1).and_then(|at| entries.get(at));
     Neighbours {
-        before: before.map(|entry| &entry.pair.with),
-        after: entries.get(at + 1).map(|entry| &entry.pair.without),
+        before: before.map(|entry| &entry.pair().with),
+        after: entries.get(at + 1).map(|entry| &entry.pair().without),
+    }
+}
+
+/// Запись, которую пора забыть, и её соседи: без неё они встанут рядом.
+#[derive(Debug)]
+pub(super) struct Superfluous {
+    pub(super) entry: EntryNumber,
+    before: Project,
+    after: Option<Project>,
+}
+
+impl Superfluous {
+    pub(super) fn measure(&self) -> Measured {
+        let after = self.after.as_ref().unwrap_or(&self.before);
+        Measured::default().with(&self.before, after)
     }
 }
 
 /// Правка, которую только что выпустили.
 #[derive(Debug, Clone)]
-pub(super) struct Published {
+pub(super) struct Edit {
     pub(super) signature: Signature,
     pub(super) change: DocumentChange,
     pub(super) place: Place,
@@ -451,26 +635,22 @@ pub enum HistoryError {
     GestureOpen,
 }
 
+/// Независимый пересчёт памяти: им сверяют счёт, который ведут на ходу.
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-    use crate::editor::{Basis, versions::Versions};
-    use crate::editor::{EditorCommand, apply_to};
-    use crate::model::fixtures::{Fixture, FixtureId};
-    use crate::model::knowledge::Knowledge;
-    use crate::model::project::{GapPolicy, LinkPolicy};
+pub(super) mod recount {
+    use super::{Entry, History};
+    use crate::model::project::Project;
     use std::collections::HashMap;
 
     /// Состояния, которые помнит история, по порядку.
-    fn remembered(history: &History) -> Vec<&Project> {
-        let pairs = history.entries.iter().map(|entry| &entry.pair);
+    pub(in crate::editor) fn remembered(history: &History) -> Vec<&Project> {
+        let pairs = history.entries.iter().map(Entry::pair);
         let pairs = pairs.flat_map(|pair| [&pair.without, &pair.with]);
         [history.weights.first()].into_iter().chain(pairs).collect()
     }
 
     /// Вес, посчитанный заново: у каждой цепочки свои перемены, а общие части — по одному разу на всех.
-    fn recounted(chains: &[Vec<&Project>]) -> usize {
+    pub(in crate::editor) fn recounted(chains: &[Vec<&Project>]) -> usize {
         let own = chains.iter().map(|states| {
             // Документ с одной правкой и документ без следующей — чаще всего один и тот же снимок.
             let steps = states.windows(2).filter(|pair| !pair[0].is_same(pair[1]));
@@ -482,100 +662,8 @@ mod tests {
         let parts: HashMap<usize, usize> = parts.map(|part| (part.address, part.bytes)).collect();
         own.sum::<usize>() + parts.values().sum::<usize>()
     }
-
-    /// Правки, отмены, дописывание последней записи и вытеснение ведут один и тот же счёт, общий с версиями.
-    #[test]
-    fn bytes_are_kept_right_through_every_change_of_the_list() {
-        let mut document = Fixture::load(FixtureId::MixedMedia).into_project();
-        let limits = HistoryLimits {
-            states: NonZeroUsize::new(6).unwrap(),
-            ..HistoryLimits::default()
-        };
-        let mut memory = Memory::default();
-        let mut history = History::new(&document, limits, &mut memory);
-        assert_eq!(memory.bytes(), recounted(&[remembered(&history)]));
-        let mut revision = DocumentRevision::INITIAL;
-        let mut versions = Versions::new(&document, revision);
-        versions.keep(&mut memory);
-        let count = |history: &History, versions: &Versions| {
-            recounted(&[remembered(history), versions.remembered()])
-        };
-        for turn in 0..40_usize {
-            let clips: Vec<_> = document
-                .tracks()
-                .iter()
-                .flat_map(|track| track.clips())
-                .collect();
-            let clip = clips[turn % clips.len()].clone();
-            let command = if turn % 9 == 8 && clips.len() > 1 {
-                EditorCommand::DeleteClips {
-                    clips: vec![clip.id()],
-                    gap: GapPolicy::Keep,
-                    links: LinkPolicy::IgnoreLinks,
-                }
-            } else {
-                let mut style = clip.style().clone();
-                style.opacity = turn as f32;
-                EditorCommand::SetClipStyle {
-                    clip: clip.id(),
-                    style,
-                }
-            };
-            let before = document.clone();
-            apply_to(
-                &mut document,
-                Place::MAIN,
-                command,
-                Basis::AsShown(&Knowledge::default()),
-            )
-            .unwrap();
-            let before_revision = revision;
-            revision = revision.advanced();
-            // Каждый третий раз правит другой: его отменённое чужая правка не стирает, а своё лежит в середине списка.
-            let author = Author::new(u64::from(turn % 3 == 2));
-            let edit = Published {
-                signature: Signature::of(author),
-                change: DocumentChange::ProjectMatchedToClip,
-                place: Place::MAIN,
-                before,
-                after: document.clone(),
-                before_revision,
-                revision,
-            };
-            let snapshots = [edit.before.clone(), edit.after.clone()];
-            let version = Version::new(revision, edit.signature.clone(), snapshots);
-            versions.push(version, &mut memory);
-            match turn % 5 {
-                0..=2 => history.record(edit, &mut memory),
-                // После отмены дописывать нечего: правка встаёт новой записью.
-                3 => history.amend(edit, &mut memory),
-                _ => history.extend(edit, &mut memory),
-            }
-            let told = format!("правка {turn}");
-            assert_eq!(memory.bytes(), count(&history, &versions), "{told}");
-            history.make_room(&mut memory);
-            while versions.count() > 4 {
-                assert!(versions.forget_oldest(&mut memory).is_some());
-            }
-            assert_eq!(memory.bytes(), count(&history, &versions), "{told}");
-            let own = history.entries.iter();
-            let own = own.filter(|entry| entry.signature.author == author);
-            assert!(own.count() < 6, "{told}");
-            if turn % 7 == 6 {
-                for _ in 0..2 {
-                    let step = history.next(author, Direction::Back).unwrap();
-                    let [_, to] = step.ends();
-                    let (was, to) = (document.clone(), to.clone());
-                    document = to.clone();
-                    revision = revision.advanced();
-                    history.turn(&step, [was, to], revision, &mut memory);
-                    assert_eq!(memory.bytes(), count(&history, &versions), "{told}");
-                }
-            }
-        }
-        assert_eq!(history.states(), 11, "по пять шагов у каждого");
-        while versions.forget_oldest(&mut memory).is_some() {}
-        versions.stop_keeping(&mut memory);
-        assert_eq!(memory.bytes(), recounted(&[remembered(&history)]));
-    }
 }
+
+#[cfg(test)]
+#[path = "tests/history_memory.rs"]
+mod tests;

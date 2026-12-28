@@ -15,12 +15,12 @@ use crate::{
     report::CONSEQUENCES,
 };
 use document::model::{project::Rule, settings::ProjectSettings};
-use protocol::{Capability, CapabilityKind, HistoryEffect, ObjectKind, Receipt, Right};
+use protocol::{Capability, CapabilityKind, HistoryEffect, ObjectId, ObjectKind, Receipt, Right};
 use schemars::{
-    SchemaGenerator,
+    JsonSchema, SchemaGenerator,
     generate::{Contract, SchemaSettings},
 };
-use schemas::{Step, Types, repointed};
+use schemas::{OWN_TYPES, Step, Types, repointed};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -233,34 +233,93 @@ pub fn refusals_of(name: &str) -> BTreeSet<String> {
 /// Пометка типа: причины, которые даёт его разбор.
 const REFUSALS: &str = "x-refusals";
 
+/// Право, которого требует вход, и файл, на который оно нужно.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Access {
+    pub right: Right,
+    /// Путь, как его прислали. `None` — право нужно не на файл.
+    pub path: Option<String>,
+}
+
+impl From<Right> for Access {
+    fn from(right: Right) -> Self {
+        Self { right, path: None }
+    }
+}
+
 /// Права, которых требует именно этот вход: файл с диска, чужой шейдер. Незнакомая операция не требует ничего: её
 /// назовёт разбор.
 pub fn rights_of(operation: &str, input: &Value) -> BTreeSet<Right> {
+    let access = access_of(operation, input).into_iter();
+    access.map(|access| access.right).collect()
+}
+
+/// То же вместе с файлами: выдача на одну папку не открывает другую.
+pub fn access_of(operation: &str, input: &Value) -> BTreeSet<Access> {
+    let mut needed = BTreeSet::new();
+    each_access(operation, &mut input.clone(), &mut |right, value| {
+        needed.insert(Access {
+            right,
+            path: value.map(|path| path.clone()),
+        });
+    });
+    needed
+}
+
+/// Ставит вместо присланных путей настоящие. В документ обязан лечь тот путь, на который дали право: по присланному позже
+/// открыли бы файл, куда ссылка ведёт к тому времени. `real` отвечает, куда ведёт присланный; `None` — оставить как есть.
+pub fn settle_files(
+    operation: &str,
+    input: &mut Value,
+    real: &mut dyn FnMut(&str) -> Option<String>,
+) {
+    each_access(operation, input, &mut |_, sent| {
+        if let Some(sent) = sent
+            && let Some(settled) = real(sent)
+        {
+            *sent = settled;
+        }
+    });
+}
+
+/// Обходит вход и называет каждое право, которого тот требует, вместе с путём, если право нужно на файл.
+fn each_access(
+    operation: &str,
+    input: &mut Value,
+    visit: &mut dyn FnMut(Right, Option<&mut String>),
+) {
     let Some(command) = LANGUAGE.commands.get(operation) else {
-        let reading = LANGUAGE.readings.contains_key(operation);
-        return READING.iter().copied().filter(|_| reading).collect();
+        if LANGUAGE.readings.contains_key(operation) {
+            READING.iter().for_each(|right| visit(*right, None));
+        }
+        return;
     };
-    let mut rights: BTreeSet<Right> = EDITING.iter().copied().collect();
-    let mut visited = input.clone();
+    EDITING.iter().for_each(|right| visit(*right, None));
     LANGUAGE
         .inputs
-        .walk(&command.input, &mut visited, &mut |rules, value| {
-            if let Some(needed) = rules.get("x-rights").filter(|_| !value.is_null()) {
+        .walk(&command.input, input, &mut |rules, value| {
+            if let Some(own) = rules.get("x-rights").filter(|_| !value.is_null()) {
                 // Имена прав в пометках сверены тестом с их перечислением.
-                let needed = serde_json::from_value::<Vec<Right>>(needed.clone());
-                rights.extend(needed.unwrap_or_default());
+                let own = serde_json::from_value::<Vec<Right>>(own.clone());
+                for right in own.unwrap_or_default() {
+                    match value {
+                        Value::String(path) if right == Right::ReadFiles => {
+                            visit(right, Some(path));
+                        }
+                        _ => visit(right, None),
+                    }
+                }
             }
             Step::Inside
         });
     // В группе лежат другие операции: у каждой свои права.
-    let nested = input.get("commands").and_then(Value::as_array);
+    let nested = input.get_mut("commands").and_then(Value::as_array_mut);
     for nested in nested.into_iter().flatten() {
-        let name = nested.get("op").and_then(Value::as_str);
-        if let Some((name, input)) = name.zip(nested.get("input")) {
-            rights.extend(rights_of(name, input));
+        let name = nested.get("op").and_then(Value::as_str).map(str::to_owned);
+        if let Some((name, input)) = name.zip(nested.get_mut("input")) {
+            each_access(&name, input, visit);
         }
     }
-    rights
 }
 
 /// Убирает из ответа тексты, названия и пути. Отсекает по схеме, а не поиском по словам.
@@ -285,6 +344,58 @@ pub fn hide_content(query: &str, items: &mut Value) {
         item => {
             types.walk(&reading.output, item, &mut hide);
         }
+    }
+}
+
+/// Меняет имена объектов в ответе чтения. Где имена, говорит схема, а не вид строки.
+pub(crate) fn rename_in_answer(
+    query: &str,
+    items: &mut Value,
+    rename: &mut dyn FnMut(ObjectId) -> ObjectId,
+) {
+    if let Some(reading) = LANGUAGE.readings.get(query) {
+        let types = &LANGUAGE.outputs;
+        let mut visit = renaming(rename);
+        match items {
+            Value::Array(items) if reading.description.is_paged => {
+                for item in items {
+                    types.walk(&reading.output, item, &mut visit);
+                }
+            }
+            item => {
+                types.walk(&reading.output, item, &mut visit);
+            }
+        }
+    }
+}
+
+/// То же во входе чтения.
+pub(crate) fn rename_in_input(
+    query: &str,
+    input: &mut Value,
+    rename: &mut dyn FnMut(ObjectId) -> ObjectId,
+) {
+    if let Some(reading) = LANGUAGE.readings.get(query) {
+        let types = &LANGUAGE.inputs;
+        types.walk(&reading.input, input, &mut renaming(rename));
+    }
+}
+
+fn renaming(
+    rename: &mut dyn FnMut(ObjectId) -> ObjectId,
+) -> impl FnMut(&Map<String, Value>, &mut Value) -> Step {
+    let any_object = format!("{OWN_TYPES}{}", <ObjectId as JsonSchema>::schema_name());
+    move |rules, value| {
+        let target = rules.get("$ref").and_then(Value::as_str);
+        if target != Some(any_object.as_str()) && !rules.contains_key("x-object") {
+            return Step::Inside;
+        }
+        if let Value::String(text) = value
+            && let Ok(object) = text.parse()
+        {
+            *text = rename(object).to_string();
+        }
+        Step::Past
     }
 }
 
@@ -358,7 +469,7 @@ pub fn description() -> Value {
             about
         })
         .collect();
-    sorted(&json!({
+    json!({
         "about": "Язык правок и чтений проекта. Файл собран командой `cargo xtask language --write`, руками его не правят. \
                   Поле, которого нет среди required, можно не называть: чего ждать, сказано в его default. В ответе \
                   пропущенное поле значит то же, а поле без default — что у объекта этого нет.",
@@ -384,7 +495,7 @@ pub fn description() -> Value {
         // Сам язык от проекта не зависит: начальные значения здесь для кадра, который у нового проекта.
         "knobs": value_of(&knob_families(ProjectSettings::default().frame_size())),
         "effects": effects,
-    }))
+    })
 }
 
 /// Чем отказывают итогу пакета, когда каждая его команда прошла: правила самого документа.
@@ -419,10 +530,15 @@ pub const COMMON_REFUSALS: &[&str] = &[
 /// насколько мелко видна разница.
 const LINE: usize = 110;
 
-/// Описание языка текстом: короткое — одной строкой, длинное — по полям.
+/// Описание языка текстом.
 pub fn description_text() -> String {
+    printed(&description())
+}
+
+/// Описание так, как оно лежит в репозитории: поля по алфавиту, короткое — одной строкой, длинное — по полям.
+pub fn printed(description: &Value) -> String {
     let mut text = String::new();
-    print_into(&description(), 0, &mut text);
+    print_into(&sorted(description), 0, &mut text);
     text.push('\n');
     text
 }

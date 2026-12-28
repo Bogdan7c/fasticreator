@@ -1,7 +1,7 @@
 //! Вопросы владельцу от одного клиента и его недавние ответы.
 use super::Need;
 use crate::owner::Answer;
-use protocol::QuestionId;
+use protocol::{OperationId, QuestionId};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -19,6 +19,8 @@ enum Stage {
     Waiting,
     /// Разрешено один раз и ещё не использовано.
     Once,
+    /// Использовано операцией, которую называет `need`, а чем она кончится, пока неизвестно.
+    Spent,
     ForNow,
     Refused,
 }
@@ -46,20 +48,42 @@ impl Questions {
             .map_or(Found::Nothing, |index| self.0[index].found())
     }
 
-    /// То же, но разрешение «один раз» на этом заканчивается.
+    /// То же, но разрешение «один раз» на этом заканчивается. Если операция названа, его ещё может вернуть [`Self::give_back`].
     pub fn take(&mut self, need: &Need, now: Duration) -> Found {
         let Some(index) = self.find(need, now) else {
             return Found::Nothing;
         };
-        let found = self.0[index].found();
-        if self.0[index].stage == Stage::Once {
-            self.0.remove(index);
+        let entry = &mut self.0[index];
+        let found = entry.found();
+        if entry.stage == Stage::Once {
+            if need.operation.is_some() {
+                entry.stage = Stage::Spent;
+                entry.need.operation.clone_from(&need.operation);
+            } else {
+                self.0.remove(index);
+            }
         }
         found
     }
 
+    /// Операцию попросили повторить: она ничего не сделала, и согласие владельца остаётся при ней. Срок у него прежний.
+    pub fn give_back(&mut self, operation: &OperationId) {
+        for entry in &mut self.0 {
+            if entry.is_spent_by(operation) {
+                entry.stage = Stage::Once;
+            }
+        }
+    }
+
+    /// Операция кончилась: согласие, которое на неё ушло, больше не вернуть.
+    pub fn settle(&mut self, operation: &OperationId) {
+        self.0.retain(|entry| !entry.is_spent_by(operation));
+    }
+
     fn find(&self, need: &Need, now: Duration) -> Option<usize> {
-        let fits = |entry: &Entry| entry.until > now && need.is_answered_by(&entry.need);
+        let fits = |entry: &Entry| {
+            entry.stage != Stage::Spent && entry.until > now && need.is_answered_by(&entry.need)
+        };
         self.0.iter().position(fits)
     }
 
@@ -124,7 +148,7 @@ impl Questions {
         gone.filter_map(|entry| match entry.stage {
             Stage::Waiting => Some(Closed::Unanswered(entry.id)),
             Stage::Once | Stage::ForNow => Some(Closed::Ended(entry.id)),
-            Stage::Refused => None,
+            Stage::Refused | Stage::Spent => None,
         })
         .collect()
     }
@@ -135,6 +159,10 @@ impl Questions {
 }
 
 impl Entry {
+    fn is_spent_by(&self, operation: &OperationId) -> bool {
+        self.stage == Stage::Spent && self.need.operation.as_ref() == Some(operation)
+    }
+
     fn found(&self) -> Found {
         match self.stage {
             Stage::Waiting => Found::Waiting {
@@ -144,6 +172,8 @@ impl Entry {
             Stage::Once => Found::AllowedOnce,
             Stage::ForNow => Found::AllowedForNow,
             Stage::Refused => Found::Refused,
+            // `find` потраченного не находит.
+            Stage::Spent => Found::Nothing,
         }
     }
 }

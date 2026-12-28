@@ -3,7 +3,7 @@
 //! После каждой правки всё это приводят в порядок. Таких клипов мало, а обойти пришлось бы все, поэтому о каждом
 //! клипе и о каждой дорожке один раз запоминают, спрашивают ли они что-нибудь у других.
 use super::{Clip, MontageView, Project, Track};
-use crate::model::knowledge::Knowledge;
+use crate::model::{knowledge::Knowledge, labour};
 use std::sync::OnceLock;
 
 /// Заметка о неизменном содержимом: берёт ли оно что-нибудь у соседей.
@@ -41,6 +41,7 @@ impl Project {
     /// Доводит до порядка всё, что клипы берут у других: звук, под который они идут, и ручки, которые
     /// их ведут. Вызывается после любой правки. Это производное: файл и сравнение о нём не знают.
     pub(crate) fn tie_together(&mut self, knowledge: &Knowledge) {
+        labour::note();
         self.drop_lost_parents_everywhere();
         self.tie_outside();
         let shown_outside = self.clone();
