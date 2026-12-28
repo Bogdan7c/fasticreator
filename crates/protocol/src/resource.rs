@@ -84,5 +84,12 @@ pub struct Lease {
     pub cost: CopyCost,
     /// Черновик ли это: снято качество, физика не досчитана, показана проба.
     pub is_draft: bool,
+    /// Отпечаток всего, из чего ресурс посчитан: момента, размера, качества и самого содержимого. Отпечаток прежний — таким же
+    /// будет и ресурс, хотя версия документа уже другая. Пусто — отдавший его не считает.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub inputs: String,
+    /// Чего не хватило до готового вида, постоянными именами: «steady_path», «detail_copy», «source».
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lacking: Vec<String>,
     pub expires_in_ms: u64,
 }

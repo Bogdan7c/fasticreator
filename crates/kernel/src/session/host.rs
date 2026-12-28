@@ -5,6 +5,7 @@ use super::{
     Session, Shared,
     lock::{Lock, LockCost},
     ports::Ports,
+    reads::Frozen,
     state::{Inside, Writing, told},
 };
 use crate::{
@@ -30,7 +31,7 @@ use document::{
 };
 use protocol::{
     ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
-    Revision, SessionId,
+    Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -232,6 +233,12 @@ impl Host {
     pub fn confirmed(&self) -> Project {
         self.0
             .within(|inside, _| inside.editor.confirmed_document().clone())
+    }
+
+    /// Подтверждённое на этот миг: по нему считают то, что дольше одной просьбы, например экспорт.
+    pub fn frozen(&self, variant: VariantId) -> Result<Frozen, Refusal> {
+        super::check_variant(variant)?;
+        Ok(self.0.within(|inside, _| inside.frozen()))
     }
 
     /// Лежит ли проект в файле таким, какой он сейчас.

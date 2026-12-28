@@ -78,7 +78,7 @@ pub fn frame(bytes: u64, keep_for: Duration) -> Request {
 }
 
 impl Resources for Frames {
-    fn supply(&self, _: ClientId, _: &str, input: &Value, _: &Place) -> Result<Supply, Refusal> {
+    fn supply(&self, Wanted { input, .. }: &Wanted<'_>) -> Result<Supply, Refusal> {
         self.0.given.fetch_add(1, Ordering::SeqCst);
         let keep_for = Duration::from_micros(input["keep_for"].as_u64().unwrap());
         Ok(Supply {

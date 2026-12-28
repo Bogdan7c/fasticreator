@@ -1,6 +1,6 @@
 //! Пределы ядра. Умолчаний здесь нет: их хранит владелец настроек, ядро получает готовые числа.
 use std::{
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     time::Duration,
 };
 
@@ -26,8 +26,10 @@ pub struct SessionLimits {
     /// Сколько общих дел доделывает тот, кто только что правил. Остальное достаётся сторожу или следующему.
     pub chores_at_once: usize,
     pub commands_in_edit: u32,
-    /// Эти два ядро лишь называет клиенту, а следит за ними адаптер канала.
+    /// Его и [`Self::requests_at_once`] ядро лишь называет клиенту, а следит за ними адаптер канала.
     pub largest_message_bytes: u64,
+    /// Сколько байтов аренды уходит одним ответом. Следит за этим само ядро.
+    pub largest_piece_bytes: NonZeroU64,
     pub requests_at_once: u32,
 }
 

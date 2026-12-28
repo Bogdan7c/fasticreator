@@ -6,10 +6,11 @@ use kernel::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     time::Duration,
 };
 
+const KILOBYTE: u64 = 1 << 10;
 const MEGABYTE: u64 = 1 << 20;
 
 /// Описывает раздел один раз: имя, пределы и умолчание стоят рядом, и разойтись им негде.
@@ -93,6 +94,9 @@ limits! {
     commands_in_edit: (1..=1_000_000), 10_000;
     /// Самое большое сообщение чужого клиента.
     message_megabytes: (1..=1_024), 16;
+    /// Сколько байтов кадра или звука уходит одним ответом. Больше половины самого большого сообщения не бывает: в тексте
+    /// байты занимают на треть больше.
+    piece_kilobytes: (4..=65_536), 1_024;
     /// Просьб одного клиента, которые делаются разом.
     requests_at_once: (1..=1_024), 16;
 }
@@ -146,13 +150,17 @@ impl ClientSettings {
     /// Пределы того, что касается самого документа.
     pub fn of_session(&self) -> SessionLimits {
         let own = self.within_reason();
+        let largest_message = u64::from(own.message_megabytes) * MEGABYTE;
+        let piece = u64::from(own.piece_kilobytes) * KILOBYTE;
         SessionLimits {
             attempts: at_least_one(own.attempts),
             conflicts_told: count(own.conflicts_told),
             awaited_per_client: count(own.awaited),
             chores_at_once: count(own.chores_at_once),
             commands_in_edit: own.commands_in_edit,
-            largest_message_bytes: u64::from(own.message_megabytes) * MEGABYTE,
+            largest_message_bytes: largest_message,
+            largest_piece_bytes: NonZeroU64::new(piece.min(largest_message / 2))
+                .unwrap_or(NonZeroU64::MIN),
             requests_at_once: own.requests_at_once,
         }
     }

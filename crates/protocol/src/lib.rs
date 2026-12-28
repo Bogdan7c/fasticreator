@@ -6,6 +6,7 @@
 //!
 //! Три разных «готово» не сливаются: правка подтверждена ([`Receipt`]), работа закончена
 //! ([`JobState::Done`]), кадр показан ([`Shown`]).
+mod bytes;
 mod capability;
 mod client;
 mod edit;
@@ -19,6 +20,7 @@ mod refusal;
 mod resource;
 mod rights;
 
+pub use bytes::Bytes;
 pub use capability::{Availability, Capability, CapabilityKind, HistoryEffect};
 pub use client::{ClientKind, Participant, RefusalNote};
 pub use edit::{Change, Command, Consequence, Edit, EditMode, Named, Preview, Receipt, Touched};

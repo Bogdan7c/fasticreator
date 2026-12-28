@@ -207,7 +207,8 @@ fn id_of(answer: &ServerMessage) -> Option<RequestId> {
         | ServerMessage::Receipt { id, .. }
         | ServerMessage::Preview { id, .. }
         | ServerMessage::Done { id, .. }
-        | ServerMessage::Lease { id, .. } => Some(*id),
+        | ServerMessage::Lease { id, .. }
+        | ServerMessage::Piece { id, .. } => Some(*id),
         ServerMessage::Refused { id, .. } => *id,
         _ => None,
     }

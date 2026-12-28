@@ -1,9 +1,14 @@
 //! Кадры, звук и буферы на время.
 use super::Hub;
 use crate::{clients::Link, leases::Offer, reasons, record, rights::Need, time::Now};
-use protocol::{Lease, Refusal, RefusalCode, ResourceId};
+use protocol::{Delivery, Lease, Refusal, RefusalCode, ResourceId};
 
 impl Hub {
+    /// Какими путями этому клиенту можно отдать ресурс.
+    pub fn deliveries(&self, link: Link) -> Result<Vec<Delivery>, Refusal> {
+        Ok(self.clients.here(link)?.deliveries.clone())
+    }
+
     /// Отдаёт ресурс в аренду. Вернётся он ровно один раз, через [`Cleanup`](crate::Cleanup): сам клиент его
     /// отпустит, выйдет срок, отзовут право или оборвётся связь.
     pub fn lend(

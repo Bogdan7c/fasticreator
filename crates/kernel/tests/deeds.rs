@@ -135,7 +135,7 @@ impl Drop for Talkative {
 struct Lends;
 
 impl Resources for Lends {
-    fn supply(&self, _: ClientId, _: &str, input: &Value, _: &Place) -> Result<Supply, Refusal> {
+    fn supply(&self, Wanted { input, .. }: &Wanted<'_>) -> Result<Supply, Refusal> {
         let bytes = input["bytes"].as_u64().unwrap();
         Ok(Supply {
             offer: picture(bytes, Duration::from_secs(5)),
@@ -156,7 +156,7 @@ impl Drop for Fragile {
 struct LendsFragile;
 
 impl Resources for LendsFragile {
-    fn supply(&self, _: ClientId, _: &str, _: &Value, _: &Place) -> Result<Supply, Refusal> {
+    fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
         Ok(Supply {
             offer: picture(16, Duration::from_secs(5)),
             resource: Arc::new(Fragile),

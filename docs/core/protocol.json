@@ -33,6 +33,7 @@
             }
           ]
         },
+        "Bytes": {"contentEncoding":"base64","description":"Байты в base64, с дополнением «=».","type":"string"},
         "Capability": {
           "properties": {
             "can_cancel": {"type":"boolean"},
@@ -60,7 +61,12 @@
               "description": "Делает что-то вне документа: открывает, проигрывает, меняет настройку.",
               "type": "string"
             },
-            {"const":"job","description":"Заводит долгую работу.","type":"string"}
+            {"const":"job","description":"Заводит долгую работу.","type":"string"},
+            {
+              "const": "resource",
+              "description": "Отдаёт на время кадр, звук или буфер: просьба `acquire`.",
+              "type": "string"
+            }
           ]
         },
         "Change": {"enum":["created","changed","removed"],"type":"string"},
@@ -612,9 +618,18 @@
             "delivery": {"$ref":"#/$defs/Delivery"},
             "expires_in_ms": {"format":"uint64","minimum":0,"type":"integer"},
             "id": {"format":"uint64","minimum":0,"type":"integer"},
+            "inputs": {
+              "description": "Отпечаток всего, из чего ресурс посчитан: момента, размера, качества и самого содержимого. Отпечаток прежний — таким же\nбудет и ресурс, хотя версия документа уже другая. Пусто — отдавший его не считает.",
+              "type": "string"
+            },
             "is_draft": {
               "description": "Черновик ли это: снято качество, физика не досчитана, показана проба.",
               "type": "boolean"
+            },
+            "lacking": {
+              "description": "Чего не хватило до готового вида, постоянными именами: «steady_path», «detail_copy», «source».",
+              "items": {"type":"string"},
+              "type": "array"
             },
             "revision": {"$ref":"#/$defs/Revision"},
             "variant": {"format":"uint64","minimum":0,"type":"integer"}
@@ -627,6 +642,12 @@
             "commands_in_edit": {"format":"uint32","minimum":0,"type":"integer"},
             "events_waiting": {"format":"uint32","minimum":0,"type":"integer"},
             "largest_message_bytes": {"format":"uint64","minimum":0,"type":"integer"},
+            "largest_piece_bytes": {
+              "description": "Сколько байтов ресурса приходит одним ответом на `fetch`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "operations_kept_s": {
               "description": "Сколько секунд ядро помнит ответ на ключ повтора.",
               "format": "uint64",
@@ -635,7 +656,14 @@
             },
             "requests_at_once": {"format":"uint32","minimum":0,"type":"integer"}
           },
-          "required": ["largest_message_bytes","commands_in_edit","requests_at_once","events_waiting","operations_kept_s"],
+          "required": [
+            "largest_message_bytes",
+            "largest_piece_bytes",
+            "commands_in_edit",
+            "requests_at_once",
+            "events_waiting",
+            "operations_kept_s"
+          ],
           "type": "object"
         },
         "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
@@ -1282,6 +1310,18 @@
         },
         {
           "properties": {
+            "bytes": {"$ref":"#/$defs/Bytes"},
+            "id": {"$ref":"#/$defs/RequestId"},
+            "offset": {"format":"uint64","minimum":0,"type":"integer"},
+            "resource": {"format":"uint64","minimum":0,"type":"integer"},
+            "total": {"description":"Сколько байтов в ресурсе всего.","format":"uint64","minimum":0,"type":"integer"},
+            "type": {"const":"piece","type":"string"}
+          },
+          "required": ["type","id","resource","offset","total","bytes"],
+          "type": "object"
+        },
+        {
+          "properties": {
             "id": {
               "anyOf": [{"$ref":"#/$defs/RequestId"},{"type":"null"}],
               "description": "`None` — отказ не на вопрос: приветствие не принято или сообщение не разобралось."
@@ -1735,6 +1775,16 @@
               },
               "required": ["do","resource"],
               "type": "object"
+            },
+            {
+              "description": "Прочитать байты своей аренды, отданной как `raw` или `encoded`. Сколько их придёт, решает ядро; следующий кусок просят с\nтого места, где кончился этот. Срок и право проверяются при каждом чтении.",
+              "properties": {
+                "do": {"const":"fetch","type":"string"},
+                "offset": {"default":0,"format":"uint64","minimum":0,"type":"integer"},
+                "resource": {"format":"uint64","minimum":0,"type":"integer"}
+              },
+              "required": ["do","resource"],
+              "type": "object"
             }
           ],
           "properties": {"id":{"$ref":"#/$defs/RequestId"},"type":{"const":"request","type":"string"}},
@@ -1744,7 +1794,7 @@
       ],
       "title": "ClientMessage"
     },
-    "version": {"major":0,"minor":1}
+    "version": {"major":0,"minor":2}
   },
   "reasons": {
     "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",
@@ -1859,6 +1909,8 @@
     "layer.on_main_track": "Главная дорожка — самая нижняя: слою под ней менять нечего.",
     "lead.rejected": "Эта ручка не может вести ту.",
     "lease.delivery": "Этим путём подключение ресурсов не отдаёт.",
+    "lease.ended_before": "Ресурс короче места, с которого просят читать.",
+    "lease.has_no_bytes": "Этот ресурс отдан не байтами, и читать у него нечего: путь доставки назван в аренде.",
     "lease.over": "Такой аренды у клиента нет или она закончилась.",
     "lease.too_large": "Ресурс не помещается в память, которую клиенту дали.",
     "lease.too_many": "Клиент держит столько ресурсов, сколько можно.",

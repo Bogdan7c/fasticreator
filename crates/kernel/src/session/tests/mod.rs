@@ -27,7 +27,7 @@ use protocol::{
 };
 use serde_json::json;
 use std::{
-    num::{NonZeroU32, NonZeroUsize},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -115,6 +115,7 @@ impl Table {
                 chores_at_once: 4,
                 commands_in_edit: 100,
                 largest_message_bytes: 1 << 20,
+                largest_piece_bytes: NonZeroU64::new(1 << 16).unwrap(),
                 requests_at_once: 8,
             },
             history,
@@ -125,6 +126,7 @@ impl Table {
             identities: Arc::new(Counted::default()),
             actions: Arc::new(NothingHere),
             resources: Arc::new(NothingHere),
+            readings: Arc::new(NothingHere),
         });
         let opened = opened(fixture);
         let name = SessionId::new("run").unwrap();

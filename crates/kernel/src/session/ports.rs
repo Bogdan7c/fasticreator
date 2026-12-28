@@ -1,14 +1,16 @@
 //! Порты сессии: всё, что она просит у программы. Зовут их только вне замка.
-use super::files::AllowedFile;
+use super::{files::AllowedFile, reads::Frozen};
 use crate::{
     jobs::JobOrder,
     leases::Offer,
     rights::{Files, RealPath},
     time::Clock,
 };
-use document::model::identity::IdentitySource;
+use document::model::{identity::IdentitySource, project::Place};
 use operations::Access;
-use protocol::{Capability, ClientId, OperationId, Place, Refusal, RefusalCode, Right, Value};
+use protocol::{
+    Capability, ClientId, Delivery, OperationId, Page, Refusal, RefusalCode, Right, Value,
+};
 use std::{any::Any, sync::Arc};
 
 /// Всё, что сессии даёт программа.
@@ -19,6 +21,7 @@ pub struct Ports {
     pub identities: Arc<dyn IdentitySource>,
     pub actions: Arc<dyn Actions>,
     pub resources: Arc<dyn Resources>,
+    pub readings: Arc<dyn Readings>,
 }
 
 /// Кто просит, под каким ключом и до каких файлов его пустили.
@@ -74,25 +77,69 @@ pub trait Actions: Send + Sync {
 /// Кадр, звук или буфер, который отдают на время.
 pub struct Supply {
     pub offer: Offer,
-    /// Сам ресурс. Когда аренда кончится, сессия его отпустит: память освобождает `Drop`.
+    /// Сам ресурс. Когда аренда кончится, сессия его отпустит: память освобождает `Drop`. Отданное как `raw` или `encoded` —
+    /// это [`LentBytes`]: иначе прочитать его нечем.
     pub resource: Arc<dyn Any + Send + Sync>,
+}
+
+/// Байты, которые клиент читает по кускам просьбой `fetch`. Куски смотрят в эту же память.
+pub struct LentBytes(pub Arc<[u8]>);
+
+/// Какой ресурс просят и по какой версии документа его считать.
+pub struct Wanted<'a> {
+    pub client: ClientId,
+    pub resource: &'a str,
+    pub input: &'a Value,
+    /// Монтаж, вид и формат, о которых речь.
+    pub place: Place,
+    /// Пути, которыми этому клиенту можно отдать. Готовить то, что до него не дойдёт, незачем.
+    pub deliveries: &'a [Delivery],
+    /// Подтверждённое на миг просьбы: правки, вышедшие позже, ресурса не касаются.
+    pub frozen: Frozen,
 }
 
 /// Кадры, звук и буферы.
 pub trait Resources: Send + Sync {
+    /// Что программа отдаёт вообще. Как и у действий, список не меняется.
+    fn list(&self) -> Vec<Capability> {
+        Vec::new()
+    }
+
+    /// Можно ли попросить такое сейчас.
+    fn ready(&self, resource: &str) -> Result<(), Refusal> {
+        let _ = resource;
+        Ok(())
+    }
+
     /// Право, без которого такой ресурс не отдают.
     fn right(&self, resource: &str) -> Right {
         let _ = resource;
         Right::ReadFrames
     }
 
-    fn supply(
-        &self,
-        client: ClientId,
-        resource: &str,
-        input: &Value,
-        place: &Place,
-    ) -> Result<Supply, Refusal>;
+    fn supply(&self, wanted: &Wanted<'_>) -> Result<Supply, Refusal>;
+}
+
+/// Страница чтения, на которое отвечает программа.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub items: Value,
+    /// Откуда продолжать. `None` — это всё.
+    pub next: Option<String>,
+}
+
+/// Чтения о том, чего в документе нет: журнал, происшествия, память, кеш. Просят их той же просьбой, что и чтения документа.
+pub trait Readings: Send + Sync {
+    /// Список не меняется, как и у действий.
+    fn list(&self) -> Vec<Capability>;
+
+    fn ready(&self, query: &str) -> Result<(), Refusal> {
+        let _ = query;
+        Ok(())
+    }
+
+    /// Права уже проверены.
+    fn read(&self, query: &str, input: &Value, page: Option<&Page>) -> Result<Reading, Refusal>;
 }
 
 /// Программа ничего этого не умеет. Клиент получает честный отказ, а не молчание.
@@ -110,8 +157,19 @@ impl Actions for NothingHere {
 }
 
 impl Resources for NothingHere {
-    fn supply(&self, _: ClientId, resource: &str, _: &Value, _: &Place) -> Result<Supply, Refusal> {
-        Err(not_available(crate::reasons::RESOURCE_NOT_AVAILABLE).with("resource", resource))
+    fn supply(&self, wanted: &Wanted<'_>) -> Result<Supply, Refusal> {
+        let refusal = not_available(crate::reasons::RESOURCE_NOT_AVAILABLE);
+        Err(refusal.with("resource", wanted.resource))
+    }
+}
+
+impl Readings for NothingHere {
+    fn list(&self) -> Vec<Capability> {
+        Vec::new()
+    }
+
+    fn read(&self, query: &str, _: &Value, _: Option<&Page>) -> Result<Reading, Refusal> {
+        Err(Refusal::new(RefusalCode::UnknownOperation).with("got", query))
     }
 }
 

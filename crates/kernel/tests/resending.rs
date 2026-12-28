@@ -43,7 +43,7 @@ impl Actions for Counter {
 struct Frames;
 
 impl Resources for Frames {
-    fn supply(&self, _: ClientId, _: &str, _: &Value, _: &Place) -> Result<Supply, Refusal> {
+    fn supply(&self, _: &Wanted<'_>) -> Result<Supply, Refusal> {
         Ok(Supply {
             offer: common::picture(16, common::desk::moment(5)),
             resource: Arc::new(vec![0_u8; 16]),

@@ -79,7 +79,7 @@ fn knock(name: &str, secret: &str) -> Value {
 }
 
 fn hello() -> Value {
-    json!({ "type": "hello", "version": { "major": 0, "minor": 1 }, "name": "By hand" })
+    json!({ "type": "hello", "version": { "major": 0, "minor": 2 }, "name": "By hand" })
 }
 
 /// Представляется правильно и слышит приветствие.
@@ -290,7 +290,7 @@ fn a_broken_message_is_answered_and_the_talk_goes_on() {
             json!(8),
         ),
         (
-            r#"{"type":"hello","version":{"major":0,"minor":1},"name":"Again"}"#,
+            r#"{"type":"hello","version":{"major":0,"minor":2},"name":"Again"}"#,
             Value::Null,
         ),
     ] {

@@ -84,6 +84,8 @@ operations::reasons! {
     ACTION_UNKNOWN = "action.unknown", "Действия с таким именем нет.";
     ACTION_CRASHED = "action.crashed", "Действие упало на полпути. Что из него успело выполниться, неизвестно.";
     RESOURCE_NOT_AVAILABLE = "resource.not_available_here", "Эта программа таких ресурсов не отдаёт.";
+    LEASE_HAS_NO_BYTES = "lease.has_no_bytes", "Этот ресурс отдан не байтами, и читать у него нечего: путь доставки назван в аренде.";
+    LEASE_ENDED_BEFORE = "lease.ended_before", "Ресурс короче места, с которого просят читать.";
     ENGINE_NOT_HERE = "engine.not_available_here", "Кадры и видео чужим программам здесь пока не считают. Документ, история и чтения работают.";
 
     // Файл проекта.

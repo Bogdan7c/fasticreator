@@ -35,7 +35,7 @@ use admission::Admission;
 use channel::Door;
 use gates::Gates;
 use kernel::{Answer, DiskFiles, Host, Rights, Session};
-use protocol::{ClientId, ConnectorId, Grant, QuestionId, Refusal, Secret};
+use protocol::{ClientId, ConnectorId, Delivery, Grant, QuestionId, Refusal, Secret};
 use std::{
     path::Path,
     sync::Arc,
@@ -114,6 +114,9 @@ impl From<Refusal> for DoorError {
 /// правку доделает и без связи.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 
+/// Чужая программа живёт в своём процессе: видеопамять ей не отдать, поэтому кадр и звук едут байтами.
+const DELIVERIES: [Delivery; 1] = [Delivery::Raw];
+
 pub struct DoorDesk {
     host: Host,
     session: Session,
@@ -133,7 +136,11 @@ impl DoorDesk {
     pub fn closed(host: &Host, folder: Option<&Path>, owner_is: OwnerIs) -> Self {
         let (settings, clients) = (DoorSettings::default(), ClientSettings::default());
         let session = host.session();
-        let door = Door::new(session.clone(), settings.limits(&clients), Vec::new());
+        let door = Door::new(
+            session.clone(),
+            settings.limits(&clients),
+            DELIVERIES.to_vec(),
+        );
         Self {
             host: host.clone(),
             session,

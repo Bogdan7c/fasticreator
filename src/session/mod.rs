@@ -68,6 +68,7 @@ pub fn start(
         actions: Arc::clone(&actions) as Arc<dyn Actions>,
         // Кадры и звук чужим программам пока считать некому: движок служит одному окну.
         resources: Arc::new(NothingHere),
+        readings: Arc::new(NothingHere),
     };
     let host = Host::open_session(name, opened, settings, ports).map_err(told)?;
     actions.serve(&host);

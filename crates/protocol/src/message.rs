@@ -1,9 +1,9 @@
 //! Конверты: что клиент шлёт ядру и что получает.
 use crate::{
-    Availability, Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber, GestureId,
-    Grant, Job, Knock, Lease, ObjectId, OperationId, Participant, Place, Preview, ProjectId,
-    Question, Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId, Topic,
-    VariantId,
+    Availability, Bytes, Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber,
+    GestureId, Grant, Job, Knock, Lease, ObjectId, OperationId, Participant, Place, Preview,
+    ProjectId, Question, Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId,
+    Topic, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ pub struct Version {
     pub minor: u16,
 }
 
-pub const VERSION: Version = Version { major: 0, minor: 1 };
+pub const VERSION: Version = Version { major: 0, minor: 2 };
 
 impl Version {
     /// Поймут ли друг друга две стороны. До первой заморозки язык меняется и в младшем числе.
@@ -51,6 +51,8 @@ pub struct Resume {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Limits {
     pub largest_message_bytes: u64,
+    /// Сколько байтов ресурса приходит одним ответом на `fetch`.
+    pub largest_piece_bytes: u64,
     pub commands_in_edit: u32,
     pub requests_at_once: u32,
     pub events_waiting: u32,
@@ -284,6 +286,13 @@ pub enum Request {
     Release {
         resource: ResourceId,
     },
+    /// Прочитать байты своей аренды, отданной как `raw` или `encoded`. Сколько их придёт, решает ядро; следующий кусок просят с
+    /// того места, где кончился этот. Срок и право проверяются при каждом чтении.
+    Fetch {
+        resource: ResourceId,
+        #[serde(default)]
+        offset: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -374,6 +383,14 @@ pub enum ServerMessage {
     Lease {
         id: RequestId,
         lease: Lease,
+    },
+    Piece {
+        id: RequestId,
+        resource: ResourceId,
+        offset: u64,
+        /// Сколько байтов в ресурсе всего.
+        total: u64,
+        bytes: Bytes,
     },
     Refused {
         /// `None` — отказ не на вопрос: приветствие не принято или сообщение не разобралось.
