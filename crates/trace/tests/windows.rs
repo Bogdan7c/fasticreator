@@ -271,8 +271,10 @@ fn a_capture_without_memory_still_counts_what_happened() {
 fn a_snapshot_does_not_blame_threads_that_left_before_its_window() {
     let recorder = open_recorder(1, 8);
     write_steps(&recorder.writer(&WORKER).unwrap(), 0..20);
-    sleep(APART);
     let writer = recorder.writer(&WORKER).unwrap();
+    // Первый поток ушёл не позже, чем пришёл второй. Часы Windows шагают по 100 нс: без паузы приход и начало окна
+    // попадают в один шаг, и журнал вправе сомневаться.
+    sleep(APART);
     let start = recorder.now();
     write_steps(&writer, 20..40);
     let window = Window {

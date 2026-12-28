@@ -5,7 +5,7 @@ mod common;
 use common::{
     STEP, Tally, WORKER, exactly_lost, limits, open_recorder, records, step_index, write_steps,
 };
-use std::thread;
+use std::{thread, time::Duration};
 use trace::{Label, Limits, Lost, MemoryTooSmall, NoFreeRing, Recorder, Start, Subsystem, Whose};
 
 static SHORT_LIVED: Label = Label::thread(Subsystem::Jobs, "test.short_lived");
@@ -175,6 +175,8 @@ fn the_limit_comes_from_the_owner() {
 fn a_reader_that_comes_late_says_how_much_it_cannot_judge() {
     let recorder = open_recorder(1, 10);
     let writer = recorder.writer(&WORKER).unwrap();
+    // Часы Windows шагают по 100 нс: без паузы приход потока и `start` совпали бы, и журнал знал бы потерю точно.
+    thread::sleep(Duration::from_millis(5));
     let start = recorder.now();
     write_steps(&writer, 0..25);
     let batch = recorder.reader(Start::Since(start)).read();
