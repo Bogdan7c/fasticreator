@@ -1,4 +1,5 @@
 //! Окно настроек: открыто ли оно, на какой странице и что известно о кеше.
+use super::connections::ConnectionsPage;
 use crate::engine::cache_care::CacheUsage;
 use media_engine::films::{FilmFormat, FilmTrial};
 
@@ -16,11 +17,12 @@ pub enum SettingsPage {
     Noise,
     Detail,
     SmoothMotion,
+    Connections,
     Diagnostics,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::General,
         Self::Timeline,
         Self::Playback,
@@ -32,6 +34,7 @@ impl SettingsPage {
         Self::Noise,
         Self::Detail,
         Self::SmoothMotion,
+        Self::Connections,
         Self::Diagnostics,
     ];
 
@@ -48,6 +51,7 @@ impl SettingsPage {
             Self::Detail => "Detail",
             Self::SmoothMotion => "Smooth motion",
             Self::Storage => "Storage",
+            Self::Connections => "Connections",
             Self::Diagnostics => "Diagnostics",
         }
     }
@@ -78,6 +82,7 @@ pub struct SettingsWindow {
     pub page: SettingsPage,
     /// Сколько места занял кеш. `None` — диск ещё не обошли.
     pub cache: Option<CacheUsage>,
+    pub connections: ConnectionsPage,
 }
 
 impl SettingsWindow {
@@ -87,6 +92,8 @@ impl SettingsWindow {
 
     pub fn close(&mut self) {
         self.is_open = false;
+        // Вместе с окном уходит и показанный секрет: на экране ему лежать незачем.
+        self.connections = ConnectionsPage::default();
     }
 
     pub const fn is_open(&self) -> bool {

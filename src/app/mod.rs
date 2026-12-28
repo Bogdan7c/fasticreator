@@ -945,6 +945,7 @@ impl EditorApp {
         self.show_project_settings(ui);
         self.show_effect_source(ui);
         self.show_dialog_wait(ui);
+        self.show_door_question(ui);
         self.show_drop_hint(ui);
         // Правки панелей уже в документе: видно, куда увела ручку рука.
         self.follow_recording(ui.ctx());

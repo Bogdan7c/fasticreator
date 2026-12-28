@@ -39,6 +39,13 @@ impl EditorApp {
         }
         let diagnostics = (self.state.settings.page == SettingsPage::Diagnostics)
             .then(|| self.diagnostics_view(ui.ctx()));
+        let door =
+            (self.state.settings.page == SettingsPage::Connections).then(|| self.door_view());
+        if door.is_some() {
+            // Сроки и последние дела идут и без движения мыши.
+            let every = self.config.background.diagnostics_interval;
+            ui.ctx().request_repaint_after(every);
+        }
         let settings = self.workspace.settings();
         let chosen = settings.storage.folder.clone();
         let next_cache_home = chosen.unwrap_or_else(usual_cache_home);
@@ -52,6 +59,7 @@ impl EditorApp {
             cache_home: cache_home(),
             next_cache_home: &next_cache_home,
             diagnostics: diagnostics.as_ref(),
+            door: door.as_ref(),
         };
         let actions = settings::show(ui, &mut self.state.settings, &self.config, &view);
         for action in actions {
@@ -186,6 +194,7 @@ impl EditorApp {
             SettingsAction::ChooseCacheFolder => self.ask_for_file(FilePurpose::CacheFolder),
             SettingsAction::UseUsualCacheFolder => self.use_cache_folder(None),
             SettingsAction::Diagnostics(action) => self.apply_diagnostics(action),
+            SettingsAction::Connections(action) => self.apply_connections(action),
             SettingsAction::ClearCache(kind) => {
                 self.is_clearing_cache = true;
                 self.cache_care.clear(kind);

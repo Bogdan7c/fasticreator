@@ -1,0 +1,564 @@
+//! Чужие программы: страница «Connections» в настройках и плашка с их просьбой поверх редактора.
+mod question;
+mod words;
+
+pub use question::show as show_question;
+
+use crate::{
+    config::AppConfig,
+    session::door::{Access, ConnectorView, DoorAction, DoorSettings, DoorView, Level, Profile},
+    state::connections::{ConnectionsPage, NewSecret},
+    theme::{fonts, shape::CONTROL_RADIUS},
+    ui::settings::{
+        SettingsAction,
+        rows::{hint, row, switch, wide},
+    },
+    widgets::{
+        button::{ButtonLook, labelled_button},
+        control::Availability,
+        segmented::segmented,
+    },
+    workspace::WorkspaceAction,
+};
+use egui::{
+    Align, ComboBox, Frame, Layout, Margin, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo,
+    WidgetType,
+};
+use protocol::{ConnectorId, Decision};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SEGMENTS_WIDTH: f32 = 350.0;
+const FIELD_WIDTH: f32 = 250.0;
+const FIELD_HEIGHT: f32 = 26.0;
+const DOT: f32 = 8.0;
+const HOUR: u64 = 60 * 60;
+
+/// Просьбы страницы, которые исполняет приложение.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectionsAction {
+    Ask(DoorAction),
+    /// Выбрать папку, где этой программе можно читать и писать.
+    ChooseFolder(ConnectorId),
+}
+
+pub fn show(
+    ui: &mut Ui,
+    config: &AppConfig,
+    settings: &DoorSettings,
+    view: &DoorView,
+    page: &mut ConnectionsPage,
+) -> Vec<SettingsAction> {
+    let mut asked = Vec::new();
+    let mut wanted = settings.clone();
+    // Полоса прокрутки окна лежит поверх содержимого: правые кнопки от неё отодвинуты.
+    let gutter = ui.spacing().scroll.bar_width + ui.spacing().item_spacing.x;
+    let margin = Margin {
+        right: gutter.ceil() as i8,
+        ..Margin::ZERO
+    };
+    Frame::new().inner_margin(margin).show(ui, |ui| {
+        ui.colored_label(config.theme.text_secondary, words::ABOUT);
+        ui.add_space(8.0);
+        gates(ui, config, view, &mut wanted);
+        if let Some(why) = view.problem.as_ref().or(page.problem.as_ref()) {
+            ui.colored_label(config.theme.accent, why);
+            ui.add_space(6.0);
+        }
+        if let Some(secret) = &page.secret
+            && secret_card(ui, config, secret)
+        {
+            page.secret = None;
+        }
+        for connector in &view.connectors {
+            // Кнопки одинаковы у всех карточек: без имени egui спутал бы их.
+            ui.push_id(connector.connector.id.as_str(), |ui| {
+                card(ui, config, connector, page, &mut asked);
+            });
+            ui.add_space(6.0);
+        }
+        if view.connectors.is_empty() {
+            ui.colored_label(config.theme.text_secondary, words::NOBODY);
+            ui.add_space(6.0);
+        }
+        adding(ui, config, page, &mut asked);
+        turned_away(ui, config, view, &mut asked);
+    });
+    let asked = asked.into_iter().map(SettingsAction::Connections);
+    let mut actions: Vec<_> = asked.collect();
+    if wanted != *settings {
+        // Настройка идёт тем же входом, что и остальные настройки окна.
+        let change = WorkspaceAction::SetDoor(Box::new(wanted));
+        actions.push(SettingsAction::Workspace(change));
+    }
+    actions
+}
+
+fn gates(ui: &mut Ui, config: &AppConfig, view: &DoorView, wanted: &mut DoorSettings) {
+    if switch(ui, config, "Programs on this computer", wanted.local) {
+        wanted.local = !wanted.local;
+    }
+    let closed = "Closed: no program can connect.";
+    hint(ui, config, &words::gate(&view.local, closed));
+    if switch(ui, config, "Pages in a browser", wanted.web) {
+        wanted.web = !wanted.web;
+    }
+    let closed = "Closed: no page can connect. When open, only this computer can reach it.";
+    hint(ui, config, &words::gate(&view.web, closed));
+}
+
+fn frame(config: &AppConfig, edge: egui::Color32) -> Frame {
+    Frame::new()
+        .fill(config.theme.card_bg)
+        .stroke(Stroke::new(1.0, edge))
+        .corner_radius(CONTROL_RADIUS)
+        .inner_margin(10)
+}
+
+fn button(ui: &mut Ui, config: &AppConfig, label: &str) -> bool {
+    let ready = Availability::enabled();
+    labelled_button(ui, None, label, ButtonLook::Raised, ready, config).clicked()
+}
+
+/// Имя и секрет новой программы. Отвечает, закрыли ли карточку: больше секрета не увидеть.
+fn secret_card(ui: &mut Ui, config: &AppConfig, new: &NewSecret) -> bool {
+    let mut is_done = false;
+    frame(config, config.theme.accent).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.colored_label(config.theme.text_primary, words::SECRET_ONCE);
+        ui.add_space(6.0);
+        for (label, text) in [
+            ("Name", new.connector.as_str()),
+            ("Secret", new.secret.reveal()),
+        ] {
+            ui.horizontal(|line| {
+                line.colored_label(config.theme.text_secondary, label);
+                line.monospace(text);
+                line.with_layout(Layout::right_to_left(Align::Center), |end| {
+                    if button(end, config, &format!("Copy {}", label.to_lowercase())) {
+                        end.ctx().copy_text(text.to_owned());
+                    }
+                });
+            });
+        }
+        ui.add_space(4.0);
+        is_done = button(ui, config, "Done");
+    });
+    ui.add_space(6.0);
+    is_done
+}
+
+fn card(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    page: &mut ConnectionsPage,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    let theme = &config.theme;
+    let id = &view.connector.id;
+    let is_open = page.open.as_ref() == Some(id);
+    frame(config, theme.panel_edge).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|line| {
+            let (dot, _) = line.allocate_exact_size(Vec2::splat(DOT), Sense::hover());
+            let color = if view.clients.is_empty() {
+                theme.text_disabled
+            } else {
+                theme.accent
+            };
+            line.painter().circle_filled(dot.center(), DOT / 2.0, color);
+            line.label(fonts::strong(
+                &view.connector.name,
+                13.0,
+                theme.text_primary,
+            ));
+            line.with_layout(Layout::right_to_left(Align::Center), |end| {
+                if button(end, config, if is_open { "Close" } else { "Change…" }) {
+                    page.open = (!is_open).then(|| id.clone());
+                    page.name.clear();
+                }
+                let (label, action) = if view.connector.is_on {
+                    ("Turn off", DoorAction::Disconnect(id.clone()))
+                } else {
+                    ("Turn on", DoorAction::LetIn(id.clone()))
+                };
+                if button(end, config, label) {
+                    asked.push(ConnectionsAction::Ask(action));
+                }
+            });
+        });
+        ui.colored_label(theme.text_secondary, standing(view));
+        if let Some(deed) = &view.last_deed {
+            ui.colored_label(theme.text_secondary, words::deed(deed, SystemTime::now()));
+        }
+        if is_open {
+            ui.add_space(6.0);
+            details(ui, config, view, page, asked);
+        }
+    });
+}
+
+/// Подключён ли он, что ему можно и сколько раз отказали.
+fn standing(view: &ConnectorView) -> String {
+    let mut parts = Vec::new();
+    parts.push(if !view.connector.is_on {
+        "turned off".to_owned()
+    } else if view.clients.is_empty() {
+        match view.connector.last_seen {
+            Some(seen) => {
+                let past = UNIX_EPOCH + std::time::Duration::from_secs(seen);
+                let past = SystemTime::now().duration_since(past).unwrap_or_default();
+                format!("connected {}", words::ago(past))
+            }
+            None => "never connected".to_owned(),
+        }
+    } else {
+        "connected".to_owned()
+    });
+    parts.push(
+        view.access
+            .as_ref()
+            .map_or("Custom", |access| access.level.title())
+            .to_lowercase(),
+    );
+    let refusals = view.clients.iter().flat_map(|client| &client.refusals);
+    let refused: u64 = refusals.map(|note| note.times).sum();
+    if refused > 0 {
+        parts.push(words::refused(refused));
+    }
+    parts.extend(view.connector.profile.proven().note().map(str::to_owned));
+    parts.join(" · ")
+}
+
+fn details(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    page: &mut ConnectionsPage,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    let id = &view.connector.id;
+    naming(ui, config, view, page, asked);
+    clients(ui, config, view, asked);
+    let before = view.access.clone();
+    let mut access = before
+        .clone()
+        .unwrap_or_else(|| Access::usual(Level::NoAccess));
+    let mut level = before.as_ref().map(|access| access.level);
+    row(ui, config, "It may", |knob| {
+        wide(knob, SEGMENTS_WIDTH, |knob| {
+            let choices = Level::ALL.map(|level| (Some(level), level.title()));
+            segmented(knob, &choices, &mut level, config);
+        });
+    });
+    hint(ui, config, level.map_or(words::CUSTOM, Level::hint));
+    let Some(level) = level else {
+        buttons(ui, config, id, asked);
+        return;
+    };
+    if before.as_ref().map(|access| access.level) != Some(level) {
+        // Срок и папки человек выбрал сам, а вывод видео у каждой ступени свой.
+        access.export = Access::usual(level).export;
+        access.level = level;
+    }
+    if level > Level::NoAccess {
+        limits(ui, config, view, &mut access, asked);
+    }
+    pages(ui, config, view, page, asked);
+    if before.as_ref() != Some(&access) {
+        asked.push(ConnectionsAction::Ask(DoorAction::SetGrants {
+            connector: id.clone(),
+            grants: access.grants(),
+        }));
+    }
+    buttons(ui, config, id, asked);
+}
+
+/// Имя коннектора: им редактор называет программу в просьбах.
+fn naming(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    page: &mut ConnectionsPage,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    row(ui, config, "Name", |line| {
+        let known = &view.connector.name;
+        text_field(line, &mut page.name, known, "New name");
+        let name = page.name.trim();
+        if button(line, config, "Rename") && !name.is_empty() && name != known {
+            asked.push(ConnectionsAction::Ask(DoorAction::Rename {
+                connector: view.connector.id.clone(),
+                name: name.to_owned(),
+            }));
+            page.name.clear();
+        }
+    });
+}
+
+/// Кто подключён через него прямо сейчас. Имя программа сказала сама, поэтому оно второстепенно.
+fn clients(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    for client in &view.clients {
+        ui.push_id(client.id.0, |ui| {
+            row(ui, config, "Connected now", |line| {
+                if button(line, config, "Disconnect") {
+                    asked.push(ConnectionsAction::Ask(DoorAction::Expel(client.id)));
+                }
+                let page = client.page.as_deref();
+                let page = page.map(|page| format!(" · {page}")).unwrap_or_default();
+                let name = format!("calls itself “{}”{page}", client.name.as_str());
+                line.colored_label(config.theme.text_secondary, name);
+            });
+        });
+    }
+}
+
+fn limits(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    access: &mut Access,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    row(ui, config, "Export video", |knob| {
+        wide(knob, SEGMENTS_WIDTH, |knob| {
+            let choices = [
+                (Decision::Deny, "No"),
+                (Decision::Ask, "Ask me"),
+                (Decision::Allow, "Yes"),
+            ];
+            segmented(knob, &choices, &mut access.export, config);
+        });
+    });
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    row(ui, config, "Works", |knob| {
+        let chosen = access.until.map_or_else(
+            || "Until I turn it off".to_owned(),
+            |until| words::left(until, now),
+        );
+        let list = ComboBox::from_id_salt("works_until")
+            .selected_text(chosen)
+            .width(FIELD_WIDTH);
+        list.show_ui(knob, |list| {
+            for (label, length) in [
+                ("Until I turn it off", None),
+                ("1 hour", Some(HOUR)),
+                ("1 day", Some(24 * HOUR)),
+                ("7 days", Some(7 * 24 * HOUR)),
+            ] {
+                if list.selectable_label(false, label).clicked() {
+                    access.until = length.map(|length| now + length);
+                }
+            }
+        });
+    });
+    row(ui, config, "Files", |knob| {
+        if button(knob, config, "Add folder…") {
+            asked.push(ConnectionsAction::ChooseFolder(view.connector.id.clone()));
+        }
+    });
+    if access.folders.is_empty() {
+        hint(ui, config, words::NO_FOLDERS);
+    }
+    let mut dropped = None;
+    for (number, folder) in access.folders.iter().enumerate() {
+        ui.push_id(number, |ui| {
+            row(ui, config, "", |line| {
+                if button(line, config, "Remove") {
+                    dropped = Some(number);
+                }
+                line.colored_label(config.theme.text_secondary, folder);
+            });
+        });
+    }
+    if let Some(number) = dropped {
+        access.folders.remove(number);
+    }
+    for problem in &view.problems {
+        hint(
+            ui,
+            config,
+            &format!("{} is not allowed: {}", problem.folder, problem.problem),
+        );
+    }
+}
+
+/// Адреса страниц. Программе вне браузера они не нужны, поэтому поле есть только у сетевых заготовок или когда адрес уже назван.
+fn pages(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    page: &mut ConnectionsPage,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    let known = &view.connector.pages;
+    let is_local = matches!(
+        view.connector.profile,
+        Profile::LocalProgram | Profile::CodingAgent
+    );
+    if is_local && known.is_empty() {
+        return;
+    }
+    let mut wanted = known.clone();
+    row(ui, config, "Pages", |line| {
+        text_field(
+            line,
+            &mut page.address,
+            "http://localhost:5173",
+            "Address of a page",
+        );
+        let is_typed = !page.address.trim().is_empty();
+        if button(line, config, "Add page") && is_typed {
+            wanted.push(std::mem::take(&mut page.address).trim().to_owned());
+        }
+    });
+    let mut dropped = None;
+    for (number, address) in known.iter().enumerate() {
+        ui.push_id(("page", number), |ui| {
+            row(ui, config, "", |line| {
+                if button(line, config, "Remove") {
+                    dropped = Some(number);
+                }
+                line.colored_label(config.theme.text_secondary, address);
+            });
+        });
+    }
+    if let Some(number) = dropped {
+        wanted.remove(number);
+    }
+    if wanted != *known {
+        asked.push(ConnectionsAction::Ask(DoorAction::SetPages {
+            connector: view.connector.id.clone(),
+            pages: wanted,
+        }));
+    }
+}
+
+fn buttons(ui: &mut Ui, config: &AppConfig, id: &ConnectorId, asked: &mut Vec<ConnectionsAction>) {
+    ui.add_space(4.0);
+    ui.horizontal(|line| {
+        if button(line, config, "New secret") {
+            asked.push(ConnectionsAction::Ask(DoorAction::ReplaceSecret(
+                id.clone(),
+            )));
+        }
+        if button(line, config, "Remove for good") {
+            asked.push(ConnectionsAction::Ask(DoorAction::Remove(id.clone())));
+        }
+    });
+}
+
+fn text_field(ui: &mut Ui, text: &mut String, example: &str, label: &str) {
+    let field = TextEdit::singleline(text)
+        .hint_text(example)
+        .desired_width(FIELD_WIDTH)
+        .min_size(Vec2::new(0.0, FIELD_HEIGHT))
+        .vertical_align(Align::Center);
+    let field = ui.add(field);
+    field.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, label));
+}
+
+fn adding(
+    ui: &mut Ui,
+    config: &AppConfig,
+    page: &mut ConnectionsPage,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    let Some(profile) = &mut page.adding else {
+        if button(ui, config, "Add connection…") {
+            page.adding = Some(Profile::LocalProgram);
+            page.name.clear();
+        }
+        return;
+    };
+    let mut is_over = false;
+    frame(config, config.theme.panel_edge).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        row(ui, config, "Who is it", |knob| {
+            let list = ComboBox::from_id_salt("new_profile").selected_text(profile.title());
+            list.width(FIELD_WIDTH).show_ui(knob, |list| {
+                for one in Profile::ALL {
+                    list.selectable_value(profile, one, one.title());
+                }
+            });
+        });
+        let note = profile.proven().note();
+        let note = note.map(|note| format!(" ({note})")).unwrap_or_default();
+        hint(ui, config, &format!("{}{note}", profile.hint()));
+        row(ui, config, "Name", |knob| {
+            text_field(
+                knob,
+                &mut page.name,
+                profile.title(),
+                "Name of the connection",
+            );
+        });
+        ui.horizontal(|line| {
+            if button(line, config, "Add") {
+                let typed = page.name.trim();
+                let name = if typed.is_empty() {
+                    profile.title()
+                } else {
+                    typed
+                };
+                asked.push(ConnectionsAction::Ask(DoorAction::Add {
+                    name: name.to_owned(),
+                    profile: *profile,
+                }));
+                is_over = true;
+            }
+            is_over |= button(line, config, "Cancel");
+        });
+    });
+    if is_over {
+        page.adding = None;
+    }
+}
+
+fn turned_away(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &DoorView,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    if view.turned_away.is_empty() {
+        return;
+    }
+    let theme = &config.theme;
+    ui.add_space(12.0);
+    ui.horizontal(|line| {
+        line.label(fonts::strong("Not let in", 14.0, theme.text_primary));
+        line.with_layout(Layout::right_to_left(Align::Center), |end| {
+            if button(end, config, "Clear") {
+                asked.push(ConnectionsAction::Ask(DoorAction::ForgetTurnedAway));
+            }
+        });
+    });
+    for one in view.turned_away.iter().rev() {
+        let past = SystemTime::now()
+            .duration_since(one.last)
+            .unwrap_or_default();
+        let who = one.page.as_ref().map(ToString::to_string);
+        let who = who.or_else(|| one.connector.as_ref().map(|id| id.as_str().to_owned()));
+        let who = who.map(|who| format!(" · {who}")).unwrap_or_default();
+        let times = if one.times > 1 {
+            format!(" · {} times", one.times)
+        } else {
+            String::new()
+        };
+        let line = format!(
+            "{}{who}{times} · {}",
+            words::turned_away(one.why),
+            words::ago(past)
+        );
+        ui.colored_label(theme.text_secondary, line);
+    }
+}

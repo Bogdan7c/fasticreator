@@ -106,13 +106,6 @@ pub enum WorkspaceAction {
     /// Что редактор помнит о себе.
     SetBlackBox(Box<BlackBoxSettings>),
     /// Кого пускать снаружи: каналы, адрес и пределы.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "ждёт панели настроек: её нарисуют следующим шагом"
-        )
-    )]
     SetDoor(Box<DoorSettings>),
 }
 

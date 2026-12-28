@@ -46,6 +46,8 @@ pub struct DoorSettings {
     pub stalled_seconds: u32,
     /// Сколько секунд веб-клиент может молчать, прежде чем проверить, на связи ли он.
     pub silence_seconds: u32,
+    /// На сколько минут разрешает средняя кнопка плашки с просьбой.
+    pub allow_minutes: u32,
 }
 
 impl Default for DoorSettings {
@@ -61,6 +63,7 @@ impl Default for DoorSettings {
             greeting_seconds: 10,
             stalled_seconds: 20,
             silence_seconds: 30,
+            allow_minutes: 60,
         }
     }
 }
@@ -68,6 +71,10 @@ impl Default for DoorSettings {
 impl DoorSettings {
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
+    }
+
+    pub fn allow_for(&self) -> Duration {
+        Duration::from_secs(u64::from(self.allow_minutes.clamp(1, 24 * 60)) * 60)
     }
 
     pub(super) fn web_place(&self) -> WebPlace {

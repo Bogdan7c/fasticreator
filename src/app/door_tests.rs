@@ -7,6 +7,7 @@ use crate::{
     project_file::AtomicProjectWriter,
     saving::{PendingIntent, UnsavedChoice},
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
+    state::settings_window::SettingsPage,
     test_support::TempDir,
     workspace::WorkspaceAction,
 };
@@ -14,6 +15,8 @@ use client::{
     Client, Entrance, Error, Local, Settings,
     protocol::{Place, Receipt, VariantId},
 };
+use egui_kittest::kittest::Queryable as _;
+use protocol::{Decision, RefusalCode};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -64,7 +67,7 @@ impl Bench {
         let app = self.window.app();
         let name = "Helper".to_owned();
         let profile = Profile::LocalProgram;
-        let added = app.ask_door(DoorAction::Add { name, profile });
+        let added = app.door.carry_out(DoorAction::Add { name, profile });
         let Ok(DoorAnswer::Secret { connector, secret }) = added else {
             panic!("коннектор не заведён: {added:?}");
         };
@@ -73,11 +76,12 @@ impl Bench {
             ..Access::usual(Level::Edit)
         };
         let app = self.window.app();
-        app.ask_door(DoorAction::SetGrants {
-            connector: connector.clone(),
-            grants: access.grants(),
-        })
-        .unwrap();
+        app.door
+            .carry_out(DoorAction::SetGrants {
+                connector: connector.clone(),
+                grants: access.grants(),
+            })
+            .unwrap();
         let GateView::Open(path) = app.door_view().local else {
             panic!("дверь закрыта: {:?}", app.door_view().local);
         };
@@ -105,6 +109,28 @@ impl Bench {
             }
             asking.join().unwrap()
         })
+    }
+
+    /// Программа просит поставить метку и ждёт, а человек, увидев плашку, нажимает на ней `answer`.
+    fn asks(&mut self, client: &Client, at: &str, answer: &str) -> Result<Receipt, Error> {
+        const CARD: &str = "Helper wants to change the project";
+        let window = &mut self.window;
+        let answered = std::thread::scope(|scope| {
+            let asking = scope.spawn(|| mark(client, at));
+            let until = Instant::now() + PATIENCE;
+            while window.harness.query_by_label(CARD).is_none() {
+                assert!(Instant::now() < until, "плашки так и нет");
+                window.harness.step();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // Первый кадр плашка примеряется к месту: нажимают, когда она встала.
+            window.settle();
+            press(window, answer);
+            assert!(window.harness.query_by_label(CARD).is_none());
+            asking.join().unwrap()
+        });
+        self.window.settle();
+        answered
     }
 
     fn saves_as(&mut self, client: &Client, name: &str) -> PathBuf {
@@ -291,4 +317,89 @@ fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
     bench.window.settle();
     assert_eq!(bench.window.app().save.question(), None);
     assert_eq!(bench.markers(), before);
+}
+
+/// Нажимает кнопку по надписи: так её нажал бы человек.
+fn press(window: &mut Window, label: &str) {
+    let place = window.harness.get_by_label(label).rect().center();
+    window.click_at(place, egui::PointerButton::Primary, egui::Modifiers::NONE);
+    window.settle();
+}
+
+fn open_page(window: &mut Window) {
+    let app = window.app();
+    app.open_settings();
+    app.state.settings.page = SettingsPage::Connections;
+    window.settle();
+}
+
+/// Весь путь руками: завёл программу, забрал секрет, дал право. Секрет показан один раз и уходит вместе с окном.
+#[test]
+fn a_connection_is_made_by_hand_on_the_page() {
+    let mut window = Window::new();
+    open_page(&mut window);
+    press(&mut window, "Add connection…");
+    press(&mut window, "Add");
+    let view = window.app().door_view();
+    let [made] = view.connectors.as_slice() else {
+        panic!("ждали одну программу: {:?}", view.connectors);
+    };
+    assert_eq!(made.connector.name, "Program on this computer");
+    assert_eq!(
+        made.access.as_ref().map(|access| access.level),
+        Some(Level::Suggest)
+    );
+    let secret = window
+        .app()
+        .state
+        .settings
+        .connections
+        .secret
+        .clone()
+        .unwrap();
+    assert!(
+        window
+            .harness
+            .query_by_label(secret.secret.reveal())
+            .is_some()
+    );
+    press(&mut window, "Edit");
+    let view = window.app().door_view();
+    let access = view.connectors[0].access.clone().unwrap();
+    assert_eq!(access.level, Level::Edit);
+    assert_eq!(access.export, Decision::Ask);
+    window.app().state.settings.close();
+    window.settle();
+    open_page(&mut window);
+    assert!(
+        window
+            .harness
+            .query_by_label(secret.secret.reveal())
+            .is_none()
+    );
+}
+
+/// Программа просит, плашка спрашивает, человек разрешает один раз: проходит ровно одна правка.
+#[test]
+fn a_request_waits_for_the_person_and_is_answered_on_the_card() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let app = bench.window.app();
+    let connector = app.door_view().connectors[0].connector.id.clone();
+    app.door
+        .carry_out(DoorAction::SetGrants {
+            connector,
+            grants: Access::usual(Level::Suggest).grants(),
+        })
+        .unwrap();
+    let before = bench.markers();
+    bench.asks(&helper, "1.5s", "Allow once").unwrap();
+    assert_eq!(bench.markers(), before + 1);
+    // Согласие было одно: о следующей правке спрашивают снова.
+    let refused = bench.asks(&helper, "2.5s", "Don’t allow").unwrap_err();
+    let Error::Refused(refusal) = &refused else {
+        panic!("ждали отказа ядра: {refused:?}");
+    };
+    assert_eq!(refusal.code, RefusalCode::Forbidden);
+    assert_eq!(bench.markers(), before + 1);
 }

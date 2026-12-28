@@ -21,6 +21,13 @@ pub struct DoorView {
     pub problem: Option<String>,
 }
 
+/// Просьба и имя, которым владелец назвал программу: её собственным словам о себе верить незачем.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoorQuestion {
+    pub question: Question,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateView {
     Off,
@@ -88,6 +95,32 @@ impl DoorDesk {
             turned_away: self.door.turned_away(),
             problem: self.admission.problem(),
         }
+    }
+
+    /// Просьбы, которые ждут владельца, самая старая первой. Зовут каждый кадр: пока вопросов нет, это один короткий вход.
+    pub fn questions(&self) -> Vec<DoorQuestion> {
+        let is_quiet = self.watch.as_ref().is_none_or(|watch| {
+            self.session
+                .questions(watch.owner)
+                .is_ok_and(|asked| asked.is_empty())
+        });
+        if is_quiet {
+            return Vec::new();
+        }
+        let (participants, questions) = self.who_is_here();
+        let clients = self.clients_by_connector(&participants);
+        let list = self.admission.list();
+        let name_of = |client: ClientId| {
+            let mut known = clients.iter();
+            let (connector, _) = known.find(|(_, here)| here.iter().any(|one| one.id == client))?;
+            let connector = list.iter().find(|one| one.id == *connector)?;
+            Some(connector.name.clone())
+        };
+        let questions = questions.into_iter().map(|question| DoorQuestion {
+            name: name_of(question.client).unwrap_or_else(|| "A program".to_owned()),
+            question,
+        });
+        questions.collect()
     }
 
     /// Дверь закрыта — и спрашивать не о ком.

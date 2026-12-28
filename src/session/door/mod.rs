@@ -27,16 +27,8 @@ pub use access::{Access, Level};
 pub use connectors::{Connector, ConnectorsError};
 pub use profiles::Profile;
 pub use settings::DoorSettings;
-pub use view::{ConnectorView, DoorView, GateView};
-pub use watch::{Deed, OwnerIs};
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "ждёт панели настроек: её нарисуют следующим шагом"
-    )
-)]
-pub use {profiles::Proven, settings::WebAddress, view::ClientView, watch::What};
+pub use view::{ConnectorView, DoorQuestion, DoorView, GateView};
+pub use watch::{Deed, OwnerIs, What};
 
 use super::settings::ClientSettings;
 use admission::Admission;
@@ -53,13 +45,6 @@ use watch::Watch;
 
 /// Просьба владельца. Настройки каналов меняют не здесь, а в файле настроек: [`DoorDesk::follow`].
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ждёт панели настроек: её нарисуют следующим шагом"
-    )
-)]
 pub enum DoorAction {
     /// Завести коннектор с правами его профиля. В ответе — секрет, который больше никто не покажет.
     Add {

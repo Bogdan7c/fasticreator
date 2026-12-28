@@ -15,13 +15,6 @@ pub enum Level {
     Edit,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "ждёт панели настроек: её нарисуют следующим шагом"
-    )
-)]
 impl Level {
     pub const ALL: [Self; 4] = [Self::NoAccess, Self::Watch, Self::Suggest, Self::Edit];
 
