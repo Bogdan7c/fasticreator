@@ -108,9 +108,8 @@ fn over_two_pipes() {
     may_not_edit(&bench, &come_by_streams(&bench, "watcher").unwrap());
 }
 
-#[cfg(unix)]
 #[test]
-fn through_the_local_socket() {
+fn through_the_local_channel() {
     let bench = at_the_table();
     let local = bench.open_local();
     works_beside_the_owner(&bench, &come_locally(&local, "helper").unwrap());

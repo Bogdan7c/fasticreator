@@ -32,7 +32,6 @@ pub fn come_by_web(web: &channel::WebDoor, name: &str) -> Result<Client, Error> 
     Client::connect(Web::at(web.address()), entrance(name), settings(name))
 }
 
-#[cfg(unix)]
 pub fn come_locally(local: &channel::LocalDoor, name: &str) -> Result<Client, Error> {
     let dial = client::Local::at(local.path());
     Client::connect(dial, entrance(name), settings(name))

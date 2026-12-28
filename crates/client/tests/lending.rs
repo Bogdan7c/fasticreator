@@ -41,6 +41,8 @@ fn a_frame_and_a_sound_come_whole_through_every_channel() {
     let web = bench.open_web();
     let helper = come_by_web(&web, "helper").unwrap();
     check_both(&helper);
+    let local = bench.open_local();
+    check_both(&come_locally(&local, "helper").unwrap());
     check_both(&come_by_streams(&bench, "helper").unwrap());
     check_both(&come_inside(&bench, "helper").unwrap());
     // Прочитанное возвращено: место у клиента свободно.

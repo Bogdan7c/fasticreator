@@ -194,6 +194,12 @@ fn the_door_is_closed_until_the_person_opens_it() {
     assert!(Client::connect(place, entrance(&helper.0, &helper.1), settings()).is_err());
 }
 
+/// Папку каналов редактор и библиотека чужих программ выбирают порознь, и выбор обязан совпасть: иначе открытого не найдут.
+#[test]
+fn programs_look_where_the_editor_puts_its_channel() {
+    assert_eq!(super::gates::usual_folder(), Local::usual_folder());
+}
+
 /// Каждый канал включается отдельно, а новый адрес действует без перезапуска.
 #[test]
 fn channels_follow_the_settings_at_once() {

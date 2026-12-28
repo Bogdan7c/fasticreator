@@ -138,6 +138,8 @@ bwrap --dev-bind / / --tmpfs /dev/dri --tmpfs /dev/snd --tmpfs /run/user/$UID --
   у папки и файла можно только в Unix. Отказ записи там проверяют отсутствующая папка и папка на месте файла.
 - `formula` вне Linux: только `--lib`. Тесты `tests/on_card.rs` и пример `copy_formulas` берут крейт `gpu`.
 - `model-store` на Windows (`rustix::fs`).
+- Кого не пускает локальный канал Windows (`pipes`): другой пользователь, программа с меньшим уровнем доверия и другой компьютер. На машине CI
+  второго пользователя и песочницы нет, поэтому строка прав сверена только чтением.
 - `lettering`, `scripting`, `model-store`, `fasticreator-ui` под Android и iOS.
 - Тест лигатур в `lettering` без шрифта DejaVu тихо проходит, ничего не проверив (Windows и macOS). Так же
   тихо проходят ещё две проверки в `media-engine` (`render/letters/tests.rs`, `render/catalog_tests.rs`).

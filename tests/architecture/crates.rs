@@ -138,12 +138,20 @@ const RULES: &[Rule] = &[
         "kernel",
         Internal::PureAnd(&["trace", "document", "protocol", "operations"]),
     ),
-    core("client", Internal::Only(&["protocol"])),
+    // `pipes` ей нужен только в Windows.
+    core("client", Internal::Only(&["protocol", "pipes"])),
     // Каналы для чужих программ. На телефоне ядро встраивают, а не открывают дверью: там он не проверялся.
     Rule {
         name: "channel",
         banned: HEADLESS,
-        internal: Internal::Only(&["trace", "protocol", "kernel"]),
+        internal: Internal::Only(&["trace", "protocol", "kernel", "pipes"]),
+        reach: Reach::Desktop,
+    },
+    // Именованные каналы Windows; на остальных системах крейт пуст.
+    Rule {
+        name: "pipes",
+        banned: HEADLESS,
+        internal: Internal::Only(&[]),
         reach: Reach::Desktop,
     },
     platform("engine", &[WINDOW]),

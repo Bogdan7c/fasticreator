@@ -1,18 +1,26 @@
-//! Локальный канал: сокет Unix, который редактор держит в личной папке.
-use super::{Dial, Hangup, Line, over_bytes};
+//! Локальный канал: файл в личной папке, по которому находят открытый редактор. В Unix это сам сокет, в Windows — файл с именем
+//! канала; разговор за ними один и тот же.
+#[cfg(not(any(unix, windows)))]
+#[path = "elsewhere.rs"]
+mod system;
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod system;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod system;
+
+use super::{Dial, Line};
 use std::{
     io::{self, ErrorKind},
-    net::Shutdown,
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-/// Имя папки и конец имени сокета — часть договора с редактором, а не настройка.
+/// Имя папки и конец имени файла — часть договора с редактором, а не настройка.
 const FOLDER: &str = "fasticreator";
-const EXTENSION: &str = "sock";
 
-/// Сокет открытого редактора.
+/// Адрес открытого редактора: путь, который показывает его окно и печатает служба.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local(PathBuf);
 
@@ -25,10 +33,11 @@ impl Local {
         &self.0
     }
 
-    /// Папка, где редактор обычно держит свои сокеты: личная папка запуска, а где её нет — личная временная.
+    /// Папка, по которой редакторы обычно находят: личная папка запуска, а где её нет — личная временная. В Windows — личная
+    /// папка программ этого компьютера.
     pub fn usual_folder() -> Option<PathBuf> {
-        let named = |name: &str| std::env::var_os(name).filter(|folder| !folder.is_empty());
-        let personal = named("XDG_RUNTIME_DIR").or_else(|| named("TMPDIR"))?;
+        let named = |name: &&str| std::env::var_os(name).filter(|folder| !folder.is_empty());
+        let personal = system::PERSONAL_FOLDERS.iter().find_map(named)?;
         Some(PathBuf::from(personal).join(FOLDER))
     }
 
@@ -43,9 +52,9 @@ impl Local {
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
-            let is_socket = path.extension().is_some_and(|end| end == EXTENSION);
-            // Упавшая программа оставляет сокет, за которым никого нет.
-            if is_socket && UnixStream::connect(&path).is_ok() {
+            let is_ours = path.extension().is_some_and(|end| end == system::EXTENSION);
+            // Упавшая программа оставляет файл, за которым никого нет.
+            if is_ours && system::is_live(&path) {
                 let since = entry.metadata().and_then(|known| known.modified());
                 found.push((since.unwrap_or(SystemTime::UNIX_EPOCH), Self(path)));
             }
@@ -62,7 +71,10 @@ impl Local {
             let folder = folder.display();
             io::Error::new(
                 ErrorKind::NotFound,
-                format!("no open editor lets programs in: {folder} has no live socket"),
+                format!(
+                    "no open editor lets programs in: {folder} has no live {}",
+                    system::WHAT
+                ),
             )
         })
     }
@@ -70,18 +82,6 @@ impl Local {
 
 impl Dial for Local {
     fn dial(&self) -> io::Result<Line> {
-        let socket = UnixStream::connect(&self.0)?;
-        let writing = socket.try_clone()?;
-        let hangup = Socket(socket.try_clone()?);
-        Ok(over_bytes(socket, writing, hangup))
-    }
-}
-
-struct Socket(UnixStream);
-
-impl Hangup for Socket {
-    fn hang_up(&self) {
-        // Отказ значит, что связи уже нет.
-        let _ = self.0.shutdown(Shutdown::Both);
+        system::dial(&self.0)
     }
 }

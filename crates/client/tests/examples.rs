@@ -1,5 +1,4 @@
 //! Примеры — настоящие программы: их запускают отдельным процессом против настоящей двери.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -20,7 +19,9 @@ use std::{
 fn example(name: &str) -> Command {
     let own = std::env::current_exe().unwrap();
     let built = own.parent().and_then(|deps| deps.parent()).unwrap();
-    let path: PathBuf = built.join("examples").join(name);
+    let mut path: PathBuf = built.join("examples").join(name);
+    // В Windows имя программы кончается на `.exe`.
+    path.set_extension(std::env::consts::EXE_EXTENSION);
     assert!(
         path.exists(),
         "пример не собран: cargo build -p client --examples"

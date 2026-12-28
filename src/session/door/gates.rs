@@ -3,13 +3,21 @@ use super::settings::DoorSettings;
 use channel::{Door, LocalDoor, LocalPlace, OpenError, WebDoor, WebPlace};
 use std::path::PathBuf;
 
-/// Папка сокетов внутри личной папки запуска: по этому имени редактор находят чужие программы.
+/// Папка внутри личной: по этому имени редактор находят чужие программы.
 const FOLDER: &str = "fasticreator";
 
-/// Папка сокета, когда её не выбрали: личная папка запуска, а где её нет — личная временная.
-fn usual_folder() -> Option<PathBuf> {
-    let named = |name: &str| std::env::var_os(name).filter(|folder| !folder.is_empty());
-    let personal = named("XDG_RUNTIME_DIR").or_else(|| named("TMPDIR"))?;
+/// Личная папка этой системы: папка запуска, а где её нет — временная. В Windows — папка программ этого компьютера. Имена те же,
+/// по которым ищет библиотека `client`.
+const PERSONAL_FOLDERS: &[&str] = if cfg!(windows) {
+    &["LOCALAPPDATA"]
+} else {
+    &["XDG_RUNTIME_DIR", "TMPDIR"]
+};
+
+/// Папка канала, когда её не выбрали.
+pub(super) fn usual_folder() -> Option<PathBuf> {
+    let named = |name: &&str| std::env::var_os(name).filter(|folder| !folder.is_empty());
+    let personal = PERSONAL_FOLDERS.iter().find_map(named)?;
     Some(PathBuf::from(personal).join(FOLDER))
 }
 
@@ -65,12 +73,12 @@ fn of<Opened>(opened: Result<Opened, OpenError>) -> Gate<Opened> {
     opened.map_or_else(|error| Gate::Failed(error.to_string()), Gate::Open)
 }
 
-/// У каждого запущенного редактора свой сокет: по номеру процесса они не спорят об имени.
+/// У каждого запущенного редактора свой канал: по номеру процесса они не спорят об имени.
 fn local_place(settings: &DoorSettings) -> Result<LocalPlace, String> {
     let folder = settings.folder.clone().or_else(usual_folder);
     let folder = folder.ok_or("this session has no private folder: name one in the settings")?;
     Ok(LocalPlace {
         folder,
-        name: format!("editor-{}.sock", std::process::id()),
+        name: format!("editor-{}.{}", std::process::id(), LocalPlace::EXTENSION),
     })
 }
