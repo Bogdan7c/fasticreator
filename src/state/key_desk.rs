@@ -124,6 +124,17 @@ impl KeyDesk {
         self.selected.clear();
     }
 
+    /// Ключи и ручки были у клипа прежнего проекта. Раскрыта ли панель и что она показывает, решил человек.
+    pub fn forget_project(&mut self) {
+        *self = Self {
+            is_open: self.is_open,
+            view: self.view,
+            curve: self.curve,
+            curves_height: self.curves_height,
+            ..Self::default()
+        };
+    }
+
     /// Берёт ключ в руку. Выделенный едет вместе с остальными выделенными, чужой — один.
     /// `false` — рука уже занята.
     pub fn begin_drag(&mut self, grabbed: KeyframeSelection, pressed_at: Time) -> bool {

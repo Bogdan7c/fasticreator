@@ -745,6 +745,10 @@ impl EditorApp {
         };
         self.controller.replace_project(next, may_lose)?;
         self.save.is_settled(&self.controller, unresolved);
+        // Всё, что человек выбрал и открыл, было в прежнем проекте.
+        self.state.forget_project();
+        self.preview = None;
+        self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
         self.clean.forget();
@@ -759,23 +763,11 @@ impl EditorApp {
         self.gaps.forget_project();
         self.tracking.forget_project();
         self.aim.forget_project();
-        self.state.aim = Default::default();
-        self.state.track_tool = Default::default();
         self.balancer.stop();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
-        self.state.voice = None;
         self.forget_saving_templates();
-        // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
-        self.state.canvas.reset();
-        self.state.mask_tool.close();
-        self.state.color_hand.put_away();
-        self.state.compare = Default::default();
         self.samples.forget_project();
-        self.state.title_tool = Default::default();
-        self.state.caption_length = None;
-        self.state.speech_selection.clear();
-        self.state.timeline.range.clear();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
@@ -786,15 +778,10 @@ impl EditorApp {
         self.imports.clear();
         self.awaited_picture = None;
         // Номера таблиц у каждого проекта свои: открытая таблица и подставленная строка остались бы от чужой.
-        self.state.tables = Default::default();
-        self.state.rows = Default::default();
         self.rows = Default::default();
         self.tables.forget_project();
         self.variants.forget_project();
-        self.state.variants = Default::default();
         self.drawings.forget_project();
-        // Выделение библиотеки проверяется: прежних адресов в новом проекте нет.
-        self.state.library.clear_card();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
         self.frames.clear();
         // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.
@@ -804,17 +791,9 @@ impl EditorApp {
         self.visible_library_media.clear();
         // Буфер снятых запросов тоже относился к прежнему проекту.
         self.offscreen_library_requests.clear();
-        // Поверхность нового документа начинает без кадра и без старого жеста скраббинга.
-        self.state.player.reset_preview();
-        // Выделение прежнего документа не переживает замену: номера клипов чужого проекта не наши.
-        self.state.clear_selection();
         // Фрагмент мог ссылаться на источники прежнего документа, поэтому Paste не переносится
         // между проектами и не создаёт dangling media references.
         self.clipboard = None;
-        // Незавершённый жест таймлайна тоже не переживает замену: его стартовые значения чужие.
-        self.state.timeline.cancel_interaction();
-        // Перетаскивание маркера и поле имени тоже относятся к прежнему документу.
-        self.state.marker.cancel_interaction();
         Ok(())
     }
 
@@ -2563,6 +2542,8 @@ mod library_search_tests;
 mod library_tests;
 #[cfg(test)]
 mod named_changes_tests;
+#[cfg(test)]
+mod new_project_tests;
 #[cfg(test)]
 mod random_edits_tests;
 #[cfg(test)]

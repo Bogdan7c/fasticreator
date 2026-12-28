@@ -71,6 +71,14 @@ impl NoteDesk {
         self.unseen = None;
     }
 
+    /// Показанные и выбранные ноты были у клипа прежнего проекта.
+    pub fn forget_project(&mut self) {
+        *self = Self {
+            choices: self.choices,
+            ..Self::default()
+        };
+    }
+
     pub fn selected(&self) -> &[NoteId] {
         &self.selected
     }

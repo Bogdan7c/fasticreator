@@ -46,6 +46,14 @@ impl RecordingDesk {
         self.armed = None;
     }
 
+    /// Взводили запись для клипа прежнего проекта. Настройки дубля — выбор человека, они остаются.
+    pub fn forget_project(&mut self) {
+        *self = Self {
+            settings: self.settings,
+            ..Self::default()
+        };
+    }
+
     pub const fn holds_knob(&self) -> bool {
         self.holds_knob
     }

@@ -244,6 +244,107 @@ impl UiState {
         self.shortcuts_open
     }
 
+    /// Открыли другой проект: всё, что было выбрано, открыто и начато в прежнем, кончается вместе с ним. Номера объектов у
+    /// проектов совпадают, и забытое здесь указывало бы на чужой клип.
+    ///
+    /// Поля перечислены все до одного: новое не соберётся, пока о нём не решат, проекту оно принадлежит или человеку.
+    pub fn forget_project(&mut self) {
+        let Self {
+            library,
+            timeline,
+            player,
+            canvas,
+            variants,
+            tables,
+            rows,
+            mask_tool,
+            pin_tool,
+            zones,
+            ripple,
+            particles,
+            physics,
+            color_hand,
+            draw_tool,
+            track_tool,
+            title_tool,
+            caption_length,
+            selection,
+            marker,
+            aim,
+            effect_choice,
+            recording,
+            speech_selection,
+            scopes,
+            compare,
+            voice,
+            added_effect,
+            input_zone,
+            // Полки человека и его настройки: проекту они не принадлежат.
+            title_styles: _,
+            effects: _,
+            effect_presets: _,
+            curves: _,
+            motion_length: _,
+            count_length: _,
+            settings: _,
+            // Окна поверх редактора и сообщение внизу: о проекте в них ничего не выбирают.
+            effect_source: _,
+            shortcuts_open: _,
+            last_notice: _,
+            notice_detail: _,
+            notice_since: _,
+            // Ответы служб и имя файла: хозяин каждого заменяет его сам, как только посмотрит на новый документ.
+            project_name: _,
+            cutouts: _,
+            balance_progress: _,
+            voice_cleaning: _,
+            steady: _,
+            steady_edges: _,
+            enhance: _,
+            kept_physics: _,
+            smooth_frames: _,
+            originals: _,
+            proxies: _,
+            dropped_frames: _,
+            ready_strip: _,
+            effect_notes: _,
+            effect_tiles: _,
+            drawing_problems: _,
+            motion_sound: _,
+            transcript: _,
+        } = self;
+        library.clear_card();
+        timeline.forget_project();
+        player.reset_preview();
+        canvas.reset();
+        *variants = Default::default();
+        *tables = Default::default();
+        *rows = Default::default();
+        mask_tool.close();
+        pin_tool.close();
+        *zones = Default::default();
+        ripple.release();
+        *particles = Default::default();
+        *physics = Default::default();
+        color_hand.put_away();
+        draw_tool.put_away();
+        *track_tool = Default::default();
+        *title_tool = Default::default();
+        *caption_length = None;
+        selection.clear();
+        *marker = Default::default();
+        *aim = Default::default();
+        *effect_choice = Default::default();
+        recording.forget_project();
+        speech_selection.clear();
+        scopes.adjusting = None;
+        *compare = Default::default();
+        *voice = None;
+        *added_effect = None;
+        // Таблица прежнего проекта закрыта: клавиши снова у таймлайна.
+        *input_zone = EditorInputZone::default();
+    }
+
     // Создать состояние и задать имя проекта данным заголовком.
     pub fn with_project_name(project_name: String) -> Self {
         // Собираем обычное состояние со всеми корректными значениями зон.

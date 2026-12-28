@@ -350,6 +350,17 @@ impl TimelineState {
         self.preview_axis = !self.preview_axis;
     }
 
+    /// Открыли другой проект: отрезок, ключи, ноты и начатое движение относились к прежнему. Инструмент, режимы и масштаб —
+    /// это то, как работает человек, и они остаются.
+    pub fn forget_project(&mut self) {
+        self.cancel_interaction();
+        self.clear_snap_guide();
+        self.range.clear();
+        self.keys.forget_project();
+        self.notes.forget_project();
+        self.lanes_owner = None;
+    }
+
     pub const fn lanes_owner(&self) -> Option<ClipId> {
         self.lanes_owner
     }
