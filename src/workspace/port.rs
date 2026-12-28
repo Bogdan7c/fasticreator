@@ -320,22 +320,23 @@ fn checked(setting: &Setting, value: Value) -> Result<Value, Refusal> {
             .because(reasons::SETTING_TOO_LARGE)
             .in_field(field_of(setting)));
     }
+    // Пределы раньше вида: 500 не лезет и в само поле, но сказать надо о пределах, а не о том, что это не число.
+    let number = value.as_f64().zip(setting.field.how.limits);
+    if let Some((number, limits)) = number
+        && !limits.contain(number)
+    {
+        return Err(Refusal::new(RefusalCode::OutOfRange)
+            .because(reasons::SETTING_OUT_OF_RANGE)
+            .in_field(field_of(setting))
+            .with("least", limits.least)
+            .with("most", limits.most));
+    }
     if !setting.field.accepts(&value) {
         return Err(Refusal::new(RefusalCode::Malformed)
             .because(reasons::SETTING_WRONG_VALUE)
             .in_field(field_of(setting)));
     }
-    let number = value.as_f64().zip(setting.field.how.limits);
-    match number {
-        Some((number, limits)) if !limits.contain(number) => {
-            Err(Refusal::new(RefusalCode::OutOfRange)
-                .because(reasons::SETTING_OUT_OF_RANGE)
-                .in_field(field_of(setting))
-                .with("least", limits.least)
-                .with("most", limits.most))
-        }
-        _ => Ok(value),
-    }
+    Ok(value)
 }
 
 /// Длиннее не бывает ни путь, ни имя. Не настройка: предел бережёт память и файл от чужой ошибки, а человеку столько не

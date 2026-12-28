@@ -2,7 +2,7 @@
 use super::{
     SettingsHome, UiScale, WindowMemory, Workspace, WorkspaceError, WorkspaceSettings,
     WorkspaceStore,
-    patch::changes_between,
+    patch::{Changes, changes_between},
     registry,
     store::{Contents, FILE_NAME, Loaded, read_text},
 };
@@ -10,12 +10,15 @@ use crate::{
     config::{BackgroundProgressConfig, LayoutConfig},
     preferences::tree::tree_of,
     test_support::TempDir,
+    theme::ThemeChoice,
     workspace::PanelId,
 };
+use document::file_lock::FileLock;
 use kernel::Cause;
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 fn home_at(store: WorkspaceStore) -> SettingsHome {
@@ -71,6 +74,13 @@ fn a_change_touches_one_key_and_keeps_every_word_of_the_person() {
         read(&path),
         BY_HAND.replace("strength = 40", "strength = 55")
     );
+    // Слова за значением остаются при нём.
+    change(&home, |own| own.theme = ThemeChoice::System);
+    let text = read(&path);
+    assert!(
+        text.contains("# тёмная режет глаз\ntheme = \"system\" # вернуть зимой\n"),
+        "{text}"
+    );
     // Новый ключ встаёт в свой раздел, а число — в самой короткой записи.
     change(&home, |own| own.smooth_motion.cut_jump = 3.3);
     let text = read(&path);
@@ -79,6 +89,53 @@ fn a_change_touches_one_key_and_keeps_every_word_of_the_person() {
         text.contains("[plugin_of_a_friend]\nsecret = \"abc\""),
         "{text}"
     );
+}
+
+/// Пока пишет другая программа, файла не трогают: дождались — накладывают своё уже на её работу.
+#[test]
+fn a_write_waits_for_the_other_program() {
+    let directory = TempDir::new("settings-turn");
+    let path = directory.file(FILE_NAME);
+    fs::write(&path, BY_HAND).unwrap();
+    let home = home_at(WorkspaceStore::at(path.clone()));
+    let turn = FileLock::take(&path).unwrap();
+    std::thread::scope(|scope| {
+        let ours = scope.spawn(|| change(&home, |own| own.noise.strength = 55));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!ours.is_finished());
+        assert_eq!(read(&path), BY_HAND);
+        fs::write(&path, BY_HAND.replace("frames = 3", "frames = 2")).unwrap();
+        drop(turn);
+    });
+    let written = BY_HAND.replace("strength = 40", "strength = 55");
+    assert_eq!(read(&path), written.replace("frames = 3", "frames = 2"));
+    assert_eq!(home.now().noise.frames, 2);
+}
+
+/// Редактор текста замков не знает и сохранил своё, пока программа считала. Его работа остаётся, а наша перемена ложится поверх.
+#[test]
+fn a_save_in_the_middle_of_a_write_is_not_lost() {
+    let directory = TempDir::new("settings-middle");
+    let path = directory.file(FILE_NAME);
+    let store = WorkspaceStore::at(path.clone());
+    let quiet = {
+        let mut settings = WorkspaceSettings::default();
+        settings.noise.strength = 55;
+        settings
+    };
+    let trees = (registry::usual(), &tree_of(&quiet));
+    let changes = changes_between(registry::settings(), trees, registry::usual());
+    // Файла ещё не было, поэтому программа собирает новый целиком, и в этот миг человек кладёт на его место свой.
+    let whole = || {
+        fs::write(&path, BY_HAND).unwrap();
+        Changes::new()
+    };
+    let written = store.change(&changes, whole).unwrap();
+    assert_eq!(
+        read(&path),
+        BY_HAND.replace("strength = 40", "strength = 55")
+    );
+    assert!(written.found.is_some());
 }
 
 /// Исходное значение в файле не держат, но слова человека рядом с ключом дороже этого правила.

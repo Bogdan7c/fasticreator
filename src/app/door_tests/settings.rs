@@ -256,6 +256,10 @@ fn a_wrong_value_changes_nothing_at_all() {
         ),
         (
             json!({ "noise.strength": 1e30 }),
+            reasons::SETTING_OUT_OF_RANGE,
+        ),
+        (
+            json!({ "noise.strength": 50.5 }),
             reasons::SETTING_WRONG_VALUE,
         ),
         (

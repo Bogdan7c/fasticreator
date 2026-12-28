@@ -191,6 +191,8 @@ impl WorkspaceStore {
         };
         // К файлу прежнего имени ведёт только отсутствие нового. Нет доступа или файл повреждён — это беда, о которой говорят, а
         // не повод молча взять старое.
+        // Приметы раньше чтения: записали файл посередине — при следующем взгляде он покажется новым, а не прочитанным.
+        let stamp = self.stamp();
         let mut read_path = path;
         let mut text = fs::read_to_string(path);
         if is_missing(&text)
@@ -207,7 +209,6 @@ impl WorkspaceStore {
                 kind: error.kind(),
             }),
         };
-        let stamp = self.stamp();
         match read {
             Ok(contents) => Loaded {
                 trouble: contents.skipped.clone(),

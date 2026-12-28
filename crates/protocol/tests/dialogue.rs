@@ -11,7 +11,7 @@ fn heard(message: Value) -> ClientMessage {
 #[test]
 fn a_client_written_by_hand_is_understood() {
     let hello = heard(json!({
-        "type": "hello", "version": {"major": 0, "minor": 3}, "name": "Caption helper",
+        "type": "hello", "version": {"major": 0, "minor": 4}, "name": "Caption helper",
         "resume": {"session": "run-3", "client": 5}, "deliveries": ["encoded"]
     }));
     let ClientMessage::Hello(greeting) = hello else {
