@@ -20,6 +20,7 @@ use std::{
     fs::File,
     io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// Что делать, если место уже занято.
@@ -153,12 +154,22 @@ impl UnfinishedFile {
     }
 
     pub(crate) fn publish(self) -> Result<()> {
+        self.publish_unless(&AtomicBool::new(false))
+    }
+
+    /// Ставит готовое на место. Передумать можно до самого переезда: право отозвали или человек нажал «Отмена», пока дописывался
+    /// хвост и сверялась папка. Дальше файл есть, и просьба о нём уже ничего не меняет.
+    pub(crate) fn publish_unless(self, cancel: &AtomicBool) -> Result<()> {
         check(&self.folder, &self.target, &self.terms)?;
         if !self.folder.holds(self.draft.name(), self.draft.file) {
             let gone = io::Error::other("the unfinished file was moved or replaced");
             return Err(not_written(&self.target, &gone));
         }
         let place = self.target.file_name().unwrap_or_default();
+        // Вплотную к переезду: между ними нет ни одного обращения к диску.
+        if cancel.load(Ordering::Acquire) {
+            return Err(EngineError::Cancelled);
+        }
         let moved = self
             .folder
             .move_within(self.draft.name(), place, self.terms.if_taken);
@@ -254,10 +265,7 @@ impl DraftOfAnother {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        os::unix::fs::symlink,
-        sync::atomic::{AtomicBool, Ordering},
-    };
+    use std::os::unix::fs::symlink;
 
     /// Папка проверки. Убирает её каждая проверка сама: упавшая оставляет следы.
     fn folder(name: &str) -> PathBuf {
@@ -417,6 +425,22 @@ mod tests {
         known.remove().unwrap();
         assert_eq!(left_in(&own), ["film.mp4"]);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Файл дописан, а перед самым переездом передумали: на месте ничего не появилось, а прежнее цело.
+    #[test]
+    fn a_cancel_right_before_the_move_publishes_nothing() {
+        let folder = folder("late-cancel");
+        let target = folder.join("film.mp4");
+        let file = written(&target, CAREFUL).unwrap();
+        let stopped = file.publish_unless(&AtomicBool::new(true));
+        assert_eq!(stopped, Err(EngineError::Cancelled));
+        assert_eq!(left_in(&folder), <[String; 0]>::default());
+        std::fs::write(&target, "прежнее").unwrap();
+        let file = written(&target, Publishing::default()).unwrap();
+        assert!(file.publish_unless(&AtomicBool::new(true)).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "прежнее");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// Человек согласился заменить — файл заменён, как и раньше.

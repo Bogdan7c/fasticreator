@@ -230,6 +230,32 @@ fn a_page_that_left_stops_its_frame() {
     }
 }
 
+/// Поток, который дала программа, так и не закрыли: его читатель спит вечно. Сессию он не держит — отключились, закрыли редактор, и
+/// всё, что у неё было, освободилось.
+#[test]
+fn a_reader_that_never_wakes_does_not_keep_the_session() {
+    let (bench, slow) = table();
+    let (from, mut asks) = std::io::pipe().unwrap();
+    let (answers, to) = std::io::pipe().unwrap();
+    let door = bench.door.clone();
+    let connector = ConnectorId::new("helper").unwrap();
+    let talk = std::thread::spawn(move || door.converse(from, to, connector));
+    let [_, hello] = greeting();
+    writeln!(asks, "{hello}").unwrap();
+    let mut welcome = String::new();
+    BufReader::new(answers).read_line(&mut welcome).unwrap();
+    bench.door.end_all();
+    talk.join().unwrap().unwrap();
+    drop(bench);
+    // Ресурсы держала одна сессия: осталась только наша ссылка.
+    let until = Instant::now() + SOON;
+    while Arc::strong_count(&slow) > 1 {
+        assert!(Instant::now() < until, "сессию держит спящий читатель");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(asks);
+}
+
 /// Связь рвёт владелец. Поток, который дала программа, прервать нечем, но считать для него всё равно перестают.
 #[test]
 fn a_cut_line_stops_its_frame_even_over_streams() {

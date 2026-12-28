@@ -209,12 +209,7 @@ fn export_by<Picture: PictureTrack>(
         let mut muxer = Muxer::create(&unfinished.way_in(), settings.container, &settings.path)?;
         let picture = open_picture(&mut muxer)?;
         write_file(source, &mut story, muxer, picture, cancel, watch)?;
-        // Последний миг, когда ещё можно передумать: право отозвали или человек нажал «Отмена», пока дописывался хвост. Дальше
-        // файл есть, и просьба о нём уже ничего не меняет.
-        if cancel.load(Ordering::Relaxed) {
-            return Err(EngineError::Cancelled);
-        }
-        unfinished.publish()
+        unfinished.publish_unless(cancel)
     });
     story.end(&outcome);
     outcome

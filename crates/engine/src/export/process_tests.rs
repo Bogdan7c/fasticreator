@@ -210,6 +210,34 @@ fn cancel_closes_the_channel_and_waits_for_the_answer() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Отменили, пока канал был в руках у того, кто передаёт задание, — хоть в самую последнюю минуту. Помощник узнаёт об этом сразу, а
+/// не когда выйдет срок и его добьют.
+#[test]
+fn a_cancel_during_the_hand_over_closes_the_channel() {
+    // Читает, пока канал не закроют, и выходит сам.
+    let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+    let input = child.stdin.take();
+    let link = Link {
+        child: Mutex::new(child),
+        talk: Mutex::new(Talk {
+            input,
+            is_cancelled: false,
+        }),
+    };
+    let input = link.take_input().unwrap();
+    link.cancel();
+    link.return_input(input);
+    let until = Instant::now() + Duration::from_secs(10);
+    while lock(&link.child).try_wait().unwrap().is_none() {
+        if Instant::now() > until {
+            lock(&link.child).kill().unwrap();
+            panic!("канал остался открытым");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(link.is_cancelled() && link.take_input().is_none());
+}
+
 #[test]
 fn hung_helper_is_killed_after_cancel_wherever_it_hangs() {
     let folder = folder("export-hung");

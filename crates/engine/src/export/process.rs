@@ -16,7 +16,6 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
@@ -67,8 +66,10 @@ impl ExportRunner for HelperProcess {
         };
         let link = Arc::new(Link {
             child: Mutex::new(child),
-            input: Mutex::new(Some(input)),
-            cancelled: AtomicBool::new(false),
+            talk: Mutex::new(Talk {
+                input: Some(input),
+                is_cancelled: false,
+            }),
         });
         let (sender, events) = channel();
         let watch = Watch {
@@ -97,17 +98,35 @@ impl ExportRunner for HelperProcess {
 /// Общее для окна и следящего потока.
 struct Link {
     child: Mutex<Child>,
-    /// Закрытый канал — просьба остановиться.
-    input: Mutex<Option<ChildStdin>>,
-    cancelled: AtomicBool,
+    talk: Mutex<Talk>,
+}
+
+/// Канал и просьба остановиться лежат под одним замком: иначе отмена, пришедшая в самом конце передачи задания, застала бы канал
+/// ещё занятым, а тот, кто передаёт, её уже не увидел бы.
+struct Talk {
+    /// Закрытый канал — просьба остановиться. `None` — закрыт или в руках того, кто передаёт задание.
+    input: Option<ChildStdin>,
+    is_cancelled: bool,
 }
 
 impl Link {
-    /// Не ждёт: если поток ещё передаёт задание, канал закроет он сам.
+    /// Не ждёт: если поток ещё передаёт задание, канал закроет он сам, как только закончит.
     fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut input) = self.input.try_lock() {
-            *input = None;
+        let mut talk = lock(&self.talk);
+        talk.is_cancelled = true;
+        talk.input = None;
+    }
+
+    /// Канал на время передачи задания. Пишут в него без замка: помощник может читать медленно, а отмена ждать не должна.
+    fn take_input(&self) -> Option<ChildStdin> {
+        lock(&self.talk).input.take()
+    }
+
+    /// Задание передано. Попросили за это время остановиться — канал закрывается здесь же.
+    fn return_input(&self, input: ChildStdin) {
+        let mut talk = lock(&self.talk);
+        if !talk.is_cancelled {
+            talk.input = Some(input);
         }
     }
 
@@ -122,7 +141,7 @@ impl Link {
     }
 
     fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        lock(&self.talk).is_cancelled
     }
 }
 
@@ -235,16 +254,18 @@ impl Watch {
     }
 
     fn hand_over(&self, task: &str) {
-        let mut input = lock(&self.link.input);
-        if let Some(pipe) = input.as_mut()
-            && let Err(error) = pipe.write_all(task.as_bytes()).and_then(|()| pipe.flush())
+        // Отменили раньше, чем начали: помощник увидит закрытый канал и выйдет сам.
+        let Some(mut input) = self.link.take_input() else {
+            return;
+        };
+        if let Err(error) = input
+            .write_all(task.as_bytes())
+            .and_then(|()| input.flush())
         {
             // Причину назовёт код выхода помощника: он умер раньше, чем дочитал задание.
             eprintln!("export: задание не передано: {error}");
         }
-        if self.link.is_cancelled() {
-            *input = None;
-        }
+        self.link.return_input(input);
     }
 
     /// Находит временный файл сразу, пока папку не переименовали: убирать, если придётся, будут в ней же.

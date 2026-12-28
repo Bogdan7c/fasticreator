@@ -1,8 +1,10 @@
 //! Экспорт от кнопки в шапке до сообщения о готовом файле. Кодирует управляемый исполнитель.
 use super::acceptance_tests::{Interaction, labels};
 use super::*;
+use super::{file_dialogs::FilePurpose, picker::FilePicker, save_flow::SaveFlow};
 use crate::config::AppConfig;
 use crate::export::{ExportPhase, RunEvent};
+use crate::project_file::AtomicProjectWriter;
 use crate::test_support::TempDir;
 use crate::ui::editor_request::RangeEdit;
 use crate::ui::top_bar::TopBarAction;
@@ -103,6 +105,62 @@ fn existing_file_is_replaced_only_after_the_second_press() {
     stage.press("Export video");
     assert_eq!(stage.started(), 1);
     assert_eq!(stage.if_taken(), IfTaken::Replace, "человек согласился");
+}
+
+/// Окно выбора файла, где всегда выбирают одно и то же.
+struct VideoPicker(PathBuf);
+
+impl FilePicker for VideoPicker {
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_font_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+    fn pick_subtitles_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// В системном окне выбрали свободное имя, а к нажатию Export там появился чужой файл. Соглашались не на него: сначала спросят.
+/// Был файл уже тогда — системное окно спросило само, и второй раз спрашивать незачем.
+#[test]
+fn a_name_that_was_free_in_the_dialog_is_no_consent() {
+    for was_there in [false, true] {
+        let mut stage = Stage::new();
+        let picker = Box::new(VideoPicker(stage.file()));
+        let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), picker);
+        stage.app.attach_save_flow(flow);
+        if was_there {
+            std::fs::write(stage.file(), "прежний ролик").unwrap();
+        }
+        let suggested = stage.file();
+        stage
+            .app
+            .ask_for_file(FilePurpose::ExportVideo { suggested });
+        std::fs::write(stage.file(), "чужой ролик").unwrap();
+        stage.press("Export video");
+        assert_eq!(stage.started(), usize::from(was_there));
+        if !was_there {
+            assert!(stage.sees("already exists"));
+            // Теперь человек о нём знает и соглашается явно.
+            stage.press("Export video");
+        }
+        assert_eq!(stage.started(), 1);
+        assert_eq!(stage.if_taken(), IfTaken::Replace);
+    }
 }
 
 /// Файла при нажатии не было, и о замене никто не спрашивал. Появился он позже — его не тронут, а человеку скажут словами.

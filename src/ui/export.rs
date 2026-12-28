@@ -62,13 +62,19 @@ impl ExportUiState {
         self.refusal = None;
     }
 
-    /// Файл выбран в системном окне: о замене оно уже спросило само.
+    /// Предлагает этот файл. Согласия заменить то, что там лежит, в этом нет.
     pub fn set_output(&mut self, file: &Path) {
         self.draft.set_output(file);
-        // Дописанное расширение даёт другой файл, и про него ещё никто не спрашивал.
-        let is_same = Path::new(&self.draft.output) == file;
-        self.replaces = is_same.then(|| file.to_owned()).into_iter().collect();
+        self.replaces.clear();
         self.refusal = None;
+    }
+
+    /// Файл уже был, когда его выбрали в системном окне, и о замене оно спросило само.
+    pub fn agree_to_replace(&mut self, file: &Path) {
+        // Дописанное расширение даёт другой файл, и про него ещё никто не спрашивал.
+        if Path::new(&self.draft.output) == file {
+            self.replaces = vec![file.to_owned()];
+        }
     }
 
     pub fn may_replace(&self, file: &Path) -> bool {

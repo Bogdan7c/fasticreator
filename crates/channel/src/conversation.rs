@@ -126,7 +126,9 @@ impl Requests {
 
 /// Место клиента в ядре. Освобождается, чем бы разговор ни кончился.
 struct Place {
-    session: Session,
+    /// Только это место сессию и держит. Остальные, кто о ней знает, держатся за него слабо: читатель чужого потока может висеть и
+    /// после того, как клиента отключили, а проект с кадрами к тому времени обязаны освободиться.
+    session: Arc<Session>,
     link: Link,
 }
 
@@ -170,15 +172,18 @@ impl Conversation {
             }
         };
         let place = Place {
-            session: self.door.session.clone(),
+            session: Arc::new(self.door.session.clone()),
             link: joined.link,
         };
         record::came_in(self.way, joined.link.client());
         self.seat.call.speaker_wakes_by(joined.ear.waker());
-        let (session, link) = (place.session.clone(), joined.link);
-        self.seat
-            .call
-            .stops_delivery_by(move || session.stop_delivering(link));
+        let (session, link) = (Arc::downgrade(&place.session), joined.link);
+        self.seat.call.stops_delivery_by(move || {
+            // Места в ядре больше нет — и делать для него нечего.
+            if let Some(session) = session.upgrade() {
+                session.stop_delivering(link);
+            }
+        });
         incoming.enter(talking(&limits), limits.largest_message_bytes);
         let requests = Requests::new(limits.requests_at_once);
         let reader = Reader {
