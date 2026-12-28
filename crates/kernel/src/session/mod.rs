@@ -43,7 +43,7 @@ mod wire;
 
 pub use actions::own_actions;
 pub use files::AllowedFile;
-pub use host::{Host, Learned, Opened, ProjectTurn, Settings, WeakHost};
+pub use host::{Host, Learned, MayLose, Opened, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};
 pub use ports::{Acted, Actions, Asked, NothingHere, Ports, Resources, Supply};
 pub use reads::View;

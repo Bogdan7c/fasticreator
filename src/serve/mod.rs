@@ -13,6 +13,8 @@ mod args;
 mod connectors;
 mod service;
 mod stop;
+#[cfg(test)]
+mod tests;
 
 pub use connectors::manage as manage_connectors;
 
@@ -22,7 +24,8 @@ use crate::{
     session::door::DoorSettings,
     workspace::{LoadOutcome, WorkspaceSettings, WorkspaceStore, usual_diagnostics_folder},
 };
-use args::{Asked, Line};
+use args::{Asked, Launcher, Line};
+use channel::LocalChannel;
 use service::Service;
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 use stop::Stop;
@@ -62,19 +65,25 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
         launcher,
         workspace,
     } = asked;
+    let (settings, folder) = settings(workspace);
+    let guests = match launcher {
+        Some(launcher) => Guests::Launcher(launcher),
+        None => match channels(&settings.door, LocalChannel::OF_THIS_SYSTEM) {
+            Ok(door) => Guests::ThroughDoor(door),
+            Err(why) => {
+                eprintln!("{why}");
+                return Ok(ExitCode::from(BAD_USAGE));
+            }
+        },
+    };
     // Сигнал, пришедший раньше, чем его слушают, убил бы службу без сохранения.
     let stop = Stop::on_signals()?;
-    let (settings, folder) = settings(workspace);
     // Журнал заводится раньше сессии: в нём видно, кто и что здесь делал.
     let mut black_box = BlackBox::start(settings.black_box.recorder(usual_diagnostics_folder()));
     let mut service = Service::open(project, &settings, folder.as_deref())?;
-    match launcher {
-        Some(launcher) => service.talk_to(launcher, &stop)?,
-        None => {
-            let door = DoorSettings {
-                local: true,
-                ..settings.door.clone()
-            };
+    match guests {
+        Guests::Launcher(launcher) => service.talk_to(launcher, &stop)?,
+        Guests::ThroughDoor(door) => {
             let addresses = service.open_door(&door, &settings.clients)?;
             tell(&addresses);
         }
@@ -83,6 +92,31 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     black_box.stop();
     served.map(|()| ExitCode::SUCCESS)
 }
+
+/// С кем служба говорит.
+enum Guests {
+    /// С тем, кто её запустил, через stdin и stdout.
+    Launcher(Launcher),
+    /// С коннекторами, через эти каналы.
+    ThroughDoor(DoorSettings),
+}
+
+/// Какие каналы открывает служба. Локальный — всегда, ради него её и зовут; веб-канал — если его включили в настройках. Где
+/// локального не бывает, хватает и веб-канала.
+fn channels(settings: &DoorSettings, local: LocalChannel) -> Result<DoorSettings, &'static str> {
+    let is_here = local == LocalChannel::Here;
+    if !is_here && !settings.web {
+        return Err(NO_CHANNELS);
+    }
+    Ok(DoorSettings {
+        local: is_here,
+        ..settings.clone()
+    })
+}
+
+const NO_CHANNELS: &str = "\
+This system has no local channel, so nobody could connect. Turn the web channel on, `web = true` in the
+[door] section of the settings file, or talk through --stdin.";
 
 /// Говорит адреса каналов тому, кто запустил, по одному в строке. Он мог и не слушать: служить это не мешает.
 fn tell(addresses: &[String]) {

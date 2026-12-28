@@ -9,10 +9,10 @@ use client::{
     protocol::{EventBody, Place, Right, Topic, VariantId},
 };
 use document::project_file::load_document;
-use serde_json::json;
+use serde_json::{Value, json};
 use service::*;
 use std::{
-    io::{PipeReader, Read as _, Write as _},
+    io::{BufRead as _, BufReader, PipeReader, Read as _, Write as _},
     path::Path,
     process::Stdio,
     sync::Mutex,
@@ -167,26 +167,41 @@ fn a_closed_stdin_ends_the_service_after_the_last_answer() {
     assert_eq!(markers_in(&film), before + 3);
 }
 
-/// Говорят со службой, которую запустили через stdin, и просят её закончить сигналом: ждать закрытия stdin она не станет.
+/// Служба ждёт следующей просьбы из stdin, а система просит её закончить. Закрытия stdin она не дожидается, и правка, на
+/// которую есть квитанция, лежит в файле — автосохранение ни при чём, оно выключено.
 #[test]
 fn a_signal_ends_a_service_that_reads_its_stdin() {
     let machine = Machine::new("serve-signal");
+    machine.write_settings("autosave = false\n");
     let film = machine.film();
+    let before = markers_in(&film);
     let mut command = machine.command();
     command.arg("--serve").arg(&film).arg("--stdin");
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut program = command.stderr(Stdio::piped()).spawn().unwrap();
-    let mut said = program.stdout.take().unwrap();
-    // Первая строка — отказ на то, что приветствием не было: служба уже слушает и сигналы, и stdin.
-    program.stdin.as_mut().unwrap().write_all(b"{}\n").unwrap();
-    let mut first = [0; 1];
-    said.read_exact(&mut first).unwrap();
+    let mut stdin = program.stdin.take().unwrap();
+    let mut answers = BufReader::new(program.stdout.take().unwrap()).lines();
+    let mut ask = |line: Value| {
+        writeln!(stdin, "{line}").unwrap();
+        let answer = answers.next().unwrap().unwrap();
+        serde_json::from_str::<Value>(&answer).unwrap()
+    };
+    let hello = json!({ "type": "hello", "version": { "major": 0, "minor": 1 }, "name": "Shell" });
+    assert_eq!(ask(hello)["type"], "welcome");
+    let receipt = ask(json!({
+        "type": "request", "id": 1, "do": "edit", "operation": "only-one",
+        "place": { "variant": 1 }, "expected": 1,
+        "commands": [{ "op": "marker.add", "input": { "at": "1s" } }],
+    }));
+    assert_eq!(receipt["type"], "receipt", "{receipt}");
+    assert_eq!(markers_in(&film), before, "в файле правки ещё нет");
     let pid = rustix::process::Pid::from_child(&program);
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
-    let stdin = program.stdin.take();
     let output = ended(program);
-    drop(stdin);
     assert!(output.status.success(), "{output:?}");
+    assert_eq!(markers_in(&film), before + 1);
+    // До этого мига stdin был открыт.
+    drop(stdin);
 }
 
 /// Секрета нет нигде, кроме ответа, в котором его показали: ни в файле коннекторов, ни в журнале на диске, ни в том, что
@@ -223,6 +238,34 @@ fn the_secret_leaves_no_trace() {
     );
     for (path, bytes) in kept {
         assert!(!has_secret(&bytes), "секрет лежит в {}", path.display());
+    }
+}
+
+/// Список один на все программы, и заводят коннекторы они в один и тот же миг. Каждый, кому показали секрет, в списке есть.
+#[test]
+fn connectors_made_at_the_same_moment_are_all_kept() {
+    let machine = Machine::new("serve-many");
+    let programs: Vec<_> = (0..12)
+        .map(|_| {
+            let mut command = machine.command();
+            command.args(["--connectors", "add", "Helper"]);
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            command.spawn().unwrap()
+        })
+        .collect();
+    let made = programs.into_iter().map(|program| {
+        let output = ended(program);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    });
+    let made: Vec<_> = made.collect();
+    let list = run(machine.command().arg("--connectors"));
+    for said in made {
+        let id = said
+            .lines()
+            .find_map(|line| line.strip_prefix("connector:"));
+        let id = id.unwrap().trim();
+        assert!(list.contains(id), "{id} потерян: {list}");
     }
 }
 

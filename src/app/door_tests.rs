@@ -245,7 +245,8 @@ fn closing_the_window_never_loses_a_late_edit_from_outside() {
     answer(app, UnsavedChoice::Cancel);
     bench.window.settle();
     mark(&helper, "2s").unwrap();
-    // Согласился потерять — окно закрывается, и править больше некому.
+    bench.window.settle();
+    // Увидел и эту правку, согласился потерять — окно закрывается, и править больше некому.
     let app = bench.window.app();
     app.request_close();
     answer(app, UnsavedChoice::Discard);
@@ -258,6 +259,61 @@ fn answer(app: &mut EditorApp, choice: UnsavedChoice) {
     let name = app.state.project_name.clone();
     let (controller, events) = (&mut app.controller, &mut app.save_events);
     app.save.answer_unsaved(choice, &name, controller, events);
+}
+
+/// Файл уже выбран и прочитан, но кадр, который откроет его, ещё не наступил. Правка, получившая квитанцию в этот миг, цела:
+/// последнее слово — за замком ядра, а не за тем, что окно видело раньше.
+#[test]
+fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
+    for intent in [PendingIntent::OpenProject, PendingIntent::NewProject] {
+        let mut bench = Bench::new();
+        let helper = bench.helper();
+        let film = bench.saves_as(&helper, "Film.fcreator");
+        let picker = SlowPicker {
+            chosen: film,
+            meanwhile: Arc::default(),
+        };
+        let flow = SaveFlow::new(Box::new(AtomicProjectWriter::new()), Box::new(picker));
+        let app = bench.window.app();
+        app.attach_save_flow(flow);
+        let (controller, events) = (&mut app.controller, &mut app.save_events);
+        match intent {
+            PendingIntent::OpenProject => app.save.request_open(controller, events),
+            _ => app.save.request_new(controller, events),
+        }
+        assert!(!app.save_events.is_empty(), "замена уже решена");
+        let before = app.document().markers().len();
+        mark(&helper, "4s").unwrap();
+        bench.window.settle();
+        assert_eq!(bench.markers(), before + 1, "{intent:?}");
+        assert_eq!(bench.window.app().save.question(), Some(intent));
+    }
+}
+
+/// Человек соглашается потерять то, что видел. Правка, вышедшая, пока он целился в кнопку, в это не входит: о ней спросят ещё
+/// раз.
+#[test]
+fn consent_to_lose_work_does_not_cover_an_edit_not_seen_yet() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    bench.saves_as(&helper, "Film.fcreator");
+    mark(&helper, "1s").unwrap();
+    bench.window.settle();
+    let app = bench.window.app();
+    let (controller, events) = (&mut app.controller, &mut app.save_events);
+    app.save.request_new(controller, events);
+    let asked = Some(PendingIntent::NewProject);
+    assert_eq!(app.save.question(), asked);
+    mark(&helper, "2s").unwrap();
+    answer(bench.window.app(), UnsavedChoice::Discard);
+    bench.window.settle();
+    assert_eq!(bench.window.app().save.question(), asked);
+    let marks = bench.markers();
+    assert!(marks > 1, "обе правки целы: {marks}");
+    answer(bench.window.app(), UnsavedChoice::Discard);
+    bench.window.settle();
+    assert_eq!(bench.window.app().save.question(), None);
+    assert_eq!(bench.markers(), 0);
 }
 
 /// Диалог, в котором человек долго выбирает файл. За это время чужая программа правит открытый проект.

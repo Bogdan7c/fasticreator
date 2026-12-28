@@ -7,34 +7,28 @@ mod described;
 mod errands;
 mod file;
 mod home;
+mod saving;
 #[cfg(test)]
 mod tests;
-mod writing;
 
 pub use described::Unsaved;
 pub use errands::{Errand, Errands};
 pub use file::ProjectFile;
-pub use home::ProjectHome;
-pub use writing::{NotWritten, autosave, write};
+pub use home::{Destination, Next, NotBegun, ProjectHome};
+pub use saving::{NotWritten, Saving, StoreError, autosave, write};
 
 use crate::model::{project::Project, settings::ProjectSettings};
 use described::{
     EXPORT, IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read,
     why_not_read, why_not_written,
 };
-use kernel::{Acted, Actions, Asked, Cause, Host, Opened, WeakHost, reasons};
+use kernel::{Acted, Actions, Asked, Cause, Host, MayLose, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
 };
-
-/// На что меняют открытый проект.
-pub enum Next {
-    File(Box<ProjectFile>),
-    New(Box<Project>),
-}
 
 /// Меняет открытый проект на другой.
 pub trait ReplacesProject: Send + Sync {
@@ -71,8 +65,7 @@ impl ProjectActions {
     }
 
     fn save(&self, asked: &Asked) -> Result<Acted, Refusal> {
-        let path = self.home.path().ok_or_else(not_named)?;
-        self.write(&path, asked)
+        self.write(Destination::OwnFile, asked)
     }
 
     fn save_as(&self, asked: &Asked, input: &SaveAsInput) -> Result<Acted, Refusal> {
@@ -84,18 +77,19 @@ impl ProjectActions {
         if !is_own && input.if_exists == IfExists::Refuse && path.exists() {
             return Err(not_here(reasons::FILE_EXISTS).in_field("path"));
         }
-        self.write(path, asked)
+        self.write(Destination::File(path), asked)
     }
 
-    fn write(&self, path: &Path, asked: &Asked) -> Result<Acted, Refusal> {
+    fn write(&self, to: Destination<'_>, asked: &Asked) -> Result<Acted, Refusal> {
         let host = self.host()?;
         let cause = Cause {
             client: Some(asked.client),
             operation: Some(asked.operation.clone()),
         };
-        match write(&host, &self.home, path, cause) {
+        match write(&host, &self.home, to, cause) {
             // Какая версия легла в файл, скажет событие `saved`.
             Ok(()) => Ok(Acted::Done(Value::Null)),
+            Err(NotWritten::NoFile) => Err(not_named()),
             Err(NotWritten::Busy) => Err(busy()),
             Err(NotWritten::Replaced) => Err(not_here(reasons::PROJECT_REPLACED)),
             Err(NotWritten::File(error)) => {
@@ -128,11 +122,25 @@ impl ProjectActions {
 
     /// Отказывает заранее, чтобы не читать файл зря. Последнее слово — у самой замены.
     fn check_unsaved(&self, unsaved: Unsaved) -> Result<(), Refusal> {
-        let is_safe = has_nothing_to_lose(self.host()?.file_state());
-        if is_safe || unsaved == Unsaved::Discard {
-            return Ok(());
+        match self.host()?.file_state() {
+            _ if unsaved == Unsaved::Discard => Ok(()),
+            FileState::Saved | FileState::NeverSaved => Ok(()),
+            // Мгновение, и терять будет нечего.
+            FileState::Saving => Err(busy()),
+            FileState::Unsaved | FileState::Failed => {
+                Err(not_here(reasons::PROJECT_UNSAVED).in_field("unsaved"))
+            }
         }
-        Err(not_here(reasons::PROJECT_UNSAVED).in_field("unsaved"))
+    }
+}
+
+impl Unsaved {
+    /// То же словами ядра.
+    pub const fn may_lose(self) -> MayLose {
+        match self {
+            Self::Refuse => MayLose::Nothing,
+            Self::Discard => MayLose::Anything,
+        }
     }
 }
 
@@ -200,19 +208,7 @@ impl ReplacesProject for ReplacesItself {
     fn replace(&self, next: Next, unsaved: Unsaved) -> Result<(), Refusal> {
         let host = self.host.get().and_then(WeakHost::upgrade);
         let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
-        let (opened, place) = match next {
-            Next::File(file) => {
-                let (opened, place) = file.split();
-                (opened, Some(place))
-            }
-            Next::New(document) => (Opened::new(*document), None),
-        };
-        match unsaved {
-            Unsaved::Refuse => host.open_over_saved(opened),
-            Unsaved::Discard => host.open(opened),
-        }?;
-        self.home.settle(place);
-        Ok(())
+        self.home.replace(&host, next, unsaved.may_lose())
     }
 }
 

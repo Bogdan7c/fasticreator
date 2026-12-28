@@ -6,12 +6,16 @@ use crate::{
         fixtures::{Fixture, FixtureId},
         project::Place,
         time::Time,
-        window_view::WindowView,
+        window_view::{PreviewQuality, WindowView},
     },
     session::{ClientSettings, connect_window},
     test_support::TempDir,
 };
-use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing};
+use crate::{
+    model::settings::FrameSize,
+    project_file::{AtomicProjectWriter, save_document},
+};
+use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Session, Standing};
 use protocol::{
     Action, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, OperationId, Request,
     RequestId, Scope, ServerMessage,
@@ -19,7 +23,7 @@ use protocol::{
 use serde_json::json;
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -141,6 +145,14 @@ impl Desk {
     fn markers(&self) -> usize {
         let view = self.session.view(self.owner).unwrap();
         view.confirmed.markers().len()
+    }
+}
+
+struct SetOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for SetOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
     }
 }
 
@@ -287,23 +299,109 @@ fn what_cannot_be_done_here_is_told_with_its_reason() {
 fn a_program_does_not_change_how_the_project_is_looked_at() {
     let desk = Desk::of_service();
     let film = desk.file("film.fcreator");
-    let view = WindowView::USUAL;
-    desk.home.is_written(&film, view);
+    // Окно записало проект вместе со своим взглядом.
+    let view = WindowView {
+        preview_quality: PreviewQuality::Draft,
+    };
+    let to = Destination::File(&film);
+    let saving = desk
+        .home
+        .begin_save(&desk.host, to, Some(view), Cause::kernel());
+    let saving = saving.ok().unwrap();
+    let stored = saving.store(&AtomicProjectWriter::new());
+    assert!(desk.home.finish(&desk.host, &saving, &stored));
+    desk.mark(1.0);
     desk.act(SAVE, json!({})).unwrap();
     assert_eq!(ProjectFile::read(film).unwrap().view, view);
 }
 
-/// Пока писали прежний проект, открыли другой: файл прежнего ему не достаётся, иначе следующее сохранение затёрло бы его.
+/// Запись начали, а проект сменили раньше, чем до файла дошла очередь. В файле прежнего — его же содержимое, места нынешнего
+/// она не трогает. А занял нынешний этот самый файл — запоздалая запись его не затирает.
 #[test]
-fn a_late_write_does_not_give_its_file_to_the_next_project() {
-    let home = ProjectHome::default();
-    let late = home.starts_moving(Path::new("/films/former.fcreator"));
-    let next = PathBuf::from("/films/next.fcreator");
-    home.settle(Some((next.clone(), WindowView::USUAL)));
-    home.moved(late);
-    assert_eq!(home.path(), Some(next));
-    home.moved(home.starts_moving(Path::new("/films/moved.fcreator")));
-    assert_eq!(home.path().unwrap(), Path::new("/films/moved.fcreator"));
+fn a_late_write_belongs_to_its_own_project() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.mark(1.0);
+    let marks = desk.markers();
+    let late = |home: &ProjectHome| {
+        let saving = home.begin_save(&desk.host, Destination::OwnFile, None, Cause::kernel());
+        saving.ok().unwrap()
+    };
+    let first = late(&desk.home);
+    let discard = json!({ "unsaved": "discard" });
+    desk.act(NEW, discard.clone()).unwrap();
+    let stored = first.store(&AtomicProjectWriter::new());
+    assert!(stored.is_ok());
+    assert!(!desk.home.finish(&desk.host, &first, &stored));
+    assert_eq!(markers_in(&film), marks, "файл прежнего полон");
+    assert_eq!(desk.home.path(), None, "места ему не досталось");
+
+    let other = desk.file("other.fcreator");
+    desk.act(SAVE_AS, json!({ "path": other })).unwrap();
+    let second = late(&desk.home);
+    desk.act(NEW, discard).unwrap();
+    for seconds in [1.0, 2.0, 3.0] {
+        desk.mark(seconds);
+    }
+    let replace = json!({ "path": other, "if_exists": "replace" });
+    desk.act(SAVE_AS, replace).unwrap();
+    let stored = second.store(&AtomicProjectWriter::new());
+    assert!(matches!(stored, Err(StoreError::Superseded)));
+    assert_eq!(markers_in(&other), 3, "новое цело");
+}
+
+/// Каждый проект пишется только в свой файл, как бы ни сошлись смена проекта, чужая правка и автосохранение. Проекты узнают по размеру
+/// кадра: его никто не правит.
+#[test]
+fn a_project_is_never_written_over_the_file_of_another() {
+    let desk = Desk::of_service();
+    let sizes = [("one.fcreator", 1000), ("two.fcreator", 500)];
+    let files = sizes.map(|(name, width)| {
+        let path = desk.file(name);
+        let usual = ProjectSettings::default();
+        let size = FrameSize::new(width, width).unwrap();
+        let settings = ProjectSettings::new(size, usual.frame_rate(), usual.audio());
+        let project = Project::new(settings);
+        save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
+        (path, width)
+    });
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // Упавшая проверка тоже отпускает соседние потоки.
+        let _end = SetOnDrop(&is_over);
+        scope.spawn(|| {
+            while !is_over.load(Ordering::Acquire) {
+                // Сменили посреди записи — тоже ответ, а не ошибка проверки.
+                let _ = autosave(&desk.host, &desk.home);
+            }
+        });
+        scope.spawn(|| {
+            for number in 0.. {
+                if is_over.load(Ordering::Acquire) {
+                    return;
+                }
+                let at = Time::try_from_secs_f64(1000.0 + f64::from(number)).unwrap();
+                let marker = EditorCommand::AddMarker { at };
+                // Проект сменили раньше, чем правка до него дошла, — тоже ответ.
+                let _ = desk.session.apply(desk.owner, Place::MAIN, marker);
+                // Чаще незачем: важно лишь, чтобы у каждого проекта была своя работа, которой нет в файле.
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        });
+        for round in 0..200 {
+            let (path, width) = &files[round % 2];
+            let open = json!({ "path": path, "unsaved": "discard" });
+            desk.act(OPEN, open).unwrap();
+            desk.mark(1.0 + round as f64);
+            let now = desk.session.view(desk.owner).unwrap().confirmed;
+            assert_eq!(now.settings().frame_size().width(), *width);
+        }
+    });
+    for (path, width) in files {
+        let kept = ProjectFile::read(path.clone()).unwrap().document;
+        assert_eq!(kept.settings().frame_size().width(), width, "{path:?}");
+    }
 }
 
 /// Окно взялось за просьбу, спросило человека и отказало: отказ доходит до того, кто просил.

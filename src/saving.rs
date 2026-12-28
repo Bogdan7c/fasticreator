@@ -6,6 +6,7 @@ use crate::{
     model::{ids::MediaId, project::Project, window_view::WindowView},
     project_file::{LoadError, WriteError},
 };
+use kernel::MayLose;
 use std::{
     path::PathBuf,
     time::{Duration, SystemTime},
@@ -82,6 +83,8 @@ pub enum SaveEvent {
         written_at: Option<SystemTime>,
         // Источники, файлы которых недоступны: из документа они не выбрасываются.
         unresolved: Vec<MediaId>,
+        /// Что из нынешнего проекта можно потерять.
+        may_lose: MayLose,
     },
     // Прочитать файл не удалось: документ приложения остался прежним.
     OpenFailed {
@@ -94,5 +97,6 @@ pub enum SaveEvent {
     ProjectCreated {
         // Новый документ с настройками по умолчанию.
         document: Box<Project>,
+        may_lose: MayLose,
     },
 }

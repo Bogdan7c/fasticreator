@@ -69,6 +69,15 @@ impl Opened {
     }
 }
 
+/// Какую работу, которой нет в файле, можно потерять, открывая другой проект.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MayLose {
+    Nothing,
+    /// Ту, что была в этой версии: о ней человека спросили. Вышла следующая — о ней он ещё не знает.
+    Version(Revision),
+    Anything,
+}
+
 /// Настройки сессии. Умолчаний здесь нет: их хранит владелец настроек.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -174,17 +183,22 @@ impl Host {
     /// Открывает другой проект вместо нынешнего. Жесты сняты, прежние версии и ключи повтора к новому не относятся, каждый
     /// клиент узнаёт об этом разрывом.
     pub fn open(&self, opened: Opened) -> Result<ProjectId, Refusal> {
-        self.open_if(opened, |_| true)
+        self.open_losing(opened, MayLose::Anything)
     }
 
-    /// То же, но только если в нынешнем проекте нечего терять. Смотрят на это под тем же замком: правка, которая успела
-    /// выйти, пока новый проект читали, не пропадёт.
-    pub fn open_over_saved(&self, opened: Opened) -> Result<ProjectId, Refusal> {
+    /// То же, но не дороже, чем разрешили. Смотрят на это под тем же замком, под которым проект меняют: правка, на которую уже
+    /// ответили квитанцией, без спроса не пропадёт.
+    pub fn open_losing(&self, opened: Opened, may_lose: MayLose) -> Result<ProjectId, Refusal> {
         self.open_if(opened, |inside| {
-            matches!(
+            let is_kept = matches!(
                 inside.file_state(),
                 FileState::Saved | FileState::NeverSaved
-            )
+            );
+            match may_lose {
+                MayLose::Nothing => is_kept,
+                MayLose::Version(known) => is_kept || inside.revision() == known,
+                MayLose::Anything => true,
+            }
         })
     }
 
@@ -212,6 +226,12 @@ impl Host {
         }
         self.0.tidy_all();
         Ok(project)
+    }
+
+    /// Подтверждённый документ, каков он сейчас. Записи этим не начинают: так берут копию на крайний случай.
+    pub fn confirmed(&self) -> Project {
+        self.0
+            .within(|inside, _| inside.editor.confirmed_document().clone())
     }
 
     /// Лежит ли проект в файле таким, какой он сейчас.

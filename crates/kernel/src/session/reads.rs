@@ -4,7 +4,7 @@ use super::{
     files::plain,
     host::{Learned, ProjectTurn},
     lock::shielded,
-    state::{Inside, Released, named, sight_rights},
+    state::{Inside, Released, named, sight_rights, told},
 };
 use crate::{clients::Link, detail::Detail, reasons, rights::Need, time::Now};
 use document::{
@@ -53,6 +53,11 @@ pub struct View {
 }
 
 impl View {
+    /// Версия снимка, как её называют клиентам и [`Host::revision`](super::Host::revision).
+    pub fn version(&self) -> Revision {
+        told(self.revision)
+    }
+
     /// Ответы, посчитанные по этому снимку, вместе с тем, от чего их считали: [`Host::learn`](super::Host::learn).
     pub fn learned(&self, told: Knowledge) -> Learned {
         Learned {

@@ -5,7 +5,7 @@ use super::{EditorApp, close::CloseState, file_dialogs::FilePurpose};
 use crate::{
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, Unsaved, has_nothing_to_lose},
+        project::{Errand, Next, Unsaved},
     },
     state::connections::NewSecret,
     ui::connections::{self, ConnectionsAction},
@@ -97,18 +97,8 @@ impl EditorApp {
         if self.is_person_busy() {
             return Err(Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY));
         }
-        let host = self.controller.host().clone();
-        if unsaved == Unsaved::Refuse && !has_nothing_to_lose(host.file_state()) {
-            return Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED));
-        }
-        let before = host.revision();
-        self.save.accept(next, &mut self.save_events);
-        self.flush_save_events();
-        // Почему ядро не открыло проект, окно уже сказало человеку.
-        if host.revision() == before {
-            return Err(Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ));
-        }
-        Ok(())
+        let coming = self.save.coming(next, unsaved.may_lose());
+        self.apply_save_event(coming)
     }
 
     /// Человек посреди дела, которое чужая просьба оборвала бы. Открытые настройки не в счёт: в них смотрят, что программа

@@ -233,6 +233,26 @@ fn write_failure_marks_save_failed() {
     assert_eq!(app.document().markers().len(), 1);
 }
 
+/// Первая запись ещё не названного проекта сорвалась. Файл человек уже выбрал: второй раз о нём не спрашивают, запись идёт туда
+/// же.
+#[test]
+fn a_failed_first_write_is_repeated_into_the_chosen_file() {
+    let directory = TempDir::new("first-write-again");
+    let path = directory.file("later/project.fcreator");
+    let writer = Box::new(AtomicProjectWriter::new());
+    let mut app = app_with_files(None, Some(path.clone()), writer);
+    edit_document(&mut app, 1.0);
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    wait_for_save(&mut app);
+    assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    wait_for_save(&mut app);
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    assert_eq!(load_document(&path).unwrap().document, *app.document());
+    assert_eq!(app.save.location(), Some(&*path));
+}
+
 // Проверяем, что запись во время идущей записи не начинается второй раз.
 #[test]
 fn second_save_while_saving_is_refused() {

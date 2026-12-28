@@ -1,6 +1,7 @@
 //! Правки, которые случаются сами, пока рука держит жест: разобранный файл, найденная замена. И
 //! обратное: недоделанное рукой не попадает ни в файл проекта, ни в ролик.
 use super::{editing_tests::Window, *};
+use crate::session::project::Destination;
 use crate::{
     editor::EditorCommand,
     export::RunEvent,
@@ -215,17 +216,14 @@ fn saving_under_a_moving_hand_writes_what_is_settled() {
     let settled = window.app().document().clone();
     window.app().apply_actions(vec![EditorAction::BeginGesture]);
     fade(&mut window, clip, 40.0);
-    let begin = window
-        .app()
-        .controller
-        .begin_save(crate::editor::SaveTarget::OwnFile)
+    let controller = &mut window.app().controller;
+    let saving = controller
+        .begin_save(Destination::File(&path))
+        .ok()
         .unwrap();
-    let writer = AtomicProjectWriter::new();
-    crate::project_file::save_document(begin.snapshot.as_ref(), &path, &writer).unwrap();
-    window
-        .app()
-        .controller
-        .complete_save(begin.ticket, std::time::SystemTime::UNIX_EPOCH);
+    let stored = saving.store(&AtomicProjectWriter::new());
+    assert!(stored.is_ok());
+    assert!(controller.finish_save(&saving, &stored));
     assert_eq!(load_document(&path).unwrap().document, settled);
     let state = window.app().controller.save_state();
     assert_eq!(state, crate::editor::SaveState::Dirty);

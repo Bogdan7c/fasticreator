@@ -1,26 +1,20 @@
-//! Файл проекта и чужие программы: место файла у всех одно, а открыть другой проект они просят окно.
-use super::{SaveFlow, WindowController};
+//! Файл проекта и чужие программы: место файла у всех одно, правят проект все, а открыть другой они просят окно.
+use super::{PendingIntent, SaveFlow, WindowController};
 use crate::{
-    model::project::Project,
+    model::ids::MediaId,
     saving::{SaveEvent, SaveReason},
-    session::project::{Next, ProjectFile, ProjectHome, has_nothing_to_lose},
+    session::project::{Next, ProjectFile, has_nothing_to_lose},
 };
+use kernel::MayLose;
 
 impl SaveFlow {
-    /// Делит место файла с остальной программой.
-    pub fn at_home(mut self, home: ProjectHome) -> Self {
-        self.home = home;
-        self
-    }
-
-    #[cfg(test)]
-    pub fn home(&self) -> ProjectHome {
-        self.home.clone()
-    }
-
     /// Чужая программа записала проект в другой файл: дальше он живёт там, и человеку об этом говорят.
-    pub(super) fn follow_home(&mut self, events: &mut Vec<SaveEvent>) {
-        let path = self.home.path();
+    pub(super) fn follow_home(
+        &mut self,
+        controller: &WindowController,
+        events: &mut Vec<SaveEvent>,
+    ) {
+        let path = controller.home().path();
         if path == self.location {
             return;
         }
@@ -39,35 +33,42 @@ impl SaveFlow {
         !has_nothing_to_lose(host.file_state()) && self.parted_at != Some(host.revision())
     }
 
-    /// Проект, на который меняют нынешний. Терять в нынешнем уже нечего, или это разрешили.
-    pub fn accept(&mut self, next: Next, events: &mut Vec<SaveEvent>) {
+    /// Что человек согласился потерять: ту версию, о которой его спросили, но не следующую.
+    pub(super) fn agreed_to_lose(&self) -> MayLose {
+        self.parted_at.map_or(MayLose::Nothing, MayLose::Version)
+    }
+
+    /// Проект, на который пора сменить нынешний. Сменится ли он, решит ядро: пока его читали, могла выйти правка.
+    pub fn coming(&self, next: Next, may_lose: MayLose) -> SaveEvent {
         match next {
-            Next::File(file) => self.take_in(*file, events),
-            Next::New(document) => self.start_with(document, events),
+            Next::File(file) => self.opened(*file, may_lose),
+            Next::New(document) => SaveEvent::ProjectCreated { document, may_lose },
         }
     }
 
-    /// Файл прочитан: приложение заменит документ целиком.
-    pub(super) fn take_in(&mut self, file: ProjectFile, events: &mut Vec<SaveEvent>) {
-        self.location = Some(file.path.clone());
-        self.home.settle(Some((file.path.clone(), file.view)));
-        // Запоминаем недоступные источники: библиотека покажет их состояние.
-        self.unresolved.clone_from(&file.unresolved);
-        events.push(SaveEvent::ProjectOpened {
+    pub(super) fn opened(&self, file: ProjectFile, may_lose: MayLose) -> SaveEvent {
+        SaveEvent::ProjectOpened {
             path: file.path,
             document: Box::new(file.document),
             identity: file.identity,
             view: file.view,
             written_at: file.written_at,
             unresolved: file.unresolved,
-        });
+            may_lose,
+        }
     }
 
-    /// У нового проекта нет ни прежнего файла, ни недоступных источников.
-    pub(super) fn start_with(&mut self, document: Box<Project>, events: &mut Vec<SaveEvent>) {
-        self.location = None;
-        self.home.settle(None);
-        self.unresolved.clear();
-        events.push(SaveEvent::ProjectCreated { document });
+    /// Проект сменился: место нового известно, а всё, что относилось к прежнему, забыто. `unresolved` — источники, файлы
+    /// которых недоступны: библиотека покажет их состояние.
+    pub fn is_settled(&mut self, controller: &WindowController, unresolved: Vec<MediaId>) {
+        self.location = controller.home().path();
+        self.chosen = None;
+        self.write_reason = None;
+        self.unresolved = unresolved;
+    }
+
+    /// Проект не сменился: в нём появилась работа, о которой человек не знал. Его спрашивают заново.
+    pub fn ask_again(&mut self, intent: PendingIntent) {
+        self.question = Some(intent);
     }
 }

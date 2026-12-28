@@ -50,8 +50,8 @@ pub use rights::{
     Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
 };
 pub use session::{
-    Acted, Actions, AllowedFile, Asked, Frame, Host, Joined, Learned, LockCost, NothingHere, Once,
-    OnceKey, Opened, Package, Ports, ProjectTurn, Refused, Resources, Session, Settings, Supply,
-    View, WeakHost, is_under_lock, own_actions,
+    Acted, Actions, AllowedFile, Asked, Frame, Host, Joined, Learned, LockCost, MayLose,
+    NothingHere, Once, OnceKey, Opened, Package, Ports, ProjectTurn, Refused, Resources, Session,
+    Settings, Supply, View, WeakHost, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

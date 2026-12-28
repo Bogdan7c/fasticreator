@@ -252,11 +252,22 @@ impl DoorDesk {
         }
     }
 
-    /// Закрывает каналы, рвёт все связи и ждёт, пока начатое доделают. Следующий [`follow`](Self::follow) откроет её снова.
-    pub fn close(&mut self) {
+    /// Все ли, кого пустили, закончили начатое.
+    pub fn is_empty(&self) -> bool {
+        self.door.wait_until_empty(Duration::ZERO)
+    }
+
+    /// Закрывает каналы и рвёт все связи. Квитанции на то, что выйдет после этого, уже никто не получит. Следующий
+    /// [`follow`](Self::follow) откроет дверь снова.
+    pub fn shut(&mut self) {
         self.settings = DoorSettings::default();
         self.gates = Gates::default();
         self.door.end_all();
+    }
+
+    /// То же, и ждёт, пока начатое доделают.
+    pub fn close(&mut self) {
+        self.shut();
         if !self.door.wait_until_empty(LAST_WORDS) {
             eprintln!("Чужая программа не закончила вовремя: её просьбу доделает ядро");
         }
@@ -266,7 +277,9 @@ impl DoorDesk {
 
 impl Drop for DoorDesk {
     fn drop(&mut self) {
-        self.close();
+        // Ждать здесь некого: кому это важно, закрыл дверь раньше.
+        self.shut();
+        self.stop_watching();
     }
 }
 
