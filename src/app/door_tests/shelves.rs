@@ -494,3 +494,93 @@ fn an_unfinished_gesture_never_reaches_a_shelf() {
         assert_eq!(content["radius"], 10.0, "{name}");
     }
 }
+
+/// Человек заменяет и убирает то, что видит. Программа сменила вещь, пока окно не рисовало, — остаётся её, а человеку сказано почему.
+#[test]
+fn a_person_does_not_lose_what_they_have_not_seen() {
+    let mut bench = Bench::keeping_shelves();
+    let (helper, _) = bench.helper_with(SHELVES);
+    put_curve(&helper, "Snappy", 0.2).unwrap();
+    bench.wait("плавность в меню", |app| {
+        app.state.curves.saved().len() == 1
+    });
+    let replace = json!({
+        "shelf": "curves", "name": "Snappy", "content": { "spring": { "bounce": 0.4 } }, "if_exists": "replace",
+    });
+    let save = |name: &str| {
+        CurveRequest::Save(SavedCurve {
+            name: name.to_owned(),
+            easing: Easing::Hold,
+        })
+    };
+    let forget = CurveRequest::Forget {
+        name: "Snappy".to_owned(),
+    };
+    for (bounce, request, told) in [
+        (0.3, save("Snappy"), "just changed by another program"),
+        (0.4, forget, "just changed by another program"),
+        (0.5, save("New"), "is taken"),
+    ] {
+        // Кадра между просьбой программы и рукой человека нет: окно показывает прежнее.
+        let mut replace = replace.clone();
+        replace["content"]["spring"]["bounce"] = json!(bounce);
+        helper.act("shelf.put", replace).unwrap();
+        if told == "is taken" {
+            put_curve(&helper, "New", 0.5).unwrap();
+        }
+        let app = bench.window.app();
+        app.state.last_notice = None;
+        app.state.curves.ask(request);
+        app.follow_curve_requests();
+        bench.wait("ответ человеку", |app| {
+            app.state.last_notice.is_some()
+        });
+        let notice = bench.window.app().state.last_notice.clone().unwrap();
+        assert!(notice.contains(told), "{notice}");
+        let content = get(&helper, "curves", "Snappy").unwrap()["content"].clone();
+        assert!(
+            content["spring"].is_object(),
+            "работа программы цела: {content}"
+        );
+    }
+    let content = get(&helper, "curves", "New").unwrap()["content"].clone();
+    assert!(content["spring"].is_object(), "{content}");
+}
+
+/// Право на полки и на свой код человек даёт и забирает в окне, каждое само по себе. Ступень от этого «своей» не становится.
+#[test]
+fn the_person_opens_the_shelves_to_a_program_on_the_page() {
+    const SHELVES: &str = "Change your presets, styles and templates";
+    const EFFECTS: &str = "Bring its own effects";
+    let mut bench = Bench::keeping_shelves();
+    let (helper, _) = bench.helper_with([]);
+    let app = bench.window.app();
+    app.open_settings();
+    app.state.settings.page = SettingsPage::Connections;
+    bench.window.settle();
+    bench.window.click("Change…");
+    let files = bench.folder.file("flare");
+    write_effect(&files, &sample_files());
+    let lets = |client: &Client| {
+        let effect = json!({ "shelf": "effects", "path": files });
+        let effect = client.act("shelf.import", effect).is_ok();
+        (put_curve(client, "Mine", 0.3).is_ok(), effect)
+    };
+    assert_eq!(lets(&helper), (false, false), "сперва закрыто");
+    let steps = [
+        (EFFECTS, (false, false)),
+        (SHELVES, (true, true)),
+        (EFFECTS, (true, false)),
+        (SHELVES, (false, false)),
+    ];
+    for (label, expected) in steps {
+        let words = bench.window.harness.get_all_by_label(label).next();
+        words.unwrap().scroll_to_me();
+        bench.window.settle();
+        bench.window.click_control(label);
+        bench.window.settle();
+        assert_eq!(lets(&helper), expected, "{label}");
+    }
+    let known = &bench.window.app().door_view().connectors[0];
+    assert_eq!(known.access.as_ref().unwrap().level, Level::Edit);
+}

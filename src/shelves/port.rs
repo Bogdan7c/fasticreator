@@ -501,3 +501,24 @@ fn capability(
         refusals: refusals.iter().map(|name| (*name).to_owned()).collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Взятое из монтажа берут из того монтажа, который клиент видел, поэтому без `seen` ядро такую просьбу не примет. Полке самой по себе
+    /// смена проекта безразлична.
+    #[test]
+    fn only_what_is_taken_from_the_montage_is_about_the_project() {
+        let port = ShelvesPort::new(ShelvesHome::in_memory());
+        let from = json!({ "shelf": "effects", "name": "x", "from": "effect:1", "path": "/tmp" });
+        let sent = json!({ "shelf": "curves", "name": "x", "content": "hold" });
+        for action in [PUT, EXPORT] {
+            assert!(port.is_about_project(action, &from));
+            assert!(!port.is_about_project(action, &sent));
+        }
+        for action in [RENAME, REMOVE, IMPORT] {
+            assert!(!port.is_about_project(action, &sent));
+        }
+    }
+}
