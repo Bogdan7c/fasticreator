@@ -48,3 +48,19 @@ pub use local::{LocalDoor, LocalPlace};
 pub use pass::{BadOrigin, BadPrint, Origin, Pass, SecretPrint};
 pub use turned::{TurnedAway, Why};
 pub use web::{Loopback, WebDoor, WebPlace};
+
+/// Есть ли на этой системе локальный канал.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalChannel {
+    Here,
+    NotOnThisSystem,
+}
+
+impl LocalChannel {
+    /// Ответ для системы, под которую собрана программа.
+    pub const OF_THIS_SYSTEM: Self = if cfg!(unix) {
+        Self::Here
+    } else {
+        Self::NotOnThisSystem
+    };
+}

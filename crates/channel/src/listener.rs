@@ -19,6 +19,17 @@ pub enum OpenError {
     /// В папку, куда есть вход чужим, сокет не кладут.
     #[error("the folder {} is open to other users of this computer", .0.display())]
     NotPrivate(PathBuf),
+    /// Имя сокета длиннее, чем берёт система. Лечит это папка покороче.
+    #[error(
+        "the path {} takes {bytes} bytes, and a socket of this system takes {most} at most: \
+         choose a shorter folder",
+        path.display()
+    )]
+    TooLong {
+        path: PathBuf,
+        bytes: usize,
+        most: usize,
+    },
     /// На этой системе такого канала пока нет.
     #[error("this system has no local channel for programs yet")]
     NoSuchChannel,

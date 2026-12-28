@@ -17,7 +17,7 @@ use std::{
     net::Shutdown,
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
+        net::{SocketAddr, UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
     sync::{
@@ -32,6 +32,12 @@ const PRIVATE_FOLDER: u32 = 0o700;
 const PRIVATE_SOCKET: u32 = 0o600;
 /// Всё, что даёт права группе и остальным.
 const OTHERS: u32 = 0o077;
+
+/// Сколько байт занимает путь сокета (`sun_path` без последнего нуля). Сверяет его система, а число — для слов отказа.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const LONGEST_PATH: usize = 107;
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+const LONGEST_PATH: usize = 103;
 
 /// Где лежит сокет. Папка обязана принадлежать этому пользователю и быть закрытой для других; если её нет, она появится.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,8 +73,9 @@ impl Drop for LocalDoor {
 }
 
 pub(crate) fn open(door: &Arc<Shared>, place: &LocalPlace) -> Result<LocalDoor, OpenError> {
-    make_private(&place.folder)?;
     let path = place.folder.join(&place.name);
+    check_length(&path)?;
+    make_private(&place.folder)?;
     clear_leftover(&path)?;
     let listener = UnixListener::bind(&path)?;
     let door = Arc::clone(door);
@@ -93,6 +100,17 @@ pub(crate) fn open(door: &Arc<Shared>, place: &LocalPlace) -> Result<LocalDoor, 
     };
     opened.listening = Some(Listening::start(Way::Local, accept, knock)?);
     Ok(opened)
+}
+
+/// Имя сокета у системы короткое: сотня байт с небольшим, на macOS ещё меньше. Без этой проверки длинный путь кончился бы
+/// загадочным «invalid argument». Сколько именно, решает сама система.
+fn check_length(path: &Path) -> Result<(), OpenError> {
+    let named = SocketAddr::from_pathname(path);
+    named.map(drop).map_err(|_| OpenError::TooLong {
+        path: path.to_owned(),
+        bytes: path.as_os_str().len(),
+        most: LONGEST_PATH,
+    })
 }
 
 /// Заводит папку и проверяет, что чужим в неё хода нет. Чужих прав не меняет: папку мог выбрать человек.

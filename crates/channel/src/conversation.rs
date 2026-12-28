@@ -289,6 +289,11 @@ impl Speaker {
 
     /// Одна просьба и пачка новостей: ни те, ни другие не ждут, пока другие кончатся.
     fn take_turn(&mut self) -> Result<(), Ending> {
+        // О разрыве обычно говорит читатель, но чужой поток байтов его не разбудит: здесь спрашивают сами, даже когда сказать
+        // нечего.
+        if self.call.is_over() {
+            return Err(Ending::Cut);
+        }
         let next = self.requests.next();
         let is_idle = matches!(next, Next::Nothing);
         match next {

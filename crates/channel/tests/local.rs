@@ -16,6 +16,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::PathBuf,
+    time::Duration,
 };
 
 /// Своя папка проверки; кончится вместе с ней.
@@ -75,6 +76,54 @@ fn a_folder_open_to_others_is_refused() {
     let refused = bench.door.open_local(&link.place()).err().unwrap();
     assert!(matches!(refused, OpenError::NotPrivate(_)));
     fs::remove_file(&link.0).unwrap();
+}
+
+/// Поток, который дала сама программа, прервать нечем: его читатель спит, пока не закроют другой конец. Разговор по нему всё
+/// равно кончается, как только связь оборвали, даже если сказать друг другу нечего.
+#[test]
+fn a_cut_talk_through_streams_does_not_wait_for_the_stream_to_close() {
+    let bench = Bench::new();
+    let (from, mut asks) = std::io::pipe().unwrap();
+    let (answers, to) = std::io::pipe().unwrap();
+    let door = bench.door.clone();
+    let connector = ConnectorId::new("launcher").unwrap();
+    let talk = std::thread::spawn(move || door.converse(from, to, connector));
+    let hello = json!({ "type": "hello", "version": VERSION, "name": "Shell" });
+    writeln!(asks, "{hello}").unwrap();
+    let mut answers = BufReader::new(answers);
+    let mut welcome = String::new();
+    answers.read_line(&mut welcome).unwrap();
+    assert!(welcome.contains("welcome"), "{welcome}");
+    bench.door.end_all();
+    assert!(bench.door.wait_until_empty(Duration::from_secs(10)));
+    talk.join().unwrap().unwrap();
+    drop(asks);
+}
+
+/// Имя сокета у системы короткое. Длинному пути отказывают словами о длине, а не загадочным «invalid argument», и папок ради
+/// него не заводят. Самый длинный из возможных при этом работает.
+#[test]
+fn a_path_too_long_for_a_socket_is_named_so() {
+    let bench = Bench::new();
+    let folder = Folder::new("long");
+    let place = |bytes: usize| {
+        let name = "editor.sock";
+        let around = folder.0.as_os_str().len() + name.len() + 2;
+        LocalPlace {
+            folder: folder.0.join("n".repeat(bytes - around)),
+            name: name.to_owned(),
+        }
+    };
+    let longest = if cfg!(target_os = "linux") { 107 } else { 103 };
+    let refused = bench.door.open_local(&place(longest + 1)).err().unwrap();
+    assert!(
+        matches!(refused, OpenError::TooLong { bytes, most, .. } if (bytes, most) == (longest + 1, longest)),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("choose a shorter folder"));
+    assert!(!folder.0.exists());
+    let local = bench.door.open_local(&place(longest)).unwrap();
+    UnixStream::connect(local.path()).unwrap();
 }
 
 /// Упавшая программа оставила сокет: его заменяют. Живой чужой и обычный файл — нет.
