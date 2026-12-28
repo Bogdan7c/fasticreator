@@ -369,12 +369,13 @@ fn keys_edit_the_selected_notes_and_not_the_clip() {
     window.press(Modifiers::CTRL, Key::D);
     let first = [(0.0, 0.5, 60.0), (1.0, 1.5, 65.0)];
     assert_eq!(score(&window)[..2], first);
-    assert_eq!(score(&window)[2..], [(1.5, 2.0, 60.0), (2.5, 3.0, 65.0)]);
+    // Фраза в полторы доли повторяется с целой.
+    assert_eq!(score(&window)[2..], [(2.0, 2.5, 60.0), (3.0, 3.5, 65.0)]);
     // Выбраны копии: стрелки ведут их, а не оригиналы.
     window.press(NONE, Key::ArrowRight);
     window.press(NONE, Key::ArrowUp);
     assert_eq!(score(&window)[..2], first);
-    assert_eq!(score(&window)[2..], [(2.0, 2.5, 63.0), (3.0, 3.5, 67.0)]);
+    assert_eq!(score(&window)[2..], [(2.5, 3.0, 63.0), (3.5, 4.0, 67.0)]);
     window.press(Modifiers::SHIFT, Key::ArrowLeft);
     assert_eq!(score(&window)[2..], [(0.0, 0.5, 63.0), (1.0, 1.5, 67.0)]);
     window.press(NONE, Key::Delete);

@@ -121,7 +121,8 @@ impl EditorApp {
         true
     }
 
-    /// Те же ноты сразу за выбранными. Место отсчитано по сетке, поэтому повтор попадает в ритм.
+    /// Те же ноты следом за выбранными. Фраза длиннее доли повторяется с целой доли: иначе повтор сбивал бы ритм. Короткий
+    /// удар повторяется по шагу сетки.
     fn repeated(&self, held: &[(InstrumentId, NoteId, Note)]) -> Vec<NoteEdit> {
         let step = self.note_step().places();
         let beats = |edge: fn(&Note) -> Anchor| {
@@ -142,7 +143,13 @@ impl EditorApp {
             first.zip(last).map_or(0, |(first, last)| last - first)
         };
         let places = length(beats(|note| note.from).min(), beats(|note| note.to).max());
-        let places = (places + step - 1).div_euclid(step) * step;
+        let quarter = Beat::new(1, 0, 1).places();
+        let whole = if places > quarter {
+            quarter.max(step)
+        } else {
+            step
+        };
+        let places = (places + whole - 1).div_euclid(whole) * whole;
         let ticks = length(times(|note| note.from).min(), times(|note| note.to).max());
         let copies = held.iter().map(|(instrument, _, note)| NoteEdit::Add {
             instrument: Some(*instrument),
