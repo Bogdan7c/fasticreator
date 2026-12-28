@@ -110,6 +110,24 @@ fn a_copy_in_other_hands_is_left_alone() {
     assert_eq!(markers_in(copy.path()), 5);
 }
 
+/// Копия больше не нужна, а убрать её сейчас нельзя: не запереть, и не узнать, не открыта ли она у кого. О ней помнят и пробуют снова, а
+/// следующий запуск о ней не заговорит: всё, что в ней есть, уже лежит в другом месте.
+#[test]
+fn a_copy_that_cannot_be_removed_yet_is_not_forgotten() {
+    let own = TempDir::new("copies-refused");
+    let places = SafePlaces::within(own.path());
+    let copy = places.keep_calmly(work(1, None)).unwrap();
+    // На месте замка стоит папка: завести его негде.
+    let name = copy.path().file_name().unwrap().to_str().unwrap();
+    let lock = copy.path().with_file_name(format!(".{name}.lock"));
+    std::fs::create_dir(&lock).unwrap();
+    assert!(!copy.is_not_needed(moment(9)));
+    assert!(copy.path().exists() && places.untold(&[]).is_empty());
+    std::fs::remove_dir(&lock).unwrap();
+    assert!(copy.is_not_needed(moment(9)));
+    assert!(!copy.path().exists() && !note_of(copy.path()).exists());
+}
+
 /// Личная папка закрыта или диск под ней полон. Копия ложится рядом с проектом, а нельзя и туда — во временную папку системы. Находит
 /// её следующий запуск везде.
 #[cfg(unix)]

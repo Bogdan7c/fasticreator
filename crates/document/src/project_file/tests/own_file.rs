@@ -3,8 +3,8 @@ use crate::{
     model::{fixtures::FixtureId, project::Project, time::Time},
     project_file::{
         AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, NotStored, Over,
-        OwnFile, PreparedFile, ProjectRecord, ProjectWriter, SavedVariant, Variants, WriteError,
-        encode, load_document, save_document,
+        OwnFile, PreparedFile, ProjectRecord, ProjectWriter, Removal, SavedVariant, Variants,
+        WriteError, encode, load_document, save_document,
     },
     test_support::{TempDir, fixture_project},
 };
@@ -470,17 +470,17 @@ fn only_our_own_untouched_file_is_removed() {
     save(&ours, &film(1)).unwrap();
     ours.let_go();
     let reader = opened(&path);
-    assert!(!ours.remove(), "его открыли");
+    assert_eq!(ours.remove(), Removal::NotOurs, "его открыли");
     assert!(path.exists());
     save(&reader, &film(2)).unwrap();
     drop(reader);
-    assert!(!ours.remove(), "его поправили");
+    assert_eq!(ours.remove(), Removal::NotOurs, "его поправили");
     assert_eq!(markers_in(&path), 2);
     let ours = opened(&path);
-    assert!(ours.remove());
+    assert_eq!(ours.remove(), Removal::Removed);
     assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     // В своём же файле может лежать и то, чего мы никогда не видели.
     fs::write(&path, "someone's work").unwrap();
-    assert!(!OwnFile::at(&path).remove());
+    assert_eq!(OwnFile::at(&path).remove(), Removal::NotOurs);
     assert!(path.exists());
 }

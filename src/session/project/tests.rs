@@ -3,7 +3,9 @@ use super::*;
 use crate::{
     editor::AutosaveScope,
     model::settings::FrameSize,
-    project_file::{AtomicProjectWriter, Over, ProjectWriter, load_document, save_document},
+    project_file::{
+        AtomicProjectWriter, FilePrint, Over, ProjectWriter, load_document, save_document,
+    },
 };
 use crate::{
     editor::{EditorCommand, HistoryLimits},
@@ -446,6 +448,41 @@ fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     assert_eq!(markers_in(&film), marks);
     assert!(!inside.exists() && !note(&inside).exists());
+}
+
+/// Работу взяли вместе с её копиями, а пишут позже. Копию тем временем записывают своим файлом или проект уже сменили — в неё не кладут.
+#[test]
+fn a_copy_takes_only_the_work_of_its_own_project() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let first = Work::of(&desk.host, &desk.home);
+    assert!(first.copies().is_empty());
+    let turn = first.turn;
+    let copy = desk.home.safe_places().keep_calmly(first).unwrap();
+    desk.home.is_kept_in(copy.clone(), turn);
+    desk.mark(2.0);
+    let marks = desk.markers();
+    let work = Work::of(&desk.host, &desk.home);
+    assert_eq!(work.copies().len(), 1);
+    let place = Destination::Replacing {
+        path: copy.path(),
+        seen: FilePrint::on_disk(copy.path()).unwrap().unwrap(),
+    };
+    let saving = desk
+        .home
+        .begin_save(&desk.host, place, None, Cause::kernel());
+    let saving = saving.ok().unwrap();
+    assert_eq!(desk.home.take_in(&copy, &work), None, "её пишут файлом");
+    let failed = Err(StoreError::Superseded);
+    assert!(desk.home.finish(&desk.host, &saving, &failed));
+    assert_eq!(desk.home.take_in(&copy, &work), Some(Ok(())));
+    assert_eq!(markers_in(copy.path()), marks);
+    let discard = json!({ "unsaved": "discard" });
+    desk.act(NEW, discard).unwrap();
+    assert_eq!(desk.home.take_in(&copy, &work), None, "проект уже другой");
+    assert!(Work::of(&desk.host, &desk.home).copies().is_empty());
 }
 
 /// Система просит закончить, и поток завершения бережёт один проект, а главный в тот же миг открыл копию другого. Сбережённое — не о ней:

@@ -6,7 +6,7 @@
 //!
 //! Можно ли писать в сам файл, решает [`OwnFile`]: диска он касается без этого замка.
 use super::{
-    copies::{KeptCopy, Work},
+    copies::{KeptCopy, NotKept, Work},
     file::ProjectFile,
     has_nothing_to_lose,
     names::ChosenFile,
@@ -22,7 +22,7 @@ use crate::{
     },
     saving::Autosaving,
 };
-use kernel::{AutosaveStart, Cause, Host, MayLose, Moment, Opened, WorkVersion, reasons};
+use kernel::{AutosaveStart, Cause, Host, MayLose, Moment, Opened, Whole, WorkVersion, reasons};
 use protocol::{Refusal, VariantId};
 use std::{
     path::{Path, PathBuf},
@@ -88,6 +88,17 @@ struct Own {
     /// Имя, под которым файл знает человек.
     path: PathBuf,
     file: Arc<OwnFile>,
+}
+
+/// Работа открытого проекта и всё, что говорит, чья она: взято одним разом.
+pub(super) struct Taken {
+    pub work: (Whole, Moment),
+    /// Который это проект по счёту.
+    pub turn: u64,
+    /// Файл, с которым его связывает человек.
+    pub former: Option<PathBuf>,
+    /// Копии, в которых уже лежит его работа.
+    pub copies: Vec<KeptCopy>,
 }
 
 /// До какого места дошла работа открытого проекта.
@@ -196,11 +207,28 @@ impl ProjectHome {
         whole(&self.0.place).copies.first().cloned()
     }
 
-    /// Копии, куда можно положить и новую работу. В ту, которую прямо сейчас записывают своим файлом, нельзя: запись легла бы поверх.
-    pub fn copies(&self) -> Vec<KeptCopy> {
+    /// Берёт работу вместе со всем, что говорит, чья она. Порознь нельзя: проект успели бы сменить, и работа одного легла бы в копию другого.
+    pub(super) fn take(&self, host: &Host) -> Taken {
+        // Проект меняют под этим же замком.
         let place = whole(&self.0.place);
-        let is_free = |copy: &&KeptCopy| place.claimed.as_deref() != Some(copy.file().real());
-        place.copies.iter().filter(is_free).cloned().collect()
+        Taken {
+            work: host.work(),
+            turn: place.turn,
+            former: place.lives_at(),
+            copies: place.copies.clone(),
+        }
+    }
+
+    /// Кладёт работу в копию, где уже лежит прежняя работа того же проекта. `None` — писать туда больше нельзя: копия уже не его, или её
+    /// прямо сейчас записывают своим файлом, и запись легла бы поверх.
+    pub fn take_in(&self, copy: &KeptCopy, work: &Work) -> Option<Result<(), NotKept>> {
+        let is_free = {
+            let place = whole(&self.0.place);
+            let is_known = place.copies.iter().any(|known| known.is_same(copy));
+            let is_claimed = place.claimed.as_deref() == Some(copy.file().real());
+            place.turn == work.turn && is_known && !is_claimed
+        };
+        is_free.then(|| copy.take_in(work))
     }
 
     /// Работа проекта `turn` легла ещё и в эту копию.
@@ -265,11 +293,7 @@ impl ProjectHome {
 
     /// Файл, с которым проект связывает человек: свой, выбранный для первой записи или тот, где жила спасённая работа.
     pub fn lives_at(&self) -> Option<PathBuf> {
-        let place = whole(&self.0.place);
-        let own = place.own.as_ref().map(|own| own.path.clone());
-        let chosen = || Some(place.chosen.as_ref()?.path().to_owned());
-        let former = || Some(place.copies.first()?.former()?.to_owned());
-        own.or_else(chosen).or_else(former)
+        whole(&self.0.place).lives_at()
     }
 
     /// Человек расстаётся с проектом, не записав его. Копии с его работой остаются лежать.
@@ -588,6 +612,13 @@ impl Place {
             look: at.look,
             ..Self::default()
         }
+    }
+
+    fn lives_at(&self) -> Option<PathBuf> {
+        let own = self.own.as_ref().map(|own| own.path.clone());
+        let chosen = || Some(self.chosen.as_ref()?.path().to_owned());
+        let former = || Some(self.copies.first()?.former()?.to_owned());
+        own.or_else(chosen).or_else(former)
     }
 
     fn has_unkept_view(&self) -> bool {

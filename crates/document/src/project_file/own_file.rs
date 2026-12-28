@@ -18,6 +18,7 @@ use crate::{
     model::project::Project,
 };
 use std::{
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
@@ -81,6 +82,16 @@ impl NotStored {
     }
 }
 
+/// Чем кончилось, когда файл хотели убрать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    Removed,
+    /// Его открыли, поправили или убрали без нас: дела до него больше нет.
+    NotOurs,
+    /// Файл наш, а диск его не отдал. Стоит попробовать ещё раз.
+    Refused(ErrorKind),
+}
+
 #[derive(Debug)]
 pub struct OwnFile {
     /// Ссылки раскрыты. Пишут сюда: замена по имени ссылки оставила бы сам файл прежним.
@@ -102,7 +113,9 @@ enum Guard {
     Held(Arc<FileLock>),
     Elsewhere,
     Unreadable,
-    /// Ещё не запирали, или замков здесь не бывает.
+    /// Замков здесь не бывает. Писать это не мешает: остаётся сверка.
+    Impossible(ErrorKind),
+    /// Ещё не запирали.
     None,
 }
 
@@ -177,15 +190,32 @@ impl OwnFile {
         left.is_some() && FilePrint::on_disk(&self.real).is_ok_and(|found| found == left)
     }
 
-    /// Убирает файл, если в нём лежит ровно то, что мы оставили, и больше никто его не открыл. Сомневаются — оставляют: `false`.
-    pub fn remove(&self) -> bool {
-        let is_ours = self.hold().is_ok() && matches!(self.state().guard, Guard::Held(_));
-        let left = self.left().filter(|_| is_ours);
-        let found = Found::at(&self.real).ok().flatten();
-        let is_same = |found: Found| Some(found.print) == left && found.is_still_at(&self.real);
-        let is_removed = found.is_some_and(is_same) && std::fs::remove_file(&self.real).is_ok();
+    /// Убирает файл, если в нём лежит ровно то, что мы оставили, и больше никто его не открыл. Сомневаются — оставляют.
+    pub fn remove(&self) -> Removal {
+        let removal = self.remove_held();
         self.let_go();
-        is_removed
+        removal
+    }
+
+    fn remove_held(&self) -> Removal {
+        let Some(left) = self.left().filter(|_| self.hold().is_ok()) else {
+            return Removal::NotOurs;
+        };
+        // Без замка не узнать, не открыт ли он у кого-нибудь.
+        if let Guard::Impossible(why) = self.state().guard {
+            return Removal::Refused(why);
+        }
+        let found = match Found::at(&self.real) {
+            Ok(found) => found,
+            Err(why) => return Removal::Refused(why.kind()),
+        };
+        if !found.is_some_and(|found| found.print == left && found.is_still_at(&self.real)) {
+            return Removal::NotOurs;
+        }
+        match std::fs::remove_file(&self.real) {
+            Ok(()) => Removal::Removed,
+            Err(why) => Removal::Refused(why.kind()),
+        }
     }
 
     /// Отпускает файл: проект из него ушёл. Запоздавшая запись запрёт его заново сама.
@@ -252,7 +282,7 @@ impl OwnFile {
         let held = match guard {
             Guard::Elsewhere => Err(NotStored::OpenElsewhere),
             Guard::Unreadable => Err(NotStored::LockUnreadable),
-            Guard::Held(_) | Guard::None => Ok(()),
+            Guard::Held(_) | Guard::Impossible(_) | Guard::None => Ok(()),
         };
         // Прежний замок отпускают уже без своего.
         let former = std::mem::replace(&mut self.state().guard, guard);
@@ -271,7 +301,7 @@ impl State {
         match self.guard {
             Guard::Elsewhere => Some(FileTrouble::OpenElsewhere),
             Guard::Unreadable => Some(FileTrouble::LockUnreadable),
-            Guard::Held(_) | Guard::None => {
+            Guard::Held(_) | Guard::Impossible(_) | Guard::None => {
                 let found = self.foreign?;
                 Some(FileTrouble::ChangedOutside { found })
             }
@@ -291,7 +321,7 @@ impl Guard {
             Ok(lock) => Self::Held(Arc::new(lock)),
             Err(NoLock::Taken) => Self::Elsewhere,
             Err(NoLock::Unreadable) => Self::Unreadable,
-            Err(NoLock::Unavailable(_)) => Self::None,
+            Err(NoLock::Unavailable(why)) => Self::Impossible(why.kind()),
         }
     }
 }
