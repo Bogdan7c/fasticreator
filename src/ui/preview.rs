@@ -402,20 +402,26 @@ pub fn show(
     // Добавляем наблюдаемое состояние поверх рамки, не стирая последний готовый кадр.
     draw_surface_status(ui, frame_rect, surface, settings.frame_rate(), config);
     // Overlay рисуется после surface, но его painter и input остаются строго в preview-area.
-    let canvas_actions = canvas::show(
-        ui,
-        canvas::CanvasPlacement {
-            stage: frame_area_rect,
-            controls: header
-                .with_min_x(controls_left.min(controls_right))
-                .with_max_x(controls_right)
-                .shrink2(Vec2::new(0.0, 4.0)),
-        },
-        canvas::ViewportTransform::new(frame_rect, settings.frame_size()),
-        state,
-        document,
-        config,
-    );
+    let canvas_actions = if state.variants.is_peeking() {
+        // В кадре другая ветка: рамки и ручки нынешней висели бы мимо предметов, а рука правила бы то, чего не видно.
+        state.title_tool.finish_writing();
+        Vec::new()
+    } else {
+        canvas::show(
+            ui,
+            canvas::CanvasPlacement {
+                stage: frame_area_rect,
+                controls: header
+                    .with_min_x(controls_left.min(controls_right))
+                    .with_max_x(controls_right)
+                    .shrink2(Vec2::new(0.0, 4.0)),
+            },
+            canvas::ViewportTransform::new(frame_rect, settings.frame_size()),
+            state,
+            document,
+            config,
+        )
+    };
     compare::controls(ui, compare_stage, &mut state.compare, config);
     if let Some(check) = &state.originals {
         originals::badge(ui, frame_rect.intersect(frame_area_rect), check, config);

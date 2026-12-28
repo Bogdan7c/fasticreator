@@ -76,6 +76,10 @@ fn command(name: &str) -> Option<String> {
     )))
 }
 
+pub fn undo_all(count: usize) -> String {
+    format!("Undo all {count}")
+}
+
 pub fn what_to_undo(variant: &str) -> String {
     format!("What it changed in “{variant}”, latest first. Your own changes stay.")
 }

@@ -261,11 +261,11 @@ fn a_branch_is_renamed_and_removed_from_the_menu() {
 fn only_what_is_ticked_is_taken_as_one_step() {
     let (mut window, clip, _) = compared();
     assert!(is_shown(&window, "Take changes from “Bright”"));
-    assert!(is_shown(&window, "opacity 100 → 40%"));
+    assert!(is_shown(&window, "opacity 100% → 40%"));
     assert!(is_shown(&window, "Take 2 changes"));
     let mark = window.app().state.variants.mark_of(clip);
     assert_eq!(mark, Some(ClipMark::Changed));
-    let rotation = "Take rotation 0.0 → +15.0°";
+    let rotation = "Take rotation 0° → 15°";
     assert!(is_ticked(&window, rotation));
     tick(&mut window, rotation);
     assert!(!is_ticked(&window, rotation));
@@ -358,7 +358,7 @@ fn a_branch_removed_beside_closes_its_panel() {
     work((&session, link), fading(clip, 40.0));
     wait(&mut window);
     open_changes(&mut window, "Helper's cut");
-    assert!(is_shown(&window, "opacity 100 → 40%"));
+    assert!(is_shown(&window, "opacity 100% → 40%"));
     session.remove_variant(link, made).unwrap();
     // Кадра с тех пор не было: нажатое сейчас метит в убранную.
     window.click("Take 1 change");
@@ -413,7 +413,7 @@ fn news_under_a_pressed_button_are_not_taken() {
 #[test]
 fn an_edit_under_the_open_panel_becomes_a_dispute() {
     let (mut window, clip, _) = compared();
-    tick(&mut window, "Take rotation 0.0 → +15.0°");
+    tick(&mut window, "Take rotation 0° → 15°");
     edit(&mut window, fading(clip, 70.0));
     wait(&mut window);
     assert!(is_shown(&window, "1 left to decide"));
@@ -460,7 +460,7 @@ fn fresh_work_of_the_main_is_taken_into_the_shown_branch() {
 #[test]
 fn opening_the_open_panel_keeps_the_choice() {
     let (mut window, _, _) = compared();
-    let rotation = "Take rotation 0.0 → +15.0°";
+    let rotation = "Take rotation 0° → 15°";
     tick(&mut window, rotation);
     open_changes(&mut window, "Bright");
     assert!(!is_ticked(&window, rotation));
@@ -547,9 +547,24 @@ fn a_long_group_folds_as_the_settings_ask() {
     assert!((window.spans(TrackKind::Text)[0].0 - 0.5).abs() < 1e-6);
 }
 
-/// Переход без разреза, на котором он стоит, не живёт. Человек разрез не отмечал, и об этом сказано до нажатия.
+/// Снимает по одной все галочки с такой подписью: снятая могла увести за собой и соседнюю.
+fn untick_every(window: &mut Window, label: &str) {
+    let ticked = |window: &Window| {
+        let mut nodes = window.harness.get_all_by_label(label);
+        let on = Some(egui::accesskit::Toggled::True);
+        let node = nodes.find(|node| node.accesskit_node().toggled() == on)?;
+        Some(node.rect().center())
+    };
+    while let Some(at) = ticked(window) {
+        window.click_at(at, PRIMARY, NONE);
+        wait(window);
+    }
+}
+
+/// Переход без разреза, на котором он стоит, не живёт. Разрез сняли — остаётся и он. Переход отметили рукой — разрез едет
+/// следом, и об этом сказано до нажатия.
 #[test]
-fn company_is_named_before_the_click() {
+fn the_last_hand_wins_and_company_is_named_before_the_click() {
     let mut window = Window::new();
     let clip = window.video(0);
     make(&mut window, "Bright");
@@ -566,20 +581,82 @@ fn company_is_named_before_the_click() {
     };
     edit(&mut window, dissolve);
     open_changes(&mut window, "Bright");
-    assert!(!is_shown(&window, "Also comes along"));
-    let boxes: Vec<_> = {
-        let nodes = window.harness.get_all_by_label_contains("Take talk.mp4");
-        nodes.map(|node| node.rect().center()).collect()
-    };
-    for at in boxes {
-        window.click_at(at, PRIMARY, NONE);
-    }
-    wait(&mut window);
+    assert!(is_shown(&window, "Take 3 changes"));
+    untick_every(&mut window, "Take talk.mp4");
+    assert!(!is_ticked(&window, "Take Cross dissolve"));
+    assert!(is_shown(&window, "talk.mp4 and Cross dissolve stay too."));
+    let take = window
+        .harness
+        .get_by_label("Take changes. Nothing here lives without what you left out.");
+    assert!(take.accesskit_node().is_disabled());
+
+    tick(&mut window, "Take Cross dissolve");
     assert!(is_ticked(&window, "Take Cross dissolve"));
     assert!(is_shown(&window, "Also comes along: talk.mp4"));
-    window.click("Take 1 change");
+    // Вторую половину клипа рукой не трогали: с переходом вернулась и она.
+    window.click("Take 2 changes");
     assert_eq!(window.spans(TrackKind::Video), [(0.0, 4.0), (4.0, 8.0)]);
     assert_eq!(window.app().document().transitions().len(), 1);
+}
+
+/// Галочка у убранной музыки: так зовут её клип.
+const MUSIC: &str = "Take sound";
+
+/// Окно с музыкой на своей дорожке, а в ветке музыку убрали, и дорожка ушла вместе с ней. Клип с видео ещё и поблёк.
+fn without_music() -> (Window, ClipId, String) {
+    let mut window = Window::new();
+    let track = super::sound_tests::add_sound(&mut window, "/tmp/wind.wav");
+    let (music, name) = {
+        let document = window.app().document();
+        let mut tracks = document.tracks().iter();
+        let track = tracks.find(|own| own.id() == track).unwrap();
+        (track.clips()[0].id(), track.name().to_owned())
+    };
+    let clip = window.video(0);
+    make(&mut window, "Bright");
+    edit(&mut window, fading(clip, 40.0));
+    let delete = EditorCommand::DeleteClips {
+        clips: vec![music],
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::PreserveLinks,
+    };
+    edit(&mut window, delete);
+    open_changes(&mut window, "Bright");
+    (window, music, format!("Track {name}"))
+}
+
+/// Музыку решили не убирать. Её дорожку рукой не трогали — она остаётся вместе с музыкой, и об этом сказано.
+#[test]
+fn a_refused_change_keeps_what_cannot_go_without_it() {
+    let (mut window, music, track) = without_music();
+    let take_track = format!("Take {track}");
+    assert!(is_ticked(&window, &take_track));
+    tick(&mut window, MUSIC);
+    assert!(!is_ticked(&window, &take_track));
+    assert!(is_shown(&window, &format!("{track} stays too.")));
+    assert!(!is_shown(&window, "Also comes along"));
+    window.click("Take 1 change");
+    let document = window.app().document();
+    assert!(document.clip(music).is_some());
+    assert_eq!(document.tracks().len(), 3);
+    let clip = window.video(0);
+    assert_eq!(look(&mut window, clip).0, 40.0, "остальное взяли");
+}
+
+/// Рукой сняли саму дорожку: последний клип унёс бы её с собой, поэтому остаётся и он.
+#[test]
+fn a_kept_track_keeps_its_clip() {
+    let (mut window, music, track) = without_music();
+    tick(&mut window, &format!("Take {track}"));
+    assert!(!is_ticked(&window, MUSIC));
+    assert!(is_shown(&window, "sound stays too."));
+    // Музыку всё-таки убирают: рука сильнее, и дорожка едет следом.
+    tick(&mut window, MUSIC);
+    assert!(is_shown(&window, &format!("Also comes along: {track}.")));
+    window.click("Take 2 changes");
+    let document = window.app().document();
+    assert!(document.clip(music).is_none());
+    assert_eq!(document.tracks().len(), 2);
 }
 
 /// Пока глаз держат, плеер рисует ту ветку, а документ на экране прежний. Короткий щелчок оставляет показ включённым.
@@ -613,13 +690,68 @@ fn the_eye_shows_the_branch_in_the_player_only() {
     assert_eq!(played(&mut window, clip), 1.0, "панель закрыли — глаз тоже");
 }
 
+/// Рамка и пунктиры принадлежат нынешней ветке: над кадром другой их нет, и рука там ничего не сдвинет.
+#[test]
+fn frames_and_grips_hide_while_another_branch_is_seen() {
+    let (mut window, clip, _) = compared();
+    window.app().state.select_clip(clip);
+    window.settle();
+    let frame = window.harness.get_by_label("Project frame").rect();
+    let outlines = |window: &Window| {
+        let config = crate::config::AppConfig::default();
+        let shapes = &window.harness.output().shapes;
+        let drawn = shapes.iter().filter(|shape| {
+            let is_inside = frame.contains_rect(shape.shape.visual_bounding_rect());
+            let ink = match &shape.shape {
+                egui::Shape::LineSegment { stroke, .. } => stroke.color,
+                egui::Shape::Rect(rect) => rect.stroke.color,
+                _ => return false,
+            };
+            is_inside && ink == config.theme.accent
+        });
+        drawn.count()
+    };
+    let place = |window: &mut Window| {
+        let style = window.app().document().clip(clip).unwrap().style();
+        (style.pos_x, style.pos_y)
+    };
+    let was = place(&mut window);
+    assert!(outlines(&window) > 0, "рамка выделенного клипа");
+    let eye = window.harness.get_by_label_contains("Show this variant");
+    let eye = eye.rect().center();
+    window.click_at(eye, PRIMARY, NONE);
+    assert_eq!(outlines(&window), 0);
+    assert!(window.harness.query_by_label("Project frame").is_none());
+    let drag = |window: &mut Window| {
+        let from = frame.center();
+        window.harness.event(egui::Event::PointerMoved(from));
+        window.harness.event(primary(from, true));
+        window.harness.step();
+        for step in 1..=4 {
+            let at = from + Vec2::new(10.0 * step as f32, 0.0);
+            window.harness.event(egui::Event::PointerMoved(at));
+            window.harness.step();
+        }
+        let end = from + Vec2::new(40.0, 0.0);
+        window.harness.event(primary(end, false));
+        window.settle();
+    };
+    drag(&mut window);
+    assert_eq!(place(&mut window), was);
+    // Отпустили глаз — и рамка, и рука на месте.
+    window.click_at(eye, PRIMARY, NONE);
+    assert!(outlines(&window) > 0);
+    drag(&mut window);
+    assert_ne!(place(&mut window), was);
+}
+
 /// Щелчок по словам ведёт к месту и выделяет клип, но выбора не меняет.
 #[test]
 fn a_click_on_a_change_leads_to_it() {
     let (mut window, clip, _) = compared();
     window.seek(6.0);
     window.app().state.clear_selection();
-    window.click("opacity 100 → 40%");
+    window.click("opacity 100% → 40%");
     assert!(window.app().state.is_clip_selected(clip));
     let playhead = window.app().state.player.playhead();
     assert_eq!(playhead, crate::model::time::Time::ZERO);
@@ -629,7 +761,7 @@ fn a_click_on_a_change_leads_to_it() {
 #[test]
 fn ticks_answer_to_the_keyboard() {
     let (mut window, _, _) = compared();
-    let label = "Take opacity 100 → 40%";
+    let label = "Take opacity 100% → 40%";
     window
         .harness
         .get_by_role_and_label(Role::CheckBox, label)
@@ -644,7 +776,7 @@ fn ticks_answer_to_the_keyboard() {
     window.press(NONE, Key::Tab);
     window.press(NONE, Key::Space);
     wait(&mut window);
-    assert!(!is_ticked(&window, "Take rotation 0.0 → +15.0°"));
+    assert!(!is_ticked(&window, "Take rotation 0° → 15°"));
     assert_eq!(window.app().state.timeline.tool, tool);
     assert_eq!(tool, TimelineTool::Select);
 }
@@ -662,7 +794,7 @@ fn the_panel_opens_even_if_its_place_was_hidden() {
     window.app().workspace.apply(hide, &context, &layout);
     window.settle();
     open_changes(&mut window, "Bright");
-    assert!(is_shown(&window, "opacity 100 → 40%"));
+    assert!(is_shown(&window, "opacity 100% → 40%"));
 }
 
 /// В самом узком окне ни меню, ни панель не выходят за край и не накрывают соседей.

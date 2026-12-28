@@ -93,6 +93,40 @@ fn everything_from_one_edit_on_is_undone_at_once() {
     assert_eq!(buttons(&bench.window, "Undo").len(), 1);
 }
 
+/// Список бывает длинным: листать его до самой старой правки, чтобы снять всё, не нужно.
+#[test]
+fn everything_is_undone_by_one_button_above_the_list() {
+    let (mut bench, helper, before) = opened();
+    for at in 4..16 {
+        mark(&helper, &format!("{at}s")).unwrap();
+    }
+    bench.window.settle();
+    let all = buttons(&bench.window, "Undo all 15");
+    let first = buttons(&bench.window, "Undo")[0];
+    assert!(all[0].y < first.y, "кнопка стоит над списком");
+    press_at(&mut bench.window, all[0]);
+    assert_eq!(marks(&mut bench), [&before[..], &[1.5]].concat());
+    let notice = bench.window.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("Undid 15 changes of “"), "{notice}");
+    // Одна отмена окна возвращает всё снятое.
+    bench.window.press(egui::Modifiers::NONE, egui::Key::Escape);
+    bench.window.press(egui::Modifiers::CTRL, egui::Key::Z);
+    assert_eq!(marks(&mut bench).len(), before.len() + 16);
+}
+
+/// Единственную правку снимает её строка: второй кнопки о том же нет.
+#[test]
+fn one_edit_needs_no_button_for_all() {
+    let (mut bench, _helper, _) = opened();
+    assert_eq!(buttons(&bench.window, "Undo all 3").len(), 1);
+    for _ in 0..2 {
+        let undo = buttons(&bench.window, "Undo");
+        press_at(&mut bench.window, undo[0]);
+    }
+    let mut nodes = bench.window.harness.query_all_by_label_contains("Undo all");
+    assert!(nodes.next().is_none());
+}
+
 #[test]
 fn an_edit_someone_built_on_is_not_undone_and_says_why() {
     let (mut bench, _helper, before) = opened();

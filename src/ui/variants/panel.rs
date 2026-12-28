@@ -464,6 +464,9 @@ fn readiness(taking: &Taking) -> Availability {
     if comparison.count() == 0 {
         return Availability::disabled("There is nothing to take.");
     }
+    if taking.chosen() == 0 && taking.has_staying() {
+        return Availability::disabled("Nothing here lives without what you left out.");
+    }
     if taking.chosen() == 0 {
         return Availability::disabled("Tick what to take first.");
     }
@@ -482,26 +485,54 @@ fn warning(ui: &mut Ui, config: &AppConfig, words: &str) {
 /// Сколько чужих перемен назвать по имени: дальше перечень длиннее самого списка.
 const NAMED: usize = 3;
 
+/// О том, чего человек сам не просил: что едет следом и что остаётся.
 fn told_company(ui: &mut Ui, config: &AppConfig, company: &Company) {
-    for (start, list) in [
-        ("Also comes along: ", &company.comes_along),
-        ("Stays behind: ", &company.stays),
-    ] {
-        if list.is_empty() {
-            continue;
-        }
-        let named = list.iter().take(NAMED).cloned().collect::<Vec<_>>();
-        let rest = list.len() - named.len();
-        let tail = if rest > 0 {
-            format!(" and {rest} more")
+    let along = listed(&company.comes_along).map(|list| format!("Also comes along: {list}."));
+    let stays = listed(&company.stays).map(|list| {
+        let verb = if company.stays.len() == 1 {
+            "stays"
         } else {
-            String::new()
+            "stay"
         };
-        let words = format!("{start}{}{tail}", named.join(", "));
+        format!("{list} {verb} too.")
+    });
+    for words in along.into_iter().chain(stays) {
         let words = RichText::new(words)
             .size(TEXT)
             .color(config.theme.text_primary);
         ui.add(Label::new(words).wrap());
         ui.add_space(4.0);
+    }
+}
+
+/// «Track T2», «Wind and Rain», «Wind, Rain, Snow and 2 more».
+fn listed(names: &[String]) -> Option<String> {
+    let (last, first) = names.split_last()?;
+    if first.is_empty() {
+        return Some(last.clone());
+    }
+    if names.len() > NAMED {
+        let rest = names.len() - NAMED;
+        return Some(format!("{} and {rest} more", names[..NAMED].join(", ")));
+    }
+    Some(format!("{} and {last}", first.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_of_names_reads_as_a_sentence() {
+        let names = |count: usize| {
+            let names = (1..=count).map(|number| format!("Clip {number}"));
+            listed(&names.collect::<Vec<_>>())
+        };
+        assert_eq!(names(0), None);
+        assert_eq!(names(1).as_deref(), Some("Clip 1"));
+        assert_eq!(names(2).as_deref(), Some("Clip 1 and Clip 2"));
+        assert_eq!(names(3).as_deref(), Some("Clip 1, Clip 2 and Clip 3"));
+        let long = "Clip 1, Clip 2, Clip 3 and 2 more";
+        assert_eq!(names(5).as_deref(), Some(long));
     }
 }

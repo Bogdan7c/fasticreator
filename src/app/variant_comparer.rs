@@ -4,13 +4,11 @@
 //! одному делу: что считать следующим, хозяин веток решает заново, когда прежнее готово. Так устаревшего он не досчитывает.
 use super::variant_reading::{Index, Pair, names_of, read};
 use crate::{
-    state::variants::{Company, Comparison, is_same_part},
+    state::variants::{Company, Comparison, Plan},
     ui::notices,
 };
-use kernel::{Link, Session};
-use protocol::{
-    AcceptWork, CompareVariants, Pulled, Refusal, RefusalCode, Revision, Side, Unit, VariantId,
-};
+use kernel::{Link, Session, reasons};
+use protocol::{CompareVariants, Pulled, Refusal, RefusalCode, Revision, Side, Unit, VariantId};
 use std::{
     sync::{
         Arc,
@@ -28,9 +26,7 @@ pub(super) enum Task {
     /// Примерить выбор. `turn` — который это выбор панели.
     Rehearse {
         turn: u64,
-        work: Box<AcceptWork>,
-        /// Что человек назвал сам: об этом рассказывать незачем.
-        chosen: Vec<Unit>,
+        plan: Box<Plan>,
     },
 }
 
@@ -132,9 +128,9 @@ fn carry_out(session: &Session, link: Link, task: Task) -> Done {
                 reading,
             }
         }
-        Task::Rehearse { turn, work, chosen } => Done::Rehearsed {
+        Task::Rehearse { turn, plan } => Done::Rehearsed {
             turn,
-            outcome: rehearse(session, link, &work, &chosen),
+            outcome: rehearse(session, link, *plan),
         },
     }
 }
@@ -145,9 +141,7 @@ fn versions(session: &Session, link: Link, pair: Pair) -> Result<(Revision, Revi
     let of = |id: VariantId| {
         let own = variants.iter().find(|own| own.id == id);
         let own = own.map(|own| own.revision);
-        own.ok_or_else(|| {
-            Refusal::new(RefusalCode::NotFound).because(kernel::reasons::VARIANT_NOT_FOUND)
-        })
+        own.ok_or_else(|| Refusal::new(RefusalCode::NotFound).because(reasons::VARIANT_NOT_FOUND))
     };
     Ok((of(pair.from)?, of(pair.into)?))
 }
@@ -193,37 +187,61 @@ pub(super) fn compare(
     }
 }
 
-/// Что вышло бы, если принять. Отказ — уже словами.
-fn rehearse(
-    session: &Session,
-    link: Link,
-    work: &AcceptWork,
-    chosen: &[Unit],
-) -> Result<Company, String> {
-    let told = session.accept_work(link, work);
-    let told = told.map_err(|refusal| {
-        let names = |units: &[Unit]| named(session, link, work, units);
-        notices::untaken_text(&refusal, names)
-    })?;
-    let units = |list: Vec<Pulled>| list.into_iter().map(|own| own.unit);
-    let is_unasked = |unit: &Unit| !chosen.iter().any(|own| is_same_part(own, unit));
-    let pulled: Vec<_> = units(told.pulled).filter(is_unasked).collect();
-    // Оставленное, наоборот, человек отмечал и ждёт: называют всё.
-    let left: Vec<_> = units(told.left).collect();
+/// Доводит выбор до просьбы, которая возьмёт ровно его: снятое тянет за собой то, что без него не живёт. Отказ — уже словами.
+fn rehearse(session: &Session, link: Link, mut plan: Plan) -> Result<Company, String> {
+    let (from, into) = plan.branches();
+    let branches = Pair { from, into };
+    let names = |units: &[Unit]| named(session, link, branches, units);
+    let told = |refusal: Refusal| notices::untaken_text(&refusal, names);
+    let mut along = Vec::new();
+    if let Some(work) = plan.insisted() {
+        let needs = session.accept_work(link, &work).map_err(told)?;
+        along = plan.drag(&units_of(needs.pulled));
+    }
+    let mut left = Vec::new();
+    // Каждый круг снимает хотя бы одну строку, иначе он последний.
+    let work = loop {
+        let Some(work) = plan.work() else {
+            break None;
+        };
+        match session.accept_work(link, &work) {
+            Ok(done) => {
+                left = units_of(done.left);
+                if !plan.leave(&left) {
+                    // Сняли, а ушло всё равно: это следствие остального.
+                    along.extend(plan.unasked(&units_of(done.pulled)));
+                    break Some(work);
+                }
+            }
+            Err(refusal) if is_nothing(&refusal) && plan.leave_everything() => {}
+            Err(refusal) => return Err(told(refusal)),
+        }
+    };
+    let staying = plan.staying();
+    left.extend(staying.iter().cloned());
     Ok(Company {
-        comes_along: named(session, link, work, &pulled),
-        stays: named(session, link, work, &left),
+        work,
+        comes_along: names(&along),
+        stays: names(&left),
+        staying,
     })
 }
 
+fn is_nothing(refusal: &Refusal) -> bool {
+    refusal.reason.as_deref() == Some(reasons::VARIANT_NOTHING_TO_ACCEPT)
+}
+
+fn units_of(list: Vec<Pulled>) -> Vec<Unit> {
+    list.into_iter().map(|own| own.unit).collect()
+}
+
 /// Имена частей так, как их зовёт панель. Снимки берут, только когда назвать есть что.
-fn named(session: &Session, link: Link, work: &AcceptWork, units: &[Unit]) -> Vec<String> {
+fn named(session: &Session, link: Link, branches: Pair, units: &[Unit]) -> Vec<String> {
     if units.is_empty() {
         return Vec::new();
     }
-    let into = work.into.unwrap_or(work.from);
     let snapshot = |variant| session.view_in(link, variant);
-    let (Ok(theirs), Ok(ours)) = (snapshot(work.from), snapshot(into)) else {
+    let (Ok(theirs), Ok(ours)) = (snapshot(branches.from), snapshot(branches.into)) else {
         // Ветку убрали прямо сейчас: о ней расскажет сама панель.
         return Vec::new();
     };

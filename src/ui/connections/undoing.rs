@@ -30,14 +30,30 @@ pub(super) fn show(
     };
     let problem = open.and_then(|own| own.problem.clone());
     let is_open = open.is_some();
-    if button(ui, config, label) {
+    let past = past.filter(|past| is_open && past.connector == *connector);
+    let mut is_turned = false;
+    line(ui, |line| {
+        is_turned = button(line, config, label);
+        // Одну правку снимает и её строка.
+        if let Some(past) = past
+            && let [_, .., oldest] = past.edits.as_slice()
+            && button(line, config, &words::undo_all(past.edits.len()))
+        {
+            asked.push(ConnectionsAction::Revert {
+                connector: connector.clone(),
+                edit: oldest.revision,
+                reach: Reach::FromHereOn,
+            });
+        }
+    });
+    if is_turned {
         page.undoing = (!is_open).then(|| Undoing {
             connector: connector.clone(),
             problem: None,
         });
         return;
     }
-    let Some(past) = past.filter(|past| is_open && past.connector == *connector) else {
+    let Some(past) = past else {
         return;
     };
     ui.add_space(6.0);

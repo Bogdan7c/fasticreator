@@ -102,19 +102,19 @@ fn a_knob_is_told_by_its_description() {
             "volume",
             volume(100.0),
             volume(0.0),
-            "volume 0.0 → silent dB",
+            "volume 0.0 dB → silent",
         ),
         (
             "opacity",
             json!({ "look.opacity": 100.0 }),
             json!({ "look.opacity": 80.0 }),
-            "opacity 100 → 80%",
+            "opacity 100% → 80%",
         ),
         (
             "position",
             json!({ "look.position_x": 0.0, "look.position_y": 0.0 }),
             json!({ "look.position_x": 30.0, "look.position_y": 0.0 }),
-            "position X 0 → +30px",
+            "position X 0px → 30px",
         ),
         (
             "opacity",
@@ -127,13 +127,42 @@ fn a_knob_is_told_by_its_description() {
     }
 }
 
+/// Лишних нулей нет, единица стоит там, где без неё число не прочесть, а плюс — только у поправки.
+#[test]
+fn units_read_the_way_they_are_spoken() {
+    let effect = |effect: &'static str| {
+        move |id: Id| {
+            let mut effects = effect_catalog::built_in::effects().iter();
+            let effect = effects.find(|own| own.id().as_str() == effect)?;
+            effect.knobs().iter().find(|knob| knob.id() == id)
+        }
+    };
+    let correction = effect("correction");
+    let equalizer = effect("equalizer");
+    let compressor = effect("compressor");
+    type Knobs<'a> = &'a dyn Fn(Id) -> Option<&'static Knob>;
+    let style: Knobs<'_> = &style;
+    for (knobs, knob, was, now, expected) in [
+        (style, "rotation", 0.0, 15.4, "rotation 0° → 15.4°"),
+        (style, "rotation", 15.0, -90.0, "rotation 15° → −90°"),
+        (&correction, "exposure", 0.0, 1.5, "exposure 0 → +1.5"),
+        (&correction, "contrast", 20.0, -10.0, "contrast +20% → −10%"),
+        (&correction, "contrast", 20.0, 0.0, "contrast +20% → 0%"),
+        (&equalizer, "low", 0.0, 3.5, "low 0.0 → +3.5 dB"),
+        (&compressor, "ratio", 2.0, 4.5, "ratio 2:1 → 4.5:1"),
+    ] {
+        let said = told(knob_part(knob), knobs, json!(was), json!(now));
+        assert_eq!(said, expected);
+    }
+}
+
 #[test]
 fn a_keyframe_is_told_with_its_moment() {
     let opacity = Id::new("opacity").unwrap();
     let part = Part::Key("", opacity, Time::try_from_secs_f64(2.0).unwrap());
     let key = |value: f64| json!({ "at": "2s", "value": value });
     for (was, now, expected) in [
-        (key(40.0), key(50.0), "at 2 s: opacity 40 → 50%"),
+        (key(40.0), key(50.0), "at 2 s: opacity 40% → 50%"),
         (Value::Null, key(50.0), "opacity keyframe at 2 s added"),
         (key(40.0), Value::Null, "opacity keyframe at 2 s removed"),
     ] {
@@ -173,6 +202,12 @@ fn parts_without_a_knob_have_words_of_their_own() {
             json!(-6.0),
             json!(-9.0),
             "volume −6.0 → −9.0 dB",
+        ),
+        (
+            "mix.balance",
+            json!(0.0),
+            json!(-50.0),
+            "balance center → 50% left",
         ),
         ("tempo", json!(120.0), json!(96.0), "tempo 120 → 96 BPM"),
         (
@@ -234,7 +269,7 @@ fn a_title_tells_only_what_its_part_is_about() {
     };
     let (was, now) = (look("#ffffff", 72.0, 400), look("#ffcc00", 90.0, 700));
     for (name, expected) in [
-        ("text.size", "text size 72 → 90px"),
+        ("text.size", "text size 72px → 90px"),
         ("text.fill", "text color #ffffff → #ffcc00"),
         ("text.font", "font changed"),
         ("text.outline", "outline changed"),
@@ -254,7 +289,7 @@ fn an_effect_names_the_knobs_that_moved() {
     };
     let part = Part::Named("settings");
     let said = told(part, &blur, settings(40.0, 100.0), settings(25.0, 100.0));
-    assert_eq!(said, "radius 40 → 25px");
+    assert_eq!(said, "radius 40px → 25px");
 }
 
 #[test]
@@ -285,7 +320,7 @@ fn a_dispute_tells_all_three_sides() {
     );
     let expected = [
         "Position X was 0px, position Y was 0px in the common version",
-        "position X +10px, position Y 0px",
+        "position X 10px, position Y 0px",
         "position X 0px, position Y −5px",
     ];
     assert_eq!(told_place, expected);

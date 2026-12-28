@@ -2,12 +2,17 @@
 //!
 //! Ни документа, ни ядра здесь нет. Сравнение приходит готовыми строками от [`crate::app`], а отсюда уходит выбор человека:
 //! какие части взять и чья сторона права в споре.
+mod plan;
+
+pub use plan::Plan;
+
 use crate::model::{
     ids::{ClipId, MarkerId},
     project::SequenceId,
     time::Time,
 };
-use protocol::{AcceptWork, Choice, EditMode, Pick, Revision, Unit, VariantId};
+use plan::Stand;
+use protocol::{AcceptWork, Revision, Unit, VariantId};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
@@ -34,6 +39,8 @@ pub struct ChangeRow {
     /// Новое, что появилось ради этой перемены: дорожка, файл, внутренность графики. Едет вместе с ней, а галочку не решает:
     /// одну новую дорожку делят все клипы, которые на неё легли.
     pub brings: Vec<Unit>,
+    /// Убранные дорожки, с которых эта перемена уносит клип: с последним уходит и сама дорожка.
+    pub empties: Vec<Unit>,
     pub spot: Option<Spot>,
 }
 
@@ -135,13 +142,17 @@ pub struct Rehearsed {
     pub outcome: Result<Company, String>,
 }
 
-/// Что едет не по просьбе.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Чем кончилась примерка.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Company {
-    /// Без этого выбранное не живёт.
+    /// Просьба, которую примерили: её и исполнят. `None` — без снятого не живёт ничего из отмеченного.
+    pub work: Option<AcceptWork>,
+    /// Снято, но едет следом: без этого не живёт отмеченное рукой.
     pub comes_along: Vec<String>,
-    /// Это без оставленного не живёт само.
+    /// Отмечено, но остаётся: без снятого оно не живёт.
     pub stays: Vec<String>,
+    /// Части, чьи галочки поэтому сняты.
+    pub staying: Vec<Unit>,
 }
 
 /// Кнопка-глаз: плеер показывает ветку, а не то, куда её принимают.
@@ -161,12 +172,16 @@ pub struct Taking {
     /// Имена веток на миг открытия: панель переживёт и ветку, которую уже убрали.
     pub from_name: String,
     pub reading: Reading,
-    pub rehearsed: Option<Rehearsed>,
+    rehearsed: Option<Rehearsed>,
     pub peek: Peek,
     /// Почему последнее принятие не прошло.
     pub problem: Option<String>,
     /// Части, с которых галочку сняли. Помнят их, а не строки: сравнение пересчитывают, пока ветку правят.
     unticked: HashSet<Unit>,
+    /// Части, у которых галочку поставили рукой: они сильнее снятых раньше.
+    insisted: HashSet<Unit>,
+    /// Части, которые остались вслед за снятыми: это посчитала последняя примерка.
+    staying: HashSet<Unit>,
     verdicts: HashMap<Unit, Verdict>,
     /// Группы, раскрытые целиком, и раскрыт ли весь список.
     unfolded: HashSet<String>,
@@ -177,11 +192,10 @@ pub struct Taking {
     settled: Settled,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Settled {
     chosen: usize,
     undecided: usize,
-    work: Option<AcceptWork>,
 }
 
 impl Taking {
@@ -195,6 +209,8 @@ impl Taking {
             peek: Peek::default(),
             problem: None,
             unticked: HashSet::new(),
+            insisted: HashSet::new(),
+            staying: HashSet::new(),
             verdicts: HashMap::new(),
             unfolded: HashSet::new(),
             is_list_unfolded: false,
@@ -232,7 +248,12 @@ impl Taking {
 
     /// Берут ли перемену. Сняли галочку хотя бы с одной её части — не берут всю: порознь их не показывают.
     pub fn is_ticked(&self, row: &ChangeRow) -> bool {
-        !row.units.iter().any(|unit| self.unticked.contains(unit))
+        !self.is_refused(row) && !row.units.iter().any(|unit| self.staying.contains(unit))
+    }
+
+    /// Сняли ли галочку рукой.
+    fn is_refused(&self, row: &ChangeRow) -> bool {
+        row.units.iter().any(|unit| self.unticked.contains(unit))
     }
 
     pub fn tick_of(&self, object: &ChangedObject) -> Tick {
@@ -260,9 +281,12 @@ impl Taking {
 
     fn tick_row(&mut self, row: &ChangeRow, tick: Tick) {
         for unit in &row.units {
+            self.staying.remove(unit);
             if tick == Tick::On {
                 self.unticked.remove(unit);
+                self.insisted.insert(unit.clone());
             } else {
+                self.insisted.remove(unit);
                 self.unticked.insert(unit.clone());
             }
         }
@@ -289,9 +313,34 @@ impl Taking {
         self.settled.chosen
     }
 
-    /// Просьба к ядру с таким выбором, пока примеркой. `None` — просить ещё рано или нечего.
-    pub const fn work(&self) -> Option<&AcceptWork> {
-        self.settled.work.as_ref()
+    /// Осталось ли что-то вслед за снятым.
+    pub fn has_staying(&self) -> bool {
+        !self.staying.is_empty()
+    }
+
+    /// Выбор для примерки. `None` — примерять ещё рано или нечего.
+    pub fn plan(&self) -> Option<Plan> {
+        let comparison = self.comparison()?;
+        let units = |verdict| -> Vec<Unit> {
+            let disputes = self.disputes();
+            let own = disputes.filter(|dispute| self.verdict(dispute) == Some(verdict));
+            own.flat_map(|dispute| dispute.units.clone()).collect()
+        };
+        let won = units(Verdict::Theirs);
+        let has_wanted = !won.is_empty() || self.rows().any(|row| !self.is_refused(row));
+        if self.undecided() > 0 || !has_wanted {
+            return None;
+        }
+        let stand_of = |row: &ChangeRow| {
+            if self.is_refused(row) {
+                Stand::Refused
+            } else if row.units.iter().any(|unit| self.insisted.contains(unit)) {
+                Stand::Insisted
+            } else {
+                Stand::Usual
+            }
+        };
+        Some(Plan::new(comparison, stand_of, won, units(Verdict::Mine)))
     }
 
     /// Который это выбор: по номеру узнают, для него ли посчитана примерка.
@@ -305,19 +354,34 @@ impl Taking {
         known.filter(|known| known.turn == self.turn)
     }
 
+    /// Примерка готова: то, что не живёт без снятого, снимается следом.
+    pub fn hear(&mut self, rehearsed: Rehearsed) {
+        if rehearsed.turn != self.turn {
+            // Выбор тем временем поменяли: своя примерка у него ещё впереди.
+            return;
+        }
+        let staying = rehearsed.outcome.as_ref().map(|own| own.staying.clone());
+        self.staying = staying.unwrap_or_default().into_iter().collect();
+        self.rehearsed = Some(rehearsed);
+        self.count();
+    }
+
+    /// Выбор или само сравнение поменялись.
     fn settle(&mut self) {
+        self.turn += 1;
+        self.count();
+    }
+
+    fn count(&mut self) {
         let undecided = self.disputes().filter(|own| self.verdict(own).is_none());
         let undecided = undecided.count();
         let ticked = self.rows().filter(|row| self.is_ticked(row)).count();
-        let chosen = ticked + self.won().count();
+        let disputes = self.disputes();
+        let won = disputes.filter(|own| self.verdict(own) == Some(Verdict::Theirs));
         self.settled = Settled {
-            work: (undecided == 0 && chosen > 0)
-                .then(|| self.work_of(chosen))
-                .flatten(),
-            chosen,
+            chosen: ticked + won.count(),
             undecided,
         };
-        self.turn += 1;
     }
 
     fn disputes(&self) -> impl Iterator<Item = &DisputedChange> {
@@ -331,46 +395,6 @@ impl Taking {
         objects.flat_map(|object| &object.rows)
     }
 
-    /// Споры, решённые в пользу ветки.
-    fn won(&self) -> impl Iterator<Item = &DisputedChange> {
-        let disputes = self.disputes();
-        disputes.filter(|dispute| self.verdict(dispute) == Some(Verdict::Theirs))
-    }
-
-    /// Части, которые человек назвал сам: остальное, что войдёт, поедет за ними следом.
-    pub fn chosen_units(&self) -> Vec<Unit> {
-        let ticked = self.rows().filter(|row| self.is_ticked(row));
-        let ticked = ticked.flat_map(ChangeRow::whole);
-        let won = self.won().flat_map(|dispute| &dispute.units);
-        ticked.chain(won).cloned().collect()
-    }
-
-    fn work_of(&self, chosen: usize) -> Option<AcceptWork> {
-        let comparison = self.comparison()?;
-        let part = |unit: &Unit| Pick::Part(unit.clone());
-        let won = || self.won().flat_map(|own| &own.units);
-        let choice = if chosen == comparison.count() {
-            Choice::Everything
-        } else {
-            let ticked = self.rows().filter(|row| self.is_ticked(row));
-            let ticked = ticked.flat_map(ChangeRow::whole);
-            // Новую дорожку несут с собой все клипы, которые на неё легли, а называют её один раз.
-            let mut known = HashSet::new();
-            let picks = ticked.chain(won()).filter(|unit| known.insert(*unit));
-            Choice::Only(picks.map(part).collect())
-        };
-        Some(AcceptWork {
-            from: self.from,
-            into: Some(self.into),
-            // Берут то, на что смотрели, даже если ветка тем временем ушла вперёд.
-            at: Some(comparison.at),
-            choice,
-            prevails: won().map(part).collect(),
-            mode: EditMode::DryRun,
-            label: None,
-        })
-    }
-
     /// Новое сравнение. Снятые галочки и решения остаются: перемены узнают по частям, а не по месту в списке.
     pub fn follow(&mut self, reading: Reading) {
         if let Reading::Ready(comparison) = &reading {
@@ -382,15 +406,6 @@ impl Taking {
         self.reading = reading;
         self.settle();
     }
-}
-
-/// Та же часть, в какой бы из двух веток её ни назвали.
-pub fn is_same_part(one: &Unit, other: &Unit) -> bool {
-    let place = &other.place;
-    one.object == other.object
-        && one.part == other.part
-        && (&one.place.sequence, &one.place.look, &one.place.format)
-            == (&place.sequence, &place.look, &place.format)
 }
 
 /// Кого называют и как.
@@ -447,6 +462,11 @@ impl VariantsView {
         self.naming.is_some() || self.removing.is_some()
     }
 
+    /// Рисует ли сейчас плеер другую ветку, а не ту, что на таймлайне.
+    pub fn is_peeking(&self) -> bool {
+        self.taking.as_ref().is_some_and(Taking::is_peeking)
+    }
+
     /// Как отметить клип на таймлайне.
     pub fn mark_of(&self, clip: ClipId) -> Option<ClipMark> {
         let comparison = self.taking.as_ref()?.comparison()?;
@@ -457,7 +477,7 @@ impl VariantsView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{ObjectId, Place};
+    use protocol::{Choice, EditMode, ObjectId, Pick, Place};
 
     const MAIN: VariantId = VariantId::MAIN;
     const HELPER: VariantId = VariantId(2);
@@ -476,6 +496,7 @@ mod tests {
             words: "changed".to_owned(),
             units,
             brings: Vec::new(),
+            empties: Vec::new(),
             spot: None,
         }
     }
@@ -538,24 +559,26 @@ mod tests {
         assert_eq!(taking.tick_of(&comparison.objects[1]), Tick::On);
     }
 
+    fn choice(taking: &Taking) -> Choice {
+        taking.plan().unwrap().work().unwrap().choice
+    }
+
     #[test]
     fn nothing_is_asked_until_every_dispute_is_decided() {
         let (mut taking, comparison) = taking();
         let dispute = &comparison.disputes[0];
         assert_eq!((taking.undecided(), taking.chosen()), (1, 3));
-        assert_eq!(taking.work(), None);
+        assert!(taking.plan().is_none());
         taking.decide(dispute, Verdict::Theirs);
-        let work = taking.work().unwrap().clone();
+        let work = taking.plan().unwrap().work().unwrap();
         assert_eq!(work.choice, Choice::Everything);
         assert_eq!(work.prevails, [Pick::Part(part(3, "look.scale"))]);
         assert_eq!((work.at, work.mode), (Some(Revision(7)), EditMode::DryRun));
         taking.decide(dispute, Verdict::Mine);
-        let work = taking.work().unwrap().clone();
+        let work = taking.plan().unwrap().work().unwrap();
         assert!(work.prevails.is_empty());
-        let Choice::Only(picks) = work.choice else {
-            panic!("спорное обязано остаться: {:?}", work.choice);
-        };
-        assert_eq!(picks.len(), 4, "все части трёх строк");
+        let disputed = Pick::Part(part(3, "look.scale"));
+        assert_eq!(work.choice, Choice::Except(vec![disputed]));
         assert_eq!(taking.chosen(), 3);
     }
 
@@ -578,11 +601,11 @@ mod tests {
         let rows = &comparison.objects[0].rows;
         taking.toggle_row(&rows[0]);
         assert!(taking.is_ticked(&rows[1]));
-        let Choice::Only(picks) = taking.work().unwrap().choice.clone() else {
-            panic!("взяли не всё");
-        };
-        let expected = [part(2, "place"), track, part(3, "place")];
-        assert_eq!(picks, expected.map(Pick::Part));
+        let left = Pick::Part(part(1, "place"));
+        assert_eq!(choice(&taking), Choice::Except(vec![left]));
+        taking.toggle_row(&rows[1]);
+        taking.toggle_row(&rows[2]);
+        assert!(taking.plan().is_none(), "везти её больше некому");
     }
 
     #[test]
@@ -592,7 +615,8 @@ mod tests {
         for object in &comparison.objects {
             taking.toggle_object(object);
         }
-        assert_eq!((taking.chosen(), taking.work()), (0, None));
+        assert_eq!(taking.chosen(), 0);
+        assert!(taking.plan().is_none());
     }
 
     /// Ветку правят, пока на неё смотрят: выбор остаётся при тех же переменах, а решение — при том же споре.
@@ -614,31 +638,50 @@ mod tests {
         assert_eq!(taking.undecided(), 1, "спор вернулся — решают заново");
     }
 
+    fn heard(taking: &Taking, staying: Vec<Unit>) -> Rehearsed {
+        Rehearsed {
+            turn: taking.turn(),
+            outcome: Ok(Company {
+                staying,
+                ..Company::default()
+            }),
+        }
+    }
+
     #[test]
     fn a_rehearsal_of_another_choice_is_not_believed() {
         let (mut taking, comparison) = taking();
         taking.decide(&comparison.disputes[0], Verdict::Theirs);
-        taking.rehearsed = Some(Rehearsed {
-            turn: taking.turn(),
-            outcome: Ok(Company::default()),
-        });
+        let late = heard(&taking, vec![part(1, "look.opacity")]);
+        taking.hear(late.clone());
         assert!(taking.rehearsed_now().is_some());
         taking.toggle_object(&comparison.objects[1]);
         assert_eq!(taking.rehearsed_now(), None);
+        let before = taking.clone();
+        taking.hear(late);
+        assert_eq!(taking, before);
     }
 
-    /// Ответ ядра называет ту же часть уже в принимающей ветке.
+    /// Сняли одну — не живущая без неё снялась следом. Отметили её рукой — она снова в деле и сильнее снятой.
     #[test]
-    fn a_part_is_known_in_either_branch() {
-        let (taking, _) = taking();
-        let told = |clip, name| Unit {
-            place: Place::root(MAIN),
-            ..part(clip, name)
+    fn a_tick_goes_after_the_one_it_needs_and_comes_back_by_hand() {
+        let (mut taking, comparison) = taking();
+        taking.decide(&comparison.disputes[0], Verdict::Mine);
+        let [first, second] = &comparison.objects[..] else {
+            panic!("два объекта");
         };
-        let chosen = taking.chosen_units();
-        let has_chosen = |unit| chosen.iter().any(|own| is_same_part(own, &unit));
-        assert!(has_chosen(told(1, "place")));
-        assert!(!has_chosen(told(1, "fades")));
-        assert!(!has_chosen(told(3, "look.scale")), "спор не решён");
+        taking.toggle_object(second);
+        taking.hear(heard(&taking, vec![part(1, "look.opacity")]));
+        assert_eq!(taking.tick_of(first), Tick::Partly);
+        assert_eq!(taking.chosen(), 1);
+        assert!(taking.has_staying());
+        taking.toggle_row(&first.rows[1]);
+        assert_eq!((taking.tick_of(first), taking.chosen()), (Tick::On, 2));
+        let insisted = taking.plan().unwrap().insisted().unwrap();
+        let by_hand = Pick::Part(part(1, "look.opacity"));
+        assert_eq!(insisted.choice, Choice::Only(vec![by_hand]));
+        // Вернули и снятую: спорить больше некому.
+        taking.toggle_object(second);
+        assert!(taking.plan().unwrap().insisted().is_none());
     }
 }

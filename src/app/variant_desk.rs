@@ -207,7 +207,7 @@ impl EditorApp {
                 }
                 Done::Rehearsed { turn, outcome } => {
                     if let Some(taking) = &mut self.state.variants.taking {
-                        taking.rehearsed = Some(Rehearsed { turn, outcome });
+                        taking.hear(Rehearsed { turn, outcome });
                     }
                 }
             }
@@ -275,15 +275,14 @@ impl EditorApp {
                 return Some(Task::Compare(pair));
             }
             let turn = taking.turn();
-            if let Some(work) = taking.work()
-                && taking.rehearsed_now().is_none()
+            if taking.rehearsed_now().is_none()
                 && desk.rehearsing != Some(turn)
+                && let Some(plan) = taking.plan()
             {
                 desk.rehearsing = Some(turn);
                 return Some(Task::Rehearse {
                     turn,
-                    work: Box::new(work.clone()),
-                    chosen: taking.chosen_units(),
+                    plan: Box::new(plan),
                 });
             }
         }
@@ -451,10 +450,9 @@ impl EditorApp {
             return;
         };
         let count = taking.chosen();
-        let is_rehearsed = taking
-            .rehearsed_now()
-            .is_some_and(|own| own.outcome.is_ok());
-        let Some(work) = taking.work().filter(|_| is_rehearsed) else {
+        let rehearsed = taking.rehearsed_now().map(|own| &own.outcome);
+        let work = rehearsed.and_then(|own| own.as_ref().ok()?.work.as_ref());
+        let Some(work) = work else {
             // Без примерки человек не узнал бы, что едет следом.
             return self
                 .state

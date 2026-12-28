@@ -133,6 +133,7 @@ pub(super) fn read(
     let (disputed, taken): (Vec<_>, Vec<_>) =
         loose.partition(|own| own.difference.side == Side::Dispute);
     let company = Company::of(&taken);
+    let closed = closed_tracks(&taken);
     let mut groups: BTreeMap<Group, Vec<Loose<'_>>> = BTreeMap::new();
     let mut marks = HashMap::new();
     for one in taken {
@@ -166,6 +167,10 @@ pub(super) fn read(
         let object = reader.object(&group, &[one], &mut left);
         objects.push((group.shelf(), object));
     }
+    let rows = objects.iter_mut().flat_map(|(_, object)| &mut object.rows);
+    for row in rows {
+        row.empties = reader.emptied(row, &closed);
+    }
     // Стоящее на таймлайне идёт в том же порядке, что и там.
     objects.sort_by_key(|(shelf, object)| (*shelf, object.spot.map(|spot| spot.at)));
     for one in &disputed {
@@ -182,6 +187,18 @@ pub(super) fn read(
         disputes: reader.disputes(&disputed),
         marks,
     }
+}
+
+/// Дорожки, которых в ветке больше нет.
+fn closed_tracks(taken: &[Loose<'_>]) -> HashMap<TrackId, Unit> {
+    let removed = taken.iter().filter(|one| one.is_removed());
+    let tracks = removed.filter_map(|one| {
+        let ObjectId::Track(id) = one.object() else {
+            return None;
+        };
+        Some((TrackId::from_value(*id), one.difference.unit.clone()))
+    });
+    tracks.collect()
 }
 
 fn mark(marks: &mut HashMap<ClipId, ClipMark>, clip: ClipId, own: ClipMark) {
@@ -292,6 +309,7 @@ impl Reader<'_> {
                     words: words.join(", "),
                     units,
                     brings,
+                    empties: Vec::new(),
                     spot: self.spot(&ObjectId::Clip(clip.value())),
                 },
             ))
@@ -334,6 +352,7 @@ impl Reader<'_> {
                     words: self.words(host),
                     units,
                     brings,
+                    empties: Vec::new(),
                     spot: self.spot(host.object()),
                 },
             )];
@@ -377,8 +396,25 @@ impl Reader<'_> {
             words,
             units: units.collect(),
             brings: Vec::new(),
+            empties: Vec::new(),
             spot,
         }
+    }
+
+    /// Убранные дорожки, с которых перемена уносит клип: он убран вместе с ними или переехал.
+    fn emptied(&self, row: &ChangeRow, closed: &HashMap<TrackId, Unit>) -> Vec<Unit> {
+        let gone = row.units.iter().filter_map(|unit| {
+            let ObjectId::Clip(id) = &unit.object else {
+                return None;
+            };
+            let clip = ClipId::from_value(*id);
+            let stood = self.ours.clips.get(&clip)?.track;
+            let stands = self.theirs.clips.get(&clip).map(|seated| seated.track);
+            let has_left = stands != Some(stood);
+            let is_about_place = matches!(unit.part.as_deref(), None | Some("place"));
+            closed.get(&stood).filter(|_| has_left && is_about_place)
+        });
+        gone.cloned().collect()
     }
 
     /// Дорожка, которая появилась ради этого клипа.

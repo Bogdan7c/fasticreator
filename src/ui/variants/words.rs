@@ -14,10 +14,7 @@ use crate::model::dispute::Part;
 use nouns::noun;
 use property::{Id, Knob};
 use serde_json::{Map, Value};
-use values::{
-    fraction, moment, seconds, shift, short, short_value, shown, span, suffix_of_knob,
-    suffix_of_named,
-};
+use values::{fraction, moment, seconds, shift, short, short_value, shown, span, went};
 
 /// О какой части речь и как зовут ручки её объекта.
 #[derive(Clone, Copy)]
@@ -169,9 +166,7 @@ fn fact(knob: Option<&Knob>, was: Option<&Value>, now: Option<&Value>) -> String
     let name = lowered(knob.name());
     let of = |value: Option<&Value>| shown(knob, value?);
     match of(was).zip(of(now)) {
-        Some((was, now)) if was != now => {
-            format!("{name} {was} → {now}{}", suffix_of_knob(knob))
-        }
+        Some((was, now)) if was != now => format!("{name} {}", went(&was, &now)),
         // Кривую, градиент и форму в строку не уложить, а совсем мелкой разницы в числе не видно.
         _ => format!("{name} {CHANGED}"),
     }
@@ -360,7 +355,7 @@ fn named(
     };
     let sides = short_value(name, was).zip(short_value(name, now));
     if let Some((was, now)) = sides.filter(|(was, now)| was != now) {
-        return vec![format!("{noun} {was} → {now}{}", suffix_of_named(name))];
+        return vec![format!("{noun} {}", went(&was, &now))];
     }
     // Чего не было, то появилось; пустой список — тоже «не было».
     let there = |value: Option<&'_ Value>| match value {
@@ -481,10 +476,7 @@ fn standing(
     [ours, theirs]: [Option<&Value>; 2],
 ) -> Vec<Standing> {
     if let Part::Named(name) = subject.part {
-        let told = |value| {
-            let own = short_value(name, value)?;
-            Some(format!("{own}{}", suffix_of_named(name)))
-        };
+        let told = |value| Some(short_value(name, value)?.to_string());
         let all = told(base).zip(told(ours)).zip(told(theirs));
         let one = all
             .zip(noun(name))
@@ -509,7 +501,7 @@ fn standing(
     let find = |list: &[Entry], knob: &Knob| {
         let mut list = list.iter();
         let (.., value) = list.find(|(own, ..)| *own == knob.id())?;
-        Some(format!("{}{}", shown(knob, value)?, suffix_of_knob(knob)))
+        Some(shown(knob, value)?.to_string())
     };
     let told = was.iter().filter_map(|(id, ..)| {
         let knob = (subject.knobs)(*id)?;

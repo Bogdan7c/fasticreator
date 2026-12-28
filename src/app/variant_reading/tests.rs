@@ -145,7 +145,7 @@ fn a_clip_gathers_everything_done_to_it() {
         kind: EffectKind::from(BuiltInEffect::GaussianBlur),
         placement: EffectPlacement::Last,
     });
-    let rows = &["opacity 100 → 40%", "Gaussian blur added"];
+    let rows = &["opacity 100% → 40%", "Gaussian blur added"];
     assert_eq!(bench.told(), [told("talk.mp4", rows)]);
     let comparison = bench.read();
     assert_eq!(comparison.count(), 2);
@@ -258,7 +258,7 @@ fn captions_of_one_track_are_one_group() {
     );
     let rows = &[
         "“Hello there” 0.5 s later",
-        "“How are you” 0.5 s later, opacity 100 → 50%",
+        "“How are you” 0.5 s later, opacity 100% → 50%",
         "“Good bye” removed",
     ];
     assert_eq!(bench.told(), [told("Captions", rows)]);
