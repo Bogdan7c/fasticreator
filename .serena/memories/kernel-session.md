@@ -13,4 +13,9 @@ One montage opened for many clients. `Host` belongs to the program, `Session` (C
 - Protocol description: `docs/core/protocol.json` and `language.json`, checked and written by `cargo xtask language [--write]`. Every kernel refusal reason is in `kernel::reasons::ALL` with words.
 - Tick: `host.tick()` then `ear_for_tick().wait_for_news(..)`.
 
-Not wired into the window yet: `src/app/window_controller.rs` still owns an `EditorController`.
+## Window as a client
+- `src/session`: builds the `Host` (ports, `[clients]` limits in `settings.rs`), connects the owner window, `Keeper` runs two threads (deadlines, news) and stops with them on drop.
+- `src/app/window_controller.rs`: owner `Link` plus the last `View`; every edit goes through `Session`, then `follow()` takes a fresh view. `catch_up()` at the start of a frame shows edits of others. A preview without an open gesture is an ordinary command (typed numbers).
+- Refusals of the kernel in the window's words: `src/refusal_words/core.rs`.
+- Tests: `src/app/neighbour_tests.rs` (a foreign program speaking only the protocol), `src/session/tests.rs`.
+- `EditorController` may be named only in `crates/document`, the kernel session and `src/scene` (rule `bypass`).
