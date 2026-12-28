@@ -1,5 +1,5 @@
 {
-  "reviewed": "2026-12-27",
+  "reviewed": "2026-12-28",
   "kind": "Fasticreator baseline",
   "egui": "0.36.2",
   "harness": "egui_kittest eframe PREDICTABLE",
@@ -152,7 +152,7 @@
     },
     {
       "file": "effects.png",
-      "sha256": "8108f4bf45a36f90aca64421b2ebadf5f56c3abaa41c3bfb2cc50c0ece02b817",
+      "sha256": "7774a3e978dfe3e4259d4faf453d38f762d3f2b50a60b16e91d2c1ef544c241e",
       "pixels": "1360x780"
     },
     {
@@ -272,7 +272,7 @@
     },
     {
       "file": "light-effects-keyframes.png",
-      "sha256": "f86b802806627c87ba43eeaee9b4ec137268b4871e7010a17a4dbcda744e0eb8",
+      "sha256": "cdb50f8beee560c9c50146e717b019eed8330a5628b54432ef612a6b6ee7d32a",
       "pixels": "1360x780"
     },
     {
@@ -282,7 +282,7 @@
     },
     {
       "file": "light-export-dialog.png",
-      "sha256": "6fa11d7a64d6d9e30dac9aa7b5a49e66c31b50faea1c5d918c16671feaad03b0",
+      "sha256": "b39543fd0bb343cdceb2cb486ec58222992775e5ff68a123319f0af1bc7f0060",
       "pixels": "1360x780"
     },
     {
