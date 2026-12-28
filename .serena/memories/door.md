@@ -11,6 +11,7 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 
 ## Invariants
 - Both channels are off by default. A secret is shown once and never logged; `Debug` hides the secret and its print.
+- Before refusing a knock or a page the door asks for fresh passes (`Door::renew_passes_by` -> `Admission::renew`), at most 4 times a second for the whole crowd (`channel/src/renewal.rs`).
 - An unreadable `connectors.json` lets nobody in and is never overwritten.
 - A page connects only from an address its connector lists; Host and Origin are checked before the first message.
 - Replacing the document goes under the kernel lock with the same check that promised nothing is lost.

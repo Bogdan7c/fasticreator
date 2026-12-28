@@ -402,6 +402,28 @@ fn a_program_disconnected_in_one_editor_is_disconnected_in_all() {
     );
 }
 
+/// Коннектор завели или сменили ему секрет в другой программе, и он стучится тут же: открытое окно без кадров списка ещё не
+/// перечитывало, но и отказать по старому не вправе.
+#[test]
+fn a_connector_added_elsewhere_is_let_in_at_once() {
+    let folder = TempDir::new("door-fresh");
+    let mut window = Program::over(&folder);
+    window.open(&folder);
+    let elsewhere = Program::over(&folder);
+    // Много раз подряд: случайно успеть за очередным взглядом на список так не выйдет.
+    for number in 0..5 {
+        let own = elsewhere.add(&format!("Helper {number}"), Level::Edit);
+        let client = window.connect(&own).unwrap();
+        mark(&client, &format!("{number}.3s")).unwrap();
+        let renewed = DoorAction::ReplaceSecret(own.0.clone());
+        let Ok(DoorAnswer::Secret { connector, secret }) = elsewhere.desk.carry_out(renewed) else {
+            panic!("секрет не сменился");
+        };
+        window.connect(&(connector, secret)).unwrap();
+        assert!(window.connect(&own).is_err(), "прежний секрет ещё годится");
+    }
+}
+
 /// В файле лежит отпечаток, а не секрет; прочитать файл может только владелец.
 #[test]
 fn the_secret_is_shown_once_and_never_kept() {

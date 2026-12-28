@@ -144,7 +144,7 @@ impl DoorDesk {
         Self {
             host: host.clone(),
             session,
-            admission: Arc::new(Admission::new(host.clone(), door.clone(), folder)),
+            admission: Admission::new(host.clone(), door.clone(), folder),
             door,
             settings,
             clients,

@@ -11,6 +11,7 @@ use crate::{
     pass::{Origin, Pass, Passes},
     pipe::Pipe,
     record,
+    renewal::Renewal,
     turned::{Turned, TurnedAway, Why},
     web::{self, WebDoor, WebPlace},
 };
@@ -33,6 +34,7 @@ pub(crate) struct Shared {
     pub deliveries: Vec<Delivery>,
     limits: Mutex<DoorLimits>,
     passes: Mutex<Passes>,
+    renewal: Renewal,
     book: Arc<Book>,
     turned: Turned,
 }
@@ -44,6 +46,12 @@ impl Shared {
 
     pub fn passes(&self) -> MutexGuard<'_, Passes> {
         self.passes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Пускают ли пропуска. Прежде чем отказать, у владельца спрашивают свежие: коннектор могли завести, а секрет сменить
+    /// только что и в другой программе.
+    pub fn is_let_in(&self, by: impl Fn(&Passes) -> bool) -> bool {
+        by(&self.passes()) || (self.renewal.renew() && by(&self.passes()))
     }
 
     pub fn book(&self) -> &Book {
@@ -74,6 +82,7 @@ impl Door {
             deliveries,
             limits: Mutex::new(limits),
             passes: Mutex::default(),
+            renewal: Renewal::default(),
             book: Arc::default(),
             turned: Turned::default(),
         }))
@@ -91,6 +100,12 @@ impl Door {
             let passes = self.0.passes();
             passes.still_admits(&proof.connector, secret, page)
         });
+    }
+
+    /// Кто принесёт свежие пропуска, когда по нынешним кого-то не пускают: вызов сам зовёт [`set_passes`](Self::set_passes),
+    /// если список поменялся. Чаще нескольких раз в секунду его не позовут, сколько бы чужаков ни стучалось.
+    pub fn renew_passes_by(&self, renew: impl Fn() + Send + Sync + 'static) {
+        self.0.renewal.by(Box::new(renew));
     }
 
     pub fn connections(&self) -> Vec<Connection> {
