@@ -13,6 +13,13 @@ Human-readable: `docs/core/variants.md` (places, rights, cases, costs). Contract
 - One merge for everything (`mem:document-places`). Never write a second one.
 - Rights: own branch `edit_own_variant`, main and foreign `edit_directly`, accept `merge` in the receiving one; removing a foreign branch and reverting foreign work: owner only. `Inside::site` decides.
 - A branch closed to a client must not show up anywhere: list, events (`events/sight.rs` strips `from_variant`), history, refusals.
+- `Capability.acts_on` (`ActsOn::{OneVariant, Whole}`, no default) decides the ground of rights: `Ground::Whole` asks for rights without a variant, so an own branch or a grant limited to one branch never opens `project.*`, `job.cancel` or diagnostics. The complete list of whole ones is in `src/session/reach_tests.rs`: a new capability fails there until placed.
+- A stored refusal keeps the detail of every branch it was built from (`detail.rs` `Shown.sources`); it is checked again on repeat, in events and in lists.
+- One rule for spare tracks: `Track::is_spare` (`track_cleanup.rs`) in editing, merging and opening. A tuned empty track (hidden, locked, muted, volume, effects) stays; solo, role and name do not count. `needs_track` also keeps the main one.
+- Circles of leads and a lost leader found after a merge are disputes (`rules/ties.rs` `check_leads`), never silently dropped. An own edit still turns a lost lead into keys.
+- `choice/lacks.rs`: a part pulls in the fewest changes that cure the document, found by probing.
+- Snapshots kept by bases are weighed with the history entry (`editor/beside.rs`) and leave with it.
+- A project file is checked whole before any document is read (`VariantsFile::check`): order is free, circles, foreign parents, counters at the edge and more than `MOST_VARIANTS` are refusals.
 - Content is not moved from a branch where the client cannot read content into one where he can.
 - Accept only between a branch and its parent. A parent of another branch cannot be removed.
 - `Edit`/reads name their branch in `Place.variant`; `Situation` tells about the chosen one.
@@ -32,5 +39,9 @@ Human-readable: `docs/core/variants.md` (places, rights, cases, costs). Contract
 - `LivePreview::Variant` shows another branch in the player only; `VariantsView::is_peeking` turns the whole preview canvas off meanwhile. `follow_shown()` closes tools when the shown branch changed, also from outside.
 - File-only settings `[variants]` (`src/workspace/variants.rs`). Undo of a program's work: `ui/connections/undoing.rs`, `door_desk::revert_connector` (a program may have come under several `ClientId`s: `ConnectorView::people`).
 - `crates/client/src/variants.rs`; conversation in `docs/core/clients.md` §8 is replayed by `tests/guide.rs`.
+
+Random checks: seeds from 10_000_000 also tie clips to each other (`editor/tests/dice/tying.rs`); older seeds must keep their sequences, `rare_*` stand on them. Walks over branches with row reverts and undo/redo: `crates/kernel/tests/branch_walks.rs`. A guest with random partial rights: `branch_veils.rs` (secret words per branch, own model of rights).
+- `with_even_tracks` (`merge/tracks.rs`) puts tracks that left by themselves back into a side or into the base before a merge: object numbers are never reused, so a track both sides have and the base lacks was lost by the base.
+- `past_of` tells `made_at` and `touched` (compared outside the lock, only for the shown page); `compare_variants` returns `Comparison` with both versions, a page names the other one in `against`, the next pages ask with `with_at`.
 
 Tests: `crates/kernel/tests/{variants,accepting,reverting,branch_rights,branch_files,crossings,workshop}.rs`, `lock_memory.rs`, `src/app/{window_variants,variant_panel}_tests.rs`, `src/app/variant_reading/tests.rs`, `src/app/door_tests/undoing.rs`, `crates/client/tests/branches.rs`. Costs: `cargo run --release -p kernel --example variant_cost`.
