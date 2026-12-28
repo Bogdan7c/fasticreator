@@ -241,22 +241,13 @@ impl CardSide {
             return Ok(false);
         }
         if own.is_carrying(card, speed, slice)? {
-            // До пуска кусок и так дождутся, а посреди игры ждут изредка и недолго: иначе о скорости не узнать.
-            let is_playing = listener.allowance.stage() == Stage::Playing;
-            if is_playing && !own.is_slice_ashore() && speed.wants_measure() {
-                let patience = patience_for_card(&live, listener).min(slice * 2);
-                let began = Instant::now();
-                own.wait_for_slice(card, convoy, patience, speed)?;
-                let waited = began.elapsed();
-                listener.allowance.spend(&live, waited);
-                self.graph.meter().waited(waited);
-            }
             return Ok(false);
         }
         let room = convoy.room_for_catching_up(slice)?;
         if room.is_zero() {
             return Ok(false);
         }
+        let speed = speed.for_slices(ground.shape.rate.hertz());
         let room = speed.frames_in(room).unwrap_or(TRIAL_FRAMES);
         let until = ground.snapshots.borrow().stop_before(own.next(), until);
         let loaded = own.catch_up(card, until, room.max(LEAST_FRAMES), ground, convoy)?;

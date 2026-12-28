@@ -20,6 +20,8 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 struct Slice {
     voyage: Rc<Voyage>,
     frames: u32,
+    /// Через сколько после отправки его в последний раз застали в пути.
+    seen: Duration,
 }
 
 /// Откуда ход берёт звук.
@@ -121,17 +123,23 @@ impl Walk {
         speed: &CardSpeed,
         usual: Duration,
     ) -> gpu::Result<bool> {
-        let Some(slice) = &self.slice else {
+        let Some(slice) = &mut self.slice else {
             return Ok(false);
         };
         match slice.voyage.departed()? {
             Some(departed) if card.gpu.is_finished(departed.mark)? => {
                 let within = departed.at.elapsed() / slice.voyage.crew();
-                speed.returned_early(slice.frames, within, usual);
+                speed.returned_early(slice.frames, (slice.seen, within), usual);
                 self.slice = None;
                 Ok(false)
             }
-            Some(_) | None => Ok(true),
+            Some(departed) => {
+                let elapsed = departed.at.elapsed() / slice.voyage.crew();
+                slice.seen = elapsed;
+                speed.still_on_its_way(slice.frames, elapsed, usual);
+                Ok(true)
+            }
+            None => Ok(true),
         }
     }
 
@@ -185,7 +193,11 @@ impl Walk {
         }
         let frames = u32::try_from(self.next - began).unwrap_or(u32::MAX);
         if let Some(voyage) = last.and_then(|slot| self.line.voyage_of(slot)) {
-            self.slice = Some(Slice { voyage, frames });
+            self.slice = Some(Slice {
+                voyage,
+                frames,
+                seen: Duration::ZERO,
+            });
         }
         Ok(frames)
     }
