@@ -179,9 +179,6 @@ fn the_window_itself() {
     mark(&mut app, 102.0);
     // Настройка изменена, а срок её записи ещё не вышел.
     app.change_settings(|own| own.hover_previews = !own.hover_previews);
-    if mood.contains(EDITED) {
-        edit_without_a_pause(app.controller.host());
-    }
     if mood.contains(SHELVED) {
         // Рук у полок здесь нет, и кадров тоже: просьба остаётся тому, кто прощается.
         save_a_curve(&mut app);
@@ -192,6 +189,10 @@ fn the_window_itself() {
         .unwrap();
     println!("ready");
     std::io::stdout().flush().unwrap();
+    if mood.contains(EDITED) {
+        // Начни программа раньше — её первые слова пропали бы: до «ready» проверка ничего не считает.
+        edit_without_a_pause(app.controller.host());
+    }
     called.recv().unwrap();
     if mood.contains(HUNG) {
         println!("asked");
