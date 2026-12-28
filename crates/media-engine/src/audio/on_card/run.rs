@@ -10,6 +10,7 @@ use super::{
     listener::{Listener, Urgency},
     outlet::{Outlet, Told},
     settings::{GraphSettings, frames_of},
+    snapshots::Snapshots,
     standby::Standby,
     walk::Ground,
     warmth::{measure, played},
@@ -17,7 +18,7 @@ use super::{
 };
 use crate::timeline::AudioFormat;
 use sound::{Block, Direction, Generation, Lasting, Layout, Onset, PlayedScore, Timing};
-use std::collections::VecDeque;
+use std::{cell::RefCell, collections::VecDeque};
 
 mod hearing;
 mod starting;
@@ -61,6 +62,7 @@ pub(in crate::audio) struct GraphRun {
     card: Option<CardSide>,
     standby: Option<Standby>,
     history: History,
+    snapshots: RefCell<Snapshots>,
     /// Прогрев, под который занята память.
     remembers: i64,
     /// Вход, которого ещё не набралось на блок. Первый его отсчёт — `fed`.
@@ -130,6 +132,14 @@ impl GraphRun {
         } else {
             0
         };
+        // Снимок верен, пока граф зависит только от ручек.
+        let snapshots = match &card {
+            Some(card) if urgency == Urgency::Live && !graph.checked().hears_entry() => {
+                let rate = format.sample_rate;
+                Snapshots::new(&settings.live, card.state_bytes(), depth.frames, rate)
+            }
+            _ => Snapshots::none(),
+        };
         let channels = usize::from(channels);
         Ok(Self {
             show: show.clone(),
@@ -140,6 +150,7 @@ impl GraphRun {
             card,
             standby,
             history: History::new(room, channels),
+            snapshots: RefCell::new(snapshots),
             remembers: depth.frames,
             entry: Vec::with_capacity(2 * longest * channels),
             fed: 0,
@@ -180,6 +191,7 @@ impl GraphRun {
             let score = played(show, format);
             let timing = measure(show, &score, format)?;
             if self.has_room_for(&timing) {
+                self.snapshots.get_mut().forget();
                 (self.show, self.score, self.timing) = (show.clone(), score, timing);
                 return Ok(self);
             }
@@ -262,6 +274,9 @@ impl GraphRun {
                 self.score = score.after(&self.score, self.fed, glide, kept_from);
                 self.timing = timing;
                 self.show = show.clone();
+                // Дальше прежние ручки слышны ещё весь прогрев.
+                let clean_from = self.fed + i64::from(glide) + self.longest_warm_up();
+                self.snapshots.get_mut().knobs_turned(clean_from);
                 self.plan_next();
                 return Ok(());
             }
@@ -519,7 +534,7 @@ impl GraphRun {
         let mut pending = std::mem::take(&mut self.pending);
         let origin_before = |place: i64| {
             let from = place - self.depth_before(place).frames;
-            self.origin(from.max(known_from).max(self.start.earliest), place)
+            self.card_origin(from.max(known_from).max(self.start.earliest), place)
         };
         let ground = Ground {
             score: &self.score,
@@ -527,6 +542,8 @@ impl GraphRun {
             shape,
             known_from,
             origin_before: &origin_before,
+            snapshots: &self.snapshots,
+            meter: self.show.graph().meter(),
         };
         let waiting = pending.iter_mut();
         let waiting = waiting.filter(|pending| pending.sending == Sending::Waiting);
@@ -566,7 +583,7 @@ impl GraphRun {
                 Outlook::Short { from } => {
                     let place = oldest.block.first_frame;
                     let from = from.max(self.start.earliest).min(place);
-                    let origin = self.origin(from, place);
+                    let origin = self.card_origin(from, place);
                     if let Some(card) = &mut self.card {
                         card.open_short(origin, place, &self.listener);
                     }

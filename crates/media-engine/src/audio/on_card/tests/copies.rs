@@ -35,6 +35,7 @@ fn cargo<'a>(block: &'a Block, score: &'a PlayedScore, entry: &'a [f32]) -> line
         entry,
         patience: settings().file.patience,
         haste: convoy::Haste::Sounding,
+        snapshot: None,
     }
 }
 

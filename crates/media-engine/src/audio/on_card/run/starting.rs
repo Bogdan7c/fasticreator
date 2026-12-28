@@ -4,6 +4,7 @@ use crate::audio::on_card::{
     allowance::Need,
     listener::Urgency,
     settings::{GraphSettings, frames_of},
+    slots::Memory,
     warmth::{Depth, Origin, played},
 };
 use sound::{Lasting, Onset, Timing};
@@ -38,8 +39,7 @@ impl Start {
 
 impl GraphRun {
     /// Самый долгий прогрев графа при этих ручках, в отсчётах.
-    #[cfg(test)]
-    pub(in crate::audio) fn warm_up(&self) -> i64 {
+    pub(in crate::audio::on_card) fn longest_warm_up(&self) -> i64 {
         self.depth(self.timing.warm_up).frames
     }
 
@@ -95,6 +95,12 @@ impl GraphRun {
         self.generation = self.generation.next();
         self.score = played(&self.show, self.format);
         self.entry.clear();
+        let snapshots = self.snapshots.get_mut();
+        if self.start.earliest != start.earliest {
+            // Звук до места пуска теперь другой, и состояние тоже.
+            snapshots.forget();
+        }
+        snapshots.begin(start.needed_from);
         self.start = start;
         self.fed = start.from;
         self.history.start_over(start.from);
@@ -113,7 +119,7 @@ impl GraphRun {
         } else {
             (start.needed_from - self.depth_before(start.needed_from).frames).max(start.earliest)
         };
-        let origin = self.origin(from, start.needed_from);
+        let origin = self.card_origin(from, start.needed_from);
         self.enters_at = origin.from;
         if let Some(card) = &mut self.card {
             card.start_over(origin, &self.listener.convoy);
@@ -123,11 +129,7 @@ impl GraphRun {
 
     /// Начало на отсчёте `from` ради звука на отсчёте `place`.
     pub(super) fn origin(&self, from: i64, place: i64) -> Origin {
-        let exact = |exact_from| Origin {
-            from,
-            exact_from,
-            onset: Onset::default(),
-        };
+        let exact = |exact_from| Origin::exact(from, exact_from, Memory::Silence);
         // Раньше самого начала ничего не звучало: тишина там и есть верное состояние.
         if from <= self.start.earliest {
             return exact(from);
@@ -143,7 +145,17 @@ impl GraphRun {
             from,
             exact_from: depth.exact_after(from + i64::from(frames)),
             onset: Onset { at: from, frames },
+            memory: Memory::Silence,
         }
+    }
+
+    /// То же для видеокарты: если по дороге есть снимок, начинают с него.
+    pub(super) fn card_origin(&self, from: i64, place: i64) -> Origin {
+        let snapshot = self.snapshots.borrow_mut().nearest(from, place);
+        snapshot.map_or_else(
+            || self.origin(from, place),
+            |(at, state)| Origin::exact(at, at, Memory::Snapshot(state)),
+        )
     }
 }
 

@@ -68,8 +68,15 @@ pub struct GraphReport {
     pub rough_blocks: u64,
     /// Сколько раз такой звук стал точным.
     pub exact_returns: u64,
+    /// Сколько раз точный ход догнал короткий и сменил его. Остальные стали точными сами, со временем.
+    pub handovers: u64,
     /// Сколько раз точный ход бросил погоню: видеокарта считает граф медленнее, чем он играет.
     pub chases_given_up: u64,
+    /// Сколько снимков состояния сделано и сколько раз звук со снимка продолжили.
+    pub snapshots_taken: u64,
+    pub snapshots_recalled: u64,
+    /// Видеокарта не дала памяти под снимок: дальше граф обходится без них.
+    pub snapshots_refused: u64,
     /// Сколько уже отправленных блоков выбросили из-за прыжка или смены плана.
     pub stale_blocks: u64,
     /// Сколько отсчётов пришлось прижать к пределу громкости.
@@ -92,7 +99,11 @@ pub(super) struct GraphMeter {
     missed_blocks: AtomicU64,
     rough_blocks: AtomicU64,
     exact_returns: AtomicU64,
+    handovers: AtomicU64,
     chases_given_up: AtomicU64,
+    snapshots_taken: AtomicU64,
+    snapshots_recalled: AtomicU64,
+    snapshots_refused: AtomicU64,
     stale_blocks: AtomicU64,
     clamped_samples: AtomicU64,
     card_returns: AtomicU64,
@@ -138,7 +149,11 @@ impl GraphMeter {
             missed_blocks: read(&self.missed_blocks),
             rough_blocks: read(&self.rough_blocks),
             exact_returns: read(&self.exact_returns),
+            handovers: read(&self.handovers),
             chases_given_up: read(&self.chases_given_up),
+            snapshots_taken: read(&self.snapshots_taken),
+            snapshots_recalled: read(&self.snapshots_recalled),
+            snapshots_refused: read(&self.snapshots_refused),
             stale_blocks: read(&self.stale_blocks),
             clamped_samples: read(&self.clamped_samples),
             card_returns: read(&self.card_returns),
@@ -199,11 +214,27 @@ impl GraphMeter {
             .send();
     }
 
+    pub(super) fn handed_over(&self) {
+        add(&self.handovers, 1);
+    }
+
     pub(super) fn chase_given_up(&self, first_frame: i64) {
         add(&self.chases_given_up, 1);
         trace::event(&CHASE_GIVEN_UP)
             .value(Value::audio_frames(first_frame))
             .send();
+    }
+
+    pub(super) fn snapshot_taken(&self) {
+        add(&self.snapshots_taken, 1);
+    }
+
+    pub(super) fn snapshot_recalled(&self) {
+        add(&self.snapshots_recalled, 1);
+    }
+
+    pub(super) fn snapshot_refused(&self) {
+        add(&self.snapshots_refused, 1);
     }
 
     pub(super) fn threw_away(&self, blocks: usize) {

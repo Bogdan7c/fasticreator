@@ -13,12 +13,12 @@ use gpu::{Draft, Purpose, Readiness};
 use sound::Course;
 use std::time::Instant;
 
-const RATE: i64 = 48_000;
+pub(super) const RATE: i64 = 48_000;
 /// Место пуска: задолго до него тон гремел, а сейчас звучит вполголоса. Разница и есть хвост, которого не хватает короткому
 /// ходу.
-const START: i64 = 20 * RATE + 77;
+pub(super) const START: i64 = 20 * RATE + 77;
 /// Тише этого граф здесь не звучит нигде: ни посреди тона, ни без хвостов.
-const AUDIBLE: f32 = 0.02;
+pub(super) const AUDIBLE: f32 = 0.02;
 /// Высота тона. Всё, что слышно, — один гладкий тон, поэтому любой щелчок виден.
 const HERTZ: f32 = 220.0;
 
@@ -42,7 +42,7 @@ fn ringing() -> (Graph, Score) {
 }
 
 /// Тот же тон в двух огромных залах подряд: граф не только долгий, но и дорогой, и за секунду весь прогрев не пройти.
-fn in_two_halls() -> (Graph, Score) {
+pub(super) fn in_two_halls() -> (Graph, Score) {
     let nodes = graph(
         vec![built_in("sine"), built_in("reverb"), built_in("reverb")],
         vec![link(node(1), 2, "input"), link(node(2), 3, "input")],
@@ -76,7 +76,8 @@ fn an_exact_walk_catches_up_and_takes_over_without_a_click() {
     let mut hurried = settings();
     // Прогрев просит нескольких секунд, а живого блока за секунду дождутся на любой машине.
     hurried.live.start_patience = Duration::from_secs(1);
-    hurried.live.warm_up_slice = Duration::from_millis(5);
+    hurried.live.warm_up_slice = Duration::from_millis(50);
+    hurried.handover = Duration::from_secs(1);
     let show = on_card(&gpu, hurried, &nodes, score.clone());
     let mut bench = Bench::new(&show, STEREO, Urgency::Live);
     bench.begin(START, SILENCE);
@@ -92,18 +93,14 @@ fn an_exact_walk_catches_up_and_takes_over_without_a_click() {
     while report().exact_returns == 0 {
         assert!(Instant::now() < deadline, "не догнал: {:?}", report());
         told.extend(bench.take(BLOCK_FRAMES, 128, SILENCE));
-        // Кусок играет десять миллисекунд, и всё это время у видеокарты есть на погоню.
-        std::thread::sleep(Duration::from_millis(10));
+        // Сколько бы ни считала видеокарта на этой машине, к следующему куску она свободна.
+        gpu.wait_idle(Duration::from_secs(20)).unwrap();
     }
     let exact_from = told.len();
     told.extend(bench.take(RATE as usize, 128, SILENCE));
     assert_eq!(report().missed_blocks, 0, "{:?}", report());
     assert_eq!(report().exact_returns, 1, "точный звук остаётся точным");
-    let itself = bench.run.warm_up() as usize * 2;
-    assert!(
-        exact_from < itself,
-        "догнал, а не дожил: {exact_from} из {itself}"
-    );
+    assert_eq!(report().handovers, 1, "догнал, а не дожил: {:?}", report());
 
     let file = on_processor(settings(), &nodes, score);
     let whole = heard(&file, STEREO, START as usize + told.len() / 2, SILENCE);
@@ -123,6 +120,24 @@ fn an_exact_walk_catches_up_and_takes_over_without_a_click() {
         worst < of_a_tone * 1.5,
         "щелчок {worst}, у тона {of_a_tone}"
     );
+    // Хвосты проступали всю смену, целую секунду, а не разом: в её начале не хватает почти того же, что перед ней.
+    let missing_before = |milliseconds: usize| {
+        let from = exact_from - milliseconds * 96;
+        let tenth = from - 4800..from + 4800;
+        let squares = told[tenth.clone()].iter().zip(&expected[tenth]);
+        let squares = squares.map(|(told, expected)| (told - expected).powi(2));
+        squares.sum::<f32>().sqrt()
+    };
+    let left = missing_before(900) / missing_before(1100);
+    assert!(left > 0.35, "{left}");
+
+    // Догоняя, точный ход снял место пуска: второй раз оно звучит точно сразу.
+    let rough = report().rough_blocks;
+    bench.begin(START, SILENCE);
+    let again = bench.take(BLOCK_FRAMES, 128, SILENCE);
+    assert_close(&again, &expected[..again.len()], WARMED, "второй пуск");
+    assert_eq!(report().rough_blocks, rough, "{:?}", report());
+    assert!(report().snapshots_recalled > 0, "{:?}", report());
     assert_lawful(&gpu);
 }
 
@@ -201,6 +216,34 @@ fn a_stuck_card_does_not_silence_the_first_piece() {
     assert!(report.rough_blocks > 0, "{report:?}");
     let most = GraphSettings::default().live.start_patience * 3;
     assert!(listening.slowest < most, "{:?}", listening.slowest);
+    gpu.wait(stuck, Duration::from_secs(20)).unwrap();
+    assert_lawful(&gpu);
+}
+
+/// Времени до пуска не дано вовсе, а видеокарта застряла. Первый кусок всё равно считают: до него ждут звук, а не наоборот.
+#[test]
+fn the_first_piece_is_counted_even_when_the_time_is_up() {
+    let gpu = card();
+    let (nodes, score) = ringing();
+    let toil = Toil::new(&gpu);
+    let mut settings = GraphSettings::default();
+    settings.live.start_patience = Duration::ZERO;
+    let show = on_card(&gpu, settings, &nodes, score);
+    let mut bench = Bench::new(&show, STEREO, Urgency::Live);
+    let stuck = toil.occupy(&gpu, Duration::from_secs(1));
+    bench.begin(START, SILENCE);
+    let told = bench.take(BLOCK_FRAMES, 128, SILENCE);
+    assert!(!gpu.is_finished(stuck).unwrap(), "проверка опоздала сама");
+    assert!(loudest(&told) > AUDIBLE, "{:?}", bench.report());
+    assert_eq!(bench.report().missed_blocks, 0, "{:?}", bench.report());
+    // Тон начат с середины, и эхо повторяет его начало. Оно плавное: круче самого тона звук не идёт и на повторе.
+    let more = bench.take(RATE as usize / 2, 128, SILENCE);
+    let of_a_tone = loudest(&more) * std::f32::consts::TAU * HERTZ / RATE as f32;
+    let worst = steepest(&more);
+    assert!(
+        worst < of_a_tone * 1.3,
+        "щелчок {worst}, у тона {of_a_tone}"
+    );
     gpu.wait(stuck, Duration::from_secs(20)).unwrap();
     assert_lawful(&gpu);
 }
@@ -309,7 +352,7 @@ fn a_card_left_far_behind_does_not_replay_everything() {
     let mut bench = Bench::new(&show, STEREO, Urgency::Live);
     bench.begin(0, SILENCE);
     bench.take(RATE as usize / 10, 128, SILENCE);
-    let depth = bench.run.warm_up();
+    let depth = bench.run.longest_warm_up();
     let stuck = toil.occupy(&gpu, Duration::from_secs(1));
     bench.take(depth as usize * 6, 128, SILENCE);
     assert!(!gpu.is_finished(stuck).unwrap(), "проверка опоздала сама");
@@ -437,6 +480,7 @@ fn taken_from_the_middle(
             entry: &entry,
             patience,
             haste: Haste::Sounding,
+            snapshot: None,
         };
         let slot = line.submit(card, &convoy, cargo).unwrap().unwrap();
         let mut told = Vec::new();
