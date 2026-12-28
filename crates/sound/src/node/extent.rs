@@ -1,5 +1,5 @@
 //! Сколько длится задержка, хвост или прогрев узла.
-use crate::time::SampleRate;
+use crate::{settling::Settling, time::SampleRate};
 use property::Id;
 
 /// Наибольшие значения ручек за всё звучание: по ним берётся запас.
@@ -66,31 +66,37 @@ impl Extent {
 
     /// `quiet` — доля громкости, ниже которой звука уже не слышно.
     pub fn lasting(&self, rate: SampleRate, peaks: Peaks<'_>, quiet: f32) -> Lasting {
+        self.settling(rate, peaks, quiet).lasting(quiet)
+    }
+
+    /// То же, но с разбором, что здесь задержка, а что затухание: узлы, стоящие подряд, складывают их по-разному.
+    pub(crate) fn settling(&self, rate: SampleRate, peaks: Peaks<'_>, quiet: f32) -> Settling {
+        let steady = |frames| Settling::steady(Lasting::Frames(frames));
         match self {
-            Self::Fixed(length) => Lasting::Frames(length.frames(rate)),
+            Self::Fixed(length) => steady(length.frames(rate)),
             Self::Sum(parts) => {
                 let [first, second] = &**parts;
-                let first = first.lasting(rate, peaks, quiet);
-                first.plus(second.lasting(rate, peaks, quiet))
+                let first = first.settling(rate, peaks, quiet);
+                first.then(second.settling(rate, peaks, quiet))
             }
             Self::Fades(knob) => {
                 let times = (f64::from(quiet).ln() / FADED.ln()).max(0.0);
-                Lasting::Frames(rate.frames_in(f64::from(peaks(*knob)) * times))
+                Settling::decay(rate.frames_in(f64::from(peaks(*knob)) * times) as f64)
             }
-            Self::Knob(knob) => Lasting::Frames(rate.frames_in(f64::from(peaks(*knob)))),
+            Self::Knob(knob) => steady(rate.frames_in(f64::from(peaks(*knob)))),
             Self::Repeats { every, share } => {
                 let share = f64::from(peaks(*share).abs());
                 if share >= 1.0 {
-                    return Lasting::Endless;
+                    return Settling::steady(Lasting::Endless);
                 }
-                // Первый повтор слышен целиком, даже когда за ним ничего нет.
-                let repeats = if share <= 0.0 {
-                    1.0
-                } else {
-                    1.0 + (f64::from(quiet).ln() / share.ln()).ceil().max(0.0)
-                };
                 let every = rate.frames_in(f64::from(peaks(*every)));
-                Lasting::Frames(every.saturating_mul(repeats as u64))
+                // Первый повтор слышен целиком, даже когда за ним ничего нет.
+                let first = steady(every);
+                if share <= 0.0 {
+                    return first;
+                }
+                let repeats = (f64::from(quiet).ln() / share.ln()).ceil().max(0.0);
+                first.then(Settling::decay(every as f64 * repeats))
             }
         }
     }

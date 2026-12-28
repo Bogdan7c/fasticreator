@@ -24,6 +24,7 @@ mod node;
 mod orders;
 mod reference;
 mod score;
+mod settling;
 pub mod shader;
 mod tempo;
 mod time;

@@ -12,6 +12,7 @@ use crate::{
     timing::Timing,
 };
 use property::Id;
+use std::ops::RangeInclusive;
 use thiserror::Error;
 
 /// Партитура называет то, чего в графе нет.
@@ -142,9 +143,19 @@ impl PlayedScore {
 
     /// Наибольшее значение ручки за всё звучание.
     pub fn peak(&self, node: NodeKey, knob: Id) -> f32 {
-        let mut parts = self.parts.iter();
-        let part = parts.find(|part| part.key == node);
-        part.map_or(0.0, |part| part.peak(knob))
+        self.track(node, knob).map_or(0.0, Track::peak)
+    }
+
+    /// Наибольшее значение ручки на отсчётах `places`.
+    pub fn peak_within(&self, node: NodeKey, knob: Id, places: &RangeInclusive<i64>) -> f32 {
+        let track = self.track(node, knob);
+        track.map_or(0.0, |track| track.peak_within(places))
+    }
+
+    fn track(&self, node: NodeKey, knob: Id) -> Option<&Track> {
+        let part = self.parts.iter().find(|part| part.key == node)?;
+        let at = part.knobs.iter().position(|known| *known == knob)?;
+        part.tracks.get(at)
     }
 
     /// Куски кривой ручки для блока с отсчёта `first`. Дописываются в `segments`.
@@ -241,11 +252,6 @@ impl Part {
         curves.all(|track| track.changes(first, frames) <= CHANGES_AT_ONCE as usize)
             && hits.map_or(0, |part| part.sounding(first, frames)) <= self.room[0]
             && notes.map_or(0, |part| part.sounding(first, frames)) <= self.room[1]
-    }
-
-    fn peak(&self, knob: Id) -> f32 {
-        let at = self.knobs.iter().position(|known| *known == knob);
-        at.map_or(0.0, |at| self.tracks[at].peak())
     }
 }
 

@@ -423,3 +423,56 @@ fn an_instrument_of_any_kind_plays_from_the_same_orders() {
     let (hertz, _) = Spectrum::of(&samples, RATE).loudest(300.0, 350.0);
     assert!((hertz - Pitch(64.0).hertz()).abs() < 0.3, "{hertz}");
 }
+
+/// Эхо, а за ним зал. Прогрев короче суммы их хвостов, но честен: с середины слышно то же, что при сплошной игре. А если
+/// долгое эхо к этому месту уже убрали, прогрев короче ещё в разы, и звук всё равно тот же.
+#[test]
+fn a_chain_of_tails_warms_up_only_as_long_as_it_must() {
+    let nodes = graph(
+        vec![node("drum"), node("echo"), node("reverb")],
+        vec![link(of(1), 2, "input"), link(of(2), 3, "input")],
+    );
+    let [echo, room] = [2, 3].map(NodeKey);
+    let score = |feedback: Vec<Point>| {
+        let strikes = (0..60).map(|number| strike(number, number as f64 * 0.17));
+        Score::default()
+            .with_strikes(NodeKey(1), strikes.collect())
+            .with_knob(echo, id("time"), 0.21)
+            .with_curve(echo, id("feedback"), feedback)
+            .with_knob(room, id("decay"), 1.4)
+            .with_knob(room, id("mix"), 60.0)
+    };
+    let steady = score(vec![point(0.0, 62.0, Course::Step)]);
+    let calmed = score(vec![
+        point(0.0, 85.0, Course::Step),
+        point(3.0, 20.0, Course::Step),
+    ]);
+    let place = 8 * i64::from(RATE) + 77;
+    let warm_ups = [&steady, &calmed].map(|score| {
+        let mut player = Player::new(&nodes, score, RATE);
+        let checked = nodes.check().unwrap();
+        let played = PlayedScore::new(&checked, score, SampleRate::new(RATE).unwrap(), QUIET);
+        let whole = player.timing().warm_up;
+        let warm_up = player
+            .timing()
+            .warm_up_before(&checked, &played, QUIET, place);
+        assert!(warm_up <= whole);
+        let warm_up = warm_up.frames().unwrap() as i64;
+        let expected = player.play(0, place as usize + 6000, &[LONGEST], SILENCE);
+        player.reset();
+        let middle = player.play(place - warm_up, warm_up as usize + 6000, &VARIOUS, SILENCE);
+        let cut = |sound: &Sound, from: i64| Sound {
+            frames: sound.frames[from as usize..].to_vec(),
+            rate: RATE,
+        };
+        let expected = cut(&expected, place);
+        assert!(expected.peak() > 0.05, "есть что сравнивать");
+        let apart = cut(&middle, warm_up).apart(&expected);
+        assert!(apart <= QUIET, "{apart:e} после {warm_up}");
+        warm_up as f64 / f64::from(RATE)
+    });
+    // Порознь: эхо 20 повторов по 0,21 с и секунда на ручку, зал 1,4 с на 60 дБ и 0,7 с на размер.
+    let apart = 20.0 * 0.21 + 0.21 + 1.0 + 1.4 * 4.0 / 3.0 + 0.72;
+    assert!(warm_ups[0] < apart - 0.8, "{warm_ups:?} против {apart}");
+    assert!(warm_ups[1] < warm_ups[0] * 0.7, "{warm_ups:?}");
+}

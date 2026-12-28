@@ -6,6 +6,7 @@ use crate::{
     wave::Phase,
 };
 use property::{Knob, KnobValue};
+use std::ops::RangeInclusive;
 
 /// Точка кривой на своём отсчёте.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,6 +276,17 @@ impl Track {
     /// Наибольшее значение за всё звучание.
     pub(super) fn peak(&self) -> f32 {
         let values = self.knots.iter().map(|knot| knot.value);
+        values.fold(f32::NEG_INFINITY, f32::max)
+    }
+
+    /// Наибольшее значение на отсчётах `places`. Между точками кривая идёт по прямой, поэтому краёв и точек хватает.
+    pub(super) fn peak_within(&self, places: &RangeInclusive<i64>) -> f32 {
+        let inside = self
+            .knots
+            .iter()
+            .filter(|knot| places.contains(&knot.frame));
+        let edges = [places.start(), places.end()].map(|edge| self.value_at(*edge));
+        let values = inside.map(|knot| knot.value).chain(edges);
         values.fold(f32::NEG_INFINITY, f32::max)
     }
 
