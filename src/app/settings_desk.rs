@@ -10,10 +10,8 @@ use crate::state::{
 };
 use crate::workspace::KeyPanelSettings;
 use crate::{
-    engine::{
-        cache_care::Allowance,
-        cache_folder::{cache_home, usual_cache_home},
-    },
+    engine::{cache_care::Allowance, cache_folder::cache_home},
+    personal_home::usual_cache,
     state::settings_window::SettingsPage,
     ui::settings::{self, SettingsAction, SettingsView},
 };
@@ -48,7 +46,7 @@ impl EditorApp {
         }
         let settings = self.workspace.settings();
         let chosen = settings.storage.folder.clone();
-        let next_cache_home = chosen.unwrap_or_else(usual_cache_home);
+        let next_cache_home = chosen.unwrap_or_else(usual_cache);
         let view = SettingsView {
             settings,
             network: &self.state.track_tool.network,

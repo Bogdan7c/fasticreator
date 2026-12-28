@@ -7,6 +7,7 @@ use super::{
     sound_graphs::{SoundChoices, SoundGraphs},
     timeline::{TimelineBuilder, build_timeline},
 };
+use crate::test_support::performed;
 use crate::{
     model::{
         ids::ClipId,
@@ -17,16 +18,14 @@ use crate::{
     },
     project_file::{decode, encode},
 };
-use document::editor::Basis;
 use media_engine::{
     audio::{AudioMixer, GraphSettings, SoundWorkshop, TrackGraph},
     test_support::{gpu, media},
     time::{MediaRange, MediaTime},
     timeline::{AudioClip, AudioEffect, Material, Timeline},
 };
-use operations::{Performed, Stage, perform};
 use property::Id;
-use protocol::{Command, ObjectId, VariantId};
+use protocol::ObjectId;
 use serde_json::{Value, json};
 use sound::{
     Graph, Link, NodeKey, Note, NoteId, Origin, Passage, Pitch, ProjectTime, SampleRate, Score,
@@ -36,18 +35,6 @@ use std::{collections::HashSet, sync::Arc};
 const RATE: u32 = 48_000;
 /// Эталон и видеокарта расходятся не больше: общий допуск узлов графа и запас на звон, который складывает много синусов.
 const CLOSE: f32 = 3e-5;
-
-fn performed(project: &Project, commands: Value) -> Performed {
-    let commands: Vec<Command> = serde_json::from_value(commands).unwrap();
-    let knowledge = Knowledge::default();
-    let stage = Stage {
-        snapshot: project,
-        place: Place::MAIN,
-        variant: VariantId(1),
-        basis: Basis::Final(&knowledge),
-    };
-    perform(stage, &commands).unwrap_or_else(|refusal| panic!("{refusal:?}"))
-}
 
 /// Новый проект из этих команд, записанный в файл и открытый заново.
 pub(crate) fn opened(commands: Value) -> Project {

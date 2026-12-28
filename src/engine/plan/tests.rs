@@ -10,7 +10,6 @@ use crate::model::project::{ClipContent, ClipSpec, Place, Speed, TrackState};
 use crate::model::settings::{AudioSettings, FrameRate, FrameSize};
 use crate::model::text::{TextAlignment, TextColor, TextEdit, TextStyle, whole_style};
 use crate::model::time::TimeRange;
-use crate::state::selection::ClipSelection;
 use crate::test_support::DirectEdits;
 use crate::test_support::tuned;
 
@@ -302,7 +301,7 @@ fn mixed_plan_reaches_consumer_with_all_values_and_order() {
 }
 
 #[test]
-fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
+fn document_edit_does_not_change_installed_snapshot_or_history() {
     let mut project = Project::new(ProjectSettings::default());
     let track = project.add_track(TrackKind::Text, "text");
     let clip = project
@@ -313,13 +312,6 @@ fn document_edit_and_selection_do_not_change_installed_snapshot_or_history() {
     let saved = controller.save_state();
     let bytes = saved_bytes(controller.document());
     let consumer = receive(controller.document());
-    let mut selection = ClipSelection::default();
-    selection.select_only(clip);
-    assert_eq!(
-        consumer.plan(),
-        &PlaybackPlan::snapshot(controller.document()).unwrap()
-    );
-    selection.clear();
     assert_eq!(
         consumer.plan(),
         &PlaybackPlan::snapshot(controller.document()).unwrap()

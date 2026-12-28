@@ -99,6 +99,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     font_shelf::FontShelf::system().connect();
     // Этот ключ передаёт только сам редактор: человеку он не нужен, поэтому в справке его нет.
     if args.first().is_some_and(|flag| flag == export::HELPER_FLAG) {
+        use_cache_of_window();
         return Ok(export::run_helper(&app::black_box_settings(
             &AppConfig::default(),
             None,
@@ -109,12 +110,14 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .first()
         .is_some_and(|flag| flag == effect_trial::HELPER_FLAG)
     {
+        use_cache_of_window();
         return Ok(effect_trial::run_helper());
     }
     // Собрать проект по сценарию: проба для будущего агента.
     if let Some((flag, rest)) = args.split_first()
         && flag == scene::HELPER_FLAG
     {
+        use_cache_of_window();
         return Ok(scene::run_helper(rest, usual_of_scenes()));
     }
     if let Some((flag, rest)) = args.split_first() {
@@ -130,6 +133,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .first()
         .is_some_and(|flag| flag == cache_making::HELPER_FLAG)
     {
+        use_cache_of_window();
         return Ok(cache_making::run_helper());
     }
     // Разбираем аргументы до открытия окна: неизвестный флаг не должен открывать окно молча.
@@ -192,6 +196,11 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         shell_settings,
     )?;
     Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Кеш у помощника тот же, что у окна, которое его запустило.
+fn use_cache_of_window() {
+    engine::cache_folder::inherit_cache_home(personal_home::usual_cache());
 }
 
 /// Обычные значения сценария: те же, что у клипов и рисунков, поставленных руками.

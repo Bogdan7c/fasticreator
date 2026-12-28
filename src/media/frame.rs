@@ -10,6 +10,26 @@ pub enum FramePicture {
     Pixels(FrameImage),
 }
 
+impl FramePicture {
+    /// Текстура кадра. `None` — только у пикселей, которыми пользуются проверки без видеокарты.
+    pub const fn texture(&self) -> Option<&gpu::Texture> {
+        match self {
+            Self::Gpu(texture) => Some(texture),
+            #[cfg(test)]
+            Self::Pixels(_) => None,
+        }
+    }
+
+    /// Пиксели управляемого исполнителя.
+    #[cfg(test)]
+    pub const fn pixels(&self) -> Option<&FrameImage> {
+        match self {
+            Self::Gpu(_) => None,
+            Self::Pixels(image) => Some(image),
+        }
+    }
+}
+
 /// Пиксели RGBA8 с проверенным размером.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]

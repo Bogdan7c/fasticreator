@@ -25,8 +25,8 @@ const ORDER: &[&str] = &[
     // Владелец чёрного ящика: его зовёт помощник экспорта, а он о настройках окна не знает.
     "black_box",
     "effect_trial",
-    "export",
     "cache_making",
+    "export",
     // Будущий крейт `core`: полки, библиотека, сценарии.
     "personal_file",
     "file_watch",
