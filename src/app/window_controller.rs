@@ -129,6 +129,11 @@ impl WindowController {
         &self.host
     }
 
+    /// Человек за этим окном: от его имени меняют и то, что не касается документа.
+    pub(super) fn person(&self) -> Cause {
+        Cause::client(self.link.client())
+    }
+
     pub(super) const fn home(&self) -> &ProjectHome {
         &self.home
     }

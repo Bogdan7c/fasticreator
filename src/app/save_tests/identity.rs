@@ -26,14 +26,14 @@ fn a_copy_in_another_file_becomes_a_project_of_its_own() {
     let own = app.controller.identity().expect("проект назван сразу");
     assert_eq!(own.copied_from, None);
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     assert_eq!(in_file(&first), own);
 
     // Тот же файл через Save As — тот же проект, даже если файл успели унести.
     fs::remove_file(&first).unwrap();
     app.save.use_picker(saving_to(&first));
-    app.apply_file_choice(FileMenuChoice::SaveAs, 0.0);
+    app.apply_file_choice(FileMenuChoice::SaveAs);
     wait_for_save(&mut app);
     assert_eq!(
         (in_file(&first), app.controller.identity()),
@@ -42,7 +42,7 @@ fn a_copy_in_another_file_becomes_a_project_of_its_own() {
 
     edit_document(&mut app, 2.0);
     app.save.use_picker(saving_to(&second));
-    app.apply_file_choice(FileMenuChoice::SaveAs, 0.0);
+    app.apply_file_choice(FileMenuChoice::SaveAs);
     assert_eq!(app.controller.identity(), Some(own), "файла ещё нет");
     wait_for_save(&mut app);
     let copy = app.controller.identity().unwrap();
@@ -52,7 +52,7 @@ fn a_copy_in_another_file_becomes_a_project_of_its_own() {
 
     // История общая с прежним проектом, а личность нет.
     app.controller.undo().unwrap();
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     assert_eq!(in_file(&second), copy);
 }
@@ -65,12 +65,12 @@ fn a_failed_copy_leaves_the_project_itself() {
     let writer = Box::new(AtomicProjectWriter::new());
     let mut app = app_with_files(None, Some(path.clone()), writer);
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     let own = app.controller.identity();
     app.save
         .use_picker(saving_to(&directory.file("no-such-folder/film.fcreator")));
-    app.apply_file_choice(FileMenuChoice::SaveAs, 0.0);
+    app.apply_file_choice(FileMenuChoice::SaveAs);
     wait_for_save(&mut app);
     assert_eq!(
         app.controller.save_state(),
@@ -91,11 +91,11 @@ fn new_and_older_projects_get_an_identity() {
     crate::project_file::save_document(app.document(), &path, &AtomicProjectWriter).unwrap();
     assert_eq!(load_document(&path).unwrap().identity, None);
     let first = app.controller.identity().unwrap();
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     let opened = app.controller.identity().unwrap();
     assert_ne!(opened, first);
     assert_eq!(app.controller.save_state(), SaveState::Saved);
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     let new = app.controller.identity().unwrap();
     assert!(new != opened && new != first);
 }

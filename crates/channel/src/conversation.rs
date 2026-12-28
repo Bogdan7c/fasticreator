@@ -346,6 +346,8 @@ impl Speaker {
         if self.call.is_over() {
             return Err(Ending::Cut);
         }
+        // Спрашивают раньше, чем читают новости: о том, что случилось до прощания, ещё расскажут.
+        let is_parting = self.call.is_parting();
         let next = self.requests.next();
         let is_idle = matches!(next, Next::Nothing);
         match next {
@@ -358,6 +360,9 @@ impl Speaker {
         }
         let has_more = self.tell_news()?;
         if is_idle && !has_more {
+            if is_parting {
+                return Err(Ending::Told);
+            }
             self.ear.wait_for_news(UNTIL_THE_BELL);
         }
         Ok(())
@@ -412,7 +417,8 @@ impl Speaker {
         requests.drop_all();
         if ending == Ending::Told {
             outgoing.finish();
-            if waiting == Waiting::Interruptible {
+            // Прощаются разом со всеми, и ждать каждого некогда: сказанное уже в пути.
+            if waiting == Waiting::Interruptible && !call.is_parting() {
                 // Последний ответ должен дойти: связь закрывают, когда клиент закроет её сам или выйдет срок.
                 wait_for(&reader, LINGER);
             }

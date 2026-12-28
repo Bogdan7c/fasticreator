@@ -28,8 +28,9 @@ use document::{
     },
     project_file::{SavedVariant, Variants},
 };
+use operations::Access;
 use protocol::{
-    ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId, Refusal,
+    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId, Refusal,
     RefusalCode, Revision, SessionId, VariantId,
 };
 use std::{
@@ -40,6 +41,15 @@ use std::{
 /// Полная власть над сессией. Есть она только у программы, которая сессию завела.
 #[derive(Clone)]
 pub struct Host(Session);
+
+/// Почему чужих правок сейчас не берут.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NoEdits {
+    /// Программа заканчивает.
+    Ending,
+    /// Человек закрывает этот проект или открывает другой, и чем это кончится, ещё не решено: просьбу стоит повторить.
+    Parting,
+}
 
 /// Рукоятка, которая сессию не держит.
 #[derive(Clone, Default)]
@@ -338,6 +348,12 @@ impl Host {
         });
     }
 
+    /// Открыто ли клиенту это право в этом месте прямо сейчас. Порт программы спрашивает так о той части ответа, без которой
+    /// остальное всё равно отдаст: путь в настройке без права на него просто не показывают.
+    pub fn lets(&self, client: ClientId, access: Access) -> bool {
+        self.0.lets(client, access)
+    }
+
     /// Новость, о которой знает только программа: показ, судьба кадра, замер.
     pub fn publish(&self, news: News) -> EventNumber {
         self.0.within(|inside, now| inside.hub.publish(news, now))
@@ -451,6 +467,17 @@ impl Host {
                 return settled;
             }
         }
+    }
+
+    /// С этого мига чужим клиентам отвечают отказом, а всё, что подтвердили раньше, в документе уже есть: последней записи никого не
+    /// догонять. Владелец правит и дальше.
+    pub fn refuse_edits(&self, why: NoEdits) {
+        self.0.within(|inside, _| inside.no_edits.insert(why));
+    }
+
+    /// Этой причины больше нет.
+    pub fn accept_edits(&self, why: NoEdits) {
+        self.0.within(|inside, _| inside.no_edits.remove(&why));
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

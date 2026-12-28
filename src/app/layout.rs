@@ -83,6 +83,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 &mut app.state,
                 &app.config,
                 app.workspace.settings(),
+                app.workspace.memory(),
                 file,
             )
         })
@@ -105,8 +106,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         });
     // Инспектор занимает место раньше таймлайна, поэтому стоит во всю высоту окна.
     let inspector_place = inspector_panel::reserve(app, ui, inspector_slot, &margins);
-    let settings_now = app.workspace.settings();
-    let timeline_margin = margins.timeline_beside(|panel| settings_now.panel_visible(panel));
+    let memory = app.workspace.memory();
+    let timeline_margin = margins.timeline_beside(|panel| memory.panel_visible(panel));
     // Таймлайн тянется за верхнюю кромку: размер задаёт пользователь, пределы — план компоновки.
     // Скрытая панель просто не рисуется: место немедленно достаётся центру,
     // а её размер egui помнит и вернёт, когда панель снова покажут.
@@ -138,8 +139,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 // Панель показывает и меняет настройки рабочего пространства своего уровня.
                 let options = timeline::TimelineOptions {
                     // Пауза при скраббинге живёт в настройках рабочего пространства.
-                    pause_on_scrub: app.workspace.settings().pause_on_scrub(),
-                    mixer_visible: app.workspace.settings().mixer_visible,
+                    pause_on_scrub: app.workspace.settings().pause_on_scrub,
+                    mixer_visible: app.workspace.memory().mixer_visible,
                     occupied: app.workspace.settings().occupied,
                 };
                 // Таймлайн получает документ только на чтение и возвращает намерения.
@@ -178,7 +179,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Применяем намерения таймлайна до отрисовки инспектора: он увидит свежий документ.
     app.apply_timeline_actions(timeline_actions, ui.ctx());
     // Библиотека тянется за правую кромку и тоже может быть скрыта.
-    let scopes = app.workspace.settings().scopes;
+    let scopes = app.workspace.memory().scopes;
     let mut library_frame = if scopes.open {
         // Приборы стоят на месте библиотеки и той же ширины.
         let changed = Panel::left(PanelId::Library.panel_id())
@@ -264,8 +265,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     }
     inspector_panel::show(app, ui, inspector_place);
     // Центральная зона рисуется последней: она занимает всё, что осталось от панелей.
-    let scopes = app.workspace.settings().scopes;
-    let center_margin = margins.center(|panel| app.workspace.settings().panel_visible(panel));
+    let scopes = app.workspace.memory().scopes;
+    let center_margin = margins.center(|panel| app.workspace.memory().panel_visible(panel));
     let central = egui::CentralPanel::default()
         // Фон вокруг кадра preview.
         .frame(panel_surface_frame(
@@ -312,7 +313,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
     // Размеры панелей egui помнит сам: читаем их и запоминаем только настоящие правки пользователя.
     for panel in PanelId::ALL {
         // Скрытая панель размера не занимает: запоминать нечего.
-        if !app.workspace.settings().panel_visible(panel) {
+        if !app.workspace.memory().panel_visible(panel) {
             // Переходим к следующей панели.
             continue;
         }
@@ -320,7 +321,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         if let Some(state) = egui::PanelState::load(ui.ctx(), panel.panel_id()) {
             // Отдаём владельцу настроек измеренный размер панели по её оси.
             app.workspace
-                .observe_size(panel, panel_axis_size(&state, panel), &plan, ui.ctx());
+                .observe_size(panel, panel_axis_size(&state, panel), &plan);
             // Поверхность панели — её внешний прямоугольник без отступов рамки.
             let margin = match panel {
                 // Отступы библиотеки.

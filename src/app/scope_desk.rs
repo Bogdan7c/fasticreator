@@ -11,7 +11,6 @@ use crate::gpu_textures::{GpuSession, GpuTextures, NativeTexture};
 use crate::state::color_eye::ColorEye;
 use crate::state::scopes::{LostDetail, PictureReading, ScopePlace, ScopeWish, ScopesState};
 use crate::ui::notices;
-use crate::workspace::WorkspaceAction;
 use crate::workspace::scopes::{ScopeKind, ScopeSettings};
 use media_engine::scopes::{
     Extremes, HatchInks, Inks, Pending, Reading, ScopeOrder, ScopePainter, Subject,
@@ -430,8 +429,7 @@ impl EditorApp {
             // Вид поверх кадра включали в панели; без неё его было бы нечем выключить.
             self.state.scopes.reading = PictureReading::None;
         }
-        let action = WorkspaceAction::SetScopes(settings);
-        self.workspace.apply(action, context, &self.config.layout);
+        self.workspace.set_scopes(settings);
         context.request_repaint();
     }
 

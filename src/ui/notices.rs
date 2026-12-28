@@ -44,7 +44,6 @@ use crate::media::{CancelReason, MediaEvent, MediaFailure};
 use crate::media::capability::UnavailableReason;
 use crate::media::service::SubmitError;
 // Импортируем причины отказа при работе с настройками рабочего пространства.
-use crate::workspace::WorkspaceError;
 
 // Готовим подтверждение для изменения, которое нужно объявить словами.
 // Правки свойств возвращают `None`: во время жеста подтверждать каждое значение — шум.
@@ -682,87 +681,6 @@ pub fn unsaved_question(
         // Отложенное действие.
         pending_intent_text(intent)
     )
-}
-
-// Объясняем причину отказа при работе с настройками рабочего пространства.
-// Компоновка окна не относится к проекту, поэтому и сообщение отдельное.
-pub fn workspace_complaint(
-    // Причина отказа: чтение, разбор, значение или запись.
-    error: &WorkspaceError,
-) -> String {
-    // Разбираем причину отказа словами.
-    match error {
-        // Системного каталога настроек нет: компоновку некуда сохранить.
-        WorkspaceError::NoLocation => {
-            String::from("Layout will not be saved: no system config directory is available.")
-        }
-        // Файл настроек не удалось прочитать.
-        WorkspaceError::Read { path, kind } => {
-            // Собираем фразу с путём и видом отказа.
-            format!(
-                "Layout settings were not read ({}): {}.",
-                // Путь печатаем так, как его понимает человек.
-                path.display(),
-                io_error_text(*kind)
-            )
-        }
-        // Текст файла настроек повреждён: указываем место.
-        WorkspaceError::Malformed {
-            line,
-            column,
-            message,
-        } => {
-            // Собираем фразу с местом остановки разбора.
-            format!("Layout settings are damaged at {line}:{column}: {message}.")
-        }
-        // Версия файла настроек новее, чем понимает приложение.
-        WorkspaceError::UnsupportedVersion { found, supported } => {
-            // Собираем фразу с обеими версиями.
-            format!(
-                "Layout settings version {found} is not supported (this build reads {supported})."
-            )
-        }
-        // Значение поля недопустимо.
-        WorkspaceError::Value { key } => {
-            // Собираем фразу с именем поля.
-            format!("Layout settings field {key} has an impossible value.")
-        }
-        // Настройки не удалось превратить в текст файла.
-        WorkspaceError::NotSerializable { message } => {
-            // Собираем фразу с пояснением сборщика.
-            format!("Layout settings cannot be written: {message}.")
-        }
-        // Запись не удалась.
-        WorkspaceError::Write { path, kind } => {
-            // Собираем фразу с путём и видом отказа.
-            format!(
-                "Layout settings were not saved ({}): {}.",
-                // Путь печатаем так, как его понимает человек.
-                path.display(),
-                io_error_text(*kind)
-            )
-        }
-    }
-}
-
-// Объясняем вид отказа ввода-вывода словами, понятными без системных сообщений.
-pub fn io_error_text(
-    // Вид отказа ввода-вывода.
-    kind: std::io::ErrorKind,
-) -> &'static str {
-    // Разбираем виды отказа, которые встречаются при работе с файлами настроек.
-    match kind {
-        // Файла или каталога нет.
-        std::io::ErrorKind::NotFound => "file not found",
-        // Доступ запрещён.
-        std::io::ErrorKind::PermissionDenied => "permission denied",
-        // Путь оказался каталогом или не тем, чем ожидался.
-        std::io::ErrorKind::IsADirectory => "path is a directory",
-        // Места на диске нет.
-        std::io::ErrorKind::StorageFull => "no space left",
-        // Прочие отказы называем обобщённо, но не молчим.
-        _ => "input/output error",
-    }
 }
 
 // Empty-state copy не обещает отсутствующий внешний каталог или настоящий decoder.

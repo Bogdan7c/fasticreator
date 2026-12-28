@@ -1,27 +1,28 @@
 //! Сколько отмен помнить: раздел `[history]` файла настроек. Своего поля в окне нет: обычной истории хватает.
 use crate::editor::HistoryLimits;
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroUsize, ops::RangeInclusive};
 
 const MEGABYTE: usize = 1 << 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct HistorySettings {
-    /// Сколько состояний проекта хранить вместе с нынешним.
-    pub states: u32,
-    /// Сколько памяти им можно занять. Общее у соседних состояний считается один раз.
-    pub megabytes: u32,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct HistorySettings {
+        /// Сколько состояний проекта хранить вместе с нынешним.
+        #[setting(choice().within(Self::STATES).after_restart())]
+        pub states: u32,
+        /// Сколько памяти им можно занять. Общее у соседних состояний считается один раз.
+        #[setting(choice().within(Self::MEGABYTES).after_restart())]
+        pub megabytes: u32,
+    }
 }
 
 impl HistorySettings {
     /// Одно состояние — это нынешнее, и отменять было бы нечего.
     pub const STATES: RangeInclusive<u32> = 2..=10_000;
     pub const MEGABYTES: RangeInclusive<u32> = 16..=65_536;
-
-    pub(super) fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
 
     /// Числа за краем из файла встают на край.
     pub fn limits(self) -> HistoryLimits {

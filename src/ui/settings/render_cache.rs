@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, row, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     engine::format_trials::{FormatTrials, Verdict},
@@ -74,9 +75,8 @@ pub(super) fn show(
     table(ui, config, view.formats, &mut wanted);
     ui.add_space(6.0);
     ui.colored_label(theme.text_secondary, good_for(style.format));
-    if wanted != current {
-        actions.push(SettingsAction::SetRenderCache(wanted));
-    }
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetRenderCache));
 }
 
 /// Считать ли в фоне и через сколько после правки.

@@ -352,10 +352,10 @@ fn an_ordinary_project_is_never_taken_for_a_copy() {
         assert!(places.untold(&[]).is_empty(), "предлагать нечего");
         let elsewhere = own.file("elsewhere.fcreator");
         let mut next = app_with_files(Some(copy.clone()), Some(elsewhere.clone()), writer());
-        next.apply_file_choice(FileMenuChoice::Open, 0.0);
+        next.apply_file_choice(FileMenuChoice::Open);
         assert_eq!(next.controller.save_state(), SaveState::Saved);
         assert_eq!(next.save.location(), Some(&*copy));
-        next.apply_file_choice(FileMenuChoice::SaveAs, 0.0);
+        next.apply_file_choice(FileMenuChoice::SaveAs);
         wait_for_save(&mut next);
         assert_eq!(markers_in(&elsewhere), 5);
         assert_eq!(markers_in(&copy), 5, "прежний файл на месте");
@@ -484,7 +484,7 @@ fn only_what_was_shown_is_told() {
     )
     .unwrap();
     let mut app = app_with_files(Some(film.clone()), None, writer());
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     edit_document(&mut app, 7.0);
     app.keep_copies_in(places.clone());
     assert_eq!(app.end_by_system(), Farewell::Done);
@@ -497,7 +497,7 @@ fn only_what_was_shown_is_told() {
     assert_eq!(places.untold(&recent).len(), 2);
     for is_opened in [false, true] {
         let mut next = app_with_files(Some(film.clone()), None, writer());
-        next.apply_file_choice(FileMenuChoice::Open, 0.0);
+        next.apply_file_choice(FileMenuChoice::Open);
         next.keep_copies_in(places.clone());
         // Просьбу приняли, а проводника на самом деле нет: об этом узнают только потом.
         next.folder_opener = match is_opened {

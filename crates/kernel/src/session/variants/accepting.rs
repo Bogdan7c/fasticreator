@@ -202,7 +202,7 @@ impl Inside {
 
     fn may_accept(&mut self, case: &Case, begun: &Begun, now: Now) -> Result<(), Halt<Declined>> {
         self.recall(case, now)?;
-        self.check_sound()?;
+        self.check_taken(case.link)?;
         self.check_world(begun.world)?;
         self.hub.confirm_all(&begun.permits, now)?;
         self.branch(begun.from)?;

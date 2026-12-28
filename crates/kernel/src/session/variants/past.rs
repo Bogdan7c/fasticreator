@@ -188,7 +188,7 @@ impl Inside {
 
     fn may_revert(&mut self, case: &Case, begun: &Begun, now: Now) -> Result<(), Halt<Held>> {
         self.recall(case, now)?;
-        self.check_sound()?;
+        self.check_taken(case.link)?;
         self.check_world(begun.world)?;
         self.hub.confirm_all(&begun.permits, now)?;
         Ok(())

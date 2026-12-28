@@ -381,3 +381,39 @@ fn tempfile_folder() -> std::path::PathBuf {
     std::fs::create_dir_all(&folder).unwrap();
     folder.canonicalize().unwrap()
 }
+
+/// Программа заканчивает: ни правка, ни отмена, ни начатый раньше жест чужого клиента в документ уже не попадут, и сказано об этом
+/// прямо. Владелец правит и дальше, а на сделанное раньше повтор отвечает квитанцией.
+#[test]
+fn an_ending_program_takes_no_more_edits_of_clients() {
+    let (desk, ann, bob, clips) = two();
+    let before = ann.send("before", vec![mark(0.25)]).unwrap();
+    let again = package("before", Revision(before.revision.0 - 1), vec![mark(0.25)]);
+    bob.begin(1).unwrap();
+    bob.show(1, 1, vec![fade(&clips[0], 40.0)]).unwrap();
+    desk.host.refuse_edits(NoEdits::Ending);
+    let refused = [
+        ann.send("edit", vec![mark(0.5)]),
+        ann.undo("undo", before.revision),
+        bob.commit(1, 1, "commit"),
+    ];
+    for refused in refused {
+        let told = (
+            RefusalCode::Unavailable,
+            reasons::SESSION_CLOSING.to_owned(),
+        );
+        assert_eq!(code(refused), told);
+    }
+    assert_eq!(desk.revision(), before.revision);
+    assert!(ann.edit(again).unwrap().repeated);
+    desk.owner().send("own", vec![mark(0.75)]).unwrap();
+    // Человек ещё и открывал другой проект. Причины независимы: ушла одна — действует другая, и просьбу велят повторить.
+    desk.host.refuse_edits(NoEdits::Parting);
+    desk.host.accept_edits(NoEdits::Ending);
+    let after = || ann.send("after", vec![mark(1.0)]);
+    let told = (RefusalCode::Busy, reasons::WINDOW_BUSY.to_owned());
+    assert_eq!(code(after()), told);
+    desk.host.accept_edits(NoEdits::Parting);
+    // Та же просьба под тем же ключом: отказ «повторить» ключа не занял.
+    after().unwrap();
+}

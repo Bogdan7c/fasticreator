@@ -4,14 +4,8 @@
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
     black_box::{BlackBox, FragmentId, Settings},
-    config::AppConfig,
-    ui::settings::{
-        SettingsAction,
-        diagnostics::{DiagnosticsAction, DiagnosticsView, words},
-    },
-    workspace::{
-        BlackBoxSettings, WorkspaceAction, store::WorkspaceStore, usual_diagnostics_folder,
-    },
+    ui::settings::diagnostics::{DiagnosticsAction, DiagnosticsView, words},
+    workspace::{BlackBoxSettings, WorkspaceStore, usual_diagnostics_folder},
 };
 use std::{
     path::{Path, PathBuf},
@@ -27,16 +21,16 @@ const REPORT_NAME: &str = "Fasticreator report";
 /// Заводит журнал всей программы по настройкам из файла. Зовут раньше движка и видеокарты: всё, что
 /// случится при их запуске, уже записано. Непринятый файл настроек даёт значения по умолчанию — о нём скажет
 /// окно, когда прочитает файл само.
-pub(crate) fn start_black_box(config: &AppConfig, workspace_path: Option<&Path>) -> BlackBox {
-    BlackBox::start(black_box_settings(config, workspace_path))
+pub(crate) fn start_black_box(workspace_path: Option<&Path>) -> BlackBox {
+    BlackBox::start(black_box_settings(workspace_path))
 }
 
 /// Настройки из файла для тех, у кого окна нет или ещё нет.
-pub(crate) fn black_box_settings(config: &AppConfig, workspace_path: Option<&Path>) -> Settings {
+pub(crate) fn black_box_settings(workspace_path: Option<&Path>) -> Settings {
     let store = workspace_path.map_or_else(WorkspaceStore::from_system, |path| {
         WorkspaceStore::at(path.to_owned())
     });
-    recorder_settings(&store.load(&config.layout).into_settings().black_box)
+    recorder_settings(&store.load().contents.settings.black_box)
 }
 
 /// Настройки рекордера по настройкам окна.
@@ -49,10 +43,7 @@ impl EditorApp {
     pub(super) fn follow_black_box(&mut self, context: &egui::Context) {
         // Диалог ответил вне кадра настроек: его папка идёт общим входом здесь.
         if let Some(folder) = self.picked_diagnostics_folder.take() {
-            let mut settings = self.workspace.settings().black_box.clone();
-            settings.disk.folder = Some(folder);
-            let change = WorkspaceAction::SetBlackBox(Box::new(settings));
-            self.apply_setting(SettingsAction::Workspace(change), context);
+            self.change_settings(|own| own.black_box.disk.folder = Some(folder));
         }
         if let Some(news) = self.black_box.poll() {
             self.state.notify(words::report_news(&news));
@@ -101,12 +92,6 @@ impl EditorApp {
                 }
             }
         }
-    }
-
-    /// Настройка действует сразу; те же самые рекордер не трогают.
-    pub(super) fn follow_black_box_settings(&mut self) {
-        let settings = recorder_settings(&self.workspace.settings().black_box);
-        self.black_box.apply(settings);
     }
 
     /// Отчёт уходит вместе с рассказом теми же словами, что и строка страницы.

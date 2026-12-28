@@ -146,22 +146,14 @@ impl EditorApp {
                 self.apply_transport_action(TransportAction::TogglePlayback)
             }
             EditorActionRequest::RecordVoice => self.toggle_voice_recording(),
-            EditorActionRequest::NewProject => {
-                self.apply_file_choice(FileMenuChoice::New, context.input(|input| input.time))
-            }
+            EditorActionRequest::NewProject => self.apply_file_choice(FileMenuChoice::New),
             EditorActionRequest::ImportMedia => {
                 self.apply_library_actions(vec![LibraryAction::ImportFiles]);
             }
             EditorActionRequest::ExportVideo => self.open_export(),
-            EditorActionRequest::SaveProject => {
-                self.apply_file_choice(FileMenuChoice::Save, context.input(|input| input.time))
-            }
-            EditorActionRequest::SaveProjectAs => {
-                self.apply_file_choice(FileMenuChoice::SaveAs, context.input(|input| input.time))
-            }
-            EditorActionRequest::OpenProject => {
-                self.apply_file_choice(FileMenuChoice::Open, context.input(|input| input.time))
-            }
+            EditorActionRequest::SaveProject => self.apply_file_choice(FileMenuChoice::Save),
+            EditorActionRequest::SaveProjectAs => self.apply_file_choice(FileMenuChoice::SaveAs),
+            EditorActionRequest::OpenProject => self.apply_file_choice(FileMenuChoice::Open),
             EditorActionRequest::OpenSettings => self.open_settings(),
             EditorActionRequest::Quit => self.request_close(),
             EditorActionRequest::Undo => self.apply_actions(vec![EditorAction::Undo]),

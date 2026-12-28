@@ -161,13 +161,13 @@ fn auto_panels_follow_the_window_and_stay_auto() {
     let inspector = surface(&context, &config, PanelId::Inspector);
     assert_close(inspector.width(), 525.0, "ширина инспектора в 1920×1080");
     // Ничего не запомнилось как выбор пользователя: размеры остались авто-режимом.
-    let settings = app.workspace().settings();
+    let memory = app.workspace().memory();
     assert_eq!(
-        settings.library_width, None,
+        memory.library_width, None,
         "ресайз окна не выбор пользователя"
     );
-    assert_eq!(settings.inspector_width, None);
-    assert_eq!(settings.timeline_height, None);
+    assert_eq!(memory.inspector_width, None);
+    assert_eq!(memory.timeline_height, None);
 }
 
 // Перетаскивание кромки в зазоре — это выбор пользователя: размер запоминается, переживает ресайз
@@ -211,7 +211,7 @@ fn dragging_the_library_edge_is_remembered_and_reset_returns_auto_mode() {
     // Панель стала шире, и это запомнено как явный размер пользователя.
     let dragged = app
         .workspace()
-        .settings()
+        .memory()
         .library_width
         .expect("перетаскивание переводит библиотеку из авто-режима в заданный размер");
     assert!(
@@ -219,7 +219,7 @@ fn dragging_the_library_edge_is_remembered_and_reset_returns_auto_mode() {
         "библиотека не выросла: {dragged}"
     );
     // Остальные панели по-прежнему авто: пользователь их не трогал.
-    assert_eq!(app.workspace().settings().inspector_width, None);
+    assert_eq!(app.workspace().memory().inspector_width, None);
 
     // Ресайз окна не затирает выбор пользователя.
     let larger = Vec2::new(1600.0, 900.0);
@@ -236,9 +236,8 @@ fn dragging_the_library_edge_is_remembered_and_reset_returns_auto_mode() {
 
     // «Reset layout» снова отдаёт панель авто-режиму.
     let mut output = context.run_ui(input(larger, Vec::new(), 0.7), |ui| {
-        app.workspace
-            .apply(WorkspaceAction::ResetLayout, ui.ctx(), &config.layout);
+        app.apply_workspace_action(WorkspaceAction::ResetLayout, ui.ctx());
     });
     output.textures_delta.clear();
-    assert_eq!(app.workspace().settings().library_width, None);
+    assert_eq!(app.workspace().memory().library_width, None);
 }

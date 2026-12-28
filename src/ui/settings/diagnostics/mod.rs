@@ -6,6 +6,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, row, switch, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     black_box::{Broken, FragmentId, Incident, IncidentState, Status},
     config::AppConfig,
@@ -86,9 +87,9 @@ pub(super) fn show(
         ui.add_space(8.0);
         trouble_list(ui, config, settings, diagnostics, &mut asked);
     });
-    if wanted != *settings {
+    if let Some(touched) = Touched::between(settings.clone(), wanted) {
         // Настройка идёт тем же входом, что и остальные настройки окна.
-        let change = WorkspaceAction::SetBlackBox(Box::new(wanted));
+        let change = WorkspaceAction::SetBlackBox(Box::new(touched));
         actions.push(SettingsAction::Workspace(change));
     }
     actions.extend(asked.into_iter().map(SettingsAction::Diagnostics));

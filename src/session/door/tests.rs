@@ -628,11 +628,15 @@ fn the_last_visit_survives_a_restart() {
 
 #[test]
 fn a_level_is_recognized_by_its_grants() {
-    for level in Level::ALL {
+    use SettingsAccess::{Change, Closed, See};
+    let settings = [Closed, See, Change].into_iter().cycle();
+    let every = Level::ALL.into_iter().flat_map(|level| [level; 3]);
+    for (level, settings) in every.zip(settings) {
         let access = Access {
             until: Some(2_000_000_000),
             folders: vec!["/tmp/films".to_owned()],
             export: Decision::Ask,
+            settings,
             ..Access::usual(level)
         };
         let expected = if level == Level::NoAccess {
@@ -721,7 +725,7 @@ fn silly_door_settings_are_clamped() {
     assert_eq!((limits.connections, limits.strangers), (1, 256));
     assert_eq!(limits.greet_within, Duration::from_secs(1));
     assert_eq!(limits.stalled_after, Duration::from_secs(3_600));
-    assert!(!silly.is_usual());
+    assert_ne!(silly, DoorSettings::default());
     assert!(toml::from_str::<DoorSettings>("adress = 1").is_err());
     let address: DoorSettings = toml::from_str("web_address = \"::1\"").unwrap();
     assert_eq!(address.web_address, WebAddress::V6);
@@ -739,7 +743,7 @@ fn the_guide_shows_the_usual_settings() {
     let block = guide.split("```toml\n").nth(1).unwrap();
     let block = block.split("```").next().unwrap();
     let shown: Shown = toml::from_str(block).unwrap();
-    assert!(shown.door.is_usual(), "{:?}", shown.door);
+    assert_eq!(shown.door, DoorSettings::default());
     let written = toml::to_string(&DoorSettings::default()).unwrap();
     for name in written.lines().filter_map(|line| line.split(" = ").next()) {
         assert!(block.contains(name), "в описании нет {name}");

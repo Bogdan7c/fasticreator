@@ -121,7 +121,7 @@ fn settings_decide_the_starting_strength_and_the_number_of_frames() {
         frames: 2,
         strength: 70,
     };
-    window.app().workspace_mut().set_noise(settings);
+    window.app().change_settings(|own| own.noise = settings);
     window.settle();
     toggle(&mut window);
     assert_eq!(strength(&window, clip), 70);

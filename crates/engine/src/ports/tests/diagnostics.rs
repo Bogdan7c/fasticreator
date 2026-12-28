@@ -144,6 +144,7 @@ fn physics_is_told_of_the_version_the_rights_were_checked_for() {
     let editor = bench.program("editor", &[Right::ReadProject, Right::EditDirectly]);
     editor.edit("mark", "marker.add", json!({ "at": "2s" }));
     let told = bench.diagnostics.read(&ReadingAsked {
+        client: ClientId(1),
         query: "engine.physics",
         input: &json!({}),
         page: None,

@@ -42,6 +42,7 @@ pub struct Connection {
 /// Одна связь: её состояние видят оба её потока и тот, кто её рвёт.
 pub(crate) struct Call {
     is_over: AtomicBool,
+    is_parting: AtomicBool,
     line: Box<dyn Hangup>,
     /// Будит того, кто отвечает клиенту.
     speaker: OnceLock<Waker>,
@@ -53,6 +54,7 @@ impl Call {
     pub fn new(line: Box<dyn Hangup>) -> Arc<Self> {
         Arc::new(Self {
             is_over: AtomicBool::new(false),
+            is_parting: AtomicBool::new(false),
             line,
             speaker: OnceLock::new(),
             delivery: OnceLock::new(),
@@ -65,6 +67,16 @@ impl Call {
         self.line.hang_up();
         self.nobody_hears();
         self.wake_speaker();
+    }
+
+    /// Просит закончить самим: на пришедшее ответить, о случившемся рассказать и закрыть связь.
+    pub fn part(&self) {
+        self.is_parting.store(true, Ordering::Release);
+        self.wake_speaker();
+    }
+
+    pub fn is_parting(&self) -> bool {
+        self.is_parting.load(Ordering::Acquire)
     }
 
     /// Собеседник ушёл совсем или его отключили. Тот, кто отвечает, может в это время долго считать кадр или звук, и сам об
@@ -188,16 +200,19 @@ impl Book {
         all.collect()
     }
 
-    /// Рвёт все связи, которые подходят. `page` и `proof` — чем подключение себя назвало.
+    /// Связи, которые подходят. `page` и `proof` — чем подключение себя назвало.
+    fn calls(&self, goes: impl Fn(&Entry) -> bool) -> Vec<Arc<Call>> {
+        let entries = self.entries();
+        let calls = entries.list.values().filter(|entry| goes(entry));
+        calls.map(|entry| Arc::clone(&entry.call)).collect()
+    }
+
     fn end_where(&self, goes: impl Fn(&Entry) -> bool) {
-        let ended: Vec<_> = {
-            let entries = self.entries();
-            let ended = entries.list.values().filter(|entry| goes(entry));
-            ended.map(|entry| Arc::clone(&entry.call)).collect()
-        };
-        for call in ended {
-            call.end();
-        }
+        self.calls(goes).iter().for_each(|call| call.end());
+    }
+
+    pub fn part_with_all(&self) {
+        self.calls(|_| true).iter().for_each(|call| call.part());
     }
 
     pub fn end_way(&self, way: Way) {

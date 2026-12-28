@@ -38,6 +38,8 @@ use std::path::PathBuf;
 
 /// Больше кадров глаз от настоящего смаза не отличит, а видеокарта читает их все сразу.
 pub const MOST_SAMPLES: u32 = 12;
+/// Во сколько раз склейка резче соседних перемен. Ноль — склеек не искать.
+pub const CUT_JUMPS: std::ops::RangeInclusive<f32> = 0.0..=100.0;
 /// Столько повторов подряд бывает у самых редких рисованных кадров. Дальше это уже остановка.
 pub const MOST_REPEATS: u32 = 8;
 /// Мельче сеть ничего не различит.
@@ -74,7 +76,7 @@ impl SmoothLook {
     #[must_use]
     pub fn limited(self) -> Self {
         let cut_jump = if self.cut_jump.is_finite() {
-            self.cut_jump.clamp(0.0, 100.0)
+            self.cut_jump.clamp(*CUT_JUMPS.start(), *CUT_JUMPS.end())
         } else {
             Self::default().cut_jump
         };

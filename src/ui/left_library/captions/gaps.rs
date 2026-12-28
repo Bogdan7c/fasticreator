@@ -1,5 +1,6 @@
 //! Полоса под текстом: какие паузы и запинки укоротить.
 use super::music;
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     model::time::{TICKS_PER_SECOND, Time},
@@ -55,9 +56,8 @@ pub(super) fn show(
         music::keep_switch(row, state.transcript.music, config, actions);
     });
     let mut asked = Vec::new();
-    if rules != gaps.rules {
-        asked.push(GapsAction::SetRules(rules));
-    }
+    let touched = Touched::between(gaps.rules, rules);
+    asked.extend(touched.map(GapsAction::SetRules));
     let chosen = gaps.found.chosen(&gaps.skipped);
     let count = chosen.clone().count();
     let shorter = chosen.map(|gap| gap.cut.duration().ticks()).sum();

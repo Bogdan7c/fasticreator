@@ -14,6 +14,7 @@ operations::reasons! {
     GREETING_FIRST = "connection.greeting_first", "Подключение начинают с knock, если этому каналу он нужен, и hello.";
     GREETING_LATE = "connection.greeting_late", "Подключение не представилось вовремя.";
     DOOR_CROWDED = "connection.crowded", "Подключений сейчас столько, сколько дверь выдерживает.";
+    SESSION_CLOSING = "session.closing", "Программа заканчивает и ни правок, ни настроек больше не принимает: записать их было бы уже некому.";
 
     // Сообщения.
     MESSAGE_TOO_LARGE = "message.too_large", "Сообщение больше предела. Его не разбирали, а связь закончена.";
@@ -139,6 +140,18 @@ operations::reasons! {
     INCIDENT_STILL_RECORDING = "incident.still_recording", "Время после беды ещё идёт: рассказ будет через несколько секунд.";
     INCIDENT_ON_DISK = "incident.on_disk_only", "Память выключена, и записи о том времени лежат только в файлах.";
 
+    // Настройки программы.
+    SETTING_UNKNOWN = "settings.unknown", "Настройки с таким именем нет. Имена перечисляет settings.list.";
+    SETTING_CLOSED = "settings.owner_only", "Эту настройку видит и меняет только владелец в своём окне: она открывает доступ, решает, что программа запишет на диск или сотрёт, следит за работой или требует прочитать предупреждение.";
+    SETTING_WRONG_VALUE = "settings.wrong_value", "У этой настройки таких значений не бывает. Каким бывает значение, говорит schema в settings.list.";
+    SETTING_TOO_LARGE = "settings.too_large", "Столько текста или строк настройка не держит.";
+    SETTING_OUT_OF_RANGE = "settings.out_of_range", "Число за пределами настройки. Пределы рядом, в least и most.";
+    SETTINGS_MOVED_ON = "settings.moved_on", "После версии, которую назвал клиент, кто-то уже менял эти же настройки. Их надо перечитать.";
+    SETTING_FOLDER = "settings.folder_not_usable", "Такой папки нет, или писать в неё нельзя.";
+    SETTINGS_FILE_DAMAGED = "settings.file_damaged", "Файл настроек не разобрать, и трогать его программа не стала. Перемена действует, но в файл попадёт, только когда его починят.";
+    SETTINGS_FILE_NEWER = "settings.file_newer", "Файл настроек записала более новая программа, и трогать его эта не стала. Перемена действует до закрытия.";
+    SETTINGS_NOT_WRITTEN = "settings.not_written", "Файл настроек пока не записался. Перемена действует, запись повторят.";
+
     // Файл проекта.
     PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.";
     PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";
@@ -151,7 +164,7 @@ operations::reasons! {
     FILE_OPEN_ELSEWHERE = "file.open_elsewhere", "Этот файл открыт в другом окне или в службе, и пишет в него оно. Здесь проект можно сохранить под другим именем: project.save_as.";
     FILE_LOCK_UNREADABLE = "file.lock_unreadable", "Рядом с файлом лежит замок другого пользователя, и прочесть его нельзя: возможно, проект открыт у него. Здесь его можно сохранить под другим именем: project.save_as.";
     FILE_NOT_READ = "file.not_read", "Файл не прочитался. Открытый проект прежний.";
-    WINDOW_BUSY = "window.busy", "Окно редактора не взялось за просьбу вовремя. Ничего не сделано.";
+    WINDOW_BUSY = "window.busy", "Окно редактора занято: не взялось за просьбу вовремя или как раз расстаётся с проектом. Ничего не сделано, просьбу можно повторить.";
 
     // Работы.
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";

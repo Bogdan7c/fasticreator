@@ -25,7 +25,7 @@ Owner decisions (binding):
 - Noise removal, per-frame file copies (`CopyShelf`): `mem:noise`.
 - Restore detail / upscale by networks, retouch order, waiting time: `mem:detail`.
 - Smooth motion (frames drawn between real ones, motion blur): `mem:smooth-motion`.
-- Settings window, disk cache care, planned render cache: `mem:settings-cache`.
+- Settings of the program (registry, owner, file, rights, how to add one): `mem:settings`. Settings window, disk cache care, planned render cache: `mem:settings-cache`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.
 - Titles (letters, fonts, styles, typing on the frame): `mem:titles`.
 - Shapes, drawing in the player, guides on the picture: `mem:shapes`.
@@ -70,4 +70,4 @@ Owner decisions (binding):
 - No buttons without an action.
 
 Older step-by-step history: `mem:history/core-until-2026-10`. All `playback-*`, `engine-preparation`, `preview-transport`, `final-ui-acceptance` memories are historical.
-- Black box in the program: `crates/engine/src/black_box/` (`BlackBox`, the only owner of the recorder), signals of trouble, `src/workspace/black_box*.rs` (`[black_box]`, only differences are written), page `src/ui/settings/diagnostics`, desk `src/app/black_box_desk.rs`. Stumbles of playback: `media-engine/src/playback/stumble.rs`. Events: `docs/core/events.md`.
+- Black box in the program: `crates/engine/src/black_box/` (`BlackBox`, the only owner of the recorder), signals of trouble, `src/workspace/black_box*.rs` (`[black_box]`, only the owner may see it), page `src/ui/settings/diagnostics`, desk `src/app/black_box_desk.rs`. Stumbles of playback: `media-engine/src/playback/stumble.rs`. Events: `docs/core/events.md`.

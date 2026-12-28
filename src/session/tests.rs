@@ -53,7 +53,7 @@ fn silly_limits_from_the_file_are_clamped() {
     assert_eq!(zero.of_clients().events.waiting.get(), 64);
     let huge: ClientSettings = toml::from_str("commands_in_edit = 4294967295").unwrap();
     assert_eq!(huge.of_session().commands_in_edit, 1_000_000);
-    assert!(!huge.is_usual());
+    assert_ne!(huge, Default::default());
     let tiny: ClientSettings = toml::from_str("picture_side = 0\nsound_seconds = 0").unwrap();
     let tiny = tiny.of_engine();
     assert_eq!((tiny.picture_side.get(), tiny.sound.as_secs()), (16, 1));

@@ -7,3 +7,6 @@
 /docs/visual-parity/goldens/*.diff.png
 /.freebuff/
 /.claude/worktrees/
+
+# Служебные файлы Python от проверок из tools.
+__pycache__/

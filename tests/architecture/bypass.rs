@@ -1,9 +1,10 @@
-//! Правки мимо владельца: кто держит сам документ и кто зовёт запись настроек и личных полок напрямую.
+//! Правки мимо владельца: кто держит сам документ, кто меняет настройки и кто зовёт запись личных полок напрямую.
 //!
-//! Документ открытого проекта меняет только сессия ядра, поэтому вне её запрещено даже имя его владельца. У настроек и полок
+//! Документ открытого проекта меняет только сессия ядра, поэтому вне её запрещено даже имя его владельца. У настроек дорога
+//! тоже одна, и окно ходит по ней из одного места: там же лежит правило, что делать движку, когда настройка сменилась. У полок
 //! сессии ещё нет, и там стерегут запись.
 //!
-//! Что считается записью, берётся из кода самого владельца: это все его методы `&mut self`. Новый метод
+//! Что считается записью на полку, берётся из кода самого владельца: это все его методы `&mut self`. Новый метод
 //! попадает под правило сам, без правки перечня; руками названы только те, что ничего не меняют.
 //! Ловится вызов по имени получателя; переименованная в локальную переменную ссылка ускользнёт.
 
@@ -35,28 +36,31 @@ const EDITOR_HOLDERS: &[&str] = &[
 
 /// Методы ядра, которые меняют открытый проект или его сохранность. Документ и место файла меняются вместе, под одним замком,
 /// поэтому зовёт их один владелец обоих: иначе один проект однажды записали бы в файл другого.
-const PROJECT_FILE_CALLS: &[&str] = &["open_losing", "complete_save", "fail_save"];
-const PROJECT_FILE_HOLDERS: &[&str] = &[
-    "crates/document/src/",
-    "crates/kernel/src/",
-    "src/session/project/home.rs",
-];
+const PROJECT_FILE: OnlyHere = OnlyHere {
+    calls: &["open_losing", "complete_save", "fail_save"],
+    holders: &[
+        "crates/document/src/",
+        "crates/kernel/src/",
+        "src/session/project/home.rs",
+    ],
+};
+
+/// Перемена настроек от имени человека. Позвали бы её из другого места окна — движок и панели узнали бы о ней не так, как о
+/// той же перемене от чужой программы.
+const SETTINGS: OnlyHere = OnlyHere {
+    calls: &["change_as_owner"],
+    holders: &["src/workspace/", "src/app/settings_desk.rs"],
+};
+
+/// Методы, которые зовут только в названных местах.
+struct OnlyHere {
+    calls: &'static [&'static str],
+    holders: &'static [&'static str],
+}
+
+const ONLY_HERE: &[OnlyHere] = &[PROJECT_FILE, SETTINGS];
 
 const GUARDED: &[Guarded] = &[
-    Guarded {
-        receivers: &["workspace", "workspace_mut"],
-        owners: &["src/workspace/"],
-        type_names: &["Workspace"],
-        harmless: &[
-            (
-                "take_new_complaint",
-                "отдаёт сообщение об ошибке, настроек не меняет",
-            ),
-            ("tick", "записывает в файл уже принятое"),
-            ("flush", "записывает в файл уже принятое"),
-            ("apply_scale", "передаёт окну записанный масштаб"),
-        ],
-    },
     Guarded {
         receivers: &["curves"],
         owners: &["src/curve_shelf.rs"],
@@ -213,20 +217,19 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
         if name == EDITOR_TYPE && !EDITOR_HOLDERS.iter().any(|place| file.starts_with(place)) {
             note(EDITOR_TYPE.to_owned());
         }
-        if PROJECT_FILE_CALLS.contains(&name.as_str())
-            && at > 0
-            && trees[at - 1].is_punct(".")
-            && !PROJECT_FILE_HOLDERS
-                .iter()
-                .any(|place| file.starts_with(place))
-        {
+        let is_call = at > 0 && trees[at - 1].is_punct(".");
+        let is_out_of_place = |own: &OnlyHere| {
+            own.calls.contains(&name.as_str())
+                && !own.holders.iter().any(|place| file.starts_with(place))
+        };
+        if is_call && ONLY_HERE.iter().any(is_out_of_place) {
             note(name.clone());
         }
         for watch in watches {
             if watch.guarded.owns(file) {
                 continue;
             }
-            // `Workspace::flush`, переданный как функция, — тоже запись.
+            // `CurveShelf::forget`, переданный как функция, — тоже запись.
             if watch.guarded.type_names.contains(&name.as_str())
                 && trees.get(at + 1).is_some_and(|next| next.is_punct("::"))
                 && let Some(method) = trees.get(at + 2).and_then(Tree::ident)
@@ -237,7 +240,7 @@ fn scan(watches: &[Watch], file: &str, trees: &[Tree], findings: &mut Vec<Findin
             if !watch.guarded.receivers.contains(&name.as_str()) {
                 continue;
             }
-            // Получатель бывает полем (`x.workspace`) и методом (`x.workspace_mut()`).
+            // Получатель бывает полем (`x.curves`) и методом (`x.curves_mut()`).
             let mut next = at + 1;
             if trees
                 .get(next)

@@ -68,6 +68,9 @@ impl Eyes<'_> {
             EventBody::Frame { .. } | EventBody::Diagnostic { .. } => {
                 self.whole_if(self.sees(Right::ReadTelemetry, variant))
             }
+            EventBody::SettingsChanged { .. } => {
+                self.whole_if(self.sees(Right::ReadSettings, None))
+            }
             body => self.whole_if(self.is_owner || self.is_personal(event, body)),
         }
     }
@@ -175,6 +178,7 @@ impl Eyes<'_> {
             }
             Topic::Frames => !self.sees_somewhere(Right::ReadTelemetry),
             Topic::Diagnostics => !self.sees(Right::ReadTelemetry, None),
+            Topic::Settings => !self.sees(Right::ReadSettings, None),
             _ => !self.is_owner,
         };
         topics.iter().filter(is_closed).copied().collect()

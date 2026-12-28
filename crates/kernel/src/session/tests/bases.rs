@@ -15,7 +15,7 @@ fn act(table: &Table, key: &str, action: &str, input: serde_json::Value) -> serd
         operation: operation(key),
         action: action.to_owned(),
         input,
-        seen: EventNumber(0),
+        seen: Some(EventNumber(0)),
     };
     match table.ask(table.window, Request::Act(action)) {
         ServerMessage::Done { output, .. } => output,
@@ -137,7 +137,7 @@ fn undoing_and_redoing_an_acceptance_costs_nothing() {
                 operation: operation(&format!("accept {at}")),
                 action: ACCEPT.to_owned(),
                 input: json!({ "from": made }),
-                seen: EventNumber(0),
+                seen: Some(EventNumber(0)),
             };
             let done = table.ask(link, Request::Act(accept));
             assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");
@@ -179,7 +179,7 @@ fn forgotten_acceptances_do_not_pile_up_behind_an_old_one() {
             operation: operation(key),
             action: ACCEPT.to_owned(),
             input: json!({ "from": made }),
-            seen: EventNumber(0),
+            seen: Some(EventNumber(0)),
         };
         let done = table.ask(link, Request::Act(accept));
         assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");

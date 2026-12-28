@@ -1,14 +1,19 @@
 //! Панель сравнения веток: раздел `[variants]` файла настроек. Своей страницы в окне у него нет.
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct VariantSettings {
-    /// Сколько перемен одного объекта видно сразу: остальные — за строкой «+ N more».
-    pub changes_shown: u32,
-    /// То же о самих объектах.
-    pub objects_shown: u32,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct VariantSettings {
+        /// Сколько перемен одного объекта видно сразу в сравнении веток: остальные — за строкой «+ N more».
+        #[setting(choice().within(Self::SHOWN))]
+        pub changes_shown: u32,
+        /// Сколько объектов видно сразу в сравнении веток.
+        #[setting(choice().within(Self::SHOWN))]
+        pub objects_shown: u32,
+    }
 }
 
 impl Default for VariantSettings {
@@ -24,10 +29,6 @@ impl Default for VariantSettings {
 impl VariantSettings {
     /// Ноль спрятал бы всё, а без верхнего предела список в тысячи строк рисовался бы целиком.
     const SHOWN: RangeInclusive<u32> = 1..=1000;
-
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
 
     pub fn changes(self) -> usize {
         Self::limited(self.changes_shown)
@@ -51,7 +52,7 @@ mod tests {
         let read = |text| toml::from_str::<VariantSettings>(text);
         let settings = read("changes_shown = 0\nobjects_shown = 4000000000").unwrap();
         assert_eq!((settings.changes(), settings.objects()), (1, 1000));
-        assert!(read("").unwrap().is_usual());
+        assert_eq!(read("").unwrap(), VariantSettings::default());
         assert!(read("shown = 3").is_err());
     }
 }

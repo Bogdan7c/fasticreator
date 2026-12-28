@@ -13,7 +13,7 @@ use crate::{
         save_document,
     },
     session::{
-        ClientSettings, EnginePorts, connect_window,
+        ClientSettings, EnginePorts, ProgramPorts, connect_window,
         project::{Next, ProjectActions, ReplacesItself, write},
     },
     test_support::TempDir,
@@ -65,6 +65,7 @@ fn started(home: &ProjectHome, project: Whole) -> Host {
         HistoryLimits::default(),
         actions,
         &EnginePorts::absent(),
+        ProgramPorts::default(),
     );
     let host = host.unwrap();
     replaces.serve(&host);

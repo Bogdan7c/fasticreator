@@ -96,6 +96,20 @@ impl Shelves {
         }
     }
 
+    /// Те же полки, но кадры файлов улучшают так, как просят сейчас. Работа, которой полки уже отданы, доделывается по-прежнему.
+    pub fn improving(mut self, looks: FootageLooks) -> Self {
+        if self.clean.look() != looks.noise {
+            self.clean = self.clean.with_look(looks.noise);
+        }
+        if self.detail.look() != looks.detail {
+            self.detail = self.detail.with_look(looks.detail);
+        }
+        if SmoothRecipe::of(&self.smooth) != looks.smooth {
+            self.smooth = looks.smooth.shelf();
+        }
+        self
+    }
+
     /// Полки помощника. Настроек он не читает: всё, что в окне выбрал человек, приезжает в задании, и с потерянным
     /// выбором нашлись бы не те готовые копии, что видны в окне.
     pub(crate) fn of_task(

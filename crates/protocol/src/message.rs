@@ -17,7 +17,7 @@ pub struct Version {
     pub minor: u16,
 }
 
-pub const VERSION: Version = Version { major: 0, minor: 3 };
+pub const VERSION: Version = Version { major: 0, minor: 4 };
 
 impl Version {
     /// Поймут ли друг друга две стороны. До первой заморозки язык меняется и в младшем числе.
@@ -215,8 +215,10 @@ pub struct OpenGesture {
 pub struct Action {
     pub operation: OperationId,
     /// Последнее событие, которое клиент видел, когда решил это сделать. Ответы хранятся ограниченно, и поздний повтор
-    /// отличают от новой просьбы по нему, как у правки — по `expected`.
-    pub seen: EventNumber,
+    /// отличают от новой просьбы по нему, как у правки — по `expected`. Действиям самой программы, а не проекта, оно не нужно:
+    /// настройки меняют и без него.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<EventNumber>,
     pub action: String,
     #[serde(default)]
     pub input: Value,

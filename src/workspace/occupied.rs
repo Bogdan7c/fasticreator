@@ -1,5 +1,6 @@
 //! Как таймлайн поступает с занятым местом: раздел `[occupied]` файла настроек.
 use crate::model::project::OccupiedSpot;
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
@@ -30,13 +31,18 @@ impl OccupiedChoice {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct OccupiedSettings {
-    pub clip: OccupiedChoice,
-    /// На сколько точек экрана можно заехать на соседа, чтобы клип встал к нему вплотную, а не ушёл
-    /// на другую дорожку. Ноль — никогда.
-    pub press_within: f32,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct OccupiedSettings {
+        /// Куда девается клип, который ведут на занятое место.
+        #[setting(choice().on(SettingsPage::Timeline))]
+        pub clip: OccupiedChoice,
+        /// На сколько точек экрана можно заехать на соседа, чтобы клип встал к нему вплотную, а не ушёл
+        /// на другую дорожку. Ноль — никогда.
+        #[setting(choice().within(Self::PRESSES).on(SettingsPage::Timeline))]
+        pub press_within: f32,
+    }
 }
 
 impl OccupiedSettings {

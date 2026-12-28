@@ -106,9 +106,9 @@ impl EditorApp {
     }
 
     /// Следит за файлами таблиц и применяет то, что прочитано.
-    pub(super) fn follow_tables(&mut self, context: &egui::Context) {
+    pub(super) fn follow_tables(&mut self) {
         if std::mem::take(&mut self.tables.wants_panel) {
-            self.workspace.show_panel(PanelId::Timeline, context);
+            self.workspace.show_panel(PanelId::Timeline);
         }
         let tables = self.controller.document().tables();
         let followed = tables.iter().filter_map(|table| table.followed_file());

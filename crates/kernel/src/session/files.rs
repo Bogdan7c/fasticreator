@@ -13,7 +13,7 @@ use crate::{
     time::Now,
 };
 use operations::{Access, access_of, settle_files};
-use protocol::{Command, EditMode, OperationId, Refusal, RefusalCode, Right};
+use protocol::{ClientId, Command, EditMode, OperationId, Refusal, RefusalCode, Right};
 use std::path::Path;
 
 /// Файл, на который клиент получил право.
@@ -177,6 +177,19 @@ fn named(need: &Need, operation: Option<&OperationId>) -> Need {
 }
 
 impl Session {
+    /// Открыто ли это клиенту прямо сейчас. Владельца не спрашивают, прав не тратят, а до чего не дойти, то закрыто. Ветку здесь не
+    /// называют, поэтому права, выданного на одну, мало.
+    pub(super) fn lets(&self, client: ClientId, access: Access) -> bool {
+        let Ok(demands) = self.demands_of(Ground::Whole, [access]) else {
+            return false;
+        };
+        demands.unreadable.is_empty()
+            && self.within(|inside, now| {
+                let mut needs = demands.needs.iter();
+                needs.all(|need| inside.hub.lets(client, need, now))
+            })
+    }
+
     /// Раскрывает пути: это поход на диск, поэтому делают его вне замка и только после
     /// [`check_rights_at_all`](Inside::check_rights_at_all).
     pub(super) fn demands_of(

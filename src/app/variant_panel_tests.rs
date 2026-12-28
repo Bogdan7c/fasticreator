@@ -18,7 +18,7 @@ use crate::{
     state::{timeline::TimelineTool, variants::ClipMark},
     test_support::{cut, transition},
     ui::variants::VariantWish,
-    workspace::{PanelId, VariantSettings},
+    workspace::PanelId,
 };
 use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
@@ -527,10 +527,9 @@ fn a_long_group_folds_as_the_settings_ask() {
     assert!(is_shown(&window, "Captions 6 moved, 1 removed"));
     assert!(is_shown(&window, "Take “Phrase 0” 0.2 s later"));
     assert!(!is_shown(&window, "“Phrase 4”"));
-    window.app().workspace.pretend_variants(VariantSettings {
-        changes_shown: 2,
-        ..VariantSettings::default()
-    });
+    window
+        .app()
+        .change_settings(|own| own.variants.changes_shown = 2);
     window.settle();
     assert!(!is_shown(&window, "“Phrase 2”"));
     window.click("+ 5 more");
@@ -808,10 +807,7 @@ fn the_panel_opens_even_if_its_place_was_hidden() {
     let clip = window.video(0);
     make(&mut window, "Bright");
     edit(&mut window, fading(clip, 40.0));
-    let context = window.harness.ctx.clone();
-    let layout = crate::config::AppConfig::default().layout;
-    let hide = crate::workspace::WorkspaceAction::TogglePanel(PanelId::Inspector);
-    window.app().workspace.apply(hide, &context, &layout);
+    window.app().workspace.toggle_panel(PanelId::Inspector);
     window.settle();
     open_changes(&mut window, "Bright");
     assert!(is_shown(&window, "opacity 100% → 40%"));

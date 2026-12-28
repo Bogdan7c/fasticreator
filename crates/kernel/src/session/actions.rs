@@ -22,7 +22,7 @@ use crate::{
 };
 use operations::Access;
 use protocol::{
-    Action, ActsOn, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody,
+    Action, ActsOn, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, EventNumber,
     HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
@@ -246,7 +246,13 @@ impl Inside {
 }
 
 impl Session {
-    pub(super) fn act(&self, case: &Case, action: &Action) -> Result<Arc<Value>, Halted> {
+    /// `seen` — что клиент видел последним. `None` — до проекта этому действию дела нет.
+    pub(super) fn act(
+        &self,
+        case: &Case,
+        action: &Action,
+        seen: Option<EventNumber>,
+    ) -> Result<Arc<Value>, Halted> {
         let id = action.action.as_str();
         if super::variants::is_own_action(id) {
             return self.act_on_variants(case, action);
@@ -274,7 +280,9 @@ impl Session {
                     Ground::Whole
                 }
             };
-            inside.check_event(action.seen)?;
+            if let Some(seen) = seen {
+                inside.check_event(seen)?;
+            }
             Ok::<_, Halted>(ground)
         })?;
         if id == CANCEL_JOB {

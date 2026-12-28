@@ -79,6 +79,13 @@ pub trait Actions: Send + Sync {
         None
     }
 
+    /// Держится ли действие за открытый проект. Настройки программы — нет: смена проекта им не мешает, и `seen` у таких просьб не
+    /// спрашивают. Поздний повтор такого действия обязан быть безвреден.
+    fn is_about_project(&self, action: &str) -> bool {
+        let _ = action;
+        true
+    }
+
     /// Файлы и права, которых требует именно этот вход, сверх названных в описании действия.
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let (_, _) = (action, input);
@@ -162,6 +169,8 @@ pub trait Resources: Send + Sync {
 
 /// Чтение, на которое отвечает программа.
 pub struct ReadingAsked<'a> {
+    /// Кто просит. Часть ответа бывает закрыта от одних и открыта другим: о ней спрашивают у [`Host::lets`](super::Host::lets).
+    pub client: ClientId,
     pub query: &'a str,
     pub input: &'a Value,
     pub page: Option<&'a Page>,

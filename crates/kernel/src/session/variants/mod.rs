@@ -232,7 +232,7 @@ impl Inside {
         if let Some(Since::Seen(BasedOn::Event(seen))) = case.key.map(|key| key.based_on) {
             self.check_event(seen)?;
         }
-        self.check_sound()?;
+        self.check_taken(case.link)?;
         Ok(())
     }
 

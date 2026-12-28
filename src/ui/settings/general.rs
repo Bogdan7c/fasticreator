@@ -12,7 +12,7 @@ use crate::{
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
         segmented::segmented,
     },
-    workspace::{UiScale, WorkspaceAction, WorkspaceSettings, settings::AUTOSAVE_SECONDS},
+    workspace::{UiScale, WorkspaceAction, WorkspaceSettings},
 };
 use egui::{ComboBox, Ui};
 use std::time::Duration;
@@ -90,8 +90,9 @@ fn autosave_period(
 ) {
     const LABEL: &str = "Save every";
     row(ui, config, LABEL, |knob| {
+        let limits = WorkspaceSettings::AUTOSAVE_SECONDS;
         let spec = NumberSpec::new("settings_autosave_period", LABEL)
-            .range(f64::from(*AUTOSAVE_SECONDS.start())..=f64::from(*AUTOSAVE_SECONDS.end()))
+            .range(f64::from(*limits.start())..=f64::from(*limits.end()))
             .decimals(0)
             .suffix(" s");
         let value = NumberValue::Single(settings.autosaving().every.as_secs_f64());

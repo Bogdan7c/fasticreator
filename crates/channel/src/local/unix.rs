@@ -18,6 +18,8 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
+    time::{Duration, Instant},
 };
 
 pub(super) const EXTENSION: &str = "sock";
@@ -124,13 +126,33 @@ fn clear_leftover(path: &Path) -> Result<(), OpenError> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    let is_dead = known.file_type().is_socket()
-        && UnixStream::connect(path)
-            .is_err_and(|error| error.kind() == ErrorKind::ConnectionRefused);
-    if !is_dead {
+    if !(known.file_type().is_socket() && is_abandoned(path, REFUSAL_MAY_PASS_WITHIN)) {
         return Err(OpenError::Taken);
     }
     Ok(fs::remove_file(path)?)
+}
+
+/// Сколько не верить отказу. В Linux он окончателен: за сокетом никого нет, а при полной очереди подключение ждёт. macOS же и
+/// полной очереди отвечает отказом (`sonewconn` в XNU), и живой сокет занятого редактора приняли бы за брошенный. Не настройка:
+/// это свойство системы.
+const REFUSAL_MAY_PASS_WITHIN: Duration = if cfg!(any(target_os = "linux", target_os = "android")) {
+    Duration::ZERO
+} else {
+    Duration::from_millis(300)
+};
+const TRIES_EVERY: Duration = Duration::from_millis(5);
+
+/// Брошенный отказывает всё время, занятый — пока не разберёт очередь.
+fn is_abandoned(path: &Path, patience: Duration) -> bool {
+    let give_up = Instant::now() + patience;
+    loop {
+        let answer = UnixStream::connect(path);
+        let is_refused = answer.is_err_and(|error| error.kind() == ErrorKind::ConnectionRefused);
+        if !is_refused || Instant::now() >= give_up {
+            return is_refused;
+        }
+        thread::sleep(TRIES_EVERY);
+    }
 }
 
 fn welcome(door: &Arc<Shared>, socket: UnixStream) {
@@ -152,4 +174,34 @@ fn is_same_user(socket: &UnixStream) -> bool {
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn is_same_user(_: &UnixStream) -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// Кто отказал и тут же ответил, жив: его сокет не убирают. Брошенный отказывает до конца срока.
+    #[test]
+    fn a_socket_that_answers_after_a_refusal_is_not_abandoned() {
+        let folder = std::env::temp_dir().join(format!("fcd-busy-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (path, fresh) = (folder.join("editor.sock"), folder.join("fresh.sock"));
+        drop(UnixListener::bind(&path).unwrap());
+        let brief = Duration::from_millis(30);
+        assert!(is_abandoned(&path, brief));
+        let listener = UnixListener::bind(&fresh).unwrap();
+        let answering = thread::spawn({
+            let path = path.clone();
+            move || {
+                thread::sleep(brief);
+                // Одним движением: мига без файла не бывает.
+                fs::rename(fresh, path).unwrap();
+            }
+        });
+        assert!(!is_abandoned(&path, Duration::from_secs(10)));
+        answering.join().unwrap();
+        drop(listener);
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

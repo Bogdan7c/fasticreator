@@ -116,7 +116,7 @@ fn size_and_quality_of_the_clip_reach_the_maker() {
         size: detail::DetailSize::Same,
         ..DetailSettings::default()
     };
-    window.app().workspace_mut().set_detail(settings);
+    window.app().change_settings(|own| own.detail = settings);
     window.settle();
     toggle(&mut window, "Restore detail");
     let started = care(&window, clip);

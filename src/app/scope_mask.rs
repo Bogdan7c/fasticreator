@@ -62,7 +62,7 @@ impl EditorApp {
     }
 
     fn receiver(&self, clip: &Clip) -> Receiver {
-        match self.workspace.settings().scopes.measured {
+        match self.workspace.memory().scopes.measured {
             // Готовую картинку видит только правка, которая стоит последней.
             Measured::Result => Receiver::New(EffectPlacement::Last),
             Measured::Source => Receiver::New(EffectPlacement::First),

@@ -1,18 +1,18 @@
 //! Сама служба: сессия с проектом, дверь и забота о том, чтобы работа не пропала.
-use super::args::Launcher;
+use super::{
+    args::Launcher,
+    following::{Following, Obeys, lock},
+};
 use crate::{
+    black_box::BlackBox,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
-    engine::{
-        format_trials::FormatTrials,
-        ports::{OwnCard, exports::Finished},
-    },
+    engine::ports::{OwnCard, exports::Finished},
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
     project_file::{AtomicProjectWriter, FileTrouble},
     refusal_words::{load_error_text, not_kept_text, write_error_text},
-    saving::Autosaving,
     session::{
-        ClientSettings, EnginePorts, Keeper,
+        ClientSettings, EnginePorts, Keeper, ProgramPorts,
         door::{DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
@@ -20,14 +20,14 @@ use crate::{
         },
     },
     terminal::say,
-    workspace::WorkspaceSettings,
+    workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked},
 };
 use anyhow::Context as _;
-use kernel::{Host, Opened};
+use kernel::{Host, NoEdits, Opened};
 use protocol::{ConnectorId, FileState};
 use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -46,7 +46,12 @@ pub(super) struct Service {
     pub(super) home: ProjectHome,
     /// Кадры, звук и экспорт. Видеокарту открывает первая просьба о них.
     pub(super) engine: EnginePorts,
-    pub(super) desk: DoorDesk,
+    pub(super) desk: Arc<Mutex<DoorDesk>>,
+    settings: SettingsHome,
+    /// Записывает, кто и что здесь делал.
+    black_box: Option<BlackBox>,
+    /// Открыты ли каналы. С тем, кто запустил, говорят и без них.
+    has_channels: bool,
     /// Сколько ждать начатого в конце.
     pub(super) patience: Duration,
     /// Сколько ждать экспорт, который молчит.
@@ -58,17 +63,18 @@ pub(super) struct Service {
     pub(super) disk_answers_within: Duration,
     /// Без него не вышли бы сроки у жестов, вопросов и ушедших клиентов.
     _keeper: Keeper,
+    /// Пишет настройки на диск и замечает, что их сменили в другом месте.
+    settings_keeper: Option<SettingsKeeper>,
 }
 
 impl Service {
-    /// `folder` — где лежит список коннекторов.
     pub fn open(
         project: Option<PathBuf>,
-        settings: &WorkspaceSettings,
-        folder: Option<&Path>,
+        settings: SettingsHome,
+        black_box: BlackBox,
     ) -> anyhow::Result<Self> {
         let runner = Box::new(HelperProcess::new(Arc::new(|| ())));
-        Self::open_with(ProjectHome::default(), runner, project, settings, folder)
+        Self::open_with(ProjectHome::default(), runner, project, settings, black_box)
     }
 
     /// `home` пишет проект на диск, `runner` — видео в файл.
@@ -76,9 +82,10 @@ impl Service {
         home: ProjectHome,
         runner: Box<dyn ExportRunner>,
         project: Option<PathBuf>,
-        settings: &WorkspaceSettings,
-        folder: Option<&Path>,
+        settings_home: SettingsHome,
+        black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
         // рассчитывать.
         let opened = match project {
@@ -96,8 +103,14 @@ impl Service {
         let actions = Arc::new(ProjectActions::new(home.clone(), replaces.clone()));
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
-        let mut engine = EnginePorts::new(Arc::new(own_card(settings)), desk, &settings.clients);
-        let host = crate::session::start(opened, &settings.clients, history, actions, &engine)?;
+        let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
+        let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
+        let mut engine = EnginePorts::new(card, desk, &settings.clients);
+        engine.follow(&black_box);
+        let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())));
+        let clients = &settings.clients;
+        let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
+        settings_home.serve(&host);
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
         home.tell_trouble(&host);
@@ -114,9 +127,16 @@ impl Service {
         }
         home.keep_copies_in(SafePlaces::usual());
         let last_save = LastSave::new(host.clone(), home.clone(), AtTheEnd::SaveTheFile);
+        // Список коннекторов лежит рядом с настройками.
+        let folder = settings_home.folder();
+        let desk = DoorDesk::closed(&host, folder.as_deref(), OwnerIs::Away);
         Ok(Self {
             _keeper: Keeper::of_dues(host.clone())?,
-            desk: DoorDesk::closed(&host, folder, OwnerIs::Away),
+            settings_keeper: Some(SettingsKeeper::start(settings_home.clone())?),
+            settings: settings_home,
+            black_box: Some(black_box),
+            has_channels: false,
+            desk: Arc::new(Mutex::new(desk)),
             host,
             home,
             engine,
@@ -134,8 +154,10 @@ impl Service {
         door: &DoorSettings,
         clients: &ClientSettings,
     ) -> anyhow::Result<Vec<String>> {
-        self.desk.follow(door, clients);
-        let view = self.desk.view();
+        let mut desk = lock(&self.desk);
+        desk.follow(door, clients);
+        self.has_channels = true;
+        let view = desk.view();
         if let Some(problem) = view.problem {
             anyhow::bail!("nobody can connect: {problem}");
         }
@@ -154,8 +176,9 @@ impl Service {
     pub fn talk_to(&mut self, launcher: Launcher, stop: &Stop) -> anyhow::Result<()> {
         let connector = ConnectorId::new(LAUNCHER).map_err(|error| anyhow::anyhow!("{error:?}"))?;
         let grants = launcher.extras.grants(launcher.level, launcher.folders);
-        self.desk.vouch(&connector, grants);
-        let door = self.desk.door_for_streams()?;
+        let mut desk = lock(&self.desk);
+        desk.vouch(&connector, grants);
+        let door = desk.door_for_streams()?;
         let asks = stop.another();
         std::thread::Builder::new()
             .name("stdin".to_owned())
@@ -171,17 +194,33 @@ impl Service {
     }
 
     /// Служит, пока не попросят закончить, и сохраняет проект.
-    pub fn serve_until(mut self, stop: &Stop, autosaving: Autosaving) -> anyhow::Result<()> {
+    pub fn serve_until(mut self, stop: &Stop) -> anyhow::Result<()> {
         let writer = Box::new(AtomicProjectWriter::new());
         let scribe = Scribe::start(self.host.clone(), self.home.clone(), writer, tell)?;
-        scribe.save_itself(autosaving);
+        let following = Following::start(
+            &self.settings,
+            Obeys {
+                scribe,
+                black_box: self.black_box.take(),
+                door: self.has_channels.then(|| Arc::clone(&self.desk)),
+            },
+        );
         let ending = stop.wait();
-        // Кадров и звука ждать уже незачем, а дальше уходят гости: на правку, которая выйдет после этого, квитанции никто не
-        // получит.
+        // Сначала перестают принимать: просьба, на которую ответили бы «готово» после последней записи, осталась бы только в памяти.
+        self.host.refuse_edits(NoEdits::Ending);
+        self.settings.stop_accepting();
+        self.settings_keeper = None;
+        // Дальше настройки уже никого не касаются: с этого мига открывать каналы и сохранять по сроку некому.
+        let Obeys {
+            scribe, black_box, ..
+        } = following.stop();
+        // Кадров и звука ждать уже незачем.
         self.engine.pause();
-        self.desk.shut();
-        // Сначала то, что подтверждено уже сейчас: сколько система будет ждать, неизвестно. О неудаче скажет последняя запись.
+        // Подтверждённое бережётся раньше, чем чего-нибудь ждут: сколько будет ждать система, неизвестно. О неудаче скажет вторая
+        // запись: к ней доделают и то, что успели начать.
         drop(self.save(stop));
+        self.settings.write_last(&|| stop.is_asked_again());
+        lock(&self.desk).shut();
         self.wait_for_started_work(stop);
         let saved = self.save(stop);
         if ending == Ending::LeftAlone {
@@ -192,6 +231,9 @@ impl Service {
         // Файл отпускают последним: до этого мига его могли ещё дописывать.
         self.home.let_go();
         scribe.leave();
+        if let Some(mut black_box) = black_box {
+            black_box.stop();
+        }
         self.explain(saved?)?;
         match ending {
             Ending::Asked | Ending::LeftAlone => Ok(()),
@@ -242,7 +284,8 @@ impl Service {
     /// Ждёт, пока доделают правки и записи, начатые до закрытия двери. Попросили закончить второй раз — ждать перестают.
     fn wait_for_started_work(&self, stop: &Stop) {
         let until = Instant::now() + self.patience;
-        let is_busy = || !self.desk.is_empty() || self.host.file_state() == FileState::Saving;
+        let is_busy =
+            || !lock(&self.desk).is_empty() || self.host.file_state() == FileState::Saving;
         while is_busy() && Instant::now() < until && !stop.is_asked_again() {
             std::thread::sleep(LOOKS_EVERY);
         }
@@ -289,16 +332,6 @@ fn tell(told: Told) {
         Told::Ended(_) | Told::PutAside { .. } => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));
-}
-
-/// Видеокарта службы: улучшать кадры, считать звук и писать недостающее просят те же настройки, что у окна.
-fn own_card(settings: &WorkspaceSettings) -> OwnCard {
-    let render_cache = settings.render_cache;
-    OwnCard::new(
-        settings.footage_looks(),
-        settings.sound_graphs.choices(),
-        move |gpu| render_cache.style(&FormatTrials::of_card(&gpu.card())),
-    )
 }
 
 /// Почему проект не лёг в файл — словами для того, кто читает терминал.

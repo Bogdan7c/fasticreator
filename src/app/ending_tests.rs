@@ -6,12 +6,23 @@ use crate::{
     ending::Stop,
     model::time::Time,
     project_file::{load_document, save_document},
-    session::project::{Lifetime, PLACE_ANSWERS_WITHIN, ProjectHome, SafePlaces},
+    saving::Autosaving,
+    session::{
+        door::{Access, Level},
+        project::{Lifetime, PLACE_ANSWERS_WITHIN, ProjectHome, SafePlaces},
+    },
     test_support::TempDir,
     ui::confirm::CopyAnswer,
-    workspace::WorkspaceStore,
+    workspace::{SettingsHome, WorkspaceStore},
+};
+use document::file_lock::FileLock;
+use kernel::{Arrival, DiskFiles, Host, Link, Rights, Session, Standing, reasons};
+use protocol::{
+    ClientKind, ClientName, ConnectorId, EventNumber, Greeting, RequestId, Revision, ServerMessage,
+    Value,
 };
 use rustix::process::{Pid, Signal, kill_process};
+use serde_json::json;
 use std::{
     io::{BufRead as _, BufReader, Write as _},
     os::unix::process::ExitStatusExt as _,
@@ -20,6 +31,9 @@ use std::{
     sync::mpsc::channel,
     time::{Duration, Instant},
 };
+
+/// Так чужая программа внутри окна говорит о подтверждённой правке.
+const CONFIRMED: &str = "confirmed";
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -34,6 +48,10 @@ const HUNG: &str = "hung";
 const MANUAL: &str = "manual";
 /// Вся работа — в рабочей ветке, и окно показывает её.
 const IN_BRANCH: &str = "in-branch";
+/// Чужая программа правит проект без остановки. Каждую подтверждённую правку она называет вслух.
+const EDITED: &str = "edited";
+/// Она же правит свою ветку и каждую правку тут же принимает в главную. Вслух называет принятое.
+const ACCEPTED: &str = "accepted";
 /// Личная папка закрыта, а временная папка системы лежит в памяти.
 const IN_MEMORY: &str = "in-memory";
 
@@ -127,11 +145,15 @@ fn mark(app: &mut EditorApp, at: f64) {
     app.apply_actions(vec![marker]);
 }
 
+fn settings_in(folder: &Path) -> PathBuf {
+    folder.join("workspace.toml")
+}
+
 fn app_in(folder: &Path) -> EditorApp {
-    let store = WorkspaceStore::at(folder.join("workspace.toml"));
+    let settings = SettingsHome::at(settings_in(folder));
     let document = Fixture::default_fixture().into_project();
     let services = EngineServices::for_tests();
-    let mut app = EditorApp::build(AppConfig::default(), document, store, services).unwrap();
+    let mut app = EditorApp::build(AppConfig::default(), document, settings, services).unwrap();
     app.keep_copies_in(SafePlaces::within(folder));
     app
 }
@@ -162,7 +184,13 @@ fn the_window_itself() {
     mark(&mut app, 101.0);
     mark(&mut app, 102.0);
     // Настройка изменена, а срок её записи ещё не вышел.
-    app.workspace.toggle_hover_previews();
+    app.change_settings(|own| own.hover_previews = !own.hover_previews);
+    if mood.contains(EDITED) {
+        edit_without_a_pause(app.controller.host());
+    }
+    if mood.contains(ACCEPTED) {
+        accept_without_a_pause(app.controller.host());
+    }
     let (calls, called) = channel();
     let ask = move || calls.send(()).unwrap();
     app.end_with_the_system(Stop::on_signals().unwrap(), ask)
@@ -170,7 +198,7 @@ fn the_window_itself() {
     println!("ready");
     std::io::stdout().flush().unwrap();
     called.recv().unwrap();
-    if mood == HUNG {
+    if mood.contains(HUNG) {
         println!("asked");
         std::io::stdout().flush().unwrap();
         loop {
@@ -186,6 +214,98 @@ fn the_window_itself() {
             std::thread::sleep(PATIENCE);
         }
     }
+    // Как оболочка, когда окна на экране уже нет.
+    let settings = app.settings_home();
+    drop(app);
+    settings.write_last(&|| false);
+}
+
+/// Чужая программа внутри окна, у которой есть права на всё.
+fn program_in_a_hurry(host: &Host) -> (Session, Link) {
+    let connector = ConnectorId::new("hurry").unwrap();
+    let grants = Access::usual(Level::Edit).grants();
+    host.set_rights(&connector, Rights::read(&DiskFiles, grants));
+    let session = host.session();
+    let arrival = Arrival {
+        greeting: Greeting {
+            version: protocol::VERSION,
+            name: ClientName::new("In a hurry").unwrap(),
+            resume: None,
+            deliveries: Vec::new(),
+        },
+        standing: Standing::Guest(connector),
+        kind: ClientKind::Program,
+        deliveries: Vec::new(),
+    };
+    let link = session.connect(arrival).unwrap().link;
+    (session, link)
+}
+
+/// Просьба о метке: у каждой своё место.
+fn mark_in(variant: u64, number: u64, expected: Revision) -> Value {
+    json!({
+        "do": "edit", "operation": format!("hurry-{number}"), "place": { "variant": variant }, "expected": expected,
+        "commands": [{ "op": "marker.add", "input": { "at": format!("{}s", 200 + number) } }],
+    })
+}
+
+/// Причина отказа. `None` — сделано.
+fn refused(asker: &(Session, Link), request: Value) -> Option<String> {
+    let request = serde_json::from_value(request).unwrap();
+    match asker.0.handle(asker.1, RequestId(1), request) {
+        ServerMessage::Receipt { .. } | ServerMessage::Done { .. } => None,
+        ServerMessage::Refused { refusal, .. } => Some(refusal.reason.unwrap().into()),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn seen_by((session, link): &(Session, Link)) -> EventNumber {
+    let request = serde_json::from_value(json!({ "do": "situation" })).unwrap();
+    match session.handle(*link, RequestId(1), request) {
+        ServerMessage::Situation { situation, .. } => situation.event,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Просьбы она шлёт одну за другой, пока жив процесс.
+fn edit_without_a_pause(host: &Host) {
+    let program = program_in_a_hurry(host);
+    let expected = host.revision();
+    std::thread::spawn(move || {
+        for number in 1_u64.. {
+            let refusal = refused(&program, mark_in(1, number, expected));
+            println!("{}", refusal.as_deref().unwrap_or(CONFIRMED));
+        }
+    });
+}
+
+/// То же в ветках: метку она ставит в своей, а в главную та попадает принятием.
+fn accept_without_a_pause(host: &Host) {
+    let program = program_in_a_hurry(host);
+    // Проект за это время не сменится: одного взгляда на него хватит всем просьбам.
+    let seen = seen_by(&program);
+    let act = move |number: u64, action: &str, input: Value| {
+        json!({
+            "do": "act", "operation": format!("{action}-{number}"), "action": action, "seen": seen, "input": input,
+        })
+    };
+    let make = act(0, "variant.make", json!({ "name": "In a hurry" }));
+    assert_eq!(refused(&program, make), None);
+    let made = 2;
+    std::thread::spawn(move || {
+        for number in 1_u64.. {
+            let read = json!({ "do": "read", "query": "project.get", "place": { "variant": made }, "input": {} });
+            let read = serde_json::from_value(read).unwrap();
+            let expected = match program.0.handle(program.1, RequestId(1), read) {
+                ServerMessage::Page { page, .. } => page.revision,
+                other => panic!("{other:?}"),
+            };
+            let accept = act(number, "variant.accept", json!({ "from": made }));
+            let refusal = refused(&program, mark_in(made, number, expected));
+            let refusal = refusal.or_else(|| refused(&program, accept));
+            println!("{}", refusal.as_deref().unwrap_or(CONFIRMED));
+        }
+    });
 }
 
 fn places_in_memory(folder: &Path) -> SafePlaces {
@@ -221,11 +341,10 @@ fn a_signal_leaves_all_the_work_in_the_file() {
         assert!(editor.ended().success(), "{signal:?}");
         assert_eq!(markers_in(&film), 3, "{signal:?}");
         assert_eq!(folder.entries(), ["film.fcreator", "workspace.toml"]);
-        let layout = AppConfig::default().layout;
-        let settings = WorkspaceStore::at(folder.file("workspace.toml")).load(&layout);
-        let usual = crate::workspace::WorkspaceSettings::from_layout(&layout);
+        let settings = WorkspaceStore::at(folder.file("workspace.toml")).load();
+        let usual = crate::workspace::WorkspaceSettings::default();
         assert_ne!(
-            settings.into_settings().hover_previews,
+            settings.contents.settings.hover_previews,
             usual.hover_previews
         );
     }
@@ -396,8 +515,8 @@ fn a_hung_window_still_keeps_the_work_and_obeys_the_second_signal() {
     assert!(asked.elapsed() < Duration::from_secs(5), "второй раз ждали");
     assert_eq!(
         folder.entries(),
-        ["film.fcreator"],
-        "замок отпущен, настройки писать было некому"
+        ["film.fcreator", "workspace.toml"],
+        "замок отпущен, и настройки записаны без главного потока"
     );
 }
 
@@ -525,4 +644,86 @@ fn a_copy_in_memory_does_not_let_the_window_go() {
     assert!(places.lost().is_empty());
     let copies = places.untold(&[]);
     assert_eq!(markers_in(&copies[0]), 3);
+}
+
+/// Чужая программа правит без остановки, сразу в главной или принимая из своей ветки, а систему просят закончить. На что ответили «готово», то лежит в файле, сколько бы запись ни
+/// ждала диска, — и у живого окна, и у зависшего; остальным честно отказано.
+#[test]
+fn what_the_window_confirmed_at_its_end_is_in_the_file() {
+    let moods = [
+        (EDITED, 3),
+        ("edited hung", 2),
+        (ACCEPTED, 3),
+        ("accepted hung", 2),
+    ];
+    for (mood, own) in moods {
+        let folder = TempDir::new("window-edited");
+        let film = film_in(&folder);
+        let mut editor = Editor::start(&folder, mood);
+        // Настройки держит другая программа: до самого конца окну есть чего ждать и после записи проекта.
+        let _turn = FileLock::take(&settings_in(folder.path())).unwrap();
+        let (mut confirmed, mut refused) = (0, 0);
+        for line in (&mut editor.said).lines() {
+            let line = line.unwrap();
+            let ask = || kill_process(Pid::from_child(&editor.program), Signal::TERM).unwrap();
+            match line.as_str() {
+                CONFIRMED => {
+                    confirmed += 1;
+                    if confirmed == 20 {
+                        ask();
+                    }
+                }
+                reasons::SESSION_CLOSING => refused += 1,
+                // Главный поток не отвечает, и ждать его незачем.
+                "asked" => ask(),
+                _ => {}
+            }
+        }
+        editor.ended();
+        assert!(refused > 0, "{mood}: отказа не было");
+        assert_eq!(markers_in(&film), own + confirmed, "{mood}");
+    }
+}
+
+/// Настройку сменили, а записать её не дали: файл в это время сломали. Уходя, окно говорит об этом в терминал, файла не трогает и
+/// ничего рядом не оставляет.
+#[test]
+fn a_setting_that_could_not_be_written_is_named_in_the_terminal() {
+    const DAMAGED: &str = "version = 2\n[noise\n";
+    let folder = TempDir::new("window-settings-damaged");
+    film_in(&folder);
+    let mut editor = Editor::start_telling(&folder, "", Stdio::piped());
+    let complains = editor.program.stderr.take().unwrap();
+    std::fs::write(settings_in(folder.path()), DAMAGED).unwrap();
+    editor.send(Signal::TERM);
+    assert!(editor.ended().success());
+    let said = std::io::read_to_string(complains).unwrap();
+    assert!(said.contains("mistake on line 2"), "{said}");
+    assert!(said.contains("changes are lost"), "{said}");
+    assert_eq!(folder.entries(), ["film.fcreator", "workspace.toml"]);
+    let left = std::fs::read_to_string(settings_in(folder.path())).unwrap();
+    assert_eq!(left, DAMAGED);
+}
+
+/// Файл настроек держит другая программа. Окно из-за этого на экране не остаётся: ждут файла, когда его уже нет, и не дольше срока.
+#[test]
+fn a_busy_settings_file_does_not_hold_the_closing_window() {
+    let folder = TempDir::new("window-settings-busy");
+    let mut app = app_in(folder.path());
+    app.keep_settings().unwrap();
+    app.change_settings(|own| own.noise.strength = 33);
+    let turn = FileLock::take(&settings_in(folder.path())).unwrap();
+    app.save.close_losing_all(&app.controller);
+    let context = egui::Context::default();
+    let began = Instant::now();
+    assert!(app.follow_close_approval(&context));
+    let settings = app.settings_home();
+    drop(app);
+    let window_held = began.elapsed();
+    assert!(window_held < Duration::from_secs(1), "{window_held:?}");
+
+    assert!(!settings.write_last(&|| false));
+    let whole = began.elapsed();
+    assert!(whole < Duration::from_secs(6), "{whole:?}");
+    drop(turn);
 }

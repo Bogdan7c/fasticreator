@@ -1,5 +1,6 @@
 //! Чем считать для клиентов ядра.
 use crate::{
+    format_trials::FormatTrials,
     shelves::{FootageLooks, Shelves},
     sound_graphs::{SoundChoices, SoundGraphs},
 };
@@ -7,7 +8,7 @@ use gpu::{GpuError, GpuFault};
 use kernel::reasons;
 use media_engine::{Gpu, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Видеокарта, полки готового и чем писать недостающие кадры. Копия стоит нескольких указателей.
 #[derive(Clone)]
@@ -29,24 +30,44 @@ pub trait Workshop: Send + Sync {
     }
 }
 
-/// Видеокарта и полки окна. Кладёт их сюда само окно: что на них лежит и как человек просил считать, знает только оно.
+/// Видеокарта, полки и что на ней проверено: всё, чего настройки не меняют.
+#[derive(Clone)]
+pub struct OnHand {
+    pub gpu: Gpu,
+    pub shelves: Shelves,
+    /// С какими форматами кадров эта видеокарта справилась.
+    pub trials: FormatTrials,
+}
+
+/// Чья видеокарта: своя или окна.
+pub trait Card: Send + Sync {
+    /// Зовут из потока клиента: открыть видеокарту здесь можно.
+    fn on_hand(&self) -> Result<OnHand, Refusal>;
+
+    /// Есть ли надежда, что [`on_hand`](Self::on_hand) ответит. Ничего не открывает.
+    fn ready(&self) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+/// Видеокарта и полки окна. Кладёт их сюда само окно: что на них лежит, знает только оно.
 #[derive(Default)]
-pub struct LentCard(Mutex<Option<Kit>>);
+pub struct LentCard(Mutex<Option<OnHand>>);
 
 impl LentCard {
     /// Графы звука у порта свои. Окно не ждёт сборки шейдеров и подменяет её, а здесь ждут, зато отсчёты те же, что в файле.
-    pub fn lend(&self, gpu: &Gpu, shelves: &Shelves, prepared: FilmStyle) {
+    pub fn lend(&self, gpu: &Gpu, shelves: &Shelves, trials: &FormatTrials) {
         let mut lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let choices = *shelves.sounds.choices();
         let former = lent.take().map(|former| former.shelves.sounds);
         let sounds = former.filter(|sounds| *sounds.choices() == choices);
-        *lent = Some(Kit {
+        *lent = Some(OnHand {
             gpu: gpu.clone(),
             shelves: Shelves {
                 sounds: sounds.unwrap_or_else(|| SoundGraphs::of_helper(gpu.clone(), choices)),
                 ..shelves.clone()
             },
-            prepared,
+            trials: trials.clone(),
         });
     }
 
@@ -56,15 +77,62 @@ impl LentCard {
     }
 }
 
-impl Workshop for LentCard {
-    fn kit(&self) -> Result<Kit, Refusal> {
+impl Card for LentCard {
+    fn on_hand(&self) -> Result<OnHand, Refusal> {
         let lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         lent.clone()
             .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE))
     }
 
     fn ready(&self) -> Result<(), Refusal> {
-        self.kit().map(drop)
+        self.on_hand().map(drop)
+    }
+}
+
+/// Как человек просит считать прямо сейчас.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked {
+    pub looks: FootageLooks,
+    /// Чем писать недостающие кадры.
+    pub prepared: FilmStyle,
+}
+
+/// Мастерская, которая перед каждой работой узнаёт, как человек просит считать. Настройку мог сменить и тот, кто просит кадр,
+/// причём мгновением раньше: ждать, пока о ней вспомнит окно, ему незачем.
+pub struct AsAsked<Shop> {
+    shop: Arc<Shop>,
+    asked: Box<dyn Fn(&FormatTrials) -> Asked + Send + Sync>,
+}
+
+impl<Shop: Card> AsAsked<Shop> {
+    pub fn new(
+        shop: Arc<Shop>,
+        asked: impl Fn(&FormatTrials) -> Asked + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            shop,
+            asked: Box::new(asked),
+        }
+    }
+}
+
+impl<Shop: Card> Workshop for AsAsked<Shop> {
+    fn kit(&self) -> Result<Kit, Refusal> {
+        let OnHand {
+            gpu,
+            shelves,
+            trials,
+        } = self.shop.on_hand()?;
+        let Asked { looks, prepared } = (self.asked)(&trials);
+        Ok(Kit {
+            gpu,
+            shelves: shelves.improving(looks),
+            prepared,
+        })
+    }
+
+    fn ready(&self) -> Result<(), Refusal> {
+        self.shop.ready()
     }
 }
 
@@ -72,33 +140,27 @@ impl Workshop for LentCard {
 pub struct OwnCard {
     looks: FootageLooks,
     sound: SoundChoices,
-    /// Чем писать недостающие кадры: лучший способ у каждой карты свой.
-    style: Box<dyn Fn(&Gpu) -> FilmStyle + Send + Sync>,
-    opened: Mutex<Option<Kit>>,
+    opened: Mutex<Option<OnHand>>,
 }
 
 impl OwnCard {
-    /// `looks` и `sound` — как человек просил улучшать кадры и считать звук.
-    pub fn new(
-        looks: FootageLooks,
-        sound: SoundChoices,
-        style: impl Fn(&Gpu) -> FilmStyle + Send + Sync + 'static,
-    ) -> Self {
+    /// `looks` и `sound` — как человек просил улучшать кадры и считать звук к этому мигу. Перемены в первом учтёт [`AsAsked`], а
+    /// второе читают один раз.
+    pub fn new(looks: FootageLooks, sound: SoundChoices) -> Self {
         Self {
             looks,
             sound,
-            style: Box::new(style),
             opened: Mutex::default(),
         }
     }
 }
 
-impl Workshop for OwnCard {
+impl Card for OwnCard {
     /// Не открылась — в следующий раз пробуют снова: драйвер могли поставить, а видеокарту освободить.
-    fn kit(&self) -> Result<Kit, Refusal> {
+    fn on_hand(&self) -> Result<OnHand, Refusal> {
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(kit) = &*opened {
-            return Ok(kit.clone());
+        if let Some(own) = &*opened {
+            return Ok(own.clone());
         }
         let gpu = Gpu::headless(Validation::from_environment());
         let gpu = gpu.map_err(|error| not_opened(&error))?;
@@ -106,12 +168,13 @@ impl Workshop for OwnCard {
             sounds: SoundGraphs::of_helper(gpu.clone(), self.sound),
             ..Shelves::of_system(self.looks)
         };
-        let prepared = (self.style)(&gpu);
+        // Что умеет эта видеокарта, записано на диске и само не меняется.
+        let trials = FormatTrials::of_card(&gpu.card());
         Ok(opened
-            .insert(Kit {
+            .insert(OnHand {
                 gpu,
                 shelves,
-                prepared,
+                trials,
             })
             .clone())
     }

@@ -104,10 +104,7 @@ fn a_drop_on_a_taken_place_above_the_montage_hides_nobody() {
         let (mut project, _, _) = project_with_clip((0.0, 4.0), 0.0, 2.0, 0.5);
         project.add_track(TrackKind::Video, "V0");
         let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
-        app.workspace.set_occupied(OccupiedSettings {
-            clip: choice,
-            ..Default::default()
-        });
+        app.change_settings(|own| own.occupied.clip = choice);
         let context = Context::default();
         let chips = video_chips(&context, &mut app);
         let chip = *chips

@@ -67,6 +67,7 @@ impl SaveFlow {
         self.late = None;
         self.stuck = None;
         self.to_take = None;
+        self.has_refused_to_save = false;
         self.unresolved = unresolved;
     }
 }

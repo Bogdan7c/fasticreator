@@ -106,10 +106,6 @@ impl BlackBoxSettings {
     /// Что предлагает окно. Из файла можно задать любое число мегабайт в пределах рекордера.
     pub const DISK_LIMITS_MB: RangeInclusive<u32> = 1..=1_000_000;
 
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
-
     /// Настройки для рекордера. `usual_folder` — куда писать на диск, если человек папку не называл.
     pub fn recorder(&self, usual_folder: Option<PathBuf>) -> Settings {
         let mut disk = self.disk.clone();

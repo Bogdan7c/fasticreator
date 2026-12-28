@@ -1,61 +1,8 @@
 //! Окно настроек: открыто ли оно, на какой странице и что известно о кеше.
 use super::connections::ConnectionsPage;
 use crate::engine::cache_care::CacheUsage;
+pub use crate::preferences::SettingsPage;
 use media_engine::films::{FilmFormat, FilmTrial};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SettingsPage {
-    #[default]
-    General,
-    Timeline,
-    Playback,
-    RenderCache,
-    Proxies,
-    Storage,
-    Tracking,
-    ObjectMasks,
-    Noise,
-    Detail,
-    SmoothMotion,
-    Connections,
-    Diagnostics,
-}
-
-impl SettingsPage {
-    pub const ALL: [Self; 13] = [
-        Self::General,
-        Self::Timeline,
-        Self::Playback,
-        Self::RenderCache,
-        Self::Proxies,
-        Self::Storage,
-        Self::Tracking,
-        Self::ObjectMasks,
-        Self::Noise,
-        Self::Detail,
-        Self::SmoothMotion,
-        Self::Connections,
-        Self::Diagnostics,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Timeline => "Timeline",
-            Self::Playback => "Playback",
-            Self::RenderCache => "Render cache",
-            Self::Proxies => "Proxies",
-            Self::Tracking => "Tracking",
-            Self::ObjectMasks => "Object masks",
-            Self::Noise => "Noise removal",
-            Self::Detail => "Detail",
-            Self::SmoothMotion => "Smooth motion",
-            Self::Storage => "Storage",
-            Self::Connections => "Connections",
-            Self::Diagnostics => "Diagnostics",
-        }
-    }
-}
 
 /// Проба записи, которую владелец описал сам.
 #[derive(Debug, Clone, PartialEq, Eq)]

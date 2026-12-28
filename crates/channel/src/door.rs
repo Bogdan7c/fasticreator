@@ -121,6 +121,14 @@ impl Door {
         self.0.turned.forget();
     }
 
+    /// Прощается со всеми: каждому отвечают на то, что он успел прислать, рассказывают, что случилось, и закрывают связь. Кто не
+    /// дослушал за `at_most`, с тем её рвут.
+    pub fn part_with_all(&self, at_most: Duration) {
+        self.0.book.part_with_all();
+        self.0.book.wait_until_empty(at_most);
+        self.end_all();
+    }
+
     /// Рвёт все связи. Каналы остаются открытыми: их закрывает тот, кто открыл.
     pub fn end_all(&self) {
         self.0.book.end_all();

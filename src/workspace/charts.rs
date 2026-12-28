@@ -5,22 +5,30 @@ use crate::model::{
     repaint::Shade,
     time::{TICKS_PER_SECOND, Time},
 };
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ChartSettings {
-    /// Цвета по порядку, как `#ff7a3d`. У полос первый цвет — у первой полосы, второй — у остальных; куски
-    /// кольца берут цвета подряд.
-    pub colors: Vec<String>,
-    /// Черта, от которой растут полосы.
-    pub axis_color: String,
-    /// Сколько секунд длится новая диаграмма.
-    pub seconds: f32,
-    /// Сколько секунд растёт одна деталь. Ноль — диаграмма появляется готовой.
-    pub grow_seconds: f32,
-    /// Через сколько секунд начинает расти следующая.
-    pub grow_step_seconds: f32,
+described! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct ChartSettings {
+        /// Цвета по порядку, как `#ff7a3d`. У полос первый цвет — у первой полосы, второй — у остальных; куски
+        /// кольца берут цвета подряд.
+        #[setting(choice())]
+        pub colors: Vec<String>,
+        /// Черта, от которой растут полосы.
+        #[setting(choice())]
+        pub axis_color: String,
+        /// Сколько секунд длится новая диаграмма.
+        #[setting(choice().within(Self::LENGTHS))]
+        pub seconds: f32,
+        /// Сколько секунд растёт одна деталь. Ноль — диаграмма появляется готовой.
+        #[setting(choice().within(0.0..=Self::MOST_SECONDS))]
+        pub grow_seconds: f32,
+        /// Через сколько секунд начинает расти следующая.
+        #[setting(choice().within(0.0..=Self::MOST_SECONDS))]
+        pub grow_step_seconds: f32,
+    }
 }
 
 impl Default for ChartSettings {
@@ -41,6 +49,7 @@ impl Default for ChartSettings {
 impl ChartSettings {
     /// Дольше минуты одна деталь не растёт.
     const MOST_SECONDS: f32 = 60.0;
+    const LENGTHS: std::ops::RangeInclusive<f32> = 0.1..=3600.0;
 
     /// Цвета новой диаграммы. Строка, которая не цвет, пропускается; не осталось ни одной — берутся обычные.
     pub fn ink(&self) -> ChartInk {
@@ -64,13 +73,12 @@ impl ChartSettings {
 
     /// Длина новой диаграммы. Нелепое число из файла прижато.
     pub fn length(&self) -> Time {
-        const LENGTHS: std::ops::RangeInclusive<f32> = 0.1..=3600.0;
         let seconds = if self.seconds.is_finite() {
             self.seconds
         } else {
             Self::default().seconds
         };
-        let seconds = seconds.clamp(*LENGTHS.start(), *LENGTHS.end());
+        let seconds = seconds.clamp(*Self::LENGTHS.start(), *Self::LENGTHS.end());
         Time::from_ticks((f64::from(seconds) * TICKS_PER_SECOND as f64) as i64)
     }
 
@@ -87,10 +95,6 @@ impl ChartSettings {
             length,
             step: time(self.grow_step_seconds, usual.grow_step_seconds),
         })
-    }
-
-    pub(super) fn is_usual(&self) -> bool {
-        *self == Self::default()
     }
 }
 

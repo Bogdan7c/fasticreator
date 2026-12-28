@@ -13,6 +13,10 @@ pub const SECRET_ONCE: &str =
     "Give these two lines to the program. The secret is shown only once: copy it now.";
 pub const CUSTOM: &str = "Its rights were made by hand. Choosing a step replaces them.";
 pub const NO_FOLDERS: &str = "No folder: it cannot read or write files on your disk.";
+pub const SEE_SETTINGS: &str = "See the editor settings";
+pub const CHANGE_SETTINGS: &str = "Change the editor settings";
+pub const ABOUT_SETTINGS: &str =
+    "Theme, playback, noise and the like. Connections, autosave and disk space stay yours.";
 pub const NOBODY: &str = "Nothing is connected yet.";
 
 /// Чего просят у владельца, после имени программы.
@@ -121,15 +125,31 @@ pub fn deed(deed: &Deed, now: SystemTime) -> String {
             _ => format!("{} · {objects} objects", edit(label)),
         },
         What::SteppedBack { .. } => "Took back its own change".to_owned(),
-        What::Acted(action) => match action.as_str() {
-            "project.save" | "project.save_as" => "Saved the project".to_owned(),
-            "project.open" => "Opened a project".to_owned(),
-            "project.new" => "Started a new project".to_owned(),
-            other => other.to_owned(),
-        },
+        What::Acted(action) => acted(action).unwrap_or("Used the editor").to_owned(),
     };
     let past = now.duration_since(deed.at).unwrap_or_default();
     format!("Last: {what} · {}", ago(past))
+}
+
+/// Действие словами. `None` — их ещё не придумали: имени из языка сообщений человеку не показывают, и о таком действии напоминает
+/// проверка `every_action_has_words_for_the_person`.
+pub fn acted(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "project.save" | "project.save_as" => "Saved the project",
+        "project.open" => "Opened a project",
+        "project.new" => "Started a new project",
+        "export.video" => "Started a video export",
+        "job.cancel" => "Stopped its own work",
+        "settings.set" => "Changed the editor settings",
+        "settings.reset" => "Reset some editor settings",
+        "variant.make" => "Made a variant",
+        "variant.rename" => "Renamed a variant",
+        "variant.remove" => "Deleted a variant",
+        "variant.choose" => "Switched to another variant",
+        "variant.accept" => "Took changes from a variant",
+        "history.revert" => "Took back an earlier edit",
+        _ => return None,
+    })
 }
 
 pub fn ago(past: Duration) -> String {

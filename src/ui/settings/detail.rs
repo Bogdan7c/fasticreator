@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, number, row, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{config::AppConfig, widgets::segmented::segmented, workspace::DetailSettings};
 use egui::Ui;
 use media_engine::detail::{DetailQuality, DetailSize};
@@ -89,7 +90,6 @@ pub(super) fn show(
         config,
         "Networks: 2xNomosUni compact and 4xNomos2 RealPLKSR by Philip Hofmann (CC BY 4.0), realesr-general by Xintao Wang and others (BSD 3-Clause).",
     );
-    if wanted != current {
-        actions.push(SettingsAction::SetDetail(wanted));
-    }
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetDetail));
 }

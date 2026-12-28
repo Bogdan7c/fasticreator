@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, row, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     engine::cache_care::{CacheKind, CacheUsage},
@@ -36,6 +37,7 @@ pub(super) fn show(
     );
     ui.add_space(6.0);
     let storage = &view.settings.storage;
+    let mut wanted = storage.clone();
     row(ui, config, "Use up to", |knob| {
         let limits = StorageSettings::LIMITS_GB;
         let spec = NumberSpec::new("settings_cache_limit", "Use up to")
@@ -46,10 +48,7 @@ pub(super) fn show(
         let field = NumberField::new(spec, value, config);
         if let NumberEdit::Changed(limit) = field.show(knob, Availability::enabled()).edit {
             // Поле уже держит число в своих границах.
-            actions.push(SettingsAction::SetStorage(StorageSettings {
-                limit_gb: limit as u32,
-                ..storage.clone()
-            }));
+            wanted.limit_gb = limit as u32;
         }
     });
     hint(
@@ -57,7 +56,6 @@ pub(super) fn show(
         config,
         "When space runs out, outdated work goes first, then the oldest.",
     );
-    let mut wanted = storage.clone();
     let outdated = [
         (KeepFor::TenMinutes, "10 min"),
         (KeepFor::Day, "1 day"),
@@ -95,9 +93,8 @@ pub(super) fn show(
         config,
         "Anything here that no project has used for this long is removed.",
     );
-    if wanted != *storage {
-        actions.push(SettingsAction::SetStorage(wanted));
-    }
+    let touched = Touched::between(storage.clone(), wanted);
+    actions.extend(touched.map(SettingsAction::SetStorage));
     row(ui, config, "Folder", |knob| {
         folder_buttons(knob, config, storage, actions);
     });

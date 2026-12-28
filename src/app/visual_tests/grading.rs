@@ -262,7 +262,7 @@ pub(super) fn color_mask(mode: Evidence) {
     };
     let app = ui.state_mut();
     app.place_effect(clip, warm_lights(), EffectPlacement::Last);
-    let mut settings = app.workspace.settings().scopes;
+    let mut settings = app.workspace.memory().scopes;
     settings.open = true;
     settings.measured = Measured::BeforeCorrection;
     app.set_scopes(settings, &egui::Context::default());

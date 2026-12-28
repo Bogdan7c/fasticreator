@@ -1,5 +1,6 @@
 //! Как считать кадры впрок: раздел `[render_cache]` файла настроек.
 use crate::engine::format_trials::FormatTrials;
+use crate::preferences::described::described;
 use media_engine::{
     films::{FilmFormat, FilmQuality, FilmStyle},
     timeline::PixelSize,
@@ -7,22 +8,32 @@ use media_engine::{
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, time::Duration};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RenderCacheSettings {
-    /// Считать ли, пока владелец занят другим.
-    pub in_background: bool,
-    /// Сколько секунд без правок ждать, прежде чем начать.
-    pub start_after_seconds: u32,
-    /// Какие кадры монтажа готовить впрок.
-    pub frames: FrameChoice,
-    /// С какой доли времени кадра, в процентах, компьютер считается не успевающим.
-    pub slow_percent: u32,
-    pub size: FrameScale,
-    /// Формат кадров. Без ключа его выбирает программа.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub video: Option<FilmFormat>,
-    pub quality: FilmQuality,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct RenderCacheSettings {
+        /// Считать ли, пока владелец занят другим.
+        #[setting(choice().on(SettingsPage::RenderCache))]
+        pub in_background: bool,
+        /// Сколько секунд без правок ждать, прежде чем начать.
+        #[setting(choice().within(Self::WAITS_SECONDS).on(SettingsPage::RenderCache))]
+        pub start_after_seconds: u32,
+        /// Какие кадры монтажа готовить впрок.
+        #[setting(choice().on(SettingsPage::RenderCache))]
+        pub frames: FrameChoice,
+        /// С какой доли времени кадра, в процентах, компьютер считается не успевающим.
+        #[setting(choice().within(Self::SLOW_PERCENTS).on(SettingsPage::RenderCache))]
+        pub slow_percent: u32,
+        /// Размер готовых кадров.
+        #[setting(choice().on(SettingsPage::RenderCache))]
+        pub size: FrameScale,
+        /// Формат кадров. Без ключа его выбирает программа.
+        #[setting(choice().one_of(FilmFormat::ALL.map(FilmFormat::key)).on(SettingsPage::RenderCache))]
+        pub video: Option<FilmFormat>,
+        /// Насколько точно хранить готовые кадры.
+        #[setting(choice().on(SettingsPage::RenderCache))]
+        pub quality: FilmQuality,
+    }
 }
 
 /// Какие куски монтажа рисовать впрок.

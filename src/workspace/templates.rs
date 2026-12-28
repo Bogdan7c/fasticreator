@@ -1,18 +1,22 @@
 //! Где лежат шаблоны и какими они бывают: раздел `[templates]` файла настроек. Своих полей в окне у него нет:
 //! папку открывает кнопка над плитками, а менять её приходится тем, у кого шаблоны общие на несколько
 //! компьютеров.
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TemplateSettings {
-    /// Папка с шаблонами, например общая на сетевом диске. Пусто — своя папка программы. Действует после
-    /// перезапуска.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub folder: Option<PathBuf>,
-    /// Больше мегабайт картинок, видео и шрифтов шаблон не несёт, и чужой такой не открывается.
-    pub most_megabytes: u64,
+described! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct TemplateSettings {
+        /// Папка с шаблонами, например общая на сетевом диске. Пусто — своя папка программы. Действует после
+        /// перезапуска.
+        #[setting(place(PlaceUse::Writes).after_restart())]
+        pub folder: Option<PathBuf>,
+        /// Больше мегабайт картинок, видео и шрифтов шаблон не несёт, и чужой такой не открывается.
+        #[setting(choice().within(Self::MEGABYTES).after_restart())]
+        pub most_megabytes: u64,
+    }
 }
 
 impl Default for TemplateSettings {
@@ -25,15 +29,14 @@ impl Default for TemplateSettings {
 }
 
 impl TemplateSettings {
-    /// Нелепое число из файла прижато: меньше мегабайта не займёт и одна фотография, а сотни гигабайт
-    /// заняли бы диск.
-    pub fn most_bytes(&self) -> u64 {
-        const LIMITS: std::ops::RangeInclusive<u64> = 1..=100_000;
-        self.most_megabytes.clamp(*LIMITS.start(), *LIMITS.end()) << 20
-    }
+    /// Меньше мегабайта не займёт и одна фотография, а сотни гигабайт заняли бы диск.
+    const MEGABYTES: std::ops::RangeInclusive<u64> = 1..=100_000;
 
-    pub(super) fn is_usual(&self) -> bool {
-        *self == Self::default()
+    /// Нелепое число из файла прижато.
+    pub fn most_bytes(&self) -> u64 {
+        self.most_megabytes
+            .clamp(*Self::MEGABYTES.start(), *Self::MEGABYTES.end())
+            << 20
     }
 }
 

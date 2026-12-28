@@ -352,7 +352,7 @@ impl Veil {
         let act = |action: &str, input: Value| {
             Request::Act(Action {
                 operation: operation.clone(),
-                seen: EventNumber(0),
+                seen: Some(EventNumber(0)),
                 action: action.to_owned(),
                 input,
             })
@@ -514,7 +514,7 @@ impl Veil {
             let act = |action: &str, input: Value| {
                 Request::Act(Action {
                     operation: common::operation(&format!("{key} {action} {variant:?}")),
-                    seen: EventNumber(0),
+                    seen: Some(EventNumber(0)),
                     action: action.to_owned(),
                     input,
                 })

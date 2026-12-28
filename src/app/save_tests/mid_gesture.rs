@@ -14,9 +14,9 @@ fn autosave_under_a_moving_hand_writes_only_what_is_settled() {
         Box::new(AtomicProjectWriter::new()),
     );
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     // Эта правка закончена и ждёт своего автосохранения.
     edit_document(&mut app, 2.0);
     let settled = app.document().clone();

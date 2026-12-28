@@ -320,7 +320,7 @@ impl Program {
     fn act(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
         let request = Request::Act(Action {
             operation: OperationId::new(key).unwrap(),
-            seen: EventNumber(0),
+            seen: Some(EventNumber(0)),
             action: action.to_owned(),
             input,
         });

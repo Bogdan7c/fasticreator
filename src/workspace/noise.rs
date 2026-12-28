@@ -1,15 +1,20 @@
 //! Как убирать шум: раздел `[noise]` файла настроек.
+use crate::preferences::described::described;
 use media_engine::denoise::{NEIGHBOURS, NoiseLook};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct NoiseSettings {
-    /// Сколько кадров смотреть с каждой стороны. Больше — чище и дольше.
-    pub frames: u32,
-    /// С какой силой чистка включается, в процентах.
-    pub strength: u8,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct NoiseSettings {
+        /// Сколько кадров смотреть с каждой стороны. Больше — чище и дольше.
+        #[setting(choice().within(Self::FRAMES).on(SettingsPage::Noise))]
+        pub frames: u32,
+        /// С какой силой чистка включается, в процентах.
+        #[setting(choice().within(Self::STRENGTHS).on(SettingsPage::Noise))]
+        pub strength: u8,
+    }
 }
 
 impl NoiseSettings {

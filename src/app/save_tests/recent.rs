@@ -48,7 +48,7 @@ fn app_with_two_projects(first: &std::path::Path, second: &std::path::Path) -> E
     crate::project_file::save_document(&document, first, &AtomicProjectWriter::new())
         .expect("первый проект пишется");
     edit_document(&mut app, 2.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     app.workspace.remember_project(first);
     app.workspace.remember_project(second);
@@ -125,9 +125,9 @@ fn a_cancelled_recent_choice_does_not_leak_into_open() {
     );
     let mut app = app_with_two_projects(&first, &second);
     edit_document(&mut app, 3.0);
-    app.apply_file_choice(FileMenuChoice::OpenRecent(first), 0.0);
+    app.apply_file_choice(FileMenuChoice::OpenRecent(first));
     app.apply_unsaved_answer(UnsavedAnswer::Cancel);
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
     // Подставной диалог Open отказывается выбирать: проект остаётся прежним.
     assert_eq!(app.save_flow().location(), Some(second.as_path()));

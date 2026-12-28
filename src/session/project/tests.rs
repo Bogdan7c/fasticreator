@@ -15,7 +15,7 @@ use crate::{
         time::Time,
         window_view::{PreviewQuality, WindowView},
     },
-    session::{ClientSettings, EnginePorts, connect_window},
+    session::{ClientSettings, EnginePorts, ProgramPorts, connect_window},
     test_support::TempDir,
 };
 use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Session, Standing};
@@ -68,6 +68,7 @@ impl Desk {
             HistoryLimits::default(),
             actions,
             &EnginePorts::absent(),
+            ProgramPorts::default(),
         )
         .unwrap();
         let session = host.session();
@@ -113,7 +114,7 @@ impl Desk {
         };
         let request = Request::Act(Action {
             operation: OperationId::new(format!("act-{number}")).unwrap(),
-            seen: situation.event,
+            seen: Some(situation.event),
             action: action.to_owned(),
             input,
         });

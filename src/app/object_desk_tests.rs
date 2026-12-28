@@ -293,7 +293,9 @@ fn the_settings_decide_when_and_how_the_work_goes() {
         edge_size: 720,
         ..ObjectMaskSettings::default()
     };
-    window.app().workspace.set_object_masks(settings.clone());
+    window
+        .app()
+        .change_settings(|own| own.object_masks = settings);
     start_picking(&mut window);
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
@@ -307,10 +309,9 @@ fn the_settings_decide_when_and_how_the_work_goes() {
     };
     assert_eq!(detail, 720);
     // Другая подробность — другая маска.
-    window.app().workspace.set_object_masks(ObjectMaskSettings {
-        edge_size: 1440,
-        ..settings
-    });
+    window
+        .app()
+        .change_settings(|own| own.object_masks.edge_size = 1440);
     window.settle();
     let state = window.app().fake_cutouts.state();
     assert_eq!(state.wanted[0].cutout.edge.as_ref().unwrap().detail, 1440);

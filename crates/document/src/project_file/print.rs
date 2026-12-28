@@ -2,14 +2,14 @@
 //!
 //! Судят по содержимому, а не по времени и размеру: их легко подделать нечаянно, а облачная папка и копирование меняют время у
 //! прежнего содержимого.
+use crate::file_stamp::FileStamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
     fmt,
-    fs::{self, File, Metadata},
+    fs::File,
     io::{self, ErrorKind, Read as _},
     path::Path,
-    time::SystemTime,
 };
 
 /// Столько читают за раз.
@@ -33,7 +33,7 @@ impl FilePrint {
 /// этом спрашивают [`Self::is_still_at`].
 pub(super) struct Found {
     pub print: FilePrint,
-    stamp: Stamp,
+    stamp: FileStamp,
 }
 
 impl Found {
@@ -45,7 +45,7 @@ impl Found {
             Err(error) => return Err(error),
         };
         // Приметы берут до чтения: перепишут файл прямо под нами — время у него станет другим.
-        let stamp = Stamp::of(&file.metadata()?);
+        let stamp = FileStamp::of(&file.metadata()?);
         let (mut digest, mut piece) = (Sha256::new(), vec![0; PIECE]);
         loop {
             match file.read(&mut piece) {
@@ -61,31 +61,7 @@ impl Found {
 
     /// Тот ли самый файл лежит там и теперь. Отвечает сразу, содержимого не читая.
     pub fn is_still_at(&self, path: &Path) -> bool {
-        fs::metadata(path).is_ok_and(|now| Stamp::of(&now) == self.stamp)
-    }
-}
-
-/// Приметы файла: который это файл, какого он размера и когда менялся.
-#[derive(PartialEq, Eq)]
-struct Stamp {
-    size: u64,
-    modified: Option<SystemTime>,
-    /// Устройство, номер файла на нём и время, которого программы не подделывают.
-    #[cfg(unix)]
-    place: (u64, u64, i64, i64),
-}
-
-impl Stamp {
-    fn of(file: &Metadata) -> Self {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt as _;
-        Self {
-            size: file.len(),
-            // Диск времени может и не знать: тогда судят по остальному.
-            modified: file.modified().ok(),
-            #[cfg(unix)]
-            place: (file.dev(), file.ino(), file.ctime(), file.ctime_nsec()),
-        }
+        FileStamp::at(path) == Some(self.stamp)
     }
 }
 

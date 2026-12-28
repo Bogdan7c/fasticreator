@@ -1,8 +1,10 @@
-//! Сетка нот под таймлайном такой, какой её оставили, и новый клип с инструментом: раздел `[notes]` файла настроек.
+//! Новый клип с инструментом и сетка нот под таймлайном такой, какой её оставили: раздел `[notes]` файла настроек. Первое —
+//! выбор человека, второе — память окна.
 use crate::model::{
     music::Music,
     time::{Time, TimeRange},
 };
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
 use sound::{Beat, ProjectTime};
 use std::ops::RangeInclusive;
@@ -38,40 +40,56 @@ impl NoteGrid {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct NoteSettings {
-    pub grid: NoteGrid,
-    /// Все двенадцать нот вместо нот лада.
-    pub every_note: bool,
-    /// Раскрыта ли сетка.
-    pub open: bool,
-    /// Высота сетки. Без ключа — обычная.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub height: Option<f32>,
-    /// Сколько тактов длится новый клип с инструментом.
-    pub new_clip_bars: u32,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct NoteSettings {
+        /// Сколько тактов длится новый клип с инструментом.
+        #[setting(choice().within(Self::CLIP_BARS))]
+        pub new_clip_bars: u32,
+    }
+}
+
+described! {
+    /// Вид сетки нот.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct NotesView {
+        /// К чему липнут ноты под рукой.
+        #[setting(window())]
+        pub grid: NoteGrid,
+        /// Все двенадцать нот вместо нот лада.
+        #[setting(window())]
+        pub every_note: bool,
+        /// Раскрыта ли сетка.
+        #[setting(window())]
+        pub open: bool,
+        /// Высота сетки. Без ключа — обычная.
+        #[setting(window())]
+        pub height: Option<f32>,
+    }
 }
 
 impl Default for NoteSettings {
+    fn default() -> Self {
+        // Четыре такта — обычная музыкальная фраза.
+        Self { new_clip_bars: 4 }
+    }
+}
+
+impl Default for NotesView {
     fn default() -> Self {
         Self {
             grid: NoteGrid::default(),
             every_note: false,
             open: true,
             height: None,
-            // Четыре такта — обычная музыкальная фраза.
-            new_clip_bars: 4,
         }
     }
 }
 
 impl NoteSettings {
     const CLIP_BARS: RangeInclusive<u32> = 1..=256;
-
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
 
     /// Место нового клипа с `start`: целое число тактов по темпу проекта.
     pub fn new_clip_from(&self, start: Time, music: &Music) -> TimeRange {
@@ -95,10 +113,7 @@ mod tests {
         let music = Music::default();
         let start = Time::try_from_secs_f64(1.0).unwrap();
         let length = |new_clip_bars| {
-            let settings = NoteSettings {
-                new_clip_bars,
-                ..NoteSettings::default()
-            };
+            let settings = NoteSettings { new_clip_bars };
             let range = settings.new_clip_from(start, &music);
             assert_eq!(range.start(), start);
             range.duration().as_secs_f64().round()
@@ -110,8 +125,7 @@ mod tests {
 
     #[test]
     fn the_grid_is_kept_as_words() {
-        let settings: NoteSettings = toml::from_str("grid = \"sixteenth\"\nopen = false").unwrap();
-        assert_eq!((settings.grid, settings.open), (NoteGrid::Sixteenth, false));
-        assert!(toml::from_str::<NoteSettings>("gird = \"free\"").is_err());
+        let view: NotesView = toml::from_str("grid = \"sixteenth\"\nopen = false").unwrap();
+        assert_eq!((view.grid, view.open), (NoteGrid::Sixteenth, false));
     }
 }

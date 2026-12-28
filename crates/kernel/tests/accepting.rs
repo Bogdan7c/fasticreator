@@ -718,6 +718,60 @@ fn a_late_acceptance_is_prepared_again() {
     );
 }
 
+/// Программа заканчивает, и последняя запись вот-вот начнётся. Ни принять, ни отменить, ни завести ветку чужому клиенту уже не дают: на что
+/// ответили бы «готово», в файл не попало бы. То же с приёмом, который начали раньше. Владелец работает и дальше.
+#[test]
+fn an_ending_program_takes_no_more_work_with_branches_from_clients() {
+    let Table {
+        desk,
+        ann,
+        window,
+        clips,
+    } = table();
+    let made = ann.branch("bright");
+    ann.send_in(made, "one", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    let before = ann.accept("before", &everything_of(made)).unwrap();
+    ann.send_in(made, "two", vec![turn(&clips[1], 12.0)])
+        .unwrap();
+    let stood = window.revision_of(MAIN);
+    let begun_before = std::thread::scope(|threads| {
+        let (clock, client) = (desk.clock.clone(), ann.clone());
+        let running = threads.spawn(move || {
+            clock.stop_me_before_entry(3);
+            client.accept("race", &everything_of(made))
+        });
+        let stopped = desk.clock.wait_until_stopped();
+        desk.host.refuse_edits(NoEdits::Ending);
+        drop(stopped);
+        running.join().unwrap()
+    });
+    let told = (
+        RefusalCode::Unavailable,
+        reasons::SESSION_CLOSING.to_owned(),
+    );
+    assert_eq!(code(begun_before), told);
+    let edit = (MAIN, before.receipt.revision);
+    let rename = json!({ "variant": made, "name": "dark" });
+    let refused = [
+        code(ann.accept("accept", &everything_of(made))),
+        code(ann.revert("revert", edit, Reach::ThisEdit)),
+        code(ann.make("make", "another")),
+        code(ann.act("rename", "variant.rename", rename.clone())),
+        code(ann.choose("choose", made)),
+        code(ann.drop_branch("drop", made)),
+    ];
+    assert_eq!(refused, [(); 6].map(|()| told.clone()));
+    assert_eq!(window.revision_of(MAIN), stood);
+    assert_eq!(window.list().len(), 2);
+    let again = ann.accept("before", &everything_of(made)).unwrap();
+    assert!(again.receipt.repeated, "сделанное раньше сделано");
+    window.accept("owner's", &everything_of(made)).unwrap();
+    // Окно всё-таки осталось.
+    desk.host.accept_edits(NoEdits::Ending);
+    ann.act("rename again", "variant.rename", rename).unwrap();
+}
+
 /// Клиент вернулся и повторил просьбу, а прежняя ещё готовится. Первой успела одна, и вторая отвечает тем же, а не отказом
 /// «принимать нечего».
 #[test]

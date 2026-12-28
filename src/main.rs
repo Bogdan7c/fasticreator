@@ -88,10 +88,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     // Этот ключ передаёт только сам редактор: человеку он не нужен, поэтому в справке его нет.
     if args.first().is_some_and(|flag| flag == export::HELPER_FLAG) {
         use_cache_of_window();
-        return Ok(export::run_helper(&app::black_box_settings(
-            &AppConfig::default(),
-            None,
-        )));
+        return Ok(export::run_helper(&app::black_box_settings(None)));
     }
     // Так же, без окна, пробуют незнакомый эффект.
     if args
@@ -157,7 +154,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         // Геометрия окна.
         &config.layout,
         // Стартовые размеры панелей из настроек рабочего пространства.
-        workspace::WorkspaceSettings::from_layout(&config.layout).requested_panels(),
+        workspace::WindowMemory::default().requested_panels(),
         // Стартовая компоновка показывает все панели.
         workspace::PanelVisibility::default(),
     );
@@ -172,7 +169,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     );
     shell::validate_host_environment()?;
     // Журнал заводится раньше движка и видеокарты: всё, что случится при их запуске, уже записано.
-    let black_box = app::start_black_box(&config, run.start.workspace_path.as_deref());
+    let black_box = app::start_black_box(run.start.workspace_path.as_deref());
     let shell_settings = shell::WindowSettings::from_request(&config, &run)?;
     // Список системных шрифтов собирается заранее: первый титр не задержит кадр.
     std::thread::Builder::new()

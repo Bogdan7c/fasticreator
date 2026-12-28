@@ -21,7 +21,7 @@ fn save_while_another_writes(path: &Path, theirs: &[u8]) -> (EditorApp, mpsc::Se
     };
     let mut app = app_with_files(None, Some(path.to_owned()), Box::new(gated));
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     writes.recv_timeout(Duration::from_secs(2)).unwrap();
     fs::write(path, theirs).unwrap();
     proceed.send(()).unwrap();

@@ -83,7 +83,7 @@ impl ExportSnapshot {
         self
     }
 
-    pub(crate) const fn prepared(&self) -> FilmStyle {
+    pub const fn prepared(&self) -> FilmStyle {
         self.prepared
     }
 
@@ -104,7 +104,7 @@ impl ExportSnapshot {
         self.sound
     }
 
-    pub(crate) const fn noise(&self) -> NoiseLook {
+    pub const fn noise(&self) -> NoiseLook {
         self.noise
     }
 

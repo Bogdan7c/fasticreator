@@ -22,7 +22,7 @@ fn clip_of(window: &Window, clip: ClipId) -> &Clip {
     window.harness.state().document().clip(clip).unwrap()
 }
 
-fn path(window: &Window, clip: ClipId) -> &MotionPath {
+pub(super) fn path(window: &Window, clip: ClipId) -> &MotionPath {
     clip_of(window, clip).keyframes().path()
 }
 
@@ -465,8 +465,9 @@ fn the_setting_chooses_how_new_points_are_passed() {
     let clip = window.video(0);
     window.app().state.select_clip(clip);
     window.settle();
-    window.app().workspace.toggle_round_paths();
-    window.app().follow_path_settings();
+    window
+        .app()
+        .change_settings(|own| own.round_paths = !own.round_paths);
     window.click("Add Position keyframe at the playhead");
     let bend = |window: &Window| path(window, clip).track().keys()[0].value.bend();
     assert_eq!(bend(&window), Bend::Corner);

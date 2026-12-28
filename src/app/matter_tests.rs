@@ -65,7 +65,7 @@ fn matter_starts_at_the_playhead_and_its_length_is_a_setting() {
     assert_eq!(range.start(), seconds(1.0));
     assert!(range.end() >= end);
 
-    window.app().workspace.pretend_matter_seconds(2.0);
+    window.app().change_settings(|own| own.matter_seconds = 2.0);
     let short = pour(&mut window, MatterKind::Sand);
     let length = |window: &Window, id| -> Time {
         let range = clip(window, id).timeline();
@@ -73,7 +73,9 @@ fn matter_starts_at_the_playhead_and_its_length_is_a_setting() {
     };
     assert_eq!(length(&window, short), seconds(2.0));
     // Нелепое число из файла не ломает плитку.
-    window.app().workspace.pretend_matter_seconds(f32::NAN);
+    window
+        .app()
+        .change_settings(|own| own.matter_seconds = f32::NAN);
     let usual = pour(&mut window, MatterKind::Snow);
     assert!(length(&window, usual) >= seconds(1.0));
 }

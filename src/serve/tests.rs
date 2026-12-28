@@ -1,8 +1,8 @@
 //! Последние мгновения службы: работа доходит до файла или ложится в стороне, что бы ни случилось с диском, с чужой записью и
 //! с самими сигналами.
-use super::{channels, service::Service};
+use super::{NO_CHANNELS, channels, following::lock, service::Service};
 use crate::{
-    config::AppConfig,
+    black_box::BlackBox,
     ending::{Ending, Stop},
     export::{RunEvent, fake::FakeRunner},
     model::{
@@ -13,14 +13,13 @@ use crate::{
     project_file::{
         AtomicProjectWriter, Over, ProjectWriter, WriteError, load_document, save_document,
     },
-    saving::Autosaving,
     session::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
     },
     test_support::{DirectEdits, TempDir},
-    workspace::WorkspaceSettings,
+    workspace::SettingsHome,
 };
 use channel::LocalChannel;
 use client::{
@@ -28,6 +27,7 @@ use client::{
     protocol::{Decision, MakeVariant, Place, Receipt, Revision, Value, VariantId},
 };
 use futures_util::stream;
+use kernel::Cause;
 use serde_json::json;
 use std::{
     io,
@@ -38,12 +38,6 @@ use std::{
     },
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
-};
-
-/// Последняя запись — забота самой остановки, а не автосохранения.
-const NO_AUTOSAVE: Autosaving = Autosaving {
-    is_on: false,
-    every: Duration::from_secs(30),
 };
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
@@ -119,10 +113,15 @@ impl Bench {
         save_document(&project, &film, &AtomicProjectWriter::new()).unwrap();
         let disk = Arc::<StuckDisk>::default();
         let home = ProjectHome::written_by(disk.clone());
-        let settings = WorkspaceSettings::from_layout(&AppConfig::default().layout);
+        let settings = SettingsHome::in_memory();
+        // Последняя запись — забота самой остановки, а не автосохранения.
+        settings.change_as_owner(Cause::kernel(), &settings.now(), |own| own.autosave = false);
         let runner = FakeRunner::default();
         let writes = Box::new(runner.clone());
-        let service = Service::open_with(home, writes, Some(film.clone()), &settings, None);
+        let service = {
+            let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
+            Service::open_with(home, writes, Some(film.clone()), settings, black_box)
+        };
         let mut service = service.unwrap();
         service
             .home
@@ -137,7 +136,7 @@ impl Bench {
         let addresses = service.open_door(&door, &ClientSettings::default());
         let name = "Helper".to_owned();
         let profile = Profile::LocalProgram;
-        let added = service.desk.carry_out(DoorAction::Add { name, profile });
+        let added = lock(&service.desk).carry_out(DoorAction::Add { name, profile });
         let Ok(DoorAnswer::Secret { connector, secret }) = added else {
             panic!("коннектор не заведён: {added:?}");
         };
@@ -149,7 +148,7 @@ impl Bench {
         let grants = access.grants();
         let entrance = Entrance::knock(connector.as_str(), secret.reveal()).unwrap();
         let set = DoorAction::SetGrants { connector, grants };
-        service.desk.carry_out(set).unwrap();
+        lock(&service.desk).carry_out(set).unwrap();
         Self {
             address: addresses.unwrap().remove(0),
             folder,
@@ -280,7 +279,7 @@ fn a_service_left_alone_finishes_the_video() {
     });
     let stop = Stop::on(stream::pending()).unwrap();
     stop.another().send(Ending::LeftAlone).unwrap();
-    bench.service.serve_until(&stop, NO_AUTOSAVE).unwrap();
+    bench.service.serve_until(&stop).unwrap();
     assert!(is_written.load(Ordering::SeqCst), "видео бросили");
     assert_eq!(bench.runner.script().cancelled, 0);
     writing.join().unwrap();
@@ -305,7 +304,7 @@ fn a_silent_export_does_not_hold_the_service_forever() {
     let stop = Stop::on(stream::pending()).unwrap();
     stop.another().send(Ending::LeftAlone).unwrap();
     let began = Instant::now();
-    bench.service.serve_until(&stop, NO_AUTOSAVE).unwrap();
+    bench.service.serve_until(&stop).unwrap();
     talking.join().unwrap();
     assert_eq!(bench.runner.script().cancelled, 1);
     assert!(began.elapsed() < PATIENCE);
@@ -331,7 +330,7 @@ fn the_service_leaves_after_its_helper() {
             runner.send(RunEvent::Cancelled);
         }
     });
-    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
+    bench.service.serve_until(&asked(1)).unwrap();
     assert!(is_gone.load(Ordering::SeqCst), "служба ушла раньше");
     leaving.join().unwrap();
 }
@@ -342,7 +341,7 @@ fn a_signal_does_not_wait_for_the_video() {
     let bench = Bench::with(titled());
     bench.disk.change(|disk| disk.is_free = true);
     bench.leaves_an_export();
-    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
+    bench.service.serve_until(&asked(1)).unwrap();
     assert_eq!(bench.runner.script().cancelled, 1);
 }
 
@@ -354,10 +353,7 @@ fn a_stuck_write_does_not_take_the_confirmed_work_with_it() {
     let frees = Frees(Arc::clone(&bench.disk));
     let saving = bench.stuck_while_saving();
     // Второй раз просят того, кто слишком долго заканчивает: ждать он перестаёт.
-    let lost = bench
-        .service
-        .serve_until(&asked(2), NO_AUTOSAVE)
-        .unwrap_err();
+    let lost = bench.service.serve_until(&asked(2)).unwrap_err();
     let kept = kept_in(&bench.folder);
     let [kept] = &kept[..] else {
         panic!("копия одна: {kept:?}");
@@ -386,10 +382,7 @@ fn a_failed_write_does_not_lose_the_variants() {
     mark_in(&client, made.id, made.revision, "3s").unwrap();
     let frees = Frees(Arc::clone(&bench.disk));
     let saving = bench.stuck_while_saving();
-    bench
-        .service
-        .serve_until(&asked(2), NO_AUTOSAVE)
-        .unwrap_err();
+    bench.service.serve_until(&asked(2)).unwrap_err();
     let kept = kept_in(&bench.folder);
     assert_eq!(markers_in(&kept[0]), before + 2);
     let own = ("Helper".to_owned(), before + 1);
@@ -414,7 +407,7 @@ fn a_copy_in_memory_is_told_for_what_it_is() {
     };
     // Ни в свой файл, ни рядом с ним.
     rights(0o500);
-    let ended = bench.service.serve_until(&asked(1), NO_AUTOSAVE);
+    let ended = bench.service.serve_until(&asked(1));
     rights(0o700);
     let said = ended.unwrap_err().to_string();
     assert!(said.contains("only until the computer restarts"), "{said}");
@@ -432,7 +425,7 @@ fn a_disk_that_hangs_at_the_end_does_not_take_the_work() {
     bench.service.disk_answers_within = Duration::from_millis(100);
     bench.service.patience = Duration::from_millis(100);
     let began = Instant::now();
-    let ended = bench.service.serve_until(&asked(1), NO_AUTOSAVE);
+    let ended = bench.service.serve_until(&asked(1));
     let said = ended.unwrap_err().to_string();
     assert!(said.contains("the disk does not answer"), "{said}");
     assert!(began.elapsed() < Duration::from_secs(5), "ждали диска");
@@ -459,7 +452,7 @@ fn a_slow_write_is_waited_for_and_the_rest_is_saved_after_it() {
         }
         drop(frees);
     });
-    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
+    bench.service.serve_until(&asked(1)).unwrap();
     assert_eq!(markers_in(&bench.film), before + 2);
     assert!(kept_in(&bench.folder).is_empty(), "копия больше не нужна");
     freeing.join().unwrap();
@@ -481,7 +474,7 @@ fn a_service_that_cannot_hear_signals_saves_and_leaves() {
         bench.disk.change(|disk| disk.is_free = true);
         mark(&bench.connect(), "1s").unwrap();
         let stop = Stop::on(signals).unwrap();
-        let ended = bench.service.serve_until(&stop, NO_AUTOSAVE).unwrap_err();
+        let ended = bench.service.serve_until(&stop).unwrap_err();
         assert!(ended.to_string().contains(why), "{ended}");
         assert_eq!(markers_in(&bench.film), before + 1);
     }
@@ -496,17 +489,15 @@ fn the_service_opens_the_channels_this_system_has() {
     };
     let open = |web, local| {
         let door = channels(&of(web), local);
-        door.map(|door| (door.local, door.web))
+        (door.local, door.web)
     };
-    assert_eq!(open(false, LocalChannel::Here), Ok((true, false)));
-    assert_eq!(open(true, LocalChannel::Here), Ok((true, true)));
+    assert_eq!(open(false, LocalChannel::Here), (true, false));
+    assert_eq!(open(true, LocalChannel::Here), (true, true));
     let elsewhere = LocalChannel::NotOnThisSystem;
-    assert_eq!(open(true, elsewhere), Ok((false, true)));
-    let why = open(false, elsewhere).unwrap_err();
-    assert!(
-        why.contains("web = true") && why.contains("--stdin"),
-        "{why}"
-    );
+    assert_eq!(open(true, elsewhere), (false, true));
+    assert_eq!(open(false, elsewhere), (false, false));
+    let is_told = NO_CHANNELS.contains("web = true") && NO_CHANNELS.contains("--stdin");
+    assert!(is_told, "{NO_CHANNELS}");
 }
 
 /// Служба положила копию и ждёт медленный диск. Копию тем временем открыли в другом окне, поправили и сохранили. Диск ожил, и вся
@@ -529,7 +520,7 @@ fn a_copy_somebody_works_with_is_not_removed() {
         drop(frees);
         copy
     });
-    bench.service.serve_until(&asked(1), NO_AUTOSAVE).unwrap();
+    bench.service.serve_until(&asked(1)).unwrap();
     let copy = freeing.join().unwrap();
     assert_eq!(markers_in(&bench.film), before + 2);
     let kept = load_document(&copy).unwrap().document;

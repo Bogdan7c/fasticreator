@@ -101,7 +101,7 @@ impl Guest {
 fn act(operation: OperationId, action: &str, input: Value) -> Action {
     Action {
         operation,
-        seen: protocol::EventNumber(0),
+        seen: Some(protocol::EventNumber(0)),
         action: action.to_owned(),
         input,
     }
@@ -123,7 +123,8 @@ fn a_right_to_one_branch_opens_only_what_acts_on_one_branch() {
                 ..Scope::default()
             },
         });
-        host.set_rights(&connector, Rights::read(&DiskFiles, rights.collect()));
+        let rights = host.signed(rights.collect());
+        host.set_rights(&connector, Rights::read(&DiskFiles, rights));
     };
     allow(&[Right::ReadProject, Right::EditOwnVariant], &[]);
     let joined = session.connect(Arrival {
