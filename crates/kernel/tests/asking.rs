@@ -4,12 +4,14 @@ mod common;
 
 use common::{
     allow,
-    desk::{Client, Desk, clips, command, fade, package},
+    desk::{Client, Desk, clips, command, everything, fade, package, settings},
+    falling::Falling,
     grant,
 };
 use kernel::*;
 use protocol::*;
 use serde_json::json;
+use std::sync::Arc;
 
 fn asker() -> (Desk, Client, Vec<String>) {
     let desk = Desk::new();
@@ -54,6 +56,39 @@ fn one_consent_lets_one_edit_through() {
     assert_eq!(refusal.code, RefusalCode::NeedsConfirmation);
     answer(&desk, Answer::No);
     assert_eq!(ann.edit(next).unwrap_err().code, RefusalCode::Forbidden);
+}
+
+/// Правке ответили «физика ещё не посчитана, повтори»: ничего не сделано, и владельца второй раз не спрашивают. Когда она
+/// прошла, согласие кончилось.
+#[test]
+fn a_consent_waits_for_the_retry_that_was_asked_for() {
+    let scene = Falling::new();
+    let desk = Desk::with(scene.project.clone(), settings(), Arc::new(NothingHere));
+    let mut rights = everything();
+    rights.retain(|right| right.right != Right::EditDirectly);
+    rights.push(grant(Right::EditDirectly, Decision::Ask));
+    let ann = desk.join("ann", rights);
+    let hold = package("hold", desk.revision(), vec![scene.hold_on()]);
+    let asked = ann.edit(hold.clone()).unwrap_err();
+    assert_eq!(asked.code, RefusalCode::NeedsConfirmation);
+    answer(&desk, Answer::Once);
+    for _ in 0..2 {
+        assert_eq!(
+            ann.edit(hold.clone()).unwrap_err().code,
+            RefusalCode::NotReady
+        );
+    }
+    assert_eq!(desk.session.questions(desk.window).unwrap(), []);
+    let view = desk.session.view(desk.window).unwrap();
+    let fell = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
+    assert!(desk.host.learn(&view.learned(fell)));
+    ann.edit(hold.clone()).unwrap();
+    assert!(ann.edit(hold).unwrap().repeated);
+    let next = package("next", desk.revision(), vec![scene.hold_on()]);
+    assert_eq!(
+        ann.edit(next).unwrap_err().code,
+        RefusalCode::NeedsConfirmation
+    );
 }
 
 /// Примерка спрашивает о том же, о чём спросила бы сама правка, и согласие на неё не тратится: его хватает на правку следом.

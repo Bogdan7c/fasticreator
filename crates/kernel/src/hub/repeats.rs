@@ -63,7 +63,8 @@ impl Hub {
     }
 
     /// Запоминает ответ, в том же замке, где правка применена. Отказ «попробуй ещё раз» не запоминается:
-    /// повтор и есть то, чего он просит. Под одним ключом остаётся первый ответ.
+    /// повтор и есть то, чего он просит, и согласие владельца «один раз» на него сохраняется. Под одним ключом остаётся
+    /// первый ответ.
     pub fn remember(&mut self, link: Link, operation: &Operation, kept: impl Into<Kept>, now: Now) {
         let now = self.advance(now);
         let moment = Moment {
@@ -74,6 +75,11 @@ impl Hub {
         // Забытому клиенту отвечать некому: `recall` перед правкой уже отказал бы.
         let spent = match self.clients.known_mut(link) {
             Ok(client) => {
+                if kept.asks_to_retry() {
+                    client.questions.give_back(&operation.id);
+                } else {
+                    client.questions.settle(&operation.id);
+                }
                 let limits = &self.limits.operations;
                 client.operations.remember(operation, kept, moment, limits)
             }

@@ -106,6 +106,13 @@ pub struct Kept {
     weight: usize,
 }
 
+impl Kept {
+    /// Просят ли повторить ту же просьбу: значит, она ничего не сделала.
+    pub(crate) fn asks_to_retry(&self) -> bool {
+        matches!(&self.reply, Reply::Refused(refusal) if refusal.may_retry())
+    }
+}
+
 impl From<Receipt> for Kept {
     fn from(receipt: Receipt) -> Self {
         let named = receipt.touched.len() + receipt.created.len() + receipt.consequences.len();
