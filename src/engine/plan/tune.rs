@@ -141,7 +141,6 @@ impl TunedHits {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::engine::{
         music_tests::{clip_named, opened},
         plan::PlaybackPlan,
