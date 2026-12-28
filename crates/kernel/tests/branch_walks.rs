@@ -5,6 +5,10 @@
 //! Работу при этом берут по частям, и что не взяли, то сравнение предлагает и дальше. С зерна [`FIRST_MIXING_RUN`] ещё и сводят
 //! звук: дорожки глушат, слушают соло, убавляют, кладут на них эффекты и снимают с них последний клип.
 //!
+//! С зерна [`FIRST_WIDE_RUN`] ещё и сворачивают клипы, в том числе выключенные, показывают то одну ветку, то другую, правят спорное
+//! между показом и решением и отменяют ранний приём после поздних. Каждый шаг такой прогулки проходит через файл проекта: его
+//! записывают, строго читают и сверяют все ветки, их начала и показанную.
+//!
 //! Прогонов больше: `FASTICREATOR_RANDOM_EDITS=300 cargo test -p kernel --test branch_walks`.
 #![allow(clippy::unwrap_used, clippy::panic)]
 mod common;
@@ -14,7 +18,12 @@ use common::{
     branch::everything_of,
     desk::{Client, Desk, MAIN, clips, command, fade, mark, turn},
 };
-use document::model::project::Project;
+use document::{
+    model::project::Project,
+    project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
+    test_support::TempDir,
+};
+use kernel::{Moment, Whole};
 use protocol::*;
 use serde_json::{Value, json};
 
@@ -26,13 +35,16 @@ const BURSTS: u64 = 12;
 const SHARED_CLIPS: usize = 3;
 /// С этого зерна сводят и звук. Прежние остались какими были: на них уже находили ошибки.
 const FIRST_MIXING_RUN: u64 = 10_000_000;
+/// С этого — сворачивают клипы, выбирают ветку, мешают решать споры и сверяют каждый шаг с файлом.
+const FIRST_WIDE_RUN: u64 = 20_000_000;
 /// Больше веток рядом на прогулке не заводят.
 const MOST_VARIANTS: usize = 4;
 
 fn runs() -> Vec<u64> {
     let Ok(asked) = std::env::var("FASTICREATOR_RANDOM_EDITS") else {
         let mixing = FIRST_MIXING_RUN..FIRST_MIXING_RUN + USUAL_RUNS;
-        return (0..USUAL_RUNS).chain(mixing).collect();
+        let wide = FIRST_WIDE_RUN..FIRST_WIDE_RUN + USUAL_RUNS;
+        return (0..USUAL_RUNS).chain(mixing).chain(wide).collect();
     };
     let number = |text: &str| -> u64 { text.trim().parse().unwrap() };
     let asked = match asked.split_once("..") {
@@ -56,6 +68,41 @@ struct Walk {
     dice: Dice,
     keys: u64,
     run: u64,
+    file: File,
+    early: u64,
+    disturbed: u64,
+}
+
+/// Файл проекта, через который проходит каждый шаг.
+struct File {
+    folder: TempDir,
+    /// Что в него легло в прошлый раз: то же самое второй раз не пишут.
+    written: Option<Moment>,
+}
+
+impl File {
+    fn new() -> Self {
+        Self {
+            folder: TempDir::new("branch-walk"),
+            written: None,
+        }
+    }
+
+    /// Проект, записанный и прочитанный заново. `None` — с прошлого раза в нём ничего не поменялось.
+    fn round_trip(&mut self, (whole, at): &(Whole, Moment)) -> Option<Whole> {
+        if self.written.replace(*at) == Some(*at) {
+            return None;
+        }
+        let path = self.folder.path().join("walk.fcreator");
+        let record = ProjectRecord::of_project(&whole.document, None);
+        let record = record.with_variants(&whole.variants);
+        save_document(record, &path, &AtomicProjectWriter::new()).unwrap();
+        let loaded = load_document(&path).unwrap();
+        Some(Whole {
+            document: loaded.document,
+            variants: loaded.variants,
+        })
+    }
 }
 
 fn picks_of(found: &[Difference], side: Side) -> Vec<Unit> {
@@ -69,6 +116,9 @@ struct Tally {
     accepted: u64,
     reverted: u64,
     returned: u64,
+    /// Только на широких прогулках: отменённые приёмы, после которых были и другие, и споры, поправленные перед решением.
+    early: u64,
+    disturbed: u64,
 }
 
 impl Walk {
@@ -84,6 +134,41 @@ impl Walk {
             dice: Dice::new(run + 1),
             keys: 0,
             run,
+            file: File::new(),
+            early: 0,
+            disturbed: 0,
+        }
+    }
+
+    const fn is_wide(&self) -> bool {
+        self.run >= FIRST_WIDE_RUN
+    }
+
+    /// Проект, каким он ляжет в файл, из файла возвращается таким же: главная, все ветки, их начала и показанная.
+    fn check_the_file(&mut self) {
+        if !self.is_wide() {
+            return;
+        }
+        let kept = self.desk.host.work();
+        let Some(read) = self.file.round_trip(&kept) else {
+            return;
+        };
+        let (Whole { document, variants }, run) = (kept.0, self.run);
+        assert_eq!(read.variants.shown, variants.shown, "прогон {run}");
+        assert_eq!(read.variants.next, variants.next, "прогон {run}");
+        assert!(read.document == document, "прогон {run}: главная из файла");
+        assert_eq!(read.variants.list.len(), variants.list.len());
+        for (read, own) in read.variants.list.iter().zip(&variants.list) {
+            let name = &own.name;
+            assert!(
+                read.base == own.base,
+                "прогон {run}: начало {name} из файла"
+            );
+            assert!(
+                read.document == own.document,
+                "прогон {run}: {name} из файла"
+            );
+            assert_eq!(read, own, "прогон {run}");
         }
     }
 
@@ -158,6 +243,41 @@ impl Walk {
         })
     }
 
+    /// Сворачивает один или два клипа в графику, иногда сперва выключив их, или возвращает содержимое на место. Соло на дорожке с
+    /// такой графикой ничего не глушит, а правила у документа, у слияния и у файла обязаны сойтись и на ней.
+    fn fold(&mut self, variant: VariantId) -> Option<Vec<Command>> {
+        let page = self.people[0].read_in(variant, "clip.list", json!({}));
+        let clips = page.unwrap().items.as_array().unwrap().clone();
+        let own = clips.get(self.roll(clips.len().max(1)))?.clone();
+        let mut chosen = vec![own["clip"].clone()];
+        let beside = clips[self.roll(clips.len())]["clip"].clone();
+        if self.roll(3) == 0 && beside != chosen[0] {
+            chosen.push(beside);
+        }
+        let links = ["preserve_links", "ignore_links"][self.roll(2)];
+        let on = self.roll(2) == 0;
+        let enable = |on: bool| {
+            let input = json!({ "clips": chosen, "enabled": on, "links": links });
+            command("clip.set_enabled", input)
+        };
+        let input = json!({ "clips": chosen, "links": links });
+        let solo = json!({ "track": own["track"], "solo": on });
+        Some(match self.roll(8) {
+            0 => vec![enable(on)],
+            1 => vec![command("graphic.break_apart", input)],
+            2 => vec![command("track.set_solo", solo)],
+            3 | 4 => vec![command("graphic.fold", input)],
+            _ => vec![enable(false), command("graphic.fold", input)],
+        })
+    }
+
+    /// Правки одной посылки: обычно она из одной.
+    fn package(&mut self, variant: VariantId) -> Vec<Command> {
+        let is_folding = self.is_wide() && self.roll(4) == 0;
+        let folded = is_folding.then(|| self.fold(variant)).flatten();
+        folded.unwrap_or_else(|| vec![self.work(variant)])
+    }
+
     /// Что сделать в ветке.
     fn work(&mut self, variant: VariantId) -> Command {
         let is_mixing = self.run >= FIRST_MIXING_RUN && self.roll(2) == 0;
@@ -178,8 +298,8 @@ impl Walk {
     }
 
     /// Второй маркер на то же место не ставят, и занятое место не занимают. А понимать правку ядро обязано любую.
-    fn try_edit(&self, who: usize, variant: VariantId, key: &str, change: Command) {
-        let done = self.people[who].send_in(variant, key, vec![change.clone()]);
+    fn try_edit(&self, who: usize, variant: VariantId, key: &str, change: Vec<Command>) {
+        let done = self.people[who].send_in(variant, key, change.clone());
         if let Err(refusal) = done {
             let unread = [RefusalCode::Malformed, RefusalCode::UnknownOperation];
             assert!(!unread.contains(&refusal.code), "{change:?}: {refusal:?}");
@@ -192,8 +312,33 @@ impl Walk {
         others.retain(|(variant, _)| *variant != except);
         let (variant, _) = others[self.roll(others.len())];
         let who = self.roll(self.people.len());
-        let (key, change) = (self.key(), self.work(variant));
+        let (key, change) = (self.key(), self.package(variant));
         self.try_edit(who, variant, &key, change);
+    }
+
+    /// Спор показали, а пока решали, в `into` спорное поправили ещё раз. Отдаёт то, что поправили.
+    fn disturb(&mut self, into: VariantId, found: &[Difference]) -> Option<Unit> {
+        let is_knob = |one: &&Difference| {
+            let part = one.unit.part.as_deref();
+            let is_look = matches!(part, Some("look.opacity" | "look.rotation"));
+            let is_shared = self.clips.contains(&one.unit.object.to_string());
+            one.side == Side::Dispute && is_look && is_shared
+        };
+        let units = found.iter().filter(is_knob).map(|one| one.unit.clone());
+        let units: Vec<_> = units.collect();
+        let unit = units.get(self.roll(units.len().max(1)))?.clone();
+        // Такого значения на прогулке больше никто не ставит: спор остаётся спором.
+        let value = 50.0 + self.roll(40) as f64;
+        let clip = unit.object.to_string();
+        let change = match unit.part.as_deref() {
+            Some("look.opacity") => fade(&clip, value),
+            _ => turn(&clip, value),
+        };
+        let (who, key) = (self.roll(self.people.len()), self.key());
+        let was = self.people[who].revision_of(into);
+        let done = self.people[who].send_in(into, &key, vec![change]);
+        // Там могло уже стоять ровно это число, с прошлого такого раза: тогда ничего и не поменяли.
+        done.is_ok_and(|done| done.revision != was).then_some(unit)
     }
 
     /// Принимает в `into` работу соседней ветки: всю, часть или всё, кроме части. Споры иногда решает сам.
@@ -212,7 +357,14 @@ impl Walk {
         } else {
             Side::Ours
         };
-        let found = self.people[0].compare(child);
+        let seen = self.people[0].compare_whole(child);
+        // Решают о том, что видели: чьё из двух сравнённых берут, та версия и называется первой.
+        let (at, into_at) = if child == from {
+            (seen.theirs.revision, seen.ours.revision)
+        } else {
+            (seen.ours.revision, seen.theirs.revision)
+        };
+        let found = seen.differences;
         let picks: Vec<_> = found.iter().filter(|one| one.side == side).collect();
         let pick = (!picks.is_empty()).then(|| picks[self.roll(picks.len())].unit.clone());
         let choice = match (self.roll(4), pick) {
@@ -225,17 +377,33 @@ impl Walk {
         let work = AcceptWork {
             into: Some(into),
             choice,
-            prevails: if who == 0 && self.roll(2) == 0 {
-                prevails
-            } else {
-                Vec::new()
-            },
             ..everything_of(from)
         };
+        let work = if who == 0 && self.roll(2) == 0 {
+            AcceptWork {
+                at: Some(at),
+                into_at: Some(into_at),
+                prevails,
+                ..work
+            }
+        } else {
+            work
+        };
+        let is_disturbed = self.is_wide() && !work.prevails.is_empty() && self.roll(3) == 0;
+        let late = is_disturbed.then(|| self.disturb(into, &found)).flatten();
+        self.disturbed += u64::from(late.is_some());
         let key = self.key();
         let Ok(done) = self.people[who].accept(&key, &work) else {
             return false;
         };
+        if let Some(late) = late {
+            let is_late = |own: &Unit| own.object == late.object && own.part == late.part;
+            assert!(
+                !done.overruled.iter().any(is_late),
+                "прогон {}: решили за человека: {late:?}",
+                self.run
+            );
+        }
         self.check_the_rest(child, picks_of(&found, side), &done.taken);
         true
     }
@@ -280,11 +448,51 @@ impl Walk {
             return false;
         }
         // Ближние чаще: за дальние почти всегда что-нибудь держится.
-        let at = self.roll(standing.len().min(4));
+        let mut at = self.roll(standing.len().min(4));
+        let mut is_early = false;
+        if self.is_wide() && self.roll(2) == 0 {
+            // Приём, после которого было ещё что-то принято.
+            let taken = standing.iter().enumerate().skip(1);
+            let taken = taken.filter(|(_, edit)| edit.from_variant.is_some());
+            let taken: Vec<_> = taken.map(|(at, _)| at).collect();
+            if let Some(early) = taken.get(self.roll(taken.len().max(1))) {
+                (at, is_early) = (*early, true);
+            }
+        }
         let edit = (variant, standing[at].revision);
         let reach = [Reach::ThisEdit, Reach::FromHereOn][self.roll(2)];
         let key = self.key();
-        self.people[0].revert(&key, edit, reach).is_ok()
+        let is_done = self.people[0].revert(&key, edit, reach).is_ok();
+        self.early += u64::from(is_done && is_early);
+        is_done
+    }
+
+    /// Кто-нибудь идёт по своей истории назад или вперёд, хотя после его работы была и чужая.
+    fn wander(&mut self) {
+        let list = self.variants();
+        let (variant, _) = list[self.roll(list.len())];
+        let who = self.roll(self.people.len());
+        let is_back = self.roll(3) != 0;
+        for _ in 0..=self.roll(3) {
+            let (key, person) = (self.key(), &self.people[who]);
+            let done = if is_back {
+                person.undo_in(variant, &key)
+            } else {
+                person.redo_in(variant, &key)
+            };
+            if done.is_err() {
+                return;
+            }
+            self.check_the_file();
+        }
+    }
+
+    /// Человек смотрит то одну ветку, то другую. Файл откроется на той, что показана.
+    fn look_around(&mut self) {
+        let list = self.variants();
+        let (variant, _) = list[self.roll(list.len())];
+        let key = self.key();
+        self.people[0].choose(&key, variant).unwrap();
     }
 
     /// Один человек делает подряд несколько дел в одной ветке, а рядом тем временем правят другие. Потом он идёт назад и снова
@@ -299,15 +507,20 @@ impl Walk {
                 self.edit_beside(variant);
             }
             let was = self.people[0].revision_of(variant);
+            let disturbed = self.disturbed;
             match self.roll(6) {
                 0..3 => tally.accepted += u64::from(self.accept(who, variant)),
                 3 if who == 0 => tally.reverted += u64::from(self.revert(variant)),
                 _ => {
-                    let (key, change) = (self.key(), self.work(variant));
+                    let (key, change) = (self.key(), self.package(variant));
                     self.try_edit(who, variant, &key, change);
                 }
             }
-            if self.people[0].revision_of(variant) == was {
+            self.check_the_file();
+            if self.disturbed != disturbed {
+                // Рядом с этим шагом лёг чужой: назад к прежнему виду отсюда уже не вернуться, и счёт шагов начинается заново.
+                scenes.clear();
+            } else if self.people[0].revision_of(variant) == was {
                 // Документ прежний, и записи в истории нет. Начало при этом могло сдвинуться: обе стороны сделали одно и то же.
                 scenes.pop();
             }
@@ -321,6 +534,7 @@ impl Walk {
                 assert!(undone.is_ok(), "прогон {}: {undone:?}", self.run);
                 let message = format!("прогон {}, круг {round}, назад к {at}", self.run);
                 self.check(variant, &scenes[at], &message);
+                self.check_the_file();
             }
             for (at, scene) in scenes.iter().enumerate().skip(1) {
                 let key = self.key();
@@ -328,6 +542,7 @@ impl Walk {
                 assert!(redone.is_ok(), "прогон {}: {redone:?}", self.run);
                 let message = format!("прогон {}, круг {round}, вперёд к {at}", self.run);
                 self.check(variant, scene, &message);
+                self.check_the_file();
             }
             tally.returned += steps as u64;
         }
@@ -370,8 +585,17 @@ fn random_steps_back_return_the_document_and_every_base() {
                 walk.grow();
             }
             walk.edit_beside(MAIN);
+            if walk.is_wide() {
+                walk.look_around();
+                walk.wander();
+            }
             walk.burst(&mut tally);
         }
+        tally.early += walk.early;
+        tally.disturbed += walk.disturbed;
+    }
+    if std::env::var_os("FASTICREATOR_RANDOM_EDITS").is_some() {
+        println!("{tally:?}");
     }
     assert!(tally.accepted > 0, "{tally:?}");
     assert!(tally.reverted > 0, "{tally:?}");

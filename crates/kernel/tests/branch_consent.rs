@@ -6,7 +6,7 @@ mod common;
 use common::{
     allow,
     branch::{everything_of, only},
-    desk::{Client, Desk, MAIN, command, film, settings, title},
+    desk::{Client, Desk, MAIN, command, film, opened, settings, title},
     grant,
 };
 use kernel::*;
@@ -15,6 +15,7 @@ use serde_json::json;
 use std::time::Duration;
 
 const SECRET: &str = "Hidden words";
+const HALF_AN_HOUR: Duration = Duration::from_secs(30 * 60);
 
 /// Ветка, тексты которой закрыты, пока не разрешит владелец, и коннектор, которому открыто всё остальное.
 struct Closed {
@@ -139,4 +140,35 @@ fn a_consent_to_one_deed_does_not_open_the_readings() {
     let hour = Answer::For(Duration::from_secs(3600));
     closed.answer(closed.copy("another copy"), hour);
     assert!(closed.is_seen());
+}
+
+/// Согласие владельца — о ветке этого проекта. Открыли другой, а номера веток в нём те же: ни «один раз», ни «на полчаса», ни вопрос, на
+/// который ещё не ответили, к нему не относятся.
+#[test]
+fn consent_does_not_reach_into_the_next_project() {
+    for answer in [Some(Answer::Once), Some(Answer::For(HALF_AN_HOUR)), None] {
+        let closed = Closed::new();
+        let asked = closed.copy("copy");
+        if let Some(answer) = answer {
+            closed.answer(asked, answer);
+        } else {
+            assert_eq!(asked.unwrap_err().code, RefusalCode::NeedsConfirmation);
+        }
+        let (whole, _) = closed.desk.host.work();
+        let next = Opened {
+            variants: whole.variants,
+            ..opened(whole.document)
+        };
+        closed.desk.host.open(next).unwrap();
+        let (session, window) = (&closed.desk.session, closed.desk.window);
+        assert_eq!(session.questions(window).unwrap(), [], "{answer:?}");
+        assert!(!closed.is_seen(), "{answer:?}");
+        let seen = closed.guest.situation().event;
+        let input = json!({ "name": "copy", "parent": closed.secret });
+        let again = closed.guest;
+        let again = again.act_seeing(seen, "again", "variant.make", input);
+        let again = again.unwrap_err();
+        assert_eq!(again.code, RefusalCode::NeedsConfirmation, "{answer:?}");
+        assert_eq!(session.questions(window).unwrap().len(), 1);
+    }
 }

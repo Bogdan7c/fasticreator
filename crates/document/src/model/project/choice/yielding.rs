@@ -11,6 +11,15 @@ use crate::model::{
 };
 use std::collections::BTreeSet;
 
+/// Как человек решил споры и глядя на что.
+#[derive(Debug, Clone)]
+pub struct Verdict {
+    /// Части, в которых верх берёт другая сторона: как их назвало сравнение.
+    pub prevails: Vec<Pick>,
+    /// Наша сторона, какой он её тогда видел. Поменяли с тех пор спорное ещё раз — о новом он не решал, и это снова спор.
+    pub seen: Project,
+}
+
 /// Обе работы вместе, когда часть споров решена заранее.
 #[derive(Debug, Clone)]
 pub struct Yielded {
@@ -20,13 +29,16 @@ pub struct Yielded {
 }
 
 impl Sides<'_> {
-    /// Сводит обе работы, а в спорах о частях `prevails` верх берёт другая сторона. Споры, которых никто не решил, — перечнем.
-    /// Где спора нет, `prevails` ничего не меняет.
+    /// Сводит обе работы, а в спорах, которые решил `verdict`, верх берёт другая сторона. Споры, которых никто не решил, — перечнем.
+    /// Где спора нет, решение ничего не меняет.
     pub fn merge_yielding(
         self,
-        prevails: &[Pick],
+        verdict: Option<&Verdict>,
         knowledge: &Knowledge,
     ) -> Result<Yielded, Vec<Dispute>> {
+        let prevails = verdict.map_or(&[][..], |verdict| &verdict.prevails);
+        let unseen = verdict.map(|verdict| self.disputed_since(&verdict.seen));
+        let unseen = unseen.unwrap_or_default();
         let mut yielding: BTreeSet<Unit> = BTreeSet::new();
         let mut given: Option<Chosen> = None;
         // С каждым кругом уступает что-то ещё, поэтому кругов не больше, чем перемен.
@@ -44,7 +56,9 @@ impl Sides<'_> {
                 }
                 Err(disputes) => disputes,
             };
-            let decided = disputes.iter().filter(|one| one.is_decided_by(prevails));
+            let decided = disputes.iter().filter(|one| {
+                one.is_decided_by(prevails) && !unseen.contains(&known_as(one.theirs))
+            });
             let before = yielding.len();
             yielding.extend(decided.map(|one| known_as(one.ours)));
             if yielding.len() == before {
@@ -55,6 +69,15 @@ impl Sides<'_> {
             };
             given = Some(next);
         }
+    }
+
+    /// Перемены другой стороны, с которыми спорит то, что наша сделала уже после `seen`: ещё раз поменяла то же, убрала вещь
+    /// целиком или положила новое на то, что там убирают. Остальная её работа решению не мешает.
+    fn disputed_since(self, seen: &Project) -> BTreeSet<Unit> {
+        let late = self.ours.claims_since(seen);
+        let theirs = self.theirs.claims_since(self.base);
+        let disputed = theirs.disputed_by(&late).into_iter();
+        disputed.map(|(own, _)| known_as(own.unit)).collect()
     }
 
     /// Начало, в котором наши перемены `units` уже сделаны. `None` — с ними пришлось бы взять и другое, что мы сделали: слияние

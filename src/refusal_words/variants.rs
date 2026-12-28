@@ -28,6 +28,9 @@ pub(super) fn variant_reason_text(reason: &str) -> Option<&'static str> {
         reasons::VARIANT_WORK_MOVED_ON => {
             "Some of these changes have been taken already. Look at the list again."
         }
+        reasons::VARIANT_DECIDED_UNSEEN => {
+            "The versions have changed since you chose between them. Look at the list again."
+        }
         reasons::VARIANT_NOTHING_TO_ACCEPT => "There is nothing new to take from this variant.",
         reasons::VARIANT_PICK_NOT_CHANGED => {
             "One of the chosen changes is not in the variant any more. Look at the list again."

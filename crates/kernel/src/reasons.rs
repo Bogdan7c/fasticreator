@@ -80,6 +80,7 @@ operations::reasons! {
     VARIANT_NOT_RELATED = "variant.not_related", "Работу принимают между веткой и той, из которой она выросла.";
     VARIANT_SAME = "variant.same", "Ветку не сравнивают с ней самой.";
     VARIANT_NOT_YOUR_DISPUTE = "variant.not_your_dispute", "Спор с чужой работой решает владелец.";
+    VARIANT_DECIDED_UNSEEN = "variant.decided_unseen", "Спор решают о том, что видели. Назовите обе сравнённые версии: at и into_at.";
     VARIANT_WORK_MOVED_ON = "variant.work_moved_on", "Часть этой работы уже приняли после названной версии. Сравнить надо заново.";
     VARIANT_NOTHING_TO_ACCEPT = "variant.nothing_to_accept", "Принимать нечего: в названном ветки не расходятся.";
     /// Рядом — чего именно: `pick`.

@@ -28,7 +28,8 @@ pub(super) struct Item {
     holders: Vec<DocumentObject>,
     /// Что она меняет: по этим именам части называют снаружи.
     pub(super) units: Vec<Unit>,
-    leans: Vec<Unit>,
+    /// На чём она стоит, хотя сама этого не меняет.
+    pub(super) leans: Vec<Unit>,
 }
 
 impl Item {

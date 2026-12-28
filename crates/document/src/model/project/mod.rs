@@ -173,7 +173,7 @@ pub use animate::MotionEdit;
 pub use beside::LineUp;
 pub use captions::{Caption, CaptionDress, CaptionEdit};
 use choice::take_montage;
-pub use choice::{CannotChoose, Choice, Chosen, Pick, Pulled, Yielded};
+pub use choice::{CannotChoose, Choice, Chosen, Pick, Pulled, Verdict, Yielded};
 pub use comparison::{Difference, Whose};
 #[cfg(any(test, feature = "test-support"))]
 pub use compound::FoldedClips;
@@ -190,7 +190,7 @@ pub use magnetic_move::MagneticMove;
 pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 use merge::merge_montage;
-pub use merge::{Dispute, Reason, Sides};
+pub use merge::{Dispute, Reason, Sides, Step};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use occupied::{NewRow, OccupiedSpot, Settled, TakenSpot};
 pub use operations::GapPolicy;

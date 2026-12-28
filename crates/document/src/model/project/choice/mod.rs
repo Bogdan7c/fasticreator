@@ -32,7 +32,7 @@ use lacks::{Lack, Stage};
 use parts::{Item, Items};
 use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::model::project) use taking::take_montage;
-pub use yielding::Yielded;
+pub use yielding::{Verdict, Yielded};
 
 /// Что назвали в чужой работе.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -119,6 +119,18 @@ impl Project {
             items,
         };
         selection.make(choice, knowledge)
+    }
+
+    /// Перемены, которые привели к `head` и задевают `named`: меняют это или на этом стоят. Клип, поставленный на чужую вещь, о ней и
+    /// спорит, хотя саму её не менял.
+    pub(super) fn changes_at(&self, head: &Self, named: &BTreeSet<Pick>) -> Vec<Pick> {
+        let items = Item::list(self, head).into_iter();
+        let is_near = |item: &Item| {
+            let mut named = named.iter();
+            named.any(|pick| pick.names(item) || pick.is_under(item))
+        };
+        let near = items.filter(is_near);
+        near.map(|item| Pick::Part(item.unit())).collect()
     }
 }
 
@@ -472,6 +484,14 @@ impl Pick {
                 units.any(|own| known_as(*own) == known_as(unit))
             }
         }
+    }
+
+    /// Стоит ли эта перемена на названном.
+    fn is_under(self, item: &Item) -> bool {
+        item.leans.iter().any(|lean| match self {
+            Self::Object(object) => lean.object == object,
+            Self::Part(unit) => known_as(*lean) == known_as(unit),
+        })
     }
 }
 

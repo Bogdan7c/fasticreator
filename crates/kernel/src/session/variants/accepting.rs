@@ -25,7 +25,7 @@ use crate::{
 };
 use document::{
     editor::{Acceptance, Author, NotAccepted, Ready, Standpoint, Work},
-    model::project::{CannotChoose, Choice, Pick, Project, Pulled as Tied},
+    model::project::{CannotChoose, Choice, Pick, Project, Pulled as Tied, Verdict},
 };
 use operations::{PackageFault, object_name, object_of, unit_name, unit_of};
 use protocol::{
@@ -45,6 +45,8 @@ struct Begun {
     world: u64,
     attempts: u32,
     sight: Sight,
+    /// Ветка `into`, на которую смотрели, решая споры. Она одна на все попытки: о том, что вышло позже, никто ещё не решал.
+    seen: Option<Project>,
 }
 
 /// Снимки, по которым работу готовят. Не легла — берут новые.
@@ -130,7 +132,8 @@ impl Inside {
         } else {
             return Err(not_related().into());
         };
-        // Версию сверяют раньше, чем тратят согласие «один раз».
+        // Версии сверяют раньше, чем тратят согласие «один раз».
+        let seen = self.seen_deciding(work, into)?;
         let author = self.author_of(link)?;
         let ground = self.ground_of(author, (from, into, child), work.at)?;
         let permits = match work.mode {
@@ -150,8 +153,30 @@ impl Inside {
             world: self.world.number,
             attempts: self.limits.attempts.get(),
             sight,
+            seen,
         };
         Ok((begun, ground))
+    }
+
+    /// Какой была ветка `into`, когда о спорах решали. `None` — ничего и не решали.
+    fn seen_deciding(
+        &self,
+        work: &AcceptWork,
+        into: VariantId,
+    ) -> Result<Option<Project>, Refusal> {
+        if work.prevails.is_empty() {
+            return Ok(None);
+        }
+        let unnamed = |field| {
+            Refusal::new(RefusalCode::Malformed)
+                .because(reasons::VARIANT_DECIDED_UNSEEN)
+                .in_field(field)
+        };
+        work.at.ok_or_else(|| unnamed("at"))?;
+        let seen_at = work.into_at.ok_or_else(|| unnamed("into_at"))?;
+        let seen = self.document_at(into, seen_at);
+        seen.map(Some)
+            .map_err(|refusal| refusal.in_field("into_at"))
     }
 
     fn ground_of(
@@ -360,18 +385,20 @@ impl Session {
                 base,
                 stand,
             } = ground;
-            let (choice, prevails) = shielded(|| {
+            let (choice, verdict) = shielded(|| {
                 let documents = [&head, &base.document];
                 let choice = choice_of(&work.choice, &begun, documents)?;
                 let prevails = picks_of(("prevails", &work.prevails), &begun, documents)?;
-                Ok::<_, Refusal>((choice, prevails))
+                let seen = begun.seen.clone();
+                let verdict = seen.map(|seen| Verdict { prevails, seen });
+                Ok::<_, Refusal>((choice, verdict))
             })??;
             let number = base.number;
             let task = Work {
                 base: base.document,
                 head,
                 choice,
-                prevails,
+                verdict,
             };
             let (accepted, release) = shielded(|| {
                 let acceptance = stand.accept(&task).map_err(|why| {

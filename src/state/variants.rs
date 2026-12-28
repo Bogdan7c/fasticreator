@@ -12,7 +12,7 @@ use crate::model::{
     time::Time,
 };
 use plan::Stand;
-use protocol::{AcceptWork, Revision, Unit, VariantId};
+use protocol::{AcceptWork, Revision, Unit, Value, VariantId};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
@@ -72,7 +72,16 @@ pub struct DisputedChange {
     pub mine: String,
     pub theirs: String,
     pub units: Vec<Unit>,
+    /// Что в этих частях стоит у каждой стороны на самом деле: слова для человека бывают одинаковыми и у разного.
+    pub sides: Vec<Sides>,
     pub spot: Option<Spot>,
+}
+
+/// Одна часть глазами обеих веток. `None` — её там нет.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sides {
+    pub mine: Option<Value>,
+    pub theirs: Option<Value>,
 }
 
 /// Чем клип отмечен на таймлайне, пока открыта панель. Спор важнее остального.
@@ -102,6 +111,13 @@ impl Comparison {
         let rows = self.objects.iter().map(|object| object.rows.len());
         rows.sum::<usize>() + self.disputes.len()
     }
+}
+
+/// Как решили спор и о чём он тогда был.
+#[derive(Debug, Clone, PartialEq)]
+struct Decision {
+    verdict: Verdict,
+    about: Vec<Sides>,
 }
 
 /// Чья сторона права.
@@ -182,7 +198,7 @@ pub struct Taking {
     insisted: HashSet<Unit>,
     /// Части, которые остались вслед за снятыми: это посчитала последняя примерка.
     staying: HashSet<Unit>,
-    verdicts: HashMap<Unit, Verdict>,
+    decisions: HashMap<Unit, Decision>,
     /// Группы, раскрытые целиком, и раскрыт ли весь список.
     unfolded: HashSet<String>,
     is_list_unfolded: bool,
@@ -211,7 +227,7 @@ impl Taking {
             unticked: HashSet::new(),
             insisted: HashSet::new(),
             staying: HashSet::new(),
-            verdicts: HashMap::new(),
+            decisions: HashMap::new(),
             unfolded: HashSet::new(),
             is_list_unfolded: false,
             turn: 0,
@@ -294,12 +310,19 @@ impl Taking {
 
     pub fn verdict(&self, dispute: &DisputedChange) -> Option<Verdict> {
         let first = dispute.units.first()?;
-        self.verdicts.get(first).copied()
+        let decision = self.decisions.get(first)?;
+        // Стороны с тех пор поменяли спорное: решали не об этом.
+        (decision.about == dispute.sides).then_some(decision.verdict)
     }
 
     pub fn decide(&mut self, dispute: &DisputedChange, verdict: Verdict) {
+        let decision = Decision {
+            verdict,
+            about: dispute.sides.clone(),
+        };
         let units = dispute.units.iter().cloned();
-        self.verdicts.extend(units.map(|unit| (unit, verdict)));
+        let decided = units.map(|unit| (unit, decision.clone()));
+        self.decisions.extend(decided);
         self.settle();
     }
 
@@ -401,7 +424,7 @@ impl Taking {
             let disputes = comparison.disputes.iter();
             let known: HashSet<_> = disputes.flat_map(|dispute| &dispute.units).collect();
             // Спор мог уйти и вернуться уже о другом: решение о прежнем к нему не относится.
-            self.verdicts.retain(|unit, _| known.contains(unit));
+            self.decisions.retain(|unit, _| known.contains(unit));
         }
         self.reading = reading;
         self.settle();
@@ -478,6 +501,7 @@ impl VariantsView {
 mod tests {
     use super::*;
     use protocol::{Choice, EditMode, ObjectId, Pick, Place};
+    use serde_json::json;
 
     const MAIN: VariantId = VariantId::MAIN;
     const HELPER: VariantId = VariantId(2);
@@ -531,6 +555,10 @@ mod tests {
                 mine: String::new(),
                 theirs: String::new(),
                 units: vec![part(3, "look.scale")],
+                sides: vec![Sides {
+                    mine: Some(json!(60.0)),
+                    theirs: Some(json!(40.0)),
+                }],
                 spot: None,
             }],
             marks: HashMap::new(),
@@ -574,12 +602,38 @@ mod tests {
         assert_eq!(work.choice, Choice::Everything);
         assert_eq!(work.prevails, [Pick::Part(part(3, "look.scale"))]);
         assert_eq!((work.at, work.mode), (Some(Revision(7)), EditMode::DryRun));
+        assert_eq!(work.into_at, Some(Revision(5)), "решали, глядя на неё");
         taking.decide(dispute, Verdict::Mine);
         let work = taking.plan().unwrap().work().unwrap();
         assert!(work.prevails.is_empty());
         let disputed = Pick::Part(part(3, "look.scale"));
         assert_eq!(work.choice, Choice::Except(vec![disputed]));
         assert_eq!(taking.chosen(), 3);
+    }
+
+    /// Сравнение пересчитали. Спорное прежнее — решение стоит, что бы ни поменяли рядом. Одна из сторон поставила другое — решать заново,
+    /// даже если словами оба значения называются одинаково.
+    #[test]
+    fn a_decision_is_about_what_was_shown() {
+        let (mut taking, seen) = taking();
+        let again = |taking: &mut Taking, change: &dyn Fn(&mut Comparison)| {
+            let mut next = comparison();
+            next.since = Revision(6);
+            change(&mut next);
+            // Пока считают, прежних строк нет.
+            taking.follow(Reading::Counting);
+            taking.follow(Reading::Ready(Arc::new(next)));
+        };
+        taking.decide(&seen.disputes[0], Verdict::Theirs);
+        again(&mut taking, &|next| next.objects.clear());
+        assert_eq!(taking.undecided(), 0);
+        let work = taking.plan().unwrap().work().unwrap();
+        assert_eq!(work.into_at, Some(Revision(6)));
+        again(&mut taking, &|next| {
+            next.disputes[0].sides[0].mine = Some(json!(80.0));
+        });
+        assert_eq!(taking.undecided(), 1);
+        assert!(taking.plan().is_none());
     }
 
     /// Два клипа легли на одну новую дорожку: снять один — не значит снять оба, и дорожку всё равно везёт второй.

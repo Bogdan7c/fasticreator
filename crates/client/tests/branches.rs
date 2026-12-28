@@ -51,6 +51,7 @@ fn everything_of(from: VariantId) -> AcceptWork {
         at: None,
         choice: Choice::Everything,
         prevails: Vec::new(),
+        into_at: None,
         mode: EditMode::Apply,
         label: None,
     }

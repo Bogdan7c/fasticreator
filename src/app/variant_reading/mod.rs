@@ -21,7 +21,9 @@ use crate::{
         text::TextKind,
         time::Time,
     },
-    state::variants::{ChangeRow, ChangedObject, ClipMark, Comparison, DisputedChange, Spot},
+    state::variants::{
+        ChangeRow, ChangedObject, ClipMark, Comparison, DisputedChange, Sides, Spot,
+    },
     ui::variants::words::{self, Clash},
 };
 use company::Company;
@@ -529,10 +531,15 @@ impl Reader<'_> {
                 because_of,
                 ..
             } = one.difference;
+            let stand = Sides {
+                mine: ours.clone(),
+                theirs: theirs.clone(),
+            };
             if one.is_timing() {
                 let name = unit.object.to_string();
                 if let Some(known) = timed.get(&name) {
                     disputes[*known].units.push(unit.clone());
+                    disputes[*known].sides.push(stand);
                     continue;
                 }
                 timed.insert(name, disputes.len());
@@ -558,6 +565,7 @@ impl Reader<'_> {
                 mine: told.mine,
                 theirs: told.theirs,
                 units: vec![unit.clone()],
+                sides: vec![stand],
                 spot: self.spot(one.object()),
             });
         }

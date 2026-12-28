@@ -175,6 +175,7 @@ impl Plan {
             at: Some(self.comparison.at),
             choice,
             prevails: parts(&self.won),
+            into_at: Some(self.comparison.since),
             mode: EditMode::DryRun,
             label: None,
         }

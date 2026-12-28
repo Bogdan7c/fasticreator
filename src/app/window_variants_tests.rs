@@ -55,6 +55,7 @@ fn everything_of(from: VariantId) -> AcceptWork {
         at: None,
         choice: Choice::Everything,
         prevails: Vec::new(),
+        into_at: None,
         mode: EditMode::Apply,
         label: None,
     }
@@ -270,7 +271,9 @@ fn a_dispute_is_settled_either_way() {
     fade(&mut window, clip, 70.0);
     let controller = &mut window.app().controller;
     let found = controller.compare_variants(made, &CompareVariants::default());
-    let disputed = found.unwrap().differences.into_iter();
+    let found = found.unwrap();
+    let (at, into_at) = (found.theirs.revision, found.ours.revision);
+    let disputed = found.differences.into_iter();
     let disputed = disputed.filter(|one| one.side == Side::Dispute);
     let disputed: Vec<_> = disputed.map(|one| Pick::Part(one.unit)).collect();
     assert_eq!(disputed.len(), 1);
@@ -284,6 +287,8 @@ fn a_dispute_is_settled_either_way() {
     assert_eq!(controller.accept_work(&mine).unwrap().overruled, []);
     let theirs = AcceptWork {
         prevails: disputed,
+        at: Some(at),
+        into_at: Some(into_at),
         ..everything_of(made)
     };
     assert_eq!(controller.accept_work(&theirs).unwrap().overruled.len(), 1);

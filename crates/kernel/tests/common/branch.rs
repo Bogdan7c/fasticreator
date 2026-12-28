@@ -28,6 +28,7 @@ pub fn everything_of(from: VariantId) -> AcceptWork {
         at: None,
         choice: Choice::Everything,
         prevails: Vec::new(),
+        into_at: None,
         mode: EditMode::Apply,
         label: None,
     }
@@ -122,6 +123,33 @@ impl Client {
     pub fn compare(&self, variant: VariantId) -> Vec<Difference> {
         let page = self.read_in(variant, "variant.compare", Value::Null);
         told(page.unwrap().items)
+    }
+
+    /// То же вместе с версиями, которые сравнили.
+    pub fn compare_whole(&self, variant: VariantId) -> Comparison {
+        let page = self.read_in(variant, "variant.compare", Value::Null);
+        let page = page.unwrap();
+        Comparison {
+            theirs: VariantVersion {
+                variant,
+                revision: page.revision,
+            },
+            ours: page.against.expect("ответ называет обе версии"),
+            differences: told(page.items),
+        }
+    }
+
+    /// Все споры ветки с родителем решены в её пользу: о том, что в них стоит сейчас.
+    pub fn settling(&self, variant: VariantId) -> AcceptWork {
+        let seen = self.compare_whole(variant);
+        let disputes = seen.differences.into_iter();
+        let disputes = disputes.filter(|one| one.side == Side::Dispute);
+        AcceptWork {
+            at: Some(seen.theirs.revision),
+            prevails: disputes.map(|one| Pick::Part(one.unit)).collect(),
+            into_at: Some(seen.ours.revision),
+            ..everything_of(variant)
+        }
     }
 
     /// Чем ветка разошлась: чья перемена, чего и какая часть.

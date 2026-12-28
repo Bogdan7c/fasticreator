@@ -15,7 +15,7 @@ use document::{
     editor::Beside,
     model::{
         knowledge::Knowledge,
-        project::{Project, Sides},
+        project::{Project, Sides, Step},
     },
 };
 use protocol::{Refusal, RefusalCode, Revision, VariantChange, VariantId};
@@ -38,24 +38,6 @@ struct Since {
     parents: Revision,
 }
 
-/// Куда вернётся начало, если правку обратят.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
-    /// К прежнему: принесённая работа из него уйдёт.
-    Back,
-    /// К более позднему: отменённая работа в нём снова будет.
-    Forward,
-}
-
-impl Way {
-    const fn turned(self) -> Self {
-        match self {
-            Self::Back => Self::Forward,
-            Self::Forward => Self::Back,
-        }
-    }
-}
-
 /// Правка, которая сдвинула начало.
 ///
 /// Снимки начала стоят цепочкой: от самого раннего, куда вернёт первый переход, до нынешнего. Платят за каждый один раз: за тот,
@@ -70,7 +52,6 @@ struct Passage {
     /// Каким начало стало вместе с ней и каким вернётся, если её обратить.
     reached: Project,
     back: Project,
-    way: Way,
     /// Чем то, куда начало вернётся, тяжелее того, каким оно стало.
     weight: Beside,
     /// Чем то, каким оно стало, тяжелее следующего снимка в цепочке. Пока за переходом идёт следующий, это один и тот же
@@ -163,8 +144,16 @@ pub(super) struct Shift {
     child: VariantId,
     base: TakenBase,
     /// Обращаемые переходы, от последнего к первому: так начало и отступает.
-    passages: Vec<Passage>,
+    passages: Vec<Retreat>,
+    /// Что остаётся: приёмы и отмены, от последней к первой.
+    standing: Vec<Step>,
     parting: Vec<Parting>,
+}
+
+struct Retreat {
+    passage: Passage,
+    /// Сколько из [`Shift::standing`] вышло после него.
+    later: usize,
 }
 
 /// Переход, за которым стоит обращаемый: когда тот уйдёт, соседом станет другой снимок.
@@ -181,8 +170,6 @@ pub(super) struct Shifted {
     /// При каком начале его считали.
     number: u64,
     base: Moved,
-    /// Куда начало вернётся, если обратят и это.
-    way: Way,
     /// Разрывы, которые останутся за переходами с такими номерами.
     gaps: BTreeMap<u64, Beside>,
 }
@@ -195,9 +182,7 @@ impl Shift {
         let gaps = parting.map(|one| (one.number, Beside::of(&one.reached, &one.next)));
         let gaps = gaps.collect();
         let mut document = former.clone();
-        let mut way = Way::Back;
-        for passage in self.passages {
-            way = passage.way;
+        for Retreat { passage, later } in self.passages {
             if document.is_same(&passage.reached) {
                 document = passage.back;
                 continue;
@@ -208,19 +193,13 @@ impl Shift {
                 ours: &document,
                 theirs: &passage.back,
             };
-            // Разошлось — берут то из двух, что старше. Старое начало безопасно: то, что с тех пор стало одинаковым в обеих
-            // ветках, сравнение узнаёт само, а начало новее настоящего теряло бы работу.
-            document = match (sides.merge_starts(knowledge), way) {
-                (Some(merged), _) => merged,
-                (None, Way::Back) => passage.back,
-                (None, Way::Forward) => document,
-            };
+            // Что поменяли и после него, то остаётся: там записано последнее, что у веток было общим.
+            document = sides.merge_starts(&self.standing[..later], knowledge);
         }
         Shifted {
             child: self.child,
             number: self.base.number,
             base: Moved::to(document, &former),
-            way: way.turned(),
             gaps,
         }
     }
@@ -233,16 +212,24 @@ impl Branches {
             let is_over =
                 |one: &&Passage| one.variant == variant && published.contains(&one.revision);
             let mut passages = Vec::new();
+            let mut standing = Vec::new();
             let mut parting = Vec::new();
             // Новый переход встанет в конец и вернёт к нынешнему началу: за последним оставшимся пойдёт оно.
             let mut next = &grown.base.document;
             let mut is_after_over = false;
             for passage in grown.base.passages.iter().rev() {
                 if is_over(&passage) {
-                    passages.push(passage.clone());
+                    passages.push(Retreat {
+                        passage: passage.clone(),
+                        later: standing.len(),
+                    });
                     is_after_over = true;
                     continue;
                 }
+                standing.push(Step {
+                    from: passage.back.clone(),
+                    to: passage.reached.clone(),
+                });
                 if std::mem::take(&mut is_after_over) {
                     parting.push(Parting {
                         number: passage.number,
@@ -256,6 +243,7 @@ impl Branches {
                 child,
                 base: grown.base.taken(),
                 passages,
+                standing,
                 parting,
             })
         });
@@ -285,11 +273,7 @@ impl Inside {
         now: Now,
     ) {
         for Shifted {
-            child,
-            base,
-            way,
-            gaps,
-            ..
+            child, base, gaps, ..
         } in shifted
         {
             let is_over =
@@ -304,7 +288,7 @@ impl Inside {
             } else {
                 grown.base.since.own = released;
             }
-            self.put_base(child, base, (variant, released), way);
+            self.put_base(child, base, (variant, released));
             self.tell_variant(Cause::kernel(), child, VariantChange::Accepted, now);
         }
     }
@@ -326,7 +310,7 @@ impl Inside {
                 parents: passed.at,
             }
         };
-        self.put_base(child, base, (passed.into, passed.released), Way::Back);
+        self.put_base(child, base, (passed.into, passed.released));
     }
 
     /// Ставит новое начало и кладёт переход к нему при правке, вышедшей в `variant` версией `revision`.
@@ -335,7 +319,6 @@ impl Inside {
         child: VariantId,
         base: Moved,
         (variant, revision): (VariantId, Revision),
-        way: Way,
     ) {
         let Moved { to, weight } = base;
         if let Some(holder) = self.branches.get_mut(variant) {
@@ -353,7 +336,6 @@ impl Inside {
             revision,
             reached: base.document.clone(),
             back,
-            way,
             weight,
             gap: Beside::default(),
         });

@@ -19,7 +19,7 @@ use crate::model::{
     difference::DocumentObject,
     dispute::Unit,
     labour,
-    project::{CannotChoose, Choice, Chosen, Pick, Place, Project, Pulled, Sides, Yielded},
+    project::{CannotChoose, Choice, Chosen, Place, Project, Pulled, Sides, Verdict, Yielded},
 };
 
 /// Чужая работа: откуда она выросла, к чему пришла и какую её часть берут.
@@ -28,8 +28,8 @@ pub struct Work {
     pub base: Project,
     pub head: Project,
     pub choice: Choice,
-    /// Споры, решённые в пользу этой работы: части, как их назвало сравнение. Сам документ споров не решает.
-    pub prevails: Vec<Pick>,
+    /// Споры, которые уже решил человек. Сам документ споров не решает. `None` — решённых нет.
+    pub verdict: Option<Verdict>,
 }
 
 /// Работа, которую осталось выпустить.
@@ -109,7 +109,7 @@ impl Standpoint {
             ours: &self.current,
             theirs: &chosen.document,
         };
-        let merged = sides.merge_yielding(&work.prevails, knowledge);
+        let merged = sides.merge_yielding(work.verdict.as_ref(), knowledge);
         let Yielded {
             document,
             overruled,

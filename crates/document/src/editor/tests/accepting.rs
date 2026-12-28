@@ -22,7 +22,7 @@ use crate::{
         physics::{Physics, PhysicsRole},
         project::{
             CannotChoose, Choice, Clip, GapPolicy, LinkPolicy, NewPlay, NoteChange, NoteEdit,
-            PatternEdit, Pick, Place, Reason, ShareTarget, Sides, TrackState,
+            PatternEdit, Pick, Place, Reason, ShareTarget, Sides, TrackState, Verdict,
         },
         shape::{Shape, ShapeKind},
     },
@@ -64,21 +64,30 @@ impl Two {
     }
 
     pub fn prepare(&self, choice: Choice) -> Result<Acceptance, NotAccepted> {
-        self.prepare_deciding(choice, Vec::new())
+        self.prepare_by(choice, None)
     }
 
-    /// То же, когда споры о частях `prevails` решены в пользу ветки.
+    /// То же, когда споры о частях `prevails` решены в пользу ветки, глядя на нынешнюю главную.
     pub fn prepare_deciding(
         &self,
         choice: Choice,
         prevails: Vec<Pick>,
+    ) -> Result<Acceptance, NotAccepted> {
+        let seen = self.main.confirmed_document().clone();
+        self.prepare_by(choice, Some(Verdict { prevails, seen }))
+    }
+
+    pub fn prepare_by(
+        &self,
+        choice: Choice,
+        verdict: Option<Verdict>,
     ) -> Result<Acceptance, NotAccepted> {
         let stand = self.main.standpoint(ANN, self.main.revision()).unwrap();
         stand.accept(&Work {
             base: self.base.clone(),
             head: self.branch.confirmed_document().clone(),
             choice,
-            prevails,
+            verdict,
         })
     }
 

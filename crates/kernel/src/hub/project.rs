@@ -1,11 +1,11 @@
 //! Другой проект под теми же клиентами и ветка, которой больше нет.
 use super::Hub;
-use crate::{jobs::ResultIs, leases::LeaseEnd, reasons, time::Now};
+use crate::{events::Cause, jobs::ResultIs, leases::LeaseEnd, reasons, time::Now};
 use protocol::{EventNumber, JobState, ProjectId, Refusal, RefusalCode, VariantId};
 
 impl Hub {
     /// Открыт другой проект. Подключения, права и работы остаются, а всё, что держалось на прежнем документе, кончается:
-    /// жесты, аренды, показ и непрочитанные новости. Каждый подписчик узнаёт об этом разрывом с именем нового проекта.
+    /// жесты, аренды, показ, непрочитанные новости и ответы владельца. Каждый подписчик узнаёт об этом разрывом с именем нового проекта.
     ///
     /// У перемены свой номер события: иначе вернувшийся клиент, который прочитал всё до неё, ничего бы не заметил.
     pub fn replace_project(&mut self, project: &ProjectId, now: Now) -> EventNumber {
@@ -26,9 +26,23 @@ impl Hub {
                 client.bell.ring();
             }
         }
+        self.forget_answers();
         // Работы остались, и их состояние подписчики узнают заново: прежние новости о них выброшены.
         self.settle_up();
         number
+    }
+
+    /// Владелец отвечал о прежнем проекте. Номера веток повторяются, и согласие открыть одну открыло бы здесь другую. Вопросы, на которые
+    /// он ещё не ответил, снимаются по той же причине.
+    fn forget_answers(&mut self) {
+        let closed = self.clients.iter_mut().flat_map(|client| {
+            let (id, closed) = (client.id, client.questions.clear());
+            closed.into_iter().map(move |closed| (closed, id))
+        });
+        let closed: Vec<_> = closed.collect();
+        for (closed, client) in closed {
+            self.announce_closed(closed, client, Cause::kernel());
+        }
     }
 
     /// Ветку убрали. Кончается всё, что держалось на её документе: аренды, работы для неё и её показ. Права остаются: номер

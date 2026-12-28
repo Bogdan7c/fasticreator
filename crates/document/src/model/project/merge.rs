@@ -19,6 +19,7 @@ use crate::model::{
     labour,
 };
 pub(super) use montage::merge_montage;
+pub use start::Step;
 
 /// Документ, от которого двое пошли в разные стороны, и куда они пришли. Приходят и остаются в начале.
 #[derive(Debug, Clone, Copy)]

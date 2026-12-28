@@ -318,12 +318,8 @@ fn the_owner_may_settle_a_dispute_for_the_branch() {
     ann.send_in(made, "theirs", theirs).unwrap();
     let mine = vec![fade(&clips[0], 60.0), turn(&clips[0], 5.0)];
     window.send("mine", mine).unwrap();
-    let dispute = window.compare(made).remove(0);
-    assert_eq!(dispute.side, Side::Dispute);
-    let settled = AcceptWork {
-        prevails: vec![Pick::Part(dispute.unit)],
-        ..everything_of(made)
-    };
+    let settled = window.settling(made);
+    assert_eq!(settled.prevails.len(), 1);
     // Право принимать — ещё не право решать за человека.
     let refused = code(ann.accept("not mine to say", &settled));
     let expected = (
@@ -353,14 +349,109 @@ fn the_owner_may_settle_a_dispute_for_the_branch() {
     assert_eq!(ann.compared(made)[0].0, Side::Dispute);
 
     // В своей ветке хозяин решает сам: берёт свежее из главной поверх своего.
-    let part = property(MAIN, &clips[0], OPACITY);
+    let seen = ann.compare_whole(made);
     let fresh = AcceptWork {
         into: Some(made),
-        prevails: vec![part],
+        prevails: vec![property(MAIN, &clips[0], OPACITY)],
+        at: Some(seen.ours.revision),
+        into_at: Some(seen.theirs.revision),
         ..everything_of(MAIN)
     };
     ann.accept("refresh", &fresh).unwrap();
     assert_eq!(ann.opacity_in(made, &clips[0]), 60.0);
+}
+
+/// Спор решили, а пока принимали, главную поправили ещё раз. Этой правки человек не видел, и решать за него ядро не берётся: спор снова на
+/// столе, а правка цела. То же, если она вышла до самой просьбы, но после сравнения.
+#[test]
+fn a_settled_dispute_does_not_cover_what_nobody_saw() {
+    for is_racing in [true, false] {
+        let table = table();
+        let (ann, window, clips) = (&table.ann, &table.window, &table.clips);
+        let made = ann.branch("bright");
+        ann.send_in(made, "theirs", vec![fade(&clips[0], 40.0)])
+            .unwrap();
+        window.send("mine", vec![fade(&clips[0], 60.0)]).unwrap();
+        let settled = window.settling(made);
+        let meanwhile = || ann.send("late", vec![fade(&clips[0], 80.0)]).unwrap();
+        let refused = if is_racing {
+            std::thread::scope(|threads| {
+                let (clock, client) = (table.desk.clock.clone(), window.clone());
+                let running = threads.spawn(move || {
+                    clock.stop_me_before_entry(2);
+                    client.accept("settle", &settled)
+                });
+                let stopped = table.desk.clock.wait_until_stopped();
+                meanwhile();
+                drop(stopped);
+                running.join().unwrap()
+            })
+        } else {
+            meanwhile();
+            window.accept("settle", &settled)
+        };
+        assert_eq!(window.opacity(&clips[0]), 80.0, "{refused:?}");
+        assert_eq!(code(refused).0, RefusalCode::Conflict);
+        assert_eq!(ann.compared(made)[0].0, Side::Dispute);
+        // Посмотрели ещё раз и решили заново — теперь о том, что стоит.
+        window.accept("again", &window.settling(made)).unwrap();
+        assert_eq!(window.opacity(&clips[0]), 40.0);
+    }
+}
+
+/// Решать не глядя нельзя: без обеих сравнённых версий ядро не знает, о чём решили. Поправили тем временем другое — решение в силе.
+#[test]
+fn a_settled_dispute_names_what_was_seen() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let made = ann.branch("bright");
+    ann.send_in(made, "theirs", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    window.send("mine", vec![fade(&clips[0], 60.0)]).unwrap();
+    let settled = window.settling(made);
+    let blind = [
+        AcceptWork {
+            at: None,
+            ..settled.clone()
+        },
+        AcceptWork {
+            into_at: None,
+            ..settled.clone()
+        },
+    ];
+    for (work, field) in blind.iter().zip(["at", "into_at"]) {
+        let refused = window.accept(field, work).unwrap_err();
+        let reason = refused.reason.as_deref();
+        assert_eq!(reason, Some(reasons::VARIANT_DECIDED_UNSEEN));
+        assert_eq!(refused.field.as_deref(), Some(field));
+    }
+    let late = vec![turn(&clips[0], 5.0), fade(&clips[1], 30.0)];
+    ann.send("beside", late).unwrap();
+    window.accept("settle", &settled).unwrap();
+    assert_eq!(window.opacity(&clips[0]), 40.0);
+    assert_eq!(ann.look_in(MAIN, &clips[0])["rotation"], json!(5.0));
+}
+
+/// Решили убрать клип, как убрали его в ветке, а в главной его тем временем поправили: с клипом пропала бы правка, которой никто не
+/// видел.
+#[test]
+fn a_decision_to_remove_does_not_cover_later_work() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let made = ann.branch("shorter");
+    let gone = command("clip.delete", json!({ "clips": [clips[0]] }));
+    ann.send_in(made, "gone", vec![gone]).unwrap();
+    window.send("mine", vec![fade(&clips[0], 60.0)]).unwrap();
+    let settled = window.settling(made);
+    ann.send("late", vec![turn(&clips[0], 5.0)]).unwrap();
+    let refused = code(window.accept("settle", &settled));
+    assert_eq!(refused.0, RefusalCode::Conflict);
+    assert_eq!(ann.look_in(MAIN, &clips[0])["rotation"], json!(5.0));
+    window.accept("again", &window.settling(made)).unwrap();
+    let clip = ann.read_in(MAIN, "object.get", json!({ "object": clips[0] }));
+    assert!(clip.is_err(), "{clip:?}");
 }
 
 /// Берут один объект или одно свойство. То, без чего взятое не живёт, приходит с ним и названо.
