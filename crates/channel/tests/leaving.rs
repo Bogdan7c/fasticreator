@@ -114,18 +114,18 @@ fn frame(id: u64, input: &Value) -> Value {
     })
 }
 
-fn marking(id: u64, bench: &Bench) -> Value {
-    json!({
-        "type": "request", "id": id, "do": "edit", "operation": format!("leaving-{id}"),
-        "place": { "variant": 1 }, "expected": bench.host.revision(),
-        "commands": [{ "op": "marker.add", "input": { "at": format!("{id}.3s") } }],
-    })
-}
-
 #[cfg(unix)]
 mod local {
     use super::*;
     use std::{net::Shutdown, os::unix::net::UnixStream};
+
+    fn marking(id: u64, bench: &Bench) -> Value {
+        json!({
+            "type": "request", "id": id, "do": "edit", "operation": format!("leaving-{id}"),
+            "place": { "variant": 1 }, "expected": bench.host.revision(),
+            "commands": [{ "op": "marker.add", "input": { "at": format!("{id}.3s") } }],
+        })
+    }
 
     fn come_in(local: &channel::LocalDoor) -> BufReader<UnixStream> {
         let mut socket = BufReader::new(UnixStream::connect(local.path()).unwrap());
