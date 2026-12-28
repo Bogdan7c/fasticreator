@@ -92,16 +92,17 @@ impl From<ReadError> for TemplateProblem {
     }
 }
 
-/// Имя, под которым шаблон из этого файла знают на полке. Файл прежнего имени программы зовут вместе с расширением: иначе двух
-/// одноимённых было бы не различить.
+/// Имя, под которым шаблон из этого файла знают на полке. Двух файлов с одним таким именем в папке не бывает: по нему заменяют и убирают.
+/// Поэтому файл прежнего имени программы зовут вместе с расширением, и так же — тот, чьё имя без расширения само похоже на файл шаблона.
 pub(crate) fn place_of(path: &Path) -> String {
     let is_usual = path.extension().is_some_and(|own| own == EXTENSION);
-    let name = if is_usual {
-        path.file_stem()
-    } else {
-        path.file_name()
-    };
-    name.unwrap_or_default().to_string_lossy().into_owned()
+    let short = path
+        .file_stem()
+        .filter(|short| is_usual && !is_template(Path::new(short)));
+    let name = short.or(path.file_name()).unwrap_or_default();
+    // Имя не в юникоде показывают со всеми его байтами: знаки вместо них сделали бы из двух имён одно.
+    name.to_str()
+        .map_or_else(|| format!("{name:?}"), str::to_owned)
 }
 
 /// Что человеку стоит знать до того, как он поставит шаблон.
@@ -139,7 +140,7 @@ pub(crate) struct ShelfPlaces {
 }
 
 /// Имя файла из имени графики: такое, что его примет любая система.
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     /// Длиннее имена не принимают файловые системы; запас оставлен расширению и номеру.
     const MOST_BYTES: usize = 180;
     let is_awkward = |sign: char| sign.is_control() || r#"/\:*?"<>|"#.contains(sign);

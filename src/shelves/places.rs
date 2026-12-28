@@ -1,4 +1,5 @@
 //! Где лежат полки. Списки — рядом с настройками, папки — в личной папке программы, а шаблоны ещё и там, где велели настройки.
+use super::records::ListsPlace;
 use crate::{
     font_shelf::{FontShelf, data_folder},
     template_shelf,
@@ -13,8 +14,8 @@ const TEMPLATE_FILES_FOLDER: &str = "template-files";
 
 #[derive(Debug, Clone, Default)]
 pub struct ShelfPlaces {
-    /// Папка файлов JSON. `None` — хранить их негде: полки живут до закрытия программы.
-    pub(super) records: Option<PathBuf>,
+    /// Файлы JSON.
+    pub(super) lists: ListsPlace,
     /// Папка своих эффектов и таблиц цвета. `None` — держать их негде.
     pub(super) effects: Option<PathBuf>,
     pub(super) templates: Option<template_shelf::ShelfPlaces>,
@@ -28,9 +29,9 @@ impl ShelfPlaces {
         Self::within(settings.folder(), data_folder(), fonts, &settings.now())
     }
 
-    /// Полки в названных папках: `records` — списки, `own` — всё остальное.
+    /// Полки в названных папках: `lists` — файлы JSON, `own` — всё остальное.
     pub fn within(
-        records: Option<PathBuf>,
+        lists: Option<PathBuf>,
         own: Option<PathBuf>,
         fonts: FontShelf,
         settings: &WorkspaceSettings,
@@ -46,10 +47,20 @@ impl ShelfPlaces {
             most_bytes: settings.templates.most_bytes(),
         });
         Self {
-            records,
+            lists: lists.map_or(ListsPlace::Nowhere, ListsPlace::Folder),
             effects: own.map(|own| own.join(EFFECTS_FOLDER)),
             templates,
             fonts,
+        }
+    }
+
+    /// Списки в памяти, а папок нет вовсе: проверке диск не нужен.
+    #[cfg(test)]
+    pub fn in_memory() -> Self {
+        let lists = ListsPlace::InMemory;
+        Self {
+            lists,
+            ..Self::default()
         }
     }
 

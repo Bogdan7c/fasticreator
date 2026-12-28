@@ -7,7 +7,7 @@ use crate::{
     personal_home::Home,
 };
 use document::file_stamp::FileStamp;
-use lettering::{FontError, Fonts, families_in};
+use lettering::{FontError, Fonts, families_in, read_font};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -168,7 +168,12 @@ impl FontFolder {
                 unsettled.insert(name, stamp);
                 continue;
             }
-            let bytes = std::fs::read(&path)?;
+            let bytes = match read_font(&path) {
+                Ok(bytes) => bytes,
+                // Слишком велик для шрифта: в списке он виден, а читать его незачем.
+                Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => Vec::new(),
+                Err(error) => return Err(error),
+            };
             let families = families_in(bytes.clone());
             // То, что лежало при запуске, общий каталог взял сам. Новый файл бывает и другим начертанием знакомого семейства.
             let is_missing = families.iter().any(|family| !fonts.has_family(family));

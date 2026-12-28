@@ -1,18 +1,19 @@
 //! Полки-списки у хозяина: чтение файла, правка одной записи и взгляд на то, что в него записали другие.
 use super::{ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
-    personal_file::{self, IfTaken, Next, NoPlace, Unwritten},
+    personal_file::{self, IfTaken, Next, NoPlace, Rewritten, Unwritten},
     shelves::{
         from_document::Content,
         order::{Also, Done, NotDone},
-        records::{Drawer, Edit, Edited, Layout, Records},
+        records::{Drawer, Edit, Edited, Kept, Layout, Records, Sight},
+        strict_json,
     },
 };
 use document::file_stamp::FileStamp;
 use kernel::Cause;
 use protocol::ShelfItem;
 use serde_json::Value;
-use std::{fs, io::ErrorKind, path::Path};
+use std::{io::ErrorKind, path::Path};
 
 /// Как выбирают миг, когда файл читать.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,28 +84,27 @@ impl ShelvesHome {
         cause: &Cause,
     ) -> Result<Done, NotDone> {
         let mut drawer = lock(self.drawer(layout));
-        let Drawer { path, kept, .. } = &mut *drawer;
-        let edited = match path {
-            None => {
+        let (path, written) = match &mut drawer.kept {
+            Kept::Nowhere => return Err(NotDone::Nowhere),
+            #[cfg(test)]
+            Kept::InMemory(kept) => {
                 let mut file = kept.clone();
-                let edited = self.edit_file((layout, None), &mut file, edit, expected)?;
-                *kept = file.clone();
-                (edited, Some(file))
+                let edited = self.edit_file((layout, Path::new("")), &mut file, edit, expected)?;
+                kept.clone_from(&file);
+                let (out, stamp) = ((edited, Some(file)), None);
+                (std::path::PathBuf::new(), Ok(Rewritten { out, stamp }))
             }
-            Some(path) => {
+            Kept::File(path) => {
                 let path = path.clone();
                 let written = personal_file::rewrite(&path, |text| {
                     let mut file = match text {
                         Some(text) => read_json(&path, &text)?,
                         None => layout.empty(),
                     };
-                    let edited =
-                        self.edit_file((layout, Some(&path)), &mut file, edit, expected)?;
+                    let edited = self.edit_file((layout, &path), &mut file, edit, expected)?;
                     if !edited.is_changed {
-                        return Ok(Next {
-                            text: None,
-                            out: (edited, None),
-                        });
+                        let (text, out) = (None, (edited, None));
+                        return Ok(Next { text, out });
                     }
                     let text = serde_json::to_string_pretty(&file);
                     let text = text.map_err(|error| not_written(&path, &error))?;
@@ -114,19 +114,20 @@ impl ShelvesHome {
                     })
                 });
                 let written = written.map_err(|why| explained(&path, why));
-                if let Err(about @ (NotDone::Damaged { .. } | NotDone::NotRead { .. })) = &written {
-                    self.complain(layout.shelf(), about.clone());
-                }
-                written?
+                (path, written)
             }
         };
-        let (Edited { item, is_changed }, file) = edited;
-        // Файл ещё раз прочтёт следующий взгляд: между нашей записью и этой строкой его мог успеть сменить сосед. Своё он узнает по
-        // содержимому и чужим не сочтёт.
-        (drawer.seen, drawer.glimpsed) = (None, None);
+        if let Err(about @ (NotDone::Damaged { .. } | NotDone::NotRead { .. })) = &written {
+            self.complain(layout.shelf(), about.clone());
+        }
+        let Rewritten { out, stamp } = written?;
+        let (Edited { item, is_changed }, file) = out;
+        // Своё следующий взгляд узнает по приметам. Их не назвать — файл уже сменил сосед, и прочесть его надо заново.
+        drawer.seen = stamp.map_or(Sight::Unknown, |stamp| Sight::As(Some(stamp)));
+        drawer.glimpsed = Sight::Unknown;
         // Записано то, что уже разобрали: второй раз оно прочтётся так же.
         let version = match file {
-            Some(file) => self.accept_list(layout, drawer.path.as_deref(), &file, cause)?,
+            Some(file) => self.accept_list(layout, &path, &file, cause)?,
             None => self.known().version,
         };
         Ok(Done {
@@ -140,7 +141,7 @@ impl ShelvesHome {
     /// Правит содержимое файла в памяти: сперва принимает то, что в него записали другие.
     fn edit_file(
         &self,
-        (layout, path): (Layout, Option<&Path>),
+        (layout, path): (Layout, &Path),
         file: &mut Value,
         edit: &Edit,
         expected: Option<u64>,
@@ -150,7 +151,7 @@ impl ShelvesHome {
         let edited = edit.apply(layout, file)?;
         // Негодная запись закрыла бы полку целиком, поэтому до диска она не доходит.
         let is_good = layout.parse(file);
-        is_good.map_err(|why| not_written(path.unwrap_or(Path::new("")), &why))?;
+        is_good.map_err(|why| not_written(path, &why))?;
         Ok(edited)
     }
 
@@ -158,12 +159,12 @@ impl ShelvesHome {
     fn accept_list(
         &self,
         layout: Layout,
-        path: Option<&Path>,
+        path: &Path,
         file: &Value,
         cause: &Cause,
     ) -> Result<u64, NotDone> {
         let records = layout.parse(file).map_err(|why| NotDone::Damaged {
-            path: path.map(Path::to_owned).unwrap_or_default(),
+            path: path.to_owned(),
             why,
         })?;
         let index = layout.items(file).into_iter();
@@ -181,19 +182,24 @@ impl ShelvesHome {
     /// Смотрит, не записал ли файл полки кто-то другой.
     pub(super) fn look_at_list(&self, layout: Layout, glance: Glance) {
         let mut drawer = lock(self.drawer(layout));
-        let Some(path) = drawer.path.clone() else {
-            if glance == Glance::AtOnce {
-                let _ = self.accept_list(layout, None, &drawer.kept, &Cause::kernel());
+        let path = match &drawer.kept {
+            Kept::File(path) => path.clone(),
+            Kept::Nowhere => return self.complain(layout.shelf(), NotDone::Nowhere),
+            #[cfg(test)]
+            Kept::InMemory(kept) => {
+                if glance == Glance::AtOnce {
+                    let _ = self.accept_list(layout, Path::new(""), kept, &Cause::kernel());
+                }
+                return;
             }
-            return;
         };
-        let now = FileStamp::at(&path);
+        let now = Sight::As(FileStamp::at(&path));
         let was_glimpsed = std::mem::replace(&mut drawer.glimpsed, now) == now;
         if glance == Glance::WhenSettled && (now == drawer.seen || !was_glimpsed) {
             return;
         }
         drawer.seen = now;
-        let file = match fs::read_to_string(&path) {
+        let file = match personal_file::read_text(&path) {
             Ok(text) => read_json(&path, &text),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 // Файла нет — на полке пусто. А если ссылка ведёт в никуда, то не пусто, а не достать.
@@ -204,8 +210,7 @@ impl ShelvesHome {
             }
             Err(error) => Err(unread(&path, &error)),
         };
-        let read =
-            file.and_then(|file| self.accept_list(layout, Some(&path), &file, &Cause::kernel()));
+        let read = file.and_then(|file| self.accept_list(layout, &path, &file, &Cause::kernel()));
         if let Err(about) = read {
             self.complain(layout.shelf(), about);
         }
@@ -217,7 +222,7 @@ impl ShelvesHome {
 }
 
 fn read_json(path: &Path, text: &str) -> Result<Value, NotDone> {
-    serde_json::from_str(text).map_err(|error| NotDone::Damaged {
+    strict_json::parse(text).map_err(|error| NotDone::Damaged {
         path: path.to_owned(),
         why: error.to_string(),
     })

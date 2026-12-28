@@ -1,4 +1,8 @@
 //! Хозяин полок на настоящем диске, без окна и без ядра: что ложится в файлы, что в них остаётся чужого и чем просьба кончается.
+mod damaged;
+mod foreign_hands;
+mod nobody_waits;
+
 use super::*;
 use crate::{
     model::keyframe::{Easing, Spring},

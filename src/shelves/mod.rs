@@ -10,6 +10,7 @@
 //! | `order` | Чего просят и чем просьба кончается |
 //! | `from_document` | Как вещь для полки берут из монтажа |
 //! | `records` | Полки-списки: одна запись внутри файла JSON |
+//! | `strict_json` | Разбор JSON, который не теряет ключей |
 //! | `places` | Где что лежит |
 //! | `port` | Полки глазами чужих программ: `shelf.*` |
 //! | `words` | Что случилось с полкой, словами для человека |
@@ -19,6 +20,7 @@ mod order;
 mod places;
 mod port;
 mod records;
+mod strict_json;
 pub(crate) mod words;
 
 pub use from_document::{Content, Source, Taken, code_of};

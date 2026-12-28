@@ -81,6 +81,8 @@ impl ShelvesHome {
                 self.export(what, &into)
             }
             Deed::ReadTable { file } => self.table_from(&file),
+            #[cfg(test)]
+            Deed::Panic => panic!("проверка роняет исполнение"),
         }
     }
 

@@ -1,5 +1,6 @@
 //! Запись эффекта папкой: в библиотеку или туда, куда его выгружают.
 use super::{Found, reading::DESCRIPTION};
+use crate::atomic_file::settle;
 use effect_catalog::{EffectFiles, built_in};
 use property::Id;
 use std::{
@@ -54,17 +55,17 @@ fn fill(draft: &Path, files: &EffectFiles) -> io::Result<()> {
     Ok(())
 }
 
-/// Даёт черновику первое свободное имя.
+/// Даёт черновику первое свободное имя. Занято оно или нет, решает сам переезд: увидеть место свободным заранее мало.
 fn publish(draft: &Path, parent: &Path, name: &str) -> io::Result<PathBuf> {
     for number in 1..=MAX_NAMESAKES {
         let place = parent.join(match number {
             1 => name.to_owned(),
             number => format!("{name}-{number}"),
         });
-        // `rename` молча заменил бы пустую папку, поэтому занятость проверяется заранее.
-        if place.symlink_metadata().is_err() {
-            fs::rename(draft, &place)?;
-            return Ok(place);
+        match settle(draft, &place) {
+            Ok(()) => return Ok(place),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
         }
     }
     Err(io::ErrorKind::AlreadyExists.into())

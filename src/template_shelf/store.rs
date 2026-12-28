@@ -2,6 +2,7 @@
 //!
 //! Одинаковая картинка из двух шаблонов лежит здесь один раз. Чистка кэша сюда не заходит: на эти файлы
 //! ссылаются проекты.
+use crate::atomic_file::settle;
 use document::file_stamp::FileStamp;
 use std::{
     fs::{self, File},
@@ -22,15 +23,16 @@ pub(super) enum Over {
 }
 
 impl Over {
-    /// Место всё ещё такое, как думали. Сверяют вплотную к переименованию, как у файла проекта.
-    fn check(self, place: &Path) -> io::Result<()> {
-        let is_expected = match self {
-            Self::Nothing => place.symlink_metadata().is_err(),
-            Self::Same(seen) => FileStamp::at(place) == Some(seen),
-            Self::ItsOwnCopy => true,
-        };
-        let taken = || io::ErrorKind::AlreadyExists.into();
-        is_expected.then_some(()).ok_or_else(taken)
+    /// Ставит готовое на место, если там всё ещё то, что думали. Свободно ли оно, решает сам переезд, а прежний файл сверяют вплотную к
+    /// переименованию, как у файла проекта.
+    fn settle(self, draft: &Path, place: &Path) -> io::Result<()> {
+        match self {
+            Self::Nothing => settle(draft, place),
+            Self::Same(seen) if FileStamp::at(place) != Some(seen) => {
+                Err(io::ErrorKind::AlreadyExists.into())
+            }
+            Self::Same(_) | Self::ItsOwnCopy => fs::rename(draft, place),
+        }
     }
 }
 
@@ -47,10 +49,7 @@ pub(super) fn put_whole<E: From<io::Error>>(
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
     // Точка в начале прячет черновик от слежения за папкой.
     let draft = folder.join(format!(".{}-{number}.part", std::process::id()));
-    let written = fill(&draft, write).and_then(|()| {
-        over.check(place)?;
-        Ok(fs::rename(&draft, place)?)
-    });
+    let written = fill(&draft, write).and_then(|()| Ok(over.settle(&draft, place)?));
     if written.is_err()
         && let Err(error) = fs::remove_file(&draft)
         && error.kind() != io::ErrorKind::NotFound

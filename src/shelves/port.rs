@@ -479,6 +479,7 @@ fn refusal(shelf: ShelfName, why: NotDone) -> Refusal {
             refusal.with("why", super::words::not_done(&what))
         }
         NotDone::Ending => closing(),
+        NotDone::Broken => told(RefusalCode::Failed, reasons::CRASHED),
     }
 }
 

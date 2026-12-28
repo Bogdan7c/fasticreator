@@ -15,7 +15,7 @@ mod tests;
 pub use hands::{Pace, ShelfHands};
 
 use super::{
-    order::{Done, NotDone, Order, Ticket},
+    order::{Also, Done, NotDone, Order, Ticket},
     places::ShelfPlaces,
     records::{Drawer, Layout},
 };
@@ -129,7 +129,7 @@ impl ShelvesHome {
     /// Полки в этих местах. С диска ещё ничего не прочитано.
     pub fn new(places: ShelfPlaces, fonts: Fonts) -> Self {
         let drawers = Layout::ALL.map(|layout| {
-            let drawer = Drawer::new(layout, places.records.clone());
+            let drawer = Drawer::new(layout, &places.lists);
             (layout.shelf(), Mutex::new(drawer))
         });
         let effects = places.effects.clone().map(EffectFolder::new);
@@ -167,7 +167,7 @@ impl ShelvesHome {
     /// Полки без единого файла: проверка не должна трогать полок человека.
     #[cfg(test)]
     pub fn in_memory() -> Self {
-        Self::new(ShelfPlaces::default(), Fonts::shared().clone())
+        Self::new(ShelfPlaces::in_memory(), Fonts::shared().clone())
     }
 
     /// Все полки внутри папки проверки: `config` — списки, `data` — остальное.
@@ -259,7 +259,16 @@ impl ShelvesHome {
             known.at_work += 1;
             AtWork(self)
         };
-        self.carry_out(order, cause)
+        let done = self.carry_out(order, cause)?;
+        // Окну такой шрифт годится до закрытия, и о потере оно предупредит. Чужой программе «готово» значит «на диске».
+        if let Also::Font {
+            unsaved: Some(why), ..
+        } = &done.also
+        {
+            let folder = self.fonts_folder().unwrap_or(Path::new(""));
+            return Err(not_written(folder, why));
+        }
+        Ok(done)
     }
 
     /// Исполняет всё, что оставило окно. `false` — было нечего.
@@ -275,7 +284,9 @@ impl ShelvesHome {
                 (ticket, order, AtWork(self))
             };
             // Для клиентов владелец полок — само ядро: чьей рукой он их меняет, им знать незачем.
-            let done = self.carry_out(order, Cause::kernel());
+            // Сорвалась одна просьба — остальные ждать из-за неё вечно не должны, а просивший обязан об этом узнать.
+            let done = survived(|| self.carry_out(order, Cause::kernel()));
+            let done = done.unwrap_or(Err(NotDone::Broken));
             self.known().answers.push_back((ticket, done));
             self.call();
             has_worked = true;
@@ -372,7 +383,8 @@ impl ShelvesHome {
         if is_known {
             return;
         }
-        let is_told = false;
+        // О том, что личной папки нет, говорят тому, кто попросил на неё положить: при каждом запуске это никому не нужно.
+        let is_told = about == NotDone::Nowhere;
         known.troubles.insert(shelf, Trouble { about, is_told });
         known.turn += 1;
         drop(known);
@@ -413,6 +425,12 @@ impl Drop for AtWork<'_> {
 /// Упавший поток оставил после себя целое: под этими замками переставляют готовое, а диск правят заменой файла.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Делает `work`. `None` — оно сорвалось: о причине уже сказал сам обработчик паники, а поток живёт дальше.
+fn survived<Out>(work: impl FnOnce() -> Out) -> Option<Out> {
+    // Под замками хозяина переставляют готовое, а диск правят заменой файла, поэтому сорванное дело оставляет после себя целое.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok()
 }
 
 fn print_of(content: impl Hash) -> Print {

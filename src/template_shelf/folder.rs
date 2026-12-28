@@ -3,12 +3,14 @@
 //! Папка обходится по времени, как и папка эффектов: это одинаково работает на сетевых дисках. Когда смотреть и что писать, решает
 //! хозяин полок: [`crate::shelves`]. Замок папки держит он же.
 use super::{
-    PackError, REMOVED_FOLDER, ShelfPlaces, ShelvedTemplate, TemplateKey, TemplateProblem,
-    free_place, is_template, opening,
+    PackError, REMOVED_FOLDER, ShelfPlaces, ShelvedTemplate, Template, TemplateKey,
+    TemplateProblem, free_place, is_template, opening,
     packing::{self, DraftPlace, TemplateDraft},
+    place_of,
     store::{self, Over},
 };
 use crate::{
+    atomic_file::settle,
     model::project::{Project, TemplateMark},
     personal_file::IfTaken,
 };
@@ -44,9 +46,11 @@ pub(crate) enum TemplateError {
     NotPacked(#[from] PackError),
     #[error("the file is not a template")]
     WrongFile(TemplateProblem),
-    /// Имя занято, или файл сменили у нас под рукой.
     #[error("the name is taken")]
     Taken,
+    /// Файл сменили у нас под рукой: в нём уже не то, что прочли.
+    #[error("the file was just changed")]
+    MovedOn,
     #[error(transparent)]
     Disk(#[from] io::Error),
 }
@@ -117,6 +121,24 @@ impl TemplateFolder {
         })
     }
 
+    /// Следующий обход прочтёт шаблон `place` сразу, не дожидаясь, пока файл успокоится: о нём просят прямо сейчас.
+    pub(crate) fn hurry(&mut self, place: &str) {
+        for (path, watched) in &mut self.known {
+            if place_of(path) == place
+                && let Some(stamp) = FileStamp::at(path)
+            {
+                watched.seen = stamp;
+            }
+        }
+    }
+
+    /// В файле всё ещё то, что прочли. Смотрят на это вплотную к переезду.
+    fn check(&self, path: &Path) -> Result<FileStamp, TemplateError> {
+        let read = self.known.get(path).and_then(|known| known.read);
+        let read = read.filter(|read| FileStamp::at(path) == Some(*read));
+        read.ok_or(TemplateError::MovedOn)
+    }
+
     fn shelved(&self) -> Vec<ShelvedTemplate> {
         let shelved = self.known.values().filter_map(|it| it.shelved.clone());
         let mut shelved: Vec<_> = shelved.collect();
@@ -156,8 +178,10 @@ impl TemplateFolder {
         parcel: Project,
         if_taken: IfTaken,
     ) -> Result<SavedTemplate, TemplateError> {
-        let place = free_place(&self.places.templates, name, if_taken);
-        self.pack(parcel, DraftPlace::New(place.ok_or(TemplateError::Taken)?))
+        let folder = self.places.templates.clone();
+        at_a_free_place(&folder, name, if_taken, |place| {
+            self.pack(parcel.clone(), DraftPlace::New(place.to_owned()))
+        })
     }
 
     /// Заменяет шаблон `path` новым изданием. Сменили его после последнего взгляда — он остаётся как есть.
@@ -166,29 +190,36 @@ impl TemplateFolder {
         path: &Path,
         parcel: Project,
     ) -> Result<SavedTemplate, TemplateError> {
-        let known = self.known.get(path).ok_or(TemplateError::Taken)?;
-        let content = known.shelved.as_ref().map(|own| own.content.as_ref());
-        // Файла, который не прочёлся, не заменяют: что в нём, никто не знает.
-        let Some((Ok(template), seen)) = content.zip(known.read) else {
-            return Err(TemplateError::Taken);
-        };
+        let key = self.replaceable(path)?.mark.key;
         let place = DraftPlace::NewEdition {
             path: path.to_owned(),
-            seen,
-            key: template.mark.key,
+            seen: self.check(path)?,
+            key,
         };
         self.pack(parcel, place)
     }
 
+    /// Шаблон, который можно заменить. Файла, который не прочёлся, не заменяют: что в нём, никто не знает.
+    fn replaceable(&self, path: &Path) -> Result<Arc<Template>, TemplateError> {
+        let known = self.known.get(path);
+        let shelved = known.and_then(|known| known.shelved.as_ref());
+        let content = shelved.and_then(|own| own.content.as_ref().ok());
+        content.cloned().ok_or(TemplateError::Taken)
+    }
+
     fn pack(&mut self, parcel: Project, place: DraftPlace) -> Result<SavedTemplate, TemplateError> {
+        // Пока собирали, на новом месте появилось чужое, а прежнее издание сменили.
+        let taken = match place {
+            DraftPlace::New(_) => TemplateError::Taken,
+            DraftPlace::NewEdition { .. } => TemplateError::MovedOn,
+        };
         let draft = TemplateDraft { parcel, place };
         let packed = packing::pack(draft, &self.places, &self.fonts);
         let packed = packed.map_err(|error| match error {
-            // Пока собирали, на это место встало чужое.
             PackError::Disk(why) | PackError::Archive(template_file::WriteError::Disk(why))
                 if why.kind() == io::ErrorKind::AlreadyExists =>
             {
-                TemplateError::Taken
+                taken
             }
             error => error.into(),
         })?;
@@ -200,32 +231,47 @@ impl TemplateFolder {
         })
     }
 
-    /// Кладёт на полку файл, который прислали. Такой уже лежит — отдаёт его место.
+    /// Кладёт на полку файл, который прислали. Такой уже лежит — отдаёт его место. `instead_of` — шаблон, который велели заменить.
     pub(crate) fn import(
         &mut self,
         file: &Path,
+        instead_of: Option<&Path>,
         if_taken: IfTaken,
     ) -> Result<SavedTemplate, TemplateError> {
         // Непригодный файл на полку не кладут: о нём говорят сразу.
         let sent = opening::open(file, &self.places, &self.fonts);
         let sent = sent.map_err(TemplateError::WrongFile)?;
         let shelved = self.shelved();
-        let same = shelved.iter().find(|own| {
+        let mut same = shelved.iter().filter(|own| {
             let content = own.content.as_ref();
             content.is_ok_and(|content| content.mark == sent.mark)
         });
-        let path = match same {
-            Some(same) => same.path.clone(),
-            None => {
-                let place = free_place(&self.places.templates, &name_of(file), if_taken);
-                let place = place.ok_or(TemplateError::Taken)?;
-                store::put_whole(&place, Over::Nothing, |target| {
-                    io::copy(&mut fs::File::open(file)?, target).map(drop)
+        let copy = |place: &Path, over| -> io::Result<()> {
+            store::put_whole(place, over, |target| {
+                io::copy(&mut fs::File::open(file)?, target).map(drop)
+            })
+        };
+        let path = match (instead_of, same.next()) {
+            // Велели заменить один, а такой же лежит под другим именем: просили о названном.
+            (Some(former), _) if self.replaceable(former)?.mark != sent.mark => {
+                let seen = self.check(former)?;
+                copy(former, Over::Same(seen)).map_err(|error| match error.kind() {
+                    io::ErrorKind::AlreadyExists => TemplateError::MovedOn,
+                    _ => error.into(),
                 })?;
-                self.trust(&place);
-                place
+                former.to_owned()
+            }
+            (Some(former), _) => former.to_owned(),
+            (None, Some(same)) => same.path.clone(),
+            (None, None) => {
+                let folder = &self.places.templates;
+                at_a_free_place(folder, &name_of(file), if_taken, |place| {
+                    copy(place, Over::Nothing).map_err(taken)?;
+                    Ok(place.to_owned())
+                })?
             }
         };
+        self.trust(&path);
         Ok(SavedTemplate {
             path,
             mark: sent.mark,
@@ -243,9 +289,9 @@ impl TemplateFolder {
         if name_of(path) == super::file_name(name) {
             return Ok(path.to_owned());
         }
-        let place = free_place(&self.places.templates, name, if_taken);
-        let place = place.ok_or(TemplateError::Taken)?;
-        fs::rename(path, &place)?;
+        let place = at_a_free_place(&self.places.templates, name, if_taken, |place| {
+            self.move_to(path, place)
+        })?;
         self.trust(&place);
         Ok(place)
     }
@@ -254,10 +300,16 @@ impl TemplateFolder {
     pub(crate) fn remove(&mut self, path: &Path) -> Result<PathBuf, TemplateError> {
         let folder = self.places.templates.join(REMOVED_FOLDER);
         fs::create_dir_all(&folder)?;
-        let place = free_place(&folder, &name_of(path), IfTaken::AddNumber);
-        let place = place.ok_or(TemplateError::Taken)?;
-        fs::rename(path, &place)?;
-        Ok(place)
+        at_a_free_place(&folder, &name_of(path), IfTaken::AddNumber, |place| {
+            self.move_to(path, place)
+        })
+    }
+
+    /// Переносит файл, если в нём всё ещё то, что прочли, а место свободно.
+    fn move_to(&self, path: &Path, place: &Path) -> Result<PathBuf, TemplateError> {
+        self.check(path)?;
+        settle(path, place).map_err(taken)?;
+        Ok(place.to_owned())
     }
 
     /// Файл записан целиком нами самими: ждать, пока он перестанет меняться, незачем.
@@ -276,6 +328,33 @@ impl TemplateFolder {
             },
         );
     }
+}
+
+fn taken(error: io::Error) -> TemplateError {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => TemplateError::Taken,
+        _ => error.into(),
+    }
+}
+
+/// Столько раз подряд место успевали занять. Не настройка: дальше это уже не случайность, а чужая работа.
+const MOST_TRIES: usize = 8;
+
+/// Делает `deed` на свободном месте. Заняли его, пока делали, — берут следующее, если номер разрешили.
+fn at_a_free_place<Out>(
+    folder: &Path,
+    name: &str,
+    if_taken: IfTaken,
+    mut deed: impl FnMut(&Path) -> Result<Out, TemplateError>,
+) -> Result<Out, TemplateError> {
+    for _ in 0..MOST_TRIES {
+        let place = free_place(folder, name, if_taken).ok_or(TemplateError::Taken)?;
+        match deed(&place) {
+            Err(TemplateError::Taken) if if_taken == IfTaken::AddNumber => {}
+            done => return done,
+        }
+    }
+    Err(TemplateError::Taken)
 }
 
 fn name_of(path: &Path) -> String {

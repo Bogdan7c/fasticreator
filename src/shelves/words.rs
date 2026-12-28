@@ -32,6 +32,9 @@ pub fn not_done(why: &NotDone) -> String {
         NotDone::Nowhere => "There is no folder to keep it in on this computer.".to_owned(),
         NotDone::WrongFile { file, why } => wrong_file(file, why),
         NotDone::Ending => "The program is closing.".to_owned(),
+        NotDone::Broken => {
+            "Something went wrong inside the program, and this was not done.".to_owned()
+        }
     }
 }
 

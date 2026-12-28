@@ -179,12 +179,7 @@ pub(super) fn done(shelf: ShelfName, done: &Done) -> Value {
             told["mark"] = value_of(&TemplateMark::write(mark));
             told["left_fonts"] = json!(left_fonts);
         }
-        Also::Font { families, unsaved } => {
-            told["families"] = json!(families);
-            if unsaved.is_some() {
-                told["trouble"] = reasons::SHELF_NOT_WRITTEN.into();
-            }
-        }
+        Also::Font { families, .. } => told["families"] = json!(families),
         // Место говорят, только когда его назвал сам просивший: где лежат полки человека, чужой программе знать незачем.
         Also::Place(place) if done.item.is_none() => {
             told["path"] = place.to_string_lossy().into_owned().into();
@@ -198,6 +193,7 @@ pub(super) fn done(shelf: ShelfName, done: &Done) -> Value {
 pub(super) fn trouble(told: &mut Value, why: Option<&NotDone>) {
     let reason = why.map(|why| match why {
         NotDone::Damaged { .. } => reasons::SHELF_FILE_DAMAGED,
+        NotDone::Nowhere => reasons::SHELF_NOWHERE,
         _ => reasons::SHELF_NOT_READ,
     });
     if let Some(reason) = reason {
@@ -251,7 +247,6 @@ pub(super) fn output_of(id: &str) -> Value {
                 "left_fonts": { "type": "array", "items": string(), "description": "Шрифты, которые приложить к шаблону не позволила лицензия." },
                 "families": { "type": "array", "items": string(), "description": "Семейства добавленного шрифта." },
                 "path": { "type": "string", "description": "Куда легла копия." },
-                "trouble": { "type": "string", "description": "Шрифт работает, но копии его сохранить не вышло." },
             },
             "required": ["version", "shelf", "changed"],
         }),

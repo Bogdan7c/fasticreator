@@ -33,6 +33,9 @@ pub struct ShelfHands {
     home: ShelvesHome,
 }
 
+/// Реже на полку, взгляд на которую сорвался, не смотрят. Не настройка: это уже ошибка программы, и она о ней сказала.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
 /// Чем занят поток, кроме взгляда на диск.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Errand {
@@ -77,9 +80,14 @@ impl Drop for ShelfHands {
 
 impl ShelvesHome {
     fn keep_looking(&self, every: Duration, errand: Errand, look: fn(&Self)) {
+        let mut pause = every;
         loop {
-            look(self);
-            let until = Instant::now() + every;
+            // Взгляд, который срывается, срывается обычно и в следующий раз: просьбы идут своим чередом, а он — всё реже.
+            pause = match super::survived(|| look(self)) {
+                Some(()) => every,
+                None => (pause * 2).min(LONGEST_PAUSE),
+            };
+            let until = Instant::now() + pause;
             loop {
                 if errand == Errand::Orders {
                     self.do_asked();

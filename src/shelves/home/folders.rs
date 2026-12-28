@@ -1,14 +1,15 @@
 //! Полки-папки у хозяина: свои эффекты вместе с таблицами цвета, шаблоны и шрифты.
 //!
 //! Любая правка идёт под замком папки: прочесть, что в ней лежит сейчас, принять чужие перемены, свериться и только тогда положить своё.
-//! Чужого здесь не заменяют никогда, кроме шаблона, который человек сам велел обновить.
+//! Чужого здесь не заменяют никогда, кроме шаблона, который велели заменить и который с тех пор не сменился.
 use super::{Index, ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
+    atomic_file::settle,
     effect_library::{self, EffectFolder, Snapshot, is_id_taken, put_effect_folder, read_alone},
     font_shelf::ShelfError,
     lut_file::read_lut,
     model::project::Project,
-    personal_file::{FOLDER_LOCK, IfTaken, NAMESAKES, keep_file, take_turn},
+    personal_file::{FOLDER_LOCK, IfTaken, NAMESAKES, holds, keep_file, take_turn},
     shelves::order::{Also, Done, Exported, NotDone, WrongFile, named},
     template_shelf::{
         SavedTemplate, ShelvedTemplate, TemplateError, TemplateFolder, TemplateShelf,
@@ -17,6 +18,7 @@ use crate::{
 use document::file_lock::FileLock;
 use effect_catalog::{Effect, EffectFiles};
 use kernel::Cause;
+use lettering::read_font;
 use property::Id;
 use protocol::{ShelfItem, ShelfName};
 use std::{
@@ -153,6 +155,9 @@ impl ShelvesHome {
             file: from.to_owned(),
             why,
         };
+        if self.fonts_folder().is_none() {
+            return Err(NotDone::Nowhere);
+        }
         let bytes = read_font(from);
         let bytes = bytes.map_err(|error| wrong(WrongFile::Unreadable(error.to_string())))?;
         let item = named(name_of(from));
@@ -161,8 +166,9 @@ impl ShelvesHome {
         self.check_version(ShelfName::Fonts, std::slice::from_ref(&item), expected)?;
         // Другой шрифт под этим именем: подключать новый, не разобравшись, нельзя — забрать его обратно каталог не умеет.
         if if_taken != IfTaken::AddNumber
-            && let Some(home) = self.fonts_folder()
-            && fs::read(home.join(name_of(from))).is_ok_and(|kept| kept != bytes)
+            && let Some(place) = self.fonts_folder().map(|home| home.join(name_of(from)))
+            && place.is_file()
+            && holds(&place, &bytes).is_ok_and(|is_the_same| !is_the_same)
         {
             return Err(NotDone::Taken(item));
         }
@@ -191,11 +197,11 @@ impl ShelvesHome {
         terms: Terms,
     ) -> Result<Done, NotDone> {
         let name = clean(&item.name)?;
-        self.change_templates(&named(&name), terms, |folder, known| {
-            match find(known, &name).filter(|_| if_taken == IfTaken::Replace) {
-                Some(former) => folder.save_edition(&former.path, parcel),
-                None => folder.save(&name, parcel, if_taken),
+        self.change_templates(&name, terms, |folder, former| match former {
+            Some(former) if if_taken == IfTaken::Replace => {
+                folder.save_edition(&former.path, parcel)
             }
+            _ => folder.save(&name, parcel, if_taken),
         })
     }
 
@@ -206,8 +212,9 @@ impl ShelvesHome {
         terms: Terms,
     ) -> Result<Done, NotDone> {
         let name = from.file_stem().unwrap_or_default().to_string_lossy();
-        let done = self.change_templates(&named(name), terms, |folder, _| {
-            folder.import(from, if_taken)
+        let done = self.change_templates(&name, terms, |folder, former| {
+            let former = former.filter(|_| if_taken == IfTaken::Replace);
+            folder.import(from, former.map(|former| former.path.as_path()), if_taken)
         });
         done.map_err(|why| match why {
             NotDone::WrongFile { why, .. } => NotDone::WrongFile {
@@ -255,12 +262,12 @@ impl ShelvesHome {
         let folder = folder.as_mut().ok_or(NotDone::Nowhere)?;
         let home = folder.path().to_owned();
         let _turn = turn_in(&home)?;
-        let known = self.look_at_templates_in(folder, &Cause::kernel());
+        let known = self.look_closely(folder, &item.name);
         let own = find(&known, &item.name).ok_or_else(|| NotDone::NotThere(item.clone()))?;
         self.check_version(ShelfName::Templates, std::slice::from_ref(item), expected)?;
         let before = self.known().version;
         let done = deed(folder, own);
-        let (path, also) = done.map_err(|(why, about)| unpacked(why, &home, about))?;
+        let (path, also) = done.map_err(|(why, about)| self.unpacked(why, &home, about))?;
         let version = self.known_after(folder, &cause);
         Ok(Done {
             version,
@@ -270,20 +277,32 @@ impl ShelvesHome {
         })
     }
 
+    /// Кладёт шаблон под именем `name`. `deed` получает лежащий там сейчас.
     fn change_templates(
         &self,
-        item: &ShelfItem,
+        name: &str,
         (expected, cause): Terms,
-        deed: impl FnOnce(&mut TemplateFolder, &TemplateShelf) -> Result<SavedTemplate, TemplateError>,
+        deed: impl FnOnce(
+            &mut TemplateFolder,
+            Option<&ShelvedTemplate>,
+        ) -> Result<SavedTemplate, TemplateError>,
     ) -> Result<Done, NotDone> {
         let mut folder = lock(&self.0.templates);
         let folder = folder.as_mut().ok_or(NotDone::Nowhere)?;
         let home = folder.path().to_owned();
         let _turn = turn_in(&home)?;
-        let known = self.look_at_templates_in(folder, &Cause::kernel());
-        self.check_version(ShelfName::Templates, std::slice::from_ref(item), expected)?;
+        // Имя файла бывает проще имени, о котором просят: не всякий знак в него годится.
+        let known = self.look_closely(folder, name);
+        let name = match find(&known, name) {
+            Some(_) => name.to_owned(),
+            None => crate::template_shelf::file_name(name),
+        };
+        let known = self.look_closely(folder, &name);
+        let item = named(&name);
+        self.check_version(ShelfName::Templates, std::slice::from_ref(&item), expected)?;
         let before = self.known().version;
-        let saved = deed(folder, &known).map_err(|why| unpacked(why, &home, item.clone()))?;
+        let saved = deed(folder, find(&known, &name));
+        let saved = saved.map_err(|why| self.unpacked(why, &home, item))?;
         let version = self.known_after(folder, &cause);
         Ok(Done {
             version,
@@ -340,9 +359,14 @@ impl ShelvesHome {
     }
 
     pub(super) fn look_at_effects(&self) {
-        if let Some(folder) = lock(&self.0.effects).as_mut()
-            && let Some(snapshot) = folder.look()
-        {
+        let mut folder = lock(&self.0.effects);
+        let Some(folder) = folder.as_mut() else {
+            for shelf in [ShelfName::Luts, ShelfName::Effects] {
+                self.complain(shelf, NotDone::Nowhere);
+            }
+            return;
+        };
+        if let Some(snapshot) = folder.look() {
             self.accept_effects(Arc::new(snapshot), &Cause::kernel());
         }
     }
@@ -354,9 +378,11 @@ impl ShelvesHome {
     }
 
     pub(super) fn look_at_templates(&self) {
-        if let Some(folder) = lock(&self.0.templates).as_mut()
-            && let Some(shelf) = folder.look()
-        {
+        let mut folder = lock(&self.0.templates);
+        let Some(folder) = folder.as_mut() else {
+            return self.complain(ShelfName::Templates, NotDone::Nowhere);
+        };
+        if let Some(shelf) = folder.look() {
             self.accept_templates(Arc::new(shelf), &Cause::kernel());
         }
     }
@@ -409,12 +435,11 @@ impl ShelvesHome {
         }
     }
 
-    fn look_at_templates_in(
-        &self,
-        folder: &mut TemplateFolder,
-        cause: &Cause,
-    ) -> Arc<TemplateShelf> {
-        self.known_after(folder, cause);
+    /// Обходит папку, а шаблон `name` читает прямо сейчас, даже если его сменили миг назад: правят и убирают то, что лежит на самом
+    /// деле, а не то, что видели прежде.
+    fn look_closely(&self, folder: &mut TemplateFolder, name: &str) -> Arc<TemplateShelf> {
+        folder.hurry(name);
+        self.known_after(folder, &Cause::kernel());
         self.known().contents.templates.clone()
     }
 
@@ -445,9 +470,25 @@ impl ShelvesHome {
         }
     }
 
+    fn unpacked(&self, why: TemplateError, home: &Path, about: ShelfItem) -> NotDone {
+        match why {
+            TemplateError::Taken => NotDone::Taken(about),
+            TemplateError::MovedOn => NotDone::MovedOn {
+                version: self.known().version,
+                item: about,
+            },
+            TemplateError::Disk(error) => not_written(home, &error),
+            TemplateError::NotPacked(error) => NotDone::NotPacked(error.to_string()),
+            TemplateError::WrongFile(why) => NotDone::WrongFile {
+                file: home.to_owned(),
+                why: WrongFile::Template(why),
+            },
+        }
+    }
+
     fn look_at_fonts_in(&self, folder: &mut crate::font_shelf::FontFolder, cause: &Cause) {
         let Some(home) = self.fonts_folder() else {
-            return;
+            return self.complain(ShelfName::Fonts, NotDone::Nowhere);
         };
         match folder.look(home, &self.0.fonts) {
             Ok(None) => {}
@@ -474,22 +515,6 @@ impl ShelvesHome {
 fn turn_in(folder: &Path) -> Result<Option<FileLock>, NotDone> {
     let turn = fs::create_dir_all(folder).and_then(|()| take_turn(&folder.join(FOLDER_LOCK)));
     turn.map_err(|error| not_written(folder, &error))
-}
-
-/// Больше файлов шрифтов не бывает: самые полные наборы иероглифов занимают около сотни мегабайт. Не настройка: предел бережёт память
-/// программы от видео, которое назвали шрифтом.
-const LARGEST_FONT: u64 = 256 << 20;
-
-fn read_font(file: &Path) -> io::Result<Vec<u8>> {
-    let facts = fs::metadata(file)?;
-    // Канал или устройство читали бы без конца.
-    if !facts.is_file() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    if facts.len() > LARGEST_FONT {
-        return Err(io::ErrorKind::FileTooLarge.into());
-    }
-    fs::read(file)
 }
 
 fn find<'a>(shelf: &'a TemplateShelf, name: &str) -> Option<&'a ShelvedTemplate> {
@@ -519,35 +544,28 @@ fn free_id(id: Id, known: &Snapshot) -> Option<Id> {
 /// Копия файла в папке `into`. Занятое имя получает номер. Файл бывает большим, поэтому в память целиком он не ложится.
 fn copy_into(file: &Path, into: &Path) -> Result<PathBuf, NotDone> {
     let _turn = turn_in(into)?;
-    let part =
-        |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
-    let (stem, extension) = (part(file.file_stem()), part(file.extension()));
-    let numbered = NAMESAKES.map(|number| format!("{stem} {number}.{extension}"));
-    let mut names = std::iter::once(format!("{stem}.{extension}")).chain(numbered);
-    let place = names
-        .by_ref()
-        .map(|name| into.join(name))
-        .find(|place| place.symlink_metadata().is_err());
-    let full = || not_written(into, &io::Error::from(io::ErrorKind::AlreadyExists));
-    let place = place.ok_or_else(full)?;
-    let draft = into.join(format!(".{}.{}.part", name_of(&place), std::process::id()));
-    let copied = fs::copy(file, &draft).and_then(|_| fs::rename(&draft, &place));
-    if let Err(error) = copied {
+    let draft = into.join(format!(".{}.{}.part", name_of(file), std::process::id()));
+    let copied = fs::copy(file, &draft).and_then(|_| settle_beside(&draft, file, into));
+    if copied.is_err() {
         // Черновика может и не быть, а причина уже известна.
         let _ = fs::remove_file(&draft);
-        return Err(not_written(into, &error));
     }
-    Ok(place)
+    copied.map_err(|error| not_written(into, &error))
 }
 
-fn unpacked(why: TemplateError, home: &Path, about: ShelfItem) -> NotDone {
-    match why {
-        TemplateError::Taken => NotDone::Taken(about),
-        TemplateError::Disk(error) => not_written(home, &error),
-        TemplateError::NotPacked(error) => NotDone::NotPacked(error.to_string()),
-        TemplateError::WrongFile(why) => NotDone::WrongFile {
-            file: home.to_owned(),
-            why: WrongFile::Template(why),
-        },
+/// Даёт черновику имя `like` или соседнее с номером: первое, которое свободно в миг переезда.
+fn settle_beside(draft: &Path, like: &Path, into: &Path) -> io::Result<PathBuf> {
+    let part =
+        |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, extension) = (part(like.file_stem()), part(like.extension()));
+    let numbered = NAMESAKES.map(|number| format!("{stem} {number}.{extension}"));
+    for name in std::iter::once(format!("{stem}.{extension}")).chain(numbered) {
+        let place = into.join(name);
+        match settle(draft, &place) {
+            Ok(()) => return Ok(place),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
     }
+    Err(io::ErrorKind::AlreadyExists.into())
 }

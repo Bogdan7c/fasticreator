@@ -10,7 +10,7 @@ use super::{
     registry::{self, Key, Setting},
 };
 use crate::{
-    personal_file::{self, Next, NoPlace, Unwritten, real_place},
+    personal_file::{self, Next, NoPlace, Rewritten, Unwritten, read_text as text_of, real_place},
     personal_home::{self, Home},
     preferences::tree::{at, put, settings_of, tree_of},
 };
@@ -18,7 +18,6 @@ use document::file_stamp::FileStamp;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
@@ -174,7 +173,7 @@ impl WorkspaceStore {
         // Приметы раньше чтения: записали файл посередине — при следующем взгляде он покажется новым, а не прочитанным.
         let stamp = self.stamp();
         let mut read_path = path;
-        let mut text = fs::read_to_string(path);
+        let mut text = text_of(path);
         if is_missing(&text)
             && let Err(why) = real_place(path)
         {
@@ -195,7 +194,7 @@ impl WorkspaceStore {
             && let Some(legacy) = &self.legacy_path
         {
             read_path = legacy;
-            text = fs::read_to_string(legacy);
+            text = text_of(legacy);
         }
         let read = match text {
             Ok(text) => read_text(&text),
@@ -263,11 +262,10 @@ impl WorkspaceStore {
             })
         });
         match written {
-            Ok((found, now)) => Ok(Written {
-                found,
-                now,
-                stamp: self.stamp(),
-            }),
+            Ok(Rewritten {
+                out: (found, now),
+                stamp,
+            }) => Ok(Written { found, now, stamp }),
             Err(Unwritten::Refused(why)) => Err(why),
             Err(Unwritten::NotRead(error)) => Err(WorkspaceError::Read {
                 path: path.clone(),
@@ -289,6 +287,7 @@ pub(super) struct Written {
     pub found: Option<Contents>,
     /// Что лежит теперь.
     pub now: Value,
+    /// Приметы нашего файла. `None` — его уже сменил кто-то ещё, и прочесть его надо заново.
     pub stamp: Option<FileStamp>,
 }
 

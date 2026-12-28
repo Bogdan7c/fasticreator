@@ -21,9 +21,10 @@ impl ShelvesHome {
 
     /// Доделывает всё, за что взялись. Зовут, когда окна на экране уже нет, а проект записан. `false` — не вышло.
     pub fn finish(&self, is_hurried: &dyn Fn() -> bool) -> bool {
+        // Ответ, за которым окно не успело прийти, — тоже дело: в нём может быть отказ, и сказать о нём больше некому.
         let is_idle = {
             let known = self.known();
-            known.asked.is_empty() && known.at_work == 0
+            known.asked.is_empty() && known.at_work == 0 && known.answers.is_empty()
         };
         if is_idle {
             return true;

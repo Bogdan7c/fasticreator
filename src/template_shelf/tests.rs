@@ -111,7 +111,7 @@ fn a_template_brings_its_picture_and_its_font() {
 
     let mut reader = Studio::new("template-reader");
     assert!(!reader.fonts.has_family(&family));
-    let brought = reader.shelf.import(&file, IfTaken::Refuse).unwrap();
+    let brought = reader.shelf.import(&file, None, IfTaken::Refuse).unwrap();
     assert_eq!(brought.mark, mark);
     let shelf = reader.shelf();
     let [shelved] = shelf.as_slice() else {
@@ -164,7 +164,7 @@ fn a_new_edition_replaces_the_file() {
     // Файл сменили другой рукой, и полка этого ещё не видела: чужое остаётся.
     std::fs::write(&path, b"someone else's work").unwrap();
     let late = studio.shelf.save_edition(&path, changed);
-    assert!(matches!(late, Err(TemplateError::Taken)), "{late:?}");
+    assert!(matches!(late, Err(TemplateError::MovedOn)), "{late:?}");
     assert_eq!(std::fs::read(&path).unwrap(), b"someone else's work");
 }
 
@@ -237,6 +237,26 @@ fn a_renamed_template_is_the_same_template() {
     assert_eq!(shelf[1].content.as_ref().unwrap().mark, mark);
 }
 
+/// Файл сменили другой рукой между последним взглядом и переездом: чужую работу под прежним именем не уносят и не убирают.
+#[test]
+fn a_template_changed_since_the_last_look_is_not_moved() {
+    let mut studio = Studio::new("template-late-move");
+    studio.save("Plate", studio.plate()).unwrap();
+    let path = studio.shelf()[0].path.clone();
+    std::fs::write(&path, b"someone else's work").unwrap();
+    let renamed = studio.shelf.rename(&path, "Other", IfTaken::Refuse);
+    assert!(
+        matches!(renamed, Err(TemplateError::MovedOn)),
+        "{renamed:?}"
+    );
+    let removed = studio.shelf.remove(&path);
+    assert!(
+        matches!(removed, Err(TemplateError::MovedOn)),
+        "{removed:?}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone else's work");
+}
+
 /// Испорченный и чужой файлы видны на полке вместе с причиной и не мешают остальным.
 #[test]
 fn a_broken_file_tells_why() {
@@ -252,7 +272,7 @@ fn a_broken_file_tells_why() {
     assert_eq!(troubles, [Some(TemplateTrouble::Unusable(&refusal)), None]);
     let brought = studio
         .shelf
-        .import(&folder.join("notes.txt"), IfTaken::AddNumber);
+        .import(&folder.join("notes.txt"), None, IfTaken::AddNumber);
     assert!(matches!(brought, Err(TemplateError::WrongFile(_))));
 }
 

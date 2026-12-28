@@ -56,12 +56,43 @@ const OTHERS_FINISH_WITHIN: Duration = Duration::from_secs(3);
 /// Как часто пробовать снова: замок с крайним сроком ждать не умеет.
 const TRIES_EVERY: Duration = Duration::from_millis(5);
 
+/// Правка легла.
+pub struct Rewritten<Out> {
+    pub out: Out,
+    /// Приметы файла, в котором лежит именно то, что записали или прочли мы. `None` — таких не назвать: файл уже сменил кто-то ещё.
+    pub stamp: Option<FileStamp>,
+}
+
+/// Больше личных файлов не бывает: в них имена и числа. Не настройка: предел бережёт память программы от файла, который положили на это
+/// место по ошибке.
+const LARGEST_FILE: u64 = 64 << 20;
+
+/// Читает личный файл. Огромный и то, что файлом не является, не читают вовсе: канал или устройство не кончились бы никогда.
+pub fn read_text(path: &Path) -> io::Result<String> {
+    let facts = fs::metadata(path)?;
+    if !facts.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    if facts.len() > LARGEST_FILE {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    fs::read_to_string(path)
+}
+
+/// Приметы файла, если в нём лежит `text`. Смотрят на них до чтения: сменил его кто-то посередине — в следующий раз файл покажется
+/// новым, а не нашим.
+fn stamp_of(path: &Path, text: &str) -> Option<FileStamp> {
+    let stamp = FileStamp::at(path)?;
+    let is_ours = read_text(path).is_ok_and(|now| now == text);
+    is_ours.then_some(stamp)
+}
+
 /// Правит файл `path`. `next` получает то, что лежит в нём сейчас (`None` — файла нет), и отдаёт новое содержимое. Успел кто-то
 /// записать файл посередине — `next` зовут снова, уже с его работой.
 pub fn rewrite<Out, Why>(
     path: &Path,
     mut next: impl FnMut(Option<String>) -> Result<Next<Out>, Why>,
-) -> Result<Out, Unwritten<Why>> {
+) -> Result<Rewritten<Out>, Unwritten<Why>> {
     // Личные файлы держат и ссылкой в свою папку с настройками: ссылка должна остаться ссылкой.
     let real = real_place(path).map_err(|why| match why {
         NoPlace::LinkLeadsNowhere { to } => Unwritten::LinkLeadsNowhere { to },
@@ -73,14 +104,15 @@ pub fn rewrite<Out, Why>(
     let _turn = take_turn(&real).map_err(Unwritten::NotWritten)?;
     for _ in 0..MOST_TRIES {
         let before = FileStamp::at(&real);
-        let text = match fs::read_to_string(&real) {
+        let text = match read_text(&real) {
             Ok(text) => Some(text),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(Unwritten::NotRead(error)),
         };
         let Next { text, out } = next(text).map_err(Unwritten::Refused)?;
         let Some(text) = text else {
-            return Ok(out);
+            let stamp = before;
+            return Ok(Rewritten { out, stamp });
         };
         // Редактор текста замков не знает: сохранили в нём, пока мы считали, — накладываем заново, уже на его работу. Сверяют
         // вплотную к переименованию, как и файл проекта: незаметной остаётся только запись между двумя соседними вызовами.
@@ -89,7 +121,10 @@ pub fn rewrite<Out, Why>(
             is_same.then_some(()).ok_or(())
         };
         match atomic_file::replace_if(&real, text.as_bytes(), is_same) {
-            Ok(_) => return Ok(out),
+            Ok(_) => {
+                let stamp = stamp_of(&real, &text);
+                return Ok(Rewritten { out, stamp });
+            }
             Err(ReplaceError::Refused(())) => {}
             Err(ReplaceError::Disk(error)) => return Err(Unwritten::NotWritten(error)),
         }
@@ -138,29 +173,46 @@ pub fn keep_file(
     };
     let (stem, extension) = (part(name.file_stem()), part(name.extension()));
     let numbered = NAMESAKES.map(|number| format!("{stem} {number}.{extension}"));
-    for name in std::iter::once(format!("{stem}.{extension}")).chain(numbered) {
-        let place = folder.join(name);
-        match fs::read(&place) {
-            // Этот самый файл уже клали.
-            Ok(kept) if kept == bytes => {
-                return Ok(Some(Kept {
-                    path: place,
-                    is_new: false,
-                }));
-            }
-            Ok(_) if if_taken == IfTaken::AddNumber => {}
-            Ok(_) => return Ok(None),
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                atomic_file::replace(&place, bytes)?;
-                return Ok(Some(Kept {
-                    path: place,
-                    is_new: true,
-                }));
-            }
+    let mut names = std::iter::once(format!("{stem}.{extension}")).chain(numbered);
+    let mut place = names.next().map(|name| folder.join(name));
+    while let Some(tried) = place {
+        // Ссылка в никуда тоже занимает имя.
+        let is_free = match tried.symlink_metadata() {
+            Ok(_) => false,
+            Err(error) if error.kind() == ErrorKind::NotFound => true,
             Err(error) => return Err(error),
+        };
+        let is_new = is_free && {
+            match atomic_file::put_new(&tried, bytes) {
+                Ok(_) => true,
+                // Пока писали, место заняли: смотрят, чем, и решают заново.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    place = Some(tried);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        // Этот самый файл могли класть и раньше.
+        if is_new || holds(&tried, bytes)? {
+            return Ok(Some(Kept {
+                path: tried,
+                is_new,
+            }));
         }
+        if if_taken != IfTaken::AddNumber {
+            return Ok(None);
+        }
+        place = names.next().map(|name| folder.join(name));
     }
     Ok(None)
+}
+
+/// Лежит ли там ровно это. Файл другой длины читать незачем, каким бы огромным он ни был.
+pub fn holds(place: &Path, bytes: &[u8]) -> io::Result<bool> {
+    let facts = fs::metadata(place);
+    let is_alike = facts.is_ok_and(|facts| facts.is_file() && facts.len() == bytes.len() as u64);
+    Ok(is_alike && fs::read(place)? == bytes)
 }
 
 /// Имя, на котором висит замок папки: сам он — скрытый файл рядом с тем, что в ней лежит.

@@ -1,7 +1,9 @@
 //! Полки-списки: наборы настроек, плавности и стили лежат каждая одним файлом JSON рядом с настройками.
 //!
 //! Правят такой файл по одной записи. Остальные остаются в нём слово в слово, даже если их сделала более новая программа и полей в них
-//! больше, чем знает эта.
+//! больше, чем знает эта. Запись, которую заменили, уходит целиком, вместе с такими полями: человек заменил вещь, а не часть её.
+//!
+//! Правят только то, что разобрали до последней записи. Файл любой другой формы — испорченный, и к нему не прикасаются.
 use super::order::NotDone;
 use crate::{
     curve_shelf, effect_presets,
@@ -11,7 +13,10 @@ use crate::{
 use document::file_stamp::FileStamp;
 use protocol::{ShelfItem, ShelfName};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 /// Как полка записана в своём файле.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,12 +80,65 @@ impl Layout {
         json!({ self.field: nothing })
     }
 
+    /// Разбирает файл. Одно имя дважды написала рука или слияние копий: показывают первую запись, а вторая ждёт в файле.
     pub fn parse(self, file: &Value) -> Result<Records, String> {
+        self.check_shape(file)?;
+        // Негодной не должна быть ни одна запись, в том числе та, которую не показывают.
+        let all = self.decode(file)?;
+        match self.without_namesakes(file) {
+            None => Ok(all),
+            Some(shown) => self.decode(&shown),
+        }
+    }
+
+    fn decode(self, file: &Value) -> Result<Records, String> {
         Ok(match self.shelf {
             ShelfName::EffectPresets => Records::Presets(effect_presets::parse(file)?),
             ShelfName::Curves => Records::Curves(curve_shelf::parse(file)?),
             _ => Records::Styles(title_styles::parse(file)?),
         })
+    }
+
+    /// Правка обращается к полям по именам, а разбор структур принимает и списки вместо них. Поэтому форму сверяют отдельно: словарь, в
+    /// нём нужное поле, а в списках — словари с именами.
+    fn check_shape(self, file: &Value) -> Result<(), String> {
+        let field = self.field;
+        let fields = file.as_object().ok_or("the file is not an object")?;
+        let records = fields.get(field).ok_or(format!("there is no `{field}`"))?;
+        let lists: Vec<&Value> = match self.is_by_effect() {
+            true => {
+                let effects = records.as_object();
+                let effects = effects.ok_or(format!("`{field}` is not an object"))?;
+                effects.values().collect()
+            }
+            false => vec![records],
+        };
+        for list in lists {
+            let list = list.as_array().ok_or(format!("`{field}` is not a list"))?;
+            // У словаря имя спрашивают по ключу, а всё прочее здесь имени не имеет.
+            if list.iter().any(|record| name_in(record).is_none()) {
+                return Err(format!("something in `{field}` has no name"));
+            }
+        }
+        Ok(())
+    }
+
+    /// То же, но от каждого имени осталась первая запись. `None` — двойников нет.
+    fn without_namesakes(self, file: &Value) -> Option<Value> {
+        let mut shown = file.clone();
+        let mut has_namesakes = false;
+        let field = &mut shown[self.field];
+        let lists: Vec<&mut Value> = match field {
+            Value::Object(effects) => effects.values_mut().collect(),
+            list => vec![list],
+        };
+        for list in lists.into_iter().filter_map(Value::as_array_mut) {
+            let mut known = BTreeSet::new();
+            let before = list.len();
+            list.retain(|record| name_in(record).is_some_and(|name| known.insert(name.to_owned())));
+            has_namesakes |= list.len() != before;
+        }
+        has_namesakes.then_some(shown)
     }
 
     /// Все записи по именам.
@@ -191,9 +249,8 @@ impl Edit {
             Self::Remove { item } => {
                 let list = layout.list(file, item)?;
                 let at = place_of(list, &item.name);
+                // Убирают показанную. Вторая с тем же именем, если она есть, с этого мига видна: молча не пропадает ни одна.
                 list.remove(at.ok_or_else(|| NotDone::NotThere(item.clone()))?);
-                // Дважды написанное рукой имя убирают целиком: иначе вторая запись встала бы на место первой.
-                list.retain(|record| name_in(record) != Some(&item.name));
                 layout.tidy(file);
                 Ok(Edited {
                     item: item.clone(),
@@ -293,25 +350,56 @@ fn free_name(list: &[Value], item: &ShelfItem) -> Option<ShelfItem> {
     })
 }
 
+/// Где лежат полки-списки.
+#[derive(Debug, Clone, Default)]
+pub enum ListsPlace {
+    Folder(PathBuf),
+    /// Личной папки на этом компьютере нет: класть некуда.
+    #[default]
+    Nowhere,
+    /// Проверке хватает памяти.
+    #[cfg(test)]
+    InMemory,
+}
+
+/// Каким файл видели.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Sight {
+    /// Ещё не смотрели или не знаем, чей он теперь.
+    #[default]
+    Unknown,
+    /// С этими приметами. `None` внутри — файла не было.
+    As(Option<FileStamp>),
+}
+
+/// Содержимое полки: в файле или, у проверок, в памяти.
+pub(super) enum Kept {
+    File(PathBuf),
+    Nowhere,
+    #[cfg(test)]
+    InMemory(Value),
+}
+
 /// Файл одной полки и то, каким его видели.
 pub(super) struct Drawer {
-    /// `None` — хранить негде: полка живёт до закрытия программы.
-    pub path: Option<PathBuf>,
-    /// Содержимое полки, которой файл не нужен.
-    pub kept: Value,
+    pub kept: Kept,
     /// Приметы файла, когда его читали или писали в последний раз.
-    pub seen: Option<FileStamp>,
+    pub seen: Sight,
     /// Приметы при прошлом взгляде: пишут файл не мигом, и читают его, когда он успокоился.
-    pub glimpsed: Option<FileStamp>,
+    pub glimpsed: Sight,
 }
 
 impl Drawer {
-    pub fn new(layout: Layout, folder: Option<PathBuf>) -> Self {
+    pub fn new(layout: Layout, place: &ListsPlace) -> Self {
         Self {
-            path: folder.map(|folder| folder.join(layout.file())),
-            kept: layout.empty(),
-            seen: None,
-            glimpsed: None,
+            kept: match place {
+                ListsPlace::Folder(folder) => Kept::File(folder.join(layout.file())),
+                ListsPlace::Nowhere => Kept::Nowhere,
+                #[cfg(test)]
+                ListsPlace::InMemory => Kept::InMemory(layout.empty()),
+            },
+            seen: Sight::default(),
+            glimpsed: Sight::default(),
         }
     }
 }

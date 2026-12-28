@@ -141,6 +141,58 @@ fn a_save_in_the_middle_of_a_write_is_not_lost() {
     assert!(written.found.is_some());
 }
 
+/// Редактор текста сохраняет файл вплотную за нашей записью. Приметы, которые мы запомнили, обязаны быть приметами своего файла: принятый
+/// за своё чужой файл уже никто не прочёл бы.
+#[test]
+fn a_foreign_file_is_never_taken_for_our_own() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    /// Этого значения мы сами не пишем.
+    const THEIRS: &str = "strength = 40";
+    let directory = TempDir::new("workspace-foreign-stamp");
+    let path = directory.file(FILE_NAME);
+    fs::write(&path, BY_HAND).unwrap();
+    let store = WorkspaceStore::at(path.clone());
+    let changes = |strength| {
+        let mut other = WorkspaceSettings::default();
+        other.noise.strength = strength;
+        let trees = (registry::usual(), &tree_of(&other));
+        changes_between(registry::settings(), trees, registry::usual())
+    };
+    let is_over = AtomicBool::new(false);
+    let checked = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_over.load(Ordering::Acquire) {
+                // Увидел нашу запись — тут же поверх неё своя.
+                if fs::read_to_string(&path).is_ok_and(|text| !text.contains(THEIRS)) {
+                    fs::write(&path, BY_HAND).unwrap();
+                }
+            }
+        });
+        let (mut checked, mut foreign) = (0, 0);
+        let until = std::time::Instant::now() + Duration::from_secs(4);
+        for round in (0..).take_while(|_| std::time::Instant::now() < until) {
+            let changes = changes((round % 30) as u8 + 1);
+            let written = store.change(&changes, &serde_json::Value::Null, Changes::new);
+            // Восемь раз подряд опередили — тоже ответ.
+            let Ok(written) = written else { continue };
+            let (Some(stamp), now) = (written.stamp, store.stamp()) else {
+                continue;
+            };
+            let text = read(&path);
+            if now == Some(stamp) && store.stamp() == now {
+                checked += 1;
+                foreign += usize::from(text.contains(THEIRS));
+            }
+        }
+        // Проверяют, когда соседний поток уже отпущен: упавшую проверку он ждал бы вечно.
+        is_over.store(true, Ordering::Release);
+        assert_eq!(foreign, 0, "чужое принято за своё");
+        checked
+    });
+    // Приметы бывают и неизвестны, но не всегда: иначе каждая своя запись читалась бы заново.
+    assert!(checked > 0);
+}
+
 /// Ключ, который уже стоит в файле, при возврате к исходному меняется на месте: слова рядом с ним остаются о нём. А нового ключа
 /// ради исходного значения не заводят.
 #[test]
