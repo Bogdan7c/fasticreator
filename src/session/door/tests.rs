@@ -11,6 +11,7 @@ use crate::{
     session::{Keeper, connect_window},
     test_support::TempDir,
 };
+use channel::SecretPrint;
 use client::{Client, Entrance, Error, Local, Settings, Web};
 use kernel::{Arrival, Link, Standing, reasons};
 use protocol::{
@@ -412,6 +413,10 @@ fn the_secret_is_shown_once_and_never_kept() {
     assert!(!kept.contains(secret.reveal()), "секрет лежит в файле");
     let shown = format!("{:?} {:?}", program.desk.view(), secret);
     assert!(!shown.contains(secret.reveal()), "секрет виден в Debug");
+    // Отпечаток в файле обязан быть, а показывать его тоже незачем.
+    let print = SecretPrint::of(&secret).to_string();
+    assert!(kept.contains(&print));
+    assert!(!shown.contains(&print), "отпечаток виден в Debug");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -422,9 +427,11 @@ fn the_secret_is_shown_once_and_never_kept() {
         assert_eq!(Program::over(&folder).desk.view().problem, None);
         assert_eq!(mode(&path), 0o600);
     }
-    // После замены файлов-черновиков рядом не остаётся.
-    let left = std::fs::read_dir(settings_in(&folder)).unwrap().count();
-    assert_eq!(left, 1);
+    // После замены файлов-черновиков рядом не остаётся: только сам список и пустой замок.
+    let left = std::fs::read_dir(settings_in(&folder)).unwrap();
+    let mut left: Vec<_> = left.map(|file| file.unwrap().file_name()).collect();
+    left.sort();
+    assert_eq!(left, ["connectors.json", "connectors.lock"]);
 }
 
 /// Файл испорчен или его могли поменять другие: никого не пускают, и поверх него не пишут.

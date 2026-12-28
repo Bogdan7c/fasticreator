@@ -6,7 +6,10 @@ use super::{private_file, profiles::Profile};
 use channel::{Origin, Pass, SecretPrint};
 use protocol::{ConnectorId, Grant, Secret};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 pub(super) const FILE_NAME: &str = "connectors.json";
 /// Версия файла: чужую не читают наугад.
@@ -29,13 +32,30 @@ pub struct Connector {
     /// Когда он подключался в последний раз: секунды от начала 1970 года.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
-    secret_sha256: String,
+    secret_sha256: Print,
+}
+
+/// Отпечаток секрета, как он записан в файле. В `Debug` его не видно: тот попадает и в журнал, и в чужие отчёты.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Print(String);
+
+impl Print {
+    fn of(secret: &Secret) -> Self {
+        Self(SecretPrint::of(secret).to_string())
+    }
+}
+
+impl fmt::Debug for Print {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("Print(hidden)")
+    }
 }
 
 impl Connector {
     /// `None` — пускать нельзя: выключен или отпечаток испорчен.
     pub(super) fn pass(&self) -> Option<Pass> {
-        let secret = SecretPrint::read(&self.secret_sha256).ok()?;
+        let secret = SecretPrint::read(&self.secret_sha256.0).ok()?;
         let pages = self.pages.iter();
         self.is_on.then(|| Pass {
             connector: self.id.clone(),
@@ -71,7 +91,7 @@ pub enum ConnectorsError {
 }
 
 /// Список вместе со своим файлом.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Connectors {
     list: Vec<Connector>,
     /// `None` — хранить негде: список живёт до закрытия программы.
@@ -128,11 +148,14 @@ impl Connectors {
     }
 
     /// Меняет список и записывает его. Не записалось — всё остаётся как было: права, которых нет в файле, после перезапуска
-    /// исчезли бы.
+    /// исчезли бы. От чтения до записи список занят: правка, сделанная тем временем другой программой, иначе пропала бы.
     fn change<T>(
         &mut self,
         how: impl FnOnce(&mut Vec<Connector>) -> Result<T, ConnectorsError>,
     ) -> Result<T, ConnectorsError> {
+        let turn = self.path.as_deref().map(private_file::Turn::wait);
+        let _turn = turn.transpose().map_err(|error| self.not_written(&error))?;
+        self.refresh();
         if let Some(problem) = &self.problem {
             return Err(problem.clone());
         }
@@ -156,12 +179,16 @@ impl Connectors {
             let written = private_file::replace(path, &bytes);
             written.map(|()| bytes).map_err(|error| error.to_string())
         });
-        let bytes = written.map_err(|why| ConnectorsError::NotWritten {
-            path: path.clone(),
-            why,
-        })?;
+        let bytes = written.map_err(|why| self.not_written(&why))?;
         self.in_file = Some(Ok(Some(bytes)));
         Ok(())
+    }
+
+    fn not_written(&self, why: &impl ToString) -> ConnectorsError {
+        ConnectorsError::NotWritten {
+            path: self.path.clone().unwrap_or_default(),
+            why: why.to_string(),
+        }
     }
 
     /// Заводит коннектор и отдаёт его секрет: больше его никто не покажет.
@@ -182,7 +209,7 @@ impl Connectors {
             grants,
             pages: Vec::new(),
             last_seen: None,
-            secret_sha256: SecretPrint::of(&secret).to_string(),
+            secret_sha256: Print::of(&secret),
         };
         self.change(|list| {
             list.push(connector);
@@ -222,7 +249,7 @@ impl Connectors {
     /// Прежний секрет с этого мига не годится.
     pub fn replace_secret(&mut self, id: &ConnectorId) -> Result<Secret, ConnectorsError> {
         let secret = new_secret()?;
-        let print = SecretPrint::of(&secret).to_string();
+        let print = Print::of(&secret);
         self.edit(id, |connector| connector.secret_sha256 = print)?;
         Ok(secret)
     }

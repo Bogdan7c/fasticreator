@@ -49,8 +49,6 @@ impl Admission {
         how: impl FnOnce(&mut Connectors) -> Result<T, ConnectorsError>,
     ) -> Result<T, ConnectorsError> {
         let mut listed = self.lock();
-        // Чужую правку файла свежая своя не затирает.
-        listed.connectors.refresh();
         let done = how(&mut listed.connectors);
         listed.apply(&self.host, &self.door);
         done
