@@ -1,6 +1,6 @@
 //! Чужие программы: страница «Connections» в настройках и плашка с их просьбой поверх редактора.
 mod question;
-mod words;
+pub(crate) mod words;
 
 pub use question::show as show_question;
 

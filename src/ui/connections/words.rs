@@ -53,15 +53,25 @@ pub fn deed(deed: &Deed, now: SystemTime) -> String {
             _ => format!("{label} · {objects} objects"),
         },
         What::SteppedBack { .. } => "Took back its own change".to_owned(),
-        What::Acted(action) => match action.as_str() {
-            "project.save" | "project.save_as" => "Saved the project".to_owned(),
-            "project.open" => "Opened a project".to_owned(),
-            "project.new" => "Started a new project".to_owned(),
-            other => other.to_owned(),
-        },
+        What::Acted(action) => acted(action).unwrap_or("Used the editor").to_owned(),
     };
     let past = now.duration_since(deed.at).unwrap_or_default();
     format!("Last: {what} · {}", ago(past))
+}
+
+/// Действие словами. `None` — их ещё не придумали: имени из языка сообщений человеку не показывают, и о таком действии напоминает
+/// проверка `every_action_has_words_for_the_person`.
+pub fn acted(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "project.save" | "project.save_as" => "Saved the project",
+        "project.open" => "Opened a project",
+        "project.new" => "Started a new project",
+        "export.video" => "Started a video export",
+        "job.cancel" => "Stopped its own work",
+        "settings.set" => "Changed the editor settings",
+        "settings.reset" => "Reset some editor settings",
+        _ => return None,
+    })
 }
 
 pub fn ago(past: Duration) -> String {

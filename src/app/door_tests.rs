@@ -10,7 +10,7 @@ use crate::{
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
     state::settings_window::SettingsPage,
     test_support::TempDir,
-    ui::connections::ConnectionsAction,
+    ui::connections::{ConnectionsAction, words},
     workspace::WorkspaceAction,
 };
 use client::{
@@ -20,8 +20,8 @@ use client::{
 use egui_kittest::kittest::Queryable as _;
 use kernel::{Arrival, DiskFiles, Host, Link, Rights, Standing, reasons};
 use protocol::{
-    ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting, RefusalCode, Right,
-    Scope, ServerMessage,
+    CapabilityKind, ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting,
+    RefusalCode, Right, Scope, ServerMessage,
 };
 use serde_json::{Value, json};
 use std::{
@@ -592,6 +592,23 @@ fn an_edit_made_while_the_person_picks_a_file_is_not_lost() {
     bench.window.settle();
     assert_eq!(bench.window.app().save.question(), None);
     assert_eq!(bench.markers(), before);
+}
+
+/// На странице говорят словами, что программа сделала последним. Новое действие без слов сюда не проходит.
+#[test]
+fn every_action_has_words_for_the_person() {
+    let mut bench = Bench::new();
+    let session = bench.window.app().controller.host().session();
+    let deeds = session
+        .capabilities()
+        .0
+        .iter()
+        .filter(|own| matches!(own.kind, CapabilityKind::Action | CapabilityKind::Job));
+    let ids: Vec<_> = deeds.map(|own| own.id.as_str()).collect();
+    assert!(ids.contains(&"settings.set") && ids.contains(&"export.video"));
+    for id in ids {
+        assert!(words::acted(id).is_some(), "нет слов для {id}");
+    }
 }
 
 /// Нажимает кнопку по надписи: так её нажал бы человек. Ушедшую за край прокручивает на вид.
