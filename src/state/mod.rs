@@ -1,6 +1,7 @@
 //! Состояние интерфейса, разбитое по зонам окна, плюс общие утилиты времени.
 //! Каждая зона владеет своим состоянием, root UiState только собирает их.
 // Импортируем точное время документа.
+use typed_number::is_decimal_mark;
 use crate::model::time::{TICKS_PER_SECOND, Time};
 // Импортируем частоту кадров проекта.
 use crate::model::settings::FrameRate;
@@ -13,6 +14,8 @@ pub mod note_desk;
 pub mod recording;
 pub mod row_maker;
 pub mod ui_state;
+/// Набор чисел: какие знаки считаются десятичной точкой.
+pub(crate) mod typed_number;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
 pub use ui_state::{EditorInputZone, UiState};
 /// Пояснения к эффектам.
@@ -172,12 +175,13 @@ fn timecode_nominal_fps(frame_rate: FrameRate) -> u64 {
 
 /// Написанные поля справа налево: кадры, секунды, минуты, часы. `None` — поле не написано.
 fn timecode_fields(input: &str) -> Result<[Option<u64>; 4], TimecodeParseError> {
-    const SEPARATORS: [char; 4] = [':', ';', '.', ','];
+    // Точка таймкода — тоже разделитель, какой бы знак ни дала её клавиша.
+    let is_separator = |symbol: char| matches!(symbol, ':' | ';') || is_decimal_mark(symbol);
     if !input.chars().any(|symbol| symbol.is_ascii_digit()) {
         return Err(TimecodeParseError::InvalidShape);
     }
-    let written: Vec<&str> = if input.contains(SEPARATORS) {
-        input.rsplit(SEPARATORS).collect()
+    let written: Vec<&str> = if input.contains(is_separator) {
+        input.rsplit(is_separator).collect()
     } else if input.is_ascii() {
         input.as_bytes().rchunks(2).map(ascii_text).collect()
     } else {
@@ -316,6 +320,15 @@ mod tests {
         assert_eq!(
             parse_timecode("00:00:00:25", frame_rate),
             Err(TimecodeParseError::ValueOutOfRange)
+        );
+    }
+
+    #[test]
+    fn timecode_accepts_the_decimal_key_of_a_russian_layout() {
+        let rate = FrameRate::whole(25).unwrap();
+        assert_eq!(
+            parse_timecode("5ю10", rate),
+            parse_timecode("00:00:05:10", rate)
         );
     }
 
