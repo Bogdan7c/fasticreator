@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use gpu::{NoFrame, Presented, Size, WindowOutput};
 use media_engine::{Gpu, Validation};
 use std::{sync::Arc, time::Duration};
+use trace::FrameTrace;
 use winit::window::Window;
 
 /// Под интерфейсом ничего нет: кадр начинается с чёрного.
@@ -43,6 +44,8 @@ pub(super) struct UiFrame {
     pub(super) textures_delta: egui::TexturesDelta,
     pub(super) size_in_pixels: [u32; 2],
     pub(super) pixels_per_point: f32,
+    /// Кадр превью, впервые видимый в этом кадре окна.
+    pub(super) carries: Option<FrameTrace>,
 }
 
 /// Чем закончилась попытка показать кадр. Поломка приходит ошибкой.
@@ -86,6 +89,8 @@ pub(super) struct Renderer {
     gpu: Gpu,
     /// Рисовальщик общий с приложением: оно регистрирует в нём кадры видео.
     textures: Arc<GpuTextures>,
+    /// Метка кадра превью, ещё не ушедшая на экран: брошенный кадр окна её не теряет.
+    carries: Option<FrameTrace>,
 }
 
 impl Renderer {
@@ -100,6 +105,7 @@ impl Renderer {
             output,
             gpu,
             textures: Arc::new(GpuTextures::new(painter)),
+            carries: None,
         })
     }
 
@@ -147,7 +153,9 @@ impl Renderer {
             mut textures_delta,
             size_in_pixels: [width, height],
             pixels_per_point,
+            carries,
         } = frame;
+        self.carries = carries.or(self.carries);
         let uploaded = self.textures.painter().upload(&textures_delta);
         let outcome = uploaded
             .context("Не удалось загрузить шрифты и значки")
@@ -183,12 +191,16 @@ impl Renderer {
         // Размер окна может измениться раньше события Resized, особенно в XWayland.
         self.resize(screen.pixels.width, screen.pixels.height)?;
         let geometry = self.textures.painter().prepare(jobs)?;
+        let carries = self.carries;
         let outcome = draw_until_accepted(|| {
             let mut recorder = self.gpu.recorder()?;
-            let target = match self.output.acquire()? {
+            let mut target = match self.output.acquire()? {
                 Ok(target) => target,
                 Err(reason) => return Ok(Err(reason)),
             };
+            if let Some(frame) = carries {
+                target.carry(frame);
+            }
             let span = recorder.begin_span("Interface");
             self.textures.painter().paint(
                 &mut recorder,
@@ -204,6 +216,9 @@ impl Renderer {
                 .present(recorder, target, || window.pre_present_notify())?;
             Ok(Ok(presented))
         })?;
+        if outcome == DrawOutcome::Queued {
+            self.carries = None;
+        }
         self.textures.release_retired();
         // Иначе память показанных кадров копилась бы до следующего ожидания. Соседа, который уже убирает, поток
         // окна не ждёт.

@@ -9,6 +9,7 @@ mod session;
 mod skips;
 mod sound;
 mod soundtrack;
+mod stumble;
 
 #[cfg(test)]
 mod tests;

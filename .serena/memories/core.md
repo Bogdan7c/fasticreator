@@ -66,3 +66,4 @@ Owner decisions (binding):
 - No buttons without an action.
 
 Older step-by-step history: `mem:history/core-until-2026-10`. All `playback-*`, `engine-preparation`, `preview-transport`, `final-ui-acceptance` memories are historical.
+- Black box in the program: `src/black_box/` (`BlackBox`, the only owner of the recorder), signals of trouble, `src/workspace/black_box*.rs` (`[black_box]`, only differences are written), page `src/ui/settings/diagnostics`, desk `src/app/black_box_desk.rs`. Stumbles of playback: `media-engine/src/playback/stumble.rs`. Events: `docs/core/events.md`.

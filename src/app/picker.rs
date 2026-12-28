@@ -32,6 +32,10 @@ pub trait FilePicker: Send + Sync {
     /// Куда записать готовое видео. О замене файла спрашивает сам диалог.
     fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf>;
     fn pick_subtitles_to_save(&self, suggested: &Path) -> Option<PathBuf>;
+    /// Куда записать отчёт о происшествии: это папка, которой ещё нет. Подставному выбору он обычно не нужен.
+    fn pick_report_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
     /// Рисунки SVG. Подставному выбору они обычно не нужны.
     fn pick_drawings(&self, _: DrawingChoice) -> Vec<PathBuf> {
         Vec::new()
@@ -167,6 +171,10 @@ impl FilePicker for SystemFilePicker {
 
     fn pick_folder(&self) -> Option<PathBuf> {
         self.dialog().pick_folder()
+    }
+
+    fn pick_report_to_save(&self, suggested: &Path) -> Option<PathBuf> {
+        self.save_dialog(suggested).save_file()
     }
 
     fn pick_video_to_save(&self, suggested: &Path) -> Option<PathBuf> {

@@ -290,6 +290,7 @@ impl WindowRuntime {
                 textures_delta: output.textures_delta,
                 size_in_pixels: [size.width, size.height],
                 pixels_per_point: output.pixels_per_point,
+                carries: editor.take_frame_to_carry(),
             },
         )?;
         let frame_outcome = match outcome {

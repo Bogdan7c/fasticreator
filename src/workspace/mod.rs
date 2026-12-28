@@ -12,6 +12,9 @@
 
 // Подмодуль авто-режима: как окно делится между панелями, пока кромки не двигали.
 pub mod auto_layout;
+/// Что редактор помнит о себе.
+pub mod black_box;
+mod black_box_file;
 // Подмодуль геометрии компоновки: размеры панелей и пределы, которые защищают центр.
 pub mod limits;
 pub mod render_cache;
@@ -47,6 +50,7 @@ mod branding_tests;
 // Отдаём наружу геометрию компоновки: её применяют панели окна.
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 // Отдаём наружу настройки, имена панелей и масштаб интерфейса.
+pub use black_box::{BlackBoxSettings, Detail};
 pub use render_cache::{FrameChoice, FrameScale, RenderCacheSettings};
 #[cfg(test)]
 pub(crate) use settings::PitchSettings;
@@ -82,7 +86,7 @@ const WRITE_DELAY_SECONDS: f64 = 1.0;
 const SIZE_EPSILON: f32 = 0.5;
 
 // Действие меню Layout: компоновка меняется только им, как документ — действиями редактора.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspaceAction {
     // Показать или скрыть панель.
     TogglePanel(PanelId),
@@ -98,6 +102,8 @@ pub enum WorkspaceAction {
     ToggleMixer,
     /// Показать, убрать или переставить цветовые приборы.
     SetScopes(scopes::ScopeSettings),
+    /// Что редактор помнит о себе.
+    SetBlackBox(Box<BlackBoxSettings>),
 }
 
 // Что панель получает от владельца настроек на этот кадр.
@@ -221,6 +227,10 @@ impl Workspace {
     pub fn apply(&mut self, action: WorkspaceAction, ctx: &Context, layout: &LayoutConfig) {
         // Разбираем, что именно попросил пользователь.
         match action {
+            WorkspaceAction::SetBlackBox(black_box) => {
+                self.settings.black_box = *black_box;
+                self.mark_pending(ctx);
+            }
             // Переключение видимости панели.
             WorkspaceAction::TogglePanel(panel) => {
                 // Новое состояние обратно текущему.

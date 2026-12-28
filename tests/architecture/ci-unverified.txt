@@ -90,6 +90,7 @@ media-engine::denoise::film_tests::a_noisy_file_is_shown_clean_and_the_knob_retu
 media-engine::denoise::tests::noise_goes_away_from_things_that_stand_and_things_that_move | нагрузка | чистка на занятой машине не добирает обещанного качества
 media-engine::denoise::tests::repeated_frames_do_not_fool_the_cleaner | нагрузка | чистка на занятой машине не добирает обещанного качества
 media-engine::render::machine::tests::the_trial_knows_the_price_of_a_step | нагрузка | замеренная цена шага растёт, когда ядра заняты
+media-engine::a_frozen_program_a_lost_window_and_a_silent_card_are_each_told | нагрузка | голодный проигрыватель запинается и там, где его не просили
 media-engine::the_records_name_the_stage_that_was_slow | нагрузка | голодный проигрыватель перескакивает нарочно замедленный кадр
 media-engine::tracking::tests::worker_reports_on_the_way_and_can_be_stopped | нагрузка | фоновый счёт успевает дойти до конца раньше, чем его остановят
 media-engine::transcript::tests::a_heard_file_is_never_heard_again | нагрузка | крошечная сеть распознавания на программной карте не укладывается в ожидание

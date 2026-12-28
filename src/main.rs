@@ -3,6 +3,8 @@
 
 // Декларируем модуль приложения с панелями.
 mod app;
+/// Память редактора о своих последних минутах.
+mod black_box;
 mod shell;
 // Субтитры из речи: деление на подписи и запись SRT.
 mod captions;
@@ -93,7 +95,10 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     font_shelf::FontShelf::system().connect();
     // Этот ключ передаёт только сам редактор: человеку он не нужен, поэтому в справке его нет.
     if args.first().is_some_and(|flag| flag == export::HELPER_FLAG) {
-        return Ok(export::run_helper());
+        return Ok(export::run_helper(&app::black_box_settings(
+            &AppConfig::default(),
+            None,
+        )));
     }
     // Так же, без окна, пробуют незнакомый эффект.
     if args
@@ -162,6 +167,8 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         "Default layout does not keep the center readable in the minimum window",
     );
     shell::validate_host_environment()?;
+    // Журнал заводится раньше движка и видеокарты: всё, что случится при их запуске, уже записано.
+    let black_box = app::start_black_box(&config, run.start.workspace_path.as_deref());
     let shell_settings = shell::WindowSettings::from_request(&config, &run)?;
     // Список системных шрифтов собирается заранее: первый титр не задержит кадр.
     std::thread::Builder::new()
@@ -169,7 +176,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .spawn(|| lettering::Fonts::shared().families())?;
     // Единственный native host получает готовые настройки и владельцев редактора.
     shell::run(
-        move |gpu| EditorApp::start(config, run.start, gpu),
+        move |gpu| EditorApp::start(config, run.start, gpu, black_box),
         shell_settings,
     )?;
     Ok(std::process::ExitCode::SUCCESS)

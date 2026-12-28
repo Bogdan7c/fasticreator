@@ -6,6 +6,7 @@ use super::{
     programme::{PlannedProgramme, SideView, ViewPace},
     ready_frames::{FramePurpose, PictureSources, Stills},
     skips::{LastFrame, Mark, Room, Stride},
+    stumble::{Shown, StumbleWatch},
 };
 use crate::{
     audio::SoundLevels,
@@ -82,6 +83,12 @@ impl PictureJob {
     }
 }
 
+/// Кадр, ждущий окна, и когда за него взялись.
+struct Waiting {
+    drawn: Drawn,
+    ordered: Instant,
+}
+
 pub(super) enum PictureWork {
     Render(PictureJob),
     /// Кадры готовы, есть время открыть файлы будущих клипов.
@@ -112,7 +119,9 @@ pub(super) struct Session {
     content: u64,
     /// Меняется с каждым запуском: звук по нему узнаёт, откуда играть.
     start: u64,
-    ready: VecDeque<Drawn>,
+    ready: VecDeque<Waiting>,
+    /// Не стояла ли картинка дольше положенного между кадрами, которые забирало окно.
+    stumbles: StumbleWatch,
     /// Кадр, готовившийся последним.
     last: Option<LastFrame>,
     /// Когда окно в последний раз приходило за кадром.
@@ -155,6 +164,7 @@ impl Session {
             content: 0,
             start: 0,
             ready: VecDeque::new(),
+            stumbles: StumbleWatch::default(),
             last: None,
             visited: None,
             shown: None,
@@ -285,6 +295,8 @@ impl Session {
         self.sound = SoundReadiness::Pending;
         self.meters.clear();
         self.drop_ready();
+        // Прыжок человека и смена скорости — не заминка: счёт начинается заново.
+        self.stumbles.forget();
     }
 
     /// Громкость куска, который начнёт звучать через `starts_at` после запуска `start`.
@@ -303,8 +315,8 @@ impl Session {
     }
 
     fn drop_ready(&mut self) {
-        for drawn in self.ready.drain(..) {
-            journal::unused(drawn.picture.trace);
+        for waiting in self.ready.drain(..) {
+            journal::unused(waiting.drawn.picture.trace);
         }
         self.last = None;
     }
@@ -527,7 +539,8 @@ impl Session {
                         drawn: self.mark(drawn.finished),
                         room: None,
                     });
-                    self.ready.push_back(drawn);
+                    let ordered = job.ordered.at;
+                    self.ready.push_back(Waiting { drawn, ordered });
                     self.start_clock_if_ready(now);
                 } else {
                     journal::unused(job.trace);
@@ -570,7 +583,7 @@ impl Session {
     /// Записывает, что окно не приходило, хотя готовый кадр уже пора было показать. Меньше времени одного кадра —
     /// обычный ход: окно и монтаж тикают вразнобой.
     fn window_away(&self, now: Instant) -> Option<JobId> {
-        let first = self.ready.front()?;
+        let first = &self.ready.front()?.drawn;
         let due = self.clock.as_ref()?.reaches(first.picture.at)?;
         let since = due.max(first.finished);
         let since = self.visited.map_or(since, |visited| since.max(visited));
@@ -588,7 +601,10 @@ impl Session {
             None
         };
         self.visited = Some(now);
+        // Когда взялись за кадр, доставшийся окну в этот раз, и когда его дорисовали.
+        let mut taken = None;
         if self.phase == PlaybackPhase::Playing {
+            self.stumbles.visit(now);
             let at = self.position(now);
             let due = |drawn: &Drawn| {
                 if self.rate > 0.0 {
@@ -598,8 +614,15 @@ impl Session {
                 }
             };
             let was_full = !self.has_room();
-            while self.ready.front().is_some_and(due) {
-                let next = self.ready.pop_front().map(|drawn| drawn.picture);
+            while self
+                .ready
+                .front()
+                .is_some_and(|waiting| due(&waiting.drawn))
+            {
+                let next = self.ready.pop_front().map(|waiting| {
+                    taken = Some((waiting.ordered, waiting.drawn.finished));
+                    waiting.drawn.picture
+                });
                 let missed = std::mem::replace(&mut self.fresh, next);
                 if let Some(missed) = missed {
                     let why = WhySkipped::TakenLate(window_away);
@@ -625,6 +648,27 @@ impl Session {
         // Отставание меньше одного кадра глазом не отличить.
         if let Some(by) = behind.filter(|behind| *behind >= self.frame_length()) {
             journal::drifted(frame.trace, by, window_away);
+        }
+        if let Some((ordered, finished)) = taken {
+            let is_window_away = window_away.is_some();
+            let lasts = self.frame_length();
+            // Пока звук не дошёл до динамика, часы стоят и картинка ждёт их по праву.
+            let clock = self.clock.as_ref();
+            let Some(clock) = clock.filter(|clock| !clock.played(now).is_zero()) else {
+                self.stumbles.forget();
+                return Some(frame);
+            };
+            let shown = Shown {
+                now,
+                ordered,
+                finished,
+                is_window_away,
+                sound_jumps: clock.jumps(),
+                lasts,
+            };
+            if let Some(stumble) = self.stumbles.shown(&shown) {
+                journal::stumbled(frame.trace, stumble, window_away);
+            }
         }
         Some(frame)
     }

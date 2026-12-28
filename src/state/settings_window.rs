@@ -16,10 +16,11 @@ pub enum SettingsPage {
     Noise,
     Detail,
     SmoothMotion,
+    Diagnostics,
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::General,
         Self::Timeline,
         Self::Playback,
@@ -31,6 +32,7 @@ impl SettingsPage {
         Self::Noise,
         Self::Detail,
         Self::SmoothMotion,
+        Self::Diagnostics,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -46,6 +48,7 @@ impl SettingsPage {
             Self::Detail => "Detail",
             Self::SmoothMotion => "Smooth motion",
             Self::Storage => "Storage",
+            Self::Diagnostics => "Diagnostics",
         }
     }
 }

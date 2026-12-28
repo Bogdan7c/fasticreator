@@ -12,6 +12,9 @@ egui-winit.workspace = true
 winit.workspace = true
 # Видеокарта: вывод в окно и рисование интерфейса.
 gpu = { path = "crates/gpu" }
+# Журнал событий и чёрный ящик над ним: чем владеет модуль `black_box`.
+trace = { path = "crates/trace" }
+recorder = { path = "crates/recorder" }
 # Вершины и пиксели интерфейса уходят на видеокарту байтами без ручных преобразований.
 bytemuck = { version = "1", features = ["derive"] }
 # Ждёт ответа рабочего стола о светлой или тёмной теме.
