@@ -581,7 +581,7 @@ impl EditorApp {
         let is_calm = now - since >= pause;
         // Кадр, которого ждут глаза, рисуется той же видеокартой.
         let is_awaited = self.playback.awaits_frame();
-        let is_exporting = self.exports.has_work();
+        let is_exporting = self.exports.queue().has_work();
         if is_exporting {
             // Экспорт достраивает нужное сам, и второй кодер рядом с ним ни к чему.
             self.cache_desk.stop();

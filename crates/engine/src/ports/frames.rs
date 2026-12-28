@@ -1,0 +1,494 @@
+//! Ресурс `project.frame`: кадр подтверждённого проекта.
+use super::{
+    ServingLimits, input,
+    montages::{Lacking, Montages, Need},
+    studio::Craft,
+    workshop::Kit,
+};
+use crate::{
+    frame_look::FrameLook,
+    model::project::{Place, Project},
+    plan::Purpose,
+    timeline::to_media_time,
+    whole_montage::Show,
+};
+use kernel::{LentBytes, Offer, Supply, Wanted, reasons};
+use media_engine::{
+    render::{FrameRenderer, Handout, MostPoints, RenderPace, RenderedFrame},
+    stacks::FramePrint,
+    time::{MediaRange, MediaTime},
+    timeline::{PixelSize, Timeline},
+};
+use operations::wire::{
+    Around,
+    ids::{ClipRef, EffectRef},
+    time::Moment,
+};
+use protocol::{
+    Capability, CapabilityKind, ColorMeaning, CopyCost, Delivery, HistoryEffect, Refusal,
+    RefusalCode, ResourceShape, Right,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use std::{
+    num::NonZeroU64,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
+
+pub(super) const FRAME: &str = "project.frame";
+
+/// Байтов на точку картинки: у каждого из четырёх каналов свой.
+const POINT: u64 = 4;
+
+/// Шире этого картинок у видеокарты не бывает. Не настройка: предел железа.
+const WIDEST: u32 = 16_384;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FrameInput {
+    /// Момент монтажа. Рисуется кадр, в который он попал.
+    at: Moment,
+    /// Рамка, в которую вписать кадр; пропорции остаются. Не названа — кадр проекта.
+    #[serde(default)]
+    within: Option<Room>,
+    #[serde(default)]
+    quality: Quality,
+    #[serde(default)]
+    if_lacking: IfLacking,
+    #[serde(default)]
+    look: Look,
+}
+
+/// Рамка в точках.
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Room {
+    #[schemars(range(min = 1, max = 16_384))]
+    width: u32,
+    #[schemars(range(min = 1, max = 16_384))]
+    height: u32,
+}
+
+/// Насколько точно считать.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Quality {
+    /// Так, как кадр ляжет в файл.
+    #[default]
+    Final,
+    /// Веществу, которому это разрешили, хватит черновика.
+    Draft,
+}
+
+impl Quality {
+    const fn purpose(self) -> Purpose {
+        match self {
+            Self::Final => Purpose::Final,
+            Self::Draft => Purpose::Editing,
+        }
+    }
+}
+
+/// Что делать, когда готово ещё не всё: не посчитан путь камеры, нет копии без шума, потерян файл.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum IfLacking {
+    /// Отдать как есть и назвать недостающее в `lacking`.
+    #[default]
+    Show,
+    /// Отказать: «позже», `resource.lacking`.
+    Refuse,
+}
+
+impl IfLacking {
+    pub fn check(self, lacking: &Lacking) -> Result<(), Refusal> {
+        match self {
+            Self::Refuse if !lacking.is_empty() => Err(lacking.refusal()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Какую сторону монтажа показать.
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(tag = "show", rename_all = "snake_case", deny_unknown_fields)]
+enum Look {
+    /// Кадр целиком.
+    #[default]
+    Finished,
+    /// Без этих правок.
+    WithoutEffects { effects: Vec<OwnEffect> },
+    /// Эти клипы без единой правки.
+    Bare { clips: Vec<ClipRef> },
+    /// Эти клипы со своими правками, но без слоёв коррекции над ними.
+    WithoutLayers { clips: Vec<ClipRef> },
+    /// Место, на которое действует правка: белое на чёрном. Без правки — весь клип.
+    Reach {
+        clip: ClipRef,
+        #[serde(default)]
+        effect: Option<EffectRef>,
+    },
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OwnEffect {
+    clip: ClipRef,
+    effect: EffectRef,
+}
+
+impl Look {
+    fn read(self, around: &Around<'_>) -> Result<FrameLook, Refusal> {
+        let clips = |clips: Vec<ClipRef>| {
+            let clips = clips.into_iter();
+            let clips = clips.map(|clip| input::field(clip, around, "look.clips"));
+            clips.collect::<Result<Vec<_>, _>>()
+        };
+        Ok(match self {
+            Self::Finished => FrameLook::Finished,
+            Self::WithoutEffects { effects } => {
+                let effects = effects.into_iter().map(|own| {
+                    let clip = input::field(own.clip, around, "look.effects.clip")?;
+                    let effect = input::field(own.effect, around, "look.effects.effect")?;
+                    Ok((clip, effect))
+                });
+                FrameLook::WithoutEffects(effects.collect::<Result<_, Refusal>>()?)
+            }
+            Self::Bare { clips: own } => FrameLook::Bare(clips(own)?),
+            Self::WithoutLayers { clips: own } => FrameLook::WithoutLayers(clips(own)?),
+            Self::Reach { clip, effect } => {
+                let clip = input::field(clip, around, "look.clip")?;
+                let effect = effect.map(|own| input::field(own, around, "look.effect"));
+                FrameLook::Reach(vec![(clip, effect.transpose()?)])
+            }
+        })
+    }
+}
+
+pub(super) fn described(limits: &ServingLimits) -> Capability {
+    Capability {
+        id: FRAME.to_owned(),
+        kind: CapabilityKind::Resource,
+        summary: format!(
+            "Кадр проекта таким, каким он ляжет в файл. Чужому процессу он приходит байтами, и длинная сторона такой \
+             картинки не больше {}; клиенту внутри программы — текстурой видеокарты, без копии.",
+            limits.picture_side
+        ),
+        input: input::schema_of::<FrameInput>(),
+        output: serde_json::json!({ "type": "null" }),
+        rights: vec![Right::ReadFrames],
+        history: HistoryEffect::None,
+        can_cancel: false,
+        refusals: [
+            reasons::CARD_NOT_OPENED,
+            reasons::MOMENT_OUTSIDE,
+            reasons::PICTURE_TOO_LARGE,
+            reasons::RESOURCE_LACKING,
+            reasons::LEASE_DELIVERY,
+            reasons::ENGINE_FAILED,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    }
+}
+
+/// Разобранная просьба.
+pub(super) struct FrameOrder {
+    need: Need,
+    at: MediaTime,
+    within: Option<Room>,
+    quality: Quality,
+    if_lacking: IfLacking,
+    handing: Handing,
+}
+
+/// Каким путём отдать кадр.
+#[derive(Clone, Copy)]
+enum Handing {
+    /// Текстурой, без копии.
+    Texture,
+    /// Байтами, не длиннее этой стороны.
+    Bytes { side: u32 },
+}
+
+/// Разбирает просьбу в потоке клиента: ошибка в ней мастера не отвлекает.
+pub(super) fn order(wanted: &Wanted<'_>, limits: &ServingLimits) -> Result<FrameOrder, Refusal> {
+    let input: FrameInput = input::read(wanted.input)?;
+    let handing = wanted
+        .deliveries
+        .iter()
+        .find_map(|delivery| match delivery {
+            Delivery::Shared => Some(Handing::Texture),
+            Delivery::Raw => Some(Handing::Bytes {
+                side: limits.picture_side.get(),
+            }),
+            Delivery::Exported | Delivery::Encoded => None,
+        });
+    let handing = handing
+        .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::LEASE_DELIVERY))?;
+    let (document, knowledge) = (&wanted.frozen.document, &wanted.frozen.knowledge);
+    let names = input::no_names();
+    let at = input::field(input.at, &Around::new(document, &names, knowledge), "at")?;
+    let look = match input.look {
+        Look::Finished => FrameLook::Finished,
+        // Клипы называют в том монтаже, о котором просьба.
+        look => {
+            let seen = standing_at(document, wanted.place)?;
+            look.read(&Around::new(&seen, &names, knowledge))?
+        }
+    };
+    Ok(FrameOrder {
+        need: Need {
+            frozen: wanted.frozen.clone(),
+            place: wanted.place,
+            purpose: input.quality.purpose(),
+            show: Show::Picture(look),
+        },
+        at: to_media_time(at),
+        within: input.within,
+        quality: input.quality,
+        if_lacking: input.if_lacking,
+        handing,
+    })
+}
+
+fn standing_at(document: &Project, place: Place) -> Result<Project, Refusal> {
+    let opened = document.opened_at(place.sequence);
+    opened.map_err(|_| Refusal::new(RefusalCode::NotFound).in_field("place"))
+}
+
+/// Кадр в видеопамяти для клиента внутри программы. Живёт, пока жива аренда.
+pub struct SharedFrame(pub RenderedFrame);
+
+/// Рисует кадры для клиентов.
+pub(super) struct FrameCraft {
+    montages: Montages,
+    tools: Option<Tools>,
+}
+
+struct Tools {
+    renderer: FrameRenderer,
+    /// Собирается первой просьбой о байтах.
+    handout: Option<Handout>,
+}
+
+impl FrameCraft {
+    pub fn new() -> Self {
+        Self {
+            montages: Montages::default(),
+            tools: None,
+        }
+    }
+}
+
+impl Craft for FrameCraft {
+    type Order = FrameOrder;
+
+    fn make(
+        &mut self,
+        order: FrameOrder,
+        kit: Kit,
+        cancel: &AtomicBool,
+    ) -> Result<Supply, Refusal> {
+        let (variant, revision) = (order.need.frozen.variant, order.need.frozen.revision);
+        let montage = self.montages.ready(order.need, &kit, cancel)?;
+        let timeline = &montage.timeline;
+        let shown = frame_around(timeline, order.at)?;
+        let print = FramePrint::of(timeline, shown.start);
+        let mut lacking = Lacking::of(&montage, shown);
+        lacking.note_prepared(&print.lacking);
+        let size = size_of(timeline.canvas, order.within, order.handing)?;
+        let tools = self.tools.get_or_insert_with(|| Tools {
+            renderer: FrameRenderer::new(kit.gpu.clone(), RenderPace::Offline),
+            handout: None,
+        });
+        if !lacking.is_empty() {
+            self.montages.look_again(&kit);
+            // Рисовальщик помнит и то, чего на диске не нашёл.
+            tools.renderer.close_sources();
+        }
+        order.if_lacking.check(&lacking)?;
+        let frame = tools.renderer.render(timeline, shown.start, size);
+        let frame = frame.map_err(|error| input::engine_failed(&error))?;
+        // Клип, который не нарисовался, кадра не отменяет, но промолчать о нём нельзя.
+        for issue in &frame.issues {
+            eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);
+        }
+        lacking.note(!frame.issues.is_empty(), Lacking::SOURCE);
+        order.if_lacking.check(&lacking)?;
+        let bytes = u64::from(size.width) * u64::from(size.height) * POINT;
+        let offer = Offer {
+            variant,
+            revision,
+            shape: ResourceShape::Picture {
+                width: size.width,
+                height: size.height,
+                pixel: "rgba8".to_owned(),
+                color: shown_color(),
+            },
+            delivery: Delivery::Shared,
+            cost: CopyCost {
+                bytes,
+                ..CopyCost::default()
+            },
+            is_draft: order.quality == Quality::Draft || !lacking.is_empty(),
+            inputs: print_of(&print, size, order.quality, &lacking),
+            lacking: lacking.names(),
+            // Дольше общего предела ядро всё равно не отдаст.
+            keep_for: Duration::MAX,
+        };
+        let Handing::Bytes { side } = order.handing else {
+            return Ok(Supply {
+                offer,
+                resource: Arc::new(SharedFrame(frame)),
+            });
+        };
+        let handout = match &tools.handout {
+            Some(ready) => ready,
+            None => {
+                let built = Handout::build(&kit.gpu);
+                let built = built.map_err(|error| input::engine_failed(&error))?;
+                tools.handout.insert(built)
+            }
+        };
+        let side = u64::from(side);
+        let most = MostPoints(NonZeroU64::new(side * side).unwrap_or(NonZeroU64::MIN));
+        let taken = handout.take(&frame, most);
+        let taken = taken.map_err(|error| input::engine_failed(&error))?;
+        Ok(Supply {
+            offer: Offer {
+                delivery: Delivery::Raw,
+                cost: CopyCost {
+                    // Точки складывает подряд шейдер, а процессор читает уже их копию.
+                    on_card: 2,
+                    to_processor: 1,
+                    bytes,
+                },
+                ..offer
+            },
+            resource: Arc::new(LentBytes(taken)),
+        })
+    }
+
+    fn rest(&mut self) {
+        self.tools = None;
+        self.montages.rest();
+    }
+}
+
+/// Цвет готового кадра: те же числа, что идут в файл, и помечены они там так же.
+fn shown_color() -> ColorMeaning {
+    ColorMeaning {
+        stage: "display".to_owned(),
+        primaries: "bt709".to_owned(),
+        transfer: "bt709".to_owned(),
+    }
+}
+
+/// Кадр монтажа, в который попал момент. Пустой проект показывает свой первый кадр: он чёрный.
+fn frame_around(timeline: &Timeline, at: MediaTime) -> Result<MediaRange, Refusal> {
+    let is_inside = at == MediaTime::ZERO || (MediaTime::ZERO..timeline.duration).contains(&at);
+    if !is_inside {
+        return Err(outside("at", timeline.duration));
+    }
+    let rate = timeline.frame_rate;
+    let number = rate.frame_index(at);
+    let [start, end] = [number, number + 1].map(|frame| rate.frame_start(frame));
+    Ok(MediaRange::new(start, end))
+}
+
+pub(super) fn outside(field: &str, duration: MediaTime) -> Refusal {
+    Refusal::new(RefusalCode::OutOfRange)
+        .because(reasons::MOMENT_OUTSIDE)
+        .in_field(field)
+        .with("duration_s", duration.as_secs_f64())
+}
+
+/// Размер картинки. Названная рамка, которой не выйти за предел, — отказ, а неназванная просто поджимается под него.
+fn size_of(
+    canvas: PixelSize,
+    within: Option<Room>,
+    handing: Handing,
+) -> Result<PixelSize, Refusal> {
+    let most = match handing {
+        Handing::Texture => WIDEST,
+        Handing::Bytes { side } => side.min(WIDEST),
+    };
+    let size = match within {
+        Some(room) => fitted(canvas, room),
+        None if canvas.width.max(canvas.height) <= most => canvas,
+        None => fitted(
+            canvas,
+            Room {
+                width: most,
+                height: most,
+            },
+        ),
+    };
+    if size.width.max(size.height) > most {
+        return Err(Refusal::new(RefusalCode::OutOfRange)
+            .because(reasons::PICTURE_TOO_LARGE)
+            .in_field("within")
+            .with("most", most));
+    }
+    Ok(size)
+}
+
+fn fitted(canvas: PixelSize, room: Room) -> PixelSize {
+    let [wide, tall] = [canvas.width, canvas.height].map(|side| f64::from(side.max(1)));
+    let scale = (f64::from(room.width) / wide).min(f64::from(room.height) / tall);
+    let side = |side: f64| (side * scale).round().max(1.0) as u32;
+    PixelSize {
+        width: side(wide),
+        height: side(tall),
+    }
+}
+
+/// Отпечаток всего, от чего зависит картинка. Недостающее в нём тоже есть: появится оно — отпечаток станет другим.
+fn print_of(print: &FramePrint, size: PixelSize, quality: Quality, lacking: &Lacking) -> String {
+    let quality = match quality {
+        Quality::Final => "final",
+        Quality::Draft => "draft",
+    };
+    let mut text = format!(
+        "{:016x}-{}x{}-{quality}",
+        print.print.number(),
+        size.width,
+        size.height
+    );
+    for name in lacking.names() {
+        text.push('-');
+        text.push_str(&name);
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HD: PixelSize = PixelSize {
+        width: 1920,
+        height: 1080,
+    };
+
+    fn size(within: Option<(u32, u32)>, handing: Handing) -> Result<(u32, u32), Refusal> {
+        let within = within.map(|(width, height)| Room { width, height });
+        size_of(HD, within, handing).map(|size| (size.width, size.height))
+    }
+
+    #[test]
+    fn a_picture_fits_its_room_and_the_limit() {
+        let bytes = Handing::Bytes { side: 1280 };
+        assert_eq!(size(None, Handing::Texture), Ok((1920, 1080)));
+        assert_eq!(size(None, bytes), Ok((1280, 720)), "предел поджимает сам");
+        assert_eq!(size(Some((640, 640)), bytes), Ok((640, 360)));
+        assert_eq!(size(Some((1, 1)), bytes), Ok((1, 1)));
+        let refused = size(Some((1920, 1080)), bytes).unwrap_err();
+        assert_eq!(refused.reason.as_deref(), Some(reasons::PICTURE_TOO_LARGE));
+        assert_eq!(refused.details["most"], 1280);
+        assert_eq!(size(Some((3840, 2160)), Handing::Texture), Ok((3840, 2160)));
+        assert!(size(Some((u32::MAX, u32::MAX)), Handing::Texture).is_err());
+    }
+}

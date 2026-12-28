@@ -256,6 +256,33 @@ fn closing_the_window_never_loses_a_late_edit_from_outside() {
     assert_eq!(bench.window.app().door_view().local, GateView::Off);
 }
 
+/// Кадры чужой программе рисует видеокарта окна. Человек передумал закрываться — рисует и дальше.
+#[test]
+fn the_card_of_the_window_serves_programs_until_it_is_really_closed() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    bench.saves_as(&helper, "Film.fcreator");
+    let frame = || {
+        let room = json!({ "width": 64, "height": 64 });
+        let input = json!({ "at": "0s", "within": room });
+        helper.picture(input, Place::root(VariantId(1)))
+    };
+    let refused = frame().unwrap_err();
+    assert_eq!(refused.reason(), Some("engine.not_available_here"));
+    bench.window.app().card = Some(media_engine::test_support::gpu());
+    bench.window.settle();
+    assert_eq!(frame().unwrap().width, 64);
+
+    bench.window.app().request_close();
+    mark(&helper, "1s").unwrap();
+    bench.window.harness.step();
+    let app = bench.window.app();
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    answer(app, UnsavedChoice::Cancel);
+    bench.window.settle();
+    assert_eq!(frame().unwrap().width, 64);
+}
+
 fn answer(app: &mut EditorApp, choice: UnsavedChoice) {
     let name = app.state.project_name.clone();
     let (controller, events) = (&mut app.controller, &mut app.save_events);

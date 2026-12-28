@@ -83,6 +83,20 @@ pub fn build_timeline(
     open_timeline(plan, &materials)
 }
 
+/// Он же в другом виде, см. [`FrameLook`]. Звука в видах не слушают.
+pub(super) fn build_timeline_in(
+    look: FrameLook,
+    plan: &PlaybackPlan,
+    offline: &HashSet<MediaId>,
+    shelves: &Shelves,
+    permits: &EffectPermits,
+) -> Timeline {
+    let automation = SoundAutomation::default();
+    let mut materials = Materials::new(plan, offline, &automation, shelves, permits);
+    materials.look = look;
+    open_timeline(plan, &materials)
+}
+
 /// Монтаж из одного клипа с инструментом, см. [`music::alone`]. `None` — играть нечего.
 pub(super) fn instrument_alone(clip: &PlaybackClip, graphs: &SoundGraphs) -> Option<Timeline> {
     let format = AudioFormat {

@@ -203,7 +203,7 @@ fn the_export_button_accepts_the_open_crop_first() {
     window.app().fake_exports.send(RunEvent::Progress(0.1));
     let montage = window.app().document().clone();
     let exports = &window.app().fake_exports;
-    assert_eq!(*exports.0.borrow().started[0].project(), montage);
+    assert_eq!(*exports.script().started[0].project(), montage);
 }
 
 /// Ctrl+S посреди движения пишет законченное, а не вещь на полпути, и честно остаётся несохранённым.

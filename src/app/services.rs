@@ -53,6 +53,8 @@ pub(super) struct EngineServices {
     pub(super) media: Box<dyn MediaProvider>,
     pub(super) pictures: PictureLoader,
     pub(super) exports: Box<dyn ExportRunner>,
+    /// Видеокарта окна для клиентов ядра. `None` — считать не на чем.
+    pub(super) card: Option<media_engine::Gpu>,
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
     pub(super) veils: Box<dyn VeilMaking>,
@@ -205,6 +207,7 @@ impl EngineServices {
             .context("Не удалось запустить физику")?;
         let sounds = SoundGraphs::of_window(gpu.gpu.clone(), gpu.wake.clone(), sound);
         let made_sounds = MadeSounds::new(gpu.wake.clone());
+        let card = gpu.gpu.clone();
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -212,6 +215,7 @@ impl EngineServices {
             media: Box::new(media),
             pictures: PictureLoader::new(gpu.textures),
             exports: Box::new(exports),
+            card: Some(card),
             microphone: Box::new(microphone),
             voices: Box::new(voices),
             veils: Box::new(veils),
@@ -308,6 +312,7 @@ impl EngineServices {
             )),
             pictures: PictureLoader::default(),
             exports: Box::new(exports.clone()),
+            card: None,
             microphone: Box::new(microphone.clone()),
             voices: Box::new(voices.clone()),
             veils: Box::new(veils.clone()),

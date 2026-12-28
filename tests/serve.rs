@@ -5,8 +5,8 @@
 mod service;
 
 use client::{
-    Client, Entrance, Error, Launch, News,
-    protocol::{EventBody, Place, Right, Topic, VariantId},
+    Client, Entrance, Launch, News,
+    protocol::{EventBody, Place, Right, Topic, VERSION, VariantId},
 };
 use document::project_file::load_document;
 use serde_json::{Value, json};
@@ -53,14 +53,10 @@ fn two_programs_work_on_one_project_and_the_file_keeps_it() {
         "осталась метка второй программы"
     );
 
-    // Кадров и экспорта здесь нет, и сказано это причиной.
-    let export = ann.act("export.video", json!({})).unwrap_err();
-    assert_eq!(export.reason(), Some("engine.not_available_here"));
-    let frame = ann.lease("frame", json!({}), Place::root(VariantId(1)));
-    assert!(
-        matches!(frame, Err(Error::Refused(_))),
-        "кадр посчитать некому"
-    );
+    // Видеокарты на этой машине нет: правкам это не мешает, а о кадре сказано причиной.
+    let main = Place::root(VariantId(1));
+    let frame = ann.picture(json!({ "at": "0s" }), main).unwrap_err();
+    assert_eq!(frame.reason(), Some("card.not_opened"), "{frame}");
 
     // То, чего нет в файле, служба запишет сама, когда её попросят закончить.
     mark(&ann, "3s").unwrap();
@@ -145,7 +141,7 @@ fn a_closed_stdin_ends_the_service_after_the_last_answer() {
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut program = command.stderr(Stdio::piped()).spawn().unwrap();
     let mut lines = vec![json!({
-        "type": "hello", "version": { "major": 0, "minor": 1 }, "name": "Shell",
+        "type": "hello", "version": VERSION, "name": "Shell",
     })];
     lines.extend((1..=3).map(|id| {
         json!({
@@ -186,7 +182,7 @@ fn a_signal_ends_a_service_that_reads_its_stdin() {
         let answer = answers.next().unwrap().unwrap();
         serde_json::from_str::<Value>(&answer).unwrap()
     };
-    let hello = json!({ "type": "hello", "version": { "major": 0, "minor": 1 }, "name": "Shell" });
+    let hello = json!({ "type": "hello", "version": VERSION, "name": "Shell" });
     assert_eq!(ask(hello)["type"], "welcome");
     let receipt = ask(json!({
         "type": "request", "id": 1, "do": "edit", "operation": "only-one",

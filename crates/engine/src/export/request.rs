@@ -5,6 +5,7 @@ use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::time::TimeRange;
 use media_engine::reshape::SpareSpace;
 use property::Id;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -23,7 +24,7 @@ pub(crate) enum ExportContainer {
     Mkv,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ExportCodec {
     H264,
@@ -36,6 +37,15 @@ pub(crate) enum ExportCodec {
 pub struct ExportFormat {
     pub(super) container: ExportContainer,
     pub(super) codec: ExportCodec,
+}
+
+/// Почему файл такого формата не записать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoSuchFormat {
+    /// По имени файла контейнера не узнать.
+    Container,
+    /// Такого кодека в этот контейнер не кладут.
+    Codec,
 }
 
 impl ExportFormat {
@@ -54,6 +64,24 @@ impl ExportFormat {
         Self::new(ExportContainer::Mkv, ExportCodec::Hevc),
         Self::new(ExportContainer::Mkv, ExportCodec::Av1),
     ];
+
+    /// Контейнер — по имени файла, кодек — названный или первый подходящий.
+    pub(crate) fn for_file(
+        target: &Path,
+        codec: Option<ExportCodec>,
+    ) -> Result<Self, NoSuchFormat> {
+        let extension = target.extension().unwrap_or_default();
+        let mut known = Self::ALL
+            .into_iter()
+            .filter(|format| extension.eq_ignore_ascii_case(format.extension()))
+            .peekable();
+        if known.peek().is_none() {
+            return Err(NoSuchFormat::Container);
+        }
+        known
+            .find(|format| codec.is_none_or(|codec| format.codec == codec))
+            .ok_or(NoSuchFormat::Codec)
+    }
 
     pub fn label(self) -> String {
         let container = match self.container {
@@ -98,9 +126,11 @@ impl ExportFormat {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum ExportQuality {
     Draft,
+    #[default]
     Standard,
     High,
 }
@@ -127,8 +157,10 @@ impl ExportQuality {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum ExportAudio {
+    #[default]
     Include,
     Muted,
 }

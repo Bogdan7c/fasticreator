@@ -7,18 +7,19 @@ use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, to_line};
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
-use crate::model::project::{ClipContent, Project};
+use crate::model::project::Project;
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::unresolved_sources;
 use crate::{
     automation::{SoundAutomation, listen_to},
     ears::hear_for_motions,
-    plan::{MontagePlan, PlaybackPlan},
+    plan::PlaybackPlan,
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
     sound_graphs::SoundGraphs,
     steady_making::{ReadyPaths, found, needs_of},
     timeline::build_timeline,
+    whole_montage::sources_within,
 };
 use media_engine::{
     Gpu, Neural, Validation,
@@ -437,14 +438,14 @@ fn clean_voices(
 
 /// Имена материалов, которые слышны или видны в отрезке, но чьих файлов нет на месте.
 /// Превью такие клипы пропускает, а в готовом файле тихая потеря недопустима.
-fn lost_sources(
+pub(crate) fn lost_sources(
     project: &Project,
     plan: &PlaybackPlan,
     range: TimeRange,
     offline: &HashSet<MediaId>,
 ) -> Vec<String> {
     let mut lost = Vec::new();
-    collect_lost(plan, plan.montage(), range, &mut |source| {
+    sources_within(plan, plan.montage(), range, &mut |source| {
         if !offline.contains(&source) {
             return;
         }
@@ -456,47 +457,6 @@ fn lost_sources(
         }
     });
     lost
-}
-
-/// Называет каждый материал отрезка, спускаясь и в составные клипы. Внутри составного
-/// смотрим всё содержимое: переход и смена скорости заглядывают и за показанный кусок.
-fn collect_lost(
-    plan: &PlaybackPlan,
-    montage: &MontagePlan,
-    range: TimeRange,
-    visit: &mut impl FnMut(MediaId),
-) {
-    let clips = [montage.visual(), montage.audio()]
-        .into_iter()
-        .flat_map(|branch| branch.tracks())
-        .filter(|track| track.contributes_to_output())
-        .flat_map(|track| track.clips())
-        .filter(|clip| clip.enabled() && clip.timeline().intersects(range));
-    for clip in clips {
-        match clip.content() {
-            ClipContent::Media(source) => visit(*source),
-            ClipContent::Compound(compound) => {
-                let Some(inner) = plan.compound(*compound) else {
-                    continue;
-                };
-                // У пустого содержимого нет и материалов.
-                if let Ok(whole) = TimeRange::new(Time::ZERO, inner.duration()) {
-                    collect_lost(plan, inner, whole, visit);
-                }
-            }
-            // Картинку частицы держит сам клип: больше её взять негде.
-            ClipContent::Simulation(simulation) => {
-                simulation.media().into_iter().for_each(&mut *visit)
-            }
-            ClipContent::Text { .. }
-            | ClipContent::Shape(_)
-            | ClipContent::Adjustment
-            | ClipContent::Group { .. }
-            | ClipContent::Matter
-            | ClipContent::Instrument(_)
-            | ClipContent::Force => {}
-        }
-    }
 }
 
 fn settings(task: &ExportTask) -> ExportSettings {

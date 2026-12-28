@@ -19,8 +19,8 @@ pub use saving::{NotWritten, Saving, StoreError, autosave, write};
 
 use crate::model::{project::Project, settings::ProjectSettings};
 use described::{
-    EXPORT, IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read,
-    why_not_read, why_not_written,
+    IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
+    why_not_written,
 };
 use kernel::{Acted, Actions, Asked, Cause, Host, MayLose, WeakHost, reasons};
 use operations::Access;
@@ -151,7 +151,6 @@ impl Actions for ProjectActions {
 
     fn ready(&self, action: &str) -> Result<(), Refusal> {
         match action {
-            EXPORT => Err(no_engine()),
             SAVE if self.home.path().is_none() => Err(not_named()),
             SAVE | SAVE_AS if self.host()?.file_state() == FileState::Saving => Err(busy()),
             _ => Ok(()),
@@ -178,7 +177,6 @@ impl Actions for ProjectActions {
             SAVE_AS => self.save_as(asked, &read(input)?),
             OPEN => self.open(asked, &read(input)?),
             NEW => self.start_new(read::<NewInput>(input)?.unsaved),
-            EXPORT => Err(no_engine()),
             _ => Err(Refusal::new(RefusalCode::UnknownOperation).because(reasons::ACTION_UNKNOWN)),
         }
     }
@@ -233,8 +231,4 @@ fn not_named() -> Refusal {
 
 fn busy() -> Refusal {
     Refusal::new(RefusalCode::Busy).because(reasons::FILE_BUSY)
-}
-
-fn no_engine() -> Refusal {
-    Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE)
 }

@@ -294,11 +294,14 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     input.label(&mut app, "Export");
     app.export_ui.set_output(&directory.path().join("film.mp4"));
     input.label(&mut app, "Export video");
-    assert_eq!(app.exports.jobs()[0].snapshot().project(), &saved);
+    assert_eq!(app.exports.queue().jobs()[0].snapshot().project(), &saved);
     app.fake_exports.send(RunEvent::Progress(0.5));
     app.fake_exports.send(RunEvent::Finished);
     let shown = labels(&input.settle(&mut app));
-    assert_eq!(*app.exports.jobs()[0].phase(), ExportPhase::Succeeded);
+    assert_eq!(
+        *app.exports.queue().jobs()[0].phase(),
+        ExportPhase::Succeeded
+    );
     assert!(shown.iter().any(|label| label == "Exported"), "{shown:?}");
 }
 
@@ -315,10 +318,16 @@ fn export_cancel_button_waits_for_executor_confirmation() {
     input.settle(&mut app);
     input.label(&mut app, "Cancel");
     input.settle(&mut app);
-    assert_eq!(*app.exports.jobs()[0].phase(), ExportPhase::Cancelling);
+    assert_eq!(
+        *app.exports.queue().jobs()[0].phase(),
+        ExportPhase::Cancelling
+    );
     app.fake_exports.send(RunEvent::Cancelled);
     let shown = labels(&input.settle(&mut app));
-    assert_eq!(*app.exports.jobs()[0].phase(), ExportPhase::Cancelled);
+    assert_eq!(
+        *app.exports.queue().jobs()[0].phase(),
+        ExportPhase::Cancelled
+    );
     assert_eq!(app.document(), &document);
     assert!(shown.iter().any(|label| label == "Cancelled"), "{shown:?}");
 }

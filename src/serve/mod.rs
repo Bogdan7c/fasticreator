@@ -1,4 +1,4 @@
-//! Редактор без окна и видеокарты: открывает проект и держит дверь для чужих программ.
+//! Редактор без окна: открывает проект и держит дверь для чужих программ.
 //!
 //! | Модуль | За что отвечает |
 //! | --- | --- |
@@ -7,8 +7,8 @@
 //! | `service` | Сессия, дверь, автосохранение и последнее сохранение |
 //! | `stop` | Когда пора заканчивать: сигнал системы или закрытый stdin |
 //!
-//! Правки, история, чтения, журнал и сохранение здесь те же, что в окне: это одно ядро. Кадры и экспорт считать некому, и
-//! на просьбу о них ядро отвечает причиной.
+//! Правки, история, чтения, журнал и сохранение здесь те же, что в окне: это одно ядро. Кадры, звук и экспорт тоже: видеокарту
+//! открывает первая просьба о них, а где её нет, ядро отвечает причиной.
 mod args;
 mod connectors;
 mod service;
@@ -21,6 +21,8 @@ pub use connectors::manage as manage_connectors;
 use crate::{
     black_box::BlackBox,
     config::AppConfig,
+    engine::cache_folder::choose_cache_home,
+    personal_home::usual_cache,
     session::door::DoorSettings,
     workspace::{LoadOutcome, WorkspaceSettings, WorkspaceStore, usual_diagnostics_folder},
 };
@@ -42,6 +44,8 @@ the end of the input save the project and exit.
   --stdin            talk to the program that started this one: one JSON message per line, answers to stdout
   --level <level>    what that program may do: watch, suggest or edit (the default)
   --folder <folder>  where it may read and write files; can be repeated
+  --export           it may export videos without asking
+  --diagnostics      it may read the records of the black box
   --workspace <file> settings from this file
 
 Without --stdin the local channel is open, and only connectors may use it: see fasticreator --connectors --help.
@@ -78,9 +82,13 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     };
     // Сигнал, пришедший раньше, чем его слушают, убил бы службу без сохранения.
     let stop = Stop::on_signals()?;
+    // Готовое у службы и окна общее: копии, маски и физику второй раз не считают.
+    let cache = settings.storage.folder.clone();
+    choose_cache_home(cache.unwrap_or_else(usual_cache));
     // Журнал заводится раньше сессии: в нём видно, кто и что здесь делал.
     let mut black_box = BlackBox::start(settings.black_box.recorder(usual_diagnostics_folder()));
     let mut service = Service::open(project, &settings, folder.as_deref())?;
+    service.engine.follow(&black_box);
     match guests {
         Guests::Launcher(launcher) => service.talk_to(launcher, &stop)?,
         Guests::ThroughDoor(door) => {

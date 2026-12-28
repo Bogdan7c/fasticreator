@@ -42,7 +42,7 @@ use crate::library::{CardKey, ImportId, ImportQueue};
 // Импортируем команду монтажа: импорт и удаление источника идут через владельца документа.
 use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
-use crate::export::{ExportNews, ExportQueue, ExportRequest};
+use crate::export::{ExportDesk, ExportJobId, ExportNews, ExportRequest, ExportValidationError};
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
 use crate::model::media::{MediaRemovalPolicy, PictureKey};
 use crate::model::project::TableEdit;
@@ -89,6 +89,8 @@ pub(crate) use black_box_desk::{black_box_settings, start_black_box};
 mod black_box_tests;
 mod file_dialogs;
 mod file_requests;
+#[cfg(test)]
+mod neighbour_export_tests;
 #[cfg(test)]
 mod neighbour_tests;
 mod originals;
@@ -197,8 +199,9 @@ use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
 
+use crate::engine::ports::{LentCard, exports::Finished};
 use crate::session::{
-    Keeper,
+    EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{Errands, Next, ProjectActions, ProjectFile, ProjectHome},
 };
@@ -295,7 +298,12 @@ pub struct EditorApp {
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
-    exports: ExportQueue,
+    exports: ExportDesk,
+    /// Кадры, звук, экспорт и диагностика для клиентов ядра.
+    engine_ports: EnginePorts,
+    /// Видеокарта и полки, которыми окно делится с этими портами.
+    lent_card: Arc<LentCard>,
+    card: Option<media_engine::Gpu>,
     /// Края кадров, которые достраивает отдельный процесс.
     cache_desk: cache_desk::CacheDesk,
     /// Готовые кадры монтажа.
@@ -430,6 +438,9 @@ impl EditorApp {
             let wake = wake.clone();
             move || wake()
         });
+        app.engine_ports.follow(&app.black_box);
+        app.engine_ports
+            .carry_exports(&host, Finished::StaysListed)?;
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
@@ -512,7 +523,11 @@ impl EditorApp {
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
-        let host = crate::session::start(Opened::new(document), &clients, history, actions)?;
+        let exports = ExportDesk::new(services.exports);
+        let lent_card = Arc::<LentCard>::default();
+        let engine_ports = EnginePorts::new(lent_card.clone(), exports.clone(), &clients);
+        let opened = Opened::new(document);
+        let host = crate::session::start(opened, &clients, history, actions, &engine_ports)?;
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
@@ -610,7 +625,10 @@ impl EditorApp {
             awaited_picture: None,
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
-            exports: ExportQueue::new(services.exports),
+            exports,
+            engine_ports,
+            lent_card,
+            card: services.card,
             cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
             frames_ahead: services.frames_ahead,
             originals: services.originals,
@@ -957,7 +975,7 @@ impl EditorApp {
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
         }
-        if self.exports.has_work() {
+        if self.exports.queue().has_work() {
             ui.ctx()
                 .request_repaint_after(self.config.background.export_check_interval);
         }
@@ -1121,7 +1139,8 @@ impl EditorApp {
         let render_cache = self.workspace.settings().render_cache;
         let prepared = render_cache.style(self.cache_desk.trials());
         for request in &requests {
-            if let Err(error) = self.exports.check(request, &project) {
+            let checked = self.exports.queue().check(request, &project);
+            if let Err(error) = checked {
                 return self.export_ui.refuse(error);
             }
         }
@@ -1142,7 +1161,11 @@ impl EditorApp {
                 .frame
                 .and_then(|frame| project.in_format(frame, self.controller.knowledge()));
             let project = framed.as_ref().unwrap_or(project);
-            if let Err(error) = self.exports.submit(request, project, prepared, shelves) {
+            let submitted = self
+                .exports
+                .queue()
+                .submit(request, project, prepared, shelves);
+            if let Err(error) = submitted {
                 return self.export_ui.refuse(error);
             }
         }
@@ -1152,9 +1175,15 @@ impl EditorApp {
         self.pump_exports();
     }
 
+    /// Отдельным вызовом: очередь отпускают раньше, чем разбирают ответ.
+    fn retry_export(&self, id: ExportJobId) -> Result<(), ExportValidationError> {
+        self.exports.queue().retry(id)
+    }
+
     /// Двигает очередь экспорта и рассказывает, чем закончились задачи.
     fn pump_exports(&mut self) {
-        for news in self.exports.poll() {
+        let news = self.exports.queue().poll();
+        for news in news {
             self.state.notify(match news {
                 ExportNews::Finished { file } => format!("Exported {file}"),
                 ExportNews::Failed { file, reason } => {
@@ -1184,7 +1213,7 @@ impl EditorApp {
                 config,
                 export_ui::ExportUiView {
                     project: controller.document(),
-                    exports,
+                    exports: &exports.queue(),
                     imports,
                 },
             )
@@ -1223,14 +1252,14 @@ impl EditorApp {
                     self.ask_for_file(FilePurpose::ExportVideo { suggested });
                 }
                 ExportUiAction::ChooseFolder => self.ask_for_file(FilePurpose::ExportFolder),
-                ExportUiAction::RetryExport(id) => match self.exports.retry(id) {
+                ExportUiAction::RetryExport(id) => match self.retry_export(id) {
                     Ok(()) => {
                         self.export_ui.accept();
                         self.pump_exports();
                     }
                     Err(error) => self.export_ui.refuse(error),
                 },
-                ExportUiAction::CancelExport(id) => self.exports.cancel(id),
+                ExportUiAction::CancelExport(id) => self.exports.queue().cancel(id),
                 // Import пользуется тем же task list, но его lifecycle остаётся владельцем ImportQueue.
                 ExportUiAction::CancelImport(import) => {
                     self.apply_library_actions(vec![LibraryAction::CancelImport { import }]);

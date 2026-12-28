@@ -162,7 +162,8 @@ fn chosen_formats_are_exported_together() {
     window.settle();
     window.click("Export video");
     let jobs: Vec<_> = {
-        let jobs = window.app().exports.jobs().iter();
+        let queue = window.app().exports.queue();
+        let jobs = queue.jobs().iter();
         jobs.map(|job| {
             let snapshot = job.snapshot();
             let request = snapshot.request();

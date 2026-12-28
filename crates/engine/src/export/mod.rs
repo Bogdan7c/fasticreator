@@ -7,15 +7,18 @@
 //!
 //! - [`request`] — что записать и куда; проверка до запуска.
 //! - [`queue`] — очередь задач и снимки монтажа. Кто именно кодирует, она не знает.
+//! - [`desk`] — эта очередь для нескольких хозяев: окна и клиентов ядра.
 //! - [`process`] — сторона редактора: запуск помощника, отмена, уборка после падения.
 //! - [`helper`] — сторона помощника: сборка монтажа и вызов движка.
 //! - [`protocol`] — задание, с которым помощника запускают.
+mod desk;
 mod helper;
 mod process;
 mod protocol;
 mod queue;
 mod request;
 
+pub use desk::ExportDesk;
 pub use helper::run as run_helper;
 pub use process::HelperProcess;
 pub use protocol::HELPER_FLAG;
@@ -25,3 +28,6 @@ pub use queue::RunEvent;
 pub use queue::fake;
 pub use queue::{ExportJobId, ExportNews, ExportPhase, ExportQueue, ExportRunner};
 pub use request::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError};
+
+pub(crate) use helper::lost_sources;
+pub(crate) use request::{ExportCodec, NoSuchFormat};

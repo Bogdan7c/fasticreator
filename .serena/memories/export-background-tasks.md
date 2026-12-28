@@ -5,6 +5,7 @@ Human-readable: `docs/media-engine.md`, section "Экспорт".
 ## Export
 - Encoding runs in a helper process: the same binary with `--export-helper` (`src/main.rs` checks the flag before argument parsing). Never call `media_engine::export::export` inside the editor process, see `mem:media-engine`.
 - `crates/engine/src/export/request.rs`: formats, quality -> bit rate, `validate` (document only) and `check_destination` (disk; refuses to replace a project source, also through a symlink).
+- The queue is shared by the window and kernel clients: `ExportDesk` (`export/desk.rs`), take `queue()` for one call and drop the guard; action `export.video`: `mem:engine-ports`.
 - `crates/engine/src/export/queue.rs`: `ExportQueue`, one active job, each with its own `ExportSnapshot`. Knows only the `ExportRunner`/`ExportRun` traits; tests use `export::fake::FakeRunner` (`app.fake_exports`). Survives opening another project.
 - `crates/engine/src/export/process.rs`: parent side. Closing the child's stdin = cancel; killed 8 s after an unanswered cancel; a crash becomes `Failed` and the leftover `.name.<pid>.part` is removed.
 - `crates/engine/src/export/helper.rs`: child side; same `PlaybackPlan` + `build_timeline` as the preview. `protocol.rs`: JSON lines, the project travels in the project-file format.

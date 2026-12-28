@@ -12,12 +12,12 @@ use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
 use std::path::{Path, PathBuf};
 
 /// Кто умеет выполнить экспорт. Настоящий исполнитель — процесс-помощник.
-pub trait ExportRunner {
+pub trait ExportRunner: Send {
     fn start(&mut self, snapshot: &ExportSnapshot) -> Result<Box<dyn ExportRun>, String>;
 }
 
 /// Один идущий экспорт. Брошенное значение отменяет работу.
-pub trait ExportRun {
+pub trait ExportRun: Send {
     /// Следующее событие, если оно уже есть; никогда не ждёт.
     fn poll(&mut self) -> Option<RunEvent>;
     /// Просит остановиться. Конец работы придёт событием.
@@ -60,6 +60,14 @@ impl ExportSnapshot {
 
     pub const fn project(&self) -> &Project {
         &self.project
+    }
+
+    /// Тот же заказ, но в другой файл: проверкам есть с чем сравнить.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn written_to(mut self, output: &Path) -> Self {
+        output.clone_into(&mut self.request.output);
+        self
     }
 
     pub(crate) const fn prepared(&self) -> FilmStyle {
@@ -115,6 +123,8 @@ pub struct ExportJob {
     id: ExportJobId,
     snapshot: ExportSnapshot,
     phase: ExportPhase,
+    /// Итог, о котором человеку ещё не сказали.
+    news: Option<ExportNews>,
 }
 
 impl ExportJob {
@@ -195,6 +205,7 @@ impl ExportQueue {
                 kept_physics: shelves.physics.beside_project.clone(),
             },
             phase: ExportPhase::Queued,
+            news: None,
         });
         Ok(id)
     }
@@ -212,7 +223,9 @@ impl ExportQueue {
         let (project, request) = (&job.snapshot.project, &job.snapshot.request);
         request.check_destination(project)?;
         self.check_free(request)?;
-        self.jobs[place].phase = ExportPhase::Queued;
+        let job = &mut self.jobs[place];
+        job.phase = ExportPhase::Queued;
+        job.news = None;
         Ok(())
     }
 
@@ -246,18 +259,37 @@ impl ExportQueue {
         self.jobs.iter().any(|job| job.phase.is_unfinished())
     }
 
-    /// Забирает события идущего экспорта и запускает следующий.
+    /// [`Self::advance`] и итоги, о которых человеку ещё не сказали.
     pub fn poll(&mut self) -> Vec<ExportNews> {
-        let mut news = Vec::new();
+        self.advance();
+        let jobs = self.jobs.iter_mut();
+        jobs.filter_map(|job| job.news.take()).collect()
+    }
+
+    /// Чем кончилась или как идёт эта задача. `None` — её уже забыли.
+    pub fn phase(&self, id: ExportJobId) -> Option<&ExportPhase> {
+        let job = self.jobs.iter().find(|job| job.id == id);
+        job.map(ExportJob::phase)
+    }
+
+    /// Забывает законченную задачу: в списке её никто не увидит.
+    pub fn forget(&mut self, id: ExportJobId) {
+        self.jobs
+            .retain(|job| job.id != id || job.phase.is_unfinished());
+    }
+
+    /// Забирает события идущего экспорта и запускает следующий. Двигать очередь могут несколько хозяев: итоги дождутся того,
+    /// кто о них рассказывает.
+    pub fn advance(&mut self) {
         while let Some((id, run)) = &mut self.active {
             let Some(event) = run.poll() else {
-                return news;
+                return;
             };
             let id = *id;
             if !matches!(event, RunEvent::Progress(_)) {
                 self.active = None;
             }
-            news.extend(self.follow(id, event));
+            self.follow(id, event);
         }
         while self.active.is_none() {
             let mut queued = self.jobs.iter_mut();
@@ -271,19 +303,20 @@ impl ExportQueue {
                 }
                 Err(reason) => {
                     let id = job.id;
-                    news.extend(self.follow(id, RunEvent::Failed(reason.into())));
+                    self.follow(id, RunEvent::Failed(reason.into()));
                 }
             }
         }
-        news
     }
 
-    fn follow(&mut self, id: ExportJobId, event: RunEvent) -> Option<ExportNews> {
-        let job = self.job_mut(id)?;
+    fn follow(&mut self, id: ExportJobId, event: RunEvent) {
+        let Some(job) = self.job_mut(id) else {
+            return;
+        };
         let file = file_label(&job.snapshot.request);
         let (phase, news) = match event {
             // После просьбы остановиться полоса не должна ползти дальше.
-            RunEvent::Progress(_) if job.phase == ExportPhase::Cancelling => return None,
+            RunEvent::Progress(_) if job.phase == ExportPhase::Cancelling => return,
             RunEvent::Progress(progress) => (ExportPhase::Running { progress }, None),
             // Файл мог дописаться раньше, чем дошла отмена: тогда он готов, и это правда.
             RunEvent::Finished => (ExportPhase::Succeeded, Some(ExportNews::Finished { file })),
@@ -294,7 +327,7 @@ impl ExportQueue {
             ),
         };
         job.phase = phase;
-        news
+        job.news = news;
     }
 
     fn job_mut(&mut self, id: ExportJobId) -> Option<&mut ExportJob> {
@@ -309,9 +342,13 @@ fn file_label(request: &ExportRequest) -> String {
 
 /// Исполнитель, которым управляет тест.
 #[cfg(any(test, feature = "test-support"))]
+#[expect(clippy::unwrap_used, reason = "это часть тестов")]
 pub mod fake {
     use super::*;
-    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex, MutexGuard},
+    };
 
     #[derive(Default)]
     pub struct Script {
@@ -323,31 +360,35 @@ pub mod fake {
     }
 
     #[derive(Clone, Default)]
-    pub struct FakeRunner(pub Rc<RefCell<Script>>);
+    pub struct FakeRunner(Arc<Mutex<Script>>);
 
     impl FakeRunner {
+        pub fn script(&self) -> MutexGuard<'_, Script> {
+            self.0.lock().unwrap()
+        }
+
         pub fn send(&self, event: RunEvent) {
-            self.0.borrow_mut().events.push_back(event);
+            self.script().events.push_back(event);
         }
     }
 
     impl ExportRunner for FakeRunner {
         fn start(&mut self, snapshot: &ExportSnapshot) -> Result<Box<dyn ExportRun>, String> {
-            if let Some(reason) = self.0.borrow_mut().refusal.take() {
+            if let Some(reason) = self.script().refusal.take() {
                 return Err(reason);
             }
-            self.0.borrow_mut().started.push(snapshot.clone());
+            self.script().started.push(snapshot.clone());
             Ok(Box::new(self.clone()))
         }
     }
 
     impl ExportRun for FakeRunner {
         fn poll(&mut self) -> Option<RunEvent> {
-            self.0.borrow_mut().events.pop_front()
+            self.script().events.pop_front()
         }
 
         fn cancel(&mut self) {
-            self.0.borrow_mut().cancelled += 1;
+            self.script().cancelled += 1;
         }
     }
 }
@@ -390,7 +431,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(queue.poll(), []);
-        assert_eq!(runner.0.borrow().started.len(), 1, "второй ждёт первого");
+        assert_eq!(runner.script().started.len(), 1, "второй ждёт первого");
         runner.send(RunEvent::Progress(0.5));
         assert_eq!(queue.poll(), []);
         assert_eq!(
@@ -400,7 +441,7 @@ mod tests {
         runner.send(RunEvent::Finished);
         let file = "a.mp4".to_owned();
         assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
-        let started = &runner.0.borrow().started;
+        let started = &runner.script().started;
         assert_eq!(
             [started[0].project(), started[1].project()],
             [&first, &second]
@@ -432,13 +473,13 @@ mod tests {
         queue.cancel(waiting);
         assert_eq!(*queue.jobs()[1].phase(), ExportPhase::Cancelled);
         assert_eq!(
-            runner.0.borrow().cancelled,
+            runner.script().cancelled,
             0,
             "ждущая задача чужую не трогает"
         );
         queue.cancel(id);
         queue.cancel(id);
-        assert_eq!(runner.0.borrow().cancelled, 1);
+        assert_eq!(runner.script().cancelled, 1);
         runner.send(RunEvent::Progress(0.9));
         queue.poll();
         assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Cancelling);
@@ -448,7 +489,7 @@ mod tests {
         assert!(!queue.has_work());
         queue.retry(id).unwrap();
         queue.poll();
-        assert_eq!(runner.0.borrow().started.len(), 2);
+        assert_eq!(runner.script().started.len(), 2);
     }
 
     #[test]
@@ -483,7 +524,7 @@ mod tests {
     fn refused_start_is_a_failure_and_the_next_job_still_runs() {
         let (mut queue, runner) = queue();
         let project = demo();
-        runner.0.borrow_mut().refusal = Some("no memory".into());
+        runner.script().refusal = Some("no memory".into());
         for name in ["/tmp/a.mp4", "/tmp/b.mp4"] {
             queue
                 .submit(
