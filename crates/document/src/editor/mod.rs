@@ -27,6 +27,8 @@ mod aside;
 mod author;
 // Пакет команд: общий итог, номера и отказ.
 mod batch;
+// Снимки, которые держат рядом с историей ради её правок.
+mod beside;
 // На каких ответах расчётов стоит правка.
 mod basis;
 /// Дела, которые выпуск версии оставляет на потом.
@@ -109,7 +111,9 @@ pub use chores::{Chore, Done, Leftovers, Subject as ChoreSubject};
 pub use conflict::{Cause, Conflict, Contested};
 pub use gesture_draft::{FinishedGesture, GestureDraft, SeenGesture};
 // Отдаём наружу историю правок: итоги Undo/Redo и причину отказа.
-pub use history::{Direction, HistoryError, HistoryLimits, HistoryOutcome, HistorySize, PastEdit};
+pub use history::{
+    Direction, HistoryError, HistoryLimits, HistoryOutcome, HistorySize, PastEdit, PastWork,
+};
 pub use history_step::{HistoryStep, PreparedStep};
 pub use versions::{LastWrite, Records, Write};
 // Отдаём наружу описание изменения и ревизию документа.
@@ -122,6 +126,7 @@ pub use savepoint::{
 // Отдаём наружу владельца документа.
 pub use basis::{Basis, apply_batch_to, apply_to};
 pub use batch::Batch;
+pub use beside::Beside;
 pub use controller::{EditorController, Former, Opening, Sprout};
 pub use publish::{Edited, Prepared};
 pub use rehearsal::Rehearsal;

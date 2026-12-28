@@ -1,5 +1,5 @@
 //! Чья правка: клиент документа и операция, которой он её назвал.
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::SystemTime};
 
 /// Клиент, который правит документ: окно, сценарий, служба. Числа раздаёт тот, кто клиентов подключает.
 ///
@@ -48,6 +48,8 @@ pub struct Signature {
     pub operation: Option<Operation>,
     /// Как клиент назвал запись истории.
     pub label: Option<Arc<str>>,
+    /// Когда её сделали. Часов у документа нет: время говорит тот, кто выпускает правку. `None` — он его не сказал.
+    pub made_at: Option<SystemTime>,
 }
 
 impl Signature {
@@ -59,6 +61,7 @@ impl Signature {
             author,
             operation: None,
             label: None,
+            made_at: None,
         }
     }
 
@@ -67,7 +70,15 @@ impl Signature {
             author,
             operation: Some(operation),
             label: None,
+            made_at: None,
         }
+    }
+
+    /// Та же подпись со временем.
+    #[must_use]
+    pub const fn at(mut self, made_at: SystemTime) -> Self {
+        self.made_at = Some(made_at);
+        self
     }
 
     /// Та же подпись, и записи истории дано имя.

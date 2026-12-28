@@ -696,10 +696,10 @@ impl Project {
     }
 
     /// Пары «ведомый узел, ведущий узел» одного монтажа.
-    fn lead_pairs(&self, sequence: SequenceId) -> impl Iterator<Item = (Node, Node)> {
+    pub(super) fn lead_pairs(&self, sequence: SequenceId) -> impl Iterator<Item = (Node, Node)> {
         let montage = self.montage(sequence).into_iter();
         montage
-            .flat_map(move |montage| montage.clips())
+            .flat_map(move |montage| montage.asking_clips())
             .flat_map(move |clip| {
                 clip.leads().flat_map(move |(parameter, lead)| {
                     let own = nodes_of(clip, parameter);
@@ -719,6 +719,12 @@ impl Project {
                     pairs.collect::<Vec<_>>()
                 })
             })
+    }
+
+    /// Стоит ли клип в этом монтаже и есть ли у него такая ручка.
+    pub(super) fn is_leading(&self, sequence: SequenceId, piece: KnobAddress) -> bool {
+        self.clip_in(sequence, piece.clip)
+            .is_some_and(|clip| clip.parameter_at(piece.knob, clip.start()).is_some())
     }
 
     /// Клип разрезали: у связей, которые вела его ручка, теперь два источника.
@@ -779,7 +785,7 @@ impl Project {
         }
     }
 
-    fn led_knobs(&self, sequence: SequenceId) -> Vec<Reader> {
+    pub(super) fn led_knobs(&self, sequence: SequenceId) -> Vec<Reader> {
         let montage = self.montage(sequence).into_iter();
         let clips = montage.flat_map(|montage| montage.asking_clips());
         let led = clips.flat_map(|clip| {
@@ -802,10 +808,7 @@ impl Project {
         let Some(lead) = lead else {
             return false;
         };
-        let is_alive = |piece: &&KnobAddress| {
-            self.clip_in(sequence, piece.clip)
-                .is_some_and(|clip| clip.parameter_at(piece.knob, clip.start()).is_some())
-        };
+        let is_alive = |piece: &&KnobAddress| self.is_leading(sequence, **piece);
         let living = |pieces: &Vec<KnobAddress>| pieces.iter().filter(is_alive).copied().collect();
         let living: Vec<Vec<KnobAddress>> = lead.groups().map(living).collect();
         let is_led = living.iter().all(|pieces| !pieces.is_empty());

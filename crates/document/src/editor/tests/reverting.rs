@@ -170,9 +170,15 @@ fn random_work_of_one_goes_without_the_others() {
             let after = editor.confirmed_document().clone();
             assert_eq!(after.breaches_since(&before), [], "{told}");
             assert_eq!(reopened(&after).as_ref(), Ok(&after), "{told}");
-            assert!(editor.undo().unwrap().is_restored(), "{told}");
-            let back = written(&before.claims_since(editor.confirmed_document()));
-            assert_eq!(back, BTreeSet::new(), "{told}");
+            // Ряд уходит и возвращается одним шагом, сколько бы раз по нему ни ходили.
+            for _ in 0..2 {
+                assert!(editor.undo().unwrap().is_restored(), "{told}");
+                let back = written(&before.claims_since(editor.confirmed_document()));
+                assert_eq!(back, BTreeSet::new(), "{told}");
+                assert!(editor.redo().unwrap().is_restored(), "{told}");
+                let again = written(&after.claims_since(editor.confirmed_document()));
+                assert_eq!(again, BTreeSet::new(), "{told}");
+            }
         }
     }
     assert!(reverted > 30 && refused > 3, "{reverted} и {refused}");

@@ -1,6 +1,6 @@
 //! Трое за одним документом, и делают они что попало.
 use super::{
-    super::dice::{Dice, random_command, random_place, reopened, runs},
+    super::dice::{Dice, random_command, random_place, reopened, rich_document_for, runs},
     *,
 };
 use crate::{
@@ -19,8 +19,7 @@ use crate::{
 #[test]
 fn random_hands_never_break_the_document() {
     // Чисто расходится один прогон из десяти, поэтому их здесь больше, чем у остальных проверок.
-    let runs = runs();
-    let [clean, disputes, stale] = play_together(runs.start * 4..runs.end * 4);
+    let [clean, disputes, stale] = play_together(runs().flat_map(|run| run * 4..run * 4 + 4));
     assert!(
         clean > 0 && disputes + stale > 0,
         "{clean}, {disputes}, {stale}"
@@ -40,7 +39,7 @@ fn play_together(runs: impl IntoIterator<Item = u64>) -> [usize; 3] {
     let (mut clean, mut disputes, mut stale) = (0, 0, 0);
     for run in runs {
         let mut dice = Dice::new(run + 90_000);
-        let start = super::dice::rich_document();
+        let start = rich_document_for(&dice);
         let mut editor = EditorController::new(start);
         let start = editor.confirmed_document().clone();
         let mut has_dispute = false;
@@ -179,7 +178,7 @@ fn forgetting_does_not_change_an_answer() {
     let (mut steps, mut late_disputes) = (0, 0);
     for run in runs() {
         let mut dice = Dice::new(run + 130_000);
-        let start = super::dice::rich_document();
+        let start = rich_document_for(&dice);
         let mut editors = [short, HistoryLimits::default()]
             .map(|limits| EditorController::with_history(reopened(&start).unwrap(), limits));
         for step in 0..60 {

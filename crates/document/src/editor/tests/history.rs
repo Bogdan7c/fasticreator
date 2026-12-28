@@ -5,7 +5,7 @@
 use super::*;
 // Импортируем границу памяти истории: проверка сравнивает с ней число отмен.
 use crate::editor::history::HISTORY_CAPACITY;
-use crate::model::project::{GapPolicy, LinkPolicy, Material};
+use crate::model::project::{GapPolicy, LinkPolicy, Material, NewRow, NewTrackPlace, TrackKind};
 // Импортируем системное время: успешная запись сообщает своё время.
 use std::time::SystemTime;
 
@@ -327,7 +327,7 @@ fn cancelled_group_gesture_changes_nothing() {
                         .expect("скорость 2x допустима")
                         .into(),
                 }],
-                gap: crate::model::project::GapPolicy::Keep,
+                gap: GapPolicy::Keep,
                 links: crate::model::project::LinkPolicy::PreserveLinks,
             },
             // Новый маркер на линейке.
@@ -368,7 +368,7 @@ fn group_command_is_one_history_entry() {
                         .expect("скорость 2x допустима")
                         .into(),
                 }],
-                gap: crate::model::project::GapPolicy::Keep,
+                gap: GapPolicy::Keep,
                 links: crate::model::project::LinkPolicy::PreserveLinks,
             },
             // Новый маркер на линейке.
@@ -443,7 +443,7 @@ fn change_after_undo_clears_redo() {
                     .expect("скорость 2x допустима")
                     .into(),
             }],
-            gap: crate::model::project::GapPolicy::Keep,
+            gap: GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         },
     );
@@ -512,7 +512,7 @@ fn new_change_after_undo_is_dirty_again() {
                     .expect("скорость 2x допустима")
                     .into(),
             }],
-            gap: crate::model::project::GapPolicy::Keep,
+            gap: GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::PreserveLinks,
         },
     );
@@ -641,7 +641,7 @@ fn deletion_inside_gesture_is_undone_with_it() {
         &mut test.controller,
         EditorCommand::DeleteClips {
             clips: vec![test.video_clip],
-            gap: crate::model::project::GapPolicy::Keep,
+            gap: GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::IgnoreLinks,
         },
     );
@@ -669,7 +669,7 @@ fn gesture_update_after_object_deletion_reports_reason() {
         &mut test.controller,
         EditorCommand::DeleteClips {
             clips: vec![test.video_clip],
-            gap: crate::model::project::GapPolicy::Keep,
+            gap: GapPolicy::Keep,
             links: crate::model::project::LinkPolicy::IgnoreLinks,
         },
     );
@@ -858,4 +858,61 @@ fn a_command_lands_under_the_preview() {
             .speed()
             .is_normal()
     );
+}
+
+/// Главную дорожку держат и пустой: на ней стоит монтаж. Ниже легла другая — и эта стала обычной, а пустые обычные уходят.
+#[test]
+fn a_former_main_track_goes_when_another_takes_its_place() {
+    let test = test_document();
+    let mut editor = test.controller;
+    let main = editor.document().main_track().unwrap();
+    let to_new_track = |clip, place| {
+        EditorCommand::MoveToNewTrack(NewRow {
+            kind: TrackKind::Video,
+            place,
+            clips: vec![(clip, Time::ZERO)],
+        })
+    };
+    let clips = editor.document().track(main).unwrap().clips().iter();
+    let clips: Vec<_> = clips.map(crate::model::project::Clip::id).collect();
+    for clip in &clips {
+        apply_ok(&mut editor, to_new_track(*clip, NewTrackPlace::Above(main)));
+    }
+    // Клипов на главной больше нет, но монтаж стоит на ней.
+    assert_eq!(editor.document().main_track(), Some(main));
+    assert!(editor.document().track(main).unwrap().clips().is_empty());
+    let with_empty_main = editor.confirmed_document().clone();
+    apply_ok(&mut editor, to_new_track(clips[0], NewTrackPlace::Bottom));
+    let done = editor.confirmed_document().clone();
+    assert!(done.track(main).is_none(), "пустая и больше не главная");
+    assert_eq!(super::dice::reopened(&done).as_ref(), Ok(&done));
+    editor.undo().unwrap();
+    assert_eq!(*editor.confirmed_document(), with_empty_main);
+}
+
+/// Пустая дорожка, которую настроили, переживает и удаление последнего клипа, и файл. Сняли последнюю настройку — она уходит:
+/// правка убирает ту, которую сама сделала лишней.
+#[test]
+fn an_empty_track_lives_while_it_is_tuned() {
+    let test = test_document();
+    let mut editor = test.controller;
+    let track = test.text_track;
+    let state = |state| EditorCommand::SetTrackState { track, state };
+    let hidden = TrackState::Visibility(false);
+    apply_ok(&mut editor, state(hidden));
+    let document = editor.document().clone();
+    let clips = document.track(track).unwrap().clips().iter();
+    let delete = EditorCommand::DeleteClips {
+        clips: clips.map(crate::model::project::Clip::id).collect(),
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::IgnoreLinks,
+    };
+    apply_ok(&mut editor, delete);
+    let kept = editor.confirmed_document().clone();
+    assert!(kept.track(track).unwrap().clips().is_empty());
+    assert_eq!(super::dice::reopened(&kept).as_ref(), Ok(&kept));
+    apply_ok(&mut editor, state(TrackState::Visibility(true)));
+    assert!(editor.document().track(track).is_none());
+    editor.undo().unwrap();
+    assert_eq!(*editor.confirmed_document(), kept);
 }

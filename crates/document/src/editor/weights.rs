@@ -19,12 +19,6 @@ struct Step {
 }
 
 impl Step {
-    /// Сколько байтов принесла эта перемена сама и вместе с тем, что она держит под общим указателем.
-    fn bytes(&self) -> usize {
-        let parts = self.brought.parts.iter().map(|part| part.bytes);
-        self.brought.bytes + parts.sum::<usize>()
-    }
-
     fn between(before: &Project, after: &Project) -> Self {
         if before.is_same(after) {
             return Self::default();
@@ -242,7 +236,7 @@ impl Weights {
 
     /// Сколько байтов принесла каждая правка.
     pub(super) fn brought(&self) -> impl Iterator<Item = usize> {
-        self.links.iter().map(|link| link.edit.bytes())
+        self.links.iter().map(|link| link.edit.brought.whole())
     }
 }
 
@@ -284,7 +278,7 @@ impl Memory {
         known.unwrap_or_else(|| Step::between(from, to))
     }
 
-    fn gain(&mut self, own: &Own) {
+    pub(super) fn gain(&mut self, own: &Own) {
         self.bytes += own.bytes;
         for SharedPart { address, bytes } in own.parts.iter().copied() {
             let part = self.parts.entry(address).or_insert_with(|| {
@@ -295,7 +289,7 @@ impl Memory {
         }
     }
 
-    fn lose(&mut self, own: &Own) {
+    pub(super) fn lose(&mut self, own: &Own) {
         self.bytes -= own.bytes;
         for part in &own.parts {
             let Some(held) = self.parts.get_mut(&part.address) else {

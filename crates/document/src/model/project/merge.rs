@@ -8,8 +8,9 @@
 //! Чью правку назвали первой, для итога не важно.
 mod montage;
 mod registers;
+mod tracks;
 
-use super::{Place, Project, Rule, SequenceId, Track, TrackKind};
+use super::{Place, Project, Rule};
 use crate::model::{
     difference::DocumentObject,
     dispute::{Claim, Claims, Part, Unit},
@@ -17,7 +18,6 @@ use crate::model::{
     labour,
 };
 pub(super) use montage::merge_montage;
-use std::collections::BTreeSet;
 
 /// Документ, от которого двое пошли в разные стороны, и куда они пришли. Приходят и остаются в начале.
 #[derive(Debug, Clone, Copy)]
@@ -69,17 +69,21 @@ impl Sides<'_> {
         if self.ours.is_same(self.base) {
             return Ok(self.theirs.clone());
         }
-        let ours = self.ours.claims_since(self.base);
-        let theirs = self.theirs.claims_since(self.base);
-        self.merge_claimed([&ours, &theirs], knowledge)
+        if let Some([base, ours, theirs]) = self.with_even_tracks() {
+            let sides = Sides {
+                base: &base,
+                ours: &ours,
+                theirs: &theirs,
+            };
+            return sides.merge_apart(knowledge);
+        }
+        self.merge_apart(knowledge)
     }
 
-    /// То же, когда занятое обеими правками уже известно.
-    pub(crate) fn merge_claimed(
-        self,
-        claims: [&Claims; 2],
-        knowledge: &Knowledge,
-    ) -> Result<Project, Vec<Dispute>> {
+    fn merge_apart(self, knowledge: &Knowledge) -> Result<Project, Vec<Dispute>> {
+        let ours = self.ours.claims_since(self.base);
+        let theirs = self.theirs.claims_since(self.base);
+        let claims = [&ours, &theirs];
         let disputes = same_parts(claims);
         if !disputes.is_empty() {
             return Err(disputes);
@@ -213,63 +217,5 @@ impl Project {
         settled.renumber_tracks(sides);
         settled.drop_unplayed();
         *self = knowledge.store(settled, (&stored, &heard));
-    }
-
-    /// Дорожки, с которых один унёс одни клипы, а другой — остальные: рукой одного они ушли бы вместе с последним.
-    ///
-    /// Дорожка, которую кто-то опустошил один и оставил, остаётся. Остаётся и та, на которой тем временем что-то настроили:
-    /// иначе чужой эффект или громкость пропали бы молча.
-    fn drop_emptied_tracks(&mut self, sides: Sides<'_>) {
-        let held = |project: &Project| -> BTreeSet<_> {
-            let montages = project.sequences();
-            let tracks = montages.flat_map(|(_, montage)| montage.tracks());
-            let held = tracks.filter(|track| !track.clips().is_empty());
-            held.map(|track| track.id()).collect()
-        };
-        let empty = self.sequences().any(|(_, montage)| {
-            let mut tracks = montage.tracks().iter();
-            tracks.any(|track| track.clips().is_empty())
-        });
-        if !empty {
-            return;
-        }
-        let held = [sides.ours, sides.theirs].map(held);
-        let is_held = |track| held.iter().all(|held| held.contains(&track));
-        let montages = sides.base.sequences();
-        let tracks = montages.flat_map(|(_, montage)| montage.tracks().to_vec());
-        let known: Vec<Track> = tracks.filter(|track| is_held(track.id())).collect();
-        let is_spent = |track: &Track| known.iter().any(|was| track.is_untouched_since(was));
-        let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
-        for sequence in sequences {
-            let swept = self.in_sequence(sequence, |project| project.remove_tracks(is_spent));
-            debug_assert!(swept.is_ok(), "монтаж только что перечислен");
-        }
-    }
-
-    /// Имена, которые программа дала дорожкам: двое, добавив по дорожке, назвали обе «V2». Монтаж, где дорожки менял один,
-    /// остаётся с его именами.
-    fn renumber_tracks(&mut self, sides: Sides<'_>) {
-        let list = |project: &Project, sequence| -> Vec<_> {
-            let montage = project.montage(sequence);
-            let tracks = montage.map(|montage| montage.tracks()).unwrap_or_default();
-            tracks
-                .iter()
-                .map(|track| (track.id(), track.kind()))
-                .collect()
-        };
-        let sequences: Vec<SequenceId> = self.sequences().map(|(sequence, _)| sequence).collect();
-        for sequence in sequences {
-            let [ours, was, theirs] =
-                [sides.ours, sides.base, sides.theirs].map(|project| list(project, sequence));
-            if ours == was || theirs == was {
-                continue;
-            }
-            let renamed = self.in_sequence(sequence, |project| {
-                for kind in [TrackKind::Video, TrackKind::Text, TrackKind::Audio] {
-                    project.close_number_gaps(kind);
-                }
-            });
-            debug_assert!(renamed.is_ok(), "монтаж только что перечислен");
-        }
     }
 }

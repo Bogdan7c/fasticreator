@@ -408,7 +408,7 @@ fn carries(merged: &Project, before: &Project, after: &Project) -> bool {
 }
 
 /// Две правки, каждая верная сама по себе, а вместе — спор.
-const DISPUTED: [(&str, Run, Run); 24] = [
+const DISPUTED: [(&str, Run, Run); 23] = [
     (
         "одна и та же ручка",
         |it| turn(it.title, StyleParameter::Opacity, 40.0),
@@ -584,11 +584,6 @@ const DISPUTED: [(&str, Run, Run); 24] = [
             links: LinkPolicy::IgnoreLinks,
         },
         |it| turn(it.title, StyleParameter::Opacity, 60.0),
-    ),
-    (
-        "дорожка ушла вместе с последним клипом, а на неё поставили другой",
-        |it| delete(it.audio),
-        |it| state(it.audio_track, TrackState::Volume(Volume::from_db(-6.0))),
     ),
     (
         "дорожка ушла вместе с последним клипом, а на неё положили другой",
@@ -786,6 +781,31 @@ fn a_track_emptied_by_two_goes_away() {
     .unwrap();
     assert!(merged.track(scene.text_track).is_none());
     assert_eq!(merged.tracks().len(), document.tracks().len() + 1);
+}
+
+/// Один унёс последний клип, а другой тем временем убавил дорожку или положил на неё эффект. Убирать её никто не просил: клип
+/// уходит, а она остаётся со своей настройкой.
+#[test]
+fn a_track_somebody_tuned_outlives_its_last_clip() {
+    let scene = scene();
+    let quiet = TrackState::Volume(Volume::from_db(-6.0));
+    let effect = EditorCommand::ChangeTrackEffects {
+        track: scene.audio_track,
+        change: crate::model::project::TrackEffectChange::Add(BuiltInEffect::HighPass.into()),
+    };
+    for tuned in [state(scene.audio_track, quiet), effect] {
+        let pair = [delete(scene.audio), tuned.clone()].map(|command| (Place::MAIN, command));
+        let merged = met(&scene.document, pair).unwrap();
+        assert!(merged.clip(scene.audio).is_none());
+        let track = merged.track(scene.audio_track).unwrap();
+        let alone = after(&scene.document, Place::MAIN, tuned.clone());
+        let alone = alone.document().track(scene.audio_track).unwrap();
+        assert!(track.clips().is_empty());
+        assert_eq!(track.mix(), alone.mix());
+        let count = |track: &crate::model::project::Track| track.effects().instances().len();
+        assert_eq!(count(track), count(alone));
+        assert_eq!(super::dice::reopened(&merged).as_ref(), Ok(&merged));
+    }
 }
 
 /// Титр был на дорожке один и переехал: прежняя дорожка ушла сама, новая появилась сама. Всё остальное в титре другой вправе

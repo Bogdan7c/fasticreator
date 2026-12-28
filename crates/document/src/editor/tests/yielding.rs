@@ -3,7 +3,7 @@ use super::{
     accepting::{ANN, Two, is_counted, opacity},
     choosing::random_work,
     dice::{Dice, clips_where, reopened, runs},
-    merging::{is_told_in_base, random_base, written},
+    merging::{is_told_in_base, random_base, recounted, written},
     music::{note, place as play},
     pairs::turn,
     *,
@@ -223,7 +223,8 @@ fn decide_at_random(runs: impl IntoIterator<Item = u64>) -> [usize; 2] {
             assert_eq!(reopened(merged).as_ref(), Ok(merged), "{told}");
             // Своё, о чём не спорили, на месте: от документа руки итог в этих частях не отличается.
             let own: BTreeSet<Unit> = written(&ours.claims_since(&two.base));
-            let theirs = written(&theirs.claims_since(&two.base));
+            let theirs_document = theirs;
+            let theirs = written(&theirs_document.claims_since(&two.base));
             let changed = written(&merged.claims_since(&ours));
             // Кривая у вида графики или вся своя, или вся от основы: ключ в ней назвали — назвали и её.
             let curve = |unit: &Unit| {
@@ -241,11 +242,19 @@ fn decide_at_random(runs: impl IntoIterator<Item = u64>) -> [usize; 2] {
                 matches!(unit.object, DocumentObject::Track(track)
                     if !tracks(&ours, track) && tracks(merged, track))
             };
+            // Ручки графики, которую другой тем временем обернул своей, считают по ней заново: списка такого не писал никто.
+            let sides = Sides {
+                base: &two.base,
+                ours: &ours,
+                theirs: &theirs_document,
+            };
+            let recounted = recounted(merged, sides);
             let lost: Vec<_> = changed
                 .iter()
                 .filter(|unit| own.contains(unit) && !theirs.contains(unit))
                 .filter(|unit| !overruled.contains(unit))
                 .filter(|unit| !is_counted(unit) && !is_restored(unit))
+                .filter(|unit| !recounted.contains(unit))
                 .filter(|unit| !is_told_in_base(unit, &theirs))
                 .collect();
             assert_eq!(lost, Vec::<&Unit>::new(), "{told}");

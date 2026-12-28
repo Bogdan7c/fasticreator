@@ -541,7 +541,7 @@ impl Project {
     }
 
     /// Дорожка любого монтажа: номера дорожек во всём проекте разные.
-    pub(super) fn track_anywhere(&self, id: TrackId) -> Option<&Track> {
+    pub(crate) fn track_anywhere(&self, id: TrackId) -> Option<&Track> {
         self.sequences()
             .flat_map(|(_, montage)| montage.tracks())
             .find(|track| track.id() == id)

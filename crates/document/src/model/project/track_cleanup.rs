@@ -1,9 +1,16 @@
-//! Опустевшие дорожки: дорожка существует ради клипов и уходит вместе с последним.
+//! Лишние дорожки: пустая и ничем не настроенная документу не нужна.
+//!
+//! Правило одно ([`Track::is_spare`]) у правки, которая унесла последний клип, у слияния и у открытия файла. Будь их два,
+//! дорожка, которую оставило одно, пропала бы вместе с настройками в другом.
 //!
 //! Главная видеодорожка остаётся всегда: это основа монтажа, на неё кладут первый клип.
 
-use super::{Project, Track, TrackKind};
-use crate::model::ids::TrackId;
+use super::{Project, Track, TrackKind, placement::main_track_of};
+use crate::model::{
+    ids::TrackId,
+    sound_care::{Ducking, RoleChoice, SoundRole},
+    sound_mix::{Balance, TrackMix, Volume},
+};
 
 /// Что стало с дорожками после уборки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,28 +20,36 @@ pub enum TrackCleanup {
 }
 
 impl Project {
-    /// Убирает дорожки, которые опустели по сравнению с `before`.
+    /// Убирает дорожки, которые стали лишними по сравнению с `before`: с них унесли последний клип, с пустой сняли последнюю
+    /// настройку или главной вместо пустой стала другая.
     ///
-    /// Сравнение нужно, чтобы правка отвечала только за себя: дорожка, пустая и до неё,
+    /// Сравнение нужно, чтобы правка отвечала только за себя: дорожка, лишняя и до неё,
     /// из-под рук не пропадает.
     pub(crate) fn remove_emptied_tracks(&mut self, before: &Project) -> TrackCleanup {
-        self.remove_tracks(|track| {
-            let held_clips = |old: &Track| !old.clips().is_empty();
-            before.track_anywhere(track.id()).is_some_and(held_clips)
+        self.remove_tracks(|track| before.needs_track(track.id()))
+    }
+
+    /// Нужна ли дорожка документу: на ней клипы, её настроили или на ней стоит монтаж. Нет такой — тоже не нужна.
+    pub(super) fn needs_track(&self, id: TrackId) -> bool {
+        self.sequences().any(|(_, montage)| {
+            let tracks = montage.tracks();
+            let own = tracks.iter().find(|track| track.id() == id);
+            own.is_some_and(|track| !track.is_spare() || main_track_of(tracks) == Some(id))
         })
     }
 
-    /// Убирает все пустые дорожки: в прежних файлах они копились после каждого удаления.
+    /// Убирает все лишние дорожки: в прежних файлах они копились после каждого удаления.
     pub(crate) fn remove_all_empty_tracks(&mut self) -> TrackCleanup {
         self.sweep_every_sequence()
     }
 
+    /// Убирает из лишних дорожек те, что подошли под `is_unwanted`.
     pub(super) fn remove_tracks(&mut self, is_unwanted: impl Fn(&Track) -> bool) -> TrackCleanup {
         let main = self.main_track();
         let doomed: Vec<TrackId> = self
             .tracks()
             .iter()
-            .filter(|track| track.clips().is_empty() && Some(track.id()) != main)
+            .filter(|track| track.is_spare() && Some(track.id()) != main)
             .filter(|track| is_unwanted(track))
             .map(Track::id)
             .collect();
@@ -84,6 +99,33 @@ impl Track {
     /// Назвала ли дорожку программа.
     pub(super) fn has_automatic_name(&self) -> bool {
         automatic_number(self.kind, &self.name).is_some()
+    }
+
+    /// Лишняя ли дорожка: клипов на ней нет, и терять вместе с ней нечего.
+    pub(super) fn is_spare(&self) -> bool {
+        self.clips().is_empty() && !self.is_set_up()
+    }
+
+    /// Настраивал ли дорожку человек: скрыл, запер, приглушил, поменял громкость или положил на неё эффект.
+    ///
+    /// Имени он дорожке не даёт: другое, чем у программы, приходит только из чужого файла и пустую не держит.
+    /// Соло — не настройка дорожки, а то, что слушают прямо сейчас: пустая с такой отметкой заглушила бы весь монтаж. Занятие
+    /// «голос» дорожке даёт сама запись, и ради него одного пустую не держат.
+    pub(super) fn is_set_up(&self) -> bool {
+        let TrackMix {
+            volume,
+            balance,
+            solo: _,
+            role,
+            ducking,
+        } = self.mix;
+        let usual = [RoleChoice::Guessed, RoleChoice::Chosen(SoundRole::Voice)];
+        let is_mixed = volume != Volume::default()
+            || balance != Balance::default()
+            || ducking != Ducking::default()
+            || !usual.contains(&role);
+        let is_held = !self.visible || self.locked || self.muted;
+        is_held || is_mixed || !self.effects.instances().is_empty()
     }
 }
 
@@ -158,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn full_cleanup_leaves_the_main_track_and_foreign_names() {
+    fn full_cleanup_leaves_the_main_track_the_tuned_ones_and_foreign_names() {
         let mut project = project(
             &[
                 (TrackKind::Video, "V3"),
@@ -175,7 +217,8 @@ mod tests {
             .set_track_state(muted, TrackState::Muted(true))
             .unwrap();
         assert_eq!(project.remove_all_empty_tracks(), TrackCleanup::Removed);
-        assert_eq!(names(&project), ["Lyrics", "T1", "V1"]);
+        // Приглушённую пустую настроили рукой, и пропадать вместе с настройкой ей незачем.
+        assert_eq!(names(&project), ["Lyrics", "T1", "V1", "A1"]);
         assert_eq!(
             project.remove_all_empty_tracks(),
             TrackCleanup::NothingToRemove

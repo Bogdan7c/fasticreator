@@ -11,9 +11,19 @@ use super::{
 use crate::model::project::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 /// Номер главной ветки. Не настройка: по нему её узнают в каждом файле.
 pub const MAIN_VARIANT: u64 = 1;
+
+/// Больше веток из файла не читают. Не настройка: каждая ветка — ещё два документа в памяти, и файл с миллионом веток повесил
+/// бы программу раньше, чем человек понял бы почему. Предел вчетверо выше того, который можно поставить в настройках, поэтому
+/// файл, записанный программой, в него укладывается всегда.
+pub const MOST_VARIANTS: usize = 4_000;
+
+/// Дальше этого номера веток не выдают. Не настройка: у программ, чьи числа — дроби двойной точности, большие целые
+/// сливаются с соседними, и две ветки стали бы одной.
+pub const LAST_VARIANT: u64 = (1 << 53) - 1;
 
 /// Рабочая ветка: что в ней сделано и от чего это отсчитано.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,7 +46,7 @@ pub struct Variants {
     pub shown: u64,
     /// Номер, который получит следующая. Номера убранных веток не возвращаются: по ним помнят прежние ответы и ссылки.
     pub next: u64,
-    /// По порядку появления: родитель раньше выросшей из него.
+    /// По порядку номеров. Родитель бывает и позже выросшей из него: порядок ничего не значит.
     pub list: Vec<SavedVariant>,
 }
 
@@ -110,30 +120,88 @@ pub(super) fn variants_file(
     }))
 }
 
+impl VariantsFile {
+    /// Сходятся ли ветки друг с другом: номера разные и уже выданы, родители на месте, никто не вырос сам из себя. Проверяют
+    /// всё сразу и раньше, чем прочитают хоть один документ.
+    fn check(&self) -> Result<(), LoadError> {
+        if self.list.len() > MOST_VARIANTS {
+            return Err(LoadError::TooManyVariants {
+                found: self.list.len(),
+                most: MOST_VARIANTS,
+            });
+        }
+        if self.next > LAST_VARIANT {
+            return Err(LoadError::VariantNumbersEnded { next: self.next });
+        }
+        let mut parents: HashMap<u64, &VariantFile> = HashMap::with_capacity(self.list.len());
+        for variant in &self.list {
+            let is_issued = variant.id > MAIN_VARIANT && variant.id < self.next;
+            if !is_issued || parents.insert(variant.id, variant).is_some() {
+                return Err(variant.broken());
+            }
+        }
+        // Ветки, от которых дошли до главной. Пройденное второй раз не обходят.
+        let mut rooted: HashSet<u64> = HashSet::from([MAIN_VARIANT]);
+        for variant in &self.list {
+            let (mut way, mut at) = (HashSet::new(), variant);
+            while !rooted.contains(&at.id) {
+                if !way.insert(at.id) {
+                    return Err(at.broken());
+                }
+                if at.parent == MAIN_VARIANT {
+                    break;
+                }
+                at = parents.get(&at.parent).ok_or_else(|| at.broken())?;
+            }
+            rooted.extend(way);
+        }
+        Ok(())
+    }
+}
+
+impl VariantFile {
+    fn broken(&self) -> LoadError {
+        LoadError::BrokenVariant {
+            name: self.name.clone(),
+        }
+    }
+}
+
 /// Собирает ветки. `main` — запись главной из этого же файла, `document` — прочитанный из неё документ.
 pub(super) fn variants_of(
-    file: VariantsFile,
+    mut file: VariantsFile,
     main: &Value,
     document: &Project,
     restore: impl Fn(ProjectFile) -> Result<Project, LoadError>,
 ) -> Result<Variants, LoadError> {
+    file.check()?;
+    file.list.sort_unstable_by_key(|variant| variant.id);
+    let is_shown = |variant: &VariantFile| variant.id == file.shown;
+    // Взгляд — мелочь: ради него проект не отнимают.
+    let is_known = file.list.iter().any(is_shown);
+    let shown = if is_known { file.shown } else { MAIN_VARIANT };
     let mut list: Vec<SavedVariant> = Vec::with_capacity(file.list.len());
     for variant in file.list {
-        let broken = || LoadError::BrokenVariant {
-            name: variant.name.clone(),
-        };
-        let is_known = |id| id == MAIN_VARIANT || list.iter().any(|known| known.id == id);
-        if is_known(variant.id) || !is_known(variant.parent) || variant.id >= file.next {
-            return Err(broken());
-        }
-        let base = change(main.clone(), &variant.base).map_err(|_| broken())?;
-        let now = change(base.clone(), &variant.changes).map_err(|_| broken())?;
         let read = |record: Value| -> Result<Project, LoadError> {
-            let record = serde_json::from_value(record).map_err(|_| broken())?;
-            restore(record).map_err(|_| broken())
+            let record = serde_json::from_value(record).map_err(|_| variant.broken())?;
+            restore(record).map_err(|_| variant.broken())
         };
-        let base = read(base)?.sharing_with(document);
-        let own = read(now)?.sharing_with(&base);
+        // Разошедшегося нет — это тот же самый документ, и читать его второй раз незачем.
+        let is_from_main = variant.base.is_empty();
+        let changed = (!is_from_main || !variant.changes.is_empty())
+            .then(|| change(main.clone(), &variant.base).map_err(|_| variant.broken()))
+            .transpose()?;
+        let base = match &changed {
+            Some(record) if !is_from_main => read(record.clone())?.sharing_with(document),
+            _ => document.clone(),
+        };
+        let own = match changed {
+            Some(record) if !variant.changes.is_empty() => {
+                let now = change(record, &variant.changes).map_err(|_| variant.broken())?;
+                read(now)?.sharing_with(&base)
+            }
+            _ => base.clone(),
+        };
         list.push(SavedVariant {
             id: variant.id,
             name: variant.name,
@@ -143,10 +211,8 @@ pub(super) fn variants_of(
             document: own,
         });
     }
-    let is_known = file.shown == MAIN_VARIANT || list.iter().any(|known| known.id == file.shown);
     Ok(Variants {
-        // Взгляд — мелочь: ради него проект не отнимают.
-        shown: if is_known { file.shown } else { MAIN_VARIANT },
+        shown,
         next: file.next.max(MAIN_VARIANT + 1),
         list,
     })

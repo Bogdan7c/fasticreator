@@ -1,5 +1,7 @@
 //! Слияние двух правок, начатых от одного документа.
-use super::dice::{Dice, random_command, random_place, reopened, rich_document, runs, told_apart};
+use super::dice::{
+    Dice, random_command, random_place, reopened, rich_document_for, runs, told_apart,
+};
 use super::*;
 use crate::{
     editor::{Basis, Prepared},
@@ -92,6 +94,17 @@ pub(crate) fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
             units.extend(objects.map(|object| Unit::of_whole(object, place)));
         }
     }
+    // Дорожка, которую один опустошил и отпустил, а другой настроил: для первого она появилась снова, вся сразу.
+    for (track, tuned) in returned_tracks(merged, sides) {
+        let claims = tuned.claims_since(sides.base);
+        let own = claims.iter().map(|claim| claim.unit);
+        units.extend(own.filter(|unit| unit.object == DocumentObject::Track(track)));
+        let effects = tuned.track_anywhere(track).into_iter();
+        let effects = effects.flat_map(|track| track.effects().instances());
+        let objects = effects.map(|one| DocumentObject::Effect(one.id()));
+        let objects = objects.chain([DocumentObject::Track(track)]);
+        units.extend(objects.map(|object| Unit::of_whole(object, Place::MAIN)));
+    }
     for (sequence, montage) in merged.sequences() {
         let pivot = |document: &Project, id| {
             let montage = document.montage(sequence)?;
@@ -138,9 +151,25 @@ pub(crate) fn recounted(merged: &Project, sides: Sides<'_>) -> BTreeSet<Unit> {
     units
 }
 
+/// Дорожки, которых у одной из сторон уже нет, а в итоге они есть, и сторона, которая их настроила.
+fn returned_tracks<'a>(merged: &Project, sides: Sides<'a>) -> Vec<(TrackId, &'a Project)> {
+    let montages = sides.base.sequences();
+    let known = montages.flat_map(|(_, montage)| montage.tracks().iter().map(Track::id));
+    let known = known.filter(|track| merged.track_anywhere(*track).is_some());
+    let returned = known.filter_map(|track| {
+        let has = |side: &Project| side.track_anywhere(track).is_some();
+        match (has(sides.ours), has(sides.theirs)) {
+            (true, false) => Some((track, sides.ours)),
+            (false, true) => Some((track, sides.theirs)),
+            _ => None,
+        }
+    });
+    returned.collect()
+}
+
 /// Документ после нескольких случайных правок: спорить есть о чём.
 pub(crate) fn random_base(dice: &mut Dice) -> Project {
-    let mut document = rich_document();
+    let mut document = rich_document_for(dice);
     for _ in 0..dice.roll(6) {
         let place = random_place(dice, &document);
         let seen = document.seen_from(place, &Knowledge::default()).unwrap();
@@ -170,6 +199,36 @@ fn random_pairs_of_edits_meet_without_a_loss() {
 fn rare_pairs_meet_without_a_loss() {
     let [merged, _] = meet_by_twos([20_522, 53_563]);
     assert!(merged > 0);
+}
+
+/// Обе правки дошли целиком, и документ открывается таким же.
+pub(crate) fn assert_nothing_is_lost(merged: &Project, sides: Sides<'_>, told: &str) {
+    let Sides { base, ours, theirs } = sides;
+    assert_eq!(reopened(merged).as_ref(), Ok(merged), "{told}");
+    for (track, tuned) in returned_tracks(merged, sides) {
+        let [own, tuned] = [merged, tuned].map(|it| it.track_anywhere(track).unwrap());
+        let is_kept = own.mix() == tuned.mix()
+            && own.effects() == tuned.effects()
+            && [own.visible(), own.locked(), own.muted()]
+                == [tuned.visible(), tuned.locked(), tuned.muted()];
+        assert!(is_kept, "{told}настройка дорожки пропала");
+    }
+    let recounted = recounted(merged, sides);
+    let both = written(&ours.claims_since(base));
+    let both = &both | &written(&theirs.claims_since(base));
+    for (own, beside) in [(ours, theirs), (theirs, ours)] {
+        let written = |claims: &Claims| -> BTreeSet<Unit> {
+            // Место считают вместе с его ключами: середину сдвинули — за ней поехал и весь путь.
+            let units = written(claims).into_iter();
+            let own = units.filter(|unit| !recounted.contains(unit));
+            let own = own.filter(|unit| !recounted.contains(&unit.curve()));
+            own.filter(|unit| !is_told_in_base(unit, &both)).collect()
+        };
+        let wanted = written(&own.claims_since(base));
+        let found = written(&merged.claims_since(beside));
+        let apart: Vec<_> = found.symmetric_difference(&wanted).collect();
+        assert_eq!(apart, Vec::<&Unit>::new(), "{told}правка дошла не вся");
+    }
 }
 
 /// Сколько пар сошлось и сколько спорит.
@@ -215,24 +274,7 @@ fn meet_by_twos(runs: impl IntoIterator<Item = u64>) -> [usize; 2] {
             };
             merged_count += 1;
             assert_eq!(merged.breaches(), base.breaches(), "{told}");
-            assert_eq!(reopened(&merged).as_ref(), Ok(&merged), "{told}");
-            for (start, own, [from, to]) in [
-                (&base, &ours, [&theirs, &merged]),
-                (&base, &theirs, [&ours, &merged]),
-            ] {
-                let recounted = recounted(&merged, sides);
-                let both = written(&ours.claims_since(&base));
-                let both = &both | &written(&theirs.claims_since(&base));
-                let written = |claims: &Claims| -> BTreeSet<Unit> {
-                    let units = &written(claims) - &recounted;
-                    let units = units.into_iter();
-                    units.filter(|unit| !is_told_in_base(unit, &both)).collect()
-                };
-                let wanted = written(&own.claims_since(start));
-                let found = written(&to.claims_since(from));
-                let apart: Vec<_> = found.symmetric_difference(&wanted).collect();
-                assert_eq!(apart, Vec::<&Unit>::new(), "{told}правка дошла не вся");
-            }
+            assert_nothing_is_lost(&merged, sides, &told);
         }
     }
     [merged_count, disputed]

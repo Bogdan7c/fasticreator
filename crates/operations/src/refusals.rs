@@ -367,6 +367,10 @@ pub(crate) fn fault_of_load(error: &LoadError) -> Fault {
         LoadError::BrokenTable => broken("table"),
         LoadError::BrokenMusic => broken("music"),
         LoadError::BrokenVariant { name } => broken("variant").with("got", name.as_str()),
+        LoadError::TooManyVariants { found, most } => broken("too_many_variants")
+            .with("found", *found)
+            .with("most", *most),
+        LoadError::VariantNumbersEnded { next } => broken("variant_numbers").with("next", *next),
         LoadError::BrokenTrackedObject { name } => {
             broken("tracked_object").with("got", name.as_str())
         }

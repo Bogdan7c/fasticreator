@@ -16,9 +16,10 @@ use super::{
     versions::LastWrite,
 };
 use crate::model::{
+    difference::DocumentObject,
     dispute::Unit,
     labour,
-    project::{CannotChoose, Choice, Pick, Place, Project, Pulled, Sides, Yielded},
+    project::{CannotChoose, Choice, Chosen, Pick, Place, Project, Pulled, Sides, Yielded},
 };
 
 /// Чужая работа: откуда она выросла, к чему пришла и какую её часть берут.
@@ -55,6 +56,29 @@ pub enum NotAccepted {
     Conflict(Box<Conflict>),
     /// Документ вышел неверным.
     Refused(CommandError),
+}
+
+/// Дорожка ушла в работе вместе с последним клипом, а документ её оставил: тем временем её настроили. Взять уход не вышло, и
+/// об этом говорят.
+fn with_kept_tracks(chosen: Chosen, document: &Project) -> Chosen {
+    let is_kept = |unit: &Unit| match unit.object {
+        DocumentObject::Track(track) => {
+            chosen.document.track_anywhere(track).is_none()
+                && document.track_anywhere(track).is_some()
+        }
+        _ => false,
+    };
+    let kept: Vec<Unit> = chosen.taken.iter().copied().filter(is_kept).collect();
+    if kept.is_empty() {
+        return chosen;
+    }
+    let mut chosen = chosen;
+    chosen.taken.retain(|unit| !kept.contains(unit));
+    chosen.pulled.retain(|own| !kept.contains(&own.unit));
+    let left = kept.into_iter().map(|unit| Pulled { unit, with: None });
+    chosen.left.extend(left);
+    chosen.left.sort_unstable();
+    chosen
 }
 
 impl Standpoint {
@@ -96,6 +120,7 @@ impl Standpoint {
             }))
         })?;
         ensure_sound(&document, &self.current).map_err(NotAccepted::Refused)?;
+        let chosen = with_kept_tracks(chosen, &document);
         let prepared = Prepared::joined(document, DocumentChange::WorkAccepted);
         Ok(Acceptance {
             ready: self.joined(prepared, Place::MAIN),

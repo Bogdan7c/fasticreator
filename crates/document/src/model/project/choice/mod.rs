@@ -11,9 +11,11 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `parts` | Неделимые части и связи между ними |
+//! | `lacks` | Чего не хватает выбранному и чем это восполнить |
 //! | `mentions` | Кого объект называет по номеру |
 //! | `taking` | Перенос выбранных значений |
 //! | `yielding` | Спор, который человек решил в пользу принимаемой работы |
+mod lacks;
 mod mentions;
 mod parts;
 mod taking;
@@ -26,6 +28,7 @@ use crate::model::{
     knowledge::Knowledge,
     labour,
 };
+use lacks::{Lack, Stage};
 use parts::Items;
 use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::model::project) use taking::take_montage;
@@ -87,15 +90,6 @@ pub enum CannotChoose {
 
 /// Группа перемен.
 type Group = usize;
-
-/// Чего не хватает выбранному.
-struct Lack {
-    /// Перемены, с которыми стало бы верно.
-    cure: BTreeSet<Group>,
-    /// Взятые перемены, из-за которых стало неверно.
-    cause: BTreeSet<Group>,
-    otherwise: CannotChoose,
-}
 
 /// В какую сторону меняют выбор, когда части не хватает другой.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -197,7 +191,7 @@ impl Selection<'_> {
             }
             let lack = match self.settled(&taken, knowledge) {
                 Ok(document) => break document,
-                Err(lack) => lack,
+                Err(lack) => self.fewest(*lack, way, &taken, knowledge),
             };
             let more = match way {
                 Way::Pull => &lack.cure,
@@ -232,62 +226,39 @@ impl Selection<'_> {
         taken: &BTreeSet<Group>,
         knowledge: &Knowledge,
     ) -> Result<Project, Box<Lack>> {
-        let mut document = self.base.with_taken(self.head, &self.items.basket(taken));
-        if let Some(lack) = self.lack_of(&document, taken) {
+        let document = self.document_with(taken, Stage::Taken, knowledge);
+        if let Some(lack) = self.lack_of(&document, taken, Stage::Taken) {
             return Err(Box::new(lack));
         }
+        let document = self.recounted(document, knowledge);
+        let lack = self
+            .lack_of(&document, taken, Stage::Settled)
+            .or_else(|| self.made_twice(&document, taken));
+        lack.map_or(Ok(document), |lack| Err(Box::new(lack)))
+    }
+
+    /// Документ, в который перенесли `taken`.
+    fn document_with(
+        &self,
+        taken: &BTreeSet<Group>,
+        stage: Stage,
+        knowledge: &Knowledge,
+    ) -> Project {
+        let document = self.base.with_taken(self.head, &self.items.basket(taken));
+        match stage {
+            Stage::Taken => document,
+            Stage::Settled => self.recounted(document, knowledge),
+        }
+    }
+
+    fn recounted(&self, mut document: Project, knowledge: &Knowledge) -> Project {
         let sides = Sides {
             base: self.base,
             ours: self.base,
             theirs: self.head,
         };
         document.settle(sides, knowledge);
-        let lack = self
-            .lack_of(&document, taken)
-            .or_else(|| self.made_twice(&document, taken));
-        lack.map_or(Ok(document), |lack| Err(Box::new(lack)))
-    }
-
-    /// Внутри графики появился звук, и пересчёт завёл её копии новую половину. Такая же, под своим номером, у этой работы уже
-    /// есть: берут её, а не вторую.
-    fn made_twice(&self, document: &Project, taken: &BTreeSet<Group>) -> Option<Lack> {
-        let is_known = |sequence, clip| {
-            let mut documents = [self.base, self.head].into_iter();
-            documents.any(|known| known.clip_in(sequence, clip).is_some())
-        };
-        let (mut cure, mut cause) = (BTreeSet::new(), BTreeSet::new());
-        for (sequence, montage) in document.sequences() {
-            let made = montage
-                .clips()
-                .filter(|clip| !is_known(sequence, clip.id()));
-            for half in made {
-                let twins = self.items.list.iter().enumerate().filter(|(_, item)| {
-                    let shown = match item.object {
-                        DocumentObject::Clip(clip) if item.is_new() => {
-                            self.head.clip_in(item.place.sequence, clip)
-                        }
-                        _ => None,
-                    };
-                    item.place.sequence == sequence
-                        && shown.is_some_and(|shown| {
-                            shown.stream() == half.stream() && shown.has_same_material(half)
-                        })
-                });
-                let twins = twins.map(|(index, _)| self.items.group_of(index));
-                cure.extend(twins.filter(|twin| !taken.contains(twin)));
-                let inside = half.compound().map(DocumentObject::Compound);
-                let inside =
-                    inside.map(|graphic| self.items.matching(|item| item.is_inside(graphic)));
-                let inside = inside.into_iter().flatten();
-                cause.extend(inside.filter(|group| taken.contains(group)));
-            }
-        }
-        let is_clear = cure.is_empty() || cause.is_empty();
-        (!is_clear).then_some(Lack {
-            cure,
-            cause,
-            otherwise: CannotChoose::Nothing,
-        })
+        document
     }
 
     /// Что на самом деле дошло. Последствия документ доводит сам: с последним клипом уходит и его дорожка, — поэтому итог
@@ -340,9 +311,25 @@ impl Selection<'_> {
                 }
             }
         }
+        let told: BTreeSet<Unit> = told.into_iter().map(known_as).collect();
+        // С дорожки взяли последний клип, и она ушла, а в самой работе осталась: там её заодно настроили.
+        let is_track_gone = |unit: &&Unit| match unit.object {
+            DocumentObject::Track(track) => chosen.document.track_anywhere(track).is_none(),
+            _ => false,
+        };
+        let gone: Vec<Unit> = arrived
+            .difference(&told)
+            .filter(is_track_gone)
+            .copied()
+            .collect();
+        let odd = gone.iter().map(|unit| Pulled {
+            unit: *unit,
+            with: None,
+        });
+        chosen.pulled.extend(odd);
+        chosen.taken.extend(gone);
         // Клип в виде графики берут целиком. То, что у вида и основы вышло одинаковым, отдельной переменой не названо, а без
         // основы оно в виде своё: зона копий приходит вместе с самими копиями.
-        let told: BTreeSet<Unit> = told.into_iter().map(known_as).collect();
         let in_looks = arrived.difference(&told);
         for unit in in_looks.filter(|unit| unit.place.look.is_some()) {
             let mut near = chosen.taken.iter();
@@ -446,160 +433,6 @@ impl Selection<'_> {
             }
         }
         found
-    }
-
-    /// Чего не хватает документу, в который перенесли `taken`. `None` — он верен.
-    fn lack_of(&self, document: &Project, taken: &BTreeSet<Group>) -> Option<Lack> {
-        self.lost_mention(document, taken)
-            .or_else(|| self.broken_rule(document, taken))
-            .or_else(|| self.idle(document, taken))
-    }
-
-    /// Новый инструмент, на котором никто не играет, и новая дорожка без клипов, которые на ней стояли, документу не нужны:
-    /// он убрал бы их сам, а взятое обязано дойти.
-    fn idle(&self, document: &Project, taken: &BTreeSet<Group>) -> Option<Lack> {
-        let mut played = document.clone();
-        played.drop_unplayed();
-        let is_idle = |object| match object {
-            DocumentObject::Instrument(_)
-            | DocumentObject::Pattern(_)
-            | DocumentObject::Note(_) => !played.has_object(object, Place::MAIN),
-            DocumentObject::Track(track) => {
-                let is_empty = |project: &Project| {
-                    let mut tracks = project
-                        .sequences()
-                        .flat_map(|(_, montage)| montage.tracks());
-                    let track = tracks.find(|known| known.id() == track);
-                    track.is_none_or(|track| track.clips().is_empty())
-                };
-                is_empty(document) && !is_empty(self.head)
-            }
-            _ => false,
-        };
-        let items = self.items.list.iter().enumerate();
-        let mut idle = items.filter(|(index, item)| {
-            taken.contains(&self.items.group_of(*index)) && item.is_new() && is_idle(item.object)
-        });
-        let (index, item) = idle.next()?;
-        // Хватит одного: остальные, кому он нужен, требуют его сами.
-        let user = self.items.list.iter().enumerate().find(|(index, user)| {
-            let is_left = !taken.contains(&self.items.group_of(*index));
-            let mut named = self.head.mentioned_by(user.object, user.place);
-            named.extend(user.holders().iter().copied());
-            is_left && user.moves_a_clip() && named.contains(&item.object)
-        });
-        Some(Lack {
-            cure: user
-                .map(|(index, _)| self.items.group_of(index))
-                .into_iter()
-                .collect(),
-            cause: BTreeSet::from([self.items.group_of(index)]),
-            otherwise: CannotChoose::Nothing,
-        })
-    }
-
-    /// Взятое называет того, кого здесь нет, или взяли уход того, кого всё ещё называют.
-    fn lost_mention(&self, document: &Project, taken: &BTreeSet<Group>) -> Option<Lack> {
-        let mut lack: Option<Lack> = None;
-        let mut note = |object, place, mentioned: DocumentObject| {
-            let both = [object, mentioned];
-            let of_both = both.iter().flat_map(|one| self.items.of_object(*one));
-            let of_both = of_both.filter(|(_, item)| item.carries_mentions());
-            let groups = of_both.map(|(index, _)| self.items.group_of(index));
-            let (cause, cure): (BTreeSet<Group>, BTreeSet<Group>) =
-                groups.partition(|group| taken.contains(group));
-            let found = lack.get_or_insert(Lack {
-                cure: BTreeSet::new(),
-                cause: BTreeSet::new(),
-                otherwise: CannotChoose::Breaks {
-                    rule: Rule::TieLost,
-                    place,
-                    objects: both.to_vec(),
-                },
-            });
-            found.cure.extend(cure);
-            found.cause.extend(cause);
-        };
-        for (object, place) in self.watched(document, taken) {
-            for mentioned in document.mentioned_by(object, place) {
-                let is_known = document.has_object(mentioned, place);
-                // Проект мог открыться таким, а могла и сама работа оставить в виде графики имя того, кого убрали из её основы:
-                // оттого, что взяли часть, никто не пропал.
-                let was_lost = || {
-                    [self.base, self.head].into_iter().any(|document| {
-                        let named = document.mentioned_by(object, place);
-                        named.contains(&mentioned) && !document.has_object(mentioned, place)
-                    })
-                };
-                if !is_known && !was_lost() {
-                    note(object, place, mentioned);
-                }
-            }
-        }
-        lack
-    }
-
-    /// Объекты, которые могли потерять названного: взятые, а если что-то убрали — все.
-    fn watched(
-        &self,
-        document: &Project,
-        taken: &BTreeSet<Group>,
-    ) -> BTreeSet<(DocumentObject, Place)> {
-        let items = self.items.list.iter().enumerate();
-        let items = items.filter(|(index, _)| taken.contains(&self.items.group_of(*index)));
-        let mut watched: BTreeSet<(DocumentObject, Place)> = BTreeSet::new();
-        let mut has_removed = false;
-        for (_, item) in items {
-            has_removed |= item.is_whole_thing();
-            watched.insert((item.object, item.place));
-            // Маску и эффект называет не документ, а их клип: у него и спрашивают.
-            let clip = item.clip().map(DocumentObject::Clip);
-            watched.extend(clip.map(|clip| (clip, item.place)));
-        }
-        if has_removed {
-            for (sequence, montage) in document.sequences() {
-                let place = Place::of(sequence);
-                let clips = montage.clips().map(|clip| DocumentObject::Clip(clip.id()));
-                watched.extend(clips.map(|clip| (clip, place)));
-            }
-        }
-        watched
-    }
-
-    fn broken_rule(&self, document: &Project, taken: &BTreeSet<Group>) -> Option<Lack> {
-        let breaches = document.breaches_since(self.base).into_iter();
-        let breaches = breaches.map(|one| (one.rule, one.place, one.objects));
-        let layered = self.head.crowded_since(self.base);
-        let crowded = document.crowded_since(self.base).into_iter();
-        let crowded = crowded.filter(|pair| !layered.contains(pair)).map(|pair| {
-            let clips = pair.clips.map(DocumentObject::Clip);
-            (Rule::SpotTaken, Place::of(pair.sequence), clips.to_vec())
-        });
-        let mut lack: Option<Lack> = None;
-        for (rule, place, objects) in breaches.chain(crowded) {
-            let is_about_place = matches!(
-                rule,
-                Rule::SpotTaken | Rule::ClipsOutOfOrder | Rule::WrongTrack
-            );
-            let related = self.items.matching(|item| {
-                let is_named = objects.iter().any(|object| item.is_inside(*object));
-                is_named && (!is_about_place || item.moves_a_clip())
-            });
-            let (cause, cure): (BTreeSet<Group>, BTreeSet<Group>) =
-                related.into_iter().partition(|group| taken.contains(group));
-            let found = lack.get_or_insert(Lack {
-                cure: BTreeSet::new(),
-                cause: BTreeSet::new(),
-                otherwise: CannotChoose::Breaks {
-                    rule,
-                    place,
-                    objects,
-                },
-            });
-            found.cure.extend(cure);
-            found.cause.extend(cause);
-        }
-        lack
     }
 }
 

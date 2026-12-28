@@ -4,6 +4,7 @@
 //! `FASTICREATOR_RANDOM_EDITS=300 cargo test -p document random`.
 mod playing;
 mod rebuilding;
+mod tying;
 
 pub(super) use rebuilding::shown_object;
 
@@ -33,19 +34,25 @@ use property::KnobValue;
 const USUAL_RUNS: u64 = 12;
 
 /// Числа последовательностей для одной проверки. `FASTICREATOR_RANDOM_EDITS` — сколько их (`300`) или какие именно (`693..694`):
-/// так одну неудачную повторяют отдельно, а следующий раз идут по новым.
-pub(crate) fn runs() -> std::ops::Range<u64> {
-    let Ok(asked) = std::env::var("FASTICREATOR_RANDOM_EDITS") else {
-        return 0..USUAL_RUNS;
-    };
+/// так одну неудачную повторяют отдельно, а следующий раз идут по новым. Без просьбы идут и по таким, которые ещё и связывают.
+pub(crate) fn runs() -> impl Iterator<Item = u64> {
+    let from = tying::FIRST_TYING_SEED;
+    let usual = (0..USUAL_RUNS).chain(from..from + USUAL_RUNS);
+    let asked = asked_runs();
+    let usual = usual.filter(move |_| asked.is_none());
+    asked_runs().into_iter().flatten().chain(usual)
+}
+
+fn asked_runs() -> Option<std::ops::Range<u64>> {
+    let asked = std::env::var("FASTICREATOR_RANDOM_EDITS").ok()?;
     let number = |text: &str| -> u64 {
         let known = text.trim().parse();
         known.unwrap_or_else(|_| panic!("FASTICREATOR_RANDOM_EDITS: не число в «{asked}»"))
     };
-    match asked.split_once("..") {
+    Some(match asked.split_once("..") {
         Some((from, to)) => number(from)..number(to),
         None => 0..number(&asked),
-    }
+    })
 }
 
 /// Сколько видов правок бросает сама [`random_command`]; остальные перестраивают монтаж.
@@ -54,20 +61,31 @@ const USUAL_SIDES: usize = 52;
 const REBUILT_SIDES: usize = USUAL_SIDES + rebuilding::SIDES;
 
 /// Простой повторяемый генератор: качества случайности тесту хватает, а зависимости нет.
-pub(crate) struct Dice(u64);
+pub(crate) struct Dice {
+    state: u64,
+    is_tying: bool,
+}
 
 impl Dice {
     pub(crate) fn new(seed: u64) -> Self {
-        // Соседние числа иначе дали бы похожие начала.
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5DEE_CE66)
+        Self {
+            // Соседние числа иначе дали бы похожие начала.
+            state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5DEE_CE66,
+            is_tying: seed >= tying::FIRST_TYING_SEED,
+        }
+    }
+
+    /// Связывает ли эта последовательность клипы друг с другом.
+    pub(crate) const fn is_tying(&self) -> bool {
+        self.is_tying
     }
 
     pub(crate) fn roll(&mut self, sides: usize) -> usize {
-        self.0 = self
-            .0
+        self.state = self
+            .state
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
-        ((self.0 >> 33) as usize) % sides
+        ((self.state >> 33) as usize) % sides
     }
 
     fn between(&mut self, low: f64, high: f64) -> f64 {
@@ -118,6 +136,16 @@ pub(crate) fn clips_where(document: &Project, wanted: impl Fn(&Clip) -> bool) ->
     clips.filter(|clip| wanted(clip)).map(Clip::id).collect()
 }
 
+/// То же, а у связывающей последовательности — ещё и то, что связывать.
+pub(crate) fn rich_document_for(dice: &Dice) -> Project {
+    let document = rich_document();
+    if dice.is_tying() {
+        tying::with_more_to_tie(document)
+    } else {
+        document
+    }
+}
+
 /// Документ после дороги через файл: каким его откроют.
 pub(crate) fn reopened(document: &Project) -> Result<Project, String> {
     let bytes = encode(document).map_err(|error| format!("{error:?}"))?;
@@ -127,7 +155,11 @@ pub(crate) fn reopened(document: &Project) -> Result<Project, String> {
 
 /// Место для правки: чаще главный монтаж, реже внутренность графики, её второй вид или другой формат.
 pub(crate) fn random_place(dice: &mut Dice, document: &Project) -> Place {
-    let compound = document.compounds().first();
+    let compound = if dice.is_tying() {
+        dice.pick(document.compounds())
+    } else {
+        document.compounds().first().cloned()
+    };
     match (dice.roll(8), compound) {
         (0, _) => Place {
             format: document.formats().iter().next().map(|format| format.id()),
@@ -144,6 +176,9 @@ pub(crate) fn random_place(dice: &mut Dice, document: &Project) -> Place {
 
 /// Случайная правка документа `seen`, каким его видно с места правки. `None` — выпало то, чему здесь нет цели.
 pub(crate) fn random_command(dice: &mut Dice, seen: &Project) -> Option<EditorCommand> {
+    if let Some(tie) = tying::maybe_tie(dice, seen) {
+        return Some(tie);
+    }
     let clips = clips_where(seen, |_| true);
     let clip = dice.pick(&clips)?;
     let known = seen.clip(clip)?;

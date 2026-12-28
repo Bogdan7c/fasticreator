@@ -7,8 +7,8 @@ use crate::{
     },
     model::{project::Project, time::Time},
     project_file::{
-        AtomicProjectWriter, LoadError, ProjectRecord, SavedVariant, Variants, decode, encode,
-        load_document, raise_counter, save_document, schema::FORMAT_VERSION,
+        AtomicProjectWriter, LoadError, MOST_VARIANTS, ProjectRecord, SavedVariant, Variants,
+        decode, encode, load_document, raise_counter, save_document, schema::FORMAT_VERSION,
     },
     test_support::TempDir,
 };
@@ -123,6 +123,81 @@ fn raising_the_counter_keeps_the_variants() {
     let loaded = load_document(&path).unwrap();
     assert_eq!(loaded.variants, variants);
     assert_eq!(loaded.document.free_number(), reached);
+}
+
+/// Ветки в файле стоят как попало: выросшая бывает раньше родителя. Открывается такой файл так же, а записанный заново — ещё раз.
+#[test]
+fn the_order_of_variants_means_nothing() {
+    let project = rich_document();
+    let mut one = project.clone();
+    one.add_marker(Time::from_ticks(35_280_000 * 90)).unwrap();
+    let parents = [(4, 2), (2, 3), (3, 1)];
+    let list = parents.map(|(id, parent)| variant(id, parent, [&project, &one]));
+    let variants = Variants {
+        shown: 2,
+        next: 5,
+        list: list.to_vec(),
+    };
+    let (document, read) = reopened(&project, &variants).unwrap();
+    let told: Vec<_> = read.list.iter().map(|own| (own.id, own.parent)).collect();
+    assert_eq!(told, [(2, 3), (3, 1), (4, 2)]);
+    assert_eq!(read.shown, 2);
+    assert_eq!(reopened(&document, &read).unwrap(), (document, read));
+}
+
+/// Круг, двойник, чужой номер и счёт у края — отказ до того, как прочитан хоть один документ.
+#[test]
+fn variants_that_do_not_add_up_are_refused() {
+    let project = rich_document();
+    let refused = |parents: &[(u64, u64)], next: u64| {
+        let own = [&project, &project];
+        let list = parents.iter();
+        let variants = Variants {
+            shown: 1,
+            next,
+            list: list
+                .map(|(id, parent)| variant(*id, *parent, own))
+                .collect(),
+        };
+        reopened(&project, &variants).unwrap_err()
+    };
+    let broken = |id: u64| LoadError::BrokenVariant {
+        name: format!("Try {id}"),
+    };
+    assert_eq!(refused(&[(2, 2)], 9), broken(2));
+    assert_eq!(refused(&[(5, 1), (2, 3), (3, 4), (4, 2)], 9), broken(2));
+    assert_eq!(refused(&[(2, 1), (2, 1)], 9), broken(2));
+    assert_eq!(refused(&[(2, 1), (3, 8)], 9), broken(3));
+    assert_eq!(refused(&[(0, 1)], 9), broken(0));
+    assert_eq!(refused(&[(9, 1)], 9), broken(9));
+    let ended = LoadError::VariantNumbersEnded { next: u64::MAX };
+    assert_eq!(refused(&[(2, 1)], u64::MAX), ended);
+    assert_eq!(refused(&[], u64::MAX), ended);
+}
+
+/// Веток больше предела — отказ с обоими числами: молча открыть часть — потерять остальное. А до предела номера сверяют один
+/// раз, сколько бы веток ни было.
+#[test]
+fn too_many_variants_are_refused_with_the_number() {
+    let project = Project::new(Default::default());
+    let many = |count: u64| {
+        let list = (2..count + 2).map(|id| {
+            // Длинная цепочка: каждая выросла из прошлой.
+            variant(id, id - 1, [&project, &project])
+        });
+        let variants = Variants {
+            shown: 1,
+            next: count + 2,
+            list: list.collect(),
+        };
+        reopened(&project, &variants)
+    };
+    let most = MOST_VARIANTS as u64;
+    let (_, read) = many(most).unwrap();
+    assert_eq!(read.list.len(), MOST_VARIANTS);
+    let refused = many(most + 1).unwrap_err();
+    let (found, most) = (MOST_VARIANTS + 1, MOST_VARIANTS);
+    assert_eq!(refused, LoadError::TooManyVariants { found, most });
 }
 
 /// Испорченная ветка — отказ с её именем, а не молча пропавшая работа. Документу шаблона ветки не мешают.

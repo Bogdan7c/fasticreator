@@ -4,11 +4,11 @@ use super::{
     dice::{Dice, reopened, runs},
     merging::{random_base, written},
     music::{note, place as play},
-    pairs::{Scene, key, scene, text, turn},
+    pairs::{Scene, key, parent, scene, text, turn},
     *,
 };
 use crate::{
-    editor::{Acceptance, Author, Cause, NotAccepted, PhysicsEdit, Signature, Work},
+    editor::{Acceptance, Author, Cause, FamilyEdit, NotAccepted, PhysicsEdit, Signature, Work},
     model::{
         creative::EffectPlacement,
         difference::DocumentObject,
@@ -17,12 +17,14 @@ use crate::{
         ids::EffectId,
         keyframe::StyleParameter,
         knowledge::Knowledge,
+        matte::{Matte, MatteReading},
         performance::Repeats,
         physics::{Physics, PhysicsRole},
         project::{
             CannotChoose, Choice, Clip, GapPolicy, LinkPolicy, NewPlay, NoteChange, NoteEdit,
-            PatternEdit, Pick, Place, Reason, ShareTarget, Sides,
+            PatternEdit, Pick, Place, Reason, ShareTarget, Sides, TrackState,
         },
+        shape::{Shape, ShapeKind},
     },
 };
 use std::collections::BTreeSet;
@@ -468,6 +470,124 @@ fn a_part_brings_what_it_stands_on() {
     assert_eq!(refused, NotAccepted::Cannot(CannotChoose::Nothing));
 }
 
+/// Взяли одну маску из новой фигуры. С ней приходит сама фигура, а независимая привязка того же титра остаётся в ветке.
+#[test]
+fn a_part_brings_only_what_it_cannot_live_without() {
+    let (mut two, it) = Two::scene();
+    let spec = ClipSpec::shape(Shape::new(ShapeKind::Star), range(0.0, 2.0));
+    two.branch(EditorCommand::ConnectClip { spec });
+    let shape = units_of(two.branch.confirmed_document(), &two.base).into_iter();
+    let mut made = shape.filter_map(|unit| match unit.object {
+        DocumentObject::Clip(clip) => Some(clip),
+        _ => None,
+    });
+    let star = made.next().unwrap();
+    two.branch(parent(it.title, it.other_title));
+    two.branch(EditorCommand::Family(FamilyEdit::SetMatte {
+        clip: it.title,
+        matte: Some(Matte::new(star, MatteReading::Shape)),
+    }));
+    let part = |name| Unit {
+        object: DocumentObject::Clip(it.title),
+        place: Place::MAIN,
+        part: Part::Named(name),
+    };
+    let only = Choice::Only(vec![Pick::Part(part("matte"))]);
+    let accepted = two.prepare(only).unwrap();
+    let title = accepted.ready.document().clip(it.title).unwrap();
+    assert!(title.matte().is_some());
+    assert!(title.belonging().is_none(), "{:?}", accepted.pulled);
+    let pulled: Vec<_> = accepted.pulled.iter().map(|one| one.unit).collect();
+    assert!(!pulled.contains(&part("belonging")), "{pulled:?}");
+    let star = DocumentObject::Clip(star);
+    assert!(pulled.iter().any(|unit| unit.object == star), "{pulled:?}");
+    // И наоборот: отказались от фигуры — маска остаётся с ней, а привязка приходит.
+    let except = Choice::Except(vec![Pick::Object(star)]);
+    let accepted = two.prepare(except).unwrap();
+    let title = accepted.ready.document().clip(it.title).unwrap();
+    assert!(title.matte().is_none() && title.belonging().is_some());
+}
+
+/// Клип в ветке был на дорожке последним, и дорожка ушла вместе с ним. `tune` — что тем временем сделали с нею рукой.
+fn lonely(tune: impl FnOnce(TrackId) -> Option<EditorCommand>) -> (Two, ClipId, TrackId) {
+    let (mut two, it) = Two::scene();
+    two.branch(EditorCommand::DeleteClips {
+        clips: vec![it.title],
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::PreserveLinks,
+    });
+    let branch = two.branch.confirmed_document();
+    assert!(branch.track(it.text_track).is_none());
+    if let Some(command) = tune(it.text_track) {
+        two.main(command);
+    }
+    (two, it.title, it.text_track)
+}
+
+/// Дорожку, которая опустела из-за принятого и которую никто не настраивал, убирают вместе с клипом и называют, назвали её в
+/// просьбе или нет.
+#[test]
+fn a_track_emptied_by_the_accepted_goes_and_is_told() {
+    let (mut two, title, track) = lonely(|_| None);
+    let gone = Pick::Object(DocumentObject::Clip(title));
+    let accepted = two.accept(Choice::Only(vec![gone]));
+    assert!(two.document().track(track).is_none());
+    let named: Vec<_> = accepted.pulled.iter().map(|one| one.unit.object).collect();
+    assert_eq!(named, [DocumentObject::Track(track)]);
+    assert_eq!(accepted.left, []);
+    assert_eq!(reopened(two.document()).as_ref(), Ok(two.document()));
+}
+
+/// А настроенная рукой остаётся, пусть и пустая, и об этом тоже сказано. Клип при этом уходит: спорить не о чем.
+#[test]
+fn a_tuned_track_outlives_its_last_clip_and_is_told() {
+    let volume = TrackState::Lock(true);
+    let hidden = TrackState::Visibility(false);
+    for state in [volume, hidden] {
+        let (mut two, title, track) =
+            lonely(|track| Some(EditorCommand::SetTrackState { track, state }));
+        let accepted = two.accept(Choice::Everything);
+        assert!(two.document().clip(title).is_none(), "{state:?}");
+        let kept = two.document().track(track).unwrap();
+        assert!(kept.clips().is_empty());
+        let left: Vec<_> = accepted.left.iter().map(|one| one.unit.object).collect();
+        assert_eq!(left, [DocumentObject::Track(track)], "{state:?}");
+        assert!(!accepted.taken.contains(&accepted.left[0].unit));
+        // Файл её не теряет: правило у открытия то же.
+        assert_eq!(reopened(two.document()).as_ref(), Ok(two.document()));
+        // И второй раз спрашивать не о чем.
+        let again = two.prepare(Choice::Everything).unwrap_err();
+        assert_eq!(again, NotAccepted::Cannot(CannotChoose::Nothing));
+    }
+}
+
+/// Работу взяли в два приёма: сперва убрали с дорожки последний клип, потом положили на неё другой. Спрятанная рукой дорожка
+/// всё это время стояла на месте, и спорить о ней не с чем.
+#[test]
+fn a_tuned_track_takes_the_rest_of_the_work_on_it() {
+    let (mut two, it) = Two::scene();
+    let track = it.text_track;
+    two.branch(EditorCommand::MoveClip {
+        clip: it.other_title,
+        to_track: track,
+        start: seconds(30.0),
+    });
+    two.branch(EditorCommand::DeleteClips {
+        clips: vec![it.title],
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::PreserveLinks,
+    });
+    let state = TrackState::Visibility(false);
+    two.main(EditorCommand::SetTrackState { track, state });
+    let gone = Pick::Object(DocumentObject::Clip(it.title));
+    two.accept(Choice::Only(vec![gone]));
+    assert!(two.document().track(track).unwrap().clips().is_empty());
+    two.accept(Choice::Everything);
+    let kept = two.document().track(track).unwrap();
+    assert_eq!(kept.clips()[0].id(), it.other_title);
+    assert!(!kept.visible());
+}
+
 /// Точка пути, которая у двух документов расходится меньше чем на тысячную пикселя: середину титра считали разное число раз.
 fn is_rounded(unit: &Unit, documents: [&Project; 2]) -> bool {
     let (DocumentObject::Clip(clip), Part::Key("", knob, at)) = (unit.object, unit.part) else {
@@ -611,6 +731,7 @@ fn meet_at_random(runs: impl IntoIterator<Item = u64>) -> [usize; 3] {
             if half.is_empty() || two.prepare(Choice::Only(half.clone())).is_err() {
                 continue;
             }
+            let told = format!("{told}сперва взяли {half:?}\n");
             two.accept(Choice::Only(half));
             let rest = match two.prepare(Choice::Everything) {
                 Err(NotAccepted::Conflict(conflict)) => {

@@ -25,6 +25,7 @@ use crate::model::time::{Time, TimeRange};
 mod accepting;
 mod batch_memory;
 pub(crate) mod choosing;
+mod circles;
 mod compounds;
 pub(crate) mod dice;
 mod formats;

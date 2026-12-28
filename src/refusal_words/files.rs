@@ -28,6 +28,12 @@ pub(crate) fn load_error_text(
         LoadError::Value(error) => model_value_text(*error).to_string(),
         LoadError::BrokenMusic => "the file contains broken notes or tempo".to_string(),
         LoadError::BrokenVariant { name } => format!("the file contains a broken variant “{name}”"),
+        LoadError::TooManyVariants { found, most } => {
+            format!("the file has {found} variants, and this version reads up to {most}")
+        }
+        LoadError::VariantNumbersEnded { .. } => {
+            "the count of variants in the file is broken".to_string()
+        }
         LoadError::BrokenTable => "the file contains a broken table".to_string(),
         LoadError::BrokenSpeechFix => "the file contains a broken speech correction".to_string(),
         LoadError::UnknownColorProfile { key } => {

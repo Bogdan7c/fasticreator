@@ -136,6 +136,8 @@ pub(super) struct Entry {
     state: State,
     /// Чем шаг, который её обратит, задели версии, которых уже не помнят.
     settled: Vec<Contested>,
+    /// Сколько весят снимки, которые держат рядом ради этой правки ([`super::beside`]).
+    beside: usize,
 }
 
 impl Entry {
@@ -143,8 +145,9 @@ impl Entry {
         &self.last.pair
     }
 
-    /// Правку выпустили заново: всё, что знали о её шаге, относится к прошлому разу.
+    /// Правку выпустили заново: всё, что знали о её шаге, и всё, что держали рядом, относится к прошлому разу.
     fn publish(&mut self, last: Published, state: State) {
+        self.beside = 0;
         self.last = Arc::new(last);
         self.state = state;
         self.settled = Vec::new();
@@ -162,6 +165,28 @@ pub struct PastEdit<'a> {
     pub revision: DocumentRevision,
     /// Стоит ли она в документе. Нет — автор её отменил и ещё может вернуть.
     pub is_standing: bool,
+    last: &'a Arc<Published>,
+}
+
+impl PastEdit<'_> {
+    /// Что она сделала. Стоит один указатель: сравнивают документы уже не держа истории.
+    pub fn work(&self) -> PastWork {
+        PastWork(Arc::clone(self.last))
+    }
+}
+
+/// Документ до правки и после неё. Переживает и саму запись, если ту тем временем забыли.
+#[derive(Debug, Clone)]
+pub struct PastWork(Arc<Published>);
+
+impl PastWork {
+    pub fn before(&self) -> &Project {
+        &self.0.pair.without
+    }
+
+    pub fn after(&self) -> &Project {
+        &self.0.pair.with
+    }
 }
 
 /// Куда шагают по истории.
@@ -401,6 +426,7 @@ impl History {
             place: edit.place,
             state: State::Done,
             settled: Vec::new(),
+            beside: 0,
         });
     }
 
@@ -467,6 +493,18 @@ impl History {
         self.entries.iter().position(|one| one.number == entry)
     }
 
+    /// Меняет вес того, что держат рядом с правкой. Забытой правке его приписать уже некому.
+    pub(super) fn weigh_beside(
+        &mut self,
+        of: DocumentRevision,
+        change: impl FnOnce(usize) -> usize,
+    ) {
+        let mut entries = self.entries.iter_mut();
+        if let Some(entry) = entries.find(|entry| entry.last.revision == of) {
+            entry.beside = change(entry.beside);
+        }
+    }
+
     /// Чьи шаги пора забывать: того, у кого их больше положенного, а когда не хватает памяти — того, чьи занимают больше
     /// всего.
     fn has_too_much(&self, memory: &Memory) -> Option<Author> {
@@ -479,7 +517,7 @@ impl History {
         for (entry, brought) in self.entries.iter().zip(self.weights.brought()) {
             let (steps, bytes) = held.entry(entry.signature.author).or_default();
             *steps += 1;
-            *bytes += brought;
+            *bytes += brought + entry.beside;
         }
         let mut crowded = held.iter().filter(|(_, (steps, _))| steps + 1 > states);
         if let Some((author, _)) = crowded.next() {
@@ -562,6 +600,7 @@ impl History {
             place: entry.place,
             revision: entry.last.revision,
             is_standing: entry.state == State::Done,
+            last: &entry.last,
         })
     }
 

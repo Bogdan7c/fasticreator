@@ -607,7 +607,7 @@ struct Struck {
 }
 
 /// Клип, который поставила команда.
-fn inserted(change: &DocumentChange) -> ClipId {
+pub(super) fn inserted(change: &DocumentChange) -> ClipId {
     match change {
         DocumentChange::ClipInserted { clip, .. } => *clip,
         DocumentChange::Group(parts) => parts.iter().rev().map(inserted).next().unwrap(),
@@ -615,7 +615,7 @@ fn inserted(change: &DocumentChange) -> ClipId {
     }
 }
 
-fn embody(clip: ClipId) -> EditorCommand {
+pub(super) fn embody(clip: ClipId) -> EditorCommand {
     let physics = Physics::new(PhysicsRole::Solid);
     EditorCommand::EditPhysics {
         clip,
@@ -643,7 +643,7 @@ fn struck() -> Struck {
     }
 }
 
-fn led_by_sound() -> Option<Box<Lead>> {
+pub(super) fn led_by_sound() -> Option<Box<Lead>> {
     let source = LeadSource::Sound(Ear::new(EarSource::Everything, (20.0, 20_000.0)));
     let scale = LeadScale::Numbers {
         from: [0.0, 1.0],

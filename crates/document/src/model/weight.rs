@@ -46,6 +46,14 @@ pub(crate) struct Own {
     pub(crate) parts: Vec<SharedPart>,
 }
 
+impl Own {
+    /// Сколько это весит вместе с тем, что лежит под общими указателями.
+    pub(crate) fn whole(&self) -> usize {
+        let parts = self.parts.iter().map(|part| part.bytes);
+        self.bytes + parts.sum::<usize>()
+    }
+}
+
 /// Общие части разных клипов двух снимков. Клип отделился от соседа, а таблица цвета у них чаще всего одна.
 #[derive(Default)]
 pub(crate) struct PartsApart {

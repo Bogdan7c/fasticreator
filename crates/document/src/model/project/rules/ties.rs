@@ -17,6 +17,9 @@ impl Project {
             let clips = circle.into_iter().map(DocumentObject::Clip);
             found.note(Rule::TieCircle, Place::MAIN, clips);
         }
+        for apart in &changes.montages {
+            self.check_leads(apart.sequence, found);
+        }
         if !could_untie(changes) {
             return;
         }
