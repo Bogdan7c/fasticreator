@@ -269,6 +269,17 @@ fn what_cannot_be_done_here_is_told_with_its_reason() {
     assert_eq!(desk.refused(EXPORT, json!({})), reasons::ENGINE_NOT_HERE);
     let named: Vec<String> = described::all().into_iter().map(|one| one.id).collect();
     assert_eq!(named, [SAVE, SAVE_AS, OPEN, NEW, EXPORT]);
+    // Каждое названо и в описании для чужих разработчиков, вместе со всем, что оно принимает.
+    let guide = include_str!("../../../docs/core/clients.md");
+    for action in described::all() {
+        let start = format!("| `{}` |", action.id);
+        let row = guide.lines().find(|line| line.starts_with(&start));
+        let row = row.unwrap_or_else(|| panic!("в описании нет {}", action.id));
+        let properties = action.input["properties"].as_object().unwrap();
+        for field in properties.keys() {
+            assert!(row.contains(&format!("`{field}`")), "нет {field} в: {row}");
+        }
+    }
 }
 
 /// Кто записал проект сам, меняет только место: взгляд человека в файле остаётся прежним.

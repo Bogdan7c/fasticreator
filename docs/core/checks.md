@@ -121,6 +121,12 @@ bwrap --dev-bind / / --tmpfs /dev/dri --tmpfs /dev/snd --tmpfs /run/user/$UID --
   RUSTUP_HOME=$HOME/.rustup VK_DRIVER_FILES=<lvp_icd.json> cargo xtask check --profile ci-linux
 ```
 
+## Настоящий браузер
+
+`tests/web_bench.rs` открывает веб-стенд в headless Chromium: временный профиль, видеокарта выключена, все имена, кроме этого компьютера,
+не разрешаются. Chromium или Chrome берётся из `PATH`; нет его — проверка падает, а не проходит молча. Пропустить осознанно:
+`FASTICREATOR_WITHOUT_BROWSER=1`.
+
 ## Что в CI не проверяется по другим причинам
 
 - `gpu`, `media-engine`, `neural`, `physics`, приложение на Windows и macOS: не собираются (`std::os::fd`,

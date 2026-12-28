@@ -582,6 +582,24 @@ fn silly_door_settings_are_clamped() {
     assert!(toml::from_str::<DoorSettings>("web_address = \"0.0.0.0\"").is_err());
 }
 
+/// Обычные значения в описании для чужих разработчиков — те, с которыми программа живёт.
+#[test]
+fn the_guide_shows_the_usual_settings() {
+    #[derive(serde::Deserialize)]
+    struct Shown {
+        door: DoorSettings,
+    }
+    let guide = include_str!("../../../docs/core/clients.md");
+    let block = guide.split("```toml\n").nth(1).unwrap();
+    let block = block.split("```").next().unwrap();
+    let shown: Shown = toml::from_str(block).unwrap();
+    assert!(shown.door.is_usual(), "{:?}", shown.door);
+    let written = toml::to_string(&DoorSettings::default()).unwrap();
+    for name in written.lines().filter_map(|line| line.split(" = ").next()) {
+        assert!(block.contains(name), "в описании нет {name}");
+    }
+}
+
 /// Событие о новых правах и клиентах чужому не рассказывают: видит их только сторож владельца.
 #[test]
 fn the_door_keeper_is_the_owner_and_not_a_guest() {
