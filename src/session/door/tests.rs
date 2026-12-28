@@ -628,7 +628,7 @@ fn silly_door_settings_are_clamped() {
     assert_eq!((limits.connections, limits.strangers), (1, 256));
     assert_eq!(limits.greet_within, Duration::from_secs(1));
     assert_eq!(limits.stalled_after, Duration::from_secs(3_600));
-    assert!(!silly.is_usual());
+    assert_ne!(silly, DoorSettings::default());
     assert!(toml::from_str::<DoorSettings>("adress = 1").is_err());
     let address: DoorSettings = toml::from_str("web_address = \"::1\"").unwrap();
     assert_eq!(address.web_address, WebAddress::V6);
@@ -646,7 +646,7 @@ fn the_guide_shows_the_usual_settings() {
     let block = guide.split("```toml\n").nth(1).unwrap();
     let block = block.split("```").next().unwrap();
     let shown: Shown = toml::from_str(block).unwrap();
-    assert!(shown.door.is_usual(), "{:?}", shown.door);
+    assert_eq!(shown.door, DoorSettings::default());
     let written = toml::to_string(&DoorSettings::default()).unwrap();
     for name in written.lines().filter_map(|line| line.split(" = ").next()) {
         assert!(block.contains(name), "в описании нет {name}");

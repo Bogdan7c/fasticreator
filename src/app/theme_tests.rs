@@ -4,24 +4,20 @@ use super::EditorApp;
 use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::test_support::TempDir;
-use crate::workspace::{Workspace, WorkspaceStore};
+use crate::workspace::{SettingsHome, Workspace};
 use egui::{Theme, Vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use std::path::Path;
 
 const DARK_BELOW: f32 = 90.0;
 const LIGHT_ABOVE: f32 = 170.0;
-/// Кадров хватает, чтобы наступила отложенная запись настроек.
-const FRAMES_UNTIL_SAVED: usize = 90;
 
 /// Окно, которое хранит настройки в этом файле.
 fn window(settings: &Path) -> Harness<'static, EditorApp> {
     let mut app =
         EditorApp::for_tests_with_fixture(AppConfig::default(), Fixture::load(FixtureId::Demo));
-    app.workspace = Workspace::load(
-        WorkspaceStore::at(settings.to_path_buf()),
-        &app.config.layout,
-    );
+    app.workspace = Workspace::new(SettingsHome::at(settings.to_path_buf()));
+    app.keep_settings().unwrap();
     let mut harness = Harness::builder()
         .renderer(crate::painter::snapshots::renderer())
         .with_size(Vec2::new(1360.0, 780.0))
@@ -61,7 +57,7 @@ fn the_chosen_theme_repaints_the_window_and_survives_a_restart() {
 
     choose(&mut first, "Light");
     assert!(brightness(&mut first) > LIGHT_ABOVE);
-    first.run_steps(FRAMES_UNTIL_SAVED);
+    drop(first);
 
     let mut second = window(&settings);
     assert!(

@@ -1,8 +1,9 @@
 //! Чужая программа и живое окно: каналы включаются настройками, проект меняется по просьбе снаружи тем же путём, что и по
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
+mod settings;
+
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::{
-    config::AppConfig,
     project_file::AtomicProjectWriter,
     saving::{PendingIntent, UnsavedChoice},
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
@@ -51,7 +52,7 @@ impl Bench {
         // Иначе проверку решало бы, успело ли сработать автосохранение.
         let app = bench.window.app();
         if app.save.autosave_enabled() {
-            app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave, 0.0);
+            app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave);
         }
         bench.set(settings);
         bench
@@ -60,15 +61,18 @@ impl Bench {
     /// Правка настроек, какой её пришлёт панель.
     fn set(&mut self, settings: DoorSettings) {
         let context = self.window.harness.ctx.clone();
-        let layout = AppConfig::default().layout;
         let change = WorkspaceAction::SetDoor(Box::new(settings));
-        let workspace = &mut self.window.app().workspace;
-        workspace.apply(change, &context, &layout);
+        self.window.app().apply_workspace_action(change, &context);
         self.window.settle();
     }
 
     /// Чужая программа, которой можно править и трогать файлы одной папки.
     fn helper(&mut self) -> Client {
+        self.helper_with([]).0
+    }
+
+    /// Та же программа, но с этими правами сверх обычных, и имя её коннектора.
+    fn helper_with(&mut self, more: impl IntoIterator<Item = Right>) -> (Client, ConnectorId) {
         let app = self.window.app();
         let name = "Helper".to_owned();
         let profile = Profile::LocalProgram;
@@ -84,7 +88,7 @@ impl Bench {
         app.door
             .carry_out(DoorAction::SetGrants {
                 connector: connector.clone(),
-                grants: access.grants(),
+                grants: access.grants_with(more),
             })
             .unwrap();
         let GateView::Open(path) = app.door_view().local else {
@@ -98,7 +102,8 @@ impl Bench {
             retry_for: Duration::ZERO,
             ..Settings::named("Helper").unwrap()
         };
-        Client::connect(Local::at(path), entrance, settings).unwrap()
+        let client = Client::connect(Local::at(path), entrance, settings);
+        (client.unwrap(), connector)
     }
 
     /// Просьба снаружи, пока окно живёт своей жизнью и рисует кадр за кадром.

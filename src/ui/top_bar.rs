@@ -26,7 +26,7 @@ use crate::editor::SaveState;
 use crate::project_file::FileTrouble;
 use crate::state::UiState;
 // Импортируем настройки рабочего пространства: меню Layout показывает их текущие значения.
-use crate::workspace::{WorkspaceAction, WorkspaceSettings};
+use crate::workspace::{WindowMemory, WorkspaceAction, WorkspaceSettings};
 // Импортируем меню файла, меню компоновки и надписи: тексты живут в notices.
 use crate::ui::{file_menu, layout_menu, notices};
 // Импортируем кнопки шапки.
@@ -68,7 +68,7 @@ pub struct FileStatus<'a> {
 }
 
 // Что шапка просит у приложения.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TopBarAction {
     // Выбранный пункт меню File.
     File(file_menu::FileMenuChoice),
@@ -96,6 +96,8 @@ pub fn show(
     config: &AppConfig,
     // Настройки рабочего пространства: их показывает меню Layout.
     workspace: &WorkspaceSettings,
+    // Каким оставили окно: видимость панелей показывает то же меню.
+    memory: &WindowMemory,
     // Состояние файла проекта: подпись сохранения и содержимое меню File.
     file: FileStatus<'_>,
 ) -> Vec<TopBarAction> {
@@ -207,7 +209,7 @@ pub fn show(
             );
             // Меню компоновки: видимость панелей, масштаб интерфейса и возврат компоновки.
             // Оно закреплено: если панель скрыта или утянута, вернуть компоновку должно быть можно.
-            let layout = layout_menu::show(pinned, config, workspace);
+            let layout = layout_menu::show(pinned, config, workspace, memory);
             // Отдаём выбор меню File, отклики кнопок и выбор меню компоновки.
             (
                 menu,
@@ -329,6 +331,7 @@ mod tests {
         let mut state = UiState::with_project_name("Test".to_string());
         // Настройки рабочего пространства: их показывает меню компоновки.
         let workspace = WorkspaceSettings::default();
+        let memory = WindowMemory::default();
         // Действия шапки заполняются внутри кадра.
         let mut actions = Vec::new();
         // Рисуем кадр шапки так же, как это делает панель.
@@ -364,6 +367,7 @@ mod tests {
                         &AppConfig::default(),
                         // Настройки рабочего пространства.
                         &workspace,
+                        &memory,
                         // Состояние файла проекта.
                         file,
                     );

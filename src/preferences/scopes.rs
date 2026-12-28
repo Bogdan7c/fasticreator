@@ -1,4 +1,5 @@
 //! Как расставлены цветовые приборы. Это привычка человека, а не часть проекта.
+use super::described::described;
 use serde::{Deserialize, Serialize};
 
 /// Сколько приборов помещается в панель.
@@ -132,20 +133,35 @@ impl Measured {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ScopeSettings {
-    /// Приборы стоят на месте библиотеки.
-    pub open: bool,
-    pub count: ScopeCount,
-    pub kinds: [ScopeKind; PLACES],
-    pub on_picture: SmallScope,
-    pub zoom: VectorZoom,
-    pub measured: Measured,
-    /// Считать только место, на которое действует открытая правка.
-    pub only_reach: bool,
-    /// Пунктир: каким след был до правки.
-    pub trace_before: bool,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct ScopeSettings {
+        /// Приборы стоят на месте библиотеки.
+        #[setting(window())]
+        pub open: bool,
+        /// Сколько приборов стоит разом.
+        #[setting(window())]
+        pub count: ScopeCount,
+        /// Какие приборы и в каком порядке.
+        #[setting(window())]
+        pub kinds: [ScopeKind; PLACES],
+        /// Когда маленький прибор стоит поверх кадра.
+        #[setting(window())]
+        pub on_picture: SmallScope,
+        /// Растяжение середины векторскопа.
+        #[setting(window())]
+        pub zoom: VectorZoom,
+        /// Какую картинку изображают приборы.
+        #[setting(window())]
+        pub measured: Measured,
+        /// Считать только место, на которое действует открытая правка.
+        #[setting(window())]
+        pub only_reach: bool,
+        /// Пунктир: каким след был до правки.
+        #[setting(window())]
+        pub trace_before: bool,
+    }
 }
 
 impl Default for ScopeSettings {

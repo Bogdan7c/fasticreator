@@ -14,7 +14,7 @@ use egui::{Popup, PopupCloseBehavior, Ui};
 use crate::config::AppConfig;
 use crate::theme::ThemeChoice;
 // Импортируем настройки рабочего пространства: меню показывает их текущие значения.
-use crate::workspace::{PanelId, UiScale, WorkspaceAction, WorkspaceSettings};
+use crate::workspace::{PanelId, UiScale, WindowMemory, WorkspaceAction, WorkspaceSettings};
 // Импортируем кнопку шапки и признак её вида.
 use crate::widgets::chrome::icon_button;
 // Импортируем общее оформление меню.
@@ -34,8 +34,10 @@ pub fn show(
     ui: &mut Ui,
     // Конфиг темы и размеров.
     config: &AppConfig,
-    // Текущие настройки рабочего пространства: видимость панелей и масштаб.
+    // Текущие настройки: тема и масштаб.
     settings: &WorkspaceSettings,
+    // Каким оставили окно: видимость панелей.
+    memory: &WindowMemory,
 ) -> Option<WorkspaceAction> {
     // Кнопка меню в шапке: вид прежний, добавилось только меню.
     let response = icon_button(
@@ -66,7 +68,7 @@ pub fn show(
         // Видимость каждой панели: переключатель показывает текущее состояние.
         for panel in PanelId::ALL {
             // Нажатие по строке переключает панель.
-            if menu_switch_row(ui, panel.label(), settings.panel_visible(panel), config).clicked() {
+            if menu_switch_row(ui, panel.label(), memory.panel_visible(panel), config).clicked() {
                 // Запоминаем выбранное действие.
                 action = Some(WorkspaceAction::TogglePanel(panel));
             }
@@ -129,6 +131,7 @@ mod tests {
                     row,
                     &AppConfig::default(),
                     &WorkspaceSettings::default(),
+                    &WindowMemory::default(),
                 ));
             });
         });

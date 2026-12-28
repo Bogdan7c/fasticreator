@@ -1,42 +1,59 @@
 //! Как искать предметы: раздел `[tracking]` файла настроек.
+use crate::preferences::described::described;
 use media_engine::tracking::LookPace;
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, ops::RangeInclusive};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct TrackingSettings {
-    /// Когда звать нейросеть.
-    pub network: NetworkUse,
-    /// На каждом каком кадре она смотрит, если `network = "regular"`.
-    pub every_frames: u32,
-    /// Имя модели. Без ключа — первая из каталога.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// Имя сети, которая видит поверхности. Без ключа — первая из каталога: на её результате можно зарабатывать.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub surfaces: Option<String>,
-    /// Где встаёт титр, брошенный на лицо и на предмет.
-    pub title_on_face: DropPlace,
-    pub title_on_object: DropPlace,
-    /// Что делает эффект на лице, пока лица не видно.
-    pub effect_on_hidden_face: HiddenFace,
-    /// Мягкость края эффекта на лице, в процентах ширины лица. Ручки в окне нет: она есть у самой маски.
-    pub face_feather: u8,
-    /// Бросок ложится на поверхность, а с Shift едет за предметом. Обычно наоборот.
-    pub prefers_surfaces: bool,
-    /// Насколько сеть должна быть уверена, что это лицо, в процентах.
-    pub face_confidence: u8,
-    /// Не целиться броском в фон: стену, небо, зелень.
-    pub skips_background: bool,
-    /// Что занимает большую долю картинки, то фон, а не предмет. В процентах; ручки в окне нет.
-    pub background_from: u8,
-    /// Какой становится картинка, брошенная мимо цели, в процентах кадра. Ручки в окне нет.
-    pub dropped_picture: u8,
-    /// Просвет между целью и титром, в процентах высоты титра. Ручки в окне нет: титр и так двигают мышью.
-    pub title_gap: u8,
-    /// Во сколько раз клип, брошенный на лицо, больше самого лица, в процентах. Ручки в окне нет.
-    pub face_cover: u8,
+described! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct TrackingSettings {
+        /// Когда звать нейросеть.
+        #[setting(choice().on(SettingsPage::Tracking))]
+        pub network: NetworkUse,
+        /// На каждом каком кадре она смотрит, если `network = "regular"`.
+        #[setting(choice().within(Self::EVERY_FRAMES).on(SettingsPage::Tracking))]
+        pub every_frames: u32,
+        /// Имя модели. Без ключа — первая из каталога.
+        #[setting(owner_only(Why::NeedsWarning).on(SettingsPage::Tracking))]
+        pub model: Option<String>,
+        /// Имя сети, которая видит поверхности. Без ключа — первая из каталога: на её результате можно зарабатывать.
+        #[setting(owner_only(Why::NeedsWarning).on(SettingsPage::Tracking))]
+        pub surfaces: Option<String>,
+        /// Где встаёт титр, брошенный на лицо.
+        #[setting(choice().on(SettingsPage::Tracking))]
+        pub title_on_face: DropPlace,
+        /// Где встаёт титр, брошенный на предмет.
+        #[setting(choice().on(SettingsPage::Tracking))]
+        pub title_on_object: DropPlace,
+        /// Что делает эффект на лице, пока лица не видно.
+        #[setting(choice().on(SettingsPage::Tracking))]
+        pub effect_on_hidden_face: HiddenFace,
+        /// Мягкость края эффекта на лице, в процентах ширины лица. Ручки в окне нет: она есть у самой маски.
+        #[setting(choice().within(Self::FEATHERS))]
+        pub face_feather: u8,
+        /// Бросок ложится на поверхность, а с Shift едет за предметом. Обычно наоборот.
+        #[setting(choice().on(SettingsPage::Tracking))]
+        pub prefers_surfaces: bool,
+        /// Насколько сеть должна быть уверена, что это лицо, в процентах.
+        #[setting(choice().within(Self::CONFIDENCES).on(SettingsPage::Tracking))]
+        pub face_confidence: u8,
+        /// Не целиться броском в фон: стену, небо, зелень.
+        #[setting(choice().on(SettingsPage::Tracking))]
+        pub skips_background: bool,
+        /// Что занимает большую долю картинки, то фон, а не предмет. В процентах; ручки в окне нет.
+        #[setting(choice().within(Self::BACKGROUNDS))]
+        pub background_from: u8,
+        /// Какой становится картинка, брошенная мимо цели, в процентах кадра. Ручки в окне нет.
+        #[setting(choice().within(Self::DROPPED_SIZES))]
+        pub dropped_picture: u8,
+        /// Просвет между целью и титром, в процентах высоты титра. Ручки в окне нет: титр и так двигают мышью.
+        #[setting(choice().within(Self::GAPS))]
+        pub title_gap: u8,
+        /// Во сколько раз клип, брошенный на лицо, больше самого лица, в процентах. Ручки в окне нет.
+        #[setting(choice().within(Self::COVERS))]
+        pub face_cover: u8,
+    }
 }
 
 /// Что делает эффект, брошенный на лицо, пока лица не видно.
@@ -73,10 +90,25 @@ pub enum NetworkUse {
     Off,
 }
 
+/// Число за краем из файла встаёт на край. Проценты отдают долей.
+fn share(percent: u8, limits: &RangeInclusive<u8>) -> f32 {
+    f32::from(percent.clamp(*limits.start(), *limits.end())) / 100.0
+}
+
 impl TrackingSettings {
-    /// Кого ещё считать лицом, от нуля до единицы. Совсем без порога лицом стал бы каждый узор.
+    /// Совсем без порога лицом стал бы каждый узор.
+    const CONFIDENCES: RangeInclusive<u8> = 30..=99;
+    const BACKGROUNDS: RangeInclusive<u8> = 5..=100;
+    const FEATHERS: RangeInclusive<u8> = 0..=100;
+    const GAPS: RangeInclusive<u8> = 0..=200;
+    const COVERS: RangeInclusive<u8> = 50..=u8::MAX;
+    const DROPPED_SIZES: RangeInclusive<u8> = 5..=100;
+    /// Реже одного раза в секунду сеть уже ничего не спасает.
+    pub const EVERY_FRAMES: RangeInclusive<u32> = 1..=30;
+
+    /// Кого ещё считать лицом, от нуля до единицы.
     pub fn least_sure_face(&self) -> f32 {
-        f32::from(self.face_confidence.clamp(30, 99)) / 100.0
+        share(self.face_confidence, &Self::CONFIDENCES)
     }
 
     /// Фон ли это. `area` — доля картинки, `sides` — левый, верхний, правый и нижний край в её долях.
@@ -89,28 +121,28 @@ impl TrackingSettings {
         let touched = low.into_iter().chain(high).filter(|it| *it).count();
         // Человек крупным планом тоже доходит до низа и до обоих боков, а до верха вместе с ними — только фон.
         let surrounds = low[1] && touched >= 3;
-        let is_huge = area > f64::from(self.background_from.clamp(5, 100)) / 100.0;
+        let is_huge = area > f64::from(share(self.background_from, &Self::BACKGROUNDS));
         self.skips_background && (is_huge || surrounds)
     }
 
     /// Мягкость края эффекта в долях ширины лица.
     pub fn feather(&self) -> f32 {
-        f32::from(self.face_feather.min(100)) / 100.0
+        share(self.face_feather, &Self::FEATHERS)
     }
 
     /// Просвет до титра в долях его высоты.
     pub fn gap(&self) -> f32 {
-        f32::from(self.title_gap.min(200)) / 100.0
+        share(self.title_gap, &Self::GAPS)
     }
 
     /// Во сколько раз клип больше лица, которое закрывает.
     pub fn cover(&self) -> f32 {
-        f32::from(self.face_cover.max(50)) / 100.0
+        share(self.face_cover, &Self::COVERS)
     }
 
     /// Во сколько раз уменьшить картинку, брошенную мимо цели.
     pub fn dropped_size(&self) -> f32 {
-        f32::from(self.dropped_picture.clamp(5, 100)) / 100.0
+        share(self.dropped_picture, &Self::DROPPED_SIZES)
     }
 
     /// `None` — нейросеть выключена.

@@ -188,7 +188,7 @@ fn timeline_stretches_and_remembers_its_size() {
     // Новый размер попал в настройки рабочего пространства: следующий запуск начнётся с него.
     let remembered = app
         .workspace()
-        .settings()
+        .memory()
         .timeline_height
         .expect("правка пользователя переводит таймлайн из авто-режима в заданный размер");
     // Сверяем запомненный размер с настоящим.
@@ -359,11 +359,7 @@ fn frame_texts_toggled(
     // Рисуем кадр и получаем его фигуры.
     let mut output = context.run_ui(input_with_window(size, Vec::new(), 0.1), |ui| {
         // Переключаем панель тем же действием, что и меню Layout.
-        app.workspace_mut().apply(
-            WorkspaceAction::TogglePanel(panel),
-            ui.ctx(),
-            &AppConfig::default().layout,
-        );
+        app.apply_workspace_action(WorkspaceAction::TogglePanel(panel), ui.ctx());
         // Собираем кадр после правки настроек.
         app.compose(ui);
     });
@@ -397,11 +393,7 @@ fn ui_scale_reaches_the_window() {
     // Выбираем полуторный масштаб действием меню Layout.
     let mut output = context.run_ui(input_with_window(size, Vec::new(), 0.05), |ui| {
         // Действие меню: масштаб интерфейса.
-        app.workspace_mut().apply(
-            WorkspaceAction::SetScale(UiScale::Percent150),
-            ui.ctx(),
-            &AppConfig::default().layout,
-        );
+        app.apply_workspace_action(WorkspaceAction::SetScale(UiScale::Percent150), ui.ctx());
         // Собираем кадр: владелец настроек отдаёт масштаб окну.
         app.compose(ui);
     });

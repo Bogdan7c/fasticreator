@@ -258,12 +258,12 @@ impl EditorApp {
     }
 
     pub(super) fn toggle_favorite_effect(&mut self, effect: Id) {
-        let favorites = &mut self.state.library.favorites;
+        let mut favorites = self.state.library.favorites.clone();
         if !favorites.remove(&effect) {
             favorites.insert(effect);
         }
         let names = favorites.iter().map(|id| id.as_str().to_owned());
-        self.workspace.remember_favorite_effects(names.collect());
+        self.change_settings(|own| own.favorite_effects = names.collect());
     }
 
     pub(super) fn show_effect_source(&mut self, ui: &mut egui::Ui) {

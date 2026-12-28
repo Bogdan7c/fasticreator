@@ -33,6 +33,7 @@ use media_engine::{
     facets::Study,
     timeline::Takes,
 };
+use model_store::{Catalogue, Model};
 use std::collections::HashMap;
 
 const NOTHING_HERE: &str = "Nothing to cut out here. Drag a box around the object instead.";
@@ -57,6 +58,13 @@ pub(super) struct ObjectDesk {
     pub(super) fix_scene: Option<SceneKey>,
 }
 
+fn wanted(catalogue: &Catalogue, holder: Option<&str>, edge: Option<&str>) -> [Model; 2] {
+    [
+        chosen(&catalogue.tracking, holder).clone(),
+        chosen(&catalogue.matting, edge).clone(),
+    ]
+}
+
 impl ObjectDesk {
     pub(super) fn new(
         finder: Box<dyn ObjectFinding>,
@@ -64,11 +72,7 @@ impl ObjectDesk {
         holder: Option<&str>,
         edge: Option<&str>,
     ) -> Self {
-        let catalogue = models.catalogue();
-        let wanted = [
-            chosen(&catalogue.tracking, holder).clone(),
-            chosen(&catalogue.matting, edge).clone(),
-        ];
+        let wanted = wanted(models.catalogue(), holder, edge);
         Self {
             finder,
             networks: ModelPair::new(models, wanted),
@@ -77,6 +81,12 @@ impl ObjectDesk {
             is_asked_to_work: false,
             fix_scene: None,
         }
+    }
+
+    /// Берёт модели, которые выбраны теперь. Начатое доделают прежние.
+    pub(super) fn follow_settings(&mut self, holder: Option<&str>, edge: Option<&str>) {
+        let wanted = wanted(self.networks.catalogue(), holder, edge);
+        self.networks.choose(wanted);
     }
 
     fn recipe(&self, settings: &ObjectMaskSettings) -> CutoutRecipe {

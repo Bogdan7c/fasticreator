@@ -69,10 +69,6 @@ impl Default for DoorSettings {
 }
 
 impl DoorSettings {
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
-
     pub fn allow_for(&self) -> Duration {
         Duration::from_secs(u64::from(self.allow_minutes.clamp(1, 24 * 60)) * 60)
     }

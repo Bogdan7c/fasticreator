@@ -128,7 +128,9 @@ impl EditorApp {
                 self.gaps.find_nothing();
                 self.stop_trial();
             }
-            GapsAction::SetRules(rules) => self.workspace.set_gap_rules(rules),
+            GapsAction::SetRules(rules) => {
+                self.change_settings(|own| own.gaps = rules.into());
+            }
             GapsAction::Toggle(gap) => self.toggle_gap(gap),
             GapsAction::Return(gap) => self.return_gap(gap),
             GapsAction::Listen => self.try_shortened(),

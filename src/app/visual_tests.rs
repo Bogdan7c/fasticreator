@@ -12,7 +12,7 @@ use super::EditorApp;
 use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::ids::ClipId;
-use crate::workspace::{UiScale, Workspace, WorkspaceStore};
+use crate::workspace::{SettingsHome, UiScale, Workspace};
 use egui::{Event, PointerButton, Pos2, Vec2};
 use egui_kittest::{
     Harness, SnapshotOptions,
@@ -52,7 +52,7 @@ fn harness_with(fixture: FixtureId, size: Vec2, settings: &str) -> Harness<'stat
     let directory = crate::test_support::TempDir::new("visual-workspace");
     let path = directory.path().join("workspace.toml");
     std::fs::write(&path, settings).unwrap();
-    app.workspace = Workspace::load(WorkspaceStore::at(path), &app.config.layout);
+    app.workspace = Workspace::new(SettingsHome::at(path));
     let mut harness = Harness::builder()
         .renderer(crate::painter::snapshots::renderer())
         .with_size(size)

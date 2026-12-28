@@ -1,22 +1,47 @@
 //! Где лежит кеш и сколько ему можно занять: раздел `[storage]` файла настроек.
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
-use std::{ops::RangeInclusive, path::PathBuf, time::Duration};
+use std::{
+    ffi::OsStr,
+    ops::RangeInclusive,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const GIGABYTE: u64 = 1_000_000_000;
+/// Папка кеша внутри выбранной: рядом с чужими файлами свои не рассыпаем.
+const CORNER: &str = "fasticreator-cache";
+/// Папка с тем же смыслом от прежнего имени программы: вкладывать в неё ещё одну незачем.
+const FORMER_CORNER: &str = "fasticut-cache";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct StorageSettings {
-    /// Папка кеша. Без ключа — обычное место. Начинает работать с перезапуска.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub folder: Option<PathBuf>,
-    /// Предел на всё вместе, в гигабайтах.
-    pub limit_gb: u32,
-    /// Сколько хранить кадры, которые больше не подходят монтажу: отменённая правка снова найдёт
-    /// их готовыми.
-    pub keep_outdated: KeepFor,
-    /// Сколько хранить то, чем не пользуются ни в одном проекте.
-    pub keep_unused: KeepFor,
+/// Где в выбранной папке будет лежать кеш.
+pub fn corner_in(chosen: &Path) -> PathBuf {
+    let is_ours = |name: &OsStr| name == CORNER || name == FORMER_CORNER;
+    if chosen.file_name().is_some_and(is_ours) {
+        chosen.to_owned()
+    } else {
+        chosen.join(CORNER)
+    }
+}
+
+described! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct StorageSettings {
+        /// Папка кеша. Без ключа — обычное место. Начинает работать с перезапуска.
+        #[setting(place(PlaceUse::Writes).after_restart().on(SettingsPage::Storage))]
+        pub folder: Option<PathBuf>,
+        /// Предел на всё вместе, в гигабайтах. Лишнее программа стирает с диска сама.
+        #[setting(owner_only(Why::WritesToDisk).within(Self::LIMITS_GB).on(SettingsPage::Storage))]
+        pub limit_gb: u32,
+        /// Сколько хранить кадры, которые больше не подходят монтажу: отменённая правка снова найдёт
+        /// их готовыми.
+        #[setting(owner_only(Why::WritesToDisk).on(SettingsPage::Storage))]
+        pub keep_outdated: KeepFor,
+        /// Сколько хранить то, чем не пользуются ни в одном проекте.
+        #[setting(owner_only(Why::WritesToDisk).on(SettingsPage::Storage))]
+        pub keep_unused: KeepFor,
+    }
 }
 
 /// Срок хранения.

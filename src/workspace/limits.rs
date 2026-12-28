@@ -258,28 +258,28 @@ impl PanelPlan {
     }
 
     // Отдаём пределы панели по её имени.
-    pub fn range(&self, panel: crate::workspace::settings::PanelId) -> Rangef {
+    pub fn range(&self, panel: super::PanelId) -> Rangef {
         // Выбираем пределы нужной панели.
         match panel {
             // Пределы левой библиотеки.
-            crate::workspace::settings::PanelId::Library => self.library,
+            super::PanelId::Library => self.library,
             // Пределы правой панели свойств.
-            crate::workspace::settings::PanelId::Inspector => self.inspector,
+            super::PanelId::Inspector => self.inspector,
             // Пределы таймлайна.
-            crate::workspace::settings::PanelId::Timeline => self.timeline,
+            super::PanelId::Timeline => self.timeline,
         }
     }
 
     // Отдаём размер панели по её имени.
-    pub fn size(&self, panel: crate::workspace::settings::PanelId) -> f32 {
+    pub fn size(&self, panel: super::PanelId) -> f32 {
         // Выбираем размер нужной панели.
         match panel {
             // Ширина библиотеки.
-            crate::workspace::settings::PanelId::Library => self.sizes.library,
+            super::PanelId::Library => self.sizes.library,
             // Ширина панели свойств.
-            crate::workspace::settings::PanelId::Inspector => self.sizes.inspector,
+            super::PanelId::Inspector => self.sizes.inspector,
             // Высота таймлайна.
-            crate::workspace::settings::PanelId::Timeline => self.sizes.timeline,
+            super::PanelId::Timeline => self.sizes.timeline,
         }
     }
 }

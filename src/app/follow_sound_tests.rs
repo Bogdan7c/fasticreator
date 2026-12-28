@@ -243,7 +243,10 @@ fn ready_ranges_come_from_the_settings() {
         bass_ends_hz: 90.0,
         treble_starts_hz: f32::NAN,
     };
-    scene.window.app().workspace.pretend_pitch(settings);
+    scene
+        .window
+        .app()
+        .change_settings(|own| own.pitch = settings);
     scene.window.settle();
     scene.follow_sound();
     assert_eq!(scene.kind().ear().unwrap().high, 90.0);

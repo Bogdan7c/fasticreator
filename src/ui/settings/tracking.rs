@@ -25,9 +25,6 @@ const PLACES: [(DropPlace, &str); 3] = [
 ];
 const PLACE_WIDTH: f32 = 300.0;
 
-/// Реже одного раза в секунду сеть уже ничего не спасает.
-const MOST_FRAMES: f64 = 30.0;
-
 pub(super) fn show(
     ui: &mut Ui,
     config: &AppConfig,
@@ -50,8 +47,9 @@ pub(super) fn show(
     hint(ui, config, explained(wanted.network));
     if wanted.network == NetworkUse::Regular {
         row(ui, config, "Look every", |knob| {
+            let limits = TrackingSettings::EVERY_FRAMES;
             let spec = NumberSpec::new("settings_every_frames", "Look every")
-                .range(1.0..=MOST_FRAMES)
+                .range(f64::from(*limits.start())..=f64::from(*limits.end()))
                 .suffix(" frames")
                 .width(84.0);
             let value = NumberValue::Single(f64::from(wanted.every_frames));

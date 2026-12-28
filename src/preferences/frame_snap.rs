@@ -1,17 +1,23 @@
 //! Прилипание в кадре: раздел `[frame_snap]` файла настроек.
+use super::described::described;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
-/// Своего поля в окне нет у расстояния и промежутков: переключателя хватает почти всем.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct FrameSnapSettings {
-    /// Липнет ли то, что ведут рукой, к краям и серединам. С зажатым Ctrl — наоборот.
-    pub on: bool,
-    /// Находить ли равные промежутки между клипами в ряд.
-    pub gaps: bool,
-    /// С какого расстояния липнет, в точках экрана.
-    reach: f32,
+described! {
+    /// Своего поля в окне нет у расстояния и промежутков: переключателя хватает почти всем.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct FrameSnapSettings {
+        /// Липнет ли то, что ведут рукой, к краям и серединам. С зажатым Ctrl — наоборот.
+        #[setting(choice().on(SettingsPage::General))]
+        pub on: bool,
+        /// Находить ли равные промежутки между клипами в ряд.
+        #[setting(choice())]
+        pub gaps: bool,
+        /// С какого расстояния липнет, в точках экрана.
+        #[setting(choice().within(Self::REACH))]
+        reach: f32,
+    }
 }
 
 impl FrameSnapSettings {
@@ -25,10 +31,6 @@ impl FrameSnapSettings {
         } else {
             Self::default().reach
         }
-    }
-
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
     }
 
     /// Пока зажат Ctrl, прилипание работает наоборот.
@@ -64,6 +66,6 @@ mod tests {
         assert_eq!(of(0.0).reach(), 1.0);
         assert_eq!(of(1e9).reach(), 40.0);
         assert_eq!(of(f32::NAN).reach(), 7.0);
-        assert!(!of(3.0).is_usual());
+        assert_ne!(of(3.0), FrameSnapSettings::default());
     }
 }

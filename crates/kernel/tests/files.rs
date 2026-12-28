@@ -416,7 +416,10 @@ fn the_program_learns_whether_a_path_may_be_shown() {
     for closed in [&outside, &link, "own.mp4"] {
         assert!(!lets(&ann, Some(closed)), "{closed}");
     }
-    assert!(!lets(&ann, None), "право ограничено папкой, а место не названо");
+    assert!(
+        !lets(&ann, None),
+        "право ограничено папкой, а место не названо"
+    );
     assert!(!lets(&bob, Some(&own)));
     assert_eq!(bob.situation().questions, [], "владельца не беспокоят");
     desk.host

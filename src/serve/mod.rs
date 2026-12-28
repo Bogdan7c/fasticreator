@@ -5,11 +5,13 @@
 //! | `args` | Ключи запуска |
 //! | `connectors` | Список коннекторов из командной строки: на машине без окна другого места для этого нет |
 //! | `service` | Сессия и дверь от начала до последнего сохранения |
+//! | `following` | Что служба делает, когда настройки сменились у неё на ходу |
 //!
 //! Правки, история, чтения, журнал и сохранение здесь те же, что в окне: это одно ядро. Кадры, звук и экспорт тоже: видеокарту
 //! открывает первая просьба о них, а где её нет, ядро отвечает причиной.
 mod args;
 mod connectors;
+mod following;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -23,7 +25,7 @@ use crate::{
     engine::cache_folder::choose_cache_home,
     personal_home::usual_cache,
     session::door::DoorSettings,
-    workspace::{LoadOutcome, WorkspaceSettings, WorkspaceStore, usual_diagnostics_folder},
+    workspace::{SettingsHome, WorkspaceStore, usual_diagnostics_folder},
 };
 use args::{Asked, Launcher, Line};
 use channel::LocalChannel;
@@ -44,6 +46,8 @@ the end of the input save the project and exit.
   --folder <folder>  where it may read and write files; can be repeated
   --export           it may export videos without asking
   --diagnostics      it may read the records of the black box
+  --read-settings    it may read the settings of the editor
+  --change-settings  it may read and change them
   --workspace <file> settings from this file
 
 Without --stdin the local channel is open, and only connectors may use it: see fasticreator --connectors --help.
@@ -67,16 +71,18 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
         launcher,
         workspace,
     } = asked;
-    let (settings, folder) = settings(workspace);
+    let home = SettingsHome::load(store(workspace), (&AppConfig::default().background).into());
+    let settings = home.now();
     let guests = match launcher {
         Some(launcher) => Guests::Launcher(launcher),
-        None => match channels(&settings.door, LocalChannel::OF_THIS_SYSTEM) {
-            Ok(door) => Guests::ThroughDoor(door),
-            Err(why) => {
-                eprintln!("{why}");
+        None => {
+            let door = channels(&settings.door, LocalChannel::OF_THIS_SYSTEM);
+            if !(door.local || door.web) {
+                eprintln!("{NO_CHANNELS}");
                 return Ok(ExitCode::from(BAD_USAGE));
             }
-        },
+            Guests::ThroughDoor(door)
+        }
     };
     // Сигнал, пришедший раньше, чем его слушают, убил бы службу без сохранения.
     let stop = Stop::on_signals()?;
@@ -84,9 +90,8 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
     let cache = settings.storage.folder.clone();
     choose_cache_home(cache.unwrap_or_else(usual_cache));
     // Журнал заводится раньше сессии: в нём видно, кто и что здесь делал.
-    let mut black_box = BlackBox::start(settings.black_box.recorder(usual_diagnostics_folder()));
-    let mut service = Service::open(project, &settings, folder.as_deref())?;
-    service.engine.follow(&black_box);
+    let black_box = BlackBox::start(settings.black_box.recorder(usual_diagnostics_folder()));
+    let mut service = Service::open(project, home, black_box)?;
     match guests {
         Guests::Launcher(launcher) => service.talk_to(launcher, &stop)?,
         Guests::ThroughDoor(door) => {
@@ -94,8 +99,7 @@ pub fn run(args: &[String]) -> anyhow::Result<ExitCode> {
             tell(&addresses);
         }
     }
-    let served = service.serve_until(&stop, settings.autosaving());
-    black_box.stop();
+    let served = service.serve_until(&stop);
     served.map(|()| ExitCode::SUCCESS)
 }
 
@@ -109,15 +113,11 @@ enum Guests {
 
 /// Какие каналы открывает служба. Локальный — всегда, ради него её и зовут; веб-канал — если его включили в настройках. Где
 /// локального не бывает, хватает и веб-канала.
-fn channels(settings: &DoorSettings, local: LocalChannel) -> Result<DoorSettings, &'static str> {
-    let is_here = local == LocalChannel::Here;
-    if !is_here && !settings.web {
-        return Err(NO_CHANNELS);
-    }
-    Ok(DoorSettings {
-        local: is_here,
+fn channels(settings: &DoorSettings, local: LocalChannel) -> DoorSettings {
+    DoorSettings {
+        local: local == LocalChannel::Here,
         ..settings.clone()
-    })
+    }
 }
 
 const NO_CHANNELS: &str = "\
@@ -137,12 +137,7 @@ fn tell(addresses: &[String]) {
 /// Чем заканчивает программа, которую позвали непонятно.
 const BAD_USAGE: u8 = 2;
 
-/// Настройки редактора и папка, в которой они лежат: там же и список коннекторов.
-fn settings(file: Option<PathBuf>) -> (WorkspaceSettings, Option<PathBuf>) {
-    let store = file.map_or_else(WorkspaceStore::from_system, WorkspaceStore::at);
-    let loaded = store.load(&AppConfig::default().layout);
-    if let LoadOutcome::Rejected { error, .. } = &loaded {
-        eprintln!("The settings were not read, the usual ones are in use: {error:?}");
-    }
-    (loaded.into_settings(), store.folder())
+/// Файл настроек редактора. В его же папке лежит и список коннекторов.
+fn store(file: Option<PathBuf>) -> WorkspaceStore {
+    file.map_or_else(WorkspaceStore::from_system, WorkspaceStore::at)
 }

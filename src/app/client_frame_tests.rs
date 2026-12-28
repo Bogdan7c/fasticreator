@@ -8,7 +8,7 @@ use crate::{
         project::TrackKind,
         shape::{Shape, ShapeKind},
     },
-    session::{ClientSettings, EnginePorts, project::ProjectActions},
+    session::{ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions},
 };
 use kernel::{Arrival, DiskFiles, Host, Link, Opened, Rights, Standing};
 use protocol::{
@@ -99,6 +99,7 @@ fn a_client_gets_the_very_frame_the_window_shows() {
         Default::default(),
         Arc::new(actions),
         &engine,
+        ProgramPorts::default(),
     )
     .unwrap();
     let link = insider(&host);

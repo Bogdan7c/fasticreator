@@ -6,10 +6,11 @@ use crate::{
     ending::Stop,
     model::time::Time,
     project_file::{load_document, save_document},
+    saving::Autosaving,
     session::project::{Lifetime, PLACE_ANSWERS_WITHIN, ProjectHome, SafePlaces},
     test_support::TempDir,
     ui::confirm::CopyAnswer,
-    workspace::WorkspaceStore,
+    workspace::{SettingsHome, WorkspaceStore},
 };
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
@@ -126,10 +127,10 @@ fn mark(app: &mut EditorApp, at: f64) {
 }
 
 fn app_in(folder: &Path) -> EditorApp {
-    let store = WorkspaceStore::at(folder.join("workspace.toml"));
+    let settings = SettingsHome::at(folder.join("workspace.toml"));
     let document = Fixture::default_fixture().into_project();
     let services = EngineServices::for_tests();
-    let mut app = EditorApp::build(AppConfig::default(), document, store, services).unwrap();
+    let mut app = EditorApp::build(AppConfig::default(), document, settings, services).unwrap();
     app.keep_copies_in(SafePlaces::within(folder));
     app
 }
@@ -156,7 +157,7 @@ fn the_window_itself() {
     mark(&mut app, 101.0);
     mark(&mut app, 102.0);
     // Настройка изменена, а срок её записи ещё не вышел.
-    app.workspace.toggle_hover_previews();
+    app.change_settings(|own| own.hover_previews = !own.hover_previews);
     let (calls, called) = channel();
     let ask = move || calls.send(()).unwrap();
     app.end_with_the_system(Stop::on_signals().unwrap(), ask)
@@ -215,11 +216,10 @@ fn a_signal_leaves_all_the_work_in_the_file() {
         assert!(editor.ended().success(), "{signal:?}");
         assert_eq!(markers_in(&film), 3, "{signal:?}");
         assert_eq!(folder.entries(), ["film.fcreator", "workspace.toml"]);
-        let layout = AppConfig::default().layout;
-        let settings = WorkspaceStore::at(folder.file("workspace.toml")).load(&layout);
-        let usual = crate::workspace::WorkspaceSettings::from_layout(&layout);
+        let settings = WorkspaceStore::at(folder.file("workspace.toml")).load();
+        let usual = crate::workspace::WorkspaceSettings::default();
         assert_ne!(
-            settings.into_settings().hover_previews,
+            settings.contents.settings.hover_previews,
             usual.hover_previews
         );
     }

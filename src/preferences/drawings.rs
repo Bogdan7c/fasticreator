@@ -1,15 +1,20 @@
 //! Как ввозить рисунки SVG: раздел `[drawings]` файла настроек. Своих полей в окне у него нет: размер
 //! правят прямо в кадре, а обновление включено у каждой графики отдельно.
+use super::described::described;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DrawingSettings {
-    /// Какую часть кадра занимает новый рисунок, в процентах. Лист той же формы, что и кадр, занимает
-    /// его целиком.
-    pub size_percent: f32,
-    /// Обновлять ли новый рисунок, когда его файл меняется.
-    pub follows_file: bool,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct DrawingSettings {
+        /// Какую часть кадра занимает новый рисунок, в процентах. Лист той же формы, что и кадр, занимает
+        /// его целиком.
+        #[setting(choice().within(Self::SIZES))]
+        pub size_percent: f32,
+        /// Обновлять ли новый рисунок, когда его файл меняется.
+        #[setting(choice())]
+        pub follows_file: bool,
+    }
 }
 
 impl Default for DrawingSettings {
@@ -24,10 +29,6 @@ impl Default for DrawingSettings {
 impl DrawingSettings {
     /// Мельче рисунок в кадре не найти, а крупнее он вылез бы за край вдесятеро.
     const SIZES: std::ops::RangeInclusive<f32> = 1.0..=1000.0;
-
-    pub(crate) fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
 
     /// Доля кадра. Нелепое число из файла прижато.
     pub fn share(&self) -> f32 {

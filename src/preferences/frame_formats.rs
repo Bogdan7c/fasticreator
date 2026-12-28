@@ -1,6 +1,7 @@
 //! Готовые форматы кадра и зоны площадок: раздел `[frame_formats]` файла настроек.
 //!
 //! Своего окна у списков нет: зону правят прямо в просмотре, а сами списки — в файле.
+use super::described::described;
 use crate::model::{
     project::SafeZone,
     settings::FrameSize,
@@ -54,16 +55,23 @@ impl ZonePreset {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct FrameFormatSettings {
-    /// Пропорции, которые предлагает кнопка нового формата: ширина и высота.
-    shapes: Vec<[u32; 2]>,
-    zones: Vec<ZonePreset>,
-    /// Насколько плавно кадр едет за предметом: миллисекунды в обе стороны.
-    keep_smoothing_ms: u32,
-    /// Насколько ключам можно отойти от пути предмета, проценты высоты кадра. Больше — ключей меньше.
-    keep_looseness: f32,
+described! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct FrameFormatSettings {
+        /// Пропорции, которые предлагает кнопка нового формата: ширина и высота.
+        #[setting(choice())]
+        shapes: Vec<[u32; 2]>,
+        /// Места у краёв кадра, которые закрывают площадки, в процентах.
+        #[setting(choice())]
+        zones: Vec<ZonePreset>,
+        /// Насколько плавно кадр едет за предметом: миллисекунды в обе стороны.
+        #[setting(choice().within(0..=Self::MOST_SMOOTHING_MS))]
+        keep_smoothing_ms: u32,
+        /// Насколько ключам можно отойти от пути предмета, проценты высоты кадра. Больше — ключей меньше.
+        #[setting(choice().within(0.0..=Self::MOST_LOOSENESS))]
+        keep_looseness: f32,
+    }
 }
 
 impl FrameFormatSettings {
@@ -84,10 +92,6 @@ impl FrameFormatSettings {
             smoothing: Time::from_ticks(i64::from(smoothing) * TICKS_PER_SECOND / 1000),
             looseness: looseness / 100.0,
         }
-    }
-
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
     }
 
     /// Готовые форматы к основному кадру `main`: короткая сторона у них такая же, поэтому буквы остаются
@@ -158,7 +162,7 @@ mod tests {
         .unwrap();
         let main = FrameSize::new(1920, 1080).unwrap();
         assert_eq!(settings.sizes(main).len(), 1);
-        assert!(settings.zones().is_empty() && !settings.is_usual());
+        assert!(settings.zones().is_empty());
         let silly = FrameFormatSettings {
             keep_looseness: f32::NAN,
             keep_smoothing_ms: u32::MAX,

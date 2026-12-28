@@ -5,7 +5,7 @@ use crate::{
         pattern::Note,
         time::Time,
     },
-    workspace::NoteSettings,
+    workspace::NotesView,
 };
 
 /// Что рука делает с нотами.
@@ -32,7 +32,7 @@ pub enum NoteHand {
 
 #[derive(Debug, Clone, Default)]
 pub struct NoteDesk {
-    pub choices: NoteSettings,
+    pub choices: NotesView,
     /// Нижняя видимая нота. `None` — ту, с которой удобно начать, выберет сама сетка.
     pub lowest: Option<f32>,
     /// Сколько строк колесо уже накрутило, но ещё не хватает на целую.

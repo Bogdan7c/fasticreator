@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     black_box::{BlackBox, Cause, DiskState, Happening, Incident, Step},
-    config::AppConfig,
     editor::{DocumentOrigin, EditorCommand},
     engine::helper_channel::HelperFailure,
     engine::playback::EnginePlayback,
@@ -19,7 +18,9 @@ use crate::{
     project_file::AtomicProjectWriter,
     state::settings_window::SettingsPage,
     test_support::TempDir,
-    workspace::{BlackBoxSettings, Detail, Workspace, WorkspaceAction, WorkspaceStore},
+    workspace::{
+        BlackBoxSettings, Detail, SettingsHome, Workspace, WorkspaceAction, WorkspaceStore,
+    },
 };
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
@@ -66,8 +67,7 @@ impl Bench {
         let journal = Recorder::new(recorder.rings()).unwrap();
         let context = window.harness.ctx.clone();
         let change = WorkspaceAction::SetBlackBox(Box::new(settings));
-        let layout = AppConfig::default().layout;
-        window.app().workspace.apply(change, &context, &layout);
+        window.app().apply_workspace_action(change, &context);
         window.app().black_box = BlackBox::on(journal.clone(), recorder);
         let writer = journal.writer(&WRITER).unwrap();
         Self {
@@ -224,14 +224,13 @@ fn turning_remembering_off_stops_the_record_and_the_page_says_so() {
 fn a_choice_made_on_the_page_survives_a_restart_and_changes_what_is_recorded() {
     let home = TempDir::new("black-box-settings");
     let file = home.path().join("workspace.toml");
-    let layout = AppConfig::default().layout;
     let mut bench = Bench::new(quick(|_| {}));
-    bench.window.app().workspace = Workspace::load(WorkspaceStore::at(file.clone()), &layout);
+    bench.window.app().workspace = Workspace::new(SettingsHome::at(file.clone()));
     bench.open_page();
     bench.window.click("With timings");
     bench.window.app().workspace.flush();
 
-    let read = WorkspaceStore::at(file).load(&layout).into_settings();
+    let read = WorkspaceStore::at(file).load().contents.settings;
     assert_eq!(read.black_box.detail(), Detail::Timings);
     // Перезапуск: новый ящик по прочитанному файлу называет причину, которую без длительностей не знал бы.
     let mut settings = read.black_box;
@@ -472,11 +471,10 @@ fn a_folder_taken_by_another_writer_is_said_on_the_page() {
 #[test]
 fn the_editor_starts_with_a_broken_or_absurd_settings_file() {
     let home = TempDir::new("black-box-broken");
-    let layout = AppConfig::default().layout;
     let read = |text: &str| {
         let file = home.path().join("workspace.toml");
         std::fs::write(&file, text).unwrap();
-        WorkspaceStore::at(file).load(&layout).into_settings()
+        WorkspaceStore::at(file).load().contents.settings
     };
     // Непонятный раздел: значения по умолчанию, память включена, диск нет.
     let broken = read("format_version = 1\n[black_box]\nnot_a_key = 1\n");

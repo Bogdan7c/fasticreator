@@ -1,27 +1,28 @@
 //! Окно настроек: исполняет его просьбы и присматривает за кешем.
-use super::{EditorApp, file_dialogs::FilePurpose};
-use crate::model::keyframe::Bend;
-use crate::model::{
-    ids::TrackId, motion::MotionParameter, project::Track, sound_care::SoundRole, time::Time,
-};
-use crate::state::{
-    key_desk::{CurveKind, KeyView},
-    motion_sound::MotionSound,
-};
-use crate::workspace::KeyPanelSettings;
+use super::{EditorApp, black_box_desk::recorder_settings, file_dialogs::FilePurpose};
 use crate::{
     engine::{cache_care::Allowance, cache_folder::cache_home},
+    model::{
+        ids::TrackId, keyframe::Bend, motion::MotionParameter, project::Track,
+        sound_care::SoundRole, time::Time,
+    },
     personal_home::usual_cache,
-    saving::Autosaving,
-    state::settings_window::SettingsPage,
+    state::{
+        key_desk::{CurveKind, KeyView},
+        motion_sound::MotionSound,
+        settings_window::SettingsPage,
+    },
     ui::settings::{self, SettingsAction, SettingsView},
+    workspace::{
+        KeyPanelView, SettingsKeeper, UiScale, WorkspaceAction, WorkspaceSettings,
+        storage::corner_in,
+    },
 };
-use std::path::{Path, PathBuf};
-
-/// Папка кеша внутри выбранной: рядом с чужими файлами свои не рассыпаем.
-const FOLDER_NAME: &str = "fasticreator-cache";
-/// Папка с тем же смыслом от прежнего имени программы: вкладывать в неё ещё одну незачем.
-const FORMER_FOLDER_NAME: &str = "fasticut-cache";
+use property::Id;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Сколько места держать под новую работу: двадцатую часть предела.
 const fn room_within(limit: u64) -> u64 {
@@ -82,7 +83,7 @@ impl EditorApp {
 
     /// Панель ключей открывается такой, какой её оставили.
     pub(super) fn restore_key_panel(&mut self) {
-        let known = self.workspace.settings().key_panel;
+        let known = self.workspace.memory().key_panel;
         let desk = &mut self.state.timeline.keys;
         if known.curves {
             desk.view = KeyView::Curves;
@@ -95,13 +96,13 @@ impl EditorApp {
 
     /// Сетка нот открывается такой, какой её оставили.
     pub(super) fn restore_notes(&mut self) {
-        self.state.timeline.notes.choices = self.workspace.settings().notes;
+        self.state.timeline.notes.choices = self.workspace.memory().notes;
     }
 
     /// Запоминает вид сетки нот, если его сменили.
     pub(super) fn remember_notes(&mut self) {
         let shown = self.state.timeline.notes.choices;
-        if shown != self.workspace.settings().notes {
+        if shown != self.workspace.memory().notes {
             self.workspace.set_notes(shown);
         }
     }
@@ -109,12 +110,12 @@ impl EditorApp {
     /// Запоминает вид панели ключей, если его сменили.
     pub(super) fn remember_key_panel(&mut self) {
         let desk = &self.state.timeline.keys;
-        let shown = KeyPanelSettings {
+        let shown = KeyPanelView {
             curves: desk.view == KeyView::Curves,
             speed: desk.curve == CurveKind::Speed,
             height: desk.curves_height,
         };
-        if shown != self.workspace.settings().key_panel {
+        if shown != self.workspace.memory().key_panel {
             self.workspace.set_key_panel(shown);
         }
     }
@@ -155,58 +156,148 @@ impl EditorApp {
         };
     }
 
+    /// Меняет настройки от имени человека за этим окном. Другой дороги у окна нет: чужие программы идут той же, только со своими
+    /// правами.
+    pub(super) fn change_settings(&mut self, edit: impl FnOnce(&mut WorkspaceSettings)) {
+        let home = self.workspace.home();
+        home.change_as_owner(self.controller.person(), self.workspace.settings(), edit);
+        self.follow_settings();
+    }
+
+    /// С этого мига настройки сами доходят до файла и до других программ, рисует окно кадры или нет.
+    pub(super) fn keep_settings(&mut self) -> std::io::Result<()> {
+        let keeper = SettingsKeeper::start(self.workspace.home().clone())?;
+        self.settings_keeper = Some(keeper);
+        Ok(())
+    }
+
+    /// Берёт перемены настроек, кто бы их ни сделал: это окно, чужая программа, второе окно или правка файла руками.
+    pub(super) fn follow_settings(&mut self) {
+        if let Some(before) = self.workspace.catch_up() {
+            self.obey_settings(Some(&before));
+        }
+    }
+
+    /// Единственное место, где сказано, что делать окну и движку, когда настройка сменилась. `before` — прежние настройки, а
+    /// при запуске их нет.
+    ///
+    /// Здесь только то, что надо сделать в миг перемены. Остальное каждый кадр или каждая новая работа сами читают из настроек:
+    /// тема, масштаб, дверь, рецепты улучшения кадров, поиск пауз. Начатая работа держит настройки, с которыми её заказали.
+    pub(super) fn obey_settings(&mut self, before: Option<&WorkspaceSettings>) {
+        let now = Arc::clone(self.workspace.settings());
+        self.state.library.hover_previews = now.hover_previews;
+        let favorites = now.favorite_effects.iter();
+        self.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
+        self.follow_path_settings();
+        self.follow_motion_settings();
+        let Some(before) = before else {
+            return;
+        };
+        if now.autosaving() != before.autosaving() {
+            self.save.save_itself(now.autosaving());
+        }
+        if now.tracking != before.tracking {
+            self.tracking_network.follow_settings(&now.tracking);
+        }
+        let models =
+            |own: &WorkspaceSettings| (own.tracking.model.clone(), own.object_masks.model.clone());
+        if models(&now) != models(before) {
+            let (holder, edge) = models(&now);
+            self.objects
+                .follow_settings(holder.as_deref(), edge.as_deref());
+        }
+        if now.speech_model != before.speech_model {
+            self.transcript.follow_settings(now.speech_model.as_deref());
+        }
+        if now.black_box != before.black_box {
+            self.black_box.apply(recorder_settings(&now.black_box));
+        }
+        if now.storage != before.storage {
+            // Место освобождается не сразу: число ещё могут крутить.
+            self.cache_checked_at = None;
+        }
+    }
+
+    /// Просьба меню или панели. О самом окне — его памяти, остальное — настройкам.
+    pub(super) fn apply_workspace_action(
+        &mut self,
+        action: WorkspaceAction,
+        context: &egui::Context,
+    ) {
+        match action {
+            WorkspaceAction::TogglePanel(panel) => self.workspace.toggle_panel(panel),
+            WorkspaceAction::ToggleMixer => self.workspace.toggle_mixer(),
+            WorkspaceAction::ResetLayout => {
+                self.workspace.reset_layout(context);
+                self.change_settings(|own| own.scale = UiScale::default());
+            }
+            WorkspaceAction::SetScale(scale) => self.change_settings(|own| own.scale = scale),
+            WorkspaceAction::SetTheme(theme) => self.change_settings(|own| own.theme = theme),
+            WorkspaceAction::SetPauseOnScrub(pauses) => {
+                self.change_settings(|own| own.pause_on_scrub = pauses);
+            }
+            WorkspaceAction::SetBlackBox(wanted) => {
+                self.change_settings(|own| own.black_box = *wanted);
+            }
+            WorkspaceAction::SetDoor(wanted) => self.change_settings(|own| own.door = *wanted),
+        }
+    }
+
     pub(super) fn apply_setting(&mut self, action: SettingsAction, context: &egui::Context) {
         match action {
-            SettingsAction::Workspace(action) => {
-                self.workspace.apply(action, context, &self.config.layout);
-                self.follow_black_box_settings();
-            }
+            SettingsAction::Workspace(action) => self.apply_workspace_action(action, context),
             SettingsAction::SetAutosavePeriod(every) => {
-                let is_on = self.save.autosave_enabled();
-                let now = context.input(|input| input.time);
-                self.set_autosaving(Autosaving { is_on, every }, now);
+                // Дольше предела срок не бывает: поле держит его само.
+                let seconds = every.as_secs().try_into().unwrap_or(u32::MAX);
+                self.change_settings(|own| own.autosave_seconds = seconds);
             }
             SettingsAction::ToggleAutosave => {
-                let now = context.input(|input| input.time);
-                self.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave, now);
+                self.apply_file_choice(crate::ui::file_menu::FileMenuChoice::ToggleAutosave);
             }
             SettingsAction::TogglePicturePicking => self.toggle_picture_picking(),
             SettingsAction::ToggleHoverPreviews => {
-                self.workspace.toggle_hover_previews();
-                self.state.library.hover_previews = self.workspace.settings().hover_previews;
+                self.change_settings(|own| own.hover_previews = !own.hover_previews);
             }
-            SettingsAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
+            SettingsAction::ToggleKeepMusic => {
+                self.change_settings(|own| own.keep_music = !own.keep_music);
+            }
             SettingsAction::ToggleRoundPaths => {
-                self.workspace.toggle_round_paths();
-                self.follow_path_settings();
+                self.change_settings(|own| own.round_paths = !own.round_paths);
             }
             SettingsAction::ToggleFrameSnap => {
-                self.workspace.toggle_frame_snap();
-                self.follow_path_settings();
+                self.change_settings(|own| own.frame_snap = own.frame_snap.reversed());
             }
             SettingsAction::SetMotionSeconds(seconds) => {
-                self.workspace.set_motion_seconds(seconds);
-                self.follow_motion_settings();
+                self.change_settings(|own| own.motion_seconds = seconds);
             }
             SettingsAction::SetTracking(tracking) => {
-                self.tracking_network.follow_settings(&tracking);
-                self.workspace.set_tracking(tracking);
+                self.change_settings(|own| own.tracking = tracking);
             }
-            SettingsAction::SetDetail(detail) => self.workspace.set_detail(detail),
-            SettingsAction::SetNoise(noise) => self.workspace.set_noise(noise),
-            SettingsAction::SetSmoothMotion(motion) => self.workspace.set_smooth_motion(motion),
-            SettingsAction::SetObjectMasks(masks) => self.workspace.set_object_masks(masks),
-            SettingsAction::SetRenderCache(settings) => self.workspace.set_render_cache(settings),
+            SettingsAction::SetDetail(detail) => self.change_settings(|own| own.detail = detail),
+            SettingsAction::SetNoise(noise) => self.change_settings(|own| own.noise = noise),
+            SettingsAction::SetSmoothMotion(motion) => {
+                self.change_settings(|own| own.smooth_motion = motion);
+            }
+            SettingsAction::SetObjectMasks(masks) => {
+                self.change_settings(|own| own.object_masks = masks);
+            }
+            SettingsAction::SetRenderCache(wanted) => {
+                self.change_settings(|own| own.render_cache = wanted);
+            }
             SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),
-            SettingsAction::SetProxies(proxies) => self.workspace.set_proxies(proxies),
+            SettingsAction::SetProxies(proxies) => {
+                self.change_settings(|own| own.proxies = proxies);
+            }
             SettingsAction::CheckProxyFormat(recipe) => self.cache_desk.check_recipe(recipe),
-            SettingsAction::SetOriginals(originals) => self.workspace.set_originals(originals),
-            SettingsAction::SetOccupied(occupied) => self.workspace.set_occupied(occupied),
+            SettingsAction::SetOriginals(originals) => {
+                self.change_settings(|own| own.originals = originals);
+            }
+            SettingsAction::SetOccupied(occupied) => {
+                self.change_settings(|own| own.occupied = occupied);
+            }
             SettingsAction::SetStorage(storage) => {
-                self.workspace.set_storage(storage);
-                // Место освобождается не сразу: число ещё могут крутить.
-                self.cache_checked_at = None;
+                self.change_settings(|own| own.storage = storage);
             }
             SettingsAction::ChooseCacheFolder => self.ask_for_file(FilePurpose::CacheFolder),
             SettingsAction::UseUsualCacheFolder => self.use_cache_folder(None),
@@ -220,15 +311,7 @@ impl EditorApp {
     }
 
     pub(super) fn choose_cache_folder(&mut self, chosen: &Path) {
-        let is_ours = chosen
-            .file_name()
-            .is_some_and(|name| name == FOLDER_NAME || name == FORMER_FOLDER_NAME);
-        let folder = if is_ours {
-            chosen.to_owned()
-        } else {
-            chosen.join(FOLDER_NAME)
-        };
-        self.use_cache_folder(Some(folder));
+        self.use_cache_folder(Some(corner_in(chosen)));
     }
 
     fn use_cache_folder(&mut self, folder: Option<PathBuf>) {
@@ -239,9 +322,7 @@ impl EditorApp {
                 .notify(format!("This folder cannot be used: {error}"));
             return;
         }
-        let mut storage = self.workspace.settings().storage.clone();
-        storage.folder = folder;
-        self.workspace.set_storage(storage);
+        self.change_settings(|own| own.storage.folder = folder);
     }
 
     fn fit_cache(&self) {

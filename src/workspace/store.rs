@@ -1,334 +1,488 @@
-//! Файл настроек рабочего пространства: чтение, проверка и безопасная запись.
+//! Файл настроек: где лежит, как читается и как в нём меняют один ключ, не трогая остального.
 //!
-//! Формат выбран так, чтобы файл можно было править руками: TOML с коротким списком ключей.
-//! Чужой файл отвергается целиком: незнакомая версия, опечатка в ключе или бессмысленный
-//! размер панели дают причину отказа, а работа продолжается на значениях по умолчанию.
-//! Так пользователь видит, что файл не прочитан, а не молча получает чужую компоновку.
-//!
-//! Запись идёт общим безопасным способом: временный файл рядом с целевым и замена одним
-//! действием. Битый файл настроек не может получиться из-за неудачной записи.
-
-// Импортируем работу с файлами: каталог настроек, чтение текста и создание каталога.
-use std::fs;
-// Импортируем вид ошибки ввода-вывода: он отличает отсутствие файла от запрета доступа.
-use std::io;
-// Импортируем пути: место файла настроек определяется системой.
-use std::path::PathBuf;
-
-// Импортируем безопасную замену файла: её же использует файл проекта.
-use crate::atomic_file;
-use crate::personal_home::{self, Home};
-// Импортируем геометрию окна: значения по умолчанию берутся оттуда.
-use crate::config::LayoutConfig;
-
-// Импортируем настройки рабочего пространства и их версию формата.
-use super::settings::{LEGACY_PIXEL_SIZES_VERSION, WORKSPACE_FORMAT_VERSION, WorkspaceSettings};
+//! Файл — TOML, и правит его человек. Поэтому программа не переписывает его целиком, а накладывает свои перемены на то, что
+//! лежит в нём сейчас ([`patch`](super::patch)): комментарии, незнакомые ключи и чужие правки остаются на месте. Прочитанное
+//! разбирают по ключам: негодное значение одного не отменяет остальных. А файл, который не разобрать вовсе или который записала
+//! более новая программа, не трогают.
+use super::{
+    WindowMemory, WorkspaceSettings,
+    patch::{self, Changes},
+    registry::{self, Key, Setting},
+};
+use crate::{
+    atomic_file::{self, ReplaceError},
+    personal_home::{self, Home},
+    preferences::tree::{at, put, settings_of, tree_of},
+};
+use document::file_lock::{FileLock, NoLock};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    fs::{self, Metadata},
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
+};
 
 // Имя файла настроек рабочего пространства.
 pub const FILE_NAME: &str = "workspace.toml";
 
-// Заголовок файла: он объясняет человеку, что это за файл и что с ним можно делать.
-const FILE_HEADER: &str = "\
-# Настройки рабочего пространства Fasticreator: размеры и видимость панелей, масштаб интерфейса.
-# Файл не входит в проект: тот же проект можно открыть в другой компоновке.
-# Пункт Reset layout в меню Layout возвращает значения по умолчанию.
-";
+/// Версия формата. Чужая отвергается, а не читается наугад.
+///
+/// Версия 2: размер панели хранится, только если человек сам двигал кромку. В версии 1 хранились фиксированные пиксели, которые
+/// не отличить от «не менял».
+pub const FORMAT_VERSION: u32 = 2;
+/// Версия с фиксированными размерами панелей: размеры из неё не берут, остальное — как есть.
+pub(super) const PIXEL_SIZES_VERSION: u32 = 1;
 
-// Причины отказа при работе с файлом настроек.
-// Отказы типизированы: интерфейс различает «файла нет», «текст повреждён», «версия новее»
-// и «значение недопустимо», а не получает одну общую ошибку чтения.
+/// Почему настройки не прочитаны или не записаны. Слова к этому подбирает окно.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspaceError {
-    // Системного каталога настроек нет: сохранять компоновку некуда.
+    /// Системной папки настроек нет: сохранять некуда.
     NoLocation,
-    // Файл не удалось прочитать: нет доступа или путь оказался каталогом.
-    Read {
-        // Путь, по которому читали файл.
-        path: PathBuf,
-        // Вид отказа ввода-вывода без текста системы: текст подбирает интерфейс.
-        kind: io::ErrorKind,
-    },
-    // Текст файла не разбирается как TOML. Строка и столбец указывают место повреждения.
+    /// Файл не прочитать: нет доступа или на его месте папка.
+    Read { path: PathBuf, kind: ErrorKind },
+    /// Текст файла не разобрать. Строка и столбец — место повреждения.
     Malformed {
-        // Номер строки, где разбор остановился.
         line: usize,
-        // Номер столбца в этой строке.
         column: usize,
-        // Пояснение разборщика TOML.
         message: String,
     },
-    // Версия формата не поддерживается этой сборкой приложения.
-    UnsupportedVersion {
-        // Версия, записанная в файле.
-        found: u32,
-        // Версия, которую понимает приложение.
-        supported: u32,
+    /// Файл записан другой, более новой программой.
+    UnsupportedVersion { found: u32, supported: u32 },
+    /// Файл прочитан, но часть ключей пропущена: незнакомые и те, чьи значения невозможны. В файле они остались как были.
+    Skipped {
+        unknown: Vec<String>,
+        impossible: Vec<String>,
     },
-    // Значение поля недопустимо: нечисловой или неположительный размер панели.
-    Value {
-        // Имя поля, которое не годится.
-        key: &'static str,
-    },
-    // Настройки не удалось превратить в текст файла.
-    NotSerializable {
-        // Пояснение сборщика TOML.
-        message: String,
-    },
-    // Запись не удалась: каталог недоступен, места нет.
-    Write {
-        // Путь, по которому писали файл.
-        path: PathBuf,
-        // Вид отказа ввода-вывода.
-        kind: io::ErrorKind,
-    },
+    /// Запись не удалась: папка недоступна, места нет, файл слишком долго держит другая программа.
+    Write { path: PathBuf, kind: ErrorKind },
 }
 
-// Итог чтения файла настроек.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LoadOutcome {
-    // Файла нет: это обычный первый запуск, а не ошибка.
-    Missing(WorkspaceSettings),
-    // Файл прочитан и проверен.
-    Loaded(WorkspaceSettings),
-    // Файл не принят: работа идёт на значениях по умолчанию, а причина показывается словами.
-    Rejected {
-        // Значения по умолчанию: с ними приложение продолжает работу.
-        settings: WorkspaceSettings,
-        // Причина отказа: её показывает интерфейс.
-        error: WorkspaceError,
-    },
+impl WorkspaceError {
+    /// Можно ли работать с файлом дальше: пропущенные ключи этому не мешают.
+    pub const fn is_about_keys(&self) -> bool {
+        matches!(self, Self::Skipped { .. })
+    }
 }
 
-impl LoadOutcome {
-    /// Настройки, с которыми пойдёт работа, каким бы ни был файл.
-    pub fn into_settings(self) -> WorkspaceSettings {
-        match self {
-            Self::Missing(settings) | Self::Loaded(settings) | Self::Rejected { settings, .. } => {
-                settings
+/// Что лежит в файле.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Contents {
+    pub settings: WorkspaceSettings,
+    pub memory: WindowMemory,
+    /// Какие ключи пропустили.
+    pub skipped: Option<WorkspaceError>,
+}
+
+impl Contents {
+    /// Было ли у этого ключа значение, которого у него не бывает.
+    pub(super) fn is_impossible(&self, key: &Key) -> bool {
+        match &self.skipped {
+            Some(WorkspaceError::Skipped { impossible, .. }) => {
+                impossible.contains(&key.to_string())
             }
+            _ => false,
         }
     }
 }
 
-// Место файла настроек рабочего пространства.
+/// Чем кончилось чтение. Файла нет или он не принят — работа идёт на исходных значениях.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Loaded {
+    pub contents: Contents,
+    /// Почему файл не принят или что в нём пропущено. Обычный первый запуск ни на что не жалуется.
+    pub trouble: Option<WorkspaceError>,
+    pub(super) stamp: Option<Stamp>,
+}
+
+/// Приметы файла: сменились — его кто-то записал.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Stamp {
+    length: u64,
+    written_at: Option<SystemTime>,
+    /// Какой это файл по счёту на диске: безопасная замена ставит на место прежнего новый.
+    number: u64,
+}
+
+impl Stamp {
+    fn of(facts: &Metadata) -> Self {
+        #[cfg(unix)]
+        let number = std::os::unix::fs::MetadataExt::ino(facts);
+        #[cfg(not(unix))]
+        let number = 0;
+        Self {
+            length: facts.len(),
+            written_at: facts.modified().ok(),
+            number,
+        }
+    }
+}
+
+/// Место файла настроек.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceStore {
-    // Путь файла; `None` означает, что системного каталога настроек нет.
-    path: Option<PathBuf>,
-    // Резервный путь прежнего бренда: читаем только при отсутствии нового файла, никогда не пишем.
+    place: Place,
+    /// Файл прежнего имени программы: читают, пока нет нового, и никогда не пишут.
     legacy_path: Option<PathBuf>,
 }
 
-// Реализация чтения и записи настроек.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Place {
+    File(PathBuf),
+    /// Системной папки настроек нет: об этом надо сказать, как только понадобится записать.
+    Nowhere,
+    /// Проверке файл не нужен: настройки живут в памяти, и жаловаться не на что.
+    #[cfg(test)]
+    InMemory,
+}
+
 impl WorkspaceStore {
-    // Берём путь из системного каталога настроек.
+    /// Место в системной папке настроек.
     pub fn from_system() -> Self {
-        match Home::Settings.shared() {
-            // Каталог известен: файл лежит в подкаталоге приложения.
-            Some(base) => Self::in_config_directory(base),
-            // Каталога нет: приложение работает без сохранения компоновки и скажет об этом.
-            None => Self::without_location(),
-        }
+        let nowhere = Self {
+            place: Place::Nowhere,
+            legacy_path: None,
+        };
+        Home::Settings
+            .shared()
+            .map_or(nowhere, Self::in_config_directory)
     }
 
-    // Выбираем системные пути отдельно от чтения окружения: тесты используют свой каталог.
-    // Старые настройки доступны до первой записи под новым брендом и остаются нетронутыми.
+    /// То же место внутри `base`: проверки называют свою папку.
     pub(super) fn in_config_directory(base: PathBuf) -> Self {
         Self {
-            path: Some(personal_home::within(&base).join(FILE_NAME)),
+            place: Place::File(personal_home::within(&base).join(FILE_NAME)),
             legacy_path: Some(base.join("opencut").join(FILE_NAME)),
         }
     }
 
-    // Берём заранее известный путь: так тесты и проверки не трогают настройки пользователя.
+    /// Названный файл: так проверки и `--workspace` не трогают настроек человека.
     pub fn at(path: PathBuf) -> Self {
-        // Запоминаем путь к файлу настроек.
         Self {
-            path: Some(path),
+            place: Place::File(path),
             legacy_path: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn in_memory() -> Self {
+        Self {
+            place: Place::InMemory,
+            legacy_path: None,
+        }
+    }
+
+    fn path(&self) -> Option<&Path> {
+        match &self.place {
+            Place::File(path) => Some(path),
+            _ => None,
         }
     }
 
     /// Папка настроек: рядом лежат и другие файлы рабочего места.
     pub fn folder(&self) -> Option<PathBuf> {
-        self.path.as_deref()?.parent().map(PathBuf::from)
+        self.path()?.parent().map(PathBuf::from)
     }
 
-    // Работаем без файла настроек: компоновка живёт только до закрытия окна.
-    // Так собираются тесты и запуск без системного каталога настроек: читать нечего,
-    // а о невозможности записать интерфейс скажет тогда, когда запись действительно понадобится.
-    pub fn without_location() -> Self {
-        // Пустого пути нет: чтение вернёт значения по умолчанию.
-        Self {
-            path: None,
-            legacy_path: None,
-        }
-    }
-
-    // Читаем настройки из файла.
-    pub fn load(&self, layout: &LayoutConfig) -> LoadOutcome {
-        // Значения по умолчанию приходят из геометрии окна: второго источника не заводим.
-        let defaults = WorkspaceSettings::from_layout(layout);
-        // Без пути читать нечего: работаем на значениях по умолчанию и не считаем это ошибкой.
-        let Some(path) = self.path.as_ref() else {
-            // Отдаём исход «файла нет»: компоновка останется в памяти до закрытия окна.
-            return LoadOutcome::Missing(defaults);
+    pub fn load(&self) -> Loaded {
+        let Some(path) = self.path() else {
+            return Loaded::default();
         };
-        // Читаем файл целиком: настройки маленькие, потоковое чтение здесь ни к чему.
-        // Только NotFound разрешает переход к старому файлу. Ошибка доступа или битый новый
-        // файл должны остаться видимой ошибкой, а не незаметно подменить настройки старыми.
+        // К файлу прежнего имени ведёт только отсутствие нового. Нет доступа или файл повреждён — это беда, о которой говорят, а
+        // не повод молча взять старое.
         let mut read_path = path;
-        let mut contents = fs::read_to_string(read_path);
-        if matches!(&contents, Err(error) if error.kind() == io::ErrorKind::NotFound)
-            && let Some(legacy_path) = &self.legacy_path
+        let mut text = fs::read_to_string(path);
+        if is_missing(&text)
+            && let Some(legacy) = &self.legacy_path
         {
-            read_path = legacy_path;
-            contents = fs::read_to_string(read_path);
+            read_path = legacy;
+            text = fs::read_to_string(legacy);
         }
-        match contents {
-            // Текст прочитан: разбираем и проверяем его.
-            Ok(text) => match decode(&text) {
-                // Файл принят: работаем на прочитанных настройках.
-                Ok(settings) => LoadOutcome::Loaded(settings),
-                // Файл отвергнут: причина уходит интерфейсу, значения остаются стартовыми.
-                Err(error) => LoadOutcome::Rejected {
-                    // Значения, с которыми приложение продолжит работу.
-                    settings: defaults,
-                    // Причина отказа разбора.
-                    error,
-                },
-            },
-            // Отсутствие файла — обычный первый запуск, а не ошибка.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => LoadOutcome::Missing(defaults),
-            // Любая другая неудача чтения — настоящая ошибка: о ней нужно сказать.
-            Err(error) => LoadOutcome::Rejected {
-                // Значения, с которыми приложение продолжит работу.
-                settings: defaults,
-                // Причина отказа чтения.
-                error: WorkspaceError::Read {
-                    // Путь, по которому читали.
-                    path: read_path.clone(),
-                    // Вид отказа ввода-вывода.
-                    kind: error.kind(),
-                },
-            },
-        }
-    }
-
-    // Пишем настройки в файл безопасной заменой.
-    pub fn save(&self, settings: &WorkspaceSettings) -> Result<(), WorkspaceError> {
-        // Без пути писать некуда: сообщаем причину.
-        let Some(path) = self.path.as_ref() else {
-            // Отказ «каталога настроек нет».
-            return Err(WorkspaceError::NoLocation);
+        let read = match text {
+            Ok(text) => read_text(&text),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Loaded::default(),
+            Err(error) => Err(WorkspaceError::Read {
+                path: read_path.to_owned(),
+                kind: error.kind(),
+            }),
         };
-        // Собираем текст файла до обращения к диску: ошибка сборки диск не трогает.
-        let text = encode(settings)?;
-        // Каталог настроек мог ещё не существовать: создаём его вместе с родителями.
-        if let Some(directory) = path.parent() {
-            // Отказ создания каталога сообщаем тем же языком, что и отказ записи.
-            fs::create_dir_all(directory).map_err(|error| WorkspaceError::Write {
-                // Путь, с которым не удалось работать.
-                path: path.clone(),
-                // Вид отказа ввода-вывода.
-                kind: error.kind(),
-            })?;
+        let stamp = self.stamp();
+        match read {
+            Ok(contents) => Loaded {
+                trouble: contents.skipped.clone(),
+                contents,
+                stamp,
+            },
+            Err(trouble) => Loaded {
+                trouble: Some(trouble),
+                stamp,
+                ..Loaded::default()
+            },
         }
-        // Заменяем файл безопасно: прежние настройки не портятся неудачной записью.
-        // Время записи этому слою не нужно: его использует файл проекта, а не настройки компоновки.
-        atomic_file::replace(path, text.as_bytes())
-            .map(|_written_at| ())
-            .map_err(|error| WorkspaceError::Write {
-                // Путь, по которому не удалось заменить файл.
-                path: path.clone(),
-                // Вид отказа ввода-вывода.
-                kind: error.kind(),
-            })
+    }
+
+    /// Приметы файла сейчас. `None` — файла нет.
+    pub(super) fn stamp(&self) -> Option<Stamp> {
+        let facts = fs::metadata(self.path()?).ok()?;
+        Some(Stamp::of(&facts))
+    }
+
+    /// Накладывает перемены на то, что лежит в файле сейчас. Пишут по очереди: пока идёт одна запись, другая программа ждёт, а
+    /// потом читает уже новое. Файла нет — собирают новый: `whole` отдаёт всё, что в нём обязано быть.
+    pub(super) fn change(
+        &self,
+        changes: &Changes,
+        whole: impl Fn() -> Changes,
+    ) -> Result<Written, WorkspaceError> {
+        let path = match &self.place {
+            Place::File(path) => path,
+            Place::Nowhere => return Err(WorkspaceError::NoLocation),
+            #[cfg(test)]
+            Place::InMemory => return Ok(Written::default()),
+        };
+        // Настройки держат и ссылкой в свою папку с настройками: ссылка должна остаться ссылкой.
+        let real = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let failed = |error: &io::Error| WorkspaceError::Write {
+            path: path.clone(),
+            kind: error.kind(),
+        };
+        if let Some(folder) = real.parent() {
+            fs::create_dir_all(folder).map_err(|error| failed(&error))?;
+        }
+        let _turn = take_turn(&real).map_err(|error| failed(&error))?;
+        for _ in 0..MOST_TRIES {
+            let before = stamp_of(&real);
+            let (text, found) = match fs::read_to_string(&real) {
+                Ok(text) => {
+                    let found = read_text(&text)?;
+                    (text, Some(found))
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => (String::new(), None),
+                Err(error) => {
+                    return Err(WorkspaceError::Read {
+                        path: path.clone(),
+                        kind: error.kind(),
+                    });
+                }
+            };
+            let changes = match found {
+                Some(_) => changes.clone(),
+                // Перемены новее всего остального.
+                None => whole().into_iter().chain(changes.clone()).collect(),
+            };
+            let text = patch::patched(&text, &changes)?;
+            // Редактор текста замков не знает: сохранили в нём, пока мы считали, — накладываем заново, уже на его работу.
+            let is_same = || {
+                let is_same = stamp_of(&real) == before;
+                is_same.then_some(()).ok_or(())
+            };
+            match atomic_file::replace_if(&real, text.as_bytes(), is_same) {
+                Ok(_) => {
+                    return Ok(Written {
+                        found,
+                        stamp: self.stamp(),
+                    });
+                }
+                Err(ReplaceError::Refused(())) => {}
+                Err(ReplaceError::Disk(error)) => return Err(failed(&error)),
+            }
+        }
+        Err(failed(&ErrorKind::ResourceBusy.into()))
     }
 }
 
-// Собираем текст файла настроек: заголовок для человека и значения.
-pub fn encode(settings: &WorkspaceSettings) -> Result<String, WorkspaceError> {
-    // Собираем значения в TOML: порядок ключей повторяет порядок полей структуры.
-    let body =
-        toml::to_string_pretty(settings).map_err(|error| WorkspaceError::NotSerializable {
-            // Пояснение сборщика TOML приходит от библиотеки.
-            message: error.to_string(),
-        })?;
-    // Склеиваем заголовок и значения: комментарии разбору не мешают.
-    Ok(format!("{FILE_HEADER}{body}"))
+/// Файл записан.
+#[derive(Debug, Default)]
+pub(super) struct Written {
+    /// Что лежало в нём до этого: там могли быть чужие перемены. `None` — файла не было.
+    pub found: Option<Contents>,
+    pub stamp: Option<Stamp>,
 }
 
-// Разбираем текст файла настроек и проверяем его.
-// Проверки идут до применения: неверный файл не меняет компоновку частично.
-pub fn decode(text: &str) -> Result<WorkspaceSettings, WorkspaceError> {
-    // Разбираем TOML целиком: незнакомые ключи отвергаются структурой.
-    let mut settings: WorkspaceSettings = toml::from_str(text).map_err(|error| {
-        // Находим место повреждения по диапазону из ошибки разбора.
-        let (line, column) = locate(text, error.span());
-        // Отдаём причину отказа с местом остановки.
+/// Столько раз подряд файл успевал сменить кто-то другой. Не настройка: дальше ждут следующего раза.
+const MOST_TRIES: usize = 8;
+/// Сколько ждать другую программу. Не настройка: замок держат, пока пишут один маленький файл.
+const OTHERS_FINISH_WITHIN: Duration = Duration::from_secs(3);
+/// Как часто пробовать снова: замок с крайним сроком ждать не умеет.
+const TRIES_EVERY: Duration = Duration::from_millis(5);
+
+/// Очередь на запись. `None` — замков в этой папке не бывает: тогда хватает сверки перед самой заменой.
+fn take_turn(path: &Path) -> io::Result<Option<FileLock>> {
+    let until = Instant::now() + OTHERS_FINISH_WITHIN;
+    loop {
+        match FileLock::take(path) {
+            Ok(lock) => return Ok(Some(lock)),
+            Err(NoLock::Unavailable(_)) => return Ok(None),
+            Err(NoLock::Taken | NoLock::Unreadable) if Instant::now() < until => {
+                std::thread::sleep(TRIES_EVERY);
+            }
+            Err(NoLock::Taken) => return Err(ErrorKind::ResourceBusy.into()),
+            Err(NoLock::Unreadable) => return Err(ErrorKind::PermissionDenied.into()),
+        }
+    }
+}
+
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    fs::metadata(path).ok().as_ref().map(Stamp::of)
+}
+
+fn is_missing(text: &io::Result<String>) -> bool {
+    matches!(text, Err(error) if error.kind() == ErrorKind::NotFound)
+}
+
+/// Разбирает текст файла.
+pub(super) fn read_text(text: &str) -> Result<Contents, WorkspaceError> {
+    let mut file: toml::Table = toml::from_str(text).map_err(|error| {
+        let (line, column) = place_in(text, error.span());
         WorkspaceError::Malformed {
-            // Номер строки, где разбор остановился.
             line,
-            // Номер столбца в этой строке.
             column,
-            // Пояснение разборщика TOML.
-            message: error.message().to_string(),
+            message: error.message().to_owned(),
         }
     })?;
-    // Файл версии 1 хранил фиксированные пиксели: один раз сбрасываем их в авто-режим, а остальные
-    // настройки пользователя (масштаб, видимость панелей, пауза при скраббинге) сохраняем.
-    // Делаем это до проверки значений: отброшенные размеры уже не могут быть «недопустимыми».
-    if settings.version == LEGACY_PIXEL_SIZES_VERSION {
-        // Переводим настройки в текущий формат.
-        settings.migrate_from_pixel_sizes();
+    if file.is_empty() {
+        // Пустой файл или одни комментарии: настроек в нём ещё нет, и писать в него можно.
+        return Ok(Contents::default());
     }
-    // Версия формата проверяется раньше значений: чужой файл отвергается отдельной причиной.
-    if settings.version != WORKSPACE_FORMAT_VERSION {
-        // Сообщаем, какая версия записана и какую понимает приложение.
-        return Err(WorkspaceError::UnsupportedVersion {
-            // Версия, записанная в файле.
-            found: settings.version,
-            // Версия, которую понимает приложение.
-            supported: WORKSPACE_FORMAT_VERSION,
-        });
+    // По версии узнают, что файл вообще наш: чужой TOML, названный по ошибке, переписывать нельзя.
+    let version = file
+        .remove(VERSION)
+        .and_then(|version| version.as_integer());
+    let version = version.ok_or_else(|| WorkspaceError::Malformed {
+        line: 1,
+        column: 1,
+        message: "missing field `version`".to_owned(),
+    })?;
+    let version = u32::try_from(version).unwrap_or(u32::MAX);
+    match version {
+        FORMAT_VERSION => {}
+        PIXEL_SIZES_VERSION => patch::PIXEL_SIZES.iter().for_each(|name| {
+            file.remove(*name);
+        }),
+        found => {
+            return Err(WorkspaceError::UnsupportedVersion {
+                found,
+                supported: FORMAT_VERSION,
+            });
+        }
     }
-    // Значения обязаны иметь смысл: нулевая или нечисловая ширина панели компоновку ломает.
-    if let Some(key) = settings.invalid_key() {
-        // Сообщаем имя поля, которое не годится.
-        return Err(WorkspaceError::Value { key });
-    }
-    // Файл принят: отдаём проверенные настройки.
-    Ok(settings)
+    Ok(Reading::of(&file).contents())
 }
 
-// Превращаем байтовый диапазон ошибки разбора в строку и столбец.
-// Если диапазона нет, указываем начало файла: место неизвестно, но причина названа.
-fn locate(text: &str, span: Option<std::ops::Range<usize>>) -> (usize, usize) {
-    // Берём начало диапазона, если разборщик его сообщил.
-    let offset = span.map(|range| range.start).unwrap_or(0);
-    // Считаем строку и столбец по числу переводов строки до этого места.
-    let mut line = 1;
-    // Столбец считается с единицы, как в редакторах.
-    let mut column = 1;
-    // Идём по тексту до найденного места.
-    for (index, character) in text.char_indices() {
-        // Дальше места повреждения идти не нужно.
-        if index >= offset {
-            // Выходим из цикла подсчёта.
-            break;
-        }
-        // Перевод строки начинает следующую строку.
-        if character == '\n' {
-            // Следующая строка.
-            line += 1;
-            // Столбец возвращается к началу.
-            column = 1;
-        } else {
-            // Обычный символ сдвигает столбец вправо.
-            column += 1;
+pub(super) const VERSION: &str = "version";
+
+/// Превращает место ошибки в строку и столбец. Без места называют начало файла.
+fn place_in(text: &str, span: Option<std::ops::Range<usize>>) -> (usize, usize) {
+    let before = span.and_then(|span| text.get(..span.start)).unwrap_or("");
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    (line, column)
+}
+
+/// Разбор файла по ключам.
+struct Reading {
+    file: Value,
+    impossible: Vec<String>,
+}
+
+impl Reading {
+    fn of(file: &toml::Table) -> Self {
+        Self {
+            file: serde_json::to_value(file).unwrap_or_default(),
+            impossible: Vec::new(),
         }
     }
-    // Отдаём место повреждения.
-    (line, column)
+
+    fn contents(mut self) -> Contents {
+        let settings = self.overlay::<WorkspaceSettings>(registry::settings());
+        let mut memory = self.overlay::<WindowMemory>(registry::memory());
+        let sizes = memory.drop_impossible_sizes();
+        self.impossible.extend(sizes.into_iter().map(str::to_owned));
+        let mut unknown = Vec::new();
+        find_unknown(&self.file, &Key::default(), &mut unknown);
+        let is_whole = unknown.is_empty() && self.impossible.is_empty();
+        let impossible = self.impossible;
+        Contents {
+            settings,
+            memory,
+            skipped: (!is_whole).then_some(WorkspaceError::Skipped {
+                unknown,
+                impossible,
+            }),
+        }
+    }
+
+    /// Кладёт написанное поверх исходного, ключ за ключом. Негодное пропускает и запоминает его имя.
+    fn overlay<T>(&mut self, all: &[Setting]) -> T
+    where
+        T: Serialize + serde::de::DeserializeOwned + Default,
+    {
+        let mut tree = tree_of(&T::default());
+        for setting in all {
+            let Some(written) = at(&self.file, &setting.key.0) else {
+                continue;
+            };
+            let value = setting.held(written.clone());
+            if setting.field.accepts(&value) {
+                put(&mut tree, &setting.key.0, value);
+            } else if setting.is_closed() && value.is_object() {
+                let (value, impossible) = as_much_as_fits(setting, &value);
+                put(&mut tree, &setting.key.0, value);
+                self.impossible.extend(impossible);
+            } else {
+                self.impossible.push(setting.key.to_string());
+            }
+        }
+        // Каждое значение уже примерили к его полю.
+        settings_of(&tree).unwrap_or_default()
+    }
+}
+
+/// Закрытый раздел проверяют целиком, но и в нём одна опечатка не должна отменять остального: ключи кладут по одному, и каждый
+/// либо подошёл, либо пропущен.
+fn as_much_as_fits(setting: &Setting, written: &Value) -> (Value, Vec<String>) {
+    let mut leaves = Vec::new();
+    leaves_of(written, &Key::default(), &mut leaves);
+    let mut fitting = Value::Object(Default::default());
+    let mut impossible = Vec::new();
+    for (key, value) in leaves {
+        let mut tried = fitting.clone();
+        put(&mut tried, &key.0, value);
+        if setting.field.accepts(&tried) {
+            fitting = tried;
+        } else {
+            impossible.push(format!("{}.{key}", setting.key));
+        }
+    }
+    (fitting, impossible)
+}
+
+/// Всё, что лежит в таблице и в таблицах внутри неё, по одному.
+pub(super) fn leaves_of(table: &Value, within: &Key, leaves: &mut Vec<(Key, Value)>) {
+    match table {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                leaves_of(value, &within.with(name), leaves);
+            }
+        }
+        value => leaves.push((within.clone(), value.clone())),
+    }
+}
+
+/// Ключи файла, о которых реестр не знает.
+fn find_unknown(table: &Value, within: &Key, unknown: &mut Vec<String>) {
+    let all = || registry::settings().iter().chain(registry::memory());
+    for (name, value) in table.as_object().into_iter().flatten() {
+        let key = within.with(name);
+        if all().any(|setting| setting.key == key) {
+            continue;
+        }
+        let is_section = all().any(|setting| setting.key.0.starts_with(&key.0));
+        if is_section && value.is_object() {
+            find_unknown(value, &key, unknown);
+        } else {
+            unknown.push(key.to_string());
+        }
+    }
 }

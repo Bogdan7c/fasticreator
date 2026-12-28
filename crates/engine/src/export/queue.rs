@@ -104,7 +104,7 @@ impl ExportSnapshot {
         self.sound
     }
 
-    pub(crate) const fn noise(&self) -> NoiseLook {
+    pub const fn noise(&self) -> NoiseLook {
         self.noise
     }
 

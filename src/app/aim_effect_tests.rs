@@ -221,7 +221,7 @@ fn an_undone_effect_stops_the_search_and_settings_choose_what_a_hidden_face_does
         face_cover: 200,
         ..TrackingSettings::default()
     };
-    window.app().workspace.set_tracking(settings);
+    window.app().change_settings(|own| own.tracking = settings);
     let clip = window.video(0);
     drop_tile(&mut window, TILE, ON_FACE, Modifiers::NONE);
     let width = mask_at(&window, clip, 4.0).values.get(MaskParameter::Width);

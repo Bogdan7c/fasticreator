@@ -1,17 +1,23 @@
 //! Как проверять отрезок по исходникам: раздел `[originals]` файла настроек.
 use crate::model::time::{TICKS_PER_SECOND, Time};
+use crate::preferences::described::described;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct OriginalsSettings {
-    /// Сколько секунд вокруг плейхеда брать, если ничего не выделено.
-    pub seconds: u32,
-    /// Проигрывать ли отрезок, как только он готов.
-    pub play_when_ready: bool,
-    /// Повторять ли его по кругу.
-    pub repeat: bool,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct OriginalsSettings {
+        /// Сколько секунд вокруг плейхеда брать, если ничего не выделено.
+        #[setting(choice().within(Self::SECONDS).on(SettingsPage::Playback))]
+        pub seconds: u32,
+        /// Проигрывать ли отрезок, как только он готов.
+        #[setting(choice().on(SettingsPage::Playback))]
+        pub play_when_ready: bool,
+        /// Повторять ли его по кругу.
+        #[setting(choice().on(SettingsPage::Playback))]
+        pub repeat: bool,
+    }
 }
 
 impl OriginalsSettings {

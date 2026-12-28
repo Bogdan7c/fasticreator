@@ -368,7 +368,7 @@ fn free_step(window: &mut Window, dice: &mut Dice) -> String {
             clip,
             ..Default::default()
         };
-        window.app().workspace.set_occupied(settings);
+        window.app().change_settings(|own| own.occupied = settings);
         return format!("occupied {clip:?}");
     }
     let chosen = window.app().state.selection().clips().first().copied();

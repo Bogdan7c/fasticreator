@@ -7,7 +7,7 @@ use gpu::{GpuError, GpuFault};
 use kernel::reasons;
 use media_engine::{Gpu, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Видеокарта, полки готового и чем писать недостающие кадры. Копия стоит нескольких указателей.
 #[derive(Clone)]
@@ -68,17 +68,48 @@ impl Workshop for LentCard {
     }
 }
 
+/// Мастерская, которая перед каждой работой узнаёт, как человек просит улучшать кадры. Настройку мог сменить и тот, кто просит
+/// кадр, причём мгновением раньше: ждать, пока о ней вспомнит окно, ему незачем.
+pub struct AsAsked<Shop> {
+    shop: Arc<Shop>,
+    looks: Box<dyn Fn() -> FootageLooks + Send + Sync>,
+}
+
+impl<Shop: Workshop> AsAsked<Shop> {
+    pub fn new(shop: Arc<Shop>, looks: impl Fn() -> FootageLooks + Send + Sync + 'static) -> Self {
+        Self {
+            shop,
+            looks: Box::new(looks),
+        }
+    }
+}
+
+impl<Shop: Workshop> Workshop for AsAsked<Shop> {
+    fn kit(&self) -> Result<Kit, Refusal> {
+        let kit = self.shop.kit()?;
+        Ok(Kit {
+            shelves: kit.shelves.improving((self.looks)()),
+            ..kit
+        })
+    }
+
+    fn ready(&self) -> Result<(), Refusal> {
+        self.shop.ready()
+    }
+}
+
 /// Своя видеокарта службы без окна. Открывается первой просьбой: правкам и сценариям без кадров она не нужна.
 pub struct OwnCard {
     looks: FootageLooks,
     sound: SoundChoices,
-    /// Чем писать недостающие кадры: лучший способ у каждой карты свой.
+    /// Чем писать недостающие кадры: лучший способ у каждой карты свой, а выбор человека меняется на ходу.
     style: Box<dyn Fn(&Gpu) -> FilmStyle + Send + Sync>,
     opened: Mutex<Option<Kit>>,
 }
 
 impl OwnCard {
-    /// `looks` и `sound` — как человек просил улучшать кадры и считать звук.
+    /// `looks` и `sound` — как человек просил улучшать кадры и считать звук к этому мигу. Перемены в первом учтёт [`AsAsked`], а
+    /// второе читают один раз.
     pub fn new(
         looks: FootageLooks,
         sound: SoundChoices,
@@ -98,7 +129,10 @@ impl Workshop for OwnCard {
     fn kit(&self) -> Result<Kit, Refusal> {
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(kit) = &*opened {
-            return Ok(kit.clone());
+            return Ok(Kit {
+                prepared: (self.style)(&kit.gpu),
+                ..kit.clone()
+            });
         }
         let gpu = Gpu::headless(Validation::from_environment());
         let gpu = gpu.map_err(|error| not_opened(&error))?;

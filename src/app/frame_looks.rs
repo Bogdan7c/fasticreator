@@ -146,7 +146,7 @@ impl EditorApp {
     }
 
     fn scope_looks(&self) -> Vec<WantedLook> {
-        let scopes = self.workspace.settings().scopes;
+        let scopes = self.workspace.memory().scopes;
         if !scopes.open {
             return Vec::new();
         }

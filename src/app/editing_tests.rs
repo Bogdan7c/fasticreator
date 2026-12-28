@@ -16,6 +16,7 @@ use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
 use crate::test_support::DirectEdits;
+use crate::workspace::SettingsHome;
 use egui::{Key, Modifiers, Pos2, Vec2};
 use egui_kittest::{
     Harness, Node,
@@ -36,9 +37,18 @@ impl Window {
         Self::with_first_seconds(8.0)
     }
 
+    /// То же окно, но настройки у него эти.
+    pub(super) fn with_settings(settings: SettingsHome) -> Self {
+        let app = EditorApp::for_tests_with_settings(AppConfig::default(), settings);
+        Self::of(app, 8.0)
+    }
+
     /// Начало двадцатисекундного файла заданной длины.
     fn with_first_seconds(length: f64) -> Self {
-        let mut app = EditorApp::for_tests(AppConfig::default());
+        Self::of(EditorApp::for_tests(AppConfig::default()), length)
+    }
+
+    fn of(mut app: EditorApp, length: f64) -> Self {
         let mut document = Project::new(Default::default());
         let streams = MediaStreams {
             video: true,

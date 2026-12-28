@@ -1,33 +1,45 @@
 //! Как вырезать предметы: раздел `[object_masks]` файла настроек.
+use crate::preferences::described::described;
 use media_engine::cutouts::MakingOrder;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ObjectMaskSettings {
-    /// Считать маску на весь клип сразу после щелчка. Без этого ждёт кнопки «Cut out».
-    pub start_at_once: bool,
-    /// Что считать сначала.
-    pub order: CutoutOrder,
-    /// Короткая сторона кадра, в котором смотрят на край: 1080 — это 1080p. Крупнее исходника он не бывает.
-    pub edge_size: u32,
-    /// Насколько широкую полосу вдоль края разбирает сеть, в процентах короткой стороны кадра. Без ручки в окне:
-    /// шире — больше волосков и дольше счёт.
-    pub soft_band: f32,
-    pub hair_band: f32,
-    /// Чёткость режима Hard в процентах. Без ручки в окне.
-    pub hardness: f32,
-    /// Ширина кисти, которой поправляют маску, в процентах высоты кадра.
-    pub brush: f32,
-    /// Как далеко утянутый мышью край ищет настоящий край предмета, в процентах высоты кадра. Ноль — не ищет.
-    pub snapping: f32,
-    /// Сколько секунд форма перетекает от одной правки к соседней посередине между ними. Ноль — сменяется сразу. Без
-    /// ручки в окне: длиннее — добавленное дольше остаётся полупрозрачным.
-    pub fix_blend: f32,
-    /// Имя сети, которая рисует край. Без ключа — первая из каталога.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
+described! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct ObjectMaskSettings {
+        /// Считать маску на весь клип сразу после щелчка. Без этого ждёт кнопки «Cut out».
+        #[setting(choice().on(SettingsPage::ObjectMasks))]
+        pub start_at_once: bool,
+        /// Что считать сначала.
+        #[setting(choice().on(SettingsPage::ObjectMasks))]
+        pub order: CutoutOrder,
+        /// Короткая сторона кадра, в котором смотрят на край: 1080 — это 1080p. Крупнее исходника он не бывает.
+        #[setting(choice().within(Self::EDGE_SIZES).on(SettingsPage::ObjectMasks))]
+        pub edge_size: u32,
+        /// Насколько широкую полосу вдоль обычного края разбирает сеть, в процентах короткой стороны кадра.
+        #[setting(choice().within(Self::BANDS))]
+        pub soft_band: f32,
+        /// То же вдоль волос: шире — больше волосков и дольше счёт.
+        #[setting(choice().within(Self::BANDS))]
+        pub hair_band: f32,
+        /// Чёткость режима Hard в процентах.
+        #[setting(choice().within(Self::HARDNESSES))]
+        pub hardness: f32,
+        /// Ширина кисти, которой поправляют маску, в процентах высоты кадра.
+        #[setting(choice().within(Self::BRUSHES))]
+        pub brush: f32,
+        /// Как далеко утянутый мышью край ищет настоящий край предмета, в процентах высоты кадра. Ноль — не ищет.
+        #[setting(choice().within(Self::SNAPPINGS))]
+        pub snapping: f32,
+        /// Сколько секунд форма перетекает от одной правки к соседней посередине между ними. Ноль — сменяется сразу, длиннее —
+        /// добавленное дольше остаётся полупрозрачным.
+        #[setting(choice().within(Self::FIX_BLENDS))]
+        pub fix_blend: f32,
+        /// Имя сети, которая рисует край. Без ключа — первая из каталога.
+        #[setting(owner_only(Why::NeedsWarning))]
+        pub model: Option<String>,
+    }
 }
 
 /// Что считать сначала.
@@ -53,6 +65,7 @@ impl ObjectMaskSettings {
     /// Меньше — край рассыпается, больше — не бывает у камер.
     pub const EDGE_SIZES: RangeInclusive<u32> = 360..=4320;
     const BANDS: RangeInclusive<f32> = 0.5..=20.0;
+    const HARDNESSES: RangeInclusive<f32> = 0.0..=100.0;
     /// Тоньше — мельче клетки, которыми мыслит трекер, шире — на весь кадр.
     pub const BRUSHES: RangeInclusive<f32> = 1.0..=60.0;
     pub const SNAPPINGS: RangeInclusive<f32> = 0.0..=10.0;
@@ -94,11 +107,7 @@ impl ObjectMaskSettings {
 
     /// От нуля до единицы.
     pub fn hardness(&self) -> f32 {
-        if self.hardness.is_finite() {
-            self.hardness.clamp(0.0, 100.0) / 100.0
-        } else {
-            Self::default().hardness / 100.0
-        }
+        sane(self.hardness, Self::default().hardness, &Self::HARDNESSES) / 100.0
     }
 }
 

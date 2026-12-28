@@ -250,8 +250,9 @@ fn the_usual_length_is_a_setting() {
     let (mut window, clip) = window(Subject::Letters);
     add(&mut window, MotionPlace::In, "Rise");
     let own = motions(&mut window, clip)[0].kind().length();
-    window.app().workspace.set_motion_seconds(Some(1.25));
-    window.app().follow_motion_settings();
+    window
+        .app()
+        .change_settings(|own| own.motion_seconds = Some(1.25));
     window.settle();
     add(&mut window, MotionPlace::Out, "Rise");
     let lengths = motions(&mut window, clip);

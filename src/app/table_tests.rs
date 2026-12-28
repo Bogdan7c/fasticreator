@@ -93,9 +93,8 @@ fn a_dropped_file_becomes_a_table_that_follows_it() {
     studio.write(CITIES);
     // Панель таймлайна спрятана: таблица всё равно показывается.
     let context = studio.window.harness.ctx.clone();
-    let layout = studio.window.app().config.layout.clone();
     let hide = WorkspaceAction::TogglePanel(PanelId::Timeline);
-    studio.window.app().workspace.apply(hide, &context, &layout);
+    studio.window.app().apply_workspace_action(hide, &context);
     studio.window.settle();
     studio.import();
     assert_eq!(

@@ -282,7 +282,7 @@ fn the_panel_is_remembered() {
     let (mut window, _) = window();
     window.app().state.timeline.keys.curves_height = Some(260.0);
     window.settle();
-    let kept = window.app().workspace.settings().key_panel;
+    let kept = window.app().workspace.memory().key_panel;
     assert!(kept.curves && kept.height == Some(260.0));
 }
 

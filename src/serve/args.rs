@@ -1,6 +1,6 @@
 //! Ключи запуска службы.
 use crate::session::door::{Access, Level};
-use protocol::{Decision, Grant};
+use protocol::{Decision, Grant, Right};
 use std::{path::PathBuf, slice::Iter};
 
 pub(super) enum Asked {
@@ -28,6 +28,10 @@ pub(super) struct Extras {
     pub exports: bool,
     /// Читать записи чёрного ящика.
     pub reads_records: bool,
+    /// Читать настройки программы.
+    pub reads_settings: bool,
+    /// И менять их.
+    pub changes_settings: bool,
 }
 
 impl Extras {
@@ -36,6 +40,8 @@ impl Extras {
         match flag {
             "--export" => self.exports = true,
             "--diagnostics" => self.reads_records = true,
+            "--read-settings" => self.reads_settings = true,
+            "--change-settings" => (self.reads_settings, self.changes_settings) = (true, true),
             _ => return false,
         }
         true
@@ -53,11 +59,12 @@ impl Extras {
             },
             ..usual
         };
-        if self.reads_records {
-            access.grants_with_records()
-        } else {
-            access.grants()
-        }
+        let more = [
+            (self.reads_records, Right::ReadDeep),
+            (self.reads_settings, Right::ReadSettings),
+            (self.changes_settings, Right::ChangeSettings),
+        ];
+        access.grants_with(more.into_iter().filter(|more| more.0).map(|more| more.1))
     }
 }
 
@@ -83,8 +90,8 @@ pub(super) fn read(args: &[String]) -> Result<Asked, String> {
     let has_rights = level.is_some() || !folders.is_empty() || extras != Extras::default();
     if !is_streamed && has_rights {
         return Err(
-            "--level, --folder, --export and --diagnostics describe the program at the other end of --stdin; \
-             everyone else is a connector with rights of its own."
+            "--level, --folder, --export, --diagnostics, --read-settings and --change-settings describe the \
+             program at the other end of --stdin; everyone else is a connector with rights of its own."
                 .to_owned(),
         );
     }

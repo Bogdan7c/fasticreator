@@ -20,7 +20,7 @@ pub(super) fn show(
     view: &SettingsView<'_>,
     actions: &mut Vec<SettingsAction>,
 ) {
-    let pauses = view.settings.pause_on_scrub();
+    let pauses = view.settings.pause_on_scrub;
     if switch(ui, config, "Pause while scrubbing", pauses) {
         let pause = WorkspaceAction::SetPauseOnScrub(!pauses);
         actions.push(SettingsAction::Workspace(pause));

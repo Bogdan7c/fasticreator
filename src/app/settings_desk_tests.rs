@@ -40,9 +40,9 @@ fn settings_open_with_a_key_and_change_the_editor_at_once() {
     assert_eq!(window.app().save.autosave_enabled(), autosave);
 
     window.click("Playback");
-    let before = window.app().workspace().settings().pause_on_scrub();
+    let before = window.app().workspace().settings().pause_on_scrub;
     flip(&mut window, "Pause while scrubbing");
-    assert_ne!(window.app().workspace().settings().pause_on_scrub(), before);
+    assert_ne!(window.app().workspace().settings().pause_on_scrub, before);
 
     window.click("Timeline");
     let label = OccupiedChoice::FreeTrack.label();

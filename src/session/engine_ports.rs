@@ -10,7 +10,7 @@ use crate::{
     },
     export::{ExportDesk, HelperProcess},
 };
-use kernel::{Acted, Actions, Asked, Host, reasons};
+use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
 use operations::Access;
 use protocol::{Capability, Refusal, RefusalCode, Value};
 use std::sync::Arc;
@@ -149,5 +149,35 @@ impl Actions for AllActions {
 
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
         self.owner_of(action)?.perform(asked, action, input)
+    }
+}
+
+/// Чтения нескольких хозяев одним списком: порт у ядра и для них один.
+pub(super) struct AllReadings(Vec<Arc<dyn Readings>>);
+
+impl AllReadings {
+    pub fn of(owners: Vec<Arc<dyn Readings>>) -> Self {
+        Self(owners)
+    }
+
+    fn owner_of(&self, query: &str) -> Result<&dyn Readings, Refusal> {
+        let mut owners = self.0.iter();
+        let own = owners.find(|owner| owner.list().iter().any(|own| own.id == query));
+        own.map(|owner| &**owner)
+            .ok_or_else(|| Refusal::new(RefusalCode::UnknownOperation).with("got", query))
+    }
+}
+
+impl Readings for AllReadings {
+    fn list(&self) -> Vec<Capability> {
+        self.0.iter().flat_map(|owner| owner.list()).collect()
+    }
+
+    fn ready(&self, query: &str) -> Result<(), Refusal> {
+        self.owner_of(query)?.ready(query)
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        self.owner_of(asked.query)?.read(asked)
     }
 }

@@ -107,11 +107,11 @@ impl Access {
         grants
     }
 
-    /// Те же выдачи и ещё записи чёрного ящика. Ступени такой нет: это право разработчика, и окно назовёт его «своим».
-    pub fn grants_with_records(&self) -> Vec<Grant> {
-        let mut grants = self.grants();
-        grants.push(self.grant(Right::ReadDeep, Decision::Allow, &[]));
-        grants
+    /// Те же выдачи и ещё эти права. Ступени такой нет, и окно назовёт её «своей».
+    pub fn grants_with(&self, more: impl IntoIterator<Item = Right>) -> Vec<Grant> {
+        let more = more.into_iter();
+        let more = more.map(|right| self.grant(right, Decision::Allow, &[]));
+        self.grants().into_iter().chain(more).collect()
     }
 
     fn grant(&self, right: Right, decision: Decision, folders: &[String]) -> Grant {
