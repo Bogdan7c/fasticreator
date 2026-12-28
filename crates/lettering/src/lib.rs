@@ -20,7 +20,7 @@ mod typeset;
 pub use coverage::Coverage;
 pub use font_files::{FontFile, FontLuggage};
 pub use fonts::{
-    DEFAULT_FAMILY, DEFAULT_FONT, FontError, FontFamily, FontOrigin, Fonts, families_in,
+    DEFAULT_FAMILY, DEFAULT_FONT, FontError, FontFamily, FontOrigin, Fonts, families_in, read_font,
 };
 pub use outline::{Contour, Outlines, Segment};
 pub use picture::GlyphPicture;

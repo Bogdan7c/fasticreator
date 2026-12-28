@@ -58,6 +58,20 @@ pub fn replace_if<Why>(
     put(path, bytes, former.as_ref(), may_replace)
 }
 
+/// Готовый файл или папка встаёт на место, только если оно свободно в этот миг: занято — `AlreadyExists`, и чужое цело.
+pub use free_place::settle;
+
+/// Кладёт новый файл. Место, занятое к этому мигу чем угодно, остаётся как есть: `AlreadyExists`.
+pub fn put_new(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
+    let temporary = temporary_path(path);
+    let settled = write_temporary(&temporary, bytes, None).and_then(|()| settle(&temporary, path));
+    if let Err(error) = settled {
+        discard_temporary(&temporary);
+        return Err(error);
+    }
+    Ok(SystemTime::now())
+}
+
 /// `look` — файл, на который новый обязан быть похож.
 fn put<Why>(
     path: &Path,
@@ -192,6 +206,18 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         // Целевого файла не появилось.
         assert!(!path.exists());
+    }
+
+    /// Новый файл занимает только свободное место, а от неудачи следов не остаётся.
+    #[test]
+    fn a_new_file_never_replaces_another() {
+        let directory = TempDir::new("atomic-new");
+        let path = directory.file("Warm.cube");
+        put_new(&path, b"first").unwrap();
+        let taken = put_new(&path, b"second").unwrap_err();
+        assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     /// Файл в общей папке: права у него и после записи прежние, и никто из тех, кто с ним работал, доступа не теряет.

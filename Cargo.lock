@@ -1057,6 +1057,7 @@ dependencies = [
  "effect-catalog",
  "figures",
  "formula",
+ "free-place",
  "lettering",
  "measure",
  "projection",
@@ -1596,6 +1597,13 @@ name = "formula"
 version = "0.1.0"
 dependencies = [
  "gpu",
+]
+
+[[package]]
+name = "free-place"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.4",
 ]
 
 [[package]]
@@ -2383,6 +2391,7 @@ dependencies = [
  "ffmpeg-next",
  "figures",
  "formula",
+ "free-place",
  "getrandom 0.4.3",
  "gpu",
  "half",

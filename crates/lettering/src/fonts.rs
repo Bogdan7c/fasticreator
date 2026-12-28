@@ -64,6 +64,24 @@ pub fn families_in(file: Vec<u8>) -> Vec<String> {
     names.collect::<Vec<_>>().into_iter().flatten().collect()
 }
 
+/// Больше файлов шрифтов не бывает: самые полные наборы иероглифов занимают около сотни мегабайт. Не настройка: предел бережёт память
+/// программы от видео, которое назвали шрифтом.
+const LARGEST_FILE: u64 = 256 << 20;
+
+/// Читает файл шрифта. Огромный и то, что файлом не является, не читают вовсе.
+pub fn read_font(file: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::ErrorKind;
+    let facts = std::fs::metadata(file)?;
+    // Канал или устройство читали бы без конца.
+    if !facts.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    if facts.len() > LARGEST_FILE {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    std::fs::read(file)
+}
+
 /// Шрифты. Копия дешёвая, каталог один на всех; пользоваться можно из любого потока.
 #[derive(Clone)]
 pub struct Fonts {
@@ -150,7 +168,7 @@ impl Fonts {
         };
         let files = files.filter_map(Result::ok).map(|file| file.path());
         for file in files.filter(|file| !is_hidden(file)) {
-            let added = std::fs::read(&file)
+            let added = read_font(&file)
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| self.import(bytes).map_err(|error| error.to_string()));
             if let Err(error) = added {

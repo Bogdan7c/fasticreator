@@ -61,13 +61,12 @@ impl Folder {
         fs::remove_file(self.0.join(name))
     }
 
-    /// Переезда без замены стандартная библиотека не знает, а жёсткая ссылка занятое место не трогает. Файловой системе без
-    /// ссылок остаётся честный отказ: затереть чужое было бы хуже.
+    /// Где решает не замена, а свободное место, судит о нём сама файловая система.
     pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<()> {
         let (from, to) = (self.0.join(from), self.0.join(to));
         match if_taken {
             IfTaken::Replace => fs::rename(from, to),
-            IfTaken::Refuse => fs::hard_link(from, to),
+            IfTaken::Refuse => free_place::settle(&from, &to),
         }
     }
 }
