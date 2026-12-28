@@ -172,7 +172,7 @@ impl EditorApp {
         if self.state.library.tab != LibraryTab::Subtitles {
             self.state.library.select_tab(LibraryTab::Subtitles);
         }
-        self.workspace.show_panel(PanelId::Library, context);
+        self.reveal_panel(PanelId::Library, context);
     }
 }
 

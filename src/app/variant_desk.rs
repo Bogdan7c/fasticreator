@@ -148,7 +148,7 @@ impl EditorApp {
     /// Раз в кадр: ответы потока, новые просьбы к нему и панель, у которой могли убрать ветку.
     pub(super) fn follow_variants(&mut self, context: &Context) {
         if std::mem::take(&mut self.variants.wants_panel) {
-            self.reveal_place(context);
+            self.reveal_panel(PanelId::Inspector, context);
         }
         self.follow_shown();
         self.take_answers();
@@ -180,11 +180,10 @@ impl EditorApp {
         }
     }
 
-    /// Возвращает спрятанный инспектор тем же действием, каким его возвращает человек из меню: панель встаёт на его место.
-    fn reveal_place(&mut self, context: &Context) {
-        let place = PanelId::Inspector;
-        if !self.workspace.settings().panel_visible(place) {
-            let show = WorkspaceAction::TogglePanel(place);
+    /// Возвращает спрятанную панель тем же действием, каким её возвращает человек из меню.
+    pub(super) fn reveal_panel(&mut self, panel: PanelId, context: &Context) {
+        if !self.workspace.settings().panel_visible(panel) {
+            let show = WorkspaceAction::TogglePanel(panel);
             self.apply_setting(SettingsAction::Workspace(show), context);
         }
     }

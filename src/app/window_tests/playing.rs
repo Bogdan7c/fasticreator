@@ -3,6 +3,9 @@ use super::*;
 use crate::{
     app::transcript_tests::{say, window},
     engine::speech::fake::FakeSpeech,
+    library::LibraryTab,
+    ui::settings::SettingsAction,
+    workspace::{PanelId, WorkspaceAction},
 };
 use egui::{Key, Modifiers};
 use kernel::reasons;
@@ -228,8 +231,18 @@ fn a_program_listens_without_gaps() {
 #[test]
 fn words_are_chosen_by_time_and_told_by_right() {
     let (mut desk, _) = hearing();
+    // Библиотека спрятана, и открыта в ней другая вкладка: выбранное всё равно окажется на виду.
+    let context = desk.window().harness.ctx.clone();
+    desk.app().state.library.select_tab(LibraryTab::Media);
+    let hide = WorkspaceAction::TogglePanel(PanelId::Library);
+    desk.app()
+        .apply_setting(SettingsAction::Workspace(hide), &context);
+    desk.window().settle();
     let span = json!({ "choose": { "words": { "from": "1s", "to": "7s" } } });
     desk.done("window.select", span);
+    let app = desk.app();
+    assert!(app.workspace.settings().panel_visible(PanelId::Library));
+    assert_eq!(app.state.library.tab, LibraryTab::Subtitles);
     let words = desk.state().chosen.words.unwrap();
     assert_eq!(words.text.as_deref(), Some("раз два три пять"));
     assert_eq!((words.from.as_str(), words.to.as_str()), ("1s", "7s"));
