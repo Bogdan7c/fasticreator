@@ -170,7 +170,7 @@ impl ProjectWriter for GatedWriter {
     ) -> Result<SystemTime, crate::project_file::WriteError> {
         // Кому-то важно лишь, что запись стоит, а не когда она началась.
         let _ = self.started.send(());
-        // Panic/disconnected test не зависает в SaveWorker::Drop.
+        // Panic/disconnected test не зависает, когда писарь уходит.
         self.proceed
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| crate::project_file::WriteError::Write {
@@ -450,4 +450,27 @@ fn a_refusal_to_save_is_final() {
     is_well.store(true, Ordering::Relaxed);
     std::thread::sleep(every * 3);
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+/// Окно закрывают, а файл в это время пишет чужая программа. Окно ждёт её: спрашивать рано, а когда та дописала, терять уже нечего.
+#[test]
+fn closing_waits_for_a_write_the_window_did_not_start() {
+    use crate::session::project::Destination;
+    let folder = TempDir::new("close-foreign-save");
+    let path = folder.file("film.fcreator");
+    let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
+    let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
+    let cause = kernel::Cause::kernel();
+    let foreign = home.begin_save(&host, Destination::OwnFile, None, cause);
+    let foreign = foreign.ok().unwrap();
+    app.request_close();
+    app.pump_save();
+    assert_eq!(app.save.question(), None);
+    assert!(!app.close_is_confirmed());
+    foreign
+        .carry_out(&host, &AtomicProjectWriter::new())
+        .unwrap();
+    wait_for_close(&Context::default(), &mut app, 1.0);
+    let saved = load_document(&path).unwrap().document;
+    assert_eq!(saved, *app.document());
 }
