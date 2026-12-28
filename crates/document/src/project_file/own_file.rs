@@ -173,10 +173,21 @@ impl OwnFile {
         state.foreign = None;
     }
 
+    /// Что мы в файле прочли или записали последним. Диска не касается.
+    pub fn left(&self) -> Option<FilePrint> {
+        self.state().left
+    }
+
+    /// На месте ли файл и то ли в нём, что мы оставили.
+    pub fn is_as_we_left(&self) -> bool {
+        let left = self.left();
+        left.is_some() && FilePrint::on_disk(&self.real).is_ok_and(|found| found == left)
+    }
+
     /// Убирает файл, если в нём лежит ровно то, что мы оставили, и больше никто его не открыл. Сомневаются — оставляют: `false`.
     pub fn remove(&self) -> bool {
         let is_ours = self.hold().is_ok() && matches!(self.state().guard, Guard::Held(_));
-        let left = self.state().left.filter(|_| is_ours);
+        let left = self.left().filter(|_| is_ours);
         let found = Found::at(&self.real).ok().flatten();
         let is_same = |found: Found| Some(found.print) == left && found.is_still_at(&self.real);
         let is_removed = found.is_some_and(is_same) && std::fs::remove_file(&self.real).is_ok();

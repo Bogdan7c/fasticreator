@@ -573,10 +573,7 @@ pub fn save_event_text(
         SaveEvent::ProjectOpened {
             path, unresolved, ..
         } => Some(open_notice(path, unresolved.len())),
-        SaveEvent::VersionKept { copy } => Some(format!(
-            "The changed file is open. Your version is kept in {}",
-            copy.display()
-        )),
+        SaveEvent::VersionKept { .. } => Some("Your version is kept as a copy.".to_string()),
         SaveEvent::VersionNotKept { why } => Some(format!(
             "Your version could not be kept as a copy: {why}. Nothing was changed."
         )),

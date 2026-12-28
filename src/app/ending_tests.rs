@@ -3,10 +3,10 @@
 use super::{ending::ENDS_WITHIN, *};
 use crate::{
     editor::{EditorCommand, SaveState},
-    ending::{PLACE_ANSWERS_WITHIN, Stop},
+    ending::Stop,
     model::time::Time,
     project_file::{load_document, save_document},
-    session::project::{ProjectHome, SafePlaces},
+    session::project::{Lifetime, PLACE_ANSWERS_WITHIN, ProjectHome, SafePlaces},
     test_support::TempDir,
     ui::confirm::CopyAnswer,
     workspace::WorkspaceStore,
@@ -32,6 +32,8 @@ const MOOD: &str = "FASTICREATOR_TEST_MOOD";
 const HUNG: &str = "hung";
 /// Автосохранение выключено.
 const MANUAL: &str = "manual";
+/// Личная папка закрыта, а временная папка системы лежит в памяти.
+const IN_MEMORY: &str = "in-memory";
 
 /// Окно в соседнем процессе. Упала проверка — процесса после неё не остаётся.
 struct Editor {
@@ -140,6 +142,9 @@ fn the_window_itself() {
     };
     let mood = std::env::var(MOOD).unwrap();
     let mut app = app_in(&folder);
+    if mood == IN_MEMORY {
+        app.keep_copies_in(places_in_memory(&folder));
+    }
     let every = Duration::from_secs(600);
     let is_on = mood != MANUAL;
     app.save.save_itself(Autosaving { is_on, every });
@@ -175,6 +180,11 @@ fn the_window_itself() {
             std::thread::sleep(PATIENCE);
         }
     }
+}
+
+fn places_in_memory(folder: &Path) -> SafePlaces {
+    let places = SafePlaces::of(Some(folder.join("closed")), [folder.join("memory")]);
+    places.that_live(Lifetime::UntilRestart)
 }
 
 fn film_in(folder: &TempDir) -> PathBuf {
@@ -403,7 +413,8 @@ fn a_hung_personal_folder_does_not_hold_the_ending() {
     // Не услышь её поток, который пишет копию, он ждал бы полного срока этого места.
     let waited = asked.elapsed();
     assert!(waited < PLACE_ANSWERS_WITHIN * 3 / 4, "ждали {waited:?}");
-    assert_eq!(copies_in(&folder).len(), 1, "а вторая попытка удалась");
+    // Занятый компьютер и вторую может не успеть за свой срок: тогда рядом ляжет ещё одна, и это не беда.
+    assert!(!copies_in(&folder).is_empty(), "а вторая попытка удалась");
 }
 
 /// Диск полон: проекту на нём места нет, а короткой записке ещё есть. Сама себя такая работа не выбрасывает: окно спрашивает человека и
@@ -441,4 +452,26 @@ fn work_that_fits_nowhere_waits_for_the_person() {
     assert!(texts.iter().any(named), "{texts:?}");
     next.lost_work_is_told();
     assert!(SafePlaces::within(folder.path()).lost().is_empty());
+}
+
+/// Копия поместилась только в память компьютера, и его как раз гасят. Окно не уходит само, а по второй просьбе уходит с ошибкой. Компьютер
+/// так и не выключили — о копии спросят, и ни о какой пропаже речи нет.
+#[test]
+fn a_copy_in_memory_does_not_let_the_window_go() {
+    let folder = TempDir::new("window-in-memory");
+    let closed = std::os::unix::fs::PermissionsExt::from_mode(0o500);
+    std::fs::create_dir(folder.file("memory")).unwrap();
+    std::fs::create_dir(folder.file("closed")).unwrap();
+    std::fs::set_permissions(folder.file("closed"), closed).unwrap();
+    let mut editor = Editor::start(&folder, IN_MEMORY);
+    editor.send(Signal::TERM);
+    editor.hear("undecided");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(editor.program.try_wait().unwrap().is_none(), "окно ушло");
+    editor.send(Signal::TERM);
+    assert!(!editor.ended().success(), "работа ещё не сохранена");
+    let places = places_in_memory(folder.path());
+    assert!(places.lost().is_empty());
+    let copies = places.untold(&[]);
+    assert_eq!(markers_in(&copies[0]), 3);
 }

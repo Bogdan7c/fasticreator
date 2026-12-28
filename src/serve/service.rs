@@ -1,7 +1,7 @@
 //! Сама служба: сессия с проектом, дверь и забота о том, чтобы работа не пропала.
 use super::args::Launcher;
 use crate::{
-    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LOOKS_EVERY, LastSave, Stop, WhyAside},
+    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
         format_trials::FormatTrials,
         ports::{OwnCard, exports::Finished},
@@ -15,8 +15,8 @@ use crate::{
         ClientSettings, EnginePorts, Keeper,
         door::{DoorDesk, DoorSettings, GateView, OwnerIs},
         project::{
-            Ended, NotWritten, ProjectActions, ProjectHome, ReplacesItself, SafePlaces, Scribe,
-            StoreError, Told,
+            Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
+            SafePlaces, Scribe, StoreError, Told,
         },
     },
     terminal::say,
@@ -207,7 +207,16 @@ impl Service {
     fn save(&mut self, stop: &Stop) -> anyhow::Result<Kept> {
         let is_hurried = || stop.is_asked_again();
         let kept = self.last_save.keep(self.disk_answers_within, &is_hurried);
-        kept.map_err(|why| anyhow::anyhow!("the project is lost: {}", not_kept_text(&why)))
+        kept.map_err(|why| match why {
+            NotSafe::Nowhere(why) => {
+                anyhow::anyhow!("the project is lost: {}", not_kept_text(&why))
+            }
+            NotSafe::UntilRestart { copy, why } => anyhow::anyhow!(
+                "the project is kept only until the computer restarts, in {}: {}",
+                copy.display(),
+                not_kept_text(&why)
+            ),
+        })
     }
 
     /// Говорит, где теперь лежит работа. Копия вместо своего файла — ошибка, если файл у проекта есть.

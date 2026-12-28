@@ -359,7 +359,7 @@ fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
     let copy = desk
         .home
         .safe_places()
-        .keep(&Work::of(&desk.host, &desk.home));
+        .keep_calmly(Work::of(&desk.host, &desk.home));
     let copy = copy.unwrap().path().to_owned();
     let inside = desk.file("copy.fcreator");
     // Гостю открыта одна папка: копию вместе с запиской кладут туда.

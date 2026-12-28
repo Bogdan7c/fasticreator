@@ -10,7 +10,9 @@
 //! | `saving` | Одна начатая запись |
 //! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
 //! | `names` | Как называется файл проекта |
-//! | `copies` | Копии работы, которой нет места в своём файле: куда их кладут и как узнают |
+//! | `copies` | Копия работы, которой нет места в своём файле: как её узнают, переписывают и убирают |
+//! | `places` | Куда кладут копии и как их находит следующий запуск |
+//! | `in_time` | Дело с диском, которого ждут не дольше срока |
 //! | `errands` | Просьбы чужих программ, которые исполняет окно |
 //! | `described` | Имена, входы и права действий |
 mod copies;
@@ -18,18 +20,22 @@ mod described;
 mod errands;
 mod file;
 mod home;
+mod in_time;
 mod names;
+mod places;
 mod saving;
 mod scribe;
 #[cfg(test)]
 mod tests;
 
-pub use copies::{KeptCopy, Lost, NotKept, SafePlaces, Work};
+pub use copies::{KeptCopy, NotKept, Work};
 pub use described::Unsaved;
 pub use errands::{Errand, Errands};
 pub use file::ProjectFile;
 pub use home::{Destination, Next, NotBegun, ProjectHome};
+pub use in_time::{LOOKS_EVERY, in_time, within};
 pub use names::ChosenFile;
+pub use places::{Lifetime, Lost, PLACE_ANSWERS_WITHIN, SafePlaces};
 pub use saving::{NotWritten, Saving, StoreError, write};
 pub use scribe::{Ended, Scribe, Told};
 

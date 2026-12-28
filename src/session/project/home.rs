@@ -6,10 +6,11 @@
 //!
 //! Можно ли писать в сам файл, решает [`OwnFile`]: диска он касается без этого замка.
 use super::{
-    copies::{KeptCopy, SafePlaces},
+    copies::KeptCopy,
     file::ProjectFile,
     has_nothing_to_lose,
     names::ChosenFile,
+    places::SafePlaces,
     reason_of,
     saving::{Saving, StoreError, What},
 };
@@ -22,7 +23,7 @@ use crate::{
     saving::Autosaving,
 };
 use kernel::{Cause, Host, MayLose, Opened, reasons};
-use protocol::Refusal;
+use protocol::{Refusal, Revision};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -49,8 +50,9 @@ struct Home {
 struct Place {
     /// `None` — у проекта ещё нет файла.
     own: Option<Own>,
-    /// Копия, из которой открыли спасённую работу. Исчезнет, когда проект ляжет в свой файл.
-    rescued: Option<KeptCopy>,
+    /// Копии, в которых лежит работа этого проекта: первой та, из которой его открыли. Каждая исчезнет, когда всё, что в ней есть, ляжет
+    /// в свой файл.
+    copies: Vec<KeptCopy>,
     /// Файл, который человек выбрал ещё не записанному проекту. Первая запись могла и не удаться: повтор пойдёт сюда же.
     chosen: Option<ChosenFile>,
     /// Взгляд, записанный в файле: чужая запись его не меняет.
@@ -163,9 +165,49 @@ impl ProjectHome {
         *whole(&self.0.safe_places) = places;
     }
 
-    /// Копия, из которой открыли спасённую работу. `None` — у проекта обычная судьба.
+    /// Копия, из которой только что открыли спасённую работу. `None` — у проекта обычная судьба.
     pub fn rescued_from(&self) -> Option<KeptCopy> {
-        whole(&self.0.place).rescued.clone()
+        whole(&self.0.place).copies.first().cloned()
+    }
+
+    /// Копии, куда можно положить и новую работу. В ту, которую прямо сейчас записывают своим файлом, нельзя: запись легла бы поверх.
+    pub fn copies(&self) -> Vec<KeptCopy> {
+        let place = whole(&self.0.place);
+        let is_free = |copy: &&KeptCopy| place.claimed.as_deref() != Some(copy.file().real());
+        place.copies.iter().filter(is_free).cloned().collect()
+    }
+
+    /// Работа проекта `turn` легла ещё и в эту копию.
+    pub fn is_kept_in(&self, copy: KeptCopy, turn: u64) {
+        let mut place = whole(&self.0.place);
+        if place.turn == turn {
+            place.copies.push(copy);
+            return;
+        }
+        drop(place);
+        // С тем проектом человек уже расстался.
+        copy.leave();
+    }
+
+    /// Всё до правки `saved` лежит в надёжном месте: в своём файле или в копии `but`. Прочие копии, в которых новее нет ничего, убирают.
+    pub fn is_safe(&self, saved: Revision, but: Option<&KeptCopy>) {
+        let (copies, turn) = {
+            let place = whole(&self.0.place);
+            (place.copies.clone(), place.turn)
+        };
+        let is_other = |copy: &KeptCopy| but.is_none_or(|but| !but.is_same(copy));
+        let done = copies.into_iter().filter(is_other);
+        self.forget_copies(done.filter(|copy| copy.is_not_needed(saved)), turn);
+    }
+
+    /// Копии своё отслужили. Диска к этому мигу уже не касаются.
+    fn forget_copies(&self, done: impl Iterator<Item = KeptCopy>, turn: u64) {
+        let done: Vec<_> = done.collect();
+        let mut place = whole(&self.0.place);
+        if place.turn == turn {
+            let is_needed = |copy: &KeptCopy| !done.iter().any(|done| done.is_same(copy));
+            place.copies.retain(is_needed);
+        }
     }
 
     /// Файл, с которым проект связывает человек: свой, выбранный для первой записи или тот, где жила спасённая работа.
@@ -173,16 +215,14 @@ impl ProjectHome {
         let place = whole(&self.0.place);
         let own = place.own.as_ref().map(|own| own.path.clone());
         let chosen = || Some(place.chosen.as_ref()?.path().to_owned());
-        let former = || Some(place.rescued.as_ref()?.former()?.to_owned());
+        let former = || Some(place.copies.first()?.former()?.to_owned());
         own.or_else(chosen).or_else(former)
     }
 
-    /// Человек расстаётся с проектом, не записав его. Копия, из которой его открыли, остаётся лежать.
-    pub fn part_with_copy(&self) {
-        let copy = whole(&self.0.place).rescued.take();
-        if let Some(copy) = copy {
-            copy.leave();
-        }
+    /// Человек расстаётся с проектом, не записав его. Копии с его работой остаются лежать.
+    pub fn part_with_copies(&self) {
+        let copies = std::mem::take(&mut whole(&self.0.place).copies);
+        copies.iter().for_each(KeptCopy::leave);
     }
 
     /// Место, выбранное ещё не записанному проекту.
@@ -198,10 +238,12 @@ impl ProjectHome {
         }
     }
 
-    /// Файл, который держит программа: проекта или копии, из которой он открыт.
-    fn held_file(&self) -> Option<Arc<OwnFile>> {
-        let copy = || Some(self.rescued_from()?.file().clone());
-        self.own_file().or_else(copy)
+    /// Файлы, которые держит программа: свой у проекта и копии с его работой.
+    fn held_files(&self) -> Vec<Arc<OwnFile>> {
+        let place = whole(&self.0.place);
+        let own = place.own.iter().map(|own| &own.file);
+        let copies = place.copies.iter().map(KeptCopy::file);
+        own.chain(copies).cloned().collect()
     }
 
     fn own_file(&self) -> Option<Arc<OwnFile>> {
@@ -248,7 +290,9 @@ impl ProjectHome {
 
     /// Читает проект с диска. Открытым он ещё не становится, но его файл уже наш, если его не занял другой.
     pub fn read(&self, path: PathBuf) -> Result<ProjectFile, LoadError> {
-        ProjectFile::read(path, self.held_file().as_deref())
+        let held = self.held_files();
+        let now_open = held.iter().find(|file| file.is_at(&path));
+        ProjectFile::read(path, now_open.map(|file| &**file))
     }
 
     /// С какого файла сессия начнёт. Документ этого файла ей отдадут при рождении: пока её нет, разойтись им не с чем.
@@ -278,17 +322,13 @@ impl ProjectHome {
         if let Some(own) = former.own {
             own.file.let_go();
         }
-        if let Some(copy) = former.rescued {
-            copy.leave();
-        }
+        former.copies.iter().for_each(KeptCopy::leave);
         Ok(())
     }
 
     /// Программа закрывается: файл отпускают, и другое окно сможет в него писать.
     pub fn let_go(&self) {
-        if let Some(held) = self.held_file() {
-            held.let_go();
-        }
+        self.held_files().iter().for_each(|held| held.let_go());
     }
 
     /// Рассказывает клиентам, что в файл не записать. Сессия узнаёт об этом сама, кроме одного раза: когда родилась позже файла.
@@ -323,16 +363,19 @@ impl ProjectHome {
                 (place.own.clone(), place.turn)
             };
             // Файлы сличают без замка: диск бывает и медленным. Место за это время сменилось — сличают заново.
-            let target = Target::of(own.as_ref(), self.rescued_from().as_ref(), to)?;
+            let copies = whole(&self.0.place).copies.clone();
+            let target = Target::of(own.as_ref(), &copies, to)?;
             let mut place = whole(&self.0.place);
             if place.turn != turn || !place.is_at_home(own.as_ref()) {
                 continue;
             }
+            // Правка могла выйти и между этими двумя строками. Тогда в файле окажется больше, чем обещано, а не меньше.
+            let version = host.revision();
             let begin = host.begin_save(target.kind, cause).ok_or(NotBegun::Busy)?;
             place.claimed = Some(target.own.file.real().to_owned());
             let view = view.unwrap_or(place.view);
             let what = What::Project { begin, view };
-            return Ok(self.saving(turn, target.own, target.consent, what));
+            return Ok(self.saving((turn, version), target.own, target.consent, what));
         }
     }
 
@@ -352,6 +395,7 @@ impl ProjectHome {
         if own.file.trouble().is_some() {
             return None;
         }
+        let version = host.revision();
         let begun = match scope {
             // Документ мог и не измениться: тогда пишут ради одного взгляда.
             AutosaveScope::Everything if place.has_unkept_view() => host
@@ -366,13 +410,20 @@ impl ProjectHome {
             }
             AutosaveBegin::Counter(begin) => What::Counter(begin),
         };
-        Some(self.saving(place.turn, own, Consent::OwnWork, what))
+        Some(self.saving((place.turn, version), own, Consent::OwnWork, what))
     }
 
-    fn saving(&self, turn: u64, own: Own, consent: Consent, what: What) -> Saving {
+    fn saving(
+        &self,
+        (turn, version): (u64, Revision),
+        own: Own,
+        consent: Consent,
+        what: What,
+    ) -> Saving {
         Saving {
             home: self.clone(),
             turn,
+            version,
             path: own.path,
             file: own.file,
             consent,
@@ -395,7 +446,7 @@ impl ProjectHome {
         if !is_own {
             return false;
         }
-        let (mut former, mut rescued) = (None, None);
+        let (mut former, mut copies) = (None, Vec::new());
         if let What::Project { view, .. } = &saving.what {
             place.claimed = None;
             // Место занято не нами: повтор туда же ничего не изменит, и в следующий раз о месте спросят снова.
@@ -407,7 +458,7 @@ impl ProjectHome {
                 .filter(|_| stored.is_err() && !is_taken)
                 .map(ChosenFile::once_tried);
             if stored.is_ok() {
-                rescued = place.rescued.take();
+                copies = place.copies.clone();
                 former = place.own.replace(Own {
                     path: saving.path.clone(),
                     file: saving.file.clone(),
@@ -430,12 +481,15 @@ impl ProjectHome {
         if let Some(former) = former.filter(|former| !Arc::ptr_eq(&former.file, &saving.file)) {
             former.file.let_go();
         }
-        // Спасённая работа легла в свой файл, и копия больше не нужна.
-        match rescued {
-            Some(copy) if Arc::ptr_eq(copy.file(), &saving.file) => copy.is_a_project_now(),
-            Some(copy) => copy.is_not_needed(),
-            None => {}
-        }
+        // Работа легла в свой файл. Копия, в которой за это время появилось что-то новее, остаётся.
+        let is_done = |copy: &KeptCopy| {
+            let is_own_now = Arc::ptr_eq(copy.file(), &saving.file);
+            if is_own_now {
+                copy.is_a_project_now();
+            }
+            is_own_now || copy.is_not_needed(saving.version)
+        };
+        self.forget_copies(copies.into_iter().filter(is_done), saving.turn);
         true
     }
 
@@ -473,13 +527,13 @@ impl ProjectHome {
 impl Place {
     /// Проект только что открыли.
     fn of(at: At) -> Self {
-        let (own, rescued) = match at.lives {
-            Lives::InFile { path, file } => (Some(Own { path, file }), None),
-            Lives::InCopy(copy) => (None, Some(copy)),
+        let (own, copies) = match at.lives {
+            Lives::InFile { path, file } => (Some(Own { path, file }), Vec::new()),
+            Lives::InCopy(copy) => (None, vec![copy]),
         };
         Self {
             own,
-            rescued,
+            copies,
             view: at.view,
             ..Self::default()
         }
@@ -517,12 +571,8 @@ struct Target {
 }
 
 impl Target {
-    /// `rescued` — копия, из которой открыт проект: записать его можно и прямо в неё.
-    fn of(
-        own: Option<&Own>,
-        rescued: Option<&KeptCopy>,
-        to: Destination<'_>,
-    ) -> Result<Self, NotBegun> {
+    /// `copies` — копии с работой этого проекта: записать его можно и прямо в такую.
+    fn of(own: Option<&Own>, copies: &[KeptCopy], to: Destination<'_>) -> Result<Self, NotBegun> {
         let (path, consent) = match to {
             Destination::OwnFile => {
                 return Ok(Self {
@@ -541,9 +591,9 @@ impl Target {
             other => other,
         };
         let held = is_same.map(|own| &own.file);
-        let copy = rescued.map(KeptCopy::file);
-        let held = held.or_else(|| copy.filter(|copy| copy.is_at(path)));
-        let file = held.cloned();
+        let mut copies = copies.iter().map(KeptCopy::file);
+        let file = held.or_else(|| copies.find(|copy| copy.is_at(path)));
+        let file = file.cloned();
         let file = file.unwrap_or_else(|| Arc::new(OwnFile::at(path)));
         Ok(Self {
             // У ещё не записанного проекта любой файл — свой.

@@ -135,7 +135,7 @@ fn a_style_under_the_pointer_is_shown_before_the_click() {
 #[test]
 fn an_own_transition_lives_like_a_built_in_one() {
     let mut shop = Shop::new();
-    shop.window.app().folder_opener = |_| Ok(());
+    shop.window.app().folder_opener = |_, _| Ok(());
     cut(&mut shop);
     put(&shop, str::to_owned);
     shop.wait("плитка", |window| Shop::has_tile(window, CURTAIN));

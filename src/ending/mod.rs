@@ -12,7 +12,7 @@
 mod last_save;
 mod signals;
 
-pub use last_save::{AtTheEnd, Kept, LastSave, WhyAside, in_time};
+pub use last_save::{AtTheEnd, Kept, LastSave, NotSafe, WhyAside};
 pub use signals::{Ending, Stop};
 
 use std::time::Duration;
@@ -21,11 +21,5 @@ use std::time::Duration;
 /// ждать не станет, выбирает не человек. После этого работа ложится копией в личную папку, и на неё ещё должно остаться время.
 pub const DISK_ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 
-/// Сколько ждать каждого места для копии. Не настройка по той же причине: зависшее место не должно отнять время у следующего.
-pub const PLACE_ANSWERS_WITHIN: Duration = Duration::from_secs(2);
-
 /// Столько ждут копии, когда просят поторопиться. Исправному диску этого довольно, а совсем не ждать значило бы потерять работу.
 const HURRIED_PLACE_ANSWERS_WITHIN: Duration = Duration::from_millis(300);
-
-/// Как часто смотреть, закончилось ли начатое.
-pub const LOOKS_EVERY: Duration = Duration::from_millis(5);

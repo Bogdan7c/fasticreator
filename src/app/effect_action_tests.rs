@@ -21,7 +21,7 @@ const MENU: &str = "More effect actions";
 /// Окно с одним своим эффектом, стоящим на клипе.
 fn shop_with_a_placed_effect() -> (Shop, ClipId) {
     let mut shop = Shop::new();
-    shop.window.app().folder_opener = |_| Ok(());
+    shop.window.app().folder_opener = |_, _| Ok(());
     shop.put(str::to_owned);
     shop.wait("плитка", |window| Shop::has_tile(window, NAME));
     let clip = shop.put_on_a_clip();
@@ -130,7 +130,7 @@ fn a_copy_replaces_the_original_on_the_clip_and_becomes_a_tile() {
 #[test]
 fn a_built_in_effect_can_be_taken_apart_too() {
     let mut shop = Shop::new();
-    shop.window.app().folder_opener = |_| Ok(());
+    shop.window.app().folder_opener = |_, _| Ok(());
     let blur = effect_catalog::built_in::gaussian_blur().id();
     let subject = EffectSubject::Library(blur);
     let app = shop.window.app();

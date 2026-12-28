@@ -146,7 +146,7 @@ fn an_interrupted_trial_can_be_repeated_from_the_library() {
 fn the_folder_button_opens_the_folder() {
     static OPENED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let mut shop = Shop::new();
-    shop.window.app().folder_opener = |path: &Path| {
+    shop.window.app().folder_opener = |path: &Path, _| {
         OPENED.lock().unwrap().push(path.to_owned());
         Ok(())
     };
@@ -154,7 +154,7 @@ fn the_folder_button_opens_the_folder() {
     button.click();
     shop.window.settle();
     assert_eq!(*OPENED.lock().unwrap(), [shop.folder.path()]);
-    shop.window.app().folder_opener = |_| Err(std::io::Error::other("no desktop"));
+    shop.window.app().folder_opener = |_, _| Err(std::io::Error::other("no desktop"));
     let action = LibraryAction::OpenEffectFolder(EffectPlace::Library);
     shop.window.app().apply_library_actions(vec![action]);
     let notice = shop.window.app().state.last_notice.clone().unwrap();

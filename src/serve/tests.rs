@@ -17,7 +17,7 @@ use crate::{
     session::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
-        project::{ProjectHome, SafePlaces},
+        project::{Lifetime, ProjectHome, SafePlaces},
     },
     test_support::{DirectEdits, TempDir},
     workspace::WorkspaceSettings,
@@ -194,6 +194,19 @@ impl Bench {
     }
 }
 
+/// Диск ожил, и повисшая запись дошла до конца: замка после неё нет. Иначе она легла бы в уже убранную папку.
+fn wait_for_the_late_write(folder: &TempDir, film: &Path, before: usize) {
+    let began = Instant::now();
+    let is_locked = || {
+        let names = folder.entries();
+        names.iter().any(|name| name.ends_with(".lock"))
+    };
+    while markers_in(film) == before || is_locked() {
+        assert!(began.elapsed() < PATIENCE, "запись так и висит");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn untold_in(own: &Path) -> Vec<PathBuf> {
     SafePlaces::within(own).untold(&[])
 }
@@ -339,6 +352,30 @@ fn a_stuck_write_does_not_take_the_confirmed_work_with_it() {
     assert!(said.contains(&kept.display().to_string()), "{said}");
     drop(frees);
     assert!(saving.join().unwrap().is_err(), "ответить уже некому");
+    wait_for_the_late_write(&bench.folder, &bench.film, before);
+}
+
+/// Копию приняла только папка в памяти компьютера. Служба уходит с ошибкой и говорит, где работа и сколько она там проживёт.
+#[test]
+fn a_copy_in_memory_is_told_for_what_it_is() {
+    let (bench, memory) = (Bench::new(), TempDir::new("serve-memory"));
+    bench.disk.change(|disk| disk.is_free = true);
+    let before = markers_in(&bench.film);
+    let places = SafePlaces::of(None, [memory.path().to_owned()]);
+    let places = places.that_live(Lifetime::UntilRestart);
+    bench.service.home.keep_copies_in(places.clone());
+    mark(&bench.connect(), "1s").unwrap();
+    let rights = |mode| {
+        let rights = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(bench.folder.path(), rights).unwrap();
+    };
+    // Ни в свой файл, ни рядом с ним.
+    rights(0o500);
+    let ended = bench.service.serve_until(&asked(1), NO_AUTOSAVE);
+    rights(0o700);
+    let said = ended.unwrap_err().to_string();
+    assert!(said.contains("only until the computer restarts"), "{said}");
+    assert_eq!(markers_in(&places.untold(&[])[0]), before + 1);
 }
 
 /// Диск перестал отвечать в самый последний миг. Ждут его недолго, а вся работа ложится в стороне: сеть и съёмный диск не должны
@@ -359,15 +396,7 @@ fn a_disk_that_hangs_at_the_end_does_not_take_the_work() {
     let kept = kept_in(&bench.folder);
     assert_eq!(markers_in(&kept[0]), before + 1);
     drop(frees);
-    // Диск ожил, и повисшая запись дошла до конца: работа теперь и в своём файле, а замка после неё нет.
-    let is_locked = || {
-        let names = bench.folder.entries();
-        names.iter().any(|name| name.ends_with(".lock"))
-    };
-    while markers_in(&bench.film) == before || is_locked() {
-        assert!(began.elapsed() < PATIENCE, "запись так и висит");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_for_the_late_write(&bench.folder, &bench.film, before);
 }
 
 /// Диск медленный, но живой. Сначала работа на всякий случай ложится в сторону; потом служба дожидается чужой записи, дописывает

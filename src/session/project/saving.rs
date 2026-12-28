@@ -10,6 +10,7 @@ use crate::{
     },
 };
 use kernel::{Cause, Host};
+use protocol::Revision;
 use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 /// Проекта не держит: пока пишут, он правится дальше.
@@ -17,6 +18,8 @@ pub struct Saving {
     pub(super) home: ProjectHome,
     /// Которому проекту принадлежит снимок.
     pub(super) turn: u64,
+    /// Снимок содержит всё до этой правки.
+    pub(super) version: Revision,
     /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
     pub(super) file: Arc<OwnFile>,

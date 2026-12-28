@@ -66,7 +66,7 @@ impl EditorApp {
     }
 
     pub(super) fn show_folder(&mut self, folder: &Path) {
-        if let Err(error) = (self.folder_opener)(folder) {
+        if let Err(error) = (self.folder_opener)(folder, Box::new(|| {})) {
             let text = format!("The folder could not be opened: {error}.");
             self.state.notify(text);
         }

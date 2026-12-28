@@ -96,7 +96,7 @@ impl EditorApp {
             DiagnosticsAction::SaveReport(id) => self.ask_where_to_save_report(id),
             DiagnosticsAction::ChooseFolder => self.ask_for_file(FilePurpose::DiagnosticsFolder),
             DiagnosticsAction::ShowFolder(folder) => {
-                if let Err(error) = (self.folder_opener)(&folder) {
+                if let Err(error) = (self.folder_opener)(&folder, Box::new(|| {})) {
                     self.state.notify(words::folder_not_opened(&error));
                 }
             }

@@ -97,8 +97,9 @@ fn a_file_changed_outside_is_asked_about_and_every_answer_is_kept() {
                 assert_eq!((own, in_file), (5, 5));
                 let kept = copies.untold(&[]);
                 assert_eq!(markers_in(&kept[0]), 2, "своя версия лежит копией");
-                let notice = app.state.last_notice.clone().unwrap();
-                assert!(notice.contains(&*kept[0].to_string_lossy()), "{notice}");
+                let notice = app.state.last_notice.as_deref();
+                assert_eq!(notice, Some("Your version is kept as a copy."));
+                assert_eq!(app.state.notice_detail(), kept[0].to_str());
             }
             _ => {
                 assert_eq!((own, in_file), (2, 5));

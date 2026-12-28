@@ -1,8 +1,5 @@
 //! Слова о работе, которой не место в своём файле.
-use crate::{
-    refusal_words::not_kept_text,
-    session::project::{Lost, NotKept},
-};
+use crate::{ending::NotSafe, refusal_words::not_kept_text, session::project::Lost};
 use std::path::PathBuf;
 
 pub const CHANGED_OUTSIDE_TITLE: &str = "This file was changed by another program.";
@@ -30,17 +27,41 @@ pub const LOCK_UNREADABLE_STATE: &str = "Locked by another user";
 pub const RESCUED_HINT: &str = "It has no file of its own until you save it.";
 
 pub const HOMELESS_TITLE: &str = "Your work could not be saved anywhere.";
-pub const CLOSE_ANYWAY: &str = "Close without saving";
+pub const ONLY_FOR_NOW_TITLE: &str = "Your work is kept only until the computer restarts.";
 
 pub const LOST_TITLE: &str = "Some work could not be saved last time.";
 pub const LOST_SEEN: &str = "OK";
 
-/// `why` — почему не вышло. Сказать это надо до того, как человек выберет место.
-pub fn homeless_text(why: &NotKept) -> String {
-    format!(
-        "Fasticreator was asked to close, but {}. Save the project on another disk, or it will be lost.",
-        not_kept_text(why)
-    )
+/// Вопрос о работе, которой не нашлось надёжного места.
+#[derive(Debug)]
+pub struct HomelessWords {
+    pub title: &'static str,
+    pub text: String,
+    /// Кнопка, после которой окно закроется как есть.
+    pub close: &'static str,
+}
+
+/// Почему не вышло, говорят до того, как человек выберет место.
+pub fn homeless_words(why: &NotSafe) -> HomelessWords {
+    match why {
+        NotSafe::Nowhere(why) => HomelessWords {
+            title: HOMELESS_TITLE,
+            text: format!(
+                "Fasticreator was asked to close, but {}. Save the project on another disk, or it will be lost.",
+                not_kept_text(why)
+            ),
+            close: "Close without saving",
+        },
+        NotSafe::UntilRestart { copy, why } => HomelessWords {
+            title: ONLY_FOR_NOW_TITLE,
+            text: format!(
+                "Fasticreator was asked to close, but {}. A temporary copy is in {}. Save the project on another disk to keep it.",
+                not_kept_text(why),
+                copy.display()
+            ),
+            close: "Close anyway",
+        },
+    }
 }
 
 pub fn lost_work_text(lost: &[&Lost]) -> String {
@@ -53,6 +74,8 @@ pub fn lost_work_text(lost: &[&Lost]) -> String {
 pub const KEPT_COPY_TITLE: &str = "Fasticreator kept a copy of your unsaved work.";
 pub const OPEN_COPY: &str = "Open";
 pub const SHOW_IN_FOLDER: &str = "Show in folder";
+/// Копия остаётся, и о ней спросят в следующий раз.
+pub const COPY_LATER: &str = "Later";
 
 /// Какие это копии. Открывают первую, самую свежую.
 pub fn kept_copy_text(copies: &[PathBuf]) -> String {

@@ -2,10 +2,9 @@
 //! запуска осталась копия.
 use super::{EditorApp, save_flow::Urgency};
 use crate::{
-    ending::in_time,
     project_file::FileTrouble,
     saving::FileChoice,
-    session::project::{Lost, SafePlaces},
+    session::project::{KeptCopy, Lost, SafePlaces, in_time},
     ui::{
         confirm::{self, CopyAnswer, HomelessAnswer},
         notices,
@@ -113,8 +112,8 @@ impl EditorApp {
     }
 
     pub(super) fn lost_work_is_told(&mut self) {
-        for (note, _) in std::mem::take(&mut self.left_over.lost) {
-            if let Err(error) = std::fs::remove_file(&note) {
+        for (note, lost) in std::mem::take(&mut self.left_over.lost) {
+            if let Err(error) = SafePlaces::forget_lost(&note, &lost) {
                 eprintln!("О пропавшей работе скажут ещё раз: {error}");
             }
         }
@@ -136,23 +135,28 @@ impl EditorApp {
             }
             CopyAnswer::ShowInFolder => {
                 let folder = newest.parent().unwrap_or(newest);
-                if let Err(error) = (self.folder_opener)(folder) {
+                // Копии бывают и в других папках: их человек сейчас не увидит, и о них ещё спросят.
+                let is_seen = |copy: &&PathBuf| copy.parent() == Some(folder);
+                let seen: Vec<_> = copies.iter().filter(is_seen).cloned().collect();
+                let on_shown = Box::new(move || {
+                    seen.iter().for_each(|copy| KeptCopy::is_told(copy));
+                });
+                if let Err(error) = (self.folder_opener)(folder, on_shown) {
                     eprintln!("Папка с копиями не открылась: {error}");
                     self.state.notify(folder.display().to_string());
                 }
-                copies.iter().for_each(|copy| SafePlaces::is_told(copy));
             }
             CopyAnswer::Later => {}
         }
     }
 
-    /// Система просит закончить, а класть работу некуда.
+    /// Система просит закончить, а надёжного места работе не нашлось.
     pub(super) fn show_homeless_question(&mut self, ui: &mut egui::Ui) {
         let Some(why) = &self.homeless else {
             return;
         };
-        let text = notices::homeless_text(why);
-        if let Some(answer) = confirm::show_homeless(ui, &self.config, &text) {
+        let words = notices::homeless_words(why);
+        if let Some(answer) = confirm::show_homeless(ui, &self.config, &words) {
             self.answer_homeless(answer);
         }
     }

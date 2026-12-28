@@ -209,9 +209,7 @@ use crate::engine::ports::{LentCard, exports::Finished};
 use crate::session::{
     EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
-    project::{
-        Errands, KeptCopy, Next, NotKept, ProjectActions, ProjectFile, ProjectHome, SafePlaces,
-    },
+    project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
 };
 use kernel::{MayLose, Opened, Refused, reasons};
 use media_engine::export::IfTaken;
@@ -225,7 +223,7 @@ pub struct EditorApp {
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
     left_over: kept_work::LeftOver,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
-    homeless: Option<NotKept>,
+    homeless: Option<crate::ending::NotSafe>,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
     #[cfg(test)]
     fake_playback: Option<crate::engine::fake::FakePlayback>,
@@ -294,7 +292,7 @@ pub struct EditorApp {
     hovered_tile: Option<crate::library::CreativeEntry>,
     lut_reading: Option<effect_preview::LutReading>,
     /// Показывает папку в проводнике. Подменяется в тестах: окон они не открывают.
-    folder_opener: fn(&std::path::Path) -> std::io::Result<()>,
+    folder_opener: crate::desktop::OpensFolder,
     /// Папка программы: в ней лежат записи несохранённых проектов.
     data_folder: Option<std::path::PathBuf>,
     config: AppConfig,
@@ -1534,6 +1532,14 @@ impl EditorApp {
                 // Шапка следует за именем файла: так проект не выглядит безымянным после Save As.
                 self.state
                     .set_project_name(picker::project_name_from_path(&path));
+            }
+            SaveEvent::VersionKept { copy } => {
+                if let Some(text) = text {
+                    // Путь бывает длиннее самой полосы.
+                    let path = copy.display().to_string();
+                    self.state.notify_with(text, path);
+                }
+                return Ok(());
             }
             // Остальные события документ не меняют.
             _ => {}

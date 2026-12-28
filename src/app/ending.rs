@@ -4,13 +4,14 @@
 //! Бережёт её отдельный поток, раньше всего остального: главный в этот миг может ждать видеокарту или кадр, которого свёрнутому
 //! окну никто не закажет. А вот проститься по-хорошему — дописать голос, настройки, отпустить помощников — может только главный.
 //!
-//! Одно исключение: диск полон, и работу не положить никуда. Тогда окно остаётся и спрашивает, пока система не убьёт его сама.
+//! Одно исключение: диск полон, и работу не положить никуда или только туда, где её сотрёт перезагрузка. Тогда окно остаётся и
+//! спрашивает, пока система не убьёт его сама.
 use super::{EditorApp, close::CloseState};
 use crate::{
-    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LOOKS_EVERY, LastSave, Stop},
+    ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Kept, LastSave, NotSafe, Stop},
     export::ExportDesk,
     refusal_words::not_kept_text,
-    session::project::{NotKept, ProjectHome},
+    session::project::{LOOKS_EVERY, ProjectHome},
     terminal::say,
 };
 use kernel::Host;
@@ -53,7 +54,7 @@ struct Signs {
     until: Mutex<Option<Instant>>,
     /// Просят второй раз: дальше никого не ждут.
     is_asked_again: AtomicBool,
-    /// Работу не положить никуда. Сама программа её не выбрасывает.
+    /// Надёжного места работе не нашлось. Сама программа её не выбрасывает.
     is_homeless: AtomicBool,
     /// Человек решил остаться.
     person_stays: AtomicBool,
@@ -84,7 +85,7 @@ impl Signs {
 pub(crate) enum Farewell {
     /// Всё сбережено и остановлено: окну пора исчезнуть.
     Done,
-    /// Работу не положить никуда, и окно спрашивает человека.
+    /// Надёжного места работе не нашлось, и окно спрашивает человека.
     PersonDecides,
 }
 
@@ -104,12 +105,12 @@ impl LastWork {
         self.save.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Бережёт то, чего ещё не сберегли. Ошибка — положить некуда.
-    fn keep(&self) -> Result<(), NotKept> {
+    /// Бережёт то, чего ещё не сберегли. Ошибка — надёжного места нет.
+    fn keep(&self) -> Result<(), NotSafe> {
         self.keep_while(&|| self.signs.is_hurried())
     }
 
-    fn keep_while(&self, is_hurried: &dyn Fn() -> bool) -> Result<(), NotKept> {
+    fn keep_while(&self, is_hurried: &dyn Fn() -> bool) -> Result<(), NotSafe> {
         let mut save = self.save();
         let kept = save.last.keep(DISK_ANSWERS_WITHIN, is_hurried);
         let is_homeless = kept.is_err();
@@ -126,10 +127,17 @@ impl LastWork {
                 Ok(())
             }
             Err(why) => {
-                say(format_args!(
-                    "The project is not saved anywhere: {}",
-                    not_kept_text(&why)
-                ));
+                match &why {
+                    NotSafe::Nowhere(why) => say(format_args!(
+                        "The project is not saved anywhere: {}",
+                        not_kept_text(why)
+                    )),
+                    NotSafe::UntilRestart { copy, why } => say(format_args!(
+                        "The project is kept only until the computer restarts, in {}: {}",
+                        copy.display(),
+                        not_kept_text(why)
+                    )),
+                }
                 Err(why)
             }
         }
@@ -179,8 +187,8 @@ impl LastWork {
             // Не вышло — окно узнает об этом само и спросит человека.
             let _ = self.keep_while(&|| is_asked_again() || signs.is_out_of_time());
             ask_the_window();
-            // Простится окно само — программа кончится вместе с ним, и сюда уже никто не вернётся. А работу, которой нет нигде, кроме
-            // памяти, не бросают: ждут, что решит человек, пока ждёт система.
+            // Простится окно само — программа кончится вместе с ним, и сюда уже никто не вернётся. А работу, которой не нашлось надёжного
+            // места, не бросают: ждут, что решит человек, пока ждёт система.
             let is_homeless = || signs.is_homeless.load(Ordering::Acquire);
             let stays = || signs.person_stays.load(Ordering::Acquire);
             while !is_asked_again() && !stays() && (!signs.is_out_of_time() || is_homeless()) {
@@ -214,8 +222,8 @@ impl EditorApp {
         Ok(())
     }
 
-    /// Заканчивает без вопросов и без кадров. Спрашивает только тогда, когда работу не положить никуда: выбросить её за человека
-    /// окно не вправе.
+    /// Заканчивает без вопросов и без кадров. Спрашивает только тогда, когда надёжного места работе не нашлось: выбросить её за
+    /// человека окно не вправе.
     pub(crate) fn end_by_system(&mut self) -> Farewell {
         if self.close == CloseState::Complete {
             return Farewell::Done;

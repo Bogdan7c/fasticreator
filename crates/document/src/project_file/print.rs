@@ -2,6 +2,7 @@
 //!
 //! Судят по содержимому, а не по времени и размеру: их легко подделать нечаянно, а облачная папка и копирование меняют время у
 //! прежнего содержимого.
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
     fmt,
@@ -14,7 +15,7 @@ use std::{
 /// Столько читают за раз.
 const PIECE: usize = 1 << 16;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilePrint([u8; 32]);
 
 impl FilePrint {

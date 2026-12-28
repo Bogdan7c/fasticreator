@@ -37,19 +37,39 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
     })
 }
 
+/// То же, но права файлу даёт сосед `like`, каким бы ни был прежний: рассказ о закрытом файле закрыт так же, как и он сам.
+pub fn replace_like(path: &Path, bytes: &[u8], like: &Path) -> std::io::Result<SystemTime> {
+    let look = fs::metadata(like)?;
+    let agreed = || Ok::<(), std::convert::Infallible>(());
+    put(path, bytes, Some(&look), agreed).map_err(|refused| match refused {
+        ReplaceError::Disk(error) => error,
+        ReplaceError::Refused(never) => match never {},
+    })
+}
+
 /// То же, но перед самой заменой спрашивает, можно ли: новое содержимое к этому мигу уже на диске.
 pub fn replace_if<Why>(
     path: &Path,
     bytes: &[u8],
     may_replace: impl FnOnce() -> Result<(), Why>,
 ) -> Result<SystemTime, ReplaceError<Why>> {
+    // Прежнего могло и не быть: тогда права новому раздаёт система.
+    let former = fs::metadata(path).ok();
+    put(path, bytes, former.as_ref(), may_replace)
+}
+
+/// `look` — файл, на который новый обязан быть похож.
+fn put<Why>(
+    path: &Path,
+    bytes: &[u8],
+    look: Option<&Metadata>,
+    may_replace: impl FnOnce() -> Result<(), Why>,
+) -> Result<SystemTime, ReplaceError<Why>> {
     // Временный файл лежит рядом с целевым:
     // замена в одном каталоге не пересекает границу файловых систем и потому атомарна.
     let temporary = temporary_path(path);
-    // Прежнего могло и не быть: тогда права новому раздаёт система.
-    let former = fs::metadata(path).ok();
     // Пишем байты во временный файл: прежнее содержимое в это время не тронуто.
-    if let Err(error) = write_temporary(&temporary, bytes, former.as_ref()) {
+    if let Err(error) = write_temporary(&temporary, bytes, look) {
         // Убираем следы неудачной записи.
         discard_temporary(&temporary);
         // Сообщаем причину отказа вызывающему коду.
@@ -76,22 +96,22 @@ fn write_temporary(
     temporary: &Path,
     // Готовое содержимое файла.
     bytes: &[u8],
-    // Файл, на место которого он встанет.
-    former: Option<&Metadata>,
+    // Файл, чьи права он возьмёт: чаще всего тот, на место которого встанет.
+    look: Option<&Metadata>,
 ) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     // Пока права прежнего файла не выданы, черновика не видит никто, кроме нас: прежний мог быть закрыт от чужих.
     #[cfg(unix)]
-    if former.is_some() {
+    if look.is_some() {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     }
     // Создаём временный файл: отсутствие каталога и запрет доступа видны здесь.
     let mut file = options.open(temporary)?;
     // Пишем содержимое целиком.
     file.write_all(bytes)?;
-    if let Some(former) = former {
-        crate::file_look::take_after(&file, former);
+    if let Some(look) = look {
+        crate::file_look::take_after(&file, look);
     }
     // Сбрасываем данные на диск до замены: иначе замена могла бы открыть пустой файл.
     file.sync_all()?;

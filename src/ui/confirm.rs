@@ -180,7 +180,7 @@ fn ask_for_another_name(
     )
 }
 
-/// Что делать с работой, которую негде сберечь, когда система просит закончить.
+/// Что делать с работой, которой не нашлось надёжного места, когда система просит закончить.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomelessAnswer {
     /// Человек знает место, куда она поместится.
@@ -190,12 +190,16 @@ pub enum HomelessAnswer {
     CloseAnyway,
 }
 
-pub fn show_homeless(ui: &mut Ui, config: &AppConfig, text: &str) -> Option<HomelessAnswer> {
+pub fn show_homeless(
+    ui: &mut Ui,
+    config: &AppConfig,
+    words: &notices::HomelessWords,
+) -> Option<HomelessAnswer> {
     ask(
         ui,
         config,
         Id::new("homeless_work"),
-        (notices::HOMELESS_TITLE, text),
+        (words.title, &words.text),
         &[
             (notices::SAVE_AS, ButtonRole::Main, HomelessAnswer::SaveAs),
             (
@@ -204,7 +208,7 @@ pub fn show_homeless(ui: &mut Ui, config: &AppConfig, text: &str) -> Option<Home
                 HomelessAnswer::Stay,
             ),
             (
-                notices::CLOSE_ANYWAY,
+                words.close,
                 ButtonRole::Secondary,
                 HomelessAnswer::CloseAnyway,
             ),
@@ -253,6 +257,11 @@ pub fn show_kept_copy(
                 notices::SHOW_IN_FOLDER,
                 ButtonRole::Secondary,
                 CopyAnswer::ShowInFolder,
+            ),
+            (
+                notices::COPY_LATER,
+                ButtonRole::Secondary,
+                CopyAnswer::Later,
             ),
         ],
         CopyAnswer::Later,
