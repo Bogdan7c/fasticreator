@@ -187,18 +187,19 @@ fn the_window_itself() {
     mark(&mut app, 102.0);
     // Настройка изменена, а срок её записи ещё не вышел.
     app.change_settings(|own| own.hover_previews = !own.hover_previews);
-    if mood.contains(EDITED) {
-        edit_without_a_pause(app.controller.host());
-    }
-    if mood.contains(ACCEPTED) {
-        accept_without_a_pause(app.controller.host());
-    }
     let (calls, called) = channel();
     let ask = move || calls.send(()).unwrap();
     app.end_with_the_system(Stop::on_signals().unwrap(), ask)
         .unwrap();
     println!("ready");
     std::io::stdout().flush().unwrap();
+    // Только теперь: сказанного раньше проверка ещё не слушала, и подтверждённых вышло бы меньше, чем меток.
+    if mood.contains(EDITED) {
+        edit_without_a_pause(app.controller.host());
+    }
+    if mood.contains(ACCEPTED) {
+        accept_without_a_pause(app.controller.host());
+    }
     called.recv().unwrap();
     if mood.contains(HUNG) {
         println!("asked");
@@ -663,8 +664,8 @@ fn a_copy_in_memory_does_not_let_the_window_go() {
     assert_eq!(markers_in(&copies[0]), 3);
 }
 
-/// Чужая программа правит без остановки, сразу в главной или принимая из своей ветки, а систему просят закончить. На что ответили «готово», то лежит в файле, сколько бы запись ни
-/// ждала диска, — и у живого окна, и у зависшего; остальным честно отказано.
+/// Чужая программа правит без остановки, сразу в главной или принимая из своей ветки, а систему просят закончить. На что ответили
+/// «готово», то лежит в файле, сколько бы запись ни ждала диска, — и у живого окна, и у зависшего; остальным честно отказано.
 #[test]
 fn what_the_window_confirmed_at_its_end_is_in_the_file() {
     let moods = [

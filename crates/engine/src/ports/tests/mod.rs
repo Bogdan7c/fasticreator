@@ -232,7 +232,8 @@ impl Bench {
                 ..Scope::default()
             },
         });
-        let rights = Rights::read(&DiskFiles, grants.collect());
+        let grants = self.host.signed(grants.collect());
+        let rights = Rights::read(&DiskFiles, grants);
         self.host.load_rights(&connector, rights).unwrap();
         let session = self.host.session();
         let joined = session.connect(Arrival {
