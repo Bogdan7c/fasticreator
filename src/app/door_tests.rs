@@ -85,6 +85,20 @@ impl Bench {
 
     /// Программа с этим именем и этими правами.
     pub(super) fn guest(&mut self, name: &str, grants: Vec<Grant>) -> Client {
+        let (connector, secret) = self.connector(name, grants);
+        let entrance = Entrance::knock(&connector, &secret).unwrap();
+        let settings = Settings {
+            answer_within: PATIENCE,
+            reconnect_for: PATIENCE,
+            // «Занято» хотят увидеть сразу, а не после повторов.
+            retry_for: Duration::ZERO,
+            ..Settings::named("Helper").unwrap()
+        };
+        Client::connect(Local::at(self.address()), entrance, settings).unwrap()
+    }
+
+    /// Заводит коннектор с этими правами. Отдаёт его имя у двери и секрет.
+    pub(super) fn connector(&mut self, name: &str, grants: Vec<Grant>) -> (String, String) {
         let app = self.window.app();
         let name = name.to_owned();
         let profile = Profile::LocalProgram;
@@ -98,18 +112,15 @@ impl Bench {
                 grants,
             })
             .unwrap();
-        let GateView::Open(path) = app.door_view().local else {
-            panic!("дверь закрыта: {:?}", app.door_view().local);
-        };
-        let entrance = Entrance::knock(connector.as_str(), secret.reveal()).unwrap();
-        let settings = Settings {
-            answer_within: PATIENCE,
-            reconnect_for: PATIENCE,
-            // «Занято» хотят увидеть сразу, а не после повторов.
-            retry_for: Duration::ZERO,
-            ..Settings::named("Helper").unwrap()
-        };
-        Client::connect(Local::at(path), entrance, settings).unwrap()
+        (connector.as_str().to_owned(), secret.reveal().to_owned())
+    }
+
+    /// Где живое окно ждёт программ этого компьютера.
+    pub(super) fn address(&mut self) -> String {
+        match self.window.app().door_view().local {
+            GateView::Open(path) => path,
+            closed => panic!("дверь закрыта: {closed:?}"),
+        }
     }
 
     /// Просьба снаружи, пока окно живёт своей жизнью и рисует кадр за кадром.

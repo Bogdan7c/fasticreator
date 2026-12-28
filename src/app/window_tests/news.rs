@@ -1,6 +1,13 @@
 //! Чтение не будит окна, а новости о нём не чаще, чем просил человек.
 use super::*;
-use crate::{model::time::Time, session::ClientSettings, ui::connections::words};
+use crate::{
+    model::time::Time,
+    session::{
+        ClientSettings,
+        door::{Access, Level},
+    },
+    ui::connections::words,
+};
 use client::News;
 use kernel::reasons;
 use protocol::{CapabilityKind, ClientId, EventBody, Topic, window::WindowPart};
@@ -227,4 +234,18 @@ fn the_person_is_asked_about_the_window_in_words() {
         desk.app().state.player.is_playing(),
         "остановили без согласия"
     );
+}
+
+/// Разговор с окном из описания для чужих программ повторяется слово в слово.
+#[cfg(unix)]
+#[test]
+fn the_conversation_of_the_guide_is_true() {
+    use super::dialogs::{dialogs, repeat};
+    let mut bench = Bench::around(Window::new());
+    let access = Access::usual(Level::Edit);
+    let (connector, secret) = bench.connector("My helper", access.grants());
+    let address = std::path::PathBuf::from(bench.address());
+    let written = dialogs("dialog with a window");
+    assert_eq!(written.len(), 1);
+    bench.while_it_lives(|| repeat(written, &address, (&connector, &secret)));
 }

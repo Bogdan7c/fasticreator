@@ -9,6 +9,9 @@
 //! | `hand` | Рука важнее: жест, обрезка, набор, вопрос, запись голоса |
 //! | `news` | Чтение без кадров, новости и их предел |
 mod choosing;
+#[cfg(unix)]
+#[path = "../../../tests/service/dialogs.rs"]
+mod dialogs;
 mod hand;
 mod news;
 mod playing;
