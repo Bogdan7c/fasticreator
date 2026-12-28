@@ -32,6 +32,8 @@ const MOOD: &str = "FASTICREATOR_TEST_MOOD";
 const HUNG: &str = "hung";
 /// Автосохранение выключено.
 const MANUAL: &str = "manual";
+/// Вся работа — в рабочей ветке, и окно показывает её.
+const IN_BRANCH: &str = "in-branch";
 /// Личная папка закрыта, а временная папка системы лежит в памяти.
 const IN_MEMORY: &str = "in-memory";
 
@@ -153,6 +155,10 @@ fn the_window_itself() {
         app.save.open_file(film, &mut app.save_events);
         app.flush_save_events();
     }
+    if mood == IN_BRANCH {
+        let made = app.controller.make_variant("Bright").unwrap();
+        assert!(app.show_variant(made));
+    }
     mark(&mut app, 101.0);
     mark(&mut app, 102.0);
     // Настройка изменена, а срок её записи ещё не вышел.
@@ -254,6 +260,51 @@ fn work_without_a_file_is_offered_at_the_next_start() {
         copies_in(&folder).is_empty(),
         "пока она открыта, другим окнам её не предлагают"
     );
+}
+
+/// Сколько меток в главной и в единственной ветке файла. Ветка заодно и та, которую покажут.
+fn markers_beside(path: &Path) -> (usize, usize) {
+    let loaded = load_document(path).unwrap();
+    let [branch] = &loaded.variants.list[..] else {
+        panic!("ветка одна: {:?}", loaded.variants.list.len());
+    };
+    assert_eq!(loaded.variants.shown, branch.id);
+    let marks = |document: &Project| document.markers().len();
+    (marks(&loaded.document), marks(&branch.document))
+}
+
+/// Работают в ветке, а главную не трогали. Ложится всё и всюду: в свой файл; копией, если файла нет; копией же, если файл изменила другая
+/// программа. Открытая копия показывает ту же ветку.
+#[test]
+fn a_signal_does_not_take_the_work_of_a_branch() {
+    let folder = TempDir::new("window-branch");
+    let film = film_in(&folder);
+    let editor = Editor::start(&folder, IN_BRANCH);
+    editor.send(Signal::TERM);
+    assert!(editor.ended().success());
+    assert_eq!(markers_beside(&film), (0, 3));
+    assert_eq!(folder.entries(), ["film.fcreator", "workspace.toml"]);
+
+    let folder = TempDir::new("window-branch-foreign");
+    let film = film_in(&folder);
+    let editor = Editor::start(&folder, IN_BRANCH);
+    std::fs::write(&film, "someone's work").unwrap();
+    editor.send(Signal::TERM);
+    assert!(editor.ended().success());
+    assert_eq!(std::fs::read(&film).unwrap(), b"someone's work");
+    assert_eq!(markers_beside(&copies_in(&folder)[0]), (0, 3));
+
+    let folder = TempDir::new("window-branch-unnamed");
+    let editor = Editor::start(&folder, IN_BRANCH);
+    editor.send(Signal::TERM);
+    assert!(editor.ended().success());
+    assert_eq!(markers_beside(&copies_in(&folder)[0]), (0, 3));
+    let mut next = app_in(folder.path());
+    next.answer_copy_question(CopyAnswer::Open);
+    assert_eq!(next.controller.variants().len(), 2);
+    assert_ne!(next.controller.variant(), protocol::VariantId::MAIN);
+    assert_eq!(next.document().markers().len(), 3);
+    assert_eq!(next.controller.save_state(), SaveState::Dirty);
 }
 
 /// Закрыли терминал, из которого окно запускали: рассказать, где лежит копия, уже некому. Работе это не вредит.

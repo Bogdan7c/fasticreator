@@ -50,6 +50,7 @@ mod mid_gesture;
 mod numbers;
 mod recent;
 mod unseen;
+mod variants;
 mod while_typing;
 
 // Подставной выбор файла: тест заранее решает, какой путь вернёт диалог.
