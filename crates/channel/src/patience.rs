@@ -51,20 +51,50 @@ pub(crate) trait Socket: Read + Write + Send + Sync + Sized + 'static {
 }
 
 /// О конце собеседника Unix говорит сразу, даже если присланное им ещё не прочитано.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_vendor = "apple")))]
 fn is_hung_up(socket: &impl std::os::fd::AsFd, watch: Watch) -> bool {
-    use rustix::{
-        event::{PollFd, PollFlags, Timespec, poll},
-        io::Errno,
-    };
+    use rustix::event::{PollFlags, Timespec};
     let at_most = match watch {
         Watch::UntilGone => None,
         Watch::Now => Some(Timespec::default()),
     };
     // Чтения и записи не ждут: их об этом и не спрашивают, а о конце система скажет сама.
-    let mut line = [PollFd::new(socket, PollFlags::empty())];
+    has_ended(socket, PollFlags::empty(), at_most.as_ref())
+}
+
+/// Системы Apple молчат о конце, если их ни о чём не спросили. Спрошенные о чтении, концом называют и закрытую половину, а такой
+/// собеседник ещё ждёт ответа. Остаётся запись: конец у неё — только настоящий. Но место для записи есть почти всегда, и такой
+/// вопрос вернулся бы сразу, поэтому на сокет поглядывают.
+#[cfg(target_vendor = "apple")]
+fn is_hung_up(socket: &impl std::os::fd::AsFd, watch: Watch) -> bool {
+    use rustix::event::{PollFlags, Timespec};
+    /// Не настройка: ушедшего замечают быстрее, чем за кадр, а двадцать взглядов в секунду ничего не стоят.
+    const LOOKS_EVERY: Duration = Duration::from_millis(50);
     loop {
-        match poll(&mut line, at_most.as_ref()) {
+        if has_ended(socket, PollFlags::OUT, Some(&Timespec::default())) {
+            return true;
+        }
+        match watch {
+            Watch::UntilGone => std::thread::sleep(LOOKS_EVERY),
+            Watch::Now => return false,
+        }
+    }
+}
+
+/// Сказала ли система за это время, что связи больше нет. `None` — ждать, пока не скажет.
+#[cfg(unix)]
+fn has_ended(
+    socket: &impl std::os::fd::AsFd,
+    asked: rustix::event::PollFlags,
+    at_most: Option<&rustix::event::Timespec>,
+) -> bool {
+    use rustix::{
+        event::{PollFd, PollFlags, poll},
+        io::Errno,
+    };
+    let mut line = [PollFd::new(socket, asked)];
+    loop {
+        match poll(&mut line, at_most) {
             Err(Errno::INTR) => {}
             Err(_) => return false,
             Ok(_) => return line[0].revents().contains(PollFlags::HUP),
