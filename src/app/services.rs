@@ -278,7 +278,7 @@ impl EngineServices {
     /// Управляемые исполнители: интерфейс проверяется без видеокарты и без ожиданий.
     #[cfg(test)]
     pub(super) fn for_tests() -> Self {
-        let playback = crate::engine::fake::FakePlayback::new();
+        let playback = crate::engine::fake::FakePlayback::default();
         let exports = crate::export::fake::FakeRunner::default();
         let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
         let voices = crate::engine::voice_cleaning::fake::FakeVoiceCleaning::default();

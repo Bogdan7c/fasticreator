@@ -12,13 +12,13 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 - `timeline/sound.rs`: `AudioTrack{id,height,gain,balance}`, `MasterOutput{gain,ceiling}`. Solo/mute are resolved by the document and reach the engine as gain 0; the clips STAY in the timeline so the strip can fade without a click, and a resting silent track reads no files.
 - Order: clip -> track effects (`AudioTrack.effects`, `Stack::read_track`, one `EffectRun` per track id, keeps running over gaps) -> `audio/strip.rs` (track gain, balance, peaks) -> audio effect layers -> `audio/master.rs` (gain, `limiter.rs`, peaks). Nested montages apply their strips, never the master.
 - The limiter reads 5 ms ahead and is bit-exact below the ceiling. `ramp.rs` smooths live gain changes; `OpenClip::replaced_style` does the same when a clip's `StyleSource` Arc is swapped mid-play.
-- `src/engine/timeline.rs::TimelineBuilder` keeps the `Arc` of an unchanged compound between builds: a new `Arc` restarts its readers and effects.
+- `crates/engine/src/timeline.rs::TimelineBuilder` keeps the `Arc` of an unchanged compound between builds: a new `Arc` restarts its readers and effects.
 - `playback/soundtrack.rs`: shuttle sound up to 4x both ways; backward chunks are mixed after a 0.25 s warm-up, so limiter and effects do not step at the joints. `playback/meter_tape.rs`: peaks are recorded with their time and shown when they are HEARD. UI gets `PlayerStatus.levels`.
 
 ## Automation (stage 2)
 - `media-engine/src/analysis/loudness.rs`: `LoudnessProfile` (20 steps/s) -> `loudness`, `sounds_like_speech` (share of quiet places > 8%: speech ~0.23, music 0.03-0.05), `phrases`, `levelling`. Files are heard in STEREO: FFmpeg stereo->mono keeps power and would be 3 dB off.
 - Check the guess on real files: `FASTICREATOR_LISTEN=a:b cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
-- `src/engine/automation`: `SoundAutomation::of(plan, &Hearing)` -> `role(track)`, `ducking(track)`, `levelling(clip)`. Levelled voice = `VOICE_LUFS` (-18). Player, export helper (`listen_to`) and timeline waveforms use the same curves.
+- `crates/engine/src/automation`: `SoundAutomation::of(plan, &Hearing)` -> `role(track)`, `ducking(track)`, `levelling(clip)`. Levelled voice = `VOICE_LUFS` (-18). Player, export helper (`listen_to`) and timeline waveforms use the same curves.
 - `src/app/sound_keeper.rs` owns `Hearing` and the current automation; files are heard by the same job that draws waveforms.
 - `src/app/sound_balance/`: `SoundBalancer` (thread, progress, stop, restarts when the revision changed) and `work.rs` (even voices, place tracks alone, fit master with verification). Result = one `EditorCommand::Group`. Idempotent. Works on the ROOT montage only. `app/balance_actions.rs` applies it outside gestures, waits while a compound is open, stops on undo (redo must survive). The draft drops solo; unreadable files are skipped.
 
@@ -46,7 +46,7 @@ Done on clips, see `mem:neural`.
 - `ui/timeline/{track_sound,mixer,track_header}.rs`, `widgets/level_meter.rs`.
 
 ## Tests
-`audio/mixing_tests.rs`, `src/engine/mix_tests.rs`, `crates/document/src/project_file/tests/mix.rs`, `crates/document/src/editor/volume_edit_tests.rs`, `src/app/sound_tests.rs`, `random_edits_tests.rs::sound_step`, `src/engine/automation/tests.rs`, `src/app/sound_balance/tests.rs`, pictures `mixer`, `light-mixer`, `track-role-menu`. The mock media service treats a file with `voice` in its name as a speaker.
+`audio/mixing_tests.rs`, `crates/engine/src/mix_tests.rs`, `crates/document/src/project_file/tests/mix.rs`, `crates/document/src/editor/volume_edit_tests.rs`, `src/app/sound_tests.rs`, `random_edits_tests.rs::sound_step`, `crates/engine/src/automation/tests.rs`, `src/app/sound_balance/tests.rs`, pictures `mixer`, `light-mixer`, `track-role-menu`. The mock media service treats a file with `voice` in its name as a speaker.
 
 ## Joins and gain
 - `engine/timeline.rs::Seams`: a 4 ms fade on both sides of a join where material was cut out. A plain split gets none and stays sample-exact (`engine/seam_tests.rs`).
@@ -56,7 +56,7 @@ Done on clips, see `mem:neural`.
 - `AudioMixer::start_over` = new start or jump: forgets heard/arrived marks, tails, read-ahead, limiter and effect state; files stay open. Without it a deleted clip rings again after a restart.
 - `playback/sound/{dial,pulse}.rs`: the card callback takes no locks and does not allocate (test reads the source of the four callback files against an allow-list). ~1 s without callbacks or a cpal error -> device reopened, picture goes on by the system clock. `Player::card_report()`, `Player::set_soft_edge` (limits in `SoftEdge`; not yet a user setting).
 - Tests: `restart_tests`, `lock_free`, `restart`, `audio/golden.rs` (bit-exact golden mixes).
-- `src/sound_balance` (was `src/app/sound_balance`).
+- `crates/engine/src/sound_balance` (was `src/app/sound_balance`).
 
 ## Sound graph (27.12.2026, not yet in the document or window)
 - `crates/sound`: node folders (`node.toml` + `node.wgsl`), graph check, time, strikes and curves, shader texts, CPU reference. No GPU, no FFmpeg. `crates/media-engine/src/audio/on_card`: `SoundWorkshop::prepare -> TrackGraph -> AudioEffect::Graph`, runs on `Lane::Sound`, last shader writes `HostOutput`.

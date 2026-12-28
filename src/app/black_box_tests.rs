@@ -9,9 +9,9 @@ use crate::{
     black_box::{BlackBox, Cause, DiskState, Happening, Incident, Step},
     config::AppConfig,
     editor::{DocumentOrigin, EditorCommand},
+    engine::helper_channel::HelperFailure,
     engine::playback::EnginePlayback,
     export::RunEvent,
-    helper_channel::HelperFailure,
     model::{
         project::{ClipSpec, Project},
         shape::{Shape, ShapeKind},

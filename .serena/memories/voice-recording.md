@@ -7,7 +7,7 @@ Human-readable: `docs/editing.md` (Запись голоса), `docs/media-engin
 
 ## Owners
 - `media-engine/src/recording`: `Recorder` (own thread, WAV f32 mono, never overwrites, header refreshed every second), `RecordingPhase`, `Take`.
-- `src/engine/recorder.rs`: `VoiceInput`/`VoiceRun` traits, `SystemMicrophone`, `fake::FakeMicrophone`.
+- `crates/engine/src/recorder.rs`: `VoiceInput`/`VoiceRun` traits, `SystemMicrophone`, `fake::FakeMicrophone`.
 - `src/app/voice_recording`: `VoiceRecording` state machine, `placement.rs` (pure math), `folder.rs` (names, `is_take` = parent folder is "Voice recordings").
 - `src/state/voice.rs::VoiceView` in `UiState.voice` is all the panels see: `ui/preview/voice.rs` (button, countdown, badge), `ui/timeline/voice_take.rs` (live strip).
 - `crates/document/src/model/project/voice_takes.rs`: `place_for_voice` (track holding ONLY takes -> empty track -> new; never locked, muted or holding other sound), `insert_voice_take` (older takes are split and disabled under the new one, never deleted).

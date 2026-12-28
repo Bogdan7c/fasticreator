@@ -1,0 +1,63 @@
+# Движок редактора: из документа собирает то, что показывают, слышат и пишут в файл. План, физика, экспорт, кеш и пробы.
+# Крейт не знает ни окна, ни его библиотек, ни файлов настроек: настройки и место кеша ему передают
+# (docs/core/contracts.md, раздел 1).
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# Управляемые исполнители вместо видеокарты и помощников, готовые документы и файлы: для проверок других крейтов.
+test-support = ["document/test-support", "media-engine/test-support", "dep:operations", "dep:protocol"]
+
+[dependencies]
+# Модель монтажа и файл проекта: по нему помощникам передают монтаж.
+document = { path = "../document" }
+# Вся работа с видео и звуком через FFmpeg: кадры, воспроизведение, запись файла.
+media-engine = { path = "../media-engine" }
+# Видеокарта: устройство и память, которыми делятся окно и движок.
+gpu = { path = "../gpu" }
+# Твёрдые тела, ткань, жидкости и дым на видеокарте.
+physics = { path = "../physics" }
+# Журнал событий и чёрный ящик над ним: им владеет модуль `black_box`.
+trace = { path = "../trace" }
+recorder = { path = "../recorder" }
+# Профили камер, эффекты и ручки: движок переводит их из документа в свои описания.
+color = { path = "../color" }
+effect-catalog = { path = "../effect-catalog" }
+property = { path = "../property" }
+# Контуры фигур, буквы и их места: по ним из картинки получаются тела.
+figures = { path = "../figures" }
+lettering = { path = "../lettering" }
+measure = { path = "../measure" }
+# Слой на поверхности предмета.
+projection = { path = "../projection" }
+# Ноты и описания узлов звука.
+sound = { path = "../sound" }
+# Каталог нейросетей и их скачивание.
+model-store = { path = "../model-store" }
+anyhow.workspace = true
+thiserror.workspace = true
+# Задания помощникам и записи о пробах: JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Посчитанная физика едет вместе с проектом сжатой, а узнают её по отпечатку входа.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+sha2 = "0.11"
+# Проекты для проверок собирают языком операций.
+operations = { path = "../operations", optional = true }
+protocol = { path = "../protocol", optional = true }
+
+[dev-dependencies]
+# Временные папки, готовые документы и правки мимо команд.
+document = { path = "../document", features = ["test-support"] }
+# Проверки с настоящей видеокартой и настоящими файлами.
+media-engine = { path = "../media-engine", features = ["test-support"] }
+# Проекты для проверок музыки собирают языком операций.
+operations = { path = "../operations" }
+protocol = { path = "../protocol" }
+
+[lints]
+workspace = true

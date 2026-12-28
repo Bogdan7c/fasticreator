@@ -1,4 +1,4 @@
-//! Рабочий код программы и документа: дерево модулей от корня крейта, из которого вырезано всё, что живёт
+//! Рабочий код программы, движка и документа: дерево модулей от корня крейта, из которого вырезано всё, что живёт
 //! только в тестах, в том числе за признаком `test-support`.
 //! Правила направлений и обходов смотрят на это дерево, а не на файлы на диске: файл без `mod` не часть программы.
 
@@ -31,6 +31,11 @@ pub fn load_program(root: &Path) -> Result<Vec<SourceFile>> {
 /// Читает крейт документа.
 pub fn load_document(root: &Path) -> Result<Vec<SourceFile>> {
     load_crate(root, "crates/document/src", "lib.rs")
+}
+
+/// Читает крейт движка.
+pub fn load_engine(root: &Path) -> Result<Vec<SourceFile>> {
+    load_crate(root, "crates/engine/src", "lib.rs")
 }
 
 fn load_crate(root: &Path, folder: &str, entry: &str) -> Result<Vec<SourceFile>> {

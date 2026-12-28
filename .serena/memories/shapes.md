@@ -9,8 +9,8 @@ A shape is a clip of its own kind (`ClipContent::Shape(Box<Shape>)`), lives on t
 - `KeyframeParameter::Shape(Id)`; `KnobKeyframes` rules are shared with effects (`model/keyframe/knob_keys.rs`).
 - `crates/document/src/model/project/shapes.rs`: `shape_area(at, sights)`, `change_shape` (box: pivot scales with the size; line/path: geometry is recentred on the pivot, or the pivot moves if the ends have keys), `frame_shape` (box: size; path: stretches points).
 - Line end follows an object: `Follower::LineEnd`, `TrackingEdit::HoldEnd`, `ClipSights.ends`, `Clip::held_ends_at` (shift in clip points, own scale/rotation removed) and `end_for_shown` (hand -> knob). `engine::visible_area` includes the shifts, `resting_area` does not (pivot).
-- `Subject::Drawing` = motions of a shape: everything a picture has plus `MovePreset::Draw` (`Pose.drawn`), applied in `src/engine/shapes.rs`; the menu offers Draw only when the shape has a line.
-- `src/engine/shapes.rs`: outline keeps its width against the clip's own Scale (`ShapeLine.stretch`) unless `outline_scales`.
+- `Subject::Drawing` = motions of a shape: everything a picture has plus `MovePreset::Draw` (`Pose.drawn`), applied in `crates/engine/src/shapes.rs`; the menu offers Draw only when the shape has a line.
+- `crates/engine/src/shapes.rs`: outline keeps its width against the clip's own Scale (`ShapeLine.stretch`) unless `outline_scales`.
 - Editor: `EditClipShape{Become,Values,Reset}` (points go through `Values`), `FrameClipShape`; auto-key rule in `crates/document/src/editor/shape_edit.rs`.
 - UI: tab Graphics, `ui/preview/draw_canvas.rs` (draw buttons only while the Graphics tab is open; five main ones in a narrow window; each drag frame is `Preview(ConnectClip)`), `pen_draft.rs` + `state/draw_tool.rs::PenDraft` (pen) with keys in `app/draw_keys.rs`, `shape_canvas.rs` (frame, rounding dots, callout tail), `line_canvas.rs`, `pen_canvas.rs`, `course.rs` (grabbing a line), `guides.rs` (`settings_for_grab`: a press without movement never snaps, because canvas uses `Sense::drag`), inspector `shape.rs` through `KnobOwner::Shape`.
 

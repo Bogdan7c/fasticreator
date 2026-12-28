@@ -59,6 +59,8 @@ color = { path = "crates/color" }
 document = { path = "crates/document" }
 # Описания эффектов, их ручки и значения.
 effect-catalog = { path = "crates/effect-catalog" }
+# Движок: план монтажа, физика, экспорт, кеш и пробы.
+engine = { path = "crates/engine" }
 # Независимые painter-примитивы: без доступа к модели и контроллеру.
 fasticreator-ui = { path = "crates/fasticreator-ui" }
 # Геометрия фигур: рамка и ручки на кадре стоят там же, где фигура нарисована.
@@ -99,6 +101,8 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 # Временные папки, готовые документы и правки мимо команд.
 document = { path = "crates/document", features = ["test-support"] }
+# Управляемые исполнители вместо видеокарты и помощников.
+engine = { path = "crates/engine", features = ["test-support"] }
 # Проверки с настоящей видеокартой и настоящими файлами.
 media-engine = { path = "crates/media-engine", features = ["test-support"] }
 # Версия совпадает с pinned egui; golden raster + AccessKit/RawInput interaction.
@@ -107,7 +111,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/engine", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]

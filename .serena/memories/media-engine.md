@@ -4,7 +4,7 @@ Human-readable overview: `docs/media-engine.md`.
 
 ## Boundary
 - `crates/media-engine` takes an immutable `timeline::Timeline`, returns `gpu::Texture`s, audio and task results. No egui, no document types; FFmpeg types do not leave it. `unsafe` only in `ff`, `decode` and `surface.rs`.
-- `src/engine/plan` = immutable document snapshot + equivalence check; `timeline.rs` converts it; `playback.rs` is the player contract used by UI; `fake.rs` is the test player; `provider.rs` runs analysis/thumbnails/waveform, one thread per kind.
+- `crates/engine/src/plan` = immutable document snapshot + equivalence check; `timeline.rs` converts it; `playback.rs` is the player contract used by UI; `fake.rs` is the test player; `provider.rs` runs analysis/thumbnails/waveform, one thread per kind.
 - Keyframes are evaluated by the document (`StyleSource`), never re-implemented in the engine.
 
 ## Frames

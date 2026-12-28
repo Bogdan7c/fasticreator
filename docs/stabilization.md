@@ -144,7 +144,7 @@
 | `crates/media-engine/src/steady/{rim,reach,edges}.rs` | Края: рисование, доверие, куски на диске |
 | `crates/media-engine/src/render/{steady,rim}.rs` | Изгиб кадра на видеокарте и края вокруг него |
 | `crates/media-engine/src/films/` | Готовые кадры на диске обычным видео |
-| `src/cache_making/`, `src/app/cache_desk.rs` | Отдельный процесс и очередь к нему |
+| `crates/engine/src/cache_making/`, `src/app/cache_desk.rs` | Отдельный процесс и очередь к нему |
 | `crates/document/src/model/steadiness.rs`, `crates/document/src/model/project/steady.rs` | Просьба клипа и общий отрезок соседних кусков |
-| `src/engine/steady_making.rs` | Перевод просьбы в заказ движку |
+| `crates/engine/src/steady_making.rs` | Перевод просьбы в заказ движку |
 | `src/ui/inspector/steadiness.rs` | Раздел в инспекторе |

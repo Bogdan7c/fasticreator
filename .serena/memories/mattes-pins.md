@@ -4,7 +4,7 @@
 - Model `crates/document/src/model/matte.rs` (`Matte{pieces, reading, is_inverted, shows_source}`), rules and upkeep `crates/document/src/model/project/mattes.rs`: `mattes_for` (nearest above first), `clip_under`, `cut_by`, `hidden_mattes`, `set_clip_matte` (refuses circles), `with_mattes` (folding takes the mask along), `replace_mattes`, `share_mattes` (split), `drop_lost_mattes` (called from `drop_lost_parents`), `Clip::move_matte` (copies).
 - A source must have a picture (`Clip::has_picture`: no group, no adjustment, no sound); the cut clip may be an adjustment layer too.
 - Command `FamilyEdit::SetMatte`; `EditorActionRequest::ToggleMaskBelow` (clip menu); UI `ui/inspector/matte.rs`.
-- Engine bridge `src/engine/timeline/picture.rs` (`MontagePicture`): builds visual tracks; the mask travels inside the cut clip (`VisualClip.matte: LayerMatte{tracks,..}`), because hidden tracks and clips never reach the engine. The eye of the mask's track does not switch the mask off, a disabled clip does.
+- Engine bridge `crates/engine/src/timeline/picture.rs` (`MontagePicture`): builds visual tracks; the mask travels inside the cut clip (`VisualClip.matte: LayerMatte{tracks,..}`), because hidden tracks and clips never reach the engine. The eye of the mask's track does not switch the mask off, a disabled clip does.
 - `media-engine`: `timeline/matte.rs::drawn_tracks()` — every walker over clips (files, copies, cutouts, veils, losses) must use it, not `visual_tracks`. Drawing `render/matte.rs` + `matte.wgsl`; the picture is cached per frame.
 
 ## Pins (puppet)

@@ -24,7 +24,7 @@ One clip, its finished picture drawn N times. The CPU never touches N.
 
 ## Queue: Animate motions by copies
 - `TextUnit::Copy` + `Actor.crowd` (`Crowd::{Alone, Copied}`, from `Clip::crowd()`): with copies such motions leave `pose_at`/`poses_at` and are answered by `ClipMotions::turns_at` as tables of 129 poses along the queue; without copies they move the clip as a whole. `MotionKind::go_by_copies` switches. `Cycle` has `order` and `crossing`. Drawing, Travel and Join never go by copies.
-- Bridge `src/engine/copy_waves.rs` (screen offsets -> the clip's own points), engine `timeline/copies/queue.rs` (`CopyWave`, `Stand`), shader `moved_by_waves`. The selection frame knows only During motions.
+- Bridge `crates/engine/src/copy_waves.rs` (screen offsets -> the clip's own points), engine `timeline/copies/queue.rs` (`CopyWave`, `Stand`), shader `moved_by_waves`. The selection frame knows only During motions.
 - Loudness for many moments: `Ear::levels_along` -> `SoundMontage.known` (levels on a 1/100 s grid, counted once per second of montage). Never call `level_at` in a loop over poses: that dropped frames.
 
 ## Zones

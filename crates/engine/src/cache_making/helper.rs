@@ -1,0 +1,363 @@
+//! Процесс-помощник: выполняет одно задание. Пока просят подождать, видеокарту не трогает.
+use super::{
+    frames,
+    needs::masks_to_make,
+    process::Word,
+    task::{CacheTask, EdgesTask},
+};
+use crate::model::knowledge::Knowledge;
+use crate::{
+    cache_folder::{cache_folder, cache_home},
+    cutouts::CutoutRecipe,
+    ears::hear_for_motions,
+    file_paces::{FileNote, FilePaces},
+    format_trials::{FormatTrials, Verdict},
+    helper_channel::{HelperFailure, HelperMessage, to_line},
+    model::project::Project,
+    project_file, recipe_check,
+    shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
+    smooth_frames::SmoothRecipe,
+    steady_making::{ReadyPaths, needs_of, settled},
+};
+use media_engine::{
+    Gpu, Neural, Validation, cutouts,
+    denoise::{NoiseLook, make_clean},
+    detail::{DetailLook, make_detailed},
+    error::EngineError,
+    films::{FilmFormat, FilmRecipe, FilmStyle, try_format, try_recipe},
+    proxies::{file_pace, make_proxy},
+    smooth::{SmoothPart, make_smooth},
+    steady::{make_edges, steady_now},
+    time::MediaTime,
+    timeline::RetouchShelves,
+    veils::make_now,
+};
+use std::{
+    cell::RefCell,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::ExitCode,
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// Чаще сообщать незачем: число в окне целое.
+const PROGRESS_STEP: f32 = 0.005;
+/// Какую часть подготовки занимают замеры движения; остальное — накидки.
+const MOTION_SHARE: f32 = 0.6;
+/// То же, когда ещё и вырезают предметы; столько же занимают накидки.
+const MOTION_SHARE_BESIDE_CUTOUTS: f32 = 0.1;
+
+/// Выполняет одно задание из stdin. Итог уходит последней строкой stdout.
+pub fn run() -> ExitCode {
+    let message = match read_task().and_then(|(task, orders)| perform(&task, &orders)) {
+        Ok(()) => HelperMessage::Finished,
+        Err(Failure::Cancelled) => HelperMessage::Cancelled,
+        Err(Failure::Broken(reason)) => HelperMessage::Failed(reason),
+    };
+    if let Err(error) = send(&message) {
+        eprintln!("cache: некому сообщить итог {message:?}: {error}");
+        return ExitCode::FAILURE;
+    }
+    match message {
+        HelperMessage::Failed(_) => ExitCode::FAILURE,
+        _ => ExitCode::SUCCESS,
+    }
+}
+
+#[derive(Debug)]
+pub(super) enum Failure {
+    Cancelled,
+    Broken(HelperFailure),
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::Broken(reason.into())
+    }
+}
+
+impl From<EngineError> for Failure {
+    fn from(error: EngineError) -> Self {
+        if error == EngineError::Cancelled {
+            return Self::Cancelled;
+        }
+        // Подробности для разбора; просившему уходит короткая причина.
+        eprintln!("cache: {error}");
+        Self::Broken((&error).into())
+    }
+}
+
+/// Что просит тот, кто запустил помощника. Поток чтения пишет, работа читает.
+#[derive(Default)]
+pub(super) struct Orders {
+    pub(super) is_cancelled: AtomicBool,
+    is_held: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Orders {
+    fn held(&self) -> MutexGuard<'_, bool> {
+        self.is_held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hold(&self, is_held: bool) {
+        *self.held() = is_held;
+        self.changed.notify_all();
+    }
+
+    fn cancel(&self) {
+        self.is_cancelled.store(true, Ordering::Relaxed);
+        self.hold(false);
+    }
+
+    /// Стоит, пока просят подождать.
+    fn wait(&self) {
+        let waiting = self.changed.wait_while(self.held(), |is_held| *is_held);
+        drop(waiting.unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+/// Читает задание и начинает слушать просьбы. Конец канала значит отмену.
+fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
+    let mut lines = BufReader::new(std::io::stdin()).lines();
+    let Some(line) = lines.next() else {
+        return Err(Failure::Cancelled);
+    };
+    let unreadable = |error: String| format!("The task cannot be read: {error}");
+    let line = line.map_err(|error| unreadable(error.to_string()))?;
+    let task = serde_json::from_str(&line).map_err(|error| unreadable(error.to_string()))?;
+    let orders = Arc::new(Orders::default());
+    let heard = orders.clone();
+    std::thread::Builder::new()
+        .name("cache-orders".into())
+        .spawn(move || {
+            // Сбой чтения — тоже потерянный редактор.
+            for word in lines.map_while(Result::ok) {
+                match Word::of(&word) {
+                    Some(Word::Hold) => heard.hold(true),
+                    Some(Word::Go) => heard.hold(false),
+                    None => eprintln!("cache: непонятная просьба {word}"),
+                }
+            }
+            heard.cancel();
+        })
+        .map_err(|error| format!("The helper cannot start: {error}"))?;
+    Ok((task, orders))
+}
+
+fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
+    let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
+    let mut reported = 0.0;
+    let mut report = |done: f32| {
+        orders.wait();
+        if done - reported < PROGRESS_STEP {
+            return;
+        }
+        reported = done;
+        if send(&HelperMessage::Progress(f64::from(done))).is_err() {
+            // Просившего больше нет: работать не для кого.
+            orders.cancel();
+        }
+    };
+    match task {
+        CacheTask::Edges(edges) => fill_edges(&gpu, edges, orders, &mut report),
+        CacheTask::Clean { part, style } => Ok(make_clean(
+            &gpu,
+            &clean_shelf(part.look),
+            part,
+            &(*style).into(),
+            &orders.is_cancelled,
+            &mut report,
+        )?),
+        CacheTask::Detail { part, style } => {
+            let shelf = detail_shelf(part.look);
+            // Как чистили, сказано в самой просьбе.
+            let clean = clean_shelf(NoiseLook::default());
+            Ok(make_detailed(
+                &gpu,
+                &neural(&gpu, orders)?,
+                (&shelf, &clean),
+                part,
+                &(*style).into(),
+                &orders.is_cancelled,
+                &mut report,
+            )?)
+        }
+        CacheTask::Smooth { part, style } => draw_smooth(&gpu, part, *style, orders, &mut report),
+        CacheTask::Frames(task) => frames::make(&gpu, task, orders, &mut report),
+        CacheTask::Weigh(task) => frames::weigh(&gpu, task, orders, &mut report),
+        CacheTask::Trial { format } => measure(&gpu, *format),
+        CacheTask::Check { recipe } => check(&gpu, recipe),
+        CacheTask::WeighFile { source, from } => {
+            weigh_file(&gpu, source, MediaTime::from_ticks(*from), orders)
+        }
+        CacheTask::Proxy { part, recipe } => {
+            let shelf = proxy_shelf(part.look);
+            let cancel = &orders.is_cancelled;
+            make_proxy(&gpu, &shelf, part, recipe, cancel, &mut report).map_err(recipe_failure)
+        }
+        CacheTask::Montage { project, recipe } => {
+            let project = project_file::decode(project.as_bytes())
+                .map_err(|error| format!("The project cannot be read: {error:?}"))?;
+            prepare(&gpu, project, recipe, orders, &mut report)
+        }
+    }
+}
+
+fn fill_edges(
+    gpu: &Gpu,
+    task: &EdgesTask,
+    orders: &Orders,
+    report: &mut dyn FnMut(f32),
+) -> Result<(), Failure> {
+    let cancel = &orders.is_cancelled;
+    let folder = edges_folder();
+    Ok(make_edges(
+        gpu,
+        &folder,
+        &task.part()?,
+        task.style(),
+        cancel,
+        report,
+    )?)
+}
+
+/// Нейросети помощника. Пока окно просит подождать, они стоят посреди кадра: тяжёлый кадр занял бы видеокарту на
+/// десятки секунд, а человек уже смотрит монтаж.
+fn neural(gpu: &Gpu, orders: &Arc<Orders>) -> Result<Neural, Failure> {
+    let orders = orders.clone();
+    let neural = Neural::start(gpu.clone(), move || orders.wait());
+    Ok(neural.map_err(|error| format!("The frames cannot be drawn: {error}"))?)
+}
+
+/// Рисует плавные кадры. От выдержки имена готовых кадров не зависят: она уже в самой просьбе.
+fn draw_smooth(
+    gpu: &Gpu,
+    part: &SmoothPart,
+    style: FilmStyle,
+    orders: &Arc<Orders>,
+    report: &mut dyn FnMut(f32),
+) -> Result<(), Failure> {
+    let recipe = SmoothRecipe {
+        look: part.look,
+        shutter: 0.0,
+    };
+    let neural = neural(gpu, orders)?;
+    let cancel = &orders.is_cancelled;
+    let shelf = recipe.shelf();
+    // Как ретушировали, сказано в самой просьбе.
+    let retouched = RetouchShelves {
+        clean: &clean_shelf(NoiseLook::default()),
+        detail: &detail_shelf(DetailLook::default()),
+    };
+    Ok(make_smooth(
+        gpu,
+        &neural,
+        (&shelf, retouched),
+        part,
+        &style.into(),
+        cancel,
+        report,
+    )?)
+}
+
+/// Пробует формат и кладёт итог туда, где его ждёт окно. Просьб не слушает: проба короткая.
+fn measure(gpu: &Gpu, format: FilmFormat) -> Result<(), Failure> {
+    let style = FilmStyle {
+        format,
+        ..FilmStyle::default()
+    };
+    let trial = try_format(gpu, cache_home(), style)?;
+    let mut trials = FormatTrials::of_card(&gpu.card());
+    trials.remember(format, Verdict::Works(trial));
+    Ok(())
+}
+
+/// Кодер выбрал владелец, и поправить дело может только он: причину он узнаёт словами FFmpeg.
+fn recipe_failure(error: EngineError) -> Failure {
+    match error {
+        EngineError::Encode(reason) | EngineError::InvalidRequest(reason) => {
+            eprintln!("cache: {reason}");
+            Failure::from(reason)
+        }
+        error => error.into(),
+    }
+}
+
+/// Пробует запись, которую описал владелец. Ответ ждёт окно.
+fn check(gpu: &Gpu, recipe: &FilmRecipe) -> Result<(), Failure> {
+    let trial = try_recipe(gpu, cache_home(), recipe).map_err(recipe_failure)?;
+    let kept = recipe_check::remember(&cache_folder(recipe_check::FOLDER), recipe, trial);
+    kept.map_err(|error| Failure::from(format!("The result cannot be saved: {error}")))
+}
+
+fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Result<(), Failure> {
+    let pace = file_pace(gpu, source, from, &orders.is_cancelled)?;
+    let note = pace.map_or(FileNote::NeedsNoProxy, FileNote::Takes);
+    let mut paces = FilePaces::of_card(&gpu.card());
+    let kept = paces.remember(source, note);
+    kept.map_err(|error| Failure::from(format!("The result cannot be saved: {error}")))
+}
+
+/// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.
+fn prepare(
+    gpu: &Gpu,
+    project: Project,
+    recipe: &CutoutRecipe,
+    orders: &Orders,
+    report: &mut dyn FnMut(f32),
+) -> Result<(), Failure> {
+    let cancel = &orders.is_cancelled;
+    // Маска едет за движением, а движение может идти под звук.
+    let (project, _) = hear_for_motions(project, &Knowledge::default(), cancel)
+        .map_err(|error| format!("The sound cannot be heard: {error}"))?;
+    let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
+    let paths = steady_now(gpu, &steady_shelf(u64::MAX), &needs, cancel, &mut |done| {
+        report(MOTION_SHARE * done);
+    })?;
+    // Лежащее на поверхности едет за выправленным кадром, и накидка зависит от его пути.
+    let ready = wanted.into_iter().zip(paths);
+    let ready = ready.map(|(order, path)| (order, settled(path)));
+    let ready: ReadyPaths = ready.collect();
+    let needs = masks_to_make(&project, ready, recipe)?;
+    // Вырезать предмет дольше всего остального вместе взятого.
+    let motion = if needs.cutouts.is_empty() {
+        MOTION_SHARE
+    } else {
+        MOTION_SHARE_BESIDE_CUTOUTS
+    };
+    let share = if needs.cutouts.is_empty() {
+        1.0 - motion
+    } else {
+        motion
+    };
+    make_now(gpu, &needs.veils, cancel, &mut |done| {
+        report(motion + share * done);
+    })?;
+    if needs.cutouts.is_empty() {
+        return Ok(());
+    }
+    let neural = Neural::start(gpu.clone(), || {})
+        .map_err(|error| format!("The object cannot be cut out: {error}"))?;
+    let report = RefCell::new(report);
+    let ready = motion + share;
+    Ok(cutouts::make_now(
+        gpu,
+        &neural,
+        &needs.cutouts,
+        cancel,
+        &|done| (report.borrow_mut())(ready + (1.0 - ready) * done),
+    )?)
+}
+
+fn send(message: &HelperMessage) -> Result<(), String> {
+    let line = to_line(message)?;
+    let mut output = std::io::stdout().lock();
+    output
+        .write_all(line.as_bytes())
+        .and_then(|()| output.flush())
+        .map_err(|error| error.to_string())
+}

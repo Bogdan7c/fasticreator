@@ -14,7 +14,7 @@
 - Edits: `Project::edit_clip_motion(MotionEdit)` in `project/animate.rs`; `Stretch` is the timeline handle (empty edge gets Fade, zero-length Fade disappears, tuned motions never vanish).
 - Order: keys -> motions -> following. `Clip::posed_look_at` is what the engine draws; `shown_style_at` (frame, handles, masks) includes only During.
 
-## Engine `src/engine/motion.rs`
+## Engine `crates/engine/src/motion.rs`
 `look_at`, `with_blur` (catalogue Gaussian blur always in the list once a motion blurs), `edge_transitions`. Letters: `engine/titles.rs`.
 
 ## UI

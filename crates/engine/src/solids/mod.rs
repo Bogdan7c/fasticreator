@@ -1,0 +1,114 @@
+//! Физика монтажа: из клипов получаются тела, из ручек — записи шагов, а из ответа видеокарты — места клипов.
+//!
+//! Расчёт идёт в своём потоке. Плеер и экспорт ждут нужного им шага, интерфейс — никогда: он берёт последнее, что
+//! уже посчитано.
+//!
+//! Места тел лежат в видеопамяти, и рисование читает их там же. Процессор передаёт номера шагов, а получает удары и
+//! ответы о тех немногих клипах, о которых спросило окно.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | `actor` | Кто падает: клип вместе со своими кусками, его части и их место в любой момент |
+//! | `films` | Силуэты картинок, графики и вырезанных людей: снимок клипа, обведённый контуром |
+//! | `cast` | Все тела мира с их формами |
+//! | `lattice` | Сетка узелков под гибкой картинкой |
+//! | `limp` | Мягкое, ткань и верёвки, разобранные на узелки и связи |
+//! | `matter` | Вода, песок, снег: сетка, сколько крупинок и откуда |
+//! | `fasten` | За что держатся верёвки, пружины и шарниры |
+//! | `pull` | Каждый шаг гибкого: кого ведут, как упруги связи и где точки, за которые они держатся |
+//! | `script` | Запись каждого шага: кого ведут, кого отпустили, какая погода |
+//! | `weather` | Что силы монтажа делают с воздухом и тяжестью; тем же пользуются и частицы |
+//! | `rig` | Скелеты клипов: из каких тел сложена картинка каждого |
+//! | `track` | Посчитанное: лента в видеопамяти, отпечатки и удары |
+//! | `stage` | Тела глазами клипов: позы для рисования |
+//! | `answers` | Короткие ответы окну о названных клипах |
+//! | `kept` | Посчитанное файлом: в кеше или рядом с проектом |
+//! | `works` | Поток расчёта и память готовых миров |
+mod across;
+mod actor;
+mod answers;
+mod cast;
+mod fasten;
+mod films;
+mod gas;
+mod keeping;
+mod kept;
+mod lattice;
+mod limp;
+mod matter;
+mod pull;
+mod rig;
+mod script;
+mod stage;
+mod track;
+mod waves;
+mod weather;
+mod works;
+
+pub(super) use films::Look;
+pub use films::Stock;
+pub use kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, folder_beside};
+pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
+pub(super) use weather::{Weather, full::GRAVITY};
+pub use works::SolidsWorks;
+
+use crate::model::{mask::MaskVector, settings::FrameSize};
+
+/// Перевод точек кадра в единицы расчёта.
+///
+/// Единица — сто точек в кадре высотой 1080. Все пороги решателя подобраны под тела размером около единицы, поэтому
+/// в 4K и в вертикальном кадре буквы падают одинаково.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Units {
+    /// Точек кадра в одной единице.
+    pub(super) pixels: f32,
+}
+
+impl Units {
+    pub(super) const FRAME_HEIGHT: f32 = 10.8;
+
+    pub(super) fn of(frame: FrameSize) -> Self {
+        Self {
+            pixels: frame.height() as f32 / Self::FRAME_HEIGHT,
+        }
+    }
+
+    fn length(self, pixels: f32) -> f32 {
+        pixels / self.pixels
+    }
+
+    fn point(self, place: MaskVector) -> [f32; 2] {
+        [self.length(place.x), self.length(place.y)]
+    }
+
+    fn on_frame(self, [x, y]: [f32; 2]) -> MaskVector {
+        MaskVector::new(x * self.pixels, y * self.pixels)
+    }
+}
+
+#[cfg(test)]
+mod form_tests;
+#[cfg(test)]
+mod gas_tests;
+#[cfg(test)]
+mod hit_tests;
+#[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
+mod lead_tests;
+#[cfg(test)]
+mod limp_tests;
+#[cfg(test)]
+mod matter_tests;
+#[cfg(test)]
+mod picture_tests;
+#[cfg(test)]
+mod shard_tests;
+#[cfg(test)]
+mod tape_tests;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod together_tests;
+#[cfg(test)]
+mod waves_tests;

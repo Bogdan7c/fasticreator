@@ -4,10 +4,10 @@ Human-readable: `docs/media-engine.md`, section "Экспорт".
 
 ## Export
 - Encoding runs in a helper process: the same binary with `--export-helper` (`src/main.rs` checks the flag before argument parsing). Never call `media_engine::export::export` inside the editor process, see `mem:media-engine`.
-- `src/export/request.rs`: formats, quality -> bit rate, `validate` (document only) and `check_destination` (disk; refuses to replace a project source, also through a symlink).
-- `src/export/queue.rs`: `ExportQueue`, one active job, each with its own `ExportSnapshot`. Knows only the `ExportRunner`/`ExportRun` traits; tests use `export::fake::FakeRunner` (`app.fake_exports`). Survives opening another project.
-- `src/export/process.rs`: parent side. Closing the child's stdin = cancel; killed 8 s after an unanswered cancel; a crash becomes `Failed` and the leftover `.name.<pid>.part` is removed.
-- `src/export/helper.rs`: child side; same `PlaybackPlan` + `build_timeline` as the preview. `protocol.rs`: JSON lines, the project travels in the project-file format.
+- `crates/engine/src/export/request.rs`: formats, quality -> bit rate, `validate` (document only) and `check_destination` (disk; refuses to replace a project source, also through a symlink).
+- `crates/engine/src/export/queue.rs`: `ExportQueue`, one active job, each with its own `ExportSnapshot`. Knows only the `ExportRunner`/`ExportRun` traits; tests use `export::fake::FakeRunner` (`app.fake_exports`). Survives opening another project.
+- `crates/engine/src/export/process.rs`: parent side. Closing the child's stdin = cancel; killed 8 s after an unanswered cancel; a crash becomes `Failed` and the leftover `.name.<pid>.part` is removed.
+- `crates/engine/src/export/helper.rs`: child side; same `PlaybackPlan` + `build_timeline` as the preview. `protocol.rs`: JSON lines, the project travels in the project-file format.
 - `src/ui/export.rs` modal and task list, `src/ui/export/draft.rs` form text -> request. Replacing an existing file needs a second press unless the system dialog already asked.
 - Closing during export: `EditorApp::request_close` (`src/app/close.rs`) is the only entry; it asks about the export first, then `SaveFlow` asks about unsaved changes. The export is dropped only by the real close.
 - AV1 is offered in MP4 and MKV only (FFmpeg refuses it in MOV).
@@ -18,4 +18,4 @@ Human-readable: `docs/media-engine.md`, section "Экспорт".
 - Relink: `Project::relink_media_source` changes only the path of the existing `MediaId`; `SaveFlow::mark_source_relinked` is the only owner of clearing the offline mark.
 
 ## Tests
-- `export::*::tests`, `src/export/process_tests.rs` (shell scripts act as the helper), `app::export_tests`, `tests/export_helper.rs` (whole program; encoder cases are `#[ignore]`, one per process, only with the owner's consent).
+- `export::*::tests`, `crates/engine/src/export/process_tests.rs` (shell scripts act as the helper), `app::export_tests`, `tests/export_helper.rs` (whole program; encoder cases are `#[ignore]`, one per process, only with the owner's consent).
