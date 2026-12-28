@@ -368,3 +368,17 @@ fn a_title_jumps_to_an_instrument() {
     scene.project.tie_together(&scene.knowledge);
     assert_eq!(scene.project.unheard_sounds(&scene.knowledge), []);
 }
+
+/// Описание клипа под звук файла прежнее: по нему находят физику, закреплённую до появления инструментов.
+#[test]
+fn a_clip_under_a_file_is_described_as_before() {
+    let mut scene = scene();
+    scene.hear_song();
+    let clip = scene.project.clip(scene.title).unwrap();
+    let text = format!("{clip:?}");
+    assert!(
+        text.contains("sound: File { file: MediaContentKey"),
+        "{text}"
+    );
+    assert!(!text.contains("Own"));
+}

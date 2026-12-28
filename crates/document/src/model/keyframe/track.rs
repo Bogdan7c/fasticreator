@@ -1,5 +1,8 @@
 //! Дорожка ключей одной ручки и набор дорожек, который едет вместе со своим владельцем.
-use super::{KeyframeError, Repeat, curve::Easing};
+use super::{
+    KeyframeError, Repeat,
+    curve::{Easing, EasingPreset},
+};
 use crate::model::{
     inherit::{Inherit, Way, pick, pick_each},
     time::Time,
@@ -229,6 +232,16 @@ impl<V: KeyValue> KeyframeTrack<V> {
 
     pub fn keys(&self) -> &[Keyframe<V>] {
         &self.keys
+    }
+
+    /// Где значение идёт не по прямой: от ключа до следующего, а у повтора — без конца. Между остальными ключами ход видно
+    /// по ним самим.
+    pub fn bends(&self) -> impl Iterator<Item = (Time, Option<Time>)> {
+        let pairs = self.keys.windows(2);
+        let bent = pairs.filter(|pair| pair[0].easing.preset() != Some(EasingPreset::Linear));
+        let repeats = self.repeat.and(self.keys.last());
+        bent.map(|pair| (pair[0].at, Some(pair[1].at)))
+            .chain(repeats.map(|last| (last.at, None)))
     }
 
     /// Сами ключи под правку. Порядок времени обязан сохранить тот, кто правит.

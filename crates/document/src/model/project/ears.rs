@@ -14,6 +14,7 @@ use crate::model::{
 use property::Id;
 use std::{
     collections::HashMap,
+    fmt,
     sync::{Arc, OnceLock},
 };
 
@@ -41,7 +42,7 @@ struct SoundPiece {
     sound: PieceSound,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(PartialEq)]
 enum PieceSound {
     /// Файл или инструмент.
     Own {
@@ -582,6 +583,32 @@ impl Project {
             pieces,
             known: KnownLevels::default(),
         }
+    }
+}
+
+/// По описанию клипа узнают физику, закреплённую за проектом, поэтому звук файла описан так же, как до появления
+/// инструментов.
+impl fmt::Debug for PieceSound {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut words = match self {
+            Self::Montage(montage) => return out.debug_tuple("Montage").field(montage).finish(),
+            Self::Own { key, .. } => match key {
+                SoundKey::File(file) => {
+                    let mut words = out.debug_struct("File");
+                    words.field("file", file);
+                    words
+                }
+                SoundKey::Played(key) => {
+                    let mut words = out.debug_struct("Played");
+                    words.field("key", key);
+                    words
+                }
+            },
+        };
+        if let Self::Own { levels, full, .. } = self {
+            words.field("levels", levels).field("full", full);
+        }
+        words.finish()
     }
 }
 

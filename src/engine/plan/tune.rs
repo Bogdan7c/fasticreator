@@ -138,3 +138,38 @@ impl TunedHits {
         Time::from_ticks(end)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{
+        music_tests::{clip_named, opened},
+        plan::PlaybackPlan,
+    };
+    use serde_json::json;
+
+    /// По описанию клипа узнают закреплённую физику: у клипа без инструмента оно такое же, как до появления нот.
+    #[test]
+    fn a_clip_without_an_instrument_is_described_as_before() {
+        let project = opened(json!([
+            {"op": "clip.connect", "input": {"new": {
+                "name": "Круг", "content": {"shape": {"kind": "ellipse"}},
+                "timeline": {"start": "0s", "end": "1s"}}}},
+            {"op": "instrument.place", "input": {"new": {
+                "name": "Ветер", "sound": {"name": "wind"},
+                "timeline": {"start": "0s", "end": "1s"}}}},
+        ]));
+        let plan = PlaybackPlan::snapshot(&project).unwrap();
+        let described = |name: &str| {
+            let id = clip_named(&project, name);
+            let clip = plan.montage().clips().find(|clip| clip.id() == id);
+            format!("{:?}", clip.unwrap())
+        };
+        let plain = described("Круг");
+        assert!(plain.starts_with("PlaybackClip { clip: Clip {"));
+        assert!(
+            plain.ends_with("inside: None, wardrobe: None, card: None }"),
+            "{plain}"
+        );
+        assert!(described("Ветер").contains("card: None, tune: "));
+    }
+}

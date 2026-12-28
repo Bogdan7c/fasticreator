@@ -19307,6 +19307,12 @@
           "type": "boolean"
         },
         "name": {"type":"string","x-content":true},
+        "not_understood": {
+          "default": [],
+          "description": "Ручки и свойства нот, которых этот инструмент не знает. Они хранятся в проекте, а в звуке их нет.",
+          "items": {"$ref":"#/output_types/Key"},
+          "type": "array"
+        },
         "output": {
           "default": null,
           "description": "Имя выхода, в который инструмент играет. Не назван — на дорожку своего клипа.",

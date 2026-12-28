@@ -500,6 +500,7 @@ fn unknown_things_survive_the_file() {
     assert_eq!(organ.output.as_deref(), Some("brass bus"));
     assert_eq!(organ.values().get(&id("drawbar")), Some(&7.0.into()));
     assert!(organ.node().is_none());
+    assert!(again.not_understood_by(instrument).is_empty());
     let pattern = again.patterns().get(pattern_of(&again, clip)).unwrap();
     let mut notes = pattern.notes();
     assert!(notes.any(|(_, _, note)| note.expression.contains_key(&id("bow"))));
@@ -516,6 +517,14 @@ fn unknown_things_survive_the_file() {
     };
     assert_eq!(refused.unwrap_err(), CommandError::Clip(reason));
     reopened(other.document());
+    // Знакомый инструмент играет их ноты, а чего в них не понимает, называет.
+    let edit = InstrumentEdit::BecomeKind(InstrumentKind::ours("bell"));
+    apply_ok(
+        &mut other,
+        EditorCommand::EditInstrument { instrument, edit },
+    );
+    let strange = other.document().not_understood_by(instrument);
+    assert_eq!(strange.into_iter().collect::<Vec<_>>(), [id("bow")]);
     editor.undo().unwrap();
 }
 

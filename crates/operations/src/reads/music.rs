@@ -95,6 +95,9 @@ pub struct InstrumentView {
     pub is_known: bool,
     /// Постоянные значения ручек, у незнакомого инструмента — какими их записали.
     pub values: KnobValues,
+    /// Ручки и свойства нот, которых этот инструмент не знает. Они хранятся в проекте, а в звуке их нет.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_understood: Vec<Key>,
     /// Собственная запись поставщика, в base64.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("contentEncoding" = "base64", "x-content" = true))]
@@ -116,6 +119,11 @@ impl InstrumentView {
             sound: InstrumentSound::write(&instrument.kind),
             is_known: instrument.node().is_some(),
             values: KnobValues::write(instrument.values()),
+            not_understood: project
+                .not_understood_by(id)
+                .into_iter()
+                .map(|id| Key::write(&id))
+                .collect(),
             state: state.map(|state| STANDARD.encode(state)),
             output: instrument.output.clone(),
             clips: clips(project.clips_playing(id)),
