@@ -156,7 +156,7 @@ fn a_number_being_typed_is_kept() {
     assert_eq!(clip.evaluated_style_at(seconds(1.0)).opacity, 55.0);
 }
 
-/// Поле поиска ничего не теряет, но отличить его от прочих окно не берётся.
+/// Для чужой просьбы набор — это курсор в любом поле, и в поиске тоже: клавиши сейчас его.
 #[test]
 fn typing_is_not_interrupted() {
     let mut desk = Desk::new();

@@ -13,11 +13,11 @@ use crate::{
         table::TableSpec,
     },
 };
-use egui::{Key, Modifiers, PointerButton};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use kernel::reasons;
 use operations::reasons as language;
-use protocol::{Place, Sequence, VariantId};
+use protocol::{Place, Sequence, VariantId, window::WindowBusy};
 
 fn folded(desk: &mut Desk) -> ClipId {
     let second = desk.video(1);
@@ -205,6 +205,41 @@ fn show_waits_for_a_title() {
     desk.point(json!({ "object": clip(title) }), "too long");
     show_is_off(&mut desk, "Finish typing first");
     assert!(desk.app().state.title_tool.writing().is_some());
+}
+
+/// В поиске терять нечего, и Show отвечает с первого щелчка. Недописанное число пропало бы: его ждут.
+#[test]
+fn show_waits_for_a_number_but_not_for_a_search() {
+    let mut desk = Desk::new();
+    let (first, second) = (desk.video(0), desk.video(1));
+    desk.window().harness.set_size(Vec2::new(1700.0, 1100.0));
+    desk.app().state.select_clip(first);
+    desk.point(json!({ "object": clip(second) }), "here");
+    let harness = &desk.window().harness;
+    let slider = harness.get_by_role_and_label(Role::Slider, "Opacity");
+    let slider = slider.rect();
+    let number = Pos2::new(slider.right() + 30.0, slider.center().y);
+    let search = harness.get_all_by_role(Role::TextInput).next();
+    let search = search.expect("поле поиска в библиотеке").rect().center();
+    let press = |desk: &mut Desk, at: Pos2| {
+        desk.window()
+            .click_at(at, PointerButton::Primary, Modifiers::NONE);
+    };
+    press(&mut desk, number);
+    desk.window().harness.event(Event::Text("55".to_owned()));
+    desk.window().settle();
+    assert!(desk.is_shown("Finish typing first"));
+    desk.window().press(Modifiers::NONE, Key::Escape);
+
+    press(&mut desk, search);
+    desk.window().harness.event(Event::Text("talk".to_owned()));
+    desk.window().settle();
+    assert_eq!(desk.app().state.library.query.search, "talk");
+    assert_eq!(desk.state().busy, Some(WindowBusy::Typing));
+    let show = desk.window().harness.get_by_label("Show").rect().center();
+    press(&mut desk, show);
+    assert_eq!(desk.state().chosen.clips, [clip(second)]);
+    assert_eq!(desk.app().state.library.query.search, "talk");
 }
 
 /// Чего нет, то и не советуют: у каждой пропажи своя причина.
