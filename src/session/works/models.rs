@@ -7,7 +7,7 @@ use super::{
     underway::Underway,
 };
 use crate::engine::models::ModelLibrary;
-use kernel::{Waker, reasons};
+use kernel::reasons;
 use model_store::{Model, Presence, Purpose, StoreError, Terms};
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value,
@@ -54,30 +54,26 @@ pub(super) struct Fetch {
     taken: Arc<Mutex<HashSet<String>>>,
 }
 
-/// Эту модель качают здесь. Кончили или бросили — ждущие об этом узнают.
+/// Эту модель качают здесь. Ждущих будить незачем: скачанная уже лежит на диске, и об этом прозвенело, а конец работы ядро говорит само.
 struct Taken {
     model: String,
     all: Arc<Mutex<HashSet<String>>>,
-    waker: Waker,
 }
 
 impl Drop for Taken {
     fn drop(&mut self) {
         let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
         all.remove(&self.model);
-        drop(all);
-        self.waker.wake();
     }
 }
 
 impl Fetch {
     /// `None` — модель уже качают.
-    fn take(&self, model: &Model, waker: Waker) -> Option<Taken> {
+    fn take(&self, model: &Model) -> Option<Taken> {
         let mut all = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
         all.insert(model.id.clone()).then(|| Taken {
             model: model.id.clone(),
             all: Arc::clone(&self.taken),
-            waker,
         })
     }
 }
@@ -180,7 +176,7 @@ impl Fetch {
             if underway.should_stop() {
                 return Err(left());
             }
-            if let Some(taken) = self.take(model, underway.waker()) {
+            if let Some(taken) = self.take(model) {
                 break taken;
             }
             // Чужое скачивание тоже видно по диску.

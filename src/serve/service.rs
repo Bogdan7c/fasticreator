@@ -251,8 +251,6 @@ impl Service {
         // запись: к ней доделают и то, что успели начать.
         drop(self.save(stop));
         self.settings.write_last(&|| stop.is_asked_again());
-        // Готовое службам уже не взять, а недоделанное никому не нужно.
-        self.engine.stop_works();
         lock(&self.desk).shut();
         self.wait_for_started_work(stop);
         let saved = self.save(stop);

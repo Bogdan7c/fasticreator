@@ -206,6 +206,10 @@ mod tests {
             });
         }
         assert_eq!(attention.heavy(PAUSE), Heavy::Asked, "рука держит");
+        // Замерла, и окно не рисуют: это ещё не покой.
+        let short = Duration::from_millis(5);
+        std::thread::sleep(short);
+        assert_eq!(attention.heavy(short), Heavy::Asked, "рука замерла");
         attention.watch(Sight {
             version: 2,
             ..still(21)

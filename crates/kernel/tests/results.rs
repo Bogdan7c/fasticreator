@@ -466,9 +466,11 @@ fn a_neighbour_between_the_two_locks_is_noticed() {
         order(&ann, "dim", json!({}));
         let run = start(&desk);
         let (at_desk, by) = (desk.clone(), Client::new(ann.session.clone(), ann.link));
-        // Первый вход — взгляд на работу, второй — выпуск.
-        cut.before_entry(2, move || deed(&at_desk, &by));
-        let finished = finish(&desk, run);
+        let clip = first_clip(&desk.document());
+        let dim = |batch: &mut Batch| Ok(batch.take(dimmed(clip)).map(drop)?);
+        // Документ читает сама проверка, потом сессия смотрит на работу, а третий вход — выпуск.
+        cut.before_entry(3, move || deed(&at_desk, &by));
+        let finished = finish_with(&desk, run, WhileInHand::Waits, &dim);
         assert!(cut.has_happened(), "{told}");
         match (finished, expected) {
             (Finished::Settled(settled), Some(expected)) => assert_eq!(settled, expected, "{told}"),
@@ -504,6 +506,14 @@ fn a_job_of_the_program_edits_for_the_owner() {
     assert_eq!(settled(finish(&desk, start(&desk))), Settled::Accepted);
     assert_eq!(opacity(&desk), DIMMED as f32);
     desk.session.undo(desk.window).unwrap();
+    assert_eq!(desk.document(), document);
+    // Работа, которой до проекта дела нет, переживает его смену и потому править не вправе.
+    let of_nobody = JobOrder {
+        result: ResultIs::OnItsOwn,
+        ..own(Some(input))
+    };
+    desk.host.order_job(of_nobody).unwrap();
+    assert_eq!(settled(finish(&desk, start(&desk))), Settled::Failed);
     assert_eq!(desk.document(), document);
 }
 

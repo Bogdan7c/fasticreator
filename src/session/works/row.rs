@@ -310,7 +310,10 @@ impl Shared {
                 let _ = host.finish_job(run, Outcome::Failed(crashed()), &InputVersions::new());
                 continue;
             };
-            let held = Arc::clone(service).work(&host, run, &self.tools);
+            // Упасть служба может и не в расчёте: сверяя вход или готовя правку. Брошенную работу ядро закончит само, а поток нужен и
+            // следующим.
+            let working = AssertUnwindSafe(|| Arc::clone(service).work(&host, run, &self.tools));
+            let held = catch_unwind(working).unwrap_or_default();
             self.held().extend(held);
         }
     }

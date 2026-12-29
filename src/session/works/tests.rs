@@ -80,6 +80,41 @@ impl craft::Craft for Listening {
     }
 }
 
+/// Служба, которая падает, сверяя вход: при заказе он ещё сходился.
+#[derive(Default)]
+struct Stumbling {
+    is_counted: std::sync::atomic::AtomicBool,
+}
+
+impl craft::Craft for Stumbling {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "sound.stumble",
+            summary: "Падает на сверке.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> InputVersions {
+        let is_counted = self.is_counted.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(!is_counted, "так падает сверка");
+        InputVersions::new()
+    }
+
+    fn make(&self, (): &(), _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        self.is_counted
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(craft::Made::Told(Default::default()))
+    }
+}
+
 struct Bench {
     host: Host,
     engine: EnginePorts,
@@ -97,7 +132,10 @@ impl Bench {
 
     /// `change` подменяет инструменты.
     fn with(change: impl FnOnce(&mut Tools)) -> Self {
-        let limits = ClientSettings::default();
+        Self::within(ClientSettings::default(), change)
+    }
+
+    fn within(limits: ClientSettings, change: impl FnOnce(&mut Tools)) -> Self {
         let desk = ExportDesk::new(Box::new(FakeRunner::default()), limits.exports_kept());
         let models = FakeModels::default();
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
@@ -106,6 +144,7 @@ impl Bench {
         let mut engine = EnginePorts::new(tools.clone(), desk, &limits);
         let mut services = all();
         services.push(Arc::new(Of(Listening)));
+        services.push(Arc::new(Of(Stumbling::default())));
         engine.works = Works::of(services, tools);
         let (project, media, track) = spoken_film();
         let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
@@ -266,6 +305,40 @@ fn a_crashed_service_ends_only_its_own_work() {
     assert!(matches!(bench.ended(usual), JobState::Done { .. }));
 }
 
+/// Упала уже после расчёта: работа не висит вечно, а следующую делает тот же поток.
+#[test]
+fn a_service_that_stumbles_later_does_not_take_the_thread_with_it() {
+    let bench = Bench::new();
+    let stumbling = bench.orders(bench.owner, "sound.stumble", json!({}));
+    let listening = bench.orders(bench.owner, "sound.listen", json!({}));
+    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
+    bench.wait(listening, "следующей", is_running);
+    let state = bench.ended(stumbling);
+    assert!(matches!(state, JobState::Failed { .. }), "{state:?}");
+}
+
+/// В своей ветке программа балансирует и без права на сам проект. Проект остаётся каким был.
+#[test]
+fn a_program_balances_its_own_variant() {
+    let bench = Bench::new();
+    let guest = bench.guest("guest", &[Right::ReadProject, Right::EditOwnVariant]);
+    let refused = bench.acts(guest, balance::BALANCE, podcast()).unwrap_err();
+    assert_eq!(refused.missing_right, Some(Right::EditDirectly));
+    let made = bench.acts(guest, "variant.make", json!({ "name": "Loud" }));
+    let variant = made.unwrap()["id"].as_u64().unwrap();
+    let before = bench.master();
+    let input = json!({ "loudness": -16.0, "variant": variant });
+    let job = bench.orders(guest, balance::BALANCE, input);
+    let state = bench.ended(job);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    assert_eq!(bench.master(), before);
+    let host = &bench.host;
+    let own = host
+        .frozen(host.project_turn(), VariantId(variant))
+        .unwrap();
+    assert_ne!(own.document.settings().audio().master().db(), before);
+}
+
 /// Вход стал другим — расчёт бросают сразу, а не досчитывают ненужное. Правка в стороне его не трогает.
 #[test]
 fn a_work_whose_input_has_changed_is_dropped_at_once() {
@@ -307,6 +380,51 @@ fn kinds_of_work_do_not_wait_for_each_other() {
     );
     assert!(matches!(bench.ended(relinking), JobState::Done { .. }));
     assert!(!bench.job(fetching).state.is_over());
+}
+
+/// Сколько скачиваний идёт разом, решает настройка.
+#[test]
+fn the_settings_say_how_much_goes_at_once() {
+    for at_once in [1, 3] {
+        let limits = ClientSettings {
+            downloads_at_once: at_once,
+            ..ClientSettings::default()
+        };
+        let bench = Bench::within(limits, |_| ());
+        let order = |model| bench.orders(bench.owner, models::FETCH, json!({ "models": [model] }));
+        order(HOLDER);
+        bench.models.wait_for(HOLDER);
+        let second = order(EDGE);
+        if at_once > 1 {
+            bench.models.wait_for(EDGE);
+            continue;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let state = bench.job(second).state;
+        assert!(matches!(state, JobState::Queued { .. }), "{state:?}");
+        bench.models.finish(HOLDER, Ok(()));
+        bench.models.wait_for(EDGE);
+    }
+}
+
+/// Права называет сама служба, и сверяют их при заказе: ждать расчёта ради отказа незачем.
+#[test]
+fn an_order_without_its_right_is_refused_at_once() {
+    let bench = Bench::new();
+    let watcher = bench.guest("watcher", &[Right::ReadProject, Right::ReadFiles]);
+    let found = bench.relink(fake::voice().to_str().unwrap());
+    let fetch = json!({ "models": [HOLDER] });
+    for (action, input, right) in [
+        (balance::BALANCE, podcast(), Right::EditDirectly),
+        (relink::RELINK, found.clone(), Right::EditDirectly),
+        (models::FETCH, fetch, Right::Network),
+    ] {
+        let refused = bench.acts(watcher, action, input).unwrap_err();
+        assert_eq!(refused.missing_right, Some(right), "{action}");
+    }
+    let editor = bench.guest("editor", &[Right::ReadProject, Right::EditDirectly]);
+    let refused = bench.acts(editor, relink::RELINK, found).unwrap_err();
+    assert_eq!(refused.missing_right, Some(Right::ReadFiles));
 }
 
 /// Две программы просят одну и ту же сеть, у второй — вместе с другой. Качают её один раз, долю видят обе, и готово у обеих.
@@ -483,6 +601,21 @@ fn only_what_is_heard_makes_the_balance_outdated() {
     }
 }
 
+/// Всё уже стоит как надо: работа кончается готовым, а в истории от неё ни следа.
+#[test]
+fn a_second_balance_has_nothing_to_change() {
+    let bench = Bench::new();
+    let first = bench.orders(bench.owner, balance::BALANCE, podcast());
+    assert!(matches!(bench.ended(first), JobState::Done { .. }));
+    let revision = bench.host.revision();
+    let second = bench.orders(bench.owner, balance::BALANCE, podcast());
+    let JobState::Done { result } = bench.ended(second) else {
+        panic!("второй баланс не вышел");
+    };
+    assert_eq!(result.unwrap()["revision"], revision.0);
+    assert_eq!(bench.host.revision(), revision);
+}
+
 /// Пока файл читали, источнику нашли другой: поздняя замена его не затирает.
 #[test]
 fn a_late_relink_does_not_replace_a_newer_one() {
@@ -539,7 +672,7 @@ fn at_the_end_nothing_is_finished_and_nothing_new_is_taken() {
     let fetching = bench.orders(bench.owner, models::FETCH, input(HOLDER));
     bench.models.wait_for(HOLDER);
     let began = Instant::now();
-    bench.engine.stop_works();
+    bench.engine.close();
     assert!(
         began.elapsed() < Duration::from_secs(2),
         "ждать было некого"
@@ -564,7 +697,7 @@ fn a_stuck_service_does_not_hold_the_exit() {
     let stuck = bench.orders(bench.owner, relink::RELINK, bench.relink("/found/slow.wav"));
     gate.wait_for_work();
     let began = Instant::now();
-    bench.engine.stop_works();
+    bench.engine.close();
     assert!(began.elapsed() < PATIENCE / 4);
     assert_eq!(bench.job(stuck).state, JobState::Stopping);
     gate.open();

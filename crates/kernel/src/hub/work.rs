@@ -179,19 +179,12 @@ impl Hub {
         settled
     }
 
-    /// Ждут ли ещё результата этой работы. `Err` — право, по которому её заказали, с тех пор отобрали.
-    pub(crate) fn expected(&mut self, run: &JobRun, now: Now) -> Result<Option<Expected>, Refusal> {
+    /// Ждут ли ещё результата этой работы. Отобрали право, по которому её заказали, или вышел его срок — уже нет: такую останавливают
+    /// вместе с правом.
+    pub(crate) fn expected(&mut self, run: &JobRun, now: Now) -> Option<Expected> {
         self.advance(now);
         self.settle_up();
-        let Some(expected) = self.jobs.expected(run) else {
-            return Ok(None);
-        };
-        if let Some(permit) = &expected.permit {
-            let gone = || Refusal::new(RefusalCode::Forbidden);
-            let customer = self.clients.get(permit.client).ok_or_else(gone)?;
-            self.honours(customer, permit)?;
-        }
-        Ok(Some(expected))
+        self.jobs.expected(run)
     }
 
     /// Останавливает все работы этих видов: исполнять их больше некому.

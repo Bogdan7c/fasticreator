@@ -137,6 +137,27 @@ fn one_download_serves_the_person_and_the_program() {
     assert_eq!(models.started(), [HOLDER, SURFACES]);
 }
 
+/// Модели скачала программа, а человек ни о чём не просил: предложение скачать уходит само.
+#[test]
+fn a_model_fetched_by_a_program_is_ready_for_the_person() {
+    let mut bench = Bench::new();
+    let helper = bench.helper_with([Right::Network]).0;
+    let models = bench.window.app().fake_models.clone();
+    let network = |window: &mut Window| window.app().state.track_tool.network.clone();
+    let offered = network(&mut bench.window);
+    assert!(
+        matches!(offered, NetworkView::Missing { .. }),
+        "{offered:?}"
+    );
+    let input = json!({ "models": [HOLDER, SURFACES] });
+    helper.order("models.fetch", input).unwrap();
+    models.finish(HOLDER, Ok(()));
+    models.finish(SURFACES, Ok(()));
+    bench.window.wait_until("сети на месте", |window| {
+        network(window) == NetworkView::Settled
+    });
+}
+
 /// Владелец останавливает чужую работу, и программа узнаёт об этом.
 #[test]
 fn the_person_stops_the_work_of_a_program() {

@@ -151,10 +151,11 @@ impl Inside {
         while_in_hand: WhileInHand,
         now: Now,
     ) -> Result<Admitted, Halt> {
-        let expected = self.hub.expected(run, now)?.ok_or(Halt::Stopped)?;
+        let expected = self.hub.expected(run, now).ok_or(Halt::Stopped)?;
         let input = run.input().ok_or_else(unexpected)?;
+        // Править вправе только та, что считала для этого проекта: остальных, открывая другой, остановили.
         if run.versions().get(PROJECT_INPUT) != Some(&self.world.number) {
-            return Err(Halt::Outdated);
+            return Err(unexpected().into());
         }
         self.check_sound()?;
         // Последняя запись файла не должна гнаться за готовыми работами, а пока человек решает, расставаться ли с проектом, тот под

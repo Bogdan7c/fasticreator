@@ -82,11 +82,6 @@ impl EnginePorts {
         self.works.start(host, &limits.at_once())
     }
 
-    /// Службам работать больше незачем: проект записан, а недоделанное ему уже не нужно.
-    pub fn stop_works(&mut self) {
-        self.works.close();
-    }
-
     /// Начинает нести экспорты клиентов в общую очередь.
     pub fn carry_exports(&mut self, host: &Host, finished: Finished) -> std::io::Result<()> {
         self.worker = Some(ExportWorker::start(host, self.desk.clone(), finished)?);
