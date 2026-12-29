@@ -1,5 +1,5 @@
 //! Ключи запуска службы.
-use crate::session::door::{Access, Level, SettingsAccess};
+use crate::session::door::{Access, Allowed, Level, SettingsAccess};
 use protocol::{Decision, Grant, Right};
 use std::{path::PathBuf, slice::Iter};
 
@@ -32,6 +32,10 @@ pub(super) struct Extras {
     pub uses_network: bool,
     /// Читать или менять настройки программы.
     pub settings: SettingsAccess,
+    /// Класть на личные полки человека и убирать с них.
+    pub shelves: Allowed,
+    /// Приносить код своих эффектов.
+    pub own_effects: Allowed,
 }
 
 impl Extras {
@@ -45,6 +49,8 @@ impl Extras {
             "--read-settings" if self.settings.changes() => {}
             "--read-settings" => self.settings = SettingsAccess::See,
             "--change-settings" => self.settings = SettingsAccess::Change,
+            "--change-shelves" => self.shelves = Allowed::Yes,
+            "--own-effects" => self.own_effects = Allowed::Yes,
             _ => return false,
         }
         true
@@ -61,6 +67,8 @@ impl Extras {
                 usual.export
             },
             settings: self.settings,
+            shelves: self.shelves,
+            own_effects: self.own_effects,
             ..usual
         };
         let more = [
@@ -96,9 +104,9 @@ pub(super) fn read(args: &[String]) -> Result<Asked, String> {
     let has_rights = level.is_some() || !folders.is_empty() || extras != Extras::default();
     if !is_streamed && has_rights {
         return Err(
-            "--level, --folder, --export, --diagnostics, --network, --read-settings and --change-settings \
-             describe the program at the other end of --stdin; everyone else is a connector with rights of \
-             its own."
+            "--level, --folder, --export, --diagnostics, --network, --read-settings, --change-settings, \
+             --change-shelves and --own-effects describe the program at the other end of --stdin; everyone \
+             else is a connector with rights of its own."
                 .to_owned(),
         );
     }

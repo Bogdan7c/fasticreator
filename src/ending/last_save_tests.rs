@@ -234,3 +234,80 @@ fn a_copy_the_disk_would_not_give_up_is_removed_later() {
     .unwrap();
     assert!(!copy.exists(), "о ней забыли");
 }
+
+/// Диск, который завис: кто спросил его в это время, ждёт, пока он не проснётся, а кто спросит потом, получит ответ сразу.
+mod hung_disk {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static IS_HUNG: AtomicBool = AtomicBool::new(false);
+    static IS_AWAKE: AtomicBool = AtomicBool::new(false);
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn hang() {
+        IS_HUNG.store(true, Ordering::SeqCst);
+    }
+
+    /// Новым отвечает, а о тех, кто ждёт, ещё не вспомнил.
+    pub fn answer_the_next() {
+        IS_HUNG.store(false, Ordering::SeqCst);
+    }
+
+    /// Отвечает всем, кто ждал, и говорит, сколько их было.
+    pub fn wake() -> usize {
+        IS_AWAKE.store(true, Ordering::SeqCst);
+        WAITING.load(Ordering::SeqCst)
+    }
+
+    /// Живёт ли папка в памяти: нет, но узнают это не сразу.
+    pub fn ask(_: &std::path::Path) -> bool {
+        if IS_HUNG.load(Ordering::SeqCst) {
+            WAITING.fetch_add(1, Ordering::SeqCst);
+            while !IS_AWAKE.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        false
+    }
+}
+
+/// Последняя запись зависла вместе с диском, не дойдя ни до прежней копии, ни до новой, и её перестали ждать. Работу дописали и сберегли, а
+/// тут диск проснулся. Прежняя запись не ложится поверх свежей и второй копии рядом не заводит: при запуске ту приняли бы за самую новую.
+#[test]
+fn a_write_that_woke_up_late_does_not_cover_the_rescued_work() {
+    let desk = Desk::holding(Fixture::load(FixtureId::MixedMedia).into_project().into());
+    let shared = [desk.folder.path().to_owned()];
+    let places = SafePlaces::of(None, shared).that_answer(hung_disk::ask);
+    desk.home.keep_copies_in(places.clone());
+    let mut last = desk.last_save();
+    let mut keep = || last.keep(Duration::ZERO, &|| true);
+    let markers = |copy: &std::path::Path| {
+        let loaded = load_document(copy).unwrap();
+        loaded.document.markers().len()
+    };
+    desk.mark(1.0);
+    let Ok(Kept::Aside { copy, .. }) = keep() else {
+        panic!("диск ещё здоров");
+    };
+    desk.mark(2.0);
+    hung_disk::hang();
+    let lost = keep();
+    assert!(matches!(lost, Err(NotSafe::Nowhere(_))), "{lost:?}");
+    hung_disk::answer_the_next();
+    desk.mark(3.0);
+    let kept = keep();
+    assert!(
+        matches!(&kept, Ok(Kept::Aside { copy: same, .. }) if *same == copy),
+        "{kept:?}"
+    );
+    let fresh = markers(&copy);
+    assert!(hung_disk::wake() > 1, "ждали обе дороги");
+    // Проснувшиеся записи идут мимо нас: смотрят дольше, чем они длятся.
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        assert_eq!(markers(&copy), fresh, "свежую работу накрыла прежняя");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Программа ушла, и следующий запуск видит одну копию.
+    desk.home.let_go();
+    assert_eq!(places.untold(&[]), [copy]);
+}

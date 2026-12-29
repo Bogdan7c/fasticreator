@@ -31,6 +31,8 @@ Options of add:
   --network          it may download the models of neural networks
   --read-settings    it may read the settings of the editor
   --change-settings  it may read and change them
+  --change-shelves   it may change your presets, curves, title styles, templates and fonts
+  --own-effects      it may bring code of its own effects
   --page <address>   a page that may connect from a browser, like http://localhost:5173; can be repeated
 ";
 

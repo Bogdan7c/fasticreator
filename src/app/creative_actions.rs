@@ -1,13 +1,14 @@
 //! Титры, фигуры, эффекты и переходы из библиотеки: выбирает клип и отправляет команду документу.
 
 use super::EditorApp;
+use super::aim_effect::DroppedTable;
 use super::file_dialogs::FilePurpose;
+use super::shelf_desk::Awaited;
 use crate::editor::{EditorAction, EditorCommand, PhysicsEdit};
 use crate::effect_library::LutKey;
 use crate::engine::visible_area;
 use crate::library::{CreativeEntry, DEFAULT_TEXT_DURATION, DEFAULT_TRANSITION_DURATION};
 use crate::library::{LibraryTab, Tied, WorldPiece};
-use crate::lut_file::read_lut;
 use crate::model::creative::{EffectInstance, EffectPlacement};
 use crate::model::creative::{EffectKind, Joint, Transition};
 use crate::model::difference::DocumentObject;
@@ -25,10 +26,12 @@ use crate::model::shape::{Shape, ShapeBuild, ShapeKind};
 use crate::model::simulation::ParticlePreset;
 use crate::model::source_color::SourceColor;
 use crate::model::time::{Time, TimeRange, TimeSpan};
+use crate::shelves::Deed;
 use crate::title_styles::StylePlace;
 use crate::ui::inspector::EffectListRequest;
 use crate::ui::notices;
 use crate::ui::timeline::{CreativeDrop, layer_range};
+use color::Lut;
 use effect_catalog::Effect;
 use property::Id;
 use std::sync::Arc;
@@ -319,7 +322,7 @@ impl EditorApp {
         )
     }
 
-    /// Кладёт эффект плитки. Отдаёт его, если он сразу встал на клип: слой и ещё не выбранный файл — это `None`.
+    /// Кладёт эффект плитки. Отдаёт его, если он сразу встал на клип: слой и таблица, которую ещё читают, — это `None`.
     pub(super) fn put_effect(
         &mut self,
         entry: CreativeEntry,
@@ -331,7 +334,10 @@ impl EditorApp {
                 self.ask_for_file(FilePurpose::Lut(destination));
                 None
             }
-            CreativeEntry::Lut(key) => self.put_library_lut(key, destination),
+            CreativeEntry::Lut(key) => {
+                self.put_library_lut(key, destination, None);
+                None
+            }
             CreativeEntry::Title
             | CreativeEntry::Subtitle
             | CreativeEntry::TitleStyle(_)
@@ -441,19 +447,30 @@ impl EditorApp {
         self.ask_for_file(FilePurpose::Lut(destination));
     }
 
-    pub(super) fn add_lut(
+    /// Таблица из файла, который выбрал человек. Читает файл хозяин полок, а на полку он не ложится.
+    pub(super) fn add_lut(&mut self, destination: EffectDestination, file: std::path::PathBuf) {
+        self.ask_for_table(destination, file, None);
+    }
+
+    fn ask_for_table(
         &mut self,
         destination: EffectDestination,
         file: std::path::PathBuf,
-    ) -> Option<EffectId> {
-        let table = match read_lut(&file) {
-            Ok(table) => table,
-            Err(error) => {
-                eprintln!("LUT: {error:?}");
-                self.state.notify(notices::lut_error_text(&error));
-                return None;
-            }
+        dropped: Option<DroppedTable>,
+    ) {
+        let awaited = Awaited::Table {
+            destination,
+            dropped,
         };
+        self.ask_shelf(Deed::ReadTable { file }, awaited);
+    }
+
+    /// Прочитанная таблица ложится туда, куда её просили. `None` — слой или клип, который её не принял.
+    pub(super) fn put_table(
+        &mut self,
+        destination: EffectDestination,
+        table: Arc<Lut>,
+    ) -> Option<EffectId> {
         let source = match &destination {
             EffectDestination::Clips(clips) => self.color_of(clips),
             // Слой видит уже готовую картинку.
@@ -466,16 +483,22 @@ impl EditorApp {
     /// Таблица из папки пользователя: по щелчку она ложится туда же, куда и эффект.
     pub(super) fn add_library_lut(&mut self, key: LutKey) {
         let destination = self.selected_destination();
-        self.put_library_lut(key, destination);
+        self.put_library_lut(key, destination, None);
     }
 
-    fn put_library_lut(&mut self, key: LutKey, destination: EffectDestination) -> Option<EffectId> {
+    /// Таблицу ещё прочтут, и встанет она в одном из следующих кадров. `dropped` — её бросили на картинку, и ограничить её надо тем, что
+    /// под рукой.
+    pub(super) fn put_library_lut(
+        &mut self,
+        key: LutKey,
+        destination: EffectDestination,
+        dropped: Option<DroppedTable>,
+    ) {
         let file = self.state.effects.luts().get(key);
-        let Some(file) = file.map(|lut| lut.path().to_owned()) else {
-            self.state.notify(notices::LUT_IS_GONE);
-            return None;
-        };
-        self.add_lut(destination, file)
+        match file.map(|lut| lut.path().to_owned()) {
+            Some(file) => self.ask_for_table(destination, file, dropped),
+            None => self.state.notify(notices::LUT_IS_GONE),
+        }
     }
 
     /// Чем снят тот из клипов, который получит эффект.

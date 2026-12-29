@@ -148,5 +148,6 @@ pub(crate) fn not_kept_text(why: &NotKept) -> String {
         NotKept::File(error) => write_error_text(error),
         NotKept::TooSlow => "the disk does not answer".to_owned(),
         NotKept::NoPlace => "there is no folder to keep it in".to_owned(),
+        NotKept::Outdated => "newer work is already kept".to_owned(),
     }
 }

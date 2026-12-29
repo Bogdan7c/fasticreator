@@ -26,6 +26,7 @@ Owner decisions (binding):
 - Restore detail / upscale by networks, retouch order, waiting time: `mem:detail`.
 - Smooth motion (frames drawn between real ones, motion blur): `mem:smooth-motion`.
 - Settings of the program (registry, owner, file, rights, how to add one): `mem:settings`. Settings window, disk cache care, planned render cache: `mem:settings-cache`.
+- Personal shelves (presets, curves, title styles, own effects, LUTs, templates, fonts), for the window, the service and other programs: `mem:shelves`.
 - Compound clips (nested montages, `SequenceId`, `Material`): `mem:compound-clips`.
 - Titles (letters, fonts, styles, typing on the frame): `mem:titles`.
 - Shapes, drawing in the player, guides on the picture: `mem:shapes`.

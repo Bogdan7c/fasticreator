@@ -1,8 +1,8 @@
 //! События. Поток один и пронумерован; клиент видит те, на которые подписан и имеет право.
 use crate::{
     ClientId, ClientKind, ClientName, Decision, EventNumber, GestureId, Grant, Job, JobId,
-    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, Shown, Touched, VariantChange,
-    VariantId,
+    OperationId, ProjectId, Question, QuestionId, Refusal, Revision, ShelfItem, ShelfName, Shown,
+    Touched, VariantChange, VariantId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,8 @@ pub enum Topic {
     Diagnostics,
     /// Настройки программы.
     Settings,
+    /// Личные полки человека.
+    Shelves,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -163,6 +165,9 @@ pub enum EventBody {
     /// в ответе на просьбу: там бывают пути и названия.
     Acted {
         action: String,
+        /// Личная полка, которую просьба назвала. Что на ней стало с вещами, скажет `shelf_changed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shelf: Option<ShelfName>,
         /// Работа, которую действие завело.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         job: Option<JobId>,
@@ -177,6 +182,16 @@ pub enum EventBody {
         /// Растёт с каждой переменой и считается с запуска программы.
         version: u64,
         names: Vec<String>,
+    },
+    /// На личной полке человека что-то появилось, сменилось или пропало, кто бы это ни сделал: владелец, чужая программа, соседний
+    /// редактор или рука в папке. Самих вещей здесь нет: их читают через `shelf.get`.
+    ShelfChanged {
+        /// Растёт с каждой переменой на любой из полок и считается с запуска программы.
+        version: u64,
+        shelf: ShelfName,
+        /// Затронутые вещи, в том числе пропавшие. `None` — их слишком много: полку перечитывают целиком.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<Vec<ShelfItem>>,
     },
 }
 
@@ -205,6 +220,7 @@ impl EventBody {
             | Self::Acted { .. } => Topic::Clients,
             Self::Diagnostic { .. } => Topic::Diagnostics,
             Self::SettingsChanged { .. } => Topic::Settings,
+            Self::ShelfChanged { .. } => Topic::Shelves,
         }
     }
 

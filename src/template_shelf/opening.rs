@@ -6,7 +6,12 @@ use crate::{
     project_file::{LoadError, Renumbering, decode, decode_renumbered},
 };
 use lettering::Fonts;
-use std::{collections::HashMap, fs::File, io::BufReader, path::Path};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::{self, BufReader, Read as _, Write},
+    path::Path,
+};
 use template_file::{Folder, Limits, Manifest, ReadError, TemplateFile};
 
 type Opened = TemplateFile<BufReader<File>>;
@@ -18,10 +23,7 @@ pub(super) fn open(
     fonts: &Fonts,
 ) -> Result<Template, TemplateProblem> {
     let file = File::open(path).map_err(|error| error.to_string())?;
-    let limits = Limits {
-        attachments: places.most_bytes,
-    };
-    let mut file = TemplateFile::open(BufReader::new(file), limits)?;
+    let mut file = TemplateFile::open(BufReader::new(file), limits(places))?;
     let mark = mark_of(file.manifest()).ok_or_else(|| "it is damaged".to_owned())?;
     let bytes = file.project()?;
     let project = decode(&bytes).map_err(TemplateProblem::Montage)?;
@@ -44,6 +46,54 @@ pub(super) fn open(
         files,
         missing_fonts,
     })
+}
+
+pub(super) const fn limits(places: &ShelfPlaces) -> Limits {
+    Limits {
+        attachments: places.most_bytes,
+    }
+}
+
+/// Переписывает присланный файл в `target`. Ошибка внутри — о самом файле, снаружи — о диске, на который пишут.
+pub(super) fn copy(
+    sent: &Path,
+    places: &ShelfPlaces,
+    target: &mut impl Write,
+) -> io::Result<Result<(), TemplateProblem>> {
+    let unread = |error: io::Error| TemplateProblem::File(error.to_string());
+    let most = limits(places).whole_file();
+    let too_large = || ReadError::TooLarge(places.most_bytes).into();
+    let facts = match fs::metadata(sent) {
+        Ok(facts) => facts,
+        Err(error) => return Ok(Err(unread(error))),
+    };
+    // Канал или устройство читали бы без конца, а то и ждали бы вечно.
+    if !facts.is_file() {
+        return Ok(Err(ReadError::NotATemplate.into()));
+    }
+    if facts.len() > most {
+        return Ok(Err(too_large()));
+    }
+    let mut source = match File::open(sent) {
+        Ok(source) => source,
+        Err(error) => return Ok(Err(unread(error))),
+    };
+    let mut piece = vec![0; 64 << 10];
+    let mut size = 0;
+    loop {
+        let read = match source.read(&mut piece) {
+            Ok(0) => return Ok(Ok(())),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Ok(Err(unread(error))),
+        };
+        size += read as u64;
+        // Пока читают, файл может и вырасти.
+        if size > most {
+            return Ok(Err(too_large()));
+        }
+        target.write_all(&piece[..read])?;
+    }
 }
 
 fn mark_of(manifest: &Manifest) -> Option<TemplateMark> {

@@ -228,6 +228,32 @@ fn the_second_writes_only_after_the_first_leaves_and_changed_nothing() {
     }
 }
 
+/// Место свободно, и на него в один миг кладут проекты двое, кто о замках друг друга не знает. Ляжет один, а второй услышит, что занято, и
+/// первого не затрёт.
+#[test]
+fn a_free_place_goes_to_one_of_two() {
+    let folder = TempDir::new("own-file-race");
+    for round in 0..200 {
+        let path = folder.file(&format!("film {round}.fcreator"));
+        let start = std::sync::Barrier::new(2);
+        let put = |bytes: &'static [u8]| {
+            start.wait();
+            WRITER.write(&path, bytes, Over::Nothing)
+        };
+        let done = std::thread::scope(|scope| {
+            let other = scope.spawn(|| put(b"one"));
+            [put(b"two"), other.join().unwrap()]
+        });
+        let taken = |done: &Result<_, _>| matches!(done, Err(WriteError::PlaceTaken { .. }));
+        let left = fs::read(&path).unwrap();
+        match &done {
+            [Ok(_), lost] if taken(lost) => assert_eq!(left, b"two"),
+            [lost, Ok(_)] if taken(lost) => assert_eq!(left, b"one"),
+            both => panic!("круг {round}: {both:?}"),
+        }
+    }
+}
+
 /// Программа открывает заново файл, который сама и держит. Себе она не чужая.
 #[test]
 fn a_program_is_not_a_stranger_to_itself() {

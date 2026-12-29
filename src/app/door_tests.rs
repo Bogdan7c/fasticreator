@@ -3,6 +3,7 @@
 mod meanwhile;
 mod never_stops;
 mod settings;
+mod shelves;
 mod undoing;
 mod works;
 
@@ -30,10 +31,11 @@ use egui_kittest::kittest::Queryable as _;
 use kernel::{Arrival, DiskFiles, Host, Link, Rights, Standing, reasons};
 use protocol::{
     CapabilityKind, ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting,
-    RefusalCode, Right, Scope, ServerMessage,
+    RefusalCode, Right, Scope, ServerMessage, ShelfName,
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     io::Write as _,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
@@ -640,7 +642,13 @@ fn every_action_has_words_for_the_person() {
     let ids: Vec<_> = deeds.map(|own| own.id.as_str()).collect();
     assert!(ids.contains(&"settings.set") && ids.contains(&"export.video"));
     for id in ids {
-        assert!(words::acted(id).is_some(), "нет слов для {id}");
+        assert!(words::acted(id, None).is_some(), "нет слов для {id}");
+        // О полке говорят, что на ней лежит: у каждой это свои слова.
+        if id.starts_with("shelf.") {
+            let told = ShelfName::ALL.map(|shelf| words::acted(id, Some(shelf)).unwrap());
+            let different: BTreeSet<_> = told.iter().collect();
+            assert_eq!(different.len(), told.len(), "{told:?}");
+        }
     }
 }
 

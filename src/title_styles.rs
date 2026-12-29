@@ -1,20 +1,26 @@
 //! Свои стили титров: виды, которые пользователь сохранил, чтобы надевать на другие титры.
 //!
-//! Они лежат рядом с настройками рабочего места и видны во всех проектах.
+//! Они лежат рядом с настройками рабочего места и видны во всех проектах. Здесь — как стиль записан и какие из них видит окно, а
+//! меняет файл один хозяин полок: [`crate::shelves`].
 use crate::{
-    model::text::{TextTemplate, ready_templates},
-    personal_file::{KeepError, PersonalFile},
+    model::{
+        motion::MotionKind,
+        text::{TextStyle, TextTemplate, ready_templates},
+    },
     project_file::pieces::{
         MotionKindFile, TextDesignFile, TextStyleFile, basic_file, design_file, style_motions_file,
         style_motions_of, style_of,
     },
 };
+use operations::value_of;
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::LazyLock};
+use serde_json::Value;
+use std::{
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    sync::{Arc, LazyLock},
+};
 
-const FILE_NAME: &str = "title-styles.json";
-
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct StylesFile {
     styles: Vec<StyleFile>,
 }
@@ -32,148 +38,110 @@ struct StyleFile {
 /// Готовые стили не меняются, пока открыт редактор.
 static READY: LazyLock<Vec<TextTemplate>> = LazyLock::new(ready_templates);
 
-/// Стиль по его месту в списке: так его несёт плитка библиотеки.
+/// Стиль, который несёт плитка библиотеки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StylePlace {
-    Saved(usize),
+    /// Свой узнают по имени, а не по месту в списке: пока плитку несут, полку может поменять соседняя программа.
+    Saved(StyleKey),
     Ready(usize),
 }
 
-/// Сохранённые стили и место, где они лежат.
-#[derive(Debug, Clone, Default)]
+/// Отпечаток имени своего стиля.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StyleKey(u64);
+
+impl StyleKey {
+    fn of(name: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        name.hash(&mut hasher);
+        Self(hasher.finish())
+    }
+}
+
+/// Снимок полки вместе с готовыми стилями. Копия стоит указателя.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TitleStyles {
-    file: PersonalFile,
-    saved: Vec<TextTemplate>,
+    saved: Arc<[TextTemplate]>,
 }
 
 impl TitleStyles {
-    /// Читает стили из папки настроек.
-    pub fn load(folder: Option<PathBuf>) -> Self {
-        let (file, saved) = PersonalFile::open(folder, FILE_NAME, decode);
-        Self {
-            file,
-            saved: saved.unwrap_or_default(),
-        }
-    }
-
     /// Все стили: сначала свои, потом готовые.
     pub fn all(&self) -> impl Iterator<Item = (StylePlace, &TextTemplate)> {
-        let saved = self.saved.iter().enumerate();
+        let place = |template: &TextTemplate| StylePlace::Saved(StyleKey::of(&template.name));
+        let saved = self.saved.iter();
+        let saved = saved.map(move |template| (place(template), template));
         let ready = READY.iter().enumerate();
-        let saved = saved.map(|(at, template)| (StylePlace::Saved(at), template));
         saved.chain(ready.map(|(at, template)| (StylePlace::Ready(at), template)))
     }
 
     /// `None` — стиль успели удалить.
     pub fn get(&self, place: StylePlace) -> Option<&TextTemplate> {
         match place {
-            StylePlace::Saved(at) => self.saved.get(at),
+            StylePlace::Saved(key) => {
+                let mut saved = self.saved.iter();
+                saved.find(|template| StyleKey::of(&template.name) == key)
+            }
             StylePlace::Ready(at) => READY.get(at),
         }
     }
 
-    #[cfg(test)]
     pub fn saved(&self) -> &[TextTemplate] {
         &self.saved
     }
-
-    /// Сохраняет стиль. Прежний с тем же именем заменяется.
-    pub fn save(&mut self, template: TextTemplate) -> Result<(), KeepError> {
-        let name = template.name.trim().to_owned();
-        if name.is_empty() {
-            return Err(KeepError::NoName);
-        }
-        let template = TextTemplate { name, ..template };
-        let mut next = self.saved.clone();
-        match next.iter_mut().find(|saved| saved.name == template.name) {
-            Some(same) => *same = template,
-            None => next.push(template),
-        }
-        self.replace(next)
-    }
-
-    pub fn forget(&mut self, name: &str) -> Result<(), KeepError> {
-        let mut next = self.saved.clone();
-        next.retain(|saved| saved.name != name);
-        self.replace(next)
-    }
-
-    /// Сначала диск, потом память: окно не показывает того, что не сохранилось.
-    fn replace(&mut self, next: Vec<TextTemplate>) -> Result<(), KeepError> {
-        self.file.write(&encode(&next))?;
-        self.saved = next;
-        Ok(())
-    }
 }
 
-fn encode(styles: &[TextTemplate]) -> StylesFile {
-    let styles = styles.iter().map(|template| StyleFile {
-        name: template.name.clone(),
-        text: basic_file(&template.style),
-        design: design_file(&template.style),
-        motions: style_motions_file(&template.motions),
-    });
-    StylesFile {
-        styles: styles.collect(),
-    }
-}
-
-fn decode(file: StylesFile) -> Result<Vec<TextTemplate>, String> {
-    file.styles
-        .into_iter()
-        .map(|style| {
-            Ok(TextTemplate {
-                style: style_of(&style.text, style.design.as_ref())
-                    .map_err(|error| format!("{error:?}"))?,
-                motions: style_motions_of(&style.motions).map_err(|error| format!("{error:?}"))?,
-                name: style.name,
-            })
+/// Читает файл полки. Ошибка — словами разбора: хоть одна негодная запись, и файл не принят целиком.
+pub fn parse(file: &Value) -> Result<TitleStyles, String> {
+    let file = StylesFile::deserialize(file).map_err(|error| error.to_string())?;
+    let styles = file.styles.into_iter().map(|style| {
+        Ok(TextTemplate {
+            style: style_of(&style.text, style.design.as_ref())
+                .map_err(|error| format!("{error:?}"))?,
+            motions: style_motions_of(&style.motions).map_err(|error| format!("{error:?}"))?,
+            name: style.name,
         })
-        .collect()
+    });
+    let saved = styles.collect::<Result<_, String>>()?;
+    Ok(TitleStyles { saved })
+}
+
+/// Стиль, каким он ложится в файл.
+pub fn record(name: &str, style: &TextStyle, motions: &[MotionKind]) -> Value {
+    value_of(&StyleFile {
+        name: name.to_owned(),
+        text: basic_file(style),
+        design: design_file(style),
+        motions: style_motions_file(motions),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use serde_json::json;
 
     #[test]
-    fn saved_styles_come_back_exactly_and_a_name_is_used_once() {
-        let folder = TempDir::new("title-styles");
-        let place = Some(folder.path().join("new-folder"));
-        let mut styles = TitleStyles::load(place.clone());
-        for template in ready_templates() {
-            styles.save(template).unwrap();
-        }
-        let mut other = ready_templates().remove(1);
-        other.name = " Plain ".to_owned();
-        styles.save(other.clone()).unwrap();
-        styles.forget("Neon").unwrap();
-        let read = TitleStyles::load(place);
-        assert_eq!(read.saved(), styles.saved());
-        assert_eq!(read.saved().len(), ready_templates().len() - 1);
-        assert_eq!(read.saved()[0].style, other.style, "имя без пробелов то же");
+    fn a_style_comes_back_exactly() {
+        let ready = ready_templates();
+        let records = ready.iter();
+        let records = records.map(|own| record(&own.name, &own.style, &own.motions));
+        let file = json!({ "styles": records.collect::<Vec<_>>() });
+        assert_eq!(parse(&file).unwrap().saved(), ready);
     }
 
+    /// Плитку несут, а список под ней сменился: достаётся тот же стиль, а не сосед, вставший на его место.
     #[test]
-    fn a_broken_file_is_reported_and_never_overwritten() {
-        let folder = TempDir::new("title-styles-broken");
-        let file = folder.path().join(FILE_NAME);
-        std::fs::write(&file, b"{ not a style").unwrap();
-        let mut styles = TitleStyles::load(Some(folder.path().to_path_buf()));
-        let refused = styles.save(ready_templates().remove(0));
-        assert!(matches!(refused, Err(KeepError::Unreadable(_))));
-        assert!(styles.saved().is_empty());
-        assert_eq!(std::fs::read(&file).unwrap(), b"{ not a style");
-    }
-
-    #[test]
-    fn a_style_without_a_name_is_refused() {
-        let mut styles = TitleStyles::default();
-        let nameless = TextTemplate {
-            name: "  ".to_owned(),
-            ..ready_templates().remove(0)
+    fn a_tile_means_the_same_style_after_the_shelf_has_changed() {
+        let shelf = |names: &[usize]| {
+            let ready = ready_templates();
+            let own = names.iter().map(|at| ready[*at].clone());
+            TitleStyles {
+                saved: own.collect(),
+            }
         };
-        assert!(matches!(styles.save(nameless), Err(KeepError::NoName)));
+        let before = shelf(&[0, 1, 2]);
+        let (place, carried) = before.all().nth(1).unwrap();
+        assert_eq!(shelf(&[1, 2]).get(place), Some(carried));
+        assert_eq!(shelf(&[2, 0]).get(place), None);
     }
 }

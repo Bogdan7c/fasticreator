@@ -27,11 +27,11 @@ pollster = "0.4"
 anyhow.workspace = true
 # Формат файла проекта: разбор и запись версионированного описания документа.
 serde = { version = "1", features = ["derive"] }
+# Схемы входов, которые программа показывает чужим клиентам, выводятся из тех же типов, какими вход разбирают.
+schemars = "1"
 # Текстовый JSON как формат файла проекта: файл читается глазами, ошибки разбора дают позицию.
 # Точное чтение дробных чисел: без него контуры фигур чуть меняются при каждом открытии проекта.
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# Схема входа службы выводится из того же типа, которым вход разбирают: разойтись им негде.
-schemars = "1"
 # Посчитанная физика едет вместе с проектом сжатой, а узнают её по отпечатку входа.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 sha2 = "0.11"
@@ -118,7 +118,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/engine", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/pipes", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/engine", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/free-place", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/pipes", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]

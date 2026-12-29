@@ -78,6 +78,12 @@ fn main() {
     for later in [10, 100, 1000] {
         measure_an_old_acceptance(later);
     }
+    println!(
+        "один принял и замолчал, другой принял ещё {LATER} раз по столько клипов: память (без него)"
+    );
+    for each in [1, 30, 300] {
+        measure_a_silent_author(each);
+    }
     println!("файл с {MANY} ветками, тронуто клипов в каждой: вес, сколько собирали");
     for edited in [0, 30, 300, 3000] {
         measure_the_file(edited);
@@ -102,6 +108,34 @@ fn measure_an_old_acceptance(later: usize) {
     (1..=later).for_each(|key| take(&window, key));
     let (_, undoing) = timed(&desk, || ann.undo_in(VariantId::MAIN, "undo").unwrap());
     println!("{later:>5}: {undoing}");
+}
+
+/// Столько раз принимают после того, кто замолчал.
+const LATER: usize = 1000;
+
+fn measure_a_silent_author(each: usize) {
+    let [alone, beside] = [false, true].map(|is_silent_there| {
+        // Память — какая у человека обычно: историю держит в своём пределе и она.
+        let desk = big_desk(settings().history.states);
+        let (ann, window) = (desk.editor("ann"), desk.owner());
+        let all = clips(&desk.document());
+        let made = ann.branch("long");
+        if is_silent_there {
+            let last = &all[all.len() - 1];
+            ann.send_in(made, "first", vec![fade(last, 40.0)]).unwrap();
+            ann.accept("first accept", &everything_of(made)).unwrap();
+        }
+        let before = held();
+        for round in 0..LATER {
+            let some = &all[round % 100..round % 100 + each];
+            let work = turned(some, 1.0 + round as f64 / 10.0);
+            ann.send_in(made, &format!("work {round}"), work).unwrap();
+            let key = format!("accept {round}");
+            window.accept(&key, &everything_of(made)).unwrap();
+        }
+        (held() - before) as f64 / f64::from(1 << 20)
+    });
+    println!("{each:>5}: {beside:.1} МБ ({alone:.1})");
 }
 
 /// Столько веток у проекта, чей файл меряют.

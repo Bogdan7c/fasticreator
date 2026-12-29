@@ -506,15 +506,6 @@ impl<'a> KnobOwner<'a> {
         matches!(self, Self::Outside { .. } | Self::Paint { .. })
     }
 
-    /// Все ручки такими, какими их видно на курсоре: заводские значения в новой версии эффекта
-    /// могут стать другими, а набор должен выглядеть как прежде.
-    pub(super) fn shown_values(self) -> KnobValues {
-        let knobs = self.knobs().iter();
-        knobs
-            .filter_map(|knob| Some((knob.id(), self.value(knob.id())?)))
-            .collect()
-    }
-
     /// Правка одной ручки. `None` — такой ручки нет.
     pub(super) fn set(self, key: Id, value: KnobValue) -> Option<EditorCommand> {
         match self {

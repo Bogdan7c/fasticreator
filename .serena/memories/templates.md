@@ -7,6 +7,6 @@
 - `Compound.template: TemplateMark{key, edition}`: key is the same for all editions; edition = hash of content.
 - `crates/template-file`: ZIP container (manifest, project.json, media/<sha256>.ext, fonts/). Untrusted input: limits while unpacking, names cannot be paths, content checked against its hash.
 - `crates/lettering/src/font_files.rs`: font bytes and OS/2 fsType rights (installable or editable only).
-- `src/template_shelf/*`: thread for the folder (`templates/`), unpacked media in `template-files/` (never cleaned: projects refer to it), removal moves to `Removed/`.
+- `src/template_shelf/*`: the folder (`templates/`; looked at and written only by `mem:shelves`), unpacked media in `template-files/` (never cleaned: projects refer to it), removal moves to `Removed/`.
 - `src/app/template_desk.rs`, `src/ui/inspector/template.rs`, `src/ui/left_library/templates.rs`; settings `[templates]`.
 - Tests: `src/app/template_tests.rs`, `src/template_shelf/tests.rs`, `crates/document/src/model/project/parcel_tests.rs`, `compound/frame_tests.rs`, `crates/template-file/src/tests.rs`.

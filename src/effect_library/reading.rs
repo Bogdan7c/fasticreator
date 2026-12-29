@@ -69,6 +69,19 @@ pub(super) fn read(folder: &Path, stamp: &Stamp) -> Result<Arc<Effect>, String> 
     Ok(Arc::new(effect))
 }
 
+/// Файлы эффекта из чужой папки, которую просят положить в библиотеку. Ссылок внутри быть не должно: по ним в библиотеку попал бы
+/// файл, до которого просящего не пускали.
+pub(crate) fn read_alone(folder: &Path) -> Result<EffectFiles, String> {
+    let stamp = stamp(folder).map_err(|error| error.to_string())?;
+    for name in stamp.keys() {
+        let facts = std::fs::symlink_metadata(folder.join(name));
+        if !facts.is_ok_and(|facts| facts.is_file()) {
+            return Err(format!("{name}: it is a link, not a file"));
+        }
+    }
+    read(folder, &stamp).map(|effect| effect.files().clone())
+}
+
 fn read_text(path: &Path) -> Result<String, String> {
     let cannot_read = |error: io::Error| format!("cannot be read: {error}");
     let file = File::open(path).map_err(cannot_read)?;

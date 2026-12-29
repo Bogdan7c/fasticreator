@@ -11,6 +11,7 @@ use super::{
     has_nothing_to_lose,
     names::ChosenFile,
     places::SafePlaces,
+    queue::{FileQueue, NewestSafe, SnapshotNumber, Turn},
     reason_of,
     saving::{Saving, StoreError, What},
 };
@@ -28,7 +29,7 @@ use kernel::{
 use protocol::{Refusal, VariantId};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -38,9 +39,8 @@ pub struct ProjectHome(Arc<Home>);
 
 struct Home {
     place: Mutex<Place>,
-    /// Файлы, которые пишут прямо сейчас. По одному пути пишут по очереди.
-    written_now: Mutex<Vec<PathBuf>>,
-    freed: Condvar,
+    /// По одному пути пишут по очереди.
+    queue: FileQueue,
     writer: Arc<dyn ProjectWriter + Sync>,
     /// Пишет ли проект себя сам. По этому же выбору решают, трогать ли его файл в самом конце.
     autosaving: Mutex<Autosaving>,
@@ -67,6 +67,7 @@ struct Place {
     turn: ProjectTurn,
     /// Файл, в который нынешний проект пишут, пока запись не принята.
     claimed: Option<PathBuf>,
+    newest_safe: NewestSafe,
 }
 
 /// Взгляд, который помнит файл проекта: как смотрят и на какую ветку.
@@ -101,6 +102,8 @@ pub(super) struct Taken {
     pub former: Option<PathBuf>,
     /// Копии, в которых уже лежит его работа.
     pub copies: Vec<KeptCopy>,
+    pub number: SnapshotNumber,
+    pub newest_safe: NewestSafe,
 }
 
 /// До какого места дошла работа открытого проекта.
@@ -177,8 +180,7 @@ impl ProjectHome {
         };
         Self(Arc::new(Home {
             place: Mutex::default(),
-            written_now: Mutex::default(),
-            freed: Condvar::new(),
+            queue: FileQueue::default(),
             writer,
             autosaving: Mutex::new(never),
             safe_places: Mutex::default(),
@@ -220,15 +222,26 @@ impl ProjectHome {
             turn: place.turn,
             former: place.lives_at(),
             copies: place.copies.clone(),
+            number: self.0.queue.next_number(),
+            newest_safe: place.newest_safe.clone(),
         }
     }
 
     /// Кладёт работу в копию, где уже лежит прежняя работа того же проекта. `None` — писать туда больше нельзя: копия уже не его, или её
-    /// прямо сейчас записывают своим файлом, и запись легла бы поверх.
+    /// прямо сейчас записывают своим файлом, и запись легла бы поверх. Легло туда уже более новое — эта работа в нём есть, и писать нечего.
     pub fn take_in(&self, copy: &KeptCopy, work: &Work) -> Option<Result<(), NotKept>> {
-        let _turn = self.try_turn(copy.file().real())?;
-        let is_copy = whole(&self.0.place).has_copy(copy, work.turn);
-        is_copy.then(|| copy.take_in(work))
+        let turn = self.0.queue.try_take(copy.file().real())?;
+        if !whole(&self.0.place).has_copy(copy, work.turn) {
+            return None;
+        }
+        if turn.has_newer_than(work.number) {
+            return copy.is_in_place().then_some(Ok(()));
+        }
+        let taken = copy.take_in(work);
+        if taken.is_ok() {
+            turn.holds(work.number);
+        }
+        Some(taken)
     }
 
     /// Убирает копию проекта `turn`, если всё, что в ней есть, к мигу `saved` лежит в другом надёжном месте. `false` — помнить о ней ещё надо.
@@ -236,7 +249,7 @@ impl ProjectHome {
     /// Очередь у файла одна и у того, кто его пишет, и у того, кто убирает. Что он — всё ещё копия, а не дом проекта, смотрят, уже заняв её:
     /// начали писать в него проект раньше — это видно, начнут позже — подождут, пока его уберут, и заведут заново.
     fn clean_away(&self, copy: &KeptCopy, turn: ProjectTurn, saved: Moment) -> bool {
-        let Some(_turn) = self.try_turn(copy.file().real()) else {
+        let Some(_turn) = self.0.queue.try_take(copy.file().real()) else {
             return false;
         };
         let is_copy = whole(&self.0.place).has_copy(copy, turn);
@@ -470,6 +483,7 @@ impl ProjectHome {
                 view,
                 file: OnceLock::new(),
             };
+            // Место ещё под замком: чей снимок взяли позже, у того и номер больше.
             return Ok(self.saving(about, target.own, target.consent, what));
         }
     }
@@ -525,6 +539,7 @@ impl ProjectHome {
         Saving {
             home: self.clone(),
             turn,
+            number: self.0.queue.next_number(),
             path: own.path,
             file: own.file,
             consent,
@@ -564,6 +579,7 @@ impl ProjectHome {
                 let is_home_now = |copy: &mut KeptCopy| copy.file().real() == saving.file.real();
                 moved_in = place.copies.extract_if(.., is_home_now).collect();
                 kept = Some((begin.at, place.copies.clone()));
+                place.newest_safe.reach(saving.number);
                 place.choices_in_file = begin.at.choices;
                 former = place.own.replace(Own {
                     path: saving.path.clone(),
@@ -613,30 +629,9 @@ impl ProjectHome {
         whole(&self.0.place).turn
     }
 
-    /// Ждёт, пока этот файл допишут, и занимает его.
+    /// Ждёт, пока файл освободят, и занимает его.
     pub(super) fn take_turn(&self, real: &Path) -> Turn<'_> {
-        let is_busy = |paths: &mut Vec<PathBuf>| paths.iter().any(|path| path == real);
-        let waited = self.0.freed.wait_while(whole(&self.0.written_now), is_busy);
-        let mut paths = waited.unwrap_or_else(PoisonError::into_inner);
-        paths.push(real.to_owned());
-        Turn {
-            home: &self.0,
-            path: real.to_owned(),
-        }
-    }
-
-    /// Занимает файл, если его сейчас никто не пишет и не убирает. Ждать здесь нельзя: тот, кто пишет, может ждать зависшего диска.
-    fn try_turn(&self, real: &Path) -> Option<Turn<'_>> {
-        let mut paths = whole(&self.0.written_now);
-        if paths.iter().any(|path| path == real) {
-            return None;
-        }
-        paths.push(real.to_owned());
-        drop(paths);
-        Some(Turn {
-            home: &self.0,
-            path: real.to_owned(),
-        })
+        self.0.queue.take(real)
     }
 
     /// Есть ли работа, которой нет в файле.
@@ -745,18 +740,5 @@ impl Target {
             },
             consent,
         })
-    }
-}
-
-/// Очередь у файла. Отпустили — пишет следующий.
-pub(super) struct Turn<'a> {
-    home: &'a Home,
-    path: PathBuf,
-}
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        whole(&self.home.written_now).retain(|busy| *busy != self.path);
-        self.home.freed.notify_all();
     }
 }

@@ -274,6 +274,18 @@ impl WindowController {
         &self.before_preview
     }
 
+    /// Подтверждённое, каким его видно с места окна. Недотянутого рукой здесь нет: на полку кладут готовое.
+    pub(super) fn confirmed_as_seen(&self) -> Arc<Project> {
+        if !self.hand_is_ahead {
+            return Arc::clone(&self.seen);
+        }
+        let (document, knowledge) = (&self.sight.confirmed, &self.sight.knowledge);
+        let place = document.nearest_place(self.place());
+        let read = self.elsewhere.borrow_mut().read(document, place, knowledge);
+        // Ближайшее место есть всегда, поэтому запасной путь — документ как он хранится.
+        read.unwrap_or_else(|_| Arc::new(document.clone()))
+    }
+
     pub(super) const fn seen_version(&self) -> SeenVersion {
         self.version
     }

@@ -49,6 +49,8 @@ the end of the input save the project and exit.
   --network          it may download the models of neural networks
   --read-settings    it may read the settings of the editor
   --change-settings  it may read and change them
+  --change-shelves   it may change your presets, curves, title styles, templates and fonts
+  --own-effects      it may bring code of its own effects
   --workspace <file> settings from this file
 
 Without --stdin the local channel is open, and only connectors may use it: see fasticreator --connectors --help.

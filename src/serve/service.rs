@@ -25,11 +25,13 @@ use crate::{
         },
         works::{Examine, Tools, attention::Attention, examine_files},
     },
+    shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
     workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked},
 };
 use anyhow::Context as _;
 use kernel::{Host, NoEdits, Opened};
+use lettering::Fonts;
 use protocol::{ConnectorId, FileState};
 use std::{
     path::PathBuf,
@@ -54,6 +56,7 @@ pub(super) struct Service {
     pub(super) engine: EnginePorts,
     pub(super) desk: Arc<Mutex<DoorDesk>>,
     settings: SettingsHome,
+    shelves: ShelvesHome,
     /// Записывает, кто и что здесь делал.
     black_box: Option<BlackBox>,
     /// Открыты ли каналы. С тем, кто запустил, говорят и без них.
@@ -71,6 +74,8 @@ pub(super) struct Service {
     _keeper: Keeper,
     /// Пишет настройки на диск и замечает, что их сменили в другом месте.
     settings_keeper: Option<SettingsKeeper>,
+    /// Замечает, что на полки человека положили что-то в другом месте.
+    shelf_hands: Option<ShelfHands>,
 }
 
 /// Чем служба достаёт до помощников, сети и чужих файлов. В проверках у неё подставные.
@@ -92,7 +97,9 @@ impl Service {
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
         };
-        Self::open_with(ProjectHome::default(), hands, project, settings, black_box)
+        let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
+        let homes = (settings, shelves);
+        Self::open_with(ProjectHome::default(), hands, project, homes, black_box)
     }
 
     /// `home` пишет проект на диск, `hands` делают всё, что достаёт до мира снаружи.
@@ -100,7 +107,7 @@ impl Service {
         home: ProjectHome,
         hands: Hands,
         project: Option<PathBuf>,
-        settings_home: SettingsHome,
+        (settings_home, shelves_home): (SettingsHome, ShelvesHome),
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
         let Hands {
@@ -137,10 +144,18 @@ impl Service {
         };
         let mut engine = EnginePorts::new(tools, desk, &settings.clients);
         engine.follow(&black_box);
-        let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())));
+        let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())))
+            .and(Arc::new(ShelvesPort::new(shelves_home.clone())));
         let clients = &settings.clients;
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
         settings_home.serve(&host);
+        shelves_home.serve(&host);
+        // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет.
+        shelves_home.followed_by(|shelves| {
+            for about in shelves.take_complaints() {
+                say(format_args!("{}", not_done(&about)));
+            }
+        });
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
         engine.start_works(&host, clients)?;
@@ -165,6 +180,11 @@ impl Service {
             _keeper: Keeper::of_dues(host.clone())?,
             settings_keeper: Some(SettingsKeeper::start(settings_home.clone())?),
             settings: settings_home,
+            shelf_hands: Some(ShelfHands::start(
+                &shelves_home,
+                (&AppConfig::default().background).into(),
+            )?),
+            shelves: shelves_home,
             black_box: Some(black_box),
             has_channels: false,
             desk: Arc::new(Mutex::new(desk)),
@@ -240,7 +260,9 @@ impl Service {
         // Сначала перестают принимать: просьба, на которую ответили бы «готово» после последней записи, осталась бы только в памяти.
         self.host.refuse_edits(NoEdits::Ending);
         self.settings.stop_accepting();
+        self.shelves.stop_accepting();
         self.settings_keeper = None;
+        self.shelf_hands = None;
         // Дальше настройки уже никого не касаются: с этого мига открывать каналы и сохранять по сроку некому.
         let Obeys {
             scribe, black_box, ..
@@ -251,6 +273,7 @@ impl Service {
         // запись: к ней доделают и то, что успели начать.
         drop(self.save(stop));
         self.settings.write_last(&|| stop.is_asked_again());
+        self.shelves.finish(&|| stop.is_asked_again());
         lock(&self.desk).shut();
         self.wait_for_started_work(stop);
         let saved = self.save(stop);

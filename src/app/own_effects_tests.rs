@@ -1,9 +1,9 @@
 //! Папка эффектов глазами человека: положил файлы — плитка появилась, нажал — эффект в кадре.
 use crate::{
     app::editing_tests::Window,
-    effect_library::EffectFolder,
     effect_trial::{Outcome, Refusal},
     model::ids::ClipId,
+    shelves::ShelvesHome,
     test_support::{TempDir, sample_files, write_effect},
     ui::left_library::{EffectPlace, LibraryAction},
 };
@@ -11,14 +11,14 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable as _;
 use media_engine::effect_cost::EffectCost;
 use std::{
-    path::Path,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 pub(in crate::app) const NAME: &str = "Anamorphic flare";
 
-/// Окно с открытой вкладкой эффектов и папкой, за которой следит настоящий поток.
+/// Окно с открытой вкладкой эффектов и своими полками на диске.
 pub(in crate::app) struct Shop {
     pub window: Window,
     pub folder: TempDir,
@@ -27,11 +27,8 @@ pub(in crate::app) struct Shop {
 impl Shop {
     pub fn new() -> Self {
         let folder = TempDir::new("own-effects");
-        let mut window = Window::new();
+        let mut window = Window::with_shelves(ShelvesHome::in_folder(folder.path()));
         window.harness.set_size(egui::Vec2::new(1360.0, 1500.0));
-        let every = Duration::from_millis(2);
-        let watched = EffectFolder::watch(folder.path().to_owned(), every, Arc::new(|| {}));
-        window.app().effect_folder = Some(watched.unwrap());
         window.app().state.library.tab = crate::library::LibraryTab::Effects;
         window.settle();
         Self { window, folder }
@@ -40,7 +37,16 @@ impl Shop {
     pub fn put(&self, change: impl Fn(&str) -> String) {
         let mut files = sample_files();
         files.description = change(&files.description);
-        write_effect(&self.folder.file("flare"), &files);
+        write_effect(&self.file("flare"), &files);
+    }
+
+    /// Папка своих эффектов.
+    pub fn effects(&self) -> PathBuf {
+        self.folder.file("data").join("effects")
+    }
+
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.effects().join(name)
     }
 
     pub fn wait(&mut self, what: &str, is_done: impl Fn(&Window) -> bool) {
@@ -100,7 +106,7 @@ fn a_folder_becomes_a_tile_and_a_click_puts_it_into_the_picture() {
     let clip = shop.put_on_a_clip();
     assert_eq!(shop.drawn(clip), 1);
 
-    std::fs::remove_dir_all(shop.folder.file("flare")).unwrap();
+    std::fs::remove_dir_all(shop.file("flare")).unwrap();
     shop.wait("плитки нет", |window| {
         window.harness.state().state.effects.own().is_empty()
     });
@@ -153,7 +159,7 @@ fn the_folder_button_opens_the_folder() {
     let button = shop.window.harness.get_by_label("Open the effects folder");
     button.click();
     shop.window.settle();
-    assert_eq!(*OPENED.lock().unwrap(), [shop.folder.path()]);
+    assert_eq!(*OPENED.lock().unwrap(), [shop.effects()]);
     shop.window.app().folder_opener = |_, _| Err(std::io::Error::other("no desktop"));
     let action = LibraryAction::OpenEffectFolder(EffectPlace::Library);
     shop.window.app().apply_library_actions(vec![action]);

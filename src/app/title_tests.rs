@@ -15,8 +15,10 @@ use crate::{
         },
         time::{Time, TimeRange},
     },
+    shelves::ShelvesHome,
     test_support::TempDir,
     ui::inspector::{FontTarget, LivePreview, TitleRequest},
+    workspace::SettingsHome,
 };
 use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable as _};
@@ -32,13 +34,16 @@ pub(super) fn seconds(value: f64) -> Time {
 
 /// Окно выше обычного: весь инспектор титра виден без прокрутки.
 pub(super) fn window(text: &str) -> (Window, ClipId) {
+    window_over(EditorApp::for_tests(AppConfig::default()), text)
+}
+
+fn window_over(mut app: EditorApp, text: &str) -> (Window, ClipId) {
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Text, "T1");
     let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
     let frame = project.settings().frame_size();
     let spec = ClipSpec::text("title", text, range).with_text_fitted_to(frame);
     let clip = project.add_clip(track, spec).unwrap();
-    let mut app = EditorApp::for_tests(AppConfig::default());
     app.replace_document(project, DocumentOrigin::New);
     app.state.select_clip(clip);
     let mut harness = Harness::builder()
@@ -122,8 +127,11 @@ fn a_font_is_tried_on_by_hover_and_put_on_by_click() {
 
 #[test]
 fn an_imported_font_reaches_the_titles_that_asked_for_it() {
-    let (mut window, clip) = window("Привет");
     let folder = TempDir::new("title-import");
+    let settings = SettingsHome::in_memory();
+    let shelves = ShelvesHome::in_folder(folder.path());
+    let app = EditorApp::for_tests_with_homes(AppConfig::default(), settings, shelves);
+    let (mut window, clip) = window_over(app, "Привет");
     let file = folder.file("mono.ttf");
     std::fs::write(
         &file,
@@ -131,19 +139,20 @@ fn an_imported_font_reaches_the_titles_that_asked_for_it() {
     )
     .unwrap();
     let app = window.state_mut();
-    app.fonts = FontShelf::at(folder.file("shelf"));
     let target = |part| FontTarget {
         clips: vec![clip],
         part,
     };
     app.import_font(target(Some(0.."При".len())), &file);
+    app.follow_shelves();
     let parts = title(&window, clip).parts().as_slice().to_vec();
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].range, 0..6);
-    assert!(folder.file("shelf").join("mono.ttf").exists());
+    assert!(folder.file("data").join("fonts/mono.ttf").exists());
 
     let app = window.state_mut();
     app.import_font(target(None), &file);
+    app.follow_shelves();
     let family = title(&window, clip).style().format.font.family.clone();
     assert_eq!(parts[0].style.family.as_deref(), Some(family.as_str()));
 
@@ -152,6 +161,7 @@ fn an_imported_font_reaches_the_titles_that_asked_for_it() {
     std::fs::write(&wrong, b"plain").unwrap();
     let app = window.state_mut();
     app.import_font(target(None), &wrong);
+    app.follow_shelves();
     let notice = app.state.last_notice.clone().unwrap();
     assert!(notice.contains("notes.ttf is not a font"), "{notice}");
     assert_eq!(title(&window, clip).style().format.font.family, family);
@@ -185,7 +195,7 @@ fn an_own_style_is_saved_shown_as_a_tile_and_deleted() {
     assert!(title(&window, clip).style().look.is_on(TextLayer::Gradient));
     let request = TitleRequest::ForgetStyle("Моё".to_owned());
     window.state_mut().follow_title_request(request);
-    window.run_steps(4);
+    window.run_steps(6);
     assert!(window.query_by_label("Моё").is_none());
 }
 

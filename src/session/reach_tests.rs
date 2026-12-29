@@ -5,6 +5,10 @@
 //! проверка упадёт, пока её не впишут в один из них, а вписать не думая, на что она действует, нельзя.
 use super::*;
 use crate::model::fixtures::{Fixture, FixtureId};
+use crate::{
+    shelves::{ShelvesHome, ShelvesPort},
+    workspace::{SettingsHome, SettingsPort},
+};
 use kernel::{DiskFiles, Link, Rights};
 use protocol::{
     Action, ActsOn, Capability, CapabilityKind, ConnectorId, Decision, Grant, OperationId, Read,
@@ -13,7 +17,7 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 14] = [
+const WHOLE: [&str; 23] = [
     "diagnostics.explain",
     "diagnostics.incidents",
     "diagnostics.journal",
@@ -28,10 +32,19 @@ const WHOLE: [&str; 14] = [
     "project.open",
     "project.save",
     "project.save_as",
+    "settings.get",
+    "settings.list",
+    "settings.reset",
+    "settings.set",
+    "shelf.get",
+    "shelf.import",
+    "shelf.list",
+    "shelf.remove",
+    "shelf.rename",
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 15] = [
+const ONE_VARIANT: [&str; 17] = [
     "engine.physics",
     "export.video",
     "history.list",
@@ -39,6 +52,8 @@ const ONE_VARIANT: [&str; 15] = [
     "media.source.relink",
     "project.frame",
     "project.sound",
+    "shelf.export",
+    "shelf.put",
     "sound.balance",
     "variant.accept",
     "variant.choose",
@@ -74,6 +89,13 @@ impl Guest {
             "variant.compare" => json!({ "with": home }),
             "variant.accept" => json!({ "from": home, "into": home }),
             "variant.make" => json!({ "name": "One more", "parent": home }),
+            // Одной ветки касается только то, что берут из монтажа.
+            "shelf.put" => {
+                json!({ "shelf": "title_styles", "name": "Mine", "from": "clip:1", "variant": home })
+            }
+            "shelf.export" => {
+                json!({ "shelf": "effects", "from": "effect:1", "variant": home, "path": folder() })
+            }
             _ => json!({}),
         };
         let answer = self.ask(|operation| match one.kind {
@@ -111,20 +133,50 @@ fn act(operation: OperationId, action: &str, input: Value) -> Action {
     }
 }
 
-#[test]
-fn a_right_to_one_branch_opens_only_what_acts_on_one_branch() {
+/// Папка, куда гостю можно.
+fn folder() -> String {
+    std::env::temp_dir().display().to_string()
+}
+
+/// Программа со всем, что она умеет: и настройки, и личные полки.
+fn whole_program() -> Host {
     let film = Fixture::load(FixtureId::MixedMedia).into_project();
-    let host = open(film, &ClientSettings::default(), HistoryLimits::default()).unwrap();
+    let errands = Arc::<project::Errands>::default();
+    let actions = ProjectActions::new(ProjectHome::default(), errands);
+    let shelves = ShelvesHome::in_memory();
+    let settings = Arc::new(SettingsPort::new(SettingsHome::in_memory()));
+    let program = ProgramPorts::of(settings).and(Arc::new(ShelvesPort::new(shelves.clone())));
+    let host = start(
+        Opened::new(film),
+        &ClientSettings::default(),
+        HistoryLimits::default(),
+        Arc::new(actions),
+        &EnginePorts::absent().unwrap(),
+        program,
+    );
+    let host = host.unwrap();
+    shelves.serve(&host);
+    host
+}
+
+/// Гость со всеми правами, но только в своей ветке.
+fn guest_at_home(host: &Host) -> (Guest, VariantId) {
     let session = host.session();
-    let owner = connect_window(&session).unwrap().link;
     let connector = ConnectorId::new("helper").unwrap();
     let allow = |rights: &[Right], variants: &[VariantId]| {
         let rights = rights.iter().map(|right| Grant {
             right: *right,
             decision: Decision::Allow,
-            scope: Scope {
-                variants: variants.to_vec(),
-                ..Scope::default()
+            // Файлы ни в какой ветке не лежат: им называют папку.
+            scope: match right {
+                Right::ReadFiles | Right::WriteFiles => Scope {
+                    folders: vec![folder()],
+                    ..Scope::default()
+                },
+                _ => Scope {
+                    variants: variants.to_vec(),
+                    ..Scope::default()
+                },
             },
         });
         let rights = host.signed(rights.collect());
@@ -157,6 +209,51 @@ fn a_right_to_one_branch_opens_only_what_acts_on_one_branch() {
     assert!(matches!(stood, ServerMessage::Done { .. }), "{stood:?}");
     // Всё, что можно дать, но только в этой ветке.
     allow(Right::ALL, &[home]);
+    (guest, home)
+}
+
+/// Личные полки у всех веток одни. Права в своей ветке хватает, чтобы взять оттуда вещь, а вот прислать на полку своё или отдать с неё
+/// чужое — нет, какую бы ветку при этом ни назвали.
+#[test]
+fn a_right_to_one_branch_does_not_open_the_shelves() {
+    let host = whole_program();
+    let (guest, home) = guest_at_home(&host);
+    let ask = |action: &str, input: Value| {
+        let answer = guest.ask(|operation| Request::Act(act(operation, action, input)));
+        match answer {
+            ServerMessage::Refused { refusal, .. } => refusal.code,
+            other => panic!("на полках ничего нет: {other:?}"),
+        }
+    };
+    let sent = json!({ "shelf": "curves", "name": "Mine", "content": "hold", "variant": home });
+    assert_eq!(ask("shelf.put", sent), RefusalCode::Forbidden);
+    let out = json!({ "shelf": "curves", "name": "Theirs", "variant": home, "path": folder() });
+    assert_eq!(ask("shelf.export", out), RefusalCode::Forbidden);
+    // Взятого в проекте нет, и отказ различает, пустили ли искать.
+    let taken = |action, variant| {
+        let input = match action {
+            "shelf.put" => {
+                json!({ "shelf": "title_styles", "name": "Mine", "from": "clip:4000000000", "variant": variant })
+            }
+            _ => json!({
+                "shelf": "effects", "from": "effect:4000000000", "variant": variant, "path": folder(),
+            }),
+        };
+        ask(action, input)
+    };
+    for action in ["shelf.put", "shelf.export"] {
+        assert_eq!(taken(action, home), RefusalCode::NotFound, "{action}");
+        let of_another = taken(action, VariantId::MAIN);
+        assert_eq!(of_another, RefusalCode::Forbidden, "{action}");
+    }
+}
+
+#[test]
+fn a_right_to_one_branch_opens_only_what_acts_on_one_branch() {
+    let host = whole_program();
+    let session = host.session();
+    let owner = connect_window(&session).unwrap().link;
+    let (guest, home) = guest_at_home(&host);
     let before = session.view(owner).unwrap();
 
     let (list, _) = session.capabilities();

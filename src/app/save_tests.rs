@@ -807,7 +807,10 @@ fn the_length_of_history_comes_from_the_settings_file() {
         let mut app = EditorApp::build(
             AppConfig::default(),
             crate::model::project::Project::new(Default::default()),
-            crate::workspace::SettingsHome::at(settings.clone()),
+            (
+                crate::workspace::SettingsHome::at(settings.clone()),
+                crate::shelves::ShelvesHome::in_memory(),
+            ),
             crate::app::services::EngineServices::for_tests(),
         )
         .unwrap();
@@ -836,7 +839,10 @@ fn autosave_choice_survives_a_restart() {
         let mut app = EditorApp::build(
             AppConfig::default(),
             crate::model::project::Project::new(Default::default()),
-            crate::workspace::SettingsHome::at(settings.clone()),
+            (
+                crate::workspace::SettingsHome::at(settings.clone()),
+                crate::shelves::ShelvesHome::in_memory(),
+            ),
             crate::app::services::EngineServices::for_tests(),
         )
         .unwrap();

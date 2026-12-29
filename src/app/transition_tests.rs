@@ -39,7 +39,7 @@ fn put(shop: &Shop, change: impl Fn(&str) -> String) {
     let shaders = files.shaders.iter();
     let shaders = shaders.map(|(name, text)| (name.as_str(), text.as_ref()));
     let files = EffectFiles::new(&change(&files.description), shaders);
-    write_effect(&shop.folder.file("curtain"), &files);
+    write_effect(&shop.file("curtain"), &files);
 }
 
 fn click_tile(window: &mut Window, name: &str) {

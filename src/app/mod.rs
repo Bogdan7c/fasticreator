@@ -25,9 +25,7 @@ use egui::{Key, Modifiers, ViewportCommand};
 
 use crate::black_box::BlackBox;
 use crate::config::{AppConfig, AppTheme};
-use crate::curve_shelf::CurveShelf;
 use crate::editor::CompoundEdit;
-use crate::effect_presets::EffectPresets;
 use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
 use crate::model::project::SequenceId;
 use crate::personal_home::usual_cache;
@@ -66,9 +64,7 @@ use crate::ui::{export as export_ui, notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
 use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
-use crate::effect_library::EffectFolder;
-use crate::font_shelf::FontShelf;
-use crate::title_styles::TitleStyles;
+use crate::shelves::{ShelfPlaces, ShelvesHome, ShelvesPort};
 use crate::workspace::{
     SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked,
     complaint_detail, complaint_text,
@@ -165,6 +161,7 @@ mod preview;
 #[cfg(test)]
 mod ripple_tests;
 mod settings_desk;
+mod shelf_desk;
 mod steadiness;
 mod surface_desk;
 mod title_actions;
@@ -221,6 +218,7 @@ use crate::session::{
     works::{Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
+use lettering::Fonts;
 use media_engine::export::IfTaken;
 use protocol::Refusal;
 use std::sync::Arc;
@@ -285,10 +283,10 @@ pub struct EditorApp {
     fake_models: crate::engine::models::fake::FakeModels,
     /// Правка под мышью: просмотр показывает его, документ о нём не знает.
     preview: Option<crate::ui::inspector::LivePreview>,
-    /// Шрифты, добавленные из файлов.
-    fonts: FontShelf,
-    /// `None` — хранить эффекты негде.
-    effect_folder: Option<EffectFolder>,
+    /// Личные полки: снимок, просьбы к их хозяину и ответы.
+    shelves: shelf_desk::ShelfDesk,
+    /// Папка эффектов, какой её в последний раз взяла библиотека.
+    effects_seen: Arc<crate::effect_library::Snapshot>,
     effect_tiles: effect_tiles::EffectTiles,
     drawings: drawing_desk::DrawingDesk,
     tables: table_desk::TableDesk,
@@ -296,7 +294,6 @@ pub struct EditorApp {
     physics: physics_desk::PhysicsDesk,
     /// Рабочие ветки проекта.
     variants: variant_desk::VariantDesk,
-    templates: template_desk::TemplateDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
     inspector_shows_tiles: bool,
     pictures: presentation::PictureLoader,
@@ -438,22 +435,16 @@ impl EditorApp {
             settings.footage_looks(),
             settings.sound_graphs.choices(),
         )?;
-        let settings_folder = home.folder();
-        let mut app = Self::build(config, document, home, services)?;
+        let shelves = ShelvesHome::new(ShelfPlaces::of(&home), Fonts::shared().clone());
+        let mut app = Self::build(config, document, (home, shelves), services)?;
         app.black_box = black_box;
-        app.fonts = FontShelf::system();
         app.obey_settings(None);
         app.restore_key_panel();
         app.restore_notes();
         app.data_folder = crate::font_shelf::data_folder();
         app.keep_copies_in(SafePlaces::usual());
-        app.state.effect_presets = EffectPresets::load(settings_folder.clone());
-        app.state.curves = CurveShelf::load(settings_folder.clone());
-        app.state.title_styles = TitleStyles::load(settings_folder);
-        app.watch_own_effects(wake.clone())?;
         app.start_drawings(wake.clone())?;
         app.start_tables(wake.clone())?;
-        app.start_templates(wake.clone())?;
         let host = app.controller.host().clone();
         let ear = app.controller.another_ear();
         let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
@@ -469,7 +460,12 @@ impl EditorApp {
             let wake = wake.clone();
             move |_| wake()
         });
+        app.shelves.home().followed_by({
+            let wake = wake.clone();
+            move |_| wake()
+        });
         app.keep_settings()?;
+        app.keep_shelves()?;
         app.engine_ports.follow(&app.black_box);
         app.engine_ports
             .carry_exports(&host, Finished::StaysListed)?;
@@ -492,7 +488,7 @@ impl EditorApp {
         Self::build(
             config,
             document,
-            SettingsHome::in_memory(),
+            (SettingsHome::in_memory(), ShelvesHome::in_memory()),
             EngineServices::for_tests(),
         )
         .unwrap()
@@ -501,8 +497,19 @@ impl EditorApp {
     /// То же приложение с настройками из этого места.
     #[cfg(test)]
     pub fn for_tests_with_settings(config: AppConfig, settings: SettingsHome) -> Self {
+        Self::for_tests_with_homes(config, settings, ShelvesHome::in_memory())
+    }
+
+    /// То же приложение с этими настройками и полками.
+    #[cfg(test)]
+    pub fn for_tests_with_homes(
+        config: AppConfig,
+        settings: SettingsHome,
+        shelves: ShelvesHome,
+    ) -> Self {
         let document = Fixture::default_fixture().into_project();
-        Self::build(config, document, settings, EngineServices::for_tests()).unwrap()
+        let services = EngineServices::for_tests();
+        Self::build(config, document, (settings, shelves), services).unwrap()
     }
 
     // Создаём приложение для тестов с выбранным набором данных.
@@ -514,7 +521,7 @@ impl EditorApp {
         Self::build(
             config,
             document,
-            SettingsHome::in_memory(),
+            (SettingsHome::in_memory(), ShelvesHome::in_memory()),
             EngineServices::for_tests(),
         )
         .unwrap()
@@ -530,7 +537,7 @@ impl EditorApp {
         Self::build(
             config,
             document,
-            SettingsHome::in_memory(),
+            (SettingsHome::in_memory(), ShelvesHome::in_memory()),
             EngineServices::for_tests(),
         )
         .unwrap()
@@ -540,7 +547,7 @@ impl EditorApp {
     fn build(
         config: AppConfig,
         document: Project,
-        settings_home: SettingsHome,
+        (settings_home, shelves_home): (SettingsHome, ShelvesHome),
         services: EngineServices,
     ) -> anyhow::Result<Self> {
         // Копируем имя проекта из конфига в начальное состояние.
@@ -570,11 +577,13 @@ impl EditorApp {
         let mut engine_ports = EnginePorts::new(tools, exports.clone(), &clients);
         let opened = Opened::new(document);
         let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
-        let program = ProgramPorts::of(settings_port);
+        let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
+        let program = ProgramPorts::of(settings_port).and(shelves_port);
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
         engine_ports.start_works(&host, &clients)?;
+        shelves_home.serve(&host);
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
@@ -596,7 +605,7 @@ impl EditorApp {
             last_work: ending::LastWork::of(
                 controller.host().clone(),
                 controller.home().clone(),
-                workspace.home().clone(),
+                (workspace.home().clone(), shelves_home.clone()),
                 exports.clone(),
             ),
             left_over: Default::default(),
@@ -663,8 +672,8 @@ impl EditorApp {
             #[cfg(test)]
             fake_models: services.fake_models,
             preview: None,
-            fonts: FontShelf::default(),
-            effect_folder: None,
+            shelves: shelf_desk::ShelfDesk::new(shelves_home),
+            effects_seen: Default::default(),
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
@@ -672,7 +681,6 @@ impl EditorApp {
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
             variants: variant_desk::VariantDesk::default(),
-            templates: template_desk::TemplateDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
             samples: services.samples,
@@ -796,7 +804,7 @@ impl EditorApp {
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
         self.state.voice = None;
-        self.forget_saving_templates();
+        self.shelves.forget_project();
         // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
         self.state.canvas.reset();
         self.state.mask_tool.close();
@@ -995,7 +1003,7 @@ impl EditorApp {
         self.follow_effect_trials();
         self.follow_drawings();
         self.follow_tables();
-        self.follow_templates();
+        self.follow_shelves();
         self.follow_rows(ui.ctx());
         self.follow_particle_picture();
         self.follow_effect_tiles(ui.ctx());

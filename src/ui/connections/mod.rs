@@ -406,6 +406,13 @@ fn limits(
         };
     }
     hint(ui, config, words::ABOUT_SETTINGS);
+    if switch(ui, config, words::CHANGE_SHELVES, access.shelves.is_yes()) {
+        access.shelves = access.shelves.reversed();
+    }
+    hint(ui, config, words::ABOUT_SHELVES);
+    if switch(ui, config, words::OWN_EFFECTS, access.own_effects.is_yes()) {
+        access.own_effects = access.own_effects.reversed();
+    }
     row(ui, config, "Files", |knob| {
         if button(knob, config, "Add folder…") {
             asked.push(ConnectionsAction::ChooseFolder(view.connector.id.clone()));

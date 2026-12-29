@@ -1497,6 +1497,10 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": ["integer","null"]
+                },
+                "shelf": {
+                  "anyOf": [{"$ref":"#/$defs/ShelfName"},{"type":"null"}],
+                  "description": "Личная полка, которую просьба назвала. Что на ней стало с вещами, скажет `shelf_changed`."
                 }
               },
               "required": ["event","action"],
@@ -1520,6 +1524,26 @@
                 }
               },
               "required": ["event","version","names"],
+              "type": "object"
+            },
+            {
+              "description": "На личной полке человека что-то появилось, сменилось или пропало, кто бы это ни сделал: владелец, чужая программа, соседний\nредактор или рука в папке. Самих вещей здесь нет: их читают через `shelf.get`.",
+              "properties": {
+                "event": {"const":"shelf_changed","type":"string"},
+                "items": {
+                  "description": "Затронутые вещи, в том числе пропавшие. `None` — их слишком много: полку перечитывают целиком.",
+                  "items": {"$ref":"#/$defs/ShelfItem"},
+                  "type": ["array","null"]
+                },
+                "shelf": {"$ref":"#/$defs/ShelfName"},
+                "version": {
+                  "description": "Растёт с каждой переменой на любой из полок и считается с запуска программы.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": ["event","version","shelf"],
               "type": "object"
             }
           ],
@@ -2091,6 +2115,11 @@
               "type": "string"
             },
             {
+              "const": "change_shelves",
+              "description": "Класть на личные полки человека, переименовывать и убирать: свои эффекты и их наборы, плавности, стили титров, шаблоны,\nтаблицы цвета, шрифты. Видно их и с правом на содержимое.",
+              "type": "string"
+            },
+            {
               "const": "engineering",
               "description": "Профилирование, бюджеты, переключение алгоритмов, пробные рендеры, очистка кеша.",
               "type": "string"
@@ -2162,6 +2191,29 @@
           "maxLength": 128,
           "minLength": 1,
           "type": "string"
+        },
+        "ShelfItem": {
+          "description": "Имя вещи на полке. Вместе с именем полки оно указывает ровно на одну вещь.",
+          "properties": {
+            "effect": {
+              "description": "Чей это набор настроек. Есть только у наборов: у двух эффектов они могут зваться одинаково.",
+              "type": ["string","null"]
+            },
+            "name": {"type":"string"}
+          },
+          "required": ["name"],
+          "type": "object"
+        },
+        "ShelfName": {
+          "oneOf": [
+            {"const":"effect_presets","description":"Наборы настроек эффектов.","type":"string"},
+            {"const":"curves","description":"Плавности.","type":"string"},
+            {"const":"title_styles","description":"Виды титров.","type":"string"},
+            {"const":"effects","description":"Свои эффекты: папки с описанием и шейдерами.","type":"string"},
+            {"const":"luts","description":"Таблицы цвета.","type":"string"},
+            {"const":"templates","description":"Шаблоны графики.","type":"string"},
+            {"const":"fonts","description":"Шрифты, добавленные файлом.","type":"string"}
+          ]
         },
         "Shown": {
           "description": "Дошёл ли кадр до глаз. Отправка карте показом не считается.",
@@ -2251,7 +2303,8 @@
           "oneOf": [
             {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
             {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"},
-            {"const":"settings","description":"Настройки программы.","type":"string"}
+            {"const":"settings","description":"Настройки программы.","type":"string"},
+            {"const":"shelves","description":"Личные полки человека.","type":"string"}
           ]
         },
         "Touched": {
@@ -2719,7 +2772,8 @@
           "oneOf": [
             {"enum":["jobs","playback","frames","clients","diagnostics"],"type":"string"},
             {"const":"document","description":"Подтверждённые правки, варианты, сохранение.","type":"string"},
-            {"const":"settings","description":"Настройки программы.","type":"string"}
+            {"const":"settings","description":"Настройки программы.","type":"string"},
+            {"const":"shelves","description":"Личные полки человека.","type":"string"}
           ]
         },
         "Unit": {
@@ -2946,7 +3000,7 @@
       ],
       "title": "ClientMessage"
     },
-    "version": {"major":0,"minor":4}
+    "version": {"major":0,"minor":5}
   },
   "reasons": {
     "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",
@@ -3194,7 +3248,7 @@
     "right.owner_said_no": "Владелец ответил «нет».",
     "right.place_not_named": "Право ограничено местом, а место в просьбе не названо.",
     "right.too_many_questions": "Вопросов владельцу без ответа уже слишком много.",
-    "session.closing": "Программа заканчивает и ни правок, ни настроек больше не принимает: записать их было бы уже некому.",
+    "session.closing": "Программа заканчивает и ни правок, ни настроек, ни вещей на полки больше не принимает: записать их было бы уже некому.",
     "session.damaged": "Само ядро упало. Править нельзя, пока проект не откроют заново.",
     "settings.audio_format_zero": "Частота звука или число каналов нулевые.",
     "settings.file_damaged": "Файл настроек не разобрать, и трогать его программа не стала. Перемена действует, но в файл попадёт, только когда его починят.",
@@ -3210,6 +3264,17 @@
     "settings.unknown": "Настройки с таким именем нет. Имена перечисляет settings.list.",
     "settings.wrong_value": "У этой настройки таких значений не бывает. Каким бывает значение, говорит schema в settings.list.",
     "shape.unrelated": "У фигур этих видов нет общих ручек.",
+    "shelf.bad_name": "Такого имени у вещи быть не может: оно пустое, слишком длинное или не годится этой полке.",
+    "shelf.cannot": "Эта полка так не умеет. Что она умеет, говорит can в shelf.list без имени полки.",
+    "shelf.file_damaged": "Файл полки не разобрать, и трогать его программа не стала: в нём может быть чужая работа. Полка заработает, когда его починят.",
+    "shelf.item_unknown": "Такой вещи на полке нет. Что на ней лежит, говорит shelf.list.",
+    "shelf.moved_on": "После версии, которую назвал клиент, эту вещь на полке уже меняли. Её надо перечитать.",
+    "shelf.name_taken": "Под этим именем на полке уже лежит другое, и оно цело. Назовите иначе или скажите if_exists, что делать.",
+    "shelf.not_read": "Полку или вещь на ней сейчас не прочитать. Вид беды сказан в why.",
+    "shelf.not_written": "На диск не легло, и полка осталась прежней. Вид беды сказан в why.",
+    "shelf.nothing_to_take": "В этом месте монтажа нет того, что кладут на такую полку.",
+    "shelf.nowhere": "Держать эту полку негде: личной папки у программы нет.",
+    "shelf.wrong_file": "Файл не тот, какие лежат на этой полке, или испорчен. Что с ним не так, сказано в why.",
     "sound.too_long": "Столько звука за раз не отдают. Предел в отсчётах — в most.",
     "speech.fix_empty": "Исправление без текста или с пустым отрезком.",
     "speed.wrong": "Такой скорости не бывает, или точки кривой не складываются.",

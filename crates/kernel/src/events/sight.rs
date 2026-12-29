@@ -71,6 +71,8 @@ impl Eyes<'_> {
             EventBody::SettingsChanged { .. } => {
                 self.whole_if(self.sees(Right::ReadSettings, None))
             }
+            // Имена человек придумывал сам, поэтому это содержимое. Полки общие на все проекты: права на один вариант мало.
+            EventBody::ShelfChanged { .. } => self.whole_if(self.sees(Right::ReadContent, None)),
             body => self.whole_if(self.is_owner || self.is_personal(event, body)),
         }
     }
@@ -179,6 +181,7 @@ impl Eyes<'_> {
             Topic::Frames => !self.sees_somewhere(Right::ReadTelemetry),
             Topic::Diagnostics => !self.sees(Right::ReadTelemetry, None),
             Topic::Settings => !self.sees(Right::ReadSettings, None),
+            Topic::Shelves => !self.sees(Right::ReadContent, None),
             _ => !self.is_owner,
         };
         topics.iter().filter(is_closed).copied().collect()

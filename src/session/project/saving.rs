@@ -1,6 +1,9 @@
 //! Начатая запись проекта: снимок и место, взятые вместе. Файл пишет тот поток, которому её отдали: у окна свой, чтобы оно не
 //! замирало, у чужой просьбы — тот, что её принёс.
-use super::home::{Destination, NotBegun, ProjectHome};
+use super::{
+    home::{Destination, NotBegun, ProjectHome},
+    queue::SnapshotNumber,
+};
 use crate::{
     editor::{CountBegin, SaveTicket},
     model::window_view::WindowView,
@@ -21,6 +24,7 @@ pub struct Saving {
     pub(super) home: ProjectHome,
     /// Которому проекту принадлежит снимок.
     pub(super) turn: ProjectTurn,
+    pub(super) number: SnapshotNumber,
     /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
     pub(super) file: Arc<OwnFile>,
@@ -44,7 +48,7 @@ pub(super) enum What {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
     NotStored(NotStored),
-    /// Пока запись ждала, проект сменили. Нынешнего это не касается.
+    /// Запись опоздала: пока она ждала, проект сменили или в этот файл уже легло более новое. Нынешнего это не касается.
     Superseded,
 }
 
@@ -83,8 +87,8 @@ impl Saving {
 
     /// Пишет файл. Запись после этого обязаны принять: [`ProjectHome::finish`].
     pub(super) fn store(&self, writer: &dyn ProjectWriter) -> Result<SystemTime, StoreError> {
-        let _turn = self.home.take_turn(self.file.real());
-        if self.home.is_taken_from(self) {
+        let turn = self.home.take_turn(self.file.real());
+        if turn.has_newer_than(self.number) || self.home.is_taken_from(self) {
             return Err(StoreError::Superseded);
         }
         let stored = match &self.what {
@@ -94,6 +98,9 @@ impl Saving {
             },
             What::Counter(begin) => self.file.count((&begin.in_file, begin.reached), writer),
         };
+        if stored.is_ok() {
+            turn.holds(self.number);
+        }
         stored.map_err(StoreError::NotStored)
     }
 }

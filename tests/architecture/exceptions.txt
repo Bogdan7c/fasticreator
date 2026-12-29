@@ -5,18 +5,8 @@
 
 # Будущие крейты документа, ядра и движка называют окно или движок.
 extern | src/drawings/mod.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-extern | src/effect_library/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/file_watch.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/scene/materials.rs | media_engine | 5 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
-extern | src/template_shelf/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-
-# Записи мимо владельца (bypass.rs). Уходят, когда личные полки станут операциями сессии.
-bypass | src/app/effect_actions.rs | presets.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/effect_actions.rs | presets.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | curves.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | curves.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | title_styles.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | title_styles.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
 
 # Службы, которыми ещё распоряжается окно (services.rs). Уходят, когда служба становится работой ядра: src/session/works.
 service | src/app/drawing_desk.rs | background.drawing_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
@@ -25,7 +15,6 @@ service | src/app/file_requests.rs | background.poll_interval | 1 | CORE-05 | с
 service | src/app/mod.rs | background.export_check_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/mod.rs | background.poll_interval | 3 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/object_desk.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
-service | src/app/own_effects.rs | background.effect_folder_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
 service | src/app/physics_desk.rs | background.poll_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/physics_desk.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
 service | src/app/row_desk.rs | background.table_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
@@ -43,7 +32,6 @@ service | src/app/services.rs | dyn VoiceCleaning | 1 | CORE-05 | исполни
 service | src/app/settings_desk.rs | background.cache_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
 service | src/app/steadiness.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/table_desk.rs | background.table_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
-service | src/app/template_desk.rs | background.template_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
 service | src/app/tracking_desk.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/transcript.rs | background.cleaning_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/variant_comparer.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра

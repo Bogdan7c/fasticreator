@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-pub const EVERY_TOPIC: [Topic; 7] = [
+pub const EVERY_TOPIC: [Topic; 8] = [
     Topic::Document,
     Topic::Jobs,
     Topic::Playback,
@@ -26,6 +26,7 @@ pub const EVERY_TOPIC: [Topic; 7] = [
     Topic::Clients,
     Topic::Diagnostics,
     Topic::Settings,
+    Topic::Shelves,
 ];
 
 /// Начало проверок по календарю: любое число, лишь бы не ноль.

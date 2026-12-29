@@ -41,6 +41,9 @@ secret: fcreator_…
 `--change-settings`. Второе включает и первое. Скачивать модели нейросетей не даёт ни одна ступень: это право выходить в сеть, и включает его ключ
 `--network`.
 
+Так же отдельно дают право менять личные полки (**Change your presets**, ключ `--change-shelves`) и право приносить код
+своих эффектов (**Bring its own effects**, ключ `--own-effects`). Видны полки вместе с содержимым проекта.
+
 ## 2. Выбрать канал
 
 **Локальный канал** — сокет Unix `editor-<номер процесса>.sock` в папке `$XDG_RUNTIME_DIR/fasticreator` (где её нет — `$TMPDIR/fasticreator`). Папка
@@ -72,8 +75,8 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper"}
-← {"type":"welcome","version":{"major":0,"minor":4},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
+← {"type":"welcome","version":{"major":0,"minor":5},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
 ```
 
 `session` и `client` запомните: с ними программа вернётся на своё место после обрыва. В `limits` — наибольший размер сообщения, сколько просьб
@@ -94,7 +97,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
 ← {"type":"welcome","client":3}
 → {"type":"request","id":1,"do":"situation"}
 ← {"type":"situation","id":1,"situation":{"project":"…","variant":1,"revision":1,"event":4,"file":"never_saved","can_undo":false,"can_redo":false}}
@@ -128,7 +131,7 @@ macOS отвечает «connection refused» и живому редактору
 ## 5. Слушать
 
 Подписка начинается с события `after`: возьмите его из снимка (`situation`) или из ответа на чтение, и между ними ничего не потеряется. Темы —
-`document`, `jobs`, `playback`, `frames`, `clients`, `diagnostics`, `settings`. Тема, на которую нет права, вернётся в `closed`: из неё придёт только ваше.
+`document`, `jobs`, `playback`, `frames`, `clients`, `diagnostics`, `settings`, `shelves`. Тема, на которую нет права, вернётся в `closed`: из неё придёт только ваше.
 
 `told` говорит, до какого события вам рассказано всё. `gap` — часть событий выброшена, потому что вы не успевали читать: перечитайте `situation`
 и продолжайте с его `event`. Ждать медленную программу ядро не станет: перестала читать совсем — связь закончится.
@@ -139,7 +142,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
 ← {"type":"welcome","client":4}
 → {"type":"request","id":1,"do":"act","operation":"copy-1","seen":9,"action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
 ← {"type":"refused","id":1,"refusal":{"code":"forbidden","reason":"right.not_granted","missing_right":"write_files"}}
@@ -177,7 +180,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper","resume":{"session":"…","client":4}}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper","resume":{"session":"…","client":4}}
 ← {"type":"welcome","client":4}
 ```
 
@@ -193,7 +196,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
 ← {"type":"welcome","client":5}
 → {"type":"request","id":1,"do":"act","operation":"cut-1","seen":9,"action":"variant.make","input":{"name":"Tighter cut"}}
 ← {"type":"done","id":1,"output":{"id":2,"name":"Tighter cut","made_by":"…","parent":1,"revision":4,"is_yours":true}}
@@ -227,7 +230,9 @@ macOS отвечает «connection refused» и живому редактору
 ещё раз — придёт новый `conflict`: сравните и решите заново. В чужой ветке это решает только владелец. Со ступенью `suggest` править в своей ветке можно без вопросов, а принятие подтверждает владелец.
 
 Своя ветка — это только она: открыть, начать или записать проект из неё нельзя. На что действует просьба, говорит `acts_on` в `capabilities`:
-`one_variant` — на одну ветку, `whole` — на всё сразу, и права на такое без ограничения по веткам.
+`one_variant` — на одну ветку, `whole` — на всё сразу, и права на такое без ограничения по веткам. Личные полки у всех веток одни. Взять на
+полку вещь из монтажа (`from`) можно с правом в ветке `variant`, а прислать на полку своё или отдать вещь с неё — только с правом без
+ограничения.
 
 ## 9. Что можно вне документа
 
@@ -243,6 +248,11 @@ macOS отвечает «connection refused» и живому редактору
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
+| `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
+| `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
+| `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
+| `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
+| `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
@@ -253,7 +263,8 @@ macOS отвечает «connection refused» и живому редактору
 другая программа успели сделать что-то ещё — `project.unsaved`, и решать надо заново.
 Тот же ответ, `window.busy`, получает и правка, пока человек закрывает проект или открывает другой: повторите её немного позже под тем же ключом.
 Окно закрылось совсем — будет `session.closing`, открыло другой проект — `project.replaced`.
-У `settings.set` и `settings.reset` его не нужно: настройки не часть проекта. Пришлёте — на него не посмотрят.
+У `settings.*` и `shelf.*` его не нужно: настройки и полки не часть проекта. Пришлёте — на него не посмотрят. Нужен он, только когда вещь берут из
+монтажа, полем `from`.
 
 ### Службы: то, что редактор считает и готовит в стороне
 
@@ -263,7 +274,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
 ← {"type":"welcome"}
 → {"type":"request","id":1,"do":"act","operation":"loud-1","seen":1,"action":"sound.balance","input":{"loudness":-14}}
 ← {"type":"done","id":1,"output":{"job":"…"}}
@@ -295,7 +306,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with a card
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper","deliveries":["raw"]}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper","deliveries":["raw"]}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1s","within":{"width":320,"height":320}},"place":{"variant":1}}
 ← {"type":"lease","id":1,"lease":{"id":1,"revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
@@ -340,7 +351,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with the settings
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":4},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"read","query":"settings.get","input":{"names":["noise.strength","interface.theme"]},"place":{"variant":1}}
 ← {"type":"page","id":1,"page":{"items":{"version":1,"values":{"noise.strength":100,"interface.theme":"dark"}}}}
@@ -372,6 +383,54 @@ macOS отвечает «connection refused» и живому редактору
 - Редактор закрывается — ни правок, ни настроек он больше не берёт: `session.closing`. То, на что он ответил «готово» раньше, войдёт в последнюю
   запись. События о последних переменах он отправит, пока связь жива, но ждать их не обещает.
 - Экспорт, расчёт и кадр, которые уже начались, доделывают с прежними настройками.
+
+### Полки человека
+
+Наборы ручек, плавности, стили титров, эффекты, таблицы цвета, шаблоны и шрифты лежат не в проекте, а у человека, и общие для всех его проектов.
+Кладёт на них и он сам, и другая программа, и второй редактор: все видят одно и то же.
+
+```json dialog with the shelves
+→ {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
+→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
+← {"type":"welcome","client":2}
+→ {"type":"request","id":1,"do":"act","operation":"shelf-1","action":"shelf.put","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","content":{"radius":37.5}}}
+← {"type":"done","id":1,"output":{"version":2,"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","changed":true}}
+→ {"type":"request","id":2,"do":"read","query":"shelf.list","input":{"shelf":"effect_presets"},"place":{"variant":1}}
+← {"type":"page","id":2,"page":{"items":{"version":2,"shelf":"effect_presets","items":[{"effect":"gaussian_blur","name":"Dream"}]}}}
+→ {"type":"request","id":3,"do":"read","query":"shelf.get","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream"},"place":{"variant":1}}
+← {"type":"page","id":3,"page":{"items":{"version":2,"name":"Dream","content":{"radius":37.5}}}}
+→ {"type":"request","id":4,"do":"act","operation":"shelf-2","action":"shelf.put","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","content":{"radius":5.0}}}
+← {"type":"refused","id":4,"refusal":{"code":"conflict","reason":"shelf.name_taken","details":{"name":"Dream","replaces":true}}}
+→ {"type":"request","id":5,"do":"act","operation":"shelf-3","action":"shelf.put","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","content":{"radius":5.0},"if_exists":"replace","expected":2}}
+← {"type":"done","id":5,"output":{"version":3,"changed":true}}
+→ {"type":"request","id":6,"do":"act","operation":"shelf-4","action":"shelf.remove","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","expected":2}}
+← {"type":"refused","id":6,"refusal":{"code":"conflict","reason":"shelf.moved_on","field":"expected","details":{"name":"Dream","version":3}}}
+→ {"type":"request","id":7,"do":"act","operation":"shelf-5","action":"shelf.remove","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","expected":3}}
+← {"type":"done","id":7,"output":{"version":4,"changed":true}}
+→ {"type":"request","id":8,"do":"act","operation":"shelf-5","action":"shelf.remove","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","expected":3}}
+← {"type":"done","id":8,"output":{"version":4,"changed":true}}
+```
+
+Последняя просьба — повтор: ответ потерялся, и программа послала её ещё раз под тем же `operation`. Ей отдали прежний ответ, а не «такой вещи нет».
+
+- **`shelf.list`** без имени полки говорит, какие они: `effect_presets`, `curves`, `title_styles`, `effects`, `luts`, `templates`, `fonts`, — сколько на них лежит,
+  что полка умеет (`can`) и заменяет ли лежащее (`replaces`). С именем — вещи страницами. Вещь зовут по `name`; у наборов есть ещё `effect`.
+- **`shelf.get`** отдаёт содержимое на языке правок. Набор годится в `effect.set`, плавность — в `key.set_easing`, эффект — в `own.code`, а
+  таблица — в `lut.table` у `effect.add`, шаблон — в `template.accept`. Стилю для `title.dress` допишите `name`. У шрифта содержимого нет: только семейства.
+- **Положить** можно присланное (`content`), стоящее в монтаже (`from`: клип, правка, переход, движение на краю) или файл (`shelf.import`). Шаблон
+  берут только из монтажа и из файла. Из монтажа берётся подтверждённое; `at` говорит, в какой миг смотреть на анимированное.
+- **Имя занято** — `shelf.name_taken`. `"if_exists": "replace"` заменит, где это можно, `"add_number"` положит рядом, а каким вышло имя, скажет ответ. Точно
+  такая же вещь уже лежит — это не отказ: `"changed": false`.
+- **`expected`** — версия из ответа. Эту вещь с тех пор меняли — `shelf.moved_on`; перемены других вещей не мешают. Счёт начинается с каждым
+  запуском редактора заново.
+- **Убрать** набор, плавность и стиль значит убрать насовсем, отмены здесь нет. Шаблон уходит в папку `Removed`. Эффекты, таблицы и шрифты
+  убирает только человек: `shelf.cannot`.
+- Заменяют вещь целиком: полей, которые дописала в неё другая программа, в новой не будет. Две записи с одним именем в файле бывают; отвечает по
+  имени первая.
+- Ответ «готово» приходит, когда всё уже на диске. Личной папки у компьютера нет — `shelf.nowhere`, записать не вышло — `shelf.not_written`. Файл полки сломан — `shelf.file_damaged`: его не тронут, пока человек не починит, а `shelf.list`
+  покажет прежнее и назовёт беду в `trouble`.
+- Событие `shelf_changed` темы `shelves` называет полку и затронутые вещи, чья бы рука их ни сменила. Нет в нём `items` — перемен слишком
+  много: перечитайте полку.
 
 ### Что внутри редактора
 

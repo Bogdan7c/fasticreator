@@ -14,7 +14,7 @@ impl EditorApp {
     /// Обновляет пояснения к эффектам и переходам выбранных клипов: о других в окне не говорится.
     pub(super) fn follow_effect_trials(&mut self) {
         let news = self.playback.take_effect_news();
-        self.follow_effect_folder();
+        self.follow_own_trials();
         let document = self.controller.document();
         if !news.is_empty() {
             // Об эффекте из папки, которого в монтаже нет, говорит сама библиотека.
