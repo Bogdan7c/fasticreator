@@ -8,7 +8,8 @@ use crate::{
     test_support::{sample_files, write_effect},
     ui::inspector::PresetRequest,
 };
-use protocol::{Refusal, ShelfItem, ShelfName};
+use egui_kittest::kittest::NodeT as _;
+use protocol::{Refusal, ShelfItem};
 
 const SHELVES: [Right; 1] = [Right::ChangeShelves];
 const CUBE: &str = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
@@ -547,10 +548,75 @@ fn a_person_does_not_lose_what_they_have_not_seen() {
     assert!(content["spring"].is_object(), "{content}");
 }
 
+/// Место переключателя с этой подписью.
+fn switch_at(bench: &mut Bench, label: &str) -> egui::Rect {
+    let is_words = egui::accesskit::Role::Label;
+    let mut nodes = bench.window.harness.get_all_by_label(label);
+    let switch = nodes.find(|node| node.accesskit_node().role() != is_words);
+    switch.unwrap().rect()
+}
+
+/// Подписи не шире своей колонки: переключатели стоят один под другим, как ни назови право.
+#[test]
+fn the_switches_of_a_program_stand_in_one_column() {
+    let mut bench = Bench::keeping_shelves();
+    let _helper = bench.helper_with([]);
+    let app = bench.window.app();
+    app.open_settings();
+    app.state.settings.page = SettingsPage::Connections;
+    bench.window.settle();
+    bench.window.click("Change…");
+    let left = switch_at(&mut bench, "Change the editor settings").left();
+    for label in [
+        "See the editor settings",
+        "Change your presets",
+        "Bring its own effects",
+    ] {
+        assert_eq!(switch_at(&mut bench, label).left(), left, "{label}");
+    }
+}
+
+/// Человек читает, что именно сделала программа: сохранила набор, убрала плавность, добавила шрифт.
+#[test]
+fn the_page_names_what_a_program_put_on_a_shelf() {
+    let mut bench = Bench::keeping_shelves();
+    let (helper, _) = bench.helper_with([Right::ChangeShelves, Right::ReadFiles]);
+    let app = bench.window.app();
+    app.open_settings();
+    app.state.settings.page = SettingsPage::Connections;
+    let font = bench.folder.file("mono.ttf");
+    std::fs::write(&font, lettering::DEFAULT_FONT).unwrap();
+    let mine = json!({ "shelf": "curves", "name": "Mine", "content": "hold" });
+    let renamed = json!({ "shelf": "curves", "name": "Mine", "to": "Other" });
+    let other = json!({ "shelf": "curves", "name": "Other" });
+    for (action, input, told) in [
+        ("shelf.put", mine, "Saved a curve"),
+        ("shelf.rename", renamed, "Renamed a curve"),
+        ("shelf.remove", other, "Removed a curve"),
+        (
+            "shelf.import",
+            json!({ "shelf": "fonts", "path": font }),
+            "Added a font",
+        ),
+    ] {
+        helper.act(action, input).unwrap();
+        bench.wait(told, |app| {
+            let deed = app.door_view().connectors[0].last_deed.clone();
+            deed.is_some_and(
+                |deed| matches!(deed.what, What::Acted { action: own, .. } if own == action),
+            )
+        });
+        bench.window.settle();
+        let line = format!("Last: {told} · just now");
+        let shown = bench.window.harness.query_by_label_contains(&line);
+        assert!(shown.is_some(), "{line}");
+    }
+}
+
 /// Право на полки и на свой код человек даёт и забирает в окне, каждое само по себе. Ступень от этого «своей» не становится.
 #[test]
 fn the_person_opens_the_shelves_to_a_program_on_the_page() {
-    const SHELVES: &str = "Change your presets, styles and templates";
+    const SHELVES: &str = "Change your presets";
     const EFFECTS: &str = "Bring its own effects";
     let mut bench = Bench::keeping_shelves();
     let (helper, _) = bench.helper_with([]);

@@ -261,14 +261,19 @@ impl ShelvesHome {
         };
         let done = self.carry_out(order, cause)?;
         // Окну такой шрифт годится до закрытия, и о потере оно предупредит. Чужой программе «готово» значит «на диске».
-        if let Also::Font {
-            unsaved: Some(why), ..
-        } = &done.also
-        {
-            let folder = self.fonts_folder().unwrap_or(Path::new(""));
-            return Err(not_written(folder, why));
+        match self.unkept(&done) {
+            Some(why) => Err(why),
+            None => Ok(done),
         }
-        Ok(done)
+    }
+
+    /// Почему сделанное доживёт только до закрытия программы. `None` — оно на диске.
+    fn unkept(&self, done: &Done) -> Option<NotDone> {
+        let Also::Font { unsaved, .. } = &done.also else {
+            return None;
+        };
+        let folder = self.fonts_folder().unwrap_or(Path::new(""));
+        unsaved.as_ref().map(|why| not_written(folder, why))
     }
 
     /// Исполняет всё, что оставило окно. `false` — было нечего.

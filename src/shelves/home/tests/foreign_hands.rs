@@ -303,6 +303,46 @@ fn an_imported_template_replaces_when_it_is_told_to() {
     assert!(!again.is_changed, "повтор ничего не меняет");
 }
 
+/// Присланный файл заменяет только того, под чьим именем ляжет сам. Похожее имя — не то же самое.
+#[test]
+fn an_imported_template_never_replaces_a_look_alike() {
+    let folder = TempDir::new("shelves-look-alike");
+    let home = ShelvesHome::in_folder(folder.path());
+    let shelf = folder.file("data/templates");
+    for (name, text) in [("Old", "one"), ("First", "two"), ("Second", "three")] {
+        act(&home, template(name, text, IfTaken::Refuse)).unwrap();
+    }
+    let former = shelf.join("A.fcuttemplate");
+    fs::rename(shelf.join("Old.fcreatortemplate"), &former).unwrap();
+    fs::create_dir(folder.file("sent")).unwrap();
+    let [first, second] = ["First", "Second"].map(|name| {
+        let sent = folder.file("sent").join(format!("{name}.fcreatortemplate"));
+        fs::rename(shelf.join(format!("{name}.fcreatortemplate")), &sent).unwrap();
+        fs::read(sent).unwrap()
+    });
+    home.look_now();
+    let kept = fs::read(&former).unwrap();
+    let long = "A.fcuttemplate.fcreatortemplate";
+    let sent = folder.file("sent").join(long);
+    for content in [&first, &second] {
+        fs::write(&sent, content).unwrap();
+        let import = import(ShelfName::Templates, sent.clone(), IfTaken::Replace);
+        let done = act(&home, import).unwrap();
+        assert_eq!(done.item, Some(named(long)));
+        assert_eq!(&fs::read(shelf.join(long)).unwrap(), content);
+        assert_eq!(fs::read(&former).unwrap(), kept, "заменён не тот");
+    }
+    // Файлу с коротким именем рядом с прежним места нет: подпись у них была бы одна. Мешающего называют по имени, и ничто не тронуто.
+    let short = folder.file("sent").join("A.fcreatortemplate");
+    fs::write(&short, &first).unwrap();
+    fs::remove_file(shelf.join(long)).unwrap();
+    home.look_now();
+    let refused = act(&home, import(ShelfName::Templates, short, IfTaken::Replace));
+    assert_eq!(refused, Err(NotDone::Taken(named("A.fcuttemplate"))));
+    assert_eq!(fs::read(&former).unwrap(), kept);
+    assert_eq!(templates(&home), ["A.fcuttemplate"]);
+}
+
 /// Полку, которую мы сами только что записали, стёрли: это такая же чужая перемена, как любая другая.
 #[test]
 fn a_file_removed_right_after_our_write_is_noticed() {

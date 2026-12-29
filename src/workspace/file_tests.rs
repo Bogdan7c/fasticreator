@@ -141,6 +141,29 @@ fn a_save_in_the_middle_of_a_write_is_not_lost() {
     assert!(written.found.is_some());
 }
 
+/// Настройки, которых мы сами уже не прочли бы, не пишут: следующий запуск начался бы с исходных.
+#[test]
+fn settings_never_grow_past_what_can_be_read() {
+    let directory = TempDir::new("workspace-full");
+    let path = directory.file(FILE_NAME);
+    let edge = usize::try_from(crate::personal_file::LARGEST_FILE).unwrap();
+    let mut text = BY_HAND.to_owned();
+    text.push_str("# ");
+    text.push_str(&"x".repeat(edge - text.len()));
+    fs::write(&path, &text).unwrap();
+    let home = home_at(WorkspaceStore::at(path.clone()));
+    assert_eq!(home.now().noise.strength, 40);
+    // Числу нужна ещё одна цифра, а места ей уже нет.
+    change(&home, |own| own.noise.strength = 100);
+    let refused = home.write_now();
+    assert!(
+        matches!(&refused, Err(WorkspaceError::Write { kind, .. }) if *kind == std::io::ErrorKind::FileTooLarge),
+        "{refused:?}"
+    );
+    assert!(complaint_text(&refused.unwrap_err()).contains("too large"));
+    assert!(read(&path) == text, "файл тронут");
+}
+
 /// Редактор текста сохраняет файл вплотную за нашей записью. Приметы, которые мы запомнили, обязаны быть приметами своего файла: принятый
 /// за своё чужой файл уже никто не прочёл бы.
 #[test]

@@ -65,6 +65,27 @@ fn an_answer_nobody_took_is_not_forgotten_at_the_end() {
     assert!(home.finish(&|| false));
 }
 
+/// Шрифт подключили, а копию записать не вышло. Окно закрылось раньше, чем об этом сказало: говорит конец работы.
+#[cfg(unix)]
+#[test]
+fn a_font_that_was_not_kept_is_told_at_the_end() {
+    let folder = TempDir::new("shelves-font-last");
+    let home = ShelvesHome::in_folder(folder.path());
+    let file = folder.file("mono.ttf");
+    fs::write(&file, lettering::DEFAULT_FONT).unwrap();
+    fs::create_dir(folder.file("data")).unwrap();
+    fs::write(folder.file("data/fonts"), "not a folder").unwrap();
+    // И когда просьбу уже исполнили, и когда её застал сам конец.
+    for is_done_before in [true, false] {
+        home.ask_as_owner(import(ShelfName::Fonts, file.clone(), IfTaken::AddNumber));
+        assert_eq!(is_done_before && home.do_asked(), is_done_before);
+        assert!(
+            !home.finish(&|| false),
+            "шрифт потерян, и молчать об этом нельзя"
+        );
+    }
+}
+
 /// Одна просьба уронила исполнение: просивший получает отказ, а следующая исполняется тем же потоком.
 #[test]
 fn the_owner_survives_a_panic() {

@@ -16,12 +16,15 @@ Presets, curves, title styles, own effects, LUTs, templates, fonts. Binding cont
 - Removing a preset, curve or style is final, a template goes to `Removed/`, effects, LUTs and fonts are removed only by hand. `abilities()` in `port.rs` must say exactly what `carry_out` does (tested).
 - Two records with one name: the first is shown, replaced and removed; the second waits in the file. `template_shelf::place_of` never gives one name to two files.
 - A template is replaced, renamed or removed only if the file is what was read (`TemplateFolder::hurry` rereads it now, `check` right before the move), else `NotDone::MovedOn`.
+- A sent template is read once into `store::Draft` next to the shelf, checked there and settled from there. `replace` on import takes only `landing_name(stem)`, never a look-alike; a former-extension neighbour is named in `Taken`.
+- `personal_file::rewrite` never writes more than `LARGEST_FILE`: what it could not read back is refused.
+- `free_place::settle` returns `Settled { draft_stays }`: the thing is in place, only the old name could not be removed. A template move undoes itself then.
 - No personal folder = `NotDone::Nowhere` for everyone. A font whose copy was not kept is `NotWritten` for a client; the window keeps it until it closes and says so.
 - A panic in one order gives `NotDone::Broken` to the asker, the thread lives on (`survived`). A look that panics is repeated ever more rarely.
 - One version for all shelves, counted from the start of the program. Own writes are recognised by contents. First look at a shelf is not a change.
 - From the montage only confirmed work is taken: window `controller.confirmed_as_seen()`, clients `host.frozen`.
 - Rights: see = `read_content`; change = `change_shelves` (in no level: `Access.shelves`, switch or `--change-shelves`); code brought from outside (effect in `content`, effect or template file) = `compile_shaders` (`Access.own_effects`, `--own-effects`). Refusals never name personal folders. "Show folder" is window-only.
-- The end: refuse -> project -> settings -> `ShelvesHome::finish` (3 s, window gone); it also tells refusals the window had no time to show.
+- The end: refuse -> project -> settings -> `ShelvesHome::finish` (3 s, window gone); it also tells refusals the window had no time to show and fonts without a copy (`unkept`).
 - `is_about_project` is true only with `from`.
 
 ## Tests

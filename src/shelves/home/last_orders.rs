@@ -65,7 +65,12 @@ impl ShelvesHome {
         drop(known);
         let mut failed = 0;
         for (_, answer) in answers {
-            if let Err(why) = answer {
+            // Шрифт без копии на диске окно ещё показало бы, а после закрытия его нет.
+            let failure = match answer {
+                Ok(done) => self.unkept(&done),
+                Err(why) => Some(why),
+            };
+            if let Some(why) = failure {
                 failed += 1;
                 say(format_args!(
                     "{} The program is closing, so it is not on your shelves.",

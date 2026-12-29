@@ -147,6 +147,9 @@ pub enum EventBody {
     /// в ответе на просьбу: там бывают пути и названия.
     Acted {
         action: String,
+        /// Личная полка, которую просьба назвала. Что на ней стало с вещами, скажет `shelf_changed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shelf: Option<ShelfName>,
         /// Работа, которую действие завело.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         job: Option<JobId>,

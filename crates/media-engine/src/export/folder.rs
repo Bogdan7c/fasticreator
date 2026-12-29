@@ -1,5 +1,6 @@
 //! Папка, которую держат открытой: всё, что в ней делают, делают в ней самой, куда бы ни повело её имя.
 use super::place::{Identity, IfTaken, Links};
+use free_place::Settled;
 use rustix::{
     fd::{AsFd, AsRawFd, OwnedFd},
     fs::{self, AtFlags, Mode, OFlags},
@@ -70,11 +71,12 @@ impl Folder {
     }
 
     /// Даёт файлу другое имя одним движением. Где решает не замена, а свободное место, судит о нём сама файловая система.
-    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<()> {
+    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<Settled> {
         match if_taken {
-            IfTaken::Replace => Ok(fs::renameat(&self.0, from, &self.0, to)?),
-            IfTaken::Refuse => free_place::settle_within(&self.0, from, to),
+            IfTaken::Replace => fs::renameat(&self.0, from, &self.0, to)?,
+            IfTaken::Refuse => return free_place::settle_within(&self.0, from, to),
         }
+        Ok(Settled::default())
     }
 }
 

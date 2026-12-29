@@ -257,6 +257,72 @@ fn a_template_changed_since_the_last_look_is_not_moved() {
     assert_eq!(std::fs::read(&path).unwrap(), b"someone else's work");
 }
 
+/// Облако обнуляет присланный файл сразу после того, как его проверили. На полку ложится то, что проверили, а не то, что стало потом.
+#[test]
+fn what_was_checked_is_what_lands_on_the_shelf() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut author = Studio::new("template-sent-once");
+    author.save("Plate", author.plate()).unwrap();
+    let whole = std::fs::read(author.shelf()[0].path.clone()).unwrap();
+    for round in 0..10 {
+        let mut reader = Studio::new("template-read-once");
+        reader.save("Plate", reader.plate()).unwrap();
+        let path = reader.shelf()[0].path.clone();
+        let sent = reader.folder.file("sent.fcreatortemplate");
+        std::fs::write(&sent, &whole).unwrap();
+        // Картинки распаковывают посреди проверки: готова — монтаж в файле уже прочли.
+        let pictures = reader.folder.file("files");
+        std::fs::remove_dir_all(&pictures).unwrap();
+        let is_over = AtomicBool::new(false);
+        let brought = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let is_ready = |name: std::ffi::OsString| !name.to_string_lossy().starts_with('.');
+                while !is_over.load(Ordering::Acquire) {
+                    let mut unpacked = std::fs::read_dir(&pictures).into_iter().flatten().flatten();
+                    if unpacked.any(|file| is_ready(file.file_name())) {
+                        return std::fs::write(&sent, b"").unwrap();
+                    }
+                }
+            });
+            let brought = reader.shelf.import(&sent, Some(&path), IfTaken::Replace);
+            is_over.store(true, Ordering::Release);
+            brought
+        });
+        assert_eq!(brought.unwrap().path, path);
+        assert_eq!(std::fs::read(&path).unwrap(), whole, "{round}");
+    }
+}
+
+/// Фильм, который назвали шаблоном, на полку не переписывают, и после отказа там не остаётся ни черновика.
+#[test]
+fn a_sent_film_is_refused_before_it_is_copied() {
+    let mut studio = Studio::new("template-film");
+    let film = studio.folder.file("film.fcreatortemplate");
+    // Места на диске он не занимает, а размер у него настоящий.
+    std::fs::File::create(&film)
+        .unwrap()
+        .set_len(1 << 40)
+        .unwrap();
+    for (sent, told) in [
+        (film.as_path(), "it takes more than 1 MB"),
+        (studio.folder.path(), "it is not a template"),
+        (
+            &studio.folder.file("nothing"),
+            "No such file or directory (os error 2)",
+        ),
+    ] {
+        let refused = studio.shelf.import(sent, None, IfTaken::Refuse);
+        let Err(TemplateError::WrongFile(TemplateProblem::File(why))) = refused else {
+            panic!("{}: {refused:?}", sent.display())
+        };
+        if cfg!(unix) || told.starts_with("it ") {
+            assert_eq!(why, told);
+        }
+    }
+    let left = std::fs::read_dir(studio.folder.file("templates")).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
 /// Испорченный и чужой файлы видны на полке вместе с причиной и не мешают остальным.
 #[test]
 fn a_broken_file_tells_why() {

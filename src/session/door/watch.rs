@@ -5,7 +5,7 @@ use crate::session::connect_owner;
 use kernel::{Answer, Ear, Link, Session, Waker};
 use protocol::{
     ClientId, ClientKind, ConnectorId, Event, EventBody, Request, RequestId, Revision,
-    ServerMessage, Topic,
+    ServerMessage, ShelfName, Topic,
 };
 use std::{
     collections::BTreeMap,
@@ -55,7 +55,11 @@ pub enum What {
     /// Отменил или вернул своё.
     SteppedBack { objects: usize, revision: Revision },
     /// Действие вне документа: «project.save».
-    Acted(String),
+    Acted {
+        action: String,
+        /// Личная полка, о которой оно.
+        shelf: Option<ShelfName>,
+    },
 }
 
 #[derive(Default)]
@@ -212,7 +216,10 @@ impl Watcher {
                 objects: touched.len(),
                 revision: *revision,
             },
-            EventBody::Acted { action, .. } => What::Acted(action.clone()),
+            EventBody::Acted { action, shelf, .. } => What::Acted {
+                action: action.clone(),
+                shelf: *shelf,
+            },
             _ => return false,
         };
         self.note(event.client, what)

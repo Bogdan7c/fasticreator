@@ -141,6 +141,30 @@ fn a_huge_file_is_not_read() {
     }
 }
 
+/// Файл вырос почти до предела. Запись, после которой мы сами его уже не прочли бы, не делают: полка осталась бы без единой вещи.
+#[test]
+fn a_file_never_grows_past_what_can_be_read() {
+    let folder = TempDir::new("shelves-full");
+    let file = curve_file(&folder);
+    let mut text = json!({ "curves": [], "notes": "" });
+    let edge = usize::try_from(crate::personal_file::LARGEST_FILE).unwrap();
+    // Отступы при записи добавляют своё; новой записи места уже не хватит.
+    let own = serde_json::to_string_pretty(&text).unwrap().len();
+    text["notes"] = "x".repeat(edge - own).into();
+    let text = serde_json::to_string_pretty(&text).unwrap();
+    assert_eq!(text.len(), edge);
+    fs::write(&file, &text).unwrap();
+    let home = ShelvesHome::in_folder(folder.path());
+    assert!(curves(&home).is_empty() && home.seen().troubles.is_empty());
+    let refused = act(&home, curve("Last", Easing::Hold, IfTaken::Refuse));
+    assert!(
+        matches!(&refused, Err(NotDone::NotWritten { why, .. }) if why.contains("large")),
+        "{refused:?}"
+    );
+    assert!(text_of(&file) == text, "файл тронут");
+    assert!(curves(&home).is_empty());
+}
+
 /// Одно имя написали дважды рукой: видна и правится первая запись, а вторая не пропадает и показывается, когда первой не стало.
 #[test]
 fn a_second_record_of_one_name_is_never_lost() {

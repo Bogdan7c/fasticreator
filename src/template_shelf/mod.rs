@@ -105,6 +105,11 @@ pub(crate) fn place_of(path: &Path) -> String {
         .map_or_else(|| format!("{name:?}"), str::to_owned)
 }
 
+/// Имя, под которым на полке узнают графику `name`, когда она туда ляжет.
+pub(crate) fn landing_name(name: &str) -> String {
+    place_of(Path::new(&format!("{}.{EXTENSION}", file_name(name))))
+}
+
 /// Что человеку стоит знать до того, как он поставит шаблон.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TemplateTrouble<'a> {

@@ -7,7 +7,7 @@ use super::{
     TemplateProblem, free_place, is_template, opening,
     packing::{self, DraftPlace, TemplateDraft},
     place_of,
-    store::{self, Over},
+    store::{Draft, Over},
 };
 use crate::{
     atomic_file::settle,
@@ -121,10 +121,10 @@ impl TemplateFolder {
         })
     }
 
-    /// Следующий обход прочтёт шаблон `place` сразу, не дожидаясь, пока файл успокоится: о нём просят прямо сейчас.
-    pub(crate) fn hurry(&mut self, place: &str) {
+    /// Следующий обход прочтёт эти шаблоны сразу, не дожидаясь, пока файл успокоится: о них просят прямо сейчас.
+    pub(crate) fn hurry(&mut self, places: &[String]) {
         for (path, watched) in &mut self.known {
-            if place_of(path) == place
+            if places.contains(&place_of(path))
                 && let Some(stamp) = FileStamp::at(path)
             {
                 watched.seen = stamp;
@@ -238,24 +238,26 @@ impl TemplateFolder {
         instead_of: Option<&Path>,
         if_taken: IfTaken,
     ) -> Result<SavedTemplate, TemplateError> {
+        // Присланное читают один раз, в черновик рядом с полкой. Проверяют и кладут уже его: сам файл облако может сменить в любой миг.
+        let folder = self.places.templates.clone();
+        let draft = Draft::write(&folder, |target| {
+            let copied = opening::copy(file, &self.places, target)?;
+            copied.map_err(TemplateError::WrongFile)
+        })?;
         // Непригодный файл на полку не кладут: о нём говорят сразу.
-        let sent = opening::open(file, &self.places, &self.fonts);
+        let sent = opening::open(draft.path(), &self.places, &self.fonts);
         let sent = sent.map_err(TemplateError::WrongFile)?;
         let shelved = self.shelved();
         let mut same = shelved.iter().filter(|own| {
             let content = own.content.as_ref();
             content.is_ok_and(|content| content.mark == sent.mark)
         });
-        let copy = |place: &Path, over| -> io::Result<()> {
-            store::put_whole(place, over, |target| {
-                io::copy(&mut fs::File::open(file)?, target).map(drop)
-            })
-        };
         let path = match (instead_of, same.next()) {
             // Велели заменить один, а такой же лежит под другим именем: просили о названном.
             (Some(former), _) if self.replaceable(former)?.mark != sent.mark => {
                 let seen = self.check(former)?;
-                copy(former, Over::Same(seen)).map_err(|error| match error.kind() {
+                let settled = draft.settle(Over::Same(seen), former);
+                settled.map_err(|error| match error.kind() {
                     io::ErrorKind::AlreadyExists => TemplateError::MovedOn,
                     _ => error.into(),
                 })?;
@@ -263,13 +265,10 @@ impl TemplateFolder {
             }
             (Some(former), _) => former.to_owned(),
             (None, Some(same)) => same.path.clone(),
-            (None, None) => {
-                let folder = &self.places.templates;
-                at_a_free_place(folder, &name_of(file), if_taken, |place| {
-                    copy(place, Over::Nothing).map_err(taken)?;
-                    Ok(place.to_owned())
-                })?
-            }
+            (None, None) => at_a_free_place(&folder, &name_of(file), if_taken, |place| {
+                draft.settle(Over::Nothing, place).map_err(taken)?;
+                Ok(place.to_owned())
+            })?,
         };
         self.trust(&path);
         Ok(SavedTemplate {
@@ -308,7 +307,12 @@ impl TemplateFolder {
     /// Переносит файл, если в нём всё ещё то, что прочли, а место свободно.
     fn move_to(&self, path: &Path, place: &Path) -> Result<PathBuf, TemplateError> {
         self.check(path)?;
-        settle(path, place).map_err(taken)?;
+        let settled = settle(path, place).map_err(taken)?;
+        // Прежнее имя убрать не дали — значит, файл не переехал, а раздвоился: лишнее имя убирают, и всё остаётся как было.
+        if let Some(error) = settled.draft_stays {
+            fs::remove_file(place)?;
+            return Err(error.into());
+        }
         Ok(place.to_owned())
     }
 

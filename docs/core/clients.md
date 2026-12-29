@@ -40,7 +40,7 @@ secret: fcreator_…
 открывает, их дают в правах коннектора переключателями **See the editor settings** и **Change the editor settings** или ключами `--read-settings` и
 `--change-settings`. Второе включает и первое.
 
-Так же отдельно дают право менять личные полки (**Change your presets, styles and templates**, ключ `--change-shelves`) и право приносить код
+Так же отдельно дают право менять личные полки (**Change your presets**, ключ `--change-shelves`) и право приносить код
 своих эффектов (**Bring its own effects**, ключ `--own-effects`). Видны полки вместе с содержимым проекта.
 
 ## 2. Выбрать канал

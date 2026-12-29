@@ -63,7 +63,8 @@ fn publish(draft: &Path, parent: &Path, name: &str) -> io::Result<PathBuf> {
             number => format!("{name}-{number}"),
         });
         match settle(draft, &place) {
-            Ok(()) => return Ok(place),
+            // Папка переезжает сама, второго имени у неё не бывает.
+            Ok(_) => return Ok(place),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }

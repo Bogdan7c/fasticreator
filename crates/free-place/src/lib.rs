@@ -5,8 +5,17 @@
 //! [`AlreadyExists`](io::ErrorKind::AlreadyExists): чужое цело, а готовый черновик лежит под прежним именем.
 use std::{io, path::Path};
 
+/// Готовое на своём месте.
+#[derive(Debug, Default)]
+#[must_use = "черновик мог остаться рядом с готовым"]
+pub struct Settled {
+    /// Почему прежнее имя убрать не вышло: там осталось то же самое. Бывает только там, где система не умеет переезда без замены и файл на
+    /// миг зовут двумя именами. Готового это не портит, поэтому это замечание, а не провал.
+    pub draft_stays: Option<io::Error>,
+}
+
 /// Даёт черновику `draft` имя `place`. Лежать они обязаны на одной файловой системе, лучше всего — рядом.
-pub fn settle(draft: &Path, place: &Path) -> io::Result<()> {
+pub fn settle(draft: &Path, place: &Path) -> io::Result<Settled> {
     #[cfg(unix)]
     return unix::settle(rustix::fs::CWD, draft, place);
     #[cfg(not(unix))]
@@ -19,12 +28,13 @@ pub fn settle_within(
     folder: impl rustix::fd::AsFd,
     draft: &std::ffi::OsStr,
     place: &std::ffi::OsStr,
-) -> io::Result<()> {
+) -> io::Result<Settled> {
     unix::settle(folder, draft, place)
 }
 
 #[cfg(unix)]
 mod unix {
+    use super::Settled;
     use rustix::{
         fd::AsFd,
         fs::{self, AtFlags, FileType, Mode},
@@ -32,7 +42,7 @@ mod unix {
     };
     use std::io;
 
-    pub fn settle(folder: impl AsFd, draft: impl Arg, place: impl Arg) -> io::Result<()> {
+    pub fn settle(folder: impl AsFd, draft: impl Arg, place: impl Arg) -> io::Result<Settled> {
         let folder = folder.as_fd();
         let (draft, place) = (draft.into_c_str()?, place.into_c_str()?);
         #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
@@ -41,7 +51,10 @@ mod unix {
             match fs::renameat_with(folder, &*draft, folder, &*place, RenameFlags::NOREPLACE) {
                 // Файловая система так не умеет.
                 Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {}
-                moved => return Ok(moved?),
+                moved => {
+                    moved?;
+                    return Ok(Settled::default());
+                }
             }
         }
         step_by_step(folder, &*draft, &*place)
@@ -49,38 +62,57 @@ mod unix {
 
     /// Там, где переезда без замены нет. Место занимает то, что занятого не трогает само: у файла — жёсткая ссылка, у папки — новая
     /// пустая папка, поверх которой переезжает готовая. Успел кто-то положить в пустую своё — переезд откажет, и чужое останется.
-    pub fn step_by_step(folder: impl AsFd, draft: impl Arg, place: impl Arg) -> io::Result<()> {
+    pub fn step_by_step(
+        folder: impl AsFd,
+        draft: impl Arg,
+        place: impl Arg,
+    ) -> io::Result<Settled> {
         let folder = folder.as_fd();
         let (draft, place) = (draft.into_c_str()?, place.into_c_str()?);
+        // Сразу ссылкой, без вопросов диску до неё: тот, кто зовёт, до последнего мига вправе передумать.
+        let Err(no_link) = fs::linkat(folder, &*draft, folder, &*place, AtFlags::empty()) else {
+            let removed = fs::unlinkat(folder, &*draft, AtFlags::empty());
+            return Ok(Settled {
+                draft_stays: removed.err().map(io::Error::from),
+            });
+        };
+        // Папку ссылкой не назвать.
         let known = fs::statat(folder, &*draft, AtFlags::SYMLINK_NOFOLLOW)?;
         if FileType::from_raw_mode(known.st_mode) != FileType::Directory {
-            fs::linkat(folder, &*draft, folder, &*place, AtFlags::empty())?;
-            return Ok(fs::unlinkat(folder, &*draft, AtFlags::empty())?);
+            return Err(no_link.into());
         }
         fs::mkdirat(folder, &*place, Mode::RWXU)?;
         fs::renameat(folder, &*draft, folder, &*place).map_err(|error| {
             // Пустую убираем за собой; с чужим внутри она не уберётся.
             let _ = fs::unlinkat(folder, &*place, AtFlags::REMOVEDIR);
-            error.into()
-        })
+            io::Error::from(error)
+        })?;
+        Ok(Settled::default())
     }
 }
 
 #[cfg(not(unix))]
 mod elsewhere {
+    use super::Settled;
     use std::{fs, io, path::Path};
 
     /// Файл занимает место жёсткой ссылкой: занятого она не трогает. Файловой системе без ссылок остаётся честный отказ — затереть чужое
     /// было бы хуже. Для папки обещание слабее: место смотрят вплотную к переезду, и потеряться может только чужая пустая папка.
-    pub fn settle(draft: &Path, place: &Path) -> io::Result<()> {
+    pub fn settle(draft: &Path, place: &Path) -> io::Result<Settled> {
+        // Сразу ссылкой, без вопросов диску до неё: тот, кто зовёт, до последнего мига вправе передумать.
+        let Err(no_link) = fs::hard_link(draft, place) else {
+            let draft_stays = fs::remove_file(draft).err();
+            return Ok(Settled { draft_stays });
+        };
+        // Папку ссылкой не назвать.
         if !fs::symlink_metadata(draft)?.is_dir() {
-            fs::hard_link(draft, place)?;
-            return fs::remove_file(draft);
+            return Err(no_link);
         }
         if place.symlink_metadata().is_ok() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        fs::rename(draft, place)
+        fs::rename(draft, place)?;
+        Ok(Settled::default())
     }
 }
 
@@ -117,7 +149,7 @@ mod tests {
         }
     }
 
-    type Way = fn(&Path, &Path) -> io::Result<()>;
+    type Way = fn(&Path, &Path) -> io::Result<Settled>;
 
     /// Обычный путь системы и запасной: обещают они одно и то же.
     fn ways() -> Vec<Way> {
@@ -133,15 +165,43 @@ mod tests {
         for way in ways() {
             let folder = Folder::new();
             fs::write(folder.at("draft"), "новое").unwrap();
-            way(&folder.at("draft"), &folder.at("film")).unwrap();
+            let settled = way(&folder.at("draft"), &folder.at("film")).unwrap();
+            assert!(settled.draft_stays.is_none());
             assert_eq!(fs::read_to_string(folder.at("film")).unwrap(), "новое");
             assert!(!folder.at("draft").exists());
 
             fs::create_dir(folder.at("draft")).unwrap();
             fs::write(folder.at("draft/inside"), "новое").unwrap();
-            way(&folder.at("draft"), &folder.at("effect")).unwrap();
+            let settled = way(&folder.at("draft"), &folder.at("effect")).unwrap();
+            assert!(settled.draft_stays.is_none());
             assert!(folder.at("effect/inside").exists() && !folder.at("draft").exists());
         }
+    }
+
+    /// Готовое уже на месте, а черновик не убрать: это не провал. Прежнее имя в папке, где удалять нельзя, а новое — рядом.
+    #[cfg(unix)]
+    #[test]
+    fn a_draft_that_stays_is_not_a_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new();
+        let drafts = folder.at("drafts");
+        fs::create_dir(&drafts).unwrap();
+        fs::write(drafts.join("draft"), "новое").unwrap();
+        let locked = |mode| fs::set_permissions(&drafts, fs::Permissions::from_mode(mode));
+        locked(0o500).unwrap();
+        // Хозяину компьютера права не помеха, и проверять тогда нечего.
+        let is_locked = fs::write(drafts.join("probe"), "").is_err();
+        let settled =
+            unix::step_by_step(rustix::fs::CWD, &*drafts.join("draft"), &*folder.at("film"));
+        locked(0o700).unwrap();
+        let settled = settled.unwrap();
+        assert_eq!(
+            settled.draft_stays.is_some(),
+            is_locked,
+            "о черновике сказано"
+        );
+        assert_eq!(fs::read_to_string(folder.at("film")).unwrap(), "новое");
+        assert_eq!(drafts.join("draft").exists(), is_locked);
     }
 
     /// Чужое цело, чем бы оно ни было, и черновик тоже: его ещё можно положить под другим именем.

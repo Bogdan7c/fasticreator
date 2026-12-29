@@ -160,6 +160,8 @@ impl Inside {
                 record::acted(link.client(), &case.operation);
                 let body = EventBody::Acted {
                     action: action.action.clone(),
+                    // Человеку у окна одного имени действия мало: «сохранила набор» — не то же, что «сохранила шрифт».
+                    shelf: serde_json::from_value(action.input["shelf"].clone()).ok(),
                     job,
                 };
                 self.hub.publish(News::new(case.cause(), body), now);

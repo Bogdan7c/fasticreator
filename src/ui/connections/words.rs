@@ -1,7 +1,7 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
 use crate::session::door::{Deed, GateView, What};
 use channel::Why;
-use protocol::{Question, Right};
+use protocol::{Question, Right, ShelfName};
 use std::time::{Duration, SystemTime};
 
 pub const ABOUT: &str =
@@ -14,7 +14,7 @@ pub const SEE_SETTINGS: &str = "See the editor settings";
 pub const CHANGE_SETTINGS: &str = "Change the editor settings";
 pub const ABOUT_SETTINGS: &str =
     "Theme, playback, noise and the like. Connections, autosave and disk space stay yours.";
-pub const CHANGE_SHELVES: &str = "Change your presets, styles and templates";
+pub const CHANGE_SHELVES: &str = "Change your presets";
 pub const OWN_EFFECTS: &str = "Bring its own effects";
 pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs and fonts are shared by all your projects. \
      A removed preset, curve or style is gone for good.";
@@ -58,7 +58,9 @@ pub fn deed(deed: &Deed, now: SystemTime) -> String {
             _ => format!("{label} · {objects} objects"),
         },
         What::SteppedBack { .. } => "Took back its own change".to_owned(),
-        What::Acted(action) => acted(action).unwrap_or("Used the editor").to_owned(),
+        What::Acted { action, shelf } => {
+            acted(action, *shelf).unwrap_or_else(|| "Used the editor".to_owned())
+        }
     };
     let past = now.duration_since(deed.at).unwrap_or_default();
     format!("Last: {what} · {}", ago(past))
@@ -66,22 +68,37 @@ pub fn deed(deed: &Deed, now: SystemTime) -> String {
 
 /// Действие словами. `None` — их ещё не придумали: имени из языка сообщений человеку не показывают, и о таком действии напоминает
 /// проверка `every_action_has_words_for_the_person`.
-pub fn acted(action: &str) -> Option<&'static str> {
+pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
+    let thing = shelf.map_or("something of yours", thing);
     Some(match action {
-        "project.save" | "project.save_as" => "Saved the project",
-        "project.open" => "Opened a project",
-        "project.new" => "Started a new project",
-        "export.video" => "Started a video export",
-        "job.cancel" => "Stopped its own work",
-        "settings.set" => "Changed the editor settings",
-        "settings.reset" => "Reset some editor settings",
-        "shelf.put" => "Saved something for all your projects",
-        "shelf.rename" => "Renamed a preset, style or template",
-        "shelf.remove" => "Removed a preset, style or template",
-        "shelf.import" => "Added a file to your library",
-        "shelf.export" => "Copied something from your library",
+        "project.save" | "project.save_as" => "Saved the project".to_owned(),
+        "project.open" => "Opened a project".to_owned(),
+        "project.new" => "Started a new project".to_owned(),
+        "export.video" => "Started a video export".to_owned(),
+        "job.cancel" => "Stopped its own work".to_owned(),
+        "settings.set" => "Changed the editor settings".to_owned(),
+        "settings.reset" => "Reset some editor settings".to_owned(),
+        "shelf.put" => format!("Saved {thing}"),
+        "shelf.rename" => format!("Renamed {thing}"),
+        "shelf.remove" => format!("Removed {thing}"),
+        "shelf.import" => format!("Added {thing}"),
+        "shelf.export" => format!("Copied {thing} to a folder"),
         _ => return None,
     })
+}
+
+/// Вещь с этой полки, какой её зовут в окне.
+const fn thing(shelf: ShelfName) -> &'static str {
+    match shelf {
+        ShelfName::EffectPresets => "a preset",
+        ShelfName::Curves => "a curve",
+        ShelfName::TitleStyles => "a title style",
+        ShelfName::Effects => "an effect",
+        ShelfName::Luts => "a LUT",
+        ShelfName::Templates => "a template",
+        ShelfName::Fonts => "a font",
+        _ => "something of yours",
+    }
 }
 
 pub fn ago(past: Duration) -> String {

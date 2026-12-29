@@ -12,7 +12,8 @@ use crate::{
     personal_file::{FOLDER_LOCK, IfTaken, NAMESAKES, holds, keep_file, take_turn},
     shelves::order::{Also, Done, Exported, NotDone, WrongFile, named},
     template_shelf::{
-        SavedTemplate, ShelvedTemplate, TemplateError, TemplateFolder, TemplateShelf,
+        SavedTemplate, ShelvedTemplate, TemplateError, TemplateFolder, TemplateShelf, landing_name,
+        place_of,
     },
 };
 use document::file_lock::FileLock;
@@ -197,7 +198,9 @@ impl ShelvesHome {
         terms: Terms,
     ) -> Result<Done, NotDone> {
         let name = clean(&item.name)?;
-        self.change_templates(&name, terms, |folder, former| match former {
+        // Называют и лежащий шаблон, и новый: имя файла бывает проще имени, о котором просят.
+        let names = [name.clone(), landing_name(&name)];
+        self.change_templates(&names, terms, |folder, former| match former {
             Some(former) if if_taken == IfTaken::Replace => {
                 folder.save_edition(&former.path, parcel)
             }
@@ -211,8 +214,10 @@ impl ShelvesHome {
         if_taken: IfTaken,
         terms: Terms,
     ) -> Result<Done, NotDone> {
+        // Имя вещи на полке — не имя присланного файла: у прежнего имени программы это другая вещь.
         let name = from.file_stem().unwrap_or_default().to_string_lossy();
-        let done = self.change_templates(&name, terms, |folder, former| {
+        let names = [landing_name(&name)];
+        let done = self.change_templates(&names, terms, |folder, former| {
             let former = former.filter(|_| if_taken == IfTaken::Replace);
             folder.import(from, former.map(|former| former.path.as_path()), if_taken)
         });
@@ -262,7 +267,7 @@ impl ShelvesHome {
         let folder = folder.as_mut().ok_or(NotDone::Nowhere)?;
         let home = folder.path().to_owned();
         let _turn = turn_in(&home)?;
-        let known = self.look_closely(folder, &item.name);
+        let known = self.look_closely(folder, std::slice::from_ref(&item.name));
         let own = find(&known, &item.name).ok_or_else(|| NotDone::NotThere(item.clone()))?;
         self.check_version(ShelfName::Templates, std::slice::from_ref(item), expected)?;
         let before = self.known().version;
@@ -277,10 +282,10 @@ impl ShelvesHome {
         })
     }
 
-    /// Кладёт шаблон под именем `name`. `deed` получает лежащий там сейчас.
+    /// Кладёт шаблон. Имён у него бывает несколько, и берут то, под которым что-то лежит: это и получает `deed`.
     fn change_templates(
         &self,
-        name: &str,
+        names: &[String],
         (expected, cause): Terms,
         deed: impl FnOnce(
             &mut TemplateFolder,
@@ -291,17 +296,16 @@ impl ShelvesHome {
         let folder = folder.as_mut().ok_or(NotDone::Nowhere)?;
         let home = folder.path().to_owned();
         let _turn = turn_in(&home)?;
-        // Имя файла бывает проще имени, о котором просят: не всякий знак в него годится.
-        let known = self.look_closely(folder, name);
-        let name = match find(&known, name) {
-            Some(_) => name.to_owned(),
-            None => crate::template_shelf::file_name(name),
-        };
-        let known = self.look_closely(folder, &name);
-        let item = named(&name);
+        let known = self.look_closely(folder, names);
+        let former = names.iter().find_map(|name| find(&known, name));
+        // Место занимает и шаблон прежнего имени программы с той же подписью. Просящему называют его самого: так его можно и заменить.
+        let landing = names.last().map(String::as_str).unwrap_or_default();
+        let neighbour = || known.all.iter().find(|own| own.name == landing);
+        let item = former.or_else(neighbour);
+        let item = named(item.map_or_else(|| landing.to_owned(), ShelvedTemplate::place));
         self.check_version(ShelfName::Templates, std::slice::from_ref(&item), expected)?;
         let before = self.known().version;
-        let saved = deed(folder, find(&known, &name));
+        let saved = deed(folder, former);
         let saved = saved.map_err(|why| self.unpacked(why, &home, item))?;
         let version = self.known_after(folder, &cause);
         Ok(Done {
@@ -435,10 +439,10 @@ impl ShelvesHome {
         }
     }
 
-    /// Обходит папку, а шаблон `name` читает прямо сейчас, даже если его сменили миг назад: правят и убирают то, что лежит на самом
+    /// Обходит папку, а названные шаблоны читает прямо сейчас, даже если их сменили миг назад: правят и убирают то, что лежит на самом
     /// деле, а не то, что видели прежде.
-    fn look_closely(&self, folder: &mut TemplateFolder, name: &str) -> Arc<TemplateShelf> {
-        folder.hurry(name);
+    fn look_closely(&self, folder: &mut TemplateFolder, names: &[String]) -> Arc<TemplateShelf> {
+        folder.hurry(names);
         self.known_after(folder, &Cause::kernel());
         self.known().contents.templates.clone()
     }
@@ -528,7 +532,7 @@ fn name_of(path: &Path) -> String {
 
 /// Имя шаблона, который лежит в этом файле.
 fn template_at(path: &Path) -> ShelfItem {
-    named(crate::template_shelf::place_of(path))
+    named(place_of(path))
 }
 
 /// Имя с номером, которого нет ни у своих эффектов, ни у встроенных.
@@ -546,10 +550,8 @@ fn copy_into(file: &Path, into: &Path) -> Result<PathBuf, NotDone> {
     let _turn = turn_in(into)?;
     let draft = into.join(format!(".{}.{}.part", name_of(file), std::process::id()));
     let copied = fs::copy(file, &draft).and_then(|_| settle_beside(&draft, file, into));
-    if copied.is_err() {
-        // Черновика может и не быть, а причина уже известна.
-        let _ = fs::remove_file(&draft);
-    }
+    // После переезда убирать нечего. А не вышел он или черновик остался под прежним именем, причина уже известна.
+    let _ = fs::remove_file(&draft);
     copied.map_err(|error| not_written(into, &error))
 }
 
@@ -562,7 +564,7 @@ fn settle_beside(draft: &Path, like: &Path, into: &Path) -> io::Result<PathBuf> 
     for name in std::iter::once(format!("{stem}.{extension}")).chain(numbered) {
         let place = into.join(name);
         match settle(draft, &place) {
-            Ok(()) => return Ok(place),
+            Ok(_) => return Ok(place),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }

@@ -75,6 +75,7 @@ const fn io_error_text(kind: ErrorKind) -> &'static str {
         ErrorKind::StorageFull => "no space left",
         ErrorKind::ResourceBusy => "another program holds it",
         ErrorKind::TimedOut => "the disk does not answer",
+        ErrorKind::FileTooLarge => "the file is too large",
         _ => "input/output error",
     }
 }

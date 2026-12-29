@@ -59,17 +59,15 @@ pub fn replace_if<Why>(
 }
 
 /// Готовый файл или папка встаёт на место, только если оно свободно в этот миг: занято — `AlreadyExists`, и чужое цело.
-pub use free_place::settle;
+pub use free_place::{Settled, settle};
 
 /// Кладёт новый файл. Место, занятое к этому мигу чем угодно, остаётся как есть: `AlreadyExists`.
 pub fn put_new(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
     let temporary = temporary_path(path);
     let settled = write_temporary(&temporary, bytes, None).and_then(|()| settle(&temporary, path));
-    if let Err(error) = settled {
-        discard_temporary(&temporary);
-        return Err(error);
-    }
-    Ok(SystemTime::now())
+    // После переезда убирать нечего. А не легло или черновик остался рядом с готовым — лишний файл там не нужен.
+    discard_temporary(&temporary);
+    settled.map(|_| SystemTime::now())
 }
 
 /// `look` — файл, на который новый обязан быть похож.
