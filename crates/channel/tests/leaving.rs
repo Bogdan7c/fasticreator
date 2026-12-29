@@ -223,9 +223,13 @@ mod local {
         for number in 0..EDITS {
             bench.owner_marks(f64::from(u32::try_from(number).unwrap()));
         }
+        // Слушает она, пока с ней прощаются: сколько поместится непрочитанным, решает система, и на macOS это восемь килобайт.
+        let listening = std::thread::spawn(move || {
+            let mut said = String::new();
+            socket.read_to_string(&mut said).map(|_| said)
+        });
         bench.door.part_with_all(SOON);
-        let mut said = String::new();
-        socket.read_to_string(&mut said).unwrap();
+        let said = listening.join().unwrap().unwrap();
         assert_eq!(said.matches("\"edited\"").count(), EDITS, "{said}");
 
         // Ожидание даже по секунде на каждого сюда не поместится.
