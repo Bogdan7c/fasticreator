@@ -203,6 +203,16 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
     // Чем длиннее путь, тем дольше его раскрывают: нового проекта хватает, чтобы успеть.
     let around = "../allowed/".repeat(300);
     let path = desk.file(&format!("{around}film.fcreator"));
+    // Сколько это занимает здесь и сейчас: на занятой машине — в разы дольше.
+    desk.person_starts_anew();
+    let looking = Instant::now();
+    let to = Destination::FreeFile(&path);
+    let about = desk.host.project_turn();
+    let undisturbed = desk
+        .home
+        .begin_save(&desk.host, to, about, None, Cause::kernel());
+    let looking = looking.elapsed();
+    drop(undisturbed.unwrap());
     let (mut written, mut refused) = (0, 0);
     for round in 0..200 {
         desk.person_starts_anew();
@@ -215,7 +225,7 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
                     std::hint::spin_loop();
                 }
                 // Каждый раз чуть позже: раньше взгляда на диск, посреди него и после.
-                std::thread::sleep(Duration::from_micros(round));
+                std::thread::sleep(looking * round / 100);
                 desk.person_starts_anew();
             });
             is_begun.store(true, Ordering::Release);
