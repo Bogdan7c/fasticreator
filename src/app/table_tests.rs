@@ -187,6 +187,44 @@ fn cells_from_a_spreadsheet_are_pasted() {
     assert_eq!(studio.window.app().document().tracks(), clips);
 }
 
+/// Таблица закрывает монтаж, а щёлкнули последним в библиотеке. Вставка и повтор легли бы под таблицу, где их не видно, поэтому
+/// они молчат. Delete относится к карточке, по которой щёлкнули.
+#[test]
+fn keys_do_not_edit_the_montage_under_a_table() {
+    let mut studio = Studio::new();
+    let clip = studio.window.video(0);
+    studio.window.app().state.select_clip(clip);
+    studio.window.harness.event(Event::Copy);
+    studio.window.settle();
+    studio.write(CITIES);
+    studio.import();
+    let before = studio.window.app().document().tracks().to_vec();
+    let tab = studio.window.harness.get_by_label("Media").rect();
+    let below = tab.center_bottom() + Vec2::new(200.0, 400.0);
+    studio
+        .window
+        .click_at(below, egui::PointerButton::Primary, Modifiers::NONE);
+    let zone = studio.window.app().state.input_zone();
+    assert_eq!(zone, crate::state::EditorInputZone::Library);
+    studio.window.app().state.library.clear_card();
+    studio
+        .window
+        .harness
+        .event(Event::Paste("копия".to_owned()));
+    studio.window.settle();
+    studio.window.press(Modifiers::CTRL, Key::D);
+    studio.window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(studio.window.app().document().tracks(), before);
+    assert_eq!(studio.tables().count(), 1);
+
+    let table = studio.tables().next().unwrap().id();
+    let library = &mut studio.window.app().state.library;
+    library.select_card(crate::library::CardKey::Table(table));
+    studio.window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(studio.tables().count(), 0);
+    assert_eq!(studio.window.app().document().tracks(), before);
+}
+
 #[test]
 fn a_removed_table_closes_its_panel() {
     let mut studio = Studio::new();

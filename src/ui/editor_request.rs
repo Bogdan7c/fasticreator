@@ -150,6 +150,8 @@ pub enum KeyboardOwner {
     TextField,
     /// Щёлкали по таблице: вставка и удаление относятся к ней, а не к клипам.
     Table,
+    /// Таблица закрывает монтаж, а выбрано что-то в библиотеке: удаление относится к нему, остальное — как у таблицы.
+    Shelf,
     /// Поверх монтажа открыто окно: остаётся только выход.
     Dialog,
 }
@@ -172,6 +174,10 @@ impl EditorActionRequest {
             KeyboardOwner::Table => {
                 self.works_under(KeyboardOwner::TextField)
                     || matches!(self, Self::Undo | Self::Redo | Self::TogglePlayback)
+            }
+            KeyboardOwner::Shelf => {
+                self.works_under(KeyboardOwner::Table)
+                    || matches!(self, Self::DeleteSelection | Self::RippleDeleteSelection)
             }
             KeyboardOwner::Dialog => matches!(self, Self::Quit),
         }
