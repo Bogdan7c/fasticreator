@@ -22,7 +22,7 @@ use crate::{
 };
 use operations::Access;
 use protocol::{
-    Action, ActsOn, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody,
+    Action, ActsOn, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, EventNumber,
     HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode, ResourceId, Value,
 };
 use serde_json::json;
@@ -105,18 +105,21 @@ impl Ended {
 }
 
 impl Inside {
+    /// `about` — проект, о котором просили. `None` — до проекта этому действию дела нет.
     fn begin_action(
         &mut self,
         case: &Case,
         demands: &Demands,
-        world: u64,
+        about: Option<ProjectTurn>,
         now: Now,
     ) -> Result<Admission, Halted> {
         let link = case.link;
         self.recall(case, now)?;
         self.check_here(link)?;
-        // Пока раскрывали пути, мог открыться другой проект: просили не о нём.
-        self.check_world(world)?;
+        if let Some(about) = about {
+            // Пока раскрывали пути, мог открыться другой проект: просили не о нём.
+            self.check_world(about.0)?;
+        }
         let key = (link.client(), case.operation.clone());
         if self.underway.contains(&key) {
             let underway = Refusal::new(RefusalCode::Busy).because(reasons::OPERATION_UNDERWAY);
@@ -171,6 +174,8 @@ impl Inside {
                 record::acted(link.client(), &case.operation);
                 let body = EventBody::Acted {
                     action: action.action.clone(),
+                    // Человеку у окна одного имени действия мало: «сохранила набор» — не то же, что «сохранила шрифт».
+                    shelf: serde_json::from_value(action.input["shelf"].clone()).ok(),
                     job,
                 };
                 self.hub.publish(News::new(case.cause(), body), now);
@@ -249,7 +254,13 @@ impl Inside {
 }
 
 impl Session {
-    pub(super) fn act(&self, case: &Case, action: &Action) -> Result<Arc<Value>, Halted> {
+    /// `seen` — что клиент видел последним. `None` — до проекта этому действию дела нет.
+    pub(super) fn act(
+        &self,
+        case: &Case,
+        action: &Action,
+        seen: Option<EventNumber>,
+    ) -> Result<Arc<Value>, Halted> {
         let id = action.action.as_str();
         if super::variants::is_own_action(id) {
             return self.act_on_variants(case, action);
@@ -257,7 +268,12 @@ impl Session {
         let known = self.actions();
         let capability = known.iter().find(|own| own.id == id);
         let rights = capability.map(|own| own.rights.as_slice());
-        let acts_on = capability.map_or(ActsOn::OneVariant, |own| own.acts_on);
+        let mut acts_on = capability.map_or(ActsOn::OneVariant, |own| own.acts_on);
+        if capability.is_some()
+            && shielded(|| self.0.ports.actions.is_beside_variants(id, &action.input))?
+        {
+            acts_on = ActsOn::Whole;
+        }
         // Права сверяют в той ветке, о которой просят, а не в той, которую клиент сейчас показывает.
         let named = match capability {
             Some(_) if acts_on == ActsOn::OneVariant => {
@@ -265,7 +281,7 @@ impl Session {
             }
             _ => None,
         };
-        let (ground, world) = self.within(|inside, now| {
+        let (ground, project, work) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
                 ActsOn::OneVariant => {
@@ -277,8 +293,11 @@ impl Session {
                     Ground::Whole
                 }
             };
-            inside.check_event(action.seen)?;
-            Ok::<_, Halted>((ground, inside.world.number))
+            if let Some(seen) = seen {
+                inside.check_event(seen)?;
+            }
+            let project = ProjectTurn(inside.world.number);
+            Ok::<_, Halted>((ground, project, inside.branches.work_version()))
         })?;
         if id == CANCEL_JOB {
             return self.cancel_by_action(case, action);
@@ -306,10 +325,12 @@ impl Session {
         demands
             .needs
             .retain(|need| need.path.is_some() || !named.contains(&need.right));
+        let about = seen.map(|_| project);
         let admission =
-            self.within(|inside, now| inside.begin_action(case, &demands, world, now))?;
+            self.within(|inside, now| inside.begin_action(case, &demands, about, now))?;
         let asked = Asked {
-            project: ProjectTurn(admission.world),
+            project,
+            work,
             client: case.link.client(),
             operation: case.operation.clone(),
             variant: ground.variant(),
@@ -328,8 +349,7 @@ impl Session {
         let job = action.input.get("job").and_then(Value::as_u64);
         let job = job.ok_or_else(|| Refusal::new(RefusalCode::Malformed).in_field("job"))?;
         self.within(|inside, now| {
-            let world = inside.world.number;
-            let admission = inside.begin_action(case, &Demands::default(), world, now)?;
+            let admission = inside.begin_action(case, &Demands::default(), None, now)?;
             let cancelled = inside.hub.cancel_job(case.link, JobId(job), now);
             let ended = Ended::of(cancelled.map(|()| Acted::Done(Value::Null)));
             inside.end_action(case, action, (admission, ended), now)

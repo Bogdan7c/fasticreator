@@ -5,7 +5,7 @@ mod common;
 use common::{
     code,
     cut::desk_with_cuts,
-    desk::{Desk, MAIN, capability, film, mark, opened, settings},
+    desk::{Client, Desk, MAIN, capability, film, mark, opened, settings},
     picture,
     program::{Frames, frame},
 };
@@ -14,7 +14,7 @@ use protocol::*;
 use serde_json::json;
 use std::{
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
@@ -25,6 +25,8 @@ use std::{
 struct Busy {
     is_busy: AtomicBool,
     done: AtomicU32,
+    /// О каком проекте и о какой его работе просили в последний раз.
+    about: Mutex<Option<Parting>>,
 }
 
 const EXPORT: &str = "export.start";
@@ -43,7 +45,8 @@ impl Actions for Busy {
         Ok(())
     }
 
-    fn perform(&self, _: &Asked, _: &str, _: &Value) -> Result<Acted, Refusal> {
+    fn perform(&self, asked: &Asked, _: &str, _: &Value) -> Result<Acted, Refusal> {
+        *self.about.lock().unwrap() = Some(Parting::losing(asked.project, asked.work));
         let done = self.done.fetch_add(1, Ordering::SeqCst) + 1;
         Ok(Acted::Done(json!(done)))
     }
@@ -93,6 +96,43 @@ fn an_action_decided_in_the_former_project_is_not_done_in_the_next() {
     assert_eq!(program.done.load(Ordering::SeqCst), 0);
     let seen = ann.situation().event;
     ann.act_seeing(seen, "now", EXPORT, json!({})).unwrap();
+}
+
+/// Просьба пришла, а проект сменили или поправили, пока её рассматривали. Программа либо вовсе не берётся за неё, либо знает, о каком проекте и о
+/// какой его работе просили: сама она спросить об этом уже опоздала.
+#[test]
+fn a_deed_knows_what_it_was_asked_about_whatever_happens_meanwhile() {
+    type Meanwhile = fn(&Host, &Client);
+    let edits: Meanwhile = |_, bob| drop(bob.send("late", vec![mark(1.0)]).unwrap());
+    let opens: Meanwhile = |host, _| drop(host.open(opened(film())).unwrap());
+    for (meanwhile, is_ever_refused) in [(edits, false), (opens, true)] {
+        let (mut refused, mut done) = (0, 0);
+        for entry in 2.. {
+            let program = Arc::new(Busy::default());
+            let actions = program.clone();
+            let (desk, cut) = desk_with_cuts(film(), settings(), |own| Ports { actions, ..own });
+            let ann = desk.editor("ann");
+            let (seen, was) = (ann.situation().event, desk.host.parting_with_all());
+            let (host, bob) = (desk.host.clone(), desk.editor("bob"));
+            cut.before_entry(entry, move || meanwhile(&host, &bob));
+            let answer = ann.act_seeing(seen, "night", EXPORT, json!({}));
+            if !cut.has_happened() {
+                break;
+            }
+            match *program.about.lock().unwrap() {
+                Some(about) => {
+                    done += 1;
+                    assert_eq!(about, was, "перед входом {entry}");
+                }
+                None => {
+                    refused += 1;
+                    assert_eq!(code(answer).1, reasons::PROJECT_REPLACED);
+                }
+            }
+        }
+        assert_eq!(refused > 0, is_ever_refused);
+        assert!(done > 0);
+    }
 }
 
 /// Кадр рисовали по прежнему проекту, а пока рисовали, открыли другой. В новом его не отдают, и он освобождён.

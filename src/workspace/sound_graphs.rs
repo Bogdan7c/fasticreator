@@ -5,54 +5,79 @@
 //! Умолчания берутся у движка через [`SoundChoices::default`], второй копии здесь нет. Нелепое число прижимает к пределу он
 //! же. Не вынесено сюда одно: слияние соседних узлов в один шейдер — на звук оно не влияет, а нужно только при разборе ошибок.
 use crate::engine::sound_graphs::SoundChoices;
+use crate::preferences::described::described;
 use media_engine::audio::{FilePace, GraphSettings, LatePolicy, LivePace};
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, time::Duration};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SoundGraphSettings {
-    /// Отсчётов в одном блоке, пока слушают. Меньше — ручка отзывается быстрее, больше — меньше отправок видеокарте.
-    pub live_block: u32,
-    /// Сколько блоков посчитано вперёд: запас на случай, когда видеокарта занята.
-    pub live_blocks_ahead: u32,
-    /// Сколько ждать опоздавший блок. Дольше — вместо него звучит запасной путь.
-    pub patience_ms: f32,
-    /// Сколько поток звука может сразу отдать процессору, который догоняет опоздавшую видеокарту.
-    pub catch_up_patience_ms: f32,
-    /// Какую долю сыгранного звука можно потратить на ожидание, в процентах.
-    pub waiting_share: f32,
-    /// Сколько ждать первый звук после пуска.
-    pub start_patience_ms: f32,
-    /// Через сколько после сбоя звать видеокарту снова.
-    pub return_after_ms: f32,
-    /// Сколько видеокарта вправе подряд вспоминать прошлый звук: столько самое большее подождёт из-за этого кадр.
-    pub warm_up_slice_ms: f32,
-    /// Как часто запоминать состояние звука с долгим хвостом: по нему прыжок назад сразу звучит точно.
-    pub snapshot_every_seconds: f32,
-    /// Сколько видеопамяти отдать этой памяти у одного графа, в мегабайтах. Ноль — не запоминать.
-    pub snapshot_megabytes: u32,
-    /// Сколько прошлого звука вспоминать при пуске с середины.
-    pub longest_catch_up_seconds: f32,
-    /// Отсчётов в одном блоке, когда пишут файл.
-    pub file_block: u32,
-    pub file_blocks_ahead: u32,
-    /// Дольше этого видеокарта, которая пишет файл, не молчит: она зависла.
-    pub file_patience_seconds: f32,
-    /// Тише этого звук считается неслышным, в децибелах: по нему отмеряют хвосты.
-    pub quiet_db: f32,
-    /// Громче этого звук графа не выпускают, в децибелах: так громко бывает только у сломанного узла.
-    pub loudest_db: f32,
-    /// За сколько ручка доходит до нового значения, если её повернули посреди звучания.
-    pub glide_ms: f32,
-    /// За сколько сглаживается переход от видеокарты к запасному пути и обратно.
-    pub seam_ms: f32,
-    /// За сколько проступают хвосты того, что звучало до пуска.
-    pub handover_ms: f32,
-    /// Что слышно, если звук не успел никто.
-    pub when_late: WhenLate,
-    /// Сколько самое большее звучит хвост за концом клипа.
-    pub longest_tail_seconds: f32,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct SoundGraphSettings {
+        /// Отсчётов в одном блоке, пока слушают. Меньше — ручка отзывается быстрее, больше — меньше отправок видеокарте.
+        #[setting(choice().after_restart())]
+        pub live_block: u32,
+        /// Сколько блоков посчитано вперёд: запас на случай, когда видеокарта занята.
+        #[setting(choice().after_restart())]
+        pub live_blocks_ahead: u32,
+        /// Сколько ждать опоздавший блок. Дольше — вместо него звучит запасной путь.
+        #[setting(choice().after_restart())]
+        pub patience_ms: f32,
+        /// Сколько поток звука может сразу отдать процессору, который догоняет опоздавшую видеокарту.
+        #[setting(choice().after_restart())]
+        pub catch_up_patience_ms: f32,
+        /// Какую долю сыгранного звука можно потратить на ожидание, в процентах.
+        #[setting(choice().after_restart())]
+        pub waiting_share: f32,
+        /// Сколько ждать первый звук после пуска.
+        #[setting(choice().after_restart())]
+        pub start_patience_ms: f32,
+        /// Через сколько после сбоя звать видеокарту снова.
+        #[setting(choice().after_restart())]
+        pub return_after_ms: f32,
+        /// Сколько видеокарта вправе подряд вспоминать прошлый звук: столько самое большее подождёт из-за этого кадр.
+        #[setting(choice().after_restart())]
+        pub warm_up_slice_ms: f32,
+        /// Как часто запоминать состояние звука с долгим хвостом: по нему прыжок назад сразу звучит точно.
+        #[setting(choice().after_restart())]
+        pub snapshot_every_seconds: f32,
+        /// Сколько видеопамяти отдать этой памяти у одного графа, в мегабайтах. Ноль — не запоминать.
+        #[setting(choice().after_restart())]
+        pub snapshot_megabytes: u32,
+        /// Сколько прошлого звука вспоминать при пуске с середины.
+        #[setting(choice().after_restart())]
+        pub longest_catch_up_seconds: f32,
+        /// Отсчётов в одном блоке, когда пишут файл.
+        #[setting(choice().after_restart())]
+        pub file_block: u32,
+        /// Сколько блоков посчитано вперёд, когда пишут файл.
+        #[setting(choice().after_restart())]
+        pub file_blocks_ahead: u32,
+        /// Дольше этого видеокарта, которая пишет файл, не молчит: она зависла.
+        #[setting(choice().after_restart())]
+        pub file_patience_seconds: f32,
+        /// Тише этого звук считается неслышным, в децибелах: по нему отмеряют хвосты.
+        #[setting(choice().after_restart())]
+        pub quiet_db: f32,
+        /// Громче этого звук графа не выпускают, в децибелах: так громко бывает только у сломанного узла.
+        #[setting(choice().after_restart())]
+        pub loudest_db: f32,
+        /// За сколько ручка доходит до нового значения, если её повернули посреди звучания.
+        #[setting(choice().after_restart())]
+        pub glide_ms: f32,
+        /// За сколько сглаживается переход от видеокарты к запасному пути и обратно.
+        #[setting(choice().after_restart())]
+        pub seam_ms: f32,
+        /// За сколько проступают хвосты того, что звучало до пуска.
+        #[setting(choice().after_restart())]
+        pub handover_ms: f32,
+        /// Что слышно, если звук не успел никто.
+        #[setting(choice().after_restart())]
+        pub when_late: WhenLate,
+        /// Сколько самое большее звучит хвост за концом клипа.
+        #[setting(choice().after_restart())]
+        pub longest_tail_seconds: f32,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,8 +131,9 @@ impl SoundGraphSettings {
     /// Дольше пяти минут хвост держал бы видеокарту ради звука, которого никто не ждёт.
     pub const LONGEST_TAILS: RangeInclusive<f32> = 0.0..=300.0;
 
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
+    /// Те же настройки, прижатые к пределам движка. По ним узнают и сами пределы: второй их копии здесь нет.
+    pub(super) fn reined(self) -> Self {
+        Self::from(self.choices())
     }
 
     /// Настройки в том виде, в каком их ждёт мост к движку.
@@ -151,10 +177,16 @@ impl SoundGraphSettings {
 
 impl Default for SoundGraphSettings {
     fn default() -> Self {
+        Self::from(SoundChoices::default())
+    }
+}
+
+impl From<SoundChoices> for SoundGraphSettings {
+    fn from(choices: SoundChoices) -> Self {
         let SoundChoices {
             graph,
             longest_tail,
-        } = SoundChoices::default();
+        } = choices;
         let (live, file) = (graph.live, graph.file);
         Self {
             live_block: live.block_frames,

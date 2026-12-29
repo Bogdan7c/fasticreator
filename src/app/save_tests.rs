@@ -21,7 +21,7 @@ use super::*;
 // Импортируем подставной выбор файла: системный диалог в тестах не открывается.
 use crate::app::picker::FilePicker;
 // Импортируем решения потока работы с файлом.
-use crate::saving::{FileChoice, PendingIntent};
+use crate::saving::{Autosaving, FileChoice, PendingIntent};
 // Импортируем команду монтажа: правка документа идёт тем же путём, что и из панели.
 use crate::editor::EditorCommand;
 // Импортируем состояние сохранности: тесты проверяют его словами пользователя.
@@ -185,7 +185,7 @@ fn save_and_open_restore_the_document() {
     // Запоминаем документ, который должен уехать в файл.
     let written = app.document().clone();
     // Первое сохранение неизвестного проекта спрашивает имя файла.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся записи.
     wait_for_save(&mut app);
     // Документ совпадает с файлом.
@@ -199,7 +199,7 @@ fn save_and_open_restore_the_document() {
     // Документ отличается от файла.
     assert_eq!(app.controller.save_state(), SaveState::Dirty);
     // Открытие при несохранённых правках сначала спрашивает пользователя.
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     // Вопрос задан, документ при этом не менялся.
     assert_eq!(app.save_flow().question(), Some(PendingIntent::OpenProject));
     // Пользователь отказывается от правок.
@@ -230,7 +230,7 @@ fn write_failure_marks_save_failed() {
     // Правим документ: сохранять есть что.
     edit_document(&mut app, 1.0);
     // Сохраняем документ.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся ответа записи.
     wait_for_save(&mut app);
     // Состояние говорит об отказе, а не притворяется сохранённым файлом.
@@ -250,11 +250,11 @@ fn a_failed_first_write_is_repeated_into_the_chosen_file() {
     let writer = Box::new(AtomicProjectWriter::new());
     let mut app = app_with_files(None, Some(path.clone()), writer);
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
     std::fs::create_dir(path.parent().unwrap()).unwrap();
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     assert_eq!(app.controller.save_state(), SaveState::Saved);
     assert_eq!(load_document(&path).unwrap().document, *app.document());
@@ -277,11 +277,11 @@ fn second_save_while_saving_is_refused() {
     // Правим документ.
     edit_document(&mut app, 1.0);
     // Запускаем первую запись.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Запись идёт: владелец документа ещё не получил ответа.
     assert!(app.controller.save_in_progress());
     // Вторая просьба сохранить не начинается поверх первой.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Служебная полоса объясняет отказ словами.
     assert_eq!(
         app.state.last_notice.as_deref(),
@@ -309,7 +309,7 @@ fn edits_during_write_stay_dirty() {
     // Правим документ.
     edit_document(&mut app, 1.0);
     // Запускаем запись снимка с одним маркером.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Пока запись идёт, документ успевает измениться.
     edit_document(&mut app, 2.0);
     // Дожидаемся ответа записи: он относится к прежнему снимку.
@@ -346,7 +346,7 @@ fn saved_time_comes_from_the_write() {
     // Первый кадр показывает проект в работе.
     let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Сохраняем документ.
-    app.apply_file_choice(FileMenuChoice::Save, 7.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся ответа записи.
     wait_for_save(&mut app);
     // Время сохранения — ровно то, что сообщила запись.
@@ -367,7 +367,7 @@ fn corrupted_file_leaves_the_document_untouched() {
     // Запоминаем документ до попытки открытия.
     let before = app.document().clone();
     // Пробуем открыть повреждённый файл.
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     // Документ остался прежним: частично разобранный файл документом не становится.
     assert_eq!(app.document(), &before);
     // Служебная полоса объясняет отказ словами.
@@ -397,7 +397,7 @@ fn unavailable_source_is_reported_on_open() {
     // Собираем приложение: выбор открытия указывает на файл проекта.
     let mut app = app_with_files(Some(path), None, Box::new(AtomicProjectWriter::new()));
     // Открываем проект.
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     // Источник остался в документе: недоступность файла не повод его выбрасывать.
     assert_eq!(app.document().media_sources().len(), 1);
     // Служебная полоса говорит о недоступном файле.
@@ -421,7 +421,7 @@ fn new_project_waits_for_the_answer() {
     // Запоминаем документ до вопроса.
     let before = app.document().clone();
     // Просим новый проект.
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     // Вопрос задан.
     assert_eq!(app.save_flow().question(), Some(PendingIntent::NewProject));
     // Документ не изменился: решение принимает пользователь.
@@ -432,7 +432,7 @@ fn new_project_waits_for_the_answer() {
     assert_eq!(app.save_flow().question(), None);
     assert_eq!(app.document(), &before);
     // Просим новый проект ещё раз.
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     // Пользователь соглашается потерять правки.
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
     // Документ заменён пустым проектом.
@@ -462,7 +462,7 @@ fn saving_before_new_project_writes_the_file() {
     // Запоминаем документ, который должен уехать в файл.
     let written = app.document().clone();
     // Просим новый проект: правки сначала требуют ответа.
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     // Пользователь соглашается сначала сохранить.
     app.apply_unsaved_answer(UnsavedAnswer::Save);
     // Дожидаемся записи.
@@ -492,11 +492,11 @@ fn autosave_really_writes_the_document() {
     // Сохраняем проект первый раз: у него появляется путь.
     edit_document(&mut app, 1.0);
     // Сохранение выбирает путь заново: проект ещё не сохраняли.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся записи.
     wait_for_save(&mut app);
     // Включаем автоматическое сохранение: интервал отсчитывается от этого времени.
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     // Переключатель включён.
     assert!(app.save_flow().autosave_enabled());
     // Правим документ после включения.
@@ -638,7 +638,7 @@ fn unsaved_dialog_discards_through_the_ui() {
     // Правим документ: закрывать проект с потерями нельзя.
     edit_document(&mut app, 1.0);
     // Просим новый проект: при несохранённых правках это вопрос к пользователю.
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     // Контекст переиспользуется: без него egui потеряет состояние нажатия.
     let context = Context::default();
     // Первый кадр с вопросом: окно egui первый кадр только измеряет.
@@ -676,7 +676,7 @@ fn save_to_known_path_does_not_ask_again() {
     // Правим документ.
     edit_document(&mut app, 1.0);
     // Первое сохранение спрашивает путь: проекта ещё не сохраняли.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся записи.
     wait_for_save(&mut app);
     // Файл проекта появился.
@@ -684,7 +684,7 @@ fn save_to_known_path_does_not_ask_again() {
     // Вносим ещё одну правку.
     edit_document(&mut app, 2.0);
     // Сохранение идёт по известному пути: выбор файла больше не спрашивают.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся записи.
     wait_for_save(&mut app);
     // Документ снова совпадает с файлом.
@@ -712,13 +712,13 @@ fn project_name_follows_the_file() {
     // Правим документ и сохраняем его под выбранным именем файла.
     edit_document(&mut app, 1.0);
     // Сохранение спрашивает путь и записывает файл.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся записи.
     wait_for_save(&mut app);
     // Шапка показывает имя файла без расширения.
     assert_eq!(app.state.project_name, "My Clip");
     // Новый проект возвращает название по умолчанию.
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     // Проект сохранён, правок нет: новый проект создаётся без вопроса.
     assert_eq!(app.state.project_name, "Untitled");
 }
@@ -739,13 +739,13 @@ fn autosave_retries_a_failed_save() {
     // Правим документ.
     edit_document(&mut app, 1.0);
     // Первое сохранение отказывает.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     // Дожидаемся ответа записи.
     wait_for_save(&mut app);
     // Состояние говорит об отказе, но путь проекта уже известен.
     assert_eq!(app.controller.save_state(), SaveState::SaveFailed);
     // Включаем автоматическое сохранение.
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     // Интервал истекает: автосохранение повторяет запись.
     app.save_flow().time_is_up();
     // Дожидаемся записи.
@@ -766,14 +766,15 @@ fn the_autosave_period_is_chosen_by_the_person() {
     let path = directory.file("project.fcreator");
     let mut app = app_with_files(None, Some(path), Box::new(AtomicProjectWriter::new()));
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let chosen = |seconds| Autosaving {
         is_on: true,
         every: std::time::Duration::from_secs(seconds),
     };
-    app.set_autosaving(chosen(600), 101.0);
+    app.change_settings(|own| own.autosave_seconds = 600);
+    assert_eq!(app.workspace.settings().autosaving(), chosen(600));
     edit_document(&mut app, 2.0);
     std::thread::sleep(Duration::from_millis(50));
     wait_for_save(&mut app);
@@ -788,10 +789,10 @@ fn the_autosave_period_is_chosen_by_the_person() {
         assert!(std::time::Instant::now() < until, "срок не действует");
         wait_for_save(&mut app);
     }
-    app.set_autosaving(chosen(60), 191.0);
+    app.change_settings(|own| own.autosave_seconds = 60);
     assert_eq!(app.workspace.settings().autosaving(), chosen(60));
     // Нелепое число из файла прижато к пределу.
-    let mut settings = app.workspace.settings().clone();
+    let mut settings = crate::workspace::WorkspaceSettings::clone(app.workspace.settings());
     settings.autosave_seconds = 0;
     assert_eq!(settings.autosaving(), chosen(5));
 }
@@ -801,14 +802,15 @@ fn the_autosave_period_is_chosen_by_the_person() {
 fn the_length_of_history_comes_from_the_settings_file() {
     let directory = TempDir::new("history-length");
     let settings = directory.file("workspace.toml");
-    let usual = crate::workspace::settings::WorkspaceSettings::default();
-    let usual = toml::to_string(&usual).unwrap();
     let undone_after = |own: &str| {
-        std::fs::write(&settings, format!("{usual}\n{own}")).unwrap();
+        std::fs::write(&settings, format!("version = 2\n{own}")).unwrap();
         let mut app = EditorApp::build(
             AppConfig::default(),
             crate::model::project::Project::new(Default::default()),
-            crate::workspace::WorkspaceStore::at(settings.clone()),
+            (
+                crate::workspace::SettingsHome::at(settings.clone()),
+                crate::shelves::ShelvesHome::in_memory(),
+            ),
             crate::app::services::EngineServices::for_tests(),
         )
         .unwrap();
@@ -834,31 +836,43 @@ fn autosave_choice_survives_a_restart() {
     let directory = TempDir::new("autosave-choice");
     let settings = directory.file("workspace.toml");
     let start = || {
-        EditorApp::build(
+        let mut app = EditorApp::build(
             AppConfig::default(),
             crate::model::project::Project::new(Default::default()),
-            crate::workspace::WorkspaceStore::at(settings.clone()),
+            (
+                crate::workspace::SettingsHome::at(settings.clone()),
+                crate::shelves::ShelvesHome::in_memory(),
+            ),
             crate::app::services::EngineServices::for_tests(),
         )
-        .unwrap()
+        .unwrap();
+        app.keep_settings().unwrap();
+        app
+    };
+    // Окно закрыли сразу после выбора: файл дописывают, когда его уже нет.
+    let close = |mut app: EditorApp| {
+        app.shut_down();
+        let settings = app.settings_home();
+        drop(app);
+        settings.write_last(&|| false);
     };
     let mut app = start();
     assert!(
         app.save_flow().autosave_enabled(),
         "работа не должна пропадать"
     );
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.5);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let _ = run_frame(&Context::default(), &mut app, Vec::new(), 0.6);
-    drop(app);
+    close(app);
     let mut app = start();
     assert!(!app.save_flow().autosave_enabled());
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 1.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let notice = app.state.last_notice.clone().unwrap_or_default();
     assert!(
         notice.contains("after you save"),
         "у проекта ещё нет файла: {notice}"
     );
     let _ = run_frame(&Context::default(), &mut app, Vec::new(), 1.1);
-    drop(app);
+    close(app);
     assert!(start().save_flow().autosave_enabled());
 }

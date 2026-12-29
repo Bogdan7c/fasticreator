@@ -173,12 +173,18 @@ impl UnfinishedFile {
         let moved = self
             .folder
             .move_within(self.draft.name(), place, self.terms.if_taken);
-        moved.map_err(|error| match error.kind() {
+        let settled = moved.map_err(|error| match error.kind() {
             io::ErrorKind::AlreadyExists if self.terms.if_taken == IfTaken::Refuse => {
                 EngineError::PlaceTaken(self.target.clone())
             }
             _ => not_written(&self.target, &error),
-        })
+        })?;
+        // Видео готово и на месте. Черновик рядом, если он остался, ещё раз попробует убрать `Drop`.
+        if let Some(error) = settled.draft_stays {
+            let target = self.target.display();
+            eprintln!("Экспорт {target} готов, но временный файл рядом с ним не удалился: {error}");
+        }
+        Ok(())
     }
 }
 

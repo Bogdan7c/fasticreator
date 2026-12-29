@@ -18,7 +18,7 @@ use crate::{
     state::{timeline::TimelineTool, variants::ClipMark},
     test_support::{cut, transition},
     ui::variants::VariantWish,
-    workspace::{PanelId, VariantSettings},
+    workspace::PanelId,
 };
 use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
@@ -37,7 +37,7 @@ const UNTOUCHED: f32 = 100.0;
 const PEEKED: f64 = 0.4_f32 as f64;
 
 /// Ждёт, пока поток сравнит всё, что изменилось, и окно это покажет.
-fn wait(window: &mut Window) {
+pub(super) fn wait(window: &mut Window) {
     let until = Instant::now() + PATIENCE;
     let mut still = 0;
     // Первый спокойный кадр мог только что попросить о новом сравнении.
@@ -90,18 +90,18 @@ fn primary(pos: egui::Pos2, pressed: bool) -> egui::Event {
     }
 }
 
-fn is_shown(window: &Window, words: &str) -> bool {
+pub(super) fn is_shown(window: &Window, words: &str) -> bool {
     let mut nodes = window.harness.query_all_by_label_contains(words);
     nodes.next().is_some()
 }
 
-fn is_ticked(window: &Window, label: &str) -> bool {
+pub(super) fn is_ticked(window: &Window, label: &str) -> bool {
     let node = window.harness.get_by_role_and_label(Role::CheckBox, label);
     let toggled = node.accesskit_node().toggled();
     toggled == Some(egui::accesskit::Toggled::True)
 }
 
-fn tick(window: &mut Window, label: &str) {
+pub(super) fn tick(window: &mut Window, label: &str) {
     let node = window.harness.get_by_role_and_label(Role::CheckBox, label);
     node.click();
     wait(window);
@@ -126,7 +126,7 @@ fn make(window: &mut Window, name: &str) -> VariantId {
     shown(window)
 }
 
-fn open_menu(window: &mut Window) {
+pub(super) fn open_menu(window: &mut Window) {
     let node = window.harness.get_by_label_contains("Variant: ");
     node.click();
     window.settle();
@@ -141,7 +141,7 @@ fn open_changes(window: &mut Window, name: &str) {
 }
 
 /// Ветка «Bright»: в ней клип наполовину прозрачен и повёрнут. На экране снова главная, панель открыта.
-fn compared() -> (Window, ClipId, VariantId) {
+pub(super) fn compared() -> (Window, ClipId, VariantId) {
     let mut window = Window::new();
     let clip = window.video(0);
     let made = make(&mut window, "Bright");
@@ -527,10 +527,9 @@ fn a_long_group_folds_as_the_settings_ask() {
     assert!(is_shown(&window, "Captions 6 moved, 1 removed"));
     assert!(is_shown(&window, "Take “Phrase 0” 0.2 s later"));
     assert!(!is_shown(&window, "“Phrase 4”"));
-    window.app().workspace.pretend_variants(VariantSettings {
-        changes_shown: 2,
-        ..VariantSettings::default()
-    });
+    window
+        .app()
+        .change_settings(|own| own.variants.changes_shown = 2);
     window.settle();
     assert!(!is_shown(&window, "“Phrase 2”"));
     window.click("+ 5 more");
@@ -808,10 +807,7 @@ fn the_panel_opens_even_if_its_place_was_hidden() {
     let clip = window.video(0);
     make(&mut window, "Bright");
     edit(&mut window, fading(clip, 40.0));
-    let context = window.harness.ctx.clone();
-    let layout = crate::config::AppConfig::default().layout;
-    let hide = crate::workspace::WorkspaceAction::TogglePanel(PanelId::Inspector);
-    window.app().workspace.apply(hide, &context, &layout);
+    window.app().workspace.toggle_panel(PanelId::Inspector);
     window.settle();
     open_changes(&mut window, "Bright");
     assert!(is_shown(&window, "opacity 100% → 40%"));

@@ -66,18 +66,19 @@ fn keep_differences(written: &mut Table, usual: &Table) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::{WorkspaceSettings, black_box::AUTOMATIC_RECORDS};
+    use crate::workspace::{
+        WorkspaceSettings,
+        black_box::AUTOMATIC_RECORDS,
+        store::{FORMAT_VERSION, read_text},
+    };
     use std::time::Duration;
 
     fn file(section: &str) -> String {
-        format!(
-            "version = {}\n{section}",
-            WorkspaceSettings::default().version
-        )
+        format!("version = {FORMAT_VERSION}\n{section}")
     }
 
     fn read(section: &str) -> WorkspaceSettings {
-        toml::from_str(&file(section)).unwrap()
+        read_text(&file(section)).unwrap().settings
     }
 
     #[test]

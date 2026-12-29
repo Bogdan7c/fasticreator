@@ -12,9 +12,11 @@ use crate::{
     export::ExportDesk,
     refusal_words::not_kept_text,
     session::project::{LOOKS_EVERY, ProjectHome},
+    shelves::ShelvesHome,
     terminal::say,
+    workspace::SettingsHome,
 };
-use kernel::Host;
+use kernel::{Host, NoEdits};
 use std::{
     path::PathBuf,
     sync::{
@@ -35,8 +37,11 @@ const HELPER_LEAVES_WITHIN: Duration = Duration::from_secs(3);
 /// То, без чего работу не сберечь. Общее у главного потока и у того, который слышит систему.
 #[derive(Clone)]
 pub(super) struct LastWork {
+    host: Host,
     save: Arc<Mutex<Save>>,
     home: ProjectHome,
+    settings: SettingsHome,
+    shelves: ShelvesHome,
     exports: ExportDesk,
     signs: Arc<Signs>,
 }
@@ -90,11 +95,19 @@ pub(crate) enum Farewell {
 }
 
 impl LastWork {
-    pub(super) fn of(host: Host, home: ProjectHome, exports: ExportDesk) -> Self {
-        let last = LastSave::new(host, home.clone(), AtTheEnd::AskAutosaving);
+    pub(super) fn of(
+        host: Host,
+        home: ProjectHome,
+        (settings, shelves): (SettingsHome, ShelvesHome),
+        exports: ExportDesk,
+    ) -> Self {
+        let last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);
         Self {
+            host,
             save: Arc::new(Mutex::new(Save { last, told: None })),
             home,
+            settings,
+            shelves,
             exports,
             signs: Arc::default(),
         }
@@ -103,6 +116,21 @@ impl LastWork {
     fn save(&self) -> MutexGuard<'_, Save> {
         // Упавший поток мог не дописать копию, но её тогда и не запомнил.
         self.save.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// С этого мига ни правок, ни настроек, ни вещей на полки от чужих программ не принимают. Зовут раньше последней записи: всё, на что им ответили
+    /// «готово», в неё попадёт. Человек правит и дальше.
+    pub(super) fn stop_accepting(&self) {
+        self.host.refuse_edits(NoEdits::Ending);
+        self.settings.stop_accepting();
+        self.shelves.stop_accepting();
+    }
+
+    /// Окно остаётся.
+    pub(super) fn accept_again(&self) {
+        self.host.accept_edits(NoEdits::Ending);
+        self.settings.accept_again();
+        self.shelves.accept_again();
     }
 
     /// Бережёт то, чего ещё не сберегли. Ошибка — надёжного места нет.
@@ -184,6 +212,7 @@ impl LastWork {
         loop {
             stop.wait();
             signs.begin();
+            self.stop_accepting();
             // Не вышло — окно узнает об этом само и спросит человека.
             let _ = self.keep_while(&|| is_asked_again() || signs.is_out_of_time());
             ask_the_window();
@@ -198,7 +227,11 @@ impl LastWork {
                 break;
             }
         }
+        // Окно могло остаться и снова начать принимать.
+        self.stop_accepting();
         let is_kept = self.keep().is_ok();
+        self.settings.write_last(&|| signs.is_hurried());
+        self.shelves.finish(&|| signs.is_hurried());
         // Помощник остановится сам, когда вместе с нами закроется его канал. Зависшего добить некому, кроме нас.
         self.exports.queue().stop_all(Duration::ZERO);
         self.exports.queue().advance();
@@ -233,12 +266,14 @@ impl EditorApp {
         self.keep_voice_take_now();
         self.errands.give_up();
         self.engine_ports.pause();
+        self.last_work.stop_accepting();
         self.door.close();
         self.follow_others();
         // Дубль голоса и правка чужой программы вышли уже после первой записи.
         if let Err(why) = self.last_work.keep() {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
+            self.last_work.accept_again();
             self.homeless = Some(why);
             return Farewell::PersonDecides;
         }

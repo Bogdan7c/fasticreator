@@ -4,6 +4,7 @@
 //! не удаляют, а занятого места не трогают. Но FFmpeg пишет по имени, и папку, подменённую посреди записи, узнают только
 //! перед публикацией.
 use super::place::{Identity, IfTaken, Links};
+use free_place::Settled;
 use std::{
     ffi::OsStr,
     fs::{self, File, Metadata, OpenOptions},
@@ -61,14 +62,14 @@ impl Folder {
         fs::remove_file(self.0.join(name))
     }
 
-    /// Переезда без замены стандартная библиотека не знает, а жёсткая ссылка занятое место не трогает. Файловой системе без
-    /// ссылок остаётся честный отказ: затереть чужое было бы хуже.
-    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<()> {
+    /// Где решает не замена, а свободное место, судит о нём сама файловая система.
+    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<Settled> {
         let (from, to) = (self.0.join(from), self.0.join(to));
         match if_taken {
-            IfTaken::Replace => fs::rename(from, to),
-            IfTaken::Refuse => fs::hard_link(from, to),
+            IfTaken::Replace => fs::rename(from, to)?,
+            IfTaken::Refuse => return free_place::settle(&from, &to),
         }
+        Ok(Settled::default())
     }
 }
 
@@ -112,7 +113,8 @@ mod tests {
         let refused = folder.move_within(draft, film, IfTaken::Refuse);
         assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(path.join(film)).unwrap(), "чужое");
-        folder.move_within(draft, film, IfTaken::Replace).unwrap();
+        let settled = folder.move_within(draft, film, IfTaken::Replace);
+        assert!(settled.unwrap().draft_stays.is_none());
         assert_eq!(fs::read_to_string(path.join(film)).unwrap(), "новое");
         assert!(!folder.has(draft) && folder.holds(film, own));
         folder.remove(film).unwrap();

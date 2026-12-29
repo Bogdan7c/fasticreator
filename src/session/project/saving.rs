@@ -1,6 +1,9 @@
 //! Начатая запись проекта: снимок и место, взятые вместе. Файл пишет тот поток, которому её отдали: у окна свой, чтобы оно не
 //! замирало, у чужой просьбы — тот, что её принёс.
-use super::home::{Destination, NotBegun, ProjectHome};
+use super::{
+    home::{Destination, NotBegun, ProjectHome},
+    queue::SnapshotNumber,
+};
 use crate::{
     editor::{CountBegin, SaveTicket},
     model::window_view::WindowView,
@@ -9,7 +12,7 @@ use crate::{
         ProjectWriter, WriteError,
     },
 };
-use kernel::{Cause, Host, ProjectSave};
+use kernel::{Cause, Host, ProjectSave, ProjectTurn};
 use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
@@ -20,7 +23,8 @@ use std::{
 pub struct Saving {
     pub(super) home: ProjectHome,
     /// Которому проекту принадлежит снимок.
-    pub(super) turn: u64,
+    pub(super) turn: ProjectTurn,
+    pub(super) number: SnapshotNumber,
     /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
     pub(super) file: Arc<OwnFile>,
@@ -44,7 +48,7 @@ pub(super) enum What {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
     NotStored(NotStored),
-    /// Пока запись ждала, проект сменили. Нынешнего это не касается.
+    /// Запись опоздала: пока она ждала, проект сменили или в этот файл уже легло более новое. Нынешнего это не касается.
     Superseded,
 }
 
@@ -83,8 +87,8 @@ impl Saving {
 
     /// Пишет файл. Запись после этого обязаны принять: [`ProjectHome::finish`].
     pub(super) fn store(&self, writer: &dyn ProjectWriter) -> Result<SystemTime, StoreError> {
-        let _turn = self.home.take_turn(self.file.real());
-        if self.home.is_taken_from(self) {
+        let turn = self.home.take_turn(self.file.real());
+        if turn.has_newer_than(self.number) || self.home.is_taken_from(self) {
             return Err(StoreError::Superseded);
         }
         let stored = match &self.what {
@@ -94,6 +98,9 @@ impl Saving {
             },
             What::Counter(begin) => self.file.count((&begin.in_file, begin.reached), writer),
         };
+        if stored.is_ok() {
+            turn.holds(self.number);
+        }
         stored.map_err(StoreError::NotStored)
     }
 }
@@ -116,7 +123,7 @@ pub enum NotWritten {
     NoFile,
     #[error("the file is being written already")]
     Busy,
-    /// Пока писали, открыли другой проект. Файл прежнего при этом цел.
+    /// Пока просьба шла или пока писали, открыли другой проект. Файл прежнего при этом цел.
     #[error("another project was opened meanwhile")]
     Replaced,
     /// На месте файла чужая работа, или писать в него сейчас не нам.
@@ -143,6 +150,7 @@ impl From<NotBegun> for NotWritten {
         match why {
             NotBegun::NoFile => Self::NoFile,
             NotBegun::Busy => Self::Busy,
+            NotBegun::Replaced => Self::Replaced,
         }
     }
 }
@@ -163,13 +171,14 @@ impl From<StoreError> for NotWritten {
     }
 }
 
-/// Пишет проект прямо сейчас, в этом же потоке: подтверждённое, без чьих-либо жестов.
+/// Пишет проект `about` прямо сейчас, в этом же потоке: подтверждённое, без чьих-либо жестов.
 pub fn write(
     host: &Host,
     home: &ProjectHome,
     to: Destination<'_>,
+    about: ProjectTurn,
     cause: Cause,
 ) -> Result<(), NotWritten> {
-    let saving = home.begin_save(host, to, None, cause)?;
+    let saving = home.begin_save(host, to, about, None, cause)?;
     Ok(saving.carry_out(host, home.writer())?)
 }

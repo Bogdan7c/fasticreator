@@ -27,7 +27,7 @@ fn shop(files: &[(&str, &str)]) -> Shop {
     app.effect_tiles = EffectTiles::start(Box::new(PlainPainter), Arc::new(|| {})).unwrap();
     app.state.library.tab = LibraryTab::Color;
     for (name, text) in files {
-        let path = shop.folder.path().join(name);
+        let path = shop.effects().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
@@ -77,7 +77,7 @@ fn a_file_in_the_folder_is_a_tile_that_a_click_puts_on_the_clip() {
     assert_eq!(tables(&mut shop.window, clip), expected);
     assert_eq!(shop.drawn(clip), 1);
 
-    std::fs::remove_dir_all(shop.folder.path().join("Fuji")).unwrap();
+    std::fs::remove_dir_all(shop.effects().join("Fuji")).unwrap();
     shop.wait("плитки нет", |window| {
         !Shop::has_tile(window, "Film")
     });
@@ -123,6 +123,7 @@ fn a_dropped_log_table_gets_the_log_it_expects() {
     let entry = CreativeEntry::Lut(app.state.effects.luts().all()[0].key());
     let at = app.document().clip(clip).unwrap().start();
     app.apply_creative_drop(CreativeDrop::OnClip { entry, clip, at });
+    app.follow_shelves();
     let found = tables(&mut shop.window, clip);
     assert_eq!(found[0].1, LutInput::Log(Profile::SLog3Cine));
 }
@@ -165,15 +166,17 @@ fn a_table_can_lie_above_the_montage_and_a_missing_one_is_reported() {
     let key = app.state.effects.luts().all()[0].key();
     let tracks = app.document().tracks().len();
     app.add_library_lut(key);
+    app.follow_shelves();
     assert_eq!(app.document().tracks().len(), tracks + 1);
 
-    std::fs::remove_file(shop.folder.path().join("Warm.cube")).unwrap();
+    let gone = shop.effects().join("Warm.cube");
+    std::fs::remove_file(&gone).unwrap();
     let app = shop.window.app();
     let clip = app.document().tracks()[0].clips()[0].id();
     let before = app.controller.revision();
-    app.add_lut(
-        EffectDestination::Clips(vec![clip]),
-        shop.folder.path().join("Warm.cube"),
-    );
-    assert_eq!(shop.window.app().controller.revision(), before);
+    app.add_lut(EffectDestination::Clips(vec![clip]), gone);
+    app.follow_shelves();
+    assert_eq!(app.controller.revision(), before);
+    let notice = app.state.last_notice.clone().unwrap();
+    assert!(notice.contains("Warm.cube"), "{notice}");
 }

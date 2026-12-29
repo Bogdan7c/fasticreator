@@ -6,13 +6,17 @@ mod common;
 use common::{
     allow,
     branch::{everything_of, only},
-    desk::{Client, Desk, MAIN, command, film, opened, settings, title},
+    desk::{Client, Desk, MAIN, command, film, mark, opened, settings, title},
     grant,
+};
+use document::{
+    editor::{DocumentOrigin, SaveTarget},
+    model::identity::{ProjectId as Identity, ProjectIdentity},
 };
 use kernel::*;
 use protocol::*;
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const SECRET: &str = "Hidden words";
 const HALF_AN_HOUR: Duration = Duration::from_secs(30 * 60);
@@ -48,7 +52,10 @@ impl Closed {
             allow(Right::ReadFrames),
             allow(Right::ReadSound),
         ];
-        let guest = desk.join("guest", rights);
+        // Проект ветки не назван, как в прежних записях: вопрос задают в любом.
+        let who = common::connector("guest");
+        desk.host.load_rights(&who, common::rights(rights)).unwrap();
+        let guest = desk.come("guest");
         let closed = Self {
             desk,
             title,
@@ -171,4 +178,162 @@ fn consent_does_not_reach_into_the_next_project() {
         assert_eq!(again.code, RefusalCode::NeedsConfirmation, "{answer:?}");
         assert_eq!(session.questions(window).unwrap().len(), 1);
     }
+}
+
+/// Личности двух проектов.
+const FILM: u128 = 71;
+const OTHER_FILM: u128 = 72;
+
+/// Проект, который однажды сохранили: личность у него та же, сколько бы раз его ни открыли.
+fn saved_as(number: u128, whole: Whole) -> Opened {
+    let identity = ProjectIdentity::new(Identity::from_random(number));
+    Opened {
+        document: whole.document,
+        origin: DocumentOrigin::File {
+            written_at: None,
+            identity: Some(identity),
+        },
+        variants: whole.variants,
+    }
+}
+
+/// Разрешение читать содержимое в одной этой ветке.
+fn reads_in(variant: VariantId) -> Grant {
+    Grant {
+        scope: Scope {
+            variants: vec![variant],
+            ..Scope::default()
+        },
+        ..allow(Right::ReadContent)
+    }
+}
+
+impl Closed {
+    /// Видны ли гостю тексты главной.
+    fn is_main_seen(&self) -> bool {
+        let input = json!({ "object": self.title });
+        let clip = self.guest.read_in(MAIN, "object.get", input).unwrap();
+        !clip.items.to_string().contains("$hidden")
+    }
+
+    /// Владелец выдаёт гостю право на закрытую ветку и на главную.
+    fn is_given_the_branch(&self) {
+        let rights = vec![
+            reads_in(self.secret),
+            reads_in(MAIN),
+            Grant {
+                right: Right::EditDirectly,
+                ..reads_in(self.secret)
+            },
+            allow(Right::ReadProject),
+            allow(Right::Merge),
+        ];
+        let (who, rights) = (common::connector("guest"), common::rights(rights));
+        let window = self.desk.window;
+        self.desk.session.set_rights(window, &who, rights).unwrap();
+    }
+
+    fn edit_the_branch(&self, key: &str) -> Result<Receipt, Refusal> {
+        self.guest.send_in(self.secret, key, vec![mark(1.0)])
+    }
+
+    /// Какие ветки называют права, о которых гостю рассказали последними.
+    fn told_branches(&self) -> Option<Vec<VariantId>> {
+        let news = self.guest.news().into_iter().rev();
+        let mut told = news.filter_map(|event| match event {
+            EventBody::RightsChanged { grants, .. } => Some(grants),
+            _ => None,
+        });
+        let named = told.next()?.into_iter();
+        Some(named.flat_map(|grant| grant.scope.variants).collect())
+    }
+}
+
+/// Право на одну ветку выдали в одном проекте. В другом под тем же номером чужая работа, и права там нет, а вернулись — снова есть. Право на
+/// главную, она есть в каждом, и право без веток действуют везде.
+#[test]
+fn a_right_to_a_branch_stays_in_its_project() {
+    let closed = Closed::new();
+    let (whole, _) = closed.desk.host.work();
+    let open = |number| {
+        let next = saved_as(number, whole.clone());
+        closed.desk.host.open(next).unwrap();
+    };
+    open(FILM);
+    closed.guest.listen(&[Topic::Document]);
+    closed.is_given_the_branch();
+    let told = vec![closed.secret, MAIN, closed.secret];
+    assert_eq!(closed.told_branches(), Some(told.clone()));
+    closed.edit_the_branch("here").unwrap();
+    assert!(closed.is_seen() && closed.is_main_seen());
+    open(OTHER_FILM);
+    assert!(!closed.is_seen(), "под этим номером чужая ветка");
+    assert!(closed.is_main_seen());
+    assert_eq!(closed.guest.list().len(), 2, "проект ему открыт");
+    assert_eq!(closed.told_branches(), Some(vec![MAIN]));
+    let edit = closed.edit_the_branch("there").unwrap_err();
+    assert_eq!(edit.code, RefusalCode::Forbidden, "{edit:?}");
+    assert_eq!(edit.reason.as_deref(), Some(reasons::OTHER_PROJECT));
+    open(FILM);
+    assert!(closed.is_seen() && closed.is_main_seen());
+    assert_eq!(closed.told_branches(), Some(told.clone()));
+}
+
+/// Проект записали копией. Зовут его теперь иначе, а ветки в этой сессии те же самые, и права на них целы. Выданные заново — тоже.
+#[test]
+fn a_right_to_a_branch_survives_saving_a_copy() {
+    let closed = Closed::new();
+    let host = &closed.desk.host;
+    host.open(saved_as(FILM, host.work().0)).unwrap();
+    closed.is_given_the_branch();
+    let before = closed.guest.situation().project;
+    let begin = host.begin_save(SaveTarget::OtherFile, Cause::kernel());
+    assert!(host.complete_save(begin.unwrap().ticket, SystemTime::UNIX_EPOCH));
+    let project = closed.guest.situation().project;
+    assert_ne!(project, before);
+    assert!(closed.is_seen() && closed.is_main_seen());
+    // Записывают новое право уже с новым именем: в следующий раз откроют этот файл.
+    let signed = host.signed(vec![reads_in(closed.secret), reads_in(MAIN)]);
+    assert_eq!(signed[0].scope.project.as_ref(), Some(&project));
+    assert_eq!(signed[1], reads_in(MAIN));
+    closed.is_given_the_branch();
+    assert!(closed.is_seen());
+}
+
+/// Прежние записи проекта не называли. Чья это ветка, неизвестно, и открывает такая запись одну главную.
+#[test]
+fn a_right_that_names_no_project_opens_only_the_main_branch() {
+    let closed = Closed::new();
+    let old = r#"{"right":"read_content","decision":"allow","scope":{"variants":[1,2]}}"#;
+    let old: Grant = serde_json::from_str(old).unwrap();
+    assert!(old.scope.variants.contains(&closed.secret));
+    let rights = common::rights(vec![old, allow(Right::ReadProject)]);
+    let who = common::connector("guest");
+    closed.desk.host.set_rights(&who, rights);
+    assert!(!closed.is_seen() && closed.is_main_seen());
+}
+
+/// Гостю открыта одна ветка одного проекта. В другом он не слышит и того, что касается всех веток сразу: беды с файлом.
+#[test]
+fn a_right_from_another_project_hears_nothing_of_this_one() {
+    let closed = Closed::new();
+    let only = Grant {
+        right: Right::ReadProject,
+        ..reads_in(closed.secret)
+    };
+    let who = common::connector("guest");
+    let (session, window) = (&closed.desk.session, closed.desk.window);
+    let rights = common::rights(vec![only]);
+    session.set_rights(window, &who, rights).unwrap();
+    closed.guest.listen(&[Topic::Document]);
+    let host = &closed.desk.host;
+    let hears = |trouble| {
+        host.tell_file_trouble(trouble);
+        let news = closed.guest.news();
+        let is_trouble = |body: &EventBody| matches!(body, EventBody::FileTrouble { .. });
+        news.iter().any(is_trouble)
+    };
+    assert!(hears(Some(reasons::FILE_NOT_WRITTEN)));
+    host.open(saved_as(OTHER_FILM, host.work().0)).unwrap();
+    assert!(!hears(Some(reasons::FILE_NOT_WRITTEN)));
 }

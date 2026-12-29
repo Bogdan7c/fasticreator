@@ -5,15 +5,19 @@
 //! в свой файл. Лежит под этим именем не то, о чём записка, — перед нами обычный проект, и убирать его никто не вправе.
 //!
 //! Где копии лежат, решает [`SafePlaces`](super::SafePlaces).
-use super::ProjectHome;
+use super::{
+    ProjectHome,
+    home::Taken,
+    queue::{NewestSafe, SnapshotNumber},
+};
 use crate::{
     project_file::{
         AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, NotStored, OwnFile,
-        PreparedFile, ProjectRecord, WriteError,
+        PreparedFile, ProjectRecord, Removal, WriteError,
     },
     terminal::say,
 };
-use kernel::{Host, Moment, Whole};
+use kernel::{Host, Moment, ProjectTurn, Whole};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -32,11 +36,15 @@ pub struct Work {
     /// Всё до этого мига в неё вошло.
     pub at: Moment,
     /// Который это проект по счёту: пока копию пишут, его могли и сменить.
-    pub turn: u64,
+    pub turn: ProjectTurn,
+    pub(super) number: SnapshotNumber,
+    newest_safe: NewestSafe,
     /// Имя проекта, каким его знает человек.
     name: String,
     /// Файл, в котором проект живёт или куда его собирались записать.
     former: Option<PathBuf>,
+    /// Копии, в которых лежала прежняя работа этого же проекта. Другие ему чужие, даже если нашлись позже.
+    copies: Vec<KeptCopy>,
     /// Текст копии. Собирают его один раз, сколько бы мест потом ни пробовали.
     file: OnceLock<Result<PreparedFile, WriteError>>,
 }
@@ -44,26 +52,28 @@ pub struct Work {
 impl Work {
     /// Подтверждённое на этот миг.
     pub fn of(host: &Host, home: &ProjectHome) -> Self {
-        // Проект могли сменить посреди этих строк: работа одного и номер другого вместе не живут.
-        let ((project, at), turn) = loop {
-            let turn = home.turn();
-            let work = host.work();
-            if home.turn() == turn {
-                break (work, turn);
-            }
-        };
-        let former = home.lives_at();
+        let Taken {
+            work: (project, at),
+            turn,
+            former,
+            copies,
+            number,
+            newest_safe,
+        } = home.take(host);
         let named = former.as_deref().unwrap_or(Path::new(DEFAULT_FILE_NAME));
         Self {
             project,
             at,
             turn,
+            number,
+            newest_safe,
             name: named
                 .file_stem()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
             former,
+            copies,
             file: OnceLock::new(),
         }
     }
@@ -78,9 +88,12 @@ impl Work {
         Self {
             project: project.into(),
             at,
-            turn: 0,
+            turn: ProjectTurn::FIRST,
+            number: SnapshotNumber::default(),
+            newest_safe: NewestSafe::default(),
             name: name.to_owned(),
             former: former.map(Path::to_owned),
+            copies: Vec::new(),
             file: OnceLock::new(),
         }
     }
@@ -89,8 +102,23 @@ impl Work {
         &self.name
     }
 
+    /// Она лежит там, где переживёт и перезагрузку.
+    pub fn is_safe(&self) {
+        self.newest_safe.reach(self.number);
+    }
+
+    /// Более новая работа того же проекта уже в надёжном месте, и беречь эту незачем.
+    pub(super) fn is_outdated(&self) -> bool {
+        self.newest_safe.is_past(self.number)
+    }
+
     pub(super) fn former(&self) -> Option<&Path> {
         self.former.as_deref()
+    }
+
+    /// Копии, куда можно положить и новую работу: каждую сверяют ещё раз, когда до неё дойдёт запись.
+    pub fn copies(&self) -> &[KeptCopy] {
+        &self.copies
     }
 
     /// Собирает копию в памяти, если она ещё не собрана. Диска не касается: зовут это раньше, чем начинают его ждать.
@@ -118,6 +146,8 @@ pub enum NotKept {
     TooSlow,
     /// У пользователя нет ни одной папки, куда можно писать.
     NoPlace,
+    /// Пока диск не отвечал, сберегли более новую работу. Со старой копией при запуске не разобрались бы, какая из двух свежее.
+    Outdated,
 }
 
 impl From<io::Error> for NotKept {
@@ -207,9 +237,9 @@ impl KeptCopy {
         let print = match (saved, file.left()) {
             (Ok(_), Some(print)) => print,
             (saved, _) => {
-                // Пустого файла под именем проекта не оставляют. А непустой положили туда уже не мы.
-                if fs::metadata(&path).is_ok_and(|found| found.len() == 0) {
-                    let _ = fs::remove_file(&path);
+                // Пустого файла под именем проекта не оставляют. А непустой или занятый — уже не наш.
+                if let Removal::Refused(why) = file.remove_blank() {
+                    say(format_args!("{} stays empty: {why}", path.display()));
                 }
                 return Err(saved.err().unwrap_or(NotKept::NoPlace));
             }
@@ -276,6 +306,15 @@ impl KeptCopy {
         self.inside.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// На месте ли копия и то ли в ней, что мы оставили.
+    pub(super) fn is_in_place(&self) -> bool {
+        self.lies_as_we_left(&self.inside())
+    }
+
+    fn lies_as_we_left(&self, inside: &Inside) -> bool {
+        self.has_our_note(inside.print) && self.file.is_as_we_left()
+    }
+
     /// Та ли это работа, которую сюда клали. Диска не касается.
     pub fn holds(&self, work: &Work) -> bool {
         // Занято — в копию пишут прямо сейчас. Диск при этом мог и зависнуть, а ждать его здесь некому.
@@ -285,11 +324,10 @@ impl KeptCopy {
 
     /// Кладёт сюда и эту работу. Лежит уже — только убеждается, что копия на месте: убрать её могли и мимо нас. Пишет поверх прежней
     /// записи — своей: копию могли открыть и поправить, и тогда она уже не наша.
-    pub fn take_in(&self, work: &Work) -> Result<(), NotKept> {
+    pub(super) fn take_in(&self, work: &Work) -> Result<(), NotKept> {
         let mut inside = self.inside();
         let held = Some(work.at);
-        let is_here = inside.held == held;
-        if is_here && self.has_our_note(inside.print) && self.file.is_as_we_left() {
+        if inside.held == held && self.lies_as_we_left(&inside) {
             return Ok(());
         }
         let ready = work.prepared()?;
@@ -306,8 +344,11 @@ impl KeptCopy {
     }
 
     /// Проект, каким он был в миг `saved`, лёг в другое надёжное место. Копию убирают, если в ней нет ничего новее — ни работы, ни выбора
-    /// ветки, — лежит то самое, что мы оставили, и никто её не открыл. `false` — там есть и то, чего больше нигде нет: она ещё нужна.
-    pub fn is_not_needed(&self, saved: Moment) -> bool {
+    /// ветки, — лежит то самое, что мы оставили, и никто её не открыл. `false` — помнить о ней ещё надо: там есть и то, чего больше нигде
+    /// нет, или диск её не отдал, и убирать придётся снова.
+    ///
+    /// Что файл — ещё копия, а не дом проекта, знает [`ProjectHome`]: зовут отсюда только его.
+    pub(super) fn is_not_needed(&self, saved: Moment) -> bool {
         // Занято — в копию пишут прямо сейчас, и пишут то, чего в файле ещё не было.
         let Ok(inside) = self.inside.try_lock() else {
             return false;
@@ -315,10 +356,36 @@ impl KeptCopy {
         if inside.held.is_some_and(|held| !saved.covers(held)) {
             return false;
         }
-        if self.file.remove() {
-            self.forget_note(inside.print);
+        self.remove(inside.print)
+    }
+
+    /// Только что положенная копия не пригодилась, а рассказать о ней ещё никому не успели.
+    pub(super) fn withdraw(&self) {
+        self.remove(self.inside().print);
+    }
+
+    /// `false` — диск её не отдал.
+    fn remove(&self, print: FilePrint) -> bool {
+        match self.file.remove() {
+            Removal::Removed => self.forget_note(print),
+            // Открыли её или поправили: теперь она того, кто это сделал.
+            Removal::NotOurs => {}
+            Removal::Refused(why) => {
+                self.stays(print, why);
+                return false;
+            }
         }
         true
+    }
+
+    /// Копию убрать не вышло, а всё, что в ней есть, уже лежит в другом месте. Останется она и до следующего запуска — говорить о ней
+    /// человеку нечего.
+    fn stays(&self, print: FilePrint, why: ErrorKind) {
+        let is_untold = |note: Note| note.print == print && !note.is_told;
+        if Note::of(&self.path).is_some_and(is_untold) {
+            say(format_args!("{} stays for now: {why}", self.path.display()));
+            self.tell(print, true);
+        }
     }
 
     /// Проект записали прямо сюда: теперь это его файл, а не копия.

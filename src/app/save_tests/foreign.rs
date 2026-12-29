@@ -4,7 +4,7 @@ use super::{
     close::{RepairableDisk, answer_button, saved_and_edited, wait_for_close},
     *,
 };
-use crate::{project_file::encode, session::project::SafePlaces, ui::notices};
+use crate::{project_file::encode, saving::Autosaving, session::project::SafePlaces, ui::notices};
 use std::path::Path;
 
 pub(super) fn writer() -> Box<AtomicProjectWriter> {
@@ -25,7 +25,7 @@ pub(super) fn markers_in(path: &Path) -> usize {
 }
 
 pub(super) fn save(app: &mut EditorApp) {
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(app);
 }
 
@@ -45,7 +45,7 @@ pub(super) fn asks(context: &Context, app: &mut EditorApp, title: &str) -> bool 
 /// Второе окно той же программы: свой документ, свой владелец файла.
 pub(super) fn second_window(path: &Path) -> EditorApp {
     let mut app = app_with_files(Some(path.to_owned()), None, writer());
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     app
 }
 
@@ -206,7 +206,7 @@ fn autosave_asks_once_and_not_in_the_middle_of_a_move() {
     let folder = TempDir::new("autosave-changed-outside");
     let path = folder.file("film.fcreator");
     let mut app = saved_and_edited(&path, writer());
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let (ours, theirs) = (fs::read(&path).unwrap(), foreign(5));
     fs::write(&path, &theirs).unwrap();
     app.apply_actions(vec![EditorAction::BeginGesture]);
@@ -252,7 +252,7 @@ fn closing_over_a_foreign_change_asks_first() {
     let folder = TempDir::new("close-changed-outside");
     let path = folder.file("film.fcreator");
     let mut app = saved_and_edited(&path, writer());
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let theirs = foreign(5);
     fs::write(&path, &theirs).unwrap();
     app.request_close();
@@ -287,7 +287,7 @@ fn the_second_window_does_not_write_until_the_first_is_closed() {
     let notice = second.state.last_notice.clone().unwrap();
     assert!(notice.contains(notices::OPEN_ELSEWHERE_TITLE), "{notice}");
     assert_eq!(second.document().markers().len(), 1);
-    second.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    second.apply_file_choice(FileMenuChoice::ToggleAutosave);
     edit_document(&mut second, 3.0);
     edit_document(&mut second, 4.0);
     let context = Context::default();
@@ -328,7 +328,7 @@ fn the_second_window_does_not_undo_what_the_first_saved() {
     let path = folder.file("film.fcreator");
     let mut first = saved_and_edited(&path, writer());
     let mut second = second_window(&path);
-    second.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    second.apply_file_choice(FileMenuChoice::ToggleAutosave);
     edit_document(&mut second, 3.0);
     edit_document(&mut second, 4.0);
     save(&mut first);
@@ -383,7 +383,7 @@ fn a_place_chosen_during_a_write_is_not_asked_for_again() {
     app.save_flow().time_is_up();
     writes.recv_timeout(Duration::from_secs(2)).unwrap();
     // Окно о записи ещё не слышало: просьба доходит до выбора места.
-    app.apply_file_choice(FileMenuChoice::SaveAs, 0.0);
+    app.apply_file_choice(FileMenuChoice::SaveAs);
     proceed.send(()).unwrap();
     proceed.send(()).unwrap();
     wait_for_save(&mut app);

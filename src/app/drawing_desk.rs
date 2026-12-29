@@ -42,7 +42,7 @@ impl DrawingDesk {
 impl EditorApp {
     pub(super) fn start_drawings(&mut self, wake: Wake) -> anyhow::Result<()> {
         let every = self.config.background.drawing_check_interval;
-        let folder = self.fonts.folder().map(Path::to_owned);
+        let folder = self.shelves.home().fonts_folder().map(Path::to_owned);
         let watch = start_watch(every, fonts_with(folder), wake)
             .context("Не удалось запустить чтение рисунков")?;
         self.drawings.watch = Some(watch);

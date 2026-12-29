@@ -13,7 +13,7 @@ use crate::{
     project_file::{FileTrouble, ProjectWriter},
     saving::{Autosaving, SaveReason},
 };
-use kernel::{Host, WorkVersion};
+use kernel::{Host, Parting, ProjectTurn};
 use std::{
     path::PathBuf,
     sync::{
@@ -32,9 +32,9 @@ pub enum Told {
     /// В файл нельзя. Вышел срок — об одной беде говорят один раз и пробуют дальше: она может пройти сама. Спросил человек —
     /// отвечают каждый раз.
     Stuck(FileTrouble, SaveReason),
-    /// Работу положили в сторону. `version` — та, что в копии.
+    /// Работу положили в сторону. `parting` — согласие расстаться ровно с тем, что в копии.
     PutAside {
-        version: WorkVersion,
+        parting: Parting,
         copy: Result<KeptCopy, NotKept>,
     },
 }
@@ -173,7 +173,7 @@ struct Desk {
     writer: Box<dyn ProjectWriter>,
     tell: Box<dyn FnMut(Told) + Send>,
     /// О чём человеку уже сказали, и в котором проекте.
-    told: Option<(u64, FileTrouble)>,
+    told: Option<(ProjectTurn, FileTrouble)>,
 }
 
 impl Desk {
@@ -201,12 +201,15 @@ impl Desk {
                 }
                 Ok(Job::PutAside) => {
                     let work = Arc::new(Work::of(&self.host, &self.home));
-                    let version = work.at.work;
+                    let parting = Parting::losing(work.turn, work.at.work);
                     // С этой версией расстаются насовсем: копия до перезагрузки её не заменит. А зависшее место не держит ни
                     // человека, который ждёт чужую версию, ни окно, которое закрывают.
                     let places = self.home.safe_places();
                     let copy = places.keep(&work, Lifetime::Lasting, &|| PLACE_ANSWERS_WITHIN);
-                    (self.tell)(Told::PutAside { version, copy });
+                    if copy.is_ok() {
+                        work.is_safe();
+                    }
+                    (self.tell)(Told::PutAside { parting, copy });
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
                 #[cfg(test)]
@@ -250,8 +253,9 @@ impl Desk {
             }
             if let Some(trouble) = self.home.look_again(&self.host) {
                 let turn = self.home.turn();
-                let is_known =
-                    |(known, told): (u64, FileTrouble)| known == turn && told.is_like(trouble);
+                let is_known = |(known, told): (ProjectTurn, FileTrouble)| {
+                    known == turn && told.is_like(trouble)
+                };
                 if has_work && !self.told.is_some_and(is_known) {
                     self.told = Some((turn, trouble));
                     (self.tell)(Told::Stuck(trouble, SaveReason::Autosave));

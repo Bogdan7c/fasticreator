@@ -30,12 +30,8 @@ fn window_with_a_card() -> Window {
     window.settle();
     let app = window.app();
     let gpu = media_engine::test_support::gpu();
-    let prepared = app
-        .workspace
-        .settings()
-        .render_cache
-        .style(app.cache_desk.trials());
-    app.lent_card.lend(&gpu, app.playback.shelves(), prepared);
+    let trials = app.cache_desk.trials();
+    app.lent_card.lend(&gpu, app.playback.shelves(), trials);
     let host = app.controller.host().clone();
     app.engine_ports
         .carry_exports(&host, Finished::StaysListed)

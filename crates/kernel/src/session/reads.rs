@@ -401,6 +401,7 @@ impl Session {
         let revision = frozen.revision;
         let port = &self.0.ports.readings;
         let asked = ReadingAsked {
+            client: link.client(),
             query: &read.query,
             content,
             input: &read.input,

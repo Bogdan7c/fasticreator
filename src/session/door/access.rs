@@ -39,6 +39,57 @@ impl Level {
     }
 }
 
+/// Что программе можно делать с настройками редактора. Закрытых владельцем это не открывает.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SettingsAccess {
+    /// Ни одна ступень настроек не открывает: их разрешают отдельно.
+    #[default]
+    Closed,
+    See,
+    /// Кто меняет, тот и видит.
+    Change,
+}
+
+impl SettingsAccess {
+    pub fn sees(self) -> bool {
+        self != Self::Closed
+    }
+
+    pub fn changes(self) -> bool {
+        self == Self::Change
+    }
+
+    const fn rights(self) -> &'static [Right] {
+        match self {
+            Self::Closed => &[],
+            Self::See => &[Right::ReadSettings],
+            Self::Change => &[Right::ReadSettings, Right::ChangeSettings],
+        }
+    }
+}
+
+/// Разрешено ли то, что ступени не открывают: такое разрешают отдельно и каждое само по себе.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Allowed {
+    #[default]
+    No,
+    Yes,
+}
+
+impl Allowed {
+    pub fn is_yes(self) -> bool {
+        self == Self::Yes
+    }
+
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        match self {
+            Self::No => Self::Yes,
+            Self::Yes => Self::No,
+        }
+    }
+}
+
 /// Выбор человека.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
@@ -49,6 +100,12 @@ pub struct Access {
     pub folders: Vec<String>,
     /// Можно ли выводить видео.
     pub export: Decision,
+    pub settings: SettingsAccess,
+    /// Менять личные полки: наборы, плавности, стили, шаблоны. Лежат они не в проекте, а у человека, и отмены у них нет, поэтому право
+    /// править проект сюда не распространяется. Видно полки и так, вместе с содержимым проекта.
+    pub shelves: Allowed,
+    /// Приносить свои эффекты: их код собирает и исполняет видеокарта.
+    pub own_effects: Allowed,
 }
 
 impl Access {
@@ -62,6 +119,9 @@ impl Access {
                 Level::NoAccess | Level::Watch => Decision::Deny,
                 Level::Suggest | Level::Edit => Decision::Ask,
             },
+            settings: SettingsAccess::Closed,
+            shelves: Allowed::No,
+            own_effects: Allowed::No,
         }
     }
 
@@ -106,14 +166,24 @@ impl Access {
             grants.push(self.grant(Right::ReadFiles, Allow, &self.folders));
             grants.push(self.grant(Right::WriteFiles, Allow, &self.folders));
         }
+        let settings = self.settings.rights().iter();
+        grants.extend(settings.map(|right| self.grant(*right, Allow, &[])));
+        for (allowed, right) in [
+            (self.shelves, Right::ChangeShelves),
+            (self.own_effects, Right::CompileShaders),
+        ] {
+            if allowed.is_yes() {
+                grants.push(self.grant(right, Allow, &[]));
+            }
+        }
         grants
     }
 
-    /// Те же выдачи и ещё записи чёрного ящика. Ступени такой нет: это право разработчика, и окно назовёт его «своим».
-    pub fn grants_with_records(&self) -> Vec<Grant> {
-        let mut grants = self.grants();
-        grants.push(self.grant(Right::ReadDeep, Decision::Allow, &[]));
-        grants
+    /// Те же выдачи и ещё эти права. Ступени такой нет, и окно назовёт её «своей».
+    pub fn grants_with(&self, more: impl IntoIterator<Item = Right>) -> Vec<Grant> {
+        let more = more.into_iter();
+        let more = more.map(|right| self.grant(right, Decision::Allow, &[]));
+        self.grants().into_iter().chain(more).collect()
     }
 
     fn grant(&self, right: Right, decision: Decision, folders: &[String]) -> Grant {
@@ -131,12 +201,23 @@ impl Access {
     /// Узнаёт выбор человека по выдачам. `None` — права составлены по-своему.
     pub fn read(grants: &[Grant]) -> Option<Self> {
         let named = |right| grants.iter().find(|grant| grant.right == right);
+        let allowed = |right| match named(right) {
+            Some(_) => Allowed::Yes,
+            None => Allowed::No,
+        };
         let folders = named(Right::WriteFiles).map(|grant| grant.scope.folders.clone());
         let read = |level| Self {
             level,
             until: grants.first().and_then(|grant| grant.scope.until),
             folders: folders.clone().unwrap_or_default(),
             export: named(Right::Export).map_or(Decision::Deny, |grant| grant.decision),
+            settings: match (named(Right::ReadSettings), named(Right::ChangeSettings)) {
+                (_, Some(_)) => SettingsAccess::Change,
+                (Some(_), None) => SettingsAccess::See,
+                (None, None) => SettingsAccess::Closed,
+            },
+            shelves: allowed(Right::ChangeShelves),
+            own_effects: allowed(Right::CompileShaders),
         };
         let mut levels = Level::ALL.into_iter().map(read);
         levels.find(|access| access.grants() == grants)

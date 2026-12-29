@@ -1,6 +1,7 @@
 //! Шаблон целиком: сохранить, найти на полке, прочитать в другом проекте.
-use super::{folder::Keeper, *};
+use super::*;
 use crate::model::knowledge::Knowledge;
+use crate::personal_file::IfTaken;
 use crate::test_support::DirectEdits;
 use crate::{
     model::{
@@ -20,7 +21,7 @@ const MONO: &[u8] = include_bytes!("../theme/fonts/JetBrainsMono-Regular.ttf");
 
 struct Studio {
     folder: TempDir,
-    keeper: Keeper,
+    shelf: TemplateFolder,
     fonts: Fonts,
 }
 
@@ -29,7 +30,7 @@ impl Studio {
         let folder = TempDir::new(name);
         let fonts = Fonts::new();
         Self {
-            keeper: Keeper::new(places(&folder), fonts.clone()),
+            shelf: TemplateFolder::new(places(&folder), fonts.clone()),
             fonts,
             folder,
         }
@@ -65,30 +66,15 @@ impl Studio {
             .unwrap()
     }
 
-    fn save(&mut self, name: &str, parcel: Project) -> Result<TemplateMark, PackError> {
-        let draft = TemplateDraft {
-            name: name.to_owned(),
-            parcel,
-            instead_of: None,
-        };
-        self.order_save(draft)
-    }
-
-    fn order_save(&mut self, draft: TemplateDraft) -> Result<TemplateMark, PackError> {
-        let draft = Box::new(draft);
-        match self.keeper.fulfil(ShelfOrder::Save { ticket: 1, draft }) {
-            Some(ShelfNews::Saved { saved, .. }) => saved.map(|saved| saved.mark),
-            other => panic!("ожидался ответ о записи: {other:?}"),
-        }
+    fn save(&mut self, name: &str, parcel: Project) -> Result<TemplateMark, TemplateError> {
+        let saved = self.shelf.save(name, parcel, IfTaken::AddNumber);
+        saved.map(|saved| saved.mark)
     }
 
     /// Содержимое полки, когда папка успокоилась.
     fn shelf(&mut self) -> Vec<ShelvedTemplate> {
-        let looks = (0..3).filter_map(|_| self.keeper.look()).last();
-        match looks {
-            Some(ShelfNews::Content(content)) => content,
-            other => panic!("ожидалось содержимое полки: {other:?}"),
-        }
+        let looks = (0..3).filter_map(|_| self.shelf.look()).last();
+        looks.expect("на полке что-то сменилось").all
     }
 }
 
@@ -125,11 +111,8 @@ fn a_template_brings_its_picture_and_its_font() {
 
     let mut reader = Studio::new("template-reader");
     assert!(!reader.fonts.has_family(&family));
-    let news = reader.keeper.fulfil(ShelfOrder::Import(file));
-    assert!(
-        matches!(news, Some(ShelfNews::Imported { name: Ok(_), .. })),
-        "{news:?}"
-    );
+    let brought = reader.shelf.import(&file, None, IfTaken::Refuse).unwrap();
+    assert_eq!(brought.mark, mark);
     let shelf = reader.shelf();
     let [shelved] = shelf.as_slice() else {
         panic!("на полке один шаблон: {shelf:?}")
@@ -169,18 +152,20 @@ fn a_new_edition_replaces_the_file() {
     let mut changed = studio.plate();
     let subject = changed.parcel_subject().unwrap();
     changed.rename_compound(subject, "Other").unwrap();
-    let draft = TemplateDraft {
-        name: "Ignored".into(),
-        parcel: changed,
-        instead_of: Some((path.clone(), first.key)),
-    };
-    let second = studio.order_save(draft).unwrap();
+    let second = studio.shelf.save_edition(&path, changed.clone());
+    let second = second.unwrap().mark;
     assert_eq!(second.key, first.key);
     assert_ne!(second.edition, first.edition);
     let shelf = studio.shelf();
     assert_eq!(shelf.len(), 1);
     assert_eq!(shelf[0].path, path);
     assert_eq!(shelf[0].content.as_ref().unwrap().mark, second);
+
+    // Файл сменили другой рукой, и полка этого ещё не видела: чужое остаётся.
+    std::fs::write(&path, b"someone else's work").unwrap();
+    let late = studio.shelf.save_edition(&path, changed);
+    assert!(matches!(late, Err(TemplateError::MovedOn)), "{late:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone else's work");
 }
 
 /// Ту же графику сохранили после посторонних правок проекта: издание прежнее, и обновлять по нему нечего.
@@ -203,7 +188,10 @@ fn a_missing_picture_and_a_heavy_one_are_named() {
     std::fs::write(studio.folder.file("face.png"), vec![1; 2 << 20]).unwrap();
     let heavy = studio.save("Plate", plate.clone());
     assert!(
-        matches!(heavy, Err(PackError::TooLarge { .. })),
+        matches!(
+            heavy,
+            Err(TemplateError::NotPacked(PackError::TooLarge { .. }))
+        ),
         "{heavy:?}"
     );
     std::fs::remove_file(studio.folder.file("face.png")).unwrap();
@@ -225,12 +213,7 @@ fn removing_a_template_keeps_what_projects_use() {
         .asset_path()
         .unwrap()
         .to_owned();
-    assert!(
-        studio
-            .keeper
-            .fulfil(ShelfOrder::Remove(shelved.path))
-            .is_none()
-    );
+    studio.shelf.remove(&shelved.path).unwrap();
     assert!(studio.shelf().is_empty());
     assert!(Path::new(&picture).exists());
     let removed = studio.folder.file("templates").join(REMOVED_FOLDER);
@@ -243,18 +226,127 @@ fn a_renamed_template_is_the_same_template() {
     let mark = studio.save("Plate", studio.plate()).unwrap();
     studio.save("Second", studio.plate()).unwrap();
     let path = studio.shelf()[0].path.clone();
-    let name = "Second".to_owned();
-    assert!(
-        studio
-            .keeper
-            .fulfil(ShelfOrder::Rename { path, name })
-            .is_none()
-    );
+    let taken = studio.shelf.rename(&path, "Second", IfTaken::Refuse);
+    assert!(matches!(taken, Err(TemplateError::Taken)), "{taken:?}");
+    let renamed = studio.shelf.rename(&path, "Second", IfTaken::AddNumber);
+    assert_eq!(renamed.unwrap().file_stem().unwrap(), "Second 2");
     let shelf = studio.shelf();
     let names: Vec<_> = shelf.iter().map(|it| it.name.as_str()).collect();
     // Занятое имя получает номер: чужой файл не затёрт.
     assert_eq!(names, ["Second", "Second 2"]);
     assert_eq!(shelf[1].content.as_ref().unwrap().mark, mark);
+}
+
+/// Файл сменили другой рукой между последним взглядом и переездом: чужую работу под прежним именем не уносят и не убирают.
+#[test]
+fn a_template_changed_since_the_last_look_is_not_moved() {
+    let mut studio = Studio::new("template-late-move");
+    studio.save("Plate", studio.plate()).unwrap();
+    let path = studio.shelf()[0].path.clone();
+    std::fs::write(&path, b"someone else's work").unwrap();
+    let renamed = studio.shelf.rename(&path, "Other", IfTaken::Refuse);
+    assert!(
+        matches!(renamed, Err(TemplateError::MovedOn)),
+        "{renamed:?}"
+    );
+    let removed = studio.shelf.remove(&path);
+    assert!(
+        matches!(removed, Err(TemplateError::MovedOn)),
+        "{removed:?}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone else's work");
+}
+
+/// Облако обнуляет присланный файл сразу после того, как его проверили. На полку ложится то, что проверили, а не то, что стало потом.
+#[test]
+fn what_was_checked_is_what_lands_on_the_shelf() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut author = Studio::new("template-sent-once");
+    author.save("Plate", author.plate()).unwrap();
+    let whole = std::fs::read(author.shelf()[0].path.clone()).unwrap();
+    for round in 0..10 {
+        let mut reader = Studio::new("template-read-once");
+        reader.save("Plate", reader.plate()).unwrap();
+        let path = reader.shelf()[0].path.clone();
+        let sent = reader.folder.file("sent.fcreatortemplate");
+        std::fs::write(&sent, &whole).unwrap();
+        // Картинки распаковывают посреди проверки: готова — монтаж в файле уже прочли.
+        let pictures = reader.folder.file("files");
+        std::fs::remove_dir_all(&pictures).unwrap();
+        let is_over = AtomicBool::new(false);
+        let brought = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let is_ready = |name: std::ffi::OsString| !name.to_string_lossy().starts_with('.');
+                while !is_over.load(Ordering::Acquire) {
+                    let mut unpacked = std::fs::read_dir(&pictures).into_iter().flatten().flatten();
+                    if unpacked.any(|file| is_ready(file.file_name())) {
+                        return std::fs::write(&sent, b"").unwrap();
+                    }
+                }
+            });
+            let brought = reader.shelf.import(&sent, Some(&path), IfTaken::Replace);
+            is_over.store(true, Ordering::Release);
+            brought
+        });
+        assert_eq!(brought.unwrap().path, path);
+        assert_eq!(std::fs::read(&path).unwrap(), whole, "{round}");
+    }
+}
+
+/// Прежнее имя после переезда убрать не дали. Новое снимают, только если под прежним точно тот же файл: иначе оно может быть единственным.
+#[cfg(unix)]
+#[test]
+fn an_undone_move_never_loses_the_only_copy() {
+    use super::folder::undo_move;
+    let folder = TempDir::new("template-undo");
+    let [path, place] = ["Plate", "Other"].map(|name| folder.file(name));
+    let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    std::fs::write(&place, b"mine").unwrap();
+    // Прежнее имя тем временем убрало облако: файл переехал.
+    let moved = undo_move(&path, &place, denied());
+    assert_eq!(moved.unwrap(), place);
+    assert_eq!(std::fs::read(&place).unwrap(), b"mine");
+    // Под прежним именем уже чужое: остаются оба.
+    std::fs::write(&path, b"other").unwrap();
+    assert!(undo_move(&path, &place, denied()).is_err());
+    assert_eq!(std::fs::read(&place).unwrap(), b"mine");
+    assert_eq!(std::fs::read(&path).unwrap(), b"other");
+    // Один файл под двумя именами: лишнее снимают.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::hard_link(&place, &path).unwrap();
+    assert!(undo_move(&path, &place, denied()).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+    assert!(!place.exists());
+}
+
+/// Фильм, который назвали шаблоном, на полку не переписывают, и после отказа там не остаётся ни черновика.
+#[test]
+fn a_sent_film_is_refused_before_it_is_copied() {
+    let mut studio = Studio::new("template-film");
+    let film = studio.folder.file("film.fcreatortemplate");
+    // Места на диске он не занимает, а размер у него настоящий.
+    std::fs::File::create(&film)
+        .unwrap()
+        .set_len(1 << 40)
+        .unwrap();
+    for (sent, told) in [
+        (film.as_path(), "it takes more than 1 MB"),
+        (studio.folder.path(), "it is not a template"),
+        (
+            &studio.folder.file("nothing"),
+            "No such file or directory (os error 2)",
+        ),
+    ] {
+        let refused = studio.shelf.import(sent, None, IfTaken::Refuse);
+        let Err(TemplateError::WrongFile(TemplateProblem::File(why))) = refused else {
+            panic!("{}: {refused:?}", sent.display())
+        };
+        if cfg!(unix) || told.starts_with("it ") {
+            assert_eq!(why, told);
+        }
+    }
+    let left = std::fs::read_dir(studio.folder.file("templates")).unwrap();
+    assert_eq!(left.count(), 0);
 }
 
 /// Испорченный и чужой файлы видны на полке вместе с причиной и не мешают остальным.
@@ -270,13 +362,10 @@ fn a_broken_file_tells_why() {
     let troubles: Vec<_> = shelf.iter().map(ShelvedTemplate::trouble).collect();
     let refusal = TemplateProblem::File("it is not a template".to_owned());
     assert_eq!(troubles, [Some(TemplateTrouble::Unusable(&refusal)), None]);
-    let news = studio
-        .keeper
-        .fulfil(ShelfOrder::Import(folder.join("notes.txt")));
-    assert!(matches!(
-        news,
-        Some(ShelfNews::Imported { name: Err(_), .. })
-    ));
+    let brought = studio
+        .shelf
+        .import(&folder.join("notes.txt"), None, IfTaken::AddNumber);
+    assert!(matches!(brought, Err(TemplateError::WrongFile(_))));
 }
 
 #[test]

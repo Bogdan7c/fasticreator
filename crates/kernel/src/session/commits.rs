@@ -124,7 +124,7 @@ impl Inside {
         now: Now,
     ) -> Result<bool, Halted> {
         self.recall(&commit.case, now)?;
-        self.check_sound()?;
+        self.check_taken(commit.case.link)?;
         self.check_world(begun.world)?;
         self.hub.confirm_all(permits, now)?;
         self.holds_same(commit, begun)

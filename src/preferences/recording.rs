@@ -1,19 +1,26 @@
 //! Запись движения рукой: раздел `[recording]` файла настроек.
+use super::described::described;
 use crate::model::{project::HandCare, time::Time};
 use serde::{Deserialize, Serialize};
 
-/// Как движение руки становится ключами.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RecordingSettings {
-    /// На сколько секунд в обе стороны сглаживается дрожь руки.
-    pub smoothing_seconds: f32,
-    /// Насколько ключам можно отойти от руки, в процентах хода ползунка: чем больше, тем их меньше.
-    pub looseness_percent: f32,
-    /// Ждать ли следующего дубля, не нажимая кнопку снова.
-    pub stays_armed: bool,
-    /// Возвращать ли курсор туда, где дубль начался.
-    pub returns_to_start: bool,
+described! {
+    /// Как движение руки становится ключами.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct RecordingSettings {
+        /// На сколько секунд в обе стороны сглаживается дрожь руки.
+        #[setting(choice().within(0.0..=Self::LIMITS.smoothing_seconds))]
+        pub smoothing_seconds: f32,
+        /// Насколько ключам можно отойти от руки, в процентах хода ползунка: чем больше, тем их меньше.
+        #[setting(choice().within(0.0..=Self::LIMITS.looseness_percent))]
+        pub looseness_percent: f32,
+        /// Ждать ли следующего дубля, не нажимая кнопку снова.
+        #[setting(choice())]
+        pub stays_armed: bool,
+        /// Возвращать ли курсор туда, где дубль начался.
+        #[setting(choice())]
+        pub returns_to_start: bool,
+    }
 }
 
 impl Default for RecordingSettings {
@@ -35,10 +42,6 @@ impl RecordingSettings {
         stays_armed: true,
         returns_to_start: true,
     };
-
-    pub(crate) fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
 
     /// Нелепые числа из файла прижаты к пределам.
     pub fn care(self) -> HandCare {

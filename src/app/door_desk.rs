@@ -9,7 +9,7 @@ use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, Unsaved, Wish},
+        project::{Errand, Next, Wish},
         window::busy_with,
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
@@ -20,6 +20,7 @@ use crate::{
     },
 };
 use egui::Context;
+use kernel::Parting;
 use protocol::{
     ClientId, ConnectorId, EditMode, NamedObject, ObjectId, PastEdit, Place, Reach, Refusal,
     RevertWork, Revision, Unit, VariantId,
@@ -69,8 +70,8 @@ impl EditorApp {
         }
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
-                Wish::Project { next, unsaved } => {
-                    let done = self.change_project(next, unsaved, context);
+                Wish::Project { next, parting } => {
+                    let done = self.change_project(next, parting, context);
                     self.tell_window(context);
                     done
                 }
@@ -85,15 +86,14 @@ impl EditorApp {
         }
     }
 
-    /// Пока дверь открыта, чужим программам считают на видеокарте окна, по его полкам и так, как просил человек.
+    /// Пока дверь открыта, чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
     fn lend_card(&self) {
         if !self.door.is_open() {
             return;
         }
         if let Some(card) = &self.card {
-            let settings = self.workspace.settings();
-            let prepared = settings.render_cache.style(self.cache_desk.trials());
-            self.lent_card.lend(card, self.playback.shelves(), prepared);
+            let trials = self.cache_desk.trials();
+            self.lent_card.lend(card, self.playback.shelves(), trials);
         }
     }
 
@@ -305,13 +305,13 @@ impl EditorApp {
     fn change_project(
         &mut self,
         next: Next,
-        unsaved: Unsaved,
+        parting: Parting,
         context: &Context,
     ) -> Result<(), Refusal> {
         if let Some(busy) = self.busy_with(context) {
             return Err(busy_with(busy));
         }
-        let coming = self.save.coming(next, unsaved.may_lose());
+        let coming = self.save.coming(next, parting);
         self.apply_save_event(coming)
     }
 }

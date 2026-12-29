@@ -1,6 +1,7 @@
 //! Событие OS close → настоящий UI вопрос → file worker → playback drain → Close.
 use super::*;
 use crate::app::close::CloseState;
+use crate::saving::Autosaving;
 use crate::state::player::TransportAction;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -253,7 +254,7 @@ pub(super) fn saved_and_edited(
 ) -> EditorApp {
     let mut app = app_with_files(None, Some(path.to_owned()), writer);
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     edit_document(&mut app, 2.0);
     app
@@ -265,7 +266,7 @@ fn close_with_autosave_writes_the_work_and_does_not_ask() {
     let directory = TempDir::new("close-autosave");
     let path = directory.file("project.fcreator");
     let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     assert_eq!(app.controller.save_state(), SaveState::Dirty);
     let context = Context::default();
     run_frame_output(&context, &mut app, close_request_input(0.1));
@@ -283,7 +284,7 @@ fn close_with_autosave_asks_when_the_write_fails() {
     let writer = FakeWriter::failing(std::io::ErrorKind::PermissionDenied);
     // Первая запись не удалась, но файл человек уже выбрал.
     let mut app = saved_and_edited(&path, Box::new(writer));
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 0.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let context = Context::default();
     run_frame_output(&context, &mut app, close_request_input(0.1));
     wait_for_save(&mut app);
@@ -306,7 +307,7 @@ fn close_right_after_saving_asks_only_about_what_came_later() {
         };
         proceed.send(()).unwrap();
         let mut app = saved_and_edited(&path, Box::new(writer));
-        app.apply_file_choice(FileMenuChoice::Save, 0.1);
+        app.apply_file_choice(FileMenuChoice::Save);
         assert_eq!(app.controller.save_state(), SaveState::Saving);
         if let Some(at) = later {
             edit_document(&mut app, at);
@@ -333,7 +334,7 @@ fn a_question_that_lost_its_reason_answers_itself() {
     let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
     app.request_close();
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
-    app.apply_file_choice(FileMenuChoice::Save, 0.1);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_close(&Context::default(), &mut app, 0.2);
     assert_eq!(load_document(&path).unwrap().document.markers().len(), 2);
 }
@@ -461,7 +462,13 @@ fn closing_waits_for_a_write_the_window_did_not_start() {
     let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
     let cause = kernel::Cause::kernel();
-    let foreign = home.begin_save(&host, Destination::OwnFile, None, cause);
+    let foreign = home.begin_save(
+        &host,
+        Destination::OwnFile,
+        host.project_turn(),
+        None,
+        cause,
+    );
     let foreign = foreign.ok().unwrap();
     app.request_close();
     app.pump_save();

@@ -41,6 +41,8 @@ const ORDER: &[&str] = &[
     "gpu_textures",
     "timeline",
     "workspace",
+    // Личные полки: их хозяин спрашивает настройки, где держать шаблоны.
+    "shelves",
     "state",
     "widgets",
     // Служба без окна: берёт у программы одни настройки.
@@ -56,6 +58,7 @@ const DOCUMENT_ORDER: &[&str] = &[
     "file_look",
     "atomic_file",
     "file_lock",
+    "file_stamp",
     "model",
     "project_file",
     "editor",

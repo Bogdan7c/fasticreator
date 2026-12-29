@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use kernel::*;
 use protocol::*;
-use std::{num::NonZeroUsize, time::Duration};
+use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
 fn few_events(waiting: usize, kept: usize) -> Hub {
     let mut few = limits();
@@ -264,6 +264,7 @@ fn hidden_events_leave_no_trace_but_the_number() {
     let mut hub = few_events(4, 100);
     let mut mine = allow(Right::ReadProject);
     mine.scope.variants = vec![VariantId(2)];
+    mine.scope.project = Some(project());
     let link = join_guest(&mut hub, "branch", vec![mine], at(0));
     listen(&mut hub, link, &EVERY_TOPIC, at(0));
     let start = hear(&mut hub, link, at(0)).told_up_to;
@@ -320,6 +321,70 @@ fn rights_are_checked_again_when_events_are_shown() {
     assert_eq!(hear(&mut hub, deep, at(5)).events.len(), 1);
 }
 
+/// О настройках узнаёт тот, кому их открыли, и ровно до тех пор, пока право не отобрали.
+#[test]
+fn news_of_the_settings_needs_its_own_right() {
+    let mut hub = hub();
+    let changed = || {
+        from_kernel(EventBody::SettingsChanged {
+            version: 2,
+            names: vec!["noise.strength".to_owned()],
+        })
+    };
+    let topics = [Topic::Settings];
+    let curious = join_guest(&mut hub, "curious", vec![allow(Right::ReadProject)], at(0));
+    let own = vec![allow(Right::ReadSettings)];
+    let panel = join_guest(&mut hub, "panel", own, at(0));
+    listen(&mut hub, curious, &topics, at(0));
+    listen(&mut hub, panel, &topics, at(0));
+    hub.publish(changed(), at(1));
+    assert_eq!(hear(&mut hub, curious, at(1)).events, []);
+    assert_eq!(hear(&mut hub, panel, at(1)).events.len(), 1);
+
+    let panel_name = ConnectorId::new("panel").unwrap();
+    hub.publish(changed(), at(2));
+    hub.set_rights_by_program(&panel_name, Rights::default(), at(2));
+    let heard = hear(&mut hub, panel, at(2)).events;
+    let is_about_settings = |event: &Arc<Event>| event.body.topic() == Topic::Settings;
+    assert!(!heard.iter().any(is_about_settings), "{heard:?}");
+}
+
+/// На полках лежит то, что человек назвал сам, поэтому о них узнаёт тот, кому открыто содержимое проекта, и не по одному варианту:
+/// полки у всех проектов общие.
+#[test]
+fn news_of_the_shelves_needs_the_right_to_content() {
+    let mut hub = hub();
+    let topics = [Topic::Shelves];
+    let within_a_variant = Grant {
+        scope: Scope {
+            variants: vec![VariantId(1)],
+            ..Scope::default()
+        },
+        ..allow(Right::ReadContent)
+    };
+    let reader = join_guest(&mut hub, "reader", vec![allow(Right::ReadContent)], at(0));
+    let shut = [
+        join_guest(&mut hub, "curious", vec![allow(Right::ReadProject)], at(0)),
+        join_guest(&mut hub, "narrow", vec![within_a_variant], at(0)),
+    ];
+    for link in shut.into_iter().chain([reader]) {
+        listen(&mut hub, link, &topics, at(0));
+    }
+    let changed = EventBody::ShelfChanged {
+        version: 2,
+        shelf: ShelfName::Curves,
+        items: Some(vec![ShelfItem {
+            effect: None,
+            name: "Snappy".to_owned(),
+        }]),
+    };
+    hub.publish(from_kernel(changed), at(1));
+    for link in shut {
+        assert_eq!(hear(&mut hub, link, at(1)).events, []);
+    }
+    assert_eq!(hear(&mut hub, reader, at(1)).events.len(), 1);
+}
+
 #[test]
 fn a_subscription_names_the_topics_it_cannot_open() {
     let mut hub = hub();
@@ -330,7 +395,13 @@ fn a_subscription_names_the_topics_it_cannot_open() {
         after: None,
     };
     let answer = hub.subscribe(link, &wanted, at(0)).unwrap();
-    let closed = [Topic::Frames, Topic::Clients, Topic::Diagnostics];
+    let closed = [
+        Topic::Frames,
+        Topic::Clients,
+        Topic::Diagnostics,
+        Topic::Settings,
+        Topic::Shelves,
+    ];
     assert_eq!(answer.closed, closed);
     let owner = join_owner(&mut hub, at(0));
     let answer = hub.subscribe(owner, &wanted, at(0)).unwrap();

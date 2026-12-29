@@ -356,6 +356,11 @@ fn jobs_behave_like_the_simple_model() {
 fn nothing_is_allowed_without_a_grant_that_covers_it() {
     let rights_pool = [Right::ReadFrames, Right::EditDirectly];
     let decisions = [Decision::Deny, Decision::Ask, Decision::Allow];
+    let projects = [
+        None,
+        Some(project()),
+        Some(ProjectId::new("another").unwrap()),
+    ];
     for seed in 1..=2000 {
         let mut dice = Dice::new(seed);
         let grants: Vec<Grant> = (0..dice.below(5))
@@ -367,6 +372,7 @@ fn nothing_is_allowed_without_a_grant_that_covers_it() {
                         .filter(|_| dice.below(3) == 0)
                         .map(VariantId)
                         .collect(),
+                    project: dice.pick(&projects).unwrap().clone(),
                     until: (dice.below(3) == 0).then(|| START + dice.below(20)),
                     ..Scope::default()
                 },
@@ -380,8 +386,14 @@ fn nothing_is_allowed_without_a_grant_that_covers_it() {
         let need = Need::new(right).in_variant(variant);
         let verdict = hub.explain(link, &need, at(moment)).unwrap();
         let first = grants.iter().find(|grant| {
-            let is_there =
-                grant.scope.variants.is_empty() || grant.scope.variants.contains(&variant);
+            // Ветка своя, а чья — неизвестно: открыть ею нельзя, запретить можно. Главная есть в каждом проекте.
+            let is_from_here = match &grant.scope.project {
+                Some(named) => *named == project(),
+                None => grant.decision != Decision::Allow,
+            };
+            let is_named = grant.scope.variants.contains(&variant);
+            let is_there = grant.scope.variants.is_empty()
+                || (is_named && (variant == VariantId::MAIN || is_from_here));
             let is_alive = grant.scope.until.is_none_or(|until| START + moment < until);
             grant.right == right && is_there && is_alive
         });

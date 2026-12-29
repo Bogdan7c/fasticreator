@@ -135,10 +135,6 @@ limits! {
 }
 
 impl ClientSettings {
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
-
     /// Пределы того, что ядро держит для каждого клиента.
     pub fn of_clients(&self) -> HubLimits {
         let own = self.within_reason();

@@ -254,7 +254,7 @@ fn the_grid_folds_and_is_remembered() {
     assert!(window.harness.query_by_label("Draw notes here").is_none());
     window.click("Note grid");
     window.click("All 12 notes");
-    let settings = window.app().workspace.settings().notes;
+    let settings = window.app().workspace.memory().notes;
     assert!(settings.open && settings.every_note);
     let at = place(&window, 0.1, 1);
     window.click_at(at, PRIMARY, NONE);

@@ -22,13 +22,10 @@ mod variant_reading;
 
 use crate::library::CreativeEntry;
 use egui::{Key, Modifiers, ViewportCommand};
-use property::Id;
 
 use crate::black_box::BlackBox;
 use crate::config::{AppConfig, AppTheme};
-use crate::curve_shelf::CurveShelf;
 use crate::editor::CompoundEdit;
-use crate::effect_presets::EffectPresets;
 use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
 use crate::model::project::SequenceId;
 use crate::personal_home::usual_cache;
@@ -67,11 +64,12 @@ use crate::ui::{export as export_ui, notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
 use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
-use crate::effect_library::EffectFolder;
-use crate::font_shelf::FontShelf;
+use crate::shelves::{ShelfPlaces, ShelvesHome, ShelvesPort};
 use crate::sound_balance::SoundBalancer;
-use crate::title_styles::TitleStyles;
-use crate::workspace::{Workspace, WorkspaceStore};
+use crate::workspace::{
+    SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked,
+    complaint_detail, complaint_text,
+};
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
 mod presentation;
@@ -164,6 +162,7 @@ mod preview;
 #[cfg(test)]
 mod ripple_tests;
 mod settings_desk;
+mod shelf_desk;
 mod steadiness;
 mod surface_desk;
 mod title_actions;
@@ -193,7 +192,7 @@ use picker::FilePicker;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
 use crate::project_file::FileTrouble;
-use crate::saving::{Autosaving, SaveEvent, UnsavedChoice};
+use crate::saving::{SaveEvent, UnsavedChoice};
 use save_flow::{Replacement, SaveFlow};
 // Импортируем кодирование файла проекта: запись идёт через исполнителя.
 use crate::project_file::AtomicProjectWriter;
@@ -220,7 +219,8 @@ use crate::session::{
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
     window::WindowPort,
 };
-use kernel::{MayLose, Opened, Refused, reasons};
+use kernel::{Opened, Parting, Refused, reasons};
+use lettering::Fonts;
 use media_engine::export::IfTaken;
 use protocol::Refusal;
 use std::sync::Arc;
@@ -284,10 +284,10 @@ pub struct EditorApp {
     fake_models: crate::engine::models::fake::FakeModels,
     /// Правка под мышью: просмотр показывает его, документ о нём не знает.
     preview: Option<crate::ui::inspector::LivePreview>,
-    /// Шрифты, добавленные из файлов.
-    fonts: FontShelf,
-    /// `None` — хранить эффекты негде.
-    effect_folder: Option<EffectFolder>,
+    /// Личные полки: снимок, просьбы к их хозяину и ответы.
+    shelves: shelf_desk::ShelfDesk,
+    /// Папка эффектов, какой её в последний раз взяла библиотека.
+    effects_seen: Arc<crate::effect_library::Snapshot>,
     effect_tiles: effect_tiles::EffectTiles,
     drawings: drawing_desk::DrawingDesk,
     tables: table_desk::TableDesk,
@@ -295,7 +295,6 @@ pub struct EditorApp {
     physics: physics_desk::PhysicsDesk,
     /// Рабочие ветки проекта.
     variants: variant_desk::VariantDesk,
-    templates: template_desk::TemplateDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
     inspector_shows_tiles: bool,
     pictures: presentation::PictureLoader,
@@ -385,8 +384,10 @@ pub struct EditorApp {
     clipboard: Option<ClipClipboard>,
     /// В памяти виджетов ещё лежит недописанное в прежнем проекте.
     has_foreign_drafts: bool,
-    // Настройки рабочего пространства: размеры и видимость панелей, масштаб интерфейса.
+    // Настройки и память окна: размеры и видимость панелей, масштаб интерфейса.
     workspace: Workspace,
+    /// Пишет настройки на диск и замечает чужие правки. В проверках его нет, пока проверка не заведёт сама.
+    settings_keeper: Option<SettingsKeeper>,
     /// Какая палитра уже отдана egui.
     applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
@@ -427,8 +428,9 @@ impl EditorApp {
         let document = fixture.into_project();
         // Собираем приложение из выбранного документа, места настроек и движка.
         let wake = gpu.wake.clone();
+        let home = SettingsHome::load(store, (&config.background).into());
         // Движок открывает кеш сразу, поэтому место выбирают раньше него.
-        let settings = store.load(&config.layout).into_settings();
+        let settings = home.now();
         let storage = &settings.storage;
         choose_cache_home(storage.folder.clone().unwrap_or_else(usual_cache));
         let services = EngineServices::on_gpu(
@@ -438,26 +440,16 @@ impl EditorApp {
             settings.footage_looks(),
             settings.sound_graphs.choices(),
         )?;
-        let settings_folder = store.folder();
-        let mut app = Self::build(config, document, store, services)?;
+        let shelves = ShelvesHome::new(ShelfPlaces::of(&home), Fonts::shared().clone());
+        let mut app = Self::build(config, document, (home, shelves), services)?;
         app.black_box = black_box;
-        app.fonts = FontShelf::system();
-        app.state.library.hover_previews = app.workspace.settings().hover_previews;
-        app.follow_path_settings();
-        app.follow_motion_settings();
+        app.obey_settings(None);
         app.restore_key_panel();
         app.restore_notes();
-        let favorites = app.workspace.settings().favorite_effects.iter();
-        app.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         app.data_folder = crate::font_shelf::data_folder();
         app.keep_copies_in(SafePlaces::usual());
-        app.state.effect_presets = EffectPresets::load(settings_folder.clone());
-        app.state.curves = CurveShelf::load(settings_folder.clone());
-        app.state.title_styles = TitleStyles::load(settings_folder);
-        app.watch_own_effects(wake.clone())?;
         app.start_drawings(wake.clone())?;
         app.start_tables(wake.clone())?;
-        app.start_templates(wake.clone())?;
         let host = app.controller.host().clone();
         let ear = app.controller.another_ear();
         let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
@@ -469,13 +461,24 @@ impl EditorApp {
             let wake = wake.clone();
             move || wake()
         });
+        app.workspace.home().followed_by({
+            let wake = wake.clone();
+            move |_| wake()
+        });
+        app.shelves.home().followed_by({
+            let wake = wake.clone();
+            move |_| wake()
+        });
+        app.keep_settings()?;
+        app.keep_shelves()?;
         app.engine_ports.follow(&app.black_box);
         app.engine_ports
             .carry_exports(&host, Finished::StaysListed)?;
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
-            app.save.open_file(path, &mut app.save_events);
+            app.save
+                .open_file(path, &app.controller, &mut app.save_events);
         }
         Ok(app)
     }
@@ -490,10 +493,28 @@ impl EditorApp {
         Self::build(
             config,
             document,
-            WorkspaceStore::without_location(),
+            (SettingsHome::in_memory(), ShelvesHome::in_memory()),
             EngineServices::for_tests(),
         )
         .unwrap()
+    }
+
+    /// То же приложение с настройками из этого места.
+    #[cfg(test)]
+    pub fn for_tests_with_settings(config: AppConfig, settings: SettingsHome) -> Self {
+        Self::for_tests_with_homes(config, settings, ShelvesHome::in_memory())
+    }
+
+    /// То же приложение с этими настройками и полками.
+    #[cfg(test)]
+    pub fn for_tests_with_homes(
+        config: AppConfig,
+        settings: SettingsHome,
+        shelves: ShelvesHome,
+    ) -> Self {
+        let document = Fixture::default_fixture().into_project();
+        let services = EngineServices::for_tests();
+        Self::build(config, document, (settings, shelves), services).unwrap()
     }
 
     // Создаём приложение для тестов с выбранным набором данных.
@@ -505,7 +526,7 @@ impl EditorApp {
         Self::build(
             config,
             document,
-            WorkspaceStore::without_location(),
+            (SettingsHome::in_memory(), ShelvesHome::in_memory()),
             EngineServices::for_tests(),
         )
         .unwrap()
@@ -521,7 +542,7 @@ impl EditorApp {
         Self::build(
             config,
             document,
-            WorkspaceStore::without_location(),
+            (SettingsHome::in_memory(), ShelvesHome::in_memory()),
             EngineServices::for_tests(),
         )
         .unwrap()
@@ -531,14 +552,14 @@ impl EditorApp {
     fn build(
         config: AppConfig,
         document: Project,
-        store: WorkspaceStore,
+        (settings_home, shelves_home): (SettingsHome, ShelvesHome),
         services: EngineServices,
     ) -> anyhow::Result<Self> {
         // Копируем имя проекта из конфига в начальное состояние.
         let name = config.copy.project_name.clone();
-        let connectors_folder = store.folder();
-        // Читаем настройки рабочего пространства до сборки интерфейса: панели строятся по ним.
-        let workspace = Workspace::load(store, &config.layout);
+        let connectors_folder = settings_home.folder();
+        // Настройки прочитаны до сборки интерфейса: панели строятся по ним.
+        let workspace = Workspace::new(settings_home);
         let history = workspace.settings().history.limits();
         let black_box = BlackBox::absent(black_box_desk::recorder_settings(
             &workspace.settings().black_box,
@@ -550,13 +571,20 @@ impl EditorApp {
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
-        let engine_ports = EnginePorts::new(lent_card.clone(), exports.clone(), &clients);
+        let asked = as_asked(workspace.home(), lent_card.clone());
+        let engine_ports = EnginePorts::new(Arc::new(asked), exports.clone(), &clients);
         let opened = Opened::new(document);
+        let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
+        let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
         let window_teller = window_desk::WindowTeller::default();
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
-        let program = ProgramPorts::of(Arc::new(window_port));
+        let program = ProgramPorts::of(settings_port)
+            .and(shelves_port)
+            .and(Arc::new(window_port));
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
+        workspace.home().serve(&host);
+        shelves_home.serve(&host);
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
@@ -579,6 +607,7 @@ impl EditorApp {
             last_work: ending::LastWork::of(
                 controller.host().clone(),
                 controller.home().clone(),
+                (workspace.home().clone(), shelves_home.clone()),
                 exports.clone(),
             ),
             left_over: Default::default(),
@@ -645,8 +674,8 @@ impl EditorApp {
             #[cfg(test)]
             fake_models: services.fake_models,
             preview: None,
-            fonts: FontShelf::default(),
-            effect_folder: None,
+            shelves: shelf_desk::ShelfDesk::new(shelves_home),
+            effects_seen: Default::default(),
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
@@ -654,7 +683,6 @@ impl EditorApp {
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
             variants: variant_desk::VariantDesk::default(),
-            templates: template_desk::TemplateDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
             samples: services.samples,
@@ -716,6 +744,7 @@ impl EditorApp {
             has_foreign_drafts: false,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
+            settings_keeper: None,
             // Тема ещё не отдана контексту: это случится в первом кадре.
             applied_theme: None,
             actions_after_typing: Vec::new(),
@@ -746,17 +775,18 @@ impl EditorApp {
                 unresolved: Vec::new(),
             })),
         };
-        self.replace_project(next, MayLose::Anything).unwrap();
+        let parting = self.controller.host().parting_with_all();
+        self.replace_project(next, parting).unwrap();
     }
 
     /// Открывает другой проект: документ, история и медиасессия начинаются заново. Документ заменяется целиком или не
     /// заменяется вовсе, и пока ядро не согласилось, в окне не меняется ничего.
-    fn replace_project(&mut self, next: Next, may_lose: MayLose) -> Result<(), Refusal> {
+    fn replace_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
         let unresolved = match &next {
             Next::File(file) => file.unresolved.clone(),
             Next::New(_) => Vec::new(),
         };
-        self.controller.replace_project(next, may_lose)?;
+        self.controller.replace_project(next, parting)?;
         self.save.is_settled(&self.controller, unresolved);
         // Всё, что человек выбрал и открыл, было в прежнем проекте.
         self.state.forget_project();
@@ -779,7 +809,7 @@ impl EditorApp {
         self.balancer.stop();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
-        self.forget_saving_templates();
+        self.shelves.forget_project();
         self.samples.forget_project();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
@@ -844,10 +874,7 @@ impl EditorApp {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
         let (host, home) = (self.controller.host(), self.controller.home());
         self.save = SaveFlow::new(host, home, writer, picker).unwrap();
-        self.save.save_itself(Autosaving {
-            is_on: false,
-            ..self.workspace.settings().autosaving()
-        });
+        self.change_settings(|own| own.autosave = false);
     }
 
     /// Привязывает системные диалоги к окну: они остаются поверх редактора.
@@ -889,13 +916,6 @@ impl EditorApp {
     pub fn workspace(&self) -> &Workspace {
         // Возвращаем владельца настроек без изменяемого доступа.
         &self.workspace
-    }
-
-    // Отдаём настройки рабочего пространства изменяемыми: тесты ставят место файла и правки.
-    #[cfg(test)]
-    pub fn workspace_mut(&mut self) -> &mut Workspace {
-        // Возвращаем владельца настроек с правом правки.
-        &mut self.workspace
     }
     /// Держит палитру и стиль egui такими, как выбрано в меню.
     ///
@@ -960,10 +980,15 @@ impl EditorApp {
         if self.follow_close_approval(ui.ctx()) {
             return;
         }
+        // Настройки мог сменить и не этот кадр: чужая программа, второе окно, правка файла руками.
+        self.follow_settings();
         // Причину отказа настроек компоновки показываем словами, а не прячем.
         if let Some(error) = self.workspace.take_new_complaint() {
-            // Тексты живут в notices: владелец настроек их не сочиняет.
-            self.state.notify(notices::workspace_complaint(&error));
+            let text = complaint_text(&error);
+            match complaint_detail(&error) {
+                Some(detail) => self.state.notify_with(text, detail),
+                None => self.state.notify(text),
+            }
         }
         // Читаем ввод жеста до отрисовки панелей: Escape отменяет жест, начатый раньше.
         self.follow_gesture_input(ui);
@@ -978,8 +1003,8 @@ impl EditorApp {
         self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
         self.follow_drawings();
-        self.follow_tables(ui.ctx());
-        self.follow_templates();
+        self.follow_tables();
+        self.follow_shelves();
         self.follow_rows(ui.ctx());
         self.follow_particle_picture();
         self.follow_effect_tiles(ui.ctx());
@@ -1063,8 +1088,6 @@ impl EditorApp {
         self.close_orphan_gesture(ui);
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
-        // Настройки компоновки уходят на диск, когда правки устоялись.
-        self.workspace.tick(frame_time);
         if let Some(left) = self.state.fade_notice(frame_time) {
             ui.ctx().request_repaint_after(left);
         }
@@ -1094,10 +1117,8 @@ impl EditorApp {
         for action in actions {
             // Разбираем вид действия.
             match action {
-                // Пункт меню File: интервал автосохранения отсчитывается от часов кадра.
+                // Пункт меню File.
                 top_bar::TopBarAction::File(choice) => {
-                    // Часы берём у контекста: шапка их не передаёт.
-                    let frame_time = context.input(|input| input.time);
                     // Save/Open из меню и с клавиатуры проходят один application action.
                     // New/Save As/autosave имеют отдельную семантику File menu и остаются там.
                     match choice {
@@ -1113,7 +1134,7 @@ impl EditorApp {
                         FileMenuChoice::New => {
                             self.invoke_editor_action(EditorActionRequest::NewProject, context)
                         }
-                        other => self.apply_file_choice(other, frame_time),
+                        other => self.apply_file_choice(other),
                     }
                 }
                 top_bar::TopBarAction::Variant(wish) => self.follow_variant_wish(wish),
@@ -1127,8 +1148,7 @@ impl EditorApp {
                 top_bar::TopBarAction::OpenShortcuts => self.state.set_shortcuts_open(true),
                 // Действие меню компоновки: панели, масштаб интерфейса и возврат компоновки.
                 top_bar::TopBarAction::Layout(action) => {
-                    // Компоновка меняется только владельцем настроек рабочего пространства.
-                    self.workspace.apply(action, context, &self.config.layout);
+                    self.apply_workspace_action(action, context);
                 }
                 // Просьба закрыть окно: несохранённые правки сначала требуют ответа.
                 top_bar::TopBarAction::RequestClose => self.request_close(),
@@ -1346,14 +1366,8 @@ impl EditorApp {
         }
     }
 
-    /// Автосохранение меняют из меню File и из настроек: выбор сразу действует и переживает перезапуск.
-    fn set_autosaving(&mut self, wanted: Autosaving, now: f64) {
-        self.save.save_itself(wanted);
-        self.workspace.remember_autosave(wanted, now);
-    }
-
     // Исполняем выбранный пункт меню File.
-    fn apply_file_choice(&mut self, choice: FileMenuChoice, frame_time: f64) {
+    fn apply_file_choice(&mut self, choice: FileMenuChoice) {
         // Имя проекта нужно только для предложенного имени файла.
         let project_name = self.state.project_name.clone();
         if matches!(
@@ -1377,7 +1391,7 @@ impl EditorApp {
                 self.save
                     .request_open_file(path, &mut self.controller, &mut self.save_events);
             }
-            FileMenuChoice::ClearRecent => self.workspace.clear_recent_projects(frame_time),
+            FileMenuChoice::ClearRecent => self.workspace.clear_recent_projects(),
             // Сохранение по известному пути или с выбором имени файла.
             FileMenuChoice::Save => {
                 self.save
@@ -1389,12 +1403,10 @@ impl EditorApp {
                 &mut self.controller,
                 &mut self.save_events,
             ),
-            // Переключатель автоматического сохранения: интервал отсчитывается от часов кадра.
+            // Переключатель автоматического сохранения.
             FileMenuChoice::ToggleAutosave => {
-                let is_on = !self.save.autosave_enabled();
-                let every = self.workspace.settings().autosaving().every;
-                self.set_autosaving(Autosaving { is_on, every }, frame_time);
-                if is_on && !self.save.has_file() {
+                self.change_settings(|own| own.autosave = !own.autosave);
+                if self.save.autosave_enabled() && !self.save.has_file() {
                     self.state
                         .notify("Autosave starts after you save the project once.");
                 }
@@ -1483,7 +1495,12 @@ impl EditorApp {
             let Err(refusal) = self.apply_save_event(event) else {
                 continue;
             };
-            if refusal.reason.as_deref() == Some(reasons::PROJECT_UNSAVED) {
+            // Согласия на то, что открыто сейчас, человек не давал: о нём и спросят.
+            let was_not_asked = matches!(
+                refusal.reason.as_deref(),
+                Some(reasons::PROJECT_UNSAVED | reasons::PROJECT_REPLACED)
+            );
+            if was_not_asked {
                 self.save
                     .try_again(wanted, &mut self.controller, &mut later);
             } else {
@@ -1491,6 +1508,9 @@ impl EditorApp {
             }
         }
         events.append(&mut later);
+        if events.is_empty() {
+            self.save.follow_clients(&self.controller);
+        }
     }
 
     /// Отказать может только замена проекта: тогда в окне всё по-прежнему.
@@ -1508,7 +1528,7 @@ impl EditorApp {
                 view,
                 written_at,
                 unresolved,
-                may_lose,
+                parting,
             } => {
                 let opened_from = path.clone();
                 let file = ProjectFile {
@@ -1520,7 +1540,7 @@ impl EditorApp {
                     written_at,
                     unresolved,
                 };
-                self.replace_project(Next::File(Box::new(file)), may_lose)?;
+                self.replace_project(Next::File(Box::new(file)), parting)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
                 let name = picker::project_name_from_path(former.unwrap_or(&opened_from));
@@ -1553,9 +1573,9 @@ impl EditorApp {
                 }
             }
             // Новый проект тоже заменяет документ: файла у него нет.
-            SaveEvent::ProjectCreated { document, may_lose } => {
+            SaveEvent::ProjectCreated { document, parting } => {
                 // Документ появляется с настройками по умолчанию.
-                self.replace_project(Next::New(document), may_lose)?;
+                self.replace_project(Next::New(document), parting)?;
                 // У нового проекта имени файла нет: возвращаем название по умолчанию.
                 self.state
                     .set_project_name(self.config.copy.project_name.clone());
@@ -1626,7 +1646,7 @@ impl EditorApp {
                 timeline::TimelineAction::Track(request) => self.follow_track_request(request),
                 timeline::TimelineAction::Creative(drop) => self.apply_creative_drop(drop),
                 timeline::TimelineAction::Workspace(action) => {
-                    self.workspace.apply(action, context, &self.config.layout)
+                    self.apply_workspace_action(action, context);
                 }
             }
         }

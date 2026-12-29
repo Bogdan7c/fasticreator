@@ -77,6 +77,7 @@ pub(super) fn all() -> Vec<Capability> {
             &[Right::SaveProject],
             &[
                 reasons::PROJECT_NOT_NAMED,
+                reasons::PROJECT_REPLACED,
                 reasons::FILE_BUSY,
                 reasons::FILE_CHANGED_OUTSIDE,
                 reasons::FILE_OPEN_ELSEWHERE,
@@ -94,6 +95,7 @@ pub(super) fn all() -> Vec<Capability> {
             &["path"],
             &[Right::SaveProject, Right::WriteFiles],
             &[
+                reasons::PROJECT_REPLACED,
                 reasons::FILE_WRONG_NAME,
                 reasons::FILE_EXISTS,
                 reasons::FILE_BUSY,
@@ -111,6 +113,7 @@ pub(super) fn all() -> Vec<Capability> {
             &[Right::EditDirectly, Right::ReadFiles],
             &[
                 reasons::PROJECT_UNSAVED,
+                reasons::PROJECT_REPLACED,
                 reasons::FILE_NOT_READ,
                 reasons::WINDOW_BUSY,
             ],
@@ -121,7 +124,11 @@ pub(super) fn all() -> Vec<Capability> {
             json!({ "unsaved": unsaved }),
             &[],
             &[Right::EditDirectly],
-            &[reasons::PROJECT_UNSAVED, reasons::WINDOW_BUSY],
+            &[
+                reasons::PROJECT_UNSAVED,
+                reasons::PROJECT_REPLACED,
+                reasons::WINDOW_BUSY,
+            ],
         ),
     ]
 }

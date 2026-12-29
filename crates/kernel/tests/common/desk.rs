@@ -218,7 +218,7 @@ impl Desk {
     /// Чужой клиент со своим коннектором и этими правами.
     pub fn join(&self, name: &str, grants: Vec<Grant>) -> Client {
         self.host
-            .load_rights(&connector(name), super::rights(grants))
+            .load_rights(&connector(name), super::rights(self.host.signed(grants)))
             .unwrap();
         self.come(name)
     }
@@ -410,14 +410,14 @@ impl Client {
     /// Действие, решённое после события `seen`.
     pub fn act_seeing(
         &self,
-        seen: EventNumber,
+        seen: impl Into<Option<EventNumber>>,
         key: &str,
         action: &str,
         input: Value,
     ) -> Result<Value, Refusal> {
         let action = Action {
             operation: super::operation(key),
-            seen,
+            seen: seen.into(),
             action: action.to_owned(),
             input,
         };

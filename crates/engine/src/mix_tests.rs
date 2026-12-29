@@ -168,6 +168,116 @@ fn solo_of_a_silent_compound_silences_nobody() {
     assert!(heard(&montage), "внутри дорожку заглушили");
 }
 
+/// Ролик с соло на составном клипе: внутри него звук с 0 по 4 секунду и выключенный клип с 6 по 10. Рядом звучит другая дорожка.
+struct HalfSilent {
+    montage: Montage,
+    other: TrackId,
+    row: TrackId,
+    outer: ClipId,
+}
+
+impl HalfSilent {
+    fn new() -> Self {
+        let (mut montage, [other, row]) = two_tracks();
+        montage.audio = row;
+        montage.add(MediaKind::Audio, range(6.0, 10.0), 0.0);
+        let clips = montage.project.track(row).unwrap().clips();
+        let [sounding, silent] = [clips[0].id(), clips[1].id()];
+        let links = LinkPolicy::IgnoreLinks;
+        let done = montage.project.set_clips_enabled(&[silent], false, links);
+        done.unwrap();
+        set(&mut montage, row, TrackState::Solo(true));
+        let mut one = Self {
+            montage,
+            other,
+            row,
+            outer: sounding,
+        };
+        one.fold(&[sounding, silent]);
+        one
+    }
+
+    fn fold(&mut self, clips: &[ClipId]) {
+        let links = LinkPolicy::IgnoreLinks;
+        let folded = self.montage.project.fold_into_compound(clips, links);
+        self.outer = folded.unwrap().clips[0];
+    }
+
+    fn start_at(&mut self, seconds: f64) {
+        let edge = crate::model::project::ClipEdge::Start;
+        let to = range(seconds, 30.0).start();
+        let trimmed = self.montage.project.trim_clip(self.outer, edge, to);
+        trimmed.unwrap();
+    }
+
+    /// Слушают ли одно соло.
+    fn is_solo_heard(&self) -> bool {
+        let timeline = self.montage.build();
+        let mut tracks = timeline.audio_tracks.iter();
+        let other = tracks.find(|track| track.id == self.other.value());
+        other.unwrap().gain == 0.0
+    }
+}
+
+/// Составной клип обрезали так, что весь его звук остался за краем. Внутри он есть, а слышать нечего, и остальной монтаж не молчит. Вернули
+/// край — слушают снова только его. То же, когда обрезанный лежит в ещё одном.
+#[test]
+fn solo_of_a_compound_trimmed_to_silence_silences_nobody() {
+    let mut one = HalfSilent::new();
+    assert!(one.is_solo_heard(), "звук стоит в начале");
+    one.start_at(5.0);
+    assert!(!one.is_solo_heard(), "звучащее за краем");
+    let inner = one.outer;
+    one.fold(&[inner]);
+    assert!(!one.is_solo_heard(), "и на глубине тоже");
+    let mut one = HalfSilent::new();
+    one.start_at(3.0);
+    assert!(one.is_solo_heard(), "секунду его ещё слышно");
+    let inner = one.outer;
+    one.fold(&[inner]);
+    assert!(one.is_solo_heard());
+    one.start_at(4.5);
+    assert!(!one.is_solo_heard(), "срезали и её, уже снаружи");
+}
+
+/// Что слышно, считают в секундах содержимого: клип идёт вдвое быстрее или задом наперёд.
+#[test]
+fn solo_is_looked_for_where_the_speed_puts_it() {
+    let mut one = HalfSilent::new();
+    let twice = Speed::from_multiplier(2.0).unwrap();
+    let project = &mut one.montage.project;
+    project.set_clip_speed(one.outer, twice.into()).unwrap();
+    one.start_at(1.5);
+    assert!(one.is_solo_heard(), "содержимое с третьей секунды");
+    one.start_at(2.5);
+    assert!(!one.is_solo_heard(), "а здесь уже с пятой");
+    let mut one = HalfSilent::new();
+    let links = LinkPolicy::IgnoreLinks;
+    let project = &mut one.montage.project;
+    let reversed = project.set_clips_reversed(&[one.outer], true, links);
+    reversed.unwrap();
+    assert!(one.is_solo_heard());
+    one.start_at(5.0);
+    assert!(one.is_solo_heard(), "назад звук стоит в конце");
+}
+
+/// Один и тот же составной клип стоит на дорожке дважды: сперва немым куском, потом звучащим.
+#[test]
+fn every_piece_of_a_compound_is_heard_on_its_own() {
+    let mut one = HalfSilent::new();
+    let project = &mut one.montage.project;
+    let silent = project.split_clip(one.outer, range(5.0, 30.0).start());
+    silent.unwrap();
+    let later = range(20.0, 30.0).start();
+    project.move_clip(one.outer, one.row, later).unwrap();
+    assert!(one.is_solo_heard());
+    let links = LinkPolicy::IgnoreLinks;
+    let project = &mut one.montage.project;
+    let disabled = project.set_clips_enabled(&[one.outer], false, links);
+    disabled.unwrap();
+    assert!(!one.is_solo_heard(), "остался немой кусок");
+}
+
 /// Ползунок снаружи не трогает составной клип: иначе движок на каждый шаг начинал бы его заново.
 #[test]
 fn an_unchanged_compound_is_handed_over_as_the_same_montage() {

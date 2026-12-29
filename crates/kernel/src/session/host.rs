@@ -7,7 +7,7 @@ use super::{
     ports::Ports,
     reads::Frozen,
     saving::WorkVersion,
-    state::{Inside, Planted},
+    state::{FIRST_WORLD, Inside, Planted},
 };
 use crate::{
     bell::Ear,
@@ -28,9 +28,10 @@ use document::{
     },
     project_file::{SavedVariant, Variants},
 };
+use operations::Access;
 use protocol::{
-    ConnectorId, EventNumber, FileState, InputVersions, JobId, ProjectId, Refusal, RefusalCode,
-    Revision, SessionId, VariantId,
+    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId, Refusal,
+    RefusalCode, Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -40,6 +41,15 @@ use std::{
 /// Полная власть над сессией. Есть она только у программы, которая сессию завела.
 #[derive(Clone)]
 pub struct Host(Session);
+
+/// Почему чужих правок сейчас не берут.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NoEdits {
+    /// Программа заканчивает.
+    Ending,
+    /// Человек закрывает этот проект или открывает другой, и чем это кончится, ещё не решено: просьбу стоит повторить.
+    Parting,
+}
 
 /// Рукоятка, которая сессию не держит.
 #[derive(Clone, Default)]
@@ -72,14 +82,37 @@ impl Opened {
     }
 }
 
-/// Какую работу, которой нет в файле, можно потерять, открывая другой проект.
+/// Согласие расстаться с открытым проектом. Дают его о том проекте, который видели: открыт уже другой — согласия на него нет, даже если
+/// терять в нём нечего.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parting {
+    pub project: ProjectTurn,
+    pub may_lose: MayLose,
+}
+
+impl Parting {
+    pub const fn losing_nothing(project: ProjectTurn) -> Self {
+        Self {
+            project,
+            may_lose: MayLose::Nothing,
+        }
+    }
+
+    pub const fn losing(project: ProjectTurn, seen: WorkVersion) -> Self {
+        Self {
+            project,
+            may_lose: MayLose::Version(seen),
+        }
+    }
+}
+
+/// Какую работу, которой нет в файле, можно потерять, открывая другой проект. Согласия на любую не бывает: его дают о том, что видели.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MayLose {
     Nothing,
     /// Ту, что была к этому месту, в какой бы ветке её ни сделали: о ней человека спросили ([`Host::work_version`]). Вышла
     /// следующая правка — о ней он ещё не знает.
     Version(WorkVersion),
-    Anything,
 }
 
 /// Настройки сессии. Умолчаний здесь нет: их хранит владелец настроек.
@@ -93,6 +126,17 @@ pub struct Settings {
 /// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProjectTurn(pub(super) u64);
+
+impl ProjectTurn {
+    /// С него сессия начинает.
+    pub const FIRST: Self = Self(FIRST_WORLD);
+}
+
+impl Default for ProjectTurn {
+    fn default() -> Self {
+        Self::FIRST
+    }
+}
 
 /// Ответы, которые принесла служба. Считала она в стороне, и ответить тем временем могла другая: поэтому рядом с набором лежит
 /// снимок, от которого та считала, и в документ идёт только разница между ними.
@@ -176,13 +220,9 @@ impl Host {
             editor.accept(chore.work());
         }
         drop(editor.take_leftovers());
-        let hub = Hub::new(session, settings.hub);
-        let mut inside = Inside::new(
-            hub,
-            (editor, settings.history),
-            settings.session,
-            name_of(identity)?,
-        );
+        let project = name_of(identity)?;
+        let hub = Hub::new(session, project.clone(), settings.hub);
+        let mut inside = Inside::new(hub, (editor, settings.history), settings.session, project);
         let first = inside.world.first.event;
         // Заменять здесь ещё нечего.
         drop(
@@ -206,29 +246,41 @@ impl Host {
     /// Открывает другой проект вместо нынешнего. Жесты сняты, прежние версии и ключи повтора к новому не относятся, каждый
     /// клиент узнаёт об этом разрывом.
     pub fn open(&self, opened: Opened) -> Result<ProjectId, Refusal> {
-        self.open_losing(opened, MayLose::Anything)
+        self.open_if(opened, |_| Ok(()))
     }
 
     /// То же, но не дороже, чем разрешили. Смотрят на это под тем же замком, под которым проект меняют: правка, на которую уже
     /// ответили квитанцией, без спроса не пропадёт.
-    pub fn open_losing(&self, opened: Opened, may_lose: MayLose) -> Result<ProjectId, Refusal> {
+    pub fn open_losing(&self, opened: Opened, parting: Parting) -> Result<ProjectId, Refusal> {
         self.open_if(opened, |inside| {
+            inside.check_world(parting.project.0)?;
             let is_kept = matches!(
                 inside.file_state(),
                 FileState::Saved | FileState::NeverSaved
             );
-            match may_lose {
-                MayLose::Nothing => is_kept,
-                MayLose::Version(known) => is_kept || inside.branches.work_version() == known,
-                MayLose::Anything => true,
+            let is_agreed = match parting.may_lose {
+                MayLose::Nothing => false,
+                MayLose::Version(known) => inside.branches.work_version() == known,
+            };
+            if is_kept || is_agreed {
+                return Ok(());
             }
+            Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED))
+        })
+    }
+
+    /// Согласие расстаться со всем, что в открытом проекте есть сейчас.
+    pub fn parting_with_all(&self) -> Parting {
+        self.0.within(|inside, _| {
+            let project = ProjectTurn(inside.world.number);
+            Parting::losing(project, inside.branches.work_version())
         })
     }
 
     fn open_if(
         &self,
         opened: Opened,
-        may_replace: impl FnOnce(&Inside) -> bool,
+        may_replace: impl FnOnce(&Inside) -> Result<(), Refusal>,
     ) -> Result<ProjectId, Refusal> {
         let Opened {
             document,
@@ -241,24 +293,24 @@ impl Host {
         let name = project.clone();
         // Не открыли — непригодившийся документ отпустят здесь, а не под замком.
         let mut opening = Some((Opening::of(document, origin, Some(identity)), planted));
-        let is_open = self.0.within(|inside, now| {
-            let opening = opening.take_if(|_| may_replace(inside));
-            let is_open = opening.is_some();
-            if let Some(opening) = opening {
+        self.0.within(|inside, now| {
+            may_replace(inside)?;
+            if let Some(opening) = opening.take() {
                 inside.replace(opening, name, now);
             }
-            is_open
-        });
-        if !is_open {
-            return Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED));
-        }
+            Ok::<_, Refusal>(())
+        })?;
         self.0.tidy_all();
         Ok(project)
     }
 
-    /// Подтверждённое в этой ветке на этот миг: по нему считают то, что дольше одной просьбы, например экспорт.
-    pub fn frozen(&self, variant: VariantId) -> Result<Frozen, Refusal> {
-        self.0.within(|inside, _| inside.frozen(variant))
+    /// Подтверждённое в этой ветке на этот миг: по нему считают то, что дольше одной просьбы, например экспорт. `about` — проект, о котором
+    /// просили: снимок другого вместо него не дают.
+    pub fn frozen(&self, about: ProjectTurn, variant: VariantId) -> Result<Frozen, Refusal> {
+        self.0.within(|inside, _| {
+            inside.check_world(about.0)?;
+            inside.frozen(variant)
+        })
     }
 
     /// Лежит ли проект в файле таким, какой он сейчас.
@@ -314,7 +366,14 @@ impl Host {
         self.0.within(|inside, _| inside.awaited_questions())
     }
 
-    /// Права, которые владелец записал в прошлый раз.
+    /// Дописывает выдачам, что ветки в них — открытого проекта. Зовут, когда владелец их назвал, и записывают уже подписанными: в другом
+    /// проекте под теми же номерами чужая работа.
+    pub fn signed(&self, mut grants: Vec<Grant>) -> Vec<Grant> {
+        self.0.within(|inside, _| inside.hub.sign(&mut grants));
+        grants
+    }
+
+    /// Права, которые владелец записал в прошлый раз. Ветки, у которых там не назван проект, они не открывают.
     pub fn load_rights(&self, connector: &ConnectorId, rights: Rights) -> Result<(), Refusal> {
         self.0
             .within(|inside, now| inside.hub.load_rights(connector, rights, now))
@@ -333,6 +392,12 @@ impl Host {
             inside.hub.set_limits(hub);
             inside.limits = session;
         });
+    }
+
+    /// Открыто ли клиенту это право в этом месте прямо сейчас. Порт программы спрашивает так о той части ответа, без которой
+    /// остальное всё равно отдаст: путь в настройке без права на него просто не показывают.
+    pub fn lets(&self, client: ClientId, access: Access) -> bool {
+        self.0.lets(client, access)
     }
 
     /// Новость, о которой знает только программа: показ, судьба кадра, замер.
@@ -448,6 +513,17 @@ impl Host {
                 return settled;
             }
         }
+    }
+
+    /// С этого мига чужим клиентам отвечают отказом, а всё, что подтвердили раньше, в документе уже есть: последней записи никого не
+    /// догонять. Владелец правит и дальше.
+    pub fn refuse_edits(&self, why: NoEdits) {
+        self.0.within(|inside, _| inside.no_edits.insert(why));
+    }
+
+    /// Этой причины больше нет.
+    pub fn accept_edits(&self, why: NoEdits) {
+        self.0.within(|inside, _| inside.no_edits.remove(&why));
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

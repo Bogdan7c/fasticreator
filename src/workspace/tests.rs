@@ -1,8 +1,5 @@
-//! Тесты рабочего пространства: правила компоновки, файл настроек и владелец этих настроек.
-//!
-//! Тесты идут без окна: правила компоновки — это числа, а чтение и запись проверяются
-//! на настоящем файле во временном каталоге. Так проверяется поведение, а не устройство кода:
-//! «центр не остаётся нулевым», «чужой файл не применяется», «правка уходит на диск один раз».
+//! Тесты рабочего места окна: правила компоновки и память окна. Файл настроек и их хозяина проверяют `file_tests` и
+//! `home::tests`.
 
 // Импортируем всё из родительского модуля рабочего пространства.
 use super::*;
@@ -10,8 +7,6 @@ use super::*;
 use super::limits::{PanelRequest, PanelRequests, PanelSizes};
 // Импортируем геометрию окна: с ней сверяются посчитанные пределы.
 use crate::config::LayoutConfig;
-// Импортируем временный каталог тестов.
-use crate::test_support::TempDir;
 // Импортируем типы egui, нужные кадру без окна и проверке команд окна.
 use egui::{Context, Pos2, RawInput, Rect, Vec2, ViewportId};
 
@@ -46,8 +41,8 @@ fn plan_with_visibility(
 
 // Отдаём запросы размеров панелей по умолчанию: пользователь ничего не двигал, везде авто-режим.
 fn default_requests() -> PanelRequests {
-    // Стартовые запросы приходят из настроек по умолчанию.
-    WorkspaceSettings::default().requested_panels()
+    // Стартовые запросы приходят из памяти нового окна.
+    WindowMemory::default().requested_panels()
 }
 
 // Превращаем готовые размеры в запросы «ровно столько»: так тест имитирует выбор пользователя.
@@ -306,384 +301,84 @@ fn footage_is_improved_the_way_the_settings_say() {
     assert_eq!(chosen.smooth.shutter, 1.0);
 }
 
-// Проверяем, что стартовые настройки не хранят размеров: панели считает авто-режим по долям окна.
+// Проверяем, что новое окно не хранит размеров: панели считает авто-режим по долям окна.
 #[test]
-fn settings_defaults_leave_panel_sizes_to_auto_mode() {
-    // Собираем настройки по умолчанию.
-    let settings = WorkspaceSettings::from_layout(&LayoutConfig::default());
+fn a_new_window_leaves_panel_sizes_to_auto_mode() {
+    let memory = WindowMemory::default();
     // Ни один размер не записан: пользователь кромки не двигал.
-    assert_eq!(settings.library_width, None);
-    assert_eq!(settings.inspector_width, None);
-    assert_eq!(settings.timeline_height, None);
+    let sizes = [
+        memory.library_width,
+        memory.inspector_width,
+        memory.timeline_height,
+    ];
+    assert_eq!(sizes, [None; 3]);
     // Расчёт компоновки получает явное «авто», а не число.
-    assert_eq!(settings.requested_panels(), PanelRequests::default());
+    assert_eq!(memory.requested_panels(), PanelRequests::default());
     // Панели по умолчанию показаны.
-    assert!(
-        PanelId::ALL
-            .iter()
-            .all(|panel| settings.panel_visible(*panel))
-    );
+    let is_visible = |panel: &PanelId| memory.panel_visible(*panel);
+    assert!(PanelId::ALL.iter().all(is_visible));
 }
 
-#[test]
-fn recent_projects_survive_a_restart() {
-    let directory = TempDir::new("workspace-recent");
-    let store = WorkspaceStore::at(directory.file(store::FILE_NAME));
-    let mut expected = WorkspaceSettings::default();
-    expected.recent.keep = 3;
-    expected
-        .recent
-        .note(std::path::Path::new("/films/a.fcreator"));
-    store.save(&expected).expect("настройки пишутся");
-    assert_eq!(
-        store.load(&LayoutConfig::default()),
-        LoadOutcome::Loaded(expected)
-    );
+fn workspace() -> Workspace {
+    Workspace::new(SettingsHome::in_memory())
 }
 
-// Проверяем круг «запись — чтение»: настройки возвращаются теми же.
-#[test]
-fn settings_survive_a_round_trip() {
-    // Готовим временный каталог: настоящий файл настроек тест не трогает.
-    let directory = TempDir::new("workspace-round-trip");
-    // Берём место файла настроек внутри временного каталога.
-    let store = WorkspaceStore::at(directory.file(store::FILE_NAME));
-    // Берём изменённые настройки: их и проверяем после чтения.
-    let expected = WorkspaceSettings {
-        // Размеры панелей и таймлайн изменены пользователем.
-        library_width: Some(404.0),
-        // Ширина панели свойств.
-        inspector_width: Some(288.0),
-        // Высота таймлайна.
-        timeline_height: Some(210.0),
-        // Библиотека скрыта.
-        library_visible: false,
-        // Выбран увеличенный масштаб.
-        scale: UiScale::Percent125,
-        // Остальные поля остаются стартовыми.
-        ..WorkspaceSettings::default()
-    };
-    // Пишем настройки на диск.
-    store
-        .save(&expected)
-        .expect("запись настроек должна удаться");
-    // Читаем файл обратно тем же местом.
-    let outcome = store.load(&LayoutConfig::default());
-    // Сверяем прочитанные настройки с записанными.
-    assert_eq!(outcome, LoadOutcome::Loaded(expected));
-}
-
-// Проверяем, что файл настроек читается глазами: в нём есть заголовок и версия.
-#[test]
-fn written_file_is_readable_for_a_human() {
-    // Собираем текст файла из стартовых настроек.
-    let text = store::encode(&WorkspaceSettings::default()).expect("настройки должны собираться");
-    // Заголовок объясняет, что это за файл.
-    assert!(text.starts_with("# Настройки рабочего пространства Fasticreator"));
-    // Версия формата записана отдельным ключом.
-    assert!(text.contains("version = 2"));
-    // Авто-режим ничего не пишет: иначе чужая геометрия снова стала бы «выбором пользователя».
-    assert!(!text.contains("library_width"));
-    assert!(!text.contains("inspector_width"));
-    assert!(!text.contains("timeline_height"));
-    // Масштаб по умолчанию записан словом.
-    assert!(text.contains("scale = \"system\""));
-}
-
-// Проверяем, что файл чужой версии отвергается отдельной причиной.
-#[test]
-fn future_version_is_rejected() {
-    // Текст файла с версией, которой приложение не знает.
-    let text = "version = 99\n";
-    // Разбор обязан отказать с причиной про версию.
-    assert_eq!(
-        store::decode(text),
-        Err(WorkspaceError::UnsupportedVersion {
-            found: 99,
-            supported: settings::WORKSPACE_FORMAT_VERSION,
-        })
-    );
-}
-
-// Проверяем, что опечатка в ключе не проходит молча: иначе файл выглядел бы принятым.
-#[test]
-fn unknown_key_is_rejected() {
-    // Текст файла с лишним ключом вместо настоящего.
-    let text = "version = 2\nlibrary_widht = 500.0\n";
-    // Разбор обязан отказать.
-    let error = store::decode(text).expect_err("незнакомый ключ обязан отвергаться");
-    // Причина отказа — повреждённый текст.
-    assert!(matches!(error, WorkspaceError::Malformed { .. }));
-}
-
-// Проверяем, что бессмысленный размер панели отвергается с именем поля.
-#[test]
-fn impossible_size_is_rejected() {
-    // Текст файла с нулевой шириной панели свойств.
-    let text = "version = 2\ninspector_width = 0.0\n";
-    // Разбор обязан назвать именно это поле.
-    assert_eq!(
-        store::decode(text),
-        Err(WorkspaceError::Value {
-            key: "inspector_width"
-        })
-    );
-}
-
-// Проверяем, что отсутствие файла — не ошибка, а обычный первый запуск.
-#[test]
-fn missing_file_means_defaults() {
-    // Готовим временный каталог без файла настроек.
-    let directory = TempDir::new("workspace-missing");
-    // Берём путь, по которому файла заведомо нет.
-    let store = WorkspaceStore::at(directory.file("absent.toml"));
-    // Берём геометрию по умолчанию.
-    let layout = LayoutConfig::default();
-    // Ожидаем исход «файла нет» со стартовыми значениями и без жалобы.
-    assert_eq!(
-        store.load(&layout),
-        LoadOutcome::Missing(WorkspaceSettings::from_layout(&layout))
-    );
-    // Владелец настроек молчит: первый запуск не повод показывать ошибку.
-    assert!(
-        Workspace::load(store, &layout)
-            .take_new_complaint()
-            .is_none()
-    );
-}
-
-// Проверяем, что повреждённый файл не применяется и объясняет причину.
-#[test]
-fn broken_file_falls_back_to_defaults_with_a_reason() {
-    // Готовим временный каталог.
-    let directory = TempDir::new("workspace-broken");
-    // Берём путь файла настроек.
-    let path = directory.file(store::FILE_NAME);
-    // Пишем текст, который не разбирается как TOML.
-    std::fs::write(&path, "version = ").expect("файл должен записаться");
-    // Читаем настройки тем же местом.
-    let layout = LayoutConfig::default();
-    // Владелец настроек обязан сообщить причину.
-    let mut workspace = Workspace::load(WorkspaceStore::at(path), &layout);
-    // Настройки остаются стартовыми: частично прочитанный файл компоновкой не становится.
-    assert_eq!(
-        workspace.settings(),
-        &WorkspaceSettings::from_layout(&layout)
-    );
-    // Причина отказа — повреждённый текст: интерфейс покажет её словами.
-    assert!(matches!(
-        workspace.take_new_complaint(),
-        Some(WorkspaceError::Malformed { .. })
-    ));
-}
-
-// Проверяем, что место повреждения указывает на настоящую строку файла.
-#[test]
-fn malformed_error_names_the_line() {
-    // Текст с ошибкой во второй строке: незнакомое значение масштаба.
-    let text = "version = 1\nscale = \"сто двадцать пять\"\n";
-    // Разбираем текст.
-    let error = store::decode(text).expect_err("незнакомый масштаб обязан отвергаться");
-    // Проверяем причину и место отказа.
-    match error {
-        // Ждём повреждённый текст с номером строки.
-        WorkspaceError::Malformed { line, .. } => assert_eq!(line, 2),
-        // Любая другая причина означает, что проверка не сработала.
-        other => panic!("ожидалась причина про повреждённый текст, получено {other:?}"),
-    }
-}
-
-// Проверяем, что отказ записи виден: настройки не считаются сохранёнными молча.
-#[test]
-fn write_failure_is_reported() {
-    // Готовим временный каталог.
-    let directory = TempDir::new("workspace-write-failure");
-    // Создаём файл там, где ожидается каталог настроек: запись в него невозможна.
-    let blocker = directory.file("blocker");
-    // Пишем в этот файл немного данных.
-    std::fs::write(&blocker, b"not a directory").expect("файл должен записаться");
-    // Место настроек — файл внутри этого файла: каталог создать нельзя.
-    let store = WorkspaceStore::at(blocker.join(store::FILE_NAME));
-    // Собираем владельца настроек без чтения файла.
-    let layout = LayoutConfig::default();
-    let mut workspace = Workspace::load(store, &layout);
-    // Просим сохранить компоновку через меню.
-    let mut output = Context::default().run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
-        // Действие «свернуть панель» меняет настройки и ставит их в очередь на запись.
-        workspace.apply(
-            WorkspaceAction::TogglePanel(PanelId::Library),
-            ui.ctx(),
-            &layout,
-        );
-    });
-    // Освобождаем то, что собрал кадр: тест не проверяет текстуры.
-    output.textures_delta.clear();
-    // Задержка перед записью истекает: правка уходит на диск и терпит отказ.
-    workspace.tick(WRITE_DELAY_SECONDS + 0.1);
-    // Причина отказа видна интерфейсу.
-    assert!(matches!(
-        workspace.take_new_complaint(),
-        Some(WorkspaceError::Write { .. })
-    ));
-}
-
-// Проверяем, что правки копятся и уходят на диск одной записью после задержки.
-#[test]
-fn edits_are_written_once_after_the_delay() {
-    // Готовим временный каталог.
-    let directory = TempDir::new("workspace-write-delay");
-    // Берём путь файла настроек.
-    let path = directory.file(store::FILE_NAME);
-    // Собираем владельца настроек.
-    let layout = LayoutConfig::default();
-    let mut workspace = Workspace::load(WorkspaceStore::at(path.clone()), &layout);
-    // Правим компоновку несколько раз в одном кадре.
-    let mut output = Context::default().run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
-        // Скрываем библиотеку.
-        workspace.apply(
-            WorkspaceAction::TogglePanel(PanelId::Library),
-            ui.ctx(),
-            &layout,
-        );
-        // Выбираем увеличенный масштаб.
-        workspace.apply(
-            WorkspaceAction::SetScale(UiScale::Percent150),
-            ui.ctx(),
-            &layout,
-        );
-    });
-    // Освобождаем то, что собрал кадр.
-    output.textures_delta.clear();
-    // Файла ещё нет: запись ждёт задержку.
-    assert!(!path.exists());
-    // Время ещё не пришло: записи быть не должно.
-    workspace.tick(WRITE_DELAY_SECONDS / 2.0);
-    // Файла по-прежнему нет.
-    assert!(!path.exists());
-    // Задержка истекла: настройки уходят на диск.
-    workspace.tick(WRITE_DELAY_SECONDS + 0.1);
-    // Файл появился.
-    assert!(path.exists());
-    // Читаем его обратно: правки сохранились обе.
-    match WorkspaceStore::at(path).load(&layout) {
-        // Ждём успешно прочитанные настройки.
-        LoadOutcome::Loaded(settings) => {
-            // Библиотека осталась скрытой.
-            assert!(!settings.library_visible);
-            // Масштаб остался увеличенным.
-            assert_eq!(settings.scale, UiScale::Percent150);
-        }
-        // Любой другой исход означает, что запись не сработала.
-        other => panic!("файл настроек обязан читаться, получено {other:?}"),
-    }
+/// Меняет настройки так, как это делает окно.
+fn change(workspace: &mut Workspace, edit: impl FnOnce(&mut WorkspaceSettings)) {
+    let home = workspace.home().clone();
+    home.change_as_owner(kernel::Cause::kernel(), workspace.settings(), edit);
+    workspace.catch_up();
 }
 
 // Проверяем, что размер, который выставили наши пределы, не считается выбором пользователя.
 #[test]
 fn sizes_clamped_by_limits_are_not_saved() {
-    // Готовим временный каталог.
-    let directory = TempDir::new("workspace-clamped-size");
-    // Собираем владельца настроек.
-    let layout = LayoutConfig::default();
-    let mut workspace = Workspace::load(
-        WorkspaceStore::at(directory.file(store::FILE_NAME)),
-        &layout,
-    );
+    let mut workspace = workspace();
     // Считаем план для узкого окна: библиотека упирается в наш предел.
     let window = Vec2::new(800.0, 427.0);
-    let plan = workspace.plan(window, &layout);
+    let plan = workspace.plan(window, &LayoutConfig::default());
     // Отдаём владельцу размер, который получился после нашего предела.
-    let ctx = Context::default();
-    workspace.observe_size(PanelId::Library, plan.sizes.library, &plan, &ctx);
+    workspace.observe_size(PanelId::Library, plan.sizes.library, &plan);
     // Размер панели остаётся незаданным: пользователь его не менял.
     assert_eq!(
-        workspace.settings().library_width,
+        workspace.memory().library_width,
         None,
         "предел окна не должен затирать выбор пользователя",
     );
     // Настоящее перетаскивание кромки запоминается.
-    workspace.observe_size(PanelId::Library, 300.0, &plan, &ctx);
-    // Новый размер записан.
-    assert_eq!(workspace.settings().library_width, Some(300.0));
+    workspace.observe_size(PanelId::Library, 300.0, &plan);
+    assert_eq!(workspace.memory().library_width, Some(300.0));
 }
 
-// Проверяем, что сброс компоновки возвращает стартовые значения и забывает размеры панелей.
+/// Сброс компоновки возвращает размеры и видимость панелей, а не то, что человек выбрал для работы.
 #[test]
-fn reset_layout_keeps_how_objects_are_tracked() {
-    let directory = TempDir::new("workspace-tracking");
-    let path = directory.file(store::FILE_NAME);
-    let text = "version = 2\n[tracking]\nnetwork = \"when-in-doubt\"\nevery_frames = 9\n";
-    std::fs::write(&path, text).unwrap();
-    let layout = LayoutConfig::default();
-    let mut workspace = Workspace::load(WorkspaceStore::at(path), &layout);
-    let written = workspace.settings().tracking.clone();
-    assert_eq!(written.every_frames, 9);
-    assert_eq!(written.network, tracking::NetworkUse::WhenInDoubt);
-    workspace.reset_layout(&Context::default(), &layout);
-    assert_eq!(workspace.settings().tracking, written);
-}
-
-#[test]
-fn reset_layout_returns_starting_sizes() {
-    // Готовим временный каталог.
-    let directory = TempDir::new("workspace-reset");
-    // Собираем владельца настроек.
-    let layout = LayoutConfig::default();
-    let mut workspace = Workspace::load(
-        WorkspaceStore::at(directory.file(store::FILE_NAME)),
-        &layout,
-    );
-    // Создаём контекст без окна: он помнит размеры панелей между кадрами.
+fn reset_layout_touches_the_layout_only() {
+    let mut workspace = workspace();
     let context = Context::default();
-    // Просим изменить компоновку через меню.
-    let mut output = context.run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
-        // Скрываем таймлайн.
-        workspace.apply(
-            WorkspaceAction::TogglePanel(PanelId::Timeline),
-            ui.ctx(),
-            &layout,
-        );
-    });
-    // Освобождаем то, что собрал кадр.
-    output.textures_delta.clear();
-    // Таймлайн скрыт.
-    assert!(!workspace.settings().panel_visible(PanelId::Timeline));
-    // Возвращаем стартовую компоновку.
-    let mut output = context.run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
-        // Пункт меню «Reset layout».
-        workspace.apply(WorkspaceAction::ResetLayout, ui.ctx(), &layout);
-    });
-    // Освобождаем то, что собрал кадр.
-    output.textures_delta.clear();
-    // Настройки вернулись к стартовым значениям из геометрии окна.
-    assert_eq!(
-        workspace.settings(),
-        &WorkspaceSettings::from_layout(&layout)
-    );
+    change(&mut workspace, |own| own.tracking.every_frames = 9);
+    workspace.toggle_panel(PanelId::Timeline);
+    workspace.remember_project(std::path::Path::new("/films/a.fcreator"));
+    let notes = NotesView {
+        every_note: true,
+        ..NotesView::default()
+    };
+    workspace.set_notes(notes);
+    assert!(!workspace.memory().panel_visible(PanelId::Timeline));
+    workspace.reset_layout(&context);
+    assert!(workspace.memory().panel_visible(PanelId::Timeline));
+    assert_eq!(workspace.memory().notes, notes);
+    assert_eq!(workspace.recent_projects().len(), 1);
+    assert_eq!(workspace.settings().tracking.every_frames, 9);
 }
 
 // Проверяем, что масштаб интерфейса доходит до egui и уменьшает минимальный размер окна.
 #[test]
 fn scale_reaches_egui_and_fixes_minimum_window() {
-    // Готовим временный каталог.
-    let directory = TempDir::new("workspace-scale");
-    // Собираем владельца настроек.
     let layout = LayoutConfig::default();
-    let mut workspace = Workspace::load(
-        WorkspaceStore::at(directory.file(store::FILE_NAME)),
-        &layout,
-    );
-    // Создаём контекст без окна.
+    let mut workspace = workspace();
     let context = Context::default();
-    // Выбираем полуторный масштаб через меню.
+    change(&mut workspace, |own| own.scale = UiScale::Percent150);
     let mut output = context.run_ui(input_with_window(Vec2::new(1200.0, 640.0)), |ui| {
-        // Действие меню Layout.
-        workspace.apply(
-            WorkspaceAction::SetScale(UiScale::Percent150),
-            ui.ctx(),
-            &layout,
-        );
-        // Владелец отдаёт масштаб окну в этом же кадре.
         workspace.apply_scale(ui.ctx(), &layout);
     });
     // Освобождаем то, что собрал кадр.
@@ -709,14 +404,8 @@ fn scale_reaches_egui_and_fixes_minimum_window() {
 // Проверяем, что масштаб не применяется повторно каждый кадр.
 #[test]
 fn scale_is_not_reapplied_every_frame() {
-    // Готовим временный каталог.
-    let directory = TempDir::new("workspace-scale-once");
-    // Собираем владельца настроек.
     let layout = LayoutConfig::default();
-    let mut workspace = Workspace::load(
-        WorkspaceStore::at(directory.file(store::FILE_NAME)),
-        &layout,
-    );
+    let mut workspace = workspace();
     // Создаём контекст без окна.
     let context = Context::default();
     // Первый кадр: масштаб ещё не отдан egui.

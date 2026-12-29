@@ -20,10 +20,9 @@ use crate::{
         editor_request::{EditorActionRequest, main_chord_of},
         inspector::{LivePreview, OtherVariant},
         notices,
-        settings::SettingsAction,
         variants::{self, MAIN, VariantWish, changes, free_name, name_of},
     },
-    workspace::{PanelId, WorkspaceAction},
+    workspace::PanelId,
 };
 use egui::{Context, Key, Modifiers, Ui};
 use kernel::{Link, Session};
@@ -148,7 +147,8 @@ impl EditorApp {
     /// Раз в кадр: ответы потока, новые просьбы к нему и панель, у которой могли убрать ветку.
     pub(super) fn follow_variants(&mut self, context: &Context) {
         if std::mem::take(&mut self.variants.wants_panel) {
-            self.reveal_panel(PanelId::Inspector, context);
+            // Спрятанный инспектор возвращается: иначе панель открылась бы невидимой.
+            self.workspace.show_panel(PanelId::Inspector);
         }
         self.follow_shown();
         self.take_answers();
@@ -177,14 +177,6 @@ impl EditorApp {
             && let Some(task) = self.next_task()
         {
             self.variants.ask(task);
-        }
-    }
-
-    /// Возвращает спрятанную панель тем же действием, каким её возвращает человек из меню.
-    pub(super) fn reveal_panel(&mut self, panel: PanelId, context: &Context) {
-        if !self.workspace.settings().panel_visible(panel) {
-            let show = WorkspaceAction::TogglePanel(panel);
-            self.apply_setting(SettingsAction::Workspace(show), context);
         }
     }
 

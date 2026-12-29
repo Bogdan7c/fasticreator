@@ -111,10 +111,11 @@ fn a_title_that_touched_its_neighbour_is_pressed_to_it() {
     assert_eq!(laid[0], (scene.titles[0], 0, secs(2.0), secs(4.0)));
     // Ноль в настройках выключает прижимание.
     let mut scene = Scene::new();
-    scene.app.workspace.set_occupied(OccupiedSettings {
+    let settings = OccupiedSettings {
         press_within: 0.0,
         ..Default::default()
-    });
+    };
+    scene.app.change_settings(|own| own.occupied = settings);
     scene.drag_first(2.0 + 20.0 / point);
     assert_eq!(scene.app.document().tracks().len(), 3);
 }
@@ -122,10 +123,11 @@ fn a_title_that_touched_its_neighbour_is_pressed_to_it() {
 #[test]
 fn the_setting_makes_a_dropped_title_cut_what_was_there() {
     let mut scene = Scene::new();
-    scene.app.workspace.set_occupied(OccupiedSettings {
+    let settings = OccupiedSettings {
         clip: OccupiedChoice::Replace,
         ..Default::default()
-    });
+    };
+    scene.app.change_settings(|own| own.occupied = settings);
     let before = scene.laid();
     let [first, second] = scene.titles;
     scene.drag_first(5.0);

@@ -3,7 +3,9 @@ use super::*;
 use crate::{
     editor::AutosaveScope,
     model::settings::FrameSize,
-    project_file::{AtomicProjectWriter, Over, ProjectWriter, load_document, save_document},
+    project_file::{
+        AtomicProjectWriter, FilePrint, Over, ProjectWriter, load_document, save_document,
+    },
 };
 use crate::{
     editor::{EditorCommand, HistoryLimits},
@@ -30,6 +32,9 @@ use std::{
     },
     time::{Duration, SystemTime},
 };
+
+mod late;
+mod meanwhile;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -112,7 +117,7 @@ impl Desk {
         };
         let request = Request::Act(Action {
             operation: OperationId::new(format!("act-{number}")).unwrap(),
-            seen: situation.event,
+            seen: Some(situation.event),
             action: action.to_owned(),
             input,
         });
@@ -358,9 +363,13 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
         preview_quality: PreviewQuality::Draft,
     };
     let to = Destination::FreeFile(&film);
-    let saving = desk
-        .home
-        .begin_save(&desk.host, to, Some(view), Cause::kernel());
+    let saving = desk.home.begin_save(
+        &desk.host,
+        to,
+        desk.host.project_turn(),
+        Some(view),
+        Cause::kernel(),
+    );
     let saving = saving.ok().unwrap();
     let stored = saving.store(&AtomicProjectWriter::new());
     assert!(desk.home.finish(&desk.host, &saving, &stored));
@@ -449,6 +458,231 @@ fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
     assert!(!inside.exists() && !note(&inside).exists());
 }
 
+impl Desk {
+    /// Открывает спасённую копию проекта и правит её. Отдаёт её путь и сколько в проекте меток.
+    fn open_the_rescued_copy(&self) -> (PathBuf, usize) {
+        self.home
+            .keep_copies_in(SafePlaces::within(self.folder.path()));
+        self.mark(1.0);
+        let copy = self
+            .home
+            .safe_places()
+            .keep_calmly(Work::of(&self.host, &self.home));
+        let path = copy.unwrap().path().to_owned();
+        let next = Next::File(Box::new(self.home.read(path.clone()).unwrap()));
+        self.home
+            .replace(&self.host, next, self.host.parting_with_all())
+            .unwrap();
+        assert!(self.home.rescued_from().is_some());
+        self.mark(2.0);
+        (path, self.markers())
+    }
+
+    /// То же, а потом начинает запись прямо поверх копии.
+    fn saving_over_the_rescued_copy(&self) -> (PathBuf, usize, Saving) {
+        let (path, marks) = self.open_the_rescued_copy();
+        let to = Destination::Replacing {
+            path: &path,
+            seen: FilePrint::on_disk(&path).unwrap().unwrap(),
+        };
+        let saving = self
+            .home
+            .begin_save(
+                &self.host,
+                to,
+                self.host.project_turn(),
+                None,
+                Cause::kernel(),
+            )
+            .ok()
+            .unwrap();
+        (path, marks, saving)
+    }
+
+    /// То, что делает последняя запись, когда всё уже лежит в своём файле.
+    fn clean_up(&self) {
+        self.home.is_safe_in_file(self.home.reached(&self.host));
+    }
+}
+
+/// Спасённую копию записали её же файлом. С первого мига записи это дом проекта, и уборка копий его не касается: ни пока файл пишут, ни
+/// когда он уже лёг, а ядро о нём ещё не знает, ни потом.
+#[test]
+fn a_copy_that_becomes_the_file_of_the_project_is_not_cleaned_away() {
+    let desk = Desk::of_service();
+    let (path, marks, saving) = desk.saving_over_the_rescued_copy();
+    desk.clean_up();
+    assert_eq!(markers_in(&path), marks - 1, "ещё не писали");
+    let stored = saving.store(&AtomicProjectWriter::new());
+    desk.clean_up();
+    assert_eq!(markers_in(&path), marks);
+    assert!(desk.home.finish(&desk.host, &saving, &stored));
+    assert_eq!(desk.host.file_state(), FileState::Saved);
+    desk.clean_up();
+    assert_eq!(markers_in(&path), marks);
+    assert!(desk.home.is_at(&path) && desk.home.rescued_from().is_none());
+    let beside = std::fs::read_dir(path.parent().unwrap()).unwrap();
+    let notes = beside.filter(|entry| {
+        let name = entry.as_ref().unwrap().file_name();
+        name.to_string_lossy().ends_with(".note")
+    });
+    assert_eq!(notes.count(), 0, "записка была о копии, а её больше нет");
+}
+
+/// Копию положили, а рассказать о ней проекту не успели: поверх неё его уже записали. Копией она не считается и тогда.
+#[test]
+fn a_copy_told_of_after_it_became_the_file_is_still_the_file() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let work = Work::of(&desk.host, &desk.home);
+    let turn = work.turn;
+    let copy = desk.home.safe_places().keep_calmly(work).unwrap();
+    let to = Destination::Replacing {
+        path: copy.path(),
+        seen: FilePrint::on_disk(copy.path()).unwrap().unwrap(),
+    };
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
+    desk.home.is_kept_in(copy.clone(), turn);
+    let work = Work::of(&desk.host, &desk.home);
+    assert_eq!(desk.home.take_in(&copy, &work), None);
+    desk.clean_up();
+    assert_eq!(markers_in(copy.path()), desk.markers());
+}
+
+/// Копия не легла. Пустого файла под именем проекта после неё не остаётся, а чужое, которое успели туда положить, цело.
+#[test]
+fn a_copy_that_was_not_written_leaves_no_blank() {
+    let desk = Desk::of_service();
+    desk.mark(1.0);
+    // Черновик рядом с таким именем уже не завести: ему не хватит длины.
+    let name = format!("{}.fcreator", "a".repeat(244));
+    for (inside, is_left) in [("", false), ("their work", true)] {
+        let path = desk.file(&name);
+        std::fs::write(&path, inside).unwrap();
+        let work = Work::of(&desk.host, &desk.home);
+        KeptCopy::put(path.clone(), &work).unwrap_err();
+        assert_eq!(path.exists(), is_left, "{inside:?}");
+    }
+}
+
+/// Копию решили открыть заново: её уже прочли, а нынешний проект, спасённый из неё же, тем временем сохранили в другой файл. Убирать её
+/// поздно: она вот-вот станет чьим-то домом. Раздумали открывать — она просто остаётся лежать.
+#[test]
+fn a_copy_that_is_being_opened_is_not_cleaned_away() {
+    let desk = Desk::of_service();
+    let (path, _) = desk.open_the_rescued_copy();
+    let read = desk.home.read(path.clone()).unwrap();
+    let film = desk.file("film.fcreator");
+    let to = Destination::FreeFile(&film);
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
+    desk.clean_up();
+    assert!(path.exists(), "её уже прочли");
+    let next = Next::File(Box::new(read));
+    let replaced = desk.home.replace(
+        &desk.host,
+        next,
+        Parting::losing_nothing(desk.host.project_turn()),
+    );
+    replaced.unwrap();
+    let rescued = desk.home.rescued_from();
+    assert!(rescued.is_some_and(|own| own.path() == path));
+}
+
+/// То же вживую: система просит закончить в тот миг, когда ядро узнало, что проект записан, и уборка идёт наперегонки с концом записи.
+#[test]
+fn the_end_of_a_save_and_the_cleaning_do_not_race_for_the_file() {
+    for round in 0..20 {
+        let desk = Desk::of_service();
+        let (path, marks, saving) = desk.saving_over_the_rescued_copy();
+        // Копий у проекта ещё несколько: пока их убирают, время у соперника есть.
+        for _ in 0..4 {
+            let work = Work::of(&desk.host, &desk.home);
+            let turn = work.turn;
+            let copy = desk.home.safe_places().keep_calmly(work).unwrap();
+            desk.home.is_kept_in(copy, turn);
+        }
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while desk.host.file_state() != FileState::Saved {
+                    std::hint::spin_loop();
+                }
+                // Не один раз: первый взгляд мог прийтись на миг, когда копию держат.
+                (0..20).for_each(|_| desk.clean_up());
+            });
+            saving
+                .carry_out(&desk.host, &AtomicProjectWriter::new())
+                .unwrap();
+        });
+        assert!(path.exists(), "круг {round}: проект убрали");
+        assert_eq!(markers_in(&path), marks);
+        assert_eq!(desk.home.safe_places().untold(&[]), Vec::<PathBuf>::new());
+    }
+}
+
+/// Работу взяли вместе с её копиями, а пишут позже. Копию тем временем записывают своим файлом или проект уже сменили — в неё не кладут.
+#[test]
+fn a_copy_takes_only_the_work_of_its_own_project() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let first = Work::of(&desk.host, &desk.home);
+    assert!(first.copies().is_empty());
+    let turn = first.turn;
+    let copy = desk.home.safe_places().keep_calmly(first).unwrap();
+    desk.home.is_kept_in(copy.clone(), turn);
+    desk.mark(2.0);
+    let marks = desk.markers();
+    let work = Work::of(&desk.host, &desk.home);
+    assert_eq!(work.copies().len(), 1);
+    let place = Destination::Replacing {
+        path: copy.path(),
+        seen: FilePrint::on_disk(copy.path()).unwrap().unwrap(),
+    };
+    let saving = desk.home.begin_save(
+        &desk.host,
+        place,
+        desk.host.project_turn(),
+        None,
+        Cause::kernel(),
+    );
+    let saving = saving.ok().unwrap();
+    assert_eq!(desk.home.take_in(&copy, &work), None, "её пишут файлом");
+    let failed = Err(StoreError::Superseded);
+    assert!(desk.home.finish(&desk.host, &saving, &failed));
+    let busy = desk.home.take_turn(copy.file().real());
+    assert_eq!(
+        desk.home.take_in(&copy, &work),
+        None,
+        "её пишут или убирают"
+    );
+    desk.clean_up();
+    assert!(copy.path().exists(), "и убрать её сейчас нельзя");
+    drop(busy);
+    assert_eq!(desk.home.take_in(&copy, &work), Some(Ok(())));
+    assert_eq!(markers_in(copy.path()), marks);
+    let discard = json!({ "unsaved": "discard" });
+    desk.act(NEW, discard).unwrap();
+    assert_eq!(desk.home.take_in(&copy, &work), None, "проект уже другой");
+    assert!(Work::of(&desk.host, &desk.home).copies().is_empty());
+}
+
 /// Система просит закончить, и поток завершения бережёт один проект, а главный в тот же миг открыл копию другого. Сбережённое — не о ней:
 /// копия остаётся лежать.
 #[test]
@@ -472,7 +706,11 @@ fn ending_one_project_does_not_remove_the_copy_of_the_next() {
         if let Some(turn) = busy.lock().unwrap().take() {
             let next = desk.home.read(copy.clone()).unwrap();
             let next = Next::File(Box::new(next));
-            let done = desk.home.replace(&desk.host, next, MayLose::Nothing);
+            let done = desk.home.replace(
+                &desk.host,
+                next,
+                Parting::losing_nothing(desk.host.project_turn()),
+            );
             done.unwrap();
             drop(turn);
         }
@@ -497,7 +735,13 @@ fn a_late_write_belongs_to_its_own_project() {
     desk.mark(1.0);
     let marks = desk.markers();
     let late = |home: &ProjectHome| {
-        let saving = home.begin_save(&desk.host, Destination::OwnFile, None, Cause::kernel());
+        let saving = home.begin_save(
+            &desk.host,
+            Destination::OwnFile,
+            desk.host.project_turn(),
+            None,
+            Cause::kernel(),
+        );
         saving.ok().unwrap()
     };
     let first = late(&desk.home);
@@ -567,8 +811,14 @@ fn a_project_is_never_written_over_the_file_of_another() {
         });
         for round in 0..200 {
             let (path, width) = &files[round % 2];
-            let open = json!({ "path": path, "unsaved": "discard" });
-            desk.act(OPEN, open).unwrap();
+            // Правят его без передышки, и согласие потерять правки то и дело опаздывает.
+            while let Err(refusal) = {
+                let next = Next::File(Box::new(desk.home.read(path.clone()).unwrap()));
+                let parting = desk.host.parting_with_all();
+                desk.home.replace(&desk.host, next, parting)
+            } {
+                assert_eq!(refusal.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
+            }
             desk.mark(1.0 + round as f64);
             let now = desk.session.view(desk.owner).unwrap().confirmed;
             assert_eq!(now.settings().frame_size().width(), *width);
@@ -593,10 +843,10 @@ fn the_window_answers_the_one_who_asked() {
         let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
         wakes.recv_timeout(PATIENCE).unwrap();
         let errand = errands.take().unwrap();
-        let Wish::Project { next, unsaved } = &errand.wish else {
+        let Wish::Project { next, parting } = &errand.wish else {
             panic!("просили о проекте, а не об окне");
         };
-        assert_eq!(*unsaved, Unsaved::Discard);
+        assert_eq!(*parting, desk.host.parting_with_all());
         assert!(matches!(next, Next::New(_)));
         let refusal = Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
         errand.answer.give(Err(refusal.clone()));

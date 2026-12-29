@@ -96,7 +96,11 @@ fn a_variant_is_exported_and_outlived() {
     let program = bench.program("maker", &TO_EXPORT);
     let hidden = json!({ "look": { "opacity": 0.0 } });
     let beside = branch_with(&program, &bench, "clip.set_look", hidden);
-    let document = bench.host.frozen(beside).unwrap().document;
+    let document = bench
+        .host
+        .frozen(bench.host.project_turn(), beside)
+        .unwrap()
+        .document;
     let input = json!({ "path": target(&bench, "beside.mp4"), "variant": beside });
     let job = job_of(&program.act("export", "export.video", input).unwrap());
     wait_for_start(&bench, 1);

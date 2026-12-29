@@ -27,6 +27,8 @@ pollster = "0.4"
 anyhow.workspace = true
 # Формат файла проекта: разбор и запись версионированного описания документа.
 serde = { version = "1", features = ["derive"] }
+# Схемы входов, которые программа показывает чужим клиентам, выводятся из тех же типов, какими вход разбирают.
+schemars = "1"
 # Текстовый JSON как формат файла проекта: файл читается глазами, ошибки разбора дают позицию.
 # Точное чтение дробных чисел: без него контуры фигур чуть меняются при каждом открытии проекта.
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -52,6 +54,8 @@ getrandom = "0.4"
 # Язык написан для ручной правки человеком, поэтому берём готовый разборщик TOML,
 # а не пишем свой: битый файл настроек должен давать понятную причину, а не тихо ломаться.
 toml = "0.9"
+# Правит файл настроек по одному ключу, не трогая комментариев и чужого.
+toml_edit = { version = "0.25", default-features = false, features = ["display", "parse"] }
 
 # Профили камер: документ хранит, чем снят файл.
 color = { path = "crates/color" }
@@ -114,7 +118,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/engine", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/pipes", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/engine", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/free-place", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/pipes", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]

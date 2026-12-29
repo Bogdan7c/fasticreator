@@ -11,6 +11,8 @@
 
 Owner: `workspace::Workspace` in `src/workspace/` — app-level layout state, NOT document content.
 
+> **2026-12-28, takes priority over the text below:** choices of the person and memory of the window are two types now, the file is written by keys, `migration_tests.rs`/`branding_tests.rs` moved into `file_tests.rs`, frame-time debounce is gone. See `mem:settings`. `Workspace` keeps `WindowMemory` (sizes, visibility, mixer, scopes, recent projects, note grid) in `window.rs`; `reset_layout` returns only panel sizes, visibility and the UI scale. The rules of panel geometry below still hold.
+
 ## Files and types
 - `settings.rs` — flat TOML fields: `version`, `scale` (`"system"|"100"|"125"|"150"` via `UiScale`), `library_width`, `library_visible`, `inspector_width`, `inspector_visible`, `timeline_height`, `timeline_visible`. Defaults come from `LayoutConfig` (`WorkspaceSettings::from_layout`), `#[serde(deny_unknown_fields)]`, `invalid_key()` rejects non-finite/non-positive sizes. `PanelId::{Library, Inspector, Timeline}` also owns `panel_id()` — the single source of the egui panel id (`"library"`, `"inspector"`, `"timeline"`).
 - `limits.rs` — pure geometry. `PanelPlan::for_window(window, layout, requested: PanelSizes, visible: PanelVisibility)` returns `sizes`, `library`/`inspector`/`timeline` as `Rangef` (fed to `Panel::size_range`) and `center`. Rules: center gets `clamp(0.3*window, min_center, TARGET_CENTER_WIDTH)`, panel floors may shrink to a share of the window so the center never hits zero, the inspector ceiling uses the already-clamped library size (both panels cannot starve the center at once), a hidden panel counts as zero size with an empty range.

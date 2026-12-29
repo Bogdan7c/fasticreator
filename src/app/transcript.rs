@@ -195,6 +195,15 @@ impl TranscriptDesk {
         self.is_ordered = false;
     }
 
+    /// Модель сменили в настройках. `None` — берут самую точную, как при запуске.
+    pub(super) fn follow_settings(&mut self, model: Option<&str>) {
+        let usual = self.models.catalogue().speech.first();
+        let usual = usual.map(|model| model.id.clone());
+        if let Some(id) = model.map(str::to_owned).or(usual) {
+            self.choose(&id);
+        }
+    }
+
     /// Отвечает, стала ли модель другой.
     fn choose(&mut self, id: &str) -> bool {
         let mut all = self.models.catalogue().speech.iter();
@@ -372,7 +381,7 @@ impl TranscriptDesk {
 
 impl EditorApp {
     pub(super) fn follow_transcript(&mut self, context: &egui::Context) {
-        let is_watched = self.workspace.settings().library_visible
+        let is_watched = self.workspace.memory().library_visible
             && self.state.library.tab == LibraryTab::Subtitles;
         let montage = self.playback.montage(self.sound.automation());
         let fixes = self.controller.document().speech_fixes();
@@ -407,7 +416,7 @@ impl EditorApp {
             TranscriptAction::Stop => self.transcript.stop(),
             TranscriptAction::ChooseModel(id) => {
                 if self.transcript.choose(&id) {
-                    self.workspace.remember_speech_model(id);
+                    self.change_settings(|own| own.speech_model = Some(id));
                 }
             }
             TranscriptAction::CreateCaptions(length) => self.create_captions(length),
@@ -415,7 +424,9 @@ impl EditorApp {
             TranscriptAction::Select(span) => self.state.speech_selection.select(span),
             TranscriptAction::Cut => self.cut_speech(),
             TranscriptAction::Restore => self.restore_speech(),
-            TranscriptAction::ToggleKeepMusic => self.workspace.toggle_keep_music(),
+            TranscriptAction::ToggleKeepMusic => {
+                self.change_settings(|own| own.keep_music = !own.keep_music);
+            }
             TranscriptAction::Correct => self.state.speech_selection.correct(),
             TranscriptAction::StopCorrecting => self.state.speech_selection.stop_correcting(),
             TranscriptAction::Fix(correction) => self.fix_speech(correction),

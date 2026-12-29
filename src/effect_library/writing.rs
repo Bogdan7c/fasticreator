@@ -1,6 +1,8 @@
 //! Запись эффекта папкой: в библиотеку или туда, куда его выгружают.
-use super::reading::DESCRIPTION;
-use effect_catalog::EffectFiles;
+use super::{Found, reading::DESCRIPTION};
+use crate::atomic_file::settle;
+use effect_catalog::{EffectFiles, built_in};
+use property::Id;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -9,11 +11,23 @@ use std::{
 /// Больше одноимённых папок не бывает; предел нужен, чтобы перебор имён кончался.
 const MAX_NAMESAKES: usize = 1000;
 
+/// Занято ли имя `id` встроенным эффектом или одной из папок `known`: двух эффектов с одним именем не бывает.
+pub(crate) fn is_id_taken(id: Id, known: &[Found]) -> bool {
+    let mut own = known.iter().filter_map(|found| found.effect.as_ref().ok());
+    built_in::effect(id).is_some()
+        || id == built_in::lut().id()
+        || own.any(|effect| effect.id() == id)
+}
+
 /// Кладёт эффект новой папкой внутрь `parent` и отдаёт её место. Занятое имя получает номер:
 /// чужая папка не меняется никогда.
 ///
 /// Папка появляется сразу целой: слежение не застанет её наполовину записанной.
-pub(crate) fn write(parent: &Path, name: &str, files: &EffectFiles) -> io::Result<PathBuf> {
+pub(crate) fn put_effect_folder(
+    parent: &Path,
+    name: &str,
+    files: &EffectFiles,
+) -> io::Result<PathBuf> {
     fs::create_dir_all(parent)?;
     // Имя с точкой впереди слежение пропускает.
     let draft = parent.join(format!(".{name}.{}", std::process::id()));
@@ -41,17 +55,18 @@ fn fill(draft: &Path, files: &EffectFiles) -> io::Result<()> {
     Ok(())
 }
 
-/// Даёт черновику первое свободное имя.
+/// Даёт черновику первое свободное имя. Занято оно или нет, решает сам переезд: увидеть место свободным заранее мало.
 fn publish(draft: &Path, parent: &Path, name: &str) -> io::Result<PathBuf> {
     for number in 1..=MAX_NAMESAKES {
         let place = parent.join(match number {
             1 => name.to_owned(),
             number => format!("{name}-{number}"),
         });
-        // `rename` молча заменил бы пустую папку, поэтому занятость проверяется заранее.
-        if place.symlink_metadata().is_err() {
-            fs::rename(draft, &place)?;
-            return Ok(place);
+        match settle(draft, &place) {
+            // Папка переезжает сама, второго имени у неё не бывает.
+            Ok(_) => return Ok(place),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
         }
     }
     Err(io::ErrorKind::AlreadyExists.into())
@@ -68,8 +83,8 @@ mod tests {
         let folder = TempDir::new("effect-writing");
         let home = folder.file("effects");
         let files = sample_files();
-        let first = write(&home, "flare", &files).unwrap();
-        let second = write(&home, "flare", &files).unwrap();
+        let first = put_effect_folder(&home, "flare", &files).unwrap();
+        let second = put_effect_folder(&home, "flare", &files).unwrap();
         assert_eq!(first, home.join("flare"));
         assert_eq!(second, home.join("flare-2"));
         for place in [first, second] {
@@ -85,7 +100,7 @@ mod tests {
         for name in ["../out.wgsl", "/tmp/out.wgsl", "a/b.wgsl", ".."] {
             let mut files = sample_files();
             files.shaders.insert(name.to_owned(), "".into());
-            let error = write(folder.path(), "flare", &files).unwrap_err();
+            let error = put_effect_folder(folder.path(), "flare", &files).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{name}");
         }
         assert_eq!(folder.entries(), Vec::<String>::new(), "следов нет");

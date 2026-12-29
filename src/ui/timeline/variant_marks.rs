@@ -20,6 +20,11 @@ pub(super) fn paint(painter: &Painter, chip: Rect, mark: ClipMark, config: &AppC
     dashed(painter, chip, line, layout.dash);
 }
 
+/// Плашка вместе с отметкой.
+pub(super) fn around(chip: Rect, config: &AppConfig) -> Rect {
+    chip.expand(config.layout.variants.mark)
+}
+
 /// Штриховая рамка снаружи плашки.
 pub(super) fn dashed(painter: &Painter, chip: Rect, line: Stroke, [dash, gap]: [f32; 2]) {
     let edge = seen_part(painter, chip).expand(line.width / 2.0);

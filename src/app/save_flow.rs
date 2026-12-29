@@ -45,7 +45,7 @@ use crate::saving::{Autosaving, PendingIntent, SaveEvent, UnsavedChoice};
 use crate::session::project::{
     ChosenFile, Destination, Ended, NotBegun, ProjectHome, Scribe, StoreError, Told,
 };
-use kernel::Host;
+use kernel::{Host, NoEdits, Parting};
 
 // Импортируем выбор файла проекта.
 use super::file_dialogs::{FileAnswer, FileDialogs, FilePurpose};
@@ -82,7 +82,9 @@ pub struct SaveFlow {
     // Разрешение закрыть окно: его забирает приложение.
     close_approved: bool,
     /// До какого места дошла работа, с которой человек согласился расстаться.
-    parted_at: Option<kernel::WorkVersion>,
+    parted_at: Option<Parting>,
+    /// Человек отказался сохранять правки, но с проектом ещё не расстались. Появилась новая — вопрос о ней уже второй.
+    has_refused_to_save: bool,
     // Источники открытого проекта, файлы которых недоступны.
     unresolved: Vec<MediaId>,
 }
@@ -115,6 +117,7 @@ impl SaveFlow {
             to_open: None,
             close_approved: false,
             parted_at: None,
+            has_refused_to_save: false,
             unresolved: Vec::new(),
         })
     }
@@ -336,6 +339,7 @@ impl SaveFlow {
         let Some(intent) = self.question.take() else {
             return;
         };
+        self.has_refused_to_save = choice == UnsavedChoice::Discard;
         // Разбираем выбор пользователя.
         match choice {
             // Отказ: действие отменяется, документ остаётся как был.
@@ -376,7 +380,9 @@ impl SaveFlow {
             match told {
                 Told::Ended(ended) => self.follow_ended(ended, controller, events),
                 Told::Stuck(trouble, reason) => self.is_stuck(trouble, reason),
-                Told::PutAside { version, copy } => self.follow_put_aside(version, copy, events),
+                Told::PutAside { parting, copy } => {
+                    self.follow_put_aside(parting, copy, controller, events);
+                }
             }
         }
         if !is_writing {
@@ -440,11 +446,11 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
     ) {
         // Соглашаются с тем, что видели, а не с тем, что вышло мгновение назад.
-        self.parted_at = Some(controller.known_version());
+        self.parted_at = Some(controller.known_work());
         // Разбираем отложенное действие.
         match intent {
             // Новый проект создаётся сразу: терять больше нечего.
-            PendingIntent::NewProject => self.create_new(events),
+            PendingIntent::NewProject => self.create_new(controller, events),
             // Открытие продолжается выбором файла.
             PendingIntent::OpenProject => self.pick_and_open(controller, events),
             // Закрытие окна разрешается приложению.
@@ -480,6 +486,10 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
         purpose: Purpose,
     ) -> bool {
+        if self.after_write.is_some() {
+            // Расставание продолжается: в эту запись попадёт всё, что чужие успели.
+            controller.host().refuse_edits(NoEdits::Parting);
+        }
         let begun = match (purpose.autosave_scope(), to) {
             (Some(scope), Destination::OwnFile) => controller.begin_autosave(scope),
             // Файла ещё нет, и счёту отставать не от чего.
@@ -490,7 +500,7 @@ impl SaveFlow {
                     events.push(SaveEvent::AlreadySaving);
                     None
                 }
-                Err(NotBegun::Busy | NotBegun::NoFile) => None,
+                Err(NotBegun::Busy | NotBegun::NoFile | NotBegun::Replaced) => None,
             },
         };
         let is_begun = begun.is_some();
@@ -558,12 +568,15 @@ impl SaveFlow {
             return self.write_to_chosen(chosen, controller, events);
         }
         let file = answer.files.first().cloned();
+        if answer.purpose == FilePurpose::OpenProject && file.is_some() {
+            controller.host().refuse_edits(NoEdits::Parting);
+        }
         match (&answer.purpose, file) {
             (FilePurpose::OpenProject, Some(path)) if self.has_new_work(controller) => {
                 self.request_open_file(path, controller, events);
             }
-            (FilePurpose::OpenProject, Some(path)) => self.open_file(path, events),
-            (FilePurpose::OpenProject, None) => {}
+            (FilePurpose::OpenProject, Some(path)) => self.open_file(path, controller, events),
+            (FilePurpose::OpenProject, None) => self.has_refused_to_save = false,
             // Отказ выбрать файл не равен согласию потерять правки.
             (FilePurpose::SaveProject { .. }, _) => self.return_to_question(),
             _ => self.picked = Some(answer),
@@ -579,26 +592,37 @@ impl SaveFlow {
 
     fn pick_and_open(&mut self, controller: &mut WindowController, events: &mut Vec<SaveEvent>) {
         if let Some(path) = self.to_open.take() {
-            self.open_file(path, events);
+            self.open_file(path, controller, events);
             return;
         }
+        // Файл человек выбирает сколько угодно.
+        controller.host().accept_edits(NoEdits::Parting);
         self.dialogs.ask(FilePurpose::OpenProject);
         self.follow_dialog(controller, events);
     }
 
     /// Читает проект по известному пути: из диалога или из командной строки.
-    pub fn open_file(&mut self, path: std::path::PathBuf, events: &mut Vec<SaveEvent>) {
+    pub fn open_file(
+        &mut self,
+        path: PathBuf,
+        controller: &WindowController,
+        events: &mut Vec<SaveEvent>,
+    ) {
         // Читаем и проверяем файл целиком: документ меняется только при полном успехе.
         match self.home.read(path.clone()) {
-            Ok(file) => events.push(self.opened(file, self.agreed_to_lose())),
+            Ok(file) => events.push(self.opened(file, self.agreed(controller))),
             // Файл не прочитался: документ приложения остаётся прежним.
-            Err(error) => events.push(SaveEvent::OpenFailed { path, error }),
+            Err(error) => {
+                self.has_refused_to_save = false;
+                events.push(SaveEvent::OpenFailed { path, error });
+            }
         }
     }
 
     // Создаём новый пустой проект.
     fn create_new(
         &mut self,
+        controller: &WindowController,
         // События для интерфейса.
         events: &mut Vec<SaveEvent>,
     ) {
@@ -606,7 +630,7 @@ impl SaveFlow {
         let document = Project::new(ProjectSettings::default());
         events.push(SaveEvent::ProjectCreated {
             document: Box::new(document),
-            may_lose: self.agreed_to_lose(),
+            parting: self.agreed(controller),
         });
     }
 }

@@ -30,8 +30,13 @@ impl Actions for Studio {
         vec![
             capability("project.save", Action, vec![Right::SaveProject]),
             capability("project.open", Action, vec![Right::SaveProject]),
+            capability("theme.set", Action, vec![Right::SaveProject]),
             capability("export.start", Job, vec![Right::Export, Right::WriteFiles]),
         ]
+    }
+
+    fn is_about_project(&self, action: &str, _: &Value) -> bool {
+        action != "theme.set"
     }
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
@@ -202,6 +207,31 @@ fn an_action_that_opens_a_project_is_not_repeated() {
     desk.host.open(opened(film())).unwrap();
     let late = save();
     assert_eq!(code(late).1, reasons::OPERATION_OF_FORMER_PROJECT);
+}
+
+/// Дело самой программы, а не проекта: `seen` у него не спрашивают, каким бы его ни прислали, и смена проекта ему не мешает. Повтор
+/// узнают и после неё. А делу проекта без `seen` отказывают словами.
+#[test]
+fn an_action_of_the_program_does_not_care_about_the_project() {
+    let (desk, studio) = studio();
+    let ann = desk.editor("ann");
+    let set = |seen, key: &str| ann.act_seeing(seen, key, "theme.set", json!({}));
+    let old = ann.situation().event;
+    set(None, "first").unwrap();
+    desk.host.open(opened(film())).unwrap();
+    for (key, seen) in [
+        ("first", None),
+        ("former project", Some(old)),
+        ("unheard of", Some(EventNumber(u64::MAX))),
+    ] {
+        set(seen, key).unwrap();
+    }
+    assert_eq!(studio.done.lock().unwrap().len(), 3, "повтор узнали");
+    let refused = ann
+        .act_seeing(None, "save", "project.save", json!({}))
+        .unwrap_err();
+    assert_eq!(refused.code, RefusalCode::Malformed);
+    assert_eq!(refused.field.as_deref(), Some("seen"));
 }
 
 /// Пока действие идёт, та же просьба не заводит второго такого же, а говорит, что оно ещё делается.

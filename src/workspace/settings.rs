@@ -1,81 +1,55 @@
-//! Настройки рабочего пространства: то, что пользователь настроил в окне, а не в проекте.
+//! Настройки человека: то, что он выбрал для программы, а не для проекта. Тот же проект на другой машине открывается с её
+//! привычками, и файл проекта от них не меняется.
 //!
-//! Здесь живут размеры и видимость панелей и масштаб интерфейса. Это не содержимое документа:
-//! тот же проект можно открыть на другом экране с другой компоновкой, и файл проекта от этого
-//! меняться не должен. Поэтому настройки рабочего пространства хранятся отдельным файлом.
-//!
-//! Значения по умолчанию берутся из [`LayoutConfig`], а не пишутся здесь второй раз:
-//! геометрия окна задаётся в одном месте.
-
-// Импортируем разбор и запись TOML: файл настроек читает и правит человек.
+//! Каждое поле описано тут же ([`described!`]): по-русски, с пределами, со страницей окна и с тем, кому оно видно снаружи. Каким
+//! окно оставили — размеры панелей, приборы, недавние проекты — лежит отдельно, в [`WindowMemory`](super::WindowMemory): файл у них
+//! один, а хозяева разные.
 use super::{
     black_box::BlackBoxSettings, charts::ChartSettings, history::HistorySettings,
     noise::NoiseSettings, notes::NoteSettings, object_masks::ObjectMaskSettings,
     occupied::OccupiedSettings, originals::OriginalsSettings, proxies::ProxySettings,
-    recent::RecentProjects, render_cache::RenderCacheSettings, smooth::SmoothSettings,
+    recent::RecentSettings, render_cache::RenderCacheSettings, smooth::SmoothSettings,
     sound_graphs::SoundGraphSettings, storage::StorageSettings, tables::TableSettings,
     templates::TemplateSettings, tracking::TrackingSettings, variants::VariantSettings,
 };
-use crate::saving::Autosaving;
-use serde::{Deserialize, Serialize};
-use std::time::Duration;
-
-// Импортируем геометрию окна: стартовая компоновка строится для неё.
-use crate::config::LayoutConfig;
-use crate::engine::{shelves::FootageLooks, smooth_frames::SmoothRecipe};
-use crate::model::ear::{EarParameter, PitchBorders};
-use crate::model::time::{TICKS_PER_SECOND, Time};
-use crate::preferences::{
-    DetailSettings, DrawingSettings, FrameFormatSettings, FrameSnapSettings, RecordingSettings,
-    scopes::ScopeSettings,
+use crate::{
+    engine::{shelves::FootageLooks, smooth_frames::SmoothRecipe},
+    model::{
+        ear::{EarParameter, PitchBorders},
+        motion::MotionParameter,
+        time::{TICKS_PER_SECOND, Time},
+    },
+    preferences::{
+        DetailSettings, DrawingSettings, FrameFormatSettings, FrameSnapSettings, RecordingSettings,
+        described::{Limits, described},
+    },
+    saving::Autosaving,
+    session::{ClientSettings, door::DoorSettings},
+    spoken::gaps::GapRules,
+    theme::ThemeChoice,
 };
-use crate::session::{ClientSettings, door::DoorSettings};
-use crate::spoken::gaps::GapRules;
-use crate::theme::ThemeChoice;
-
-// Импортируем запросы размеров: настройки отдают их расчёту компоновки.
-use super::limits::{PanelRequest, PanelRequests};
-use std::ops::RangeInclusive;
-
-// Версия формата файла настроек: чужая версия отвергается, а не читается наугад.
-//
-// Версия 2: размер панели хранится только если пользователь сам двигал кромку; отсутствие
-// ключа означает авто-режим (доли окна). В версии 1 хранились фиксированные
-// пиксели, которые нельзя отличить от «пользователь их не менял».
-pub const WORKSPACE_FORMAT_VERSION: u32 = 2;
+use serde::{Deserialize, Serialize};
+use std::{ops::RangeInclusive, time::Duration};
 
 const TICKS_PER_MILLISECOND: i64 = TICKS_PER_SECOND / 1000;
 
-// Версия с фиксированными размерами панелей: читается и один раз сбрасывается в авто-режим.
-pub const LEGACY_PIXEL_SIZES_VERSION: u32 = 1;
-
-// Масштаб интерфейса: насколько крупно рисуется всё окно.
-// Системный масштаб оставляет решение операционной системе, остальные значения его увеличивают.
-/// Панель ключей такой, какой её оставили.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KeyPanelSettings {
-    /// График вместо рядов.
-    pub curves: bool,
-    /// На графике скорость, а не значение.
-    pub speed: bool,
-    /// Высота графика. Без ключа — обычная.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub height: Option<f32>,
-}
-
-impl KeyPanelSettings {
-    fn is_usual(&self) -> bool {
-        *self == Self::default()
+described! {
+    /// Границы готовых отрезков частот, в герцах. Своего поля в окне нет: у каждого движения под звук границы и так правятся.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct PitchSettings {
+        /// Где у готовых отрезков частот кончается бас, в герцах.
+        #[setting(choice().within(heard_frequencies()))]
+        pub bass_ends_hz: f32,
+        /// Где у готовых отрезков частот начинаются верхи, в герцах. Ниже баса они не начинаются.
+        #[setting(choice().within(heard_frequencies()))]
+        pub treble_starts_hz: f32,
     }
 }
 
-/// Границы готовых отрезков частот, в герцах.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PitchSettings {
-    pub bass_ends_hz: f32,
-    pub treble_starts_hz: f32,
+fn heard_frequencies() -> Limits {
+    let heard = EarParameter::Low.described().limits();
+    (heard.least..=heard.most).into()
 }
 
 impl Default for PitchSettings {
@@ -89,10 +63,6 @@ impl Default for PitchSettings {
 }
 
 impl PitchSettings {
-    fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
-
     /// Нелепые числа из файла прижаты к слышимым частотам, а верхи начинаются не ниже баса.
     pub fn borders(self) -> PitchBorders {
         let usual = PitchBorders::default();
@@ -112,6 +82,8 @@ impl PitchSettings {
     }
 }
 
+// Масштаб интерфейса: насколько крупно рисуется всё окно.
+// Системный масштаб оставляет решение операционной системе, остальные значения его увеличивают.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 // Имена значений совпадают с тем, что человек пишет в файле настроек.
 pub enum UiScale {
@@ -171,214 +143,24 @@ impl UiScale {
     }
 }
 
-// Панель, которой управляет меню Layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PanelId {
-    // Левая панель библиотеки.
-    Library,
-    // Правая панель свойств.
-    Inspector,
-    // Нижняя панель таймлайна.
-    Timeline,
-}
-
-// Реализация списка панелей и их номеров.
-impl PanelId {
-    // Все панели в порядке показа в меню.
-    pub const ALL: [Self; 3] = [Self::Library, Self::Inspector, Self::Timeline];
-
-    // Подпись панели для меню и доступного имени.
-    pub fn label(self) -> &'static str {
-        // Подписи совпадают с тем, как панели называются в интерфейсе.
-        match self {
-            Self::Library => "Library",
-            Self::Inspector => "Inspector",
-            Self::Timeline => "Timeline",
-        }
+described! {
+    /// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct GapSettings {
+        /// Предлагать ли укоротить паузы в речи.
+        #[setting(choice())]
+        pub shorten_pauses: bool,
+        /// С какой длины паузу предлагают укоротить, в миллисекундах.
+        #[setting(choice().within(Self::LONGER_THAN_MS))]
+        pub longer_than_ms: u32,
+        /// Сколько миллисекунд от неё оставить.
+        #[setting(choice().within(Self::LEAVE_MS))]
+        pub leave_ms: u32,
+        /// Предлагать ли вырезать «э-э» и «м-м».
+        #[setting(choice())]
+        pub cut_hesitations: bool,
     }
-
-    // Номер панели в egui: он же ключ её состояния и её тянущейся кромки.
-    // Один источник номера: сброс компоновки и построение панели пользуются им же.
-    pub fn panel_id(self) -> egui::Id {
-        // Номера совпадают с теми, что стояли у панелей раньше: состояние окна не теряется.
-        egui::Id::new(match self {
-            Self::Library => "library",
-            Self::Inspector => "inspector",
-            Self::Timeline => "timeline",
-        })
-    }
-}
-
-// Настройки рабочего пространства целиком: то, что лежит в файле настроек.
-// Поля плоские: файл правят руками, и короткий список ключей читается лучше вложенных таблиц.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-// Незнакомый ключ — ошибка, а не молчание: опечатка в файле не должна теряться.
-#[serde(deny_unknown_fields)]
-pub struct WorkspaceSettings {
-    // Версия формата: обязательное поле, по нему отвергается чужой файл.
-    pub version: u32,
-    // Масштаб интерфейса; без ключа берётся системный.
-    #[serde(default)]
-    pub scale: UiScale,
-    /// Тема оформления. Файл без этого ключа записан до появления тем: там был тёмный вид.
-    #[serde(default)]
-    pub theme: ThemeChoice,
-    // Внешняя ширина левой библиотеки в точках; `None` — пользователь кромку не двигал (авто-режим).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub library_width: Option<f32>,
-    // Показана ли левая библиотека.
-    #[serde(default = "default_visible")]
-    pub library_visible: bool,
-    // Внешняя ширина правой панели свойств в точках; `None` — авто-режим.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inspector_width: Option<f32>,
-    // Показана ли правая панель свойств.
-    #[serde(default = "default_visible")]
-    pub inspector_visible: bool,
-    // Внешняя высота таймлайна в точках; `None` — авто-режим.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline_height: Option<f32>,
-    // Показан ли таймлайн.
-    #[serde(default = "default_visible")]
-    pub timeline_visible: bool,
-    // Ставить ли воспроизведение на паузу, когда пользователь тянет плейхед.
-    //
-    // Настройка рабочего пространства, а не проекта: она про то, как человек работает с окном,
-    // и тот же проект на другой машине должен открываться с привычным ему поведением.
-    #[serde(default = "default_pause_on_scrub")]
-    pub pause_on_scrub: bool,
-    /// Показан ли микшер справа от дорожек.
-    #[serde(default)]
-    pub mixer_visible: bool,
-    /// Сохранять ли проект самостоятельно, когда у него уже есть файл. Без ключа включено:
-    /// потерянный монтаж дороже возможности закрыть проект, не сохраняя.
-    #[serde(default = "default_autosave")]
-    pub autosave: bool,
-    /// Раз в сколько секунд писать проект самому. Число за краем из файла встаёт на край.
-    #[serde(default = "default_autosave_seconds")]
-    pub autosave_seconds: u32,
-    /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
-    #[serde(default = "default_hover_previews")]
-    pub hover_previews: bool,
-    /// Выделяет ли щелчок по картинке клип под курсором.
-    #[serde(default = "default_picture_picking")]
-    pub picture_picking: bool,
-    /// Имена избранных эффектов.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub favorite_effects: Vec<String>,
-    /// Имя модели распознавания речи. Без ключа — самая точная из каталога.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speech_model: Option<String>,
-    /// Оставлять ли музыку целой, когда слова вырезают по тексту. Без ключа — оставлять.
-    #[serde(default = "default_keep_music")]
-    pub keep_music: bool,
-    /// Проходит ли путь клипа через новые точки плавно, а не углом. Без ключа — плавно.
-    #[serde(default = "default_round_paths")]
-    pub round_paths: bool,
-    /// К чему липнет то, что ведут рукой по кадру.
-    #[serde(default, skip_serializing_if = "FrameSnapSettings::is_usual")]
-    pub frame_snap: FrameSnapSettings,
-    /// Готовые форматы кадра и зоны площадок.
-    #[serde(default, skip_serializing_if = "FrameFormatSettings::is_usual")]
-    pub frame_formats: FrameFormatSettings,
-    /// Что показывает панель ключей и какой она высоты.
-    #[serde(default, skip_serializing_if = "KeyPanelSettings::is_usual")]
-    pub key_panel: KeyPanelSettings,
-    /// Сколько секунд длятся новые появления и уходы. Без ключа у каждого движения длина своя.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub motion_seconds: Option<f32>,
-    /// Сколько секунд льётся самое большее новая вода, песок или снег: каждую секунду надо посчитать. Длиннее клип тянут за
-    /// край. Своего поля в окне настроек нет.
-    #[serde(default = "default_matter_seconds")]
-    pub matter_seconds: f32,
-    /// Ввоз рисунков SVG.
-    #[serde(default, skip_serializing_if = "DrawingSettings::is_usual")]
-    pub drawings: DrawingSettings,
-    /// Ввоз таблиц.
-    #[serde(default, skip_serializing_if = "TableSettings::is_usual")]
-    pub tables: TableSettings,
-    /// Какой появляется новая диаграмма.
-    #[serde(default, skip_serializing_if = "ChartSettings::is_usual")]
-    pub charts: ChartSettings,
-    /// Папка шаблонов и их наибольший размер.
-    #[serde(default, skip_serializing_if = "TemplateSettings::is_usual")]
-    pub templates: TemplateSettings,
-    /// Где у готовых отрезков частот кончается бас и начинаются верхи. Своего поля в окне нет: у
-    /// каждого движения под звук границы и так правятся.
-    #[serde(default, skip_serializing_if = "PitchSettings::is_usual")]
-    pub pitch: PitchSettings,
-    /// Запись движения рукой.
-    #[serde(default, skip_serializing_if = "RecordingSettings::is_usual")]
-    pub recording: RecordingSettings,
-    /// Какие паузы предлагать укоротить.
-    #[serde(default)]
-    pub gaps: GapSettings,
-    /// Цветовые приборы.
-    #[serde(default)]
-    pub scopes: ScopeSettings,
-    /// Как искать предметы.
-    #[serde(default)]
-    pub tracking: TrackingSettings,
-    /// Чистка шума.
-    #[serde(default)]
-    pub noise: NoiseSettings,
-    /// Прибавленные детали.
-    #[serde(default)]
-    pub detail: DetailSettings,
-    /// Плавные кадры.
-    #[serde(default)]
-    pub smooth_motion: SmoothSettings,
-    /// Сетка нот и новые клипы с инструментом.
-    #[serde(default, skip_serializing_if = "NoteSettings::is_usual")]
-    pub notes: NoteSettings,
-    /// Панель сравнения веток.
-    #[serde(default, skip_serializing_if = "VariantSettings::is_usual")]
-    pub variants: VariantSettings,
-    /// Как считать инструменты и обработку звука. Своей страницы в окне нет.
-    #[serde(default, skip_serializing_if = "SoundGraphSettings::is_usual")]
-    pub sound_graphs: SoundGraphSettings,
-    /// Вырезание предметов.
-    #[serde(default)]
-    pub object_masks: ObjectMaskSettings,
-    /// Где лежит кеш и сколько ему можно занять.
-    #[serde(default)]
-    pub storage: StorageSettings,
-    /// Что редактор помнит о своих последних минутах.
-    #[serde(default, skip_serializing_if = "BlackBoxSettings::is_usual")]
-    pub black_box: BlackBoxSettings,
-    /// Как считать кадры впрок.
-    #[serde(default)]
-    pub render_cache: RenderCacheSettings,
-    /// Как проверять отрезок по исходникам.
-    #[serde(default)]
-    pub originals: OriginalsSettings,
-    /// Сколько отмен помнить.
-    #[serde(default, skip_serializing_if = "HistorySettings::is_usual")]
-    pub history: HistorySettings,
-    /// Сколько ядро держит для окна и других программ, которые правят проект.
-    #[serde(default, skip_serializing_if = "ClientSettings::is_usual")]
-    pub clients: ClientSettings,
-    /// Кого пускать к редактору снаружи. По умолчанию — никого.
-    #[serde(default, skip_serializing_if = "DoorSettings::is_usual")]
-    pub door: DoorSettings,
-    /// Что делать с клипом, который ведут на занятое место.
-    #[serde(default)]
-    pub occupied: OccupiedSettings,
-    #[serde(default, skip_serializing_if = "RecentProjects::is_usual")]
-    pub recent: RecentProjects,
-    /// Лёгкие копии тяжёлых файлов.
-    #[serde(default)]
-    pub proxies: ProxySettings,
-}
-
-/// Правила поиска пауз так, как они лежат в файле: в миллисекундах.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GapSettings {
-    pub shorten_pauses: bool,
-    pub longer_than_ms: u32,
-    pub leave_ms: u32,
-    pub cut_hesitations: bool,
 }
 
 impl GapSettings {
@@ -424,21 +206,198 @@ impl Default for GapSettings {
     }
 }
 
-// Стартовые размеры панелей берём из геометрии окна: второго источника значений не заводим.
-impl Default for WorkspaceSettings {
-    // Возвращаем стартовую компоновку.
-    fn default() -> Self {
-        // Собираем значения из конфига геометрии.
-        Self::from_layout(&LayoutConfig::default())
+described! {
+    /// Все настройки человека, а с ними то, что открыто одному владельцу.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct WorkspaceSettings {
+        /// Масштаб интерфейса. Без ключа — системный.
+        #[setting(choice().named("interface.scale").on(SettingsPage::General))]
+        pub scale: UiScale,
+        /// Тема оформления: тёмная, светлая или как у рабочего стола.
+        #[setting(choice().named("interface.theme").on(SettingsPage::General))]
+        pub theme: ThemeChoice,
+        /// Останавливать ли воспроизведение, когда плейхед тянут рукой.
+        #[setting(choice().named("playback.pause_on_scrub").on(SettingsPage::Playback))]
+        pub pause_on_scrub: bool,
+        /// Сохранять ли проект самостоятельно, когда у него уже есть файл. Обычно включено: потерянный монтаж дороже
+        /// возможности закрыть проект, не сохраняя.
+        #[setting(owner_only(Why::WritesToDisk).named("project.autosave").on(SettingsPage::General))]
+        pub autosave: bool,
+        /// Раз в сколько секунд писать проект самому.
+        #[setting(owner_only(Why::WritesToDisk).named("project.autosave_seconds").on(SettingsPage::General))]
+        pub autosave_seconds: u32,
+        /// Показывать ли эффект в просмотре, пока мышь стоит на его плитке.
+        #[setting(choice().named("library.hover_previews").on(SettingsPage::Playback))]
+        pub hover_previews: bool,
+        /// Выделяет ли щелчок по картинке клип под курсором.
+        #[setting(choice().named("preview.picture_picking").on(SettingsPage::Playback))]
+        pub picture_picking: bool,
+        /// Имена избранных эффектов.
+        #[setting(choice().named("library.favorite_effects"))]
+        pub favorite_effects: Vec<String>,
+        /// Имя модели распознавания речи. Без ключа — самая точная из каталога.
+        #[setting(owner_only(Why::NeedsWarning).named("speech.model"))]
+        pub speech_model: Option<String>,
+        /// Оставлять ли музыку целой, когда слова вырезают по тексту.
+        #[setting(choice().named("speech.keep_music").on(SettingsPage::General))]
+        pub keep_music: bool,
+        /// Проходит ли путь клипа через новые точки плавно, а не углом.
+        #[setting(choice().named("motion.round_paths").on(SettingsPage::General))]
+        pub round_paths: bool,
+        /// Сколько секунд длятся новые появления и уходы. Без ключа у каждого движения длина своя.
+        #[setting(choice().named("motion.seconds").within(length_of_motions()).on(SettingsPage::General))]
+        pub motion_seconds: Option<f32>,
+        /// Сколько секунд льётся самое большее новая вода, песок или снег: каждую секунду надо посчитать. Длиннее клип тянут
+        /// за край.
+        #[setting(choice().named("matter.seconds").within(Self::MATTER_SECONDS))]
+        pub matter_seconds: f32,
+        /// К чему липнет то, что ведут рукой по кадру.
+        #[setting(section::<FrameSnapSettings>())]
+        pub frame_snap: FrameSnapSettings,
+        /// Готовые форматы кадра и зоны площадок.
+        #[setting(section::<FrameFormatSettings>())]
+        pub frame_formats: FrameFormatSettings,
+        /// Ввоз рисунков SVG.
+        #[setting(section::<DrawingSettings>())]
+        pub drawings: DrawingSettings,
+        /// Ввоз таблиц.
+        #[setting(section::<TableSettings>())]
+        pub tables: TableSettings,
+        /// Какой появляется новая диаграмма.
+        #[setting(section::<ChartSettings>())]
+        pub charts: ChartSettings,
+        /// Папка шаблонов и их наибольший размер.
+        #[setting(section::<TemplateSettings>())]
+        pub templates: TemplateSettings,
+        /// Границы готовых отрезков частот.
+        #[setting(section::<PitchSettings>())]
+        pub pitch: PitchSettings,
+        /// Запись движения рукой.
+        #[setting(section::<RecordingSettings>())]
+        pub recording: RecordingSettings,
+        /// Какие паузы предлагать укоротить.
+        #[setting(section::<GapSettings>())]
+        pub gaps: GapSettings,
+        /// Как искать предметы.
+        #[setting(section::<TrackingSettings>())]
+        pub tracking: TrackingSettings,
+        /// Чистка шума.
+        #[setting(section::<NoiseSettings>())]
+        pub noise: NoiseSettings,
+        /// Прибавленные детали.
+        #[setting(section::<DetailSettings>())]
+        pub detail: DetailSettings,
+        /// Плавные кадры.
+        #[setting(section::<SmoothSettings>())]
+        pub smooth_motion: SmoothSettings,
+        /// Новые клипы с инструментом.
+        #[setting(section::<NoteSettings>())]
+        pub notes: NoteSettings,
+        /// Панель сравнения веток.
+        #[setting(section::<VariantSettings>())]
+        pub variants: VariantSettings,
+        /// Как считать инструменты и обработку звука.
+        #[setting(section::<SoundGraphSettings>().reined_by(SoundGraphSettings::reined))]
+        pub sound_graphs: SoundGraphSettings,
+        /// Вырезание предметов.
+        #[setting(section::<ObjectMaskSettings>())]
+        pub object_masks: ObjectMaskSettings,
+        /// Где лежит кеш и сколько ему можно занять.
+        #[setting(section::<StorageSettings>())]
+        pub storage: StorageSettings,
+        /// Что редактор помнит о своих последних минутах.
+        #[setting(owner_only(Why::KeepsWatch).on(SettingsPage::Diagnostics))]
+        pub black_box: BlackBoxSettings,
+        /// Как считать кадры впрок.
+        #[setting(section::<RenderCacheSettings>())]
+        pub render_cache: RenderCacheSettings,
+        /// Как проверять отрезок по исходникам.
+        #[setting(section::<OriginalsSettings>())]
+        pub originals: OriginalsSettings,
+        /// Сколько отмен помнить.
+        #[setting(section::<HistorySettings>())]
+        pub history: HistorySettings,
+        /// Сколько ядро держит для окна и других программ, которые правят проект.
+        #[setting(owner_only(Why::OpensAccess))]
+        pub clients: ClientSettings,
+        /// Кого пускать к редактору снаружи. По умолчанию — никого.
+        #[setting(owner_only(Why::OpensAccess).on(SettingsPage::Connections))]
+        pub door: DoorSettings,
+        /// Что делать с клипом, который ведут на занятое место.
+        #[setting(section::<OccupiedSettings>())]
+        pub occupied: OccupiedSettings,
+        /// Сколько открытых проектов помнить.
+        #[setting(section::<RecentSettings>())]
+        pub recent: RecentSettings,
+        /// Лёгкие копии тяжёлых файлов.
+        #[setting(section::<ProxySettings>())]
+        pub proxies: ProxySettings,
     }
 }
 
-// Реализация чтения и правки отдельных значений.
+fn length_of_motions() -> Limits {
+    let lengths = MotionParameter::Length.described().limits();
+    (lengths.least..=lengths.most).into()
+}
+
+impl Default for WorkspaceSettings {
+    fn default() -> Self {
+        Self {
+            scale: UiScale::default(),
+            theme: ThemeChoice::default(),
+            // Так ведут себя настольные редакторы.
+            pause_on_scrub: true,
+            autosave: true,
+            autosave_seconds: 30,
+            hover_previews: true,
+            picture_picking: true,
+            favorite_effects: Vec::new(),
+            speech_model: None,
+            keep_music: true,
+            round_paths: true,
+            motion_seconds: None,
+            matter_seconds: 10.0,
+            frame_snap: FrameSnapSettings::default(),
+            frame_formats: FrameFormatSettings::default(),
+            drawings: DrawingSettings::default(),
+            tables: TableSettings::default(),
+            charts: ChartSettings::default(),
+            templates: TemplateSettings::default(),
+            pitch: PitchSettings::default(),
+            recording: RecordingSettings::default(),
+            gaps: GapSettings::default(),
+            tracking: TrackingSettings::default(),
+            noise: NoiseSettings::default(),
+            detail: DetailSettings::default(),
+            smooth_motion: SmoothSettings::default(),
+            notes: NoteSettings::default(),
+            variants: VariantSettings::default(),
+            sound_graphs: SoundGraphSettings::default(),
+            object_masks: ObjectMaskSettings::default(),
+            storage: StorageSettings::default(),
+            black_box: BlackBoxSettings::default(),
+            render_cache: RenderCacheSettings::default(),
+            originals: OriginalsSettings::default(),
+            history: HistorySettings::default(),
+            clients: ClientSettings::default(),
+            door: DoorSettings::default(),
+            occupied: OccupiedSettings::default(),
+            recent: RecentSettings::default(),
+            proxies: ProxySettings::default(),
+        }
+    }
+}
+
 impl WorkspaceSettings {
+    /// Чаще запись мешала бы работе с большим проектом, реже — теряла бы слишком много при сбое.
+    pub const AUTOSAVE_SECONDS: RangeInclusive<u32> = 5..=600;
+    /// Короче секунды вода не успеет долететь, а дольше десяти минут расчёта никто не ждёт.
+    const MATTER_SECONDS: RangeInclusive<f32> = 1.0..=600.0;
+
     pub fn autosaving(&self) -> Autosaving {
-        let seconds = self
-            .autosave_seconds
-            .clamp(*AUTOSAVE_SECONDS.start(), *AUTOSAVE_SECONDS.end());
+        let limits = Self::AUTOSAVE_SECONDS;
+        let seconds = self.autosave_seconds.clamp(*limits.start(), *limits.end());
         Autosaving {
             is_on: self.autosave,
             every: Duration::from_secs(seconds.into()),
@@ -459,265 +418,11 @@ impl WorkspaceSettings {
 
     /// Самая большая длина нового клипа вещества. Нелепое число из файла прижато.
     pub fn longest_new_matter(&self) -> Time {
-        // Короче секунды вода не успеет долететь, а час расчёта никому не нужен.
-        let limits = 1.0..=600.0;
-        let usual = default_matter_seconds();
+        let limits = Self::MATTER_SECONDS;
         let seconds = Some(self.matter_seconds).filter(|seconds| seconds.is_finite());
         let seconds = seconds
-            .unwrap_or(usual)
+            .unwrap_or(Self::default().matter_seconds)
             .clamp(*limits.start(), *limits.end());
         Time::try_from_secs_f64(f64::from(seconds)).unwrap_or(Time::ZERO)
     }
-
-    // Собираем стартовую компоновку: размеры панелей не заданы, их считает авто-режим.
-    //
-    // Конкретные доли окна живут в `LayoutConfig::auto_layout` и применяются при расчёте плана,
-    // поэтому здесь геометрия не читается; параметр оставлен, чтобы вызовы «стартовая
-    // компоновка для этой геометрии» не менялись и стартовые значения не читались из другого места.
-    pub fn from_layout(_layout: &LayoutConfig) -> Self {
-        // Заполняем каждое поле стартовым значением.
-        Self {
-            // Текущая версия формата.
-            version: WORKSPACE_FORMAT_VERSION,
-            // Масштаб по умолчанию системный.
-            scale: UiScale::default(),
-            theme: ThemeChoice::default(),
-            // Размер библиотеки не задан пользователем.
-            library_width: None,
-            // Панели по умолчанию показаны.
-            library_visible: true,
-            // Размер панели свойств не задан пользователем.
-            inspector_width: None,
-            // Панель свойств по умолчанию показана.
-            inspector_visible: true,
-            // Высота таймлайна не задана пользователем.
-            timeline_height: None,
-            // Таймлайн по умолчанию показан.
-            timeline_visible: true,
-            // Пауза при скраббинге включена: так ведут себя настольные редакторы.
-            pause_on_scrub: default_pause_on_scrub(),
-            mixer_visible: false,
-            autosave: default_autosave(),
-            autosave_seconds: default_autosave_seconds(),
-            hover_previews: default_hover_previews(),
-            picture_picking: default_picture_picking(),
-            favorite_effects: Vec::new(),
-            speech_model: None,
-            keep_music: default_keep_music(),
-            round_paths: default_round_paths(),
-            frame_snap: FrameSnapSettings::default(),
-            frame_formats: FrameFormatSettings::default(),
-            motion_seconds: None,
-            matter_seconds: default_matter_seconds(),
-            drawings: DrawingSettings::default(),
-            tables: TableSettings::default(),
-            charts: ChartSettings::default(),
-            templates: TemplateSettings::default(),
-            key_panel: KeyPanelSettings::default(),
-            pitch: PitchSettings::default(),
-            recording: RecordingSettings::default(),
-            gaps: GapSettings::default(),
-            scopes: ScopeSettings::default(),
-            tracking: TrackingSettings::default(),
-            noise: NoiseSettings::default(),
-            detail: DetailSettings::default(),
-            smooth_motion: SmoothSettings::default(),
-            notes: NoteSettings::default(),
-            variants: VariantSettings::default(),
-            sound_graphs: SoundGraphSettings::default(),
-            object_masks: ObjectMaskSettings::default(),
-            storage: StorageSettings::default(),
-            black_box: BlackBoxSettings::default(),
-            render_cache: RenderCacheSettings::default(),
-            originals: OriginalsSettings::default(),
-            history: HistorySettings::default(),
-            clients: ClientSettings::default(),
-            door: DoorSettings::default(),
-            occupied: OccupiedSettings::default(),
-            recent: RecentProjects::default(),
-            proxies: ProxySettings::default(),
-        }
-    }
-
-    // Ставится ли воспроизведение на паузу при скраббинге.
-    pub fn pause_on_scrub(&self) -> bool {
-        // Возвращаем сохранённое значение настройки.
-        self.pause_on_scrub
-    }
-
-    // Записываем настройку паузы при скраббинге.
-    pub fn set_pause_on_scrub(&mut self, pause: bool) {
-        // Сохраняем выбор пользователя.
-        self.pause_on_scrub = pause;
-    }
-
-    // Что просят для панели: авто-режим или размер, который пользователь задал вручную.
-    pub fn panel_request(&self, panel: PanelId) -> PanelRequest {
-        // Выбираем поле нужной панели.
-        let stored = match panel {
-            // Ширина библиотеки.
-            PanelId::Library => self.library_width,
-            // Ширина панели свойств.
-            PanelId::Inspector => self.inspector_width,
-            // Высота таймлайна.
-            PanelId::Timeline => self.timeline_height,
-        };
-        // Отсутствующее значение — это авто-режим, а не размер «ноль».
-        stored.map_or(PanelRequest::Auto, PanelRequest::Fixed)
-    }
-
-    // Запоминаем размер, который пользователь задал вручную: с этого момента панель не авто.
-    pub fn set_panel_size(&mut self, panel: PanelId, size: f32) {
-        // Пишем в поле нужной панели.
-        match panel {
-            // Ширина библиотеки.
-            PanelId::Library => self.library_width = Some(size),
-            // Ширина панели свойств.
-            PanelId::Inspector => self.inspector_width = Some(size),
-            // Высота таймлайна.
-            PanelId::Timeline => self.timeline_height = Some(size),
-        }
-    }
-
-    // Переводим настройки из версии 1: фиксированные пиксели сбрасываются в авто-режим.
-    //
-    // Старый файл не отличал «пользователь двигал кромку» от «размер по умолчанию», поэтому
-    // сохранить из него можно только видимость панелей, масштаб и паузу при скраббинге.
-    // Новую геометрию по умолчанию сброс даёт пользователю один раз.
-    pub fn migrate_from_pixel_sizes(&mut self) {
-        // Размеры панелей возвращаются к авто-режиму.
-        self.library_width = None;
-        self.inspector_width = None;
-        self.timeline_height = None;
-        // Файл теперь в текущем формате: при следующей записи версия уже новая.
-        self.version = WORKSPACE_FORMAT_VERSION;
-    }
-
-    // Показана ли панель.
-    pub fn panel_visible(&self, panel: PanelId) -> bool {
-        // Читаем поле нужной панели.
-        match panel {
-            // Приборы стоят на месте библиотеки, даже если сама она скрыта.
-            PanelId::Library => self.library_visible || self.scopes.open,
-            // Видимость панели свойств.
-            PanelId::Inspector => self.inspector_visible,
-            // Видимость таймлайна.
-            PanelId::Timeline => self.timeline_visible,
-        }
-    }
-
-    // Показываем или скрываем панель.
-    pub fn set_panel_visible(&mut self, panel: PanelId, visible: bool) {
-        // Пишем в поле нужной панели.
-        match panel {
-            // Видимость библиотеки.
-            PanelId::Library => {
-                self.library_visible = visible;
-                // Скрывают место целиком, вместе с приборами.
-                self.scopes.open &= visible;
-            }
-            // Видимость панели свойств.
-            PanelId::Inspector => self.inspector_visible = visible,
-            // Видимость таймлайна.
-            PanelId::Timeline => self.timeline_visible = visible,
-        }
-    }
-
-    // Отдаём, какие панели показаны: скрытая панель места не занимает.
-    pub fn visibility(&self) -> crate::workspace::limits::PanelVisibility {
-        // Собираем видимость трёх панелей в одну структуру для расчёта компоновки.
-        crate::workspace::limits::PanelVisibility {
-            // Видимость библиотеки.
-            library: self.library_visible,
-            // Видимость панели свойств.
-            inspector: self.inspector_visible,
-            // Видимость таймлайна.
-            timeline: self.timeline_visible,
-        }
-    }
-
-    // Отдаём запросы размеров панелей: их пределы считает геометрия окна.
-    pub fn requested_panels(&self) -> PanelRequests {
-        // Собираем три запроса в одну структуру для расчёта пределов.
-        PanelRequests {
-            // Запрос ширины библиотеки.
-            library: self.panel_request(PanelId::Library),
-            // Запрос ширины панели свойств.
-            inspector: self.panel_request(PanelId::Inspector),
-            // Запрос высоты таймлайна.
-            timeline: self.panel_request(PanelId::Timeline),
-        }
-    }
-
-    // Имя поля с недопустимым значением: разбор такого файла отвергается.
-    // Размер панели, если он задан, обязан быть конечным и положительным: ноль и «не число»
-    // компоновку ломают. Отсутствующий размер допустим: это авто-режим.
-    pub fn invalid_key(&self) -> Option<&'static str> {
-        // Проверяем каждое числовое поле по очереди.
-        if !is_valid_optional_size(self.library_width) {
-            // Ширина библиотеки не годится.
-            return Some("library_width");
-        }
-        // Проверяем ширину панели свойств.
-        if !is_valid_optional_size(self.inspector_width) {
-            // Ширина панели свойств не годится.
-            return Some("inspector_width");
-        }
-        // Проверяем высоту таймлайна.
-        if !is_valid_optional_size(self.timeline_height) {
-            // Высота таймлайна не годится.
-            return Some("timeline_height");
-        }
-        // Все значения допустимы.
-        None
-    }
-}
-
-// Проверяем заданный размер панели: отсутствие допустимо, присутствующее — конечное положительное.
-fn is_valid_optional_size(size: Option<f32>) -> bool {
-    // Нечисловые значения и бесконечность отвергаются: они ломают расчёт пределов.
-    size.is_none_or(|value| value.is_finite() && value > 0.0)
-}
-
-const fn default_round_paths() -> bool {
-    true
-}
-
-const fn default_matter_seconds() -> f32 {
-    10.0
-}
-
-const fn default_keep_music() -> bool {
-    true
-}
-
-const fn default_picture_picking() -> bool {
-    true
-}
-
-const fn default_hover_previews() -> bool {
-    true
-}
-
-/// Чаще запись мешала бы работе с большим проектом, реже — теряла бы слишком много при сбое.
-pub const AUTOSAVE_SECONDS: std::ops::RangeInclusive<u32> = 5..=600;
-
-const fn default_autosave_seconds() -> u32 {
-    30
-}
-
-const fn default_autosave() -> bool {
-    true
-}
-
-// Панель по умолчанию показана: скрытой панели пользователь не ожидает.
-fn default_visible() -> bool {
-    // Отвечаем согласием.
-    true
-}
-
-// Пауза при скраббинге по умолчанию включена: тянуть плейхед во время игры неудобно.
-fn default_pause_on_scrub() -> bool {
-    // Отвечаем согласием.
-    true
 }

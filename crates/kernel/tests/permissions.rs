@@ -18,6 +18,7 @@ fn scoped(right: Right, decision: Decision, scope: Scope) -> Grant {
 fn in_variants(variants: &[u64]) -> Scope {
     Scope {
         variants: variants.iter().copied().map(VariantId).collect(),
+        project: Some(project()),
         ..Scope::default()
     }
 }

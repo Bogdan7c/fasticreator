@@ -481,6 +481,27 @@ fn a_button_answers_only_for_its_own_note() {
     }
 }
 
+/// Длинному сообщению и длинной подписи хватает места обоим: ни одно не ложится на другое и не вытесняет его.
+#[test]
+fn a_message_and_a_note_share_the_bar() {
+    let mut desk = Desk::new();
+    desk.window()
+        .harness
+        .set_size(egui::Vec2::new(1360.0, 780.0));
+    let first = desk.video(0);
+    desk.point(json!({ "object": clip(first) }), &"too bright ".repeat(15));
+    let long = "Nothing was taken from the variant. ".repeat(8);
+    desk.app().state.notify(long.clone());
+    desk.window().settle();
+    let harness = &desk.window().harness;
+    let place = |words: &str| harness.get_by_label_contains(words).rect();
+    let [message, note] = ["Nothing was taken", "Helper points at"].map(place);
+    assert!(message.right() < note.left(), "{message} {note}");
+    assert!(message.width() > 200.0 && note.width() > 200.0);
+    desk.window().click("Show");
+    assert_eq!(desk.state().chosen.clips, [clip(first)]);
+}
+
 /// Пока кнопку держали, слева погасло сообщение, и полоса перестроилась: щелчок всё равно засчитан.
 #[test]
 fn a_fading_message_does_not_steal_the_click() {

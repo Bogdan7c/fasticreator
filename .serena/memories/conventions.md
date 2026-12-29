@@ -20,7 +20,7 @@
 
 ## Settings instead of hardcode ("build it yourself", owner's rule 24.12.2026)
 - Anything a person could want different is a setting with a good default; full text in `AGENTS.md`, review checklist in `REVIEW.md`.
-- User settings: `src/workspace/*` (own struct per section, `serde(default, deny_unknown_fields)`, limits as associated constants, clamped on read, listed in `reset_layout`), controls in `src/ui/settings/*`, actions in `ui/settings/mod.rs::SettingsAction`, executed by `app/settings_desk.rs`. Engine crates get values as parameters.
+- User settings: `src/workspace/*`, own struct per section inside `described!`; the way to add one and who may see it: `mem:settings`. Controls in `src/ui/settings/*`, actions in `ui/settings/mod.rs::SettingsAction`, executed by `app/settings_desk.rs`. Engine crates get values as parameters.
 - A constant left in code carries a comment why it is not a setting.
 
 ## Document model rules
@@ -68,7 +68,7 @@
 - The project file holds document content only. New fields are added with `#[serde(default)]`.
 - Whole documents enter the model only through `Project::restore`. Restore does **not** enforce main-track overlap: that is a rule of user edits, not a document invariant.
 - Bytes reach the disk only through `ProjectWriter` (atomic temp file + rename).
-- The project path is owned by `app::save_flow::SaveFlow` (`location`, `pick_media_files`); layout state lives in `workspace::Workspace`.
+- The project path is owned by `app::save_flow::SaveFlow` (`location`, `pick_media_files`); layout state lives in `workspace::WindowMemory`, owned by `workspace::Workspace`.
 - egui `Area`-based UI (popups, modals, the marker name field) paints nothing on its first frame: headless tests must draw two frames before searching for texts.
 
 ## Rendering and tests

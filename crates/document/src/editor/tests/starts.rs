@@ -9,7 +9,7 @@ use crate::model::{
     keyframe::StyleParameter,
     knowledge::Knowledge,
     media::MediaRemovalPolicy,
-    project::{GapPolicy, LinkPolicy, Place, Sides, Step},
+    project::{GapPolicy, LinkPolicy, Place, Sides},
 };
 
 const OPACITY: StyleParameter = StyleParameter::Opacity;
@@ -35,53 +35,35 @@ fn opacity(document: &Project, clip: ClipId) -> f32 {
     document.clip(clip).unwrap().style().opacity
 }
 
-/// Поздний приём увёл значение и вернул его обратно. По снимкам этого не видно, но значение теперь его: вместе с ранним оно не уходит.
+/// Раннюю работу сняли, а поздняя стоит: о чём спорят, остаётся за ней, остальное уходит вместе с ранней.
 #[test]
-fn a_value_that_came_back_belongs_to_the_later_step() {
+fn the_later_step_keeps_what_both_have_changed() {
     let it = scene();
-    let was = opacity(&it.document, it.title);
     let first = vec![turn(it.title, OPACITY, 40.0), turn(it.title, TURN, 9.0)];
-    let reached = done(&it.document, Place::MAIN, first);
-    let away = done(&reached, Place::MAIN, vec![turn(it.title, OPACITY, 70.0)]);
-    let ours = done(&away, Place::MAIN, vec![turn(it.title, OPACITY, 40.0)]);
+    let from = done(&it.document, Place::MAIN, first);
+    let to = done(&from, Place::MAIN, vec![turn(it.title, OPACITY, 70.0)]);
     let sides = Sides {
-        base: &reached,
-        ours: &ours,
+        base: &from,
+        ours: &to,
         theirs: &it.document,
     };
-    let step = |from: &Project, to: &Project| Step {
-        from: from.clone(),
-        to: to.clone(),
-    };
-    let later = [step(&away, &ours), step(&reached, &away)];
-    let start = sides.merge_starts(&later, &Knowledge::default());
+    let start = sides.merge_starts(&Knowledge::default());
     let style = start.clip(it.title).unwrap().style();
     let before = it.document.clip(it.title).unwrap().style();
-    assert_eq!((style.opacity, style.rotation), (40.0, before.rotation));
-    // Поздних шагов не было — уходит всё, что принёс ранний.
-    let start = sides.merge_starts(&[], &Knowledge::default());
-    assert_eq!(opacity(&start, it.title), was);
-}
-
-/// Всё, что принёс ранний приём, поздний увёл и вернул. Уходить нечему: начало прежнее.
-#[test]
-fn nothing_leaves_when_the_later_step_owns_it_all() {
-    let it = scene();
-    let step =
-        |from: &Project, value| done(from, Place::MAIN, vec![turn(it.title, OPACITY, value)]);
-    let reached = step(&it.document, 40.0);
-    let away = step(&reached, 70.0);
-    let ours = step(&away, 40.0);
+    assert_eq!((style.opacity, style.rotation), (70.0, before.rotation));
+    // Кроме спорного, ранняя ничего и не принесла: поздняя остаётся целиком.
+    let from = done(
+        &it.document,
+        Place::MAIN,
+        vec![turn(it.title, OPACITY, 40.0)],
+    );
+    let to = done(&from, Place::MAIN, vec![turn(it.title, OPACITY, 70.0)]);
     let sides = Sides {
-        base: &reached,
-        ours: &ours,
+        base: &from,
+        ours: &to,
         theirs: &it.document,
     };
-    let later = [Step {
-        from: away,
-        to: ours.clone(),
-    }];
-    assert_eq!(sides.merge_starts(&later, &Knowledge::default()), ours);
+    assert_eq!(sides.merge_starts(&Knowledge::default()), to);
 }
 
 /// Ранняя работа убрала клип, а поздняя — и сам файл, из которого он сделан. Вернуть клип некуда, но возвращается всё остальное.
@@ -101,7 +83,7 @@ fn what_stands_on_a_lost_thing_yields_alone() {
         ours: &ours,
         theirs: &it.document,
     };
-    let start = sides.merge_starts(&[], &Knowledge::default());
+    let start = sides.merge_starts(&Knowledge::default());
     assert!(start.clip(it.audio).is_none() && start.media_source(media).is_none());
     assert_eq!(opacity(&start, it.title), opacity(&it.document, it.title));
 }
@@ -127,7 +109,7 @@ fn a_knob_of_lost_copies_yields_alone() {
         ours: &ours,
         theirs: &theirs,
     };
-    let start = sides.merge_starts(&[], &Knowledge::default());
+    let start = sides.merge_starts(&Knowledge::default());
     assert!(start.clip(it.title).unwrap().copies().is_none());
     assert_eq!(opacity(&start, it.video), 40.0);
 }

@@ -30,3 +30,25 @@ fn the_conversation_about_a_frame_is_true() {
     let service = machine.serve_on_a_card(&machine.film_with_a_tone());
     repeat(dialogs, &service.address, (&connector, &secret));
 }
+
+/// Настройки открывает только своё право: ни одна ступень его не даёт.
+#[test]
+fn the_conversation_about_the_settings_is_true() {
+    let machine = Machine::new("guide-settings");
+    let (connector, secret) = machine.connector(&["--level", "watch", "--change-settings"]);
+    let dialogs = dialogs("dialog with the settings");
+    assert_eq!(dialogs.len(), 1);
+    let service = machine.serve(None);
+    repeat(dialogs, &service.address, (&connector, &secret));
+}
+
+/// И полки человека: менять их ступень `edit` тоже не даёт.
+#[test]
+fn the_conversation_about_the_shelves_is_true() {
+    let machine = Machine::new("guide-shelves");
+    let (connector, secret) = machine.connector(&["--level", "watch", "--change-shelves"]);
+    let dialogs = dialogs("dialog with the shelves");
+    assert_eq!(dialogs.len(), 1);
+    let service = machine.serve(None);
+    repeat(dialogs, &service.address, (&connector, &secret));
+}

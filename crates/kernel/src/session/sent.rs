@@ -7,6 +7,7 @@ use super::{
     gestures::{Begin, Show},
     hands::lost,
     history::{Disputed, Seeing, Turn},
+    lock::shielded,
     package::{Case, Closing, Entry, Halt, Means, Order, Since, Unready},
     state::Where,
     waiting::{Awaited, Wanted},
@@ -238,9 +239,18 @@ impl Session {
         action: &Action,
         fingerprint: Fingerprint,
     ) -> Result<Value, Refusal> {
-        let based_on = Since::Seen(BasedOn::Event(action.seen));
+        let port = &self.0.ports.actions;
+        let is_about_project = shielded(|| port.is_about_project(&action.action, &action.input))?;
+        let seen = action.seen.filter(|_| is_about_project);
+        if is_about_project && seen.is_none() {
+            return Err(Refusal::new(RefusalCode::Malformed)
+                .because(reasons::MESSAGE_MALFORMED)
+                .in_field("seen")
+                .with("why", "this action needs the last event you have seen"));
+        }
+        let based_on = seen.map_or(Since::Program, |seen| Since::Seen(BasedOn::Event(seen)));
         let case = Case::sent(link, &action.operation, fingerprint, based_on);
-        let done = self.act(&case, action);
+        let done = self.act(&case, action, seen);
         let done = self.conclude(
             &case,
             done,

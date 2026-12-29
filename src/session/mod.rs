@@ -77,6 +77,14 @@ impl ProgramPorts {
             readings: vec![port],
         }
     }
+
+    /// И ещё один такой порт.
+    #[must_use]
+    pub fn and<Port: Actions + Readings + 'static>(mut self, port: Arc<Port>) -> Self {
+        self.actions.push(port.clone());
+        self.readings.push(port);
+        self
+    }
 }
 
 /// Заводит сессию. `actions` — что программа умеет делать с файлом проекта, `engine` — чем она считает, `program` — всё прочее.

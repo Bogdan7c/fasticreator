@@ -133,13 +133,15 @@ impl LastSave {
             self.is_settled();
             return Ok(Kept::InFile);
         };
-        match self.keep_aside(&place_waits) {
+        // С этого мига речь об этой работе и об этих копиях, что бы ни открыли, пока её собирают.
+        let work = Arc::new(Work::of(&self.host, &self.home));
+        match self.keep_aside(&work, &place_waits) {
             Ok(copy) => {
                 self.is_settled();
                 Ok(Kept::Aside { copy, why })
             }
             Err(why) => {
-                self.note_lost(&why, &place_waits);
+                self.note_lost(&work, &why, &place_waits);
                 Err(why)
             }
         }
@@ -196,7 +198,9 @@ impl LastSave {
         if !may_write {
             return Some(WhyAside::NotAsked);
         }
-        let saving = match home.begin_save(&host, Destination::OwnFile, None, Cause::kernel()) {
+        // Берегут тот проект, который открыт прямо сейчас, какой бы он ни был.
+        let (to, about) = (Destination::OwnFile, host.project_turn());
+        let saving = match home.begin_save(&host, to, about, None, Cause::kernel()) {
             Ok(saving) => saving,
             Err(why) => return Some(WhyAside::NotWritten(why.into())),
         };
@@ -216,9 +220,12 @@ impl LastSave {
     }
 
     /// Кладёт копию туда, где она уцелеет. Нет такого места — хотя бы туда, где она доживёт до перезагрузки.
-    fn keep_aside(&self, patience: &dyn Fn() -> Duration) -> Result<PathBuf, NotSafe> {
-        let work = Arc::new(Work::of(&self.host, &self.home));
-        let why = match self.put(&work, Lifetime::Lasting, patience) {
+    fn keep_aside(
+        &self,
+        work: &Arc<Work>,
+        patience: &dyn Fn() -> Duration,
+    ) -> Result<PathBuf, NotSafe> {
+        let why = match self.put(work, Lifetime::Lasting, patience) {
             Ok(copy) => {
                 let (path, home) = (copy.path().to_owned(), self.home.clone());
                 let work = work.clone();
@@ -227,7 +234,7 @@ impl LastSave {
             }
             Err(why) => why,
         };
-        Err(match self.put(&work, Lifetime::UntilRestart, patience) {
+        Err(match self.put(work, Lifetime::UntilRestart, patience) {
             Ok(copy) => NotSafe::UntilRestart {
                 copy: copy.path().to_owned(),
                 why,
@@ -238,8 +245,22 @@ impl LastSave {
         })
     }
 
-    /// Кладёт копию туда, где она проживёт `wanted`. Ошибка — первая: дальше пробовали уже запасные места.
     fn put(
+        &self,
+        work: &Arc<Work>,
+        wanted: Lifetime,
+        patience: &dyn Fn() -> Duration,
+    ) -> Result<KeptCopy, NotKept> {
+        let kept = self.put_somewhere(work, wanted, patience)?;
+        if wanted == Lifetime::Lasting {
+            // Записи, ждать которых перестали, узнают об этом, когда проснутся.
+            work.is_safe();
+        }
+        Ok(kept)
+    }
+
+    /// Кладёт копию туда, где она проживёт `wanted`. Ошибка — первая: дальше пробовали уже запасные места.
+    fn put_somewhere(
         &self,
         work: &Arc<Work>,
         wanted: Lifetime,
@@ -248,19 +269,20 @@ impl LastSave {
         let places = self.home.safe_places();
         let mut first = None;
         // Собирают копию раньше, чем начинают ждать диска. Лежит она уже готовой — и собирать нечего.
-        if !self.home.copies().iter().any(|copy| copy.holds(work)) {
+        if !work.copies().iter().any(|copy| copy.holds(work)) {
             work.prepare();
         }
-        // Сначала туда, где эта работа уже лежит. Прежнюю копию за это время могли открыть и поправить: тогда её не трогают, а рядом
-        // встаёт новая.
-        for copy in self.home.copies() {
-            let (kept, work, places) = (copy.clone(), work.clone(), places.clone());
+        // Сначала туда, где эта работа уже лежит. Прежнюю копию за это время могли открыть, поправить или занять другим проектом: тогда её
+        // не трогают, а рядом встаёт новая.
+        for copy in work.copies() {
+            let (home, places) = (self.home.clone(), places.clone());
+            let (kept, work) = (copy.clone(), work.clone());
             let take_in = move || {
                 let is_wanted = places.lifetime_of(kept.path()) == wanted;
-                is_wanted.then(|| kept.take_in(&work))
+                is_wanted.then(|| home.take_in(&kept, &work)).flatten()
             };
             match within(patience, take_in).unwrap_or(Some(Err(NotKept::TooSlow))) {
-                Some(Ok(())) => return Ok(copy),
+                Some(Ok(())) => return Ok(copy.clone()),
                 Some(Err(why)) => _ = first.get_or_insert(why),
                 None => {}
             }
@@ -272,13 +294,13 @@ impl LastSave {
         Ok(copy)
     }
 
-    fn note_lost(&mut self, why: &NotSafe, patience: &dyn Fn() -> Duration) {
+    fn note_lost(&mut self, work: &Work, why: &NotSafe, patience: &dyn Fn() -> Duration) {
         let (why, copy) = match why {
             NotSafe::Nowhere(why) => (why, None),
             NotSafe::UntilRestart { copy, why } => (why, Some(copy.clone())),
         };
         let lost = Lost {
-            project: Work::of(&self.host, &self.home).name().to_owned(),
+            project: work.name().to_owned(),
             why: not_kept_text(why),
             copy,
         };

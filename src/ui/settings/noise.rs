@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, number, row},
 };
+use crate::preferences::touched::Touched;
 use crate::{config::AppConfig, workspace::NoiseSettings};
 use egui::Ui;
 
@@ -49,7 +50,6 @@ pub(super) fn show(
         config,
         "Used when you turn on “Remove noise”. Less than 100% keeps some of the grain.",
     );
-    if wanted != current {
-        actions.push(SettingsAction::SetNoise(wanted));
-    }
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetNoise));
 }

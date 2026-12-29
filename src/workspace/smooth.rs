@@ -1,23 +1,32 @@
 //! Как рисовать плавные кадры: раздел `[smooth_motion]` файла настроек.
+use crate::preferences::described::described;
 use media_engine::smooth::SmoothLook;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SmoothSettings {
-    /// Длинная сторона кадра, на котором сеть ищет движение. Мельче — быстрее, но мелкие быстрые вещи теряются.
-    pub detail: u32,
-    /// Какую долю кадра открыт затвор, в процентах: длина смаза на ускорении. Половина — как в кино.
-    pub shutter: f32,
-    /// Из скольких кадров складывать смаз.
-    pub samples: u32,
-    /// Искать ли склейки внутри файла: через них не рисуют.
-    pub find_cuts: bool,
-    /// Во сколько раз склейка резче соседних перемен. Без ручки в окне.
-    pub cut_jump: f32,
-    /// Сколько одинаковых кадров подряд считать повтором, а не остановкой. Ноль — повторов не искать.
-    pub repeats: u32,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct SmoothSettings {
+        /// Длинная сторона кадра, на котором сеть ищет движение. Мельче — быстрее, но мелкие быстрые вещи теряются.
+        #[setting(choice().within(Self::DETAILS).on(SettingsPage::SmoothMotion))]
+        pub detail: u32,
+        /// Какую долю кадра открыт затвор, в процентах: длина смаза на ускорении. Половина — как в кино.
+        #[setting(choice().within(Self::SHUTTERS).on(SettingsPage::SmoothMotion))]
+        pub shutter: f32,
+        /// Из скольких кадров складывать смаз.
+        #[setting(choice().within(Self::SAMPLES).on(SettingsPage::SmoothMotion))]
+        pub samples: u32,
+        /// Искать ли склейки внутри файла: через них не рисуют.
+        #[setting(choice().on(SettingsPage::SmoothMotion))]
+        pub find_cuts: bool,
+        /// Во сколько раз склейка резче соседних перемен.
+        #[setting(choice().within(media_engine::smooth::CUT_JUMPS))]
+        pub cut_jump: f32,
+        /// Сколько одинаковых кадров подряд считать повтором, а не остановкой. Ноль — повторов не искать.
+        #[setting(choice().within(Self::REPEATS).on(SettingsPage::SmoothMotion))]
+        pub repeats: u32,
+    }
 }
 
 impl SmoothSettings {

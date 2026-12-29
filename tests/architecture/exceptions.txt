@@ -5,49 +5,5 @@
 
 # Будущие крейты документа, ядра и движка называют окно или движок.
 extern | src/drawings/mod.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-extern | src/effect_library/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/file_watch.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/scene/materials.rs | media_engine | 5 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
-extern | src/template_shelf/folder.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
-
-# Записи мимо владельца (bypass.rs). Уходят, когда настройки и полки станут операциями сессии.
-bypass | src/app/effect_actions.rs | presets.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/effect_actions.rs | presets.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/effect_actions.rs | workspace.remember_favorite_effects | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/layout.rs | workspace.observe_size | 1 | CORE-04 | потянутый край панели меняет настройки мимо команд: станет операцией сессии
-bypass | src/app/mod.rs | workspace.apply | 2 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/mod.rs | workspace.remember_autosave | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/mod.rs | workspace.clear_recent_projects | 1 | CORE-04 | список недавних живёт в файле настроек: станет операцией сессии
-bypass | src/app/mod.rs | workspace.remember_project | 2 | CORE-04 | список недавних живёт в файле настроек: станет операцией сессии
-bypass | src/app/object_fix_desk.rs | workspace.set_object_masks | 3 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/preview.rs | workspace.toggle_hover_previews | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/preview.rs | workspace.toggle_picture_picking | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/proxy_desk.rs | workspace.set_proxies | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/record_desk.rs | workspace.set_recording | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/scope_desk.rs | workspace.apply | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.apply | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_detail | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_key_panel | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_notes | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_motion_seconds | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_noise | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_object_masks | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_occupied | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_originals | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_proxies | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_render_cache | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_smooth_motion | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_storage | 2 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.set_tracking | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.toggle_frame_snap | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.toggle_hover_previews | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.toggle_keep_music | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/settings_desk.rs | workspace.toggle_round_paths | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/speech_gaps.rs | workspace.set_gap_rules | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/table_desk.rs | workspace.show_panel | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/title_actions.rs | curves.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | curves.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | title_styles.forget | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/title_actions.rs | title_styles.save | 1 | CORE-04 | личная полка пишется из окна: станет операцией сессии
-bypass | src/app/transcript.rs | workspace.remember_speech_model | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии
-bypass | src/app/transcript.rs | workspace.toggle_keep_music | 1 | CORE-04 | настройки меняются мимо команд: станут операциями сессии

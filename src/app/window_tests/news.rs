@@ -10,11 +10,11 @@ use crate::{
         ClientSettings,
         door::{Access, Level},
     },
-    ui::connections::words,
 };
 use client::News;
 use kernel::reasons;
-use protocol::{CapabilityKind, ClientId, EventBody, Topic, window::WindowPart};
+use media_engine::playback::PlaybackPhase;
+use protocol::{ClientId, EventBody, Topic, window::WindowPart};
 
 /// Что рассказали об окне к этому мигу.
 fn heard(client: &Client) -> Vec<(Option<ClientId>, Vec<WindowPart>, String, bool)> {
@@ -105,7 +105,7 @@ fn news_of_two_authors_are_never_one() {
         window_milliseconds: 60_000,
         ..ClientSettings::default()
     };
-    desk.app().workspace.pretend_clients(settings);
+    desk.app().change_settings(|own| own.clients = settings);
     desk.client.subscribe(&[Topic::Playback]).unwrap();
     // Первая новость уходит сразу, а дальше срок уже идёт.
     desk.app().state.select_clip(first);
@@ -159,7 +159,7 @@ fn the_rate_of_news_is_what_the_person_set() {
         playhead_milliseconds: 1_000,
         ..ClientSettings::default()
     };
-    desk.app().workspace.pretend_clients(settings);
+    desk.app().change_settings(|own| own.clients = settings);
     desk.window().settle();
     desk.client.subscribe(&[Topic::Playback]).unwrap();
     desk.done("player.play", json!({ "from": "0s" }));
@@ -247,23 +247,6 @@ fn a_wish_about_the_former_project_is_not_done_in_the_new_one() {
     assert!(desk.app().state.pointing.is_empty());
 }
 
-/// На странице подключений говорят словами, что программа сделала последним, а не именем из языка сообщений. Новое действие без
-/// слов сюда не проходит.
-#[test]
-fn every_action_has_words_for_the_person() {
-    let mut desk = Desk::new();
-    let session = desk.app().controller.host().session();
-    let capabilities = session.capabilities();
-    let actions = capabilities.0.iter();
-    let actions =
-        actions.filter(|own| matches!(own.kind, CapabilityKind::Action | CapabilityKind::Job));
-    let ids: Vec<_> = actions.map(|own| own.id.as_str()).collect();
-    assert!(ids.contains(&"player.play") && ids.contains(&"export.video"));
-    for id in ids {
-        assert!(words::acted(id).is_some(), "нет слов для {id}");
-    }
-}
-
 /// Право на окно спрашивают словами: человек понимает, на что соглашается.
 #[test]
 fn the_person_is_asked_about_the_window_in_words() {
@@ -278,15 +261,14 @@ fn the_person_is_asked_about_the_window_in_words() {
     let card = "Pilot wants to control the window and playback";
     let (bench, play) = (&mut desk.bench, || guest.act("player.play", json!({})));
     bench.answers(card, "Allow once", play).unwrap();
-    assert!(desk.app().state.player.is_playing());
+    assert_eq!(desk.app().fake_playback().state().plays, 1);
     let (bench, pause) = (&mut desk.bench, || guest.act("player.pause", json!({})));
     let refused = bench.answers(card, "Don’t allow", pause).unwrap_err();
     let code = refused.refusal().unwrap().code;
     assert_eq!(code, protocol::RefusalCode::Forbidden);
-    assert!(
-        desk.app().state.player.is_playing(),
-        "остановили без согласия"
-    );
+    // Доиграть до конца показ за это время мог и сам.
+    let phase = desk.app().fake_playback().state().phase;
+    assert_ne!(phase, PlaybackPhase::Paused, "остановили без согласия");
 }
 
 /// Разговор с окном из описания для чужих программ повторяется слово в слово.

@@ -8,7 +8,7 @@ impl Client {
     pub fn act(&self, action: &str, input: Value) -> Result<Value, Error> {
         let action = Action {
             operation: self.new_operation()?,
-            seen: self.link.told_up_to(),
+            seen: Some(self.link.told_up_to()),
             action: action.to_owned(),
             input,
         };

@@ -409,9 +409,7 @@ impl EditorApp {
         let Some(file) = source.and_then(file_of) else {
             return;
         };
-        let mut proxies = self.workspace.settings().proxies.clone();
-        proxies.set_wish(&file, wish);
-        self.workspace.set_proxies(proxies);
+        self.change_settings(|own| own.proxies.set_wish(&file, wish));
     }
 
     /// Решения владельца по источникам: их показывает меню библиотеки.

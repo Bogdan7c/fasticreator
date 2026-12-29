@@ -46,9 +46,14 @@ ID_SHAPE = re.compile(r"[a-z]+(\.[a-z0-9_]+)+")
 LINE_NUMBER = re.compile(r"\.rs:\d")
 DEFINITION = r"\b(?:fn|struct|enum|trait|const|static|type|mod|macro_rules!)\s+{}\b"
 
-# Владелец `workspace.toml`: всё, что в нём заводит запись на диск, обязано быть в инвентаре.
-WORKSPACE = "src/workspace/mod.rs"
-WORKSPACE_WRITE = ("pending_at = Some", "mark_pending(")
+# Настройки описаны там же, где поля: их имена проверка берёт прямо оттуда, и у каждой обязана быть строка инвентаря.
+SETTINGS_FOLDERS = ("src/workspace", "src/preferences")
+SETTINGS_ROOT = "WorkspaceSettings"
+# Память окна наружу не отдаётся, но и о ней инвентарь говорит: всё, что её меняет, названо строками.
+WORKSPACE = "src/workspace/window.rs"
+WORKSPACE_WRITE = "self.remember();"
+# Здесь просьбы меню и панелей исполняют.
+WORKSPACE_ACTIONS = "src/app/settings_desk.rs"
 
 # Перечисления, каждый вариант которых обязана назвать хотя бы одна строка. Вложенные правки
 # пишутся в `commands` как `Тип::Вариант`, два верхних — одним именем варианта.
@@ -227,33 +232,85 @@ def check_meaning(report: Report, row: dict, document_commands: set[str]) -> Non
         report.add(ident, "номер строки в тексте: назовите символ: путь#имя")
 
 
-def settings_writers() -> set[str]:
-    """Символы, через которые настройки уходят в `workspace.toml`: методы владельца и ветки действий."""
+def described_sections() -> dict[str, list[tuple[str, str]]]:
+    """Разделы настроек из `described!`: у каждого поля имя и то, что сказано в его `#[setting(…)]`."""
+    sections = {}
+    for folder in SETTINGS_FOLDERS:
+        for path in sorted((ROOT / folder).rglob("*.rs")):
+            source = code_of(str(path.relative_to(ROOT)))
+            for opened in re.finditer(r"\bdescribed! \{", source):
+                body = block_after(source, opened.start())
+                name = re.search(r"\bstruct (\w+)", body)
+                if name is None:
+                    continue
+                fields = []
+                for told in re.finditer(r"#\[setting\(", body):
+                    depth, end = 1, told.end()
+                    while depth:
+                        depth += {"(": 1, ")": -1}.get(body[end], 0)
+                        end += 1
+                    field = re.search(r"\n\s*(?:pub )?(\w+): ", body[end:])
+                    fields.append((field[1], body[told.end() : end - 1]))
+                sections[name[1]] = fields
+    return sections
+
+
+def settings_told() -> dict[str, bool]:
+    """Имя каждой настройки и открыта ли она чужим программам. Память окна сюда не входит."""
+    sections = described_sections()
+    told: dict[str, bool] = {}
+
+    def collect(section: str, within: str) -> None:
+        for field, how in sections[section]:
+            inner = re.match(r"section::<(\w+)>", how)
+            if inner:
+                collect(inner[1], f"{within}{field}.")
+                continue
+            own = re.search(r'\.named\(\s*"([^"]+)"', how)
+            told[own[1] if own else within + field] = not how.startswith("owner_only")
+
+    if SETTINGS_ROOT not in sections:
+        raise SystemExit(f"раздел {SETTINGS_ROOT} не найден — поправьте разбор в проверке")
+    collect(SETTINGS_ROOT, "")
+    return told
+
+
+def setting_names() -> list[str]:
+    return list(settings_told())
+
+
+def memory_writers() -> set[str]:
+    """Чем меняют память окна и настройки из меню и панелей: методы владельца и ветки просьб."""
     source = code_of(WORKSPACE)
     writers = {f"WorkspaceAction::{name}" for name in enum_variants(WORKSPACE, "WorkspaceAction")}
     for header in re.finditer(r"\bpub(?:\(\w+\))? fn (\w+)", source):
-        body = block_after(source, header.end())
-        # `apply` разбирает действия: вместо него названы сами ветки.
-        if header[1] != "apply" and any(mark in body for mark in WORKSPACE_WRITE):
+        if WORKSPACE_WRITE in block_after(source, header.end()):
             writers.add(header[1])
     return writers
 
 
 def check_settings(report: Report, rows: list[dict]) -> None:
-    writers = settings_writers()
+    told = settings_told()
     named: set[str] = set()
     for row in rows:
-        anchors = {ref.partition("#")[2] for ref in row["code"] if ref.startswith(f"{WORKSPACE}#")}
-        written = anchors & writers
-        named |= written
-        if not written or row["state"] != "todo":
+        own = row.get("settings", [])
+        for name in own:
+            if name not in told:
+                report.add(row["id"], f"настройки {name} в коде нет")
+        named.update(own)
+        ways = {told[name] for name in own if name in told}
+        if not own:
             continue
-        if row["kind"] not in ("command", "job"):
-            report.add(row["id"], f"пишет настройки, а записана как {row['kind']}")
-        if not row["bypass"]:
-            report.add(row["id"], "пишет настройки мимо контроллера, а bypass пуст")
-    for writer in sorted(writers - named):
-        report.add(writer, "настройки пишутся, но ни одна строка инвентаря на это не ссылается")
+        if row["bypass"]:
+            report.add(row["id"], "настройки меняют одной дорогой, а строка говорит об обходе")
+        if ways != {bool(row["adapters"].get("client"))}:
+            report.add(row["id"], "adapters.client не сходится с тем, открыты ли эти настройки чужим программам")
+    for name in sorted(set(told) - named):
+        report.add(name, "настройка есть, но ни одна строка инвентаря её не называет")
+    places = (f"{WORKSPACE}#", f"{WORKSPACE_ACTIONS}#")
+    anchors = {ref.partition("#")[2] for row in rows for ref in row["code"] if ref.startswith(places)}
+    for writer in sorted(memory_writers() - anchors):
+        report.add(writer, "меняет память окна или настройки, но ни одна строка инвентаря на это не ссылается")
 
 
 def check(rows: list[tuple[str, dict]], report: Report) -> None:

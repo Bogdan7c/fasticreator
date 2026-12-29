@@ -26,7 +26,7 @@ use crate::model::{
 };
 use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
 use crate::state::client_view::{ClientView, Seat};
-use kernel::{Cause, Ear, Host, Link, MayLose, Package, Refused, Session, View, WorkVersion};
+use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View};
 use protocol::{Refusal, RefusalCode, Variant, VariantId};
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
@@ -129,6 +129,11 @@ impl WindowController {
         &self.host
     }
 
+    /// Человек за этим окном: от его имени меняют и то, что не касается документа.
+    pub(super) fn person(&self) -> Cause {
+        Cause::client(self.link.client())
+    }
+
     pub(super) const fn home(&self) -> &ProjectHome {
         &self.home
     }
@@ -188,8 +193,8 @@ impl WindowController {
     }
 
     /// До какого места дошла работа во всех ветках, каким его видел человек. Чужая программа могла тем временем уйти дальше.
-    pub(super) const fn known_version(&self) -> WorkVersion {
-        self.sight.work
+    pub(super) const fn known_work(&self) -> Parting {
+        Parting::losing(self.sight.project, self.sight.work)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -243,6 +248,18 @@ impl WindowController {
     /// Документ, от которого считается перетаскивание: кадр предпросмотра в него не входит.
     pub fn document_before_preview(&self) -> &Project {
         &self.before_preview
+    }
+
+    /// Подтверждённое, каким его видно с места окна. Недотянутого рукой здесь нет: на полку кладут готовое.
+    pub(super) fn confirmed_as_seen(&self) -> Arc<Project> {
+        if !self.hand_is_ahead {
+            return Arc::clone(&self.seen);
+        }
+        let (document, knowledge) = (&self.sight.confirmed, &self.sight.knowledge);
+        let place = document.nearest_place(self.place());
+        let read = self.elsewhere.borrow_mut().read(document, place, knowledge);
+        // Ближайшее место есть всегда, поэтому запасной путь — документ как он хранится.
+        read.unwrap_or_else(|_| Arc::new(document.clone()))
     }
 
     pub(super) const fn seen_version(&self) -> SeenVersion {
@@ -499,12 +516,12 @@ impl WindowController {
 
     /// Открывает другой проект, если в нынешнем не потеряется больше разрешённого. Смотреть на него начинают с начала, а
     /// остальное — как помнит его файл. Отказали — в окне всё по-прежнему.
-    pub(super) fn replace_project(&mut self, next: Next, may_lose: MayLose) -> Result<(), Refusal> {
+    pub(super) fn replace_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
         let view = match &next {
             Next::File(file) => file.view,
             Next::New(_) => WindowView::USUAL,
         };
-        self.home.replace(&self.host, next, may_lose)?;
+        self.home.replace(&self.host, next, parting)?;
         self.view = ClientView::default();
         self.view.draw_in(view.preview_quality);
         self.look_at_variants();
@@ -535,7 +552,11 @@ impl WindowController {
 
     pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
         let (view, cause) = (self.view.kept(), Cause::client(self.link.client()));
-        let saving = self.home.begin_save(&self.host, to, Some(view), cause)?;
+        // Человек просит о том проекте, который видит.
+        let about = self.sight.project;
+        let saving = self
+            .home
+            .begin_save(&self.host, to, about, Some(view), cause)?;
         self.look();
         Ok(saving)
     }

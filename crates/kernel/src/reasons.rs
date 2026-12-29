@@ -14,6 +14,7 @@ operations::reasons! {
     GREETING_FIRST = "connection.greeting_first", "Подключение начинают с knock, если этому каналу он нужен, и hello.";
     GREETING_LATE = "connection.greeting_late", "Подключение не представилось вовремя.";
     DOOR_CROWDED = "connection.crowded", "Подключений сейчас столько, сколько дверь выдерживает.";
+    SESSION_CLOSING = "session.closing", "Программа заканчивает и ни правок, ни настроек, ни вещей на полки больше не принимает: записать их было бы уже некому.";
 
     // Сообщения.
     MESSAGE_TOO_LARGE = "message.too_large", "Сообщение больше предела. Его не разбирали, а связь закончена.";
@@ -25,6 +26,7 @@ operations::reasons! {
     NOT_GRANTED = "right.not_granted", "Такого права не выдавали.";
     DENIED = "right.denied", "Владелец прямо запретил.";
     OTHER_VARIANT = "right.other_variant", "Право выдано на другой вариант проекта.";
+    OTHER_PROJECT = "right.other_project", "Право выдано на ветку другого проекта или не сказано, какого. Номера веток у каждого свои.";
     OUTSIDE_FOLDERS = "right.outside_folders", "Файл лежит вне папок, на которые выдано право.";
     PLACE_NOT_NAMED = "right.place_not_named", "Право ограничено местом, а место в просьбе не названо.";
     EXPIRED = "right.expired", "Срок права вышел.";
@@ -138,8 +140,33 @@ operations::reasons! {
     INCIDENT_STILL_RECORDING = "incident.still_recording", "Время после беды ещё идёт: рассказ будет через несколько секунд.";
     INCIDENT_ON_DISK = "incident.on_disk_only", "Память выключена, и записи о том времени лежат только в файлах.";
 
+    // Настройки программы.
+    SETTING_UNKNOWN = "settings.unknown", "Настройки с таким именем нет. Имена перечисляет settings.list.";
+    SETTING_CLOSED = "settings.owner_only", "Эту настройку видит и меняет только владелец в своём окне: она открывает доступ, решает, что программа запишет на диск или сотрёт, следит за работой или требует прочитать предупреждение.";
+    SETTING_WRONG_VALUE = "settings.wrong_value", "У этой настройки таких значений не бывает. Каким бывает значение, говорит schema в settings.list.";
+    SETTING_TOO_LARGE = "settings.too_large", "Столько текста или строк настройка не держит.";
+    SETTING_OUT_OF_RANGE = "settings.out_of_range", "Число за пределами настройки. Пределы рядом, в least и most.";
+    SETTINGS_MOVED_ON = "settings.moved_on", "После версии, которую назвал клиент, кто-то уже менял эти же настройки. Их надо перечитать.";
+    SETTING_FOLDER = "settings.folder_not_usable", "Такой папки нет, или писать в неё нельзя.";
+    SETTINGS_FILE_DAMAGED = "settings.file_damaged", "Файл настроек не разобрать, и трогать его программа не стала. Перемена действует, но в файл попадёт, только когда его починят.";
+    SETTINGS_FILE_NEWER = "settings.file_newer", "Файл настроек записала более новая программа, и трогать его эта не стала. Перемена действует до закрытия.";
+    SETTINGS_NOT_WRITTEN = "settings.not_written", "Файл настроек пока не записался. Перемена действует, запись повторят.";
+
+    // Личные полки.
+    SHELF_ITEM_UNKNOWN = "shelf.item_unknown", "Такой вещи на полке нет. Что на ней лежит, говорит shelf.list.";
+    SHELF_NAME_TAKEN = "shelf.name_taken", "Под этим именем на полке уже лежит другое, и оно цело. Назовите иначе или скажите if_exists, что делать.";
+    SHELF_MOVED_ON = "shelf.moved_on", "После версии, которую назвал клиент, эту вещь на полке уже меняли. Её надо перечитать.";
+    SHELF_CANNOT = "shelf.cannot", "Эта полка так не умеет. Что она умеет, говорит can в shelf.list без имени полки.";
+    SHELF_BAD_NAME = "shelf.bad_name", "Такого имени у вещи быть не может: оно пустое, слишком длинное или не годится этой полке.";
+    SHELF_NOTHING_TO_TAKE = "shelf.nothing_to_take", "В этом месте монтажа нет того, что кладут на такую полку.";
+    SHELF_FILE_DAMAGED = "shelf.file_damaged", "Файл полки не разобрать, и трогать его программа не стала: в нём может быть чужая работа. Полка заработает, когда его починят.";
+    SHELF_NOT_WRITTEN = "shelf.not_written", "На диск не легло, и полка осталась прежней. Вид беды сказан в why.";
+    SHELF_NOT_READ = "shelf.not_read", "Полку или вещь на ней сейчас не прочитать. Вид беды сказан в why.";
+    SHELF_NOWHERE = "shelf.nowhere", "Держать эту полку негде: личной папки у программы нет.";
+    SHELF_WRONG_FILE = "shelf.wrong_file", "Файл не тот, какие лежат на этой полке, или испорчен. Что с ним не так, сказано в why.";
+
     // Файл проекта.
-    PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.";
+    PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard. Согласие — о той работе, что была, когда просьба пришла: сделали за это время ещё что-то — нужно новое.";
     PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";
     FILE_BUSY = "file.busy", "Файл проекта сейчас пишут.";
     FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace.";
@@ -150,7 +177,7 @@ operations::reasons! {
     FILE_OPEN_ELSEWHERE = "file.open_elsewhere", "Этот файл открыт в другом окне или в службе, и пишет в него оно. Здесь проект можно сохранить под другим именем: project.save_as.";
     FILE_LOCK_UNREADABLE = "file.lock_unreadable", "Рядом с файлом лежит замок другого пользователя, и прочесть его нельзя: возможно, проект открыт у него. Здесь его можно сохранить под другим именем: project.save_as.";
     FILE_NOT_READ = "file.not_read", "Файл не прочитался. Открытый проект прежний.";
-    WINDOW_BUSY = "window.busy", "Окно редактора не взялось за просьбу вовремя, или человек занят: чем, сказано в doing. Ничего не сделано, просьбу можно повторить.";
+    WINDOW_BUSY = "window.busy", "Окно редактора занято: не взялось за просьбу вовремя, расстаётся с проектом, или занят человек — чем, сказано в doing. Ничего не сделано, просьбу можно повторить.";
 
     // Окно редактора и показ.
     WINDOW_ABSENT = "window.absent", "Редактор запущен без окна: указывать и проигрывать здесь негде.";

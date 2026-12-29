@@ -175,7 +175,7 @@ fn typing_is_not_interrupted() {
 fn a_question_stops_even_playing() {
     let mut desk = Desk::new();
     desk.run(EditorCommand::AddMarker { at: seconds(1.0) });
-    desk.app().apply_file_choice(FileMenuChoice::New, 0.0);
+    desk.app().apply_file_choice(FileMenuChoice::New);
     desk.window().settle();
     assert!(desk.app().save.question().is_some());
     is_refused(&mut desk, WindowBusy::Question);

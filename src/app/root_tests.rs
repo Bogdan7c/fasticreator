@@ -3,7 +3,7 @@
 use super::EditorApp;
 use crate::config::AppConfig;
 use crate::model::fixtures::{Fixture, FixtureId};
-use crate::workspace::{PanelId, UiScale, Workspace, WorkspaceStore};
+use crate::workspace::{PanelId, SettingsHome, UiScale, Workspace};
 use egui::{Context, PanelState, Pos2, RawInput, Rect, Vec2};
 use egui_kittest::Harness;
 
@@ -12,7 +12,7 @@ fn app(fixture: FixtureId, percent: u32) -> EditorApp {
     let directory = crate::test_support::TempDir::new("root-workspace");
     let path = directory.path().join("workspace.toml");
     std::fs::write(&path, format!("version = 1\nscale = \"{percent}\"\n")).unwrap();
-    app.workspace = Workspace::load(WorkspaceStore::at(path), &app.config.layout);
+    app.workspace = Workspace::new(SettingsHome::at(path));
     app
 }
 

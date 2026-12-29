@@ -1,4 +1,5 @@
 //! Лёгкие копии тяжёлых файлов: раздел `[proxies]` файла настроек.
+use crate::preferences::described::described;
 use crate::{engine::format_trials::FormatTrials, preferences::ProxyWish};
 use media_engine::{
     films::{FilmCoder, FilmQuality, FilmRate, FilmRecipe},
@@ -12,45 +13,63 @@ use std::{
     time::Duration,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ProxySettings {
-    /// Пользоваться ли копиями: выключено — плеер читает оригиналы, и новых копий не делают.
-    pub in_use: bool,
-    /// Для каких файлов делать копии.
-    pub files: ProxyChoice,
-    /// Какую долю времени кадра, в процентах, могут занять файлы, которые видны вместе. Выше неё
-    /// самые тяжёлые из них получают копии. Остальное время нужно эффектам и сборке кадра.
-    pub heavy_percent: u32,
-    /// Чем задан размер копии.
-    pub size: ProxySize,
-    /// Во сколько раз сторона копии короче, чем у файла, и короче чего, в точках, длинная сторона не
-    /// бывает. Действуют, когда размер задан долей.
-    pub divisor: u32,
-    pub least_side: u32,
-    /// Длинная сторона копии в точках: 1280 — это 1280 × 720. Действует, когда задано разрешение.
-    pub long_side: u32,
-    /// Рисовать ли кадр на паузе заново по оригиналам.
-    pub sharpen_stills: bool,
-    /// Сколько миллисекунд кадр должен простоять до этого.
-    pub sharpen_after_ms: u32,
-    /// Чем писать. Без ключа формат видеокарты выбирает программа.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub coder: Option<FilmCoder>,
-    pub measure: ProxyMeasure,
-    pub quality: FilmQuality,
-    /// Поток в мегабитах на секунду. Действует, когда место считают по нему.
-    pub megabits: u32,
-    /// Опорный кадр раз в столько кадров.
-    pub key_every: u32,
-    /// Ключи кодера FFmpeg.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub options: String,
-    /// Файлы, которым копия нужна всегда, и файлы, которым она не нужна никогда.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub always: Vec<PathBuf>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub never: Vec<PathBuf>,
+described! {
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct ProxySettings {
+        /// Пользоваться ли копиями: выключено — плеер читает оригиналы, и новых копий не делают.
+        #[setting(choice().on(SettingsPage::Proxies))]
+        pub in_use: bool,
+        /// Для каких файлов делать копии.
+        #[setting(choice().on(SettingsPage::Proxies))]
+        pub files: ProxyChoice,
+        /// Какую долю времени кадра, в процентах, могут занять файлы, которые видны вместе. Выше неё
+        /// самые тяжёлые из них получают копии. Остальное время нужно эффектам и сборке кадра.
+        #[setting(choice().within(Self::HEAVY_PERCENTS).on(SettingsPage::Proxies))]
+        pub heavy_percent: u32,
+        /// Чем задан размер копии.
+        #[setting(choice().on(SettingsPage::Proxies))]
+        pub size: ProxySize,
+        /// Во сколько раз сторона копии короче, чем у файла. Действует, когда размер задан долей.
+        #[setting(choice().within(Self::DIVISORS).on(SettingsPage::Proxies))]
+        pub divisor: u32,
+        /// Короче этого, в точках, длинная сторона копии не бывает. Действует, когда размер задан долей.
+        #[setting(choice().within(Self::LONG_SIDES).on(SettingsPage::Proxies))]
+        pub least_side: u32,
+        /// Длинная сторона копии в точках: 1280 — это 1280 × 720. Действует, когда задано разрешение.
+        #[setting(choice().within(Self::LONG_SIDES).on(SettingsPage::Proxies))]
+        pub long_side: u32,
+        /// Рисовать ли кадр на паузе заново по оригиналам.
+        #[setting(choice().on(SettingsPage::Proxies))]
+        pub sharpen_stills: bool,
+        /// Сколько миллисекунд кадр должен простоять, прежде чем его нарисуют заново по оригиналам.
+        #[setting(choice().within(Self::SHARPEN_AFTER_MS).on(SettingsPage::Proxies))]
+        pub sharpen_after_ms: u32,
+        /// Чем писать. Без ключа формат видеокарты выбирает программа.
+        #[setting(choice().on(SettingsPage::Proxies))]
+        pub coder: Option<FilmCoder>,
+        /// Чем задано, сколько места займёт копия.
+        #[setting(choice().on(SettingsPage::Proxies))]
+        pub measure: ProxyMeasure,
+        /// Насколько точно хранить картинку копии.
+        #[setting(choice().on(SettingsPage::Proxies))]
+        pub quality: FilmQuality,
+        /// Поток в мегабитах на секунду. Действует, когда место считают по нему.
+        #[setting(choice().within(FilmRecipe::MEGABITS).on(SettingsPage::Proxies))]
+        pub megabits: u32,
+        /// Опорный кадр раз в столько кадров.
+        #[setting(choice().within(FilmRecipe::KEYS).on(SettingsPage::Proxies))]
+        pub key_every: u32,
+        /// Ключи кодера FFmpeg. Среди них бывают имена файлов, которые кодер запишет сам.
+        #[setting(owner_only(Why::WritesToDisk))]
+        pub options: String,
+        /// Файлы, которым копия нужна всегда.
+        #[setting(place(PlaceUse::Reads))]
+        pub always: Vec<PathBuf>,
+        /// Файлы, которым копия не нужна никогда.
+        #[setting(place(PlaceUse::Reads))]
+        pub never: Vec<PathBuf>,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

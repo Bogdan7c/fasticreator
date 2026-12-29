@@ -2,10 +2,10 @@
 
 use egui::{Align, CursorIcon, Id, Label, Layout, RichText, Sense, Ui, UiBuilder};
 
+use super::program_notes;
 use crate::config::AppConfig;
 use crate::model::project::Project;
 use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress};
-use crate::ui::program_notes;
 
 const TEXT_SIZE: f32 = 11.0;
 /// Подписи стоят на одной линии с содержимым панелей над ними.
@@ -61,29 +61,47 @@ pub fn show(
             row.label(quiet(format!("Proxies: {ready} of {whole}")))
                 .on_hover_text("Light copies of heavy files are made while you are not editing");
         }
-        // Сообщение живёт несколько секунд и должно быть заметно, пока оно есть.
-        if let Some(notice) = &state.last_notice {
-            let label = row.label(
-                RichText::new(notice)
-                    .size(TEXT_SIZE)
-                    .color(config.theme.text_primary),
-            );
-            if let Some(detail) = state.notice_detail() {
-                label.on_hover_text(detail);
-            }
-        }
         // Имя у этой части своё: слева надписи приходят и гаснут, и от их числа кнопка меняла бы имя, теряя начатый щелчок. А с новой
         // подсветкой имя обязано смениться: щелчок, начатый на прежней, к ней не относится.
         let note = state.pointing.shown().map(|note| note.number);
+        let right_to_left = Layout::right_to_left(Align::Center);
         let right = UiBuilder::new()
             .id(Id::new(("status_bar_right", note)))
-            .layout(Layout::right_to_left(Align::Center));
+            .layout(right_to_left);
         row.scope_builder(right, |right| {
             right.add_space(SIDE_INSET);
             right.label(quiet("Fasticreator 0.1".to_owned()));
-            let answered = program_notes::show(right, &state.pointing, waits_for, config);
-            wish = answered.map(StatusWish::Note).or(wish);
+            let mut room = right.available_size();
+            if state.last_notice.is_some() {
+                // Сообщению тоже нужно место: длинная подпись его не вытесняет.
+                room.x *= config.layout.pointing.beside_notice;
+            }
+            let answered = right.allocate_ui_with_layout(room, right_to_left, |note| {
+                program_notes::show(note, &state.pointing, waits_for, config)
+            });
+            wish = answered.inner.map(StatusWish::Note).or(wish);
+            // Сообщению — всё, что осталось между соседями.
+            right.with_layout(Layout::left_to_right(Align::Center), |rest| {
+                notice(rest, state, config);
+            });
         });
     });
     wish
+}
+
+/// Сообщение живёт несколько секунд и должно быть заметно, пока оно есть. Длинное обрезано, а целиком — в подсказке, вместе с
+/// подробностью.
+fn notice(ui: &mut Ui, state: &UiState, config: &AppConfig) {
+    let Some(text) = &state.last_notice else {
+        return;
+    };
+    let shown = RichText::new(text)
+        .size(TEXT_SIZE)
+        .color(config.theme.text_primary);
+    let shown = Label::new(shown).truncate().show_tooltip_when_elided(false);
+    let label = ui.add(shown);
+    match state.notice_detail() {
+        Some(detail) => label.on_hover_text(format!("{text}\n{detail}")),
+        None => label.on_hover_text(text),
+    };
 }

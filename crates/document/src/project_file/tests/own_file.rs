@@ -3,8 +3,8 @@ use crate::{
     model::{fixtures::FixtureId, project::Project, time::Time},
     project_file::{
         AtomicProjectWriter, Consent, CounterError, FilePrint, FileTrouble, NotStored, Over,
-        OwnFile, PreparedFile, ProjectRecord, ProjectWriter, SavedVariant, Variants, WriteError,
-        encode, load_document, save_document,
+        OwnFile, PreparedFile, ProjectRecord, ProjectWriter, Removal, SavedVariant, Variants,
+        WriteError, encode, load_document, save_document,
     },
     test_support::{TempDir, fixture_project},
 };
@@ -225,6 +225,32 @@ fn the_second_writes_only_after_the_first_leaves_and_changed_nothing() {
         }
         drop(second);
         assert_eq!(folder.entries(), ["film.fcreator"]);
+    }
+}
+
+/// Место свободно, и на него в один миг кладут проекты двое, кто о замках друг друга не знает. Ляжет один, а второй услышит, что занято, и
+/// первого не затрёт.
+#[test]
+fn a_free_place_goes_to_one_of_two() {
+    let folder = TempDir::new("own-file-race");
+    for round in 0..200 {
+        let path = folder.file(&format!("film {round}.fcreator"));
+        let start = std::sync::Barrier::new(2);
+        let put = |bytes: &'static [u8]| {
+            start.wait();
+            WRITER.write(&path, bytes, Over::Nothing)
+        };
+        let done = std::thread::scope(|scope| {
+            let other = scope.spawn(|| put(b"one"));
+            [put(b"two"), other.join().unwrap()]
+        });
+        let taken = |done: &Result<_, _>| matches!(done, Err(WriteError::PlaceTaken { .. }));
+        let left = fs::read(&path).unwrap();
+        match &done {
+            [Ok(_), lost] if taken(lost) => assert_eq!(left, b"two"),
+            [lost, Ok(_)] if taken(lost) => assert_eq!(left, b"one"),
+            both => panic!("круг {round}: {both:?}"),
+        }
     }
 }
 
@@ -461,6 +487,43 @@ fn a_counter_does_not_adopt_a_foreign_variant() {
     assert_eq!(fs::read(&path).unwrap(), theirs);
 }
 
+/// Запись в только что заведённый файл сорвалась. Пустой он и остался — его убирают, а положили туда что-то или открыли его — уже нет.
+#[test]
+fn only_a_blank_nobody_took_is_removed() {
+    let folder = TempDir::new("own-file-blank");
+    let path = folder.file("film.fcreator");
+    fs::write(&path, "").unwrap();
+    let ours = OwnFile::at(&path);
+    let neighbour = OwnFile::at(&path);
+    let seen = Consent::Seen(FilePrint::of(&[]));
+    neighbour.save(&prepared(&film(1)), seen, &WRITER).unwrap();
+    assert_eq!(ours.remove_blank(), Removal::NotOurs, "в нём проект");
+    fs::write(&path, "").unwrap();
+    assert_eq!(ours.remove_blank(), Removal::NotOurs, "его держат");
+    drop(neighbour);
+    assert!(path.exists());
+    assert_eq!(ours.remove_blank(), Removal::Removed);
+    assert_eq!(ours.remove_blank(), Removal::NotOurs, "нечего убирать");
+    assert!(folder.entries().is_empty(), "{:?}", folder.entries());
+}
+
+/// Файл держат, и та же программа открыла его ещё раз: замок у них общий. Прочитанное вот-вот станет чьим-то проектом, и убирать его уже
+/// нельзя. Раздумали — можно.
+#[test]
+fn a_file_opened_again_here_is_not_removed() {
+    let folder = TempDir::new("own-file-again");
+    let path = folder.file("film.fcreator");
+    save_document(&film(1), &path, &WRITER).unwrap();
+    let (_, ours) = OwnFile::read(&path, None).unwrap();
+    let (_, again) = OwnFile::read(&path, Some(&ours)).unwrap();
+    assert_eq!(ours.remove(), Removal::NotOurs);
+    assert!(path.exists());
+    assert_eq!(again.trouble(), None);
+    assert!(again.is_as_we_left());
+    drop(again);
+    assert_eq!(ours.remove(), Removal::Removed);
+}
+
 /// Убирают только своё: то самое, что оставили, и пока его никто не открыл.
 #[test]
 fn only_our_own_untouched_file_is_removed() {
@@ -470,17 +533,17 @@ fn only_our_own_untouched_file_is_removed() {
     save(&ours, &film(1)).unwrap();
     ours.let_go();
     let reader = opened(&path);
-    assert!(!ours.remove(), "его открыли");
+    assert_eq!(ours.remove(), Removal::NotOurs, "его открыли");
     assert!(path.exists());
     save(&reader, &film(2)).unwrap();
     drop(reader);
-    assert!(!ours.remove(), "его поправили");
+    assert_eq!(ours.remove(), Removal::NotOurs, "его поправили");
     assert_eq!(markers_in(&path), 2);
     let ours = opened(&path);
-    assert!(ours.remove());
+    assert_eq!(ours.remove(), Removal::Removed);
     assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     // В своём же файле может лежать и то, чего мы никогда не видели.
     fs::write(&path, "someone's work").unwrap();
-    assert!(!OwnFile::at(&path).remove());
+    assert_eq!(OwnFile::at(&path).remove(), Removal::NotOurs);
     assert!(path.exists());
 }

@@ -2,6 +2,7 @@
 //!
 //! Взведённая запись ничего не пишет, пока человек не взялся за клип или ползунок. Случайной записи
 //! поэтому не бывает, а нажимать «старт» и бежать к мыши не нужно.
+use crate::preferences::touched::Touched;
 use crate::{
     model::{ids::ClipId, mask::MaskVector, time::Time},
     preferences::RecordingSettings,
@@ -30,7 +31,7 @@ pub struct TakeView {
 pub enum RecordRequest {
     Arm(ClipId),
     Disarm,
-    Settings(RecordingSettings),
+    Settings(Touched<RecordingSettings>),
 }
 
 impl RecordingDesk {

@@ -1,7 +1,7 @@
 //! Права: проверка, вопрос владельцу, отзыв.
 use super::Hub;
 use crate::{
-    clients::{Link, Standing},
+    clients::{Client, Link, Standing},
     events::{Cause, News},
     owner::Answer,
     reasons, record,
@@ -9,8 +9,8 @@ use crate::{
     time::Now,
 };
 use protocol::{
-    ClientId, ConnectorId, Decision, EventBody, GestureId, JobState, Question, QuestionId, Refusal,
-    RefusalCode,
+    ClientId, ConnectorId, Decision, EventBody, GestureId, Grant, JobState, Question, QuestionId,
+    Refusal, RefusalCode,
 };
 use std::time::Duration;
 
@@ -42,6 +42,7 @@ impl Hub {
                     client: link.client,
                     need: need.clone(),
                     basis,
+                    given_in: self.accounts.here().clone(),
                     also: Vec::new(),
                 })
             }
@@ -97,21 +98,30 @@ impl Hub {
         })
     }
 
+    /// Можно ли это клиенту прямо сейчас. Как и [`explain`](Self::explain), прав не тратит и владельца не спрашивает; ушедшему
+    /// нельзя ничего.
+    pub fn lets(&mut self, client: ClientId, need: &Need, now: Now) -> bool {
+        let link = self.clients.get(client).map(Client::link);
+        let verdict = link.map(|link| self.explain(link, need, now));
+        verdict.is_some_and(|told| told.is_ok_and(|told| told.decision == Decision::Allow))
+    }
+
     /// Владелец меняет права коннектора: всех, кто через него подключён, и тех, кто ещё придёт. Отдельного
     /// клиента ограничить нельзя: он пришёл бы заново под другим номером. Кому нужны свои права, тому заводят
     /// свой коннектор.
     ///
     /// То, что держалось на отозванном, обрывается сразу: аренды, работы, жесты, поток событий. Прежние ответы на
-    /// вопросы тоже больше не действуют.
+    /// вопросы тоже больше не действуют. Ветки, которые он назвал без проекта, — открытого: на него он и смотрит.
     pub fn set_rights(
         &mut self,
         by: Link,
         connector: &ConnectorId,
-        rights: Rights,
+        mut rights: Rights,
         now: Now,
     ) -> Result<(), Refusal> {
         let now = self.advance(now);
         self.clients.owner(by)?;
+        rights.sign(self.accounts.here());
         self.accounts.issue(connector, rights, now);
         self.apply_rights(connector, &Cause::client(by.client));
         Ok(())
@@ -130,6 +140,12 @@ impl Hub {
         self.accounts.load(connector, rights, now)?;
         self.apply_rights(connector, &Cause::kernel());
         Ok(())
+    }
+
+    /// Подписывает выдачи открытым проектом: так их и записывают.
+    pub fn sign(&self, grants: &mut [Grant]) {
+        let here = self.accounts.here();
+        grants.iter_mut().for_each(|grant| here.sign(grant));
     }
 
     /// То же от имени самой программы: у неё есть вся власть над сессией, и подключение владельца ей для этого не нужно.

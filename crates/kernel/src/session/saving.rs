@@ -90,7 +90,7 @@ impl Branches {
             name: grown.name.clone(),
             parent: grown.parent.0,
             made_by: grown.made_by.as_ref().map(|own| own.as_str().to_owned()),
-            base: grown.base.document.clone(),
+            base: grown.base.document().clone(),
             document: grown.branch.editor.confirmed_document().clone(),
         });
         Variants {
@@ -198,6 +198,9 @@ impl Inside {
             return is_own;
         };
         if let Some(Ok(project)) = identity.map(name_of) {
+            if project != self.world.project {
+                self.hub.rename_project(&project);
+            }
             self.world.project = project;
         }
         let Writing {

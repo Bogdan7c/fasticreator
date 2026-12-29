@@ -222,6 +222,8 @@ fn a_trial_of_the_person_is_told_and_goes_on() {
     desk.window().seek(0.0);
     desk.app().apply_gaps_action(GapsAction::Listen);
     desk.window().settle();
+    // Ответа ждут сколько угодно кадров, а проба за это время кончаться не должна.
+    desk.app().fake_playback().state().rate = 0.001;
     for (action, input) in [
         ("player.seek", json!({ "at": "1s" })),
         ("player.pause", json!({})),
@@ -345,7 +347,7 @@ fn words_are_pointed_at_by_time_and_told_by_right() {
 
     desk.window().click("Show");
     let app = desk.app();
-    assert!(app.workspace.settings().panel_visible(PanelId::Library));
+    assert!(app.workspace.memory().panel_visible(PanelId::Library));
     assert_eq!(app.state.library.tab, LibraryTab::Subtitles);
     // Delete теперь о словах: он вырезает их, а не клип.
     assert!(desk.app().selected_speech().is_some());

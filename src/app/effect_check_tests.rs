@@ -115,6 +115,7 @@ fn an_opened_project_names_its_missing_effects_once() {
     for name in ["star_glow", "star_glow", "old_film"] {
         document.add_clip_effect(clip, lost(name)).unwrap();
     }
+    let parting = app.controller.host().parting_with_all();
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
         place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
@@ -123,7 +124,7 @@ fn an_opened_project_names_its_missing_effects_once() {
         view: Default::default(),
         written_at: None,
         unresolved: Vec::new(),
-        may_lose: kernel::MayLose::Anything,
+        parting,
     }]);
     let notice = app.state.last_notice.clone().unwrap();
     assert!(

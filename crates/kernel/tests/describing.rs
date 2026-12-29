@@ -123,7 +123,7 @@ fn live_messages_fit_the_described_shape() {
     let act = |action: &str| {
         Request::Act(Action {
             operation: common::operation(action),
-            seen: EventNumber(0),
+            seen: Some(EventNumber(0)),
             action: action.to_owned(),
             input: json!({ "job": 1 }),
         })
@@ -166,6 +166,6 @@ fn live_messages_fit_the_described_shape() {
         "type": "request", "id": 1, "do": "act", "operation": "a", "seen": 3, "action": "b"
     });
     assert_eq!(misfit(to_kernel, &to_kernel["$defs"], &sent), None);
-    sent.as_object_mut().unwrap().remove("seen");
+    sent.as_object_mut().unwrap().remove("operation");
     assert!(misfit(to_kernel, &to_kernel["$defs"], &sent).is_some());
 }

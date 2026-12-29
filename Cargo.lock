@@ -1058,6 +1058,7 @@ dependencies = [
  "effect-catalog",
  "figures",
  "formula",
+ "free-place",
  "lettering",
  "measure",
  "projection",
@@ -1382,6 +1383,7 @@ dependencies = [
  "recorder",
  "rfd",
  "rustix 1.1.4",
+ "schemars",
  "scripting",
  "serde",
  "serde_json",
@@ -1392,6 +1394,7 @@ dependencies = [
  "template-file",
  "thiserror 2.0.20",
  "toml 0.9.12+spec-1.1.0",
+ "toml_edit",
  "trace",
  "tungstenite",
  "wayland-client",
@@ -1595,6 +1598,13 @@ name = "formula"
 version = "0.1.0"
 dependencies = [
  "gpu",
+]
+
+[[package]]
+name = "free-place"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.4",
 ]
 
 [[package]]
@@ -2383,6 +2393,7 @@ dependencies = [
  "ffmpeg-next",
  "figures",
  "formula",
+ "free-place",
  "getrandom 0.4.3",
  "gpu",
  "half",
@@ -4485,6 +4496,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.1+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 

@@ -8,6 +8,7 @@
 //! | `playing` | Показ: пустить, остановить, встать на время, проба без пауз |
 //! | `hand` | Рука важнее: жест, обрезка, набор, вопрос, запись голоса и движения, и нажатое раньше просьбы |
 //! | `news` | Чтение без кадров, новости и их предел |
+//! | `variants` | Подсветка рядом с работой веток: отметки, панель «Take changes», меню |
 #[cfg(unix)]
 #[path = "../../../tests/service/dialogs.rs"]
 mod dialogs;
@@ -16,6 +17,7 @@ mod news;
 mod places;
 mod playing;
 mod pointing;
+mod variants;
 
 use super::super::{
     EditorApp,
@@ -160,9 +162,10 @@ impl Desk {
     }
 }
 
-/// Всё, что в окне выбрано, открыто и показано, кроме хода показа: к этому относятся клавиши человека.
+/// Всё, что в окне выбрано, открыто и показано, кроме идущего само: показа и гаснущего сообщения. К этому относятся клавиши человека.
 fn everything_but_time(app: &EditorApp) -> Vec<String> {
     let mut state = app.state.clone();
+    state.notify("");
     state.player = Default::default();
     state.pointing = Default::default();
     let all = format!("{state:#?} {:#?}", app.controller.view());

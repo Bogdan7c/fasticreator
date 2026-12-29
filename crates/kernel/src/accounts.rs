@@ -2,10 +2,10 @@
 use crate::{
     clients::Standing,
     reasons,
-    rights::{Rights, Spending, Toll, Verdict},
+    rights::{Names, Rights, Spending, Toll, Verdict},
     time::Now,
 };
-use protocol::{ConnectorId, Refusal, RefusalCode};
+use protocol::{ConnectorId, ProjectId, Refusal, RefusalCode};
 use std::{collections::BTreeMap, time::Duration};
 
 /// Права принадлежат коннектору, а не подключившемуся, и сам он их не приносит. Поэтому переподключение не
@@ -14,6 +14,8 @@ pub(crate) struct Accounts {
     known: BTreeMap<Standing, Account>,
     /// Для коннектора, которому владелец ничего не выдавал.
     nothing: Account,
+    /// Открытый проект: права на ветки выдают в нём.
+    here: Names,
 }
 
 #[derive(Default)]
@@ -25,7 +27,7 @@ pub(crate) struct Account {
 }
 
 impl Accounts {
-    pub fn new() -> Self {
+    pub fn new(project: ProjectId) -> Self {
         let owner = Account {
             rights: Rights::everything(),
             ..Account::default()
@@ -33,6 +35,33 @@ impl Accounts {
         Self {
             known: BTreeMap::from([(Standing::Owner, owner)]),
             nothing: Account::default(),
+            here: Names::of(project),
+        }
+    }
+
+    pub const fn here(&self) -> &Names {
+        &self.here
+    }
+
+    /// Открыт другой проект. У кого список прав от этого сменился?
+    pub fn enter(&mut self, project: ProjectId, now: Now) -> Vec<Standing> {
+        self.here = Names::of(project);
+        let mut changed = Vec::new();
+        for (standing, account) in &mut self.known {
+            let told = account.rights.grants(now.unix_seconds);
+            account.rights.act_in(&self.here);
+            if account.rights.grants(now.unix_seconds) != told {
+                changed.push(standing.clone());
+            }
+        }
+        changed
+    }
+
+    /// Проект записали копией, и зовут его теперь иначе. Ветки в нём те же самые.
+    pub fn rename(&mut self, project: ProjectId) {
+        self.here = self.here.and(project);
+        for account in self.known.values_mut() {
+            account.rights.act_in(&self.here);
         }
     }
 
@@ -40,7 +69,8 @@ impl Accounts {
         self.known.get(standing).unwrap_or(&self.nothing)
     }
 
-    pub fn issue(&mut self, connector: &ConnectorId, rights: Rights, now: Now) {
+    pub fn issue(&mut self, connector: &ConnectorId, mut rights: Rights, now: Now) {
+        rights.act_in(&self.here);
         let standing = Standing::Guest(connector.clone());
         let account = self.known.entry(standing).or_default();
         account.spending.follow(&rights);

@@ -324,6 +324,7 @@ impl Inside {
         }
         let body = EventBody::Acted {
             action: action.to_owned(),
+            shelf: None,
             job: None,
         };
         self.end_deed(case, &[permit], &(), body, now);

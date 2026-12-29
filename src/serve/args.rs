@@ -1,6 +1,6 @@
 //! Ключи запуска службы.
-use crate::session::door::{Access, Level};
-use protocol::{Decision, Grant};
+use crate::session::door::{Access, Allowed, Level, SettingsAccess};
+use protocol::{Decision, Grant, Right};
 use std::{path::PathBuf, slice::Iter};
 
 pub(super) enum Asked {
@@ -28,6 +28,12 @@ pub(super) struct Extras {
     pub exports: bool,
     /// Читать записи чёрного ящика.
     pub reads_records: bool,
+    /// Читать или менять настройки программы.
+    pub settings: SettingsAccess,
+    /// Класть на личные полки человека и убирать с них.
+    pub shelves: Allowed,
+    /// Приносить код своих эффектов.
+    pub own_effects: Allowed,
 }
 
 impl Extras {
@@ -36,6 +42,12 @@ impl Extras {
         match flag {
             "--export" => self.exports = true,
             "--diagnostics" => self.reads_records = true,
+            // Кто назвал оба ключа, просит большего из них.
+            "--read-settings" if self.settings.changes() => {}
+            "--read-settings" => self.settings = SettingsAccess::See,
+            "--change-settings" => self.settings = SettingsAccess::Change,
+            "--change-shelves" => self.shelves = Allowed::Yes,
+            "--own-effects" => self.own_effects = Allowed::Yes,
             _ => return false,
         }
         true
@@ -51,13 +63,12 @@ impl Extras {
             } else {
                 usual.export
             },
+            settings: self.settings,
+            shelves: self.shelves,
+            own_effects: self.own_effects,
             ..usual
         };
-        if self.reads_records {
-            access.grants_with_records()
-        } else {
-            access.grants()
-        }
+        access.grants_with(self.reads_records.then_some(Right::ReadDeep))
     }
 }
 
@@ -83,8 +94,8 @@ pub(super) fn read(args: &[String]) -> Result<Asked, String> {
     let has_rights = level.is_some() || !folders.is_empty() || extras != Extras::default();
     if !is_streamed && has_rights {
         return Err(
-            "--level, --folder, --export and --diagnostics describe the program at the other end of --stdin; \
-             everyone else is a connector with rights of its own."
+            "--level, --folder, --export, --diagnostics, --read-settings, --change-settings, --change-shelves \
+             and --own-effects describe the program at the other end of --stdin; everyone else is a connector with rights of its own."
                 .to_owned(),
         );
     }

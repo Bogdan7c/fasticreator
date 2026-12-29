@@ -11,7 +11,7 @@ fn saved_and_undone(name: &str) -> (TempDir, PathBuf, EditorApp, MarkerId) {
     let writer = Box::new(AtomicProjectWriter::new());
     let mut app = app_with_files(None, Some(path.clone()), writer);
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     edit_document(&mut app, 2.0);
     let markers = app.document().markers().iter();
@@ -46,7 +46,7 @@ fn closing_keeps_the_numbers_without_a_question() {
 #[test]
 fn a_new_project_waits_for_the_numbers_of_the_old_one() {
     let (_directory, path, mut app, issued) = saved_and_undone("numbers-on-new");
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     assert_eq!(app.save.question(), None);
     wait_for_save(&mut app);
     assert!(app.document().markers().is_empty(), "открыт новый проект");
@@ -81,7 +81,7 @@ fn a_file_changed_by_another_program_is_left_alone() {
             } else {
                 fs::write(&path, &foreign).unwrap();
             }
-            app.apply_file_choice(choice.clone(), 0.0);
+            app.apply_file_choice(choice.clone());
             wait_for_save(&mut app);
             app.request_close();
             wait_for_save(&mut app);
@@ -129,9 +129,9 @@ fn a_failed_count_is_not_shown_and_not_repeated() {
     let mut app = app_with_files(None, Some(path), Box::new(writer));
     let context = Context::default();
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     for _ in 0..3 {
         run_frame(&context, &mut app, Vec::new(), 101.0);
     }
@@ -173,7 +173,7 @@ fn a_person_saves_while_the_numbers_are_written() {
     };
     let mut app = app_with_files(None, Some(path.clone()), Box::new(writer));
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     proceed.send(()).unwrap();
     wait_for_save(&mut app);
     edit_document(&mut app, 2.0);
@@ -184,7 +184,7 @@ fn a_person_saves_while_the_numbers_are_written() {
     writes.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(!app.save.take_close_approval(), "счёт ещё пишется");
     edit_document(&mut app, 3.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     assert!(app.controller.save_in_progress(), "просьбу человека взяли");
     proceed.send(()).unwrap();
     proceed.send(()).unwrap();

@@ -93,6 +93,36 @@ fn a_program_exports_one_revision_and_follows_it_to_the_end() {
     assert_eq!(result.unwrap()["revision"], revision.0);
 }
 
+/// Заменить видео разрешили прежнему проекту, а пока до него дошла очередь, открыли другой. Его в этот файл не выводят.
+#[test]
+fn a_video_of_another_project_is_not_ordered_instead() {
+    let bench = Bench::new(counting_film());
+    let path = target(&bench, "film.mp4");
+    let sent = AllowedFile {
+        right: Right::WriteFiles,
+        sent: path.clone(),
+        real: RealPath::find(&DiskFiles, Path::new(&path)).unwrap(),
+    };
+    let parting = bench.host.parting_with_all();
+    let MayLose::Version(work) = parting.may_lose else {
+        panic!("согласились на всё, что есть");
+    };
+    let asked = kernel::Asked {
+        client: bench.program("maker", &TO_EXPORT).link.client(),
+        operation: OperationId::new("one").unwrap(),
+        project: parting.project,
+        work,
+        variant: VariantId::MAIN,
+        files: vec![sent],
+    };
+    let input = json!({ "path": path, "if_exists": "replace" });
+    let export = || bench.exports.perform(&asked, "export.video", &input);
+    assert!(matches!(export(), Ok(Acted::Ordered(_))));
+    bench.host.open(Opened::new(counting_film())).unwrap();
+    let refused = export().unwrap_err();
+    assert_eq!(reason(&refused), reasons::PROJECT_REPLACED);
+}
+
 /// Все настройки доходят до помощника. Чего в просьбе нет, то берут из проекта.
 #[test]
 fn every_choice_reaches_the_helper() {

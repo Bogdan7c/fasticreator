@@ -11,7 +11,7 @@ fn heard(message: Value) -> ClientMessage {
 #[test]
 fn a_client_written_by_hand_is_understood() {
     let hello = heard(json!({
-        "type": "hello", "version": {"major": 0, "minor": 3}, "name": "Caption helper",
+        "type": "hello", "version": {"major": 0, "minor": 5}, "name": "Caption helper",
         "resume": {"session": "run-3", "client": 5}, "deliveries": ["encoded"]
     }));
     let ClientMessage::Hello(greeting) = hello else {
@@ -320,6 +320,23 @@ fn every_answer_survives_the_wire() {
         event(EventBody::FileTrouble {
             variant: VariantId(1),
             reason: Some("file.changed_outside".to_owned()),
+        }),
+        event(EventBody::SettingsChanged {
+            version: 7,
+            names: vec!["noise.strength".to_owned()],
+        }),
+        event(EventBody::ShelfChanged {
+            version: 7,
+            shelf: ShelfName::EffectPresets,
+            items: Some(vec![ShelfItem {
+                effect: Some("vignette".to_owned()),
+                name: "Soft".to_owned(),
+            }]),
+        }),
+        event(EventBody::ShelfChanged {
+            version: 8,
+            shelf: ShelfName::Luts,
+            items: None,
         }),
         event(EventBody::AnswersReady {
             to: ClientId(2),

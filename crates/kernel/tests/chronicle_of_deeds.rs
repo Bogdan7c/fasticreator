@@ -74,6 +74,7 @@ fn the_journal_tells_who_did_what_outside_the_document() {
     // Событие о действии видят он сам и владелец, и оба — от чьего имени оно сделано.
     let acted = EventBody::Acted {
         action: "project.save".to_owned(),
+        shelf: None,
         job: None,
     };
     let is_acted = |event: &&Arc<Event>| event.body == acted;

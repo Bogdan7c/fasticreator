@@ -104,9 +104,9 @@ impl EditorApp {
     }
 
     /// Следит за файлами таблиц и применяет то, что прочитано.
-    pub(super) fn follow_tables(&mut self, context: &egui::Context) {
+    pub(super) fn follow_tables(&mut self) {
         if std::mem::take(&mut self.tables.wants_panel) {
-            self.workspace.show_panel(PanelId::Timeline, context);
+            self.workspace.show_panel(PanelId::Timeline);
         }
         let tables = self.controller.document().tables();
         let followed = tables.iter().filter_map(|table| table.followed_file());
@@ -184,7 +184,7 @@ impl EditorApp {
                 if is_here {
                     self.add_table(spec)
                 } else {
-                    self.put_table(variant, spec)
+                    self.add_table_in(variant, spec)
                 }
             }
         };
@@ -212,7 +212,7 @@ impl EditorApp {
     /// Заводит таблицу и открывает её.
     pub(super) fn add_table(&mut self, spec: TableSpec) -> Option<TableId> {
         let is_followed = spec.file.as_ref().is_some_and(|file| file.is_followed);
-        let table = self.put_table(self.controller.variant(), spec)?;
+        let table = self.add_table_in(self.controller.variant(), spec)?;
         self.state.library.select_card(CardKey::Table(table));
         self.open_table(table);
         self.state.notify(if is_followed {
@@ -223,7 +223,7 @@ impl EditorApp {
         Some(table)
     }
 
-    fn put_table(&mut self, variant: VariantId, spec: TableSpec) -> Option<TableId> {
+    fn add_table_in(&mut self, variant: VariantId, spec: TableSpec) -> Option<TableId> {
         let command = EditorCommand::EditTable(TableEdit::Add(spec));
         let done = self.carry_out_at(self.seat_in(variant), command)?;
         match *done.change() {

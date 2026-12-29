@@ -649,11 +649,8 @@ fn scrubbing_keeps_playing_when_the_pause_setting_is_off() {
     // Контекст один на все кадры.
     let context = Context::default();
     // Выключаем паузу при скраббинге так же, как это делает переключатель режимов.
-    app.workspace.apply(
-        crate::workspace::WorkspaceAction::SetPauseOnScrub(false),
-        &context,
-        &app.config.layout,
-    );
+    let scrubs_playing = crate::workspace::WorkspaceAction::SetPauseOnScrub(false);
+    app.apply_workspace_action(scrubs_playing, &context);
     // Полоса линейки нужна для точек скраббинга.
     let shapes = run_frame_output(&context, &mut app, raw_input(Vec::new(), 0.0)).shapes;
     // Горизонтальные границы линейки и её середина по вертикали.

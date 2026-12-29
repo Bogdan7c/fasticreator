@@ -9,8 +9,7 @@ use crate::ui::preview::PreviewAction;
 impl EditorApp {
     /// Выбор «выделять щелчком по картинке» действует сразу и переживает перезапуск.
     pub(super) fn toggle_picture_picking(&mut self) {
-        self.workspace.toggle_picture_picking();
-        self.state.canvas.picks_clips = self.workspace.settings().picture_picking;
+        self.change_settings(|own| own.picture_picking = !own.picture_picking);
     }
 
     // Применяем действия preview по владельцам: транспорт, document settings и adapter sync.
@@ -24,8 +23,7 @@ impl EditorApp {
             // Разбираем намерение по области ответственности.
             match action {
                 PreviewAction::ToggleHoverPreviews => {
-                    self.workspace.toggle_hover_previews();
-                    self.state.library.hover_previews = self.workspace.settings().hover_previews;
+                    self.change_settings(|own| own.hover_previews = !own.hover_previews);
                 }
                 PreviewAction::TogglePicturePicking => self.toggle_picture_picking(),
                 PreviewAction::WearFormat(format) => self.wear_format(format),

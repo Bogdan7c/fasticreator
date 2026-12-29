@@ -1,9 +1,9 @@
 //! Папка, которую держат открытой: всё, что в ней делают, делают в ней самой, куда бы ни повело её имя.
 use super::place::{Identity, IfTaken, Links};
+use free_place::Settled;
 use rustix::{
     fd::{AsFd, AsRawFd, OwnedFd},
-    fs::{self, AtFlags, Mode, OFlags, RenameFlags},
-    io::Errno,
+    fs::{self, AtFlags, Mode, OFlags},
 };
 use std::{
     ffi::OsStr,
@@ -70,24 +70,13 @@ impl Folder {
         Ok(fs::unlinkat(&self.0, name, AtFlags::empty())?)
     }
 
-    /// Даёт файлу другое имя одним движением. После жёсткой ссылки прежнее имя остаётся: его убирает зовущий.
-    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<()> {
-        let folder = &self.0;
+    /// Даёт файлу другое имя одним движением. Где решает не замена, а свободное место, судит о нём сама файловая система.
+    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<Settled> {
         match if_taken {
-            IfTaken::Replace => fs::renameat(folder, from, folder, to)?,
-            IfTaken::Refuse => {
-                match fs::renameat_with(folder, from, folder, to, RenameFlags::NOREPLACE) {
-                    // Файловая система так не умеет. Жёсткая ссылка занятое место тоже не трогает.
-                    Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => self.link(from, to)?,
-                    moved => moved?,
-                }
-            }
+            IfTaken::Replace => fs::renameat(&self.0, from, &self.0, to)?,
+            IfTaken::Refuse => return free_place::settle_within(&self.0, from, to),
         }
-        Ok(())
-    }
-
-    fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-        Ok(fs::linkat(&self.0, from, &self.0, to, AtFlags::empty())?)
+        Ok(Settled::default())
     }
 }
 
@@ -101,24 +90,4 @@ fn identity_of(known: &fs::Stat) -> Identity {
 /// Ссылка ядра на открытое: ведёт в него, как бы его ни переименовали.
 fn by_descriptor(opened: &impl AsFd) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", opened.as_fd().as_raw_fd()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Где переезд без замены не поддержан, место занимает жёсткая ссылка: занятое она тоже не трогает.
-    #[test]
-    fn a_link_takes_the_place_only_when_it_is_free() {
-        let path = std::env::temp_dir().join(format!("fasticreator-link-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        let folder = Folder::open(&path, Links::Refuse).unwrap();
-        let (from, to) = (OsStr::new("draft"), OsStr::new("film.mp4"));
-        std::fs::write(path.join(from), "новое").unwrap();
-        folder.link(from, to).unwrap();
-        assert_eq!(std::fs::read_to_string(path.join(to)).unwrap(), "новое");
-        let taken = folder.link(from, to).unwrap_err();
-        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
-        std::fs::remove_dir_all(path).unwrap();
-    }
 }

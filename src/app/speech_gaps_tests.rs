@@ -1,5 +1,6 @@
 //! Паузы и запинки в окне: найти, послушать без правки, вырезать разом и вернуть.
 use super::*;
+use crate::preferences::touched::Touched;
 use crate::{
     app::{
         editing_tests::{Window, seconds},
@@ -198,9 +199,12 @@ fn rules_apply_at_once_and_are_remembered() {
     let (mut window, _) = heard();
     window.click("Pauses");
     window.click("Listen");
-    let mut rules = window.app().workspace.settings().gaps.rules();
+    let shown = window.app().workspace.settings().gaps.rules();
+    let mut rules = shown;
     rules.leave = seconds(1.0);
-    window.app().apply_gaps_action(GapsAction::SetRules(rules));
+    window.app().apply_gaps_action(GapsAction::SetRules(
+        Touched::between(shown, rules).unwrap(),
+    ));
     window.settle();
     assert_eq!(played(&mut window), 7.0);
     assert!(window.app().state.player.is_playing());

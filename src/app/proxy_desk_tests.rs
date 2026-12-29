@@ -84,9 +84,8 @@ impl Bench {
     }
 
     fn set(&mut self, change: impl FnOnce(&mut ProxySettings)) {
-        let mut settings = self.window.app().workspace().settings().proxies.clone();
-        change(&mut settings);
-        self.window.app().workspace.set_proxies(settings);
+        let app = self.window.app();
+        app.change_settings(|own| change(&mut own.proxies));
         self.window.settle();
     }
 

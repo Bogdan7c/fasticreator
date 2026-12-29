@@ -190,7 +190,7 @@ pub use magnetic_move::MagneticMove;
 pub use masks::MaskEdit;
 pub use media_insert::{InsertedClip, InsertedMedia, MediaPlace, NewTrackPlace};
 use merge::merge_montage;
-pub use merge::{Dispute, Reason, Sides, Step};
+pub use merge::{Dispute, Reason, Sides};
 pub use motion::{ClipMotion, SpeedStretch};
 pub use occupied::{NewRow, OccupiedSpot, Settled, TakenSpot};
 pub use operations::GapPolicy;

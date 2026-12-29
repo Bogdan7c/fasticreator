@@ -187,7 +187,10 @@ impl Bench {
 
     /// Подтверждённое в главной ветке.
     fn document(&self) -> Project {
-        self.host.frozen(VariantId::MAIN).unwrap().document
+        self.host
+            .frozen(self.host.project_turn(), VariantId::MAIN)
+            .unwrap()
+            .document
     }
 
     /// Чужая программа с этими правами. Видеопамять ей не отдать: берёт байтами.
@@ -232,7 +235,8 @@ impl Bench {
                 ..Scope::default()
             },
         });
-        let rights = Rights::read(&DiskFiles, grants.collect());
+        let grants = self.host.signed(grants.collect());
+        let rights = Rights::read(&DiskFiles, grants);
         self.host.load_rights(&connector, rights).unwrap();
         let session = self.host.session();
         let joined = session.connect(Arrival {
@@ -320,7 +324,7 @@ impl Program {
     fn act(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
         let request = Request::Act(Action {
             operation: OperationId::new(key).unwrap(),
-            seen: EventNumber(0),
+            seen: Some(EventNumber(0)),
             action: action.to_owned(),
             input,
         });

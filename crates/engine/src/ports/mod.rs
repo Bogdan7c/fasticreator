@@ -17,7 +17,7 @@
 pub mod diagnostics;
 pub mod exports;
 mod frames;
-mod input;
+pub mod input;
 mod montages;
 mod sounds;
 mod studio;
@@ -26,7 +26,7 @@ mod tests;
 mod workshop;
 
 pub use frames::SharedFrame;
-pub use workshop::{Kit, LentCard, OwnCard, Workshop};
+pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};
 
 use frames::FrameCraft;
 use kernel::{Prepared, Resources, Wanted, reasons};

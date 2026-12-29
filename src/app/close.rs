@@ -1,18 +1,26 @@
 //! Подтверждённое закрытие: документ уже защищён SaveFlow, но окно нельзя разрушать,
 //! пока потоки движка держат кадры видеокарты.
 use super::EditorApp;
-use crate::ui::confirm::{self, ExportCloseAnswer};
+use crate::{
+    ui::confirm::{self, ExportCloseAnswer},
+    workspace::SettingsHome,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CloseState {
     Open,
     /// Идёт экспорт: пользователь решает, бросить его или остаться.
     AsksAboutExport,
-    /// Движок остановлен, настройки записаны, окну отправлена команда закрыться.
+    /// Движок остановлен, окну отправлена команда закрыться.
     Complete,
 }
 
 impl EditorApp {
+    /// Настройки, которые последний раз пишет тот, кто уже убрал окно: [`SettingsHome::write_last`].
+    pub(crate) fn settings_home(&self) -> SettingsHome {
+        self.workspace.home().clone()
+    }
+
     /// Просьба закрыть окно от системы или из меню. Вопрос об экспорте идёт первым, но сам
     /// экспорт живёт до настоящего закрытия: от вопроса о правках ещё можно отказаться.
     pub(super) fn request_close(&mut self) {
@@ -62,11 +70,13 @@ impl EditorApp {
         self.errands.give_up();
         // Раньше двери: она ждёт, пока чужие программы закончат, а кадры, которые стоят в очереди, начались бы за это время.
         self.engine_ports.pause();
+        self.last_work.stop_accepting();
         self.door.close();
         self.follow_others();
         if self.save.has_new_work(&self.controller) {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
+            self.last_work.accept_again();
             self.request_close();
             return false;
         }
@@ -77,7 +87,7 @@ impl EditorApp {
         true
     }
 
-    /// Закрытие решено: останавливает всё, что работает за окном, и дописывает настройки. Открыть заново уже ничего нельзя.
+    /// Закрытие решено: останавливает всё, что работает за окном. Открыть заново уже ничего нельзя.
     pub(super) fn shut_down(&mut self) {
         // Человек мог и отказаться сохранять: передумать за него автосохранение уже не должно.
         self.save.stop_saving_itself();
@@ -90,7 +100,6 @@ impl EditorApp {
         self.cache_desk.stop();
         self.transcript.shutdown();
         self.black_box.stop();
-        self.workspace.flush();
         // Другое окно с этим же проектом ждёт, когда сможет в него писать.
         self.controller.home().let_go();
         self.close = CloseState::Complete;

@@ -10,6 +10,7 @@ A program never changes the selection, the range, an open tool or the place (var
 - Port: `src/session/window` (`WindowPort` for the window, `NoWindow` for the service). `WindowDesk` holds the last picture; reading never waits for a frame and never wakes the window. The playhead between frames is counted from `Walk`.
 - Road of a wish: `WindowPort::perform` (the place the program saw goes into `Asker::place`) -> `Errands::ask_window` (queue, wake) -> `EditorApp::follow_door` -> `fulfil` (`src/app/window_desk/wishes.rs`) -> `tell_window_after` -> answer. The picture is put on the desk before the answer.
 - Window side: `src/app/window_desk/`: `sight` (cheap picture and its translation), `busy`, `named` (where an object is), `playing`, `pointing`.
+- The port is the third program port: `ProgramPorts::of(settings).and(shelves).and(window)`, the same order in the service.
 - Notes and highlights: state `src/state/pointing.rs` (`PointingBoard`), the line in the status bar `src/ui/program_notes.rs`, dashed frames `src/ui/timeline/pointing_marks.rs`, sizes `LayoutConfig::pointing`.
 - Pace of news: `[clients]` `window_milliseconds`, `playhead_milliseconds`.
 
@@ -19,6 +20,7 @@ A program never changes the selection, the range, an open tool or the place (var
 - The hand is first: gesture, crop, typing, question, voice, armed motion recording, the trial without pauses -> `window.busy` with `doing` for everything but `window.point_at`, `player.pause` included. Opening another project asks the same `busy_with`.
 - Time belongs to the place the program saw (`version`, or the picture at the time of asking). Another place at the time of doing -> `window.moved`. `player.pause` and a named `place` are not compared.
 - `Show` answers only for the note it was pressed on: `Note::number` is part of the egui id of the right side of the status bar. While the person has something unfinished (`show_waits_for`, the same `unfinished` as `busy_with`, without the pressed button, the trial and the cursor in a search box: `chrome::is_searching`) it is off with the reason beside it. It hands the keys to what it showed (`activate_input_zone`; Library for words).
+- A clip may carry both the mark of "Take changes" (`variant_marks`) and a highlight: the highlight goes around the mark (`variant_marks::around`). `Show` never closes the panel by itself; going to a variant is `show_variant`, the road of the menu.
 - One highlight per connector (`Note::by`); it outlives the program and goes out when the connector is shut out (`DoorDesk::lets_in`). `follow_pointing` drops every frame what is gone and where the person already is.
 - The project is checked twice: in the kernel when the wish is admitted, in the window when it is done (`check_project`).
 - News of different authors are never folded together, and each tells the state its own author left. At rest there is no news and no work but one comparison; the selection is behind an `Arc` and compared by pointer.

@@ -82,7 +82,9 @@ impl EditorApp {
         match request {
             RecordRequest::Arm(clip) => self.state.recording.arm(clip),
             RecordRequest::Disarm => self.state.recording.disarm(),
-            RecordRequest::Settings(settings) => self.workspace.set_recording(settings),
+            RecordRequest::Settings(settings) => {
+                self.change_section(settings, |own| &mut own.recording);
+            }
         }
     }
 

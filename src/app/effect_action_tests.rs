@@ -118,7 +118,7 @@ fn a_copy_replaces_the_original_on_the_clip_and_becomes_a_tile() {
         Shop::has_tile(window, &name)
     });
     let id = copy.kind().catalog_id().unwrap();
-    let folder = shop.folder.file(id.as_str());
+    let folder = shop.file(id.as_str());
     assert!(folder.join("effect.toml").is_file());
 
     // Копия копии тоже получает своё имя.
@@ -144,7 +144,7 @@ fn a_built_in_effect_can_be_taken_apart_too() {
 #[test]
 fn an_effect_known_only_to_the_project_can_be_kept() {
     let (mut shop, _) = shop_with_a_placed_effect();
-    std::fs::remove_dir_all(shop.folder.file("flare")).unwrap();
+    std::fs::remove_dir_all(shop.file("flare")).unwrap();
     shop.wait("плитки нет", |window| !has_own(window));
     choose(&mut shop, "Save to library");
     shop.wait("эффект вернулся", has_own);

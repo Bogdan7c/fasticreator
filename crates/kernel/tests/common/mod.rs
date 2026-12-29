@@ -18,13 +18,15 @@ use std::{
     time::Duration,
 };
 
-pub const EVERY_TOPIC: [Topic; 6] = [
+pub const EVERY_TOPIC: [Topic; 8] = [
     Topic::Document,
     Topic::Jobs,
     Topic::Playback,
     Topic::Frames,
     Topic::Clients,
     Topic::Diagnostics,
+    Topic::Settings,
+    Topic::Shelves,
 ];
 
 /// Начало проверок по календарю: любое число, лишь бы не ноль.
@@ -82,8 +84,13 @@ pub fn hub() -> Hub {
     hub_with(limits())
 }
 
+/// Проект, с которого начинает хаб.
+pub fn project() -> ProjectId {
+    ProjectId::new("film").unwrap()
+}
+
 pub fn hub_with(limits: HubLimits) -> Hub {
-    Hub::new(SessionId::new("run-1").unwrap(), limits)
+    Hub::new(SessionId::new("run-1").unwrap(), project(), limits)
 }
 
 pub fn arrival(name: &str, standing: Standing) -> Arrival {

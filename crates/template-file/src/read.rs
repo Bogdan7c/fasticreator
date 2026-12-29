@@ -18,6 +18,15 @@ pub struct Limits {
     pub attachments: u64,
 }
 
+impl Limits {
+    /// Больше этого годный файл не занимает, как бы плохо ни сжалось его содержимое: приложения, монтаж, опись и имена частей архива.
+    pub const fn whole_file(self) -> u64 {
+        // Имён в архиве столько же, сколько в описи, и каждое записано там дважды.
+        self.attachments
+            .saturating_add(MOST_PROJECT + 3 * MOST_MANIFEST)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
     #[error("it is not a template")]

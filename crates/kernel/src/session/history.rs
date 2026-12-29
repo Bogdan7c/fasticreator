@@ -131,7 +131,7 @@ impl Inside {
 
     fn may_step(&mut self, turn: &Turn, begun: &Begun, now: Now) -> Result<(), Halt<Disputed>> {
         self.recall(&turn.case, now)?;
-        self.check_sound()?;
+        self.check_taken(turn.case.link)?;
         self.check_world(begun.world)?;
         self.hub.confirm_all(&begun.permits, now)?;
         Ok(())

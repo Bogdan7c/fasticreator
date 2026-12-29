@@ -57,10 +57,10 @@ impl EditorApp {
         };
         let steps = self.state.mask_tool.fixing.take_steps();
         if steps != 0.0 {
-            let mut settings = self.workspace.settings().object_masks.clone();
-            settings.brush = settings.brush() * (1.0 + BRUSH_STEP).powf(steps);
-            settings.brush = settings.brush();
-            self.workspace.set_object_masks(settings);
+            // За край ширину не пустит хозяин настроек.
+            self.change_settings(|own| {
+                own.object_masks.brush = own.object_masks.brush() * (1.0 + BRUSH_STEP).powf(steps);
+            });
         }
         let settings = &self.workspace.settings().object_masks;
         // У кисти в настройках вся ширина и проценты, а мазок меряется от середины.
@@ -198,15 +198,11 @@ impl EditorApp {
     }
 
     pub(super) fn set_fix_brush(&mut self, percent: f32) {
-        let mut settings = self.workspace.settings().object_masks.clone();
-        settings.brush = percent;
-        self.workspace.set_object_masks(settings);
+        self.change_settings(|own| own.object_masks.brush = percent);
     }
 
     pub(super) fn set_edge_snapping(&mut self, percent: f32) {
-        let mut settings = self.workspace.settings().object_masks.clone();
-        settings.snapping = percent;
-        self.workspace.set_object_masks(settings);
+        self.change_settings(|own| own.object_masks.snapping = percent);
     }
 
     /// Ставит плеер на кадр, который поправляли.

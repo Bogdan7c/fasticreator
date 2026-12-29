@@ -57,9 +57,8 @@ impl Bench {
     }
 
     pub(in crate::app) fn set(&mut self, change: impl FnOnce(&mut RenderCacheSettings)) {
-        let mut settings = self.window.app().workspace().settings().render_cache;
-        change(&mut settings);
-        self.window.app().workspace.set_render_cache(settings);
+        let app = self.window.app();
+        app.change_settings(|own| change(&mut own.render_cache));
         self.window.settle();
     }
 

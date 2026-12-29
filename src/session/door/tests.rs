@@ -628,11 +628,26 @@ fn the_last_visit_survives_a_restart() {
 
 #[test]
 fn a_level_is_recognized_by_its_grants() {
-    for level in Level::ALL {
+    use SettingsAccess::{Change, Closed, See};
+    let settings = [Closed, See, Change].into_iter().cycle();
+    let every = Level::ALL.into_iter().flat_map(|level| [level; 3]);
+    for (level, settings) in every.zip(settings) {
         let access = Access {
             until: Some(2_000_000_000),
             folders: vec!["/tmp/films".to_owned()],
             export: Decision::Ask,
+            settings,
+            // Каждое из этих прав узнают и само по себе.
+            shelves: if settings.sees() {
+                Allowed::Yes
+            } else {
+                Allowed::No
+            },
+            own_effects: if settings.changes() {
+                Allowed::Yes
+            } else {
+                Allowed::No
+            },
             ..Access::usual(level)
         };
         let expected = if level == Level::NoAccess {
@@ -652,6 +667,51 @@ fn a_level_is_recognized_by_its_grants() {
     own.pop();
     own.remove(0);
     assert_eq!(Access::read(&own), None);
+}
+
+/// Право на одну ветку записывают вместе с проектом, из которого она. Следующий запуск открыл другой — права там нет, а запись цела. Прежние
+/// записи проекта не называли: их читают, но веток они не открывают.
+#[test]
+fn a_right_to_a_branch_is_written_with_its_project() {
+    let folder = TempDir::new("door-branch");
+    let first = Program::over(&folder);
+    let (connector, _secret) = first.add("Helper", Level::NoAccess);
+    let grant = |right, variants| Grant {
+        right,
+        decision: Decision::Allow,
+        scope: protocol::Scope {
+            variants,
+            ..protocol::Scope::default()
+        },
+    };
+    let grants = vec![
+        grant(Right::ReadContent, vec![VariantId(2)]),
+        grant(Right::ReadProject, Vec::new()),
+    ];
+    let set = DoorAction::SetGrants {
+        connector: connector.clone(),
+        grants: grants.clone(),
+    };
+    assert_eq!(first.desk.carry_out(set), Ok(DoorAnswer::Done));
+    let written = first.seen(&connector).connector.grants;
+    assert!(written[0].scope.project.is_some());
+    assert_eq!(written[1], grants[1]);
+    assert_eq!(first.rights_in_the_core(&connector), written);
+    drop(first);
+    let second = Program::over(&folder);
+    assert_eq!(second.seen(&connector).connector.grants, written);
+    assert_eq!(second.rights_in_the_core(&connector), written[1..]);
+    drop(second);
+    // Такой файл записала прежняя программа.
+    let path = settings_in(&folder).join(connectors::FILE_NAME);
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let scope = &mut file["connectors"][0]["grants"][0]["scope"];
+    assert!(scope.as_object_mut().unwrap().remove("project").is_some());
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    let third = Program::over(&folder);
+    assert_eq!(third.seen(&connector).connector.grants, grants);
+    assert_eq!(third.rights_in_the_core(&connector), grants[1..]);
 }
 
 /// Не проверенное на деле так и названо.
@@ -676,7 +736,7 @@ fn silly_door_settings_are_clamped() {
     assert_eq!((limits.connections, limits.strangers), (1, 256));
     assert_eq!(limits.greet_within, Duration::from_secs(1));
     assert_eq!(limits.stalled_after, Duration::from_secs(3_600));
-    assert!(!silly.is_usual());
+    assert_ne!(silly, DoorSettings::default());
     assert!(toml::from_str::<DoorSettings>("adress = 1").is_err());
     let address: DoorSettings = toml::from_str("web_address = \"::1\"").unwrap();
     assert_eq!(address.web_address, WebAddress::V6);
@@ -694,7 +754,7 @@ fn the_guide_shows_the_usual_settings() {
     let block = guide.split("```toml\n").nth(1).unwrap();
     let block = block.split("```").next().unwrap();
     let shown: Shown = toml::from_str(block).unwrap();
-    assert!(shown.door.is_usual(), "{:?}", shown.door);
+    assert_eq!(shown.door, DoorSettings::default());
     let written = toml::to_string(&DoorSettings::default()).unwrap();
     for name in written.lines().filter_map(|line| line.split(" = ").next()) {
         assert!(block.contains(name), "в описании нет {name}");

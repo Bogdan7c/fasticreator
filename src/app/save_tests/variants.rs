@@ -14,7 +14,7 @@ use crate::{
         notices,
     },
 };
-use kernel::{Cause, Link, Session};
+use kernel::{Cause, Link, Refused, Session, reasons};
 use protocol::VariantId;
 use std::path::Path;
 
@@ -47,11 +47,15 @@ fn edit_aside(app: &mut EditorApp, variant: VariantId, at: f64) {
 }
 
 /// Правка чужой программы в ветке, которой на экране нет.
-fn edit_by_another((session, link): &(Session, Link), variant: VariantId, at: f64) {
-    session.choose_variant(*link, variant).unwrap();
+fn edit_by_another(
+    (session, link): &(Session, Link),
+    variant: VariantId,
+    at: f64,
+) -> Result<(), Refused> {
+    session.choose_variant(*link, variant)?;
     let at = Time::try_from_secs_f64(at).unwrap();
     let marker = EditorCommand::AddMarker { at };
-    session.apply(*link, Place::MAIN, marker).unwrap();
+    session.apply(*link, Place::MAIN, marker).map(drop)
 }
 
 /// На экране сохранённая главная, а правка лежит в ветке. Проект не сохранён: о ней спрашивают и при закрытии, и перед другим проектом, а
@@ -66,7 +70,7 @@ fn work_in_a_branch_that_is_not_shown_is_asked_about() {
     app.request_close();
     assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
     app.apply_unsaved_answer(UnsavedAnswer::Cancel);
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     assert_eq!(app.save.question(), Some(PendingIntent::OpenProject));
     app.apply_unsaved_answer(UnsavedAnswer::Save);
     wait_for_save(&mut app);
@@ -136,7 +140,7 @@ fn an_edit_in_another_branch_after_the_copy_is_asked_about() {
     while app.save.is_writing() {
         std::thread::sleep(Duration::from_millis(1));
     }
-    edit_by_another(&helper, made, 3.0);
+    edit_by_another(&helper, made, 3.0).unwrap();
     wait_for_save(&mut app);
     assert_eq!(app.document().markers().len(), 2, "открыт прежний");
     let kept = app.controller.host().work().0.variants.list;
@@ -162,7 +166,7 @@ fn a_repeated_first_save_takes_the_branches_along() {
 }
 
 /// Работу положить некуда, и человек согласился закрыть окно без неё. Согласился он с тем, что видел: правка чужой программы, вышедшая в
-/// другой ветке следом, без вопроса не пропадает.
+/// другой ветке мгновением раньше, без вопроса не пропадает. А после его ответа чужих правок уже не берут.
 #[test]
 fn closing_anyway_does_not_cover_the_next_edit_of_a_branch() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -175,11 +179,16 @@ fn closing_anyway_does_not_cover_the_next_edit_of_a_branch() {
         let helper = neighbour_of(&app);
         fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o500)).unwrap();
         assert_eq!(app.end_by_system(), Farewell::PersonDecides);
-        app.answer_homeless(HomelessAnswer::CloseAnyway);
         if is_edited {
-            edit_by_another(&helper, made, 2.0);
+            edit_by_another(&helper, made, 2.0).unwrap();
         }
+        app.answer_homeless(HomelessAnswer::CloseAnyway);
         assert_eq!(app.save.has_new_work(&app.controller), is_edited);
+        let late = edit_by_another(&helper, made, 3.0).unwrap_err();
+        let Refused::ByKernel(late) = late else {
+            panic!("{late:?}");
+        };
+        assert_eq!(late.reason.as_deref(), Some(reasons::WINDOW_BUSY));
     }
 }
 
@@ -199,7 +208,10 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     edit_document(&mut app, 1.0);
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
     let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
-    let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
+    let slow = home
+        .begin_save(&host, to, host.project_turn(), None, cause)
+        .ok()
+        .unwrap();
     edit_aside(&mut app, made, 2.0);
     let mut last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);
     let kept = last.keep(Duration::from_millis(50), &|| false).unwrap();
@@ -218,7 +230,8 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     assert_eq!(marks_in(&film), [1, 0], "дошла старая версия");
     assert_eq!(marks_in(&copy), [1, 1], "а новая лежит только здесь");
     app.controller.remove_variant(made).unwrap();
-    write(&host, &home, Destination::OwnFile, Cause::kernel()).unwrap();
+    let (to, about) = (Destination::OwnFile, host.project_turn());
+    write(&host, &home, to, about, Cause::kernel()).unwrap();
     assert_eq!(markers_in(&film), 1);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }
@@ -239,7 +252,10 @@ fn a_late_save_does_not_remove_a_copy_that_shows_another_branch() {
     edit_document(&mut app, 1.0);
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
     let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
-    let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
+    let slow = home
+        .begin_save(&host, to, host.project_turn(), None, cause)
+        .ok()
+        .unwrap();
     assert!(app.show_variant(made));
     let mut last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);
     let kept = last.keep(Duration::from_millis(50), &|| false).unwrap();
@@ -251,7 +267,8 @@ fn a_late_save_does_not_remove_a_copy_that_shows_another_branch() {
     assert_eq!(shown(&film), MAIN.0, "дошла старая версия");
     assert!(copy.exists(), "а новый выбор лежит только здесь");
     assert_eq!(shown(&copy), made.0);
-    write(&host, &home, Destination::OwnFile, Cause::kernel()).unwrap();
+    let (to, about) = (Destination::OwnFile, host.project_turn());
+    write(&host, &home, to, about, Cause::kernel()).unwrap();
     assert_eq!(shown(&film), made.0);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }

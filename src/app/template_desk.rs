@@ -1,163 +1,81 @@
 //! Свои шаблоны: сохранить графику, поставить её в любой проект, обновить до нового издания.
 //!
-//! Файлы читает и пишет отдельный поток ([`Shelf`]); документ меняется здесь обычными командами, поэтому и
+//! Файлы читает и пишет хозяин полок ([`crate::shelves`]); документ меняется здесь обычными командами, поэтому и
 //! вставка, и обновление отменяются.
-use super::EditorApp;
+use super::{EditorApp, shelf_desk::Awaited};
 use crate::{
-    editor::{CommandOutcome, CompoundEdit, EditorAction, EditorCommand},
+    editor::{CommandOutcome, CompoundEdit, EditorCommand},
     model::{
         ids::{ClipId, CompoundId},
-        project::{Delivery, LinkPolicy, Project, TemplateMark},
+        project::{Delivery, LinkPolicy, Project},
         time::Time,
     },
+    personal_file::IfTaken,
     project_file::Renumbering,
-    template_shelf::{
-        Shelf, ShelfNews, ShelfOrder, ShelfPlaces, Template, TemplateDraft, TemplateKey,
-    },
+    shelves::{Deed, Order, named},
+    template_shelf::{Template, TemplateKey},
     ui::{
         editor_request::{TemplateCopies, TemplateSave},
         notices,
     },
 };
-use anyhow::Context as _;
-use lettering::Fonts;
-use media_engine::playback::Wake;
-use std::{collections::HashMap, path::PathBuf};
+use protocol::{ObjectId, ShelfItem, ShelfName};
+use std::path::PathBuf;
 
-const TEMPLATES_FOLDER: &str = "templates";
-/// Распакованные картинки шаблонов. Чистка кэша сюда не заходит: на них ссылаются проекты.
-const FILES_FOLDER: &str = "template-files";
-
-#[derive(Default)]
-pub(super) struct TemplateDesk {
-    /// `None` — папки для данных нет, или поток не запустили.
-    shelf: Option<Shelf>,
-    /// Что сохраняется: номер просьбы и графика, которой достанется отметка.
-    saving: HashMap<u64, CompoundId>,
-    asked: u64,
-}
+const SHELF: ShelfName = ShelfName::Templates;
 
 impl EditorApp {
-    /// Без папки для данных свои шаблоны хранить негде.
-    pub(super) fn start_templates(&mut self, wake: Wake) -> anyhow::Result<()> {
-        let Some(home) = self.data_folder.clone() else {
-            return Ok(());
-        };
-        let settings = self.workspace.settings().templates.clone();
-        let own_folder = || home.join(TEMPLATES_FOLDER);
-        let places = ShelfPlaces {
-            templates: settings.folder.clone().unwrap_or_else(own_folder),
-            files: home.join(FILES_FOLDER),
-            fonts: self.fonts.folder().map(PathBuf::from),
-            most_bytes: settings.most_bytes(),
-        };
-        let every = self.config.background.template_check_interval;
-        let shelf = Shelf::start(places, Fonts::shared().clone(), every, wake)
-            .context("Не удалось запустить чтение шаблонов")?;
-        self.templates.shelf = Some(shelf);
-        Ok(())
-    }
-
-    pub(super) fn follow_templates(&mut self) {
-        // Пока клип тянут, документ меняет рука: новости подождут.
-        if self.controller.gesture_active() {
-            return;
-        }
-        while let Some(news) = self.templates.shelf.as_ref().and_then(Shelf::news) {
-            self.take_template_news(news);
-        }
-    }
-
-    fn take_template_news(&mut self, news: ShelfNews) {
-        let tiles = &mut self.state.library.templates;
-        let text = match news {
-            ShelfNews::Content(all) => {
-                tiles.all = all;
-                tiles.unreadable = None;
-                return;
-            }
-            ShelfNews::Unreadable(problem) => {
-                let text = notices::templates_unreadable(&problem);
-                tiles.unreadable = Some(problem);
-                text
-            }
-            ShelfNews::Saved { ticket, saved } => {
-                let compound = self.templates.saving.remove(&ticket);
-                match saved {
-                    Ok(saved) => {
-                        self.mark_saved(compound, saved.mark);
-                        notices::template_saved(&saved.name, &saved.left_fonts)
-                    }
-                    Err(error) => notices::template_not_saved(&error.to_string()),
-                }
-            }
-            ShelfNews::Imported { file, name } => match name {
-                Ok(name) => notices::template_imported(&name),
-                Err(problem) => {
-                    let problem = notices::template_problem_text(&problem);
-                    notices::template_not_imported(&file, &problem)
-                }
-            },
-            ShelfNews::Refused(problem) => notices::template_not_changed(&problem),
-        };
-        self.state.notify(text);
-    }
-
-    /// Графика помнит свой шаблон: та же плитка даст ещё одну копию, а не вторую такую же графику.
-    fn mark_saved(&mut self, compound: Option<CompoundId>, mark: TemplateMark) {
-        // Пока файл писался, графику могли удалить, а проект — закрыть.
-        let document = self.controller.document();
-        let Some(compound) = compound.filter(|id| document.compound(*id).is_some()) else {
-            return;
-        };
-        let edit = CompoundEdit::MarkTemplate { compound, mark };
-        self.apply_actions(vec![EditorAction::Command(EditorCommand::Compound(edit))]);
-    }
-
-    /// Проект сменился: номера графики в нём другие.
-    pub(super) fn forget_saving_templates(&mut self) {
-        self.templates.saving.clear();
-    }
-
-    fn ask_shelf(&mut self, order: ShelfOrder) {
-        let shelf = self.templates.shelf.as_ref();
-        if !shelf.is_some_and(|shelf| shelf.ask(order)) {
-            self.state.notify(notices::NO_TEMPLATES);
-        }
-    }
-
     pub(super) fn import_templates(&mut self, files: Vec<PathBuf>) {
-        for file in files {
-            self.ask_shelf(ShelfOrder::Import(file));
+        for from in files {
+            let deed = Deed::Import {
+                shelf: SHELF,
+                from,
+                if_taken: IfTaken::AddNumber,
+            };
+            self.ask_shelf(deed, Awaited::ImportedTemplate);
         }
     }
 
     pub(super) fn rename_template(&mut self, key: TemplateKey, name: String) {
-        if let Some(path) = self.template_path(key) {
-            self.ask_shelf(ShelfOrder::Rename { path, name });
+        if let Some(item) = self.shelved_template(key) {
+            let deed = Deed::Rename {
+                shelf: SHELF,
+                item,
+                to: name,
+                if_taken: IfTaken::AddNumber,
+            };
+            self.ask_shelf(self.about_shown(deed), Awaited::RenamedTemplate);
         }
     }
 
     pub(super) fn remove_template(&mut self, key: TemplateKey) {
-        if let Some(path) = self.template_path(key) {
-            self.ask_shelf(ShelfOrder::Remove(path));
-            self.state.notify(notices::TEMPLATE_REMOVED);
+        if let Some(item) = self.shelved_template(key) {
+            let deed = Deed::Remove { shelf: SHELF, item };
+            let removed = Awaited::Word(notices::TEMPLATE_REMOVED);
+            self.ask_shelf(self.about_shown(deed), removed);
         }
     }
 
-    fn template_path(&self, key: TemplateKey) -> Option<PathBuf> {
+    /// Просьба о том, что человек видит: файл под этим именем успели сменить — его не трогают.
+    fn about_shown(&self, deed: Deed) -> Order {
+        let expected = Some(self.shelves.version());
+        Order { deed, expected }
+    }
+
+    /// Имя, под которым шаблон с этой плитки знает хозяин полок.
+    fn shelved_template(&self, key: TemplateKey) -> Option<ShelfItem> {
         let mut all = self.state.library.templates.all.iter();
-        all.find(|it| it.key == key).map(|it| it.path.clone())
+        all.find(|it| it.key == key).map(|it| named(it.place()))
     }
 
     pub(super) fn open_template_folder(&mut self) {
-        let Some(folder) = self.templates.shelf.as_ref().map(Shelf::folder) else {
+        let Some(folder) = self.shelves.home().templates_folder() else {
             return self.state.notify(notices::NO_TEMPLATES);
         };
         let folder = folder.to_owned();
         // Пока шаблонов нет, нет и папки, а класть файлы человеку уже надо куда-то.
         if let Err(error) = std::fs::create_dir_all(&folder) {
-            let text = notices::template_not_changed(&error.to_string());
+            let text = notices::folder_not_made(&error);
             return self.state.notify(text);
         }
         self.show_folder(&folder);
@@ -175,29 +93,32 @@ impl EditorApp {
         let Some((clip, compound)) = self.selected_graphic() else {
             return;
         };
-        let document = self.controller.document();
-        let parcel = match document.parcel_of(clip, self.controller.knowledge()) {
-            Ok(parcel) => parcel,
-            Err(error) => return self.state.notify(notices::clip_error_text(error)),
+        let Some(taken) = self.take_for_shelf(SHELF, &ObjectId::Clip(clip.value()), None) else {
+            return;
         };
-        let entry = document.compound(compound);
+        let entry = self.controller.document().compound(compound);
         let known = entry.and_then(|entry| entry.template());
         let known = known.filter(|_| save == TemplateSave::NewEdition);
         let tiles = &self.state.library.templates;
-        let instead_of = known.and_then(|mark| {
-            let (shelved, _) = tiles.of_key(mark.key)?;
-            Some((shelved.path.clone(), mark.key))
-        });
-        let draft = TemplateDraft {
-            name: entry.map_or_else(String::new, |entry| entry.name().to_owned()),
-            parcel,
-            instead_of,
+        // Новое издание заменяет файл, который человек видит на полке. Сменился он с тех пор — остаётся как есть.
+        let former = known.and_then(|mark| Some(tiles.of_key(mark.key)?.0.place()));
+        let (item, if_taken, expected) = match former {
+            Some(former) => (
+                named(former),
+                IfTaken::Replace,
+                Some(self.shelves.version()),
+            ),
+            None => {
+                let name = taken.graphic.map(|(_, name)| name).unwrap_or_default();
+                (named(name), IfTaken::AddNumber, None)
+            }
         };
-        self.templates.asked += 1;
-        let ticket = self.templates.asked;
-        self.templates.saving.insert(ticket, compound);
-        let draft = Box::new(draft);
-        self.ask_shelf(ShelfOrder::Save { ticket, draft });
+        let deed = Deed::Put {
+            item,
+            content: Box::new(taken.content),
+            if_taken,
+        };
+        self.ask_shelf(Order { deed, expected }, Awaited::Template(Some(compound)));
     }
 
     /// Отдаёт поставленные клипы: при отказе их нет.
@@ -262,10 +183,7 @@ impl EditorApp {
         let parcel = match template.renumbered(numbers) {
             Ok(parcel) => Box::new(parcel),
             Err(error) => {
-                let text = notices::template_not_imported(
-                    &PathBuf::from("The template"),
-                    &notices::template_load_error(&error),
-                );
+                let text = notices::template_not_placed(&notices::template_load_error(&error));
                 self.state.notify(text);
                 return None;
             }

@@ -70,10 +70,6 @@ impl Default for DoorSettings {
 }
 
 impl DoorSettings {
-    pub fn is_usual(&self) -> bool {
-        *self == Self::default()
-    }
-
     /// Открыт ли хоть один канал по желанию человека.
     pub const fn lets_someone_in(&self) -> bool {
         self.local || self.web

@@ -364,7 +364,7 @@ fn settings_choose_the_place_at_a_face_and_what_shift_means() {
         title_on_face: DropPlace::Below,
         ..TrackingSettings::default()
     };
-    window.app().workspace.set_tracking(settings);
+    window.app().change_settings(|own| own.tracking = settings);
     drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
     let title = dropped(&window).unwrap();
     assert!(letters(&window, &title).y > 108.0);
@@ -376,7 +376,7 @@ fn settings_choose_the_place_at_a_face_and_what_shift_means() {
         prefers_surfaces: true,
         ..TrackingSettings::default()
     };
-    window.app().workspace.set_tracking(settings);
+    window.app().change_settings(|own| own.tracking = settings);
     carry(&mut window, "Title", [0.0, 0.0], Modifiers::NONE);
     assert!(matches!(
         window.app().state.aim.target(),

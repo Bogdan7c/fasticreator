@@ -1,7 +1,7 @@
 //! Библиотека эффектов: встроенные и те, что лежат папками у пользователя, вместе с его таблицами
 //! цвета.
 //!
-//! За папками следит [`EffectFolder`] в своём потоке. Прочитанный эффект сначала кандидат: в
+//! Папку читает [`EffectFolder`], а смотрит за ней хозяин полок. Прочитанный эффект сначала кандидат: в
 //! библиотеку он попадает, когда пройдёт пробу. Поэтому неудачная правка файла не отнимает
 //! прежнюю рабочую версию, а только показывает рядом, что с новой не так.
 mod folder;
@@ -11,9 +11,11 @@ mod reading;
 mod writing;
 
 pub(crate) use folder::{EffectFolder, Found, Snapshot};
+pub(crate) use luts::is_table;
 pub use luts::{LutKey, MAX_LUTS, OwnLut, OwnLuts};
 pub use offers::EffectAction;
-pub(crate) use writing::write;
+pub(crate) use reading::read_alone;
+pub(crate) use writing::{is_id_taken, put_effect_folder};
 
 use crate::model::{creative::EffectKind, sound_nodes::known_effect};
 use effect_catalog::{Effect, EffectTarget, Role, built_in};

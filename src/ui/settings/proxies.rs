@@ -4,6 +4,7 @@ use super::{
     render_cache::{good_for, name},
     rows::{hint, number, row, switch, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     engine::format_trials::Verdict,
@@ -56,9 +57,8 @@ pub(super) fn show(
         format(ui, config, view, &mut wanted, actions);
     }
     paused_frame(ui, config, &mut wanted);
-    if wanted != *current {
-        actions.push(SettingsAction::SetProxies(wanted));
-    }
+    let touched = Touched::between(current.clone(), wanted);
+    actions.extend(touched.map(SettingsAction::SetProxies));
 }
 
 /// Каким файлам делать копии.

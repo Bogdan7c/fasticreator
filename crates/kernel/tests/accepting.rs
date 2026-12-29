@@ -399,6 +399,54 @@ fn a_settled_dispute_does_not_cover_what_nobody_saw() {
     }
 }
 
+/// Решили спор, а главную тем временем вернули к тому, что было до ветки. Спорить стало не с чем, но и решали не об этом: этого человек не
+/// видел. Поменяли туда и обратно — перед ним то же самое, и решение в силе.
+#[test]
+fn a_settled_dispute_does_not_outlive_what_was_seen() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let was = window.opacity(&clips[0]);
+    let made = ann.branch("bright");
+    ann.send_in(made, "theirs", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    window.send("mine", vec![fade(&clips[0], 60.0)]).unwrap();
+    let settled = window.settling(made);
+    ann.send("back", vec![fade(&clips[0], was)]).unwrap();
+    let refused = window.accept("settle", &settled);
+    assert_eq!(window.opacity(&clips[0]), was, "{refused:?}");
+    let conflict = refused.unwrap_err();
+    assert_eq!(conflict.code, RefusalCode::Conflict);
+    assert_eq!(conflict.conflicts.len(), 1);
+    assert_eq!(conflict.conflicts[0].part.as_deref(), Some(OPACITY));
+    ann.send("as it was", vec![fade(&clips[0], 60.0)]).unwrap();
+    window.accept("now", &settled).unwrap();
+    assert_eq!(window.opacity(&clips[0]), 40.0);
+}
+
+/// Из двух споров решили один, а второй ушёл сам: в главной вернули как было. О нём никто и не решал, поэтому решение первого в силе.
+#[test]
+fn a_dispute_that_went_away_does_not_spoil_the_settled_one() {
+    let Table {
+        ann, window, clips, ..
+    } = table();
+    let made = ann.branch("bright");
+    let both = |opacity, angle| vec![fade(&clips[0], opacity), turn(&clips[0], angle)];
+    ann.send_in(made, "theirs", both(40.0, 10.0)).unwrap();
+    window.send("mine", both(60.0, 20.0)).unwrap();
+    let mut settled = window.settling(made);
+    let is_opacity =
+        |pick: &Pick| matches!(pick, Pick::Part(unit) if unit.part.as_deref() == Some(OPACITY));
+    settled.prevails.retain(is_opacity);
+    assert_eq!(settled.prevails.len(), 1);
+    let refused = window.accept("both", &settled).unwrap_err();
+    assert_eq!(refused.conflicts.len(), 1);
+    assert_eq!(refused.conflicts[0].part.as_deref(), Some(ROTATION));
+    window.send("back", vec![turn(&clips[0], 0.0)]).unwrap();
+    window.accept("now", &settled).unwrap();
+    assert_eq!(window.opacity(&clips[0]), 40.0);
+}
+
 /// Решать не глядя нельзя: без обеих сравнённых версий ядро не знает, о чём решили. Поправили тем временем другое — решение в силе.
 #[test]
 fn a_settled_dispute_names_what_was_seen() {
@@ -668,6 +716,69 @@ fn a_late_acceptance_is_prepared_again() {
         (&look["opacity"], &look["rotation"]),
         (&json!(40.0), &json!(12.0))
     );
+}
+
+/// Программа заканчивает, и последняя запись вот-вот начнётся. Ни принять, ни отменить, ни завести ветку чужому клиенту уже не дают: на что
+/// ответили бы «готово», в файл не попало бы. То же с приёмом, который начали раньше. Владелец работает и дальше.
+#[test]
+fn an_ending_program_takes_no_more_work_with_branches_from_clients() {
+    let Table {
+        desk,
+        ann,
+        window,
+        clips,
+    } = table();
+    let made = ann.branch("bright");
+    ann.send_in(made, "one", vec![fade(&clips[0], 40.0)])
+        .unwrap();
+    let before = ann.accept("before", &everything_of(made)).unwrap();
+    ann.send_in(made, "two", vec![turn(&clips[1], 12.0)])
+        .unwrap();
+    let stood = window.revision_of(MAIN);
+    let told = (
+        RefusalCode::Unavailable,
+        reasons::SESSION_CLOSING.to_owned(),
+    );
+    let edit = (MAIN, before.receipt.revision);
+    // Всё уже посчитано, осталось выпустить.
+    for is_acceptance in [true, false] {
+        let refused = std::thread::scope(|threads| {
+            let (clock, client) = (desk.clock.clone(), ann.clone());
+            let running = threads.spawn(move || {
+                clock.stop_me_before_entry(3);
+                if is_acceptance {
+                    code(client.accept("late accept", &everything_of(made)))
+                } else {
+                    code(client.revert("late revert", edit, Reach::ThisEdit))
+                }
+            });
+            let stopped = desk.clock.wait_until_stopped();
+            desk.host.refuse_edits(NoEdits::Ending);
+            drop(stopped);
+            running.join().unwrap()
+        });
+        assert_eq!(refused, told);
+        desk.host.accept_edits(NoEdits::Ending);
+    }
+    desk.host.refuse_edits(NoEdits::Ending);
+    let rename = json!({ "variant": made, "name": "dark" });
+    let refused = [
+        code(ann.accept("accept", &everything_of(made))),
+        code(ann.revert("revert", edit, Reach::ThisEdit)),
+        code(ann.make("make", "another")),
+        code(ann.act("rename", "variant.rename", rename.clone())),
+        code(ann.choose("choose", made)),
+        code(ann.drop_branch("drop", made)),
+    ];
+    assert_eq!(refused, [(); 6].map(|()| told.clone()));
+    assert_eq!(window.revision_of(MAIN), stood);
+    assert_eq!(window.list().len(), 2);
+    let again = ann.accept("before", &everything_of(made)).unwrap();
+    assert!(again.receipt.repeated, "сделанное раньше сделано");
+    window.accept("owner's", &everything_of(made)).unwrap();
+    // Окно всё-таки осталось.
+    desk.host.accept_edits(NoEdits::Ending);
+    ann.act("rename again", "variant.rename", rename).unwrap();
 }
 
 /// Клиент вернулся и повторил просьбу, а прежняя ещё готовится. Первой успела одна, и вторая отвечает тем же, а не отказом

@@ -3,6 +3,7 @@ use super::{
     branches::{Branch, Branches, no_such},
     disputes::Sight,
     hands::{Fallen, Hand},
+    host::NoEdits,
     lock::LockCost,
     package::{Case, Halt, Since},
     waiting::Awaited,
@@ -58,6 +59,8 @@ pub(super) struct Inside {
     pub writing: BTreeMap<SaveTicket, Writing>,
     /// Падение под замком: править больше нельзя.
     pub is_damaged: bool,
+    /// Почему правок от чужих клиентов сейчас не берут. Пусто — берут.
+    pub no_edits: BTreeSet<NoEdits>,
     /// Кто-то уже разбирает общие дела.
     pub is_tidying: bool,
     pub cost: LockCost,
@@ -105,8 +108,11 @@ pub(super) struct World {
     pub first: Released,
 }
 
+/// Имя вместо проекта у дел самой программы: настройки не принадлежат ни одному.
+const PROGRAM: &str = "program";
+
 /// Проект, с которым сессия началась: версий раньше его первой не было ни у кого.
-const FIRST_WORLD: u64 = 1;
+pub(super) const FIRST_WORLD: u64 = 1;
 
 impl World {
     /// Под этим именем ядро помнит ответы на операции. Сохранение под другим именем личность меняет, а мир — нет.
@@ -275,6 +281,7 @@ impl Inside {
             lent: BTreeMap::new(),
             writing: BTreeMap::new(),
             is_damaged: false,
+            no_edits: BTreeSet::new(),
             is_tidying: false,
             cost: LockCost::default(),
             spent: Spent::default(),
@@ -414,6 +421,7 @@ impl Inside {
     /// Под чем ядро помнит ответ. `None` — повторять такую просьбу нечем.
     pub fn memo_of(&self, case: &Case) -> Option<Operation> {
         let kept = case.key.as_ref()?;
+        let mut project = self.world.key();
         let based_on = match kept.based_on {
             Since::Seen(based_on) => based_on,
             Since::Gesture(gesture) => {
@@ -423,12 +431,30 @@ impl Inside {
                     BasedOn::Nothing
                 }
             }
+            Since::Program => {
+                project = ProjectId::new(PROGRAM).unwrap_or(project);
+                BasedOn::StillOpen
+            }
         };
         Some(Operation {
-            project: self.world.key(),
+            project,
             id: case.operation.clone(),
             fingerprint: kept.fingerprint,
             based_on,
+        })
+    }
+
+    /// Можно ли выпустить правку этого клиента. Смотрят под тем же замком, под которым она выйдет: после
+    /// [`Host::refuse_edits`](super::Host::refuse_edits) чужих правок в документе уже не прибавится.
+    pub fn check_taken(&self, link: Link) -> Result<(), Refusal> {
+        self.check_sound()?;
+        let why = self.no_edits.first().filter(|_| !self.is_owner(link));
+        Err(match why {
+            None => return Ok(()),
+            Some(NoEdits::Ending) => {
+                Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING)
+            }
+            Some(NoEdits::Parting) => Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY),
         })
     }
 

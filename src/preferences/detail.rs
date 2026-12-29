@@ -1,20 +1,30 @@
 //! Как прибавлять детали: раздел `[detail]` файла настроек. Размер, качество и сила — то, с чем детали включаются;
 //! у клипа их потом меняют.
+use super::described::described;
 use media_engine::detail::{CALM, DetailLook, DetailQuality, DetailSize, LONGEST};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct DetailSettings {
-    pub size: DetailSize,
-    pub quality: DetailQuality,
-    /// С какой силой детали включаются, в процентах.
-    pub strength: u8,
-    /// По скольким соседним кадрам с каждой стороны успокаивать дрожь. Ноль — не успокаивать.
-    pub calm: u32,
-    /// Длиннее этого готовый кадр не станет, в точках.
-    pub longest: u32,
+described! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    pub struct DetailSettings {
+        /// Во сколько раз крупнее становится картинка у новой прибавки деталей.
+        #[setting(choice().on(SettingsPage::Detail))]
+        pub size: DetailSize,
+        /// Чем прибавлять детали: быстро или правдивее и дольше.
+        #[setting(choice().on(SettingsPage::Detail))]
+        pub quality: DetailQuality,
+        /// С какой силой детали включаются, в процентах.
+        #[setting(choice().within(Self::STRENGTHS).on(SettingsPage::Detail))]
+        pub strength: u8,
+        /// По скольким соседним кадрам с каждой стороны успокаивать дрожь. Ноль — не успокаивать.
+        #[setting(choice().within(Self::CALMS).on(SettingsPage::Detail))]
+        pub calm: u32,
+        /// Длиннее этого готовый кадр не станет, в точках.
+        #[setting(choice().within(Self::SIDES).on(SettingsPage::Detail))]
+        pub longest: u32,
+    }
 }
 
 impl DetailSettings {

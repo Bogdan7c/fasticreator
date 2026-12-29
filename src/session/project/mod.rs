@@ -13,6 +13,7 @@
 //! | `copies` | Копия работы, которой нет места в своём файле: как её узнают, переписывают и убирают |
 //! | `places` | Куда кладут копии и как их находит следующий запуск |
 //! | `in_time` | Дело с диском, которого ждут не дольше срока |
+//! | `queue` | По одному файлу работают по очереди, и опоздавший снимок не ложится поверх нового |
 //! | `errands` | Просьбы чужих программ, которые исполняет окно |
 //! | `described` | Имена, входы и права действий |
 mod copies;
@@ -23,6 +24,7 @@ mod home;
 mod in_time;
 mod names;
 mod places;
+mod queue;
 mod saving;
 mod scribe;
 #[cfg(test)]
@@ -47,7 +49,7 @@ use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
     why_not_written,
 };
-use kernel::{Acted, Actions, Asked, Cause, Host, MayLose, WeakHost, reasons};
+use kernel::{Acted, Actions, Asked, Cause, Host, Parting, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
@@ -57,8 +59,8 @@ use std::{
 
 /// Меняет открытый проект на другой.
 pub trait ReplacesProject: Send + Sync {
-    /// `unsaved` — что делать с тем, чего нет в файле. Сверять это надо в самый миг замены.
-    fn replace(&self, next: Next, unsaved: Unsaved) -> Result<(), Refusal>;
+    /// `parting` — с каким проектом и с какой его работой согласились расстаться. Сверяют это в самый миг замены.
+    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal>;
 }
 
 /// Действия с файлом проекта: порт, которого ядро просит о них.
@@ -138,12 +140,14 @@ impl ProjectActions {
             client: Some(asked.client),
             operation: Some(asked.operation.clone()),
         };
-        match write(&host, &self.home, to, cause) {
+        match write(&host, &self.home, to, asked.project, cause) {
             // Какая версия легла в файл, скажет событие `saved`.
             Ok(()) => Ok(Acted::Done(Value::Null)),
             Err(NotWritten::NoFile) => Err(not_named()),
             Err(NotWritten::Busy) => Err(busy()),
-            Err(NotWritten::Replaced) => Err(not_here(reasons::PROJECT_REPLACED)),
+            Err(NotWritten::Replaced) => {
+                Err(Refusal::new(RefusalCode::Conflict).because(reasons::PROJECT_REPLACED))
+            }
             Err(NotWritten::NotOurs(trouble)) => Err(not_ours(trouble)),
             Err(NotWritten::File(WriteError::PlaceTaken { .. })) => {
                 Err(not_here(reasons::FILE_EXISTS))
@@ -162,14 +166,14 @@ impl ProjectActions {
             refusal.with("why", why_not_read(&error))
         })?;
         let next = Next::File(Box::new(file));
-        self.replaces.replace(next, input.unsaved)?;
+        self.replaces.replace(next, input.unsaved.parting(asked))?;
         Ok(Acted::Done(Value::Null))
     }
 
-    fn start_new(&self, unsaved: Unsaved) -> Result<Acted, Refusal> {
+    fn start_new(&self, asked: &Asked, unsaved: Unsaved) -> Result<Acted, Refusal> {
         self.check_unsaved(unsaved)?;
         let next = Next::New(Box::new(Project::new(ProjectSettings::default())));
-        self.replaces.replace(next, unsaved)?;
+        self.replaces.replace(next, unsaved.parting(asked))?;
         Ok(Acted::Done(Value::Null))
     }
 
@@ -188,11 +192,11 @@ impl ProjectActions {
 }
 
 impl Unsaved {
-    /// То же словами ядра.
-    pub const fn may_lose(self) -> MayLose {
+    /// То же словами ядра. Согласились потерять то, что уже было, когда просили: о следующей правке программа ещё не знает.
+    const fn parting(self, asked: &Asked) -> Parting {
         match self {
-            Self::Refuse => MayLose::Nothing,
-            Self::Discard => MayLose::Anything,
+            Self::Refuse => Parting::losing_nothing(asked.project),
+            Self::Discard => Parting::losing(asked.project, asked.work),
         }
     }
 }
@@ -229,7 +233,7 @@ impl Actions for ProjectActions {
             SAVE => self.save(asked),
             SAVE_AS => self.save_as(asked, &read(input)?),
             OPEN => self.open(asked, &read(input)?),
-            NEW => self.start_new(read::<NewInput>(input)?.unsaved),
+            NEW => self.start_new(asked, read::<NewInput>(input)?.unsaved),
             _ => Err(Refusal::new(RefusalCode::UnknownOperation).because(reasons::ACTION_UNKNOWN)),
         }
     }
@@ -256,10 +260,10 @@ impl ReplacesItself {
 }
 
 impl ReplacesProject for ReplacesItself {
-    fn replace(&self, next: Next, unsaved: Unsaved) -> Result<(), Refusal> {
+    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal> {
         let host = self.host.get().and_then(WeakHost::upgrade);
         let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
-        self.home.replace(&host, next, unsaved.may_lose())
+        self.home.replace(&host, next, parting)
     }
 }
 

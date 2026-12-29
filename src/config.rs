@@ -105,6 +105,8 @@ pub struct PointingLayout {
     /// Кнопки подписи ниже обычных: полоса узкая.
     pub button: f32,
     pub button_text: f32,
+    /// Доля свободного места полосы, которую подпись занимает, пока рядом стоит сообщение.
+    pub beside_notice: f32,
 }
 
 /// Сетка нот под дорожками.
@@ -328,6 +330,7 @@ impl Default for LayoutConfig {
                 tag_width: 110.0,
                 button: 18.0,
                 button_text: 11.0,
+                beside_notice: 0.6,
             },
         }
     }
@@ -404,6 +407,14 @@ pub struct BackgroundProgressConfig {
     pub hover_preview_delay: std::time::Duration,
     /// Как часто смотреть, умещается ли кеш в свой предел.
     pub cache_check_interval: std::time::Duration,
+    /// Сколько ждать следующей перемены настроек, прежде чем записать файл: ползунок под рукой пишет его один раз.
+    pub settings_write_delay: std::time::Duration,
+    /// Дольше этого перемена настроек файла не ждёт, хоть бы за ней всё время шли новые.
+    pub settings_write_deadline: std::time::Duration,
+    /// Как часто смотреть, не записал ли файл настроек кто-то другой. Чужая правка видна через два взгляда.
+    pub settings_check_interval: std::time::Duration,
+    /// Не чаще этого рассказывать другим программам, что настройки сменились.
+    pub settings_news_interval: std::time::Duration,
 }
 
 impl Default for BackgroundProgressConfig {
@@ -421,6 +432,10 @@ impl Default for BackgroundProgressConfig {
             template_check_interval: std::time::Duration::from_millis(500),
             hover_preview_delay: std::time::Duration::from_millis(250),
             cache_check_interval: std::time::Duration::from_secs(300),
+            settings_write_delay: std::time::Duration::from_secs(1),
+            settings_write_deadline: std::time::Duration::from_secs(30),
+            settings_check_interval: std::time::Duration::from_millis(500),
+            settings_news_interval: std::time::Duration::from_millis(250),
         }
     }
 }

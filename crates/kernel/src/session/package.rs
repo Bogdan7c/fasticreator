@@ -65,6 +65,8 @@ pub(super) enum Since {
     Seen(BasedOn),
     /// Подтверждают этот жест: пока он открыт, подтверждения ещё не было.
     Gesture(GestureId),
+    /// Дело не проекта, а самой программы: оно переживает и смену проекта. Повторить его безвредно, и отличать повтор незачем.
+    Program,
 }
 
 impl Case {
@@ -347,7 +349,7 @@ impl Inside {
         now: Now,
     ) -> Result<(), Halt<F>> {
         self.recall(&order.case, now)?;
-        self.check_sound()?;
+        self.check_taken(order.case.link)?;
         self.check_world(admitted.world)?;
         self.hub.confirm_all(&admitted.permits, now)?;
         Ok(())

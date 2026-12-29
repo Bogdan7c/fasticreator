@@ -3,7 +3,7 @@
 use super::{
     BAD_USAGE,
     args::{Extras, level_named, level_word, value},
-    settings,
+    store,
 };
 use crate::{
     model::{project::Project, settings::ProjectSettings},
@@ -28,6 +28,10 @@ Options of add:
   --folder <folder>  where it may read and write files; can be repeated
   --export           it may export videos without asking
   --diagnostics      it may read the records of the black box
+  --read-settings    it may read the settings of the editor
+  --change-settings  it may read and change them
+  --change-shelves   it may change your presets, curves, title styles, templates and fonts
+  --own-effects      it may bring code of its own effects
   --page <address>   a page that may connect from a browser, like http://localhost:5173; can be repeated
 ";
 
@@ -55,8 +59,7 @@ pub fn manage(args: &[String]) -> anyhow::Result<ExitCode> {
             return Ok(ExitCode::from(BAD_USAGE));
         }
     };
-    let (_, folder) = settings(workspace);
-    let desk = Desk::open(folder)?;
+    let desk = Desk::open(store(workspace).folder())?;
     match asked {
         Asked::Help => print!("{USAGE}"),
         Asked::List => desk.list()?,

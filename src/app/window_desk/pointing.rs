@@ -30,7 +30,6 @@ use crate::{
     },
     workspace::PanelId,
 };
-use egui::Context;
 use kernel::reasons;
 use operations::{
     Names, fault_of_place, object_name, place_name, place_of, reasons as language,
@@ -203,11 +202,11 @@ impl EditorApp {
     }
 
     /// Выбранные слова видно в расшифровке: она открывается, как её открыл бы человек.
-    fn show_speech(&mut self, context: &Context) {
+    fn show_speech(&mut self) {
         if self.state.library.tab != LibraryTab::Subtitles {
             self.state.library.select_tab(LibraryTab::Subtitles);
         }
-        self.reveal_panel(PanelId::Library, context);
+        self.workspace.show_panel(PanelId::Library);
     }
 
     fn title_of_pointed(&self, ground: &Ground, what: &Pointed) -> String {
@@ -287,7 +286,7 @@ impl EditorApp {
     }
 
     /// Человек нажал на подпись. Дальше всё делает он, и дороги здесь те же, что у его щелчков.
-    pub(in crate::app) fn follow_note_wish(&mut self, wish: NoteWish, context: &Context) {
+    pub(in crate::app) fn follow_note_wish(&mut self, wish: NoteWish) {
         let Some(note) = self.state.pointing.shown().cloned() else {
             return;
         };
@@ -296,7 +295,7 @@ impl EditorApp {
                 // Причину уже сказали, а подпись остаётся: закончив начатое, её нажмут ещё раз.
                 return;
             }
-            self.select_pointed(&note.what, context);
+            self.select_pointed(&note.what);
         }
         self.state.pointing.close_shown();
     }
@@ -328,7 +327,7 @@ impl EditorApp {
         self.controller.seat().sees_montage_of(note.seat)
     }
 
-    fn select_pointed(&mut self, what: &Pointed, context: &Context) {
+    fn select_pointed(&mut self, what: &Pointed) {
         if let Some(table) = what.table() {
             return self.open_table(table);
         }
@@ -351,7 +350,7 @@ impl EditorApp {
                 self.seek_to(at);
             }
             Pointed::Words(words, span) => {
-                self.show_speech(context);
+                self.show_speech();
                 self.state.activate_input_zone(EditorInputZone::Library);
                 // Пока подсветка ждала, слова могли вырезать.
                 let is_heard = self.hear_speech().is_ok();

@@ -191,8 +191,9 @@ impl ExportActions {
         };
         let host = self.host.get().and_then(WeakHost::upgrade);
         let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
-        // Ветку берут у ядра, а не из входа ещё раз: права проверены именно в ней.
-        let frozen = host.frozen(asked.variant)?;
+        // Ветку берут у ядра, а не из входа ещё раз: права проверены именно в ней. И заменить файл разрешили этому проекту, а не тому, который
+        // могли открыть с тех пор.
+        let frozen = host.frozen(asked.project, asked.variant)?;
         let leaves = input.if_client_leaves;
         // В файл уходит весь проект, а не содержимое составного клипа, как и в окне.
         let root = frozen.document.opened_at(SequenceId::Root);
@@ -332,6 +333,7 @@ impl Actions for ExportActions {
             history: HistoryEffect::None,
             can_cancel: true,
             refusals: [
+                reasons::PROJECT_REPLACED,
                 reasons::CARD_NOT_OPENED,
                 reasons::FILE_EXISTS,
                 reasons::EXPORT_WRONG_EXTENSION,

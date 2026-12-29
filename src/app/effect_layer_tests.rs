@@ -178,6 +178,7 @@ fn color_table_can_be_a_layer_too() {
         pointed: None,
     };
     app.add_lut(destination, file);
+    app.follow_shelves();
     assert_eq!(layers(&app).len(), 1);
 }
 

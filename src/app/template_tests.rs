@@ -15,6 +15,7 @@ use crate::{
         shape::{Shape, ShapeKind},
         time::{Time, TimeRange},
     },
+    shelves::ShelvesHome,
     state::aim::{Aim, Cargo, Hand},
     template_shelf::TemplateKey,
     test_support::TempDir,
@@ -23,7 +24,7 @@ use egui::{Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -48,10 +49,8 @@ impl Studio {
     }
 
     fn window(folder: &TempDir) -> Window {
-        let mut window = Window::new();
+        let mut window = Window::with_shelves(ShelvesHome::in_folder(folder.path()));
         window.harness.set_size(Vec2::new(1700.0, 1000.0));
-        window.app().data_folder = Some(folder.file("data"));
-        window.app().start_templates(Arc::new(|| ())).unwrap();
         window.app().state.library.tab = LibraryTab::Graphics;
         window
     }
@@ -288,6 +287,25 @@ fn a_sent_file_lands_on_the_shelf() {
     });
     assert!(*reader.app().document() == before);
     reader.place(0.0);
+}
+
+/// Папки до первого шаблона нет, а класть в неё файлы человеку уже можно: кнопка её заводит и показывает.
+#[test]
+fn the_template_folder_button_opens_the_folder() {
+    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut studio = Studio::new("app-template-folder");
+    studio.app().folder_opener = |path, _| {
+        OPENED.lock().unwrap().push(path.to_owned());
+        Ok(())
+    };
+    // Свои шаблоны лежат ниже встроенных.
+    let button = studio.window.harness.get_by_label("Open folder");
+    button.scroll_to_me();
+    studio.window.settle();
+    studio.window.click("Open folder");
+    let folder = studio.folder.file("data").join("templates");
+    assert!(folder.is_dir());
+    assert_eq!(*OPENED.lock().unwrap(), [folder]);
 }
 
 #[test]

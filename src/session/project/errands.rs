@@ -1,8 +1,8 @@
 //! Просьбы чужих программ, которые может исполнить только окно: открыть другой проект, указать, пустить. Очередь на всех
 //! одна, поэтому исполняют их в том порядке, в каком просили.
-use super::{Next, ReplacesProject, Unsaved};
+use super::{Next, ReplacesProject};
 use crate::session::window::WindowWish;
-use kernel::{ProjectTurn, reasons};
+use kernel::{Parting, ProjectTurn, reasons};
 use protocol::{ClientId, OperationId, Place, Refusal, RefusalCode};
 use std::{
     sync::{
@@ -30,7 +30,11 @@ pub struct Asker {
 /// Чего хотят от окна.
 pub enum Wish {
     /// Поменять открытый проект.
-    Project { next: Next, unsaved: Unsaved },
+    Project {
+        next: Next,
+        /// С каким проектом и с какой его работой согласились расстаться: пока просьба ждала, могло стать иначе.
+        parting: Parting,
+    },
     /// Указать, пустить, остановить. Документ от этого не меняется.
     Window { wish: Box<WindowWish>, by: Asker },
 }
@@ -166,7 +170,7 @@ impl Errands {
 }
 
 impl ReplacesProject for Errands {
-    fn replace(&self, next: Next, unsaved: Unsaved) -> Result<(), Refusal> {
-        self.ask(Wish::Project { next, unsaved })
+    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal> {
+        self.ask(Wish::Project { next, parting })
     }
 }

@@ -3,6 +3,7 @@ use super::{
     SettingsAction, SettingsView,
     rows::{hint, number, row, switch, wide},
 };
+use crate::preferences::touched::Touched;
 use crate::{config::AppConfig, widgets::segmented::segmented, workspace::SmoothSettings};
 use egui::Ui;
 
@@ -79,7 +80,6 @@ pub(super) fn show(
         config,
         "For video that was converted from fewer frames. A longer stop stays a stop.",
     );
-    if wanted != current {
-        actions.push(SettingsAction::SetSmoothMotion(wanted));
-    }
+    let touched = Touched::between(current, wanted);
+    actions.extend(touched.map(SettingsAction::SetSmoothMotion));
 }

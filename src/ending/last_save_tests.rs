@@ -1,5 +1,6 @@
 //! Последняя запись большого проекта: диску дают срок, а сборка файла в памяти — не его вина.
 use super::*;
+use crate::ending::DISK_ANSWERS_WITHIN;
 use crate::{
     editor::{EditorCommand, HistoryLimits},
     model::{
@@ -7,10 +8,13 @@ use crate::{
         project::Place,
         time::Time,
     },
-    project_file::{ProjectRecord, SavedVariant, Variants, encode, load_document},
+    project_file::{
+        AtomicProjectWriter, ProjectRecord, SavedVariant, Variants, encode, load_document,
+        save_document,
+    },
     session::{
         ClientSettings, EnginePorts, ProgramPorts, connect_window,
-        project::{ProjectActions, ReplacesItself, write},
+        project::{Next, ProjectActions, ReplacesItself, write},
     },
     test_support::TempDir,
 };
@@ -47,35 +51,45 @@ struct Desk {
     home: ProjectHome,
 }
 
+fn started(home: &ProjectHome, project: Whole) -> Host {
+    let replaces = Arc::new(ReplacesItself::new(home.clone()));
+    let actions = Arc::new(ProjectActions::new(home.clone(), replaces.clone()));
+    let Whole { document, variants } = project;
+    let opened = Opened {
+        variants,
+        ..Opened::new(document)
+    };
+    let host = crate::session::start(
+        opened,
+        &ClientSettings::default(),
+        HistoryLimits::default(),
+        actions,
+        &EnginePorts::absent(),
+        ProgramPorts::default(),
+    );
+    let host = host.unwrap();
+    replaces.serve(&host);
+    host
+}
+
 impl Desk {
     fn new() -> Self {
+        Self::holding(big_project())
+    }
+
+    fn holding(project: Whole) -> Self {
         let folder = TempDir::new("last-save");
         let home = ProjectHome::default();
         home.keep_copies_in(SafePlaces::within(folder.path()));
-        let replaces = Arc::new(ReplacesItself::new(home.clone()));
-        let actions = Arc::new(ProjectActions::new(home.clone(), replaces.clone()));
-        let Whole { document, variants } = big_project();
-        let opened = Opened {
-            variants,
-            ..Opened::new(document)
-        };
-        let host = crate::session::start(
-            opened,
-            &ClientSettings::default(),
-            HistoryLimits::default(),
-            actions,
-            &EnginePorts::absent(),
-            ProgramPorts::default(),
-        );
-        let host = host.unwrap();
-        replaces.serve(&host);
+        let host = started(&home, project);
         Self { folder, host, home }
     }
 
-    fn mark(&self) {
+    fn mark(&self, seconds: f64) {
         let session = self.host.session();
         let owner = connect_window(&session).unwrap().link;
-        let marker = EditorCommand::AddMarker { at: Time::ZERO };
+        let at = Time::try_from_secs_f64(seconds).unwrap();
+        let marker = EditorCommand::AddMarker { at };
         session.apply(owner, Place::MAIN, marker).unwrap();
     }
 
@@ -95,7 +109,7 @@ fn a_big_project_is_kept_even_in_a_hurry() {
     let loaded = load_document(&copy).unwrap();
     assert_eq!(loaded.variants.list.len() as u64, VARIANTS);
     // Система передумала, работа пошла дальше, и просят снова: новое ложится в ту же копию.
-    desk.mark();
+    desk.mark(0.0);
     let again = desk.last_save().keep(Duration::ZERO, &|| true);
     assert!(
         matches!(&again, Ok(Kept::Aside { copy: same, .. }) if *same == copy),
@@ -111,14 +125,21 @@ fn the_disk_is_not_blamed_for_a_big_file() {
     let desk = Desk::new();
     let film = desk.folder.file("film.fcreator");
     let to = Destination::FreeFile(&film);
-    write(&desk.host, &desk.home, to, Cause::kernel()).unwrap();
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
     let project = big_project();
     let record = ProjectRecord::of_project(&project.document, None);
     let began = Instant::now();
     encode(record.with_variants(&project.variants)).unwrap();
     // Диску этого довольно с большим запасом: пишет он несколько мегабайт.
     let patience = began.elapsed() / 3;
-    desk.mark();
+    desk.mark(0.0);
     let kept = desk.last_save().keep(patience, &|| false);
     assert!(matches!(kept, Ok(Kept::InFile)), "{kept:?}");
     let loaded = load_document(&film).unwrap();
@@ -135,4 +156,158 @@ fn a_big_project_is_put_aside_without_hurry_in_the_making() {
     let kept = places.keep(&work, Lifetime::Lasting, &|| HURRIED_PLACE_ANSWERS_WITHIN);
     let loaded = load_document(kept.unwrap().path()).unwrap();
     assert_eq!(loaded.variants.list.len() as u64, VARIANTS);
+}
+
+/// Пока собирали большой проект, окно открыло спасённую копию другого. Место для сбережённого выбирали, глядя на прежний проект: чужую копию
+/// не трогают, а рядом встаёт новая.
+#[test]
+fn a_project_never_lands_on_the_copy_of_another() {
+    let desk = Desk::new();
+    let places = desk.home.safe_places();
+    let small = Fixture::load(FixtureId::MixedMedia).into_project();
+    let markers = small.markers().len();
+    // Копия другого проекта: её оставил прошлый запуск.
+    let foreign = desk.folder.file("foreign.fcreator");
+    save_document(&small, &foreign, &AtomicProjectWriter::new()).unwrap();
+    let foreign = {
+        let other = ProjectHome::default();
+        let next = Next::File(Box::new(other.read(foreign).unwrap()));
+        let host = started(&other, small.into());
+        other.replace(&host, next, host.parting_with_all()).unwrap();
+        let copy = places.keep_calmly(Work::of(&host, &other)).unwrap();
+        copy.path().to_owned()
+    };
+    let before = std::fs::read(&foreign).unwrap();
+    let mut last = desk.last_save();
+    let ending = std::thread::spawn(move || last.keep(Duration::ZERO, &|| true));
+    // Сборка идёт дольше полусекунды, и открывают посреди неё.
+    std::thread::sleep(Duration::from_millis(150));
+    let next = Next::File(Box::new(desk.home.read(foreign.clone()).unwrap()));
+    let agreed = desk.host.parting_with_all();
+    desk.home.replace(&desk.host, next, agreed).unwrap();
+    let kept = ending.join().unwrap();
+    let Ok(Kept::Aside { copy, .. }) = kept else {
+        panic!("работа осталась в одной памяти: {kept:?}");
+    };
+    assert_ne!(copy, foreign);
+    assert!(std::fs::read(&foreign).unwrap() == before, "копию затёрли");
+    let loaded = load_document(&copy).unwrap();
+    assert_eq!(loaded.variants.list.len() as u64, VARIANTS);
+    let opened = desk.host.work().0.document;
+    assert_eq!(opened.markers().len(), markers);
+}
+
+/// Работа легла в свой файл, а копию диск не отдал. О ней помнят и убирают, как только он ответит.
+#[cfg(unix)]
+#[test]
+fn a_copy_the_disk_would_not_give_up_is_removed_later() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+    let desk = Desk::holding(Fixture::load(FixtureId::MixedMedia).into_project().into());
+    desk.mark(1.0);
+    let kept = desk.last_save().keep(DISK_ANSWERS_WITHIN, &|| false);
+    let Ok(Kept::Aside { copy, .. }) = kept else {
+        panic!("своего файла ещё нет: {kept:?}");
+    };
+    let folder = copy.parent().unwrap();
+    let allow = |mode| std::fs::set_permissions(folder, Permissions::from_mode(mode)).unwrap();
+    let film = desk.folder.file("film.fcreator");
+    allow(0o500);
+    let to = Destination::FreeFile(&film);
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
+    allow(0o700);
+    assert!(copy.exists(), "диск её не отдал");
+    desk.mark(2.0);
+    write(
+        &desk.host,
+        &desk.home,
+        Destination::OwnFile,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
+    assert!(!copy.exists(), "о ней забыли");
+}
+
+/// Диск, который завис: кто спросил его в это время, ждёт, пока он не проснётся, а кто спросит потом, получит ответ сразу.
+mod hung_disk {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static IS_HUNG: AtomicBool = AtomicBool::new(false);
+    static IS_AWAKE: AtomicBool = AtomicBool::new(false);
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn hang() {
+        IS_HUNG.store(true, Ordering::SeqCst);
+    }
+
+    /// Новым отвечает, а о тех, кто ждёт, ещё не вспомнил.
+    pub fn answer_the_next() {
+        IS_HUNG.store(false, Ordering::SeqCst);
+    }
+
+    /// Отвечает всем, кто ждал, и говорит, сколько их было.
+    pub fn wake() -> usize {
+        IS_AWAKE.store(true, Ordering::SeqCst);
+        WAITING.load(Ordering::SeqCst)
+    }
+
+    /// Живёт ли папка в памяти: нет, но узнают это не сразу.
+    pub fn ask(_: &std::path::Path) -> bool {
+        if IS_HUNG.load(Ordering::SeqCst) {
+            WAITING.fetch_add(1, Ordering::SeqCst);
+            while !IS_AWAKE.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        false
+    }
+}
+
+/// Последняя запись зависла вместе с диском, не дойдя ни до прежней копии, ни до новой, и её перестали ждать. Работу дописали и сберегли, а
+/// тут диск проснулся. Прежняя запись не ложится поверх свежей и второй копии рядом не заводит: при запуске ту приняли бы за самую новую.
+#[test]
+fn a_write_that_woke_up_late_does_not_cover_the_rescued_work() {
+    let desk = Desk::holding(Fixture::load(FixtureId::MixedMedia).into_project().into());
+    let shared = [desk.folder.path().to_owned()];
+    let places = SafePlaces::of(None, shared).that_answer(hung_disk::ask);
+    desk.home.keep_copies_in(places.clone());
+    let mut last = desk.last_save();
+    let mut keep = || last.keep(Duration::ZERO, &|| true);
+    let markers = |copy: &std::path::Path| {
+        let loaded = load_document(copy).unwrap();
+        loaded.document.markers().len()
+    };
+    desk.mark(1.0);
+    let Ok(Kept::Aside { copy, .. }) = keep() else {
+        panic!("диск ещё здоров");
+    };
+    desk.mark(2.0);
+    hung_disk::hang();
+    let lost = keep();
+    assert!(matches!(lost, Err(NotSafe::Nowhere(_))), "{lost:?}");
+    hung_disk::answer_the_next();
+    desk.mark(3.0);
+    let kept = keep();
+    assert!(
+        matches!(&kept, Ok(Kept::Aside { copy: same, .. }) if *same == copy),
+        "{kept:?}"
+    );
+    let fresh = markers(&copy);
+    assert!(hung_disk::wake() > 1, "ждали обе дороги");
+    // Проснувшиеся записи идут мимо нас: смотрят дольше, чем они длятся.
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        assert_eq!(markers(&copy), fresh, "свежую работу накрыла прежняя");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Программа ушла, и следующий запуск видит одну копию.
+    desk.home.let_go();
+    assert_eq!(places.untold(&[]), [copy]);
 }

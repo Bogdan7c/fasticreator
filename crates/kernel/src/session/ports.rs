@@ -1,5 +1,5 @@
 //! Порты сессии: всё, что она просит у программы. Зовут их только вне замка.
-use super::{files::AllowedFile, host::ProjectTurn, reads::Frozen};
+use super::{files::AllowedFile, host::ProjectTurn, reads::Frozen, saving::WorkVersion};
 use crate::{
     jobs::JobOrder,
     leases::Offer,
@@ -35,6 +35,8 @@ pub struct Asked {
     pub operation: OperationId,
     /// При каком проекте действие разрешили. Делают его уже без замка, и к тому мигу мог открыться другой.
     pub project: ProjectTurn,
+    /// До какого места дошла его работа, когда просьба пришла. Согласие потерять несохранённое — о ней, а не о следующей правке.
+    pub work: WorkVersion,
     /// Ветка, в которой проверены права: названная входом или та, которую показывает клиент. О другой действие знать не должно.
     /// У действия над всем проектом ([`ActsOn::Whole`]) это главная.
     pub variant: VariantId,
@@ -79,6 +81,21 @@ pub trait Actions: Send + Sync {
     fn variant_of(&self, action: &str, input: &Value) -> Option<VariantId> {
         let (_, _) = (action, input);
         None
+    }
+
+    /// Ветка этой просьбе ни к чему, хотя само действие бывает и об одной ([`ActsOn::OneVariant`]): вещь с личной полки у всех веток одна. Права
+    /// тогда спрашивают без ограничения по веткам, иначе выданного на одну хватило бы на всё.
+    fn is_beside_variants(&self, action: &str, input: &Value) -> bool {
+        let (_, _) = (action, input);
+        false
+    }
+
+    /// Держится ли эта просьба за открытый проект. Настройки программы — нет: смена проекта им не мешает, и `seen` у таких просьб не
+    /// спрашивают. Поздний повтор такого действия обязан быть безвреден. Решает и вход: положить на полку можно и своё, и взятое из
+    /// монтажа.
+    fn is_about_project(&self, action: &str, input: &Value) -> bool {
+        let (_, _) = (action, input);
+        true
     }
 
     /// Файлы и права, которых требует именно этот вход, сверх названных в описании действия.
@@ -171,6 +188,8 @@ pub trait Resources: Send + Sync {
 
 /// Чтение, на которое отвечает программа.
 pub struct ReadingAsked<'a> {
+    /// Кто просит. Часть ответа бывает закрыта от одних и открыта другим: о ней спрашивают у [`Host::lets`](super::Host::lets).
+    pub client: ClientId,
     pub query: &'a str,
     /// Открыты ли этому клиенту тексты и названия. Скрытое ответ называет скрытым, а не отдаёт.
     pub content: Content,

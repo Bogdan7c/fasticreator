@@ -19,7 +19,10 @@ const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opac
 
 /// Титр на восемь секунд с ключами размера и видимости; панель открыта на графике.
 fn window() -> (Window, ClipId) {
-    let mut window = Window::new();
+    window_over(Window::new())
+}
+
+fn window_over(mut window: Window) -> (Window, ClipId) {
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Text, "T1");
     let range = TimeRange::new(Time::ZERO, seconds(8.0)).unwrap();
@@ -282,7 +285,7 @@ fn the_panel_is_remembered() {
     let (mut window, _) = window();
     window.app().state.timeline.keys.curves_height = Some(260.0);
     window.settle();
-    let kept = window.app().workspace.settings().key_panel;
+    let kept = window.app().workspace.memory().key_panel;
     assert!(kept.curves && kept.height == Some(260.0));
 }
 
@@ -349,10 +352,9 @@ fn a_spring_is_chosen_and_its_bounce_is_dragged() {
 /// Свою плавность называют один раз и надевают на другой ключ; её же видно после перезапуска.
 #[test]
 fn a_saved_curve_is_worn_by_another_key_and_can_be_deleted() {
-    let (mut window, clip) = window();
     let folder = crate::test_support::TempDir::new("curve-menu");
-    let place = Some(folder.path().to_owned());
-    window.app().state.curves = crate::curve_shelf::CurveShelf::load(place.clone());
+    let shelves = || crate::shelves::ShelvesHome::in_folder(folder.path());
+    let (mut window, clip) = window_over(Window::with_shelves(shelves()));
     let own = Easing::Spring(crate::model::keyframe::Spring::new(0.21).unwrap());
     window.app().apply_actions(vec![EditorAction::Command(
         EditorCommand::SetClipKeyframeEasing {
@@ -378,14 +380,17 @@ fn a_saved_curve_is_worn_by_another_key_and_can_be_deleted() {
     drop(fields);
     window.settle();
     window.click("Save");
-    let kept = crate::curve_shelf::CurveShelf::load(place);
-    assert_eq!(kept.saved()[0].easing, own);
+    window.settle();
+    let mut restarted = Window::with_shelves(shelves());
+    restarted.settle();
+    assert_eq!(restarted.app().state.curves.saved()[0].easing, own);
 
     window.press(Modifiers::NONE, Key::Escape);
     open_menu(&mut window, 6.0);
     window.click("Snappy");
     assert_eq!(easing(&mut window, clip, 6.0), own);
     window.click("Delete curve Snappy");
+    window.settle();
     assert!(window.app().state.curves.saved().is_empty());
     assert_eq!(
         easing(&mut window, clip, 6.0),

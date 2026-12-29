@@ -20,7 +20,7 @@ fn preview_quality_is_kept_by_the_file_and_is_not_an_edit() {
     let writer = Box::new(AtomicProjectWriter::new());
     let mut app = app_with_files(Some(path.clone()), Some(path.clone()), writer);
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     assert_eq!(in_file(&path), WindowView::USUAL);
 
@@ -40,18 +40,18 @@ fn preview_quality_is_kept_by_the_file_and_is_not_an_edit() {
     assert_eq!(*app.document(), before);
 
     // Ctrl+S записывает выбор, хотя сам проект прежний, а второй раз писать уже нечего.
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
     assert_eq!(in_file(&path).preview_quality, PreviewQuality::Draft);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     assert!(!app.controller.save_in_progress());
 
-    app.apply_file_choice(FileMenuChoice::New, 0.0);
+    app.apply_file_choice(FileMenuChoice::New);
     assert_eq!(
         app.controller.view().preview_quality(),
         PreviewQuality::Full
     );
-    app.apply_file_choice(FileMenuChoice::Open, 0.0);
+    app.apply_file_choice(FileMenuChoice::Open);
     assert_eq!(
         app.controller.view().preview_quality(),
         PreviewQuality::Draft
@@ -67,9 +67,9 @@ fn autosave_keeps_the_view_without_an_edit() {
     let writer = Box::new(AtomicProjectWriter::new());
     let mut app = app_with_files(None, Some(path.clone()), writer);
     edit_document(&mut app, 1.0);
-    app.apply_file_choice(FileMenuChoice::Save, 0.0);
+    app.apply_file_choice(FileMenuChoice::Save);
     wait_for_save(&mut app);
-    app.apply_file_choice(FileMenuChoice::ToggleAutosave, 100.0);
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
     let before = fs::metadata(&path).unwrap().modified().unwrap();
     app.save_flow().time_is_up();
     wait_for_save(&mut app);

@@ -31,8 +31,8 @@ enum Change {
     After(&'static str, &'static str, &'static str),
     /// Удалить первую строку списка, которая не комментарий.
     DropEntry(&'static str),
-    /// Ещё раз повторить обход, уже записанный первым в списке исключений.
-    RepeatListedBypass,
+    /// Переименовать всюду в файле.
+    Rename(&'static str, &'static str, &'static str),
 }
 
 struct Case {
@@ -90,41 +90,65 @@ const CASES: &[Case] = &[
         expected: &["новое нарушение: bypass | src/app/preview.rs | EditorController"],
     },
     Case {
-        title: "обходы через методы записи",
+        title: "настройки и полки меняют мимо их столов",
         changes: &[Change::Append(
             "src/app/preview.rs",
-            "\nfn probe(app: &mut EditorApp) {\n    app.workspace_mut().set_proxies(proxies);\n    \
-             app.workspace.set_storage(storage);\n    app.state.curves.save(curve);\n}\n",
+            "\nfn probe(app: &mut EditorApp) {\n    app.settings.change_as_owner(patch);\n    \
+             app.shelves.home().ask_as_owner(deed);\n}\n",
         )],
         expected: &[
-            "bypass | src/app/preview.rs | workspace.set_proxies",
-            "bypass | src/app/preview.rs | workspace.set_storage",
-            "bypass | src/app/preview.rs | curves.save",
+            "новое нарушение: bypass | src/app/preview.rs | change_as_owner",
+            "новое нарушение: bypass | src/app/preview.rs | ask_as_owner",
         ],
     },
     Case {
-        title: "новый метод записи у настроек сразу под охраной",
+        title: "папку полки открывают мимо её хозяина",
+        changes: &[Change::Append(
+            "src/app/preview.rs",
+            "\nfn probe(templates: &mut crate::template_shelf::TemplateFolder, fonts: crate::font_shelf::FontFolder) {\n    \
+             crate::effect_library::put_effect_folder(home, id, files);\n}\n",
+        )],
+        expected: &[
+            "новое нарушение: bypass | src/app/preview.rs | TemplateFolder",
+            "новое нарушение: bypass | src/app/preview.rs | FontFolder",
+            "новое нарушение: bypass | src/app/preview.rs | put_effect_folder",
+        ],
+    },
+    Case {
+        title: "новая запись личного файла сразу под охраной",
         changes: &[
-            Change::After(
-                "src/workspace/mod.rs",
-                "impl Workspace {",
-                "    pub fn selftest_write<F: Fn(u8) -> u8>(&mut self, _: F) {}",
-            ),
+            Change::Append("src/personal_file.rs", "\npub fn selftest_write() {}\n"),
             Change::Append(
                 "src/app/preview.rs",
-                "\nfn probe(app: &mut EditorApp) { app.workspace.selftest_write(same); }\n",
+                "\nfn probe() { crate::personal_file::selftest_write(); }\n",
             ),
         ],
-        expected: &["bypass | src/app/preview.rs | workspace.selftest_write"],
+        expected: &["новое нарушение: bypass | src/app/preview.rs | personal_file"],
+    },
+    Case {
+        title: "сказать, как быть с занятым именем, вправе и окно",
+        changes: &[Change::Append(
+            "src/app/preview.rs",
+            "\nfn probe(_: crate::personal_file::IfTaken) {}\n",
+        )],
+        expected: &[],
+    },
+    Case {
+        title: "переименованный метод не выключает правило",
+        changes: &[
+            Change::Rename("src/shelves/home.rs", "ask_as_owner", "ask_as_person"),
+            Change::Rename("src/app/shelf_desk.rs", "ask_as_owner", "ask_as_person"),
+        ],
+        expected: &["ask_as_owner больше никто не зовёт"],
     },
     Case {
         title: "рабочий код после тестового `const fn`",
         changes: &[Change::Append(
             "crates/document/src/model/ids.rs",
             "\nstruct Probe;\nimpl Probe {\n    #[cfg(test)]\n    const fn absent() {}\n    \
-             fn follow(app: &mut App) { app.workspace.set_proxies(proxies); }\n}\n",
+             fn follow(app: &mut App) { app.settings.change_as_owner(patch); }\n}\n",
         )],
-        expected: &["bypass | crates/document/src/model/ids.rs | workspace.set_proxies"],
+        expected: &["bypass | crates/document/src/model/ids.rs | change_as_owner"],
     },
     Case {
         title: "корень программы звёздочкой",
@@ -136,7 +160,17 @@ const CASES: &[Case] = &[
     },
     Case {
         title: "записанный обход стал повторяться",
-        changes: &[Change::RepeatListedBypass],
+        changes: &[
+            Change::Append(
+                EXCEPTIONS,
+                "\nbypass | src/app/preview.rs | change_as_owner | 1 | CORE-04 | проверка проверок\n",
+            ),
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn once(app: &mut EditorApp) { app.settings.change_as_owner(patch); }\n\
+                 fn again(app: &mut EditorApp) { app.settings.change_as_owner(patch); }\n",
+            ),
+        ],
         expected: &["стало 2 вместо 1"],
     },
     Case {
@@ -194,11 +228,11 @@ const CASES: &[Case] = &[
         title: "нижний модуль движка называет верхний и правит настройки окна",
         changes: &[Change::Append(
             "crates/engine/src/cache_folder.rs",
-            "\nfn probe(app: &mut App) -> Option<crate::export::ExportJobId> { app.workspace.set_proxies(proxies); None }\n",
+            "\nfn probe(app: &mut App) -> Option<crate::export::ExportJobId> { app.settings.change_as_owner(patch); None }\n",
         )],
         expected: &[
             "новое нарушение: direction | crates/engine/src/cache_folder.rs | export",
-            "bypass | crates/engine/src/cache_folder.rs | workspace.set_proxies",
+            "bypass | crates/engine/src/cache_folder.rs | change_as_owner",
         ],
     },
     Case {
@@ -330,13 +364,11 @@ type Originals = Vec<(PathBuf, Option<String>)>;
 fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
     let mut originals = Vec::new();
     for change in changes {
-        let (file, call) = match change {
-            Change::Append(file, _) | Change::After(file, _, _) | Change::DropEntry(file) => {
-                ((*file).to_owned(), String::new())
-            }
-            Change::RepeatListedBypass => listed_bypass(copy)?,
-        };
-        let path = copy.join(&file);
+        let (Change::Append(file, _)
+        | Change::After(file, _, _)
+        | Change::DropEntry(file)
+        | Change::Rename(file, _, _)) = change;
+        let path = copy.join(file);
         let before = path
             .is_file()
             .then(|| fs::read_to_string(&path))
@@ -358,8 +390,11 @@ fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
                     .with_context(|| format!("список {file} пуст: удалять нечего"))?;
                 text.replacen(&format!("{entry}\n"), "", 1)
             }
-            Change::RepeatListedBypass => {
-                format!("{text}\nfn again(app: &mut EditorApp) {{ app.{call}(); }}\n")
+            Change::Rename(_, from, to) => {
+                if !text.contains(from) {
+                    bail!("в {file} нет имени {from}: поломка не вносится");
+                }
+                text.replace(from, to)
             }
         };
         if let Some(folder) = path.parent() {
@@ -369,22 +404,6 @@ fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
         originals.push((path, before));
     }
     Ok(originals)
-}
-
-/// Файл и вызов первого обхода из списка, записанного один раз.
-fn listed_bypass(copy: &Path) -> Result<(String, String)> {
-    let text = fs::read_to_string(copy.join(EXCEPTIONS))?;
-    text.lines()
-        .find_map(|line| {
-            let fields: Vec<&str> = line.split('|').map(str::trim).collect();
-            match fields.as_slice() {
-                ["bypass", file, call, "1", ..] if call.contains('.') => {
-                    Some(((*file).to_owned(), (*call).to_owned()))
-                }
-                _ => None,
-            }
-        })
-        .context("в списке исключений нет однократного обхода: повторять нечего")
 }
 
 fn restore(originals: Originals) -> Result<()> {

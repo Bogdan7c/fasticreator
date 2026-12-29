@@ -431,7 +431,7 @@ fn the_mixer_opens_by_its_button_and_drives_the_master() {
         sliders(&window) >= hidden + 3,
         "дорожка, баланс и общий выход"
     );
-    assert!(window.app().workspace.settings().mixer_visible);
+    assert!(window.app().workspace.memory().mixer_visible);
 
     let fader = slider(&window, "Master volume").center();
     drag(

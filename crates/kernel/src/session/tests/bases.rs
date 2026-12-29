@@ -1,7 +1,8 @@
 //! Снимки в началах веток держат вместе с историей: предел у прошлого один, а с забытой правкой уходит и её снимок.
 use super::*;
 use crate::session::variants::{ACCEPT, MAKE};
-use protocol::Action;
+use document::model::ids::ClipId;
+use protocol::{Action, ObjectId};
 
 /// Столько памяти у прошлого всего проекта. Половина его — главной ветки.
 const BUDGET: usize = 1 << 18;
@@ -14,7 +15,7 @@ fn act(table: &Table, key: &str, action: &str, input: serde_json::Value) -> serd
         operation: operation(key),
         action: action.to_owned(),
         input,
-        seen: EventNumber(0),
+        seen: Some(EventNumber(0)),
     };
     match table.ask(table.window, Request::Act(action)) {
         ServerMessage::Done { output, .. } => output,
@@ -68,7 +69,7 @@ fn accepted_work_is_paid_for_from_the_budget_of_the_past() {
             let main = &inside.branches.main().editor;
             let grown = inside.branches.grown(made).unwrap();
             (
-                grown.base.passages_kept(),
+                grown.base.steps_kept(),
                 main.past().count(),
                 main.history_size(),
             )
@@ -136,7 +137,7 @@ fn undoing_and_redoing_an_acceptance_costs_nothing() {
                 operation: operation(&format!("accept {at}")),
                 action: ACCEPT.to_owned(),
                 input: json!({ "from": made }),
-                seen: EventNumber(0),
+                seen: Some(EventNumber(0)),
             };
             let done = table.ask(link, Request::Act(accept));
             assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");
@@ -157,6 +158,81 @@ fn undoing_and_redoing_an_acceptance_costs_nothing() {
             assert_eq!(size(), settled, "круг {round}, последней: {is_last}");
         }
     }
+}
+
+/// Принял один и замолчал, а другой принимает без конца. Своё первый ещё может снять, поэтому поздние приёмы помнят, хотя история их уже
+/// забыла. Снял — в начале остаётся всё, что принесли остальные. Забыли и его — помнить больше нечего.
+#[test]
+fn forgotten_acceptances_wait_for_the_old_one_before_them() {
+    let limits = HistoryLimits {
+        states: NonZeroUsize::new(4).unwrap(),
+        ..HistoryLimits::default()
+    };
+    let table = Table::new(FixtureId::MixedMedia, limits, Arc::new(NothingHere));
+    let ann = table.join("ann");
+    let clips = table.clips();
+    let was = opacity_in(&table.document(), &clips[0]);
+    act(&table, "make", MAKE, json!({ "name": "bright" }));
+    let made = VariantId(2);
+    let accept = |link, key: &str| {
+        let accept = Action {
+            operation: operation(key),
+            action: ACCEPT.to_owned(),
+            input: json!({ "from": made }),
+            seen: Some(EventNumber(0)),
+        };
+        let done = table.ask(link, Request::Act(accept));
+        assert!(matches!(done, ServerMessage::Done { .. }), "{done:?}");
+        table.host.tick();
+    };
+    write(&table, "ann's", made, fade(&clips[0], 40.0));
+    accept(ann, "ann's work");
+    for round in 1..=ROUNDS {
+        let value = round as f64;
+        write(&table, &format!("{round}"), made, fade(&clips[1], value));
+        accept(table.window, &format!("accept {round}"));
+    }
+    let kept = || {
+        table.session.within(|inside, _| {
+            let grown = inside.branches.grown(made).unwrap();
+            grown.base.steps_kept()
+        })
+    };
+    assert_eq!(kept(), 1 + ROUNDS);
+    let undo = Request::Undo {
+        operation: operation("ann changes her mind"),
+        variant: VariantId::MAIN,
+        expected: table.host.revision(),
+    };
+    let done = table.ask(ann, undo);
+    assert!(matches!(done, ServerMessage::Receipt { .. }), "{done:?}");
+    let base = table.session.within(|inside, _| {
+        let grown = inside.branches.grown(made).unwrap();
+        grown.base.document().clone()
+    });
+    assert_eq!(opacity_in(&base, &clips[0]), was);
+    assert_eq!(opacity_in(&base, &clips[1]), ROUNDS as f32);
+    // Она взялась за другое, и её приём тоже забыли.
+    for at in 0..limits.states.get() {
+        let mark = Command {
+            op: "marker.add".to_owned(),
+            input: json!({ "at": format!("{at}s") }),
+            created_as: None,
+        };
+        let edit = edit(&format!("mark {at}"), table.host.revision(), vec![mark]);
+        let done = table.ask(ann, Request::Edit(edit));
+        assert!(matches!(done, ServerMessage::Receipt { .. }), "{done:?}");
+        table.host.tick();
+    }
+    assert!(kept() < limits.states.get(), "{}", kept());
+}
+
+fn opacity_in(document: &Project, clip: &str) -> f32 {
+    let Ok(ObjectId::Clip(id)) = clip.parse() else {
+        panic!("это клип: {clip}");
+    };
+    let clip = document.clip(ClipId::from_value(id)).unwrap();
+    clip.style().opacity
 }
 
 /// Веток в проекте сотни, и открывают его всё равно под одним коротким входом: документов там не обходят.

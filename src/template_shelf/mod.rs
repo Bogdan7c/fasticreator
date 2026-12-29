@@ -1,6 +1,6 @@
 //! Свои шаблоны на диске: папка с файлами, чтение, запись и то, что из них распаковано.
 //!
-//! - [`folder`] — поток, который следит за папкой и выполняет долгую запись;
+//! - [`folder`] — что лежит в папке, что в ней изменилось и как в неё кладут; зовёт это хозяин полок, [`crate::shelves`];
 //! - [`opening`] — из файла в проект из одного клипа;
 //! - [`packing`] — из такого проекта в файл;
 //! - [`store`] — распакованные картинки. Проекты ссылаются на них, поэтому шаблон можно удалить, а картинка
@@ -12,11 +12,12 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use folder::{Shelf, ShelfNews, ShelfOrder};
-pub(crate) use packing::{PackError, TemplateDraft};
+pub(crate) use folder::{SavedTemplate, TemplateError, TemplateFolder, TemplateShelf};
+pub(crate) use packing::PackError;
 
 use crate::{
     model::project::{Project, TemplateMark},
+    personal_file::{IfTaken, NAMESAKES},
     project_file::LoadError,
 };
 use std::{
@@ -91,6 +92,24 @@ impl From<ReadError> for TemplateProblem {
     }
 }
 
+/// Имя, под которым шаблон из этого файла знают на полке. Двух файлов с одним таким именем в папке не бывает: по нему заменяют и убирают.
+/// Поэтому файл прежнего имени программы зовут вместе с расширением, и так же — тот, чьё имя без расширения само похоже на файл шаблона.
+pub(crate) fn place_of(path: &Path) -> String {
+    let is_usual = path.extension().is_some_and(|own| own == EXTENSION);
+    let short = path
+        .file_stem()
+        .filter(|short| is_usual && !is_template(Path::new(short)));
+    let name = short.or(path.file_name()).unwrap_or_default();
+    // Имя не в юникоде показывают со всеми его байтами: знаки вместо них сделали бы из двух имён одно.
+    name.to_str()
+        .map_or_else(|| format!("{name:?}"), str::to_owned)
+}
+
+/// Имя, под которым на полке узнают графику `name`, когда она туда ляжет.
+pub(crate) fn landing_name(name: &str) -> String {
+    place_of(Path::new(&format!("{}.{EXTENSION}", file_name(name))))
+}
+
 /// Что человеку стоит знать до того, как он поставит шаблон.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TemplateTrouble<'a> {
@@ -100,6 +119,10 @@ pub(crate) enum TemplateTrouble<'a> {
 }
 
 impl ShelvedTemplate {
+    pub(crate) fn place(&self) -> String {
+        place_of(&self.path)
+    }
+
     pub(crate) fn trouble(&self) -> Option<TemplateTrouble<'_>> {
         match &self.content {
             Err(problem) => Some(TemplateTrouble::Unusable(problem)),
@@ -122,7 +145,7 @@ pub(crate) struct ShelfPlaces {
 }
 
 /// Имя файла из имени графики: такое, что его примет любая система.
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     /// Длиннее имена не принимают файловые системы; запас оставлен расширению и номеру.
     const MOST_BYTES: usize = 180;
     let is_awkward = |sign: char| sign.is_control() || r#"/\:*?"<>|"#.contains(sign);
@@ -141,17 +164,21 @@ fn file_name(name: &str) -> String {
     }
 }
 
-/// Свободное место для файла `name` в папке `folder`: занятое имя получает номер.
-fn free_place(folder: &Path, name: &str) -> PathBuf {
+/// Место для файла `name` в папке `folder`. Занятое имя получает номер, если его разрешили. `None` — места нет.
+fn free_place(folder: &Path, name: &str, if_taken: IfTaken) -> Option<PathBuf> {
     let name = file_name(name);
-    let numbered = (2_u32..).map(|number| format!("{name} {number}"));
+    let numbered = NAMESAKES.map(|number| format!("{name} {number}"));
+    let numbered = numbered.take_while(|_| if_taken == IfTaken::AddNumber);
     let mut names = std::iter::once(name.clone()).chain(numbered);
-    let place = |name: String| folder.join(format!("{name}.{EXTENSION}"));
-    names
-        .by_ref()
-        .map(place)
-        .find(|place| !place.exists())
-        .unwrap_or_else(|| folder.join(format!("{name}.{EXTENSION}")))
+    // Файл прежнего имени программы — тот же шаблон для человека: двух плиток с одной подписью ему не нужно.
+    let is_free = |name: &String| {
+        let mut places = EXTENSIONS
+            .iter()
+            .map(|own| folder.join(format!("{name}.{own}")));
+        places.all(|place| place.symlink_metadata().is_err())
+    };
+    let name = names.find(is_free)?;
+    Some(folder.join(format!("{name}.{EXTENSION}")))
 }
 
 /// Шаблон ли это, судя по имени файла.

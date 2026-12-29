@@ -130,8 +130,20 @@ impl AtomicProjectWriter {
 // Реализация типажа записи для настоящего файла.
 impl ProjectWriter for AtomicProjectWriter {
     /// Байты сначала целиком ложатся во временный файл и на диск, и только потом смотрят, что лежит на месте: между последним
-    /// взглядом и заменой остаётся одно переименование.
+    /// взглядом и заменой остаётся одно переименование. А свободное место занимает сама система, одним движением.
     fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
+        if over == Over::Nothing {
+            match crate::atomic_file::put_new(path, bytes) {
+                Ok(written_at) => return Ok(written_at),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    let path = path.to_owned();
+                    return Err(WriteError::PlaceTaken { path });
+                }
+                // Бывают папки, где так не умеют: облачная, сетевая. Проект туда всё равно кладут, а место смотрят вплотную к переезду.
+                // Причина другая — та же запись назовёт её ещё раз.
+                Err(_) => {}
+            }
+        }
         crate::atomic_file::replace_if(path, bytes, || over.check(path)).map_err(|refused| {
             match refused {
                 ReplaceError::Disk(error) => not_written(path, error.kind()),
