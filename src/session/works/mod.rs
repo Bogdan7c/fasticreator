@@ -134,7 +134,11 @@ pub struct Works {
 
 impl Works {
     pub fn new(tools: Tools) -> Self {
-        let services = all().into_iter();
+        Self::of(all(), tools)
+    }
+
+    fn of(services: Vec<Arc<dyn Service>>, tools: Tools) -> Self {
+        let services = services.into_iter();
         Self {
             port: Arc::new(WorksPort {
                 host: OnceLock::new(),

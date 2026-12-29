@@ -8,6 +8,7 @@ use crate::{
     export::{ExportDesk, fake::FakeRunner},
     model::{
         ids::{MediaId, TrackId},
+        knowledge::Knowledge,
         project::{Project, TrackState},
         sound_mix::Volume,
         time::Time,
@@ -21,8 +22,9 @@ use document::editor::EditorCommand;
 use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Standing};
 use model_store::{Presence, StoreError};
 use protocol::{
-    Action, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, Job, JobId, JobState,
-    OperationId, Request, RequestId, Right, Scope, ServerMessage,
+    Action, ActsOn, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, HistoryEffect,
+    InputVersions, Job, JobId, JobState, OperationId, Request, RequestId, Right, Scope,
+    ServerMessage,
 };
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -32,6 +34,51 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 const HOLDER: &str = "edgetam";
 const EDGE: &str = "vitmatte-small-composition-1k";
+
+/// Служба, которая сама не кончает никогда: слушает монтаж, пока он звучит так же.
+struct Listening;
+
+impl craft::Craft for Listening {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = TrackId;
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "sound.listen",
+            summary: "Слушает, пока не остановят.",
+            occupation: craft::Occupation::Helpers,
+            rights: &[Right::ReadProject],
+            acts_on: ActsOn::OneVariant,
+            history: HistoryEffect::None,
+            answer: Default::default(),
+            refusals: &[],
+        }
+    }
+
+    fn order(
+        &self,
+        _: Self::Input,
+        asking: &Asking<'_>,
+    ) -> Result<craft::Ordered<TrackId>, Refusal> {
+        let frozen = asking.frozen()?;
+        let track = frozen.document.tracks()[0].id();
+        Ok(craft::Ordered::about(frozen, track))
+    }
+
+    fn inputs(&self, track: &TrackId, document: &Project, _: &Knowledge) -> InputVersions {
+        let track = document.track(*track);
+        let volume = track.map(|track| track.mix().volume.db().to_bits());
+        InputVersions::from([("volume".to_owned(), volume.unwrap_or_default())])
+    }
+
+    fn make(&self, _: &TrackId, underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        while !underway.should_stop() {
+            underway.report_in_loop(0.5);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(craft::Made::Told(Default::default()))
+    }
+}
 
 struct Bench {
     host: Host,
@@ -56,7 +103,10 @@ impl Bench {
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
         tools.models = Arc::new(models.clone());
         change(&mut tools);
-        let mut engine = EnginePorts::new(tools, desk, &limits);
+        let mut engine = EnginePorts::new(tools.clone(), desk, &limits);
+        let mut services = all();
+        services.push(Arc::new(Of(Listening)));
+        engine.works = Works::of(services, tools);
         let (project, media, track) = spoken_film();
         let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
         let host = crate::session::start(
@@ -214,6 +264,32 @@ fn a_crashed_service_ends_only_its_own_work() {
         bench.relink(fake::voice().to_str().unwrap()),
     );
     assert!(matches!(bench.ended(usual), JobState::Done { .. }));
+}
+
+/// Вход стал другим — расчёт бросают сразу, а не досчитывают ненужное. Правка в стороне его не трогает.
+#[test]
+fn a_work_whose_input_has_changed_is_dropped_at_once() {
+    let bench = Bench::new();
+    let listening = bench.orders(bench.owner, "sound.listen", json!({}));
+    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
+    bench.wait(listening, "начала", is_running);
+    bench.person(EditorCommand::AddMarker { at: Time::ZERO });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(is_running(&bench.job(listening).state), "метка помешала");
+    bench.turns_down();
+    assert_eq!(bench.ended(listening), JobState::Outdated);
+}
+
+/// Отмена поднимает флаг расчёта, и кончается работа отменой, что бы служба ни вернула.
+#[test]
+fn a_cancelled_work_ends_as_cancelled() {
+    let bench = Bench::new();
+    let listening = bench.orders(bench.owner, "sound.listen", json!({}));
+    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
+    bench.wait(listening, "начала", is_running);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, listening).unwrap();
+    assert_eq!(bench.ended(listening), JobState::Cancelled);
 }
 
 /// Скачивание, чтение файла и звук стоят в разных очередях: гигабайт из сети не держит находку файла.
