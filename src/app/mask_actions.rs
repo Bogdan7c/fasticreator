@@ -75,8 +75,7 @@ impl EditorApp {
             } else if pressed(Key::Backspace) || pressed(Key::Delete) {
                 self.undo_draft_point();
             }
-        } else if self.state.held_delete().is_none()
-            && let Some(mask) = self.state.mask_tool.mask_to_delete()
+        } else if let Some(mask) = self.state.mask_tool.mask_to_delete()
             && (pressed(Key::Backspace) || pressed(Key::Delete))
         {
             let clips = self.state.selection().clips();
@@ -128,7 +127,7 @@ impl EditorApp {
         }
     }
 
-    pub(super) fn edit_clip_mask(&mut self, clip: ClipId, edit: MaskEdit) {
+    fn edit_clip_mask(&mut self, clip: ClipId, edit: MaskEdit) {
         let command = EditorCommand::EditClipMask { clip, edit };
         self.apply_actions(vec![EditorAction::Command(command)]);
     }

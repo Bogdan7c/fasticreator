@@ -3,7 +3,7 @@
 use super::{Next, ReplacesProject, Unsaved};
 use crate::session::window::WindowWish;
 use kernel::{ProjectTurn, reasons};
-use protocol::{ClientId, OperationId, Refusal, RefusalCode};
+use protocol::{ClientId, OperationId, Place, Refusal, RefusalCode};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -23,6 +23,8 @@ pub struct Asker {
     pub operation: OperationId,
     /// Пока просьба ждала, мог открыться другой проект: она не о нём.
     pub project: ProjectTurn,
+    /// Что было в окне открыто, когда просили: время и номера вещей в другом месте другие.
+    pub place: Place,
 }
 
 /// Чего хотят от окна.

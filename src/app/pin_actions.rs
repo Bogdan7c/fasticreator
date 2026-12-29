@@ -44,9 +44,7 @@ impl EditorApp {
             self.state.pin_tool.close();
             return;
         }
-        // Булавку показала программа — Delete о прежней цели человека, и разберут его дальше.
-        let pin = self.state.pin_tool.chosen();
-        let Some(pin) = pin.filter(|_| self.state.held_delete().is_none()) else {
+        let Some(pin) = self.state.pin_tool.chosen() else {
             return;
         };
         if (pressed(Key::Backspace) || pressed(Key::Delete)) && self.state.pin_tool.grip().is_none()

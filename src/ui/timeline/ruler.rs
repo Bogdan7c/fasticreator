@@ -16,6 +16,7 @@
 use egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui};
 
 // Импортируем конфиг: цвета делений и маркеров берутся из него.
+use super::pointing_marks;
 use crate::config::AppConfig;
 // Импортируем действия интерфейса: сдвиг маркера идёт командой документа.
 use crate::editor::{EditorAction, EditorCommand};
@@ -595,6 +596,9 @@ fn draw_markers(
         );
         // Головка заливается тем же цветом, что и линия.
         painter.rect_filled(head, 1.0, color);
+        if let Some(name) = state.pointing.at_marker(marker.id()) {
+            pointing_marks::at_marker(painter, head, name, config);
+        }
         // Подпись имени видна только у маркеров с именем.
         if let Some(name) = marker.name() {
             // Имя рисуется правее линии, чуть ниже головки.

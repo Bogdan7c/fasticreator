@@ -350,6 +350,11 @@ fn linked_video_and_sound_are_edited_on_their_own_inspector_tabs() {
     let subject = app.document().sole_subject(&[pictures[0], sound]).unwrap();
     assert_eq!(subject.id(), pictures[0], "пара отвечает своей картинкой");
     assert!(app.document().sole_subject(&pictures).is_none());
+    let strangers = [pictures[1], sound];
+    assert!(
+        app.document().sole_subject(&strangers).is_none(),
+        "звук чужой"
+    );
 
     let mut window = window(app);
     window.get_by_label("Reset Position & Size");

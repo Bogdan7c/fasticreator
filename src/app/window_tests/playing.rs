@@ -125,16 +125,6 @@ fn impossible_wishes_are_refused_and_nothing_moves() {
             json!({ "from": "8s" }),
             reasons::PLAYER_NOTHING_TO_PLAY,
         ),
-        (
-            "window.range",
-            json!({ "choose": { "span": { "from": "2s", "to": "2s" } } }),
-            language::RANGE_EMPTY,
-        ),
-        (
-            "window.range",
-            json!({ "choose": { "span": { "from": "2s", "to": "9s" } } }),
-            language::VALUE_OUT_OF_RANGE,
-        ),
     ] {
         assert_eq!(desk.refused(action, input.clone()), reason, "{input}");
     }
@@ -143,7 +133,6 @@ fn impossible_wishes_are_refused_and_nothing_moves() {
         (told.player.at.as_str(), told.player.is_playing),
         ("3s", false)
     );
-    assert_eq!(told.range, None);
     // В самом конце без условий играют с начала, как по пробелу.
     desk.done("player.seek", json!({ "at": "8s" }));
     desk.done("player.play", json!({}));
@@ -205,31 +194,66 @@ fn hearing() -> (Desk, FakeSpeech) {
 fn a_program_listens_without_gaps() {
     let (mut desk, _) = hearing();
     let revision = desk.app().controller.revision();
-    desk.done("player.seek", json!({ "at": "2s" }));
+    // Пока ждут ответа, показ идёт: места до паузы оставлено с запасом.
     desk.done("player.listen_without_gaps", json!({}));
     let told = desk.state().player;
     assert_eq!((told.is_playing, told.is_without_gaps), (true, true));
-    // Повтор не начинает заново.
-    let plays = desk.app().fake_playback().state().plays;
-    desk.done("player.listen_without_gaps", json!({}));
-    assert_eq!(desk.app().fake_playback().state().plays, plays);
-    for _ in 0..200 {
+    let mut seen = Vec::new();
+    for _ in 0..600 {
         let at = desk.app().state.player.playhead().as_secs_f64();
         assert!(!(3.3..4.7).contains(&at), "паузу не перескочили: {at}");
         if at > 5.2 {
             break;
         }
         desk.window().harness.step();
+        seen.push(desk.state().player.at);
     }
+    seen.dedup();
+    assert!(seen.len() >= 3, "место в снимке стоит: {seen:?}");
+
+    // Повтор не начинает заново, а пустая просьба пробы не кончает: она уже играет.
+    desk.done("player.seek", json!({ "at": "0s" }));
+    desk.done("player.listen_without_gaps", json!({}));
+    let plays = desk.app().fake_playback().state().plays;
+    desk.done("player.listen_without_gaps", json!({}));
+    desk.done("player.play", json!({}));
+    assert_eq!(desk.app().fake_playback().state().plays, plays);
+    assert!(desk.state().player.is_without_gaps);
     desk.done("player.pause", json!({}));
     let told = desk.state().player;
     assert_eq!((told.is_playing, told.is_without_gaps), (false, false));
     assert_eq!(desk.app().controller.revision(), revision);
 }
 
-/// Слова выбирают по времени. Их текст виден только тому, кому открыты тексты, а Delete человека они не достаются.
+/// Собрать монтаж без пауз не вышло: просьбе отказано, а показ стоит где стоял и играет что играл.
 #[test]
-fn words_are_chosen_by_time_and_told_by_right() {
+fn a_failed_trial_touches_nothing() {
+    let (mut desk, _) = hearing();
+    let track = desk.window().clips(TrackKind::Video)[0].id();
+    let document = desk.app().document();
+    let mut tracks = document.tracks().iter();
+    let track = tracks.find(|own| own.clip(track).is_some()).unwrap().id();
+    desk.run(EditorCommand::SetTrackState {
+        track,
+        state: crate::model::project::TrackState::Lock(true),
+    });
+    desk.done("player.play", json!({ "from": "6s", "until": "7.5s" }));
+    let before = desk.state().player;
+    let refused = desk.refused("player.listen_without_gaps", json!({}));
+    assert_eq!(refused, reasons::SPEECH_NOT_SHORTENED);
+    let after = desk.state().player;
+    assert!(after.is_playing && !after.is_without_gaps);
+    assert_eq!(after.until, before.until);
+    assert!(
+        desk.app().state.player.playhead() >= seconds(6.0),
+        "отмотали"
+    );
+}
+
+/// На слова указывают по времени. Выбирает их человек, и расшифровка открывается сама. Их текст в снимке виден только тому, кому
+/// открыты тексты.
+#[test]
+fn words_are_pointed_at_by_time_and_told_by_right() {
     let (mut desk, _) = hearing();
     // Библиотека спрятана, и открыта в ней другая вкладка: выбранное всё равно окажется на виду.
     let context = desk.window().harness.ctx.clone();
@@ -238,39 +262,36 @@ fn words_are_chosen_by_time_and_told_by_right() {
     desk.app()
         .apply_setting(SettingsAction::Workspace(hide), &context);
     desk.window().settle();
-    let span = json!({ "choose": { "words": { "from": "1s", "to": "7s" } } });
-    desk.done("window.select", span);
+    let before = uncounted(desk.state());
+    let words = |from: &str, to: &str| json!({ "words": { "from": from, "to": to } });
+    desk.point(words("1s", "7s"), "say it slower");
+    assert_eq!(uncounted(desk.state()), before);
+    assert!(desk.reads("“раз два три пять”: say it slower"));
+    assert_eq!(desk.app().state.pointing.spans().count(), 1);
+
+    desk.window().click("Show");
     let app = desk.app();
     assert!(app.workspace.settings().panel_visible(PanelId::Library));
     assert_eq!(app.state.library.tab, LibraryTab::Subtitles);
-    let words = desk.state().chosen.words.unwrap();
-    assert_eq!(words.text.as_deref(), Some("раз два три пять"));
-    assert_eq!((words.from.as_str(), words.to.as_str()), ("1s", "7s"));
+    let chosen = desk.state().chosen.words.unwrap();
+    assert_eq!(chosen.text.as_deref(), Some("раз два три пять"));
+    assert_eq!((chosen.from.as_str(), chosen.to.as_str()), ("1s", "7s"));
     let watcher = desk.bench.guest("Watcher", vec![grant(Right::ReadProject)]);
     let seen = watcher.window().unwrap().chosen.words.unwrap();
     assert_eq!((seen.text, seen.from.as_str()), (None, "1s"));
-    desk.window().press(Modifiers::NONE, Key::Delete);
-    assert_eq!(desk.window().spans(TrackKind::Video), [(0.0, 8.0)]);
 
-    let silence = json!({ "choose": { "words": { "from": "3.5s", "to": "4s" } } });
-    assert_eq!(
-        desk.refused("window.select", silence),
-        reasons::SPEECH_NO_WORDS
-    );
+    let silence = json!({ "at": words("3.5s", "4s") });
+    let refused = desk.refused("window.point_at", silence);
+    assert_eq!(refused, reasons::SPEECH_NO_WORDS);
 }
 
-/// Речь ещё не слушали: ни слов, ни пауз, и слушать её чужая просьба сама не начинает.
+/// Речь ещё не слушали: пауз не найти, и слушать её чужая просьба сама не начинает.
 #[test]
 fn unheard_speech_is_refused() {
     let mut desk = Desk::new();
     let speech = desk.app().fake_speech.clone();
     let refused = desk.refused("player.listen_without_gaps", json!({}));
     assert_eq!(refused, reasons::SPEECH_NOT_HEARD);
-    let words = json!({ "choose": { "words": { "from": "1s", "to": "2s" } } });
-    assert_eq!(
-        desk.refused("window.select", words),
-        reasons::SPEECH_NOT_HEARD
-    );
     let orders = speech.state();
     let is_listening = |order: &crate::engine::speech::fake::Wanted| {
         order.reach == media_engine::transcript::Reach::Everything

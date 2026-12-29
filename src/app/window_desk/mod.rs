@@ -8,15 +8,18 @@
 //! | `sight` | Что в окне сейчас, в виде, который дёшево сравнить, и перевод в слова языка |
 //! | `busy` | Чем занят человек |
 //! | `named` | Объекты, которые назвала программа: где они и открыты ли |
-//! | `wishes` | Дорога просьбы: тот ли проект, свободен ли человек, и куда после неё целит его Delete |
-//! | `showing`, `choosing`, `playing` | Сами просьбы: проверяют всё заранее и кончают той же функцией, что и рука человека |
+//! | `wishes` | Дорога просьбы: тот ли проект, свободен ли человек и там ли он, где его видели |
+//! | `showing`, `playing` | Показать другое место и пустить показ: проверяют всё заранее и кончают той же функцией, что рука |
+//! | `pointing` | Указать на что-то: подсветка, подпись и то, что человек делает, нажав на неё |
 mod busy;
-mod choosing;
 mod named;
 mod playing;
+mod pointing;
 mod showing;
 mod sight;
 mod wishes;
+
+pub(super) use wishes::has_person_acted;
 
 use super::EditorApp;
 use crate::session::{
@@ -26,7 +29,7 @@ use crate::session::{
 use egui::Context;
 use kernel::{Cause, News};
 use protocol::{
-    EventBody,
+    EventBody, VariantId,
     window::{WindowPart, WindowState},
 };
 use sight::Sight;
@@ -37,6 +40,22 @@ struct Untold {
     changed: Vec<WindowPart>,
     /// Чьих это рук дело. У перемен разных авторов новости разные.
     cause: Cause,
+    /// Каким окно было сразу после них. Рассказывают об этом позже, когда его, может быть, меняет уже другой.
+    left: Left,
+}
+
+/// Окно в миг, о котором новость.
+struct Left {
+    variant: VariantId,
+    version: u64,
+    at: String,
+    is_playing: bool,
+}
+
+/// Последнее рассказанное.
+struct Known {
+    sight: Sight,
+    state: Arc<WindowState>,
 }
 
 /// Что о себе рассказало окно.
@@ -44,9 +63,11 @@ struct Untold {
 pub(super) struct WindowTeller {
     /// Стол, с которого читают порт и его клиенты.
     desk: Arc<WindowDesk>,
-    /// Последнее рассказанное. `None` — ещё ни разу: дверь закрыта, и слушать некому.
-    known: Option<(Sight, WindowState)>,
+    /// `None` — ещё ни разу не рассказывали: дверь закрыта, и слушать некому.
+    known: Option<Known>,
     version: u64,
+    /// Снимок, с которого открыто нынешнее место.
+    here_since: u64,
     untold: Option<Untold>,
     /// Время кадра, в котором ушла последняя новость.
     news_at: Option<f64>,
@@ -91,66 +112,80 @@ impl EditorApp {
         let pace = settings.clients.of_window();
         let now = context.input(|input| input.time);
         let known = self.window_teller.known.take();
-        let sight = self.window_sight(context, known.as_ref().map(|(sight, _)| sight));
-        let changed = match &known {
-            Some((former, _)) => sight.changed_since(former),
-            None => sight::EVERY_PART.to_vec(),
-        };
-        let teller = &self.window_teller;
-        let is_walking = sight.is_walking();
-        let is_step =
-            is_walking && WindowTeller::is_due(teller.measured_at, pace.playhead, now).is_ok();
+        let sight = self.window_sight(context, known.as_ref().map(|known| &known.sight));
+        let changed = known.as_ref().map_or_else(
+            || sight::EVERY_PART.to_vec(),
+            |known| sight.changed_since(&known.sight),
+        );
+        let teller = &mut self.window_teller;
+        let is_step = sight.is_walking()
+            && WindowTeller::is_due(teller.measured_at, pace.playhead, now).is_ok();
         // Перемена, которой в снимке не видно: показ ждёт кадра или снова пошёл. Место считают уже иначе.
         let is_paced = known
             .as_ref()
-            .is_none_or(|(former, _)| former.is_paced_like(&sight));
-        let is_first = known.is_none();
-        if changed.is_empty() && is_paced && !is_step {
-            self.window_teller.known = known;
-            return self.send_window_news(context, pace, now);
-        }
-        let teller = &mut self.window_teller;
-        teller.version += u64::from(!changed.is_empty());
-        teller.measured_at = Some(now);
-        let state = match known {
-            // Место показа меняется часто, а всё остальное при этом прежнее.
-            Some((_, state)) if changed.is_empty() => WindowState {
-                player: self.player_told(&sight),
-                ..state
-            },
-            _ => self.window_told(&sight),
+            .is_none_or(|known| known.sight.is_paced_like(&sight));
+        let known = match known {
+            // Взгляд берут новый и тогда, когда он равен прежнему: выделение могли собрать заново, и сравнивать его каждый кадр
+            // целиком незачем.
+            Some(known) if changed.is_empty() && is_paced && !is_step => {
+                teller.known = Some(Known { sight, ..known });
+                return self.send_window_news(context, pace, now);
+            }
+            known => known,
         };
-        let walk = self.playback.walk();
+        let is_first = known.is_none();
+        teller.version += u64::from(!changed.is_empty());
+        if changed.contains(&WindowPart::Place) {
+            teller.here_since = teller.version;
+        }
+        teller.measured_at = Some(now);
+        let player = self.player_told(&sight);
+        let state = match known {
+            // Показ идёт, а всё остальное прежнее: снимок не переписывают, он бывает велик.
+            Some(known) if changed.is_empty() => known.state,
+            _ => Arc::new(self.window_told(&sight, &player)),
+        };
+        let left = Left {
+            variant: state.place.variant,
+            version: state.version,
+            at: player.at.clone(),
+            is_playing: player.is_playing,
+        };
         self.window_teller.desk.tell(WindowTold {
-            state: state.clone(),
-            walk,
+            state: Arc::clone(&state),
+            player,
+            here_since: self.window_teller.here_since,
+            walk: self.playback.walk(),
         });
-        self.window_teller.known = Some((sight, state));
+        self.window_teller.known = Some(Known { sight, state });
         if is_first {
             // Первый снимок — не перемена.
             return;
         }
-        if is_step && changed.is_empty() {
-            self.note_untold(vec![WindowPart::Player], cause);
-        } else if !changed.is_empty() {
-            self.note_untold(changed, cause);
+        if !changed.is_empty() {
+            self.note_untold(changed, cause, left);
+        } else if is_step {
+            self.note_untold(vec![WindowPart::Player], cause, left);
         }
         self.send_window_news(context, pace, now);
     }
 
     /// Складывает перемену к ещё не рассказанным. Чужое к своему не складывают: иначе новость назвала бы не того автора.
-    fn note_untold(&mut self, changed: Vec<WindowPart>, cause: Cause) {
+    fn note_untold(&mut self, changed: Vec<WindowPart>, cause: Cause, left: Left) {
         let is_foreign = |untold: &Untold| untold.cause != cause;
         if self.window_teller.untold.as_ref().is_some_and(is_foreign) {
             self.publish_untold();
         }
-        let untold = self.window_teller.untold.get_or_insert(Untold {
-            changed: Vec::new(),
+        let before = self.window_teller.untold.take();
+        let mut parts = before.map_or_else(Vec::new, |untold| untold.changed);
+        parts.extend(changed);
+        parts.sort();
+        parts.dedup();
+        self.window_teller.untold = Some(Untold {
+            changed: parts,
             cause,
+            left,
         });
-        untold.changed.extend(changed);
-        untold.changed.sort();
-        untold.changed.dedup();
     }
 
     /// Отправляет сложенное, если уже пора, а рано — просит кадр к сроку.
@@ -168,16 +203,15 @@ impl EditorApp {
     }
 
     fn publish_untold(&mut self) {
-        let teller = &mut self.window_teller;
-        let (Some(untold), Some((_, state))) = (teller.untold.take(), &teller.known) else {
+        let Some(untold) = self.window_teller.untold.take() else {
             return;
         };
         let body = EventBody::WindowChanged {
-            variant: state.place.variant,
-            version: state.version,
+            variant: untold.left.variant,
+            version: untold.left.version,
             changed: untold.changed,
-            at: state.player.at.clone(),
-            is_playing: state.player.is_playing,
+            at: untold.left.at,
+            is_playing: untold.left.is_playing,
         };
         self.controller
             .host()

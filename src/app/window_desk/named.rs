@@ -1,5 +1,4 @@
-//! Объекты, которые назвала программа. Открыть и выбрать можно только то, что стоит в открытом монтаже: о стоящем в другом месте
-//! отказ говорит, где оно.
+//! Объекты, которые назвала программа. Ищут их в названном месте: о стоящем в другом отказ говорит, где оно.
 use super::super::EditorApp;
 use crate::{
     model::{
@@ -14,7 +13,7 @@ use operations::{object_name, object_of, place_name, reasons as language};
 use protocol::{ObjectId, Refusal, RefusalCode};
 use std::sync::Arc;
 
-/// Место, где ищут: открытое сейчас или то, которое просят открыть.
+/// Место, где ищут названное.
 pub(super) struct Ground {
     pub(super) seat: Seat,
     pub(super) document: Arc<Project>,
@@ -57,7 +56,7 @@ fn open_clips(document: &Project) -> impl Iterator<Item = &Clip> {
 }
 
 /// Есть ли это в открытом монтаже документа.
-fn is_open(document: &Project, object: DocumentObject) -> bool {
+pub(super) fn is_open(document: &Project, object: DocumentObject) -> bool {
     match object {
         DocumentObject::Transition(id) => document.transitions().iter().any(|own| own.id() == id),
         DocumentObject::Marker(id) => document.markers().iter().any(|own| own.id() == id),
@@ -98,13 +97,6 @@ const fn missing(object: DocumentObject) -> &'static str {
 }
 
 impl EditorApp {
-    pub(super) fn open_ground(&self) -> Ground {
-        Ground {
-            seat: self.controller.seat(),
-            document: Arc::new(self.controller.document().clone()),
-        }
-    }
-
     /// Названное, если оно стоит в открытом монтаже этого места.
     pub(super) fn named(
         &self,
@@ -117,19 +109,6 @@ impl EditorApp {
             return Ok(object);
         }
         Err(self.not_here(ground, object).in_field(field))
-    }
-
-    /// То же, но только клип.
-    pub(super) fn named_clip(
-        &self,
-        ground: &Ground,
-        name: &ObjectId,
-        field: &str,
-    ) -> Result<ClipId, Refusal> {
-        match self.named(ground, name, field)? {
-            DocumentObject::Clip(clip) => Ok(clip),
-            _ => Err(wrong_kind(name).in_field(field)),
-        }
     }
 
     /// Почему этого здесь нет: стоит в другом монтаже, в другой ветке или не существует.

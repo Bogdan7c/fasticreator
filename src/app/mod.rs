@@ -85,8 +85,6 @@ use library_media::LibraryMediaPresentation;
 mod balance_actions;
 mod black_box_desk;
 mod copy_desk;
-/// Куда целит Delete человека.
-mod delete_aim;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
@@ -2367,10 +2365,7 @@ impl EditorApp {
                 self.state.retain_selection(|clip| !clips.contains(&clip));
             }
             // Новый маркер сразу выбирается: кнопки удаления и переименования готовы к работе.
-            DocumentChange::MarkerAdded { marker } => {
-                self.state.release_delete();
-                self.state.marker.select(*marker);
-            }
+            DocumentChange::MarkerAdded { marker } => self.state.marker.select(*marker),
             // Удалённый маркер не должен остаться выбранным: поле имени тоже закрывается.
             DocumentChange::MarkerDeleted { marker } if self.state.marker.is_selected(*marker) => {
                 self.state.marker.retain(|_| false);

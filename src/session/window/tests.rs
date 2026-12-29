@@ -56,13 +56,23 @@ fn seconds(value: f64) -> Time {
 
 fn walking(rate: f64, end: f64, since: Instant) -> WindowTold {
     WindowTold {
-        state: state(None),
         walk: Some(Walk {
             from: seconds(3.0),
             since,
             rate,
             end: seconds(end),
         }),
+        ..standing(None)
+    }
+}
+
+fn standing(busy: Option<WindowBusy>) -> WindowTold {
+    let state = state(busy);
+    WindowTold {
+        player: state.player.clone(),
+        state: Arc::new(state),
+        here_since: 1,
+        walk: None,
     }
 }
 
@@ -99,7 +109,7 @@ fn texts_and_names_are_hidden_without_the_right() {
     assert_eq!(words(Content::Hidden), None);
 }
 
-/// До первого снимка окно не готово. Занятому отказывают сразу, а пустить и остановить мешают только вопрос и запись голоса.
+/// До первого снимка окно не готово. Занятому отказывают сразу, а указать можно и под рукой: ничего начатого это не касается.
 #[test]
 fn readiness_is_judged_by_the_last_picture() {
     let desk = Arc::<WindowDesk>::default();
@@ -110,31 +120,43 @@ fn readiness_is_judged_by_the_last_picture() {
             .reason
             .map(String::from)
     };
-    let not_ready = Some(reasons::WINDOW_NOT_READY.to_owned());
-    assert_eq!(reason(PLAY), not_ready);
+    assert_eq!(reason(PLAY), Some(reasons::WINDOW_NOT_READY.to_owned()));
     let busy = Some(reasons::WINDOW_BUSY.to_owned());
-    for (doing, stops_play) in [
-        (WindowBusy::Gesture, false),
-        (WindowBusy::Crop, false),
-        (WindowBusy::Typing, false),
-        (WindowBusy::MotionRecording, false),
-        (WindowBusy::Question, true),
-        (WindowBusy::VoiceRecording, true),
+    for doing in [
+        WindowBusy::Gesture,
+        WindowBusy::Crop,
+        WindowBusy::Typing,
+        WindowBusy::MotionRecording,
+        WindowBusy::Question,
+        WindowBusy::VoiceRecording,
     ] {
-        desk.tell(WindowTold {
-            state: state(Some(doing)),
-            walk: None,
-        });
-        assert_eq!(reason(SELECT), busy, "{doing:?}");
-        assert_eq!(reason(SEEK), busy, "{doing:?}");
-        assert_eq!(reason(PLAY).is_some(), stops_play, "{doing:?}");
-        assert_eq!(reason(PAUSE).is_some(), stops_play, "{doing:?}");
+        desk.tell(standing(Some(doing)));
+        for action in [SHOW, PLAY, PAUSE, SEEK, LISTEN] {
+            assert_eq!(reason(action), busy, "{action} {doing:?}");
+        }
+        assert_eq!(reason(POINT), None, "{doing:?}");
     }
-    desk.tell(WindowTold {
-        state: state(None),
-        walk: None,
-    });
-    assert_eq!(reason(SELECT), None);
+    desk.tell(standing(None));
+    assert_eq!(reason(SHOW), None);
+}
+
+/// Смотревший на снимок до перехода видел другое место. Не назвал снимка — смотрел на нынешний.
+#[test]
+fn a_picture_of_another_place_is_too_old() {
+    let told = WindowTold {
+        here_since: 5,
+        ..standing(None)
+    };
+    let here = Ok(Place::root(VariantId::MAIN));
+    for version in [None, Some(5), Some(9)] {
+        assert_eq!(told.place_seen_at(version), here);
+    }
+    let refusal = told.place_seen_at(Some(4)).unwrap_err();
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_MOVED));
+    assert_eq!(
+        refusal.details["place"],
+        json!(Place::root(VariantId::MAIN))
+    );
 }
 
 /// Что описано, то и разбирают: у каждого действия есть вход, и лишнего поля он не проглотит.
@@ -148,11 +170,14 @@ fn every_described_action_is_read() {
         let broken = WindowWish::read(&action.id, &json!({ "nonsense": 1 })).unwrap_err();
         let reason = broken.reason.as_deref();
         assert_eq!(reason, Some(reasons::MESSAGE_MALFORMED), "{}", action.id);
-        assert!(action.refusals.contains(&reasons::WINDOW_BUSY.to_owned()));
+        assert!(action.refusals.contains(&reasons::WINDOW_MOVED.to_owned()));
+        let is_told_busy = action.refusals.contains(&reasons::WINDOW_BUSY.to_owned());
+        assert_eq!(is_told_busy, described::waits_for_the_hand(&action.id));
     }
     let unknown = WindowWish::read("window.dance", &json!({})).unwrap_err();
     assert_eq!(unknown.reason.as_deref(), Some(reasons::ACTION_UNKNOWN));
-    assert_eq!(WindowWish::read(PAUSE, &Value::Null), Ok(WindowWish::Pause));
+    let pause = WindowWish::Pause(SeenWindow::default());
+    assert_eq!(WindowWish::read(PAUSE, &Value::Null), Ok(pause));
 }
 
 /// У службы окна нет: в списке этих имён нет, а на прямой вопрос отвечают причиной. Незнакомое имя так и остаётся незнакомым.
@@ -200,8 +225,10 @@ fn a_wish_nobody_took_is_taken_back() {
         client: owner.client(),
         operation: protocol::OperationId::new("one").unwrap(),
         project: session.view(owner).unwrap().project,
+        place: Place::root(VariantId::MAIN),
     };
-    let refusal = errands.ask_window(WindowWish::Pause, by).unwrap_err();
+    let pause = WindowWish::Pause(SeenWindow::default());
+    let refusal = errands.ask_window(pause, by).unwrap_err();
     assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
     assert!(errands.take().is_none());
 }

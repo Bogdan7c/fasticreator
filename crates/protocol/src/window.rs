@@ -27,7 +27,7 @@ pub struct WindowState {
     /// Что введено в форму вывода видео. Есть, только пока она открыта.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export: Option<ExportForm>,
-    /// Чем человек занят прямо сейчас. Пока это так, просьбы к окну получают `window.busy`.
+    /// Чем человек занят прямо сейчас. Пока это так, просьбы сменить место и управлять показом получают `window.busy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<WindowBusy>,
 }
@@ -70,7 +70,7 @@ pub struct TimeSpan {
     pub to: String,
 }
 
-/// Что выбрано. К этому относятся клавиши человека, если выбирал он сам.
+/// Что выбрал человек. К этому относятся его клавиши; программы этого не меняют.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ChosenObjects {
     /// Главный — последний: его свойства показаны.
@@ -247,60 +247,48 @@ pub enum WindowPart {
     Busy,
 }
 
-/// Показать место и, если названо, открыть в нём предмет.
+/// Показать другое место: ветку, монтаж, вид графики, формат кадра, таблицу. То же, что сделал бы человек щелчком, и вернуться
+/// он сможет тоже одним.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct WindowShow {
-    /// Ветка, монтаж, вид и формат. Не названо — место прежнее.
+    /// Ветка, монтаж, вид и формат. Не названо — прежнее.
     pub place: Option<Place>,
-    /// Не названо — открытое остаётся открытым, насколько это возможно на новом месте.
-    pub inside: Option<ShowInside>,
+    /// Таблица на месте монтажа. Не названа — виден сам монтаж.
+    pub table: Option<ObjectId>,
+    /// Номер снимка окна, на который вы смотрели. С тех пор человек ушёл в другое место — ответ `window.moved`. Не назван —
+    /// нынешний.
+    pub version: Option<u64>,
 }
 
-/// Что открыть на этом месте.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ShowInside {
-    /// Правка, маска, булавка, зона, сила, отслеженный предмет или таблица. Клип, которому они принадлежат, заодно станет
-    /// выбранным. Клип-графика открывает свой монтаж, как двойной щелчок по нему.
-    Object(ObjectId),
-    /// Закрыть маску, булавки, предмет и таблицу.
-    Nothing,
-}
-
-/// Выбрать.
+/// Указать человеку на что-то. Окно подсвечивает это и подписывает именем программы, а выбирает и открывает сам человек, кнопкой
+/// Show. Выбранного им это не меняет. Подсветка у программы одна: новая гасит прежнюю.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct WindowSelect {
-    pub choose: WindowChoice,
+pub struct PointAt {
+    /// Где это стоит. Не названо — в месте, которое вы видели открытым.
+    #[serde(default)]
+    pub place: Option<Place>,
+    pub at: PointTarget,
+    /// Зачем: несколько слов одной строкой, не длиннее 200 знаков.
+    #[serde(default)]
+    pub why: Option<String>,
+    /// Номер снимка окна, на который вы смотрели.
+    #[serde(default)]
+    pub version: Option<u64>,
 }
 
-/// Вместе выбирают только что-то одно из этого. Выбранное прежде снимается.
+/// На что указать.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum WindowChoice {
-    /// Ровно эти клипы, без связанных с ними. Главным станет последний.
-    Clips(#[schemars(length(min = 1))] Vec<ObjectId>),
-    Transition(ObjectId),
-    Marker(ObjectId),
-    /// Ключи одного клипа. Он станет выбранным, а ряды ключей раскроются.
-    Keys(#[schemars(length(min = 1))] Vec<ChosenKey>),
+pub enum PointTarget {
+    /// Клип, переход, маркер, правка, маска, булавка, зона копий, сила или отслеженный предмет.
+    Object(ObjectId),
+    Key(ChosenKey),
     /// Слова, которые звучат в этом отрезке хотя бы частью.
     Words(TimeSpan),
-    Nothing,
-}
-
-/// Выделить отрезок времени или снять его. Клипы и маркер при этом перестают быть выбранными, как и от руки человека.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WindowRange {
-    pub choose: RangeChoice,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RangeChoice {
     Span(TimeSpan),
+    /// Погасить свою подсветку.
     Nothing,
 }
 
@@ -314,6 +302,8 @@ pub struct PlayerPlay {
     pub until: Option<String>,
     /// 1 — обычная скорость, отрицательная — назад. Не названа — прежняя, если показ идёт, иначе обычная.
     pub rate: Option<f64>,
+    /// Номер снимка окна, на который вы смотрели: время отсчитывают от начала открытого монтажа.
+    pub version: Option<u64>,
 }
 
 /// Встать на время. Показ останавливается.
@@ -321,4 +311,15 @@ pub struct PlayerPlay {
 #[serde(deny_unknown_fields)]
 pub struct PlayerSeek {
     pub at: String,
+    /// Номер снимка окна, на который вы смотрели: время отсчитывают от начала открытого монтажа.
+    #[serde(default)]
+    pub version: Option<u64>,
+}
+
+/// Просьба к показу без условий.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SeenWindow {
+    /// Номер снимка окна, на который вы смотрели.
+    pub version: Option<u64>,
 }

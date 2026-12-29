@@ -16,7 +16,7 @@ use sound::{Anchor, Beat};
 const NONE: Modifiers = Modifiers::NONE;
 
 /// Окно с одним видео, под которое щелчком по плитке поставили колокольчик.
-fn window_with(instrument: &str) -> Window {
+pub(in crate::app) fn window_with(instrument: &str) -> Window {
     let mut window = Window::new();
     let library = &mut window.app().state.library;
     library.select_tab(LibraryTab::Audio);
@@ -45,7 +45,7 @@ fn notes(window: &Window) -> Vec<(NoteId, Note)> {
 }
 
 /// Ноты числами: начало и конец в четвертях, высота.
-fn score(window: &Window) -> Vec<(f64, f64, f32)> {
+pub(in crate::app) fn score(window: &Window) -> Vec<(f64, f64, f32)> {
     let quarters = |anchor| match anchor {
         Anchor::Beat(beat) => beat.places() as f64 / Beat::new(1, 0, 1).places() as f64,
         Anchor::Time(at) => panic!("нота не на сетке: {at:?}"),
@@ -61,7 +61,7 @@ fn grid(window: &Window) -> Rect {
 }
 
 /// Середина строки `row` снизу в этой четверти такта от начала клипа.
-fn place(window: &Window, quarter: f64, row: usize) -> Pos2 {
+pub(in crate::app) fn place(window: &Window, quarter: f64, row: usize) -> Pos2 {
     let grid = grid(window);
     let clip = instrument_clip(window);
     let at = clip.start().as_secs_f64() + quarter * 0.5;

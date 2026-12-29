@@ -1,4 +1,4 @@
-//! Окно редактора для чужих программ: что в нём открыто, выбрано и играет, и просьбы показать, выбрать, пустить.
+//! Окно редактора для чужих программ: что в нём открыто, выбрано и играет, и просьбы показать, указать, пустить.
 //!
 //! Хозяин всего этого — окно. Сюда оно кладёт свой снимок, когда тот изменился, и отсюда же берёт просьбы. Чтение смотрит в
 //! положенное: окна оно не будит и кадра не ждёт. У службы окна нет, и порт у неё другой — [`NoWindow`].
@@ -15,14 +15,11 @@ mod told;
 pub use told::{Walk, WindowTold, in_passing, moment};
 
 use super::project::{Asker, Errands};
-use described::{LISTEN, PAUSE, PLAY, RANGE, SEEK, SELECT, SHOW, STATE};
+use described::{LISTEN, PAUSE, PLAY, POINT, SEEK, SHOW, STATE};
 use kernel::{Acted, Actions, Asked, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
-    Capability, NoInput, Refusal, RefusalCode, Value,
-    window::{
-        PlayerPlay, PlayerSeek, RangeChoice, WindowBusy, WindowChoice, WindowRange, WindowSelect,
-        WindowShow,
-    },
+    Capability, NoInput, Place, Refusal, RefusalCode, Value,
+    window::{PlayerPlay, PlayerSeek, PointAt, SeenWindow, WindowBusy, WindowShow},
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -34,30 +31,22 @@ use std::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum WindowWish {
     Show(WindowShow),
-    Select(WindowChoice),
-    Range(RangeChoice),
+    Point(PointAt),
     Play(PlayerPlay),
-    Pause,
+    Pause(SeenWindow),
     Seek(PlayerSeek),
-    ListenWithoutGaps,
+    ListenWithoutGaps(SeenWindow),
 }
 
 impl WindowWish {
     fn read(action: &str, input: &Value) -> Result<Self, Refusal> {
         Ok(match action {
             SHOW => Self::Show(parsed(input)?),
-            SELECT => Self::Select(parsed::<WindowSelect>(input)?.choose),
-            RANGE => Self::Range(parsed::<WindowRange>(input)?.choose),
+            POINT => Self::Point(parsed(input)?),
             PLAY => Self::Play(parsed(input)?),
-            PAUSE => {
-                parsed::<NoInput>(input)?;
-                Self::Pause
-            }
+            PAUSE => Self::Pause(parsed(input)?),
             SEEK => Self::Seek(parsed(input)?),
-            LISTEN => {
-                parsed::<NoInput>(input)?;
-                Self::ListenWithoutGaps
-            }
+            LISTEN => Self::ListenWithoutGaps(parsed(input)?),
             _ => {
                 let unknown = Refusal::new(RefusalCode::UnknownOperation);
                 return Err(unknown.because(reasons::ACTION_UNKNOWN));
@@ -65,22 +54,29 @@ impl WindowWish {
         })
     }
 
-    /// Мешает ли этой просьбе то, чем занят человек. Пустить и остановить можно и под рукой: ни жеста, ни набора это не обрывает.
-    /// А вопрос и запись голоса ждать не заставят никого: ответить на один и дописать другую может только человек.
-    pub fn is_stopped_by(&self, busy: WindowBusy) -> bool {
-        stops(matches!(self, Self::Play(_) | Self::Pause), busy)
+    /// Снимок окна, на который смотрел просивший.
+    const fn version(&self) -> Option<u64> {
+        match self {
+            Self::Show(show) => show.version,
+            Self::Point(point) => point.version,
+            Self::Play(play) => play.version,
+            Self::Seek(seek) => seek.version,
+            Self::Pause(seen) | Self::ListenWithoutGaps(seen) => seen.version,
+        }
     }
-}
-
-const fn stops(is_play_or_pause: bool, busy: WindowBusy) -> bool {
-    let concerns_all = matches!(busy, WindowBusy::Question | WindowBusy::VoiceRecording);
-    concerns_all || !is_play_or_pause
 }
 
 /// Отказ занятого окна: просьбу можно повторить.
 pub fn busy_with(busy: WindowBusy) -> Refusal {
     let refusal = Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
     refusal.with("doing", busy.name())
+}
+
+/// Человек ушёл из места, которое видела программа: время и номера вещей в новом месте другие.
+pub fn moved_to(place: &Place) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Conflict).because(reasons::WINDOW_MOVED);
+    // Адрес состоит из чисел и имён: записаться ему ничто не мешает.
+    refusal.with("place", serde_json::to_value(place).unwrap_or_default())
 }
 
 /// Как часто окно рассказывает о себе. Сам снимок от этого не отстаёт: реже приходят только новости.
@@ -132,9 +128,8 @@ impl Actions for WindowPort {
 
     /// Судят по последнему снимку: будить окно ради вопроса «можно ли» незачем. Последнее слово — у него самого.
     fn ready(&self, action: &str) -> Result<(), Refusal> {
-        let is_play_or_pause = !described::waits_for_the_hand(action);
         match self.desk.told()?.state.busy {
-            Some(busy) if stops(is_play_or_pause, busy) => Err(busy_with(busy)),
+            Some(busy) if described::waits_for_the_hand(action) => Err(busy_with(busy)),
             _ => Ok(()),
         }
     }
@@ -145,6 +140,7 @@ impl Actions for WindowPort {
             client: asked.client,
             operation: asked.operation.clone(),
             project: asked.project,
+            place: self.desk.told()?.place_seen_at(wish.version())?,
         };
         self.errands.ask_window(wish, by)?;
         Ok(Acted::Done(Value::Null))

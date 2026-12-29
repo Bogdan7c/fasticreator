@@ -24,12 +24,12 @@ use crate::model::time::{Time, TimeRange};
 use crate::state::color_eye::ColorEye;
 use crate::state::color_hand::ColorHand;
 use crate::state::compare::CompareView;
-use crate::state::delete_aim::{DeleteHold, DeleteTarget};
 use crate::state::draw_tool::DrawTool;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::state::key_desk::KeyframeSelection;
 use crate::state::motion_sound::MotionSound;
+use crate::state::pointing::PointingBoard;
 use crate::state::recording::RecordingDesk;
 use crate::state::track_tool::TrackTool;
 use crate::title_styles::TitleStyles;
@@ -176,8 +176,8 @@ pub struct UiState {
     added_effect: Option<EffectId>,
     // Последняя зона, в которой пользователь работал с документом указателем.
     input_zone: EditorInputZone,
-    /// Куда целит Delete, пока на экране выбор чужой программы. `None` — на то, что выбрано.
-    delete_hold: Option<DeleteHold>,
+    /// На что указали и что открыли чужие программы. Выбранного человеком это не касается.
+    pub pointing: PointingBoard,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
     shortcuts_open: bool,
 }
@@ -223,29 +223,8 @@ impl UiState {
     // Пометить рабочую зону после прямого действия указателем.
     pub fn activate_input_zone(&mut self, zone: EditorInputZone) {
         self.input_zone = zone;
-        self.release_delete();
         // Щелчок по таймлайну или библиотеке: Delete снова относится к ним.
         self.mask_tool.release_delete();
-    }
-
-    /// Выбирала программа, а не человек: клавиши остаются там, где он работал, и Delete целит туда же, куда целил.
-    pub fn keep_hand(&mut self, zone: EditorInputZone, hold: Option<DeleteHold>) {
-        self.input_zone = zone;
-        self.delete_hold = hold;
-    }
-
-    /// Человек щёлкнул или выбрал сам: дальше Delete относится к тому, что на экране.
-    pub fn release_delete(&mut self) {
-        self.delete_hold = None;
-    }
-
-    pub const fn delete_hold(&self) -> Option<&DeleteHold> {
-        self.delete_hold.as_ref()
-    }
-
-    /// Цель Delete, которую держат за человеком. `None` — держать нечего.
-    pub fn held_delete(&self) -> Option<&DeleteTarget> {
-        self.delete_hold.as_ref().map(|hold| &hold.target)
     }
 
     /// Нажали в плеере: сочетания остаются за таймлайном, но Delete — за показанной маской.
@@ -304,7 +283,7 @@ impl UiState {
             voice,
             added_effect,
             input_zone,
-            delete_hold,
+            pointing,
             // Полки человека и его настройки: проекту они не принадлежат.
             title_styles: _,
             effects: _,
@@ -369,7 +348,7 @@ impl UiState {
         *added_effect = None;
         // Таблица прежнего проекта закрыта: клавиши снова у таймлайна.
         *input_zone = EditorInputZone::default();
-        *delete_hold = None;
+        *pointing = Default::default();
     }
 
     // Создать состояние и задать имя проекта данным заголовком.
@@ -394,7 +373,6 @@ impl UiState {
     }
     /// Выделить маркер: клипы при этом выделенными быть перестают, иначе Delete удалял бы их.
     pub fn select_marker(&mut self, marker: MarkerId) {
-        self.release_delete();
         self.marker.select(marker);
         self.selection.clear();
     }
@@ -414,14 +392,12 @@ impl UiState {
 
     /// Отрезок ставят по краям или тянут рукой: клипы и маркер уже уступили ему Delete.
     pub fn focus_range(&mut self) {
-        self.release_delete();
         self.selection.clear();
         self.marker.clear();
     }
 
     /// Не выделено ничего.
     pub fn select_nothing(&mut self) {
-        self.release_delete();
         self.selection.clear();
         self.marker.clear();
         self.timeline.keys.clear_selection();
@@ -455,7 +431,6 @@ impl UiState {
     }
     // Переключить выделение клипа: выделен — снять, не выделен — добавить.
     pub fn toggle_clip_selection(&mut self, clip_id: ClipId) {
-        self.release_delete();
         // Переключение сохраняет порядок остальных клипов.
         self.selection.toggle(clip_id);
     }

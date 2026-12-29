@@ -382,6 +382,11 @@ impl PlaybackBridge {
         )
     }
 
+    /// Показ пущен, но кадр или звук ещё не готовы.
+    pub(super) fn awaits_picture_or_sound(&self) -> bool {
+        self.phase == PlaybackPhase::Buffering
+    }
+
     /// Ждём ли кадр для места, где стоит плейхед.
     pub(super) fn awaits_frame(&self) -> bool {
         let Some(loaded) = &self.loaded else {

@@ -1,20 +1,20 @@
-//! Чужая программа и живое окно: видит, что в нём открыто, выбрано и играет, и просит показать, выбрать, пустить. Всё идёт
+//! Чужая программа и живое окно: видит, что в нём открыто, выбрано и играет, и просит показать, указать, пустить. Всё идёт
 //! настоящей дорогой: отдельное подключение по локальному каналу, порт окна, кадр окна, та же функция, что у руки человека.
 //!
 //! | Модуль | О чём проверки |
 //! | --- | --- |
-//! | `choosing` | Выбор, Delete человека и отказы о чужих и пропавших объектах |
-//! | `showing` | Место и предметы в нём |
+//! | `pointing` | Подсветка и подпись: выбранного человеком они не меняют, а по Show выбирает он сам |
+//! | `showing` | Другое место, дорога назад и просьба о месте, из которого человек ушёл |
 //! | `playing` | Показ: пустить, остановить, встать на время, проба без пауз |
-//! | `hand` | Рука важнее: жест, обрезка, набор, вопрос, запись голоса |
+//! | `hand` | Рука важнее: жест, обрезка, набор, вопрос, запись голоса и движения, и нажатое раньше просьбы |
 //! | `news` | Чтение без кадров, новости и их предел |
-mod choosing;
 #[cfg(unix)]
 #[path = "../../../tests/service/dialogs.rs"]
 mod dialogs;
 mod hand;
 mod news;
 mod playing;
+mod pointing;
 mod showing;
 
 use super::super::{
@@ -27,9 +27,10 @@ use crate::{
     model::{ids::ClipId, project::TrackKind},
 };
 use client::{Client, Error};
+use egui_kittest::kittest::Queryable as _;
 use protocol::{
     Decision, Grant, ObjectId, Right, Scope,
-    window::{WindowChoice, WindowState},
+    window::{PointTarget, WindowState},
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -122,8 +123,32 @@ impl Desk {
         self.client.window().unwrap()
     }
 
-    fn select(&mut self, choose: WindowChoice) {
-        self.done("window.select", json!({ "choose": choose }));
+    /// Указывает на это, и окно успевает нарисовать подпись.
+    fn point(&mut self, at: Value, why: &str) {
+        self.done("window.point_at", json!({ "at": at, "why": why }));
+        self.window().settle();
+    }
+
+    /// Есть ли на экране такая кнопка или место.
+    fn is_shown(&self, label: &str) -> bool {
+        let harness = &self.bench.window.harness;
+        harness.query_all_by_label(label).next().is_some()
+    }
+
+    /// Есть ли на экране подпись с такими словами.
+    fn reads(&self, words: &str) -> bool {
+        let harness = &self.bench.window.harness;
+        harness.query_all_by_label_contains(words).next().is_some()
+    }
+
+    /// Рисует кадр за кадром, пока это не случится.
+    fn until(&mut self, late: &str, is_done: impl Fn(&mut Self) -> bool) {
+        let until = Instant::now() + PATIENCE;
+        while !is_done(self) {
+            assert!(Instant::now() < until, "{late}");
+            self.window().harness.step();
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn video(&mut self, index: usize) -> ClipId {
@@ -132,10 +157,6 @@ impl Desk {
 
     fn count(&self, kind: TrackKind) -> usize {
         self.bench.window.clips(kind).len()
-    }
-
-    fn notice(&mut self) -> String {
-        self.app().state.last_notice.clone().unwrap_or_default()
     }
 }
 

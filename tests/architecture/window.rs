@@ -101,7 +101,7 @@ mod tests {
     use super::judge;
     use serde_json::{Value, json};
 
-    const ACTIONS: &str = r#"const SELECT: &str = "window.select";"#;
+    const ACTIONS: &str = r#"const POINT: &str = "window.point_at";"#;
 
     fn row(change: Value) -> Value {
         let mut row = json!({
@@ -118,7 +118,7 @@ mod tests {
     fn a_new_state_of_the_window_needs_a_wish_or_a_reason() {
         let client = json!({ "window": true, "js": false, "cli": false, "client": true });
         let good = [
-            json!({ "wishes": ["window.select"], "adapters": client }),
+            json!({ "wishes": ["window.point_at"], "adapters": client }),
             json!({ "notes": "Просьбы нет: это способ руки." }),
             json!({ "kind": "query" }),
         ];
@@ -133,7 +133,7 @@ mod tests {
             json!({}),
             json!({ "notes": "  " }),
             json!({ "wishes": [] }),
-            json!({ "wishes": ["window.select"] }),
+            json!({ "wishes": ["window.point_at"] }),
             json!({ "wishes": ["window.dance"], "adapters": client }),
             json!({ "adapters": client, "notes": "Программе открыто." }),
             json!({ "bypass": { "class": "session" }, "notes": "Потом." }),

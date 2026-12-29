@@ -6,6 +6,7 @@
 use super::EditorApp;
 use crate::editor::speed_edit;
 use crate::editor::style_edit::{EditMoment, commands_for_look};
+use crate::editor::transition_edit::remove_transition;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::model::creative::EffectKind;
 use crate::model::creative::EffectPlacement;
@@ -13,7 +14,7 @@ use crate::model::effects::{BuiltInEffect, EffectTarget};
 use crate::model::ids::ClipId;
 use crate::model::project::{
     Clip, ClipClipboard, ClipEdge, ClipMotion, ClipOpError, FineTrimKind, GapPolicy, LinkPolicy,
-    Material, Project, SourceEdit,
+    Material, SourceEdit,
 };
 use crate::model::time::Time;
 use crate::state::key_desk::KeyframeSelection;
@@ -32,55 +33,65 @@ const TOO_CLOSE_TO_THE_EDGE: &str = "The playhead is already at the edge of the 
 const HIDDEN_TRACK: &str = "This track is hidden. Show it to edit the picture.";
 const NOT_A_PICTURE: &str = "Select a video or text clip first.";
 
-/// Почему клипа нет на кадре.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum OutOfSight {
-    HiddenTrack,
-    /// Плейхед стоит не на нём.
-    BesidePlayhead,
-}
-
-impl OutOfSight {
-    /// `None` — клип виден. В самом конце монтажа виден последний кадр.
-    pub(super) fn of(document: &Project, clip: ClipId, playhead: Time) -> Option<Self> {
-        let mut tracks = document.tracks().iter();
-        let track = tracks.find(|track| track.clip(clip).is_some())?;
-        if !track.visible() {
-            return Some(Self::HiddenTrack);
-        }
-        let at = document.shown_time(playhead);
-        let is_shown = track.clip(clip)?.timeline().contains(at);
-        (!is_shown).then_some(Self::BesidePlayhead)
-    }
-
-    /// Имя в подробностях отказа чужой программе.
-    pub(super) const fn name(self) -> &'static str {
-        match self {
-            Self::HiddenTrack => "hidden_track",
-            Self::BesidePlayhead => "beside_playhead",
-        }
-    }
-}
-
 impl EditorApp {
+    /// Удаляет выделенное: переход, клипы, маркер или отрезок времени.
+    /// Удаляет самое мелкое из выделенного: ключ, переход, маркер, отрезок и только потом клипы.
+    pub(super) fn delete_selection(&mut self, gap: GapPolicy) {
+        let keys = self.selected_keyframes();
+        if !keys.is_empty() {
+            self.state.timeline.keys.clear_selection();
+            let parts = keys
+                .into_iter()
+                .map(|key| EditorCommand::DeleteClipKeyframe {
+                    clip: key.clip,
+                    parameter: key.parameter,
+                    at: key.at,
+                });
+            self.apply_command(EditorCommand::Group(parts.collect()));
+            return;
+        }
+        if let Some(transition) = self.state.selection().transition() {
+            let document = self.controller.document();
+            self.apply_command(remove_transition(document, transition, self.link_policy()));
+            return;
+        }
+        if self.state.selection().clips().is_empty()
+            && let Some(marker) = self.state.marker.selected()
+        {
+            self.apply_command(EditorCommand::DeleteMarker { marker });
+            return;
+        }
+        if self.state.selection().clips().is_empty()
+            && let Some(range) = self.selected_range()
+        {
+            self.remove_range(range, gap, Vec::new());
+            return;
+        }
+        self.apply_command(EditorCommand::DeleteClips {
+            clips: self.state.selection().clips().to_vec(),
+            gap,
+            links: self.link_policy(),
+        });
+    }
+
     /// Ключи, выделенные в раскрытой панели. После отмены или смены выделения адрес может указывать
     /// в пустоту или на чужой клип: такой ключ выделенным не считается.
     pub(super) fn selected_keyframes(&self) -> Vec<KeyframeSelection> {
         let desk = &self.state.timeline.keys;
+        // Чей это ряд, выясняют по всему выделению: без ключей спрашивать незачем.
+        if !desk.is_open() || desk.selected().is_empty() {
+            return Vec::new();
+        }
         let document = self.controller.document();
         let clip = document.sole_subject(self.state.selection().clips());
-        let Some(clip) = clip.filter(|_| desk.is_open()) else {
+        let Some(clip) = clip else {
             return Vec::new();
         };
-        let is_there = |key: &&KeyframeSelection| clip.id() == key.clip && self.has_key(key);
+        let is_there = |key: &&KeyframeSelection| {
+            let track = clip.keyframe_track(key.parameter);
+            clip.id() == key.clip && track.is_some_and(|track| track.key_at(key.at).is_some())
+        };
         desk.selected().iter().filter(is_there).copied().collect()
-    }
-
-    /// Стоит ли в документе такой ключ.
-    pub(super) fn has_key(&self, key: &KeyframeSelection) -> bool {
-        let clip = self.controller.document().clip(key.clip);
-        let track = clip.and_then(|clip| clip.keyframe_track(key.parameter));
-        track.is_some_and(|track| track.key_at(key.at).is_some())
     }
 
     pub(super) fn split_at_playhead(&mut self) {
@@ -476,12 +487,15 @@ impl EditorApp {
         clip: ClipId,
         beside_playhead: &'static str,
     ) -> Option<&'static str> {
-        let playhead = self.state.player.playhead();
-        let why = OutOfSight::of(self.controller.document(), clip, playhead)?;
-        Some(match why {
-            OutOfSight::HiddenTrack => HIDDEN_TRACK,
-            OutOfSight::BesidePlayhead => beside_playhead,
-        })
+        let document = self.controller.document();
+        let mut tracks = document.tracks().iter();
+        let track = tracks.find(|track| track.clip(clip).is_some())?;
+        if !track.visible() {
+            return Some(HIDDEN_TRACK);
+        }
+        let at = document.shown_time(self.state.player.playhead());
+        let is_shown = track.clip(clip)?.timeline().contains(at);
+        (!is_shown).then_some(beside_playhead)
     }
 
     pub(super) fn crop_selection(&mut self) {

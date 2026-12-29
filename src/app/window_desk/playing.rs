@@ -1,7 +1,10 @@
 //! Пустить показ, встать на время, послушать без пауз. И время, каким его пишут программы.
 use super::super::EditorApp;
 use crate::{
-    model::time::{Time, TimeRange},
+    model::{
+        project::Project,
+        time::{Time, TimeRange},
+    },
     session::window::moment,
     state::player::{PlayOrder, PlayRate, TransportAction},
 };
@@ -19,9 +22,21 @@ use protocol::{
 impl EditorApp {
     pub(super) fn play_wanted(&mut self, play: &PlayerPlay) -> Result<(), Refusal> {
         self.look_at_player()?;
-        let from = play.from.as_deref().map(|at| self.moment_of(at, "from"));
+        let is_asked_nothing = play.from.is_none() && play.until.is_none() && play.rate.is_none();
+        if is_asked_nothing && self.state.player.is_playing() {
+            // Уже играет, и ничего другого не просят. Пробы без пауз это тоже касается: звучит она, а не монтаж.
+            return Ok(());
+        }
+        let document = self.controller.document();
+        let from = play
+            .from
+            .as_deref()
+            .map(|at| self.moment_of(document, at, "from"));
         let from = from.transpose()?;
-        let until = play.until.as_deref().map(|at| self.moment_of(at, "until"));
+        let until = play
+            .until
+            .as_deref()
+            .map(|at| self.moment_of(document, at, "until"));
         let until = until.transpose()?;
         let rate = play.rate.map(|rate| {
             PlayRate::new(rate).ok_or_else(|| {
@@ -37,7 +52,7 @@ impl EditorApp {
         // Скорость не назвали: прежняя, если показ идёт, иначе обычная.
         let going = player.is_playing().then(|| PlayRate::new(player.rate()));
         let speed = rate.or(going.flatten()).unwrap_or(PlayRate::USUAL);
-        let end = self.controller.document().content_duration();
+        let end = document.content_duration();
         let start = from.unwrap_or_else(|| match player.playhead() {
             // Из самого конца играют с начала, как все проигрыватели.
             at if at >= end && !speed.is_backward() => Time::ZERO,
@@ -67,7 +82,7 @@ impl EditorApp {
 
     pub(super) fn seek_wanted(&mut self, seek: &PlayerSeek) -> Result<(), Refusal> {
         self.look_at_player()?;
-        let at = self.moment_of(&seek.at, "at")?;
+        let at = self.moment_of(self.controller.document(), &seek.at, "at")?;
         self.apply_transport_action(TransportAction::Seek(at));
         Ok(())
     }
@@ -82,20 +97,19 @@ impl EditorApp {
             let refusal = Refusal::new(RefusalCode::NotFound);
             return Err(refusal.because(reasons::SPEECH_NO_GAPS));
         }
-        // Остановить пробу человек сможет там же, где сам её пускает.
-        self.show_speech(context);
-        self.listen_without_gaps();
-        if self.playback.trial().is_none() {
-            // Собрать такой монтаж не вышло: человеку причину уже сказали.
+        if !self.listen_without_gaps() {
+            // Собрать такой монтаж не вышло: человеку причину уже сказали, а играет всё прежнее.
             return Err(Refusal::new(RefusalCode::Failed).because(reasons::SPEECH_NOT_SHORTENED));
         }
+        // Остановить пробу человек сможет там же, где сам её пускает.
+        self.show_speech(context);
         Ok(())
     }
 
-    /// Момент открытого монтажа. Дальше его конца плейхеду вставать незачем, и об этом говорят отказом, а не молча двигают.
-    fn moment_of(&self, text: &str, field: &str) -> Result<Time, Refusal> {
+    /// Момент монтажа, открытого в документе. Дальше его конца плейхеду вставать незачем, и об этом говорят отказом, а не молча
+    /// двигают.
+    fn moment_of(&self, document: &Project, text: &str, field: &str) -> Result<Time, Refusal> {
         let created = Names::default();
-        let document = self.controller.document();
         let around = Around::new(document, &created, self.controller.knowledge());
         let at = Moment(text.to_owned()).read(&around);
         let at = at.map_err(|fault| Refusal::from(fault).in_field(field))?;
@@ -108,9 +122,14 @@ impl EditorApp {
         Err(refusal.with("most", moment(end)).in_field(field))
     }
 
-    pub(super) fn span_of(&self, span: &TimeSpan, field: &str) -> Result<TimeRange, Refusal> {
-        let from = self.moment_of(&span.from, &format!("{field}.from"))?;
-        let to = self.moment_of(&span.to, &format!("{field}.to"))?;
+    pub(super) fn span_of(
+        &self,
+        document: &Project,
+        span: &TimeSpan,
+        field: &str,
+    ) -> Result<TimeRange, Refusal> {
+        let from = self.moment_of(document, &span.from, &format!("{field}.from"))?;
+        let to = self.moment_of(document, &span.to, &format!("{field}.to"))?;
         TimeRange::new(from, to).map_err(|_| {
             let refusal = Refusal::new(RefusalCode::OutOfRange).because(language::RANGE_EMPTY);
             refusal.in_field(field)

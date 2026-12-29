@@ -33,10 +33,7 @@ impl EditorApp {
                 self.state.focus_range();
             }
             RangeEdit::AroundClip => self.range_around_clip(),
-            RangeEdit::Clear => {
-                self.state.release_delete();
-                self.state.timeline.range.clear();
-            }
+            RangeEdit::Clear => self.state.timeline.range.clear(),
             RangeEdit::Render => self.render_range(),
             RangeEdit::GoToStart | RangeEdit::GoToEnd | RangeEdit::Play => {
                 let Some(range) = self.selected_range() else {

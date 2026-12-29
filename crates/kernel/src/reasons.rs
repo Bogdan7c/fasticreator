@@ -155,11 +155,10 @@ operations::reasons! {
     // Окно редактора и показ.
     WINDOW_ABSENT = "window.absent", "Редактор запущен без окна: показывать, выбирать и проигрывать здесь негде.";
     WINDOW_NOT_READY = "window.not_ready", "Окно ещё не показало ни одного кадра. Повторить немного позже.";
-    WINDOW_OTHER_VARIANT = "window.other_variant", "Этого объекта в открытой ветке нет, он есть в другой. Где он, сказано в place: сначала window.show с этим местом.";
-    WINDOW_OTHER_MONTAGE = "window.other_montage", "Этот объект стоит в другом монтаже. Где он, сказано в place: сначала window.show с этим местом.";
-    WINDOW_CLIP_OUT_OF_SIGHT = "window.clip_out_of_sight", "Клип сейчас не виден на кадре: плейхед стоит не на нём, или дорожка спрятана.";
-    WINDOW_CANNOT_OPEN = "window.cannot_open", "Объекты такого вида сами не открываются.";
-    WINDOW_SEVERAL_CLIPS = "window.several_clips", "Ключи выбирают у одного клипа, а названы разные.";
+    WINDOW_OTHER_VARIANT = "window.other_variant", "Этого объекта в этой ветке нет, он есть в другой. Где он, сказано в place: назовите это место в просьбе.";
+    WINDOW_OTHER_MONTAGE = "window.other_montage", "Этот объект стоит в другом монтаже. Где он, сказано в place: назовите это место в просьбе.";
+    WINDOW_CANNOT_POINT = "window.cannot_point", "Указать можно на клип, переход, маркер, правку, маску, булавку, зону, силу и отслеженный предмет.";
+    WINDOW_MOVED = "window.moved", "Пока просьба шла, человек открыл в окне другое место: нынешнее — в place. Ничего не сделано.";
     PLAYER_NO_DEVICE = "player.no_device", "Проигрывателя нет: видеокарта не открылась, или окно закрывается.";
     PLAYER_NOT_LOADED = "player.not_loaded", "Монтаж в проигрыватель ещё не загружен. Повторить немного позже.";
     PLAYER_NOTHING_TO_PLAY = "player.nothing_to_play", "Играть нечего: монтаж пуст, или в эту сторону от названного места ничего нет.";

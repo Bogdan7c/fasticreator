@@ -3,39 +3,39 @@ use kernel::reasons;
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, NoInput, Right, Value, input_schema,
     output_schema,
-    window::{PlayerPlay, PlayerSeek, WindowRange, WindowSelect, WindowShow, WindowState},
+    window::{PlayerPlay, PlayerSeek, PointAt, SeenWindow, WindowShow, WindowState},
 };
 
 pub(super) const STATE: &str = "window.state";
 pub(super) const SHOW: &str = "window.show";
-pub(super) const SELECT: &str = "window.select";
-pub(super) const RANGE: &str = "window.range";
+pub(super) const POINT: &str = "window.point_at";
 pub(super) const PLAY: &str = "player.play";
 pub(super) const PAUSE: &str = "player.pause";
 pub(super) const SEEK: &str = "player.seek";
 pub(super) const LISTEN: &str = "player.listen_without_gaps";
 
-const ACTIONS: [&str; 7] = [SHOW, SELECT, RANGE, PLAY, PAUSE, SEEK, LISTEN];
+const ACTIONS: [&str; 6] = [SHOW, POINT, PLAY, PAUSE, SEEK, LISTEN];
 
 pub(super) fn is_action(name: &str) -> bool {
     ACTIONS.contains(&name)
 }
 
-/// Пустить и остановить можно и под рукой человека: ни жеста, ни набора это не обрывает.
+/// Место и показ меняются под рукой человека, поэтому такая просьба ждёт, пока он не закончит. Указать можно всегда: ничего
+/// начатого это не касается.
 pub(super) fn waits_for_the_hand(action: &str) -> bool {
-    !matches!(action, PLAY | PAUSE)
+    action != POINT
 }
-
-/// Не нашлось того, что назвали: объекта нет вовсе, он в другой ветке или в другом монтаже.
-const LOST: [&str; 3] = [
-    reasons::WINDOW_OTHER_VARIANT,
-    reasons::WINDOW_OTHER_MONTAGE,
-    operations::reasons::OBJECT_WRONG_KIND,
-];
 
 pub(super) fn actions() -> Vec<Capability> {
     use operations::reasons as language;
+    let place = [
+        reasons::VARIANT_NOT_FOUND,
+        language::SEQUENCE_GONE,
+        language::LOOK_GONE,
+        language::FORMAT_GONE,
+    ];
     let of_player = [
+        reasons::WINDOW_BUSY,
         reasons::PLAYER_NO_DEVICE,
         reasons::PLAYER_NOT_LOADED,
         language::VALUE_OUT_OF_RANGE,
@@ -43,44 +43,43 @@ pub(super) fn actions() -> Vec<Capability> {
     vec![
         action(
             SHOW,
-            "Показывает в окне место — ветку, монтаж, вид, формат — и открывает в нём правку, маску, булавку, зону, силу, \
-             предмет слежения или таблицу. Документ не меняется.",
+            "Показывает в окне другое место: ветку, монтаж, вид, формат или таблицу. То же, что щелчок человека, и вернуться он \
+             может тоже одним. Документ не меняется.",
             input_schema::<WindowShow>(),
             &[
-                &LOST[..],
-                &[
-                    reasons::VARIANT_NOT_FOUND,
-                    language::SEQUENCE_GONE,
-                    language::LOOK_GONE,
-                    language::FORMAT_GONE,
-                    reasons::WINDOW_CLIP_OUT_OF_SIGHT,
-                    reasons::WINDOW_CANNOT_OPEN,
-                ],
+                &[reasons::WINDOW_BUSY],
+                &place,
+                &[language::OBJECT_WRONG_KIND, language::TABLE_NOT_FOUND],
             ],
         ),
         action(
-            SELECT,
-            "Выбирает в окне клипы, переход, маркер, ключи или слова речи. Выбранное видно человеку, но его Delete, пока он сам \
-             не щёлкнул, действует на то, что выбирал он.",
-            input_schema::<WindowSelect>(),
+            POINT,
+            "Указывает человеку на клип, переход, маркер, ключ, слова, отрезок времени или часть клипа: окно подсвечивает их и \
+             подписывает именем программы, а выбирает и открывает сам человек, кнопкой Show. Выбранного и открытого не меняет.",
+            input_schema::<PointAt>(),
             &[
-                &LOST[..],
+                &place,
                 &[
+                    reasons::WINDOW_OTHER_VARIANT,
+                    reasons::WINDOW_OTHER_MONTAGE,
+                    reasons::WINDOW_CANNOT_POINT,
+                    language::OBJECT_WRONG_KIND,
                     language::CLIP_NOT_FOUND,
                     language::TRANSITION_NOT_FOUND,
                     language::MARKER_NOT_FOUND,
+                    language::EFFECT_NOT_FOUND,
+                    language::MASK_NOT_FOUND,
+                    language::PIN_NOT_FOUND,
+                    language::ZONE_NOT_FOUND,
+                    language::FORCE_NOT_FOUND,
+                    language::TRACKED_OBJECT_NOT_FOUND,
                     language::KEY_NOT_FOUND,
-                    reasons::WINDOW_SEVERAL_CLIPS,
+                    language::RANGE_EMPTY,
+                    language::VALUE_OUT_OF_RANGE,
                     reasons::SPEECH_NOT_HEARD,
                     reasons::SPEECH_NO_WORDS,
                 ],
             ],
-        ),
-        action(
-            RANGE,
-            "Выделяет в окне отрезок времени или снимает его.",
-            input_schema::<WindowRange>(),
-            &[&[language::RANGE_EMPTY, language::VALUE_OUT_OF_RANGE]],
         ),
         action(
             PLAY,
@@ -98,8 +97,8 @@ pub(super) fn actions() -> Vec<Capability> {
         action(
             PAUSE,
             "Останавливает показ на месте. Уже стоит — ничего не меняет.",
-            input_schema::<NoInput>(),
-            &[&of_player[..2]],
+            input_schema::<SeenWindow>(),
+            &[&of_player[..3]],
         ),
         action(
             SEEK,
@@ -109,10 +108,11 @@ pub(super) fn actions() -> Vec<Capability> {
         ),
         action(
             LISTEN,
-            "Проигрывает монтаж без найденных пауз и запинок, не меняя его. Любая другая просьба к показу возвращает документ.",
-            input_schema::<NoInput>(),
+            "Проигрывает монтаж без найденных пауз и запинок, не меняя его. Другая просьба к показу возвращает документ; \
+             пустая `player.play` пробы не прерывает.",
+            input_schema::<SeenWindow>(),
             &[
-                &of_player[..2],
+                &of_player[..3],
                 &[
                     reasons::SPEECH_NOT_HEARD,
                     reasons::SPEECH_NO_GAPS,
@@ -139,10 +139,10 @@ pub(super) fn readings() -> Vec<Capability> {
     }]
 }
 
-/// Причина, которая есть у каждой просьбы: человек занят или окно спрятано.
+/// У каждой просьбы есть одна общая причина отказа: человек уже открыл другое место.
 fn action(id: &str, summary: &str, input: Value, refusals: &[&[&str]]) -> Capability {
     let refusals = refusals.iter().copied().flatten();
-    let refusals = [&reasons::WINDOW_BUSY].into_iter().chain(refusals);
+    let refusals = [&reasons::WINDOW_MOVED].into_iter().chain(refusals);
     Capability {
         id: id.to_owned(),
         kind: CapabilityKind::Action,

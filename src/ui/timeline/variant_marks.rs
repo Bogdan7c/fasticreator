@@ -17,8 +17,12 @@ pub(super) fn paint(painter: &Painter, chip: Rect, mark: ClipMark, config: &AppC
         painter.rect_stroke(chip, CARD_RADIUS, line, StrokeKind::Outside);
         return;
     }
-    let [dash, gap] = layout.dash;
-    let edge = seen_part(painter, chip).expand(layout.mark / 2.0);
+    dashed(painter, chip, line, layout.dash);
+}
+
+/// Штриховая рамка снаружи плашки.
+pub(super) fn dashed(painter: &Painter, chip: Rect, line: Stroke, [dash, gap]: [f32; 2]) {
+    let edge = seen_part(painter, chip).expand(line.width / 2.0);
     let around = [
         edge.left_top(),
         edge.right_top(),
@@ -30,7 +34,7 @@ pub(super) fn paint(painter: &Painter, chip: Rect, mark: ClipMark, config: &AppC
 }
 
 /// Видимая часть плашки с запасом по краям. Клип длиннее экрана в сотни раз дал бы тысячи невидимых штрихов.
-fn seen_part(painter: &Painter, chip: Rect) -> Rect {
+pub(super) fn seen_part(painter: &Painter, chip: Rect) -> Rect {
     let view = painter.clip_rect().expand(chip.height());
     Rect::from_min_max(
         Pos2::new(chip.left().max(view.left()), chip.top()),

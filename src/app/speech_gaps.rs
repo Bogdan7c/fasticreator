@@ -127,10 +127,14 @@ impl EditorApp {
         !self.gaps.cuts().is_empty()
     }
 
-    /// Пускает пробу так же, как кнопка человека: список найденного открыт, и остановить её можно там же.
-    pub(super) fn listen_without_gaps(&mut self) {
+    /// Пускает пробу так же, как кнопка человека: список найденного открыт, и остановить её можно там же. `false` — собрать монтаж
+    /// без пауз не вышло, и показ никто не трогал.
+    pub(super) fn listen_without_gaps(&mut self) -> bool {
+        if !self.try_shortened() {
+            return false;
+        }
         self.gaps.is_open = true;
-        self.try_shortened();
+        true
     }
 
     pub(super) fn apply_gaps_action(&mut self, action: GapsAction) {
@@ -147,7 +151,9 @@ impl EditorApp {
             GapsAction::SetRules(rules) => self.workspace.set_gap_rules(rules),
             GapsAction::Toggle(gap) => self.toggle_gap(gap),
             GapsAction::Return(gap) => self.return_gap(gap),
-            GapsAction::Listen => self.try_shortened(),
+            GapsAction::Listen => {
+                self.try_shortened();
+            }
             GapsAction::StopListening => self.stop_trial(),
             GapsAction::Shorten => self.shorten_gaps(),
         }
@@ -176,21 +182,30 @@ impl EditorApp {
         }
     }
 
-    fn try_shortened(&mut self) {
+    /// Отвечает, пошла ли проба. Монтаж собирают прежде, чем трогать показ: не вышло — играет то, что играло.
+    fn try_shortened(&mut self) -> bool {
         let cuts = self.gaps.cuts();
         let (Some(first), Some(last)) = (cuts.first(), cuts.last()) else {
-            return;
+            return false;
         };
-        // Дальше по монтажу ничего не меняется: слушать надо с начала изменений. Перемотка
-        // заодно заканчивает запись голоса.
+        // Дальше по монтажу ничего не меняется: слушать надо с начала изменений.
         let playhead = self.state.player.playhead();
         let from = if playhead < last.start() {
             playhead
         } else {
             with_lead_in(first.start())
         };
+        let Some(montage) = self.shortened(cuts.clone()) else {
+            return false;
+        };
         self.apply_transport_action(TransportAction::Seek(from));
-        self.try_out(cuts);
+        // Перемотка заодно заканчивает запись голоса, а дубль ложится в монтаж: тогда собирают заново.
+        if montage.is_current(self.controller.seen_version()) {
+            self.play_shortened(montage);
+        } else {
+            self.try_out(cuts);
+        }
+        self.playback.trial().is_some()
     }
 
     /// Правила или выбор поменяли, пока слушают: звучит уже новое, с того же места.
@@ -210,6 +225,19 @@ impl EditorApp {
     }
 
     fn try_out(&mut self, cuts: Vec<TimeRange>) {
+        match self.shortened(cuts) {
+            Some(montage) => self.play_shortened(montage),
+            None => self.stop_trial(),
+        }
+    }
+
+    fn play_shortened(&mut self, montage: ShortenedMontage) {
+        self.playback.try_out(montage);
+        self.sync_playback_plan();
+    }
+
+    /// Монтаж без этих кусков. `None` — собрать не вышло, и человеку сказано почему.
+    fn shortened(&mut self, cuts: Vec<TimeRange>) -> Option<ShortenedMontage> {
         let controller = &self.controller;
         let basis = (
             controller.stored_document(),
@@ -218,13 +246,10 @@ impl EditorApp {
         );
         let (version, spared) = (controller.seen_version(), self.spared_tracks());
         match ShortenedMontage::of(basis, version, cuts, spared) {
-            Ok(montage) => {
-                self.playback.try_out(montage);
-                self.sync_playback_plan();
-            }
+            Ok(montage) => Some(montage),
             Err(error) => {
-                self.stop_trial();
                 self.state.notify(notices::command_error_text(&error));
+                None
             }
         }
     }

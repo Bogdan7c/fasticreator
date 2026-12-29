@@ -3,7 +3,7 @@
 //! Странице настроек достаётся готовое: снимок [`EditorApp::door_view`] и просьбы [`EditorApp::apply_connections`].
 use super::{
     EditorApp, file_dialogs::FilePurpose, variant_reading::names_of,
-    window_controller::ShownVersion,
+    window_controller::ShownVersion, window_desk::has_person_acted,
 };
 use crate::{
     model::project::Project,
@@ -56,16 +56,17 @@ fn name_of_touched(touched: &NamedObject, document: &Project) -> String {
 impl EditorApp {
     /// Раз в кадр: дверь следует за настройками, а просьбы снаружи — за человеком.
     pub(super) fn follow_door(&mut self, context: &Context) {
-        // Человек щёлкнул: дальше Delete относится к тому, что он видит, кто бы это ни выбрал.
-        if self.state.delete_hold().is_some() && context.input(|input| input.pointer.any_pressed())
-        {
-            self.state.release_delete();
-        }
         // Снимок лежит на столе раньше, чем дверь впустит первого.
         self.tell_window(context);
         let settings = self.workspace.settings();
         self.door.follow(&settings.door, &settings.clients);
         self.lend_card();
+        self.follow_pointing();
+        if has_person_acted(context) {
+            // Просьбы подождут кадр: сначала то, что человек нажал, глядя на прежний.
+            context.request_repaint();
+            return;
+        }
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
                 Wish::Project { next, unsaved } => {

@@ -49,7 +49,7 @@ Owner decisions (binding):
 - Instruments, patterns, notes, tempo and key, sound nodes as clip effects, the note grid: `mem:instruments`.
 - What clients of the kernel get from the engine (frame, sound, export job, black box): `mem:engine-ports`.
 - Working branches of a project, comparing, taking work, undoing the work of others: `mem:variants`.
-- Other programs in the open project: SDK, channels, connectors, `--serve`, the Connections page: `mem:door`. What they see and ask of the window (selection, open things, playback), and whose Delete it is: `mem:window-door`.
+- Other programs in the open project: SDK, channels, connectors, `--serve`, the Connections page: `mem:door`. What they see and ask of the window (place, playback, pointing at things; the selection is the person's own): `mem:window-door`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.
 - `src/shell` native window and shared GPU device: `mem:native-shell`, `mem:egui-boundary`.

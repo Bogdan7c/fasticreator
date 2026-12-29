@@ -1,65 +1,32 @@
-//! Показать место и открыть в нём предмет: всё это человек видит на экране.
+//! Программа открывает другое место: то же, что щелчок человека, и вернуться он может одним.
 use super::*;
 use crate::{
-    editor::{CompoundEdit, CopiesEdit, ParticlesEdit, PinEdit},
+    app::tracking_desk::tests::{draw_box, finish, objects, opened},
+    editor::CompoundEdit,
     model::{
-        creative::{EffectKind, EffectPlacement},
-        effects::BuiltInEffect,
-        mask::{MaskOwner, MaskTemplate, MaskVector},
-        project::{FrameEdit, LinkPolicy, LookEdit, MaskEdit, SequenceId},
+        project::{FrameEdit, LinkPolicy, LookEdit, SequenceId},
         settings::FrameAspectPreset,
-        simulation::{ForcePush, ParticlePreset},
         table::TableSpec,
     },
     state::EditorInputZone,
 };
-use egui::{Key, Modifiers};
+use egui::{Event, Key, Modifiers};
+use egui_kittest::kittest::Queryable as _;
 use kernel::reasons;
 use operations::reasons as language;
 use protocol::{Place, Sequence, VariantId};
 
-fn show(object: &ObjectId) -> Value {
-    json!({ "inside": { "object": object } })
+fn folded(desk: &mut Desk) -> ClipId {
+    let second = desk.video(1);
+    desk.run(EditorCommand::Compound(CompoundEdit::Fold {
+        clips: vec![second],
+        links: LinkPolicy::IgnoreLinks,
+        center: None,
+    }));
+    desk.app().state.selection().clips()[0]
 }
 
-/// Правка, маска, булавка, зона, сила и таблица открываются по имени, и снимок зовёт их так же.
-#[test]
-fn a_thing_opens_by_its_name() {
-    let mut desk = Desk::new();
-    let first = desk.video(0);
-    let place = MaskVector::ZERO;
-    let radius = 100.0;
-    for _ in 0..2 {
-        desk.run(EditorCommand::AddClipEffect {
-            clip: first,
-            kind: EffectKind::from(BuiltInEffect::GaussianBlur),
-            placement: EffectPlacement::Last,
-        });
-    }
-    let edits = [CopiesEdit::Add(Box::default())].into_iter();
-    for edit in edits.chain([1, 2].map(|_| CopiesEdit::AddZone { place, radius })) {
-        desk.run(EditorCommand::EditCopies { clip: first, edit });
-    }
-    let at = seconds(1.0);
-    let edit = PinEdit::Add { place, at };
-    desk.run(EditorCommand::EditPins { clip: first, edit });
-    let edit = MaskEdit::Add {
-        owner: MaskOwner::Clip,
-        template: MaskTemplate::whole_picture(0.5),
-    };
-    desk.run(EditorCommand::EditClipMask { clip: first, edit });
-    desk.app().create_particles(ParticlePreset::all()[0].id());
-    desk.window().settle();
-    let cloud = desk.app().state.selection().clips()[0];
-    for _ in 0..2 {
-        let push = ForcePush::ALL[0];
-        let edit = ParticlesEdit::AddForce {
-            push,
-            place,
-            radius,
-        };
-        desk.run(EditorCommand::EditParticles { clip: cloud, edit });
-    }
+fn people(desk: &mut Desk) -> ObjectId {
     let sheet = sheets::read_cells("Name\nOne").unwrap().sheet;
     let table = desk.app().add_table(TableSpec {
         name: "People".to_owned(),
@@ -68,101 +35,33 @@ fn a_thing_opens_by_its_name() {
         mark: None,
     });
     desk.app().close_table();
-    desk.app().state.select_nothing();
-    desk.app().state.mask_tool.close();
-    desk.app().state.pin_tool.close();
     desk.window().settle();
-
-    let document = desk.app().document().clone();
-    let own = document.clip(first).unwrap();
-    let forces = document.clip(cloud).unwrap().simulation().unwrap();
-    let number = first.value();
-    let effect = ObjectId::Effect(own.effects().instances()[1].id().value());
-    let mask = ObjectId::Mask(own.all_masks().next().unwrap().1.id().value());
-    let pin = ObjectId::Pin {
-        clip: number,
-        pin: own.pins().unwrap().numbers().next().unwrap().value(),
-    };
-    let zone = ObjectId::Zone {
-        clip: number,
-        zone: own.copies().unwrap().zones().nth(1).unwrap().value(),
-    };
-    let force = ObjectId::Force {
-        clip: cloud.value(),
-        force: forces.forces().nth(1).unwrap().value(),
-    };
-    let table = ObjectId::Table(table.unwrap().value());
-    desk.done("window.show", show(&effect));
-    let open = desk.state();
-    assert_eq!(open.open.effect.as_ref(), Some(&effect));
-    assert_eq!(open.chosen.clips, [clip(first)], "клип не выбран");
-    desk.done("window.show", show(&mask));
-    assert_eq!(desk.state().open.mask.as_ref(), Some(&mask));
-    desk.done("window.show", show(&pin));
-    let open = desk.state().open;
-    assert_eq!((open.pin.as_ref(), open.mask), (Some(&pin), None));
-    desk.done("window.show", show(&zone));
-    assert_eq!(desk.state().open.zone.as_ref(), Some(&zone));
-    desk.done("window.show", show(&force));
-    let state = desk.state();
-    assert_eq!(state.open.force.as_ref(), Some(&force));
-    assert_eq!(state.chosen.clips, [clip(cloud)]);
-    desk.done("window.show", show(&table));
-    assert_eq!(desk.state().open.table.as_ref(), Some(&table));
-    // Клавиши остались у монтажа, где человек и работал.
-    assert_eq!(desk.app().state.input_zone(), EditorInputZone::Timeline);
-    desk.done("window.show", json!({ "inside": "nothing" }));
-    let open = desk.state().open;
-    assert_eq!((open.table, open.pin, open.mask), (None, None, None));
-
-    // Плейхед ушёл с клипа: прикалывать вслепую не дают, и об этом сказано.
-    desk.done("player.seek", json!({ "at": "6s" }));
-    let refusal = desk.refusal("window.show", show(&pin));
-    let reason = Some(reasons::WINDOW_CLIP_OUT_OF_SIGHT);
-    assert_eq!(refusal.reason.as_deref(), reason);
-    assert_eq!(refusal.details["why"], json!("beside_playhead"));
-    assert_eq!(desk.state().open.pin, None);
-    // Пропавшее и то, что не открывают.
-    let gone = desk.refused("window.show", show(&ObjectId::Effect(9_999)));
-    assert_eq!(gone, language::EFFECT_NOT_FOUND);
-    let plain = desk.refused("window.show", show(&clip(first)));
-    assert_eq!(plain, language::CLIP_NOT_COMPOUND);
+    ObjectId::Table(table.unwrap().value())
 }
 
-/// Внутрь графики и обратно, в ветку и обратно: место в снимке то, о котором просили.
+/// Внутрь графики, в ветку и обратно: место в снимке то, о котором просили, а чего нет — отказ, и окно осталось где было.
 #[test]
 fn a_place_is_shown_and_told() {
     let mut desk = Desk::new();
-    let second = desk.video(1);
-    desk.run(EditorCommand::Compound(CompoundEdit::Fold {
-        clips: vec![second],
-        links: LinkPolicy::IgnoreLinks,
-        center: None,
-    }));
-    let graphic = desk.app().state.selection().clips()[0];
-    desk.app().state.select_nothing();
-    desk.window().seek(5.0);
+    let graphic = folded(&mut desk);
     let main = desk.state().place;
     assert_eq!(main, Place::root(VariantId::MAIN));
-    // Через клип — как двойным щелчком: плейхед на той же картинке.
-    desk.done("window.show", show(&clip(graphic)));
-    let inside = desk.state();
-    assert!(matches!(inside.place.sequence, Sequence::Compound(_)));
-    assert_eq!(inside.player.at, "1s");
-    desk.window().press(Modifiers::NONE, Key::Delete);
-    assert_eq!(desk.count(TrackKind::Video), 1, "стёрли внутри графики");
+    let document = desk.app().document();
+    let compound = document.clip(graphic).unwrap().compound().unwrap();
+    let inside = Place {
+        sequence: Sequence::Compound(compound.value()),
+        ..main.clone()
+    };
+    desk.done("window.show", json!({ "place": inside }));
+    assert_eq!(desk.state().place, inside);
     desk.done("window.show", json!({ "place": main }));
     assert_eq!(desk.app().controller.place().sequence, SequenceId::Root);
-    // И по адресу.
-    desk.done("window.show", json!({ "place": inside.place }));
-    assert_eq!(desk.state().place, inside.place);
 
     let variant = desk.app().controller.make_variant("Try").unwrap();
     desk.window().settle();
     desk.done("window.show", json!({ "place": Place::root(variant) }));
     assert_eq!(desk.app().controller.variant(), variant);
     let there = desk.state().place;
-    // Ни ветки, ни графики с таким номером нет: окно осталось где было.
     let lost = json!({ "place": Place::root(VariantId(77)) });
     assert_eq!(
         desk.refused("window.show", lost),
@@ -170,51 +69,167 @@ fn a_place_is_shown_and_told() {
     );
     let lost = Place {
         sequence: Sequence::Compound(9_999),
-        ..Place::root(VariantId::MAIN)
+        ..main
     };
     let refused = desk.refused("window.show", json!({ "place": lost }));
     assert_eq!(refused, language::SEQUENCE_GONE);
+    let lost = json!({ "table": ObjectId::Table(9_999) });
+    assert_eq!(desk.refused("window.show", lost), language::TABLE_NOT_FOUND);
+    let lost = json!({ "table": clip(graphic) });
+    assert_eq!(
+        desk.refused("window.show", lost),
+        language::OBJECT_WRONG_KIND
+    );
     assert_eq!(desk.state().place, there);
 }
 
-/// Программа добавила клип и тут же просит его показать: окно о нём уже знает.
+/// Программа увела человека на два места дальше: подпись говорит кто и куда, а один щелчок возвращает туда, где он работал.
+#[test]
+fn the_person_goes_back_by_one_click() {
+    let mut desk = Desk::new();
+    let graphic = folded(&mut desk);
+    let table = people(&mut desk);
+    desk.window().seek(3.0);
+    let main = desk.state();
+    let document = desk.app().document();
+    let compound = document.clip(graphic).unwrap().compound().unwrap();
+    let inside = Place {
+        sequence: Sequence::Compound(compound.value()),
+        ..main.place.clone()
+    };
+    desk.done("window.show", json!({ "place": inside }));
+    assert!(desk.reads("Helper opened “Compound 1”"));
+    desk.done("window.show", json!({ "table": table }));
+    assert!(desk.reads("Helper opened “People”"));
+    assert_eq!(desk.app().state.pointing.waiting(), 0);
+    desk.window().click("Go back");
+    let back = desk.state();
+    assert_eq!((back.place, back.open.table), (main.place.clone(), None));
+    assert_eq!(back.player.at, "3s", "плейхед не там, где его оставили");
+    assert!(!desk.is_shown("Go back"));
+
+    // Ушёл сам — возвращать некуда. Привела обратно программа — тоже.
+    desk.done("window.show", json!({ "place": inside }));
+    desk.app().open_sequence(SequenceId::Root);
+    desk.window().settle();
+    assert!(!desk.is_shown("Go back"));
+    desk.done("window.show", json!({ "place": inside }));
+    desk.done("window.show", json!({ "place": main.place }));
+    assert!(!desk.is_shown("Go back"));
+    // Просили показать то, что и так открыто: говорить не о чем.
+    desk.done("window.show", json!({ "place": main.place }));
+    assert!(desk.app().state.pointing.is_empty());
+}
+
+/// Таблицу открыла программа, и клавиши у неё те же, что после щелчка человека: вставленное ложится в ячейки, а не клипами в
+/// монтаж под ней.
+#[test]
+fn paste_goes_into_the_table_on_the_screen() {
+    let mut desk = Desk::new();
+    let table = people(&mut desk);
+    let first = desk.video(0);
+    desk.app().state.select_clip(first);
+    desk.window().harness.event(Event::Copy);
+    desk.window().settle();
+    assert!(desk.app().clipboard.is_some());
+    let before = desk.app().document().clip_count();
+    desk.done("window.show", json!({ "table": table }));
+    assert_eq!(desk.state().open.table.as_ref(), Some(&table));
+    assert_eq!(desk.app().state.input_zone(), EditorInputZone::Table);
+    // Вставляют туда, где мышь: курсора в ячейках ещё нет.
+    let harness = &mut desk.window().harness;
+    let cell = harness.get_by_label("Cell 1:1").rect().center();
+    harness.hover_at(cell);
+    harness.event(Event::Paste("Name\tAge\nTwo\t7".to_owned()));
+    desk.window().settle();
+    let document = desk.app().document();
+    assert_eq!(document.clip_count(), before, "клипы легли под таблицу");
+    let sheet = document.tables().iter().next().unwrap().sheet();
+    assert_eq!(sheet.rows()[0], ["Two", "7"]);
+    // Таблица не названа — виден монтаж.
+    desk.done("window.show", json!({}));
+    assert_eq!(desk.state().open.table, None);
+    assert_eq!(desk.app().state.input_zone(), EditorInputZone::Timeline);
+}
+
+/// Пока просьба ждала, человек вошёл в графику. Время и номера там другие, и просьба не исполнена ни там, ни тут.
+#[test]
+fn a_wish_about_the_place_he_left_is_not_done() {
+    let mut desk = Desk::new();
+    let graphic = folded(&mut desk);
+    desk.window().seek(6.0);
+    for (action, input) in [
+        ("player.seek", json!({ "at": "1s" })),
+        ("player.play", json!({ "from": "1s", "until": "2s" })),
+        ("player.pause", json!({})),
+        (
+            "window.show",
+            json!({ "place": Place::root(VariantId::MAIN) }),
+        ),
+    ] {
+        let refused = desk.queued(
+            |client| client.act(action, input),
+            |desk| {
+                desk.app().open_compound_clip(graphic);
+            },
+        );
+        let error = refused.unwrap_err();
+        assert_eq!(error.reason(), Some(reasons::WINDOW_MOVED), "{action}");
+        let now: Value = error.refusal().unwrap().details["place"].clone();
+        let state = desk.state();
+        assert_eq!(now, serde_json::to_value(&state.place).unwrap());
+        assert_eq!(
+            (state.player.at.as_str(), state.player.is_playing),
+            ("2s", false)
+        );
+        desk.app().open_sequence(SequenceId::Root);
+        desk.window().settle();
+    }
+}
+
+/// Программа назвала снимок, на который смотрела. Место с тех пор сменилось — отказ сразу, а прочее в окне менять не мешает.
+#[test]
+fn an_old_picture_of_another_place_is_not_enough() {
+    let mut desk = Desk::new();
+    let graphic = folded(&mut desk);
+    let seen = desk.state().version;
+    desk.window().seek(3.0);
+    desk.app().state.select_nothing();
+    desk.window().settle();
+    assert!(desk.state().version > seen);
+    desk.done("player.seek", json!({ "at": "1s", "version": seen }));
+    desk.app().open_compound_clip(graphic);
+    desk.window().settle();
+    let late = desk.refused("player.seek", json!({ "at": "2s", "version": seen }));
+    assert_eq!(late, reasons::WINDOW_MOVED);
+    let object = json!({ "object": clip(graphic) });
+    let late = json!({ "at": object, "version": seen });
+    assert_eq!(desk.refused("window.point_at", late), reasons::WINDOW_MOVED);
+    let now = desk.state().version;
+    desk.done("player.seek", json!({ "at": "2s", "version": now }));
+}
+
+/// Программа добавила клип и тут же указала на него: окно о нём уже знает, даже когда то и другое пришло между двумя шагами кадра.
 #[test]
 fn what_a_program_just_made_is_found() {
     let mut desk = Desk::new();
-    let client = desk.client.clone();
-    let made = desk.bench.while_it_lives(move || {
-        let place = Place::root(VariantId::MAIN);
-        let now = client.situation().unwrap().revision;
-        let edit = client.edit(place, now);
-        let receipt = edit.command("marker.add", json!({ "at": "7s" })).send();
-        let marker = receipt.unwrap().created.first().unwrap().object.clone();
-        client
-            .select(WindowChoice::Marker(marker.clone()))
-            .map(|()| marker)
-    });
-    assert_eq!(desk.state().chosen.marker, Some(made.unwrap()));
-}
-
-/// То же, когда правка и просьба пришли между двумя шагами одного кадра: новое догоняют прямо перед просьбой.
-#[test]
-fn what_was_made_within_the_frame_is_found() {
-    let mut desk = Desk::new();
-    let marker = desk.queued(
+    desk.queued(
         |client| {
             let place = Place::root(VariantId::MAIN);
             let now = client.situation().unwrap().revision;
             let edit = client.edit(place, now);
             let receipt = edit.command("marker.add", json!({ "at": "7s" })).send();
             let marker = receipt.unwrap().created.first().unwrap().object.clone();
-            let chosen = client.select(WindowChoice::Marker(marker.clone()));
-            chosen.map(|()| marker)
+            client.point_at(PointTarget::Object(marker), None)
         },
         |desk| {
             let context = desk.window().harness.ctx.clone();
             desk.app().follow_door(&context);
         },
-    );
-    assert_eq!(desk.state().chosen.marker, Some(marker.unwrap()));
+    )
+    .unwrap();
+    let marker = desk.app().document().markers()[0].id();
+    assert!(desk.app().state.pointing.at_marker(marker).is_some());
 }
 
 /// Вид графики и формат кадра — часть места: программа называет их, и окно их надевает.
@@ -235,15 +250,10 @@ fn a_look_and_a_format_are_shown_by_the_place() {
     desk.done("window.show", json!({ "place": tall }));
     assert_eq!(desk.state().place, tall);
 
-    let second = desk.video(1);
-    desk.run(EditorCommand::Compound(CompoundEdit::Fold {
-        clips: vec![second],
-        links: LinkPolicy::IgnoreLinks,
-        center: None,
-    }));
-    let graphic = desk.app().state.selection().clips()[0];
+    let graphic = folded(&mut desk);
     let compound = desk.app().document().clip(graphic).unwrap().compound();
-    desk.done("window.show", show(&clip(graphic)));
+    desk.app().open_compound_clip(graphic);
+    desk.window().settle();
     let edit = LookEdit::Add { like: None };
     desk.run(EditorCommand::Compound(CompoundEdit::Look {
         compound: compound.unwrap(),
@@ -266,20 +276,26 @@ fn a_look_and_a_format_are_shown_by_the_place() {
     assert_eq!(desk.state().place, worn);
 }
 
-/// Путь отслеженного предмета открывают и закрывают по просьбе.
+/// На отслеженный предмет указывают клипом, на котором он виден, а по Show открыт его путь.
 #[test]
-fn a_tracked_object_is_shown_and_hidden() {
-    use crate::app::tracking_desk::tests::{draw_box, finish, objects, opened};
+fn a_tracked_object_is_opened_by_the_person() {
     let (mut window, _) = opened();
     window.click("Track an object");
     draw_box(&mut window);
     finish(&mut window);
     let object = objects(&window)[0].0;
+    window.app().state.track_tool.close_object();
+    window.app().state.select_nothing();
+    window.settle();
     let mut desk = Desk::around(window);
-    desk.done("window.show", json!({ "inside": "nothing" }));
-    assert_eq!(desk.state().open.tracked_object, None);
     let name = ObjectId::TrackedObject(object.value());
-    desk.done("window.show", show(&name));
+    desk.point(json!({ "object": name }), "it is lost here");
+    assert_eq!(desk.state().open.tracked_object, None);
+    let video = desk.video(0);
+    assert!(desk.app().state.pointing.at_clip(video).is_some());
+    desk.window().click("Show");
     assert_eq!(desk.state().open.tracked_object, Some(name));
     assert_eq!(desk.app().state.track_tool.open_object(), Some(object));
+    let key = Key::Escape;
+    desk.window().press(Modifiers::NONE, key);
 }

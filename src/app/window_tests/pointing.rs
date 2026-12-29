@@ -1,0 +1,432 @@
+//! Программа указывает, а выбирает человек: ни одна его клавиша от чужой просьбы не меняется.
+use super::*;
+use crate::{
+    editor::{CompoundEdit, CopiesEdit, DocumentOrigin, ParticlesEdit, PinEdit},
+    model::{
+        creative::{EffectKind, EffectPlacement},
+        effects::BuiltInEffect,
+        keyframe::{KeyframeParameter, StyleParameter},
+        mask::{MaskOwner, MaskTemplate, MaskVector},
+        project::{LinkPolicy, MaskEdit},
+        simulation::{ForcePush, ParticlePreset},
+    },
+};
+use egui::{Event, Key, Modifiers};
+use kernel::reasons;
+use operations::reasons as language;
+use protocol::{Place, Sequence, VariantId, window::ChosenKey};
+
+const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
+
+/// Клип, на котором есть всё, на что можно указать, и облако частиц с силой.
+struct Things {
+    clip: ClipId,
+    cloud: ClipId,
+    names: Vec<ObjectId>,
+}
+
+fn with_everything(desk: &mut Desk) -> Things {
+    let own = desk.video(0);
+    let place = MaskVector::ZERO;
+    let radius = 100.0;
+    let at = seconds(1.0);
+    desk.run(EditorCommand::AddClipEffect {
+        clip: own,
+        kind: EffectKind::from(BuiltInEffect::GaussianBlur),
+        placement: EffectPlacement::Last,
+    });
+    for edit in [
+        CopiesEdit::Add(Box::default()),
+        CopiesEdit::AddZone { place, radius },
+    ] {
+        desk.run(EditorCommand::EditCopies { clip: own, edit });
+    }
+    let edit = PinEdit::Add { place, at };
+    desk.run(EditorCommand::EditPins { clip: own, edit });
+    let edit = MaskEdit::Add {
+        owner: MaskOwner::Clip,
+        template: MaskTemplate::whole_picture(0.5),
+    };
+    desk.run(EditorCommand::EditClipMask { clip: own, edit });
+    desk.app().create_particles(ParticlePreset::all()[0].id());
+    desk.window().settle();
+    let cloud = desk.app().state.selection().clips()[0];
+    let edit = ParticlesEdit::AddForce {
+        push: ForcePush::ALL[0],
+        place,
+        radius,
+    };
+    desk.run(EditorCommand::EditParticles { clip: cloud, edit });
+    desk.app().state.mask_tool.close();
+    desk.app().state.pin_tool.close();
+    desk.app().state.select_nothing();
+    desk.window().settle();
+
+    let document = desk.app().document().clone();
+    let (known, number) = (document.clip(own).unwrap(), own.value());
+    let forces = document.clip(cloud).unwrap().simulation().unwrap();
+    let names = vec![
+        clip(own),
+        ObjectId::Effect(known.effects().instances()[0].id().value()),
+        ObjectId::Mask(known.all_masks().next().unwrap().1.id().value()),
+        ObjectId::Pin {
+            clip: number,
+            pin: known.pins().unwrap().numbers().next().unwrap().value(),
+        },
+        ObjectId::Zone {
+            clip: number,
+            zone: known.copies().unwrap().zones().next().unwrap().value(),
+        },
+        ObjectId::Force {
+            clip: cloud.value(),
+            force: forces.forces().next().unwrap().value(),
+        },
+    ];
+    Things {
+        clip: own,
+        cloud,
+        names,
+    }
+}
+
+/// Каждый вид указанного подсвечен и подписан, а в окне при этом не изменилось ничего из того, к чему относятся клавиши. По Show
+/// окно выбирает клип и открывает названное.
+#[test]
+fn everything_is_pointed_at_and_opened_by_the_person() {
+    let mut desk = Desk::new();
+    let Things {
+        clip: own,
+        cloud,
+        names,
+    } = with_everything(&mut desk);
+    desk.window().seek(6.0);
+    let before = uncounted(desk.state());
+    for name in names {
+        desk.point(json!({ "object": name }), "look here");
+        assert_eq!(uncounted(desk.state()), before, "{name:?}");
+        assert!(desk.is_shown("Show"), "{name:?}: подписи нет");
+        let owner = if matches!(name, ObjectId::Force { .. }) {
+            cloud
+        } else {
+            own
+        };
+        assert!(
+            desk.app().state.pointing.at_clip(owner).is_some(),
+            "{name:?}"
+        );
+
+        desk.window().click("Show");
+        let after = desk.state();
+        assert_eq!(after.chosen.clips, [clip(owner)], "{name:?}");
+        let open = [
+            after.open.effect,
+            after.open.mask,
+            after.open.pin,
+            after.open.zone,
+            after.open.force,
+        ];
+        let is_whole = name == clip(own);
+        assert!(
+            is_whole || open.contains(&Some(name.clone())),
+            "{name:?}: {open:?}"
+        );
+        assert!(!desk.is_shown("Show"), "{name:?}: подсветка осталась");
+        // Плейхед встал на клип: иначе показывать нечего.
+        let playhead = desk.app().state.player.playhead();
+        let place = desk.app().document().clip(owner).unwrap().timeline();
+        assert!(place.contains(playhead), "{name:?}");
+
+        desk.app().state.select_nothing();
+        desk.app().state.mask_tool.close();
+        desk.app().state.pin_tool.close();
+        desk.window().seek(6.0);
+        assert_eq!(uncounted(desk.state()), before, "{name:?}");
+    }
+}
+
+/// Маркер, переход, ключ и отрезок: по Show выбрано ровно то же, что выбрала бы рука.
+#[test]
+fn time_and_joints_are_pointed_at_too() {
+    let mut desk = Desk::new();
+    let (first, second) = (desk.video(0), desk.video(1));
+    desk.run(EditorCommand::AddMarker { at: seconds(6.0) });
+    desk.app().state.select_clip(second);
+    desk.app()
+        .add_library_transition(crate::test_support::knob("wipe"));
+    desk.run(EditorCommand::SetClipKeyframe {
+        clip: first,
+        parameter: OPACITY,
+        at: seconds(1.0),
+        value: 40.0.into(),
+    });
+    desk.app().state.select_nothing();
+    desk.window().settle();
+    let marker = ObjectId::Marker(desk.app().document().markers()[0].id().value());
+    let transition = desk.app().document().transitions()[0].id();
+    let transition = ObjectId::Transition(transition.value());
+    let key = ChosenKey {
+        clip: clip(first),
+        knob: json!("opacity"),
+        at: "1s".to_owned(),
+    };
+    let span = json!({ "from": "2s", "to": "3s" });
+    let before = uncounted(desk.state());
+    for (at, playhead) in [
+        (json!({ "object": marker }), "6s"),
+        (json!({ "object": transition }), "4s"),
+        (json!({ "key": key }), "1s"),
+        (json!({ "span": span }), "2s"),
+    ] {
+        desk.point(at.clone(), "here");
+        assert_eq!(uncounted(desk.state()), before, "{at}");
+        desk.window().click("Show");
+        let after = desk.state();
+        let chosen = &after.chosen;
+        let is_chosen = [
+            chosen.marker.as_ref() == Some(&marker),
+            chosen.transition.as_ref() == Some(&transition),
+            chosen.keys == [key.clone()],
+            serde_json::to_value(&after.range).unwrap() == span,
+        ];
+        assert_eq!(
+            is_chosen.iter().filter(|is| **is).count(),
+            1,
+            "{at}: {after:?}"
+        );
+        assert_eq!(after.player.at, playhead, "{at}");
+        desk.app().state.select_nothing();
+        desk.app().state.timeline.range.clear();
+        if desk.app().state.timeline.keys.is_open() {
+            desk.app().state.timeline.keys.toggle();
+        }
+        desk.window().seek(0.0);
+        assert_eq!(uncounted(desk.state()), before, "{at}");
+    }
+    let lost = ChosenKey {
+        at: "2s".to_owned(),
+        ..key
+    };
+    let refused = desk.refused("window.point_at", json!({ "at": { "key": lost } }));
+    assert_eq!(refused, language::KEY_NOT_FOUND);
+}
+
+/// Человек выбрал клип, а программа указала на другой. Delete, вырезание и повтор относятся к выбранному им.
+#[test]
+fn keys_of_the_person_stay_with_his_own_choice() {
+    let mut desk = Desk::new();
+    let at = desk.window().point_at(6.0);
+    desk.window()
+        .click_at(at, egui::PointerButton::Primary, Modifiers::NONE);
+    let (first, second) = (desk.video(0), desk.video(1));
+    let own = desk.app().state.selection().clips().to_vec();
+    assert!(own.contains(&second) && !own.contains(&first));
+    let copied = desk.app().document().copy_clip_fragment(&own).unwrap();
+
+    desk.point(json!({ "object": clip(first) }), "this one");
+    desk.window().press(Modifiers::CTRL, Key::D);
+    assert_eq!(desk.count(TrackKind::Video), 3);
+    assert_eq!(desk.video(0), first);
+    desk.window().press(Modifiers::CTRL, Key::Z);
+    desk.app().state.set_selection(&own, false);
+    desk.window().harness.event(Event::Cut);
+    desk.window().settle();
+    assert_eq!(desk.app().clipboard, Some(copied));
+    assert_eq!((desk.count(TrackKind::Video), desk.video(0)), (1, first));
+    // Своего у человека больше нет, и клавиша не трогает указанного.
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.count(TrackKind::Video), 1);
+    // Нажал Show — выбрал сам.
+    desk.window().click("Show");
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.count(TrackKind::Video), 0);
+}
+
+/// Ноты выбраны, а программа указала на видео. Панель нот на месте, и Ctrl+D повторяет то, что человек видит.
+#[test]
+fn chosen_notes_stay_on_the_screen() {
+    let mut window = crate::app::note_tests::window_with("Bell");
+    let at = crate::app::note_tests::place(&window, 2.1, 0);
+    // Первый щелчок ставит ноту, второй её выбирает.
+    for _ in 0..2 {
+        window.click_at(at, egui::PointerButton::Primary, Modifiers::NONE);
+    }
+    window.press(Modifiers::CTRL, Key::A);
+    let chosen = window.app().state.timeline.notes.selected().to_vec();
+    assert_eq!(chosen.len(), 1);
+    let mut desk = Desk::around(window);
+    let video = desk.video(0);
+    desk.point(json!({ "object": clip(video) }), "listen to this");
+    assert!(desk.is_shown("Draw notes here"), "сетка нот исчезла");
+    assert_eq!(desk.app().state.timeline.notes.selected(), chosen);
+    desk.window().press(Modifiers::CTRL, Key::D);
+    assert_eq!(crate::app::note_tests::score(desk.window()).len(), 2);
+    assert_eq!(desk.count(TrackKind::Video), 1, "повторили невидимое");
+}
+
+/// Подсветка у программы одна. Гаснет она по просьбе самой программы, от креста, с пропажей предмета, с уходом программы и со
+/// сменой проекта.
+#[test]
+fn a_highlight_goes_out() {
+    let mut desk = Desk::new();
+    let (first, second) = (desk.video(0), desk.video(1));
+    let lit = |desk: &mut Desk| {
+        let pointing = &desk.app().state.pointing;
+        [first, second].map(|clip| pointing.at_clip(clip).is_some())
+    };
+    desk.point(json!({ "object": clip(first) }), "one");
+    desk.point(json!({ "object": clip(second) }), "two");
+    assert_eq!(lit(&mut desk), [false, true]);
+    desk.done("window.point_at", json!({ "at": "nothing" }));
+    assert_eq!(lit(&mut desk), [false, false]);
+    assert!(!desk.is_shown("Show"));
+
+    desk.point(json!({ "object": clip(first) }), "one");
+    desk.window().click("Close the note");
+    assert_eq!(lit(&mut desk), [false, false]);
+
+    // Две программы — две подсветки, а подпись видна последняя.
+    let other = desk.bench.guest(
+        "Other",
+        vec![grant(Right::ReadProject), grant(Right::ControlPlayback)],
+    );
+    desk.point(json!({ "object": clip(first) }), "one");
+    let at = json!({ "at": { "object": clip(second) } });
+    desk.bench.act(&other, "window.point_at", at).unwrap();
+    assert_eq!(lit(&mut desk), [true, true]);
+    assert!(desk.reads("Other points at") && desk.reads("1 more"));
+    drop(other);
+    desk.until(
+        "ушедшая программа ещё указывает",
+        |desk| lit(desk) == [true, false],
+    );
+    assert!(desk.reads("Helper points at"));
+
+    desk.app().state.select_clip(first);
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    assert!(desk.app().state.pointing.is_empty(), "указывают на стёртое");
+
+    desk.point(json!({ "object": clip(second) }), "two");
+    let twin = desk.app().document().clone();
+    desk.app().replace_document(twin, DocumentOrigin::New);
+    desk.window().settle();
+    assert_eq!(lit(&mut desk), [false, false], "пережила проект");
+}
+
+/// Вещь в другом монтаже: без адреса отказ говорит, где она, а с адресом подписана и там же показана по Show. Под тем же номером
+/// в другой ветке лежит другое, и там не подсвечено ничего.
+#[test]
+fn a_thing_elsewhere_is_shown_in_its_place() {
+    let mut desk = Desk::new();
+    let folded = desk.video(1);
+    desk.run(EditorCommand::Compound(CompoundEdit::Fold {
+        clips: vec![folded],
+        links: LinkPolicy::IgnoreLinks,
+        center: None,
+    }));
+    desk.app().state.select_nothing();
+    let object = json!({ "object": clip(folded) });
+    let refusal = desk.refusal("window.point_at", json!({ "at": object }));
+    let reason = Some(reasons::WINDOW_OTHER_MONTAGE);
+    assert_eq!(refusal.reason.as_deref(), reason);
+    let there: Place = serde_json::from_value(refusal.details["place"].clone()).unwrap();
+    assert!(matches!(there.sequence, Sequence::Compound(_)));
+    let main = desk.state().place;
+    desk.done("window.point_at", json!({ "place": there, "at": object }));
+    assert_eq!(desk.state().place, main, "человека увели");
+    assert_eq!(desk.app().state.pointing.at_clip(folded), None);
+    desk.window().click("Show");
+    assert_eq!(desk.state().place, there);
+    assert_eq!(desk.state().chosen.clips, [clip(folded)]);
+    desk.done("window.show", json!({ "place": main }));
+
+    let variant = desk.app().controller.make_variant("Try").unwrap();
+    assert!(desk.app().show_variant(variant));
+    desk.window().settle();
+    let first = desk.video(0);
+    desk.point(json!({ "object": clip(first) }), "here");
+    assert!(desk.app().state.pointing.at_clip(first).is_some());
+    // Клип, которого в главной ветке нет: его поставили здесь.
+    desk.window().seek(1.0);
+    desk.app().state.select_clip(first);
+    desk.window().press(Modifiers::CTRL, Key::B);
+    let clips = desk.window().clips(TrackKind::Video);
+    let newest = clips.iter().map(|own| own.id()).max_by_key(|id| id.value());
+    let newest = json!({ "at": { "object": clip(newest.unwrap()) } });
+    assert!(desk.app().show_variant(VariantId::MAIN));
+    desk.window().settle();
+    assert_eq!(desk.app().state.pointing.at_clip(first), None);
+    let refusal = desk.refusal("window.point_at", newest);
+    let reason = Some(reasons::WINDOW_OTHER_VARIANT);
+    assert_eq!(refusal.reason.as_deref(), reason);
+    let there: Place = serde_json::from_value(refusal.details["place"].clone()).unwrap();
+    assert_eq!(there.variant, variant);
+    desk.window().click("Show");
+    assert_eq!(desk.app().controller.variant(), variant);
+}
+
+/// Пропавшее, не то и слишком длинное — разные отказы, и прежняя подсветка на месте.
+#[test]
+fn what_cannot_be_pointed_at_is_refused_with_the_reason() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    desk.point(json!({ "object": clip(first) }), "one");
+    let track = desk.app().document().tracks()[0].id().value();
+    for (at, reason) in [
+        (
+            json!({ "object": ObjectId::Clip(9_999) }),
+            language::CLIP_NOT_FOUND,
+        ),
+        (
+            json!({ "object": ObjectId::Marker(9_999) }),
+            language::MARKER_NOT_FOUND,
+        ),
+        (
+            json!({ "object": ObjectId::Effect(9_999) }),
+            language::EFFECT_NOT_FOUND,
+        ),
+        (
+            json!({ "object": ObjectId::Track(track) }),
+            reasons::WINDOW_CANNOT_POINT,
+        ),
+        (
+            json!({ "span": { "from": "2s", "to": "2s" } }),
+            language::RANGE_EMPTY,
+        ),
+        (
+            json!({ "span": { "from": "2s", "to": "9s" } }),
+            language::VALUE_OUT_OF_RANGE,
+        ),
+        (
+            json!({ "words": { "from": "1s", "to": "2s" } }),
+            reasons::SPEECH_NOT_HEARD,
+        ),
+    ] {
+        assert_eq!(
+            desk.refused("window.point_at", json!({ "at": at })),
+            reason,
+            "{at}"
+        );
+    }
+    let long = json!({ "at": { "object": clip(first) }, "why": "a".repeat(201) });
+    let refusal = desk.refusal("window.point_at", long);
+    assert_eq!(refusal.field.as_deref(), Some("why"));
+    // Слова программы — одна строка: переносы не разрывают полосу.
+    let lines = json!({ "at": { "object": clip(first) }, "why": " one\n\ttwo " });
+    desk.done("window.point_at", lines);
+    assert!(desk.reads(": one two"));
+    assert!(desk.app().state.pointing.at_clip(first).is_some());
+}
+
+/// Указать можно и под рукой: жест, набор и вопрос на месте, а подсветка появилась.
+#[test]
+fn pointing_disturbs_nothing() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    desk.app().state.select_clip(first);
+    desk.window().press(Modifiers::SHIFT, Key::C);
+    let before = uncounted(desk.state());
+    assert!(before.busy.is_some());
+    desk.point(json!({ "object": clip(first) }), "nice crop");
+    assert_eq!(uncounted(desk.state()), before);
+    assert!(desk.app().controller.gesture_active(), "обрезку приняли");
+}

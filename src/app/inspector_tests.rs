@@ -419,10 +419,10 @@ fn delete_removes_the_selected_keyframe_before_the_clip() {
         parameter,
         at: Time::ZERO,
     });
-    app.delete_aimed(GapPolicy::Keep);
+    app.delete_selection(GapPolicy::Keep);
     let left = app.document().clip(clip).expect("клип на месте");
     assert!(!left.keyframes().is_animated());
-    app.delete_aimed(GapPolicy::Keep);
+    app.delete_selection(GapPolicy::Keep);
     assert!(app.document().clip(clip).is_none());
 }
 

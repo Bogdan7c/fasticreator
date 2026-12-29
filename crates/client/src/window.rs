@@ -1,15 +1,12 @@
-//! Окно редактора: что в нём открыто, выбрано и играет — и просьбы показать, выбрать, пустить.
+//! Окно редактора: что в нём открыто, выбрано и играет — и просьбы показать, указать, пустить.
 //!
 //! Окно — рабочее место человека, и рука важнее просьбы. Пока он ведёт клип, пишет или отвечает на вопрос, просьба получает
 //! `window.busy`: ничего не сделано, и её можно повторить. Библиотека повторяет сама, пока не выйдет
 //! [`Settings::retry_for`](crate::Settings::retry_for). У редактора без окна всё это отвечает `window.absent`.
 use crate::{Client, Error};
 use protocol::{
-    DocumentState, NoInput, Place, Read, VariantId,
-    window::{
-        PlayerPlay, PlayerSeek, RangeChoice, WindowChoice, WindowRange, WindowSelect, WindowShow,
-        WindowState,
-    },
+    DocumentState, Place, Read, VariantId,
+    window::{PlayerPlay, PlayerSeek, PointAt, PointTarget, SeenWindow, WindowShow, WindowState},
 };
 
 impl Client {
@@ -29,19 +26,26 @@ impl Client {
         serde_json::from_value(page.items).map_err(|_| Error::Unexpected)
     }
 
-    /// Показывает место и открывает в нём предмет.
+    /// Показывает другое место: ветку, монтаж, вид, формат или таблицу. Человек увидит, кто его сменил, и сможет вернуться.
     pub fn show(&self, show: &WindowShow) -> Result<(), Error> {
         self.act_on("window.show", show)
     }
 
-    /// Выбирает. Delete человека после этого действует на прежнее, пока он сам не щёлкнет.
-    pub fn select(&self, choose: WindowChoice) -> Result<(), Error> {
-        self.act_on("window.select", &WindowSelect { choose })
+    /// Указывает человеку на предмет или отрезок: они подсвечены, пока он не посмотрит или не закроет подпись. Того, что выбрал
+    /// он сам, это не меняет.
+    pub fn point_at(&self, at: PointTarget, why: Option<&str>) -> Result<(), Error> {
+        let why = why.map(str::to_owned);
+        self.point(&PointAt {
+            place: None,
+            at,
+            why,
+            version: None,
+        })
     }
 
-    /// Выделяет отрезок времени или снимает его.
-    pub fn select_range(&self, choose: RangeChoice) -> Result<(), Error> {
-        self.act_on("window.range", &WindowRange { choose })
+    /// То же со всеми условиями: где это стоит и на какой снимок окна вы смотрели.
+    pub fn point(&self, point: &PointAt) -> Result<(), Error> {
+        self.act_on("window.point_at", point)
     }
 
     /// Пускает показ. Без условий — с нынешнего места; уже играет — ничего не меняет.
@@ -51,17 +55,20 @@ impl Client {
 
     /// Останавливает показ на месте.
     pub fn pause(&self) -> Result<(), Error> {
-        self.act_on("player.pause", &NoInput {})
+        self.act_on("player.pause", &SeenWindow::default())
     }
 
     /// Ставит плейхед на время: «1.5s». Показ останавливается.
     pub fn seek(&self, at: &str) -> Result<(), Error> {
-        let at = at.to_owned();
-        self.act_on("player.seek", &PlayerSeek { at })
+        let seek = PlayerSeek {
+            at: at.to_owned(),
+            version: None,
+        };
+        self.act_on("player.seek", &seek)
     }
 
     /// Проигрывает монтаж без найденных пауз и запинок. Документ не меняется.
     pub fn listen_without_gaps(&self) -> Result<(), Error> {
-        self.act_on("player.listen_without_gaps", &NoInput {})
+        self.act_on("player.listen_without_gaps", &SeenWindow::default())
     }
 }

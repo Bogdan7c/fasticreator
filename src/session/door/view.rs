@@ -114,20 +114,23 @@ impl DoorDesk {
         if is_quiet {
             return Vec::new();
         }
-        let (participants, questions) = self.who_is_here();
-        let clients = self.clients_by_connector(&participants);
-        let list = self.admission.list();
-        let name_of = |client: ClientId| {
-            let mut known = clients.iter();
-            let (connector, _) = known.find(|(_, here)| here.iter().any(|one| one.id == client))?;
-            let connector = list.iter().find(|one| one.id == *connector)?;
-            Some(connector.name.clone())
-        };
+        let (_, questions) = self.who_is_here();
         let questions = questions.into_iter().map(|question| DoorQuestion {
-            name: name_of(question.client).unwrap_or_else(|| "A program".to_owned()),
+            name: self
+                .name_of(question.client)
+                .unwrap_or_else(|| "A program".to_owned()),
             question,
         });
         questions.collect()
+    }
+
+    /// Имя, которым владелец назвал программу. `None` — она не подключена.
+    pub fn name_of(&self, client: ClientId) -> Option<String> {
+        let mut connections = self.door.connections().into_iter();
+        let here = connections.find(|connection| connection.client == Some(client))?;
+        let mut list = self.admission.list().into_iter();
+        list.find(|own| Some(&own.id) == here.connector.as_ref())
+            .map(|own| own.name)
     }
 
     /// Дверь закрыта — и спрашивать не о ком.

@@ -1,7 +1,11 @@
 //! Чтение не будит окна, а новости о нём не чаще, чем просил человек.
 use super::*;
 use crate::{
-    model::time::Time,
+    model::{
+        mask::{MaskOwner, MaskTemplate},
+        project::MaskEdit,
+        time::Time,
+    },
     session::{
         ClientSettings,
         door::{Access, Level},
@@ -62,19 +66,22 @@ fn reading_needs_no_frame_of_the_window() {
     );
 }
 
-/// Выбор программы рассказан всем с её именем, выбор человека — с именем окна. В покое новостей нет.
+/// Сделанное программой рассказано всем с её именем, сделанное человеком — с именем окна. В покое новостей нет.
 #[test]
 fn a_change_is_told_with_its_author() {
     let mut desk = Desk::new();
     let first = desk.video(0);
     desk.client.subscribe(&[Topic::Playback]).unwrap();
-    desk.select(WindowChoice::Clips(vec![clip(first)]));
+    desk.done("player.seek", json!({ "at": "3s" }));
     let told = heard(&desk.client);
     let own = desk.client.id();
-    let chose = told.iter().find(|(by, ..)| *by == Some(own));
-    assert_eq!(chose.unwrap().1, [WindowPart::Chosen], "{told:?}");
+    let moved = told.iter().find(|(by, ..)| *by == Some(own)).unwrap();
+    assert_eq!(
+        (&moved.1[..], moved.2.as_str()),
+        (&[WindowPart::Player][..], "3s")
+    );
 
-    desk.app().state.select_nothing();
+    desk.app().state.select_clip(first);
     for _ in 0..20 {
         desk.window().harness.step();
     }
@@ -88,7 +95,8 @@ fn a_change_is_told_with_its_author() {
     assert_eq!(heard(&desk.client), [], "в покое рассказывать нечего");
 }
 
-/// Программа выбрала, и тут же другое выбрал человек. Срок новостей не вышел, но сложить их в одну нельзя: автор у каждой свой.
+/// Программа сдвинула плейхед, и тут же его сдвинул человек. Срок новостей не вышел, но сложить их в одну нельзя: автор у каждой
+/// свой, и сказано в ней о том, что сделал он, а не о том, что стало потом.
 #[test]
 fn news_of_two_authors_are_never_one() {
     let mut desk = Desk::new();
@@ -100,19 +108,46 @@ fn news_of_two_authors_are_never_one() {
     desk.app().workspace.pretend_clients(settings);
     desk.client.subscribe(&[Topic::Playback]).unwrap();
     // Первая новость уходит сразу, а дальше срок уже идёт.
-    desk.done(
-        "window.range",
-        json!({ "choose": { "span": { "from": "1s", "to": "2s" } } }),
-    );
-    heard(&desk.client);
-    desk.select(WindowChoice::Clips(vec![clip(first)]));
-    assert_eq!(heard(&desk.client), [], "срок ещё не вышел");
-    desk.app().state.select_nothing();
+    desk.app().state.select_clip(first);
     desk.window().settle();
+    heard(&desk.client);
+    desk.done("player.seek", json!({ "at": "3s" }));
+    assert_eq!(heard(&desk.client), [], "срок ещё не вышел");
+    desk.window().seek(5.0);
     let told = heard(&desk.client);
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0].0, Some(desk.client.id()));
-    assert_eq!(told[0].1, [WindowPart::Chosen]);
+    assert_eq!(
+        (&told[0].1[..], told[0].2.as_str()),
+        (&[WindowPart::Player][..], "3s")
+    );
+}
+
+/// Маску открыл человек, а стёрла её программа. Панель закроет инструмент, когда до неё дойдёт очередь, но в снимке маски уже нет.
+#[test]
+fn what_is_gone_is_not_told() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    desk.app().state.select_clip(first);
+    desk.run(EditorCommand::EditClipMask {
+        clip: first,
+        edit: MaskEdit::Add {
+            owner: MaskOwner::Clip,
+            template: MaskTemplate::whole_picture(0.5),
+        },
+    });
+    let mask = desk.state().open.mask.expect("маска не открыта");
+    let place = protocol::Place::root(protocol::VariantId::MAIN);
+    let now = desk.client.situation().unwrap().revision;
+    let edit = desk.client.edit(place, now);
+    edit.command("mask.remove", json!({ "clip": clip(first), "mask": mask }))
+        .send()
+        .unwrap();
+    // Ни одна панель ещё не рисовалась.
+    let context = desk.window().harness.ctx.clone();
+    desk.app().follow_others();
+    desk.app().follow_door(&context);
+    assert_eq!(desk.state().open.mask, None);
 }
 
 /// Пока показ идёт, о его ходе рассказывают через заданный промежуток, а частые перемены складываются.
@@ -174,8 +209,7 @@ fn rights_are_checked_by_the_kernel() {
     assert_eq!(watcher.window().unwrap().chosen, Default::default());
     for (action, input) in [
         ("window.show", json!({})),
-        ("window.select", json!({ "choose": "nothing" })),
-        ("window.range", json!({ "choose": "nothing" })),
+        ("window.point_at", json!({ "at": "nothing" })),
         ("player.play", json!({})),
         ("player.pause", json!({})),
         ("player.seek", json!({ "at": "1s" })),
@@ -202,9 +236,8 @@ fn rights_are_checked_by_the_kernel() {
 fn a_wish_about_the_former_project_is_not_done_in_the_new_one() {
     let mut desk = Desk::new();
     let first = desk.video(0);
-    let input = json!({ "choose": { "clips": [clip(first)] } });
     let refused = desk.queued(
-        |client| client.act("window.select", input),
+        |client| client.point_at(PointTarget::Object(clip(first)), None),
         |desk| {
             let twin = desk.app().document().clone();
             let origin = crate::editor::DocumentOrigin::New;
@@ -213,7 +246,7 @@ fn a_wish_about_the_former_project_is_not_done_in_the_new_one() {
     );
     let refusal = refused.unwrap_err();
     assert_eq!(refusal.reason(), Some(reasons::PROJECT_REPLACED));
-    assert!(desk.app().state.selection().clips().is_empty());
+    assert!(desk.app().state.pointing.is_empty());
 }
 
 /// На странице подключений говорят словами, что программа сделала последним, а не именем из языка сообщений. Новое действие без

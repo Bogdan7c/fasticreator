@@ -1,16 +1,18 @@
 //! Что в окне сейчас. Сравнивают это каждый кадр, поэтому слов языка здесь ещё нет: их пишут, только когда что-то изменилось.
-use super::super::EditorApp;
+use super::super::{EditorApp, window_controller::SeenVersion};
 use crate::{
     model::{
         difference::DocumentObject,
         ids::{ClipId, MarkerId, TableId, TransitionId},
-        project::Place,
+        project::{Clip, Place},
         time::{Time, TimeRange},
     },
     session::window::{in_passing, moment},
     spoken::TranscriptLine,
     state::{
-        effect_choice::ChosenEffect, key_desk::KeyframeSelection, speech_selection::WordSpan,
+        effect_choice::ChosenEffect,
+        key_desk::KeyframeSelection,
+        speech_selection::{SelectedWords, WordSpan},
         timeline::TimelineTool,
     },
 };
@@ -43,7 +45,7 @@ pub(super) const EVERY_PART: [WindowPart; 8] = [
 #[derive(Debug, Clone, PartialEq)]
 struct PlayerSight {
     is_playing: bool,
-    /// Показ идёт, но ждёт кадра или звука: плейхед при этом стоит.
+    /// Показ пущен, но ждёт кадра или звука: плейхед при этом стоит.
     is_waiting: bool,
     rate: f64,
     until: Option<Time>,
@@ -69,7 +71,7 @@ impl PartialEq for WordsSight {
 /// Выбранное. Лежит за указателем: клипов бывают тысячи, а меняется выбор редко.
 #[derive(Debug, PartialEq)]
 struct ChosenSight {
-    clips: Vec<ClipId>,
+    clips: Arc<Vec<ClipId>>,
     transition: Option<TransitionId>,
     marker: Option<MarkerId>,
     keys: Vec<KeyframeSelection>,
@@ -90,6 +92,9 @@ struct OpenSight {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Sight {
+    /// Документ, на который смотрели, и клип, о котором говорит выделение. Ищут его по всему монтажу, поэтому ответ помнят.
+    read_at: SeenVersion,
+    subject: Option<ClipId>,
     variant: VariantId,
     place: Place,
     player: PlayerSight,
@@ -138,15 +143,29 @@ impl Sight {
 impl EditorApp {
     /// `former` — прежний взгляд: неизменившееся берут из него, не копируя.
     pub(super) fn window_sight(&self, context: &Context, former: Option<&Sight>) -> Sight {
+        let read_at = self.controller.seen_version();
+        let selected = self.state.selection().shared_clips();
+        let same = former.filter(|former| {
+            former.read_at == read_at && Arc::ptr_eq(&former.chosen.clips, &selected)
+        });
+        let subject = same.map_or_else(
+            || {
+                let subject = self.controller.document().sole_subject(&selected);
+                subject.map(Clip::id)
+            },
+            |same| same.subject,
+        );
         let former = former.map(|former| &former.chosen);
         let chosen = former.filter(|former| self.still_chosen(former));
         Sight {
+            read_at,
+            subject,
             variant: self.controller.variant(),
             place: self.controller.place(),
             player: self.player_sight(),
             range: self.selected_range(),
             chosen: chosen.map_or_else(|| Arc::new(self.chosen_sight()), Arc::clone),
-            open: self.open_sight(),
+            open: self.open_sight(subject),
             tools: self.tools_sight(),
             export: self.export_ui.told(),
             busy: self.busy_with(context),
@@ -158,7 +177,7 @@ impl EditorApp {
         let is_playing = player.is_playing();
         PlayerSight {
             is_playing,
-            is_waiting: is_playing && self.playback.walk().is_none(),
+            is_waiting: is_playing && self.playback.awaits_picture_or_sound(),
             rate: player.rate(),
             until: self.playback.stops_at(),
             sound: if self.playback.has_no_sound_device() {
@@ -186,7 +205,7 @@ impl EditorApp {
             _ => false,
         };
         is_same_text
-            && known.clips == selection.clips()
+            && Arc::ptr_eq(&known.clips, &selection.shared_clips())
             && known.transition == selection.transition()
             && known.marker == self.state.marker.selected()
             && known.keys == self.selected_keyframes()
@@ -196,7 +215,7 @@ impl EditorApp {
         let selection = self.state.selection();
         let span = self.state.speech_selection.span();
         ChosenSight {
-            clips: selection.clips().to_vec(),
+            clips: selection.shared_clips(),
             transition: selection.transition(),
             marker: self.state.marker.selected(),
             keys: self.selected_keyframes(),
@@ -207,10 +226,10 @@ impl EditorApp {
         }
     }
 
-    fn open_sight(&self) -> OpenSight {
+    fn open_sight(&self, subject: Option<ClipId>) -> OpenSight {
         let state = &self.state;
-        let subject = self.controller.document();
-        let subject = subject.sole_subject(state.selection().clips());
+        let document = self.controller.document();
+        let subject = subject.and_then(|clip| document.clip(clip));
         let effect = subject.and_then(|clip| state.effect_choice.of(clip));
         let pins = &state.pin_tool;
         OpenSight {
@@ -219,11 +238,19 @@ impl EditorApp {
                 // Коррекция, которой на клипе ещё нет: имени у неё нет тоже.
                 ChosenEffect::Offered => None,
             }),
-            mask: state.mask_tool.edited().map(DocumentObject::Mask),
-            pin: pins
-                .clip()
-                .zip(pins.chosen())
-                .map(|(clip, pin)| DocumentObject::Pin { clip, pin }),
+            // Панель закроет своё, когда до неё дойдёт очередь: удалённого в снимке уже нет.
+            mask: subject.and_then(|clip| {
+                let mask = state.mask_tool.edited()?;
+                clip.mask(mask).map(|_| DocumentObject::Mask(mask))
+            }),
+            pin: subject.and_then(|clip| {
+                let pin = pins.chosen().filter(|_| pins.clip() == Some(clip.id()))?;
+                let mut known = clip.pins()?.numbers();
+                let clip = clip.id();
+                known
+                    .any(|own| own == pin)
+                    .then_some(DocumentObject::Pin { clip, pin })
+            }),
             zone: subject.and_then(|clip| {
                 let (zone, clip) = (state.zones.open_of(clip)?, clip.id());
                 Some(DocumentObject::Zone { clip, zone })
@@ -232,8 +259,15 @@ impl EditorApp {
                 let (force, clip) = (state.particles.open_of(clip)?, clip.id());
                 Some(DocumentObject::Force { clip, force })
             }),
-            tracked_object: state.track_tool.open_object().map(DocumentObject::Tracked),
-            table: state.tables.open_table(),
+            tracked_object: state
+                .track_tool
+                .open_object()
+                .filter(|object| document.tracked_objects().get(*object).is_some())
+                .map(DocumentObject::Tracked),
+            table: state
+                .tables
+                .open_table()
+                .filter(|table| document.tables().get(*table).is_some()),
         }
     }
 
@@ -275,11 +309,11 @@ impl EditorApp {
     }
 
     /// Снимок словами языка.
-    pub(super) fn window_told(&self, sight: &Sight) -> WindowState {
+    pub(super) fn window_told(&self, sight: &Sight, player: &PlayerState) -> WindowState {
         WindowState {
             version: self.window_teller.version,
             place: place_name(sight.place, sight.variant),
-            player: self.player_told(sight),
+            player: player.clone(),
             range: sight.range.map(span_told),
             chosen: self.chosen_told(&sight.chosen),
             open: OpenObjects {
@@ -330,7 +364,7 @@ impl EditorApp {
             marker: chosen.marker.map(|marker| ObjectId::Marker(marker.value())),
             keys: keys.collect(),
             words: words.and_then(|words| {
-                let found = self.words_of(words.span)?;
+                let found = SelectedWords::find(&words.lines, words.span)?;
                 let (from, to) = found.heard()?;
                 Some(ChosenWords {
                     from: moment(from),
@@ -346,5 +380,43 @@ fn span_told(range: TimeRange) -> TimeSpan {
     TimeSpan {
         from: moment(range.start()),
         to: moment(range.end()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{app::editing_tests::Window, editor::EditorCommand, model::project::TrackKind};
+
+    /// Выделяют и тысячи клипов, а взглядов в секунду десятки. Ничего не изменилось — второй взгляд берёт прежнее целиком, не
+    /// копируя и не сверяя клипов по одному.
+    #[test]
+    fn a_second_look_takes_the_former_choice() {
+        let mut window = Window::new();
+        let clips: Vec<_> = [TrackKind::Video, TrackKind::Audio]
+            .into_iter()
+            .flat_map(|kind| window.clips(kind))
+            .map(|clip| clip.id())
+            .collect();
+        let context = window.harness.ctx.clone();
+        let app = window.app();
+        app.state.set_selection(&clips, false);
+        let first = app.window_sight(&context, None);
+        assert_eq!(first.subject, Some(clips[0]), "пара — один клип");
+        let second = app.window_sight(&context, Some(&first));
+        assert!(Arc::ptr_eq(&first.chosen, &second.chosen));
+        assert!(second.changed_since(&first).is_empty());
+        app.state.set_selection(&clips[1..], false);
+        let third = app.window_sight(&context, Some(&second));
+        assert_eq!(third.changed_since(&second), [WindowPart::Chosen]);
+        assert_eq!(third.subject, Some(clips[1]), "остался прежний клип");
+
+        // Выбрано то же самое, а пары больше нет: чьи ручки открыты, ищут заново.
+        app.state.set_selection(&clips, false);
+        let pair = app.window_sight(&context, None);
+        app.apply_command(EditorCommand::UnlinkClips {
+            clips: clips.clone(),
+        });
+        assert_eq!(app.window_sight(&context, Some(&pair)).subject, None);
     }
 }
