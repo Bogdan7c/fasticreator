@@ -1,7 +1,7 @@
-//! Что показали человеку чужие программы: на что они указывают и какое место открыли вместо него.
+//! На что указали человеку чужие программы.
 //!
-//! Выбранного человеком это не касается: Delete, стрелки и вставка относятся только к тому, что выбрал он сам. Выбирает и открывает
-//! указанное тоже он, кнопкой Show.
+//! Выбранного и открытого им это не касается: клавиши относятся только к тому, что выбрал он сам. Переходит, выбирает и открывает
+//! тоже он, кнопкой Show.
 use crate::{
     model::{
         difference::DocumentObject,
@@ -10,7 +10,7 @@ use crate::{
     },
     state::{client_view::Seat, key_desk::KeyframeSelection, speech_selection::WordSpan},
 };
-use protocol::ClientId;
+use protocol::ConnectorId;
 
 /// На что указала программа.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +24,8 @@ pub enum Pointed {
     /// Слова и отрезок, где они звучат.
     Words(WordSpan, TimeRange),
     Span(TimeRange),
+    /// Само место: ветка, монтаж, вид, формат кадра.
+    Place,
 }
 
 impl Pointed {
@@ -32,48 +34,43 @@ impl Pointed {
         match self {
             Self::Object { owner, .. } => *owner,
             Self::Key(key) => Some(key.clip),
-            Self::Words(..) | Self::Span(_) => None,
+            Self::Words(..) | Self::Span(_) | Self::Place => None,
         }
     }
 
     pub const fn span(&self) -> Option<TimeRange> {
         match self {
             Self::Words(_, span) | Self::Span(span) => Some(*span),
-            Self::Object { .. } | Self::Key(_) => None,
+            Self::Object { .. } | Self::Key(_) | Self::Place => None,
+        }
+    }
+
+    /// Таблица открывается вместо дорожек.
+    pub const fn table(&self) -> Option<TableId> {
+        match self {
+            Self::Object {
+                object: DocumentObject::Table(table),
+                ..
+            } => Some(*table),
+            _ => None,
         }
     }
 }
 
-/// Место, где человек был до программы.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FormerPlace {
-    pub seat: Seat,
-    pub table: Option<TableId>,
-}
-
-/// Что сделала программа.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Deed {
-    /// `seat` — где это стоит: номера вещей в другой ветке и в другом монтаже другие.
-    PointsAt { what: Pointed, seat: Seat },
-    /// `opened` — место, которое она открыла. Ушёл человек оттуда сам — возвращаться уже незачем.
-    Opened {
-        opened: FormerPlace,
-        former: FormerPlace,
-    },
-}
-
-/// Подпись о том, что сделала программа. Словами её пишет окно.
+/// Подпись о том, на что указали.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
-    pub by: ClientId,
+    /// Подсветка переживает уход программы, поэтому помнят не её, а коннектор.
+    pub by: ConnectorId,
     /// Имя, которым владелец назвал программу: её собственным словам о себе верить незачем.
     pub name: String,
-    /// На что указано или что открыто: «Mask of “Title”».
+    pub what: Pointed,
+    /// Где это стоит: номера вещей в другой ветке и в другом монтаже другие.
+    pub seat: Seat,
+    /// На что указано: «Mask of “Title”».
     pub title: String,
     /// Зачем, словами самой программы.
     pub why: Option<String>,
-    pub deed: Deed,
 }
 
 /// Чего хочет человек, глядя на подпись.
@@ -81,11 +78,10 @@ pub struct Note {
 pub enum NoteWish {
     /// Показать указанное: выбрать и открыть его.
     Show,
-    GoBack,
     Close,
 }
 
-/// Подписи программ, последняя — в конце. Подсветка у каждой программы одна, а место у окна одно на всех.
+/// Подписи программ, последняя — в конце. Подсветка у каждого коннектора одна.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PointingBoard {
     notes: Vec<Note>,
@@ -108,31 +104,15 @@ impl PointingBoard {
         self.notes.len().saturating_sub(1)
     }
 
-    /// Новая подсветка программы гасит её прежнюю, новое место — подпись о прежнем.
+    /// Новая подсветка коннектора гасит его прежнюю.
     pub fn add(&mut self, note: Note) {
-        let is_replaced = |known: &Note| match note.is_pointing() {
-            true => known.is_pointing() && known.by == note.by,
-            false => !known.is_pointing(),
-        };
-        self.notes.retain(|known| !is_replaced(known));
+        self.stop_pointing(&note.by);
         self.notes.push(note);
     }
 
-    /// Где человек был до того, как его привели в `opened`. `None` — пришёл он сам.
-    pub fn place_before(&self, opened: FormerPlace) -> Option<FormerPlace> {
-        self.notes.iter().find_map(|note| match &note.deed {
-            Deed::Opened {
-                opened: known,
-                former,
-            } if *known == opened => Some(*former),
-            _ => None,
-        })
-    }
-
     /// Программа гасит свою подсветку сама.
-    pub fn stop_pointing(&mut self, by: ClientId) {
-        self.notes
-            .retain(|known| known.by != by || !known.is_pointing());
+    pub fn stop_pointing(&mut self, by: &ConnectorId) {
+        self.notes.retain(|known| known.by != *by);
     }
 
     /// Подпись, которую видно, больше не нужна: видна станет предыдущая.
@@ -150,13 +130,12 @@ impl PointingBoard {
 
     /// Указанное в открытом монтаже и имя того, кто указал.
     fn here(&self) -> impl Iterator<Item = (&Pointed, &str)> {
-        self.notes.iter().filter_map(|note| match &note.deed {
-            Deed::PointsAt { what, seat } => {
-                let is_here = self.here.is_some_and(|here| here.sees_montage_of(*seat));
-                is_here.then_some((what, note.name.as_str()))
-            }
-            Deed::Opened { .. } => None,
-        })
+        let is_here = |note: &&Note| {
+            self.here
+                .is_some_and(|here| here.sees_montage_of(note.seat))
+        };
+        let notes = self.notes.iter().filter(is_here);
+        notes.map(|note| (&note.what, note.name.as_str()))
     }
 
     /// Кто указывает на этот клип или на что-нибудь на нём, и ключ, если указали на ключ.
@@ -191,12 +170,6 @@ impl PointingBoard {
     }
 }
 
-impl Note {
-    pub const fn is_pointing(&self) -> bool {
-        matches!(self.deed, Deed::PointsAt { .. })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,54 +186,37 @@ mod tests {
         }
     }
 
-    fn note(by: u64, deed: Deed) -> Note {
+    fn note(by: &str, what: Pointed) -> Note {
         Note {
-            by: ClientId(by),
+            by: ConnectorId::new(by).unwrap(),
             name: format!("Program {by}"),
+            what,
+            seat: seat(),
             title: "Thing".to_owned(),
             why: None,
-            deed,
         }
     }
 
-    fn at(from: i64) -> Deed {
-        let span = TimeRange::new(Time::from_ticks(from), Time::from_ticks(from + 1)).unwrap();
-        Deed::PointsAt {
-            what: Pointed::Span(span),
-            seat: seat(),
-        }
+    fn at(from: i64) -> Pointed {
+        Pointed::Span(TimeRange::assume(
+            Time::from_ticks(from),
+            Time::from_ticks(from + 1),
+        ))
     }
 
-    /// Подсветка у программы одна, а место, которое она открыла, помнят рядом с ней. Чужих подсветок это не трогает.
+    /// Подсветка у коннектора одна, и чужих она не трогает.
     #[test]
-    fn a_program_has_one_highlight_and_one_opened_place() {
+    fn a_program_has_one_highlight() {
         let mut board = PointingBoard::default();
         board.look_from(seat());
-        let place = FormerPlace {
-            seat: seat(),
-            table: None,
-        };
-        board.add(note(1, at(0)));
-        board.add(note(2, at(5)));
-        board.add(note(
-            1,
-            Deed::Opened {
-                opened: place,
-                former: place,
-            },
-        ));
-        board.add(note(1, at(9)));
-        assert_eq!(board.waiting(), 2);
-        let starts: Vec<_> = board
-            .spans()
-            .map(|(span, _)| span.start().ticks())
-            .collect();
-        assert_eq!(starts, [5, 9]);
-        board.stop_pointing(ClientId(1));
+        for (by, from) in [("one", 0), ("two", 5), ("one", 9)] {
+            board.add(note(by, at(from)));
+        }
         assert_eq!(board.waiting(), 1);
-        assert!(!board.shown().unwrap().is_pointing());
-        board.stop_pointing(ClientId(2));
-        assert_eq!(board.waiting(), 0);
+        let starts = board.spans().map(|(span, _)| span.start().ticks());
+        assert_eq!(starts.collect::<Vec<_>>(), [5, 9]);
+        board.stop_pointing(&ConnectorId::new("one").unwrap());
+        assert_eq!(board.shown().unwrap().name, "Program two");
         board.close_shown();
         assert!(board.is_empty());
     }
@@ -274,10 +230,10 @@ mod tests {
             object: DocumentObject::Clip(clip),
             owner: Some(clip),
         };
-        board.add(note(1, Deed::PointsAt { what, seat: seat() }));
+        board.add(note("one", what));
         assert_eq!(board.at_clip(clip), None);
         board.look_from(seat());
-        assert_eq!(board.at_clip(clip), Some(("Program 1", None)));
+        assert_eq!(board.at_clip(clip), Some(("Program one", None)));
         board.look_from(Seat {
             variant: VariantId(2),
             ..seat()

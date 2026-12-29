@@ -1,4 +1,4 @@
-//! Окно редактора для чужих программ: что в нём открыто, выбрано и играет, и просьбы показать, указать, пустить.
+//! Окно редактора для чужих программ: что в нём открыто, выбрано и играет, и просьбы указать, пустить, остановить.
 //!
 //! Хозяин всего этого — окно. Сюда оно кладёт свой снимок, когда тот изменился, и отсюда же берёт просьбы. Чтение смотрит в
 //! положенное: окна оно не будит и кадра не ждёт. У службы окна нет, и порт у неё другой — [`NoWindow`].
@@ -15,11 +15,11 @@ mod told;
 pub use told::{Walk, WindowTold, in_passing, moment};
 
 use super::project::{Asker, Errands};
-use described::{LISTEN, PAUSE, PLAY, POINT, SEEK, SHOW, STATE};
+use described::{PAUSE, PLAY, POINT, SEEK, STATE};
 use kernel::{Acted, Actions, Asked, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
     Capability, NoInput, Place, Refusal, RefusalCode, Value,
-    window::{PlayerPlay, PlayerSeek, PointAt, SeenWindow, WindowBusy, WindowShow},
+    window::{PlayerPlay, PlayerSeek, PointAt, WindowBusy},
 };
 use serde::de::DeserializeOwned;
 use std::{
@@ -30,23 +30,19 @@ use std::{
 /// Чего просят у окна.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WindowWish {
-    Show(WindowShow),
     Point(PointAt),
     Play(PlayerPlay),
-    Pause(SeenWindow),
+    Pause,
     Seek(PlayerSeek),
-    ListenWithoutGaps(SeenWindow),
 }
 
 impl WindowWish {
     fn read(action: &str, input: &Value) -> Result<Self, Refusal> {
         Ok(match action {
-            SHOW => Self::Show(parsed(input)?),
             POINT => Self::Point(parsed(input)?),
             PLAY => Self::Play(parsed(input)?),
-            PAUSE => Self::Pause(parsed(input)?),
+            PAUSE => parsed::<NoInput>(input).map(|_| Self::Pause)?,
             SEEK => Self::Seek(parsed(input)?),
-            LISTEN => Self::ListenWithoutGaps(parsed(input)?),
             _ => {
                 let unknown = Refusal::new(RefusalCode::UnknownOperation);
                 return Err(unknown.because(reasons::ACTION_UNKNOWN));
@@ -54,14 +50,14 @@ impl WindowWish {
         })
     }
 
-    /// Снимок окна, на который смотрел просивший.
-    const fn version(&self) -> Option<u64> {
+    /// Снимок окна, по которому сверяют место. Остановить можно где угодно, а кто назвал место сам, того сверять не с чем.
+    fn version(&self) -> Option<u64> {
         match self {
-            Self::Show(show) => show.version,
+            Self::Point(point) if point.place.is_some() => None,
             Self::Point(point) => point.version,
             Self::Play(play) => play.version,
             Self::Seek(seek) => seek.version,
-            Self::Pause(seen) | Self::ListenWithoutGaps(seen) => seen.version,
+            Self::Pause => None,
         }
     }
 }

@@ -16,7 +16,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-const SHOW: &str = "window.show";
+const POINT: &str = "window.point_at";
 const STATE: &str = "window.state";
 
 /// Проект видно только в этой ветке.
@@ -53,13 +53,13 @@ struct Window {
 
 fn absent(name: &str) -> Option<Refusal> {
     let refusal = Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_ABSENT);
-    [SHOW, STATE].contains(&name).then_some(refusal)
+    [POINT, STATE].contains(&name).then_some(refusal)
 }
 
 impl Actions for Window {
     fn list(&self) -> Vec<Capability> {
         let rights = vec![Right::ControlPlayback];
-        let show = capability(SHOW, CapabilityKind::Action, rights);
+        let show = capability(POINT, CapabilityKind::Action, rights);
         (!self.is_absent).then_some(show).into_iter().collect()
     }
 
@@ -127,13 +127,13 @@ fn an_action_allowed_in_one_project_is_not_done_in_another() {
     let (desk, window) = desk(Window::default());
     let ann = desk.editor("ann");
     ann.listen(&[Topic::Document]);
-    ann.act("one", SHOW, json!({})).unwrap();
+    ann.act("one", POINT, json!({})).unwrap();
     window.changes_project.store(true, Ordering::SeqCst);
-    let done = ann.act("two", SHOW, json!({}));
+    let done = ann.act("two", POINT, json!({}));
     assert_eq!(reason(done), reasons::PROJECT_REPLACED);
     // Узнала о новом проекте — просит уже о нём.
     let seen = ann.hear().told_up_to;
-    ann.act_seeing(seen, "three", SHOW, json!({})).unwrap();
+    ann.act_seeing(seen, "three", POINT, json!({})).unwrap();
     let asked = window.asked.lock().unwrap();
     assert_eq!(asked.len(), 2, "просьба о прежнем проекте исполнена");
     assert_ne!(asked[0], asked[1], "проекты не отличить");
@@ -162,12 +162,12 @@ fn what_the_program_lacks_has_a_reason() {
         ..Window::default()
     });
     let ann = desk.editor("ann");
-    let shown = ann.act("one", SHOW, json!({}));
+    let shown = ann.act("one", POINT, json!({}));
     assert_eq!(reason(shown), reasons::WINDOW_ABSENT);
     assert_eq!(reason(ann.read(STATE, json!({}))), reasons::WINDOW_ABSENT);
     let unknown = ann.act("two", "window.dance", json!({}));
     assert_ne!(reason(unknown), reasons::WINDOW_ABSENT);
-    let names = [SHOW, STATE, "window.dance"];
+    let names = [POINT, STATE, "window.dance"];
     let ask = Ask {
         place: Place::root(MAIN),
         operations: names.map(str::to_owned).to_vec(),
@@ -181,7 +181,7 @@ fn what_the_program_lacks_has_a_reason() {
         Availability::Refused(refusal) => refusal.reason.as_deref(),
         other => panic!("{name}: {other:?}"),
     };
-    assert_eq!(said(SHOW), Some(reasons::WINDOW_ABSENT));
+    assert_eq!(said(POINT), Some(reasons::WINDOW_ABSENT));
     assert_eq!(said(STATE), Some(reasons::WINDOW_ABSENT));
     assert_eq!(said("window.dance"), None);
     assert!(window.asked.lock().unwrap().is_empty());

@@ -208,12 +208,10 @@ fn rights_are_checked_by_the_kernel() {
     let watcher = desk.bench.guest("Watcher", vec![grant(Right::ReadProject)]);
     assert_eq!(watcher.window().unwrap().chosen, Default::default());
     for (action, input) in [
-        ("window.show", json!({})),
         ("window.point_at", json!({ "at": "nothing" })),
         ("player.play", json!({})),
         ("player.pause", json!({})),
         ("player.seek", json!({ "at": "1s" })),
-        ("player.listen_without_gaps", json!({})),
     ] {
         let refused = desk.bench.act(&watcher, action, input).unwrap_err();
         let refusal = refused.refusal().unwrap();

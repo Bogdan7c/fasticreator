@@ -2,7 +2,7 @@
 //! и дорожек не закрывает и под руку не попадает.
 use crate::{
     config::AppConfig,
-    state::pointing::{Deed, Note, NoteWish, PointingBoard},
+    state::pointing::{Note, NoteWish, Pointed, PointingBoard},
     theme::{fonts, shape::SMALL_RADIUS},
     widgets::{
         chrome::{draw_focus_ring, icon_button, report_button_accessibility},
@@ -36,12 +36,8 @@ pub fn show(row: &mut Ui, board: &PointingBoard, config: &AppConfig) -> Option<N
     if close.clicked() {
         wish = Some(NoteWish::Close);
     }
-    let (label, asked) = match note.deed {
-        Deed::PointsAt { .. } => ("Show", NoteWish::Show),
-        Deed::Opened { .. } => ("Go back", NoteWish::GoBack),
-    };
-    if button(row, label, config) {
-        wish = Some(asked);
+    if button(row, "Show", config) {
+        wish = Some(NoteWish::Show);
     }
     let words = words(note, board.waiting(), config);
     let whole = words.text.clone();
@@ -58,9 +54,12 @@ fn words(note: &Note, waiting: usize, config: &AppConfig) -> LayoutJob {
     let size = config.layout.pointing.button_text;
     let quiet = TextFormat::simple(FontId::proportional(size), theme.text_secondary);
     let plain = TextFormat::simple(FontId::proportional(size), theme.text_primary);
-    let deed = match note.deed {
-        Deed::PointsAt { .. } => " points at ",
-        Deed::Opened { .. } => " opened ",
+    // Место не на экране: на него не указать, его советуют открыть.
+    let is_elsewhere = note.what == Pointed::Place || note.what.table().is_some();
+    let deed = if is_elsewhere {
+        " suggests looking at "
+    } else {
+        " points at "
     };
     let mut line = LayoutJob::default();
     line.append(

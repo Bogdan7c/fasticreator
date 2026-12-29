@@ -131,13 +131,13 @@ fn readiness_is_judged_by_the_last_picture() {
         WindowBusy::VoiceRecording,
     ] {
         desk.tell(standing(Some(doing)));
-        for action in [SHOW, PLAY, PAUSE, SEEK, LISTEN] {
+        for action in [PLAY, PAUSE, SEEK] {
             assert_eq!(reason(action), busy, "{action} {doing:?}");
         }
         assert_eq!(reason(POINT), None, "{doing:?}");
     }
     desk.tell(standing(None));
-    assert_eq!(reason(SHOW), None);
+    assert_eq!(reason(PLAY), None);
 }
 
 /// Смотревший на снимок до перехода видел другое место. Не назвал снимка — смотрел на нынешний.
@@ -170,14 +170,14 @@ fn every_described_action_is_read() {
         let broken = WindowWish::read(&action.id, &json!({ "nonsense": 1 })).unwrap_err();
         let reason = broken.reason.as_deref();
         assert_eq!(reason, Some(reasons::MESSAGE_MALFORMED), "{}", action.id);
-        assert!(action.refusals.contains(&reasons::WINDOW_MOVED.to_owned()));
+        let can_move = action.refusals.contains(&reasons::WINDOW_MOVED.to_owned());
+        assert_eq!(can_move, action.id != PAUSE, "{}", action.id);
         let is_told_busy = action.refusals.contains(&reasons::WINDOW_BUSY.to_owned());
         assert_eq!(is_told_busy, described::waits_for_the_hand(&action.id));
     }
     let unknown = WindowWish::read("window.dance", &json!({})).unwrap_err();
     assert_eq!(unknown.reason.as_deref(), Some(reasons::ACTION_UNKNOWN));
-    let pause = WindowWish::Pause(SeenWindow::default());
-    assert_eq!(WindowWish::read(PAUSE, &Value::Null), Ok(pause));
+    assert_eq!(WindowWish::read(PAUSE, &Value::Null), Ok(WindowWish::Pause));
 }
 
 /// У службы окна нет: в списке этих имён нет, а на прямой вопрос отвечают причиной. Незнакомое имя так и остаётся незнакомым.
@@ -227,8 +227,7 @@ fn a_wish_nobody_took_is_taken_back() {
         project: session.view(owner).unwrap().project,
         place: Place::root(VariantId::MAIN),
     };
-    let pause = WindowWish::Pause(SeenWindow::default());
-    let refusal = errands.ask_window(pause, by).unwrap_err();
+    let refusal = errands.ask_window(WindowWish::Pause, by).unwrap_err();
     assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
     assert!(errands.take().is_none());
 }

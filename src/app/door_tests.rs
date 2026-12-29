@@ -86,7 +86,12 @@ impl Bench {
     /// Программа с этим именем и этими правами.
     pub(super) fn guest(&mut self, name: &str, grants: Vec<Grant>) -> Client {
         let (connector, secret) = self.connector(name, grants);
-        let entrance = Entrance::knock(&connector, &secret).unwrap();
+        self.enter(&connector, &secret)
+    }
+
+    /// Программа входит через уже заведённый коннектор.
+    pub(super) fn enter(&mut self, connector: &str, secret: &str) -> Client {
+        let entrance = Entrance::knock(connector, secret).unwrap();
         let settings = Settings {
             answer_within: PATIENCE,
             reconnect_for: PATIENCE,

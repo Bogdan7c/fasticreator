@@ -247,22 +247,8 @@ pub enum WindowPart {
     Busy,
 }
 
-/// Показать другое место: ветку, монтаж, вид графики, формат кадра, таблицу. То же, что сделал бы человек щелчком, и вернуться
-/// он сможет тоже одним.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct WindowShow {
-    /// Ветка, монтаж, вид и формат. Не названо — прежнее.
-    pub place: Option<Place>,
-    /// Таблица на месте монтажа. Не названа — виден сам монтаж.
-    pub table: Option<ObjectId>,
-    /// Номер снимка окна, на который вы смотрели. С тех пор человек ушёл в другое место — ответ `window.moved`. Не назван —
-    /// нынешний.
-    pub version: Option<u64>,
-}
-
 /// Указать человеку на что-то. Окно подсвечивает это и подписывает именем программы, а выбирает и открывает сам человек, кнопкой
-/// Show. Выбранного им это не меняет. Подсветка у программы одна: новая гасит прежнюю.
+/// Show. Открытого и выбранного это не меняет. Подсветка у коннектора одна: новая гасит прежнюю. Уход программы её не гасит.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PointAt {
@@ -273,7 +259,7 @@ pub struct PointAt {
     /// Зачем: несколько слов одной строкой, не длиннее 200 знаков.
     #[serde(default)]
     pub why: Option<String>,
-    /// Номер снимка окна, на который вы смотрели.
+    /// Номер снимка окна, на который вы смотрели. Нужен, только если `place` не названо.
     #[serde(default)]
     pub version: Option<u64>,
 }
@@ -282,12 +268,14 @@ pub struct PointAt {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PointTarget {
-    /// Клип, переход, маркер, правка, маска, булавка, зона копий, сила или отслеженный предмет.
+    /// Клип, переход, маркер, правка, маска, булавка, зона копий, сила, отслеженный предмет или таблица.
     Object(ObjectId),
     Key(ChosenKey),
     /// Слова, которые звучат в этом отрезке хотя бы частью.
     Words(TimeSpan),
     Span(TimeSpan),
+    /// Само место из `place`: ветка, монтаж, вид, формат кадра.
+    Place,
     /// Погасить свою подсветку.
     Nothing,
 }
@@ -313,13 +301,5 @@ pub struct PlayerSeek {
     pub at: String,
     /// Номер снимка окна, на который вы смотрели: время отсчитывают от начала открытого монтажа.
     #[serde(default)]
-    pub version: Option<u64>,
-}
-
-/// Просьба к показу без условий.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct SeenWindow {
-    /// Номер снимка окна, на который вы смотрели.
     pub version: Option<u64>,
 }

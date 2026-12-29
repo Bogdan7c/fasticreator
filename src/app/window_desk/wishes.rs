@@ -26,36 +26,35 @@ impl EditorApp {
         match wish {
             // Указать можно и под рукой человека: ни места, ни выбора, ни показа это не меняет.
             WindowWish::Point(point) => self.point_wanted(&point, by),
-            WindowWish::Show(show) => {
-                self.check_rest(by, context)?;
-                self.show_wanted(&show, by)
-            }
             WindowWish::Play(play) => {
-                self.check_rest(by, context)?;
+                self.take_player(context)?;
+                self.check_place(by)?;
                 self.play_wanted(&play)
             }
-            WindowWish::Pause(_) => {
-                self.check_rest(by, context)?;
-                self.look_at_player()?;
-                self.apply_transport_action(TransportAction::Pause);
-                Ok(())
-            }
             WindowWish::Seek(seek) => {
-                self.check_rest(by, context)?;
+                self.take_player(context)?;
+                self.check_place(by)?;
                 self.seek_wanted(&seek)
             }
-            WindowWish::ListenWithoutGaps(_) => {
-                self.check_rest(by, context)?;
-                self.listen_wanted(context)
+            // Остановить просят то, что звучит, где бы человек ни был.
+            WindowWish::Pause => {
+                self.take_player(context)?;
+                self.apply_transport_action(TransportAction::Pause);
+                Ok(())
             }
         }
     }
 
-    /// Свободен ли человек и там ли он, где его видела программа.
-    fn check_rest(&self, by: &Asker, context: &Context) -> Result<(), Refusal> {
-        if let Some(busy) = self.busy_with(context) {
-            return Err(busy_with(busy));
+    /// Свободен ли человек и есть ли чем играть.
+    fn take_player(&mut self, context: &Context) -> Result<(), Refusal> {
+        match self.busy_with(context) {
+            Some(busy) => Err(busy_with(busy)),
+            None => self.look_at_player(),
         }
+    }
+
+    /// Там ли человек, где его видела программа: время отсчитывают от начала открытого монтажа.
+    fn check_place(&self, by: &Asker) -> Result<(), Refusal> {
         let here = place_name(self.controller.place(), self.controller.variant());
         if here == by.place {
             return Ok(());

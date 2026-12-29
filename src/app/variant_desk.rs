@@ -342,20 +342,16 @@ impl EditorApp {
         }
     }
 
-    /// Показывает ветку. Объяснить отказ — дело того, кто просил.
-    pub(super) fn try_show_variant(&mut self, variant: VariantId) -> Result<(), NotShown> {
+    /// Показывает ветку. Отвечает, на экране ли она.
+    pub(super) fn show_variant(&mut self, variant: VariantId) -> bool {
         // Дубль принадлежит ветке, под которую говорили, а открытая обрезка — тому, что на экране.
         self.keep_voice_take_now();
         self.finish_open_crop();
-        self.controller.show_variant(variant)?;
-        self.follow_shown();
-        Ok(())
-    }
-
-    /// То же по просьбе человека: причину отказа он прочитает в окне. Отвечает, на экране ли ветка.
-    pub(super) fn show_variant(&mut self, variant: VariantId) -> bool {
-        match self.try_show_variant(variant) {
-            Ok(()) => true,
+        match self.controller.show_variant(variant) {
+            Ok(()) => {
+                self.follow_shown();
+                true
+            }
             Err(NotShown::GestureOpen) => {
                 self.state.notify("Finish the current change first.");
                 false

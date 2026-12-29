@@ -114,23 +114,34 @@ impl DoorDesk {
         if is_quiet {
             return Vec::new();
         }
-        let (_, questions) = self.who_is_here();
+        let (participants, questions) = self.who_is_here();
         let questions = questions.into_iter().map(|question| DoorQuestion {
             name: self
-                .name_of(question.client)
-                .unwrap_or_else(|| "A program".to_owned()),
+                .connector_among(&participants, question.client)
+                .map_or_else(|| "A program".to_owned(), |own| own.name),
             question,
         });
         questions.collect()
     }
 
-    /// Имя, которым владелец назвал программу. `None` — она не подключена.
-    pub fn name_of(&self, client: ClientId) -> Option<String> {
-        let mut connections = self.door.connections().into_iter();
-        let here = connections.find(|connection| connection.client == Some(client))?;
-        let mut list = self.admission.list().into_iter();
-        list.find(|own| Some(&own.id) == here.connector.as_ref())
-            .map(|own| own.name)
+    /// Коннектор, через который пришла программа. Её самой уже может и не быть.
+    pub fn connector_of(&self, client: ClientId) -> Option<Connector> {
+        self.connector_among(&self.who_is_here().0, client)
+    }
+
+    fn connector_among(&self, known: &[Participant], client: ClientId) -> Option<Connector> {
+        let id = known
+            .iter()
+            .find(|one| one.id == client)?
+            .connector
+            .as_ref()?;
+        self.admission.list().into_iter().find(|own| own.id == *id)
+    }
+
+    /// Пускают ли ещё этот коннектор.
+    pub fn lets_in(&self, connector: &ConnectorId) -> bool {
+        let mut known = self.admission.list().into_iter();
+        self.is_open() && known.any(|own| own.is_on && own.id == *connector)
     }
 
     /// Дверь закрыта — и спрашивать не о ком.

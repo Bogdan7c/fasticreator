@@ -8,7 +8,7 @@ use client::{
     Client, Entrance, Error, Launch, News,
     protocol::{
         EventBody, Place, Right, Topic, VERSION, VariantId,
-        window::{PlayerPlay, PointTarget, WindowShow},
+        window::{PlayerPlay, PointTarget},
     },
 };
 use document::project_file::load_document;
@@ -313,12 +313,10 @@ fn a_service_says_it_has_no_window() {
     assert_eq!(of_window.collect::<Vec<_>>(), [""; 0]);
     let absent = |error: Error| assert_eq!(error.reason(), Some("window.absent"));
     absent(client.window().unwrap_err());
-    absent(client.show(&WindowShow::default()).unwrap_err());
     absent(client.point_at(PointTarget::Nothing, None).unwrap_err());
     absent(client.play(&PlayerPlay::default()).unwrap_err());
     absent(client.pause().unwrap_err());
     absent(client.seek("1s").unwrap_err());
-    absent(client.listen_without_gaps().unwrap_err());
     let unknown = client.act("window.dance", json!({})).unwrap_err();
     assert_ne!(unknown.reason(), Some("window.absent"));
 }

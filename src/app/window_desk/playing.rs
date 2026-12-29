@@ -1,4 +1,4 @@
-//! Пустить показ, встать на время, послушать без пауз. И время, каким его пишут программы.
+//! Пустить показ и встать на время. И время, каким его пишут программы.
 use super::super::EditorApp;
 use crate::{
     model::{
@@ -8,7 +8,6 @@ use crate::{
     session::window::moment,
     state::player::{PlayOrder, PlayRate, TransportAction},
 };
-use egui::Context;
 use kernel::reasons;
 use operations::{
     Names, reasons as language,
@@ -21,10 +20,9 @@ use protocol::{
 
 impl EditorApp {
     pub(super) fn play_wanted(&mut self, play: &PlayerPlay) -> Result<(), Refusal> {
-        self.look_at_player()?;
         let is_asked_nothing = play.from.is_none() && play.until.is_none() && play.rate.is_none();
         if is_asked_nothing && self.state.player.is_playing() {
-            // Уже играет, и ничего другого не просят. Пробы без пауз это тоже касается: звучит она, а не монтаж.
+            // Уже играет, и ничего другого не просят. Пробы без пауз, которую пустил человек, это тоже касается.
             return Ok(());
         }
         let document = self.controller.document();
@@ -81,28 +79,8 @@ impl EditorApp {
     }
 
     pub(super) fn seek_wanted(&mut self, seek: &PlayerSeek) -> Result<(), Refusal> {
-        self.look_at_player()?;
         let at = self.moment_of(self.controller.document(), &seek.at, "at")?;
         self.apply_transport_action(TransportAction::Seek(at));
-        Ok(())
-    }
-
-    pub(super) fn listen_wanted(&mut self, context: &Context) -> Result<(), Refusal> {
-        self.look_at_player()?;
-        self.hear_speech()?;
-        if self.playback.trial().is_some() {
-            return Ok(());
-        }
-        if !self.finds_gaps() {
-            let refusal = Refusal::new(RefusalCode::NotFound);
-            return Err(refusal.because(reasons::SPEECH_NO_GAPS));
-        }
-        if !self.listen_without_gaps() {
-            // Собрать такой монтаж не вышло: человеку причину уже сказали, а играет всё прежнее.
-            return Err(Refusal::new(RefusalCode::Failed).because(reasons::SPEECH_NOT_SHORTENED));
-        }
-        // Остановить пробу человек сможет там же, где сам её пускает.
-        self.show_speech(context);
         Ok(())
     }
 

@@ -142,12 +142,10 @@ pub fn acted(action: &str) -> Option<&'static str> {
         "variant.choose" => "Looked at a variant",
         "variant.accept" => "Took work from a variant",
         "history.revert" => "Took back its own change",
-        "window.show" => "Opened another place in the editor",
         "window.point_at" => "Pointed at something",
         "player.play" => "Started playback",
         "player.pause" => "Stopped playback",
         "player.seek" => "Moved the playhead",
-        "player.listen_without_gaps" => "Played the video without its pauses",
         _ => return None,
     })
 }

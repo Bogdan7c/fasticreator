@@ -17,11 +17,9 @@ fn is_refused(desk: &mut Desk, doing: WindowBusy) {
     let revision = desk.app().controller.revision();
     assert_eq!(before.busy, Some(doing));
     for (action, input) in [
-        ("window.show", json!({ "place": before.place })),
         ("player.seek", json!({ "at": "7s" })),
         ("player.play", json!({ "from": "7s" })),
         ("player.pause", json!({})),
-        ("player.listen_without_gaps", json!({})),
     ] {
         let refusal = desk.refusal(action, input);
         assert_eq!(refusal.reason.as_deref(), Some(reasons::WINDOW_BUSY));
@@ -257,21 +255,4 @@ fn a_key_of_the_same_frame_goes_first() {
         "пробел остановил чужое"
     );
     assert_eq!(desk.app().fake_playback().state().plays, 1);
-    desk.done("player.pause", json!({}));
-
-    // Delete нажат по клипу, который человек видел, а место программа сменила уже после.
-    let place = protocol::Place::root(desk.app().controller.make_variant("Try").unwrap());
-    let shown = desk.queued(
-        |client| client.act("window.show", json!({ "place": place })),
-        |desk| {
-            let harness = &mut desk.window().harness;
-            harness.key_press(Key::Delete);
-            harness.step();
-        },
-    );
-    shown.unwrap();
-    assert_eq!(desk.count(TrackKind::Video), 2, "стёрто в другой ветке");
-    assert!(desk.app().show_variant(protocol::VariantId::MAIN));
-    desk.window().settle();
-    assert_eq!(desk.count(TrackKind::Video), 1);
 }

@@ -7,14 +7,15 @@ use crate::{
         effects::BuiltInEffect,
         keyframe::{KeyframeParameter, StyleParameter},
         mask::{MaskOwner, MaskTemplate, MaskVector},
-        project::{LinkPolicy, MaskEdit},
+        project::{LinkPolicy, MaskEdit, SequenceId},
         simulation::{ForcePush, ParticlePreset},
     },
+    session::door::DoorAction,
 };
 use egui::{Event, Key, Modifiers};
 use kernel::reasons;
 use operations::reasons as language;
-use protocol::{Place, Sequence, VariantId, window::ChosenKey};
+use protocol::{ConnectorId, Place, Sequence, VariantId, window::ChosenKey};
 
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
 
@@ -263,8 +264,8 @@ fn chosen_notes_stay_on_the_screen() {
     assert_eq!(desk.count(TrackKind::Video), 1, "повторили невидимое");
 }
 
-/// Подсветка у программы одна. Гаснет она по просьбе самой программы, от креста, с пропажей предмета, с уходом программы и со
-/// сменой проекта.
+/// Подсветка у программы одна. Гаснет она по просьбе самой программы, от креста, с пропажей предмета, когда коннектору закрыли
+/// вход, и со сменой проекта. Уход программы её не гасит: короткий сценарий показал и закончил.
 #[test]
 fn a_highlight_goes_out() {
     let mut desk = Desk::new();
@@ -285,19 +286,36 @@ fn a_highlight_goes_out() {
     assert_eq!(lit(&mut desk), [false, false]);
 
     // Две программы — две подсветки, а подпись видна последняя.
-    let other = desk.bench.guest(
-        "Other",
-        vec![grant(Right::ReadProject), grant(Right::ControlPlayback)],
-    );
+    let grants = vec![grant(Right::ReadProject), grant(Right::ControlPlayback)];
+    let (connector, secret) = desk.bench.connector("Script", grants);
+    let points = |desk: &mut Desk, at: ClipId| {
+        let script = desk.bench.enter(&connector, &secret);
+        let at = json!({ "at": { "object": clip(at) } });
+        desk.bench.act(&script, "window.point_at", at).unwrap();
+        let id = script.id();
+        drop(script);
+        desk.until("программа не ушла", |desk| {
+            let connectors = desk.app().door_view().connectors.into_iter();
+            let mut here = connectors.flat_map(|own| own.clients);
+            here.all(|own| own.id != id)
+        });
+    };
     desk.point(json!({ "object": clip(first) }), "one");
-    let at = json!({ "at": { "object": clip(second) } });
-    desk.bench.act(&other, "window.point_at", at).unwrap();
-    assert_eq!(lit(&mut desk), [true, true]);
-    assert!(desk.reads("Other points at") && desk.reads("1 more"));
-    drop(other);
-    desk.until(
-        "ушедшая программа ещё указывает",
-        |desk| lit(desk) == [true, false],
+    points(&mut desk, second);
+    assert_eq!(lit(&mut desk), [true, true], "погасла с уходом программы");
+    assert!(desk.reads("Script points at") && desk.reads("1 more"));
+    // Тот же сценарий пришёл ещё раз: подсветка у него по-прежнему одна.
+    points(&mut desk, first);
+    assert_eq!(lit(&mut desk), [true, false]);
+    points(&mut desk, second);
+    let id = ConnectorId::new(&connector).unwrap();
+    let closed = desk.app().door.carry_out(DoorAction::Disconnect(id));
+    closed.unwrap();
+    desk.window().settle();
+    assert_eq!(
+        lit(&mut desk),
+        [true, false],
+        "вход закрыт, а подсветка горит"
     );
     assert!(desk.reads("Helper points at"));
 
@@ -337,7 +355,9 @@ fn a_thing_elsewhere_is_shown_in_its_place() {
     desk.window().click("Show");
     assert_eq!(desk.state().place, there);
     assert_eq!(desk.state().chosen.clips, [clip(folded)]);
-    desk.done("window.show", json!({ "place": main }));
+    desk.app().open_sequence(SequenceId::Root);
+    desk.window().settle();
+    assert_eq!(desk.state().place, main);
 
     let variant = desk.app().controller.make_variant("Try").unwrap();
     assert!(desk.app().show_variant(variant));

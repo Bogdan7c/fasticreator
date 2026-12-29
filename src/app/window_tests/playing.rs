@@ -3,7 +3,14 @@ use super::*;
 use crate::{
     app::transcript_tests::{say, window},
     engine::speech::fake::FakeSpeech,
+    library::CardKey,
     library::LibraryTab,
+    model::{
+        mask::{MaskOwner, MaskTemplate},
+        project::MaskEdit,
+        time::TimeRange,
+    },
+    ui::left_library::GapsAction,
     ui::settings::SettingsAction,
     workspace::{PanelId, WorkspaceAction},
 };
@@ -189,15 +196,14 @@ fn hearing() -> (Desk, FakeSpeech) {
     (Desk::around(window), speech)
 }
 
-/// Проба без пауз идёт по просьбе так же, как по кнопке, и документа не меняет. Любая другая просьба к показу её кончает.
+/// Монтаж без пауз слушает человек, а программа это видит: место в снимке идёт. Пустая просьба пробы не кончает: уже играет.
 #[test]
-fn a_program_listens_without_gaps() {
+fn a_trial_of_the_person_is_told_and_goes_on() {
     let (mut desk, _) = hearing();
-    let revision = desk.app().controller.revision();
-    // Пока ждут ответа, показ идёт: места до паузы оставлено с запасом.
-    desk.done("player.listen_without_gaps", json!({}));
-    let told = desk.state().player;
-    assert_eq!((told.is_playing, told.is_without_gaps), (true, true));
+    let app = desk.app();
+    app.apply_gaps_action(GapsAction::Open);
+    desk.window().settle();
+    desk.app().apply_gaps_action(GapsAction::Listen);
     let mut seen = Vec::new();
     for _ in 0..600 {
         let at = desk.app().state.player.playhead().as_secs_f64();
@@ -211,43 +217,62 @@ fn a_program_listens_without_gaps() {
     seen.dedup();
     assert!(seen.len() >= 3, "место в снимке стоит: {seen:?}");
 
-    // Повтор не начинает заново, а пустая просьба пробы не кончает: она уже играет.
-    desk.done("player.seek", json!({ "at": "0s" }));
-    desk.done("player.listen_without_gaps", json!({}));
+    desk.app().apply_gaps_action(GapsAction::StopListening);
+    desk.window().seek(0.0);
+    desk.app().apply_gaps_action(GapsAction::Listen);
     let plays = desk.app().fake_playback().state().plays;
-    desk.done("player.listen_without_gaps", json!({}));
     desk.done("player.play", json!({}));
     assert_eq!(desk.app().fake_playback().state().plays, plays);
-    assert!(desk.state().player.is_without_gaps);
-    desk.done("player.pause", json!({}));
     let told = desk.state().player;
-    assert_eq!((told.is_playing, told.is_without_gaps), (false, false));
-    assert_eq!(desk.app().controller.revision(), revision);
+    assert_eq!((told.is_playing, told.is_without_gaps), (true, true));
 }
 
-/// Собрать монтаж без пауз не вышло: просьбе отказано, а показ стоит где стоял и играет что играл.
+/// Просьбы к показу двигают плейхед, и только его: выбранное, открытое, прокрутка, вкладки и место — какими их оставил человек.
 #[test]
-fn a_failed_trial_touches_nothing() {
-    let (mut desk, _) = hearing();
-    let track = desk.window().clips(TrackKind::Video)[0].id();
-    let document = desk.app().document();
-    let mut tracks = document.tracks().iter();
-    let track = tracks.find(|own| own.clip(track).is_some()).unwrap().id();
-    desk.run(EditorCommand::SetTrackState {
-        track,
-        state: crate::model::project::TrackState::Lock(true),
-    });
-    desk.done("player.play", json!({ "from": "6s", "until": "7.5s" }));
-    let before = desk.state().player;
-    let refused = desk.refused("player.listen_without_gaps", json!({}));
-    assert_eq!(refused, reasons::SPEECH_NOT_SHORTENED);
-    let after = desk.state().player;
-    assert!(after.is_playing && !after.is_without_gaps);
-    assert_eq!(after.until, before.until);
-    assert!(
-        desk.app().state.player.playhead() >= seconds(6.0),
-        "отмотали"
-    );
+fn playing_changes_nothing_but_time() {
+    let mut desk = Desk::new();
+    let (first, second) = (desk.video(0), desk.video(1));
+    let edit = MaskEdit::Add {
+        owner: MaskOwner::Clip,
+        template: MaskTemplate::whole_picture(0.5),
+    };
+    desk.app().state.select_clip(first);
+    desk.run(EditorCommand::EditClipMask { clip: first, edit });
+    assert!(desk.app().state.mask_tool.is_open());
+    let card = desk.app().document().media_sources()[0].id();
+    desk.app().state.library.select_card(CardKey::Source(card));
+    desk.window().settle();
+    // Прежнее сообщение гаснет само, по времени.
+    desk.app().state.last_notice = None;
+    let check = |desk: &mut Desk| {
+        let before = everything_but_time(desk.app());
+        for (action, input) in [
+            ("player.play", json!({})),
+            ("player.seek", json!({ "at": "7s" })),
+            (
+                "player.play",
+                json!({ "from": "5s", "until": "6s", "rate": 2.0 }),
+            ),
+            ("player.pause", json!({})),
+        ] {
+            desk.done(action, input);
+            desk.window().settle();
+            let after = everything_but_time(desk.app());
+            let lines = before.iter().zip(&after).enumerate();
+            let changed: Vec<_> = lines.filter(|(_, (was, is))| was != is).collect();
+            assert!(changed.is_empty(), "{action}: {changed:#?}");
+            assert_eq!(after.len(), before.len(), "{action}");
+        }
+        desk.window().seek(0.0);
+    };
+    check(&mut desk);
+    // Отрезок, маркер и клип в другом монтаже — то же самое.
+    desk.app().state.mask_tool.close();
+    desk.app().state.set_selection(&[first, second], false);
+    let range = TimeRange::assume(seconds(1.0), seconds(3.0));
+    desk.app().state.timeline.range.set(range);
+    desk.window().settle();
+    check(&mut desk);
 }
 
 /// На слова указывают по времени. Выбирает их человек, и расшифровка открывается сама. Их текст в снимке виден только тому, кому
@@ -283,18 +308,4 @@ fn words_are_pointed_at_by_time_and_told_by_right() {
     let silence = json!({ "at": words("3.5s", "4s") });
     let refused = desk.refused("window.point_at", silence);
     assert_eq!(refused, reasons::SPEECH_NO_WORDS);
-}
-
-/// Речь ещё не слушали: пауз не найти, и слушать её чужая просьба сама не начинает.
-#[test]
-fn unheard_speech_is_refused() {
-    let mut desk = Desk::new();
-    let speech = desk.app().fake_speech.clone();
-    let refused = desk.refused("player.listen_without_gaps", json!({}));
-    assert_eq!(refused, reasons::SPEECH_NOT_HEARD);
-    let orders = speech.state();
-    let is_listening = |order: &crate::engine::speech::fake::Wanted| {
-        order.reach == media_engine::transcript::Reach::Everything
-    };
-    assert!(!orders.wanted.iter().any(is_listening));
 }
