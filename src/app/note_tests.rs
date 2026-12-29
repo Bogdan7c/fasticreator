@@ -491,16 +491,16 @@ fn notes_out_of_sight_are_not_edited() {
         choices.open = !choices.open;
         window.settle();
     };
-    let ways: [(&str, &dyn Fn(&mut Window)); 2] =
-        [("спрятанный таймлайн", &toggle), ("свёрнутая сетка", &fold)];
-    for (way, hide_or_show) in ways {
-        hide_or_show(&mut window);
+    let check = |window: &mut Window, way: &str, hide_or_show: &dyn Fn(&mut Window)| {
+        hide_or_show(window);
         for key in [Key::ArrowUp, Key::ArrowRight] {
             window.press(NONE, key);
         }
-        assert_eq!(score(&window), before, "{way}");
-        hide_or_show(&mut window);
-    }
+        assert_eq!(score(window), before, "{way}");
+        hide_or_show(window);
+    };
+    check(&mut window, "спрятанный таймлайн", &toggle);
+    check(&mut window, "свёрнутая сетка", &fold);
 
     let video = window.video(0);
     window
