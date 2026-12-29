@@ -43,19 +43,12 @@ impl EditorApp {
             KeyboardOwner::Dialog
         } else if context.egui_wants_keyboard_input() {
             KeyboardOwner::TextField
-        } else if self.state.input_zone() == EditorInputZone::Table {
-            KeyboardOwner::Table
-        } else if self.state.input_zone() == EditorInputZone::Library
-            && self.state.tables.open_table().is_some()
-        {
-            // Монтажа за таблицей не видно: вставка и повтор вслепую не нужны никому.
-            if self.has_library_choice() {
-                KeyboardOwner::Shelf
-            } else {
-                KeyboardOwner::Table
-            }
-        } else {
+        } else if self.state.tables.open_table().is_none() {
             KeyboardOwner::Editor
+        } else if self.has_library_choice() {
+            KeyboardOwner::Shelf
+        } else {
+            KeyboardOwner::Table
         }
     }
 

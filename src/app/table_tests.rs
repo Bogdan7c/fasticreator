@@ -187,8 +187,8 @@ fn cells_from_a_spreadsheet_are_pasted() {
     assert_eq!(studio.window.app().document().tracks(), clips);
 }
 
-/// Таблица закрывает монтаж, а щёлкнули последним в библиотеке. Вставка и повтор легли бы под таблицу, где их не видно, поэтому
-/// они молчат. Delete относится к карточке, по которой щёлкнули.
+/// Таблица закрывает монтаж, и где бы ни щёлкнули последним, клавиши монтажа молчат: вставка и повтор легли бы туда, где их не
+/// видно. Ход показа и настройки работают всегда, а Delete относится к карточке библиотеки, если щёлкали по ней.
 #[test]
 fn keys_do_not_edit_the_montage_under_a_table() {
     let mut studio = Studio::new();
@@ -199,30 +199,154 @@ fn keys_do_not_edit_the_montage_under_a_table() {
     studio.write(CITIES);
     studio.import();
     let before = studio.window.app().document().tracks().to_vec();
-    let tab = studio.window.harness.get_by_label("Media").rect();
-    let below = tab.center_bottom() + Vec2::new(200.0, 400.0);
-    studio
-        .window
-        .click_at(below, egui::PointerButton::Primary, Modifiers::NONE);
-    let zone = studio.window.app().state.input_zone();
-    assert_eq!(zone, crate::state::EditorInputZone::Library);
-    studio.window.app().state.library.clear_card();
-    studio
-        .window
-        .harness
-        .event(Event::Paste("копия".to_owned()));
-    studio.window.settle();
-    studio.window.press(Modifiers::CTRL, Key::D);
-    studio.window.press(Modifiers::NONE, Key::Delete);
-    assert_eq!(studio.window.app().document().tracks(), before);
-    assert_eq!(studio.tables().count(), 1);
+    let harness = &studio.window.harness;
+    let tab = harness.get_by_label("Media").rect();
+    let library = tab.center_bottom() + Vec2::new(200.0, 400.0);
+    let player = harness.get_by_label("Project frame").rect().center();
+    let cell = harness.get_by_label("Cell 1:1").rect().center();
+    for place in [library, player] {
+        studio
+            .window
+            .click_at(place, egui::PointerButton::Primary, Modifiers::NONE);
+        studio.window.app().state.library.clear_card();
+        studio.window.app().state.select_clip(clip);
+        if place == library {
+            let state = &mut studio.window.app().state;
+            state.activate_input_zone(crate::state::EditorInputZone::Library);
+        }
+        // Мышь над ячейками и мимо них: скопированы клипы, и таблице они не подходят.
+        for mouse in [cell, tab.center()] {
+            studio.window.harness.hover_at(mouse);
+            let text = "Fasticreator clip selection".to_owned();
+            studio.window.harness.event(Event::Paste(text));
+            studio.window.settle();
+        }
+        assert_eq!(studio.rows().len(), 3, "{place:?}");
+        for (modifiers, key) in [
+            (Modifiers::CTRL, Key::D),
+            (Modifiers::CTRL, Key::B),
+            (Modifiers::ALT, Key::ArrowRight),
+            (Modifiers::NONE, Key::M),
+            (Modifiers::NONE, Key::Delete),
+        ] {
+            studio.window.press(modifiers, key);
+        }
+        let document = studio.window.app().document();
+        assert_eq!(document.tracks(), before, "{place:?}");
+        assert!(document.markers().is_empty(), "{place:?}");
+        assert_eq!(studio.tables().count(), 1);
 
+        for (key, at) in [(Key::End, 8.0), (Key::Home, 0.0)] {
+            studio.window.press(Modifiers::NONE, key);
+            let playhead = studio.window.app().state.player.playhead();
+            assert_eq!(playhead.as_secs_f64(), at, "{key:?} {place:?}");
+        }
+        for (key, is_playing) in [(Key::L, true), (Key::K, false), (Key::Space, true)] {
+            studio.window.press(Modifiers::NONE, key);
+            let state = &studio.window.app().state;
+            assert_eq!(state.player.is_playing(), is_playing, "{key:?} {place:?}");
+        }
+        studio.window.press(Modifiers::NONE, Key::K);
+        studio.window.press(Modifiers::CTRL, Key::Comma);
+        assert!(studio.window.app().state.settings.is_open(), "{place:?}");
+        studio.window.press(Modifiers::NONE, Key::Escape);
+        assert!(!studio.window.app().state.settings.is_open());
+    }
+
+    // Щелчок по карточке, а потом по таблице: Delete уже не о карточке.
     let table = studio.tables().next().unwrap().id();
-    let library = &mut studio.window.app().state.library;
-    library.select_card(crate::library::CardKey::Table(table));
+    let choose = |studio: &mut Studio| {
+        let state = &mut studio.window.app().state;
+        let card = crate::library::CardKey::Table(table);
+        state.library.select_card(card);
+        state.activate_input_zone(crate::state::EditorInputZone::Library);
+    };
+    choose(&mut studio);
+    studio
+        .window
+        .click_at(cell, egui::PointerButton::Primary, Modifiers::NONE);
+    studio.window.press(Modifiers::NONE, Key::Escape);
+    studio.window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(studio.tables().count(), 1, "стёрта сама таблица");
+    choose(&mut studio);
     studio.window.press(Modifiers::NONE, Key::Delete);
     assert_eq!(studio.tables().count(), 0);
     assert_eq!(studio.window.app().document().tracks(), before);
+}
+
+/// Таблицу убрали отменой: на экране снова монтаж, и клавиши у него сразу, без щелчка.
+#[test]
+fn keys_return_to_the_montage_when_undo_removes_the_table() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    studio.window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(studio.tables().count(), 0);
+    studio.window.press(Modifiers::CTRL, Key::A);
+    assert_eq!(studio.window.app().state.selection().clips().len(), 2);
+}
+
+/// Файл ещё читали, когда открыли другую ветку. Номера таблиц у веток общие, и прочитанное достаётся той, где о нём просили.
+#[test]
+fn a_file_asked_for_in_a_variant_lands_there() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    let table = studio.tables().next().unwrap().id();
+    let app = studio.window.app();
+    let here = app.controller.seat();
+    let other = app.controller.make_variant("Try").unwrap();
+    studio.window.settle();
+    let files = ["relinked.csv", "asked.csv"].map(|name| studio.folder.file(name));
+    for file in &files {
+        std::fs::write(file, "Late\nyes\n").unwrap();
+    }
+    let app = studio.window.app();
+    app.relink_table(table, &files[0]);
+    app.import_files(&files[1..]);
+    assert!(app.show_variant(other));
+    let there = move |studio: &Studio| {
+        let app = studio.window.harness.state();
+        app.controller.read_from(here).unwrap()
+    };
+    studio.wait("таблица в своей ветке", move |studio| {
+        there(studio).tables().iter().count() == 2
+    });
+    let names: Vec<_> = studio.tables().map(Table::name).collect();
+    assert_eq!(names, ["cities.csv"], "чужая таблица в открытой ветке");
+    assert_eq!(studio.rows().len(), 3, "перезаписали одноимённую");
+    let document = there(&studio);
+    let own = document.tables().get(table).unwrap();
+    assert_eq!(own.sheet().rows()[0], ["yes"]);
+    assert_eq!(own.followed_file(), Some(files[0].as_path()));
+    let app = studio.window.app();
+    assert_eq!(app.controller.variant(), other);
+    let notice = app.state.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("Main"), "не сказано, куда делось: {notice}");
+}
+
+/// Ветки, где о файле просили, больше нет: об этом сказано, а в открытую ничего не попало.
+#[test]
+fn a_file_asked_for_in_a_lost_variant_goes_nowhere() {
+    let mut studio = Studio::new();
+    studio.write(CITIES);
+    studio.import();
+    let table = studio.tables().next().unwrap().id();
+    let app = studio.window.app();
+    let other = app.controller.make_variant("Try").unwrap();
+    assert!(app.show_variant(other));
+    let file = studio.folder.file("relinked.csv");
+    std::fs::write(&file, "Late\nyes\n").unwrap();
+    let app = studio.window.app();
+    app.relink_table(table, &file);
+    assert!(app.show_variant(protocol::VariantId::MAIN));
+    app.controller.remove_variant(other).unwrap();
+    app.state.last_notice = None;
+    studio.wait("отказ", |studio| {
+        let state = &studio.window.harness.state().state;
+        state.last_notice.is_some()
+    });
+    assert_eq!(studio.rows().len(), 3, "перезаписали одноимённую");
 }
 
 #[test]

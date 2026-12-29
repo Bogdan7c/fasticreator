@@ -14,7 +14,6 @@ use crate::{
         time::Time,
     },
     state::{
-        EditorInputZone,
         effect_choice::ChosenEffect,
         key_desk::KeyframeSelection,
         player::{PlayOrder, PlayRate, TransportAction},
@@ -170,7 +169,7 @@ fn an_open_table_does_not_keep_the_keys_of_a_new_project() {
     });
     assert!(table.is_some());
     window.settle();
-    assert_eq!(window.app().state.input_zone(), EditorInputZone::Table);
+    assert!(window.app().state.tables.open_table().is_some());
     open_a_twin(&mut window);
     window.press(Modifiers::CTRL, Key::A);
     assert_eq!(window.app().state.selection().clips().len(), 2);

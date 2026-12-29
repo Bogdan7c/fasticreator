@@ -15,14 +15,14 @@ use media_engine::playback::Wake;
 use std::time::Duration;
 pub(crate) use svg_picture::{Skipped, SpareFonts};
 
-pub(crate) type DrawingWatch = FileWatch<ReadDrawing>;
+pub(crate) type DrawingWatch<Asked> = FileWatch<ReadDrawing, Asked>;
 
 /// Поток, который читает рисунки. `fonts` — чем набирать надписи.
-pub(crate) fn start_watch(
+pub(crate) fn start_watch<Asked: Send + 'static>(
     every: Duration,
     fonts: SpareFonts,
     wake: Wake,
-) -> std::io::Result<DrawingWatch> {
+) -> std::io::Result<DrawingWatch<Asked>> {
     FileWatch::start("drawings", every, wake, move |path, content| {
         ReadDrawing::read(path, content, &fonts).map_err(|error| error.to_string())
     })

@@ -19,6 +19,13 @@ pub(crate) fn unreadable_table(path: &Path, problem: &str) -> String {
     format!("{} was not imported: {problem}.", name.to_string_lossy())
 }
 
+/// Пока файл читали, открыли другую ветку.
+pub(crate) fn landed_in_variant(path: &Path, variant: &str) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy();
+    format!("{name} went to “{variant}”, where you asked for it.")
+}
+
 /// Книгу Excel, OpenDocument или Numbers.
 pub(crate) fn workbook(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());

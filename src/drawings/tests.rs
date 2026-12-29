@@ -154,7 +154,7 @@ fn drawings_are_known_by_their_names() {
     }
 }
 
-fn wait(watch: &DrawingWatch) -> FileNews<ReadDrawing> {
+fn wait(watch: &DrawingWatch<()>) -> FileNews<ReadDrawing, ()> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(news) = watch.news() {

@@ -148,9 +148,9 @@ pub enum KeyboardOwner {
     Editor,
     /// Курсор стоит в поле ввода: остаются только команды файла.
     TextField,
-    /// Щёлкали по таблице: вставка и удаление относятся к ней, а не к клипам.
+    /// Таблица закрывает таймлайн: правок монтажа нет, а ход показа, история и команды программы остаются.
     Table,
-    /// Таблица закрывает монтаж, а выбрано что-то в библиотеке: удаление относится к нему, остальное — как у таблицы.
+    /// То же, но выбрано что-то в библиотеке: удаление относится к нему.
     Shelf,
     /// Поверх монтажа открыто окно: остаётся только выход.
     Dialog,
@@ -173,7 +173,8 @@ impl EditorActionRequest {
             ),
             KeyboardOwner::Table => {
                 self.works_under(KeyboardOwner::TextField)
-                    || matches!(self, Self::Undo | Self::Redo | Self::TogglePlayback)
+                    || self.moves_playback()
+                    || matches!(self, Self::Undo | Self::Redo | Self::OpenSettings)
             }
             KeyboardOwner::Shelf => {
                 self.works_under(KeyboardOwner::Table)
@@ -181,6 +182,19 @@ impl EditorActionRequest {
             }
             KeyboardOwner::Dialog => matches!(self, Self::Quit),
         }
+    }
+
+    /// Двигает показ и ничего не правит.
+    const fn moves_playback(self) -> bool {
+        matches!(
+            self,
+            Self::TogglePlayback
+                | Self::Shuttle(_)
+                | Self::StepFrames(_)
+                | Self::GoToEdit(_)
+                | Self::GoToStart
+                | Self::GoToEnd
+        )
     }
 
     /// Выполняется ли действие снова и снова, пока клавишу держат.

@@ -378,6 +378,7 @@ impl EditorApp {
         self.state.title_tool = Default::default();
         self.state.timeline.cancel_interaction();
         self.state.timeline.keys.clear_selection();
+        self.state.timeline.notes.clear_selection();
         self.state.marker.cancel_interaction();
         self.preview = None;
         self.resync_selection();

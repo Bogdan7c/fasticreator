@@ -1,13 +1,15 @@
 //! Инструмент и ноты руками: плитка становится клипом, сетка под ним принимает ноты, а правка любой из них — один шаг отмены.
 use super::editing_tests::{PRIMARY, Window, seconds};
 use crate::{
+    editor::{CompoundEdit, EditorCommand},
     library::{AudioShelf, LibraryTab},
     model::{
         ids::NoteId,
         pattern::Note,
-        project::{Clip, TrackKind},
+        project::{Clip, LinkPolicy, TrackKind},
     },
-    workspace::NoteGrid,
+    ui::settings::SettingsAction,
+    workspace::{NoteGrid, PanelId, WorkspaceAction},
 };
 use egui::{Key, Modifiers, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
@@ -320,7 +322,7 @@ fn the_inspector_changes_the_sound_and_keeps_the_notes() {
 #[test]
 fn an_instrument_answers_hits_and_goes_back_to_its_notes() {
     use crate::{
-        editor::{EditorCommand, PhysicsEdit},
+        editor::PhysicsEdit,
         model::physics::{Physics, PhysicsRole},
     };
     let mut window = window_with("Bell");
@@ -464,4 +466,60 @@ fn quick_clicks_land_on_their_own_rows() {
             .collect();
         assert_eq!(placed, wanted, "событий за кадр: {at_once}");
     }
+}
+
+/// Ноты выбраны, а сетки больше не видно: ушли в другой монтаж или спрятали таймлайн. Клавиши к невидимым нотам не относятся.
+#[test]
+fn notes_out_of_sight_are_not_edited() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 2.1, 0);
+    // Первый щелчок ставит ноту, второй её выбирает.
+    for _ in 0..2 {
+        window.click_at(at, PRIMARY, NONE);
+    }
+    let before = score(&window);
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
+    let presses = [
+        (Modifiers::CTRL, Key::D),
+        (NONE, Key::ArrowUp),
+        (NONE, Key::ArrowRight),
+    ];
+    let context = window.harness.ctx.clone();
+    let toggle = |window: &mut Window| {
+        let panel = WorkspaceAction::TogglePanel(PanelId::Timeline);
+        let app = window.app();
+        app.apply_setting(SettingsAction::Workspace(panel), &context);
+        window.settle();
+    };
+    toggle(&mut window);
+    for (modifiers, key) in presses {
+        window.press(modifiers, key);
+    }
+    assert_eq!(score(&window), before, "спрятанный таймлайн");
+    // Ctrl+D повторил выделенный клип: это его клавиша.
+    window.press(Modifiers::CTRL, Key::Z);
+    toggle(&mut window);
+
+    let video = window.video(0);
+    window
+        .app()
+        .apply_command(EditorCommand::Compound(CompoundEdit::Fold {
+            clips: vec![video],
+            links: LinkPolicy::IgnoreLinks,
+            center: None,
+        }));
+    let graphic = window.app().state.selection().clips()[0];
+    let clip = instrument_clip(&window).id();
+    window.app().state.select_clip(clip);
+    window.settle();
+    window.click_at(at, PRIMARY, NONE);
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
+    let revision = window.app().controller.revision();
+    window.app().open_compound_clip(graphic);
+    window.settle();
+    window.press(NONE, Key::Delete);
+    for (modifiers, key) in presses {
+        window.press(modifiers, key);
+    }
+    assert_eq!(window.app().controller.revision(), revision);
 }

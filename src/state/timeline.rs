@@ -357,7 +357,7 @@ impl TimelineState {
         self.clear_snap_guide();
         self.range.clear();
         self.keys.forget_project();
-        self.notes.forget_project();
+        self.notes.close();
         self.lanes_owner = None;
     }
 

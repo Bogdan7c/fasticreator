@@ -392,3 +392,68 @@ fn a_drawing_asked_for_in_the_former_project_never_lands_in_the_new_one() {
     });
     assert_eq!(names(&studio.window), ["summit.svg"]);
 }
+
+/// Файл ещё читали, когда открыли другую ветку: рисунок меняется там, где об этом просили, а не у одноимённой графики рядом.
+#[test]
+fn a_drawing_asked_for_in_a_variant_lands_there() {
+    let mut studio = Studio::new();
+    studio.write("#ffffff", "");
+    studio.import();
+    let files = ["relinked.svg", "asked.svg"].map(|name| studio.folder.file(name));
+    for file in &files {
+        std::fs::copy(studio.file(), file).unwrap();
+    }
+    let app = studio.window.app();
+    let here = app.controller.seat();
+    let other = app.controller.make_variant("Try").unwrap();
+    let compound = app.document().drawings().next().unwrap().0.id();
+    app.relink_drawing(compound, &files[0]);
+    app.import_files(&files[1..]);
+    assert!(app.show_variant(other));
+    let paths = |document: &Project| -> Vec<String> {
+        let drawings = document.drawings();
+        let name = |file: &str| PathBuf::from(file).file_name().unwrap().to_owned();
+        drawings
+            .map(|(_, file)| name(&file.path).to_string_lossy().into_owned())
+            .collect()
+    };
+    studio.wait("рисунок в своей ветке", |window| {
+        let app = window.harness.state();
+        app.controller.read_from(here).unwrap().drawings().count() == 2
+    });
+    let app = studio.window.app();
+    assert_eq!(paths(app.document()), ["summit.svg"]);
+    let own = app.controller.read_from(here).unwrap();
+    assert_eq!(paths(&own), ["relinked.svg", "asked.svg"]);
+    let notice = app.state.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("Main"), "не сказано, куда делось: {notice}");
+}
+
+/// Ветки, где о рисунке просили, больше нет: об этом сказано, а одноимённая графика рядом цела.
+#[test]
+fn a_drawing_asked_for_in_a_lost_variant_goes_nowhere() {
+    let mut studio = Studio::new();
+    studio.write("#ffffff", "");
+    studio.import();
+    let file = studio.folder.file("relinked.svg");
+    std::fs::copy(studio.file(), &file).unwrap();
+    let app = studio.window.app();
+    let other = app.controller.make_variant("Try").unwrap();
+    assert!(app.show_variant(other));
+    let before = app.document().clone();
+    let compound = before.drawings().next().unwrap().0.id();
+    app.relink_drawing(compound, &file);
+    assert!(app.show_variant(protocol::VariantId::MAIN));
+    app.controller.remove_variant(other).unwrap();
+    app.state.last_notice = None;
+    studio.wait("отказ", |window| {
+        window.harness.state().state.last_notice.is_some()
+    });
+    let document = studio.window.app().document();
+    let paths = |document: &Project| {
+        let drawings = document.drawings();
+        let paths = drawings.map(|(_, file)| file.path.clone());
+        paths.collect::<Vec<_>>()
+    };
+    assert_eq!(paths(document), paths(&before));
+}

@@ -21,9 +21,8 @@ A program never changes the selection, the range, an open tool or the place (var
 - One highlight per connector (`Note::by`); it outlives the program and goes out when the connector is shut out (`DoorDesk::lets_in`). `follow_pointing` drops every frame what is gone and where the person already is.
 - The project is checked twice: in the kernel when the wish is admitted, in the window when it is done (`check_project`).
 - News of different authors are never folded together, and each tells the state its own author left. At rest there is no news and no work but one comparison; the selection is behind an `Arc` and compared by pointer.
-- `UiState::forget_project` destructures every field: a new field does not compile until someone decides whether it survives a change of project. Drafts in egui memory: `EditorApp::forget_drafts`; late files: `file_watch::ProjectTurn`; rate and stop of playback: `PlaybackBridge::replace_document`.
+- `UiState::forget_project` destructures every field: a new field does not compile until someone decides whether it survives a change of project. Drafts in egui memory: `EditorApp::forget_drafts`; late files: `file_watch::ProjectTurn`, and for another variant `file_requests::AskedIn`; rate and stop of playback: `PlaybackBridge::replace_document`.
 - A program never starts listening to speech.
-- With a table in place of the timeline, keys that edit the montage do nothing (`KeyboardOwner::Table`, `KeyboardOwner::Shelf`).
 - Every `session` row of the inventory has `wishes` or a reason in `notes`; guarded by `tests/architecture/window.rs`.
 
 Tests: `src/app/window_tests/` (live window + real client; the guide's conversation included), `src/session/window/tests.rs`, `crates/kernel/tests/window.rs`, `src/app/new_project_tests.rs`, `tests/serve.rs` (no window). Conversations of the guide are repeated by `tests/service/dialogs.rs` for both.
