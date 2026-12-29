@@ -404,6 +404,10 @@
                   "format": "uint64",
                   "minimum": 0,
                   "type": ["integer","null"]
+                },
+                "shelf": {
+                  "anyOf": [{"$ref":"#/$defs/ShelfName"},{"type":"null"}],
+                  "description": "Личная полка, которую просьба назвала. Что на ней стало с вещами, скажет `shelf_changed`."
                 }
               },
               "required": ["event","action"],

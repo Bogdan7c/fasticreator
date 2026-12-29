@@ -204,6 +204,7 @@ impl ShelvesHome {
             Some(former) if if_taken == IfTaken::Replace => {
                 folder.save_edition(&former.path, parcel)
             }
+            Some(_) if if_taken == IfTaken::Refuse => Err(TemplateError::Taken),
             _ => folder.save(&name, parcel, if_taken),
         })
     }

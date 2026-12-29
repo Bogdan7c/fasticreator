@@ -338,7 +338,11 @@ fn an_imported_template_never_replaces_a_look_alike() {
     fs::remove_file(shelf.join(long)).unwrap();
     home.look_now();
     let refused = act(&home, import(ShelfName::Templates, short, IfTaken::Replace));
-    assert_eq!(refused, Err(NotDone::Taken(named("A.fcuttemplate"))));
+    let taken = Err(NotDone::Taken(named("A.fcuttemplate")));
+    assert_eq!(refused, taken);
+    // И названный прямо: рядом с ним похожего имени молча не заводят.
+    let put = act(&home, template("A.fcuttemplate", "four", IfTaken::Refuse));
+    assert_eq!(put, taken);
     assert_eq!(fs::read(&former).unwrap(), kept);
     assert_eq!(templates(&home), ["A.fcuttemplate"]);
 }
