@@ -32,7 +32,7 @@ pub enum Wish {
     /// Поменять открытый проект.
     Project { next: Next, unsaved: Unsaved },
     /// Показать, выбрать, пустить. Документ от этого не меняется.
-    Window { wish: WindowWish, by: Asker },
+    Window { wish: Box<WindowWish>, by: Asker },
 }
 
 /// Просьба, за которую окно взялось.
@@ -148,6 +148,7 @@ impl Errands {
 
     /// Просит окно и ждёт ответа. Окно о проекте уже знает всё, что программа видела, когда просила.
     pub fn ask_window(&self, wish: WindowWish, by: Asker) -> Result<(), Refusal> {
+        let wish = Box::new(wish);
         self.ask(Wish::Window { wish, by })
     }
 

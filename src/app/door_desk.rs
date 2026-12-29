@@ -75,7 +75,7 @@ impl EditorApp {
                     done
                 }
                 Wish::Window { wish, by } => {
-                    let done = self.fulfil(wish, &by, context);
+                    let done = self.fulfil(*wish, &by, context);
                     self.tell_window_after(context, &by);
                     done
                 }
