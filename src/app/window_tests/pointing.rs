@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     editor::{CompoundEdit, CopiesEdit, DocumentOrigin, ParticlesEdit, PinEdit},
+    library::CardKey,
     model::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
@@ -11,6 +12,7 @@ use crate::{
         simulation::{ForcePush, ParticlePreset},
     },
     session::door::DoorAction,
+    state::EditorInputZone as Zone,
 };
 use egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
@@ -117,7 +119,9 @@ fn everything_is_pointed_at_and_opened_by_the_person() {
             "{name:?}"
         );
 
+        desk.app().state.activate_input_zone(Zone::Library);
         desk.window().click("Show");
+        assert_eq!(desk.app().state.input_zone(), Zone::Timeline, "{name:?}");
         let after = desk.state();
         assert_eq!(after.chosen.clips, [clip(owner)], "{name:?}");
         let open = [
@@ -181,7 +185,9 @@ fn time_and_joints_are_pointed_at_too() {
     ] {
         desk.point(at.clone(), "here");
         assert_eq!(uncounted(desk.state()), before, "{at}");
+        desk.app().state.activate_input_zone(Zone::Library);
         desk.window().click("Show");
+        assert_eq!(desk.app().state.input_zone(), Zone::Timeline, "{at}");
         let after = desk.state();
         let chosen = &after.chosen;
         let is_chosen = [
@@ -384,6 +390,95 @@ fn a_thing_elsewhere_is_shown_in_its_place() {
     assert_eq!(there.variant, variant);
     desk.window().click("Show");
     assert_eq!(desk.app().controller.variant(), variant);
+}
+
+/// В библиотеке выбрана карточка, а человек нажал Show и сразу Delete: стёрт показанный маркер, карточка цела.
+#[test]
+fn delete_after_show_is_about_the_shown() {
+    let mut desk = Desk::new();
+    desk.run(EditorCommand::AddMarker { at: seconds(6.0) });
+    let marker = desk.app().document().markers()[0].id();
+    let source = desk.app().document().media_sources()[0].id();
+    let library = &mut desk.app().state.library;
+    library.select_card(CardKey::Source(source));
+    desk.app().state.activate_input_zone(Zone::Library);
+    desk.point(
+        json!({ "object": ObjectId::Marker(marker.value()) }),
+        "here",
+    );
+    desk.window().click("Show");
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    assert!(desk.app().document().markers().is_empty(), "маркер цел");
+
+    // Показана маска — стёрта она, а не клип под ней.
+    let owner = desk.video(0);
+    let edit = MaskEdit::Add {
+        owner: MaskOwner::Clip,
+        template: MaskTemplate::whole_picture(0.5),
+    };
+    desk.run(EditorCommand::EditClipMask { clip: owner, edit });
+    let mask = desk.app().document().clip(owner).unwrap().masks().masks()[0].id();
+    desk.app().state.mask_tool.close();
+    desk.app().state.activate_input_zone(Zone::Library);
+    let mask = ObjectId::Mask(mask.value());
+    desk.point(json!({ "object": mask }), "here");
+    desk.window().click("Show");
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    let document = desk.app().document();
+    assert!(document.clip(owner).unwrap().masks().masks().is_empty());
+    assert!(document.media_source(source).is_some(), "стёрт материал");
+}
+
+/// До кнопки дошли клавишей Tab: это не набор, и Enter её нажимает.
+#[test]
+fn show_answers_the_keyboard() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    desk.point(json!({ "object": clip(first) }), "here");
+    desk.window().harness.get_by_label("Show").focus();
+    desk.window().settle();
+    assert_eq!(desk.state().busy, None);
+    desk.window().press(Modifiers::NONE, Key::Enter);
+    assert_eq!(desk.state().chosen.clips, [clip(first)]);
+}
+
+/// Кнопку прижали для одной подсветки, а отпустили уже над другой: прежняя погасла или пришла новая. Щелчок ни к чему не относится.
+#[test]
+fn a_button_answers_only_for_its_own_note() {
+    let mut desk = Desk::new();
+    let (first, second) = (desk.video(0), desk.video(1));
+    let grants = vec![grant(Right::ReadProject), grant(Right::ControlPlayback)];
+    let other = desk.bench.guest("Other", grants);
+    let at = |own: ClipId| json!({ "at": { "object": clip(own) } });
+    for (button, is_newer) in [("Show", false), ("Show", true), ("Close the note", true)] {
+        desk.bench
+            .act(&other, "window.point_at", at(second))
+            .unwrap();
+        desk.point(json!({ "object": clip(first) }), "here");
+        let pos = desk.window().harness.get_by_label(button).rect().center();
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        desk.window().harness.hover_at(pos);
+        desk.window().harness.step();
+        desk.window().harness.event(press(true));
+        desk.window().harness.step();
+        if is_newer {
+            desk.bench
+                .act(&other, "window.point_at", at(second))
+                .unwrap();
+        } else {
+            desk.done("window.point_at", json!({ "at": "nothing" }));
+        }
+        desk.window().harness.event(press(false));
+        desk.window().settle();
+        assert_eq!(desk.state().chosen.clips, [], "{button} {is_newer}");
+        let pointing = &desk.app().state.pointing;
+        assert!(pointing.at_clip(second).is_some(), "{button} {is_newer}");
+    }
 }
 
 /// Пока кнопку держали, слева погасло сообщение, и полоса перестроилась: щелчок всё равно засчитан.

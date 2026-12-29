@@ -21,12 +21,13 @@ pub enum StatusWish {
     Note(NoteWish),
 }
 
-/// Рисует полосу.
+/// Рисует полосу. `waits_for` — что человеку закончить, прежде чем смотреть, на что указала программа.
 pub fn show(
     ui: &mut Ui,
     state: &UiState,
     config: &AppConfig,
     project: &Project,
+    waits_for: Option<&'static str>,
 ) -> Option<StatusWish> {
     let mut wish = None;
     let quiet = |text: String| {
@@ -71,14 +72,16 @@ pub fn show(
                 label.on_hover_text(detail);
             }
         }
-        // Имя у этой части своё: слева надписи приходят и гаснут, и от их числа кнопка меняла бы имя, теряя начатый щелчок.
+        // Имя у этой части своё: слева надписи приходят и гаснут, и от их числа кнопка меняла бы имя, теряя начатый щелчок. А с новой
+        // подсветкой имя обязано смениться: щелчок, начатый на прежней, к ней не относится.
+        let note = state.pointing.shown().map(|note| note.number);
         let right = UiBuilder::new()
-            .id(Id::new("status_bar_right"))
+            .id(Id::new(("status_bar_right", note)))
             .layout(Layout::right_to_left(Align::Center));
         row.scope_builder(right, |right| {
             right.add_space(SIDE_INSET);
             right.label(quiet("Fasticreator 0.1".to_owned()));
-            let answered = program_notes::show(right, &state.pointing, config);
+            let answered = program_notes::show(right, &state.pointing, waits_for, config);
             wish = answered.map(StatusWish::Note).or(wish);
         });
     });

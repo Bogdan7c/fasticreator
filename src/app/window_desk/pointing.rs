@@ -14,6 +14,7 @@ use crate::{
     session::project::Asker,
     spoken::WordKey,
     state::{
+        EditorInputZone,
         client_view::Seat,
         effect_choice::ChosenEffect,
         format_timecode_compact,
@@ -43,6 +44,7 @@ use serde::Deserialize as _;
 
 /// Длиннее подпись уже не подпись, а письмо: места ей в окне нет. Не настройка, а часть языка, как и сама просьба.
 const LONGEST_WHY: usize = 200;
+const WORDS_ARE_GONE: &str = "These words were cut or moved.";
 
 impl EditorApp {
     pub(super) fn point_wanted(&mut self, point: &PointAt, by: &Asker) -> Result<(), Refusal> {
@@ -59,7 +61,9 @@ impl EditorApp {
         let what = self.pointed(&ground, &point.at)?;
         let title = self.title_of_pointed(&ground, &what);
         self.state.pointing.look_from(self.controller.seat());
+        let number = self.state.pointing.next_number();
         self.state.pointing.add(Note {
+            number,
             by: by_whom.id,
             name: by_whom.name,
             what,
@@ -332,6 +336,8 @@ impl EditorApp {
         if self.state.tables.open_table().is_some() {
             self.close_table();
         }
+        // Клавиши переходят туда, где показанное: иначе Delete стёр бы карточку, выбранную в библиотеке раньше.
+        self.state.activate_input_zone(EditorInputZone::Timeline);
         if *what == Pointed::Place {
             return;
         }
@@ -346,6 +352,13 @@ impl EditorApp {
             }
             Pointed::Words(words, span) => {
                 self.show_speech(context);
+                self.state.activate_input_zone(EditorInputZone::Library);
+                // Пока подсветка ждала, слова могли вырезать.
+                let is_heard = self.hear_speech().is_ok();
+                let lines = &self.state.transcript.lines;
+                if is_heard && SelectedWords::find(lines, *words).is_none() {
+                    return self.state.notify(WORDS_ARE_GONE);
+                }
                 self.state.speech_selection.select(*words);
                 self.seek_to(Some(span.start()));
             }

@@ -10,14 +10,20 @@ use crate::{
         icons::IconKind,
     },
 };
-use egui::{Align2, FontId, Label, Sense, TextFormat, Ui, Vec2, text::LayoutJob};
+use egui::{Align2, FontId, Label, RichText, Sense, TextFormat, Ui, Vec2, text::LayoutJob};
 
 const BUTTON_INSET: f32 = 9.0;
 const GAP: f32 = 8.0;
 const DOT: f32 = 3.5;
 
-/// Рисует последнюю подпись справа налево: кнопки видны всегда, а длинные слова обрезаются.
-pub fn show(row: &mut Ui, board: &PointingBoard, config: &AppConfig) -> Option<NoteWish> {
+/// Рисует последнюю подпись справа налево: кнопки видны всегда, а длинные слова обрезаются. Пока человек не закончил `waits_for`,
+/// Show погашен: он принял бы начатое или бросил его.
+pub fn show(
+    row: &mut Ui,
+    board: &PointingBoard,
+    waits_for: Option<&'static str>,
+    config: &AppConfig,
+) -> Option<NoteWish> {
     let note = board.shown()?;
     let theme = &config.theme;
     let size = config.layout.pointing.button;
@@ -36,8 +42,13 @@ pub fn show(row: &mut Ui, board: &PointingBoard, config: &AppConfig) -> Option<N
     if close.clicked() {
         wish = Some(NoteWish::Close);
     }
-    if button(row, "Show", config) {
+    let ready = waits_for.map_or_else(Availability::enabled, Availability::disabled);
+    if button(row, "Show", ready, config) {
         wish = Some(NoteWish::Show);
+    }
+    if let Some(waits_for) = waits_for {
+        let size = config.layout.pointing.button_text;
+        row.label(RichText::new(waits_for).size(size).color(color));
     }
     let words = words(note, board.waiting(), config);
     let whole = words.text.clone();
@@ -80,14 +91,13 @@ fn words(note: &Note, waiting: usize, config: &AppConfig) -> LayoutJob {
 }
 
 /// Кнопка по росту полосы: обычная в неё не помещается.
-fn button(ui: &mut Ui, label: &str, config: &AppConfig) -> bool {
+fn button(ui: &mut Ui, label: &str, ready: Availability, config: &AppConfig) -> bool {
     let layout = &config.layout.pointing;
     let theme = &config.theme;
     let font = FontId::proportional(layout.button_text);
     let painter = ui.painter();
     let measured = painter.layout_no_wrap(label.to_owned(), font.clone(), theme.on_accent);
     let size = Vec2::new(measured.size().x + 2.0 * BUTTON_INSET, layout.button);
-    let ready = Availability::enabled();
     let response = allocate_control(ui, size.ceil(), Sense::click(), ready);
     let state = ControlState::of(&response, Selection::Normal, ready);
     let style = ControlStyle::accent(theme);

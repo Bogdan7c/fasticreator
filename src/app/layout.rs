@@ -104,7 +104,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         .show(ui, |ui| {
             // Статус читает документ: у панели нет права менять его.
             let document = app.controller.document();
-            match status_bar::show(ui, &app.state, &app.config, document) {
+            let waits_for = app.show_waits_for(ui.ctx());
+            match status_bar::show(ui, &app.state, &app.config, document, waits_for) {
                 Some(StatusWish::ProjectSettings) => app.open_project_settings(),
                 Some(StatusWish::Note(wish)) => app.follow_note_wish(wish, ui.ctx()),
                 None => {}

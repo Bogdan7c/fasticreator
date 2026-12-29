@@ -1,15 +1,20 @@
 //! Программа советует другое место: переходит туда человек, своей же дорогой. И просьбы о месте, из которого он ушёл.
 use super::*;
 use crate::{
-    app::tracking_desk::tests::{draw_box, finish, objects, opened},
+    app::{
+        title_actions::typing_tests,
+        tracking_desk::tests::{draw_box, finish, objects, opened},
+    },
     editor::CompoundEdit,
     model::{
+        mask::{MaskOwner, MaskVector},
         project::{FrameEdit, LinkPolicy, LookEdit, SequenceId},
         settings::FrameAspectPreset,
         table::TableSpec,
     },
 };
-use egui::{Key, Modifiers};
+use egui::{Key, Modifiers, PointerButton};
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use kernel::reasons;
 use operations::reasons as language;
 use protocol::{Place, Sequence, VariantId};
@@ -142,9 +147,23 @@ fn advice_ends_where_the_person_already_is() {
     assert!(desk.app().state.pointing.is_empty());
 }
 
-/// Человек посреди обрезки нажал Show, а формат в это время не сменить: сказано почему, обрезка цела, и подпись ждёт.
+/// Щёлкает по Show и проверяет, что он погашен, рядом сказано почему, а начатое человеком цело.
+fn show_is_off(desk: &mut Desk, why: &str) {
+    let before = everything_but_time(desk.app());
+    assert!(desk.is_shown(why), "не сказано: {why}");
+    let button = {
+        let mut buttons = desk.window().harness.get_all_by_label_contains("Show");
+        let button = buttons.find(|node| node.accesskit_node().is_disabled());
+        button.expect("Show не погашен").rect().center()
+    };
+    desk.window()
+        .click_at(button, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(everything_but_time(desk.app()), before, "{why}");
+}
+
+/// Обрезку и контур маски Show не принимает и не бросает. Закончил человек сам — и кнопка работает.
 #[test]
-fn advice_waits_for_a_crop() {
+fn show_waits_for_what_the_person_began() {
     let mut desk = Desk::new();
     let main = desk.state().place;
     desk.run(EditorCommand::Frames(FrameEdit::Add {
@@ -152,17 +171,40 @@ fn advice_waits_for_a_crop() {
         name: "Tall".to_owned(),
     }));
     let first = desk.video(0);
-    desk.app().state.select_clip(first);
+    let crop = |desk: &mut Desk| desk.window().press(Modifiers::SHIFT, Key::C);
+    let draw = |desk: &mut Desk| {
+        let tool = &mut desk.app().state.mask_tool;
+        tool.draw(first, MaskOwner::Clip);
+        let draft = tool.draft_mut().unwrap();
+        draft.place(MaskVector::new(10.0, 10.0));
+        draft.place(MaskVector::new(30.0, 10.0));
+        desk.window().settle();
+    };
     desk.done("window.point_at", json!({ "place": main, "at": "place" }));
-    desk.window().press(Modifiers::SHIFT, Key::C);
-    assert!(desk.app().controller.gesture_active());
-    desk.window().click("Show");
-    assert!(desk.app().controller.gesture_active(), "обрезку приняли");
-    assert!(desk.is_shown("Show"), "подпись пропала, а место прежнее");
-    desk.window().press(Modifiers::NONE, Key::Escape);
+    let begin: [&dyn Fn(&mut Desk); 2] = [&crop, &draw];
+    for (begin, why) in begin
+        .into_iter()
+        .zip(["Finish the crop first", "Finish the current change first"])
+    {
+        desk.app().state.select_clip(first);
+        desk.window().settle();
+        begin(&mut desk);
+        show_is_off(&mut desk, why);
+        desk.window().press(Modifiers::NONE, Key::Escape);
+        assert!(desk.is_shown("Show"), "{why}: подпись пропала");
+    }
     desk.window().click("Show");
     assert_eq!(desk.state().place, main);
-    assert!(!desk.is_shown("Show"));
+}
+
+/// Титр на кадре ещё набирают: Show его не закрывает.
+#[test]
+fn show_waits_for_a_title() {
+    let (harness, title) = typing_tests::typing_in("Title");
+    let mut desk = Desk::around(Window { harness });
+    desk.point(json!({ "object": clip(title) }), "too long");
+    show_is_off(&mut desk, "Finish typing first");
+    assert!(desk.app().state.title_tool.writing().is_some());
 }
 
 /// Чего нет, то и не советуют: у каждой пропажи своя причина.

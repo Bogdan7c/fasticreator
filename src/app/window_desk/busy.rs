@@ -6,6 +6,29 @@ use protocol::window::WindowBusy;
 impl EditorApp {
     /// `None` — ничем, что можно оборвать. Открытые настройки не в счёт: в них смотрят, что программа делает.
     pub(in crate::app) fn busy_with(&self, context: &Context) -> Option<WindowBusy> {
+        let is_pressing = context.input(|input| input.pointer.any_down());
+        let is_on_trial = self.playback.trial().is_some();
+        self.unfinished(context)
+            .or(is_pressing.then_some(WindowBusy::Gesture))
+            .or(is_on_trial.then_some(WindowBusy::Trial))
+    }
+
+    /// Что человеку закончить, прежде чем нажимать Show. Прижатая кнопка мыши и проба без пауз не в счёт: жмут на сам Show, а пробу
+    /// человек вправе оборвать.
+    pub(in crate::app) fn show_waits_for(&self, context: &Context) -> Option<&'static str> {
+        Some(match self.unfinished(context)? {
+            WindowBusy::VoiceRecording => "Finish the voice recording first",
+            WindowBusy::Question => "Answer the open question first",
+            WindowBusy::Crop => "Finish the crop first",
+            WindowBusy::MotionRecording => "Finish the motion recording first",
+            WindowBusy::Typing => "Finish typing first",
+            WindowBusy::Gesture => "Finish the current change first",
+            WindowBusy::Trial => return None,
+        })
+    }
+
+    /// Начатое, которое чужой или свой переход принял бы или бросил.
+    fn unfinished(&self, context: &Context) -> Option<WindowBusy> {
         if self.voice.is_some() {
             return Some(WindowBusy::VoiceRecording);
         }
@@ -19,13 +42,13 @@ impl EditorApp {
         if self.state.recording.armed().is_some() {
             return Some(WindowBusy::MotionRecording);
         }
-        let is_typing = context.egui_wants_keyboard_input()
+        let is_typing = context.text_edit_focused()
             || self.state.title_tool.writing().is_some()
             || self.state.tables.pen.is_some();
         if is_typing {
             return Some(WindowBusy::Typing);
         }
-        self.is_hand_at_work(context).then_some(WindowBusy::Gesture)
+        self.is_hand_at_work().then_some(WindowBusy::Gesture)
     }
 
     /// Окно ждёт ответа, или открыта форма, которую заполняют.
@@ -42,9 +65,8 @@ impl EditorApp {
     }
 
     /// Рука что-то ведёт, или на кадре начато то, что ещё не закончено: контур, перо, рамка вокруг предмета.
-    fn is_hand_at_work(&self, context: &Context) -> bool {
+    fn is_hand_at_work(&self) -> bool {
         self.controller.gesture_active()
-            || context.input(|input| input.pointer.any_down())
             || self.state.mask_tool.draft().is_some()
             || self.state.draw_tool.pen().is_some()
             || self.state.track_tool.corner().is_some()

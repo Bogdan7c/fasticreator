@@ -60,6 +60,8 @@ impl Pointed {
 /// Подпись о том, на что указали.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
+    /// Номер из [`PointingBoard::next_number`]: по нему кнопка узнаёт, что подсветка под ней уже другая.
+    pub number: u64,
     /// Подсветка переживает уход программы, поэтому помнят не её, а коннектор.
     pub by: ConnectorId,
     /// Имя, которым владелец назвал программу: её собственным словам о себе верить незачем.
@@ -85,6 +87,7 @@ pub enum NoteWish {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PointingBoard {
     notes: Vec<Note>,
+    last_number: u64,
     /// Откуда окно смотрит сейчас: подсвечено только то, что стоит здесь.
     here: Option<Seat>,
 }
@@ -102,6 +105,11 @@ impl PointingBoard {
     /// Сколько подписей ждёт под ней.
     pub fn waiting(&self) -> usize {
         self.notes.len().saturating_sub(1)
+    }
+
+    pub const fn next_number(&mut self) -> u64 {
+        self.last_number += 1;
+        self.last_number
     }
 
     /// Новая подсветка коннектора гасит его прежнюю.
@@ -188,6 +196,7 @@ mod tests {
 
     fn note(by: &str, what: Pointed) -> Note {
         Note {
+            number: 0,
             by: ConnectorId::new(by).unwrap(),
             name: format!("Program {by}"),
             what,

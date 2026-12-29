@@ -19,7 +19,7 @@ use kernel::reasons;
 use media_engine::transcript::SpeechProgress;
 use model_store::Presence;
 use operations::reasons as language;
-use protocol::window::PlayerSound;
+use protocol::window::{PlayerSound, WindowBusy};
 
 /// Пробел и просьба дают один снимок: место, скорость и всё прочее те же.
 #[test]
@@ -196,7 +196,7 @@ fn hearing() -> (Desk, FakeSpeech) {
     (Desk::around(window), speech)
 }
 
-/// Монтаж без пауз слушает человек, а программа это видит: место в снимке идёт. Пустая просьба пробы не кончает: уже играет.
+/// Монтаж без пауз слушает человек, а программа это видит: место в снимке идёт.
 #[test]
 fn a_trial_of_the_person_is_told_and_goes_on() {
     let (mut desk, _) = hearing();
@@ -217,14 +217,26 @@ fn a_trial_of_the_person_is_told_and_goes_on() {
     seen.dedup();
     assert!(seen.len() >= 3, "место в снимке стоит: {seen:?}");
 
+    // Проба — занятие человека: чужая просьба её не кончает.
     desk.app().apply_gaps_action(GapsAction::StopListening);
     desk.window().seek(0.0);
     desk.app().apply_gaps_action(GapsAction::Listen);
-    let plays = desk.app().fake_playback().state().plays;
-    desk.done("player.play", json!({}));
-    assert_eq!(desk.app().fake_playback().state().plays, plays);
-    let told = desk.state().player;
-    assert_eq!((told.is_playing, told.is_without_gaps), (true, true));
+    desk.window().settle();
+    for (action, input) in [
+        ("player.seek", json!({ "at": "1s" })),
+        ("player.pause", json!({})),
+        ("player.play", json!({ "from": "1s" })),
+    ] {
+        let refusal = desk.refusal(action, input);
+        let reason = Some(reasons::WINDOW_BUSY);
+        assert_eq!(refusal.reason.as_deref(), reason, "{action}");
+        assert_eq!(refusal.details["doing"], json!("trial"), "{action}");
+        let told = desk.state();
+        assert_eq!(told.busy, Some(WindowBusy::Trial));
+        assert!(told.player.is_playing && told.player.is_without_gaps);
+    }
+    desk.window().press(Modifiers::NONE, Key::Space);
+    desk.done("player.seek", json!({ "at": "1s" }));
 }
 
 /// Просьбы к показу двигают плейхед, и только его: выбранное, открытое, прокрутка, вкладки и место — какими их оставил человек.
@@ -275,6 +287,43 @@ fn playing_changes_nothing_but_time() {
     check(&mut desk);
 }
 
+/// Человек успел уйти в другую ветку, где этих слов нет. Show возвращается туда, где они есть, и выбирает их.
+#[test]
+fn words_are_found_where_they_stand() {
+    let (mut desk, _) = hearing();
+    let words = json!({ "words": { "from": "1s", "to": "7s" } });
+    desk.point(words, "listen");
+    let other = desk.app().controller.make_variant("Try").unwrap();
+    assert!(desk.app().show_variant(other));
+    let whole = TimeRange::assume(seconds(0.0), seconds(60.0));
+    desk.app().state.timeline.range.set(whole);
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.app().document().clip_count(), 0);
+    desk.app().state.timeline.range.clear();
+    desk.window().settle();
+    desk.window().click("Show");
+    let chosen = desk.state().chosen.words.unwrap();
+    assert_eq!(chosen.text.as_deref(), Some("раз два три пять"));
+}
+
+/// Слова, на которые указали, человек успел вырезать: выбирать нечего, и Show об этом говорит.
+#[test]
+fn words_cut_meanwhile_are_not_chosen() {
+    let (mut desk, _) = hearing();
+    let words = json!({ "words": { "from": "5s", "to": "7s" } });
+    desk.point(words, "listen");
+    let cut = TimeRange::assume(seconds(4.5), seconds(7.5));
+    desk.app().state.timeline.range.set(cut);
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    desk.app().state.timeline.range.clear();
+    desk.app().state.last_notice = None;
+    desk.window().click("Show");
+    assert_eq!(desk.state().chosen, Default::default());
+    let notice = desk.app().state.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("words"), "промолчали: {notice}");
+    assert!(desk.app().state.pointing.is_empty());
+}
+
 /// На слова указывают по времени. Выбирает их человек, и расшифровка открывается сама. Их текст в снимке виден только тому, кому
 /// открыты тексты.
 #[test]
@@ -298,6 +347,8 @@ fn words_are_pointed_at_by_time_and_told_by_right() {
     let app = desk.app();
     assert!(app.workspace.settings().panel_visible(PanelId::Library));
     assert_eq!(app.state.library.tab, LibraryTab::Subtitles);
+    // Delete теперь о словах: он вырезает их, а не клип.
+    assert!(desk.app().selected_speech().is_some());
     let chosen = desk.state().chosen.words.unwrap();
     assert_eq!(chosen.text.as_deref(), Some("раз два три пять"));
     assert_eq!((chosen.from.as_str(), chosen.to.as_str()), ("1s", "7s"));

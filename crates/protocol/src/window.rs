@@ -215,6 +215,8 @@ pub enum WindowBusy {
     VoiceRecording,
     /// Приготовился записать движение рукой.
     MotionRecording,
+    /// Слушает, каким монтаж станет без пауз.
+    Trial,
 }
 
 impl WindowBusy {
@@ -227,6 +229,7 @@ impl WindowBusy {
             Self::Question => "question",
             Self::VoiceRecording => "voice_recording",
             Self::MotionRecording => "motion_recording",
+            Self::Trial => "trial",
         }
     }
 }
