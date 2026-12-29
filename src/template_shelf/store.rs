@@ -2,13 +2,12 @@
 //!
 //! Одинаковая картинка из двух шаблонов лежит здесь один раз. Чистка кэша сюда не заходит: на эти файлы
 //! ссылаются проекты.
-use crate::atomic_file::settle;
+use crate::atomic_file::{new_draft, settle};
 use document::file_stamp::FileStamp;
 use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// Что может лежать на месте файла в миг, когда его ставят.
@@ -31,12 +30,10 @@ impl Draft {
         folder: &Path,
         write: impl FnOnce(&mut BufWriter<File>) -> Result<(), E>,
     ) -> Result<Self, E> {
-        static NUMBER: AtomicU64 = AtomicU64::new(0);
         fs::create_dir_all(folder)?;
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        // Точка в начале прячет черновик от слежения за папкой.
-        let draft = Self(folder.join(format!(".{}-{number}.part", std::process::id())));
-        let mut file = BufWriter::new(File::create(draft.path())?);
+        let (path, file) = new_draft(folder)?;
+        let draft = Self(path);
+        let mut file = BufWriter::new(file);
         write(&mut file)?;
         file.flush()?;
         file.get_ref().sync_all()?;

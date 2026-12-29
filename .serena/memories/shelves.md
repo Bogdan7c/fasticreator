@@ -16,6 +16,7 @@ Presets, curves, title styles, own effects, LUTs, templates, fonts. Binding cont
 - Removing a preset, curve or style is final, a template goes to `Removed/`, effects, LUTs and fonts are removed only by hand. `abilities()` in `port.rs` must say exactly what `carry_out` does (tested).
 - Two records with one name: the first is shown, replaced and removed; the second waits in the file. `template_shelf::place_of` never gives one name to two files.
 - A template is replaced, renamed or removed only if the file is what was read (`TemplateFolder::hurry` rereads it now, `check` right before the move), else `NotDone::MovedOn`.
+- Only the exactly named template is replaced (`change_templates`: first name = asked for, last = where a new one lands). Drafts come from `atomic_file::new_draft`: never write into a file that is already there, it may be a second name of a finished one.
 - A sent template is read once into `store::Draft` next to the shelf, checked there and settled from there. `replace` on import takes only `landing_name(stem)`, never a look-alike; a former-extension neighbour is named in `Taken`.
 - `personal_file::rewrite` never writes more than `LARGEST_FILE`: what it could not read back is refused.
 - `free_place::settle` returns `Settled { draft_stays }`: the thing is in place, only the old name could not be removed. A template move undoes itself then.

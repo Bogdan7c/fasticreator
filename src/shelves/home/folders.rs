@@ -4,7 +4,7 @@
 //! Чужого здесь не заменяют никогда, кроме шаблона, который велели заменить и который с тех пор не сменился.
 use super::{Index, ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
-    atomic_file::settle,
+    atomic_file::{new_draft, settle},
     effect_library::{self, EffectFolder, Snapshot, is_id_taken, put_effect_folder, read_alone},
     font_shelf::ShelfError,
     lut_file::read_lut,
@@ -198,8 +198,8 @@ impl ShelvesHome {
         terms: Terms,
     ) -> Result<Done, NotDone> {
         let name = clean(&item.name)?;
-        // Называют и лежащий шаблон, и новый: имя файла бывает проще имени, о котором просят.
-        let names = [name.clone(), landing_name(&name)];
+        // Имя файла бывает проще имени, о котором просят.
+        let names = [item.name.clone(), landing_name(&name)];
         self.change_templates(&names, terms, |folder, former| match former {
             Some(former) if if_taken == IfTaken::Replace => {
                 folder.save_edition(&former.path, parcel)
@@ -283,7 +283,8 @@ impl ShelvesHome {
         })
     }
 
-    /// Кладёт шаблон. Имён у него бывает несколько, и берут то, под которым что-то лежит: это и получает `deed`.
+    /// Кладёт шаблон. Первое из имён назвал просящий, и только лежащее под ним получает `deed`: заменить можно лишь его. Под последним ляжет
+    /// новый, и кто бы там ни лежал, он всего лишь занимает место.
     fn change_templates(
         &self,
         names: &[String],
@@ -298,13 +299,15 @@ impl ShelvesHome {
         let home = folder.path().to_owned();
         let _turn = turn_in(&home)?;
         let known = self.look_closely(folder, names);
-        let former = names.iter().find_map(|name| find(&known, name));
+        let former = names.first().and_then(|name| find(&known, name));
         // Место занимает и шаблон прежнего имени программы с той же подписью. Просящему называют его самого: так его можно и заменить.
         let landing = names.last().map(String::as_str).unwrap_or_default();
         let neighbour = || known.all.iter().find(|own| own.name == landing);
-        let item = former.or_else(neighbour);
-        let item = named(item.map_or_else(|| landing.to_owned(), ShelvedTemplate::place));
-        self.check_version(ShelfName::Templates, std::slice::from_ref(&item), expected)?;
+        let there = former.or_else(|| find(&known, landing)).or_else(neighbour);
+        let item = named(there.map_or_else(|| landing.to_owned(), ShelvedTemplate::place));
+        // Названного уже нет — это тоже перемена, и о ней скажут раньше, чем о соседе.
+        let about: Vec<_> = names.iter().map(named).chain([item.clone()]).collect();
+        self.check_version(ShelfName::Templates, &about, expected)?;
         let before = self.known().version;
         let saved = deed(folder, former);
         let saved = saved.map_err(|why| self.unpacked(why, &home, item))?;
@@ -549,10 +552,14 @@ fn free_id(id: Id, known: &Snapshot) -> Option<Id> {
 /// Копия файла в папке `into`. Занятое имя получает номер. Файл бывает большим, поэтому в память целиком он не ложится.
 fn copy_into(file: &Path, into: &Path) -> Result<PathBuf, NotDone> {
     let _turn = turn_in(into)?;
-    let draft = into.join(format!(".{}.{}.part", name_of(file), std::process::id()));
-    let copied = fs::copy(file, &draft).and_then(|_| settle_beside(&draft, file, into));
-    // После переезда убирать нечего. А не вышел он или черновик остался под прежним именем, причина уже известна.
-    let _ = fs::remove_file(&draft);
+    let copied = new_draft(into).and_then(|(draft, mut target)| {
+        let copied = fs::File::open(file).and_then(|mut own| io::copy(&mut own, &mut target));
+        drop(target);
+        let settled = copied.and_then(|_| settle_beside(&draft, file, into));
+        // После переезда убирать нечего. А не вышел он или черновик остался под прежним именем, причина уже известна.
+        let _ = fs::remove_file(&draft);
+        settled
+    });
     copied.map_err(|error| not_written(into, &error))
 }
 

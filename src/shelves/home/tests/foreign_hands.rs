@@ -347,6 +347,78 @@ fn an_imported_template_never_replaces_a_look_alike() {
     assert_eq!(templates(&home), ["A.fcuttemplate"]);
 }
 
+/// Человек заменяет шаблон, который только что убрало облако. Рядом лежит похожий, но просили не о нём: он цел, а просящему отказ.
+#[test]
+fn a_new_edition_never_falls_on_a_look_alike() {
+    // Второе имя с пробелом впереди: без него это уже другой файл.
+    for (chosen, look_alike) in [
+        ("A.fcuttemplate", "A.fcuttemplate.fcreatortemplate"),
+        (" Plate.fcreatortemplate", "Plate.fcreatortemplate"),
+    ] {
+        let folder = TempDir::new("shelves-gone-edition");
+        let home = ShelvesHome::in_folder(folder.path());
+        let shelf = folder.file("data/templates");
+        for (name, file) in [("First", chosen), ("Second", look_alike)] {
+            act(&home, template(name, name, IfTaken::Refuse)).unwrap();
+            fs::rename(
+                shelf.join(format!("{name}.fcreatortemplate")),
+                shelf.join(file),
+            )
+            .unwrap();
+        }
+        home.look_now();
+        let name = crate::template_shelf::place_of(Path::new(chosen));
+        let kept = fs::read(shelf.join(look_alike)).unwrap();
+        // Пока оба на месте, заменяют названный.
+        act(&home, template(&name, "new", IfTaken::Replace)).unwrap();
+        assert_eq!(fs::read(shelf.join(look_alike)).unwrap(), kept, "{chosen}");
+        home.look_now();
+        let version = home.seen().version;
+        fs::remove_file(shelf.join(chosen)).unwrap();
+        for expected in [Some(version), None] {
+            let deed = template(&name, "newer", IfTaken::Replace);
+            let refused = act(&home, Order { deed, expected });
+            let is_refused = match expected {
+                Some(_) => {
+                    matches!(&refused, Err(NotDone::MovedOn { item, .. }) if item.name == name)
+                }
+                None => matches!(&refused, Err(NotDone::Taken(item)) if item.name != name),
+            };
+            assert!(is_refused, "{chosen}: {refused:?}");
+            assert_eq!(fs::read(shelf.join(look_alike)).unwrap(), kept, "{chosen}");
+        }
+    }
+}
+
+/// Прежний черновик остался вторым именем файла, который уже отдали. Новая копия в него не пишет: отданное не меняется.
+#[test]
+fn a_copy_never_writes_into_a_file_that_is_there() {
+    let folder = TempDir::new("shelves-left-draft");
+    let home = ShelvesHome::in_folder(folder.path());
+    let own = folder.file("data/effects");
+    let out = folder.file("out");
+    fs::create_dir_all(&own).unwrap();
+    fs::create_dir(&out).unwrap();
+    fs::write(own.join("Warm.cube"), CUBE).unwrap();
+    home.look_now();
+    let export = || Deed::Export {
+        what: Exported::Item {
+            shelf: ShelfName::Luts,
+            item: named("Warm.cube"),
+        },
+        into: out.clone(),
+    };
+    act(&home, export()).unwrap();
+    let given = out.join("Warm.cube");
+    let left = format!(".Warm.cube.{}.part", std::process::id());
+    fs::hard_link(&given, out.join(left)).unwrap();
+    fs::write(own.join("Warm.cube"), format!("# new\n{CUBE}")).unwrap();
+    let done = act(&home, export()).unwrap();
+    assert_eq!(done.also, Also::Place(out.join("Warm 2.cube")));
+    assert_eq!(text_of(&given), CUBE, "отданный файл переписан");
+    assert_eq!(text_of(&out.join("Warm 2.cube")), format!("# new\n{CUBE}"));
+}
+
 /// Полку, которую мы сами только что записали, стёрли: это такая же чужая перемена, как любая другая.
 #[test]
 fn a_file_removed_right_after_our_write_is_noticed() {

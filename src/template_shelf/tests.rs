@@ -293,6 +293,32 @@ fn what_was_checked_is_what_lands_on_the_shelf() {
     }
 }
 
+/// Прежнее имя после переезда убрать не дали. Новое снимают, только если под прежним точно тот же файл: иначе оно может быть единственным.
+#[cfg(unix)]
+#[test]
+fn an_undone_move_never_loses_the_only_copy() {
+    use super::folder::undo_move;
+    let folder = TempDir::new("template-undo");
+    let [path, place] = ["Plate", "Other"].map(|name| folder.file(name));
+    let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    std::fs::write(&place, b"mine").unwrap();
+    // Прежнее имя тем временем убрало облако: файл переехал.
+    let moved = undo_move(&path, &place, denied());
+    assert_eq!(moved.unwrap(), place);
+    assert_eq!(std::fs::read(&place).unwrap(), b"mine");
+    // Под прежним именем уже чужое: остаются оба.
+    std::fs::write(&path, b"other").unwrap();
+    assert!(undo_move(&path, &place, denied()).is_err());
+    assert_eq!(std::fs::read(&place).unwrap(), b"mine");
+    assert_eq!(std::fs::read(&path).unwrap(), b"other");
+    // Один файл под двумя именами: лишнее снимают.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::hard_link(&place, &path).unwrap();
+    assert!(undo_move(&path, &place, denied()).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+    assert!(!place.exists());
+}
+
 /// Фильм, который назвали шаблоном, на полку не переписывают, и после отказа там не остаётся ни черновика.
 #[test]
 fn a_sent_film_is_refused_before_it_is_copied() {

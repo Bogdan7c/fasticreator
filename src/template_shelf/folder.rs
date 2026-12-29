@@ -308,12 +308,10 @@ impl TemplateFolder {
     fn move_to(&self, path: &Path, place: &Path) -> Result<PathBuf, TemplateError> {
         self.check(path)?;
         let settled = settle(path, place).map_err(taken)?;
-        // Прежнее имя убрать не дали — значит, файл не переехал, а раздвоился: лишнее имя убирают, и всё остаётся как было.
-        if let Some(error) = settled.draft_stays {
-            fs::remove_file(place)?;
-            return Err(error.into());
+        match settled.draft_stays {
+            None => Ok(place.to_owned()),
+            Some(error) => undo_move(path, place, error),
         }
-        Ok(place.to_owned())
     }
 
     /// Файл записан целиком нами самими: ждать, пока он перестанет меняться, незачем.
@@ -332,6 +330,26 @@ impl TemplateFolder {
             },
         );
     }
+}
+
+/// Прежнее имя `path` убрать не дали: файл не переехал, а раздвоился. Новое имя снимают, только если под прежним точно тот же файл, — иначе
+/// оно может оказаться единственным, и лучше остаться обоим.
+pub(super) fn undo_move(
+    path: &Path,
+    place: &Path,
+    why: io::Error,
+) -> Result<PathBuf, TemplateError> {
+    let is_gone = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
+    if path.symlink_metadata().is_err_and(is_gone) {
+        // Прежнее имя убрал кто-то другой: файл всё-таки переехал.
+        return Ok(place.to_owned());
+    }
+    let was = FileStamp::at(path);
+    // Номер файла среди примет есть только на Unix; без него одинаковое от того же самого не отличить.
+    if cfg!(unix) && was.is_some() && was == FileStamp::at(place) {
+        fs::remove_file(place)?;
+    }
+    Err(why.into())
 }
 
 fn taken(error: io::Error) -> TemplateError {
