@@ -206,6 +206,9 @@ impl Desk {
                     // человека, который ждёт чужую версию, ни окно, которое закрывают.
                     let places = self.home.safe_places();
                     let copy = places.keep(&work, Lifetime::Lasting, &|| PLACE_ANSWERS_WITHIN);
+                    if copy.is_ok() {
+                        work.is_safe();
+                    }
                     (self.tell)(Told::PutAside { parting, copy });
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }

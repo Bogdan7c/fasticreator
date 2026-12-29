@@ -245,8 +245,22 @@ impl LastSave {
         })
     }
 
-    /// Кладёт копию туда, где она проживёт `wanted`. Ошибка — первая: дальше пробовали уже запасные места.
     fn put(
+        &self,
+        work: &Arc<Work>,
+        wanted: Lifetime,
+        patience: &dyn Fn() -> Duration,
+    ) -> Result<KeptCopy, NotKept> {
+        let kept = self.put_somewhere(work, wanted, patience)?;
+        if wanted == Lifetime::Lasting {
+            // Записи, ждать которых перестали, узнают об этом, когда проснутся.
+            work.is_safe();
+        }
+        Ok(kept)
+    }
+
+    /// Кладёт копию туда, где она проживёт `wanted`. Ошибка — первая: дальше пробовали уже запасные места.
+    fn put_somewhere(
         &self,
         work: &Arc<Work>,
         wanted: Lifetime,

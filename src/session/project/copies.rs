@@ -5,7 +5,11 @@
 //! в свой файл. Лежит под этим именем не то, о чём записка, — перед нами обычный проект, и убирать его никто не вправе.
 //!
 //! Где копии лежат, решает [`SafePlaces`](super::SafePlaces).
-use super::{ProjectHome, home::Taken};
+use super::{
+    ProjectHome,
+    home::Taken,
+    queue::{NewestSafe, SnapshotNumber},
+};
 use crate::{
     project_file::{
         AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, NotStored, OwnFile,
@@ -33,6 +37,8 @@ pub struct Work {
     pub at: Moment,
     /// Который это проект по счёту: пока копию пишут, его могли и сменить.
     pub turn: ProjectTurn,
+    pub(super) number: SnapshotNumber,
+    newest_safe: NewestSafe,
     /// Имя проекта, каким его знает человек.
     name: String,
     /// Файл, в котором проект живёт или куда его собирались записать.
@@ -51,12 +57,16 @@ impl Work {
             turn,
             former,
             copies,
+            number,
+            newest_safe,
         } = home.take(host);
         let named = former.as_deref().unwrap_or(Path::new(DEFAULT_FILE_NAME));
         Self {
             project,
             at,
             turn,
+            number,
+            newest_safe,
             name: named
                 .file_stem()
                 .unwrap_or_default()
@@ -79,6 +89,8 @@ impl Work {
             project: project.into(),
             at,
             turn: ProjectTurn::FIRST,
+            number: SnapshotNumber::default(),
+            newest_safe: NewestSafe::default(),
             name: name.to_owned(),
             former: former.map(Path::to_owned),
             copies: Vec::new(),
@@ -88,6 +100,16 @@ impl Work {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Она лежит там, где переживёт и перезагрузку.
+    pub fn is_safe(&self) {
+        self.newest_safe.reach(self.number);
+    }
+
+    /// Более новая работа того же проекта уже в надёжном месте, и беречь эту незачем.
+    pub(super) fn is_outdated(&self) -> bool {
+        self.newest_safe.is_past(self.number)
     }
 
     pub(super) fn former(&self) -> Option<&Path> {
@@ -124,6 +146,8 @@ pub enum NotKept {
     TooSlow,
     /// У пользователя нет ни одной папки, куда можно писать.
     NoPlace,
+    /// Пока диск не отвечал, сберегли более новую работу. Со старой копией при запуске не разобрались бы, какая из двух свежее.
+    Outdated,
 }
 
 impl From<io::Error> for NotKept {
@@ -282,6 +306,15 @@ impl KeptCopy {
         self.inside.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// На месте ли копия и то ли в ней, что мы оставили.
+    pub(super) fn is_in_place(&self) -> bool {
+        self.lies_as_we_left(&self.inside())
+    }
+
+    fn lies_as_we_left(&self, inside: &Inside) -> bool {
+        self.has_our_note(inside.print) && self.file.is_as_we_left()
+    }
+
     /// Та ли это работа, которую сюда клали. Диска не касается.
     pub fn holds(&self, work: &Work) -> bool {
         // Занято — в копию пишут прямо сейчас. Диск при этом мог и зависнуть, а ждать его здесь некому.
@@ -294,8 +327,7 @@ impl KeptCopy {
     pub(super) fn take_in(&self, work: &Work) -> Result<(), NotKept> {
         let mut inside = self.inside();
         let held = Some(work.at);
-        let is_here = inside.held == held;
-        if is_here && self.has_our_note(inside.print) && self.file.is_as_we_left() {
+        if inside.held == held && self.lies_as_we_left(&inside) {
             return Ok(());
         }
         let ready = work.prepared()?;
@@ -324,12 +356,22 @@ impl KeptCopy {
         if inside.held.is_some_and(|held| !saved.covers(held)) {
             return false;
         }
+        self.remove(inside.print)
+    }
+
+    /// Только что положенная копия не пригодилась, а рассказать о ней ещё никому не успели.
+    pub(super) fn withdraw(&self) {
+        self.remove(self.inside().print);
+    }
+
+    /// `false` — диск её не отдал.
+    fn remove(&self, print: FilePrint) -> bool {
         match self.file.remove() {
-            Removal::Removed => self.forget_note(inside.print),
+            Removal::Removed => self.forget_note(print),
             // Открыли её или поправили: теперь она того, кто это сделал.
             Removal::NotOurs => {}
             Removal::Refused(why) => {
-                self.stays(inside.print, why);
+                self.stays(print, why);
                 return false;
             }
         }

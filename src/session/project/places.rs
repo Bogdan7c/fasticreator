@@ -64,13 +64,23 @@ impl Place {
     }
 
     /// Кладёт копию под именем проекта. Прежних копий не затирает: занято — рядом встаёт «имя 2».
+    ///
+    /// Диск мог ответить и тогда, когда ждать его перестали и сберегли уже более новое. Прежней копии рядом не оставляют.
     fn keep(&self, work: &Work) -> Result<KeptCopy, NotKept> {
         self.prepare()?;
+        if work.is_outdated() {
+            return Err(NotKept::Outdated);
+        }
         let name = match self.kind {
             Kind::BesideProject => format!("{} (unsaved copy)", work.name()),
             Kind::Own | Kind::Temporary => work.name().to_owned(),
         };
-        KeptCopy::put(self.free_place(&name, work)?, work)
+        let copy = KeptCopy::put(self.free_place(&name, work)?, work)?;
+        if work.is_outdated() {
+            copy.withdraw();
+            return Err(NotKept::Outdated);
+        }
+        Ok(copy)
     }
 
     /// Занимает свободное имя. Файл заводят сразу: два окна, которые система закрывает в один миг, выбрали бы одно и то же.
@@ -275,6 +285,13 @@ impl SafePlaces {
             Lifetime::Lasting => |_| false,
             Lifetime::UntilRestart => |_| true,
         };
+        self
+    }
+
+    /// То же, а о временной папке отвечает `ask`: проверка сама решает, когда диск ответит.
+    #[cfg(test)]
+    pub fn that_answer(mut self, ask: fn(&Path) -> bool) -> Self {
+        self.is_in_memory = ask;
         self
     }
 

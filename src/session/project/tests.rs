@@ -33,6 +33,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+mod late;
 mod meanwhile;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.

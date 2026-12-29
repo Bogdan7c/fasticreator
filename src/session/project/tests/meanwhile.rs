@@ -42,7 +42,7 @@ impl SlowFile {
 
 impl Desk {
     /// Человек расстаётся с нынешним проектом и начинает новый.
-    fn person_starts_anew(&self) {
+    pub(super) fn person_starts_anew(&self) {
         let next = Next::New(Box::new(Project::new(ProjectSettings::default())));
         self.home
             .replace(&self.host, next, self.host.parting_with_all())
@@ -204,7 +204,8 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
     let around = "../allowed/".repeat(300);
     let path = desk.file(&format!("{around}film.fcreator"));
     let (mut written, mut refused) = (0, 0);
-    for round in 0..200 {
+    let until = Instant::now() + PATIENCE;
+    for round in 0_u64.. {
         desk.person_starts_anew();
         desk.mark(1.0);
         let about = desk.host.project_turn();
@@ -215,7 +216,7 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
                     std::hint::spin_loop();
                 }
                 // Каждый раз чуть позже: раньше взгляда на диск, посреди него и после.
-                std::thread::sleep(Duration::from_micros(round));
+                std::thread::sleep(Duration::from_micros(round * 5));
                 desk.person_starts_anew();
             });
             is_begun.store(true, Ordering::Release);
@@ -236,6 +237,10 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
                 assert_eq!(why, NotBegun::Replaced);
             }
         }
+        // На занятой машине один из двух исходов приходится ждать дольше.
+        if round >= 200 && written > 0 && refused > 0 {
+            return;
+        }
+        assert!(Instant::now() < until, "{written} и {refused}");
     }
-    assert!(written > 0 && refused > 0, "{written} и {refused}");
 }
