@@ -90,7 +90,7 @@ fn a_place_is_opened_by_the_person() {
     assert_eq!(desk.state().place, first);
 
     // Таблица закрывает любой монтаж: из графики ради неё не выходят.
-    let object = json!({ "at": { "object": table } });
+    let object = json!({ "place": main, "at": { "object": table } });
     go_by_advice(&mut desk, object.clone(), "“People”");
     let state = desk.state();
     assert_eq!(
@@ -140,6 +140,29 @@ fn advice_ends_where_the_person_already_is() {
     desk.app().controller.remove_variant(variant).unwrap();
     desk.window().settle();
     assert!(desk.app().state.pointing.is_empty());
+}
+
+/// Человек посреди обрезки нажал Show, а формат в это время не сменить: сказано почему, обрезка цела, и подпись ждёт.
+#[test]
+fn advice_waits_for_a_crop() {
+    let mut desk = Desk::new();
+    let main = desk.state().place;
+    desk.run(EditorCommand::Frames(FrameEdit::Add {
+        size: FrameAspectPreset::Portrait.frame_size(),
+        name: "Tall".to_owned(),
+    }));
+    let first = desk.video(0);
+    desk.app().state.select_clip(first);
+    desk.done("window.point_at", json!({ "place": main, "at": "place" }));
+    desk.window().press(Modifiers::SHIFT, Key::C);
+    assert!(desk.app().controller.gesture_active());
+    desk.window().click("Show");
+    assert!(desk.app().controller.gesture_active(), "обрезку приняли");
+    assert!(desk.is_shown("Show"), "подпись пропала, а место прежнее");
+    desk.window().press(Modifiers::NONE, Key::Escape);
+    desk.window().click("Show");
+    assert_eq!(desk.state().place, main);
+    assert!(!desk.is_shown("Show"));
 }
 
 /// Чего нет, то и не советуют: у каждой пропажи своя причина.

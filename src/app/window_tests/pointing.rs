@@ -13,6 +13,7 @@ use crate::{
     session::door::DoorAction,
 };
 use egui::{Event, Key, Modifiers};
+use egui_kittest::kittest::Queryable as _;
 use kernel::reasons;
 use operations::reasons as language;
 use protocol::{ConnectorId, Place, Sequence, VariantId, window::ChosenKey};
@@ -299,6 +300,7 @@ fn a_highlight_goes_out() {
             let mut here = connectors.flat_map(|own| own.clients);
             here.all(|own| own.id != id)
         });
+        desk.window().settle();
     };
     desk.point(json!({ "object": clip(first) }), "one");
     points(&mut desk, second);
@@ -382,6 +384,31 @@ fn a_thing_elsewhere_is_shown_in_its_place() {
     assert_eq!(there.variant, variant);
     desk.window().click("Show");
     assert_eq!(desk.app().controller.variant(), variant);
+}
+
+/// Пока кнопку держали, слева погасло сообщение, и полоса перестроилась: щелчок всё равно засчитан.
+#[test]
+fn a_fading_message_does_not_steal_the_click() {
+    let mut desk = Desk::new();
+    let first = desk.video(0);
+    desk.app().state.notify("Saved.");
+    desk.point(json!({ "object": clip(first) }), "here");
+    let harness = &mut desk.window().harness;
+    let pos = harness.get_by_label("Show").rect().center();
+    harness.hover_at(pos);
+    harness.step();
+    for pressed in [true, false] {
+        desk.window().harness.event(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        desk.window().harness.step();
+        desk.app().state.last_notice = None;
+        desk.window().harness.step();
+    }
+    assert_eq!(desk.state().chosen.clips, [clip(first)]);
 }
 
 /// Пропавшее, не то и слишком длинное — разные отказы, и прежняя подсветка на месте.

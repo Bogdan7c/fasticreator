@@ -1,6 +1,6 @@
 //! Тонкая служебная полоса внизу окна: параметры проекта и последний отклик команды.
 
-use egui::{Align, CursorIcon, Label, Layout, RichText, Sense, Ui};
+use egui::{Align, CursorIcon, Id, Label, Layout, RichText, Sense, Ui, UiBuilder};
 
 use crate::config::AppConfig;
 use crate::model::project::Project;
@@ -71,7 +71,11 @@ pub fn show(
                 label.on_hover_text(detail);
             }
         }
-        row.with_layout(Layout::right_to_left(Align::Center), |right| {
+        // Имя у этой части своё: слева надписи приходят и гаснут, и от их числа кнопка меняла бы имя, теряя начатый щелчок.
+        let right = UiBuilder::new()
+            .id(Id::new("status_bar_right"))
+            .layout(Layout::right_to_left(Align::Center));
+        row.scope_builder(right, |right| {
             right.add_space(SIDE_INSET);
             right.label(quiet("Fasticreator 0.1".to_owned()));
             let answered = program_notes::show(right, &state.pointing, config);

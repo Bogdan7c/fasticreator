@@ -479,11 +479,6 @@ fn notes_out_of_sight_are_not_edited() {
     }
     let before = score(&window);
     assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
-    let presses = [
-        (Modifiers::CTRL, Key::D),
-        (NONE, Key::ArrowUp),
-        (NONE, Key::ArrowRight),
-    ];
     let context = window.harness.ctx.clone();
     let toggle = |window: &mut Window| {
         let panel = WorkspaceAction::TogglePanel(PanelId::Timeline);
@@ -491,14 +486,21 @@ fn notes_out_of_sight_are_not_edited() {
         app.apply_setting(SettingsAction::Workspace(panel), &context);
         window.settle();
     };
-    toggle(&mut window);
-    for (modifiers, key) in presses {
-        window.press(modifiers, key);
+    let fold = |window: &mut Window| {
+        let choices = &mut window.app().state.timeline.notes.choices;
+        choices.open = !choices.open;
+        window.settle();
+    };
+    let ways: [(&str, &dyn Fn(&mut Window)); 2] =
+        [("спрятанный таймлайн", &toggle), ("свёрнутая сетка", &fold)];
+    for (way, hide_or_show) in ways {
+        hide_or_show(&mut window);
+        for key in [Key::ArrowUp, Key::ArrowRight] {
+            window.press(NONE, key);
+        }
+        assert_eq!(score(&window), before, "{way}");
+        hide_or_show(&mut window);
     }
-    assert_eq!(score(&window), before, "спрятанный таймлайн");
-    // Ctrl+D повторил выделенный клип: это его клавиша.
-    window.press(Modifiers::CTRL, Key::Z);
-    toggle(&mut window);
 
     let video = window.video(0);
     window
@@ -515,11 +517,17 @@ fn notes_out_of_sight_are_not_edited() {
     window.click_at(at, PRIMARY, NONE);
     assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
     let revision = window.app().controller.revision();
+    // Клавишу жмут в следующем же кадре: сетка ещё не успела закрыться сама.
     window.app().open_compound_clip(graphic);
+    window.harness.event(egui::Event::Key {
+        key: Key::ArrowUp,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: NONE,
+    });
     window.settle();
+    window.press(Modifiers::CTRL, Key::D);
     window.press(NONE, Key::Delete);
-    for (modifiers, key) in presses {
-        window.press(modifiers, key);
-    }
     assert_eq!(window.app().controller.revision(), revision);
 }
