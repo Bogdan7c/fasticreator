@@ -501,6 +501,16 @@ fn notes_out_of_sight_are_not_edited() {
     };
     check(&mut window, "спрятанный таймлайн", &toggle);
     check(&mut window, "свёрнутая сетка", &fold);
+    let wide = std::cell::Cell::new(true);
+    let squeeze = |window: &mut Window| {
+        wide.set(!wide.get());
+        let height = if wide.get() { 780.0 } else { 420.0 };
+        window.harness.set_size(egui::Vec2::new(1360.0, height));
+        window.settle();
+        let grid = window.harness.query_by_label("Draw notes here");
+        assert_eq!(grid.is_some(), wide.get(), "{height}");
+    };
+    check(&mut window, "сетке не хватило места", &squeeze);
 
     let video = window.video(0);
     window

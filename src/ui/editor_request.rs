@@ -194,6 +194,7 @@ impl EditorActionRequest {
                 | Self::GoToEdit(_)
                 | Self::GoToStart
                 | Self::GoToEnd
+                | Self::Range(RangeEdit::GoToStart | RangeEdit::GoToEnd | RangeEdit::Play)
         )
     }
 

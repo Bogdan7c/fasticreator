@@ -1,9 +1,13 @@
 //! Таблица глазами человека: файл в библиотеку, ячейки на месте таймлайна, вставка из Excel, слежение за файлом.
-use super::editing_tests::Window;
+use super::editing_tests::{Window, seconds};
 use crate::{
     editor::DocumentOrigin,
     model::{
-        chart::ChartKind, project::Project, settings::ProjectSettings, table::Table, time::Time,
+        chart::ChartKind,
+        project::Project,
+        settings::ProjectSettings,
+        table::Table,
+        time::{Time, TimeRange},
     },
     test_support::TempDir,
     workspace::PanelId,
@@ -246,6 +250,16 @@ fn keys_do_not_edit_the_montage_under_a_table() {
             let state = &studio.window.app().state;
             assert_eq!(state.player.is_playing(), is_playing, "{key:?} {place:?}");
         }
+        studio.window.press(Modifiers::NONE, Key::K);
+        let range = TimeRange::assume(seconds(1.0), seconds(7.0));
+        studio.window.app().state.timeline.range.set(range);
+        for (key, at) in [(Key::O, range.end()), (Key::I, range.start())] {
+            studio.window.press(Modifiers::SHIFT, key);
+            let playhead = studio.window.app().state.player.playhead();
+            assert_eq!(playhead, at, "{key:?} {place:?}");
+        }
+        studio.window.press(Modifiers::NONE, Key::Slash);
+        assert!(studio.window.app().state.player.is_playing(), "{place:?}");
         studio.window.press(Modifiers::NONE, Key::K);
         studio.window.press(Modifiers::CTRL, Key::Comma);
         assert!(studio.window.app().state.settings.is_open(), "{place:?}");

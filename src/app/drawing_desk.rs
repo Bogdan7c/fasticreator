@@ -8,7 +8,8 @@ use crate::{
     editor::{CompoundEdit, DocumentChange, EditorCommand},
     file_watch::{FileNews, FileWatch, Wanted},
     library::{CardKey, DEFAULT_TEXT_DURATION, LibraryTab, ShelvedDrawing},
-    model::ids::CompoundId,
+    model::{ids::CompoundId, project::Project},
+    state::client_view::Seat,
     ui::notices,
 };
 use anyhow::Context as _;
@@ -18,6 +19,7 @@ use protocol::{Refusal, RefusalCode, VariantId};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Default)]
@@ -140,8 +142,11 @@ impl EditorApp {
 
     fn add_drawing(&mut self, variant: VariantId, read: &ReadDrawing) -> bool {
         let seat = self.seat_in(variant);
+        let Some(document) = self.document_asked(seat) else {
+            return false;
+        };
         let settings = self.workspace.settings().drawings;
-        let frame = self.controller.document().settings().frame_size();
+        let frame = document.settings().frame_size();
         let mut drawing = read.fitted(frame, settings.share());
         drawing.file.is_followed = settings.follows_file;
         let name = drawing.name.clone();
@@ -179,6 +184,16 @@ impl EditorApp {
         }
     }
 
+    /// Документ ветки, о которой просили. Пока файл читали, её могли убрать: тогда об этом сказано.
+    fn document_asked(&mut self, seat: Seat) -> Option<Arc<Project>> {
+        let document = self.controller.read_from(seat).ok();
+        if document.is_none() {
+            let gone = Refusal::new(RefusalCode::NotFound).because(reasons::VARIANT_NOT_FOUND);
+            self.state.notify(notices::core_refusal_text(&gone));
+        }
+        document
+    }
+
     /// `false` — графику или саму ветку успели убрать.
     fn update_drawing(
         &mut self,
@@ -187,9 +202,7 @@ impl EditorApp {
         read: &ReadDrawing,
     ) -> bool {
         let seat = self.seat_in(variant);
-        let Ok(document) = self.controller.read_from(seat) else {
-            let gone = Refusal::new(RefusalCode::NotFound).because(reasons::VARIANT_NOT_FOUND);
-            self.state.notify(notices::core_refusal_text(&gone));
+        let Some(document) = self.document_asked(seat) else {
             return false;
         };
         let known = document.compound(compound).and_then(|known| known.file());

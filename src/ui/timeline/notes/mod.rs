@@ -124,7 +124,9 @@ pub(super) fn show(
     ui.painter().hline(area.x_range(), header.top(), edge);
     header::show(ui, header, state, &score, actions);
     let body = Rect::from_min_max(Pos2::new(area.min.x, header.max.y), area.max);
-    if !state.timeline.notes.choices.open || body.height() < config.layout.notes.row {
+    let desk = &mut state.timeline.notes;
+    desk.is_drawn = desk.choices.open && body.height() >= config.layout.notes.row;
+    if !desk.is_drawn {
         return;
     }
     ui.painter().rect_filled(body, 0.0, theme.lane_bg);

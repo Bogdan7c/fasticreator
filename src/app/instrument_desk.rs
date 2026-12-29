@@ -69,8 +69,8 @@ impl EditorApp {
 
     /// Ноты выбраны — и клавиши правки относятся к ним, а не к клипу под сеткой. `false` — эта клавиша не про них.
     pub(super) fn edit_selected_notes(&mut self, action: EditorActionRequest) -> bool {
-        // Свёрнута сетка, спрятан таймлайн или вместо него таблица — выбранных нот не видно, и клавиши не о них.
-        let is_seen = self.state.timeline.notes.choices.open
+        // Сетка свёрнута или не поместилась, спрятан таймлайн, вместо него таблица — выбранных нот не видно, и клавиши не о них.
+        let is_seen = self.state.timeline.notes.is_drawn
             && self.workspace.settings().panel_visible(PanelId::Timeline)
             && self.state.tables.open_table().is_none();
         if !is_seen {

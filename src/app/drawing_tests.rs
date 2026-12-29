@@ -10,7 +10,7 @@ use crate::{
         motion::{Leaves, MotionKind, TextUnit},
         project::{Clip, ClipEdge, Project, SequenceId, Track},
         repaint::Shade,
-        settings::ProjectSettings,
+        settings::{FrameSize, ProjectSettings, SettingsEdit},
         time::Time,
     },
     project_file::{decode, encode},
@@ -410,6 +410,9 @@ fn a_drawing_asked_for_in_a_variant_lands_there() {
     app.relink_drawing(compound, &files[0]);
     app.import_files(&files[1..]);
     assert!(app.show_variant(other));
+    // Кадр этой ветки другой, а рисунок меряют по кадру своей.
+    let edits = vec![SettingsEdit::FrameSize(FrameSize::new(400, 300).unwrap())];
+    app.apply_command(EditorCommand::EditProjectSettings { edits });
     let paths = |document: &Project| -> Vec<String> {
         let drawings = document.drawings();
         let name = |file: &str| PathBuf::from(file).file_name().unwrap().to_owned();
@@ -425,6 +428,9 @@ fn a_drawing_asked_for_in_a_variant_lands_there() {
     assert_eq!(paths(app.document()), ["summit.svg"]);
     let own = app.controller.read_from(here).unwrap();
     assert_eq!(paths(&own), ["relinked.svg", "asked.svg"]);
+    let scales = own.drawings().map(|(_, file)| file.scale_millionths);
+    let scales: Vec<_> = scales.collect();
+    assert_eq!(scales[0], scales[1], "меряли чужим кадром");
     let notice = app.state.last_notice.clone().unwrap_or_default();
     assert!(notice.contains("Main"), "не сказано, куда делось: {notice}");
 }
