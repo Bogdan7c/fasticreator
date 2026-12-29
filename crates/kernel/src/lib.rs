@@ -52,10 +52,10 @@ pub use rights::{
     Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
 };
 pub use session::{
-    Acted, Actions, AllowedFile, Asked, AutosaveStart, Frame, Frozen, Host, Joined, Learned,
-    LentBytes, LockCost, MayLose, Moment, NoEdits, NothingHere, Once, OnceKey, Opened, Package,
-    Parting, Piece, Ports, Prepared, ProjectSave, ProjectTurn, Reading, ReadingAsked, Readings,
-    Refused, Resources, Session, Settings, Supply, View, Wanted, WeakHost, Whole, WorkVersion,
-    is_under_lock, own_actions,
+    Acted, Actions, AllowedFile, Asked, AutosaveStart, Finished, Frame, Frozen, Host, JobEdit,
+    Joined, Learned, LentBytes, LockCost, MayLose, Moment, NoEdits, NotMade, NothingHere, Once,
+    OnceKey, Opened, Package, Parting, Piece, Ports, Prepared, ProjectSave, ProjectTurn, Reading,
+    ReadingAsked, Readings, Refused, Resources, Session, Settings, Supply, View, Wanted, WeakHost,
+    WhileInHand, Whole, WorkVersion, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

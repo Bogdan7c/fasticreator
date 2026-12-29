@@ -1,15 +1,22 @@
 //! Другой проект под теми же клиентами и ветка, которой больше нет.
 use super::Hub;
-use crate::{events::Cause, jobs::ResultIs, leases::LeaseEnd, reasons, time::Now};
+use crate::{
+    events::Cause,
+    jobs::{PROJECT_INPUT, ResultIs},
+    leases::LeaseEnd,
+    reasons,
+    time::Now,
+};
 use protocol::{EventNumber, JobState, ProjectId, Refusal, RefusalCode, VariantId};
 
 impl Hub {
-    /// Открыт другой проект. Подключения, права и работы остаются (права на отдельные ветки — только у того, чьи это ветки), а всё, что держалось на прежнем документе, кончается:
-    /// жесты, аренды, показ, непрочитанные новости и ответы владельца. Каждый подписчик узнаёт об этом разрывом с именем нового проекта.
+    /// Открыт другой проект. Подключения и права остаются (права на отдельные ветки — только у того, чьи это ветки), а всё, что держалось на
+    /// прежнем документе, кончается: жесты, аренды, показ, непрочитанные новости, ответы владельца и работы, которые считали для него. Видео,
+    /// которое пишут по своему снимку, и скачивание идут дальше. Каждый подписчик узнаёт об этом разрывом с именем нового проекта.
     ///
     /// У перемены свой номер события: иначе вернувшийся клиент, который прочитал всё до неё, ничего бы не заметил.
     pub fn replace_project(&mut self, project: &ProjectId, now: Now) -> EventNumber {
-        self.advance(now);
+        let now = self.advance(now);
         for client in self.clients.iter_mut() {
             let id = client.id;
             let gestures = std::mem::take(&mut client.gestures).into_keys();
@@ -17,6 +24,11 @@ impl Hub {
                 .extend(gestures.map(|gesture| (id, gesture)));
         }
         self.leases.end_all(LeaseEnd::OtherProject);
+        self.jobs.stop_where(now.running, |job| {
+            let is_for_it =
+                job.result == ResultIs::ForItsProject && job.versions.contains_key(PROJECT_INPUT);
+            is_for_it.then_some(JobState::Outdated)
+        });
         let (number, former) = self.stream.replace_project(project.clone());
         self.spent.leave(former);
         for client in self.clients.iter_mut() {

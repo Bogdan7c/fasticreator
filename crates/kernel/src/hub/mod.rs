@@ -137,6 +137,11 @@ impl Hub {
         self.for_executors.ear()
     }
 
+    /// Работа, которой мешала рука заказчика или прощание с проектом, могла дождаться.
+    pub(crate) fn ring_for_executors(&self) {
+        self.for_executors.ring();
+    }
+
     /// Будит сессию, когда звать [`tick`](Self::tick) пора раньше, чем обещал
     /// [`next_deadline`](Self::next_deadline): пропал исполнитель работы.
     pub fn ear_for_tick(&self) -> Ear {

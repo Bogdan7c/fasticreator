@@ -6,6 +6,7 @@ use super::{
     lock::{Lock, LockCost},
     ports::Ports,
     reads::Frozen,
+    results::{Finished, JobEdit},
     saving::WorkVersion,
     state::{FIRST_WORLD, Inside, Planted},
 };
@@ -13,7 +14,7 @@ use crate::{
     bell::Ear,
     events::News,
     hub::Hub,
-    jobs::{JobOrder, JobRun, Outcome, Report, ResultIs, Settled},
+    jobs::{JobOrder, JobRun, Outcome, PROJECT_INPUT, Report, ResultIs, Settled},
     limits::{HubLimits, SessionLimits},
     reasons, record,
     rights::Rights,
@@ -148,9 +149,6 @@ pub struct Learned {
     /// Тот же набор вместе с её ответами.
     pub told: Knowledge,
 }
-
-/// Имя, под которым среди версий входа работы лежит номер проекта.
-const PROJECT_INPUT: &str = "project";
 
 /// Работа, которая назвала свой документ или версии входов, считает для него. Проект — тоже её вход: результат для прежнего в
 /// новый не ложится. `project` — каким по счёту он открыт.
@@ -515,6 +513,13 @@ impl Host {
         }
     }
 
+    /// То же, когда итог работы — правка документа. Пакет выходит обычной транзакцией от имени заказчика и под тем же замком, под
+    /// которым принимают работу: не бывает ни правки без итога, ни итога без правки. Сам расчёт к этому мигу закончен, а пакет
+    /// готовят вне замка.
+    pub fn finish_job_editing(&self, run: JobRun, edit: &JobEdit<'_>) -> Finished {
+        self.0.finish_editing(run, edit)
+    }
+
     /// С этого мига чужим клиентам отвечают отказом, а всё, что подтвердили раньше, в документе уже есть: последней записи никого не
     /// догонять. Владелец правит и дальше.
     pub fn refuse_edits(&self, why: NoEdits) {
@@ -523,7 +528,17 @@ impl Host {
 
     /// Этой причины больше нет.
     pub fn accept_edits(&self, why: NoEdits) {
-        self.0.within(|inside, _| inside.no_edits.remove(&why));
+        self.0.within(|inside, _| {
+            inside.no_edits.remove(&why);
+            // Готовые итоги работ тоже ждали, чем это кончится.
+            inside.hub.ring_for_executors();
+        });
+    }
+
+    /// Программа заканчивает, и исполнять работы этих видов больше некому: идущим велено остановиться, а стоящие в очереди кончились.
+    pub fn stop_jobs(&self, kinds: &[&str]) {
+        self.0
+            .within(|inside, now| inside.hub.stop_jobs(kinds, now));
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

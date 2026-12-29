@@ -155,12 +155,14 @@ impl Inside {
                 name_inputs(&mut order, world);
                 // Отказали — поручение освобождают уже вне замка: внутри бывает целый проект.
                 self.spent.leave(order.errand.clone());
+                let mut answer = std::mem::take(&mut order.answer);
                 let ordered = self
                     .check_input_of(&order, world)
                     .and_then(|()| self.hub.order_permitted_job(link, permits, *order, now));
                 match ordered {
                     Ok(job) => {
-                        let output = Arc::new(json!({ "job": job.0 }));
+                        answer.insert("job".to_owned(), json!(job.0));
+                        let output = Arc::new(Value::Object(answer));
                         let kept = Kept::done(Arc::clone(&output));
                         (Ended::Done(output, kept), Some(job))
                     }

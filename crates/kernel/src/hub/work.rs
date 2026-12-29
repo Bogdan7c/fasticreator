@@ -3,12 +3,12 @@ use super::Hub;
 use crate::{
     clients::Link,
     events::{Cause, News},
-    jobs::{Customer, Inputs, JobOrder, JobRun, Outcome, Report, Settled},
+    jobs::{Customer, Expected, Inputs, JobOrder, JobRun, Outcome, Report, Settled},
     record,
     rights::{Need, Permit},
     time::Now,
 };
-use protocol::{EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+use protocol::{EventBody, InputVersions, Job, JobId, JobState, Refusal, RefusalCode};
 
 impl Hub {
     /// Клиент заказывает работу. Она держится на праве `need`: отзовут его — остановится и она.
@@ -177,6 +177,30 @@ impl Hub {
         }
         self.settle_up();
         settled
+    }
+
+    /// Ждут ли ещё результата этой работы. `Err` — право, по которому её заказали, с тех пор отобрали.
+    pub(crate) fn expected(&mut self, run: &JobRun, now: Now) -> Result<Option<Expected>, Refusal> {
+        self.advance(now);
+        self.settle_up();
+        let Some(expected) = self.jobs.expected(run) else {
+            return Ok(None);
+        };
+        if let Some(permit) = &expected.permit {
+            let gone = || Refusal::new(RefusalCode::Forbidden);
+            let customer = self.clients.get(permit.client).ok_or_else(gone)?;
+            self.honours(customer, permit)?;
+        }
+        Ok(Some(expected))
+    }
+
+    /// Останавливает все работы этих видов: исполнять их больше некому.
+    pub fn stop_jobs(&mut self, kinds: &[&str], now: Now) {
+        let now = self.advance(now);
+        self.jobs.stop_where(now.running, |job| {
+            kinds.contains(&job.kind).then_some(JobState::Cancelled)
+        });
+        self.settle_up();
     }
 
     /// Отменяет свою работу, владелец — любую. Идущая работа остановится, когда это подтвердит исполнитель.

@@ -16,11 +16,15 @@ use protocol::{
     ClientId, InputVersions, Job, JobId, JobInput, JobLimits, JobState, OperationId, Priority,
     Refusal, RefusalCode, Value,
 };
+use serde_json::Map;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
     time::Duration,
 };
+
+/// Имя, под которым среди версий входа работы лежит номер проекта. Есть оно только у той, что считает для документа.
+pub(crate) const PROJECT_INPUT: &str = "project";
 
 /// Что делать с работой, когда заказчик отключился.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,6 +82,8 @@ pub struct JobOrder {
     pub result: ResultIs,
     /// Всё, что нужно исполнителю сверх имени работы. Ядро не смотрит, что это.
     pub errand: Option<Errand>,
+    /// Что заказчику надо знать сразу, до первого шага: лицензия того, что скачают. Уходит в ответе вместе с номером работы.
+    pub answer: Map<String, Value>,
 }
 
 impl JobOrder {
@@ -95,6 +101,7 @@ impl JobOrder {
             operation: None,
             result: ResultIs::default(),
             errand: None,
+            answer: Map::new(),
         }
     }
 }
@@ -455,6 +462,17 @@ impl Jobs {
         Ok(())
     }
 
+    /// Работа в руках у этого исполнителя, если результат ещё ждут. `None` — её уже велено остановить, или она из другой сессии.
+    pub fn expected(&mut self, run: &JobRun) -> Option<Expected> {
+        let entry = self.entry_of(run)?;
+        let is_expected = matches!(entry.stage, Stage::Running { .. } | Stage::Paused);
+        is_expected.then(|| Expected {
+            customer: entry.customer.clone(),
+            permit: entry.permit.clone(),
+            operation: entry.order.operation.clone(),
+        })
+    }
+
     /// Останавливает всё, что подошло под `which`. `then` — чем такая работа кончится.
     pub fn stop_where(
         &mut self,
@@ -463,10 +481,12 @@ impl Jobs {
     ) {
         let ending = |entry: &Entry| {
             let stoppable = Stoppable {
+                kind: &entry.order.kind,
                 owner: entry.owner(),
                 when_client_leaves: entry.order.when_client_leaves,
                 permit: entry.permit.as_ref(),
                 input: entry.order.input,
+                versions: &entry.order.versions,
                 result: entry.order.result,
             };
             which(&stoppable).map(|then| (entry.id, then))
@@ -511,7 +531,14 @@ impl Jobs {
             (_, Outcome::Done(result), _) if is_fact => {
                 (JobState::Done { result }, Settled::Accepted)
             }
-            (Stage::Stopping { then }, ..) => (then.clone(), Settled::Stopped),
+            (Stage::Stopping { then }, ..) => {
+                let settled = match then {
+                    // Остановили её как раз потому, что считать стало не о чем.
+                    JobState::Outdated => Settled::Outdated,
+                    _ => Settled::Stopped,
+                };
+                (then.clone(), settled)
+            }
             (_, Outcome::Stopped, _) => (JobState::Cancelled, Settled::Stopped),
             (_, Outcome::Failed(refusal), _) | (_, Outcome::Done(_), Err(refusal)) => {
                 (JobState::Failed { refusal }, Settled::Failed)
@@ -606,13 +633,24 @@ impl Drop for Jobs {
     }
 }
 
+/// Кто ждёт результата работы и на каком праве.
+pub(crate) struct Expected {
+    /// `None` — работу завело само ядро.
+    pub customer: Option<Customer>,
+    pub permit: Option<Permit>,
+    /// Просьба, которой её заказали.
+    pub operation: Option<OperationId>,
+}
+
 /// Работа глазами того, кто решает, останавливать ли её.
 pub(crate) struct Stoppable<'a> {
+    pub kind: &'a str,
     pub owner: Option<ClientId>,
     pub when_client_leaves: WhenClientLeaves,
     pub permit: Option<&'a Permit>,
     /// Документ, для которого она считает.
     pub input: Option<JobInput>,
+    pub versions: &'a InputVersions,
     pub result: ResultIs,
 }
 

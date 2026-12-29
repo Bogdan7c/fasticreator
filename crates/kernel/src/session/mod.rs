@@ -17,6 +17,7 @@
 //! | [`wire`] | Вход чужого клиента: подключение и разбор просьбы |
 //! | [`sent`] | Присланная правка, отмена, жест и действие |
 //! | [`waiting`] | Просьбы, которым не хватило ответов служб |
+//! | [`results`] | Итог работы, который становится правкой |
 //! | [`typed`] | Вход своего кода, без перевода в текст |
 //! | [`host`] | Рукоятка самой программы: проект, файлы, службы, сторож |
 //! | [`ports`] | Что сессия просит у программы |
@@ -39,6 +40,7 @@ mod package;
 mod paging;
 mod ports;
 mod reads;
+mod results;
 mod saving;
 mod sent;
 mod state;
@@ -58,6 +60,7 @@ pub use ports::{
     Readings, Resources, Supply, Wanted,
 };
 pub use reads::{Frozen, View};
+pub use results::{Finished, JobEdit, NotMade, WhileInHand};
 pub use saving::{AutosaveStart, Moment, ProjectSave, Whole, WorkVersion};
 pub use typed::{Frame, Once, OnceKey, Package, Refused};
 pub use wire::Joined;

@@ -129,7 +129,7 @@ pub(super) struct People {
 }
 
 impl People {
-    fn author_of(&mut self, client: ClientId, standing: &Standing) -> Author {
+    pub fn author_of(&mut self, client: ClientId, standing: &Standing) -> Author {
         *self.authors.entry(client).or_insert_with(|| {
             // Окна владельца делят одно имя: человек за ними один, и отмена у него общая.
             if *standing == Standing::Owner {
@@ -191,6 +191,11 @@ pub(super) struct Site {
 }
 
 impl Site {
+    /// Место, где клиент уже получил право `edit` править.
+    pub const fn held(variant: VariantId, edit: Right) -> Self {
+        Self { variant, edit }
+    }
+
     /// Право править здесь.
     pub fn editing(self) -> Need {
         Need::new(self.edit).in_variant(self.variant)
@@ -600,12 +605,12 @@ impl Inside {
     /// Вышла версия `revision` этой ветки: рассказывает о ней и запоминает, после какого события она появилась.
     pub fn tell_version(
         &mut self,
-        case: &Case,
+        cause: Cause,
         (variant, revision): (VariantId, Revision),
         body: EventBody,
         now: Now,
     ) {
-        let event = self.hub.publish(News::new(case.cause(), body), now);
+        let event = self.hub.publish(News::new(cause, body), now);
         if let Some(branch) = self.branches.get_mut(variant) {
             branch.note(revision, event);
         }

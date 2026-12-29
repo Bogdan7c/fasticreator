@@ -419,7 +419,7 @@ impl Inside {
             kept,
         } = composed;
         match body {
-            Some(body) => self.tell_version(case, (variant, revision), body(touched), now),
+            Some(body) => self.tell_version(case.cause(), (variant, revision), body(touched), now),
             None => self.spent.leave(touched),
         }
         let kept = kept.released_as(revision);

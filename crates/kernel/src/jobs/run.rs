@@ -34,6 +34,11 @@ impl StopFlag {
     pub fn is_raised(&self) -> bool {
         self.0.stop.load(Ordering::Acquire)
     }
+
+    /// Тот же флаг для расчёта, который о работах ничего не знает и смотрит на атомик.
+    pub fn as_atomic(&self) -> &AtomicBool {
+        &self.0.stop
+    }
 }
 
 /// Право выполнять работу и обязанность сказать, чем она кончилась: [`Hub::finish_job`](crate::Hub::finish_job).
@@ -86,6 +91,12 @@ impl JobRun {
 
     pub fn should_stop(&self) -> bool {
         self.stop_flag().is_raised()
+    }
+
+    /// Исполнитель сам велит расчёту остановиться: вход успел устареть, и досчитывать незачем. Чем работа кончилась, он всё равно
+    /// обязан сказать.
+    pub fn give_up(&self) {
+        self.signal.stop();
     }
 }
 
