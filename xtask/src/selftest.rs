@@ -224,6 +224,44 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        title: "новая служба в окне: свой поток, опрос по таймеру и свой исполнитель",
+        changes: &[
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn probe() { std::thread::Builder::new(); }\n\
+                 fn asks(app: &EditorApp, context: &egui::Context) {\n    \
+                 context.request_repaint_after(app.config.background.tracking_interval);\n}\n",
+            ),
+            Change::Append(
+                "src/app/services.rs",
+                "\nstruct Probe { counting: Box<dyn BeatCounting> }\n",
+            ),
+        ],
+        expected: &[
+            "новое нарушение: service | src/app/preview.rs | thread",
+            "новое нарушение: service | src/app/preview.rs | background.tracking_interval",
+            "новое нарушение: service | src/app/services.rs | dyn BeatCounting",
+        ],
+    },
+    Case {
+        title: "служба на своём месте и потоки самого окна — не нарушение",
+        changes: &[
+            Change::Append(
+                "src/session/works/tools.rs",
+                "\nfn probe() { std::thread::Builder::new(); }\n",
+            ),
+            Change::Append(
+                "src/app/file_dialogs.rs",
+                "\nfn probe() { std::thread::Builder::new(); }\n",
+            ),
+            Change::Append(
+                "src/app/preview.rs",
+                "\n#[cfg(test)]\nfn probe() { std::thread::spawn(|| ()); }\n",
+            ),
+        ],
+        expected: &[],
+    },
+    Case {
         title: "удалённая строка списка исключений",
         changes: &[Change::DropEntry(EXCEPTIONS)],
         expected: &["новое нарушение"],
