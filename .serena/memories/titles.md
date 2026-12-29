@@ -20,7 +20,7 @@ Own GPU letter renderer, no `drawtext`. Font files are not stored in the project
 - Room, shrinking and the held point: `mem:layout`.
 - `model/text/`: `TextPresentation` (style, parts, animation; motions live on the clip, `mem:motions`), `TextEdit` (the only way to change it), `TextParts` ranges in bytes. Commands: `EditClipText`, groups for several clips.
 - File version 7, `project_file/text.rs`; simple titles are still written as version 1. Every float goes through `finite()`.
-- `font_shelf.rs`: copies of added fonts in `$XDG_DATA_HOME/fasticreator/fonts`, connected at start by the editor AND the export helper. `title_styles.rs`: own styles in `title-styles.json` next to the layout file; an unreadable file is never overwritten (rule lives in `personal_file.rs`, shared with effect presets).
+- `font_shelf.rs`: copies of added fonts in `$XDG_DATA_HOME/fasticreator/fonts`, connected at start by the editor AND the export helper. `title_styles.rs`: own styles in `title-styles.json` next to the layout file; both are read and written only by `mem:shelves`.
 
 ## Typing on the frame
 - `state/title_tool.rs` owns the selection shared by the inspector and the canvas. `selected_elsewhere()` brings the inspector's selection into the running session.

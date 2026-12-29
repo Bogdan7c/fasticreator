@@ -58,6 +58,36 @@ pub fn replace_if<Why>(
     put(path, bytes, former.as_ref(), may_replace)
 }
 
+/// Готовый файл или папка встаёт на место, только если оно свободно в этот миг: занято — `AlreadyExists`, и чужое цело.
+pub use free_place::{Settled, settle};
+
+/// Заводит в папке черновик: файл, которого там ещё не было. В уже лежащий не пишут никогда, даже в похожий на свой: он мог остаться вторым
+/// именем готового файла.
+pub fn new_draft(folder: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let number = COUNTER.fetch_add(1, Ordering::Relaxed);
+        // Точка в начале прячет черновик от слежения за папкой.
+        let draft = folder.join(format!(".{}-{number}.part", std::process::id()));
+        match fs::File::create_new(&draft) {
+            Ok(file) => return Ok((draft, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Кладёт новый файл. Место, занятое к этому мигу чем угодно, остаётся как есть: `AlreadyExists`.
+pub fn put_new(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
+    let (temporary, mut file) = new_draft(path.parent().unwrap_or(Path::new(".")))?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let settled = written.and_then(|()| settle(&temporary, path));
+    // После переезда убирать нечего. А не легло или черновик остался рядом с готовым — лишний файл там не нужен.
+    discard_temporary(&temporary);
+    settled.map(|_| SystemTime::now())
+}
+
 /// `look` — файл, на который новый обязан быть похож.
 fn put<Why>(
     path: &Path,
@@ -192,6 +222,41 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         // Целевого файла не появилось.
         assert!(!path.exists());
+    }
+
+    /// Новый файл занимает только свободное место, а от неудачи следов не остаётся.
+    #[test]
+    fn a_new_file_never_replaces_another() {
+        let directory = TempDir::new("atomic-new");
+        let path = directory.file("Warm.cube");
+        put_new(&path, b"first").unwrap();
+        let taken = put_new(&path, b"second").unwrap_err();
+        assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    /// Имя, под которым уже что-то лежит, черновику не достаётся: это могло быть второе имя готового файла.
+    #[test]
+    fn a_draft_is_always_a_new_file() {
+        let directory = TempDir::new("atomic-draft");
+        let (first, _) = new_draft(directory.path()).unwrap();
+        let name = first.file_name().unwrap().to_str().unwrap().to_owned();
+        let (before, rest) = name.rsplit_once('-').unwrap();
+        let number: u64 = rest.trim_end_matches(".part").parse().unwrap();
+        // Соседние проверки берут номера из того же счёта, поэтому занимают их с запасом.
+        let taken = (number + 1..number + 50).map(|number| format!("{before}-{number}.part"));
+        let taken: Vec<_> = taken.map(|name| directory.file(&name)).collect();
+        for place in &taken {
+            fs::write(place, b"theirs").unwrap();
+        }
+        let (draft, _) = new_draft(directory.path()).unwrap();
+        assert!(!taken.contains(&draft));
+        assert!(
+            taken
+                .iter()
+                .all(|place| fs::read(place).unwrap() == b"theirs")
+        );
     }
 
     /// Файл в общей папке: права у него и после записи прежние, и никто из тех, кто с ним работал, доступа не теряет.

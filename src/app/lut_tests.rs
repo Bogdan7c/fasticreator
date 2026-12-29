@@ -49,6 +49,7 @@ fn with_table(name: &str, source: SourceColor) -> Window {
     app.apply_actions(vec![EditorAction::Command(color)]);
     app.state.select_clip(clip);
     app.add_lut(EffectDestination::Clips(vec![clip]), file);
+    app.follow_shelves();
     window.settle();
     window
 }
@@ -144,6 +145,7 @@ fn a_table_lives_in_the_project_without_its_file() {
     // Красный и синий меняются местами.
     std::fs::write(&file, cube(|[red, green, blue]| [blue, green, red])).unwrap();
     app.add_lut(EffectDestination::Clips(vec![clip]), file.clone());
+    app.follow_shelves();
     std::fs::remove_file(&file).unwrap();
     let effect = app.document().clip(clip).unwrap().effects().instances()[0].id();
     let parameter = KeyframeParameter::Effect {

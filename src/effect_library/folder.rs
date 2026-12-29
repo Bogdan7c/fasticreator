@@ -1,22 +1,18 @@
-//! Поток, который следит за папкой эффектов и сообщает, что в ней изменилось.
+//! Что лежит в папке эффектов и что в ней изменилось с прошлого взгляда.
 //!
 //! Папка обходится по времени, а не по событиям файловой системы: обход десятка папок ничего не
-//! стоит и одинаково работает на сетевых дисках и со ссылками.
+//! стоит и одинаково работает на сетевых дисках и со ссылками. Когда смотреть, решает хозяин полок: [`crate::shelves`].
 use super::{
     luts::{LutWatch, OwnLuts},
     reading,
 };
 use effect_catalog::Effect;
-use media_engine::playback::Wake;
 use std::{
     collections::{BTreeMap, HashMap},
     io,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    },
-    time::{Duration, SystemTime},
+    sync::Arc,
+    time::SystemTime,
 };
 
 /// Размер и время правки каждого файла эффекта.
@@ -38,52 +34,6 @@ pub(crate) struct Snapshot {
     pub(crate) unreadable: Option<String>,
 }
 
-pub(crate) struct EffectFolder {
-    path: PathBuf,
-    snapshots: Receiver<Snapshot>,
-    /// Поток ждёт на другом конце и уходит, когда папка больше не нужна.
-    _alive: Sender<()>,
-}
-
-impl EffectFolder {
-    /// `wake` будит окно, когда в папке что-то изменилось.
-    pub(crate) fn watch(path: PathBuf, every: Duration, wake: Wake) -> io::Result<Self> {
-        let (alive, gone) = channel::<()>();
-        let (changes, snapshots) = channel();
-        let root = path.clone();
-        std::thread::Builder::new()
-            .name("effect-folder".into())
-            .spawn(move || {
-                let mut watcher = Watcher::new(root);
-                loop {
-                    if let Some(snapshot) = watcher.look() {
-                        if changes.send(snapshot).is_err() {
-                            return;
-                        }
-                        wake();
-                    }
-                    if gone.recv_timeout(every) == Err(RecvTimeoutError::Disconnected) {
-                        return;
-                    }
-                }
-            })?;
-        Ok(Self {
-            path,
-            snapshots,
-            _alive: alive,
-        })
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Последнее известное содержимое. `None` — с прошлого раза ничего не изменилось.
-    pub(crate) fn news(&self) -> Option<Snapshot> {
-        self.snapshots.try_iter().last()
-    }
-}
-
 /// Папка эффекта между обходами.
 struct Watched {
     /// Приметы при прошлом обходе.
@@ -93,15 +43,16 @@ struct Watched {
     found: Found,
 }
 
-pub(super) struct Watcher {
+/// Папка эффектов между обходами.
+pub(crate) struct EffectFolder {
     root: PathBuf,
     known: HashMap<String, Watched>,
     luts: LutWatch,
     told: Option<Snapshot>,
 }
 
-impl Watcher {
-    pub(super) fn new(root: PathBuf) -> Self {
+impl EffectFolder {
+    pub(crate) fn new(root: PathBuf) -> Self {
         Self {
             root,
             known: HashMap::new(),
@@ -110,8 +61,18 @@ impl Watcher {
         }
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.root
+    }
+
+    /// То же, но и таблицы ищут заново, как бы недавно их ни искали: в папку только что положили.
+    pub(crate) fn look_now(&mut self) -> Option<Snapshot> {
+        self.luts.rest_is_over();
+        self.look()
+    }
+
     /// Обходит папку один раз. `None` — говорить не о чем.
-    pub(super) fn look(&mut self) -> Option<Snapshot> {
+    pub(crate) fn look(&mut self) -> Option<Snapshot> {
         let snapshot = match folders(&self.root) {
             Ok(folders) => {
                 let mut before = std::mem::take(&mut self.known);

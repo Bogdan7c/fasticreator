@@ -31,6 +31,9 @@ pub enum Right {
     Export,
     ControlPlayback,
     ChangeSettings,
+    /// Класть на личные полки человека, переименовывать и убирать: свои эффекты и их наборы, плавности, стили титров, шаблоны,
+    /// таблицы цвета, шрифты. Видно их и с правом на содержимое.
+    ChangeShelves,
     /// Профилирование, бюджеты, переключение алгоритмов, пробные рендеры, очистка кеша.
     Engineering,
     /// Собрать и испытать чужой шейдер.
@@ -62,6 +65,7 @@ impl Right {
         Self::Export,
         Self::ControlPlayback,
         Self::ChangeSettings,
+        Self::ChangeShelves,
         Self::Engineering,
         Self::CompileShaders,
         Self::ReadFiles,

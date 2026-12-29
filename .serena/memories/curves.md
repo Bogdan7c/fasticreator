@@ -11,7 +11,7 @@
 - `state/key_desk.rs` (`TimelineState::keys`): open, view, active and hidden curves, selection of many keys of ONE clip, drag. Remembered in `workspace.toml` as `key_panel`.
 - `ui/timeline/keyframes/`: `mod, header, lanes, curves, strokes, plot, hand, ends, marks`. Places inside the panel are drawn by `place_in` (`new_child`), never `scope_builder`: that moves the parent cursor and the panel grows each frame.
 - `ui/key_menu.rs` is shared by inspector, lanes, graph and picture; `show_for` applies easing/delete to all selected keys. The menu must not change its height while a handle is dragged.
-- `curve_shelf.rs` (`UiState::curves`, `curves.json`): menus leave requests with `ask`, the app executes them in `follow_curve_requests`.
+- `curve_shelf.rs` (`UiState::curves`, `curves.json`): menus leave requests with `ask`, `follow_curve_requests` passes them to the owner of the shelves (`mem:shelves`).
 
 ## Tests
 `app/curve_tests.rs` (window), `keyframe/{graph,spring}.rs`, `keyframe/repeat_tests.rs`, `project/ends_tests.rs`, `project_file/tests/motions.rs`, random edits include ends and group moves.

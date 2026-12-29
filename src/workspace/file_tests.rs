@@ -141,6 +141,81 @@ fn a_save_in_the_middle_of_a_write_is_not_lost() {
     assert!(written.found.is_some());
 }
 
+/// Настройки, которых мы сами уже не прочли бы, не пишут: следующий запуск начался бы с исходных.
+#[test]
+fn settings_never_grow_past_what_can_be_read() {
+    let directory = TempDir::new("workspace-full");
+    let path = directory.file(FILE_NAME);
+    let edge = usize::try_from(crate::personal_file::LARGEST_FILE).unwrap();
+    let mut text = BY_HAND.to_owned();
+    text.push_str("# ");
+    text.push_str(&"x".repeat(edge - text.len()));
+    fs::write(&path, &text).unwrap();
+    let home = home_at(WorkspaceStore::at(path.clone()));
+    assert_eq!(home.now().noise.strength, 40);
+    // Числу нужна ещё одна цифра, а места ей уже нет.
+    change(&home, |own| own.noise.strength = 100);
+    let refused = home.write_now();
+    assert!(
+        matches!(&refused, Err(WorkspaceError::Write { kind, .. }) if *kind == std::io::ErrorKind::FileTooLarge),
+        "{refused:?}"
+    );
+    assert!(complaint_text(&refused.unwrap_err()).contains("too large"));
+    assert!(read(&path) == text, "файл тронут");
+}
+
+/// Редактор текста сохраняет файл вплотную за нашей записью. Приметы, которые мы запомнили, обязаны быть приметами своего файла: принятый
+/// за своё чужой файл уже никто не прочёл бы.
+#[test]
+fn a_foreign_file_is_never_taken_for_our_own() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    /// Этого значения мы сами не пишем.
+    const THEIRS: &str = "strength = 40";
+    let directory = TempDir::new("workspace-foreign-stamp");
+    let path = directory.file(FILE_NAME);
+    fs::write(&path, BY_HAND).unwrap();
+    let store = WorkspaceStore::at(path.clone());
+    let changes = |strength| {
+        let mut other = WorkspaceSettings::default();
+        other.noise.strength = strength;
+        let trees = (registry::usual(), &tree_of(&other));
+        changes_between(registry::settings(), trees, registry::usual())
+    };
+    let is_over = AtomicBool::new(false);
+    let checked = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_over.load(Ordering::Acquire) {
+                // Увидел нашу запись — тут же поверх неё своя.
+                if fs::read_to_string(&path).is_ok_and(|text| !text.contains(THEIRS)) {
+                    fs::write(&path, BY_HAND).unwrap();
+                }
+            }
+        });
+        let (mut checked, mut foreign) = (0, 0);
+        let until = std::time::Instant::now() + Duration::from_secs(4);
+        for round in (0..).take_while(|_| std::time::Instant::now() < until) {
+            let changes = changes((round % 30) as u8 + 1);
+            let written = store.change(&changes, &serde_json::Value::Null, Changes::new);
+            // Восемь раз подряд опередили — тоже ответ.
+            let Ok(written) = written else { continue };
+            let (Some(stamp), now) = (written.stamp, store.stamp()) else {
+                continue;
+            };
+            let text = read(&path);
+            if now == Some(stamp) && store.stamp() == now {
+                checked += 1;
+                foreign += usize::from(text.contains(THEIRS));
+            }
+        }
+        // Проверяют, когда соседний поток уже отпущен: упавшую проверку он ждал бы вечно.
+        is_over.store(true, Ordering::Release);
+        assert_eq!(foreign, 0, "чужое принято за своё");
+        checked
+    });
+    // Приметы бывают и неизвестны, но не всегда: иначе каждая своя запись читалась бы заново.
+    assert!(checked > 0);
+}
+
 /// Ключ, который уже стоит в файле, при возврате к исходному меняется на месте: слова рядом с ним остаются о нём. А нового ключа
 /// ради исходного значения не заводят.
 #[test]

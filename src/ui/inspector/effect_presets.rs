@@ -3,7 +3,8 @@ use super::{knob_owner::KnobOwner, live_preview::LivePreview, rows::Edits};
 use crate::{
     config::AppConfig,
     effect_presets::EffectPresets,
-    model::creative::EffectKind,
+    model::{creative::EffectKind, time::Time},
+    state::effect_note::EffectSubject,
     theme::shape::icon_in,
     ui::name_field,
     widgets::{
@@ -13,7 +14,6 @@ use crate::{
         menu::{menu_header, menu_row},
     },
 };
-use effect_catalog::KnobValues;
 use egui::{Rect, Response, Sense, Ui, Vec2};
 use property::Id;
 
@@ -22,10 +22,11 @@ const DELETE_BUTTON: f32 = 20.0;
 /// Что сделать со списком наборов.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PresetRequest {
+    /// Сохранить ручки стоящего эффекта, какими они видны в миг `at`. У перехода ключей нет, и мига не нужно.
     Save {
-        effect: Id,
+        subject: EffectSubject,
         name: String,
-        values: KnobValues,
+        at: Option<Time>,
     },
     Forget {
         effect: Id,
@@ -70,11 +71,16 @@ pub(super) fn show(
             ui.close();
         }
     }
+    // Предложенного эффекта на клипе ещё нет, и сохранять у него нечего.
+    let Some(subject) = menu.owner.subject() else {
+        return;
+    };
     if let Some(name) = name_field::show(ui, opener, "New preset name", config).entered {
+        let selection = menu.owner.keyed_selection();
         edits.preset = Some(PresetRequest::Save {
-            effect,
+            subject,
             name,
-            values: menu.owner.shown_values(),
+            at: selection.map(|selection| selection.playhead()),
         });
         ui.close();
     }

@@ -106,6 +106,16 @@ fn the_conversation_about_the_settings_is_true() {
     repeat(dialogs, &machine.serve(None), &helper);
 }
 
+/// И полки человека: менять их ступень `edit` тоже не даёт.
+#[test]
+fn the_conversation_about_the_shelves_is_true() {
+    let machine = Machine::new("guide-shelves");
+    let helper = machine.connector(&["--level", "watch", "--change-shelves"]);
+    let dialogs = dialogs("dialog with the shelves");
+    assert_eq!(dialogs.len(), 1);
+    repeat(dialogs, &machine.serve(None), &helper);
+}
+
 /// Говорит со службой слово в слово и сверяет ответы.
 fn repeat(dialogs: Vec<Vec<Line>>, service: &Service, (connector, secret): &(String, String)) {
     let mut session = Value::Null;

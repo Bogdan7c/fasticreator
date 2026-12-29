@@ -1,0 +1,15 @@
+# Готовый файл встаёт на место, только если оно свободно в этот самый миг.
+# Один способ на всех: им пользуются и экспорт, и личные файлы человека. О содержимом файлов крейт ничего не знает.
+[package]
+name = "free-place"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Переезда без замены стандартная библиотека не знает, а система умеет.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
+[lints]
+workspace = true

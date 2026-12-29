@@ -10,6 +10,7 @@ mod tables;
 mod templates;
 mod variants;
 
+pub(crate) use crate::shelves::words::lut_error as lut_error_text;
 pub(crate) use drawings::*;
 pub(crate) use effects::*;
 pub(crate) use kept_work::*;
@@ -21,9 +22,7 @@ pub(crate) use variants::*;
 pub(crate) use crate::refusal_words::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
-use crate::lut_file::LutFileError;
 use crate::sound_balance::Unbalanced;
-use color::LutError;
 use media_engine::error::EngineError;
 use std::path::Path;
 // Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
@@ -33,9 +32,7 @@ use std::time::SystemTime;
 use crate::saving::{PendingIntent, SaveEvent, SaveReason};
 // Импортируем описание изменения и итоги истории правок.
 use crate::editor::{DocumentChange, HistoryOutcome, SaveState};
-use crate::font_shelf::ShelfError;
 use crate::model::project::{FoldedPicture, LostOnUnfold};
-use crate::personal_file::KeepError;
 use crate::project_file::FileTrouble;
 use std::borrow::Cow;
 // Импортируем события медиасервиса и причины его отказа.
@@ -329,52 +326,8 @@ pub(crate) fn unbalanced_text(reason: &Unbalanced) -> String {
     }
 }
 
-/// Почему файл не годится как таблица цвета.
-pub(crate) fn lut_error_text(error: &LutFileError) -> String {
-    let (LutFileError::Unreadable { path, .. } | LutFileError::Unusable { path, .. }) = error;
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    let name = name.to_string_lossy();
-    match error {
-        LutFileError::Unreadable { kind, .. } => match kind {
-            std::io::ErrorKind::FileTooLarge => format!("{name} is too big for a LUT."),
-            _ => format!("{name} could not be read."),
-        },
-        LutFileError::Unusable { reason, .. } => match reason {
-            LutError::NoTable => format!("{name} is not a color lookup table."),
-            LutError::WrongSize(size) => {
-                format!("{name}: a table of size {size} is not supported.")
-            }
-            LutError::BadLine(line) => format!("{name} is damaged: line {line} is not clear."),
-            LutError::WrongCount { .. } | LutError::WrongRange | LutError::NotFinite => {
-                format!("{name} is damaged: the table is not complete.")
-            }
-        },
-    }
-}
-
-/// Почему не сохранился стиль или набор настроек.
-pub fn keep_error_text(error: &KeepError) -> String {
-    match error {
-        KeepError::NoName => "Give it a name.".to_owned(),
-        KeepError::Unreadable(path) => format!(
-            "{} could not be read, so it was left as it is.",
-            path.display()
-        ),
-        KeepError::NotWritten(reason) => format!("Could not save: {reason}"),
-    }
-}
-
-pub fn font_error_text(error: &ShelfError, file: &Path) -> String {
-    let name = file.file_name().unwrap_or(file.as_os_str());
-    let name = name.to_string_lossy();
-    match error {
-        ShelfError::Unreadable(reason) => format!("Could not read {name}: {reason}"),
-        ShelfError::WrongFile(_) => format!("{name} is not a font."),
-    }
-}
-
 /// Шрифт добавлен, а копия нет. Экспорт идёт отдельной программой и шрифты берёт из копий.
-pub fn font_unsaved_text(reason: &std::io::Error, file: &Path) -> String {
+pub fn font_unsaved_text(reason: &str, file: &Path) -> String {
     let name = file.file_name().unwrap_or(file.as_os_str());
     let name = name.to_string_lossy();
     format!(

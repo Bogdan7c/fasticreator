@@ -488,6 +488,7 @@ fn a_file_that_is_not_a_color_table_is_refused() {
     let file = folder.path().join("notes.cube");
     std::fs::write(&file, "hello").unwrap();
     app.add_lut(EffectDestination::Clips(vec![pictures[0]]), file.clone());
+    app.follow_shelves();
     let clip = app.document().clip(pictures[0]).unwrap();
     assert!(clip.effects().instances().is_empty());
     assert_eq!(
@@ -497,6 +498,7 @@ fn a_file_that_is_not_a_color_table_is_refused() {
 
     std::fs::write(&file, "LUT_3D_SIZE 2\n".to_owned() + &"0 0 0\n".repeat(8)).unwrap();
     app.add_lut(EffectDestination::Clips(vec![pictures[0]]), file);
+    app.follow_shelves();
     let clip = app.document().clip(pictures[0]).unwrap();
     assert_eq!(clip.effects().instances().len(), 1);
 }

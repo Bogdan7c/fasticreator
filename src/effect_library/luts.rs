@@ -38,6 +38,8 @@ pub struct OwnLut {
     shared: usize,
     /// Папка набора. `None` — файл лежит сам по себе.
     pack: Option<String>,
+    /// Где лежит внутри папки эффектов, вместе с расширением: такого имени у двух таблиц не бывает.
+    place: String,
     path: PathBuf,
 }
 
@@ -59,9 +61,21 @@ impl OwnLut {
         self.pack.as_deref()
     }
 
+    /// Место внутри папки: через косую черту, на какой бы системе она ни была.
+    pub fn place(&self) -> &str {
+        &self.place
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Место файла внутри папки `root`.
+fn place_in(root: &Path, path: &Path) -> String {
+    let parts = path.strip_prefix(root).unwrap_or(path).iter();
+    let parts: Vec<_> = parts.map(|part| part.to_string_lossy()).collect();
+    parts.join("/")
 }
 
 /// Все таблицы папки: сначала отдельные, затем наборы по алфавиту.
@@ -130,6 +144,7 @@ fn find(root: &Path) -> OwnLuts {
                         .into_owned(),
                     shared: 0,
                     pack: pack.clone(),
+                    place: place_in(root, &path),
                     path,
                 });
             }
@@ -194,6 +209,11 @@ impl LutWatch {
         }
     }
 
+    /// Следующий взгляд обойдёт папку, сколько бы ни оставалось отдыхать.
+    pub(super) fn rest_is_over(&mut self) {
+        self.next = Instant::now();
+    }
+
     pub(super) fn look(&mut self, root: &Path) -> OwnLuts {
         let start = Instant::now();
         if start >= self.next {
@@ -205,7 +225,7 @@ impl LutWatch {
     }
 }
 
-fn is_table(path: &Path) -> bool {
+pub(crate) fn is_table(path: &Path) -> bool {
     let extension = path.extension();
     extension.is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
 }

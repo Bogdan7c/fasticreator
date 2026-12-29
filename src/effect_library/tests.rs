@@ -1,4 +1,4 @@
-use super::{folder::Watcher, *};
+use super::*;
 use crate::test_support::{TempDir, sample_files, write_effect};
 use std::fs;
 
@@ -8,14 +8,14 @@ const FLARE: &str = "anamorphic-flare";
 /// решил иначе.
 struct Shelf {
     folder: TempDir,
-    watcher: Watcher,
+    watcher: EffectFolder,
     library: EffectLibrary,
 }
 
 impl Shelf {
     fn new() -> Self {
         let folder = TempDir::new("effects");
-        let watcher = Watcher::new(folder.path().to_owned());
+        let watcher = EffectFolder::new(folder.path().to_owned());
         Self {
             folder,
             watcher,
@@ -196,9 +196,9 @@ fn unfit_folders_are_explained_and_foreign_ones_are_ignored() {
 #[test]
 fn an_unreadable_root_is_reported_and_an_absent_one_is_empty() {
     let folder = TempDir::new("effects");
-    let absent = Watcher::new(folder.file("absent")).look().unwrap();
+    let absent = EffectFolder::new(folder.file("absent")).look().unwrap();
     assert_eq!(absent, Snapshot::default());
     fs::write(folder.file("file"), "").unwrap();
-    let broken = Watcher::new(folder.file("file")).look().unwrap();
+    let broken = EffectFolder::new(folder.file("file")).look().unwrap();
     assert!(broken.unreadable.is_some());
 }

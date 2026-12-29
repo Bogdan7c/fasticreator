@@ -37,6 +37,7 @@ const PURE: &[&str] = &[
     "effect-catalog",
     "figures",
     "formula",
+    "free-place",
     "lettering",
     "measure",
     "model-store",
@@ -110,6 +111,7 @@ const RULES: &[Rule] = &[
     pure("effect-catalog", Reach::Mobile),
     pure("figures", Reach::Mobile),
     pure("formula", Reach::DesktopLibraryOutsideLinux),
+    pure("free-place", Reach::Mobile),
     // Шрифты системы: на мобильных целях не проверялся.
     pure("lettering", Reach::Desktop),
     // `rustix::fs` и C-сборка TLS.

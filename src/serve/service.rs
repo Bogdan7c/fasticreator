@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     black_box::BlackBox,
+    config::AppConfig,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::ports::{OwnCard, exports::Finished},
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
@@ -19,11 +20,13 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
     },
+    shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
     workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked},
 };
 use anyhow::Context as _;
 use kernel::{Host, NoEdits, Opened};
+use lettering::Fonts;
 use protocol::{ConnectorId, FileState};
 use std::{
     path::PathBuf,
@@ -48,6 +51,7 @@ pub(super) struct Service {
     pub(super) engine: EnginePorts,
     pub(super) desk: Arc<Mutex<DoorDesk>>,
     settings: SettingsHome,
+    shelves: ShelvesHome,
     /// Записывает, кто и что здесь делал.
     black_box: Option<BlackBox>,
     /// Открыты ли каналы. С тем, кто запустил, говорят и без них.
@@ -65,6 +69,8 @@ pub(super) struct Service {
     _keeper: Keeper,
     /// Пишет настройки на диск и замечает, что их сменили в другом месте.
     settings_keeper: Option<SettingsKeeper>,
+    /// Замечает, что на полки человека положили что-то в другом месте.
+    shelf_hands: Option<ShelfHands>,
 }
 
 impl Service {
@@ -74,7 +80,9 @@ impl Service {
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
         let runner = Box::new(HelperProcess::new(Arc::new(|| ())));
-        Self::open_with(ProjectHome::default(), runner, project, settings, black_box)
+        let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
+        let homes = (settings, shelves);
+        Self::open_with(ProjectHome::default(), runner, project, homes, black_box)
     }
 
     /// `home` пишет проект на диск, `runner` — видео в файл.
@@ -82,7 +90,7 @@ impl Service {
         home: ProjectHome,
         runner: Box<dyn ExportRunner>,
         project: Option<PathBuf>,
-        settings_home: SettingsHome,
+        (settings_home, shelves_home): (SettingsHome, ShelvesHome),
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
         let settings = settings_home.now();
@@ -107,10 +115,18 @@ impl Service {
         let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
         let mut engine = EnginePorts::new(card, desk, &settings.clients);
         engine.follow(&black_box);
-        let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())));
+        let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())))
+            .and(Arc::new(ShelvesPort::new(shelves_home.clone())));
         let clients = &settings.clients;
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
         settings_home.serve(&host);
+        shelves_home.serve(&host);
+        // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет.
+        shelves_home.followed_by(|shelves| {
+            for about in shelves.take_complaints() {
+                say(format_args!("{}", not_done(&about)));
+            }
+        });
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
         home.tell_trouble(&host);
@@ -134,6 +150,11 @@ impl Service {
             _keeper: Keeper::of_dues(host.clone())?,
             settings_keeper: Some(SettingsKeeper::start(settings_home.clone())?),
             settings: settings_home,
+            shelf_hands: Some(ShelfHands::start(
+                &shelves_home,
+                (&AppConfig::default().background).into(),
+            )?),
+            shelves: shelves_home,
             black_box: Some(black_box),
             has_channels: false,
             desk: Arc::new(Mutex::new(desk)),
@@ -209,7 +230,9 @@ impl Service {
         // Сначала перестают принимать: просьба, на которую ответили бы «готово» после последней записи, осталась бы только в памяти.
         self.host.refuse_edits(NoEdits::Ending);
         self.settings.stop_accepting();
+        self.shelves.stop_accepting();
         self.settings_keeper = None;
+        self.shelf_hands = None;
         // Дальше настройки уже никого не касаются: с этого мига открывать каналы и сохранять по сроку некому.
         let Obeys {
             scribe, black_box, ..
@@ -220,6 +243,7 @@ impl Service {
         // запись: к ней доделают и то, что успели начать.
         drop(self.save(stop));
         self.settings.write_last(&|| stop.is_asked_again());
+        self.shelves.finish(&|| stop.is_asked_again());
         lock(&self.desk).shut();
         self.wait_for_started_work(stop);
         let saved = self.save(stop);

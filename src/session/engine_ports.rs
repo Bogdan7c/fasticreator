@@ -147,10 +147,15 @@ impl Actions for AllActions {
         self.owner_of(action).ok()?.variant_of(action, input)
     }
 
-    fn is_about_project(&self, action: &str) -> bool {
+    fn is_beside_variants(&self, action: &str, input: &Value) -> bool {
+        let owner = self.owner_of(action);
+        owner.is_ok_and(|owner| owner.is_beside_variants(action, input))
+    }
+
+    fn is_about_project(&self, action: &str, input: &Value) -> bool {
         // Чужого здесь нет: остальные действия у самой сессии, а о незнакомом скажут дальше.
         let owner = self.owner_of(action);
-        owner.map_or(true, |owner| owner.is_about_project(action))
+        owner.map_or(true, |owner| owner.is_about_project(action, input))
     }
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {

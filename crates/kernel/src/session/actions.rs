@@ -174,6 +174,8 @@ impl Inside {
                 record::acted(link.client(), &case.operation);
                 let body = EventBody::Acted {
                     action: action.action.clone(),
+                    // Человеку у окна одного имени действия мало: «сохранила набор» — не то же, что «сохранила шрифт».
+                    shelf: serde_json::from_value(action.input["shelf"].clone()).ok(),
                     job,
                 };
                 self.hub.publish(News::new(case.cause(), body), now);
@@ -266,7 +268,12 @@ impl Session {
         let known = self.actions();
         let capability = known.iter().find(|own| own.id == id);
         let rights = capability.map(|own| own.rights.as_slice());
-        let acts_on = capability.map_or(ActsOn::OneVariant, |own| own.acts_on);
+        let mut acts_on = capability.map_or(ActsOn::OneVariant, |own| own.acts_on);
+        if capability.is_some()
+            && shielded(|| self.0.ports.actions.is_beside_variants(id, &action.input))?
+        {
+            acts_on = ActsOn::Whole;
+        }
         // Права сверяют в той ветке, о которой просят, а не в той, которую клиент сейчас показывает.
         let named = match capability {
             Some(_) if acts_on == ActsOn::OneVariant => {

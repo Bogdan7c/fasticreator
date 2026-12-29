@@ -17,7 +17,7 @@
 pub mod diagnostics;
 pub mod exports;
 mod frames;
-mod input;
+pub mod input;
 mod montages;
 mod sounds;
 mod studio;
