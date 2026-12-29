@@ -273,19 +273,18 @@ fn work_in_a_branch_is_not_lost_silently() {
     let commands = vec![fade(&table.clips[0], 40.0)];
     table.ann.send_in(made, "fade", commands).unwrap();
     let host = &table.desk.host;
-    let open = |may_lose| host.open_losing(opened(film()), may_lose);
-    assert_eq!(code(open(MayLose::Nothing)).1, reasons::PROJECT_UNSAVED);
+    let open = |parting| host.open_losing(opened(film()), parting);
+    let nothing = Parting::losing_nothing(host.project_turn());
+    assert_eq!(code(open(nothing)).1, reasons::PROJECT_UNSAVED);
     // Человека спросили об этой версии, а ветку тем временем поправили ещё.
-    let asked = host.work_version();
-    assert_eq!(
-        table.desk.session.view(table.desk.window).unwrap().work,
-        asked
-    );
+    let asked = host.parting_with_all();
+    let shown = table.desk.session.view(table.desk.window).unwrap();
+    assert_eq!(Parting::losing(shown.project, shown.work), asked);
     let commands = vec![fade(&table.clips[0], 41.0)];
     table.ann.send_in(made, "again", commands).unwrap();
-    let refused = code(open(MayLose::Version(asked)));
+    let refused = code(open(asked));
     assert_eq!(refused.1, reasons::PROJECT_UNSAVED);
-    open(MayLose::Version(host.work_version())).unwrap();
+    open(host.parting_with_all()).unwrap();
 }
 
 /// Ветку убрали, пока файл писали. Запись кончилась как обычно, а убранная не ожила.

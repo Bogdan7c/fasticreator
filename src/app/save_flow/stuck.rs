@@ -7,7 +7,7 @@ use crate::{
     saving::{FileChoice, PendingIntent, SaveEvent, SaveReason},
     session::project::{ChosenFile, KeptCopy, NotKept},
 };
-use kernel::WorkVersion;
+use kernel::Parting;
 use std::path::PathBuf;
 
 /// Вопрос о файле, в который не записать.
@@ -124,8 +124,8 @@ impl SaveFlow {
                 self.scribe.put_aside();
             }
             FileChoice::OpenTheirs => {
-                self.parted_at = Some(controller.known_version());
-                self.open_file(stuck.path, events);
+                self.parted_at = Some(controller.known_work());
+                self.open_file(stuck.path, controller, events);
             }
         }
     }
@@ -138,8 +138,9 @@ impl SaveFlow {
     /// Своя версия лежит в стороне, и теперь открывают ту, что в файле. Копии не вышло — всё остаётся как было.
     pub(super) fn follow_put_aside(
         &mut self,
-        version: WorkVersion,
+        parting: Parting,
         copy: Result<KeptCopy, NotKept>,
+        controller: &WindowController,
         events: &mut Vec<SaveEvent>,
     ) {
         let Some(path) = self.to_take.take() else {
@@ -148,8 +149,8 @@ impl SaveFlow {
         match copy {
             Ok(copy) => {
                 // Расстаются ровно с тем, что лежит в копии. Вышла за это время ещё одна правка — спросят о ней.
-                self.parted_at = Some(version);
-                self.open_file(path, events);
+                self.parted_at = Some(parting);
+                self.open_file(path, controller, events);
                 events.push(SaveEvent::VersionKept {
                     copy: copy.path().to_owned(),
                 });

@@ -1,0 +1,129 @@
+//! Согласие — о том проекте и о той работе, которые видели, когда его давали. Пока оно идёт до дела, проект правят или открывают другой.
+use super::*;
+use crate::{
+    model::{project::Project, settings::ProjectSettings},
+    session::project::Next,
+};
+use std::sync::mpsc::{Receiver, channel};
+
+/// Диалог, в котором место для проекта выберут, когда скажут.
+struct PlaceLater(Mutex<Receiver<PathBuf>>);
+
+impl FilePicker for PlaceLater {
+    fn waits_for_human(&self) -> bool {
+        true
+    }
+    fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
+        self.0.lock().unwrap().recv().ok()
+    }
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_font_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_subtitles_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+}
+
+fn a_new_one() -> Next {
+    Next::New(Box::new(Project::new(ProjectSettings::default())))
+}
+
+fn mark_by_hand(app: &mut EditorApp, seconds: f64) {
+    let at = Time::try_from_secs_f64(seconds).unwrap();
+    app.apply_actions(vec![EditorAction::Command(EditorCommand::AddMarker { at })]);
+}
+
+/// Чужая программа просит начать новый проект и бросить несохранённое. Просьба ждёт кадра окна, а человек за это время делает ещё одну
+/// правку: согласие программы было не о ней.
+#[test]
+fn what_a_person_did_since_a_program_asked_is_not_thrown_away() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    mark(&helper, "1s").unwrap();
+    bench.window.settle();
+    let marks = bench.markers();
+    let discard = json!({ "unsaved": "discard" });
+    let refused = std::thread::scope(|scope| {
+        let asking = scope.spawn(|| helper.act("project.new", discard.clone()));
+        let until = Instant::now() + PATIENCE;
+        let app = bench.window.app();
+        while app.errands.waiting() == 0 {
+            assert!(Instant::now() < until, "просьба до окна не дошла");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        mark_by_hand(app, 7.0);
+        while !asking.is_finished() {
+            assert!(Instant::now() < until, "окно не ответило");
+            bench.window.harness.step();
+        }
+        asking.join().unwrap()
+    });
+    assert_eq!(
+        refused.unwrap_err().reason(),
+        Some(reasons::PROJECT_UNSAVED)
+    );
+    assert_eq!(bench.markers(), marks + 1);
+    // Теперь программа знает и о ней.
+    bench.act(&helper, "project.new", discard).unwrap();
+    assert_eq!(bench.markers(), 0);
+}
+
+/// Человек выбирал место для одного проекта, а открыт уже другой. Ответ диалога его не касается: в выбранный файл не ложится ничего.
+#[test]
+fn a_place_chosen_for_one_project_is_not_given_to_another() {
+    let folder = TempDir::new("meanwhile-place");
+    let path = folder.file("film.fcreator");
+    std::fs::write(&path, "someone's work").unwrap();
+    let mut window = Window::new();
+    let app = window.app();
+    let (choose, chosen) = channel();
+    let picker = PlaceLater(Mutex::new(chosen));
+    app.attach_save_flow(Box::new(AtomicProjectWriter::new()), Box::new(picker));
+    mark_by_hand(app, 1.0);
+    app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::SaveAs);
+    assert!(app.save.dialog_open());
+    let parting = app.controller.host().parting_with_all();
+    let coming = app.save.coming(a_new_one(), parting);
+    app.apply_save_events(&mut vec![coming]);
+    mark_by_hand(app, 2.0);
+    choose.send(path.clone()).unwrap();
+    let until = Instant::now() + PATIENCE;
+    while window.app().save.dialog_open() {
+        assert!(Instant::now() < until, "диалог так и висит");
+        window.harness.step();
+    }
+    window.settle();
+    let app = window.app();
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone's work");
+    assert_eq!(app.save.location(), None);
+    assert!(app.controller.host().file_state() == protocol::FileState::Unsaved);
+}
+
+/// Человек решил открыть другой проект, согласившись бросить правки, а к тому мигу открыт уже не тот, о котором его спрашивали. О работе
+/// нынешнего его спросят отдельно.
+#[test]
+fn a_person_is_asked_again_about_a_project_that_came_since() {
+    let mut window = Window::new();
+    let app = window.app();
+    mark_by_hand(app, 1.0);
+    let agreed = app.controller.host().parting_with_all();
+    let late = app.save.coming(a_new_one(), agreed);
+    let coming = app.save.coming(a_new_one(), agreed);
+    app.apply_save_events(&mut vec![coming]);
+    mark_by_hand(app, 2.0);
+    app.apply_save_events(&mut vec![late]);
+    assert_eq!(app.document().markers().len(), 1);
+    assert_eq!(app.save.question(), Some(PendingIntent::NewProject));
+}

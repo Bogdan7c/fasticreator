@@ -302,7 +302,10 @@ fn a_late_save_does_not_remove_a_newer_copy() {
     let film = folder.file("film.fcreator");
     let to = crate::session::project::Destination::FreeFile(&film);
     let cause = kernel::Cause::kernel();
-    let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
+    let slow = home
+        .begin_save(&host, to, host.project_turn(), None, cause)
+        .ok()
+        .unwrap();
     edit_document(&mut next, 2.0);
     let mut last = crate::ending::LastSave::new(
         host.clone(),
@@ -325,7 +328,14 @@ fn a_late_save_does_not_remove_a_newer_copy() {
     assert_eq!(markers_in(&copy), 2);
     // Легла и она — и от копии ничего не остаётся.
     let own_file = crate::session::project::Destination::OwnFile;
-    crate::session::project::write(&host, &home, own_file, kernel::Cause::kernel()).unwrap();
+    crate::session::project::write(
+        &host,
+        &home,
+        own_file,
+        host.project_turn(),
+        kernel::Cause::kernel(),
+    )
+    .unwrap();
     assert_eq!(markers_in(&film), 2);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }

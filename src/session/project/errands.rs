@@ -1,6 +1,6 @@
 //! Просьбы чужих программ, которые может исполнить только окно: открыть другой проект или начать новый.
-use super::{Next, ReplacesProject, Unsaved};
-use kernel::reasons;
+use super::{Next, ReplacesProject};
+use kernel::{Parting, reasons};
 use protocol::{Refusal, RefusalCode};
 use std::{
     sync::{
@@ -17,7 +17,8 @@ const TAKEN_WITHIN: Duration = Duration::from_secs(10);
 /// Просьба, за которую окно взялось.
 pub struct Errand {
     pub next: Next,
-    pub unsaved: Unsaved,
+    /// С каким проектом и с какой его работой согласились расстаться: пока просьба ждала, могло стать иначе.
+    pub parting: Parting,
     pub answer: Reply,
 }
 
@@ -80,13 +81,19 @@ impl Errands {
         (!waiting.is_empty()).then(|| waiting.remove(0).errand)
     }
 
+    /// Сколько просьб ждёт окна.
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.desk().waiting.len()
+    }
+
     /// Окно закрывается: ждать его некому. Каждый просивший узнаёт об этом отказом.
     pub fn give_up(&self) {
         // Отпускают их уже без замка.
         let _abandoned = std::mem::take(&mut self.desk().waiting);
     }
 
-    fn ask(&self, next: Next, unsaved: Unsaved) -> (u64, Receiver<Result<(), Refusal>>) {
+    fn ask(&self, next: Next, parting: Parting) -> (u64, Receiver<Result<(), Refusal>>) {
         let (answer, answered) = sync_channel(1);
         let mut desk = self.desk();
         desk.last += 1;
@@ -95,7 +102,7 @@ impl Errands {
             number,
             errand: Errand {
                 next,
-                unsaved,
+                parting,
                 answer: Reply(answer),
             },
         });
@@ -117,9 +124,9 @@ impl Errands {
 }
 
 impl ReplacesProject for Errands {
-    fn replace(&self, next: Next, unsaved: Unsaved) -> Result<(), Refusal> {
+    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal> {
         let busy = || Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
-        let (number, answered) = self.ask(next, unsaved);
+        let (number, answered) = self.ask(next, parting);
         match answered.recv_timeout(self.taken_within) {
             Ok(done) => done,
             Err(RecvTimeoutError::Timeout) if self.take_back(number).is_some() => Err(busy()),

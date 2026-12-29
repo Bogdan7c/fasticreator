@@ -112,7 +112,7 @@ pub(super) struct World {
 const PROGRAM: &str = "program";
 
 /// Проект, с которым сессия началась: версий раньше его первой не было ни у кого.
-const FIRST_WORLD: u64 = 1;
+pub(super) const FIRST_WORLD: u64 = 1;
 
 impl World {
     /// Под этим именем ядро помнит ответы на операции. Сохранение под другим именем личность меняет, а мир — нет.

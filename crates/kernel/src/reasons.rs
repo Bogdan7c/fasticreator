@@ -153,7 +153,7 @@ operations::reasons! {
     SETTINGS_NOT_WRITTEN = "settings.not_written", "Файл настроек пока не записался. Перемена действует, запись повторят.";
 
     // Файл проекта.
-    PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard.";
+    PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard. Согласие — о той работе, что была, когда просьба пришла: сделали за это время ещё что-то — нужно новое.";
     PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";
     FILE_BUSY = "file.busy", "Файл проекта сейчас пишут.";
     FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace.";

@@ -176,7 +176,8 @@ fn the_window_itself() {
     app.save.save_itself(Autosaving { is_on, every });
     let film = folder.join("film.fcreator");
     if film.exists() {
-        app.save.open_file(film, &mut app.save_events);
+        app.save
+            .open_file(film, &app.controller, &mut app.save_events);
         app.flush_save_events();
     }
     if mood == IN_BRANCH {
@@ -551,7 +552,8 @@ fn a_killed_window_holds_nobody() {
     assert_eq!(editor.ended().signal(), Some(9));
     assert_eq!(trouble(&home), None);
     let mut next = app_in(folder.path());
-    next.save.open_file(film.clone(), &mut next.save_events);
+    next.save
+        .open_file(film.clone(), &next.controller, &mut next.save_events);
     next.flush_save_events();
     mark(&mut next, 1.0);
     assert_eq!(next.end_by_system(), Farewell::Done);
@@ -567,7 +569,9 @@ fn an_ending_window_does_not_write_into_a_file_of_another_process() {
     let editor = Editor::start(&folder, "");
     let other = TempDir::new("window-two-other");
     let mut second = app_in(other.path());
-    second.save.open_file(film.clone(), &mut second.save_events);
+    second
+        .save
+        .open_file(film.clone(), &second.controller, &mut second.save_events);
     second.flush_save_events();
     mark(&mut second, 1.0);
     assert_eq!(second.end_by_system(), Farewell::Done);

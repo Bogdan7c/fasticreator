@@ -462,7 +462,13 @@ fn closing_waits_for_a_write_the_window_did_not_start() {
     let mut app = saved_and_edited(&path, Box::new(AtomicProjectWriter::new()));
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
     let cause = kernel::Cause::kernel();
-    let foreign = home.begin_save(&host, Destination::OwnFile, None, cause);
+    let foreign = home.begin_save(
+        &host,
+        Destination::OwnFile,
+        host.project_turn(),
+        None,
+        cause,
+    );
     let foreign = foreign.ok().unwrap();
     app.request_close();
     app.pump_save();

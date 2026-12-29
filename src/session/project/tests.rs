@@ -33,6 +33,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+mod meanwhile;
+
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -360,9 +362,13 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
         preview_quality: PreviewQuality::Draft,
     };
     let to = Destination::FreeFile(&film);
-    let saving = desk
-        .home
-        .begin_save(&desk.host, to, Some(view), Cause::kernel());
+    let saving = desk.home.begin_save(
+        &desk.host,
+        to,
+        desk.host.project_turn(),
+        Some(view),
+        Cause::kernel(),
+    );
     let saving = saving.ok().unwrap();
     let stored = saving.store(&AtomicProjectWriter::new());
     assert!(desk.home.finish(&desk.host, &saving, &stored));
@@ -464,7 +470,7 @@ impl Desk {
         let path = copy.unwrap().path().to_owned();
         let next = Next::File(Box::new(self.home.read(path.clone()).unwrap()));
         self.home
-            .replace(&self.host, next, MayLose::Anything)
+            .replace(&self.host, next, self.host.parting_with_all())
             .unwrap();
         assert!(self.home.rescued_from().is_some());
         self.mark(2.0);
@@ -480,7 +486,13 @@ impl Desk {
         };
         let saving = self
             .home
-            .begin_save(&self.host, to, None, Cause::kernel())
+            .begin_save(
+                &self.host,
+                to,
+                self.host.project_turn(),
+                None,
+                Cause::kernel(),
+            )
             .ok()
             .unwrap();
         (path, marks, saving)
@@ -530,7 +542,14 @@ fn a_copy_told_of_after_it_became_the_file_is_still_the_file() {
         path: copy.path(),
         seen: FilePrint::on_disk(copy.path()).unwrap().unwrap(),
     };
-    write(&desk.host, &desk.home, to, Cause::kernel()).unwrap();
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
     desk.home.is_kept_in(copy.clone(), turn);
     let work = Work::of(&desk.host, &desk.home);
     assert_eq!(desk.home.take_in(&copy, &work), None);
@@ -563,11 +582,22 @@ fn a_copy_that_is_being_opened_is_not_cleaned_away() {
     let read = desk.home.read(path.clone()).unwrap();
     let film = desk.file("film.fcreator");
     let to = Destination::FreeFile(&film);
-    write(&desk.host, &desk.home, to, Cause::kernel()).unwrap();
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
     desk.clean_up();
     assert!(path.exists(), "её уже прочли");
     let next = Next::File(Box::new(read));
-    let replaced = desk.home.replace(&desk.host, next, MayLose::Nothing);
+    let replaced = desk.home.replace(
+        &desk.host,
+        next,
+        Parting::losing_nothing(desk.host.project_turn()),
+    );
     replaced.unwrap();
     let rescued = desk.home.rescued_from();
     assert!(rescued.is_some_and(|own| own.path() == path));
@@ -624,9 +654,13 @@ fn a_copy_takes_only_the_work_of_its_own_project() {
         path: copy.path(),
         seen: FilePrint::on_disk(copy.path()).unwrap().unwrap(),
     };
-    let saving = desk
-        .home
-        .begin_save(&desk.host, place, None, Cause::kernel());
+    let saving = desk.home.begin_save(
+        &desk.host,
+        place,
+        desk.host.project_turn(),
+        None,
+        Cause::kernel(),
+    );
     let saving = saving.ok().unwrap();
     assert_eq!(desk.home.take_in(&copy, &work), None, "её пишут файлом");
     let failed = Err(StoreError::Superseded);
@@ -671,7 +705,11 @@ fn ending_one_project_does_not_remove_the_copy_of_the_next() {
         if let Some(turn) = busy.lock().unwrap().take() {
             let next = desk.home.read(copy.clone()).unwrap();
             let next = Next::File(Box::new(next));
-            let done = desk.home.replace(&desk.host, next, MayLose::Nothing);
+            let done = desk.home.replace(
+                &desk.host,
+                next,
+                Parting::losing_nothing(desk.host.project_turn()),
+            );
             done.unwrap();
             drop(turn);
         }
@@ -696,7 +734,13 @@ fn a_late_write_belongs_to_its_own_project() {
     desk.mark(1.0);
     let marks = desk.markers();
     let late = |home: &ProjectHome| {
-        let saving = home.begin_save(&desk.host, Destination::OwnFile, None, Cause::kernel());
+        let saving = home.begin_save(
+            &desk.host,
+            Destination::OwnFile,
+            desk.host.project_turn(),
+            None,
+            Cause::kernel(),
+        );
         saving.ok().unwrap()
     };
     let first = late(&desk.home);
@@ -766,8 +810,14 @@ fn a_project_is_never_written_over_the_file_of_another() {
         });
         for round in 0..200 {
             let (path, width) = &files[round % 2];
-            let open = json!({ "path": path, "unsaved": "discard" });
-            desk.act(OPEN, open).unwrap();
+            // Правят его без передышки, и согласие потерять правки то и дело опаздывает.
+            while let Err(refusal) = {
+                let next = Next::File(Box::new(desk.home.read(path.clone()).unwrap()));
+                let parting = desk.host.parting_with_all();
+                desk.home.replace(&desk.host, next, parting)
+            } {
+                assert_eq!(refusal.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
+            }
             desk.mark(1.0 + round as f64);
             let now = desk.session.view(desk.owner).unwrap().confirmed;
             assert_eq!(now.settings().frame_size().width(), *width);
@@ -792,7 +842,7 @@ fn the_window_answers_the_one_who_asked() {
         let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
         wakes.recv_timeout(PATIENCE).unwrap();
         let errand = errands.take().unwrap();
-        assert_eq!(errand.unsaved, Unsaved::Discard);
+        assert_eq!(errand.parting, desk.host.parting_with_all());
         assert!(matches!(errand.next, Next::New(_)));
         let refusal = Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
         errand.answer.give(Err(refusal.clone()));

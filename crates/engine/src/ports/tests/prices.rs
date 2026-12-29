@@ -125,7 +125,10 @@ fn closing(made: Result<kernel::Supply, Refusal>) -> bool {
 #[test]
 fn a_sound_nobody_waits_for_is_dropped_halfway() {
     let bench = Bench::new(tone_of(60));
-    let frozen = bench.host.frozen(VariantId(1)).unwrap();
+    let frozen = bench
+        .host
+        .frozen(bench.host.project_turn(), VariantId(1))
+        .unwrap();
     let limits = ServingLimits {
         sound: Duration::from_secs(60),
         ..serving()
@@ -157,7 +160,10 @@ fn a_sound_nobody_waits_for_is_dropped_halfway() {
 #[test]
 fn a_frame_nobody_waits_for_is_not_drawn() {
     let bench = Bench::new(drawn_film());
-    let frozen = bench.host.frozen(VariantId(1)).unwrap();
+    let frozen = bench
+        .host
+        .frozen(bench.host.project_turn(), VariantId(1))
+        .unwrap();
     let input = json!({ "at": "1s" });
     let order = || frames::order(&wanted("project.frame", &input, frozen.clone()), &serving());
     let mut craft = FrameCraft::new();

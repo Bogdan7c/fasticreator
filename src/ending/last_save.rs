@@ -198,7 +198,9 @@ impl LastSave {
         if !may_write {
             return Some(WhyAside::NotAsked);
         }
-        let saving = match home.begin_save(&host, Destination::OwnFile, None, Cause::kernel()) {
+        // Берегут тот проект, который открыт прямо сейчас, какой бы он ни был.
+        let (to, about) = (Destination::OwnFile, host.project_turn());
+        let saving = match home.begin_save(&host, to, about, None, Cause::kernel()) {
             Ok(saving) => saving,
             Err(why) => return Some(WhyAside::NotWritten(why.into())),
         };

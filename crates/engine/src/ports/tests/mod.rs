@@ -187,7 +187,10 @@ impl Bench {
 
     /// Подтверждённое в главной ветке.
     fn document(&self) -> Project {
-        self.host.frozen(VariantId::MAIN).unwrap().document
+        self.host
+            .frozen(self.host.project_turn(), VariantId::MAIN)
+            .unwrap()
+            .document
     }
 
     /// Чужая программа с этими правами. Видеопамять ей не отдать: берёт байтами.

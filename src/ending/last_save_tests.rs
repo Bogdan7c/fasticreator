@@ -18,7 +18,7 @@ use crate::{
     },
     test_support::TempDir,
 };
-use kernel::{MayLose, Opened, Whole};
+use kernel::{Opened, Whole};
 
 /// Столько веток у большого проекта.
 const VARIANTS: u64 = 32;
@@ -125,7 +125,14 @@ fn the_disk_is_not_blamed_for_a_big_file() {
     let desk = Desk::new();
     let film = desk.folder.file("film.fcreator");
     let to = Destination::FreeFile(&film);
-    write(&desk.host, &desk.home, to, Cause::kernel()).unwrap();
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
     let project = big_project();
     let record = ProjectRecord::of_project(&project.document, None);
     let began = Instant::now();
@@ -166,7 +173,7 @@ fn a_project_never_lands_on_the_copy_of_another() {
         let other = ProjectHome::default();
         let next = Next::File(Box::new(other.read(foreign).unwrap()));
         let host = started(&other, small.into());
-        other.replace(&host, next, MayLose::Nothing).unwrap();
+        other.replace(&host, next, host.parting_with_all()).unwrap();
         let copy = places.keep_calmly(Work::of(&host, &other)).unwrap();
         copy.path().to_owned()
     };
@@ -176,7 +183,7 @@ fn a_project_never_lands_on_the_copy_of_another() {
     // Сборка идёт дольше полусекунды, и открывают посреди неё.
     std::thread::sleep(Duration::from_millis(150));
     let next = Next::File(Box::new(desk.home.read(foreign.clone()).unwrap()));
-    let agreed = MayLose::Version(desk.host.work_version());
+    let agreed = desk.host.parting_with_all();
     desk.home.replace(&desk.host, next, agreed).unwrap();
     let kept = ending.join().unwrap();
     let Ok(Kept::Aside { copy, .. }) = kept else {
@@ -206,7 +213,14 @@ fn a_copy_the_disk_would_not_give_up_is_removed_later() {
     let film = desk.folder.file("film.fcreator");
     allow(0o500);
     let to = Destination::FreeFile(&film);
-    write(&desk.host, &desk.home, to, Cause::kernel()).unwrap();
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
     allow(0o700);
     assert!(copy.exists(), "диск её не отдал");
     desk.mark(2.0);
@@ -214,6 +228,7 @@ fn a_copy_the_disk_would_not_give_up_is_removed_later() {
         &desk.host,
         &desk.home,
         Destination::OwnFile,
+        desk.host.project_turn(),
         Cause::kernel(),
     )
     .unwrap();

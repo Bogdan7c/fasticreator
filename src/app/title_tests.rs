@@ -267,6 +267,7 @@ fn an_absent_font_does_not_hide_absent_files() {
         crate::editor::EditorCommand::EditClipText { clip, edit },
     )]);
     let document = Box::new(app.document().clone().into());
+    let parting = app.controller.host().parting_with_all();
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
         path: "film.fcreator".into(),
         place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
@@ -275,7 +276,7 @@ fn an_absent_font_does_not_hide_absent_files() {
         view: Default::default(),
         written_at: None,
         unresolved: vec![MediaId::from_value(7)],
-        may_lose: kernel::MayLose::Anything,
+        parting,
     }]);
     let notice = app.state.last_notice.clone().unwrap();
     assert!(

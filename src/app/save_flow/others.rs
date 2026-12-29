@@ -5,7 +5,7 @@ use crate::{
     saving::{SaveEvent, SaveReason},
     session::project::{Next, ProjectFile, has_nothing_to_lose},
 };
-use kernel::MayLose;
+use kernel::Parting;
 
 impl SaveFlow {
     /// Чужая программа записала проект в другой файл: дальше он живёт там, и человеку об этом говорят.
@@ -30,23 +30,25 @@ impl SaveFlow {
     pub fn has_new_work(&self, controller: &WindowController) -> bool {
         let host = controller.host();
         // Спрашивают ядро, а не последний взгляд окна: правка могла выйти мгновение назад.
-        !has_nothing_to_lose(host.file_state()) && self.parted_at != Some(host.work_version())
+        !has_nothing_to_lose(host.file_state()) && self.parted_at != Some(host.parting_with_all())
     }
 
-    /// Что человек согласился потерять: ту работу, о которой его спросили, но не следующую правку.
-    pub(super) fn agreed_to_lose(&self) -> MayLose {
-        self.parted_at.map_or(MayLose::Nothing, MayLose::Version)
+    /// С чем человек согласился расстаться: с той работой, о которой его спросили, но не со следующей правкой и не с другим проектом.
+    pub(super) fn agreed(&self, controller: &WindowController) -> Parting {
+        let shown = controller.known_work().project;
+        self.parted_at
+            .unwrap_or_else(|| Parting::losing_nothing(shown))
     }
 
     /// Проект, на который пора сменить нынешний. Сменится ли он, решит ядро: пока его читали, могла выйти правка.
-    pub fn coming(&self, next: Next, may_lose: MayLose) -> SaveEvent {
+    pub fn coming(&self, next: Next, parting: Parting) -> SaveEvent {
         match next {
-            Next::File(file) => self.opened(*file, may_lose),
-            Next::New(document) => SaveEvent::ProjectCreated { document, may_lose },
+            Next::File(file) => self.opened(*file, parting),
+            Next::New(document) => SaveEvent::ProjectCreated { document, parting },
         }
     }
 
-    pub(super) fn opened(&self, file: ProjectFile, may_lose: MayLose) -> SaveEvent {
+    pub(super) fn opened(&self, file: ProjectFile, parting: Parting) -> SaveEvent {
         SaveEvent::ProjectOpened {
             path: file.path,
             place: file.place,
@@ -55,7 +57,7 @@ impl SaveFlow {
             view: file.view,
             written_at: file.written_at,
             unresolved: file.unresolved,
-            may_lose,
+            parting,
         }
     }
 
@@ -67,6 +69,8 @@ impl SaveFlow {
         self.late = None;
         self.stuck = None;
         self.to_take = None;
+        self.parted_at = None;
+        self.dialogs.forget_the_place();
         self.has_refused_to_save = false;
         self.unresolved = unresolved;
     }

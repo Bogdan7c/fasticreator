@@ -139,7 +139,10 @@ fn records_need_a_deeper_right_than_numbers() {
 fn physics_is_told_of_the_version_the_rights_were_checked_for() {
     let bench = Bench::without_card(drawn_film());
     let program = bench.program("doctor", &DEEP);
-    let frozen = bench.host.frozen(VariantId(1)).unwrap();
+    let frozen = bench
+        .host
+        .frozen(bench.host.project_turn(), VariantId(1))
+        .unwrap();
     let seen = frozen.revision;
     let editor = bench.program("editor", &[Right::ReadProject, Right::EditDirectly]);
     editor.edit("mark", "marker.add", json!({ "at": "2s" }));

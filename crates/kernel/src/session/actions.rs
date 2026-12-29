@@ -2,7 +2,7 @@
 use super::{
     Session,
     files::Demands,
-    host::name_inputs,
+    host::{ProjectTurn, name_inputs},
     lock::shielded,
     package::{Case, Halt},
     ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
@@ -105,15 +105,21 @@ impl Ended {
 }
 
 impl Inside {
+    /// `about` — проект, о котором просили. `None` — до проекта этому действию дела нет.
     fn begin_action(
         &mut self,
         case: &Case,
         demands: &Demands,
+        about: Option<ProjectTurn>,
         now: Now,
     ) -> Result<Admission, Halted> {
         let link = case.link;
         self.recall(case, now)?;
         self.check_here(link)?;
+        if let Some(about) = about {
+            // Пока раскрывали пути, мог открыться другой проект: просили не о нём.
+            self.check_world(about.0)?;
+        }
         let key = (link.client(), case.operation.clone());
         if self.underway.contains(&key) {
             let underway = Refusal::new(RefusalCode::Busy).because(reasons::OPERATION_UNDERWAY);
@@ -268,7 +274,7 @@ impl Session {
             }
             _ => None,
         };
-        let ground = self.within(|inside, now| {
+        let (ground, project, work) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
                 ActsOn::OneVariant => {
@@ -283,7 +289,8 @@ impl Session {
             if let Some(seen) = seen {
                 inside.check_event(seen)?;
             }
-            Ok::<_, Halted>(ground)
+            let project = ProjectTurn(inside.world.number);
+            Ok::<_, Halted>((ground, project, inside.branches.work_version()))
         })?;
         if id == CANCEL_JOB {
             return self.cancel_by_action(case, action);
@@ -308,8 +315,12 @@ impl Session {
         demands
             .needs
             .retain(|need| need.path.is_some() || !named.contains(&need.right));
-        let admission = self.within(|inside, now| inside.begin_action(case, &demands, now))?;
+        let about = seen.map(|_| project);
+        let admission =
+            self.within(|inside, now| inside.begin_action(case, &demands, about, now))?;
         let asked = Asked {
+            project,
+            work,
             client: case.link.client(),
             operation: case.operation.clone(),
             variant: ground.variant(),
@@ -328,7 +339,7 @@ impl Session {
         let job = action.input.get("job").and_then(Value::as_u64);
         let job = job.ok_or_else(|| Refusal::new(RefusalCode::Malformed).in_field("job"))?;
         self.within(|inside, now| {
-            let admission = inside.begin_action(case, &Demands::default(), now)?;
+            let admission = inside.begin_action(case, &Demands::default(), None, now)?;
             let cancelled = inside.hub.cancel_job(case.link, JobId(job), now);
             let ended = Ended::of(cancelled.map(|()| Acted::Done(Value::Null)));
             inside.end_action(case, action, (admission, ended), now)

@@ -6,7 +6,7 @@ use crate::{
     model::{ids::MediaId, project::Project, window_view::WindowView},
     project_file::{LoadError, OwnFile, WriteError},
 };
-use kernel::{MayLose, Whole};
+use kernel::{Parting, Whole};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -103,8 +103,8 @@ pub enum SaveEvent {
         written_at: Option<SystemTime>,
         // Источники, файлы которых недоступны: из документа они не выбрасываются.
         unresolved: Vec<MediaId>,
-        /// Что из нынешнего проекта можно потерять.
-        may_lose: MayLose,
+        /// С каким проектом и с какой его работой согласились расстаться.
+        parting: Parting,
     },
     /// Вместо своей версии открыта чужая, а своя лежит в стороне.
     VersionKept {
@@ -125,6 +125,6 @@ pub enum SaveEvent {
     ProjectCreated {
         // Новый документ с настройками по умолчанию.
         document: Box<Project>,
-        may_lose: MayLose,
+        parting: Parting,
     },
 }

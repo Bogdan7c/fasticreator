@@ -361,7 +361,9 @@ fn branches_and_the_shown_one_survive_the_file() {
     let app = again.app();
     let file = app.controller.home().read(path.clone()).unwrap();
     let next = Next::File(Box::new(file));
-    let event = app.save.coming(next, MayLose::Anything);
+    let event = app
+        .save
+        .coming(next, app.controller.host().parting_with_all());
     app.apply_save_events(&mut vec![event]);
     again.settle();
     assert_eq!(again.app().controller.variant(), made);

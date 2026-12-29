@@ -76,19 +76,50 @@ fn another_project_is_another_world() {
     ann.send("new", vec![fade(&clips[0], 60.0)]).unwrap();
 }
 
+/// Согласие расстаться с открытым проектом, в котором терять нечего.
+fn nothing(desk: &Desk) -> Parting {
+    Parting::losing_nothing(desk.host.project_turn())
+}
+
+/// Согласились расстаться с одним проектом, а открыт уже другой. К нему согласие не относится: ни когда счёт работы у них сошёлся, ни когда
+/// терять в нём нечего.
+#[test]
+fn consent_to_leave_a_project_is_not_about_the_next_one() {
+    let (desk, ann, clips) = one();
+    let mut agreed = vec![nothing(&desk), desk.host.parting_with_all()];
+    ann.send("seen", vec![fade(&clips[0], 40.0)]).unwrap();
+    agreed.push(desk.host.parting_with_all());
+    desk.host.open(opened(film())).unwrap();
+    // Другой проект дошёл ровно до того же места по счёту.
+    agreed.extend(agreed.clone().into_iter().map(|former| Parting {
+        may_lose: desk.host.parting_with_all().may_lose,
+        ..former
+    }));
+    let project = ann.situation().project;
+    for parting in agreed {
+        let refused = desk.host.open_losing(opened(film()), parting);
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.reason.as_deref(), Some(reasons::PROJECT_REPLACED));
+        assert_eq!(ann.situation().project, project, "{parting:?}");
+    }
+    desk.host
+        .open_losing(opened(film()), nothing(&desk))
+        .unwrap();
+}
+
 /// «Открыть, если терять нечего» верит не тому, что видели раньше, а тому, что есть под замком: правка, успевшая выйти, цела.
 #[test]
 fn a_project_with_unsaved_work_is_not_replaced_by_the_careful_way() {
     let (desk, ann, clips) = one();
     desk.host
-        .open_losing(opened(film()), MayLose::Nothing)
+        .open_losing(opened(film()), nothing(&desk))
         .unwrap();
     ann.send("fade", vec![fade(&clips[0], 40.0)]).unwrap();
     assert_eq!(desk.host.file_state(), FileState::Unsaved);
     let (before, project) = (desk.document(), ann.situation().project);
     let refused = desk
         .host
-        .open_losing(opened(film()), MayLose::Nothing)
+        .open_losing(opened(film()), nothing(&desk))
         .unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
     assert_eq!(desk.document(), before);
@@ -97,7 +128,7 @@ fn a_project_with_unsaved_work_is_not_replaced_by_the_careful_way() {
     let begin = desk.host.begin_save(SaveTarget::OwnFile, Cause::kernel());
     assert!(desk.host.complete_save(begin.unwrap().ticket, WRITTEN));
     desk.host
-        .open_losing(opened(film()), MayLose::Nothing)
+        .open_losing(opened(film()), nothing(&desk))
         .unwrap();
     assert_ne!(ann.situation().project, project);
 }
@@ -107,13 +138,13 @@ fn a_project_with_unsaved_work_is_not_replaced_by_the_careful_way() {
 fn consent_to_lose_a_version_does_not_cover_the_next_one() {
     let (desk, ann, clips) = one();
     ann.send("seen", vec![fade(&clips[0], 40.0)]).unwrap();
-    let agreed = MayLose::Version(desk.host.work_version());
+    let agreed = desk.host.parting_with_all();
     ann.send("late", vec![fade(&clips[0], 50.0)]).unwrap();
     let before = desk.document();
     let refused = desk.host.open_losing(opened(film()), agreed).unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
     assert_eq!(desk.document(), before);
-    let agreed = MayLose::Version(desk.host.work_version());
+    let agreed = desk.host.parting_with_all();
     desk.host.open_losing(opened(film()), agreed).unwrap();
     assert_ne!(desk.document(), before);
 }

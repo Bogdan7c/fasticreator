@@ -166,6 +166,14 @@ impl FileDialogs {
         })
     }
 
+    /// Проекта, которому выбирали место, больше нет: ответ был бы о другом.
+    pub fn forget_the_place(&mut self) {
+        let asked = self.open.as_ref().map(|dialog| &dialog.purpose);
+        if matches!(asked, Some(FilePurpose::SaveProject { .. })) {
+            self.give_up();
+        }
+    }
+
     /// Перестаёт ждать диалог, который завис или потерялся за другими окнами.
     /// Дальше это обычный отказ от выбора.
     pub fn give_up(&mut self) {

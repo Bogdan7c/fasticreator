@@ -112,14 +112,14 @@ fn consent_to_lose_does_not_outlive_a_closed_branch() {
     let (desk, ann, clip) = desk();
     save(&desk);
     ann.send("main", vec![fade(&clip, 50.0)]).unwrap();
-    let agreed = desk.host.work_version();
+    let agreed = desk.host.parting_with_all();
     let made = ann.branch("bright");
     ann.send_in(made, "fade", vec![fade(&clip, 40.0)]).unwrap();
     ann.drop_branch("drop", made).unwrap();
-    let open = |may_lose| desk.host.open_losing(opened(film()), may_lose);
-    let refused = code(open(MayLose::Version(agreed)));
+    let open = |parting| desk.host.open_losing(opened(film()), parting);
+    let refused = code(open(agreed));
     assert_eq!(refused.1, reasons::PROJECT_UNSAVED);
-    open(MayLose::Version(desk.host.work_version())).unwrap();
+    open(desk.host.parting_with_all()).unwrap();
 }
 
 /// Копия, которую спасли, с веткой: `main` и `branch` — что лежит в главной и в ветке. Показывали ветку.
@@ -170,7 +170,10 @@ fn work_only_in_a_branch_of_a_copy_is_work() {
     assert_eq!(window.situation().file, FileState::Unsaved);
     let seen = desk.session.view(desk.window).unwrap();
     assert_eq!(seen.file, SaveState::Dirty);
-    let refused = desk.host.open_losing(opened(film()), MayLose::Nothing);
+    let refused = desk.host.open_losing(
+        opened(film()),
+        Parting::losing_nothing(desk.host.project_turn()),
+    );
     assert_eq!(code(refused).1, reasons::PROJECT_UNSAVED);
 }
 

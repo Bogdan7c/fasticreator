@@ -9,7 +9,7 @@ use crate::{
         ProjectWriter, WriteError,
     },
 };
-use kernel::{Cause, Host, ProjectSave};
+use kernel::{Cause, Host, ProjectSave, ProjectTurn};
 use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
@@ -20,7 +20,7 @@ use std::{
 pub struct Saving {
     pub(super) home: ProjectHome,
     /// Которому проекту принадлежит снимок.
-    pub(super) turn: u64,
+    pub(super) turn: ProjectTurn,
     /// Имя, под которым файл знает человек.
     pub(super) path: PathBuf,
     pub(super) file: Arc<OwnFile>,
@@ -116,7 +116,7 @@ pub enum NotWritten {
     NoFile,
     #[error("the file is being written already")]
     Busy,
-    /// Пока писали, открыли другой проект. Файл прежнего при этом цел.
+    /// Пока просьба шла или пока писали, открыли другой проект. Файл прежнего при этом цел.
     #[error("another project was opened meanwhile")]
     Replaced,
     /// На месте файла чужая работа, или писать в него сейчас не нам.
@@ -143,6 +143,7 @@ impl From<NotBegun> for NotWritten {
         match why {
             NotBegun::NoFile => Self::NoFile,
             NotBegun::Busy => Self::Busy,
+            NotBegun::Replaced => Self::Replaced,
         }
     }
 }
@@ -163,13 +164,14 @@ impl From<StoreError> for NotWritten {
     }
 }
 
-/// Пишет проект прямо сейчас, в этом же потоке: подтверждённое, без чьих-либо жестов.
+/// Пишет проект `about` прямо сейчас, в этом же потоке: подтверждённое, без чьих-либо жестов.
 pub fn write(
     host: &Host,
     home: &ProjectHome,
     to: Destination<'_>,
+    about: ProjectTurn,
     cause: Cause,
 ) -> Result<(), NotWritten> {
-    let saving = home.begin_save(host, to, None, cause)?;
+    let saving = home.begin_save(host, to, about, None, cause)?;
     Ok(saving.carry_out(host, home.writer())?)
 }

@@ -51,7 +51,7 @@ mod wire;
 
 pub use actions::{Piece, own_actions};
 pub use files::AllowedFile;
-pub use host::{Host, Learned, MayLose, NoEdits, Opened, ProjectTurn, Settings, WeakHost};
+pub use host::{Host, Learned, MayLose, NoEdits, Opened, Parting, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};
 pub use ports::{
     Acted, Actions, Asked, LentBytes, NothingHere, Ports, Prepared, Reading, ReadingAsked,

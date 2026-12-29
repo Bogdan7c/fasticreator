@@ -13,7 +13,7 @@ use crate::{
     },
     terminal::say,
 };
-use kernel::{Host, Moment, Whole};
+use kernel::{Host, Moment, ProjectTurn, Whole};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -32,7 +32,7 @@ pub struct Work {
     /// Всё до этого мига в неё вошло.
     pub at: Moment,
     /// Который это проект по счёту: пока копию пишут, его могли и сменить.
-    pub turn: u64,
+    pub turn: ProjectTurn,
     /// Имя проекта, каким его знает человек.
     name: String,
     /// Файл, в котором проект живёт или куда его собирались записать.
@@ -78,7 +78,7 @@ impl Work {
         Self {
             project: project.into(),
             at,
-            turn: 0,
+            turn: ProjectTurn::FIRST,
             name: name.to_owned(),
             former: former.map(Path::to_owned),
             copies: Vec::new(),

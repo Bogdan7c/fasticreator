@@ -1,5 +1,5 @@
 //! Порты сессии: всё, что она просит у программы. Зовут их только вне замка.
-use super::{files::AllowedFile, reads::Frozen};
+use super::{files::AllowedFile, host::ProjectTurn, reads::Frozen, saving::WorkVersion};
 use crate::{
     jobs::JobOrder,
     leases::Offer,
@@ -33,6 +33,10 @@ pub struct Ports {
 pub struct Asked {
     pub client: ClientId,
     pub operation: OperationId,
+    /// При каком проекте действие разрешили. Делают его уже без замка, и к тому мигу мог открыться другой.
+    pub project: ProjectTurn,
+    /// До какого места дошла его работа, когда просьба пришла. Согласие потерять несохранённое — о ней, а не о следующей правке.
+    pub work: WorkVersion,
     /// Ветка, в которой проверены права: названная входом или та, которую показывает клиент. О другой действие знать не должно.
     /// У действия над всем проектом ([`ActsOn::Whole`]) это главная.
     pub variant: VariantId,

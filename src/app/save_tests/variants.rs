@@ -208,7 +208,10 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     edit_document(&mut app, 1.0);
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
     let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
-    let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
+    let slow = home
+        .begin_save(&host, to, host.project_turn(), None, cause)
+        .ok()
+        .unwrap();
     edit_aside(&mut app, made, 2.0);
     let mut last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);
     let kept = last.keep(Duration::from_millis(50), &|| false).unwrap();
@@ -227,7 +230,8 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     assert_eq!(marks_in(&film), [1, 0], "дошла старая версия");
     assert_eq!(marks_in(&copy), [1, 1], "а новая лежит только здесь");
     app.controller.remove_variant(made).unwrap();
-    write(&host, &home, Destination::OwnFile, Cause::kernel()).unwrap();
+    let (to, about) = (Destination::OwnFile, host.project_turn());
+    write(&host, &home, to, about, Cause::kernel()).unwrap();
     assert_eq!(markers_in(&film), 1);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }
@@ -248,7 +252,10 @@ fn a_late_save_does_not_remove_a_copy_that_shows_another_branch() {
     edit_document(&mut app, 1.0);
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
     let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
-    let slow = home.begin_save(&host, to, None, cause).ok().unwrap();
+    let slow = home
+        .begin_save(&host, to, host.project_turn(), None, cause)
+        .ok()
+        .unwrap();
     assert!(app.show_variant(made));
     let mut last = LastSave::new(host.clone(), home.clone(), AtTheEnd::AskAutosaving);
     let kept = last.keep(Duration::from_millis(50), &|| false).unwrap();
@@ -260,7 +267,8 @@ fn a_late_save_does_not_remove_a_copy_that_shows_another_branch() {
     assert_eq!(shown(&film), MAIN.0, "дошла старая версия");
     assert!(copy.exists(), "а новый выбор лежит только здесь");
     assert_eq!(shown(&copy), made.0);
-    write(&host, &home, Destination::OwnFile, Cause::kernel()).unwrap();
+    let (to, about) = (Destination::OwnFile, host.project_turn());
+    write(&host, &home, to, about, Cause::kernel()).unwrap();
     assert_eq!(shown(&film), made.0);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }

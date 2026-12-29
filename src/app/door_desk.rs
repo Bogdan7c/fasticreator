@@ -9,7 +9,7 @@ use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, Unsaved},
+        project::{Errand, Next},
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
     ui::{
@@ -18,7 +18,7 @@ use crate::{
         variants::{MAIN, changes, name_of},
     },
 };
-use kernel::reasons;
+use kernel::{Parting, reasons};
 use protocol::{
     ClientId, ConnectorId, EditMode, NamedObject, ObjectId, PastEdit, Place, Reach, Refusal,
     RefusalCode, RevertWork, Revision, Unit, VariantId,
@@ -61,10 +61,10 @@ impl EditorApp {
         while let Some(errand) = self.errands.take() {
             let Errand {
                 next,
-                unsaved,
+                parting,
                 answer,
             } = errand;
-            answer.give(self.change_project(next, unsaved));
+            answer.give(self.change_project(next, parting));
         }
     }
 
@@ -284,11 +284,11 @@ impl EditorApp {
     }
 
     /// Открывает другой проект по просьбе чужой программы, тем же путём, что и по просьбе человека.
-    fn change_project(&mut self, next: Next, unsaved: Unsaved) -> Result<(), Refusal> {
+    fn change_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
         if self.is_person_busy() {
             return Err(Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY));
         }
-        let coming = self.save.coming(next, unsaved.may_lose());
+        let coming = self.save.coming(next, parting);
         self.apply_save_event(coming)
     }
 

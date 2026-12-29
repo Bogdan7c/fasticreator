@@ -150,7 +150,7 @@ impl SaveFlow {
 
     /// Закрывает окно вместе с работой, которую сберечь негде: человек об этом знает.
     pub fn close_losing_all(&mut self, controller: &WindowController) {
-        self.parted_at = Some(controller.known_version());
+        self.parted_at = Some(controller.known_work());
         self.close_approved = true;
     }
 

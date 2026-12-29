@@ -219,7 +219,7 @@ use crate::session::{
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
 };
-use kernel::{MayLose, Opened, Refused, reasons};
+use kernel::{Opened, Parting, Refused, reasons};
 use media_engine::export::IfTaken;
 use protocol::Refusal;
 use std::sync::Arc;
@@ -474,7 +474,8 @@ impl EditorApp {
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
-            app.save.open_file(path, &mut app.save_events);
+            app.save
+                .open_file(path, &app.controller, &mut app.save_events);
         }
         Ok(app)
     }
@@ -753,17 +754,18 @@ impl EditorApp {
                 unresolved: Vec::new(),
             })),
         };
-        self.replace_project(next, MayLose::Anything).unwrap();
+        let parting = self.controller.host().parting_with_all();
+        self.replace_project(next, parting).unwrap();
     }
 
     /// Открывает другой проект: документ, история и медиасессия начинаются заново. Документ заменяется целиком или не
     /// заменяется вовсе, и пока ядро не согласилось, в окне не меняется ничего.
-    fn replace_project(&mut self, next: Next, may_lose: MayLose) -> Result<(), Refusal> {
+    fn replace_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
         let unresolved = match &next {
             Next::File(file) => file.unresolved.clone(),
             Next::New(_) => Vec::new(),
         };
-        self.controller.replace_project(next, may_lose)?;
+        self.controller.replace_project(next, parting)?;
         self.save.is_settled(&self.controller, unresolved);
         self.playback.replace_document();
         self.cache_desk.forget();
@@ -1472,7 +1474,12 @@ impl EditorApp {
             let Err(refusal) = self.apply_save_event(event) else {
                 continue;
             };
-            if refusal.reason.as_deref() == Some(reasons::PROJECT_UNSAVED) {
+            // Согласия на то, что открыто сейчас, человек не давал: о нём и спросят.
+            let was_not_asked = matches!(
+                refusal.reason.as_deref(),
+                Some(reasons::PROJECT_UNSAVED | reasons::PROJECT_REPLACED)
+            );
+            if was_not_asked {
                 self.save
                     .try_again(wanted, &mut self.controller, &mut later);
             } else {
@@ -1500,7 +1507,7 @@ impl EditorApp {
                 view,
                 written_at,
                 unresolved,
-                may_lose,
+                parting,
             } => {
                 let opened_from = path.clone();
                 let file = ProjectFile {
@@ -1512,7 +1519,7 @@ impl EditorApp {
                     written_at,
                     unresolved,
                 };
-                self.replace_project(Next::File(Box::new(file)), may_lose)?;
+                self.replace_project(Next::File(Box::new(file)), parting)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
                 let name = picker::project_name_from_path(former.unwrap_or(&opened_from));
@@ -1545,9 +1552,9 @@ impl EditorApp {
                 }
             }
             // Новый проект тоже заменяет документ: файла у него нет.
-            SaveEvent::ProjectCreated { document, may_lose } => {
+            SaveEvent::ProjectCreated { document, parting } => {
                 // Документ появляется с настройками по умолчанию.
-                self.replace_project(Next::New(document), may_lose)?;
+                self.replace_project(Next::New(document), parting)?;
                 // У нового проекта имени файла нет: возвращаем название по умолчанию.
                 self.state
                     .set_project_name(self.config.copy.project_name.clone());
