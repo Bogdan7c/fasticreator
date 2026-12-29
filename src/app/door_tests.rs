@@ -4,6 +4,7 @@ mod meanwhile;
 mod never_stops;
 mod settings;
 mod undoing;
+mod works;
 
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::preferences::touched::Touched;
@@ -136,10 +137,15 @@ impl Bench {
 
     /// Программа просит поставить метку и ждёт, а человек, увидев плашку, нажимает на ней `answer`.
     fn asks(&mut self, client: &Client, at: &str, answer: &str) -> Result<Receipt, Error> {
+        self.answers(answer, || mark(client, at))
+    }
+
+    /// Программа просит о правке, какой бы она ни была, а человек отвечает на плашке.
+    fn answers<T: Send>(&mut self, answer: &str, ask: impl FnOnce() -> T + Send) -> T {
         const CARD: &str = "Helper wants to change the project";
         let window = &mut self.window;
         let answered = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| mark(client, at));
+            let asking = scope.spawn(ask);
             let until = Instant::now() + PATIENCE;
             while window.harness.query_by_label(CARD).is_none() {
                 assert!(Instant::now() < until, "плашки так и нет");
@@ -352,7 +358,7 @@ fn the_card_of_the_window_serves_programs_until_it_is_really_closed() {
     };
     let refused = frame().unwrap_err();
     assert_eq!(refused.reason(), Some("engine.not_available_here"));
-    bench.window.app().card = Some(media_engine::test_support::gpu());
+    bench.window.app().card = Some(crate::session::works::fake::card());
     bench.window.settle();
     assert_eq!(frame().unwrap().width, 64);
 
@@ -435,7 +441,7 @@ fn a_closing_window_refuses_frames_before_it_waits_for_programs() {
     let mut bench = Bench::new();
     let helper = bench.helper();
     bench.saves_as(&helper, "Film.fcreator");
-    bench.window.app().card = Some(media_engine::test_support::gpu());
+    bench.window.app().card = Some(crate::session::works::fake::card());
     bench.window.settle();
     let app = bench.window.app();
     let host = app.controller.host().clone();

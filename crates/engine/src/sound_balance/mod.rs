@@ -1,38 +1,40 @@
-//! «Сбалансировать звук»: одна кнопка, которая сама ставит громкости.
+//! «Сбалансировать звук»: расчёт, который сам ставит громкости.
 //!
-//! Считает в своём потоке, окно не ждёт. Правка посреди расчёта не мешает: расчёт начнётся
-//! заново уже для нового монтажа. Результат — обычные настройки, их видно и можно подвинуть.
+//! Своего потока у него нет: считает тот, кто позвал, и смотрит за ним через [`Watch`]. Результат — обычные команды монтажа, их видно
+//! и можно подвинуть.
 mod work;
 
-pub use work::{Balanced, Unbalanced};
+pub use work::{Balanced, Montage, Unbalanced, balance};
 
-use crate::automation::Hearing;
-use crate::editor::{DocumentRevision, EditorCommand};
-use crate::model::ids::MediaId;
-use crate::model::knowledge::Knowledge;
-use crate::model::project::Project;
-use crate::model::sound_care::LoudnessTarget;
-use crate::shelves::Shelves;
-use media_engine::error::EngineError;
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Arc, Mutex, PoisonError};
-use work::Order;
+use std::sync::{
+    Mutex, PoisonError,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+};
 
-/// Связь окна с расчётом: просьба остановиться и доля сделанного.
-#[derive(Default)]
-struct Watch {
-    stop: AtomicBool,
+/// Кто смотрит за расчётом: велит остановиться и слушает, сколько сделано. Дорожки меряют в нескольких потоках, и рассказывают они
+/// вперемежку.
+pub struct Watch<'a> {
+    stop: &'a AtomicBool,
+    tell: &'a (dyn Fn(f32) + Sync),
     /// Сколько сведений всего монтажа предстоит.
     passes: AtomicU32,
     /// Сколько уже сделано, вместе с начатыми.
     done: Mutex<f32>,
 }
 
-impl Watch {
-    fn stop_flag(&self) -> &AtomicBool {
-        &self.stop
+impl<'a> Watch<'a> {
+    /// `tell` слышит долю сделанного от нуля до единицы.
+    pub fn new(stop: &'a AtomicBool, tell: &'a (dyn Fn(f32) + Sync)) -> Self {
+        Self {
+            stop,
+            tell,
+            passes: AtomicU32::default(),
+            done: Mutex::default(),
+        }
+    }
+
+    const fn stop_flag(&self) -> &AtomicBool {
+        self.stop
     }
 
     fn is_stopped(&self) -> bool {
@@ -46,120 +48,13 @@ impl Watch {
 
     /// Сведён ещё один кусок размером `share` от всего монтажа.
     fn advance(&self, share: f32) {
-        *self.done.lock().unwrap_or_else(PoisonError::into_inner) += share;
-    }
-
-    /// Доля сделанного от нуля до единицы.
-    fn progress(&self) -> f32 {
-        let done = *self.done.lock().unwrap_or_else(PoisonError::into_inner);
+        let done = {
+            let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+            *done += share;
+            *done
+        };
         let passes = self.passes.load(Ordering::Relaxed).max(1);
-        (done / passes as f32).min(1.0)
-    }
-}
-
-/// Расчёт, который сейчас идёт.
-struct Job {
-    revision: DocumentRevision,
-    target: LoudnessTarget,
-    watch: Arc<Watch>,
-    answer: Receiver<Result<Balanced, Unbalanced>>,
-}
-
-/// Уходящий расчёт останавливается сам: его ответ больше никому не нужен.
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.watch.stop.store(true, Ordering::Relaxed);
-    }
-}
-
-/// Монтаж в том виде, в каком он открыт сейчас.
-pub struct Montage<'a> {
-    /// Хранимый документ, а не то, что видно в окне.
-    pub document: &'a Project,
-    pub knowledge: &'a Knowledge,
-    pub revision: DocumentRevision,
-    pub hearing: &'a Hearing,
-    pub offline: HashSet<MediaId>,
-    pub shelves: Shelves,
-}
-
-#[derive(Default)]
-pub struct SoundBalancer {
-    job: Option<Job>,
-}
-
-impl SoundBalancer {
-    /// Начинает расчёт. Прежний, если он ещё шёл, останавливается.
-    pub fn start(&mut self, target: LoudnessTarget, montage: Montage<'_>) {
-        let order = Order {
-            document: montage.document.clone(),
-            knowledge: montage.knowledge.clone(),
-            hearing: montage.hearing.clone(),
-            offline: montage.offline,
-            target,
-            shelves: montage.shelves,
-        };
-        let watch = Arc::new(Watch::default());
-        let (reply, answer) = channel();
-        let watched = watch.clone();
-        let work = move || {
-            // Окну ответ уже не нужен, если оно закрыло расчёт.
-            let _ = reply.send(work::balance(order, &watched));
-        };
-        let spawned = std::thread::Builder::new()
-            .name("sound-balance".to_owned())
-            .spawn(work);
-        if let Err(error) = spawned {
-            // Отправитель пропал вместе с потоком: `poll` ответит отказом.
-            eprintln!("Не удалось начать баланс звука: {error}");
-        }
-        self.job = Some(Job {
-            revision: montage.revision,
-            target,
-            watch,
-            answer,
-        });
-    }
-
-    pub fn stop(&mut self) {
-        self.job = None;
-    }
-
-    /// Доля сделанного, пока расчёт идёт.
-    pub fn progress(&self) -> Option<f32> {
-        self.job.as_ref().map(|job| job.watch.progress())
-    }
-
-    /// Цель расчёта, который устарел: монтаж с тех пор поменяли.
-    pub fn outdated(&self, revision: DocumentRevision) -> Option<LoudnessTarget> {
-        let job = self.job.as_ref()?;
-        (job.revision != revision).then_some(job.target)
-    }
-
-    /// Забирает готовый ответ.
-    pub fn poll(&mut self) -> Option<Result<Balanced, Unbalanced>> {
-        let answer = match self.job.as_ref()?.answer.try_recv() {
-            Ok(answer) => answer,
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => {
-                let reason = "расчёт баланса прервался".to_owned();
-                Err(Unbalanced::Failed(EngineError::InvalidRequest(reason)))
-            }
-        };
-        self.job = None;
-        Some(answer)
-    }
-}
-
-impl Balanced {
-    /// Громкость ролика с этими настройками.
-    pub fn loudness(&self) -> f64 {
-        self.loudness
-    }
-
-    /// Одна правка на весь баланс: одна отмена возвращает всё. `None` — менять нечего.
-    pub fn command(&self) -> Option<EditorCommand> {
-        (!self.commands.is_empty()).then(|| EditorCommand::Group(self.commands.clone()))
+        (self.tell)((done / passes as f32).min(1.0));
     }
 }
 

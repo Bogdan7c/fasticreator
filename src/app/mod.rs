@@ -68,7 +68,6 @@ use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
 use crate::effect_library::EffectFolder;
 use crate::font_shelf::FontShelf;
-use crate::sound_balance::SoundBalancer;
 use crate::title_styles::TitleStyles;
 use crate::workspace::{
     SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked,
@@ -158,7 +157,7 @@ mod draw_keys;
 mod mask_actions;
 #[cfg(test)]
 mod matter_tests;
-mod model_pair;
+mod needed_models;
 mod object_desk;
 mod object_fix_desk;
 mod pin_actions;
@@ -185,6 +184,7 @@ mod filmstrip;
 mod history_steps;
 /// Окно как клиент документа: своё место и готовое чтение.
 mod window_controller;
+mod works_desk;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
 use file_dialogs::FilePurpose;
@@ -218,6 +218,7 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    works::{Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use media_engine::export::IfTaken;
@@ -241,7 +242,8 @@ pub struct EditorApp {
     sound: sound_keeper::SoundKeeper,
     /// Послушанные инструменты.
     made_sounds: crate::engine::made_sounds::MadeSounds,
-    balancer: SoundBalancer,
+    /// Баланс, который заказали из окна.
+    balance: Option<balance_actions::AwaitedBalance>,
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
@@ -328,7 +330,7 @@ pub struct EditorApp {
     lent_card: Arc<LentCard>,
     /// Прочитанная история ветки, пока раскрыт список чужих правок.
     known_past: Option<door_desk::KnownPast>,
-    card: Option<media_engine::Gpu>,
+    card: Option<(media_engine::Gpu, media_engine::Neural)>,
     /// Края кадров, которые достраивает отдельный процесс.
     cache_desk: cache_desk::CacheDesk,
     /// Готовые кадры монтажа.
@@ -371,7 +373,7 @@ pub struct EditorApp {
     // Буфер порции импорта: пары «строка, путь» перед отправкой на разбор.
     probe_batch: Vec<(ImportId, MediaPath)>,
     /// Замены потерянных файлов, которые ещё разбираются.
-    relinks: relink::Relinks,
+    relinks: Vec<relink::AwaitedRelink>,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
     // Поток работы с файлом проекта: путь, фоновая запись, autosave и вопросы пользователю.
@@ -558,13 +560,21 @@ impl EditorApp {
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
         let asked = as_asked(workspace.home(), lent_card.clone());
-        let engine_ports = EnginePorts::new(Arc::new(asked), exports.clone(), &clients);
+        let tools = Tools {
+            workshop: Arc::new(asked),
+            models: Arc::clone(&services.models),
+            examine: services.examine,
+            heard: Default::default(),
+            attention: Attention::new(exports.clone()),
+        };
+        let mut engine_ports = EnginePorts::new(tools, exports.clone(), &clients);
         let opened = Opened::new(document);
         let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
         let program = ProgramPorts::of(settings_port);
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
+        engine_ports.start_works(&host, &clients)?;
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
@@ -605,16 +615,16 @@ impl EditorApp {
             .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
             made_sounds: services.made_sounds,
-            balancer: SoundBalancer::default(),
+            balance: None,
             gaps: Default::default(),
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
             tracking_network: tracking_network::TrackingNetwork::new(
-                services.tracking_models,
+                Arc::clone(&services.models),
                 &workspace.settings().tracking,
             ),
             objects: object_desk::ObjectDesk::new(
                 services.objects,
-                services.cutout_models,
+                Arc::clone(&services.models),
                 workspace.settings().tracking.model.as_deref(),
                 workspace.settings().object_masks.model.as_deref(),
             ),
@@ -622,7 +632,7 @@ impl EditorApp {
             aim: aim_desk::AimDesk::new(services.faces),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
-                services.speech_models,
+                services.models,
                 workspace.settings().speech_model.as_deref(),
             ),
             microphone: services.microphone,
@@ -713,7 +723,7 @@ impl EditorApp {
             media_events: Vec::new(),
             // Буфер порции импорта пока пуст: очередь наполнится выбором файлов.
             probe_batch: Vec::new(),
-            relinks: relink::Relinks::default(),
+            relinks: Vec::new(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
             save,
@@ -783,7 +793,6 @@ impl EditorApp {
         self.aim.forget_project();
         self.state.aim = Default::default();
         self.state.track_tool = Default::default();
-        self.balancer.stop();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
         self.state.voice = None;
@@ -943,6 +952,7 @@ impl EditorApp {
         self.workspace.apply_scale(ui.ctx(), &self.config.layout);
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
+        self.follow_ended_works();
         self.follow_door();
         self.follow_variants(ui.ctx());
         self.pump_media(ui);
@@ -982,7 +992,6 @@ impl EditorApp {
         let frame_time = ui.input(|input| input.time);
         // Позиция и режим приходят от common clock; observation не создаёт seek.
         self.pump_playback(ui.ctx());
-        self.follow_sound_balance(ui.ctx());
         self.follow_effect_trials();
         self.follow_drawings();
         self.follow_tables();
@@ -999,8 +1008,9 @@ impl EditorApp {
         self.follow_voice_cleaning(ui.ctx());
         self.follow_veils(ui.ctx());
         self.follow_steadiness(ui.ctx());
-        self.follow_cache_making(ui.ctx(), frame_time);
-        self.follow_tracking_network(ui.ctx());
+        self.tell_attention(frame_time);
+        self.follow_cache_making(ui.ctx());
+        self.follow_tracking_network();
         self.follow_aim();
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
@@ -1619,7 +1629,7 @@ impl EditorApp {
                     self.invoke_editor_action(request, context)
                 }
                 timeline::TimelineAction::BalanceSound(target) => self.balance_sound(target),
-                timeline::TimelineAction::StopBalancingSound => self.balancer.stop(),
+                timeline::TimelineAction::StopBalancingSound => self.stop_balance(),
                 timeline::TimelineAction::OpenCompoundClip(clip) => self.open_compound_clip(clip),
                 timeline::TimelineAction::OpenSequence(sequence) => self.open_sequence(sequence),
                 timeline::TimelineAction::Track(request) => self.follow_track_request(request),
@@ -1783,11 +1793,17 @@ impl EditorApp {
                     self.state.notify(notices::RECORDING_FIRST);
                 }
                 EditorAction::Undo => {
+                    if self.controller.can_undo() {
+                        self.stop_balance_for_redo();
+                    }
                     self.step_through_history(WindowController::undo, notices::undo_notice)
                 }
                 // Повтор отменённой правки.
                 EditorAction::Redo => {
-                    self.step_through_history(WindowController::redo, notices::redo_notice)
+                    self.step_through_history(WindowController::redo, notices::redo_notice);
+                    if self.controller.can_redo() {
+                        self.stop_balance_for_redo();
+                    }
                 }
             }
             // Apply внутри жеста и Cancel rollback — полноценные переходы документа.
@@ -1811,7 +1827,7 @@ impl EditorApp {
         // Разбираем события по одному, отдавая кадры адаптеру представления сразу.
         for event in events.drain(..) {
             // События разбора могут закрыть строку импорта и добавить источник командой.
-            if self.follow_import_event(&event) || self.follow_relink_event(&event) {
+            if self.follow_import_event(&event) {
                 continue;
             }
             // Применяем событие к интерфейсу.

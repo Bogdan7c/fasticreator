@@ -7,7 +7,7 @@ mod download;
 mod error;
 mod store;
 
-pub use catalogue::{Catalogue, Model, RemoteFile, Terms};
+pub use catalogue::{Catalogue, Model, Purpose, RemoteFile, Terms};
 pub use download::Download;
 pub use error::{Result, StoreError};
 pub use store::{Presence, Store};

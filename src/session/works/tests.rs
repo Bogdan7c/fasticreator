@@ -1,0 +1,537 @@
+//! Ряд служб под настоящей сессией: работы не мешают друг другу, падение не роняет ряд, а конец у каждой свой.
+use super::{
+    fake::{Gate, NoCard, examine_by_name, spoken_film},
+    *,
+};
+use crate::{
+    engine::models::fake::FakeModels,
+    export::{ExportDesk, fake::FakeRunner},
+    model::{
+        ids::{MediaId, TrackId},
+        project::{Project, TrackState},
+        sound_mix::Volume,
+        time::Time,
+    },
+    session::{
+        ClientSettings, EnginePorts, ProgramPorts, connect_window,
+        project::{Errands, ProjectActions},
+    },
+};
+use document::editor::EditorCommand;
+use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Standing};
+use model_store::{Presence, StoreError};
+use protocol::{
+    Action, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, Job, JobId, JobState,
+    OperationId, Request, RequestId, Right, Scope, ServerMessage,
+};
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+const HOLDER: &str = "edgetam";
+const EDGE: &str = "vitmatte-small-composition-1k";
+
+struct Bench {
+    host: Host,
+    engine: EnginePorts,
+    owner: Link,
+    models: FakeModels,
+    media: MediaId,
+    track: TrackId,
+    asked: std::cell::Cell<u32>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self::with(|_| ())
+    }
+
+    /// `change` подменяет инструменты.
+    fn with(change: impl FnOnce(&mut Tools)) -> Self {
+        let limits = ClientSettings::default();
+        let desk = ExportDesk::new(Box::new(FakeRunner::default()), limits.exports_kept());
+        let models = FakeModels::default();
+        let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
+        tools.models = Arc::new(models.clone());
+        change(&mut tools);
+        let mut engine = EnginePorts::new(tools, desk, &limits);
+        let (project, media, track) = spoken_film();
+        let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
+        let host = crate::session::start(
+            Opened::new(project),
+            &limits,
+            Default::default(),
+            Arc::new(actions),
+            &engine,
+            ProgramPorts::default(),
+        );
+        let host = host.unwrap();
+        engine.start_works(&host, &limits).unwrap();
+        Self {
+            owner: connect_window(&host.session()).unwrap().link,
+            host,
+            engine,
+            models,
+            media,
+            track,
+            asked: Default::default(),
+        }
+    }
+
+    fn guest(&self, name: &str, rights: &[Right]) -> Link {
+        let connector = ConnectorId::new(name).unwrap();
+        let grants = rights.iter().map(|right| Grant {
+            right: *right,
+            decision: Decision::Allow,
+            scope: Scope::default(),
+        });
+        let rights = Rights::read(&DiskFiles, grants.collect());
+        self.host.load_rights(&connector, rights).unwrap();
+        let joined = self.host.session().connect(Arrival {
+            greeting: Greeting {
+                version: protocol::VERSION,
+                name: ClientName::new(name).unwrap(),
+                resume: None,
+                deliveries: Vec::new(),
+            },
+            standing: Standing::Guest(connector),
+            kind: ClientKind::Program,
+            deliveries: Vec::new(),
+        });
+        joined.unwrap().link
+    }
+
+    fn acts(&self, link: Link, action: &str, input: Value) -> Result<Value, Refusal> {
+        self.asked.set(self.asked.get() + 1);
+        let session = self.host.session();
+        let request = Request::Act(Action {
+            operation: OperationId::new(format!("ask-{}", self.asked.get())).unwrap(),
+            seen: Some(session.view(self.owner).unwrap().event),
+            action: action.to_owned(),
+            input,
+        });
+        match session.handle(link, RequestId(1), request) {
+            ServerMessage::Done { output, .. } => Ok(output),
+            ServerMessage::Refused { refusal, .. } => Err(refusal),
+            other => panic!("ждали ответа: {other:?}"),
+        }
+    }
+
+    fn orders(&self, link: Link, action: &str, input: Value) -> JobId {
+        let told = self.acts(link, action, input).unwrap();
+        JobId(told["job"].as_u64().unwrap())
+    }
+
+    fn job(&self, id: JobId) -> Job {
+        self.host.session().job(self.owner, id).unwrap()
+    }
+
+    fn wait(&self, id: JobId, what: &str, is_so: impl Fn(&JobState) -> bool) -> JobState {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let state = self.job(id).state;
+            if is_so(&state) {
+                return state;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "не дождались: {what}, а {state:?}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn ended(&self, id: JobId) -> JobState {
+        self.wait(id, "конца", JobState::is_over)
+    }
+
+    /// Правка человека.
+    fn person(&self, command: EditorCommand) {
+        let place = crate::model::project::Place::MAIN;
+        self.host
+            .session()
+            .apply(self.owner, place, command)
+            .unwrap();
+    }
+
+    fn turns_down(&self) {
+        let volume = Volume::from_db(-3.0);
+        self.person(EditorCommand::SetTrackState {
+            track: self.track,
+            state: TrackState::Volume(volume),
+        });
+    }
+
+    fn document(&self) -> Project {
+        self.host.session().view(self.owner).unwrap().confirmed
+    }
+
+    fn master(&self) -> f64 {
+        self.document().settings().audio().master().db()
+    }
+
+    fn relink(&self, path: &str) -> Value {
+        json!({ "media": format!("media:{}", self.media.value()), "path": path })
+    }
+}
+
+fn reason(refusal: &Refusal) -> &str {
+    refusal.reason.as_deref().unwrap()
+}
+
+fn why(state: &JobState) -> &str {
+    match state {
+        JobState::Failed { refusal } => reason(refusal),
+        other => panic!("ждали неудачи: {other:?}"),
+    }
+}
+
+fn podcast() -> Value {
+    json!({ "loudness": -16.0 })
+}
+
+/// Служба упала — её работа кончилась отказом, а следующую сделает тот же поток.
+#[test]
+fn a_crashed_service_ends_only_its_own_work() {
+    let bench = Bench::with(|tools| {
+        let usual = examine_by_name();
+        tools.examine = Arc::new(move |path| {
+            assert!(!path.as_str().contains("cursed"), "так падает служба");
+            usual(path)
+        });
+    });
+    let cursed = bench.orders(
+        bench.owner,
+        relink::RELINK,
+        bench.relink("/found/cursed.wav"),
+    );
+    assert_eq!(why(&bench.ended(cursed)), reasons::CRASHED);
+    let usual = bench.orders(
+        bench.owner,
+        relink::RELINK,
+        bench.relink(fake::voice().to_str().unwrap()),
+    );
+    assert!(matches!(bench.ended(usual), JobState::Done { .. }));
+}
+
+/// Скачивание, чтение файла и звук стоят в разных очередях: гигабайт из сети не держит находку файла.
+#[test]
+fn kinds_of_work_do_not_wait_for_each_other() {
+    let bench = Bench::new();
+    let fetching = bench.orders(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));
+    bench.models.wait_for(HOLDER);
+    let balancing = bench.orders(bench.owner, balance::BALANCE, podcast());
+    assert!(matches!(bench.ended(balancing), JobState::Done { .. }));
+    let relinking = bench.orders(
+        bench.owner,
+        relink::RELINK,
+        bench.relink(fake::voice().to_str().unwrap()),
+    );
+    assert!(matches!(bench.ended(relinking), JobState::Done { .. }));
+    assert!(!bench.job(fetching).state.is_over());
+}
+
+/// Две программы просят одну и ту же сеть, у второй — вместе с другой. Качают её один раз, долю видят обе, и готово у обеих.
+#[test]
+fn two_orders_of_one_model_download_it_once() {
+    let bench = Bench::new();
+    let guest = bench.guest("guest", &[Right::ReadProject, Right::Network]);
+    let first = bench.orders(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));
+    bench.models.wait_for(HOLDER);
+    let second = bench.orders(guest, models::FETCH, json!({ "models": [HOLDER, EDGE] }));
+    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
+    bench.wait(second, "второй заказ взят", is_running);
+    bench.models.bring(HOLDER, 20_000_000);
+    let has_share = |state: &JobState| matches!(state, JobState::Running { progress: Some(share) } if *share > 0.1);
+    bench.wait(first, "доля", has_share);
+    bench.models.finish(HOLDER, Ok(()));
+    assert!(matches!(bench.ended(first), JobState::Done { .. }));
+    bench.models.finish(EDGE, Ok(()));
+    let JobState::Done { result } = bench.ended(second) else {
+        panic!("второй заказ не дождался");
+    };
+    assert_eq!(result.unwrap()["models"], json!([HOLDER, EDGE]));
+    assert_eq!(bench.models.started(), [HOLDER, EDGE]);
+}
+
+/// Первый передумал: второй не остаётся ни с чем, а продолжает с того же места.
+#[test]
+fn an_order_goes_on_when_the_one_it_waited_for_is_cancelled() {
+    let bench = Bench::new();
+    let input = json!({ "models": [HOLDER] });
+    let first = bench.orders(bench.owner, models::FETCH, input.clone());
+    bench.models.wait_for(HOLDER);
+    let second = bench.orders(bench.owner, models::FETCH, input);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, first).unwrap();
+    assert_eq!(bench.ended(first), JobState::Cancelled);
+    bench.models.finish(HOLDER, Ok(()));
+    assert!(matches!(bench.ended(second), JobState::Done { .. }));
+    assert_eq!(bench.models.started(), [HOLDER, HOLDER]);
+}
+
+/// Каждая беда скачивания называется по-своему, а путей и слов системы заказчик не видит.
+#[test]
+fn a_failed_download_says_what_happened() {
+    let bench = Bench::new();
+    let network = StoreError::Network {
+        file: "model".into(),
+        reason: "timeout".into(),
+    };
+    let disk = StoreError::Disk {
+        path: "/home/anna/models".into(),
+        source: std::io::ErrorKind::PermissionDenied.into(),
+    };
+    let space = StoreError::NoSpace { needed: 7, free: 3 };
+    for (error, expected) in [
+        (network, reasons::MODEL_NETWORK),
+        (StoreError::Damaged("model".into()), reasons::MODEL_DAMAGED),
+        (space, reasons::MODEL_NO_SPACE),
+        (StoreError::Busy, reasons::MODEL_BUSY),
+        (disk, reasons::MODEL_NOT_STORED),
+    ] {
+        let job = bench.orders(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));
+        bench.models.finish(HOLDER, Err(error));
+        let state = bench.ended(job);
+        assert_eq!(why(&state), expected);
+        let JobState::Failed { refusal } = state else {
+            unreachable!("причина уже названа");
+        };
+        assert_eq!(refusal.details["model"], HOLDER);
+        assert!(!format!("{refusal:?}").contains("anna"));
+        if expected == reasons::MODEL_NO_SPACE {
+            assert_eq!(
+                (&refusal.details["needed"], &refusal.details["free"]),
+                (&json!(7), &json!(3))
+            );
+        }
+    }
+    for wrong in [
+        json!({ "models": ["no-such-model"] }),
+        json!({ "models": [] }),
+    ] {
+        let refused = bench.acts(bench.owner, models::FETCH, wrong).unwrap_err();
+        assert_eq!(reason(&refused), reasons::MODEL_UNKNOWN);
+    }
+}
+
+/// Скачанное есть сразу, а скачали, но на диске не оказалось — это не «готово».
+#[test]
+fn done_means_the_model_is_here() {
+    let bench = Bench::new();
+    bench.models.put(EDGE, Presence::Ready);
+    let ready = bench.orders(bench.owner, models::FETCH, json!({ "models": [EDGE] }));
+    assert!(matches!(bench.ended(ready), JobState::Done { .. }));
+    assert!(bench.models.started().is_empty());
+}
+
+/// Рука ведёт ползунок: готовый баланс ждёт её, а звуковой поток тем временем делает следующее.
+#[test]
+fn a_result_waits_for_the_hand_and_the_row_does_not() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let guest = bench.guest("guest", &[Right::ReadProject, Right::EditDirectly]);
+    let place = crate::model::project::Place::MAIN;
+    session.begin_gesture(bench.owner, place).unwrap();
+    let first = bench.orders(bench.owner, balance::BALANCE, podcast());
+    let is_counted = |state: &JobState| matches!(state, JobState::Running { progress: Some(share) } if *share > 0.2);
+    bench.wait(first, "первый считают", is_counted);
+    // Посчитать то же второй раз можно, только если поток не стоит у чужой руки.
+    let second = bench.orders(guest, balance::BALANCE, json!({ "loudness": -20.0 }));
+    assert!(matches!(bench.ended(second), JobState::Done { .. }));
+    assert!(!bench.job(first).state.is_over(), "рука ещё ведёт");
+    let after = bench.master();
+    session.cancel_gesture(bench.owner).unwrap();
+    // Монтаж уже звучит иначе: первый итог к нему не относится.
+    assert_eq!(bench.ended(first), JobState::Outdated);
+    assert_eq!(bench.master(), after);
+}
+
+/// Рука отпустила: дождавшийся её баланс ложится. А файл встаёт и посреди жеста: он нашёлся сам по себе.
+#[test]
+fn a_waiting_result_lands_when_the_hand_lets_go() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let place = crate::model::project::Place::MAIN;
+    session.begin_gesture(bench.owner, place).unwrap();
+    let voice = fake::voice();
+    let found = bench.relink(voice.to_str().unwrap());
+    let relinking = bench.orders(bench.owner, relink::RELINK, found);
+    assert!(matches!(bench.ended(relinking), JobState::Done { .. }));
+    let balancing = bench.orders(bench.owner, balance::BALANCE, podcast());
+    let before = bench.host.revision();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(bench.host.revision(), before, "под рукой не правят");
+    session.cancel_gesture(bench.owner).unwrap();
+    assert!(matches!(bench.ended(balancing), JobState::Done { .. }));
+}
+
+/// Метка в стороне расчёту не мешает, а громкость дорожки — уже другой вход: не применяется ничего.
+#[test]
+fn only_what_is_heard_makes_the_balance_outdated() {
+    for is_heard in [false, true] {
+        let gate = Gate::default();
+        let bench = Bench::with(|tools| {
+            let gate = Some(gate.clone());
+            tools.workshop = Arc::new(NoCard { gate });
+        });
+        let before = bench.master();
+        let job = bench.orders(bench.owner, balance::BALANCE, podcast());
+        gate.wait_for_work();
+        if is_heard {
+            bench.turns_down();
+        } else {
+            bench.person(EditorCommand::AddMarker { at: Time::ZERO });
+        }
+        gate.open();
+        let state = bench.ended(job);
+        if is_heard {
+            assert_eq!(state, JobState::Outdated);
+            assert_eq!(bench.master(), before);
+        } else {
+            let JobState::Done { result } = state else {
+                panic!("метка помешала: {state:?}");
+            };
+            let told = result.unwrap();
+            let loudness = told[balance::LOUDNESS].as_f64().unwrap();
+            assert!((loudness + 16.0).abs() < 0.3, "{loudness}");
+            assert_eq!(told["revision"], bench.host.revision().0);
+            assert_ne!(bench.master(), before);
+            // Одна запись истории: одна отмена возвращает всё.
+            bench.host.session().undo(bench.owner).unwrap();
+            assert_eq!(bench.master(), before);
+            assert_eq!(bench.document().markers().len(), 1);
+        }
+    }
+}
+
+/// Пока файл читали, источнику нашли другой: поздняя замена его не затирает.
+#[test]
+fn a_late_relink_does_not_replace_a_newer_one() {
+    let gate = Gate::default();
+    let bench = Bench::with(|tools| {
+        let (usual, gate) = (examine_by_name(), gate.clone());
+        tools.examine = Arc::new(move |path| {
+            if path.as_str().contains("slow") {
+                gate.pass();
+            }
+            usual(path)
+        });
+    });
+    let job = bench.orders(bench.owner, relink::RELINK, bench.relink("/found/slow.wav"));
+    gate.wait_for_work();
+    bench.person(EditorCommand::RelinkMediaSource {
+        media: bench.media,
+        path: "/found/newer.wav".into(),
+    });
+    gate.open();
+    assert_eq!(bench.ended(job), JobState::Outdated);
+    let document = bench.document();
+    let path = document.media_source(bench.media).unwrap().asset_path();
+    assert_eq!(path, Some("/found/newer.wav"));
+}
+
+/// Другой проект: расчёт для прежнего кончается, а модель качается дальше — она годится любому.
+#[test]
+fn another_project_stops_what_was_about_the_former_one() {
+    let gate = Gate::default();
+    let bench = Bench::with(|tools| {
+        let gate = Some(gate.clone());
+        tools.workshop = Arc::new(NoCard { gate });
+    });
+    let balancing = bench.orders(bench.owner, balance::BALANCE, podcast());
+    let fetching = bench.orders(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));
+    gate.wait_for_work();
+    bench.models.wait_for(HOLDER);
+    let (next, _, _) = spoken_film();
+    let before = next.settings().audio().master();
+    bench.host.open(Opened::new(next)).unwrap();
+    gate.open();
+    assert_eq!(bench.ended(balancing), JobState::Outdated);
+    assert_eq!(bench.document().settings().audio().master(), before);
+    bench.models.finish(HOLDER, Ok(()));
+    assert!(matches!(bench.ended(fetching), JobState::Done { .. }));
+}
+
+/// Программа заканчивает: начатое бросают, ждущее в очереди не начинают, новое не берут.
+#[test]
+fn at_the_end_nothing_is_finished_and_nothing_new_is_taken() {
+    let mut bench = Bench::new();
+    let input = |model: &str| json!({ "models": [model] });
+    let fetching = bench.orders(bench.owner, models::FETCH, input(HOLDER));
+    bench.models.wait_for(HOLDER);
+    let began = Instant::now();
+    bench.engine.stop_works();
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "ждать было некого"
+    );
+    bench.models.wait_for_quiet();
+    assert_eq!(bench.job(fetching).state, JobState::Cancelled);
+    let refused = bench.acts(bench.owner, models::FETCH, input(EDGE));
+    assert_eq!(reason(&refused.unwrap_err()), reasons::SESSION_CLOSING);
+}
+
+/// Заевшая служба выход не держит.
+#[test]
+fn a_stuck_service_does_not_hold_the_exit() {
+    let gate = Gate::default();
+    let mut bench = Bench::with(|tools| {
+        let (usual, gate) = (examine_by_name(), gate.clone());
+        tools.examine = Arc::new(move |path| {
+            gate.pass();
+            usual(path)
+        });
+    });
+    let stuck = bench.orders(bench.owner, relink::RELINK, bench.relink("/found/slow.wav"));
+    gate.wait_for_work();
+    let began = Instant::now();
+    bench.engine.stop_works();
+    assert!(began.elapsed() < PATIENCE / 4);
+    assert_eq!(bench.job(stuck).state, JobState::Stopping);
+    gate.open();
+}
+
+/// Программа без ряда служб — список коннекторов — заказов не берёт: делать их некому.
+#[test]
+fn without_a_row_an_order_is_refused_at_once() {
+    let host = crate::session::open(
+        spoken_film().0,
+        &ClientSettings::default(),
+        Default::default(),
+    );
+    let host = host.unwrap();
+    let link = connect_window(&host.session()).unwrap().link;
+    let request = Request::Act(Action {
+        operation: OperationId::new("ask").unwrap(),
+        seen: Some(host.session().view(link).unwrap().event),
+        action: balance::BALANCE.to_owned(),
+        input: podcast(),
+    });
+    let answer = host.session().handle(link, RequestId(1), request);
+    let ServerMessage::Refused { refusal, .. } = answer else {
+        panic!("ждали отказа: {answer:?}");
+    };
+    assert_eq!(reason(&refusal), reasons::ENGINE_NOT_HERE);
+}
+
+/// Монтаж без звука и громкость, какой не бывает, — отказы, а не правки.
+#[test]
+fn a_balance_of_nothing_is_an_honest_refusal() {
+    let bench = Bench::new();
+    let wrong = bench.acts(bench.owner, balance::BALANCE, json!({ "loudness": 3.0 }));
+    let wrong = wrong.unwrap_err();
+    assert_eq!(reason(&wrong), operations::reasons::VALUE_OUT_OF_RANGE);
+    assert_eq!(wrong.field.as_deref(), Some("loudness"));
+    let silent = TrackState::Muted(true);
+    bench.person(EditorCommand::SetTrackState {
+        track: bench.track,
+        state: silent,
+    });
+    let before = bench.host.revision();
+    let job = bench.orders(bench.owner, balance::BALANCE, podcast());
+    assert_eq!(why(&bench.ended(job)), reasons::SOUND_SILENT);
+    assert_eq!(bench.host.revision(), before);
+}

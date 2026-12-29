@@ -110,7 +110,6 @@ fn finish_with(
         run,
         &JobEdit {
             place: Address::MAIN,
-            label: Some("Dim".to_owned()),
             while_in_hand,
             told: Map::from_iter([("share".to_owned(), json!(0.4))]),
             inputs: &|document: &Project, _: &Knowledge| opacity_of(document, clip),
@@ -180,7 +179,8 @@ fn the_result_is_one_edit_of_the_customer() {
         let at = events.iter().position(|event| wanted(&event.body));
         at.unwrap_or_else(|| panic!("нет события: {events:#?}"))
     };
-    let edited = place(&|body| matches!(body, EventBody::Edited { label, .. } if label == "Dim"));
+    let edited =
+        place(&|body| matches!(body, EventBody::Edited { label, .. } if label == "clip.set_look"));
     let done = place(
         &|body| matches!(body, EventBody::Job { job } if matches!(job.state, JobState::Done { .. })),
     );

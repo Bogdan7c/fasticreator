@@ -277,7 +277,7 @@ fn without_networks_the_window_offers_them_and_downloads_nothing_itself() {
     let (mut window, clip) = opened();
     start_picking(&mut window);
     assert!(is_shown(&window, "Object masks cut people and things"));
-    assert!(window.app().fake_models.download().is_none());
+    assert!(window.app().fake_models.started().is_empty());
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
     assert_eq!(objects(&window, clip), vec![]);

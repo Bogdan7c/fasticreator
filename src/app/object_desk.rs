@@ -1,8 +1,9 @@
 //! Вырезание предметов: какой кадр разглядеть, что показать под рукой, что сделать с выбранным и как идёт счёт.
 use super::{
     EditorApp,
-    model_pair::{ModelPair, chosen},
+    needed_models::{NeededModels, chosen},
     object_fix_desk::SceneKey,
+    window_controller::WindowController,
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -18,10 +19,10 @@ use crate::{
         project::{Clip, MaskEdit, PictureSpot},
         time::Time,
     },
+    session::works::attention::LookedAt,
     state::{
         object_search::{CutoutView, FoundObject, ObjectsHere, PickedObject, Pointing},
         surface_search::SurfacePhase,
-        track_tool::NetworkView,
     },
     ui::{inspector::LivePreview, notices},
     workspace::ObjectMaskSettings,
@@ -34,7 +35,7 @@ use media_engine::{
     timeline::Takes,
 };
 use model_store::{Catalogue, Model};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 const NOTHING_HERE: &str = "Nothing to cut out here. Drag a box around the object instead.";
 /// Точка относится к кадру, где показали предмет: на другом она лежала бы на чужом месте.
@@ -47,7 +48,7 @@ const EDGE: usize = 1;
 
 pub(super) struct ObjectDesk {
     finder: Box<dyn ObjectFinding>,
-    networks: ModelPair,
+    networks: NeededModels,
     /// Кадр, на котором стоит плеер, и когда он туда встал.
     still: Option<(Time, f64)>,
     /// Последний вопрос: рука и та же просьба на языке документа.
@@ -68,14 +69,14 @@ fn wanted(catalogue: &Catalogue, holder: Option<&str>, edge: Option<&str>) -> [M
 impl ObjectDesk {
     pub(super) fn new(
         finder: Box<dyn ObjectFinding>,
-        models: Box<dyn ModelLibrary>,
+        models: Arc<dyn ModelLibrary>,
         holder: Option<&str>,
         edge: Option<&str>,
     ) -> Self {
         let wanted = wanted(models.catalogue(), holder, edge);
         Self {
             finder,
-            networks: ModelPair::new(models, wanted),
+            networks: NeededModels::new(models, wanted),
             still: None,
             asked: None,
             is_asked_to_work: false,
@@ -84,9 +85,13 @@ impl ObjectDesk {
     }
 
     /// Берёт модели, которые выбраны теперь. Начатое доделают прежние.
-    pub(super) fn follow_settings(&mut self, holder: Option<&str>, edge: Option<&str>) {
+    pub(super) fn follow_settings(
+        &mut self,
+        [holder, edge]: [Option<&str>; 2],
+        window: &WindowController,
+    ) {
         let wanted = wanted(self.networks.catalogue(), holder, edge);
-        self.networks.choose(wanted);
+        self.networks.choose(wanted, window);
     }
 
     fn recipe(&self, settings: &ObjectMaskSettings) -> CutoutRecipe {
@@ -123,15 +128,7 @@ impl ObjectDesk {
 impl EditorApp {
     /// Раз в кадр: двигает счёт масок и поиск под рукой.
     pub(super) fn follow_objects(&mut self, context: &egui::Context) {
-        if self.objects.networks.follow_download() {
-            // Те же модели нужны и слежению.
-            self.tracking_network.look_at_disk();
-        }
-        let network = self.objects.networks.view();
-        if matches!(network, NetworkView::Downloading { .. }) {
-            context.request_repaint_after(self.config.background.tracking_interval);
-        }
-        self.state.cutouts.network = network;
+        self.state.cutouts.network = self.objects.networks.follow(&self.controller);
         self.drive_cutouts(context);
         self.search_under_hand(context);
         self.follow_object_fixes();
@@ -139,11 +136,11 @@ impl EditorApp {
     }
 
     pub(super) fn fetch_object_networks(&mut self) {
-        self.objects.networks.fetch();
+        self.objects.networks.fetch(&self.controller);
     }
 
     pub(super) fn stop_fetching_object_networks(&mut self) {
-        self.objects.networks.stop_fetching();
+        self.objects.networks.stop_fetching(&self.controller);
     }
 
     /// Кнопка «Cut out»: сразу после щелчка считать не велено, а теперь можно.
@@ -161,14 +158,12 @@ impl EditorApp {
         self.playback
             .set_cutout_recipe(self.objects.recipe(&settings));
         let may_work = settings.start_at_once || self.objects.is_asked_to_work;
-        // Писать в плёнку может кто-то один, а экспорт досчитывает нужное сам.
-        let is_possible = self.objects.networks.is_whole() && !self.exports.queue().has_work();
+        let attention = self.engine_ports.tools().attention.clone();
+        let is_possible = self.objects.networks.is_whole() && !attention.is_exporting();
         let order = (may_work && is_possible).then(|| settings.order.making());
         let work = self.playback.cutouts_mut();
         work.allow(order);
-        // Кадр, которого ждут глаза, рисуется той же видеокартой.
-        let is_busy = self.playback.is_running() || self.playback.awaits_frame();
-        self.playback.cutouts_mut().hold(is_busy);
+        self.playback.cutouts_mut().hold(attention.eyes_wait());
         self.show_cutouts(context);
     }
 
@@ -188,8 +183,11 @@ impl EditorApp {
         });
         let masks: Vec<_> = masks.collect();
         let mut is_working = false;
-        let edited = self.state.mask_tool.edited();
-        let at = self.shown_moment();
+        let attention = self.engine_ports.tools().attention.clone();
+        let LookedAt {
+            mask: looked_at,
+            moment: at,
+        } = attention.looked_at();
         let pictures: HashMap<_, _> = clips
             .iter()
             .filter_map(|clip| {
@@ -200,7 +198,7 @@ impl EditorApp {
             })
             .collect();
         for (clip, mask, takes) in masks {
-            if edited == Some(mask) {
+            if looked_at == Some(mask) {
                 // Первой считается та правка, на которую сейчас смотрят.
                 let shown = pictures.get(&clip);
                 let main = shown.and_then(|spot| takes.main_at(to_media_time(spot.moment)));
@@ -210,7 +208,7 @@ impl EditorApp {
             let view = match self.playback.cutouts().progress(&takes) {
                 // Считать нечем: об этом говорит предложение скачать сети.
                 None if !self.objects.networks.is_whole() => continue,
-                None if self.exports.queue().has_work() => CutoutView::Paused,
+                None if attention.is_exporting() => CutoutView::Paused,
                 None => CutoutView::Waiting,
                 Some(CutoutProgress::Working(share)) => {
                     is_working = true;

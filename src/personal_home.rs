@@ -47,6 +47,11 @@ pub fn within(shared: &Path) -> PathBuf {
     shared.join(FOLDER)
 }
 
+/// Папка, в которой живут модели нейросетей. Без домашней папки программа тоже работает; скачанное тогда доживёт до перезагрузки.
+pub fn models_home() -> PathBuf {
+    Home::Own.folder().unwrap_or_else(std::env::temp_dir)
+}
+
 /// Место кеша, пока владелец не выбрал другое.
 pub fn usual_cache() -> PathBuf {
     // Домашней папки нет: временная хуже только тем, что её чистит система.

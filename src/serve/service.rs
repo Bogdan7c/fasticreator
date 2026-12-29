@@ -5,10 +5,15 @@ use super::{
 };
 use crate::{
     black_box::BlackBox,
+    config::AppConfig,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
-    engine::ports::{OwnCard, exports::Finished},
+    engine::{
+        models::{ModelLibrary, StoredModels},
+        ports::{OwnCard, exports::Finished},
+    },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
+    personal_home::models_home,
     project_file::{AtomicProjectWriter, FileTrouble},
     refusal_words::{load_error_text, not_kept_text, write_error_text},
     session::{
@@ -18,6 +23,7 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
+        works::{Examine, Tools, attention::Attention, examine_files},
     },
     terminal::say,
     workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked},
@@ -42,7 +48,7 @@ const STARTED_WORK_TAKES: Duration = Duration::from_secs(20);
 const EXPORT_LOOKS_EVERY: Duration = Duration::from_millis(100);
 
 pub(super) struct Service {
-    host: Host,
+    pub(super) host: Host,
     pub(super) home: ProjectHome,
     /// Кадры, звук и экспорт. Видеокарту открывает первая просьба о них.
     pub(super) engine: EnginePorts,
@@ -67,24 +73,41 @@ pub(super) struct Service {
     settings_keeper: Option<SettingsKeeper>,
 }
 
+/// Чем служба достаёт до помощников, сети и чужих файлов. В проверках у неё подставные.
+pub(super) struct Hands {
+    /// Пишет видео в файл.
+    pub runner: Box<dyn ExportRunner>,
+    pub models: Arc<dyn ModelLibrary>,
+    pub examine: Examine,
+}
+
 impl Service {
     pub fn open(
         project: Option<PathBuf>,
         settings: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
-        let runner = Box::new(HelperProcess::new(Arc::new(|| ())));
-        Self::open_with(ProjectHome::default(), runner, project, settings, black_box)
+        let hands = Hands {
+            runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
+            models: Arc::new(StoredModels::new(models_home())?),
+            examine: examine_files(AppConfig::default().media.still_time()?),
+        };
+        Self::open_with(ProjectHome::default(), hands, project, settings, black_box)
     }
 
-    /// `home` пишет проект на диск, `runner` — видео в файл.
+    /// `home` пишет проект на диск, `hands` делают всё, что достаёт до мира снаружи.
     pub(super) fn open_with(
         home: ProjectHome,
-        runner: Box<dyn ExportRunner>,
+        hands: Hands,
         project: Option<PathBuf>,
         settings_home: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        let Hands {
+            runner,
+            models,
+            examine,
+        } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
         // рассчитывать.
@@ -105,7 +128,14 @@ impl Service {
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
         let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
-        let mut engine = EnginePorts::new(card, desk, &settings.clients);
+        let tools = Tools {
+            workshop: card,
+            models,
+            examine,
+            heard: Default::default(),
+            attention: Attention::new(desk.clone()),
+        };
+        let mut engine = EnginePorts::new(tools, desk, &settings.clients);
         engine.follow(&black_box);
         let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())));
         let clients = &settings.clients;
@@ -113,6 +143,7 @@ impl Service {
         settings_home.serve(&host);
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
+        engine.start_works(&host, clients)?;
         home.tell_trouble(&host);
         match home.trouble() {
             Some(FileTrouble::OpenElsewhere) => eprintln!(
@@ -220,6 +251,8 @@ impl Service {
         // запись: к ней доделают и то, что успели начать.
         drop(self.save(stop));
         self.settings.write_last(&|| stop.is_asked_again());
+        // Готовое службам уже не взять, а недоделанное никому не нужно.
+        self.engine.stop_works();
         lock(&self.desk).shut();
         self.wait_for_started_work(stop);
         let saved = self.save(stop);

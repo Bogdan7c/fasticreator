@@ -115,7 +115,7 @@ fn another_surface_network_is_a_choice_with_a_plain_warning() {
     assert_eq!(relief(&mut window), None);
     assert!(is_shown(&window, "(141 MB)"));
     window.click("Download");
-    assert!(models.download().is_some());
+    models.wait_for("moge-2-vits-normal");
     models.put("moge-2-vits-normal", Presence::Ready);
     window.click("Stop download");
     assert_eq!(relief(&mut window).unwrap(), "moge-2-vits-normal");

@@ -134,6 +134,19 @@ operations::reasons! {
     EXPORT_FOLDER_CHANGED = "export.folder_changed", "Папку для видео подменили или перенесли, пока работа ждала: разрешали не её.";
     EXPORT_FAILED = "export.failed", "Видео не записалось. Вид беды, если он известен, сказан в why; подробности видит владелец.";
 
+    // Службы.
+    SOUND_SILENT = "sound.silent", "В монтаже нечего слушать.";
+    MEDIA_HAS_NO_SOUND = "media.has_no_sound", "У файла нет звука, а он нужен.";
+    MEDIA_OTHER_KIND = "media.other_kind", "Картинка и видео друг друга не заменяют.";
+    MEDIA_FILE_MISSING = "media.file_missing", "Такого файла на диске нет.";
+    MEDIA_FILE_UNREADABLE = "media.file_unreadable", "Файл не прочитался. Подробности видит владелец.";
+    MODEL_UNKNOWN = "model.unknown", "Такой модели в каталоге нет или не названо ни одной. Имена перечисляет models.list.";
+    MODEL_NETWORK = "model.network", "Скачивание остановилось: сеть или сервер не отвечают. Продолжится оно с того же места.";
+    MODEL_DAMAGED = "model.damaged", "Скачанное не сошлось с суммой и удалено. Скачать надо заново.";
+    MODEL_NO_SPACE = "model.no_space", "На диске мало места. Сколько байт нужно и сколько есть, сказано в needed и free.";
+    MODEL_BUSY = "model.busy", "Эту модель уже скачивает другое окно редактора.";
+    MODEL_NOT_STORED = "model.not_stored", "Модель не легла на диск. Подробности видит владелец.";
+
     // Чёрный ящик.
     RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";
     INCIDENT_GONE = "incident.gone", "Такого происшествия нет: не было или его уже вытеснили новые.";

@@ -5,6 +5,7 @@
 /// Цвета живут отдельно: две палитры и роли описаны в [`crate::theme`].
 pub use crate::theme::AppTheme;
 // Импортируем вектор для минимального размера окна.
+use crate::model::time::Time;
 use egui::Vec2;
 
 // Структура размеров: ширины и высоты панелей на уровне окна.
@@ -418,6 +419,15 @@ pub struct MediaConfig {
     pub still_duration: std::time::Duration,
     /// Длина стоп-кадра, вставленного на месте курсора.
     pub freeze_duration: std::time::Duration,
+}
+
+impl MediaConfig {
+    /// Сколько картинка длится в монтаже, временем документа.
+    pub fn still_time(&self) -> anyhow::Result<Time> {
+        let seconds = self.still_duration.as_secs_f64();
+        Time::try_from_secs_f64(seconds)
+            .map_err(|error| anyhow::anyhow!("Недопустимая длительность картинки: {error:?}"))
+    }
 }
 
 impl Default for MediaConfig {

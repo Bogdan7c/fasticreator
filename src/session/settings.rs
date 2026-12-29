@@ -1,5 +1,6 @@
 //! Сколько чего ядро держит для своих клиентов: раздел `[clients]` файла настроек. Своих полей в окне нет: обычному человеку
 //! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
+use super::works::AtOnce;
 use crate::engine::ports::{ServingLimits, diagnostics::TellingLimits};
 use kernel::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
@@ -79,6 +80,16 @@ limits! {
     background_turn: (1..=1_000), 4;
     /// Как часто рассказывать о доле одной работы.
     progress_milliseconds: (0..=60_000), 100;
+    /// Сколько файлов службы читают и проверяют разом.
+    files_at_once: (1..=64), 1;
+    /// Сколько скачиваний идёт разом.
+    downloads_at_once: (1..=64), 3;
+    /// Сколько сведений и разборов звука идёт разом. Каждое само занимает несколько ядер процессора.
+    sounds_at_once: (1..=64), 1;
+    /// Сколько работ разом кормят нейросети. Сами сети считаются по очереди.
+    networks_at_once: (1..=64), 1;
+    /// Сколько помощников в отдельных процессах работают разом.
+    helpers_at_once: (1..=64), 1;
     /// Кадров, звуков и буферов у одного клиента сразу.
     leases: (1..=10_000), 16;
     /// Сколько памяти они занимают вместе.
@@ -192,6 +203,18 @@ impl ClientSettings {
             rows: some(own.story_rows),
             most_rows: some(own.story_rows_most.min(fits)),
             seconds: at_least_one(own.story_seconds),
+        }
+    }
+
+    /// Сколько работ каждого рода службы делают разом.
+    pub fn at_once(&self) -> AtOnce {
+        let own = self.within_reason();
+        AtOnce {
+            files: some(own.files_at_once),
+            downloads: some(own.downloads_at_once),
+            sounds: some(own.sounds_at_once),
+            networks: some(own.networks_at_once),
+            helpers: some(own.helpers_at_once),
         }
     }
 

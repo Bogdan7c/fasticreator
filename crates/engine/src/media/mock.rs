@@ -335,7 +335,7 @@ impl MediaProvider for MockMediaProvider {
 //   одинаковые — одинаковый.
 // Отказ разбора объявляется сценарием (`MockScenario`), а не именем файла: мок не играет
 // в «битый файл» и не выдаёт имя за подтверждённый кодек.
-fn simulated_report(path: &MediaPath) -> SourceReport {
+pub fn simulated_report(path: &MediaPath) -> SourceReport {
     // Имя файла без каталогов: по нему мок придумывает ответ.
     let name = path.file_name();
     // Расширение в нижнем регистре: регистр в имени файла не должен менять ответ.

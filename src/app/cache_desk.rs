@@ -9,7 +9,6 @@ mod stopwatch;
 
 use stopwatch::{Stopwatch, Timing};
 
-use super::window_controller::SeenVersion;
 use super::{
     EditorApp,
     frame_desk::{Circumstances, FrameJob, Shown},
@@ -27,6 +26,7 @@ use crate::{
         shelves::Shelves,
     },
     model::project::Project,
+    session::works::attention::Heavy,
     state::{
         prepared::PreparedView,
         settings_window::{Measuring, RecipeCheck},
@@ -56,8 +56,6 @@ pub(super) struct CacheDesk {
     trials: FormatTrials,
     /// Запись, которую просили проверить, и что вышло.
     check: Option<(FilmRecipe, RecipeCheck)>,
-    /// Какую версию документа видели последней и с какого времени она не меняется.
-    calm: Option<(SeenVersion, f64)>,
     /// Играл ли монтаж в прошлом кадре окна.
     was_playing: bool,
 }
@@ -170,15 +168,6 @@ impl Job {
     }
 }
 
-/// За что сейчас можно взяться.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Permit {
-    Nothing,
-    /// Только то, о чём попросили прямо сейчас: пробы форматов и проверка по исходникам.
-    Asked,
-    Everything,
-}
-
 /// Работа, которая кончилась: её итог лежит на диске.
 enum Done {
     Edges(EdgePart),
@@ -209,7 +198,6 @@ impl CacheDesk {
             untried: VecDeque::new(),
             trials,
             check: None,
-            calm: None,
             was_playing: false,
         }
     }
@@ -554,8 +542,8 @@ struct Outlook {
 }
 
 impl EditorApp {
-    /// Раз в кадр: двигает работу впрок. `now` — время окна в секундах.
-    pub(super) fn follow_cache_making(&mut self, context: &egui::Context, now: f64) {
+    /// Раз в кадр: двигает работу впрок. Можно ли её двигать, решает [`Attention`](crate::session::works::attention::Attention).
+    pub(super) fn follow_cache_making(&mut self, context: &egui::Context) {
         for done in self.cache_desk.collect() {
             self.take_ready(done);
         }
@@ -571,30 +559,15 @@ impl EditorApp {
         let hopeless = self.cache_desk.not_smooth(style.format);
         self.follow_smooth([&hopeless, &noisy, &plain]);
         let lacking = self.playback.lacking_edges();
-        let version = self.controller.seen_version();
-        let since = match self.cache_desk.calm {
-            Some((seen, since)) if seen == version && self.preview.is_none() => since,
-            _ => now,
-        };
-        self.cache_desk.calm = Some((version, since));
-        let pause = settings.start_after().as_secs_f64();
-        let is_calm = now - since >= pause;
-        // Кадр, которого ждут глаза, рисуется той же видеокартой.
-        let is_awaited = self.playback.awaits_frame();
-        let is_exporting = self.exports.queue().has_work();
-        if is_exporting {
+        let attention = self.engine_ports.tools().attention.clone();
+        if attention.is_exporting() {
             // Экспорт достраивает нужное сам, и второй кодер рядом с ним ни к чему.
             self.cache_desk.stop();
         }
-        let permit = if is_playing || is_exporting || is_awaited {
-            Permit::Nothing
-        } else if is_calm {
-            Permit::Everything
-        } else {
-            Permit::Asked
-        };
+        let pause = settings.start_after();
+        let calm_in = attention.calm_in(pause);
         self.drop_unwanted(&lacking, style);
-        self.choose_work(&lacking, style, permit);
+        self.choose_work(&lacking, style, attention.heavy(pause));
         if let Some(running) = &mut self.cache_desk.running {
             // Кадры ждут и правок: рука на ползунке важнее. Проверку просили прямо сейчас.
             let gives_way = matches!(
@@ -604,13 +577,15 @@ impl EditorApp {
                         FrameJob::Weigh { .. } | FrameJob::Render(FramesShelf::Playback, _)
                     )
             );
-            let is_held = is_playing || is_awaited || gives_way && !is_calm;
+            let is_held = attention.eyes_wait() || gives_way && calm_in.is_some();
             running.watch.hold(is_held, Instant::now());
             running.run.hold(is_held);
         }
-        if !is_calm && self.has_calm_work(&lacking, style) {
+        if let Some(left) = calm_in
+            && self.has_calm_work(&lacking, style)
+        {
             // Правок больше не будет, а начать всё равно надо.
-            context.request_repaint_after_secs((pause - (now - since)) as f32);
+            context.request_repaint_after(left);
         }
         let outlook = Outlook {
             format: style.format,
@@ -740,8 +715,8 @@ impl EditorApp {
         }
     }
 
-    fn choose_work(&mut self, lacking: &[EdgePart], style: FilmStyle, permit: Permit) {
-        if !self.cache_desk.is_free() || permit == Permit::Nothing {
+    fn choose_work(&mut self, lacking: &[EdgePart], style: FilmStyle, permit: Heavy) {
+        if !self.cache_desk.is_free() || permit == Heavy::Nothing {
             return;
         }
         let settings = self.workspace.settings().render_cache;
@@ -751,19 +726,19 @@ impl EditorApp {
             .or_else(|| self.cache_desk.next_trial())
             .or_else(|| {
                 // Экспорт достраивает края всегда, поэтому проверке они нужны раньше кадров.
-                let is_time = permit == Permit::Everything && settings.in_background;
+                let is_time = permit == Heavy::Everything && settings.in_background;
                 let edges = (is_time || self.checks_originals())
                     .then(|| self.cache_desk.next_edges(lacking, style));
                 edges.flatten()
             })
             .or_else(|| {
-                let is_time = permit == Permit::Everything && settings.in_background;
+                let is_time = permit == Heavy::Everything && settings.in_background;
                 (is_time || self.checks_originals()).then(|| self.next_enhanced(style))?
             })
             .or_else(|| self.next_original(style).map(Job::Frames))
             .or_else(|| {
                 // Копии раньше кадров: с ними многие куски успевают и сами.
-                (permit == Permit::Everything && !self.is_cache_full())
+                (permit == Heavy::Everything && !self.is_cache_full())
                     .then(|| self.next_proxy().or_else(|| self.next_frames(style)))?
             });
         // Ленты кадров и миниатюры рисует та же видеокарта. Их последний ответ разбудит окно.

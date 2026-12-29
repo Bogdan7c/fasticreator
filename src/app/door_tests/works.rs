@@ -1,0 +1,252 @@
+//! Службы, когда за одним проектом и человек, и чужая программа: заказывают одно и то же, видят работу друг друга и не мешают друг другу.
+use super::*;
+use crate::{
+    editor::DocumentOrigin,
+    model::sound_care::LoudnessTarget,
+    session::works::fake::{spoken_film, spoken_film_from, voice},
+    state::track_tool::NetworkView,
+    ui::file_menu::FileMenuChoice,
+};
+use client::protocol::{Job, JobState};
+
+const HOLDER: &str = "edgetam";
+const SURFACES: &str = "da3-base";
+
+/// Окно с монтажом, в котором говорит голос.
+fn with_a_voice() -> Bench {
+    let mut bench = Bench::new();
+    let app = bench.window.app();
+    app.replace_document(spoken_film().0, DocumentOrigin::New);
+    bench.window.settle();
+    bench
+}
+
+fn master(bench: &mut Bench) -> f64 {
+    let settings = bench.window.app().document().settings();
+    settings.audio().master().db()
+}
+
+fn notice(bench: &mut Bench) -> String {
+    bench
+        .window
+        .app()
+        .state
+        .last_notice
+        .clone()
+        .unwrap_or_default()
+}
+
+fn turn(client: &Client, track: u64, volume: f64) {
+    let revision = client.situation().unwrap().revision;
+    let edit = client.edit(Place::root(VariantId(1)), revision);
+    let input = json!({ "track": format!("track:{track}"), "volume": volume });
+    edit.command("track.set_volume", input).send().unwrap();
+}
+
+/// Программа заказывает баланс, человек тем временем ставит метку: остаётся и то, и другое, а его `Ctrl+Z` чужого не снимает.
+#[test]
+fn a_person_goes_on_while_a_program_balances() {
+    let mut bench = with_a_voice();
+    let helper = bench.helper();
+    let before = master(&mut bench);
+    let job = helper.order("sound.balance", json!({ "loudness": -16.0 }));
+    mark_by_hand(bench.window.app(), 1.0);
+    let done = helper.wait_for_job(job.unwrap().job, |_| ()).unwrap();
+    assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
+    bench.window.settle();
+    let after = master(&mut bench);
+    assert_ne!(after, before, "чужой баланс на экране");
+    assert_eq!(bench.markers(), 1);
+    bench.window.app().apply_actions(vec![EditorAction::Undo]);
+    bench.window.settle();
+    assert_eq!(bench.markers(), 0);
+    assert_eq!(master(&mut bench), after);
+}
+
+/// Готовое ждёт руки, а под рукой чужая программа меняет громкость: посчитанное устарело, и окно само считает заново. Человек ждал баланса
+/// того, что звучит теперь.
+#[test]
+fn the_window_balances_again_what_sounds_different_now() {
+    let mut bench = with_a_voice();
+    let helper = bench.helper();
+    let app = bench.window.app();
+    let track = app.document().tracks()[0].id().value();
+    app.controller.begin_gesture().unwrap();
+    app.balance_sound(LoudnessTarget::Podcast);
+    turn(&helper, track, -9.0);
+    bench.window.settle();
+    assert!(bench.window.app().state.balance_progress.is_some());
+    drop(bench.window.app().controller.cancel_gesture());
+    bench.window.wait_until("баланс", |window| {
+        window.app().state.balance_progress.is_none()
+    });
+    let said = notice(&mut bench);
+    assert!(said.starts_with("Sound balanced at -1"), "{said}");
+}
+
+/// Открыли другой проект: расчёт для прежнего ничего в нём не меняет и ничего о себе не говорит.
+#[test]
+fn another_project_forgets_the_balance() {
+    let mut bench = with_a_voice();
+    let app = bench.window.app();
+    app.controller.begin_gesture().unwrap();
+    app.balance_sound(LoudnessTarget::Podcast);
+    app.replace_document(spoken_film().0, DocumentOrigin::New);
+    let before = master(&mut bench);
+    let said = notice(&mut bench);
+    for _ in 0..20 {
+        bench.window.settle();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(bench.window.app().state.balance_progress, None);
+    assert_eq!(master(&mut bench), before);
+    assert_eq!(notice(&mut bench), said);
+}
+
+/// Человек нажал «скачать», а программа просит то же: качают один раз, полосу видит человек, и готово у обоих. Окну о скачанном чужим
+/// отдельно говорить не надо.
+#[test]
+fn one_download_serves_the_person_and_the_program() {
+    let mut bench = Bench::new();
+    let helper = bench.helper_with([Right::Network]).0;
+    let models = bench.window.app().fake_models.clone();
+    let input = json!({ "models": [HOLDER, SURFACES] });
+    let ordered = helper.order("models.fetch", input).unwrap();
+    models.wait_for(HOLDER);
+    let app = bench.window.app();
+    app.tracking_network.fetch(&app.controller);
+    bench.window.settle();
+    models.bring(HOLDER, 23_000_000);
+    let is_shown = |window: &mut Window| {
+        let network = &window.app().state.track_tool.network;
+        matches!(network, NetworkView::Downloading { done, .. } if *done > 0)
+    };
+    models.bring(HOLDER, 30_000_000);
+    bench.window.wait_until("доля у человека", |window| {
+        models.put(HOLDER, model_store::Presence::Partial { bytes: 30_000_000 });
+        models.bring(HOLDER, 30_000_000);
+        is_shown(window)
+    });
+    models.finish(HOLDER, Ok(()));
+    models.finish(SURFACES, Ok(()));
+    let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
+    assert!(matches!(done.state, JobState::Done { .. }));
+    bench.window.wait_until("готово у человека", |window| {
+        window.app().state.track_tool.network == NetworkView::Settled
+    });
+    assert_eq!(models.started(), [HOLDER, SURFACES]);
+}
+
+/// Владелец останавливает чужую работу, и программа узнаёт об этом.
+#[test]
+fn the_person_stops_the_work_of_a_program() {
+    let mut bench = Bench::new();
+    let helper = bench.helper_with([Right::Network]).0;
+    let models = bench.window.app().fake_models.clone();
+    let ordered = helper.order("models.fetch", json!({ "models": [HOLDER] }));
+    let job = ordered.unwrap().job;
+    models.wait_for(HOLDER);
+    bench.window.app().controller.stop_work(job);
+    let ended: Job = helper.wait_for_job(job, |_| ()).unwrap();
+    assert_eq!(ended.state, JobState::Cancelled);
+    models.wait_for_quiet();
+}
+
+/// Файл пропал с диска, и нашла его чужая программа: окно больше не зовёт его потерянным.
+#[test]
+fn a_file_found_by_a_program_is_not_lost_for_the_window() {
+    let mut bench = Bench::new();
+    let (film, media, _) = spoken_film_from(&bench.folder.file("gone.wav"));
+    let path = bench.folder.file("lost.fcreator");
+    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
+    let helper = bench.helper();
+    bench
+        .act(
+            &helper,
+            "project.open",
+            json!({ "path": path, "unsaved": "discard" }),
+        )
+        .unwrap();
+    bench.window.settle();
+    let lost = |bench: &mut Bench| bench.window.app().save.unresolved_sources().to_vec();
+    assert_eq!(lost(&mut bench), [media]);
+
+    let found = bench.folder.file("found.wav");
+    std::fs::copy(voice(), &found).unwrap();
+    let input = json!({ "media": format!("media:{}", media.value()), "path": found });
+    let ordered = helper.order("media.source.relink", input).unwrap();
+    let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
+    assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
+    bench.window.wait_until("файл на месте", |window| {
+        window.app().save.unresolved_sources().is_empty()
+    });
+    let shown = bench.window.app().document().media_source(media).unwrap();
+    assert_eq!(
+        shown.asset_path(),
+        std::fs::canonicalize(&found).unwrap().to_str()
+    );
+}
+
+/// Человек нашёл файл сам: та же служба, те же слова.
+#[test]
+fn a_person_finds_a_lost_file() {
+    let mut bench = with_a_voice();
+    let app = bench.window.app();
+    let media = app.document().media_sources()[0].id();
+    let found = bench.folder.file("found.wav");
+    std::fs::copy(voice(), &found).unwrap();
+    bench.window.app().request_relink(media, &found);
+    bench.window.wait_until("файл проверен", |window| {
+        window.app().relinks.is_empty()
+    });
+    assert_eq!(notice(&mut bench), "Media relinked.");
+    let shown = bench.window.app().document().media_source(media).unwrap();
+    assert_eq!(
+        shown.asset_path(),
+        std::fs::canonicalize(&found).unwrap().to_str()
+    );
+    // Одна запись истории: отмена возвращает прежний файл.
+    bench.window.app().apply_actions(vec![EditorAction::Undo]);
+    let shown = bench.window.app().document().media_source(media).unwrap();
+    assert_eq!(shown.asset_path(), voice().to_str());
+}
+
+/// Окно закрывают посреди скачивания и расчёта: ждать их незачем, а потоков после окна не остаётся.
+#[test]
+fn closing_the_window_drops_what_is_underway() {
+    let mut bench = with_a_voice();
+    let models = bench.window.app().fake_models.clone();
+    let app = bench.window.app();
+    app.tracking_network.fetch(&app.controller);
+    app.balance_sound(LoudnessTarget::Podcast);
+    models.wait_for(HOLDER);
+    app.apply_file_choice(FileMenuChoice::New);
+    let began = Instant::now();
+    bench.window.app().shut_down();
+    assert!(began.elapsed() < PATIENCE / 4);
+    models.wait_for_quiet();
+}
+
+/// Программе, которая правит только с согласия, человек разрешил один раз. Ответ был до расчёта, а правка выходит после него: второй раз не
+/// спрашивают, и на следующий заказ это согласие не годится.
+#[test]
+fn one_permission_is_enough_for_one_balance() {
+    let mut bench = with_a_voice();
+    let helper = bench.helper();
+    let app = bench.window.app();
+    let connector = app.door_view().connectors[0].connector.id.clone();
+    let grants = Access::usual(Level::Suggest).grants();
+    let set = DoorAction::SetGrants { connector, grants };
+    app.door.carry_out(set).unwrap();
+    let before = master(&mut bench);
+    let order = || helper.order("sound.balance", json!({ "loudness": -16.0 }));
+    let ordered = bench.answers("Allow once", order).unwrap();
+    let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
+    assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
+    bench.window.settle();
+    let after = master(&mut bench);
+    assert_ne!(after, before);
+    let refused = bench.answers("Don’t allow", order).unwrap_err();
+    assert_eq!(refused.refusal().unwrap().code, RefusalCode::Forbidden);
+    assert_eq!(master(&mut bench), after);
+}

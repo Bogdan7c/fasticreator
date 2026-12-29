@@ -59,7 +59,31 @@ pub struct Catalogue {
     pub matting: Vec<Model>,
 }
 
+/// Для чего модель.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Speech,
+    Words,
+    Tracking,
+    Surfaces,
+    Matting,
+}
+
 impl Catalogue {
+    /// Все модели подряд. Первая для своего дела — та, что предлагается сразу.
+    pub fn all(&self) -> impl Iterator<Item = (Purpose, &Model)> {
+        let words = std::slice::from_ref(&self.words);
+        let all = [
+            (Purpose::Speech, &self.speech[..]),
+            (Purpose::Words, words),
+            (Purpose::Tracking, &self.tracking),
+            (Purpose::Surfaces, &self.surfaces),
+            (Purpose::Matting, &self.matting),
+        ];
+        all.into_iter()
+            .flat_map(|(purpose, models)| models.iter().map(move |model| (purpose, model)))
+    }
+
     /// Каталог, с которым собрана программа.
     pub fn built_in() -> Result<Self, toml::de::Error> {
         toml::from_str(include_str!("catalogue.toml"))
@@ -74,13 +98,7 @@ mod tests {
     #[test]
     fn every_model_can_be_fetched_and_checked() {
         let catalogue = Catalogue::built_in().unwrap();
-        let models = || {
-            let lists = catalogue.speech.iter().chain(&catalogue.tracking);
-            lists
-                .chain(&catalogue.surfaces)
-                .chain(&catalogue.matting)
-                .chain([&catalogue.words])
-        };
+        let models = || catalogue.all().map(|(_, model)| model);
         let ids: HashSet<_> = models().map(|model| &model.id).collect();
         assert_eq!(ids.len(), models().count(), "у каждой своя папка");
         assert_eq!(catalogue.speech[0].id, "whisper-large-v3");

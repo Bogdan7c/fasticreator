@@ -1,4 +1,4 @@
-//! Входы ресурсов, действий и чтений движка: схема выводится из того же типа, которым вход разбирают.
+//! Входы ресурсов, действий и чтений: схема выводится из того же типа, которым вход разбирают. Ими же пользуются службы сессии.
 use crate::refusal::EngineRefusal;
 use kernel::reasons;
 use media_engine::error::EngineError;
@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 /// Схема входа без ссылок: читать её можно с любого места.
-pub(super) fn schema_of<T: JsonSchema>() -> Value {
+pub fn schema_of<T: JsonSchema>() -> Value {
     let settings = SchemaSettings::draft2020_12().for_deserialize();
     let settings = settings.with(|settings| settings.inline_subschemas = true);
     let mut schema = settings.into_generator().into_root_schema_for::<T>();
@@ -19,7 +19,7 @@ pub(super) fn schema_of<T: JsonSchema>() -> Value {
 }
 
 /// Вход без условий можно не присылать.
-pub(super) fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
+pub fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
     let nothing = json!({});
     let input = if input.is_null() { &nothing } else { input };
     T::deserialize(input).map_err(|error| {
@@ -29,22 +29,18 @@ pub(super) fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
 }
 
 /// Значение поля `field` словами документа: момент, клип, правка.
-pub(super) fn field<T: Wire>(
-    value: T,
-    around: &Around<'_>,
-    field: &str,
-) -> Result<T::Model, Refusal> {
+pub fn field<T: Wire>(value: T, around: &Around<'_>, field: &str) -> Result<T::Model, Refusal> {
     let read = value.read(around);
     read.map_err(|fault: Fault| Refusal::from(fault).in_field(field))
 }
 
 /// Созданного в этом же пакете у чтений не бывает.
-pub(super) fn no_names() -> Names {
+pub fn no_names() -> Names {
     Names::default()
 }
 
 /// Отказ движка. Имён файлов в нём нет: права на содержимое у просившего может не быть.
-pub(super) fn engine_failed(error: &EngineError) -> Refusal {
+pub fn engine_failed(error: &EngineError) -> Refusal {
     let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
     refusal.with("why", EngineRefusal::from(error).name())
 }

@@ -78,8 +78,6 @@ impl From<Refusal> for NotMade {
 pub struct JobEdit<'a> {
     /// Монтаж, вид и формат, где команды исполняют.
     pub place: Place,
-    /// Имя записи истории. `None` — составят по командам.
-    pub label: Option<String>,
     pub while_in_hand: WhileInHand,
     /// Что ответить заказчику вместе с итогом. Версию, которая вышла, `revision`, ядро допишет само.
     pub told: Map<String, Value>,
@@ -315,11 +313,7 @@ impl Session {
                 let begun =
                     self.within(|inside, now| inside.begin_result(run, edit.while_in_hand, now))?;
                 let current = shielded(|| (edit.inputs)(begun.stand.current(), &begun.knowledge))?;
-                let mut ordered = run.versions().iter();
-                let is_same = ordered.all(|(name, version)| {
-                    name == PROJECT_INPUT || current.get(name) == Some(version)
-                });
-                if !is_same {
+                if !run.is_still_about(&current) {
                     return Err(Halt::Outdated);
                 }
                 begun
@@ -382,7 +376,7 @@ impl Session {
         };
         Ok(Release {
             ready,
-            label: edit.label.clone().unwrap_or_else(|| label_of(&all)),
+            label: label_of(&all),
             touched: report.touched,
             operation,
             told: edit.told.clone(),

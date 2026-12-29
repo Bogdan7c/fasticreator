@@ -22,7 +22,6 @@ pub(crate) use crate::refusal_words::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
 use crate::lut_file::LutFileError;
-use crate::sound_balance::Unbalanced;
 use color::LutError;
 use media_engine::error::EngineError;
 use std::path::Path;
@@ -321,13 +320,6 @@ pub(crate) fn voice_recorded(name: &str, interrupted: Option<&EngineError>) -> S
 }
 
 pub(crate) const BALANCE_STOPPED_BY_UNDO: &str = "Sound balancing stopped after undo.";
-
-pub(crate) fn unbalanced_text(reason: &Unbalanced) -> String {
-    match reason {
-        Unbalanced::Silent => "There is nothing to hear yet.".to_owned(),
-        Unbalanced::Failed(error) => engine_error_text(error),
-    }
-}
 
 /// Почему файл не годится как таблица цвета.
 pub(crate) fn lut_error_text(error: &LutFileError) -> String {

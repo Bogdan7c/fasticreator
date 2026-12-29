@@ -22,6 +22,7 @@ use media_engine::test_support::media;
 use serde_json::json;
 use std::{
     io::{BufRead as _, BufReader},
+    net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Output, Stdio},
     time::{Duration, Instant},
@@ -113,6 +114,14 @@ impl Machine {
             Some(chosen) => command.env("VK_DRIVER_FILES", chosen),
             None => command.env_remove("VK_DRIVER_FILES"),
         };
+        Self::started(command, 1, Some(project))
+    }
+
+    /// Служба, для которой сеть — это вот этот адрес на этом компьютере. Наружу она не выйдет.
+    pub fn serve_behind(&self, proxy: SocketAddr, project: &Path) -> Service {
+        let mut command = self.command();
+        command.env("ALL_PROXY", format!("http://{proxy}"));
+        command.env_remove("NO_PROXY").env_remove("no_proxy");
         Self::started(command, 1, Some(project))
     }
 

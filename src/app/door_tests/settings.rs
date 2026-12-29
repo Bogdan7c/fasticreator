@@ -478,7 +478,7 @@ fn an_export_keeps_the_settings_it_was_ordered_with() {
     bench.window.app().door.carry_out(trusted).unwrap();
     let app = bench.window.app();
     app.replace_document(title_only(), crate::editor::DocumentOrigin::New);
-    app.card = Some(media_engine::test_support::gpu());
+    app.card = Some(crate::session::works::fake::card());
     let host = app.controller.host().clone();
     app.engine_ports
         .carry_exports(&host, Finished::StaysListed)

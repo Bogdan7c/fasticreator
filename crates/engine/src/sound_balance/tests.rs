@@ -1,14 +1,18 @@
 //! Баланс на настоящих файлах: после него ролик звучит с заказанной громкостью.
 use super::*;
-use crate::automation::VOICE_LUFS;
-use crate::editor::EditorController;
+use crate::automation::{Hearing, VOICE_LUFS};
+use crate::editor::EditorCommand;
+use crate::model::knowledge::Knowledge;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
+use crate::model::project::Project;
 use crate::model::project::{ClipSpec, Speed, TrackKind, TrackState};
-use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
+use crate::model::sound_care::{Ducking, LoudnessTarget, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::Volume;
 use crate::model::time::{Time, TimeRange};
+use crate::shelves::Shelves;
 use crate::test_support::DirectEdits;
-use media_engine::test_support::media;
+use media_engine::{error::EngineError, test_support::media};
+use std::collections::HashSet;
 
 const SECONDS: f64 = 24.0;
 
@@ -41,32 +45,30 @@ fn add_loud_music(project: &mut Project) {
     add(project, "balance-music.wav", music);
 }
 
-fn montage(project: &Project) -> Montage<'_> {
-    static NOTHING_HEARD: std::sync::LazyLock<Hearing> = std::sync::LazyLock::new(Hearing::default);
-    static NOTHING_KNOWN: std::sync::LazyLock<Knowledge> =
-        std::sync::LazyLock::new(Knowledge::default);
+fn montage(project: &Project) -> Montage {
     Montage {
-        document: project,
-        knowledge: &NOTHING_KNOWN,
-        revision: EditorController::new(Project::new(Default::default())).revision(),
-        hearing: &NOTHING_HEARD,
+        document: project.clone(),
+        knowledge: Knowledge::default(),
         offline: HashSet::new(),
         shelves: Shelves::within("/nonexistent"),
     }
 }
 
 fn balanced(project: &Project, target: LoudnessTarget) -> Result<Balanced, Unbalanced> {
-    let mut balancer = SoundBalancer::default();
-    balancer.start(target, montage(project));
-    let patience = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        if let Some(answer) = balancer.poll() {
-            assert_eq!(balancer.progress(), None);
-            return answer;
-        }
-        assert!(std::time::Instant::now() < patience, "расчёт не закончился");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let (goes_on, told) = (AtomicBool::new(false), Mutex::new(Vec::new()));
+    let tell = |share| told.lock().unwrap().push(share);
+    let watch = Watch::new(&goes_on, &tell);
+    let answer = balance(
+        montage(project),
+        target.lufs(),
+        &mut Hearing::default(),
+        &watch,
+    );
+    // Доля растёт и за единицу не уходит, а закончить можно и раньше: проверок громкости бывает меньше, чем обещали.
+    let told = told.into_inner().unwrap();
+    assert!(told.iter().all(|share| (0.0..=1.0).contains(share)));
+    assert!(told.last() >= told.first(), "{told:?}");
+    answer
 }
 
 fn apply(project: &mut Project, balanced: &Balanced) {
@@ -93,8 +95,8 @@ fn a_quiet_voice_and_loud_music_come_out_as_ordered() {
     add_loud_music(&mut project);
     for target in LoudnessTarget::ALL {
         let answer = balanced(&project, target).unwrap();
-        let missing = answer.loudness() - target.lufs();
-        assert!(missing.abs() < 0.5, "{target:?}: {}", answer.loudness());
+        let missing = answer.loudness - target.lufs();
+        assert!(missing.abs() < 0.5, "{target:?}: {}", answer.loudness);
         let mut done = project.clone();
         apply(&mut done, &answer);
         let [voice, music] = [0, 1].map(|index| &done.tracks()[index]);
@@ -107,7 +109,7 @@ fn a_quiet_voice_and_loud_music_come_out_as_ordered() {
         let audio = done.settings().audio();
         assert_eq!(audio.ceiling(), Volume::from_db(-1.0));
         // Нажали второй раз: всё уже стоит как надо.
-        assert_eq!(balanced(&done, target).unwrap().command(), None);
+        assert_eq!(balanced(&done, target).unwrap().commands, []);
     }
 }
 
@@ -157,7 +159,7 @@ fn music_alone_only_gets_the_right_loudness() {
     let mut project = Project::new(Default::default());
     add_loud_music(&mut project);
     let answer = balanced(&project, LoudnessTarget::Podcast).unwrap();
-    assert!((answer.loudness() + 16.0).abs() < 0.3);
+    assert!((answer.loudness + 16.0).abs() < 0.3);
     assert!(matches!(
         answer.commands[..],
         [EditorCommand::EditProjectSettings { .. }]
@@ -193,16 +195,40 @@ fn silence_is_an_honest_refusal() {
     assert_eq!(answer, Err(Unbalanced::Silent));
 }
 
+/// Велели остановиться посреди сведения — ответа нет, каким бы близким он ни был.
 #[test]
 fn a_stopped_balance_never_answers() {
     let mut project = Project::new(Default::default());
     add_voice(&mut project);
-    let mut balancer = SoundBalancer::default();
-    balancer.start(LoudnessTarget::WebVideo, montage(&project));
-    assert!(balancer.progress().is_some());
-    balancer.stop();
-    assert_eq!(balancer.progress(), None);
-    assert_eq!(balancer.poll(), None);
+    let is_stopped = AtomicBool::new(false);
+    let stop = |_| is_stopped.store(true, Ordering::Relaxed);
+    let watch = Watch::new(&is_stopped, &stop);
+    let target = LoudnessTarget::WebVideo;
+    let answer = balance(
+        montage(&project),
+        target.lufs(),
+        &mut Hearing::default(),
+        &watch,
+    );
+    assert_eq!(answer, Err(Unbalanced::Failed(EngineError::Cancelled)));
+}
+
+/// Файлы слушают один раз: услышанное остаётся тому, кто позвал.
+#[test]
+fn what_was_heard_is_kept_for_the_next_time() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    let (goes_on, tell) = (AtomicBool::new(false), |_| ());
+    let mut hearing = Hearing::default();
+    let target = LoudnessTarget::WebVideo;
+    let mut again = || {
+        let watch = Watch::new(&goes_on, &tell);
+        balance(montage(&project), target.lufs(), &mut hearing, &watch).unwrap();
+        hearing.version()
+    };
+    let first = again();
+    assert!(first > 0);
+    assert_eq!(again(), first);
 }
 
 /// Громкость голоса на дорожке — та, на которую рассчитана автоматика.

@@ -68,15 +68,11 @@ impl EditorApp {
         }
     }
 
-    /// Пока дверь открыта, чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
+    /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
     fn lend_card(&self) {
-        if !self.door.is_open() {
-            return;
-        }
-        if let Some(card) = &self.card {
-            let trials = self.cache_desk.trials();
-            self.lent_card.lend(card, self.playback.shelves(), trials);
-        }
+        let card = self.card.as_ref().map(|(gpu, neural)| (gpu, neural));
+        let trials = self.cache_desk.trials();
+        self.lent_card.lend(card, self.playback.shelves(), trials);
     }
 
     /// Всё, что страница показывает о двери.

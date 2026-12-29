@@ -22,6 +22,10 @@ use egui_kittest::{
     Harness, Node,
     kittest::{NodeT as _, Queryable as _},
 };
+use std::time::{Duration, Instant};
+
+/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 pub(super) fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -80,6 +84,17 @@ impl Window {
     pub(super) fn settle(&mut self) {
         for _ in 0..3 {
             self.harness.step();
+        }
+    }
+
+    /// Рисует кадры, пока не сбудется: работу делает другой поток, и когда он кончит, кадрам неизвестно.
+    pub(super) fn wait_until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        self.settle();
+        while !is_so(self) {
+            assert!(Instant::now() < deadline, "так и не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(2));
+            self.settle();
         }
     }
 

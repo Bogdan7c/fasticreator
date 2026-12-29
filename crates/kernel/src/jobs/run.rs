@@ -1,5 +1,5 @@
 //! Работа в руках исполнителя.
-use super::Errand;
+use super::{Errand, PROJECT_INPUT};
 use crate::bell::Bell;
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
@@ -74,6 +74,12 @@ impl JobRun {
     /// Для каких версий входов считать.
     pub fn versions(&self) -> &InputVersions {
         &self.versions
+    }
+
+    /// Те ли это входы, для которых работу заказали. Проект среди них сверяет сама сессия, и называть его здесь незачем.
+    pub fn is_still_about(&self, current: &InputVersions) -> bool {
+        let mut ordered = self.versions.iter();
+        ordered.all(|(name, version)| name == PROJECT_INPUT || current.get(name) == Some(version))
     }
 
     pub fn limits(&self) -> JobLimits {

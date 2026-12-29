@@ -64,6 +64,10 @@ impl Workshop for TestShop {
             .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::CARD_NOT_OPENED))
     }
 
+    fn shelves(&self) -> Result<crate::shelves::Shelves, Refusal> {
+        Ok(self.kit()?.shelves)
+    }
+
     fn ready(&self) -> Result<(), Refusal> {
         self.kit().map(drop)
     }
@@ -101,11 +105,7 @@ fn telling() -> TellingLimits {
 
 /// Видеокарта проверок и пустые полки в этой папке.
 fn kit_in(folder: &TempDir) -> Kit {
-    Kit {
-        gpu: media_engine::test_support::gpu(),
-        shelves: crate::shelves::Shelves::within(folder.path()),
-        prepared: FilmStyle::default(),
-    }
+    Kit::of_tests(folder.path())
 }
 
 impl Bench {

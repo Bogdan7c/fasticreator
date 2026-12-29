@@ -186,8 +186,8 @@ impl EditorApp {
                 let searches = &mut self.state.track_tool.searches;
                 searches.retain(|search| search.number != number);
             }
-            TrackRequest::FetchNetwork => self.tracking_network.fetch(),
-            TrackRequest::StopFetching => self.tracking_network.stop_fetching(),
+            TrackRequest::FetchNetwork => self.tracking_network.fetch(&self.controller),
+            TrackRequest::StopFetching => self.tracking_network.stop_fetching(&self.controller),
         }
     }
 

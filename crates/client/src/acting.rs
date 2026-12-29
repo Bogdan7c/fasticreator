@@ -3,6 +3,14 @@ use crate::{Client, Error};
 use protocol::{Action, Job, JobId, Refusal, RefusalCode, Request, ServerMessage, Value};
 use serde_json::json;
 
+/// Принятый заказ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ordered {
+    pub job: JobId,
+    /// Весь ответ: у скачивания в нём, например, лицензия и размер каждой модели.
+    pub told: Value,
+}
+
 impl Client {
     /// Делает что-то вне документа: сохраняет, открывает, выводит. Завелась долгая работа — в ответе её номер, `job`.
     pub fn act(&self, action: &str, input: Value) -> Result<Value, Error> {
@@ -16,6 +24,17 @@ impl Client {
             ServerMessage::Done { output, .. } => Ok(output),
             _ => Err(Error::Unexpected),
         }
+    }
+
+    /// Заказывает долгую работу: «sound.balance», «models.fetch», «media.source.relink». Чем она кончится, скажет
+    /// [`wait_for_job`](Self::wait_for_job).
+    pub fn order(&self, action: &str, input: Value) -> Result<Ordered, Error> {
+        let told = self.act(action, input)?;
+        let job = told["job"].as_u64().ok_or(Error::Unexpected)?;
+        Ok(Ordered {
+            job: JobId(job),
+            told,
+        })
     }
 
     pub fn cancel_job(&self, job: JobId) -> Result<(), Error> {

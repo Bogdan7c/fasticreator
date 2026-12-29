@@ -7,11 +7,14 @@
 //! У сессии окно берёт снимок ([`View`]) и до следующей перемены читает только его: под замок ради каждой надписи не ходят.
 //! Чужую правку оно видит, когда её увидит ([`WindowController::catch_up`]).
 //!
-//! Показывает окно одну ветку проекта. Что с ветками можно сделать, лежит в [`variants`].
+//! Показывает окно одну ветку проекта. Что с ветками можно сделать, лежит в [`variants`], а как просят службы — в [`works`].
 
 /// Ветки глазами окна.
 #[path = "window_variants.rs"]
 mod variants;
+/// Просьбы окна к службам.
+#[path = "window_works.rs"]
+mod works;
 pub(super) use variants::NotShown;
 
 use crate::editor::{
@@ -27,7 +30,7 @@ use crate::model::{
 use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
 use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View};
-use protocol::{Refusal, Variant, VariantId};
+use protocol::{EventBody, Job, Refusal, Variant, VariantId};
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
 /// Сколько новостей брать за раз. Окну важно лишь, что они были: очередь опустошается вся, а пачка держит её короткой.
@@ -38,6 +41,12 @@ const NEWS_AT_ONCE: usize = 256;
 /// С версией документа не связана: ту двигают только подтверждённые правки, и отвечает она на другой вопрос.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct SeenVersion(u64);
+
+impl SeenVersion {
+    pub(super) const fn number(self) -> u64 {
+        self.0
+    }
+}
 
 /// Почему окно никуда не перешло.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +88,8 @@ pub struct WindowController {
     home: ProjectHome,
     /// Ветки проекта, главная первой, на миг последней новости.
     variants: Vec<Variant>,
+    /// Работы, о конце которых ядро уже сказало, а окно ещё не смотрело.
+    ended_works: Vec<Job>,
 }
 
 /// Версия документа, которую не спутать ни с такой же в другой ветке, ни с такой же в другом проекте.
@@ -112,6 +123,7 @@ impl WindowController {
             hand_is_ahead: false,
             home,
             variants: Vec::new(),
+            ended_works: Vec::new(),
         };
         controller.look_at_variants();
         controller.tell_the_look();
@@ -156,8 +168,20 @@ impl WindowController {
         }
         loop {
             match self.session.read_events(self.link, NEWS_AT_ONCE) {
-                Ok(batch) if batch.events.len() < NEWS_AT_ONCE => break,
-                Ok(_) => {}
+                Ok(batch) => {
+                    let is_last = batch.events.len() < NEWS_AT_ONCE;
+                    let ended = batch
+                        .events
+                        .into_iter()
+                        .filter_map(|event| match &event.body {
+                            EventBody::Job { job } if job.state.is_over() => Some(Job::clone(job)),
+                            _ => None,
+                        });
+                    self.ended_works.extend(ended);
+                    if is_last {
+                        break;
+                    }
+                }
                 Err(refusal) => {
                     eprintln!("Новости ядра не прочитались: {:?}", refusal.reason);
                     break;

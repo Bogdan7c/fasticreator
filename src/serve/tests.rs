@@ -1,9 +1,14 @@
 //! Последние мгновения службы: работа доходит до файла или ложится в стороне, что бы ни случилось с диском, с чужой записью и
 //! с самими сигналами.
-use super::{NO_CHANNELS, channels, following::lock, service::Service};
+use super::{
+    NO_CHANNELS, channels,
+    following::lock,
+    service::{Hands, Service},
+};
 use crate::{
     black_box::BlackBox,
     ending::{Ending, Stop},
+    engine::models::fake::FakeModels,
     export::{RunEvent, fake::FakeRunner},
     model::{
         fixtures::{Fixture, FixtureId},
@@ -17,6 +22,7 @@ use crate::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
+        works::fake::examine_by_name,
     },
     test_support::{DirectEdits, TempDir},
     workspace::SettingsHome,
@@ -28,6 +34,7 @@ use client::{
 };
 use futures_util::stream;
 use kernel::Cause;
+use protocol::{ConnectorId, Right};
 use serde_json::json;
 use std::{
     io,
@@ -39,6 +46,10 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
 };
+
+/// Службы редактора глазами программы за каналом.
+#[path = "works_tests.rs"]
+mod works;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -96,9 +107,12 @@ struct Bench {
     disk: Arc<StuckDisk>,
     /// Вместо помощника, который пишет видео.
     runner: FakeRunner,
+    /// Вместо сети.
+    models: FakeModels,
     service: Service,
     address: String,
     entrance: Entrance,
+    connector: ConnectorId,
 }
 
 impl Bench {
@@ -116,11 +130,15 @@ impl Bench {
         let settings = SettingsHome::in_memory();
         // Последняя запись — забота самой остановки, а не автосохранения.
         settings.change_as_owner(Cause::kernel(), &settings.now(), |own| own.autosave = false);
-        let runner = FakeRunner::default();
-        let writes = Box::new(runner.clone());
+        let (runner, models) = (FakeRunner::default(), FakeModels::default());
+        let hands = Hands {
+            runner: Box::new(runner.clone()),
+            models: Arc::new(models.clone()),
+            examine: examine_by_name(),
+        };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
-            Service::open_with(home, writes, Some(film.clone()), settings, black_box)
+            Service::open_with(home, hands, Some(film.clone()), settings, black_box)
         };
         let mut service = service.unwrap();
         service
@@ -140,24 +158,34 @@ impl Bench {
         let Ok(DoorAnswer::Secret { connector, secret }) = added else {
             panic!("коннектор не заведён: {added:?}");
         };
-        let access = Access {
-            folders: vec![folder.path().display().to_string()],
-            export: Decision::Allow,
-            ..Access::usual(Level::Edit)
-        };
-        let grants = access.grants();
         let entrance = Entrance::knock(connector.as_str(), secret.reveal()).unwrap();
-        let set = DoorAction::SetGrants { connector, grants };
-        lock(&service.desk).carry_out(set).unwrap();
-        Self {
+        let bench = Self {
             address: addresses.unwrap().remove(0),
             folder,
             film,
             disk,
             runner,
+            models,
             service,
             entrance,
-        }
+            connector,
+        };
+        bench.allow([]);
+        bench
+    }
+
+    /// Правит, сохраняет, выводит видео и трогает файлы своей папки, а сверх того может ещё это.
+    fn allow(&self, more: impl IntoIterator<Item = Right>) {
+        let access = Access {
+            folders: vec![self.folder.path().display().to_string()],
+            export: Decision::Allow,
+            ..Access::usual(Level::Edit)
+        };
+        let set = DoorAction::SetGrants {
+            connector: self.connector.clone(),
+            grants: access.grants_with(more),
+        };
+        lock(&self.service.desk).carry_out(set).unwrap();
     }
 
     fn connect(&self) -> Client {

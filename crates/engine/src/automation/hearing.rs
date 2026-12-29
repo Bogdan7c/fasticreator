@@ -70,6 +70,16 @@ impl Hearing {
         self.version += 1;
     }
 
+    /// Добавляет то, что услышал другой: слушать эти файлы второй раз незачем.
+    pub fn join(&mut self, other: &Self) {
+        for (content, heard) in &other.sources {
+            if !self.knows(*content) {
+                self.sources.insert(*content, Arc::clone(heard));
+                self.version += 1;
+            }
+        }
+    }
+
     /// Файлы, без которых автоматика этого монтажа неполна, в порядке дорожек.
     pub fn unheard(&self, plan: &PlaybackPlan) -> Vec<MediaContentKey> {
         let sources = Sources::new(plan, self);

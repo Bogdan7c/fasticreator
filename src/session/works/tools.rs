@@ -1,0 +1,57 @@
+//! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
+use super::attention::Attention;
+use crate::{
+    engine::{automation::Hearing, models::ModelLibrary, ports::Workshop, provider::examine},
+    media::{MediaPath, SourceReport},
+    model::time::Time,
+};
+use kernel::ProjectTurn;
+use media_engine::error::EngineError;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Читает, что лежит в файле. Зовут в потоке работ: файл бывает и на медленном диске.
+pub type Examine =
+    Arc<dyn Fn(&MediaPath) -> Result<SourceReport, EngineError> + Send + Sync + 'static>;
+
+/// Чтение настоящих файлов. `still_duration` — сколько в монтаже длится неподвижная картинка.
+pub fn examine_files(still_duration: Time) -> Examine {
+    Arc::new(move |path| examine(path, still_duration))
+}
+
+#[derive(Clone)]
+pub struct Tools {
+    /// Видеокарта, очередь нейросетей и полки готового. Как считать, спрашивают у настроек в миг просьбы.
+    pub workshop: Arc<dyn Workshop>,
+    /// Каталог моделей и то, что из него скачано.
+    pub models: Arc<dyn ModelLibrary>,
+    pub examine: Examine,
+    pub heard: Heard,
+    /// Можно ли сейчас занимать видеокарту и видеоблок.
+    pub attention: Attention,
+}
+
+/// Что программа уже услышала в файлах открытого проекта: слушать их второй раз долго. Делятся этим окно, которое слушает ради формы волны, и
+/// работы со звуком.
+#[derive(Clone, Default)]
+pub struct Heard(Arc<Mutex<(ProjectTurn, Hearing)>>);
+
+impl Heard {
+    /// Известное об этом проекте. В другом номера файлов свои, и прежнее к ним не относится.
+    pub fn in_project(&self, project: ProjectTurn) -> Hearing {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (about, hearing) = &*known;
+        if *about == project {
+            hearing.clone()
+        } else {
+            Hearing::default()
+        }
+    }
+
+    pub fn learn(&self, project: ProjectTurn, hearing: &Hearing) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if known.0 != project {
+            *known = (project, Hearing::default());
+        }
+        known.1.join(hearing);
+    }
+}

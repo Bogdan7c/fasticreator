@@ -4,16 +4,21 @@ use std::{path::PathBuf, sync::Arc};
 
 const MODELS_FOLDER: &str = "models";
 
-pub trait ModelLibrary {
+/// Каталог один на программу: его смотрят и окно, и потоки работ.
+pub trait ModelLibrary: Send + Sync {
     /// Все модели по назначению. Моделей речи, слежения, поверхностей и края не меньше одной,
     /// первая предлагается сразу.
     fn catalogue(&self) -> &Catalogue;
     fn presence(&self, model: &Model) -> Presence;
     /// Папка с файлами модели.
     fn folder(&self, model: &Model) -> PathBuf;
-    /// Начинает или продолжает скачивание. Брошенный ответ его останавливает, а скачанное
-    /// остаётся на диске.
-    fn download(&mut self, model: &Model) -> Result<Box<dyn ModelDownload>, StoreError>;
+    /// Начинает или продолжает скачивание. `on_change` зовут с чужого потока, когда прибавилось скачанного или всё кончилось.
+    /// Брошенный ответ его останавливает, а скачанное остаётся на диске.
+    fn download(
+        &self,
+        model: &Model,
+        on_change: OnChange,
+    ) -> Result<Box<dyn ModelDownload>, StoreError>;
 
     /// Сколько байт модели ещё не скачано.
     fn missing(&self, model: &Model) -> u64 {
@@ -26,16 +31,19 @@ pub trait ModelLibrary {
     }
 }
 
+/// Кого будить, когда у скачивания есть новости.
+pub type OnChange = Box<dyn Fn() + Send>;
+
 pub trait ModelDownload {
-    /// Сколько байт уже есть и сколько всего.
-    fn progress(&self) -> (u64, u64);
+    /// Сколько байт модели уже есть.
+    fn done_bytes(&self) -> u64;
     /// Чем кончилось; ответ отдаётся один раз.
     fn poll(&self) -> Option<Result<(), StoreError>>;
 }
 
 impl ModelDownload for Download {
-    fn progress(&self) -> (u64, u64) {
-        self.progress()
+    fn done_bytes(&self) -> u64 {
+        self.progress().0
     }
 
     fn poll(&self) -> Option<Result<(), StoreError>> {
@@ -48,15 +56,11 @@ impl ModelDownload for Download {
 pub struct StoredModels {
     catalogue: Arc<Catalogue>,
     store: Arc<Store>,
-    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl StoredModels {
-    /// `data_folder` — папка программы. `wake` будит окно, когда скачивание продвинулось.
-    pub fn new(
-        data_folder: PathBuf,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> anyhow::Result<Self> {
+    /// `data_folder` — папка программы.
+    pub fn new(data_folder: PathBuf) -> anyhow::Result<Self> {
         let catalogue = Catalogue::built_in()?;
         anyhow::ensure!(!catalogue.speech.is_empty(), "в каталоге нет моделей речи");
         anyhow::ensure!(
@@ -74,7 +78,6 @@ impl StoredModels {
         Ok(Self {
             catalogue: Arc::new(catalogue),
             store: Arc::new(Store::new(data_folder.join(MODELS_FOLDER))),
-            wake: Arc::new(wake),
         })
     }
 }
@@ -92,69 +95,139 @@ impl ModelLibrary for StoredModels {
         self.store.folder(model)
     }
 
-    fn download(&mut self, model: &Model) -> Result<Box<dyn ModelDownload>, StoreError> {
-        let wake = self.wake.clone();
-        let download = self.store.download(model, move || wake())?;
-        Ok(Box::new(download))
+    fn download(
+        &self,
+        model: &Model,
+        on_change: OnChange,
+    ) -> Result<Box<dyn ModelDownload>, StoreError> {
+        Ok(Box::new(self.store.download(model, on_change)?))
     }
 }
 
-/// Модели для проверок окна: ничего не скачивают, ход работы задаёт тест. Копия указывает на то
-/// же самое: одна у приложения, другая у теста.
+/// Модели для проверок: ничего не скачивают, ход работы задаёт тест. Копия указывает на то же самое: одна у приложения, другая у
+/// теста.
 #[cfg(any(test, feature = "test-support"))]
 #[expect(clippy::unwrap_used, reason = "это часть тестов")]
 pub mod fake {
     use super::*;
     use std::{
         collections::HashMap,
-        sync::{Mutex, Weak},
+        sync::{Condvar, Mutex, MutexGuard},
+        time::Duration,
     };
 
+    /// Дольше этого скачивания не ждут: проверка обязана упасть, а не зависнуть.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
     #[derive(Default)]
-    pub struct DownloadState {
-        pub progress: (u64, u64),
-        pub outcome: Option<Result<(), StoreError>>,
+    struct World {
+        presence: HashMap<String, Presence>,
+        /// Идущие скачивания.
+        underway: HashMap<String, Underway>,
+        /// За какими моделями уже ходили, по порядку.
+        started: Vec<String>,
+    }
+
+    struct Underway {
+        done: u64,
+        outcome: Option<Result<(), StoreError>>,
+        on_change: OnChange,
     }
 
     #[derive(Clone)]
     pub struct FakeModels {
         catalogue: Catalogue,
-        presence: Arc<Mutex<HashMap<String, Presence>>>,
-        /// Последнее скачивание. Приложение бросило его — ссылка пуста.
-        download: Arc<Mutex<Weak<Mutex<DownloadState>>>>,
+        world: Arc<(Mutex<World>, Condvar)>,
     }
 
     impl Default for FakeModels {
         fn default() -> Self {
             Self {
                 catalogue: Catalogue::built_in().unwrap(),
-                presence: Arc::default(),
-                download: Arc::default(),
+                world: Arc::default(),
             }
         }
     }
 
     impl FakeModels {
-        pub fn put(&self, model: &str, presence: Presence) {
-            let mut known = self.presence.lock().unwrap();
-            known.insert(model.to_owned(), presence);
+        fn world(&self) -> MutexGuard<'_, World> {
+            self.world.0.lock().unwrap()
         }
 
-        /// Идущее скачивание.
-        pub fn download(&self) -> Option<Arc<Mutex<DownloadState>>> {
-            self.download.lock().unwrap().upgrade()
+        fn wait(&self, what: &str, ready: impl Fn(&World) -> bool) -> MutexGuard<'_, World> {
+            let (world, moved) = &*self.world;
+            let waited =
+                moved.wait_timeout_while(world.lock().unwrap(), PATIENCE, |own| !ready(own));
+            let (world, waited) = waited.unwrap();
+            assert!(!waited.timed_out(), "{what}");
+            world
+        }
+
+        pub fn put(&self, model: &str, presence: Presence) {
+            self.world().presence.insert(model.to_owned(), presence);
+        }
+
+        /// За какими моделями уже ходили, по порядку.
+        pub fn started(&self) -> Vec<String> {
+            self.world().started.clone()
+        }
+
+        /// Ждёт, пока за этой моделью пойдут.
+        pub fn wait_for(&self, model: &str) {
+            let is_underway = |world: &World| world.underway.contains_key(model);
+            drop(self.wait("за моделью так и не пошли", is_underway));
+        }
+
+        /// Ждёт, пока не останется ни одного скачивания.
+        pub fn wait_for_quiet(&self) {
+            drop(self.wait("скачивание осталось жить", |world| {
+                world.underway.is_empty()
+            }));
+        }
+
+        /// Этой модели скачано столько байт.
+        pub fn bring(&self, model: &str, done: u64) {
+            self.change(model, |own| own.done = done);
+        }
+
+        /// Скачивание этой модели кончилось. Удачное ещё и кладёт её на диск.
+        pub fn finish(&self, model: &str, outcome: Result<(), StoreError>) {
+            self.wait_for(model);
+            if outcome.is_ok() {
+                self.put(model, Presence::Ready);
+            }
+            self.change(model, |own| own.outcome = Some(outcome));
+        }
+
+        fn change(&self, model: &str, how: impl FnOnce(&mut Underway)) {
+            let is_underway = |world: &World| world.underway.contains_key(model);
+            let mut world = self.wait("за моделью так и не пошли", is_underway);
+            let own = world.underway.get_mut(model).unwrap();
+            how(own);
+            (own.on_change)();
         }
     }
 
-    struct FakeDownload(Arc<Mutex<DownloadState>>);
+    struct FakeDownload {
+        model: String,
+        models: FakeModels,
+    }
 
     impl ModelDownload for FakeDownload {
-        fn progress(&self) -> (u64, u64) {
-            self.0.lock().unwrap().progress
+        fn done_bytes(&self) -> u64 {
+            self.models.world().underway[&self.model].done
         }
 
         fn poll(&self) -> Option<Result<(), StoreError>> {
-            self.0.lock().unwrap().outcome.take()
+            let mut world = self.models.world();
+            world.underway.get_mut(&self.model).unwrap().outcome.take()
+        }
+    }
+
+    impl Drop for FakeDownload {
+        fn drop(&mut self) {
+            self.models.world().underway.remove(&self.model);
+            self.models.world.1.notify_all();
         }
     }
 
@@ -164,21 +237,37 @@ pub mod fake {
         }
 
         fn presence(&self, model: &Model) -> Presence {
-            let known = self.presence.lock().unwrap();
-            known.get(&model.id).copied().unwrap_or(Presence::Absent)
+            let world = self.world();
+            let known = world.presence.get(&model.id).copied();
+            known.unwrap_or(Presence::Absent)
         }
 
         fn folder(&self, model: &Model) -> PathBuf {
             PathBuf::from("/nonexistent/models").join(&model.id)
         }
 
-        fn download(&mut self, model: &Model) -> Result<Box<dyn ModelDownload>, StoreError> {
-            let state = Arc::new(Mutex::new(DownloadState {
-                progress: (0, model.bytes()),
+        fn download(
+            &self,
+            model: &Model,
+            on_change: OnChange,
+        ) -> Result<Box<dyn ModelDownload>, StoreError> {
+            let mut world = self.world();
+            // Настоящая полка ответила бы так же: одну папку пишет кто-то один.
+            if world.underway.contains_key(&model.id) {
+                return Err(StoreError::Busy);
+            }
+            let underway = Underway {
+                done: 0,
                 outcome: None,
-            }));
-            *self.download.lock().unwrap() = Arc::downgrade(&state);
-            Ok(Box::new(FakeDownload(state)))
+                on_change,
+            };
+            world.underway.insert(model.id.clone(), underway);
+            world.started.push(model.id.clone());
+            self.world.1.notify_all();
+            Ok(Box::new(FakeDownload {
+                model: model.id.clone(),
+                models: self.clone(),
+            }))
         }
     }
 }

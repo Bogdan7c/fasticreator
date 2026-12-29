@@ -263,11 +263,6 @@ impl DoorDesk {
         }
     }
 
-    /// Может ли сюда кто-нибудь войти прямо сейчас.
-    pub fn is_open(&self) -> bool {
-        self.watch.is_some()
-    }
-
     /// Все ли, кого пустили, закончили начатое.
     pub fn is_empty(&self) -> bool {
         self.door.wait_until_empty(Duration::ZERO)
