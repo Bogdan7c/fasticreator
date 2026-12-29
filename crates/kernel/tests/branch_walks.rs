@@ -37,6 +37,8 @@ const SHARED_CLIPS: usize = 3;
 const FIRST_MIXING_RUN: u64 = 10_000_000;
 /// С этого — сворачивают клипы, выбирают ветку, мешают решать споры и сверяют каждый шаг с файлом.
 const FIRST_WIDE_RUN: u64 = 20_000_000;
+/// Прогулка, на которой начало перед приёмом сложили заново таким же, а приём, вернувшись, оставил убранную им пустую дорожку.
+const REFOLDED: [u64; 1] = [23_000_448];
 /// Больше веток рядом на прогулке не заводят.
 const MOST_VARIANTS: usize = 4;
 
@@ -44,7 +46,8 @@ fn runs() -> Vec<u64> {
     let Ok(asked) = std::env::var("FASTICREATOR_RANDOM_EDITS") else {
         let mixing = FIRST_MIXING_RUN..FIRST_MIXING_RUN + USUAL_RUNS;
         let wide = FIRST_WIDE_RUN..FIRST_WIDE_RUN + USUAL_RUNS;
-        return (0..USUAL_RUNS).chain(mixing).chain(wide).collect();
+        let every = (0..USUAL_RUNS).chain(mixing).chain(wide);
+        return every.chain(REFOLDED).collect();
     };
     let number = |text: &str| -> u64 { text.trim().parse().unwrap() };
     let asked = match asked.split_once("..") {

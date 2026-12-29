@@ -258,9 +258,11 @@ impl Veil {
         }
         self.told.push_str(&format!("права {grants:?}\n"));
         let connector = common::connector("guest");
+        // Право на ветку без подписи проекта не действует: гость читал бы меньше, чем думает проверка.
+        let signed = self.desk.host.signed(grants.clone());
         self.desk
             .host
-            .set_rights(&connector, common::rights(grants.clone()));
+            .set_rights(&connector, common::rights(signed));
         self.grants = grants;
         // Отозванное право обрывает и подписку.
         let asked = Request::Subscribe(Subscribe {
