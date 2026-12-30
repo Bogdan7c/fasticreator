@@ -75,8 +75,18 @@ pub fn make(
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), Stop> {
     let arguments = [HELPER_FLAG.into()];
+    make_with(THIS_PROGRAM.into(), &arguments, task, control, progress)
+}
+
+fn make_with(
+    program: OsString,
+    arguments: &[OsString],
+    task: &CacheTask,
+    control: &Control,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), Stop> {
     let story = journal::helper(journal::Helper::CacheMaking);
-    let made = make_with(THIS_PROGRAM.into(), &arguments, task, control, progress);
+    let made = run(program, arguments, task, control, progress);
     story.is_over(match &made {
         Ok(()) => HelperIs::Done,
         Err(Stop::Cancelled) => HelperIs::Cancelled,
@@ -85,7 +95,7 @@ pub fn make(
     made
 }
 
-fn make_with(
+fn run(
     program: OsString,
     arguments: &[OsString],
     task: &CacheTask,

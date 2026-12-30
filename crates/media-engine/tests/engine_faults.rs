@@ -133,7 +133,7 @@ fn a_cache_that_forgets(flight: &FlightRecorder, gpu: &Gpu) {
                 && whole(entry, "cache") == FILE_PICTURES
                 && whole(entry, "misses") > 0
         };
-        let is_seen = explanation.points.iter().any(|entry| is_miss(entry));
+        let is_seen = explanation.points.iter().any(is_miss);
         assert!(is_seen, "{}", describe(&explanation));
         proven += 1;
     }

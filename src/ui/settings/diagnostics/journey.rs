@@ -3,16 +3,24 @@ use super::{CARD_PADDING, words};
 use crate::{
     black_box::{Cause, Incident, Journey, JourneyLink, Kin, Opened},
     config::AppConfig,
-    theme::{fonts, shape::CONTROL_RADIUS},
+    theme::{
+        fonts,
+        shape::{CONTROL_RADIUS, SMALL_RADIUS},
+    },
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
     },
     workspace::{BlackBoxSettings, Detail},
 };
-use egui::{RichText, Ui};
+use egui::{Align, Label, Layout, Rect, RichText, Sense, Ui, Vec2};
 use std::time::Duration;
 use trace::Id;
+
+const TIME_WIDTH: f32 = 76.0;
+const STRIP: Vec2 = Vec2::new(120.0, 8.0);
+/// Уже этого полоску не разглядеть.
+const LEAST_BAR: f32 = 3.0;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -80,6 +88,7 @@ fn told(ui: &mut Ui, config: &AppConfig, journey: &Journey) {
         }
         ui.add_space(6.0);
     }
+    let whole = whole_length(journey);
     for (kin, heading) in [
         (Kin::Origin, "What led to it"),
         (Kin::Itself, "The moment itself"),
@@ -95,7 +104,15 @@ fn told(ui: &mut Ui, config: &AppConfig, journey: &Journey) {
         }
         title(ui, config, heading);
         for link in links {
-            line(ui, config, &begins_text(link.begins), &link_text(link));
+            line_with(
+                ui,
+                config,
+                &begins_text(link.begins),
+                &link_text(link),
+                |cell| {
+                    strip(cell, config, link, whole);
+                },
+            );
         }
         ui.add_space(6.0);
     }
@@ -123,18 +140,63 @@ fn title(ui: &mut Ui, config: &AppConfig, text: &str) {
 
 /// Время слева столбцом, слова справа.
 fn line(ui: &mut Ui, config: &AppConfig, time: &str, text: &str) {
-    const TIME_WIDTH: f32 = 76.0;
+    line_with(ui, config, time, text, |_| {});
+}
+
+/// То же, а между временем и словами — `between`.
+fn line_with(
+    ui: &mut Ui,
+    config: &AppConfig,
+    time: &str,
+    text: &str,
+    between: impl FnOnce(&mut Ui),
+) {
     ui.horizontal(|line| {
         let time = RichText::new(time).monospace().size(12.0);
-        let time = egui::Label::new(time.color(config.theme.text_secondary));
+        let time = Label::new(time.color(config.theme.text_secondary));
         let height = line.spacing().interact_size.y;
-        let place = egui::Layout::left_to_right(egui::Align::Center);
-        line.allocate_ui_with_layout([TIME_WIDTH, height].into(), place, |cell| {
+        let place = Layout::left_to_right(Align::Center);
+        line.allocate_ui_with_layout(Vec2::new(TIME_WIDTH, height), place, |cell| {
             cell.set_min_width(TIME_WIDTH);
             cell.add(time);
         });
+        between(line);
         line.colored_label(config.theme.text_primary, text);
     });
+}
+
+/// Когда кончилось последнее звено. От начала до него растянута каждая полоска.
+fn whole_length(journey: &Journey) -> Duration {
+    let ends = journey.links.iter();
+    let ends = ends.filter_map(|link| Some(link.begins? + link.lasted));
+    ends.max().unwrap_or_default()
+}
+
+/// Место звена на общей дороге: полоски друг под другом показывают, что шло одновременно. Сама она молчит: время и длина уже
+/// сказаны словами.
+fn strip(ui: &mut Ui, config: &AppConfig, link: &JourneyLink, whole: Duration) {
+    let theme = &config.theme;
+    let (track, _) = ui.allocate_exact_size(STRIP, Sense::hover());
+    ui.painter()
+        .rect_filled(track, SMALL_RADIUS, theme.field_bg);
+    let Some(begins) = link.begins else {
+        return;
+    };
+    let share = |at: Duration| match whole.is_zero() {
+        true => 0.0,
+        false => at.as_secs_f32() / whole.as_secs_f32(),
+    };
+    // Мгновенное тоже должно быть видно, и за край дороги оно не выходит.
+    let left = track.left() + (track.width() - LEAST_BAR) * share(begins);
+    let width = (track.width() * share(link.lasted)).max(LEAST_BAR);
+    let right = (left + width).min(track.right());
+    let bar = Rect::from_x_y_ranges(left..=right, track.y_range());
+    let color = if link.kin == Kin::Itself {
+        theme.accent
+    } else {
+        theme.text_secondary
+    };
+    ui.painter().rect_filled(bar, SMALL_RADIUS, color);
 }
 
 fn begins_text(begins: Option<Duration>) -> String {

@@ -8,6 +8,7 @@ use super::{
     works::SolidsWorks,
 };
 use crate::{
+    journal::{BROUGHT_BACK, COUNTED, Store, WorldIs, heard},
     model::{
         physics::{Physics, PhysicsKnob as Knob, PhysicsRole},
         project::ClipSpec,
@@ -16,10 +17,12 @@ use crate::{
     timeline::to_media_time,
 };
 use media_engine::{
+    journal::LOOKED,
     render::{FrameRenderer, RenderPace},
     test_support::{gpu, own_gpu},
 };
 use std::sync::Arc;
+use trace::Phase;
 
 /// Лента не помещается, и далёкие секунды выброшены. Кадр и окно всё равно получают то же самое, в каком порядке бы их ни
 /// смотрели.
@@ -149,4 +152,38 @@ fn the_processor_hears_as_much_about_a_thousand_bodies_as_about_fifty() {
     let (few, many) = (told_about(48), told_about(960));
     assert!(few.0 > 0 && few.1 > 0);
     assert_eq!(few, many);
+}
+
+/// Мир считают один раз, во второй раз его находят готовым, а выброшенный кусок ленты считают заново — и обо всём этом сказано.
+#[test]
+fn physics_tells_what_it_counted_and_what_it_had_to_count_again() {
+    let since = heard::journal().now();
+    let mut stage = Stage::new();
+    let load = stage.square(PhysicsRole::Solid, [0.0, -300.0]);
+    stage.works = SolidsWorks::within(1, gpu(), Arc::new(|| {})).unwrap();
+    let plan = stage.plan();
+    let _bodies = plan.bodies();
+    // Конец, начало и снова конец: места хватает на один кусок.
+    for at in [5.5, 0.5, 5.5] {
+        stage.look(load, at);
+    }
+    // Числа соседних миров в том же журнале другие: свой узнают по длине.
+    let steps = stage_of(&plan.bodies().unwrap()).unwrap();
+    let steps = steps.course().progress().steps().len() as i64;
+    let records = heard::records(since);
+    let named = |label| records.iter().filter(move |record| record.is(label));
+    let counted = named(&COUNTED).filter(|record| record.phase == Phase::End);
+    let own = counted.filter(|record| heard::whole(record, "steps") == steps);
+    let ends: Vec<i64> = own.map(|record| heard::whole(record, "result")).collect();
+    assert!(ends.contains(&(WorldIs::Counted as i64)), "{ends:?}");
+    assert!(named(&BROUGHT_BACK).count() > 0, "кусок вернули молча");
+
+    let (_, asked) = heard::while_doing(|| stage.plan());
+    let looked = asked.iter().filter(|record| record.is(&LOOKED));
+    let worlds = looked.filter(|record| heard::whole(record, "cache") == Store::World as i64);
+    let answers: Vec<_> = worlds
+        .map(|record| (heard::whole(record, "hits"), heard::whole(record, "misses")))
+        .collect();
+    assert!(answers.contains(&(1, 0)), "{answers:?}");
+    assert!(!answers.contains(&(0, 1)), "готовый мир назван промахом");
 }

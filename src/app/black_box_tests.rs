@@ -2,6 +2,7 @@
 //! обратно, а показанный кадр находит правку, из-за которой нарисован.
 
 mod captures;
+mod marks;
 mod page;
 mod reports;
 

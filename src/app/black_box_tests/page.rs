@@ -191,6 +191,8 @@ fn old_records_leave_the_disk_when_asked() {
     bench.late_frame(44);
     bench.wait("новый файл", |_| files(&folder).len() > old.len());
     bench.open_page();
+    // Строка о беде ещё появится и сдвинет раздел под ней: сначала дожидаются её.
+    bench.wait_for_words("A frame came 130 ms late");
     open_part(&mut bench, "Disk");
     press(&mut bench.window, "Delete old records");
     bench.wait("старое стёрто", |_| {

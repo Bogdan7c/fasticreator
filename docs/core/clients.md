@@ -250,6 +250,8 @@ macOS отвечает «connection refused» и живому редактору
 | `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
 | `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
+| `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side` | `read_deep` |
+| `diagnostics.save_report` | `incident`, `path` | `read_deep`, `write_files` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
 `window.busy`. `seen` в просьбе — последнее событие, о котором вы знаете: действие, посланное до смены проекта, к новому не применится.
@@ -399,8 +401,28 @@ macOS отвечает «connection refused» и живому редактору
 ### Что внутри редактора
 
 Чтения `diagnostics.status`, `diagnostics.incidents`, `engine.memory`, `engine.cache` и `engine.physics` открывает `read_telemetry`: оно есть у всех
-ступеней, кроме `none`. Записи чёрного ящика — `diagnostics.journal`, `diagnostics.report`, `diagnostics.explain` — открывает `read_deep`. В ступени его
-нет: коннектору его дают ключом `--diagnostics`. Читают их у корня и без `state`: они рассказывают о программе, а не о месте в монтаже.
+ступеней, кроме `none`. Остальное о чёрном ящике открывает `read_deep`. В ступени его нет: коннектору его дают ключом `--diagnostics`. Читают это у
+корня и без `state`: рассказ идёт о программе, а не о месте в монтаже.
+
+| Что | Зачем |
+| --- | --- |
+| `diagnostics.journal` | Записи по порядку. Отбирают по времени (`seconds`, `from_ns` и `to_ns`), происшествию, предмету (`about`), своей операции (`operation` — имя, под которым вы её прислали), ветке (`branch`), подсистемам и именам |
+| `diagnostics.explain` | На что ушло время у кадра, плана или работы |
+| `diagnostics.chain` | Путь от просьбы до показа со всеми разветвлениями. Концы пути — в `arrivals`, погрешность часов — в `error_ns` |
+| `diagnostics.captures` | Что снято: точка, размеры, цвет, чем ужато. Сами байты — ресурсы `diagnostics.captured_picture`, `diagnostics.captured_sound`, `diagnostics.captured_numbers` |
+| `diagnostics.report` | Что известно о происшествии |
+| `diagnostics.contents` | Из чего составился бы отчёт, чего в нём нет и чего по нему не сказать |
+
+- `diagnostics.capture` снимает ближайшие кадры и звук изнутри и отвечает номером происшествия. `diagnostics.save_report` пишет отчёт в новую
+  папку.
+- Байты снятого открывает право на их содержимое: картинку — `read_frames`, звук — `read_sound`, числа физики — `read_deep`.
+- Просьба снимет не больше, чем человек разрешил в настройках: точки, кадры, размер. Кадры до просьбы есть, только если захват держали
+  наготове.
+- Имён, текстов, картинок и звука отчёт программы не содержит никогда. Добавляет их только человек в окне.
+- Поле `is_complete` со значением `false` значит, что часть записей потеряна, обрезана или не велась. Молчание такого ответа ничего не
+  доказывает: кто молчал, сказано в `blind`, что потеряно — в `losses`.
+- Готовый отчёт проверяет сама программа, ни окна, ни проекта ей не нужно: `fasticreator --check-report <папка>`. Код выхода 0 — отчёт цел и
+  читается, 1 — повреждён, 2 — это не отчёт.
 
 ## 10. Если вы — веб-страница
 
