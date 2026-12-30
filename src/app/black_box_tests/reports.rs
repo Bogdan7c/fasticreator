@@ -1,6 +1,8 @@
 //! Отчёт в живом окне: человек видит состав, решает, что отдать, и получает ровно выбранное.
 use super::*;
 use crate::black_box::checking::check_report;
+use egui::accesskit::Toggled;
+use egui_kittest::kittest::NodeT as _;
 use recorder::PieceKind;
 
 fn bench(target: &Path) -> Bench {
@@ -68,6 +70,13 @@ fn the_person_sees_the_contents_and_ticks_the_personal_himself() {
     ] {
         assert!(shows(&mut bench.window, words), "нет «{words}»");
     }
+    let is_ticked = |bench: &Bench, label: &str| {
+        let harness = &bench.window.harness;
+        let piece = harness.get_by_role_and_label(Role::CheckBox, label);
+        piece.accesskit_node().toggled() == Some(Toggled::True)
+    };
+    assert!(!is_ticked(&bench, PROJECT), "личное отмечено само");
+    assert!(is_ticked(&bench, "What the editor recorded"));
     save(&mut bench);
     let plain = home.path().join("plain");
     assert!(!everything(&plain).contains(&name));
@@ -82,6 +91,7 @@ fn the_person_sees_the_contents_and_ticks_the_personal_himself() {
     bench.window.click("Save report…");
     bench.wait_for_words("What goes into the report");
     tick(&mut bench.window, PROJECT);
+    assert!(is_ticked(&bench, PROJECT));
     save(&mut bench);
     let checked = check_report(&whole).unwrap();
     assert!(checked.is_good());

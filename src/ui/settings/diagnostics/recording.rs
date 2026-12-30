@@ -376,7 +376,8 @@ pub(super) fn amount(
     let value = NumberValue::Single(shown(*own));
     let field = NumberField::new(spec, value, config);
     if let NumberEdit::Changed(number) = field.show(ui, Availability::enabled()).edit {
-        *own = ((number * unit.size as f64).round() as u64).clamp(*limits.start(), *limits.end());
+        // За пределы число уже не выпустило само поле.
+        *own = (number * unit.size as f64).round() as u64;
     }
 }
 
