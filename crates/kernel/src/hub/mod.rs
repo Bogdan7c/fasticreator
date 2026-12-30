@@ -132,6 +132,13 @@ impl Hub {
         self.stream.count_from(number);
     }
 
+    /// Задаёт, с какого номера считать работы, аренды и вопросы этого запуска. Зовут до первого клиента.
+    pub fn count_handles_from(&mut self, number: u64) {
+        self.jobs.count_from(number);
+        self.leases.count_from(number);
+        self.last_question = number;
+    }
+
     /// Номер из другого запуска ядра: меньше всего, что выдано в этом.
     pub fn is_before_counting(&self, number: EventNumber) -> bool {
         self.stream.is_before_counting(number)

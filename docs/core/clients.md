@@ -199,7 +199,8 @@ macOS отвечает «connection refused» и живому редактору
 коннектор или этого клиента.
 
 Другая `session` в приветствии — редактор перезапустили. Всё, что вы помнили номерами, осталось в прошлом запуске, и ядро этим номерам не верит:
-на старый `expected` отвечает `revision.unknown`, на старый `seen` — `project.replaced` или `event.unknown`, на старый `after` — разрывом. Прочтите
+на старый `expected` отвечает `revision.unknown`, на старый `seen` — `project.replaced` или `event.unknown`, на старый `after` — разрывом. Номера
+работ, аренд и вопросов тоже начинаются со случайных чисел: под прежним номером чужой работы не окажется, ядро ответит, что его не знает. Прочтите
 `situation`, и если `project` другой, решайте заново: это чужой для вас проект. Сравнивают с последней известной личностью: после `save_as`
 исходный файл — уже другой проект.
 
@@ -348,10 +349,10 @@ macOS отвечает «connection refused» и живому редактору
 → {"type":"hello","version":{"major":0,"minor":7},"name":"My helper","deliveries":["raw"]}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1s","within":{"width":320,"height":320}},"place":{"variant":1}}
-← {"type":"lease","id":1,"lease":{"id":1,"revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
-→ {"type":"request","id":2,"do":"fetch","resource":1,"offset":0}
-← {"type":"piece","id":2,"resource":1,"offset":0,"total":230400,"bytes":"…"}
-→ {"type":"request","id":3,"do":"release","resource":1}
+← {"type":"lease","id":1,"lease":{"id":"…","revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
+→ {"type":"request","id":2,"do":"fetch","resource":"…","offset":0}
+← {"type":"piece","id":2,"resource":"…","offset":0,"total":230400,"bytes":"…"}
+→ {"type":"request","id":3,"do":"release","resource":"…"}
 ← {"type":"done","id":3}
 ```
 

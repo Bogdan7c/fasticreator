@@ -613,3 +613,19 @@ fn work_stops_with_the_session() {
     drop(hub);
     assert!(run.should_stop());
 }
+
+/// Номера, которые клиенты держат у себя, считаются с заданного: у нового запуска ядра под ними не окажется чужого.
+#[test]
+fn jobs_and_leases_are_numbered_from_the_given_one() {
+    let mut hub = hub();
+    hub.count_handles_from(500);
+    let job = own(&mut hub, order(PROXY, Priority::Background));
+    assert_eq!(job, JobId(501));
+    let link = join_guest(&mut hub, "viewer", vec![allow(Right::ReadFrames)], at(0));
+    let need = Need::new(Right::ReadFrames);
+    let offer = picture(1, Duration::from_secs(5));
+    assert_eq!(
+        hub.lend(link, &need, offer, at(0)).unwrap().id,
+        ResourceId(501)
+    );
+}

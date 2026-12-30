@@ -252,6 +252,11 @@ impl Jobs {
         Ok(waits_for)
     }
 
+    /// Считает дальше с `number`. Зовут до первой работы.
+    pub fn count_from(&mut self, number: u64) {
+        self.last = number;
+    }
+
     pub fn add(
         &mut self,
         order: JobOrder,

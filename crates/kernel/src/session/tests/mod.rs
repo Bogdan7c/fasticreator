@@ -125,6 +125,7 @@ impl Table {
             history,
             events_from: EventNumber(0),
             revisions_from: Revision(0),
+            handles_from: 0,
         };
         let ports = ports(Ports {
             clock: Arc::new(Ticking::default()),

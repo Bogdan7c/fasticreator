@@ -160,3 +160,21 @@ fn a_file_in_hand_needs_its_own_right() {
     assert_eq!(refusal.missing_right, Some(Right::ReadFiles));
     assert_eq!(desk.document(), start);
 }
+
+/// Номер вопроса программа тоже помнит: ждать по нему ответ после перезапуска она не должна на чужой вопрос.
+#[test]
+fn questions_are_numbered_from_the_given_one() {
+    let numbered = kernel::Settings {
+        handles_from: 500,
+        ..settings()
+    };
+    let desk = Desk::with(common::desk::film(), numbered, Arc::new(NothingHere));
+    let ann = desk.join("ann", vec![grant(Right::EditDirectly, Decision::Ask)]);
+    let edit = package("first", desk.revision(), Vec::new());
+    assert_eq!(
+        ann.edit(edit).unwrap_err().code,
+        RefusalCode::NeedsConfirmation
+    );
+    let questions = desk.session.questions(desk.window).unwrap();
+    assert_eq!(questions[0].id, QuestionId(501));
+}

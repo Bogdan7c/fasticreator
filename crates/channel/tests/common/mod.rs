@@ -157,6 +157,7 @@ impl Bench {
             history: HistoryLimits::default(),
             events_from: EventNumber(0),
             revisions_from: Revision(0),
+            handles_from: 0,
         };
         let ports = Ports {
             clock: Arc::new(SystemClock::started_now()),

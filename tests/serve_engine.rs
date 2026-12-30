@@ -53,6 +53,12 @@ fn a_program_sees_and_hears_the_project_without_a_window() {
     let shown = frame(&client);
     assert_eq!((shown.width, shown.height), (320, 180));
     assert_eq!(shown.lease.lacking, Vec::<String>::new());
+    // Номера аренд и работ каждый запуск считает со своего случайного числа, а не с единицы.
+    assert!(
+        shown.lease.id.0 > u64::from(u32::MAX),
+        "{:?}",
+        shown.lease.id
+    );
     assert!(middle(&shown)[0] > 250, "{:?}", middle(&shown));
     hide_the_shape(&client);
     let bare = frame(&client);

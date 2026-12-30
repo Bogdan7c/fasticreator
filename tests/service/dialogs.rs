@@ -101,6 +101,8 @@ struct Learned {
     session: Value,
     /// Последнее событие, о котором рассказали.
     event: Value,
+    /// Номер взятой аренды: в разговоре на его месте стоит «…».
+    lease: Value,
     /// С каких чисел служба начала счёты: узнают по первым номерам, названным в описании. По порядку [`Count`].
     counted_from: [Option<u64>; 2],
 }
@@ -110,6 +112,9 @@ impl Learned {
         if answer["type"] == "welcome" {
             self.session = answer["session"].clone();
             self.event = answer["event"].clone();
+        }
+        if let Some(lease) = answer.pointer("/lease/id") {
+            self.lease = lease.clone();
         }
         for event in ["/page/event", "/situation/event", "/number"] {
             if let Some(event) = answer.pointer(event) {
@@ -142,7 +147,12 @@ impl Learned {
                 *number = Value::from(counted_from + written);
             }
         }
-        for (place, value) in [("/resume/session", &self.session), ("/seen", &self.event)] {
+        let named = [
+            ("/resume/session", &self.session),
+            ("/seen", &self.event),
+            ("/resource", &self.lease),
+        ];
+        for (place, value) in named {
             if let Some(place) = message.pointer_mut(place)
                 && place == ANYTHING
             {

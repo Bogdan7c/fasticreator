@@ -127,6 +127,9 @@ pub struct Settings {
     /// С какой версии документа этот запуск считает версии. Случайна по той же причине: правка по версии прошлого запуска не
     /// должна лечь на нынешнюю. В файл проекта не попадает. Не настройка.
     pub revisions_from: Revision,
+    /// С какого номера считать то, что клиенты держат у себя: работы, аренды и вопросы. Случайно по той же причине: отмена
+    /// старой работы не должна попасть в чужую новую. Не настройка.
+    pub handles_from: u64,
 }
 
 /// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем.
@@ -230,6 +233,7 @@ impl Host {
         let project = name_of(identity)?;
         let mut hub = Hub::new(session, project.clone(), settings.hub);
         hub.count_events_from(settings.events_from);
+        hub.count_handles_from(settings.handles_from);
         let mut inside = Inside::new(hub, (editor, settings.history), settings.session, project);
         let first = inside.world.first.event;
         // Заменять здесь ещё нечего.

@@ -165,6 +165,7 @@ pub fn settings() -> Settings {
         history: HistoryLimits::default(),
         events_from: EventNumber(0),
         revisions_from: Revision(0),
+        handles_from: 0,
     }
 }
 

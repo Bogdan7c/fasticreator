@@ -109,6 +109,7 @@ pub fn start(
         history,
         events_from: EventNumber(random_count_start()),
         revisions_from: Revision(random_count_start()),
+        handles_from: random_count_start(),
     };
     // Личность запуска: по ней вернувшийся клиент узнаёт, то ли это ядро, что помнит его просьбы.
     let run = SystemIdentities.fresh().to_string();
