@@ -4,16 +4,26 @@
 //! Службу в окне выдаёт одно из трёх:
 //! - свой поток (`thread::Builder`, `thread::spawn`);
 //! - опрос по таймеру кадра: срок из `config.background` в просьбе перерисовать окно;
-//! - исполнитель, которого окно держит у себя: `dyn` в `src/app/services.rs`.
+//! - исполнитель, которого окно держит у себя: `dyn` в `src/app/services.rs`;
+//! - просьба, ответа на которую ждут в кадре: `Request::Act`. Просят через `WindowController::order`.
 //!
-//! Нынешние перечислены в `exceptions.txt`, и список только убывает. Чего здесь не поймать: чтения готового без таймера и без потока. Такая служба
-//! остановилась бы вместе с кадрами, и это видно сразу.
+//! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
+//! поток работ. Поэтому `fs`, `File` и `canonicalize` в `src/session/works` не пишут. Файлы, где живут сами инструменты, названы здесь.
+//!
+//! Нынешние нарушения в окне перечислены в `exceptions.txt`, и список только убывает. Чего здесь не поймать: чтения готового без таймера и без
+//! потока. Такая служба остановилась бы вместе с кадрами, и это видно сразу.
 
 use super::{lexer::Tree, ratchet::Finding, source::SourceFile};
 
 const WINDOW: &str = "src/app/";
+const WORKS: &str = "src/session/works/";
 /// Где окну собирают его исполнителей.
 const EXECUTORS: &str = "src/app/services.rs";
+
+/// Чем ходят на диск мимо [`Tools`].
+const DISK: &[&str] = &["fs", "File", "OpenOptions", "canonicalize", "read_dir"];
+/// Инструменты служб: здесь диску и место.
+const TOOLS: &str = "src/session/works/tools.rs";
 
 /// Потоки, которые службами не бывают: без них окно не ответит человеку или системе.
 const OWN_THREADS: &[(&str, &str)] = &[
@@ -44,9 +54,13 @@ fn is_named(list: &[(&str, &str)], name: &str) -> bool {
 }
 
 pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
-    for file in code.iter().filter(|file| file.path.starts_with(WINDOW)) {
+    for file in code {
         let mut found = Vec::new();
-        scan(&file.trees, &file.path, &mut found);
+        if file.path.starts_with(WINDOW) {
+            scan(&file.trees, &file.path, &mut found);
+        } else if file.path.starts_with(WORKS) && file.path != TOOLS {
+            scan_for_disk(&file.trees, &mut found);
+        }
         findings.extend(found.into_iter().map(|(target, line)| Finding {
             rule: "service",
             file: file.path.clone(),
@@ -77,6 +91,9 @@ fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
                     found.push(("thread".to_owned(), *line));
                 }
             }
+            "Request" if after("::") == Some("Act") => {
+                found.push(("Request::Act".to_owned(), *line));
+            }
             "background" => {
                 if let Some(timer) = after(".").filter(|timer| !is_named(OWN_TIMERS, timer)) {
                     found.push((format!("background.{timer}"), *line));
@@ -87,6 +104,18 @@ fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
                 if let Some(executor) = executor.filter(|own| !is_named(OWN_EXECUTORS, own)) {
                     found.push((format!("dyn {executor}"), *line));
                 }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn scan_for_disk(trees: &[Tree], found: &mut Vec<(String, u32)>) {
+    for tree in trees {
+        match tree {
+            Tree::Group { trees, .. } => scan_for_disk(trees, found),
+            Tree::Ident { name, line } if DISK.contains(&name.as_str()) => {
+                found.push((name.clone(), *line));
             }
             _ => {}
         }

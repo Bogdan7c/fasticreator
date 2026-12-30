@@ -258,13 +258,15 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
-        title: "новая служба в окне: свой поток, опрос по таймеру и свой исполнитель",
+        title: "новая служба в окне: свой поток, опрос по таймеру, свой исполнитель и просьба, ответа на которую ждут в кадре",
         changes: &[
             Change::Append(
                 "src/app/preview.rs",
                 "\nfn probe() { std::thread::Builder::new(); }\n\
                  fn asks(app: &EditorApp, context: &egui::Context) {\n    \
-                 context.request_repaint_after(app.config.background.tracking_interval);\n}\n",
+                 context.request_repaint_after(app.config.background.tracking_interval);\n}\n\
+                 fn waits(app: &EditorApp, action: Action) {\n    \
+                 app.session.handle(app.link, RequestId(0), Request::Act(action));\n}\n",
             ),
             Change::Append(
                 "src/app/services.rs",
@@ -274,15 +276,24 @@ const CASES: &[Case] = &[
         expected: &[
             "новое нарушение: service | src/app/preview.rs | thread",
             "новое нарушение: service | src/app/preview.rs | background.tracking_interval",
+            "новое нарушение: service | src/app/preview.rs | Request::Act",
             "новое нарушение: service | src/app/services.rs | dyn BeatCounting",
         ],
     },
     Case {
-        title: "служба на своём месте и потоки самого окна — не нарушение",
+        title: "служба, которая ходит на диск мимо инструментов",
+        changes: &[Change::Append(
+            "src/session/works/relink.rs",
+            "\nfn probe(path: &str) -> bool { std::fs::metadata(path).is_ok() }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/works/relink.rs | fs"],
+    },
+    Case {
+        title: "служба на своём месте, её инструменты и потоки самого окна — не нарушение",
         changes: &[
             Change::Append(
                 "src/session/works/tools.rs",
-                "\nfn probe() { std::thread::Builder::new(); }\n",
+                "\nfn probe() { std::thread::Builder::new(); std::fs::metadata(\"film\"); }\n",
             ),
             Change::Append(
                 "src/app/file_dialogs.rs",

@@ -158,6 +158,44 @@ fn a_model_fetched_by_a_program_is_ready_for_the_person() {
     });
 }
 
+/// Скачивать модели программе разрешает человек, переключателем на странице Connections. Забрал право — следующий заказ не возьмут, а
+/// начатое по нему скачивание остановлено.
+#[test]
+fn the_person_lets_a_program_download_models() {
+    const MODELS: &str = "Download models";
+    let mut bench = Bench::new();
+    let (helper, _) = bench.helper_with([]);
+    let models = bench.window.app().fake_models.clone();
+    let app = bench.window.app();
+    app.open_settings();
+    app.state.settings.page = SettingsPage::Connections;
+    bench.window.settle();
+    bench.window.click("Change…");
+    let toggle = |bench: &mut Bench| {
+        let words = bench.window.harness.get_all_by_label(MODELS).next();
+        words.unwrap().scroll_to_me();
+        bench.window.settle();
+        bench.window.click_control(MODELS);
+        bench.window.settle();
+    };
+    let order = || helper.order("models.fetch", json!({ "models": [HOLDER] }));
+    let missing = |bench: Result<client::Ordered, Error>| {
+        let error = bench.unwrap_err();
+        error.refusal().unwrap().missing_right
+    };
+    assert_eq!(missing(order()), Some(Right::Network));
+    toggle(&mut bench);
+    let job = order().unwrap().job;
+    models.wait_for(HOLDER);
+    let known = &bench.window.app().door_view().connectors[0];
+    assert_eq!(known.access.as_ref().unwrap().level, Level::Edit);
+    toggle(&mut bench);
+    models.wait_for_quiet();
+    let ended = helper.wait_for_job(job, |_| ()).unwrap();
+    assert!(!matches!(ended.state, JobState::Done { .. }), "{ended:?}");
+    assert_eq!(missing(order()), Some(Right::Network));
+}
+
 /// Владелец останавливает чужую работу, и программа узнаёт об этом.
 #[test]
 fn the_person_stops_the_work_of_a_program() {

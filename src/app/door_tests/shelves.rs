@@ -571,6 +571,7 @@ fn the_switches_of_a_program_stand_in_one_column() {
         "See the editor settings",
         "Change your presets",
         "Bring its own effects",
+        "Download models",
     ] {
         assert_eq!(switch_at(&mut bench, label).left(), left, "{label}");
     }

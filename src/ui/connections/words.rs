@@ -21,6 +21,8 @@ pub const CHANGE_SHELVES: &str = "Change your presets";
 pub const OWN_EFFECTS: &str = "Bring its own effects";
 pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs and fonts are shared by all your projects. \
      A removed preset, curve or style is gone for good.";
+pub const DOWNLOAD_MODELS: &str = "Download models";
+pub const ABOUT_MODELS: &str = "Neural networks from the editor’s own list. The editor goes online for them, and some take gigabytes of your disk.";
 pub const NOBODY: &str = "Nothing is connected yet.";
 
 /// Чего просят у владельца, после имени программы.

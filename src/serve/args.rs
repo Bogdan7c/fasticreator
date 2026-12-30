@@ -29,7 +29,7 @@ pub(super) struct Extras {
     /// Читать записи чёрного ящика.
     pub reads_records: bool,
     /// Скачивать модели нейросетей.
-    pub uses_network: bool,
+    pub models: Allowed,
     /// Читать или менять настройки программы.
     pub settings: SettingsAccess,
     /// Класть на личные полки человека и убирать с них.
@@ -44,7 +44,7 @@ impl Extras {
         match flag {
             "--export" => self.exports = true,
             "--diagnostics" => self.reads_records = true,
-            "--network" => self.uses_network = true,
+            "--network" => self.models = Allowed::Yes,
             // Кто назвал оба ключа, просит большего из них.
             "--read-settings" if self.settings.changes() => {}
             "--read-settings" => self.settings = SettingsAccess::See,
@@ -69,16 +69,10 @@ impl Extras {
             settings: self.settings,
             shelves: self.shelves,
             own_effects: self.own_effects,
+            models: self.models,
             ..usual
         };
-        let more = [
-            (self.reads_records, Right::ReadDeep),
-            (self.uses_network, Right::Network),
-        ];
-        access.grants_with(
-            more.into_iter()
-                .filter_map(|(has, right)| has.then_some(right)),
-        )
+        access.grants_with(self.reads_records.then_some(Right::ReadDeep))
     }
 }
 
