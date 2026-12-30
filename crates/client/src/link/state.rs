@@ -2,7 +2,7 @@
 use super::news::{Listening, News, Queue, Return};
 use crate::{Error, line::Hangup};
 use protocol::{
-    Decision, EventBody, Job, JobId, QuestionId, Refusal, RequestId, ServerMessage,
+    Decision, EventBody, EventNumber, Job, JobId, QuestionId, Refusal, RequestId, ServerMessage,
     Topic, Welcome,
 };
 use std::collections::BTreeMap;
@@ -198,11 +198,28 @@ impl State {
                     };
                     *asked = Asked::Answered(Box::new(answer));
                     if let Some(event) = begun {
-                        self.listening.has_begun(event);
+                        self.begin_listening(event);
                     }
                 }
             }
         }
+    }
+
+    /// Подписка встала. Просили с события, которого ещё не было, — это номер из другого запуска: всё новое теперь придёт, а о
+    /// пропущенном программе честно говорят разрывом.
+    fn begin_listening(&mut self, event: EventNumber) {
+        let topics = self.listening.has_begun(event);
+        if topics.is_empty() {
+            return;
+        }
+        self.gaps += 1;
+        self.news.push(News::Gap(protocol::Gap {
+            lost: None,
+            topics,
+            resume_after: event,
+            project: None,
+            renamed: None,
+        }));
     }
 
     fn take_last_words(&mut self, refusal: Refusal) {

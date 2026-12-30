@@ -123,12 +123,20 @@ impl Listening {
         self.is_changing = true;
     }
 
-    pub fn has_begun(&mut self, event: EventNumber) {
+    /// Подписка встала: `event` — последнее событие ядра. Отдаёт темы, которые просили с ещё не бывшего события: такой номер
+    /// принесён из другого запуска, и слушать с него значило бы молча выбрасывать всё новое.
+    pub fn has_begun(&mut self, event: EventNumber) -> Vec<Topic> {
         self.is_changing = false;
         self.told_up_to.get_or_insert(event);
-        for start in self.wanted.values_mut() {
+        let mut ahead = Vec::new();
+        for (topic, start) in &mut self.wanted {
+            if start.is_some_and(|start| start > event) {
+                ahead.push(*topic);
+                *start = None;
+            }
             start.get_or_insert(event);
         }
+        ahead
     }
 
     pub fn is_told(&mut self, up_to: EventNumber) {

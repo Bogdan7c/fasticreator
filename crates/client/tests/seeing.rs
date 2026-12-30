@@ -281,3 +281,24 @@ fn work_prepared_before_a_restart_stays_about_the_project_it_was_prepared_for() 
     helper.act(SAVE, json!({})).unwrap();
     assert_eq!(saved.load(Ordering::SeqCst), 1);
 }
+
+/// Номер из прошлого запуска может оказаться больше всех нынешних. Молча ждать, пока счёт до него дорастёт, нельзя: всё
+/// новое было бы выброшено.
+#[test]
+fn listening_from_an_event_that_never_happened_is_answered_with_a_gap() {
+    let bench = editing_table(Arc::new(Saves(Arc::default())));
+    let web = bench.open_web();
+    let helper = come_by_web(&web, "helper").unwrap();
+    let never = EventNumber(u64::MAX / 2);
+
+    let begun = helper.subscribe_after(&[Topic::Document], never).unwrap();
+
+    let news = helper.next_news(PATIENCE).unwrap();
+    let Some(News::Gap(gap)) = news else {
+        panic!("ждали разрыв: {news:?}");
+    };
+    assert_eq!(gap.resume_after, begun.from);
+    assert_eq!(gap.topics, [Topic::Document]);
+    bench.owner_marks(1.0);
+    assert!(matches!(next_event(&helper).body, EventBody::Edited { .. }));
+}
