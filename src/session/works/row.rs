@@ -375,7 +375,7 @@ impl Drop for Row {
                 .map(|own| own.capability().id)
                 .collect();
             let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
-            host.stop_jobs(&kinds);
+            host.close_jobs(&kinds);
         }
         self.waker.wake();
         let until = Instant::now() + LEAVE_WITHIN;

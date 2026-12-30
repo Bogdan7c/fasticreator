@@ -1,5 +1,5 @@
 //! Работа в руках исполнителя.
-use super::{Errand, PROJECT_INPUT};
+use super::{Errand, are_same_inputs};
 use crate::bell::Bell;
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
@@ -20,6 +20,10 @@ impl Signal {
         self.stop.store(true, Ordering::Release);
     }
 
+    pub fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
     }
@@ -32,7 +36,7 @@ pub struct StopFlag(Arc<Signal>);
 impl StopFlag {
     /// Одно чтение атомика: спрашивать можно на каждом шаге.
     pub fn is_raised(&self) -> bool {
-        self.0.stop.load(Ordering::Acquire)
+        self.0.is_stopped()
     }
 
     /// Тот же флаг для расчёта, который о работах ничего не знает и смотрит на атомик.
@@ -76,10 +80,10 @@ impl JobRun {
         &self.versions
     }
 
-    /// Те ли это входы, для которых работу заказали. Проект среди них сверяет сама сессия, и называть его здесь незачем.
+    /// Те ли это входы, для которых работу заказали: ни один не стал другим, не пропал и не прибавился. Проект среди них сверяет сама
+    /// сессия, и называть его здесь незачем.
     pub fn is_still_about(&self, current: &InputVersions) -> bool {
-        let mut ordered = self.versions.iter();
-        ordered.all(|(name, version)| name == PROJECT_INPUT || current.get(name) == Some(version))
+        are_same_inputs(&self.versions, current)
     }
 
     pub fn limits(&self) -> JobLimits {

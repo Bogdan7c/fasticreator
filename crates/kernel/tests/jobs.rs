@@ -234,10 +234,12 @@ fn a_late_result_does_not_overwrite_new_work() {
         let result = Outcome::Done(Some(24.into()));
         (id, hub.finish_job(run, result, current, at(2)))
     };
-    let mut unrelated = versions(1);
-    unrelated.insert("media:8".to_owned(), 99);
-    let (fresh, settled) = finish(&mut hub, &unrelated);
-    assert_eq!(settled, Settled::Accepted, "чужой вход ему не важен");
+    let (fresh, settled) = finish(&mut hub, &versions(1));
+    assert_eq!(settled, Settled::Accepted);
+    let mut with_one_more = versions(1);
+    with_one_more.insert("media:8".to_owned(), 99);
+    let (_, settled) = finish(&mut hub, &with_one_more);
+    assert_eq!(settled, Settled::Outdated, "этого входа считавший не видел");
     let (stale, settled) = finish(&mut hub, &versions(2));
     assert_eq!(settled, Settled::Outdated);
     let (_, settled) = finish(&mut hub, &InputVersions::new());

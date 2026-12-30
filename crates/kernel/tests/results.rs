@@ -40,6 +40,13 @@ fn opacity_of(project: &Project, clip: ClipId) -> InputVersions {
     clip.into_iter().collect()
 }
 
+/// Вход той же службы, которой важны и ответы других: по ним она и считала.
+fn opacity_and_answers(project: &Project, known: &Knowledge, clip: ClipId) -> InputVersions {
+    let mut all = opacity_of(project, clip);
+    all.insert("answers".to_owned(), known.revision().value());
+    all
+}
+
 /// Служба, которая приглушает первый клип.
 struct Dimmer(OnceLock<WeakHost>);
 
@@ -56,12 +63,17 @@ impl Actions for Dimmer {
     fn perform(&self, asked: &Asked, _: &str, input: &Value) -> Result<Acted, Refusal> {
         let host = self.0.get().and_then(WeakHost::upgrade).unwrap();
         let frozen = host.frozen(asked.project, asked.variant)?;
+        let clip = first_clip(&frozen.document);
         Ok(Acted::Ordered(Box::new(JobOrder {
             input: Some(JobInput {
                 variant: frozen.variant,
                 revision: frozen.revision,
             }),
-            versions: opacity_of(&frozen.document, first_clip(&frozen.document)),
+            versions: if input["listens"] == json!(true) {
+                opacity_and_answers(&frozen.document, &frozen.knowledge, clip)
+            } else {
+                opacity_of(&frozen.document, clip)
+            },
             when_client_leaves: if input["stays"] == json!(true) {
                 WhenClientLeaves::Finish
             } else {
@@ -372,6 +384,9 @@ fn nothing_comes_out_behind_the_last_save() {
         let mut ear = desk.host.ear_for_executors();
         desk.host.accept_edits(why);
         assert!(ear.has_news(), "{why:?}");
+        // Окно зовёт это каждый кадр. Ничего не изменилось — никого и не будят.
+        desk.host.accept_edits(why);
+        assert!(!ear.has_news(), "{why:?}");
         assert_eq!(desk.revision(), before);
         assert_eq!(settled(finish(&desk, run)), Settled::Accepted);
     }
@@ -482,6 +497,44 @@ fn a_neighbour_between_the_two_locks_is_noticed() {
     }
 }
 
+/// Ровно между подготовкой и выпуском ответила другая служба. Кому её ответы — вход, у того результат устарел, хотя команды о них и не
+/// спрашивали, а документ не изменился. Остальным она не мешает.
+#[test]
+fn answers_between_the_two_locks_are_an_input_too() {
+    for (listens, expected) in [(true, Settled::Outdated), (false, Settled::Accepted)] {
+        let (desk, cut) = desk();
+        let ann = desk.editor("ann");
+        order(&ann, "dim", json!({ "listens": listens }));
+        let run = start(&desk);
+        let view = desk.session.view(desk.window).unwrap();
+        let told = view.knowledge.with_bodies(&view.confirmed, None);
+        let (host, learned) = (desk.host.clone(), view.learned(told));
+        cut.before_entry(3, move || assert!(host.learn(&learned)));
+        let clip = first_clip(&desk.document());
+        let inputs = |document: &Project, known: &Knowledge| {
+            if listens {
+                opacity_and_answers(document, known, clip)
+            } else {
+                opacity_of(document, clip)
+            }
+        };
+        let finished = desk.host.finish_job_editing(
+            run,
+            &JobEdit {
+                place: Address::MAIN,
+                while_in_hand: WhileInHand::Waits,
+                told: Map::new(),
+                inputs: &inputs,
+                commands: &|batch: &mut Batch| Ok(batch.take(dimmed(clip)).map(drop)?),
+            },
+        );
+        assert!(cut.has_happened());
+        assert_eq!(settled(finished), expected);
+        let is_dimmed = opacity(&desk) == DIMMED as f32;
+        assert_eq!(is_dimmed, expected == Settled::Accepted);
+    }
+}
+
 /// Работу завела сама программа: правка — от имени владельца, и отменяет её он же. Работа без документа править не вправе.
 #[test]
 fn a_job_of_the_program_edits_for_the_owner() {
@@ -530,7 +583,7 @@ fn work_without_executors_is_stopped() {
     let other = desk.host.order_job(other).unwrap();
     let run = start(&desk);
     assert_eq!(run.id(), going);
-    desk.host.stop_jobs(&[DIM]);
+    desk.host.close_jobs(&[DIM]);
     assert!(run.should_stop());
     assert_eq!(state(&ann, waits), JobState::Cancelled);
     assert!(matches!(
@@ -538,6 +591,60 @@ fn work_without_executors_is_stopped() {
         JobState::Queued { .. }
     ));
     assert_eq!(settled(finish(&desk, run)), Settled::Stopped);
+}
+
+/// Программа начала заканчивать, пока заказ составляли. Клиент получает отказ, а не номер работы, которую некому сделать.
+#[test]
+fn an_order_made_while_closing_is_refused() {
+    let (desk, cut) = desk();
+    let ann = desk.editor("ann");
+    let host = desk.host.clone();
+    // Действию уже разрешили начаться; дальше — снимок документа и сам заказ.
+    cut.before_entry(4, move || host.close_jobs(&[DIM]));
+    let refusal = ann.act("late", DIM, json!({})).unwrap_err();
+    assert!(cut.has_happened());
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::SESSION_CLOSING));
+    assert!(desk.host.start_next_job(&[DIM]).is_none());
+    assert_eq!(
+        desk.host
+            .order_job(JobOrder::new(DIM, Priority::Idle))
+            .map_err(|own| own.code),
+        Err(RefusalCode::Unavailable)
+    );
+    let other = JobOrder::new("export.video", Priority::Background);
+    assert!(desk.host.order_job(other).is_ok(), "другие виды ни при чём");
+}
+
+/// Исполнитель велению остановиться не внял: диск завис. Работа кончается тем, чем должна была, и без него, а его запоздавший результат
+/// никуда не ложится. Идущую как надо так не закончить.
+#[test]
+fn a_job_does_not_wait_for_a_stuck_executor() {
+    let (desk, _) = desk();
+    let ann = desk.editor("ann");
+    let before = desk.document();
+    let job = order(&ann, "cancelled", json!({}));
+    let run = start(&desk);
+    desk.host.stop_waiting_for_job(job);
+    assert!(matches!(state(&ann, job), JobState::Running { .. }));
+    ann.act("cancel", "job.cancel", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(state(&ann, job), JobState::Stopping);
+    desk.host.stop_waiting_for_job(job);
+    assert_eq!(state(&ann, job), JobState::Cancelled);
+    assert_eq!(settled(finish(&desk, run)), Settled::Stopped);
+    assert_eq!(desk.document(), before);
+
+    let job = order(&ann, "outdated", json!({}));
+    let run = start(&desk);
+    run.give_up();
+    desk.host.stop_waiting_for_job(job);
+    assert_eq!(state(&ann, job), JobState::Outdated);
+    drop(run);
+    assert_eq!(
+        state(&ann, job),
+        JobState::Outdated,
+        "и потерянной она не станет"
+    );
 }
 
 /// Исполнитель бросает сам, когда видит, что вход устарел: расчёту велено остановиться, а работа ещё идёт, и чем она кончилась, говорит

@@ -48,9 +48,16 @@ impl Inputs<'_> {
         let Self::Now(current) = self else {
             return false;
         };
-        let mut ordered = ordered.iter();
-        ordered.all(|(name, version)| current.get(name) == Some(version))
+        let project = ordered.get(PROJECT_INPUT);
+        let is_same_project = project.is_none_or(|own| current.get(PROJECT_INPUT) == Some(own));
+        is_same_project && are_same_inputs(ordered, current)
     }
+}
+
+/// Те ли это входы, проект не в счёт. Появился такой, которого при заказе не было, — это тоже перемена: считали без него.
+fn are_same_inputs(ordered: &InputVersions, current: &InputVersions) -> bool {
+    let own = |(name, _): &(&String, &u64)| name.as_str() != PROJECT_INPUT;
+    ordered.iter().filter(own).eq(current.iter().filter(own))
 }
 
 /// Чьим остаётся результат, когда проект меняют на другой.
@@ -71,7 +78,7 @@ pub struct JobOrder {
     pub priority: Priority,
     /// Для какой версии документа считают.
     pub input: Option<JobInput>,
-    /// Всё, от чего зависит результат. К концу работы хоть что-то стало другим — результат не принимается.
+    /// Всё, от чего зависит результат. К концу работы хоть что-то стало другим, пропало или прибавилось — результат не принимается.
     pub versions: InputVersions,
     /// Без чего эту работу не начинать.
     pub after: Vec<JobId>,
@@ -155,6 +162,8 @@ pub(crate) struct Jobs {
     changes: Vec<JobView>,
     /// Поручения работ, до которых исполнитель так и не дошёл.
     unstarted: Vec<Errand>,
+    /// Виды работ, исполнять которые больше некому.
+    unserved: BTreeSet<String>,
     for_executors: Bell,
     for_tick: Bell,
 }
@@ -172,6 +181,7 @@ impl Jobs {
             loads: BTreeMap::new(),
             changes: Vec::new(),
             unstarted: Vec::new(),
+            unserved: BTreeSet::new(),
             for_executors,
             for_tick,
         }
@@ -222,9 +232,31 @@ impl Jobs {
         }
     }
 
+    /// Берут ли ещё такую работу. Программа могла начать заканчивать, пока заказ составляли: принятое тогда не сделал бы никто.
+    pub fn admits(
+        &self,
+        order: &JobOrder,
+        of: Option<&Standing>,
+        limits: &QueueLimits,
+    ) -> Result<(), Refusal> {
+        if self.unserved.contains(&order.kind) {
+            return Err(Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING));
+        }
+        self.has_room(of, limits)
+    }
+
+    /// Исполнителей этих видов больше не будет.
+    pub fn close(&mut self, kinds: &[&str], now: Duration) {
+        self.unserved
+            .extend(kinds.iter().map(|kind| (*kind).to_owned()));
+        self.stop_where(now, |job| {
+            kinds.contains(&job.kind).then_some(JobState::Cancelled)
+        });
+    }
+
     /// Поместится ли ещё одна работа этого коннектора; `None` — самого ядра. Общего предела нет: иначе чужие
     /// работы вытеснили бы из очереди работы окна.
-    pub fn has_room(&self, of: Option<&Standing>, limits: &QueueLimits) -> Result<(), Refusal> {
+    fn has_room(&self, of: Option<&Standing>, limits: &QueueLimits) -> Result<(), Refusal> {
         let most = match of {
             Some(_) => limits.waiting_per_connector,
             None => limits.waiting_from_kernel,
@@ -575,6 +607,21 @@ impl Jobs {
             }
         }
         self.for_executors.ring();
+    }
+
+    /// Исполнителю велено остановиться, а он не отвечает: диск завис и держит чтение. Больше его не ждут, и работа кончается тем, чем
+    /// должна была. Отзовётся позже — сдавать ему уже нечего.
+    pub fn stop_waiting_for(&mut self, id: JobId, now: Duration) {
+        let Some(entry) = self.active.get(&id) else {
+            return;
+        };
+        let state = match &entry.stage {
+            Stage::Stopping { then } => then.clone(),
+            // Расчёт остановил сам исполнитель: увидел, что вход устарел.
+            _ if entry.signal.is_stopped() => JobState::Outdated,
+            _ => return,
+        };
+        self.settle(id, state, now);
     }
 
     /// Останавливает просрочивших и закрывает брошенные.

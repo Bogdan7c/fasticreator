@@ -8,7 +8,7 @@ use crate::{
     rights::{Need, Permit},
     time::Now,
 };
-use protocol::{EventBody, InputVersions, Job, JobId, JobState, Refusal, RefusalCode};
+use protocol::{EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
 
 impl Hub {
     /// Клиент заказывает работу. Она держится на праве `need`: отзовут его — остановится и она.
@@ -26,7 +26,7 @@ impl Hub {
         };
         // Место и зависимости раньше права: иначе отказ «очередь полна» истратил бы разрешение «один раз».
         self.jobs
-            .has_room(Some(&customer.standing), &self.limits.jobs)?;
+            .admits(&order, Some(&customer.standing), &self.limits.jobs)?;
         // Опереться можно только на то, что клиент видит: по другому ответу он узнал бы о чужой работе.
         for base in &order.after {
             self.job(link, *base, now)?;
@@ -63,7 +63,7 @@ impl Hub {
             standing: self.clients.here(link)?.standing.clone(),
         };
         self.jobs
-            .has_room(Some(&customer.standing), &self.limits.jobs)?;
+            .admits(&order, Some(&customer.standing), &self.limits.jobs)?;
         for base in &order.after {
             self.job(link, *base, now)?;
         }
@@ -78,7 +78,7 @@ impl Hub {
     /// Ядро заводит работу само.
     pub fn order_own_job(&mut self, order: JobOrder, now: Now) -> Result<JobId, Refusal> {
         let now = self.advance(now);
-        self.jobs.has_room(None, &self.limits.jobs)?;
+        self.jobs.admits(&order, None, &self.limits.jobs)?;
         let waits_for = self.jobs.unfinished(&order.after)?;
         let id = self.jobs.add(order, None, None, waits_for, now.running);
         self.settle_up();
@@ -187,12 +187,17 @@ impl Hub {
         self.jobs.expected(run)
     }
 
-    /// Останавливает все работы этих видов: исполнять их больше некому.
-    pub fn stop_jobs(&mut self, kinds: &[&str], now: Now) {
+    /// Исполнять работы этих видов больше некому: начатым велено остановиться, стоящие в очереди кончились, а новых не берут.
+    pub fn close_jobs(&mut self, kinds: &[&str], now: Now) {
         let now = self.advance(now);
-        self.jobs.stop_where(now.running, |job| {
-            kinds.contains(&job.kind).then_some(JobState::Cancelled)
-        });
+        self.jobs.close(kinds, now.running);
+        self.settle_up();
+    }
+
+    /// Исполнитель, которому велено остановиться, не отвечает: работу заканчивают без него.
+    pub fn stop_waiting_for_job(&mut self, job: JobId, now: Now) {
+        let now = self.advance(now);
+        self.jobs.stop_waiting_for(job, now.running);
         self.settle_up();
     }
 

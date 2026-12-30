@@ -139,7 +139,7 @@ struct Release {
 
 enum Step {
     Released,
-    /// Документ ушёл вперёд: готовят заново.
+    /// Документ или посчитанное о нём ушли вперёд: сверяют и готовят заново.
     Again,
 }
 
@@ -227,6 +227,12 @@ impl Inside {
         let customer = expected.customer.as_ref();
         let client = customer.map(|customer| customer.client);
         let signature = signature(author, &operation, now).labelled(&label);
+        // Входы сверяли по этим ответам служб, а среди входов бывают и они. Документ выпуск сверит сам.
+        let known = self.branch(variant)?.editor.knowledge().revision();
+        if known != begun.knowledge.revision() {
+            self.spent.leave((ready, touched, told));
+            return Ok(Step::Again);
+        }
         let before = self.revision(variant)?;
         let Ok(outcome) = self.editor(variant)?.release(ready, &signature) else {
             self.spent.leave((touched, told));
