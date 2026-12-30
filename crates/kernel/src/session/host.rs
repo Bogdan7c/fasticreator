@@ -30,8 +30,8 @@ use document::{
 };
 use operations::Access;
 use protocol::{
-    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId, Refusal,
-    RefusalCode, Revision, SessionId, VariantId,
+    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId,
+    ProjectOpened, Refusal, RefusalCode, Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -354,6 +354,16 @@ impl Host {
                 return true;
             }
         }
+    }
+
+    /// Что открыли вместо проекта `about` и каким событием это стало; `None` — он всё ещё открыт. Каждый проект сменяют ровно
+    /// раз, поэтому ответ не меняется, сколько бы их ни открыли после: сменивший называет клиенту свою смену, а не чужую позднюю.
+    pub fn replaced_with(&self, about: ProjectTurn) -> Option<ProjectOpened> {
+        self.0.within(|inside, _| {
+            let number = about.0.checked_sub(FIRST_WORLD)?;
+            let number = usize::try_from(number).ok()?;
+            inside.successors.get(number).cloned()
+        })
     }
 
     /// Который проект открыт сейчас.

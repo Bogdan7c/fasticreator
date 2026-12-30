@@ -37,6 +37,14 @@ impl Client {
 
     /// Версия проекта, права, работы, аренды и вопросы одним снимком. С него начинают и к нему возвращаются после разрыва.
     pub fn situation(&self) -> Result<Situation, Error> {
+        let situation = self.situation_for_library()?;
+        // Программа прочитала, что открыто: с этого мига действия она посылает об этом проекте.
+        self.link.program_knows(situation.event);
+        Ok(situation)
+    }
+
+    /// То же, но для самой библиотеки: программа этого ответа не видит, и увиденным он не считается.
+    pub(crate) fn situation_for_library(&self) -> Result<Situation, Error> {
         match self.ask(Request::Situation)? {
             ServerMessage::Situation { situation, .. } => Ok(*situation),
             _ => Err(Error::Unexpected),

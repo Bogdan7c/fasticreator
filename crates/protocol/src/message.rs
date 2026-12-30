@@ -224,6 +224,14 @@ pub struct Action {
     pub input: Value,
 }
 
+/// Ответ на `project.open` и `project.new`: что открылось и каким событием стала смена.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectOpened {
+    /// Событие самой смены. Годится в `seen` следующего действия: сменят проект ещё раз — с этим числом откажут.
+    pub event: EventNumber,
+    pub project: ProjectId,
+}
+
 /// Живая правка: ползунок под рукой, клип в движении. В истории она станет одной записью.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "step", rename_all = "snake_case")]

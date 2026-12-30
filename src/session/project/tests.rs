@@ -35,6 +35,7 @@ use std::{
 
 mod late;
 mod meanwhile;
+mod opening;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);

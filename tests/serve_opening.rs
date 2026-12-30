@@ -1,0 +1,193 @@
+//! Программа открыла проект и действует дальше, а человек тем временем открыл другой: дело программы не должно лечь в чужой
+//! проект. Настоящие процессы и настоящие файлы; та же проверка библиотекой `client` и своими строками по каналу.
+//!
+//! «Человек» здесь — вторая программа с правом открывать: для службы смена проекта им и окном одна и та же.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod service;
+
+use client::{
+    Client, Error,
+    protocol::{Place, VERSION, VariantId},
+};
+use serde_json::{Value, json};
+use service::*;
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Write as _},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// Столько дают рассказу о смене проекта дойти до библиотеки. Не дойди он, отказ всё равно обязан быть: сама проверка от
+/// этого срока не зависит, а вот поломанное правило без него можно не заметить.
+const NEWS_ARRIVE: Duration = Duration::from_millis(500);
+
+/// Служба, два файла и двое: программа и человек.
+struct Table {
+    machine: Machine,
+    mine: PathBuf,
+    theirs: PathBuf,
+    helper: (String, String),
+    person: (String, String),
+}
+
+impl Table {
+    fn new(name: &str) -> Self {
+        let machine = Machine::new(name);
+        // Пишут только по просьбе: всё, что окажется в чужом файле, записано действием.
+        machine.write_settings("autosave = false\n");
+        let film = machine.film();
+        let [mine, theirs] = ["mine.fcreator", "theirs.fcreator"].map(|name| {
+            let path = machine.0.file(name);
+            fs::copy(&film, &path).unwrap();
+            path
+        });
+        let folder = machine.0.path().to_str().unwrap().to_owned();
+        let options = ["--level", "edit", "--folder", &folder];
+        let helper = machine.connector(&options);
+        let person = machine.connector(&options);
+        Self {
+            machine,
+            mine,
+            theirs,
+            helper,
+            person,
+        }
+    }
+}
+
+fn open(client: &Client, path: &Path) {
+    let input = json!({ "path": path, "unsaved": "discard" });
+    client.act("project.open", input).unwrap();
+}
+
+fn reason<T: std::fmt::Debug>(answer: Result<T, Error>) -> String {
+    let error = answer.expect_err("должны отказать");
+    error.reason().unwrap_or_default().to_owned()
+}
+
+/// Человек открывает свой проект и успевает его поправить, не сохраняя.
+fn person_takes_over(person: &Client, theirs: &Path) {
+    // Он смотрит на то, что открыто сейчас, и только потом меняет.
+    person.situation().unwrap();
+    open(person, theirs);
+    mark(person, "7s").unwrap();
+    std::thread::sleep(NEWS_ARRIVE);
+}
+
+#[test]
+fn the_library_does_not_act_on_a_project_the_program_never_saw() {
+    let table = Table::new("serve-opening-library");
+    let service = table.machine.serve(None);
+    let client = service.connect(&table.helper).unwrap();
+    let person = service.connect(&table.person).unwrap();
+
+    // Обычное «открыл и сохранил» проходит сразу.
+    open(&client, &table.mine);
+    client.act("project.save", json!({})).unwrap();
+    open(&client, &table.mine);
+    let read = client.situation().unwrap().revision;
+    let before = fs::read(&table.theirs).unwrap();
+    person_takes_over(&person, &table.theirs);
+
+    assert_eq!(
+        reason(client.act("project.save", json!({}))),
+        "project.replaced"
+    );
+    let edit = client.edit(Place::root(VariantId(1)), read);
+    let edit = edit.command("marker.add", json!({ "at": "9s" }));
+    assert_eq!(reason(edit.send()), "project.replaced");
+    assert_eq!(fs::read(&table.theirs).unwrap(), before, "чужой файл цел");
+    // Прочитав положение, программа знает о новом проекте и решает заново.
+    client.situation().unwrap();
+    client.act("project.save", json!({})).unwrap();
+    assert_eq!(markers_in(&table.theirs), 1, "в нём только метка человека");
+    drop((client, person));
+    assert!(service.stop().status.success());
+}
+
+/// Своя программа у канала: говорит строками, без библиотеки.
+struct Raw {
+    socket: BufReader<UnixStream>,
+    asked: u64,
+}
+
+impl Raw {
+    fn come(address: &Path, (connector, secret): &(String, String)) -> Self {
+        let socket = UnixStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut raw = Self {
+            socket: BufReader::new(socket),
+            asked: 0,
+        };
+        raw.say(&json!({ "type": "knock", "connector": connector, "secret": secret }));
+        raw.say(&json!({ "type": "hello", "version": VERSION, "name": "By hand" }));
+        assert_eq!(raw.hear()["type"], "welcome");
+        raw
+    }
+
+    fn say(&mut self, message: &Value) {
+        writeln!(self.socket.get_mut(), "{message}").unwrap();
+    }
+
+    fn hear(&mut self) -> Value {
+        let mut line = String::new();
+        self.socket.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    /// Ответ на эту просьбу; новости между ними пропускают: эта программа их не слушает.
+    fn ask(&mut self, mut request: Value) -> Value {
+        self.asked += 1;
+        request["type"] = json!("request");
+        request["id"] = json!(self.asked);
+        self.say(&request);
+        loop {
+            let answer = self.hear();
+            if answer["id"] == self.asked {
+                return answer;
+            }
+        }
+    }
+
+    fn act(&mut self, action: &str, seen: &Value, input: Value) -> Value {
+        let operation = format!("by-hand-{}", self.asked);
+        self.ask(json!({
+            "do": "act", "operation": operation, "seen": seen, "action": action, "input": input,
+        }))
+    }
+}
+
+/// Без библиотеки в `seen` годится то самое число, что пришло в ответе на `project.open`: с ним сохранить можно сразу, а
+/// после чужой смены проекта — уже нет.
+#[test]
+fn the_answer_to_open_names_its_own_event() {
+    let table = Table::new("serve-opening-raw");
+    let service = table.machine.serve(None);
+    let person = service.connect(&table.person).unwrap();
+    let mut raw = Raw::come(&service.address, &table.helper);
+    let seen = raw.ask(json!({ "do": "situation" }))["situation"]["event"].clone();
+
+    let input = json!({ "path": table.mine, "unsaved": "discard" });
+    let opened = raw.act("project.open", &seen, input);
+    let event = opened["output"]["event"].clone();
+    assert!(event.is_u64(), "{opened}");
+    let project = opened["output"]["project"].clone();
+    let now = raw.ask(json!({ "do": "situation" }))["situation"].clone();
+    assert_eq!(now["project"], project, "{opened}");
+    let saved = raw.act("project.save", &event, json!({}));
+    assert_eq!(saved["type"], "done", "{saved}");
+
+    let before = fs::read(&table.theirs).unwrap();
+    person_takes_over(&person, &table.theirs);
+    let refused = raw.act("project.save", &event, json!({}));
+    assert_eq!(
+        refused["refusal"]["reason"], "project.replaced",
+        "{refused}"
+    );
+    assert_eq!(fs::read(&table.theirs).unwrap(), before, "чужой файл цел");
+    drop((raw, person));
+    assert!(service.stop().status.success());
+}

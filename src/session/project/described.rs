@@ -2,7 +2,8 @@
 use crate::project_file::{LoadError, WriteError};
 use kernel::reasons;
 use protocol::{
-    ActsOn, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value,
+    ActsOn, Capability, CapabilityKind, HistoryEffect, ProjectOpened, Refusal, RefusalCode, Right,
+    Value, output_schema,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -105,7 +106,7 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_NOT_WRITTEN,
             ],
         ),
-        action(
+        replacing(action(
             OPEN,
             "Открывает другой проект вместо нынешнего.",
             json!({ "path": path, "unsaved": unsaved.clone() }),
@@ -117,8 +118,8 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_NOT_READ,
                 reasons::WINDOW_BUSY,
             ],
-        ),
-        action(
+        )),
+        replacing(action(
             NEW,
             "Начинает новый проект вместо нынешнего.",
             json!({ "unsaved": unsaved }),
@@ -129,8 +130,16 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::PROJECT_REPLACED,
                 reasons::WINDOW_BUSY,
             ],
-        ),
+        )),
     ]
+}
+
+/// Действие, после которого открыт другой проект, отвечает тем, что открылось.
+fn replacing(action: Capability) -> Capability {
+    Capability {
+        output: output_schema::<ProjectOpened>(),
+        ..action
+    }
 }
 
 fn action(

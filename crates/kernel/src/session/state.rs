@@ -28,8 +28,8 @@ use document::{
     project_file::Variants,
 };
 use protocol::{
-    ClientId, Decision, EventBody, EventNumber, FileState, OperationId, ProjectId, Refusal,
-    RefusalCode, ResourceId, Revision, Right, VariantId,
+    ClientId, Decision, EventBody, EventNumber, FileState, OperationId, ProjectId, ProjectOpened,
+    Refusal, RefusalCode, ResourceId, Revision, Right, VariantId,
 };
 use std::{
     any::Any,
@@ -45,6 +45,8 @@ pub(super) struct Inside {
     pub chosen: BTreeMap<ClientId, Chosen>,
     pub limits: SessionLimits,
     pub world: World,
+    /// Чем сменяли проект, по порядку: первым — тот, с которым сессия началась. По записи на открытие, поэтому счёт мал.
+    pub successors: Vec<ProjectOpened>,
     pub people: People,
     /// Открытые жесты: у каждого автора один.
     pub hands: BTreeMap<Author, Hand>,
@@ -273,6 +275,7 @@ impl Inside {
                 number: FIRST_WORLD,
                 first,
             },
+            successors: Vec::new(),
             people: People::default(),
             hands: BTreeMap::new(),
             fallen: BTreeMap::new(),
@@ -697,6 +700,10 @@ impl Inside {
             number: self.world.number + 1,
             first: self.branches.main().first,
         };
+        self.successors.push(ProjectOpened {
+            event,
+            project: self.world.project.clone(),
+        });
         self.chosen.clear();
         self.spent.leave(std::mem::take(&mut self.awaited));
         self.writing.clear();

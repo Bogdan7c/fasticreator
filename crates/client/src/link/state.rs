@@ -129,6 +129,9 @@ impl State {
             ServerMessage::Gap(gap) => {
                 self.gaps += 1;
                 self.listening.jump_to(gap.resume_after);
+                if gap.project.is_some() {
+                    self.listening.project_switched(gap.resume_after);
+                }
                 let topics = gap.topics.iter().copied();
                 let wanted: Vec<Topic> = topics
                     .filter(|topic| self.listening.wants(*topic))

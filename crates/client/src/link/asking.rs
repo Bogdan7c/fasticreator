@@ -130,10 +130,16 @@ impl Link {
         let until = Instant::now() + within;
         let mut news = None;
         let state = self.shared.state();
-        let state = self.shared.wait_while(state, until, |state| {
+        let mut state = self.shared.wait_while(state, until, |state| {
             news = state.news.pop();
             news.is_none() && !matches!(state.phase, Phase::Over(_))
         });
+        // Прочитавшая разрыв о смене проекта знает о ней.
+        if let Some(News::Gap(gap)) = &news
+            && gap.project.is_some()
+        {
+            state.listening.program_knows(gap.resume_after);
+        }
         match (news, &state.phase) {
             (Some(news), _) => Ok(Some(news)),
             (None, Phase::Over(over)) => Err(over.error()),

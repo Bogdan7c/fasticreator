@@ -155,8 +155,8 @@ impl Link {
         seen.unwrap_or(EventNumber(0))
     }
 
-    pub fn has_opened(&self, event: EventNumber) {
-        self.shared.state().listening.has_opened(event);
+    pub fn program_knows(&self, up_to: EventNumber) {
+        self.shared.state().listening.program_knows(up_to);
     }
 
     pub fn close(&self) {

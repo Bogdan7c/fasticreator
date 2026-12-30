@@ -41,9 +41,11 @@ pub(super) struct Listening {
     own: BTreeSet<Topic>,
     /// `None` — подписки ещё не было, или ядро теперь другое.
     told_up_to: Option<EventNumber>,
-    /// Событие на тот миг, когда программа сама открыла проект: о смене она знает из ответа на свою просьбу, а рассказ о ней
-    /// идёт своим порядком и может отстать.
-    opened_at: Option<EventNumber>,
+    /// До какого события программа сама знает, какой проект открыт: с начала подписки, по положению дел, по ответу на своё
+    /// открытие, по прочитанному разрыву о смене. Рассказанное библиотеке сюда не идёт: программа могла это не читать.
+    known: Option<EventNumber>,
+    /// Рассказано о смене проекта: случилась она не позже этого события. Дошла ли до программы, видно по `known`.
+    switched: Option<EventNumber>,
     /// Рассказанное программе после `told_up_to`. Новая подписка начинает с него же, и часть событий приходит второй раз.
     heard: BTreeSet<EventNumber>,
     /// Подписка меняется: её повторы ещё впереди.
@@ -57,14 +59,23 @@ impl Listening {
     }
 
     /// Что программа видела последним: это называют в действии вне документа, и по этому ядро отказывает тому, кто посылал
-    /// его до смены проекта.
+    /// его до смены проекта. Пока о смене знает только библиотека, называют то, что программа знала до неё: иначе её дело
+    /// легло бы в проект, которого она не видела.
     pub fn seen(&self) -> Option<EventNumber> {
-        self.told_up_to.max(self.opened_at)
+        if self.switched > self.known {
+            self.known
+        } else {
+            self.told_up_to.max(self.known)
+        }
     }
 
-    /// Подписку это не двигает: события до `event` программа всё равно услышит.
-    pub fn has_opened(&mut self, event: EventNumber) {
-        self.opened_at = self.opened_at.max(Some(event));
+    /// Программа сама увидела, что открыто к этому событию. Подписку это не двигает: события она всё равно услышит.
+    pub fn program_knows(&mut self, up_to: EventNumber) {
+        self.known = self.known.max(Some(up_to));
+    }
+
+    pub fn project_switched(&mut self, not_later_than: EventNumber) {
+        self.switched = self.switched.max(Some(not_later_than));
     }
 
     pub fn wants(&self, topic: Topic) -> bool {
@@ -116,6 +127,7 @@ impl Listening {
         self.is_changing = false;
         // Первая подписка: что было до неё, не спрашивали.
         self.told_up_to.get_or_insert(event);
+        self.known.get_or_insert(event);
         for start in self.wanted.values_mut() {
             start.get_or_insert(event);
         }
@@ -124,7 +136,8 @@ impl Listening {
     /// Другое ядро: счёт событий у него свой.
     pub fn start_over(&mut self) {
         self.told_up_to = None;
-        self.opened_at = None;
+        self.known = None;
+        self.switched = None;
         self.heard.clear();
         for start in self.wanted.values_mut() {
             *start = None;
@@ -237,6 +250,27 @@ mod tests {
                 revision: Revision(number),
             },
         }
+    }
+
+    /// Смену проекта, о которой знает только библиотека, за увиденную программой не выдают.
+    #[test]
+    fn a_switch_the_program_has_not_seen_is_not_counted_as_seen() {
+        let mut listening = Listening::default();
+        listening.has_begun(EventNumber(1));
+        listening.is_told(EventNumber(4));
+        assert_eq!(listening.seen(), Some(EventNumber(4)));
+        // Своё открытие стало событием 6, чужое — 9, а рассказано уже по 12.
+        listening.program_knows(EventNumber(6));
+        listening.project_switched(EventNumber(6));
+        listening.project_switched(EventNumber(9));
+        listening.is_told(EventNumber(12));
+        assert_eq!(listening.seen(), Some(EventNumber(6)));
+        // Прочитала разрыв или положение дел — дальше считается всё рассказанное.
+        listening.program_knows(EventNumber(9));
+        assert_eq!(listening.seen(), Some(EventNumber(12)));
+        // Другое ядро считает события заново.
+        listening.start_over();
+        assert_eq!(listening.seen(), None);
     }
 
     #[test]

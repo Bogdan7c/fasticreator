@@ -49,7 +49,7 @@ use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
     why_not_written,
 };
-use kernel::{Acted, Actions, Asked, Cause, Host, Parting, WeakHost, reasons};
+use kernel::{Acted, Actions, Asked, Cause, Host, Parting, ProjectTurn, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
@@ -167,14 +167,23 @@ impl ProjectActions {
         })?;
         let next = Next::File(Box::new(file));
         self.replaces.replace(next, input.unsaved.parting(asked))?;
-        Ok(Acted::Done(Value::Null))
+        self.opened_instead_of(asked.project)
     }
 
     fn start_new(&self, asked: &Asked, unsaved: Unsaved) -> Result<Acted, Refusal> {
         self.check_unsaved(unsaved)?;
         let next = Next::New(Box::new(Project::new(ProjectSettings::default())));
         self.replaces.replace(next, unsaved.parting(asked))?;
-        Ok(Acted::Done(Value::Null))
+        self.opened_instead_of(asked.project)
+    }
+
+    /// Ответ о смене, которую просил клиент. Её номер берут не из «нынешнего события»: пока ответ составляют, человек мог
+    /// открыть третий проект, и клиент принял бы его за свой. Замена удалась — значит, проект `former` сменила именно она.
+    fn opened_instead_of(&self, former: ProjectTurn) -> Result<Acted, Refusal> {
+        let opened = self.host()?.replaced_with(former);
+        let output = opened.and_then(|opened| serde_json::to_value(opened).ok());
+        let unknown = || Refusal::new(RefusalCode::OutcomeUnknown);
+        output.map(Acted::Done).ok_or_else(unknown)
     }
 
     /// Отказывает заранее, чтобы не читать файл зря. Последнее слово — у самой замены.

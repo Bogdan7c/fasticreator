@@ -1,6 +1,8 @@
 //! Действия вне документа и долгие работы.
 use crate::{Client, Error};
-use protocol::{Action, Job, JobId, Refusal, RefusalCode, Request, ServerMessage, Value};
+use protocol::{
+    Action, Job, JobId, ProjectOpened, Refusal, RefusalCode, Request, ServerMessage, Value,
+};
 use serde_json::json;
 
 /// Действия, после которых открыт другой проект. Имена — из списка возможностей редактора.
@@ -20,12 +22,11 @@ impl Client {
             ServerMessage::Done { output, .. } => output,
             _ => return Err(Error::Unexpected),
         };
-        // Проект сменён этой самой просьбой, и следующее действие относится уже к новому.
         if replaces_project {
-            // Дело сделано, и неудача чтения его не отменяет: тогда, как и без этого, ждут рассказа о смене.
-            if let Ok(now) = self.situation() {
-                self.link.has_opened(now.event);
-            }
+            // Ответ называет событие самой смены: о ней программа теперь знает, о поздней чужой — ещё нет.
+            let opened: ProjectOpened =
+                serde_json::from_value(output.clone()).map_err(|_| Error::Unexpected)?;
+            self.link.program_knows(opened.event);
         }
         Ok(output)
     }
@@ -51,7 +52,7 @@ impl Client {
     ) -> Result<Job, Error> {
         loop {
             let gaps = self.link.gaps();
-            let jobs = self.situation()?.jobs;
+            let jobs = self.situation_for_library()?.jobs;
             let known = jobs.into_iter().find(|known| known.id == job);
             let mut now = known.ok_or_else(|| forgotten(job))?;
             loop {
