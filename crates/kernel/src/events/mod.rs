@@ -149,6 +149,8 @@ pub(crate) struct Stream {
     forgotten: BTreeMap<Topic, EventNumber>,
     /// Какой проект открыли последним и под каким номером.
     replaced: Option<(EventNumber, ProjectId)>,
+    /// Как переименовали открытый проект последний раз. Само событие могут и забыть, а личность разрыв назовёт всегда.
+    renamed: Option<(EventNumber, ProjectId)>,
 }
 
 impl Stream {
@@ -161,6 +163,7 @@ impl Stream {
             latest: BTreeMap::new(),
             forgotten: BTreeMap::new(),
             replaced: None,
+            renamed: None,
         }
     }
 
@@ -183,6 +186,7 @@ impl Stream {
         self.kept_weight = 0;
         self.latest.clear();
         self.replaced = Some((self.last, project));
+        self.renamed = None;
         (self.last, former)
     }
 
@@ -198,6 +202,9 @@ impl Stream {
         most_kept: usize,
     ) -> (Posted, Vec<Posted>) {
         self.last = EventNumber(self.last.0 + 1);
+        if let EventBody::ProjectRenamed { project } = &news.body {
+            self.renamed = Some((self.last, project.clone()));
+        }
         let posted = Posted {
             event: Arc::new(Event {
                 number: self.last,
@@ -264,9 +271,12 @@ impl Stream {
         };
         let replaced = self.replaced.as_ref();
         let replaced = replaced.filter(|(number, _)| is_foreign || *number > after);
+        let renamed = self.renamed.as_ref();
+        let renamed = renamed.filter(|(number, _)| is_foreign || *number > after);
         if is_foreign || replaced.is_some() || needed.iter().any(is_forgotten) {
             return Err(Gap {
                 project: replaced.map(|(_, project)| project.clone()),
+                renamed: renamed.map(|(_, project)| project.clone()),
                 lost: None,
                 topics: needed,
                 resume_after: self.last,

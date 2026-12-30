@@ -1,24 +1,30 @@
 //! Действия вне документа и долгие работы.
 use crate::{Client, Error};
 use protocol::{
-    Action, Job, JobId, ProjectOpened, Refusal, RefusalCode, Request, ServerMessage, Value,
+    Action, Job, JobId, ProjectOpened, ProjectSaved, Refusal, RefusalCode, Request, ServerMessage,
+    Value,
 };
 use serde_json::json;
 
 /// Действия, после которых открыт другой проект. Имена — из списка возможностей редактора.
 const REPLACING: [&str; 2] = ["project.open", "project.new"];
+/// Действия, после которых у открытого проекта может быть новая личность.
+const SAVING: [&str; 2] = ["project.save", "project.save_as"];
 
 impl Client {
     /// Делает что-то вне документа: сохраняет, открывает, выводит. Завелась долгая работа — в ответе её номер, `job`.
     pub fn act(&self, action: &str, input: Value) -> Result<Value, Error> {
+        // О каком проекте просьба, решено здесь: повторы уйдут с тем же.
+        let basis = self.link.basis();
         let action = Action {
             operation: self.new_operation()?,
-            seen: Some(self.link.seen()),
+            seen: Some(basis.seen()),
             action: action.to_owned(),
             input,
         };
         let replaces_project = REPLACING.contains(&action.action.as_str());
-        let (answer, kernel) = self.ask_naming_the_kernel(Request::Act(action))?;
+        let saves = SAVING.contains(&action.action.as_str());
+        let (answer, kernel) = self.ask_naming_the_kernel(Request::Act(action), &basis)?;
         let ServerMessage::Done { output, .. } = answer else {
             return Err(Error::Unexpected);
         };
@@ -28,6 +34,14 @@ impl Client {
                 serde_json::from_value(output.clone()).map_err(|_| Error::Unexpected)?;
             let ProjectOpened { event, project } = opened;
             self.link.program_knows(&kernel, event, project);
+        }
+        if saves {
+            // `null` — пока писали, проект сменили: о смене расскажет разрыв.
+            let saved: Option<ProjectSaved> =
+                serde_json::from_value(output.clone()).map_err(|_| Error::Unexpected)?;
+            if let Some(ProjectSaved { event, project }) = saved {
+                self.link.project_named(&kernel, event, project);
+            }
         }
         Ok(output)
     }

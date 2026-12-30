@@ -334,3 +334,52 @@ fn an_edit_for_a_revision_of_a_former_run_is_refused() {
     drop((raw, person, staying));
     assert!(service.stop().status.success());
 }
+
+/// «Сохранить как» меняет личность открытого проекта. Редактор, поднятый потом с исходным файлом, открыл уже другой проект:
+/// пока программа этого не прочла, она ничего не делает — записал ли копию другой её поток или человек в окне.
+#[test]
+fn a_project_saved_as_a_copy_is_not_taken_for_its_original() {
+    let table = Table::new("serve-renamed");
+    let (machine, mine) = (&table.machine, &table.mine);
+    let [first, second] = ["first.fcreator", "second.fcreator"].map(|name| machine.0.file(name));
+    let service = machine.serve(Some(mine));
+    let staying = Staying::connect(&service, &table.helper);
+    let client = &staying.client;
+    // Записанный файл помнит, что это за проект.
+    client.act("project.save", json!({})).unwrap();
+    std::thread::scope(|scope| {
+        let copying = scope.spawn(|| client.act("project.save_as", json!({ "path": first })));
+        copying.join().unwrap().unwrap();
+    });
+
+    // С копией, под новой личностью, программа работает дальше.
+    let service = staying.restart(machine, service, &first);
+    client.act("project.save", json!({})).unwrap();
+    // А исходный файл для неё теперь чужой.
+    let service = staying.restart(machine, service, mine);
+    let before = fs::read(mine).unwrap();
+    assert_eq!(
+        reason(client.act("project.save", json!({}))),
+        "project.replaced"
+    );
+    assert_eq!(fs::read(mine).unwrap(), before, "исходный файл цел");
+
+    // То же, когда копию записал человек: программа знает об этом из события.
+    client.situation().unwrap();
+    let person = service.connect(&table.person).unwrap();
+    person.situation().unwrap();
+    person
+        .act("project.save_as", json!({ "path": second }))
+        .unwrap();
+    // Событие идёт следом за ответом на первую из этих просьб, поэтому ко второму ответу оно уже у библиотеки.
+    client.capabilities().unwrap();
+    client.capabilities().unwrap();
+    drop(person);
+    let service = staying.restart(machine, service, mine);
+    assert_eq!(
+        reason(client.act("project.save", json!({}))),
+        "project.replaced"
+    );
+    drop(staying);
+    assert!(service.stop().status.success());
+}

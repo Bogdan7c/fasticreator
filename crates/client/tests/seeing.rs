@@ -188,3 +188,96 @@ fn unread_news_of_a_former_kernel_never_reach_the_new_one() {
     helper.act(SAVE, json!({})).unwrap();
     assert_eq!(saved.load(Ordering::SeqCst), 1);
 }
+
+/// Действие, на которое ядро пока отвечает «занято»: считает, сколько раз его просили.
+struct AlwaysBusy(Arc<AtomicUsize>);
+
+impl Actions for AlwaysBusy {
+    fn list(&self) -> Vec<Capability> {
+        Saves(Arc::default()).list()
+    }
+
+    fn perform(&self, _: &Asked, _: &str, _: &Value) -> Result<Acted, Refusal> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(Refusal::new(RefusalCode::Busy))
+    }
+}
+
+/// Стол, за которым `helper` может ещё и править.
+fn editing_table(actions: Arc<dyn Actions>) -> Bench {
+    let mut bench = Bench::with(Setting {
+        actions,
+        ..Setting::default()
+    });
+    let rights = [Right::ReadProject, Right::EditDirectly, Right::SaveProject];
+    bench.connector("helper", allow(&rights));
+    bench
+}
+
+/// Один поток программы приготовил пакет и жест и ждёт, пока занятое ядро запишет проект. Редактор тем временем запустили
+/// с другим проектом, и другой поток той же программы прочитал, что открыто. Приготовленное до этого не становится от этого
+/// делом о новом проекте, хотя само ядро его приняло бы: и версии, и событий в нём уже больше названных.
+#[test]
+fn work_prepared_before_a_restart_stays_about_the_project_it_was_prepared_for() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let former = editing_table(Arc::new(AlwaysBusy(Arc::clone(&asked))));
+    open_another(&former.host);
+    let saved = Arc::new(AtomicUsize::new(0));
+    let next = editing_table(Arc::new(Saves(Arc::clone(&saved))));
+    // Оба редактора стоят на одной и той же версии: открытие другого проекта и восемь меток против девяти меток.
+    for second in 0..8 {
+        former.owner_marks(f64::from(second));
+    }
+    for second in 0..9 {
+        next.owner_marks(f64::from(second));
+    }
+    let (former_web, next_web) = (former.open_web(), next.open_web());
+    // А событий в новом заведомо больше: приходы и уходы версий не меняют.
+    for _ in 0..8 {
+        come_by_web(&next_web, "helper").unwrap().close();
+    }
+    let address = Arc::new(Mutex::new(former_web.address()));
+    let dialled = Arc::clone(&address);
+    let dial = move || Web::at(*dialled.lock().unwrap()).dial();
+    let helper = Client::connect(dial, entrance("helper"), settings("helper")).unwrap();
+    let read = helper.situation().unwrap();
+    let of_next = next.session.view(next.window).unwrap().revision;
+    assert_eq!(
+        of_next.value(),
+        read.revision.0,
+        "иначе отказало бы и само ядро"
+    );
+    let edit = helper.edit(place(), read.revision);
+    let edit = edit.command("marker.add", json!({ "at": "90s" }));
+    let mut gesture = helper.gesture(place(), read.revision).unwrap();
+    let marks = next.markers();
+
+    std::thread::scope(|scope| {
+        let saving = scope.spawn(|| helper.act(SAVE, json!({})));
+        // Перерывы между повторами уже самые долгие, и ответ на последнюю просьбу дошёл: связь рвётся между просьбами.
+        wait("занято не раз", || {
+            asked.load(Ordering::SeqCst) >= 6
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let former_run = helper.welcome().session;
+        *address.lock().unwrap() = next_web.address();
+        former.door.end_all();
+        wait("связь с новым ядром", || {
+            helper.welcome().session != former_run
+        });
+        assert_ne!(helper.situation().unwrap().project, read.project);
+        let refused = saving.join().unwrap().unwrap_err();
+        assert_eq!(refused.reason(), Some("project.replaced"));
+    });
+
+    assert_eq!(saved.load(Ordering::SeqCst), 0, "чужой проект не записан");
+    let refused = edit.send().unwrap_err();
+    assert_eq!(refused.reason(), Some("project.replaced"));
+    let refused = gesture.commit().unwrap_err();
+    assert_eq!(refused.reason(), Some("project.replaced"));
+    assert_eq!(next.markers(), marks, "документ нового проекта цел");
+    // Решённое заново, по прочитанному теперь, проходит.
+    mark(&helper, "91s").unwrap();
+    helper.act(SAVE, json!({})).unwrap();
+    assert_eq!(saved.load(Ordering::SeqCst), 1);
+}

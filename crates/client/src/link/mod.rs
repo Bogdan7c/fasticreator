@@ -4,6 +4,7 @@
 //! оборвавшуюся. Все трое встречаются в [`State`] под одним замком, а ждут друг друга на одном звонке.
 mod asking;
 mod keeping;
+mod knowledge;
 mod news;
 mod state;
 
@@ -15,6 +16,7 @@ use crate::{
     Entrance, Error, Settings,
     line::{Dial, Incoming, NotSent, Outgoing},
 };
+pub(crate) use knowledge::Basis;
 use protocol::{
     ClientMessage, EventNumber, Greeting, ProjectId, Refusal, RefusalCode, Resume, ServerMessage,
     SessionId, Topic, VERSION, Welcome,
@@ -149,14 +151,22 @@ impl Link {
         known.unwrap_or_else(|| Welcome::clone(&self.first))
     }
 
-    /// Последнее событие, которое видела программа: см. [`news::Listening::seen`].
-    pub fn seen(&self) -> EventNumber {
-        self.shared.state().listening.seen()
+    /// Основание дела, которое программа готовит сейчас.
+    pub fn basis(&self) -> Basis {
+        self.shared.state().listening.basis()
     }
 
     pub fn program_knows(&self, kernel: &SessionId, up_to: EventNumber, project: ProjectId) {
         let mut state = self.shared.state();
-        state.listening.program_knows(kernel, up_to, project);
+        let knowledge = &mut state.listening.knowledge;
+        knowledge.program_knows(kernel, up_to, project);
+    }
+
+    /// Свою запись программа видит по ответу: открытый проект теперь называется так.
+    pub fn project_named(&self, kernel: &SessionId, as_of: EventNumber, project: ProjectId) {
+        let mut state = self.shared.state();
+        let knowledge = &mut state.listening.knowledge;
+        knowledge.named_by_reply(kernel, as_of, project);
     }
 
     pub fn close(&self) {

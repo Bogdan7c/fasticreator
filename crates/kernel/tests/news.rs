@@ -474,3 +474,28 @@ fn a_number_from_another_run_is_answered_with_a_gap() {
     assert!(last.0 > 101, "{last:?}");
     assert_eq!(numbers.last(), Some(&last), "{numbers:?}");
 }
+
+/// Весть о новой личности проекта не пропадает вместе с очередью и с памятью ядра: её называет сам разрыв. После другого
+/// проекта прежнее переименование уже ни о чём.
+#[test]
+fn a_gap_names_the_identity_the_news_it_dropped_told_of() {
+    let mut hub = few_events(3, 3);
+    let link = reader(&mut hub, &[Topic::Document]);
+    let renamed = ProjectId::new("copy").unwrap();
+    let seen = hub.publish(from_kernel(edited(1, 1)), at(0));
+    hear(&mut hub, link, at(0));
+    let body = EventBody::ProjectRenamed {
+        project: renamed.clone(),
+    };
+    hub.publish(from_kernel(body), at(0));
+    for revision in 2..=8 {
+        hub.publish(from_kernel(edited(1, revision)), at(0));
+    }
+    // Не успевающему.
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(gap.renamed.as_ref(), Some(&renamed));
+    // Вернувшемуся за забытым.
+    listen_after(&mut hub, link, &[Topic::Document], seen, at(0));
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(gap.renamed, Some(renamed));
+}

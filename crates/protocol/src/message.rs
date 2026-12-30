@@ -235,6 +235,15 @@ pub struct ProjectOpened {
     pub project: ProjectId,
 }
 
+/// Ответ на `project.save` и `project.save_as`: как теперь называется открытый проект. Записанный отдельной копией меняет
+/// личность.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectSaved {
+    /// Событие, к которому это так.
+    pub event: EventNumber,
+    pub project: ProjectId,
+}
+
 /// Живая правка: ползунок под рукой, клип в движении. В истории она станет одной записью.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "step", rename_all = "snake_case")]
@@ -341,6 +350,10 @@ pub struct Gap {
     /// Открыт другой проект: всё, что клиент знал о прежнем, к нему не относится. `None` — проект тот же.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    /// Открытый проект записали отдельной копией, и об этом могло быть не рассказано: личность у него теперь такая. `None` —
+    /// прежняя.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed: Option<ProjectId>,
 }
 
 /// До этого места клиенту рассказано всё, что ему положено. Приходит вслед за событиями; с этим номером

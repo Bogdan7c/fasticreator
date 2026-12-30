@@ -2,8 +2,8 @@
 use crate::project_file::{LoadError, WriteError};
 use kernel::reasons;
 use protocol::{
-    ActsOn, Capability, CapabilityKind, HistoryEffect, ProjectOpened, Refusal, RefusalCode, Right,
-    Value, output_schema,
+    ActsOn, Capability, CapabilityKind, HistoryEffect, ProjectOpened, ProjectSaved, Refusal,
+    RefusalCode, Right, Value, output_schema,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -70,7 +70,7 @@ pub(super) fn all() -> Vec<Capability> {
     });
     let path = json!({ "type": "string", "description": "Полный путь к файлу .fcreator." });
     vec![
-        action(
+        saving(action(
             SAVE,
             "Записывает проект в его файл. Чужой записи на его месте не затирает.",
             json!({}),
@@ -85,8 +85,8 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_LOCK_UNREADABLE,
                 reasons::FILE_NOT_WRITTEN,
             ],
-        ),
-        action(
+        )),
+        saving(action(
             SAVE_AS,
             "Записывает проект в другой файл, и дальше он живёт там.",
             json!({
@@ -105,7 +105,7 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_LOCK_UNREADABLE,
                 reasons::FILE_NOT_WRITTEN,
             ],
-        ),
+        )),
         replacing(action(
             OPEN,
             "Открывает другой проект вместо нынешнего.",
@@ -132,6 +132,14 @@ pub(super) fn all() -> Vec<Capability> {
             ],
         )),
     ]
+}
+
+/// Запись отвечает тем, под какой личностью проект открыт теперь. `null` — пока писали, открыли другой.
+fn saving(action: Capability) -> Capability {
+    Capability {
+        output: output_schema::<Option<ProjectSaved>>(),
+        ..action
+    }
 }
 
 /// Действие, после которого открыт другой проект, отвечает тем, что открылось.

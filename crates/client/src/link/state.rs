@@ -2,7 +2,8 @@
 use super::news::{Listening, News, Queue, Return};
 use crate::{Error, line::Hangup};
 use protocol::{
-    Decision, EventBody, Job, JobId, QuestionId, Refusal, RequestId, ServerMessage, Topic, Welcome,
+    Decision, EventBody, Job, JobId, QuestionId, Refusal, RequestId, ServerMessage,
+    Topic, Welcome,
 };
 use std::collections::BTreeMap;
 
@@ -132,6 +133,7 @@ impl State {
                 topics: self.listening.wanted_topics(),
                 resume_after: welcome.event,
                 project: Some(welcome.project),
+                renamed: None,
             }));
         }
     }
@@ -153,6 +155,10 @@ impl State {
             ServerMessage::Refused { id: None, refusal } => self.take_last_words(refusal),
             ServerMessage::Event(event) => {
                 self.learn(&event.body);
+                if let EventBody::ProjectRenamed { project } = &event.body {
+                    let knowledge = &mut self.listening.knowledge;
+                    knowledge.named(event.number, project.clone());
+                }
                 if self.listening.is_new(&event) {
                     self.news.push(News::Event(event));
                 }
@@ -160,8 +166,12 @@ impl State {
             ServerMessage::Gap(gap) => {
                 self.gaps += 1;
                 self.listening.jump_to(gap.resume_after);
-                if gap.project.is_some() {
-                    self.listening.project_switched(gap.resume_after);
+                let knowledge = &mut self.listening.knowledge;
+                if let Some(project) = &gap.project {
+                    knowledge.switched(gap.resume_after, project.clone());
+                }
+                if let Some(project) = &gap.renamed {
+                    knowledge.named(gap.resume_after, project.clone());
                 }
                 let topics = gap.topics.iter().copied();
                 let wanted: Vec<Topic> = topics
@@ -182,10 +192,14 @@ impl State {
             answer => {
                 let asked = id_of(&answer).and_then(|id| self.asked.get_mut(&id));
                 if let Some(asked) = asked {
-                    if let ServerMessage::Subscribed { event, .. } = &answer {
-                        self.listening.has_begun(*event);
-                    }
+                    let begun = match &answer {
+                        ServerMessage::Subscribed { event, .. } => Some(*event),
+                        _ => None,
+                    };
                     *asked = Asked::Answered(Box::new(answer));
+                    if let Some(event) = begun {
+                        self.listening.has_begun(event);
+                    }
                 }
             }
         }

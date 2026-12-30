@@ -230,6 +230,7 @@ fn every_answer_survives_the_wire() {
             topics: vec![Topic::Document, Topic::Jobs],
             resume_after: EventNumber(40),
             project: Some(ProjectId::new("film").unwrap()),
+            renamed: Some(ProjectId::new("copy").unwrap()),
         }),
         ServerMessage::Preview {
             id,

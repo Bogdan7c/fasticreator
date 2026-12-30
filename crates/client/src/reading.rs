@@ -1,5 +1,5 @@
 //! Чтения: что редактор умеет, что можно сейчас, положение дел и сам проект.
-use crate::{Client, Error, News, Subscription};
+use crate::{Client, Error, News, Subscription, link::Basis};
 use protocol::{
     Ask, Availability, Capability, DocumentState, EventNumber, Page, PageOf, Place, Read, Request,
     Revision, ServerMessage, SessionId, Situation, Topic, Value,
@@ -46,7 +46,7 @@ impl Client {
 
     /// То же, но для самой библиотеки: программа этого ответа не видит, и увиденным он не считается.
     pub(crate) fn situation_for_library(&self) -> Result<(Situation, SessionId), Error> {
-        let (answer, kernel) = self.ask_naming_the_kernel(Request::Situation)?;
+        let (answer, kernel) = self.ask_naming_the_kernel(Request::Situation, &Basis::AnyKernel)?;
         match answer {
             ServerMessage::Situation { situation, .. } => Ok((*situation, kernel)),
             _ => Err(Error::Unexpected),

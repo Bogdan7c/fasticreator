@@ -31,7 +31,7 @@ use document::{
 use operations::Access;
 use protocol::{
     ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId,
-    ProjectOpened, Refusal, RefusalCode, Revision, SessionId, VariantId,
+    ProjectOpened, ProjectSaved, Refusal, RefusalCode, Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -362,6 +362,16 @@ impl Host {
                 return true;
             }
         }
+    }
+
+    /// Под какой личностью открыт проект `about` после записи. `None` — его уже сменили, и о смене расскажет разрыв.
+    pub fn saved_as(&self, about: ProjectTurn) -> Option<ProjectSaved> {
+        self.0.within(|inside, _| {
+            (inside.world.number == about.0).then(|| ProjectSaved {
+                event: inside.hub.last_event(),
+                project: inside.world.project.clone(),
+            })
+        })
     }
 
     /// Что открыли вместо проекта `about` и каким событием это стало; `None` — он всё ещё открыт. Каждый проект сменяют ровно

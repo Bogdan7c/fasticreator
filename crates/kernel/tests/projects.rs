@@ -634,3 +634,33 @@ fn old_versions_are_kept_only_for_guests() {
     desk.host.tick();
     assert_eq!(code(old(&owner, seen)).1, reasons::REVISION_FORGOTTEN);
 }
+
+/// Записанный отдельной копией тот же проект получает новую личность. Об этом говорят каждому, на какие бы темы он ни
+/// подписался: по личности после перезапуска редактора узнают, тот ли проект открыт. Запись в свой файл личности не меняет.
+#[test]
+fn a_copy_of_the_project_is_told_by_its_new_identity() {
+    let (desk, ann, _) = one();
+    let guest = desk.join("guest", Vec::new());
+    guest.listen(&[Topic::Playback]);
+    ann.listen(&[Topic::Document]);
+    let former = ann.situation().project;
+    let renames = |client: &Client| {
+        let news = client.news().into_iter();
+        news.filter_map(|body| match body {
+            EventBody::ProjectRenamed { project } => Some(project),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    let save = |target| {
+        let begin = desk.host.begin_save(target, Cause::kernel()).unwrap();
+        assert!(desk.host.complete_save(begin.ticket, WRITTEN));
+    };
+    save(SaveTarget::OwnFile);
+    assert_eq!(renames(&ann), []);
+    save(SaveTarget::OtherFile);
+    let now = ann.situation().project;
+    assert_ne!(now, former);
+    assert_eq!(renames(&ann), [now.clone()]);
+    assert_eq!(renames(&guest), [now]);
+}

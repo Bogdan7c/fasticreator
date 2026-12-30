@@ -1,6 +1,6 @@
 //! Просьба и ответ на неё, даже если связь по дороге оборвалась.
 use super::{
-    Link, News, Shared, Subscription,
+    Basis, Link, News, Shared, Subscription,
     state::{Asked, Decided, Phase},
 };
 use crate::{Error, line::NotSent};
@@ -61,15 +61,16 @@ impl Sent {
 impl Link {
     /// Просит и ждёт ответа. Оборвалась связь — просит ещё раз: ключ у просьбы прежний, и второй раз её не исполнят. `sent` —
     /// кем её посылали раньше: ту же просьбу повторяют и другим вызовом.
-    pub fn ask(
+    pub(crate) fn ask(
         &self,
         message: &mut ClientMessage,
         sent: &mut Option<Sent>,
+        basis: &Basis,
     ) -> Result<ServerMessage, Error> {
         let shared = &self.shared;
         let until = Instant::now() + shared.settings.answer_within;
         loop {
-            let (turn, asker, is_stranger) = shared.wait_for_line(until)?;
+            let (turn, asker) = shared.wait_for_line(until)?;
             // На каждую прежнюю посылку ответили отказом — значит, эта первая: повторять ещё нечего.
             match sent {
                 Some(former) if former.is_in_doubt => {
@@ -77,8 +78,9 @@ impl Link {
                 }
                 _ => *sent = None,
             }
-            // Смотрят на это под тем же замком, что и на связь: в другое ядро такая правка уже не уйдёт.
-            if is_stranger && changes_the_document(message) {
+            // Связь и запуск ядра за ней взяты одним взглядом: в другой запуск это дело уже не уйдёт, что бы ни увидели тем
+            // временем соседние потоки.
+            if !basis.is_good_for(&asker.session) {
                 let refusal = Refusal::new(RefusalCode::Conflict);
                 return Err(refusal.because(PROJECT_REPLACED).into());
             }
@@ -153,8 +155,10 @@ impl Link {
         if let Some(News::Gap(gap)) = &news
             && let Some(project) = &gap.project
         {
-            let listening = &mut state.listening;
-            listening.program_read_of_a_switch(gap.resume_after, project.clone());
+            // Открытое после смены могли уже записать копией.
+            let project = gap.renamed.as_ref().unwrap_or(project);
+            let knowledge = &mut state.listening.knowledge;
+            knowledge.program_read(gap.resume_after, project.clone());
         }
         match (news, &state.phase) {
             (Some(news), _) => Ok(Some(news)),
@@ -256,8 +260,8 @@ impl Link {
 }
 
 impl Shared {
-    /// Номер связи, чьими глазами по ней смотрит ядро, и не чужой ли программе проект за ней.
-    fn wait_for_line(&self, until: Instant) -> Result<(u64, Asker, bool), Error> {
+    /// Номер связи и чьими глазами по ней смотрит ядро.
+    fn wait_for_line(&self, until: Instant) -> Result<(u64, Asker), Error> {
         let state = self.wait_while(self.state(), until, |state| {
             matches!(state.phase, Phase::Arriving | Phase::Away)
         });
@@ -270,7 +274,7 @@ impl Shared {
                     client: welcome.client,
                     remembers_for: Duration::from_secs(welcome.limits.operations_kept_s),
                 };
-                Ok((state.turn, asker, state.listening.is_stranger()))
+                Ok((state.turn, asker))
             }
             Phase::Over(over) => Err(over.error()),
             Phase::Arriving | Phase::Away => Err(Error::Disconnected),
@@ -377,20 +381,6 @@ pub(crate) fn request(request: Request) -> ClientMessage {
 
 /// Так отказ называет ядро, когда просьба была о прежнем проекте.
 const PROJECT_REPLACED: &str = "project.replaced";
-
-/// Меняет ли просьба документ, называя версию, которую видела программа. Действия сюда не входят: их по `seen` судит ядро.
-fn changes_the_document(message: &ClientMessage) -> bool {
-    let ClientMessage::Request { request, .. } = message else {
-        return false;
-    };
-    matches!(
-        &**request,
-        Request::Edit(_)
-            | Request::Undo { .. }
-            | Request::Redo { .. }
-            | Request::Gesture(GestureStep::Begin { .. })
-    )
-}
 
 /// Можно ли прислать ещё раз то, что уже посылали. `is_remembered` — ядро помнит и нас, и ответ.
 fn may_repeat(message: &ClientMessage, is_remembered: bool) -> Result<(), Error> {

@@ -1,6 +1,6 @@
 //! Очередь одного клиента. Она ограничена, а клиента никто не ждёт.
 use super::{Eyes, Posted, Subject, sight::Seen};
-use protocol::{Event, EventNumber, Gap, ProjectId, Topic};
+use protocol::{Event, EventBody, EventNumber, Gap, ProjectId, Topic};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
@@ -96,6 +96,7 @@ impl Mailbox {
                 topics: topics.clone(),
                 resume_after: number,
                 project: Some(project),
+                renamed: None,
             }),
             ..Self::new(topics)
         };
@@ -145,16 +146,27 @@ impl Mailbox {
         let mut topics: Vec<Topic> = topics.collect();
         let mut is_counted = true;
         let mut project = None;
+        let mut renamed = None;
         if let Some(former) = self.gap.take() {
             is_counted = former.lost.is_some();
             lost += former.lost.unwrap_or(0);
             topics.extend(former.topics);
             project = former.project;
+            renamed = former.renamed;
         }
+        // Выброшенная весть о новой личности проекта не теряется: её назовёт сам разрыв.
+        let latest_name = given_up
+            .iter()
+            .filter_map(|posted| match &posted.event.body {
+                EventBody::ProjectRenamed { project } => Some(project.clone()),
+                _ => None,
+            });
+        renamed = latest_name.last().or(renamed);
         topics.sort();
         topics.dedup();
         let gap = Gap {
             project,
+            renamed,
             lost: is_counted.then_some(lost),
             topics,
             resume_after,

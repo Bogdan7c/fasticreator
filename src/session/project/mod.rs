@@ -141,8 +141,12 @@ impl ProjectActions {
             operation: Some(asked.operation.clone()),
         };
         match write(&host, &self.home, to, asked.project, cause) {
-            // Какая версия легла в файл, скажет событие `saved`.
-            Ok(()) => Ok(Acted::Done(Value::Null)),
+            // Какая версия легла в файл, скажет событие `saved`, а под какой личностью проект открыт теперь — ответ.
+            Ok(()) => {
+                let saved = serde_json::to_value(host.saved_as(asked.project));
+                let unknown = || Refusal::new(RefusalCode::OutcomeUnknown);
+                saved.map(Acted::Done).map_err(|_| unknown())
+            }
             Err(NotWritten::NoFile) => Err(not_named()),
             Err(NotWritten::Busy) => Err(busy()),
             Err(NotWritten::Replaced) => {

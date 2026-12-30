@@ -197,18 +197,20 @@ impl Inside {
         let Some(written) = self.writing.remove(&ticket).filter(|_| is_own) else {
             return is_own;
         };
-        if let Some(Ok(project)) = identity.map(name_of) {
-            if project != self.world.project {
-                self.hub.rename_project(&project);
-            }
-            self.world.project = project;
-        }
         let Writing {
             cause,
             grown,
             main,
             changes,
         } = written;
+        if let Some(Ok(project)) = identity.map(name_of)
+            && project != self.world.project
+        {
+            self.hub.rename_project(&project);
+            self.world.project = project.clone();
+            let body = EventBody::ProjectRenamed { project };
+            self.hub.publish(News::new(cause.clone(), body), now);
+        }
         record::saved(main.revision, &cause);
         self.branches.changes_in_file = changes;
         self.tell_saved(VariantId::MAIN, main, cause.clone(), now);
