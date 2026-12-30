@@ -5,13 +5,17 @@ use crate::{
     black_box::{FragmentId, ReportDraft, words::is_personal},
     config::AppConfig,
     theme::{fonts, shape::CONTROL_RADIUS},
+    ui::settings::rows::ticked,
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
     },
 };
-use egui::{Align, Id, RichText, Ui, WidgetInfo, WidgetType};
+use egui::{Align, Id, RichText, Ui};
 use recorder::{Choice, Item, Limit, Missing, Total};
+
+/// Пояснение стоит под подписью куска, а не под его галочкой.
+const REVEALS_INSET: f32 = 20.0;
 
 /// Чем занят отчёт в этом кадре.
 #[derive(Debug, Clone, Default)]
@@ -170,22 +174,25 @@ fn choosing(
 }
 
 fn piece(ui: &mut Ui, config: &AppConfig, item: &Item, asked: &mut Vec<DiagnosticsAction>) {
-    let mut is_included = item.is_included;
     let title = words::item_title(item);
-    let text = RichText::new(&title).color(config.theme.text_primary);
     ui.horizontal(|line| {
-        let tick = line.checkbox(&mut is_included, text);
-        tick.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, is_included, &title));
-        if tick.changed() {
-            let choice = if is_included {
-                Choice::Include
-            } else {
+        if ticked(line, config, &title, item.is_included) {
+            let choice = if item.is_included {
                 Choice::Exclude
+            } else {
+                Choice::Include
             };
             asked.push(DiagnosticsAction::ChoosePiece(item.id, choice));
         }
-        line.colored_label(config.theme.text_secondary, words::item_note(item));
+        line.colored_label(config.theme.text_secondary, words::item_size(item));
     });
+    if let Some(shown) = words::item_reveals(item) {
+        ui.horizontal(|line| {
+            line.add_space(REVEALS_INSET);
+            // В столбце длинная фраза переносится, а не раздвигает окно.
+            line.vertical(|text| text.colored_label(config.theme.text_secondary, shown));
+        });
+    }
 }
 
 /// Список, который раскрывают щелчком: читать его нужно не каждому.

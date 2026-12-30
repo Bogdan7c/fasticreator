@@ -1,13 +1,18 @@
 //! Слова страницы: происшествия, причины и состояние записи по-английски и без жаргона.
 
+use super::recording::Unit;
 use crate::{
     black_box::{
-        Broken, Cause, DiskState, Happening, Incident, IncidentState, ReportRefusal, Status, Step,
+        Broken, CaptureRefusal, CaptureStatus, Cause, DiskState, Happening, Incident,
+        IncidentState, ReportRefusal, Status, Step,
         words::{is_personal, piece, sensitivity, why_missing},
     },
     ui::settings::storage::size_text,
 };
-use recorder::{Item, Missing, PinRefused, Size, Total};
+use recorder::{
+    CapturePoint, Item, Metric, Missing, PinRefused, Size, Total, TriggerKind, Unavailable,
+    WhyUnavailable,
+};
 use std::{
     io,
     path::Path,
@@ -18,11 +23,17 @@ pub(super) const ABOUT: &str = "The editor remembers its last minutes: which fra
      computer was busy with, what failed. Names, texts and pictures are not recorded. Nothing leaves this \
      computer.";
 
+/// С этого размера [`size_text`] называет число, а не «меньше чем».
+const SMALLEST_SHOWN: u64 = 100_000;
+
 pub(super) const NOTHING_WRONG: &str = "Nothing has gone wrong since the editor started.";
 
 /// Промежуток так, как его читают: миллисекунды, секунды.
-fn length_text(length: Duration) -> String {
-    if length < Duration::from_secs(1) {
+pub(super) fn length_text(length: Duration) -> String {
+    if length < Duration::from_millis(10) {
+        // Звенья одной правки идут вплотную: без долей они все стояли бы на нуле.
+        format!("{:.1} ms", length.as_secs_f64() * 1e3)
+    } else if length < Duration::from_secs(1) {
         format!("{} ms", length.as_millis())
     } else {
         format!("{:.1} s", length.as_secs_f64())
@@ -66,7 +77,7 @@ pub(super) fn title(happening: Happening) -> String {
     }
 }
 
-fn step_text(step: Step) -> &'static str {
+pub(super) fn step_text(step: Step) -> &'static str {
     match step {
         Step::Drawing => "The video card took long to draw it",
         Step::CardBusy => "The video card was busy with other work",
@@ -101,7 +112,7 @@ fn cause_text(cause: Cause) -> Option<String> {
             Some(format!("Most likely {first}{}", letters.as_str()))
         }
         Cause::NoSingleStep => Some("No single step explains the delay".to_owned()),
-        Cause::NeedsTimings => Some("Choose \u{201c}With timings\u{201d} to see why".to_owned()),
+        Cause::NeedsTimings => Some("Timings were off, so the cause is not known".to_owned()),
         Cause::NotSought => None,
     }
 }
@@ -235,6 +246,138 @@ pub(super) fn memory(status: &Status) -> String {
     }
 }
 
+/// Сколько пишется прямо сейчас и чего это стоит.
+pub(super) fn cost(status: &Status) -> String {
+    if !status.is_recording() {
+        return "Right now nothing is being recorded.".to_owned();
+    }
+    let mut lacking = status.unavailable.iter();
+    if lacking.any(|own| own.metric == Metric::Rates) {
+        return "Recording has just started: what it costs will be known in a moment.".to_owned();
+    }
+    let permille = status.cost.collector_permille + status.cost.disk_permille;
+    let share = if permille == 0 {
+        "less than 0.1%".to_owned()
+    } else {
+        format!("{:.1}%", f64::from(permille) / 10.0)
+    };
+    let records = status.cost.records_per_second;
+    let mut text = format!("Right now: {records} records a second, {share} of one processor core.");
+    if status.is_deep {
+        text.push_str(" Deep recording is on: it makes the editor slower.");
+    }
+    text
+}
+
+/// Как идёт съёмка изнутри.
+pub(super) fn capturing(status: &CaptureStatus) -> String {
+    let mut text = if status.taking > 0 {
+        "Taking pictures\u{2026}".to_owned()
+    } else if status.is_ready {
+        format!(
+            "{} frames are ready, {} of video memory.",
+            status.ready_frames,
+            size_text(status.card_bytes)
+        )
+    } else {
+        "Off. It costs nothing until you ask.".to_owned()
+    };
+    if let Some(why) = status.last_refusal {
+        let why = match why {
+            CaptureRefusal::NotAllowed => "such contents are not allowed",
+            CaptureRefusal::NoRoom => "there is no room for them",
+            CaptureRefusal::IncidentGone => "the moment was forgotten",
+            CaptureRefusal::CardFailed => "the video card could not do it",
+            CaptureRefusal::Behind => "the computer could not keep up",
+        };
+        text.push_str(&format!(
+            " {} pictures were not taken: {why}.",
+            status.refused
+        ));
+    }
+    text
+}
+
+pub(super) const fn taken_after(kind: TriggerKind) -> &'static str {
+    match kind {
+        TriggerKind::Manual => "The button that keeps the last moments",
+        TriggerKind::Error => "Any error",
+        TriggerKind::LongFrame => "Any late frame",
+        TriggerKind::Desynchronization => "Picture and sound drifting apart",
+        TriggerKind::MemoryShortage => "Video memory running out",
+        TriggerKind::DeviceLost => "Losing a device",
+    }
+}
+
+pub(super) const fn point(point: CapturePoint) -> &'static str {
+    match point {
+        CapturePoint::Source => "The picture of the file, before anything is done to it",
+        CapturePoint::Clip => "Each clip after its effects and color",
+        CapturePoint::Mask => "Masks",
+        CapturePoint::Matter => "Numbers of water, sand, smoke and fire",
+        CapturePoint::Frame => "The finished frame",
+        CapturePoint::Sound => "The sound sent to the sound card",
+    }
+}
+
+/// Какого числа здесь нет и почему.
+pub(super) fn unavailable(own: &Unavailable) -> String {
+    let what = match own.metric {
+        Metric::FreeSpace => "Free space on the disk",
+        Metric::CostOnWriters => "Time the records take from the parts that write them",
+        Metric::DeviceTime => "Time on the clock of the video card",
+        Metric::Rates => "Records a second",
+        Metric::DiskUse => "Space used on the disk",
+    };
+    let why = match own.why {
+        WhyUnavailable::StorageDoesNotSay => "the disk does not tell it",
+        WhyUnavailable::MeasuringCostsMore => "measuring it would cost more than the records",
+        WhyUnavailable::ClocksNotCompared => "the clocks have not been compared yet",
+        WhyUnavailable::NotMeasuredYet => "recording has just started",
+        WhyUnavailable::NothingWritten => "nothing is written there",
+    };
+    format!("{what}: {why}")
+}
+
+pub(super) const MEMORY_ONLY: &str = "Memory only: if the editor crashes or the power goes, nothing of this is left. Turn on \
+     \u{201c}Keep on disk too\u{201d} to have it afterwards.";
+pub(super) const LEVELS: &str = "How much each part of the editor writes. \u{201c}Every frame\u{201d} and \
+     \u{201c}Everything\u{201d} make it slower: use them while looking for one problem.";
+pub(super) const RINGS: &str = "More memory means a longer past. Changes after a restart.";
+pub(super) const FRAGMENT: &str =
+    "Each problem in the list holds its own copy of the records around it.";
+pub(super) const ROTATION: &str =
+    "Old files are deleted one by one, so smaller files free the space more evenly.";
+pub(super) const COMPRESSION: &str = "0 writes as is, 9 takes the least space and the most work.";
+pub(super) const CLEARING: &str = "The file being written and the kept moments stay.";
+pub(super) const REPORT_CONTENTS: &str =
+    "What goes into a report you choose each time before saving it.";
+pub(super) const RESET: &str = "Files already written stay where they are.";
+pub(super) const PROBLEMS: &str =
+    "When one of these happens, the editor keeps the time around it by itself.";
+pub(super) const AROUND: &str = "Before a problem there is only what the memory still holds.";
+pub(super) const NO_ROOM: &str = "A moment you kept yourself never gives way.";
+pub(super) const CAPTURES: &str = "Shows what a frame is made of: the clip, its mask, the finished picture. Taken only when you ask \
+     or allow it here, kept in memory, and it goes nowhere until you save it in a report.";
+pub(super) const READY_FRAMES: &str =
+    "Then a problem also shows the frames before it. Every frame costs more while this is on.";
+pub(super) const CAPTURE_ROOM: &str =
+    "The same limit holds for video memory while the frames wait.";
+pub(super) const NO_TIMINGS: &str = "Timings were off, so what took the time is not known.";
+pub(super) const TIMINGS_ARE_ON: &str = "They are on now: the next problem will tell more.";
+pub(super) const NOTHING_TO_FOLLOW: &str =
+    "Nothing single stands behind this moment. Save a report to look through all the records.";
+pub(super) const NEVER_ARRIVED: &str = "The records do not show it reaching the screen or a file.";
+pub(super) const MAY_BE_MORE: &str = "Part of the records is missing, so there may be more to it.";
+
+pub(crate) const fn clearing(is_asked: bool) -> &'static str {
+    if is_asked {
+        "Old records are being deleted"
+    } else {
+        "Nothing is being written to the disk"
+    }
+}
+
 pub(super) fn disk_promise(megabytes: u32, days: Option<u64>) -> String {
     let kept = match days {
         Some(1) => ", for 1 day".to_owned(),
@@ -289,7 +432,7 @@ pub(super) fn notes(status: &Status, waits_for_restart: bool, was_corrected: boo
         notes.push("Some changes take effect after a restart.".to_owned());
     }
     if was_corrected {
-        notes.push("Some numbers in the settings file were out of range.".to_owned());
+        notes.push("Some numbers were out of range: the nearest allowed ones are used.".to_owned());
     }
     notes
 }
@@ -324,7 +467,7 @@ pub(crate) fn report_refusal(refusal: &ReportRefusal) -> String {
         ReportRefusal::Unavailable(_) => "this moment is no longer kept.".to_owned(),
         ReportRefusal::TooLarge { limit_bytes } => format!(
             "it is larger than the allowed {}. Leave something out.",
-            size_text(*limit_bytes)
+            limit_text(*limit_bytes)
         ),
         ReportRefusal::Failed(reason) => reason.clone(),
     };
@@ -343,23 +486,32 @@ pub(super) fn item_title(item: &Item) -> String {
     }
 }
 
-/// Сколько кусок займёт и что в нём видно.
-pub(super) fn item_note(item: &Item) -> String {
-    let size = match item.size {
+/// Сколько кусок займёт.
+pub(super) fn item_size(item: &Item) -> String {
+    match item.size {
         Size::Exactly(bytes) => size_text(bytes),
+        // «До меньше чем» сказать нельзя: у крошечного куска предел и есть ответ.
+        Size::AtMost(bytes) if bytes < SMALLEST_SHOWN => size_text(bytes),
         Size::AtMost(bytes) => format!("up to {}", size_text(bytes)),
         Size::Unknown => "size not known".to_owned(),
-    };
+    }
+}
+
+/// Что в куске видно о человеке и его работе. `None` — ничего.
+pub(super) fn item_reveals(item: &Item) -> Option<String> {
     let personal = item.sensitivity.iter().filter(|own| is_personal(**own));
     let personal: Vec<_> = personal.map(|own| sensitivity(*own)).collect();
-    if personal.is_empty() {
-        return size;
-    }
-    format!("{size} \u{b7} shows {}", personal.join(", "))
+    (!personal.is_empty()).then(|| format!("Shows {}", personal.join(", ")))
 }
 
 pub(super) fn missing(missing: &Missing) -> String {
     format!("{}: {}", piece(missing.kind), why_missing(missing.why))
+}
+
+/// Предел теми же мегабайтами, что и в поле, где его ставят.
+fn limit_text(bytes: u64) -> String {
+    let unit = Unit::MEGABYTES;
+    format!("{}{}", bytes / unit.size, unit.suffix)
 }
 
 pub(super) fn report_size(total: Total, limit_bytes: u64) -> String {
@@ -368,8 +520,8 @@ pub(super) fn report_size(total: Total, limit_bytes: u64) -> String {
     } else {
         ""
     };
-    let (size, limit) = (size_text(total.bytes), size_text(limit_bytes));
-    format!("{size}{more}. A report may take up to {limit}.")
+    let (size, limit) = (size_text(total.bytes), limit_text(limit_bytes));
+    format!("{size}{more} in all. A report may take up to {limit}.")
 }
 
 pub(crate) fn folder_not_opened(error: &io::Error) -> String {

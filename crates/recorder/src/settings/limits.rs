@@ -12,45 +12,7 @@ pub struct Correction {
     pub used: u64,
 }
 
-const KIB: u64 = 1024;
-const MIB: u64 = 1024 * KIB;
-const GIB: u64 = 1024 * MIB;
-const SECOND: u64 = 1000;
-const HOUR: u64 = 3600 * SECOND;
-const DAY: u64 = 24 * HOUR;
-
-// Пределы защищают от описки, а не выбирают за человека: снизу — наименьшее, при котором запись ещё
-// работает, сверху — заведомо больше любой разумной нужды.
-const RINGS_BYTES: RangeInclusive<u64> = MIB..=4 * GIB;
-const RECORDS_PER_THREAD: RangeInclusive<u64> = 64..=1 << 20;
-const PINNED_BYTES: RangeInclusive<u64> = 64 * KIB..=4 * GIB;
-const LEAST_FRAGMENT: u64 = 16 * KIB;
-const QUOTA_BYTES: RangeInclusive<u64> = 256 * KIB..=1024 * GIB;
-/// Файл журнала читают целиком в память, поэтому сверху он ограничен строже остальных.
-const SEGMENT_BYTES: RangeInclusive<u64> = 64 * KIB..=256 * MIB;
-const SEGMENT_LENGTH: RangeInclusive<u64> = SECOND..=DAY;
-const KEEP_FOR: RangeInclusive<u64> = HOUR..=3650 * DAY;
-const STOP_AFTER: RangeInclusive<u64> = SECOND..=365 * DAY;
-const QUEUE_BYTES: RangeInclusive<u64> = 32 * KIB..=GIB;
-const BLOCK_BYTES: RangeInclusive<u64> = 4 * KIB..=16 * MIB;
-const FLUSH_EVERY: RangeInclusive<u64> = 10..=60 * SECOND;
-const RETRY_AFTER: RangeInclusive<u64> = 10..=HOUR;
-const COMPRESSION: RangeInclusive<u64> = 0..=9;
-const WINDOW: RangeInclusive<u64> = 0..=HOUR;
-const FRAGMENTS: RangeInclusive<u64> = 1..=1000;
-const THRESHOLD: RangeInclusive<u64> = 1..=HOUR;
-const PERCENT: RangeInclusive<u64> = 1..=100;
-const CAPTURE_BYTES: RangeInclusive<u64> = MIB..=64 * GIB;
-const EVERY_FRAME: RangeInclusive<u64> = 1..=1 << 20;
-const CAPTURED_FRAMES: RangeInclusive<u64> = 0..=1000;
-/// Меньше восьми точек на картинке не разобрать ничего, а больше стороны текстуры у видеокарт не бывает.
-const LONGEST_SIDE: RangeInclusive<u64> = 8..=16_384;
-const NUMBERS_BYTES: RangeInclusive<u64> = KIB..=GIB;
-const CAPTURED_SOUND: RangeInclusive<u64> = 0..=60 * SECOND;
-const CAPTURE_WAIT: RangeInclusive<u64> = 100..=HOUR;
-const PACKAGE_BYTES: RangeInclusive<u64> = MIB..=1024 * GIB;
-const COLLECT_EVERY: RangeInclusive<u64> = 5..=5 * SECOND;
-const PATIENCE: RangeInclusive<u64> = 0..=60 * SECOND;
+use super::bounds::*;
 
 /// Во сколько раз файл журнала меньше квоты самое меньшее: квота освобождается целыми файлами.
 const SEGMENTS_IN_QUOTA: u64 = 4;
@@ -146,7 +108,7 @@ impl Settings {
         judge.clamp(
             "memory.fragment_bytes",
             &mut memory.fragment_bytes,
-            LEAST_FRAGMENT..=memory.pinned_bytes,
+            FRAGMENT_BYTES.min_end(memory.pinned_bytes),
         );
 
         let disk = &mut self.disk;

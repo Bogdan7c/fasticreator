@@ -2,6 +2,7 @@
 //! обратно, а показанный кадр находит правку, из-за которой нарисован.
 
 mod captures;
+mod page;
 mod reports;
 
 use super::{
@@ -157,6 +158,11 @@ fn press(window: &mut Window, label: &str) {
     window.click(label);
 }
 
+/// Раскрывает всё, чего на первом взгляде нет.
+fn open_settings(window: &mut Window) {
+    press(window, "Recording settings");
+}
+
 #[test]
 fn a_late_frame_is_listed_with_its_cause() {
     let mut bench = Bench::new(quick(|settings| settings.set_detail(Detail::Timings)));
@@ -205,7 +211,7 @@ fn without_timings_the_page_says_how_to_learn_the_cause() {
     let mut bench = Bench::new(quick(|_| {}));
     bench.open_page();
     bench.late_frame(2);
-    bench.wait_for_words("With timings\u{201d} to see why");
+    bench.wait_for_words("Timings were off, so the cause is not known");
     assert_eq!(bench.incidents()[0].cause, Cause::NeedsTimings);
 }
 
@@ -241,7 +247,8 @@ fn a_choice_made_on_the_page_survives_a_restart_and_changes_what_is_recorded() {
     let mut bench = Bench::new(quick(|_| {}));
     bench.window.app().workspace = Workspace::new(SettingsHome::at(file.clone()));
     bench.open_page();
-    bench.window.click("With timings");
+    open_settings(&mut bench.window);
+    press(&mut bench.window, "With timings");
     bench.window.app().workspace.flush();
 
     let read = WorkspaceStore::at(file).load().contents.settings;
@@ -429,9 +436,10 @@ fn a_change_of_detail_that_needs_longer_memory_is_said_until_it_is_undone() {
     let mut bench = Bench::new(quick(|_| {}));
     bench.open_page();
     assert!(!shows(&mut bench.window, "after a restart"));
-    bench.window.click("With timings");
+    open_settings(&mut bench.window);
+    press(&mut bench.window, "With timings");
     bench.wait_for_words("after a restart");
-    bench.window.click("Events");
+    press(&mut bench.window, "Events");
     bench.wait("пометка снята", |window| {
         !shows(window, "after a restart")
     });

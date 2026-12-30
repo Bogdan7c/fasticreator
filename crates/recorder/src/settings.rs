@@ -2,6 +2,7 @@
 //! умолчаний не держит.
 //!
 //! Из коробки — уровень «События» в памяти. На диск без явного включения не попадает ничего.
+pub mod bounds;
 mod levels;
 mod limits;
 
@@ -340,6 +341,11 @@ impl Settings {
             memory_bytes: usize::try_from(memory.rings_bytes).unwrap_or(usize::MAX),
             records_per_thread: NonZeroUsize::new(records).unwrap_or(NonZeroUsize::MIN),
         }
+    }
+
+    /// Пишется ли что-то дороже обычной телеметрии: подробности кадров или кадры наготове.
+    pub fn is_deep(&self) -> bool {
+        self.ring_levels().deepest() > Level::Telemetry || self.captures.enabled
     }
 
     /// Сколько писать в кольца, чтобы хватило каждому включённому приёмнику.

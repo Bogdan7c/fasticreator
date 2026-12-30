@@ -11,9 +11,23 @@ const TEXT_SIZE: f32 = 11.0;
 const SIDE_INSET: f32 = 18.0;
 const GROUP_GAP: f32 = 16.0;
 
-/// Рисует полосу. `true` — щёлкнули по размеру кадра: человек хочет его сменить.
-pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project) -> bool {
-    let mut asks_for_settings = false;
+/// Куда ведёт щелчок по полосе.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusBarRequest {
+    /// По размеру кадра: человек хочет его сменить.
+    ProjectSettings,
+    /// По знаку глубокой записи: где её убавить.
+    Diagnostics,
+}
+
+/// Рисует полосу и отвечает, куда по ней щёлкнули.
+pub fn show(
+    ui: &mut Ui,
+    state: &UiState,
+    config: &AppConfig,
+    project: &Project,
+) -> Option<StatusBarRequest> {
+    let mut asked = None;
     let quiet = |text: String| {
         RichText::new(text)
             .size(TEXT_SIZE)
@@ -24,7 +38,9 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
         row.add_space(SIDE_INSET);
         let format = Label::new(quiet(project.settings().label())).sense(Sense::click());
         let format = row.add(format).on_hover_cursor(CursorIcon::PointingHand);
-        asks_for_settings = format.on_hover_text("Project settings").clicked();
+        if format.on_hover_text("Project settings").clicked() {
+            asked = Some(StatusBarRequest::ProjectSettings);
+        }
         row.label(quiet(format!("Tracks: {}", project.tracks().len())));
         row.label(quiet(format!("Clips: {}", project.clip_count())));
         if state.dropped_frames > 0 {
@@ -43,6 +59,16 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
             row.label(quiet(format!("Proxies: {ready} of {whole}")))
                 .on_hover_text("Light copies of heavy files are made while you are not editing");
         }
+        if state.is_recording_deeply {
+            let sign = RichText::new("Deep recording").size(TEXT_SIZE);
+            let sign = Label::new(sign.color(config.theme.accent)).sense(Sense::click());
+            let sign = row.add(sign).on_hover_cursor(CursorIcon::PointingHand);
+            let about =
+                "The editor records every frame in detail. This makes it slower. Click to change";
+            if sign.on_hover_text(about).clicked() {
+                asked = Some(StatusBarRequest::Diagnostics);
+            }
+        }
         row.with_layout(Layout::right_to_left(Align::Center), |right| {
             right.add_space(SIDE_INSET);
             right.label(quiet("Fasticreator 0.1".to_owned()));
@@ -52,7 +78,7 @@ pub fn show(ui: &mut Ui, state: &UiState, config: &AppConfig, project: &Project)
             });
         });
     });
-    asks_for_settings
+    asked
 }
 
 /// Сообщение живёт несколько секунд и должно быть заметно, пока оно есть. Длинное обрезано, а целиком — в подсказке, вместе с

@@ -11,6 +11,7 @@ mod errand;
 mod evidence;
 mod incident;
 mod inputs;
+mod journey;
 mod papers;
 mod report;
 mod signals;
@@ -19,12 +20,13 @@ mod tests;
 mod witness;
 pub mod words;
 
-pub use captures::{CaptureStatus, CaptureWish, Captures};
+pub use captures::{CaptureStatus, CaptureWish, Captures, Refusal as CaptureRefusal};
 pub use desk::ReportRefusal;
 pub use errand::Errand;
 pub use incident::{Cause, Happening, Incident, IncidentState, Step};
+pub use journey::{ARRIVALS, Journey, JourneyEnd, JourneyLink, Opened};
 pub use papers::{CardFacts, SettingFact};
-pub use recorder::{DiskState, FragmentId, Settings, Status};
+pub use recorder::{DiskState, FragmentId, Kin, Settings, Status};
 pub use report::ReportDraft;
 pub use witness::{JournalQuestion, NoAnswer, ToldIncident, When, Witness, subject_of};
 
@@ -78,6 +80,8 @@ struct Live {
     desk: Desk,
     /// Разобранные происшествия. `None` — разбор заказан или невозможен.
     told: HashMap<FragmentId, Option<Told>>,
+    /// Происшествие, которое человек раскрыл. Оно одно: страница читается сверху вниз.
+    opened: Option<(FragmentId, Opened)>,
     /// Отчёт готовят или пишут.
     is_busy: bool,
     captures: Captures,
@@ -140,6 +144,7 @@ impl BlackBox {
                     journal,
                     desk,
                     told: HashMap::new(),
+                    opened: None,
                     is_busy: false,
                 });
             }
@@ -221,8 +226,9 @@ impl BlackBox {
         let Some(live) = &mut self.live else {
             return Vec::new();
         };
-        live.told
-            .retain(|id, _| status.fragments.iter().any(|fragment| fragment.id == *id));
+        let is_kept = |id: FragmentId| status.fragments.iter().any(|fragment| fragment.id == id);
+        live.told.retain(|id, _| is_kept(*id));
+        live.opened.take_if(|(id, _)| !is_kept(*id));
         let unread: Vec<_> = status
             .fragments
             .iter()
@@ -271,6 +277,48 @@ impl BlackBox {
         }
     }
 
+    /// Раскрывает происшествие: его путь разбирают в фоне, а готовое отдаёт [`opened`](Self::opened).
+    pub fn open_incident(&mut self, id: FragmentId) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        let status = live.flight.status();
+        let known = status.fragments.iter().find(|fragment| fragment.id == id);
+        let is_asked = known.is_some_and(|own| live.desk.ask(Job::Open(id, own.fired)));
+        let now = if is_asked {
+            Opened::Reading
+        } else {
+            Opened::Gone
+        };
+        live.opened = Some((id, now));
+    }
+
+    pub fn close_incident(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.opened = None;
+        }
+    }
+
+    pub fn opened(&self) -> Option<&(FragmentId, Opened)> {
+        self.live.as_ref()?.opened.as_ref()
+    }
+
+    /// Стирает прошлые файлы журнала, кроме нынешнего и тех, где лежат сбережённые происшествия. `false` — на диск не пишут, и стирать
+    /// некому.
+    pub fn clear_disk(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.flight.clear_disk())
+    }
+
+    /// Идёт ли запись дороже обычной: подробности каждого кадра, кадры наготове или съёмка по просьбе. О ней человеку говорят и вне
+    /// страницы.
+    pub fn is_recording_deeply(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| {
+            live.flight.settings().is_deep() || live.captures.status().taking > 0
+        })
+    }
+
     /// Собирает черновик отчёта; `story` — рассказ о происшествии для человека. Готовый приходит из [`poll`](Self::poll).
     pub fn prepare_report(&mut self, id: FragmentId, story: String) {
         self.ask(Job::Prepare { id, story });
@@ -300,6 +348,13 @@ impl BlackBox {
             let about_report = match answer {
                 Answer::Read(read) => {
                     live.told.extend(read);
+                    continue;
+                }
+                Answer::Opened(id, told) => {
+                    // Пока разбирали, человек мог закрыть его или открыть другое.
+                    if let Some((_, known)) = live.opened.as_mut().filter(|(own, _)| *own == id) {
+                        *known = told;
+                    }
                     continue;
                 }
                 Answer::Prepared(Ok(draft)) => ReportNews::Prepared(draft),

@@ -1,5 +1,6 @@
 //! Слова отчёта для человека: одни и те же на странице, в самом отчёте и у команды, которая отчёт проверяет.
 use recorder::{Conclusion, Limit, PieceKind, Sensitivity, WhyMissing};
+use trace::{Level, Subsystem};
 
 /// Что за кусок.
 pub const fn piece(kind: PieceKind) -> &'static str {
@@ -19,6 +20,41 @@ pub const fn piece(kind: PieceKind) -> &'static str {
         PieceKind::Buffer => "Captured numbers",
         PieceKind::Sound => "Captured sound",
         PieceKind::Log => "Summary in plain words",
+    }
+}
+
+/// Какая часть редактора пишет.
+pub const fn subsystem(part: Subsystem) -> &'static str {
+    match part {
+        Subsystem::Interface => "Window",
+        Subsystem::Commands => "Changes and requests",
+        Subsystem::Timeline => "Timeline",
+        Subsystem::Files => "Project files",
+        Subsystem::Decoding => "Reading video and sound",
+        Subsystem::Playback => "Playback",
+        Subsystem::Sound => "Sound",
+        Subsystem::Synchronization => "Picture and sound together",
+        Subsystem::Memory => "Video memory",
+        Subsystem::Card => "Video card",
+        Subsystem::Color => "Color",
+        Subsystem::Physics => "Physics",
+        Subsystem::Networks => "Neural networks",
+        Subsystem::Cache => "Finished results kept for later",
+        Subsystem::Jobs => "Background work",
+        Subsystem::Export => "Export",
+        Subsystem::Tools => "Helper programs",
+        Subsystem::Clients => "Connected programs",
+    }
+}
+
+/// Насколько подробно она пишет.
+pub const fn level(level: Level) -> &'static str {
+    match level {
+        Level::Off => "Nothing",
+        Level::Events => "Events",
+        Level::Telemetry => "With timings",
+        Level::FrameSnapshot => "Every frame",
+        Level::Trace => "Everything",
     }
 }
 

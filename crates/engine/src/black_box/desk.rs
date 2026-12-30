@@ -1,6 +1,12 @@
 //! Фоновая работа чёрного ящика: разбор рассказов и запись отчёта. Окно только просит и забирает ответы.
 
-use super::{incident::Told, papers::Papers, report::ReportDraft, signals};
+use super::{
+    incident::Told,
+    journey::{self, Opened},
+    papers::Papers,
+    report::ReportDraft,
+    signals,
+};
 use recorder::{Cancel, Fired, FlightRecorder, FragmentId, FragmentNotReady};
 use std::{
     io,
@@ -29,6 +35,8 @@ pub enum ReportRefusal {
 
 pub(super) enum Job {
     Read(Vec<(FragmentId, Fired)>),
+    /// Человек открыл происшествие: нужен его путь.
+    Open(FragmentId, Fired),
     /// Собрать черновик отчёта: на диск это ничего не пишет.
     Prepare {
         id: FragmentId,
@@ -43,6 +51,7 @@ pub(super) enum Job {
 pub(super) enum Answer {
     /// `None` — рассказа об этом фрагменте получить нельзя.
     Read(Vec<(FragmentId, Option<Told>)>),
+    Opened(FragmentId, Opened),
     Prepared(Result<Box<ReportDraft>, ReportRefusal>),
     /// Черновик возвращается, если записать его не вышло: выбирать заново не придётся.
     Saved(Result<PathBuf, (ReportRefusal, Box<ReportDraft>)>),
@@ -115,6 +124,11 @@ fn serve(
                     })
                     .collect(),
             ),
+            Job::Open(id, fired) => {
+                let story = flight.fragment(id);
+                let told = story.map(|story| Opened::Told(journey::read(&story, fired)));
+                Answer::Opened(id, told.unwrap_or(Opened::Gone))
+            }
             Job::Prepare { id, story } => {
                 let draft = ReportDraft::prepare((flight, papers), id, story, cancel);
                 Answer::Prepared(draft.map(Box::new))

@@ -467,11 +467,6 @@ impl Collector {
             Metric::Rates,
             WhyUnavailable::NotMeasuredYet,
         );
-        let deepest = Subsystem::ALL
-            .iter()
-            .map(|subsystem| self.recorder.level(*subsystem))
-            .max()
-            .unwrap_or(Level::Off);
         Status {
             memory: MemoryStatus {
                 is_on: settings.memory.enabled,
@@ -498,7 +493,7 @@ impl Collector {
                 disk_permille: disk.busy_permille,
                 ..self.meter.last.unwrap_or_default()
             },
-            is_deep: deepest > Level::Telemetry || settings.captures.enabled,
+            is_deep: settings.is_deep(),
             unavailable,
             disk,
         }

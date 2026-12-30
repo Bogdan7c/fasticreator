@@ -106,7 +106,7 @@ pub use package::{
 pub use query::{Answer, Page, Place, Query, Row, Scope};
 pub use settings::{
     Captures, Correction, Disk, LengthTrigger, Levels, Memory, Occurrence, Pace,
-    Package as PackageSettings, Settings, ShareTrigger, Survival, Triggers, WhenFull,
+    Package as PackageSettings, Settings, ShareTrigger, Survival, Triggers, WhenFull, bounds,
 };
 pub use status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable};
 pub use storage::{Claim, Folders, Sink, Storage, Storages, StoredFile};

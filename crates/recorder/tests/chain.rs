@@ -10,6 +10,7 @@ use trace::{
     RevisionId, Subsystem, VariantId,
 };
 
+static RECEIVED: Label = Label::new(Subsystem::Commands, Level::Events, "test.received");
 static RELEASED: Label = Label::new(Subsystem::Commands, Level::Events, "test.released");
 static PLAN: Label = Label::new(Subsystem::Playback, Level::Events, "test.plan");
 static ORDERED: Label = Label::new(Subsystem::Playback, Level::Events, "test.ordered");
@@ -33,6 +34,8 @@ fn tell(stand: &Stand) {
         })
         .unwrap();
     for (number, variant) in [(1, 10), (2, 20)] {
+        let request = OperationId::new(number);
+        writer.event(&RECEIVED).about(request).send();
         writer
             .event(&RELEASED)
             .about(RevisionId::new(number))
@@ -132,6 +135,7 @@ fn from_the_frame_the_chain_leads_back_to_the_request_and_not_to_its_neighbours(
 fn a_chain_cut_short_says_so() {
     let (_stand, story) = told(|_| {});
     let whole = story.chain(OperationId::new(1).into(), &[], ENOUGH);
+    assert!(whole.is_complete, "{whole:?}");
     let most = NonZeroUsize::new(2).unwrap();
     let cut = story.chain(OperationId::new(1).into(), &[], most);
     assert_eq!((cut.links.len(), cut.links_in_all), (2, whole.links.len()));

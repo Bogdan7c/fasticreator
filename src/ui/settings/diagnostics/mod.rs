@@ -1,5 +1,8 @@
 //! Страница «Diagnostics»: что редактор помнит о себе и что за это время пошло не так.
 
+mod journey;
+mod problems;
+mod recording;
 mod report;
 pub(crate) mod words;
 
@@ -7,20 +10,18 @@ pub use report::ReportView;
 
 use super::{
     SettingsAction, SettingsView,
-    rows::{hint, row, switch, wide},
+    rows::{hint, switch},
 };
 use crate::preferences::touched::Touched;
 use crate::{
-    black_box::{Broken, FragmentId, Incident, IncidentState, Status},
+    black_box::{Broken, CaptureStatus, FragmentId, Incident, IncidentState, Opened, Status},
     config::AppConfig,
     theme::{fonts, shape::CONTROL_RADIUS},
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
-        number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
-        segmented::segmented,
     },
-    workspace::{BlackBoxSettings, Detail, WorkspaceAction},
+    workspace::{BlackBoxSettings, WorkspaceAction},
 };
 use egui::{Align, Layout, Margin, Sense, Ui, Vec2};
 use recorder::{Choice, ItemId};
@@ -36,6 +37,9 @@ pub struct DiagnosticsView {
     pub broken: Option<Broken>,
     pub status: Option<Status>,
     pub incidents: Vec<Incident>,
+    /// Раскрытое происшествие.
+    pub opened: Option<(FragmentId, Opened)>,
+    pub captures: CaptureStatus,
     pub report: ReportView,
     pub waits_for_restart: bool,
     pub was_corrected: bool,
@@ -43,10 +47,28 @@ pub struct DiagnosticsView {
     pub folder: Option<PathBuf>,
 }
 
+impl DiagnosticsView {
+    fn is_recording(&self) -> bool {
+        self.status.as_ref().is_some_and(Status::is_recording)
+    }
+
+    fn opened(&self, incident: FragmentId) -> Option<&Opened> {
+        let (id, opened) = self.opened.as_ref()?;
+        (*id == incident).then_some(opened)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiagnosticsAction {
     KeepLast,
     Forget(FragmentId),
+    /// Раскрыть происшествие: что из чего выросло.
+    Open(FragmentId),
+    Close,
+    /// Снять кадр на экране изнутри, один раз.
+    CaptureNow,
+    /// Стереть прошлые файлы журнала.
+    ClearDisk,
     /// Собрать состав отчёта: на диск это ничего не пишет.
     PrepareReport(FragmentId),
     ChoosePiece(ItemId, Choice),
@@ -83,8 +105,9 @@ pub(super) fn show(
             ui.add_space(8.0);
         }
         memory_rows(ui, config, diagnostics, &mut wanted);
-        disk_rows(ui, config, diagnostics, &mut wanted, &mut asked);
+        disk_rows(ui, config, diagnostics, &mut wanted);
         if let Some(status) = &diagnostics.status {
+            ui.colored_label(config.theme.text_secondary, words::cost(status));
             for note in words::notes(
                 status,
                 diagnostics.waits_for_restart,
@@ -94,7 +117,9 @@ pub(super) fn show(
             }
         }
         ui.add_space(8.0);
-        trouble_list(ui, config, settings, diagnostics, &mut asked);
+        trouble_list(ui, config, diagnostics, &mut wanted, &mut asked);
+        ui.add_space(8.0);
+        recording::show(ui, config, diagnostics, &mut wanted, &mut asked);
     });
     if let Some(touched) = Touched::between(settings.clone(), wanted) {
         // Настройка идёт тем же входом, что и остальные настройки окна.
@@ -118,94 +143,24 @@ fn memory_rows(
         _ => "Nothing is kept in memory.".to_owned(),
     };
     hint(ui, config, &remembers);
-    if !wanted.memory.enabled && !wanted.disk.enabled {
-        return;
+    if wanted.memory.enabled && !wanted.disk.enabled {
+        hint(ui, config, words::MEMORY_ONLY);
     }
-    let mut detail = wanted.detail();
-    row(ui, config, "Details", |knob| {
-        wide(knob, SEGMENTS_WIDTH, |knob| {
-            let choices = [
-                (Detail::Events, "Events"),
-                (Detail::Timings, "With timings"),
-            ];
-            segmented(knob, &choices, &mut detail, config);
-        });
-    });
-    // Ручка ставит один уровень всему: уровни подсистем из файла живут, пока её не тронули.
-    if detail != wanted.detail() {
-        wanted.set_detail(detail);
-    }
-    hint(
-        ui,
-        config,
-        "Timings name the cause more often and cost a little more.",
-    );
 }
 
+/// Диск на первом взгляде — один тумблер: папка, место и срок лежат в «Recording settings».
 fn disk_rows(
     ui: &mut Ui,
     config: &AppConfig,
     view: &DiagnosticsView,
     wanted: &mut BlackBoxSettings,
-    asked: &mut Vec<DiagnosticsAction>,
 ) {
     if switch(ui, config, "Keep on disk too", wanted.disk.enabled) {
         wanted.disk.enabled = !wanted.disk.enabled;
     }
-    let promise = words::disk_promise(wanted.disk_quota_mb(), wanted.keep_days());
-    hint(ui, config, &promise);
-    if !wanted.disk.enabled {
-        return;
-    }
-    row(ui, config, "Use up to", |knob| {
-        let limits = BlackBoxSettings::DISK_LIMITS_MB;
-        let spec = NumberSpec::new("settings_diagnostics_quota", "Use up to")
-            .range(f64::from(*limits.start())..=f64::from(*limits.end()))
-            .suffix(" MB")
-            .width(96.0);
-        let value = NumberValue::Single(f64::from(wanted.disk_quota_mb()));
-        let field = NumberField::new(spec, value, config);
-        if let NumberEdit::Changed(quota) = field.show(knob, Availability::enabled()).edit {
-            wanted.set_disk_quota_mb(quota as u32);
-        }
-    });
-    let mut days = wanted.keep_days();
-    row(ui, config, "Keep for", |knob| {
-        wide(knob, SEGMENTS_WIDTH, |knob| {
-            let choices = [
-                (Some(1), "1 day"),
-                (Some(7), "7 days"),
-                (Some(14), "14 days"),
-                (Some(30), "30 days"),
-                (None, "Always"),
-            ];
-            segmented(knob, &choices, &mut days, config);
-        });
-    });
-    wanted.set_keep_days(days);
-    row(ui, config, "Folder", |knob| {
-        let mut button = |label: &str| {
-            let ready = Availability::enabled();
-            labelled_button(knob, None, label, ButtonLook::Raised, ready, config).clicked()
-        };
-        if let Some(folder) = &view.folder
-            && button("Show folder")
-        {
-            asked.push(DiagnosticsAction::ShowFolder(folder.clone()));
-        }
-        if button("Change folder…") {
-            asked.push(DiagnosticsAction::ChooseFolder);
-        }
-        if wanted.disk.folder.is_some() && button("Use the usual folder") {
-            wanted.disk.folder = None;
-        }
-    });
-    let mut text = view
-        .folder
-        .as_ref()
-        .map_or_else(String::new, |folder| format!("{}\n", folder.display()));
-    if let Some(status) = &view.status {
-        text.push_str(&words::disk_state(status));
+    let mut text = words::disk_promise(wanted.disk_quota_mb(), wanted.keep_days());
+    if let Some(status) = view.status.as_ref().filter(|_| wanted.disk.enabled) {
+        text = format!("{text}\n{}", words::disk_state(status));
     }
     hint(ui, config, &text);
 }
@@ -213,21 +168,20 @@ fn disk_rows(
 fn trouble_list(
     ui: &mut Ui,
     config: &AppConfig,
-    settings: &BlackBoxSettings,
     view: &DiagnosticsView,
+    wanted: &mut BlackBoxSettings,
     asked: &mut Vec<DiagnosticsAction>,
 ) {
     let theme = &config.theme;
     ui.horizontal(|line| {
         line.label(fonts::strong("What went wrong", 14.0, theme.text_primary));
         line.with_layout(Layout::right_to_left(Align::Center), |end| {
-            let is_recording = view.status.as_ref().is_some_and(Status::is_recording);
-            let availability = if is_recording {
+            let availability = if view.is_recording() {
                 Availability::enabled()
             } else {
                 Availability::disabled("Nothing is being recorded")
             };
-            let label = keep_last_label(kept_by_button(settings, view.status.as_ref()));
+            let label = keep_last_label(kept_by_button(wanted, view.status.as_ref()));
             let look = ButtonLook::Raised;
             if labelled_button(end, None, &label, look, availability, config).clicked() {
                 asked.push(DiagnosticsAction::KeepLast);
@@ -242,7 +196,10 @@ fn trouble_list(
     for incident in &view.incidents {
         // Кнопки одинаковы у всех строк: без номера строки egui спутал бы их.
         ui.push_id(incident.id.0, |ui| {
-            card(ui, config, incident, &view.report, asked);
+            card(ui, config, incident, view, asked);
+            if let Some(opened) = view.opened(incident.id) {
+                journey::show(ui, config, (incident, opened), wanted);
+            }
             if view.report.is_about(incident.id) {
                 report::show(ui, config, &view.report, asked);
             }
@@ -285,7 +242,7 @@ fn card(
     ui: &mut Ui,
     config: &AppConfig,
     incident: &Incident,
-    report: &ReportView,
+    view: &DiagnosticsView,
     asked: &mut Vec<DiagnosticsAction>,
 ) {
     let theme = &config.theme;
@@ -301,7 +258,7 @@ fn card(
             line.painter()
                 .circle_filled(dot.center(), DOT / 2.0, theme.accent);
             line.with_layout(Layout::right_to_left(Align::Center), |end| {
-                card_buttons(end, config, incident, report, asked);
+                card_buttons(end, config, incident, view, asked);
                 // Всё оставшееся место — словам: они переносятся, а не уезжают под кнопки.
                 end.with_layout(Layout::top_down(Align::Min), |text| {
                     text.colored_label(theme.text_primary, words::title(incident.happening));
@@ -316,9 +273,10 @@ fn card_buttons(
     ui: &mut Ui,
     config: &AppConfig,
     incident: &Incident,
-    report: &ReportView,
+    view: &DiagnosticsView,
     asked: &mut Vec<DiagnosticsAction>,
 ) {
+    let report = &view.report;
     let look = ButtonLook::Raised;
     let ready = Availability::enabled();
     if labelled_button(ui, None, "Forget", look, ready, config).clicked() {
@@ -336,6 +294,21 @@ fn card_buttons(
     let look = ButtonLook::Raised;
     if labelled_button(ui, None, "Save report…", look, availability, config).clicked() {
         asked.push(DiagnosticsAction::PrepareReport(incident.id));
+    }
+    let is_open = view.opened(incident.id).is_some();
+    let (label, action) = if is_open {
+        ("Hide details", DiagnosticsAction::Close)
+    } else {
+        ("Show details", DiagnosticsAction::Open(incident.id))
+    };
+    let availability = match incident.state {
+        IncidentState::Ready => Availability::enabled(),
+        IncidentState::StillRecording => Availability::disabled("Still recording"),
+        IncidentState::OnDiskOnly => Availability::disabled("Turn on remembering to see them"),
+    };
+    let look = ButtonLook::Raised;
+    if labelled_button(ui, None, label, look, availability, config).clicked() {
+        asked.push(action);
     }
 }
 

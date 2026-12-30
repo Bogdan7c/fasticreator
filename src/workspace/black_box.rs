@@ -2,10 +2,11 @@
 //!
 //! Значения по умолчанию берутся из [`recorder::Settings::default`], второй копии здесь нет; свои у редактора только
 //! размеры памяти, посчитанные под его частоту записей (см. [`AUTOMATIC_RECORDS`]). Свой ключ один —
-//! [`keep_last_seconds`](BlackBoxSettings::keep_last_seconds). В окне настроек есть память, подробность, диск,
-//! его место, срок и папка; остальное правят в файле: пороги признаков (`[black_box.triggers]`), сколько
-//! держать фрагментов и что делать, когда места нет (`most_fragments`, `when_full`), глубокий захват
-//! (`[black_box.captures]`), состав отчёта (`[black_box.package]`), редкие сроки (`[black_box.pace]`).
+//! [`keep_last_seconds`](BlackBoxSettings::keep_last_seconds). На странице «Diagnostics» сразу видны память и диск, а за шагом
+//! «Recording settings» — уровни подсистем, место, срок, файлы, признаки беды, захват и отчёт. Только в файле остались редкие
+//! ручки: глубина кольца (`memory.records_per_thread`), очередь, блок, срок и живучесть записи (`[black_box.disk]`), пауза между
+//! одинаковыми бедами (`triggers.pause_ms`), что вообще разрешено снимать и как часто (`captures.contents`, `every_frame`,
+//! `wait_ms`), что входит в отчёт сразу (`package.share`), сроки самого рекордера (`[black_box.pace]`).
 //! Как раздел читается и пишется (пропущенное — обычное, записываются только отличия) — в `black_box_file.rs`.
 //! Нелепое число прижимает к пределу сам рекордер, и страница об этом говорит.
 
@@ -103,8 +104,6 @@ impl Default for BlackBoxSettings {
 
 impl BlackBoxSettings {
     pub const KEEP_LAST_LIMITS: RangeInclusive<u32> = 5..=3600;
-    /// Что предлагает окно. Из файла можно задать любое число мегабайт в пределах рекордера.
-    pub const DISK_LIMITS_MB: RangeInclusive<u32> = 1..=1_000_000;
 
     /// Настройки для рекордера. `usual_folder` — куда писать на диск, если человек папку не называл.
     pub fn recorder(&self, usual_folder: Option<PathBuf>) -> Settings {
@@ -173,13 +172,6 @@ impl BlackBoxSettings {
 
     pub fn disk_quota_mb(&self) -> u32 {
         u32::try_from(self.disk.quota_bytes / MEGABYTE).unwrap_or(u32::MAX)
-    }
-
-    /// То же число не переписывается: в файле могло стоять не кратное мегабайту.
-    pub fn set_disk_quota_mb(&mut self, megabytes: u32) {
-        if megabytes != self.disk_quota_mb() {
-            self.disk.quota_bytes = u64::from(megabytes) * MEGABYTE;
-        }
     }
 
     /// Сколько дней держать файлы. `None` — пока есть место.

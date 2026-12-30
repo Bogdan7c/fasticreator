@@ -3,7 +3,8 @@
 
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
-    black_box::{BlackBox, FragmentId, ReportDraft, ReportNews, Settings},
+    black_box::{BlackBox, CaptureWish, FragmentId, ReportDraft, ReportNews, Settings},
+    state::settings_window::SettingsPage,
     ui::settings::diagnostics::{DiagnosticsAction, DiagnosticsView, ReportView, words},
     workspace::{BlackBoxSettings, WorkspaceStore, usual_diagnostics_folder},
 };
@@ -71,6 +72,7 @@ impl EditorApp {
         if let Some(news) = self.black_box.poll() {
             self.hear_about_report(news);
         }
+        self.state.is_recording_deeply = self.black_box.is_recording_deeply();
         if self.black_box.is_busy_with_report() {
             context.request_repaint_after(self.config.background.diagnostics_interval);
         }
@@ -109,6 +111,8 @@ impl EditorApp {
             broken: self.black_box.broken().cloned(),
             status,
             incidents,
+            opened: self.black_box.opened().cloned(),
+            captures: self.black_box.captures().status(),
             report: self.report.view(),
             waits_for_restart: self.black_box.waits_for_restart(),
             was_corrected: !self.black_box.corrections().is_empty(),
@@ -127,6 +131,13 @@ impl EditorApp {
                 }
             }
             DiagnosticsAction::Forget(id) => self.black_box.forget(id),
+            DiagnosticsAction::Open(id) => self.black_box.open_incident(id),
+            DiagnosticsAction::Close => self.black_box.close_incident(),
+            DiagnosticsAction::CaptureNow => self.capture_now(),
+            DiagnosticsAction::ClearDisk => {
+                let notice = words::clearing(self.black_box.clear_disk());
+                self.state.notify(notice);
+            }
             DiagnosticsAction::PrepareReport(id) => self.prepare_report(id),
             DiagnosticsAction::ChoosePiece(item, choice) => {
                 if let ReportDesk::Choosing(draft) = &mut self.report {
@@ -141,6 +152,20 @@ impl EditorApp {
                     self.state.notify(words::folder_not_opened(&error));
                 }
             }
+        }
+    }
+
+    /// Страница, где глубокую запись убавляют: туда ведёт знак внизу окна.
+    pub(super) fn open_diagnostics(&mut self) {
+        self.state.settings.page = SettingsPage::Diagnostics;
+        self.open_settings();
+    }
+
+    /// Снимает кадр изнутри по просьбе человека. Захват от этого не остаётся включённым.
+    fn capture_now(&mut self) {
+        let captures = self.black_box.captures();
+        if let Err(refusal) = captures.ask(&CaptureWish::default()) {
+            self.state.notify(words::pin_refusal(refusal));
         }
     }
 

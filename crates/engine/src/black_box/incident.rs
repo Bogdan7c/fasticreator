@@ -109,7 +109,7 @@ pub enum Step {
 }
 
 impl Step {
-    fn of(label: &str) -> Self {
+    pub(super) fn of(label: &str) -> Self {
         match label {
             "card.pass" | "card.submit" | "card.wait" => Self::Drawing,
             "card.queued" => Self::CardBusy,
@@ -156,12 +156,7 @@ impl Told {
     pub fn of(story: &Story, fired: Fired, signals: &[Signal]) -> Self {
         let mut told = Self::only(fired.kind);
         told.has_gaps = !story.losses().is_empty();
-        // Запись, закрепившая фрагмент: рекордер называет временем срабатывания время её написания.
-        let is_trigger = |entry: &&Entry| {
-            let mut own = signals.iter().filter(|signal| signal.kind == fired.kind);
-            entry.written == fired.at && own.any(|signal| signal.label.name() == entry.name())
-        };
-        let Some(entry) = story.entries().iter().find(is_trigger) else {
+        let Some(entry) = trigger_of(story, fired, signals) else {
             return told;
         };
         match entry.name() {
@@ -206,6 +201,19 @@ impl Told {
         }
         told
     }
+}
+
+/// Запись, закрепившая фрагмент: рекордер называет временем срабатывания время её написания. `None` — её вытеснили или
+/// закрепляли рукой.
+pub(super) fn trigger_of<'a>(
+    story: &'a Story,
+    fired: Fired,
+    signals: &[Signal],
+) -> Option<&'a Entry> {
+    story.entries().iter().find(|entry| {
+        let mut own = signals.iter().filter(|signal| signal.kind == fired.kind);
+        entry.written == fired.at && own.any(|signal| signal.label.name() == entry.name())
+    })
 }
 
 /// Длительность из записи. Знак рассинхрона не важен: отстать могут оба.

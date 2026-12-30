@@ -111,6 +111,8 @@ pub struct UiState {
     pub last_notice: Option<String>,
     /// Подробность к нему: видна, когда на сообщение наведут мышь. В самой строке места мало.
     notice_detail: Option<String>,
+    /// Идёт ли запись дороже обычной. Знак об этом виден всегда, а не только на странице «Diagnostics».
+    pub is_recording_deeply: bool,
     /// Доля сделанного, пока считается баланс звука.
     pub balance_progress: Option<f32>,
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
