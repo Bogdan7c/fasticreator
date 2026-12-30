@@ -24,7 +24,7 @@ use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Standing};
 use model_store::{Presence, StoreError};
 use protocol::{
     Action, ActsOn, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, HistoryEffect,
-    Job, JobId, JobState, OperationId, Request, RequestId, Right, Scope, ServerMessage,
+    Job, JobId, JobState, OperationId, Priority, Request, RequestId, Right, Scope, ServerMessage,
 };
 use serde_json::json;
 use std::{
@@ -176,7 +176,11 @@ impl craft::Craft for Drawing {
         input: Self::Input,
         asking: &Asking<'_>,
     ) -> Result<craft::Ordered<TrackId>, Refusal> {
-        Listening.order(input, asking)
+        // Она рисует впрок: того, чего ждут, она пропускает вперёд.
+        Ok(craft::Ordered {
+            priority: Priority::Background,
+            ..Listening.order(input, asking)?
+        })
     }
 
     fn inputs(&self, track: &TrackId, document: &Project, known: &Knowledge) -> craft::Inputs {
@@ -737,6 +741,25 @@ fn a_heavy_work_sleeps_until_the_card_is_free() {
         1,
         "рисовала лишь первая"
     );
+}
+
+/// Работа впрок уступает очередь той, которую заказали позже, но ждут.
+#[test]
+fn what_is_waited_for_goes_before_work_ahead() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let busy = bench.orders(bench.owner, "sound.listen", json!({}));
+    bench.wait(busy, "начала", is_running);
+    let ahead = bench.orders(bench.owner, "frame.prepare", json!({}));
+    let awaited = bench.orders(bench.owner, "sound.ignore", json!({}));
+    session.cancel_job(bench.owner, busy).unwrap();
+    bench.ignores.wait_for_work();
+    let state = bench.job(ahead).state;
+    assert!(matches!(state, JobState::Queued { .. }), "{state:?}");
+    bench.ignores.open();
+    assert!(matches!(bench.ended(awaited), JobState::Done { .. }));
+    bench.draws.open();
+    assert!(matches!(bench.ended(ahead), JobState::Done { .. }));
 }
 
 /// Отменённое скачивание уходит не сразу: оно ждёт ответа сети. Второй заказ той же модели ждёт его, а не получает отказ, что папка занята.
