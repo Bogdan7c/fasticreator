@@ -18,7 +18,7 @@ use crate::model::fixtures::FixtureId;
 use crate::model::ids::MediaId;
 // Импортируем атомарную запись, чтение, причины отказа и разбор.
 use crate::project_file::{
-    AtomicProjectWriter, LoadError, WriteError, load_document, save_document,
+    AtomicProjectWriter, LoadError, LostFile, WriteError, load_document, save_document,
 };
 
 // Импортируем общие средства тестов: временный каталог, подставная запись и документы.
