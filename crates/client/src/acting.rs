@@ -1,8 +1,8 @@
 //! Действия вне документа и долгие работы.
-use crate::{Client, Error};
+use crate::{Client, Error, link::Basis};
 use protocol::{
-    Action, Job, JobId, ProjectOpened, ProjectSaved, Refusal, RefusalCode, Request, ServerMessage,
-    Value,
+    Action, EventNumber, Job, JobId, ProjectOpened, ProjectSaved, Refusal, RefusalCode, Request,
+    ServerMessage, Value,
 };
 use serde_json::json;
 
@@ -15,7 +15,22 @@ impl Client {
     /// Делает что-то вне документа: сохраняет, открывает, выводит. Завелась долгая работа — в ответе её номер, `job`.
     pub fn act(&self, action: &str, input: Value) -> Result<Value, Error> {
         // О каком проекте просьба, решено здесь: повторы уйдут с тем же.
-        let basis = self.link.basis();
+        self.act_on_basis(self.link.basis(), action, input)
+    }
+
+    /// То же, но увиденное называет сама программа: `seen` — событие из того [`situation`](Self::situation) или ответа на открытие
+    /// ([`ProjectOpened::event`]), по которому она решала. Сменили проект после него — дело не исполнят, что бы программа ни
+    /// прочла с тех пор. Так называют решения, принятые не в миг просьбы, например выбросить несохранённое.
+    pub fn act_seeing(
+        &self,
+        seen: EventNumber,
+        action: &str,
+        input: Value,
+    ) -> Result<Value, Error> {
+        self.act_on_basis(self.link.basis().naming(seen), action, input)
+    }
+
+    fn act_on_basis(&self, basis: Basis, action: &str, input: Value) -> Result<Value, Error> {
         let action = Action {
             operation: self.new_operation()?,
             seen: Some(basis.seen()),

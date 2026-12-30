@@ -353,7 +353,7 @@ fn the_owner_may_settle_a_dispute_for_the_branch() {
     let fresh = AcceptWork {
         into: Some(made),
         prevails: vec![property(MAIN, &clips[0], OPACITY)],
-        at: Some(seen.ours.revision),
+        at: seen.ours.revision,
         into_at: Some(seen.theirs.revision),
         ..everything_of(MAIN)
     };
@@ -458,22 +458,14 @@ fn a_settled_dispute_names_what_was_seen() {
         .unwrap();
     window.send("mine", vec![fade(&clips[0], 60.0)]).unwrap();
     let settled = window.settling(made);
-    let blind = [
-        AcceptWork {
-            at: None,
-            ..settled.clone()
-        },
-        AcceptWork {
-            into_at: None,
-            ..settled.clone()
-        },
-    ];
-    for (work, field) in blind.iter().zip(["at", "into_at"]) {
-        let refused = window.accept(field, work).unwrap_err();
-        let reason = refused.reason.as_deref();
-        assert_eq!(reason, Some(reasons::VARIANT_DECIDED_UNSEEN));
-        assert_eq!(refused.field.as_deref(), Some(field));
-    }
+    let blind = AcceptWork {
+        into_at: None,
+        ..settled.clone()
+    };
+    let refused = window.accept("blind", &blind).unwrap_err();
+    let reason = refused.reason.as_deref();
+    assert_eq!(reason, Some(reasons::VARIANT_DECIDED_UNSEEN));
+    assert_eq!(refused.field.as_deref(), Some("into_at"));
     let late = vec![turn(&clips[0], 5.0), fade(&clips[1], 30.0)];
     ann.send("beside", late).unwrap();
     window.accept("settle", &settled).unwrap();
@@ -586,7 +578,7 @@ fn an_old_version_of_a_branch_is_not_taken_backwards() {
     ann.send_in(made, "two", vec![turn(&clips[1], 15.0)])
         .unwrap();
     let seen = AcceptWork {
-        at: Some(first),
+        at: first,
         ..everything_of(made)
     };
     // Взяли ровно то, что было в названной версии.
@@ -701,8 +693,9 @@ fn a_late_acceptance_is_prepared_again() {
         let (clock, client) = (desk.clock.clone(), ann.clone());
         let running = threads.spawn(move || {
             // Повтор, снимки, выпуск: останавливаемся перед выпуском.
+            let work = client.looked(everything_of(made));
             clock.stop_me_before_entry(3);
-            client.accept("accept", &everything_of(made))
+            client.accept("accept", &work)
         });
         let stopped = desk.clock.wait_until_stopped();
         window
@@ -731,7 +724,9 @@ fn an_ending_program_takes_no_more_work_with_branches_from_clients() {
     let made = ann.branch("bright");
     ann.send_in(made, "one", vec![fade(&clips[0], 40.0)])
         .unwrap();
-    let before = ann.accept("before", &everything_of(made)).unwrap();
+    // Повтор обязан прийти тем же, с той же названной версией.
+    let first = ann.looked(everything_of(made));
+    let before = ann.accept("before", &first).unwrap();
     ann.send_in(made, "two", vec![turn(&clips[1], 12.0)])
         .unwrap();
     let stood = window.revision_of(MAIN);
@@ -745,9 +740,10 @@ fn an_ending_program_takes_no_more_work_with_branches_from_clients() {
         let refused = std::thread::scope(|threads| {
             let (clock, client) = (desk.clock.clone(), ann.clone());
             let running = threads.spawn(move || {
+                let work = client.looked(everything_of(made));
                 clock.stop_me_before_entry(3);
                 if is_acceptance {
-                    code(client.accept("late accept", &everything_of(made)))
+                    code(client.accept("late accept", &work))
                 } else {
                     code(client.revert("late revert", edit, Reach::ThisEdit))
                 }
@@ -773,7 +769,7 @@ fn an_ending_program_takes_no_more_work_with_branches_from_clients() {
     assert_eq!(refused, [(); 6].map(|()| told.clone()));
     assert_eq!(window.revision_of(MAIN), stood);
     assert_eq!(window.list().len(), 2);
-    let again = ann.accept("before", &everything_of(made)).unwrap();
+    let again = ann.accept("before", &first).unwrap();
     assert!(again.receipt.repeated, "сделанное раньше сделано");
     window.accept("owner's", &everything_of(made)).unwrap();
     // Окно всё-таки осталось.
@@ -794,8 +790,9 @@ fn two_same_acceptances_at_once_are_one() {
     let (first, second) = std::thread::scope(|threads| {
         let (clock, client) = (desk.clock.clone(), ann.clone());
         let running = threads.spawn(move || {
+            let work = client.looked(everything_of(made));
             clock.stop_me_before_entry(3);
-            client.accept("accept", &everything_of(made))
+            client.accept("accept", &work)
         });
         let stopped = desk.clock.wait_until_stopped();
         let second = ann.accept("accept", &everything_of(made)).unwrap();
@@ -827,8 +824,9 @@ fn an_acceptance_notices_that_the_branch_was_refreshed() {
     std::thread::scope(|threads| {
         let (clock, client) = (desk.clock.clone(), ann.clone());
         let running = threads.spawn(move || {
+            let work = client.looked(everything_of(made));
             clock.stop_me_before_entry(3);
-            client.accept("accept", &everything_of(made))
+            client.accept("accept", &work)
         });
         let stopped = desk.clock.wait_until_stopped();
         let fresh = AcceptWork {
@@ -837,8 +835,12 @@ fn an_acceptance_notices_that_the_branch_was_refreshed() {
         };
         window.accept("refresh", &fresh).unwrap();
         drop(stopped);
-        running.join().unwrap().unwrap();
+        // Названная версия старше того, что в ветку с тех пор приняли: смотреть надо заново.
+        let refused = running.join().unwrap().unwrap_err();
+        let reason = refused.reason.as_deref();
+        assert_eq!(reason, Some(reasons::VARIANT_WORK_MOVED_ON));
     });
+    ann.accept("looked again", &everything_of(made)).unwrap();
     assert_eq!(ann.compared(made), []);
     window.send("again", vec![turn(&clips[0], 20.0)]).unwrap();
     assert_eq!(

@@ -24,8 +24,8 @@ use egui::{Key, Modifiers, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing};
 use protocol::{
-    ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, MakeVariant, Right, Scope,
-    VariantId,
+    ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, MakeVariant, RemoveVariant,
+    Right, Scope, VariantId,
 };
 use std::time::{Duration, Instant};
 
@@ -176,6 +176,14 @@ fn neighbour(window: &mut Window) -> (Session, Link) {
     let session = host.session();
     let link = session.connect(arrival).unwrap().link;
     (session, link)
+}
+
+/// Убрать ветку в той версии, какая у неё сейчас.
+fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
+    let known = session.variants(link).unwrap().into_iter();
+    let mut found = known.filter(|own| own.id == variant);
+    let at = found.next().expect("ветка на месте").revision;
+    RemoveVariant { variant, at }
 }
 
 fn grown_by(session: &Session, link: Link) -> VariantId {
@@ -360,7 +368,8 @@ fn a_branch_removed_beside_closes_its_panel() {
     wait(&mut window);
     open_changes(&mut window, "Helper's cut");
     assert!(is_shown(&window, "opacity 100% → 40%"));
-    session.remove_variant(link, made).unwrap();
+    let wanted = removal(&session, link, made);
+    session.remove_variant(link, wanted).unwrap();
     // Кадра с тех пор не было: нажатое сейчас метит в убранную.
     window.click("Take 1 change");
     wait(&mut window);

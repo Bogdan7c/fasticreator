@@ -153,6 +153,17 @@ impl Basis {
         }
     }
 
+    /// То же основание с увиденным, которое назвала сама программа. Не видевшей проекта нынешнего запуска назвать нечего.
+    pub fn naming(self, seen: EventNumber) -> Self {
+        match self {
+            Self::Seen { kernel, .. } => Self::Seen {
+                kernel,
+                event: seen,
+            },
+            unseen @ (Self::AnyKernel | Self::Blind) => unseen,
+        }
+    }
+
     /// Можно ли с этим основанием просить ядро запуска `asked`.
     pub fn is_good_for(&self, asked: &SessionId) -> bool {
         match self {

@@ -13,7 +13,7 @@ use client::{
     line::Incoming,
     protocol::{
         AcceptWork, Choice, CompareVariants, EditMode, MakeVariant, Pick, Place, Receipt, Refusal,
-        ServerMessage, Side, Unit, VariantId,
+        Revision, ServerMessage, Side, Unit, VariantId,
     },
 };
 use document::{
@@ -350,7 +350,7 @@ fn a_person_and_three_programs_work_at_once_and_nothing_is_lost() {
     let everything = AcceptWork {
         from: bright,
         into: None,
-        at: None,
+        at: Revision(variant_revision(&human, bright)),
         choice: Choice::Everything,
         prevails: Vec::new(),
         into_at: None,

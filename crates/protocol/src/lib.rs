@@ -46,8 +46,9 @@ pub use rights::{Decision, Grant, Question, Right, Scope};
 pub use shelf::{ShelfItem, ShelfName};
 pub use variant::{
     AcceptWork, AcceptedWork, Choice, CompareVariants, Comparison, Difference, MakeVariant,
-    NamedObject, NoInput, OneVariant, PastEdit, Pick, Pulled, Reach, RenameVariant, RevertWork,
-    RevertedWork, Side, Variant, VariantChange, VariantVersion, input_schema, output_schema,
+    NamedObject, NoInput, OneVariant, PastEdit, Pick, Pulled, Reach, RemoveVariant, RenameVariant,
+    RevertWork, RevertedWork, Side, Variant, VariantChange, VariantVersion, input_schema,
+    output_schema,
 };
 
 pub use serde_json::Value;

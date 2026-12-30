@@ -354,7 +354,11 @@ fn a_branch_waits_for_the_hand_of_the_owner() {
     session.begin_gesture(window, PLACE).unwrap();
     let busy = (RefusalCode::Busy, reasons::VARIANT_IN_HAND.to_owned());
     assert_eq!(code(ann.drop_branch("drop", made)), busy);
-    assert_eq!(code(session.remove_variant(window, made)), busy);
+    let wanted = RemoveVariant {
+        variant: made,
+        at: ann.seen_now(made),
+    };
+    assert_eq!(code(session.remove_variant(window, wanted)), busy);
     session.commit_gesture(window).unwrap();
     // «Занято» не запоминают: тот же ключ теперь проходит.
     ann.drop_branch("drop", made).unwrap();

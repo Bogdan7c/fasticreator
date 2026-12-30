@@ -172,7 +172,6 @@ impl Inside {
                 .because(reasons::VARIANT_DECIDED_UNSEEN)
                 .in_field(field)
         };
-        work.at.ok_or_else(|| unnamed("at"))?;
         let seen_at = work.into_at.ok_or_else(|| unnamed("into_at"))?;
         let seen = self.document_at(into, seen_at);
         seen.map(Some)
@@ -183,12 +182,8 @@ impl Inside {
         &self,
         author: Author,
         (from, into, child): (VariantId, VariantId, VariantId),
-        at: Option<Revision>,
+        at: Revision,
     ) -> Result<Ground, Refusal> {
-        let at = match at {
-            Some(at) => at,
-            None => self.revision(from)?,
-        };
         let head = self.document_at(from, at)?;
         let grown = self.branches.grown(child).ok_or_else(not_related)?;
         grown.base.check_not_before(at, from == child)?;

@@ -32,8 +32,9 @@ use crate::{
 use protocol::{
     AcceptWork, AcceptedWork, Action, ActsOn, Capability, CapabilityKind, CompareVariants,
     Comparison, Difference, DocumentState, EventBody, HistoryEffect, MakeVariant, NoInput,
-    OneVariant, PageOf, PastEdit, Read, Refusal, RefusalCode, RenameVariant, RevertWork,
-    RevertedWork, Right, Value, Variant, VariantChange, VariantId, input_schema, output_schema,
+    OneVariant, PageOf, PastEdit, Read, Refusal, RefusalCode, RemoveVariant, RenameVariant,
+    RevertWork, RevertedWork, Right, Value, Variant, VariantChange, VariantId, input_schema,
+    output_schema,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{convert::Infallible, sync::Arc};
@@ -116,8 +117,8 @@ pub(super) fn capabilities() -> Vec<Capability> {
         ),
         action(
             REMOVE,
-            "Убирает ветку вместе со всем, что в ней не приняли. Жесты, аренды и работы на ней кончаются. Чужую убирает только владелец.",
-            [input_schema::<OneVariant>(), nothing()],
+            "Убирает ветку вместе со всем, что в ней не приняли. Жесты, аренды и работы на ней кончаются. Чужую убирает только владелец. Называют версию ветки, которую видели: at.",
+            [input_schema::<RemoveVariant>(), nothing()],
             &[Right::EditOwnVariant],
             &[
                 reasons::VARIANT_NOT_FOUND,
@@ -125,6 +126,9 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 reasons::VARIANT_HAS_CHILDREN,
                 reasons::VARIANT_IN_HAND,
                 reasons::VARIANT_NOT_YOURS,
+                reasons::VARIANT_UNSEEN,
+                reasons::VARIANT_CHANGED_SINCE,
+                reasons::REVISION_UNKNOWN,
             ],
         ),
         action(
@@ -147,6 +151,7 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 reasons::VARIANT_SAME,
                 reasons::VARIANT_NOT_RELATED,
                 reasons::VARIANT_WORK_MOVED_ON,
+                reasons::VARIANT_UNSEEN,
                 reasons::VARIANT_NOT_YOUR_DISPUTE,
                 reasons::VARIANT_NOTHING_TO_ACCEPT,
                 reasons::VARIANT_PICK_NOT_CHANGED,
@@ -202,6 +207,16 @@ pub(super) fn capabilities() -> Vec<Capability> {
             &common,
         )),
     ]
+}
+
+/// Названа ли версия ветки, которую видели. Разбор отказал бы и сам, но не сказал бы, зачем она нужна.
+fn seen_is_named(input: &Value) -> Result<(), Refusal> {
+    if input.get("at").is_some_and(|at| !at.is_null()) {
+        return Ok(());
+    }
+    Err(Refusal::new(RefusalCode::Malformed)
+        .because(reasons::VARIANT_UNSEEN)
+        .in_field("at"))
 }
 
 /// Разбирает вход. Что в нём не так, говорят словами разбора.
@@ -280,9 +295,15 @@ impl Session {
         let answer = match action.action.as_str() {
             MAKE => printed(&self.make(case, &parsed(input)?)?),
             RENAME => printed(&self.rename(case, &parsed(input)?)?),
-            REMOVE => printed(&self.remove(case, parsed::<OneVariant>(input)?.variant)?),
+            REMOVE => {
+                seen_is_named(input)?;
+                printed(&self.remove(case, &parsed(input)?)?)
+            }
             CHOOSE => printed(&self.choose(case, parsed::<OneVariant>(input)?.variant)?),
-            ACCEPT => printed(&self.accept(case, &parsed(input)?)?),
+            ACCEPT => {
+                seen_is_named(input)?;
+                printed(&self.accept(case, &parsed(input)?)?)
+            }
             REVERT => printed(&self.revert(case, parsed(input)?)?),
             _ => {
                 let unknown = Refusal::new(RefusalCode::UnknownOperation);
@@ -341,8 +362,8 @@ impl Session {
     }
 
     /// Убирает ветку вместе с непринятой работой. Вернуть её нечем: спрашивать об этом человека — дело окна.
-    pub fn remove_variant(&self, link: Link, variant: VariantId) -> Result<(), Refusal> {
-        self.deed(link, |case| self.remove(case, variant))
+    pub fn remove_variant(&self, link: Link, wanted: RemoveVariant) -> Result<(), Refusal> {
+        self.deed(link, |case| self.remove(case, &wanted))
     }
 
     /// С этого мига [`Self::view`], жесты, отмена и правки без названной ветки относятся к этой. Пока открыт свой жест, ветку

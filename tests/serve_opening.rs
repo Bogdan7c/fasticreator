@@ -110,6 +110,39 @@ fn the_library_does_not_act_on_a_project_the_program_never_saw() {
     assert!(service.stop().status.success());
 }
 
+/// Программа решила выбросить несохранённое, увидев один проект, а пока решала, открыли другой, и её же соседний поток это уже
+/// прочёл. Решение было о прежнем: чужую несохранённую работу оно не выбрасывает.
+#[test]
+fn a_decision_to_discard_belongs_to_the_project_it_was_made_about() {
+    let table = Table::new("serve-opening-discard");
+    let service = table.machine.serve(None);
+    let client = service.connect(&table.helper).unwrap();
+    let person = service.connect(&table.person).unwrap();
+
+    open(&client, &table.mine);
+    mark(&client, "3s").unwrap();
+    let decided_at = client.situation().unwrap().event;
+    person_takes_over(&person, &table.theirs);
+    let theirs = person.situation().unwrap();
+    // Соседний поток той же программы читает положение: библиотека считает новый проект увиденным.
+    client.situation().unwrap();
+
+    let input = json!({ "path": table.mine, "unsaved": "discard" });
+    let late = client.act_seeing(decided_at, "project.open", input.clone());
+    assert_eq!(reason(late), "project.replaced");
+    let now = person.situation().unwrap();
+    assert_eq!(
+        (now.project, now.revision),
+        (theirs.project, theirs.revision),
+        "работа человека на месте"
+    );
+    // Решив заново, по увиденному теперь, программа открывает своё.
+    let seen = client.situation().unwrap().event;
+    client.act_seeing(seen, "project.open", input).unwrap();
+    drop((client, person));
+    assert!(service.stop().status.success());
+}
+
 /// Своя программа у канала: говорит строками, без библиотеки.
 struct Raw {
     socket: BufReader<UnixStream>,

@@ -303,9 +303,10 @@ impl EditorApp {
                     taking.from_name = named(self.controller.variants(), taking.from);
                 }
             }
-            VariantWish::Remove(variant) => {
+            VariantWish::Remove(wanted) => {
+                let variant = wanted.variant;
                 let name = named(self.controller.variants(), variant);
-                let done = self.controller.remove_variant(variant);
+                let done = self.controller.remove_variant(wanted);
                 if self.explain_refusal(done).is_some() {
                     // О закрывшейся панели говорить незачем: ветку убрал сам человек.
                     self.state

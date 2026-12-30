@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use egui::{Align, Id, Key, Layout, TextEdit, Ui, Vec2, WidgetInfo, WidgetType};
-use protocol::Variant;
+use protocol::{RemoveVariant, Variant};
 
 const WIDTH: f32 = 340.0;
 const TITLE: f32 = 14.0;
@@ -58,7 +58,10 @@ pub fn show(
     let question = format!("{lost} There is no undo for this.");
     let answer = confirm::show_removal(ui, config, &title, &question)?;
     view.removing = None;
-    (answer == RemovalAnswer::Remove).then_some(VariantWish::Remove(asked))
+    (answer == RemovalAnswer::Remove).then_some(VariantWish::Remove(RemoveVariant {
+        variant: asked,
+        at: variant.revision,
+    }))
 }
 
 enum NameAnswer {

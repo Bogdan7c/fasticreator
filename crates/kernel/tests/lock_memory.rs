@@ -168,7 +168,7 @@ fn told_of_branches(
         assert_eq!(found.unwrap().differences.len(), clips.len());
     });
     note("принятие", &mut || {
-        let work = everything_of(made);
+        let work = ann.looked(everything_of(made));
         desk.session.accept_work(desk.window, &work).unwrap();
     });
     note("отмена принятого", &mut || {
@@ -182,7 +182,7 @@ fn told_of_branches(
         desk.session.revert_work(desk.window, work).unwrap();
     });
     // Убирают ветку, у начала которой ещё есть куда вернуться: снимки уходят вместе с ней.
-    let work = everything_of(made);
+    let work = ann.looked(everything_of(made));
     desk.session.accept_work(desk.window, &work).unwrap();
     made
 }

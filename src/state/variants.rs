@@ -601,7 +601,7 @@ mod tests {
         let work = taking.plan().unwrap().work().unwrap();
         assert_eq!(work.choice, Choice::Everything);
         assert_eq!(work.prevails, [Pick::Part(part(3, "look.scale"))]);
-        assert_eq!((work.at, work.mode), (Some(Revision(7)), EditMode::DryRun));
+        assert_eq!((work.at, work.mode), (Revision(7), EditMode::DryRun));
         assert_eq!(work.into_at, Some(Revision(5)), "решали, глядя на неё");
         taking.decide(dispute, Verdict::Mine);
         let work = taking.plan().unwrap().work().unwrap();

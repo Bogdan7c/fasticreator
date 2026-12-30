@@ -28,6 +28,7 @@ Human-readable: `docs/core/variants.md` (places, rights, cases, costs). Contract
 - `raise_counter` compares the whole print of the file, not only the main document: a foreign change of one branch must not become ours.
 - A project file is checked whole before any document is read (`VariantsFile::check`): order is free, circles, foreign parents, counters at the edge and more than `MOST_VARIANTS` are refusals. The same constant limits `variant.make` and the writer.
 - Content is not moved from a branch where the client cannot read content into one where he can.
+- `variant.remove` and `variant.accept` (and their typed twins and SDK methods) name the branch version seen, `at` (`RemoveVariant`, `AcceptWork.at`): variant numbers start again in every project, revision numbers do not. None: `variant.unseen`; removal only of a branch that has not moved (`variant.changed_since`, checked before consent is spent); a version of a former project: `project.replaced`. Tests: `crates/kernel/tests/branch_seen.rs`; test clients fill `at` with `looked()` before arming a clock stop.
 - Accept only between a branch and its parent. A parent of another branch cannot be removed.
 - `Edit`/reads name their branch in `Place.variant`; `Situation` tells about the chosen one.
 - `Where::Chosen` = the branch the client looked at last (`view` sets it). If it was removed, own edits, undo and gestures are refused until the next `view`; a branch under an own hand is not removed (`variant.in_hand`).

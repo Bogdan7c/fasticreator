@@ -249,6 +249,8 @@ fn four_hands_and_three_versions_of_a_film() {
         choice: Choice::Except(vec![property(bright, &clips[2], "look.rotation")]),
         ..everything_of(bright)
     };
+    // Повтор после возвращения обязан нести ту же версию.
+    let work = judge.looked(work);
     let before = window.revision_of(MAIN);
     let first = std::thread::scope(|threads| {
         let (clock, client, work) = (desk.clock.clone(), judge.clone(), work.clone());

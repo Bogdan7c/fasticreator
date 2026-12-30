@@ -130,8 +130,17 @@ impl Learned {
         assert_eq!(counted_from + written, heard, "в описании: {line}");
     }
 
+    fn shift(&self, number: Option<&mut Value>, count: Count) {
+        if let Some(number) = number
+            && let (Some(written), Some(counted_from)) =
+                (number.as_u64(), self.counted_from[count as usize])
+        {
+            *number = Value::from(counted_from + written);
+        }
+    }
+
     /// Подставляет вместо «…» то, что ядро назвало, а написанные номера сдвигает к счётам службы. `expected` внутри входа
-    /// действия — версия настроек или полки, её не трогают.
+    /// действия — версия настроек или полки, её не трогают; `at` там же числом — версия ветки.
     fn fill(&self, message: &mut Value) {
         let sent = [
             ("after", Count::Events),
@@ -140,13 +149,9 @@ impl Learned {
         ];
         for (name, count) in sent {
             let number = message.get_mut(name);
-            if let Some(number) = number
-                && let (Some(written), Some(counted_from)) =
-                    (number.as_u64(), self.counted_from[count as usize])
-            {
-                *number = Value::from(counted_from + written);
-            }
+            self.shift(number, count);
         }
+        self.shift(message.pointer_mut("/input/at"), Count::Revisions);
         let named = [
             ("/resume/session", &self.session),
             ("/seen", &self.event),

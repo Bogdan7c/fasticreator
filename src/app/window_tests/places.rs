@@ -142,7 +142,9 @@ fn advice_ends_where_the_person_already_is() {
     // Ветку убрали раньше, чем человек посмотрел.
     assert!(desk.app().show_variant(VariantId::MAIN));
     desk.done("window.point_at", json!({ "place": place, "at": "place" }));
-    desk.app().controller.remove_variant(variant).unwrap();
+    let controller = &mut desk.app().controller;
+    let wanted = controller.removal_of(variant);
+    controller.remove_variant(wanted).unwrap();
     desk.window().settle();
     assert!(desk.app().state.pointing.is_empty());
 }

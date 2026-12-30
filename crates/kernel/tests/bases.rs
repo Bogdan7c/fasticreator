@@ -434,8 +434,8 @@ impl Walk {
             AcceptWork {
                 from: MAIN,
                 into: Some(into),
-                at: up.into_at,
-                into_at: up.at,
+                at: up.into_at.expect("споры решают о виденном"),
+                into_at: Some(up.at),
                 ..up
             }
         };

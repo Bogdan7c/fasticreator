@@ -85,7 +85,8 @@ impl Guest {
         let place = protocol::Place::root(home);
         let input = match one.id.as_str() {
             "variant.compare" => json!({ "with": home }),
-            "variant.accept" => json!({ "from": home, "into": home }),
+            // Версия любая: ветка сама в себя не принимается раньше, чем до неё дойдёт.
+            "variant.accept" => json!({ "from": home, "into": home, "at": 0 }),
             "variant.make" => json!({ "name": "One more", "parent": home }),
             // Одной ветки касается только то, что берут из монтажа.
             "shelf.put" => {
