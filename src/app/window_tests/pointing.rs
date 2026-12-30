@@ -447,13 +447,26 @@ fn show_answers_the_keyboard() {
 fn a_button_answers_only_for_its_own_note() {
     let mut desk = Desk::new();
     let (first, second) = (desk.video(0), desk.video(1));
+    // Ответа программа ждёт сколько угодно кадров, а долгое нажатие щелчком не считается вовсе.
+    let context = desk.window().harness.ctx.clone();
+    context.options_mut(|own| own.input_options.max_click_duration = f64::INFINITY);
     let grants = vec![grant(Right::ReadProject), grant(Right::ControlPlayback)];
     let other = desk.bench.guest("Other", grants);
-    let at = |own: ClipId| json!({ "at": { "object": clip(own) } });
-    for (button, is_newer) in [("Show", false), ("Show", true), ("Close the note", true)] {
-        desk.bench
-            .act(&other, "window.point_at", at(second))
-            .unwrap();
+    let newer = json!({ "at": { "object": clip(second) } });
+    let act = |desk: &mut Desk| {
+        let done = desk.bench.act(&other, "window.point_at", newer.clone());
+        done.unwrap();
+    };
+    let fade = |desk: &mut Desk| desk.done("window.point_at", json!({ "at": "nothing" }));
+    let stay = |desk: &mut Desk| desk.window().settle();
+    let changes: [(&str, &dyn Fn(&mut Desk), &[ObjectId]); 4] = [
+        ("Show", &fade, &[]),
+        ("Show", &act, &[]),
+        ("Close the note", &act, &[]),
+        ("Show", &stay, &[clip(first)]),
+    ];
+    for (number, (button, change, chosen)) in changes.into_iter().enumerate() {
+        act(&mut desk);
         desk.point(json!({ "object": clip(first) }), "here");
         let pos = desk.window().harness.get_by_label(button).rect().center();
         let press = |pressed| Event::PointerButton {
@@ -466,18 +479,12 @@ fn a_button_answers_only_for_its_own_note() {
         desk.window().harness.step();
         desk.window().harness.event(press(true));
         desk.window().harness.step();
-        if is_newer {
-            desk.bench
-                .act(&other, "window.point_at", at(second))
-                .unwrap();
-        } else {
-            desk.done("window.point_at", json!({ "at": "nothing" }));
-        }
+        change(&mut desk);
         desk.window().harness.event(press(false));
         desk.window().settle();
-        assert_eq!(desk.state().chosen.clips, [], "{button} {is_newer}");
+        assert_eq!(desk.state().chosen.clips, chosen, "{number}");
         let pointing = &desk.app().state.pointing;
-        assert!(pointing.at_clip(second).is_some(), "{button} {is_newer}");
+        assert!(pointing.at_clip(second).is_some(), "{number}");
     }
 }
 
