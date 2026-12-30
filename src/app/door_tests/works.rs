@@ -398,21 +398,27 @@ fn an_old_result_does_not_find_what_is_lost_again() {
     assert!(lost(&mut bench).is_empty());
 }
 
-/// Тот же проект открыли заново, и файл в нём снова потерян. Итог, посчитанный для прежнего, к нему не относится, хотя номера те же.
+/// Тот же проект открыли заново, а файла в нём уже нет. Итог, посчитанный для прежнего, сюда не относится, хотя и номер источника, и ревизия файла
+/// те же.
 #[test]
 fn a_result_of_the_former_project_finds_nothing_here() {
-    let (mut bench, helper, media, found) = with_a_lost_file();
+    let mut bench = Bench::new();
+    let found = bench.folder.file("found.wav");
+    std::fs::copy(voice(), &found).unwrap();
+    let found = std::fs::canonicalize(&found).unwrap();
+    let (film, media, _) = spoken_film_from(&found);
+    let path = bench.folder.file("again.fcreator");
+    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
+    let helper = bench.helper();
+    let open = json!({ "path": path, "unsaved": "discard" });
+    bench.act(&helper, "project.open", open.clone()).unwrap();
+    // Поставить тот же файл на то же место можно, и ревизия от этого не растёт.
     let input = json!({ "media": format!("media:{}", media.value()), "path": found });
     let ordered = helper.order("media.source.relink", input).unwrap();
     let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
     assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
-    // Новость о конце ещё в пути, а проект уже другой: файл в нём тот самый, но в этот миг его нет.
     std::fs::remove_file(&found).unwrap();
-    let (film, _, _) = spoken_film_from(&found);
-    let path = bench.folder.file("again.fcreator");
-    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
-    let input = json!({ "path": path, "unsaved": "discard" });
-    bench.act(&helper, "project.open", input).unwrap();
+    bench.act(&helper, "project.open", open).unwrap();
     bench.window.settle();
     assert_eq!(lost(&mut bench), [media]);
     news_are_lost(&mut bench);

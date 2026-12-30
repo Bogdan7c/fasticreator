@@ -120,10 +120,13 @@ fn a_result_handed_in_again_does_not_hold_the_row() {
     let found = bench.relink(fake::voice().to_str().unwrap());
     let found = bench.orders(bench.owner, relink::RELINK, found);
     assert!(matches!(bench.ended(found), JobState::Done { .. }));
+    let began = Instant::now();
     session.cancel_job(bench.owner, lingering).unwrap();
     assert_eq!(bench.ended(lingering), JobState::Cancelled);
     let next = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(next, "новый поток", is_running);
+    // Прежний поток отпустят и сами ворота, но не скоро.
+    assert!(began.elapsed() < PATIENCE / 2, "нового потока не завели");
     let before = bench.document();
     bench.lingers.open();
     session.cancel_job(bench.owner, next).unwrap();

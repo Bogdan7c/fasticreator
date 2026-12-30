@@ -167,6 +167,30 @@ fn a_job_of_the_former_project_teaches_nothing() {
     }
 }
 
+/// Работу заказали для нынешнего проекта, а ответы она принесла о прежнем. Номера в них те же, но говорят они не о нём.
+#[test]
+fn answers_about_another_project_are_not_learned() {
+    let scene = Falling::new();
+    let desk = desk_of(&scene);
+    let view = desk.session.view(desk.window).unwrap();
+    let former = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
+    let former = view.learned(former);
+    drop(desk.host.open(opened(scene.project.clone())).unwrap());
+    let order = JobOrder {
+        input: Some(JobInput {
+            variant: MAIN,
+            revision: desk.revision(),
+        }),
+        ..JobOrder::new("physics.solve", Priority::Interactive)
+    };
+    desk.host.order_job(order).unwrap();
+    let run = desk.host.start_next_job(&["physics.solve"]).unwrap();
+    let settled = learned(&desk, run, &former);
+    assert_ne!(settled, Settled::Accepted);
+    let now = desk.session.view(desk.window).unwrap();
+    assert!(now.knowledge.bodies_of(&now.confirmed).is_none());
+}
+
 fn once(desk: &Desk, name: &str) -> OnceKey {
     OnceKey {
         operation: common::operation(name),

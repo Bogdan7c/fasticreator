@@ -146,6 +146,22 @@ fn a_model_on_its_way_is_not_fetched_again() {
     assert_eq!(bench.models.started(), [HOLDER]);
 }
 
+/// Работа сказала «готово» — и память о моделях уже знает. Поток, который смотрит на диск по просьбе, здесь не помощник: он мог и зависнуть.
+#[test]
+fn a_model_is_known_before_its_work_is_done() {
+    let mut bench = Bench::new();
+    bench.engine.works.lookout = None;
+    let known = bench.engine.known_models().clone();
+    let model = known.catalogue().tracking[0].clone();
+    let input = json!({ "models": [HOLDER] });
+    let job = bench.orders(bench.owner, models::FETCH, input);
+    bench.models.wait_for(HOLDER);
+    assert_ne!(known.presence(&model), Presence::Ready);
+    bench.models.finish(HOLDER, Ok(()));
+    assert!(matches!(bench.ended(job), JobState::Done { .. }));
+    assert_eq!(known.presence(&model), Presence::Ready);
+}
+
 /// Скачали всё, но передумали раньше, чем модель встала на место: её как не было, а в другой раз её только сверят.
 #[test]
 fn a_model_nobody_waits_for_stays_unnamed() {

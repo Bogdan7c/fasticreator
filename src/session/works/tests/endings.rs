@@ -136,9 +136,11 @@ fn a_publication_that_hangs_does_not_hold_the_row() {
     let mut input = place.input();
     input["is_slow"] = json!(true);
     let job = bench.orders(bench.owner, "file.write", input);
+    bench.ready.wait_for_work();
+    // Следующую заказали раньше: о переезде смотрителю больше никто, кроме ядра, не скажет.
+    let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.ready.open();
     bench.moves.wait_for_work();
-    let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     let JobState::Failed { refusal } = bench.ended(job) else {
         panic!("переезд не кончался");
     };
