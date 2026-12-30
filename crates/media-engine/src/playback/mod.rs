@@ -206,7 +206,7 @@ impl Player {
             if speakers.is_muted() {
                 return false;
             }
-            shared.lock().is_heard(Instant::now())
+            shared.lock().is_heard()
         })
     }
 

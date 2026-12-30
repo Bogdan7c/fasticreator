@@ -384,16 +384,12 @@ impl Session {
         self.phase = PlaybackPhase::Playing;
     }
 
-    /// Слышно ли показ: он идёт, до края не дошёл, а в монтаже есть чему звучать и карта это играет.
-    pub(super) fn is_heard(&self, now: Instant) -> bool {
-        let is_going = match self.phase {
-            PlaybackPhase::Buffering => true,
-            PlaybackPhase::Playing if self.rate > 0.0 => {
-                self.position(now) < self.timeline.duration
-            }
-            PlaybackPhase::Playing => self.position(now) > MediaTime::ZERO,
-            PlaybackPhase::Paused | PlaybackPhase::Ended => false,
-        };
+    /// Слышно ли показ: он идёт, в монтаже есть чему звучать, и карта это играет. На краю монтажа его остановят потоки самого проигрывателя.
+    pub(super) fn is_heard(&self) -> bool {
+        let is_going = matches!(
+            self.phase,
+            PlaybackPhase::Playing | PlaybackPhase::Buffering
+        );
         is_going && self.timeline.has_sound() && !matches!(self.sound, SoundReadiness::Silent)
     }
 

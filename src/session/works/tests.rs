@@ -27,7 +27,10 @@ use protocol::{
     Job, JobId, JobState, OperationId, Request, RequestId, Right, Scope, ServerMessage,
 };
 use serde_json::json;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -149,6 +152,8 @@ impl craft::Craft for Deaf {
 /// Служба, которой нужна видеокарта: берётся за дело, когда та свободна, и рисует, пока её держат у ворот.
 struct Drawing {
     gate: Gate,
+    /// Сколько раз она бралась рисовать.
+    drawn: Arc<AtomicUsize>,
 }
 
 /// Столько рука должна быть спокойна, прежде чем [`Drawing`] начнёт.
@@ -180,6 +185,7 @@ impl craft::Craft for Drawing {
 
     fn make(&self, _: &TrackId, underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
         if underway.wait_until_free(CALM) {
+            self.drawn.fetch_add(1, Ordering::SeqCst);
             self.gate.pass();
         }
         // Остановленной работе ответ не важен: кончится она отменой.
@@ -233,6 +239,7 @@ struct Bench {
     thinks: Gate,
     /// Ворота, у которых стоит работа [`Drawing`].
     draws: Gate,
+    drawn: Arc<AtomicUsize>,
     /// Ворота, у которых стоит работа [`Deaf`].
     ignores: Gate,
     asked: std::cell::Cell<u32>,
@@ -259,8 +266,10 @@ impl Bench {
         services.push(Arc::new(Of(Listening)));
         services.push(Arc::new(Of(Stumbling::default())));
         let (thinks, draws, ignores) = (Gate::default(), Gate::default(), Gate::default());
+        let drawn = Arc::<AtomicUsize>::default();
         services.push(Arc::new(Of(Drawing {
             gate: draws.clone(),
+            drawn: Arc::clone(&drawn),
         })));
         services.push(Arc::new(Of(Deaf {
             gate: ignores.clone(),
@@ -290,6 +299,7 @@ impl Bench {
             track,
             thinks,
             draws,
+            drawn,
             ignores,
             asked: Default::default(),
         }
@@ -722,6 +732,11 @@ fn a_heavy_work_sleeps_until_the_card_is_free() {
     bench.turns_down();
     attention.watch(still());
     assert_eq!(bench.ended(drawing), JobState::Outdated);
+    assert_eq!(
+        bench.drawn.load(Ordering::SeqCst),
+        1,
+        "рисовала лишь первая"
+    );
 }
 
 /// Отменённое скачивание уходит не сразу: оно ждёт ответа сети. Второй заказ той же модели ждёт его, а не получает отказ, что папка занята.
