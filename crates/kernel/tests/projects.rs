@@ -661,6 +661,6 @@ fn a_copy_of_the_project_is_told_by_its_new_identity() {
     save(SaveTarget::OtherFile);
     let now = ann.situation().project;
     assert_ne!(now, former);
-    assert_eq!(renames(&ann), [now.clone()]);
+    assert_eq!(renames(&ann), std::slice::from_ref(&now));
     assert_eq!(renames(&guest), [now]);
 }

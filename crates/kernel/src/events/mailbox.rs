@@ -155,13 +155,13 @@ impl Mailbox {
             renamed = former.renamed;
         }
         // Выброшенная весть о новой личности проекта не теряется: её назовёт сам разрыв.
-        let latest_name = given_up
+        let mut latest_name = given_up
             .iter()
             .filter_map(|posted| match &posted.event.body {
                 EventBody::ProjectRenamed { project } => Some(project.clone()),
                 _ => None,
             });
-        renamed = latest_name.last().or(renamed);
+        renamed = latest_name.next_back().or(renamed);
         topics.sort();
         topics.dedup();
         let gap = Gap {
