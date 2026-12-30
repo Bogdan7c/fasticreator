@@ -1061,8 +1061,10 @@ impl PlaybackBridge {
         match action {
             TransportAction::FitToView | TransportAction::SetPreviewZoom(_) => return,
             TransportAction::ToggleAudioMonitoring => device.set_muted(!player.monitor_audio),
-            // Переключатель к этому месту уже стал одним из двух.
-            TransportAction::TogglePlayback => return,
+            TransportAction::TogglePlayback => {
+                let resolved = self.resolved(action);
+                return self.transport(resolved, player);
+            }
             TransportAction::Play(PlayOrder { from, until, rate }) => {
                 let usual = if is_running { self.rate } else { 1.0 };
                 self.rate = rate.map_or(usual, PlayRate::value);

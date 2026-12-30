@@ -2,14 +2,15 @@
 use super::*;
 use crate::effect_trial::{EffectTrials, fake::FakeJudge};
 use crate::engine::{
-    shelves::Shelves, veil_making::fake::FakeVeilMaking, voice_cleaning::fake::FakeVoiceCleaning,
+    fake::FakePlayback, shelves::Shelves, veil_making::fake::FakeVeilMaking,
+    voice_cleaning::fake::FakeVoiceCleaning,
 };
 use crate::test_support::DirectEdits;
 use crate::{
     app::tests::{raw_input, run_frame},
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
-    engine::playback::EnginePlayback,
+    engine::playback::{EnginePlayback, PlaybackDevice},
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed},
@@ -301,9 +302,13 @@ struct RealPlayback {
 impl RealPlayback {
     fn new(project: Project) -> Self {
         let device = EnginePlayback::new(gpu(), Arc::new(|| {})).unwrap();
+        Self::on(Box::new(device), project)
+    }
+
+    fn on(device: Box<dyn PlaybackDevice>, project: Project) -> Self {
         let mut playback = Self {
             bridge: PlaybackBridge::new(
-                Box::new(device),
+                device,
                 Box::new(FakeVoiceCleaning::default()),
                 Box::new(FakeVeilMaking::default()),
                 Box::new(crate::engine::cutout_making::fake::FakeCutoutMaking::default()),
@@ -369,6 +374,20 @@ fn project_with(path: &std::path::Path, streams: MediaStreams, length: f64) -> P
         .insert_media(clip, MediaPlace::NewTrack(NewTrackPlace::Bottom))
         .unwrap();
     project
+}
+
+/// Переключатель понимает сам мост, кто бы его ни звал: стоящее пускает, играющее останавливает. Видеокарта для этого не нужна.
+#[test]
+fn the_bridge_itself_understands_the_toggle() {
+    let device = FakePlayback::default();
+    let video = MediaStreams::only(MediaKind::Video);
+    let path = std::path::Path::new("/nonexistent.mp4");
+    let mut playback = RealPlayback::on(Box::new(device.clone()), project_with(path, video, 6.0));
+    for (is_playing, plays) in [(true, 1), (false, 1), (true, 2)] {
+        playback.transport(Action::TogglePlayback);
+        assert_eq!(playback.player.is_playing(), is_playing, "{plays}");
+        assert_eq!(device.state().plays, plays);
+    }
 }
 
 #[test]
