@@ -326,13 +326,13 @@ mod tests {
         });
         assert_ne!(one, other);
         for sibling in [one, other] {
-            assert!(sibling.len() <= LONGEST_NAME, "{}", sibling.len());
+            let length = NameMeasure::HERE.of(&sibling);
+            assert!(length <= LONGEST_NAME, "{length}");
             let text = sibling.to_str().expect("режут по границе знака");
             assert!(text.starts_with(".Д") && text.ends_with(".lock"), "{text}");
         }
     }
 
-    /// Файл с самым длинным именем записывается и заменяется.
     /// 123 «Д» с расширением — 255 байт и 132 знака UTF-16. Где меряют знаками, замок такого имени помещается целиком: прежняя
     /// сборка заперла именно его, и новая обязана запирать тем же.
     #[test]
@@ -367,6 +367,7 @@ mod tests {
         }
     }
 
+    /// Файл с самым длинным именем записывается и заменяется.
     #[test]
     fn the_longest_name_is_replaced() {
         let directory = TempDir::new("atomic-long");
