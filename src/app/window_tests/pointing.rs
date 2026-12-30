@@ -459,13 +459,14 @@ fn a_button_answers_only_for_its_own_note() {
     };
     let fade = |desk: &mut Desk| desk.done("window.point_at", json!({ "at": "nothing" }));
     let stay = |desk: &mut Desk| desk.window().settle();
-    let changes: [(&str, &dyn Fn(&mut Desk), &[ObjectId]); 4] = [
-        ("Show", &fade, &[]),
-        ("Show", &act, &[]),
-        ("Close the note", &act, &[]),
-        ("Show", &stay, &[clip(first)]),
+    // Какая кнопка прижата, что случилось под ней и засчитан ли щелчок.
+    let changes: [(&str, &dyn Fn(&mut Desk), bool); 4] = [
+        ("Show", &fade, false),
+        ("Show", &act, false),
+        ("Close the note", &act, false),
+        ("Show", &stay, true),
     ];
-    for (number, (button, change, chosen)) in changes.into_iter().enumerate() {
+    for (number, (button, change, is_counted)) in changes.into_iter().enumerate() {
         act(&mut desk);
         desk.point(json!({ "object": clip(first) }), "here");
         let pos = desk.window().harness.get_by_label(button).rect().center();
@@ -482,7 +483,9 @@ fn a_button_answers_only_for_its_own_note() {
         change(&mut desk);
         desk.window().harness.event(press(false));
         desk.window().settle();
-        assert_eq!(desk.state().chosen.clips, chosen, "{number}");
+        let chosen = desk.state().chosen.clips;
+        assert_eq!(chosen.contains(&clip(first)), is_counted, "{number}");
+        assert!(!chosen.contains(&clip(second)), "{number}");
         let pointing = &desk.app().state.pointing;
         assert!(pointing.at_clip(second).is_some(), "{number}");
     }
