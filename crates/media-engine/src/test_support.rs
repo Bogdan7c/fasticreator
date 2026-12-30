@@ -41,8 +41,8 @@ pub fn own_gpu() -> gpu::Gpu {
         .expect("для тестов движка нужны видеокарта и vulkan-validation-layers")
 }
 
-/// Файл, который диск отдаёт по капле: труба, а в неё по байту в миллисекунду пишут ролик по кругу. Конца у него нет, и начала FFmpeg ищет в нём,
-/// пока не остановят.
+/// Файл, который диск отдаёт по капле: труба, а в неё пишут по нулю в миллисекунду. Формата в нулях нет, и ищет его FFmpeg целый мегабайт: без отмены
+/// это четверть часа.
 #[cfg(unix)]
 pub struct SlowFile {
     folder: PathBuf,
@@ -60,7 +60,6 @@ impl SlowFile {
         assert!(made.unwrap().success());
         let is_over = Arc::<AtomicBool>::default();
         let should_leave = Arc::clone(&is_over);
-        let film = std::fs::read(quadrants()).unwrap();
         // Открытая и на чтение, труба не ждёт читателя и без него не рвётся.
         let pipe = std::fs::OpenOptions::new()
             .read(true)
@@ -68,12 +67,7 @@ impl SlowFile {
             .open(&path);
         let mut pipe = pipe.unwrap();
         let writer = std::thread::spawn(move || {
-            for byte in film.iter().cycle() {
-                if should_leave.load(Ordering::Relaxed)
-                    || pipe.write_all(std::slice::from_ref(byte)).is_err()
-                {
-                    return;
-                }
+            while !should_leave.load(Ordering::Relaxed) && pipe.write_all(&[0]).is_ok() {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         });

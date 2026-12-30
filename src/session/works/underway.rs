@@ -129,6 +129,8 @@ impl<'a> Underway<'a> {
     pub fn wait_until_free(&self, pause: Duration) -> bool {
         let mut is_paused = false;
         loop {
+            // Пока спали, человек мог поправить то самое: дожидаться видеокарты ради прежнего незачем.
+            self.look_at_inputs();
             if self.should_stop() {
                 return false;
             }

@@ -156,7 +156,7 @@ const CALM: Duration = Duration::from_millis(1);
 
 impl craft::Craft for Drawing {
     type Input = serde_json::Map<String, Value>;
-    type Errand = ();
+    type Errand = TrackId;
 
     fn described(&self) -> craft::Described {
         craft::Described {
@@ -166,15 +166,19 @@ impl craft::Craft for Drawing {
         }
     }
 
-    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
-        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    fn order(
+        &self,
+        input: Self::Input,
+        asking: &Asking<'_>,
+    ) -> Result<craft::Ordered<TrackId>, Refusal> {
+        Listening.order(input, asking)
     }
 
-    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
-        craft::Inputs::none("рисует одно и то же")
+    fn inputs(&self, track: &TrackId, document: &Project, known: &Knowledge) -> craft::Inputs {
+        Listening.inputs(track, document, known)
     }
 
-    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+    fn make(&self, _: &TrackId, underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
         if underway.wait_until_free(CALM) {
             self.gate.pass();
         }
@@ -492,8 +496,12 @@ fn a_slow_file_is_dropped_by_its_reader() {
     let relinking = bench.orders(bench.owner, relink::RELINK, relinking);
     bench.wait(relinking, "начала", is_running);
     let session = bench.host.session();
+    // Дать разбору увязнуть: остановить его раньше, чем он открыл файл, было бы просто.
+    std::thread::sleep(Duration::from_millis(50));
+    let began = Instant::now();
     session.cancel_job(bench.owner, relinking).unwrap();
     assert_eq!(bench.ended(relinking), JobState::Cancelled);
+    assert!(began.elapsed() < PATIENCE / 6);
 }
 
 /// Заменить можно лишь одного. Зависли двое разного рода, и второго заменять некем — пока первый не отзовётся и не освободит место. На выходе
@@ -706,6 +714,14 @@ fn a_heavy_work_sleeps_until_the_card_is_free() {
     let session = bench.host.session();
     session.cancel_job(bench.owner, drawing).unwrap();
     assert_eq!(bench.ended(drawing), JobState::Cancelled);
+
+    // Пока работа спала, вход стал другим: проснувшись, она уходит, а не рисует прежнее.
+    attention.watch(playing());
+    let drawing = bench.orders(bench.owner, "frame.prepare", json!({}));
+    bench.wait(drawing, "паузы", is_paused);
+    bench.turns_down();
+    attention.watch(still());
+    assert_eq!(bench.ended(drawing), JobState::Outdated);
 }
 
 /// Отменённое скачивание уходит не сразу: оно ждёт ответа сети. Второй заказ той же модели ждёт его, а не получает отказ, что папка занята.
@@ -929,6 +945,7 @@ fn a_failed_download_says_what_happened() {
         (space, reasons::MODEL_NO_SPACE),
         (StoreError::Busy, reasons::MODEL_BUSY),
         (disk, reasons::MODEL_NOT_STORED),
+        (StoreError::Crashed, reasons::CRASHED),
     ] {
         let job = bench.orders(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));
         bench.models.finish(HOLDER, Err(error));
