@@ -442,6 +442,9 @@ fn show_answers_the_keyboard() {
     assert_eq!(desk.state().chosen.clips, [clip(first)]);
 }
 
+/// Что случилось, пока кнопка прижата.
+type Meanwhile<'a> = &'a dyn Fn(&mut Desk);
+
 /// Кнопку прижали для одной подсветки, а отпустили уже над другой: прежняя погасла или пришла новая. Щелчок ни к чему не относится.
 #[test]
 fn a_button_answers_only_for_its_own_note() {
@@ -460,7 +463,7 @@ fn a_button_answers_only_for_its_own_note() {
     let fade = |desk: &mut Desk| desk.done("window.point_at", json!({ "at": "nothing" }));
     let stay = |desk: &mut Desk| desk.window().settle();
     // Какая кнопка прижата, что случилось под ней и засчитан ли щелчок.
-    let changes: [(&str, &dyn Fn(&mut Desk), bool); 4] = [
+    let changes: [(&str, Meanwhile<'_>, bool); 4] = [
         ("Show", &fade, false),
         ("Show", &act, false),
         ("Close the note", &act, false),
