@@ -3,7 +3,7 @@
 use crate::{events::Cause, leases::LeaseEnd, reasons};
 use protocol::{
     ClientId, EventNumber, Gap, Job, JobState, OperationId, QuestionId, Refusal, ResourceId,
-    Revision,
+    Revision, VariantId,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 use trace::{Label, Level, Subsystem, Value};
@@ -32,6 +32,8 @@ static RETURNED: Label = Label::new(Subsystem::Clients, Level::Telemetry, "clien
     .with_values(&["resource", "why"]);
 static REPEATED: Label =
     Label::new(Subsystem::Commands, Level::Events, "commands.repeated").with_values(&["client"]);
+static RECEIVED: Label =
+    Label::new(Subsystem::Commands, Level::Telemetry, "commands.received").with_values(&["client"]);
 static APPLIED: Label =
     Label::new(Subsystem::Commands, Level::Events, "commands.applied").with_values(&["client"]);
 static UNDONE: Label =
@@ -145,18 +147,32 @@ pub(crate) fn repeated(client: ClientId, operation: &OperationId) {
         .send();
 }
 
-/// Вышла версия документа.
-pub(crate) fn applied(client: ClientId, operation: &OperationId, revision: Revision) {
-    released(&APPLIED, client, operation, revision);
+/// Просьба пришла: отсюда считают, сколько ждали ответа и картинки.
+pub(crate) fn received(client: ClientId, operation: &OperationId) {
+    trace::event(&RECEIVED)
+        .about(operation_number(client, operation))
+        .value(number(client))
+        .send();
 }
 
-pub(crate) fn undone(client: ClientId, operation: &OperationId, revision: Revision) {
-    released(&UNDONE, client, operation, revision);
+/// Вышла версия документа в этой ветке.
+pub(crate) fn applied(client: ClientId, operation: &OperationId, at: (VariantId, Revision)) {
+    released(&APPLIED, client, operation, at);
 }
 
-fn released(label: &'static Label, client: ClientId, operation: &OperationId, revision: Revision) {
+pub(crate) fn undone(client: ClientId, operation: &OperationId, at: (VariantId, Revision)) {
+    released(&UNDONE, client, operation, at);
+}
+
+fn released(
+    label: &'static Label,
+    client: ClientId,
+    operation: &OperationId,
+    (variant, revision): (VariantId, Revision),
+) {
     trace::event(label)
         .about(trace::RevisionId::new(revision.0))
+        .about(trace::VariantId::new(variant.0))
         .caused_by(operation_number(client, operation))
         .value(number(client))
         .send();
@@ -182,6 +198,7 @@ pub(crate) fn session_damaged() {
 pub(crate) fn opened(revision: Revision) {
     trace::event(&OPENED)
         .about(trace::RevisionId::new(revision.0))
+        .about(trace::VariantId::new(VariantId::MAIN.0))
         .send();
 }
 

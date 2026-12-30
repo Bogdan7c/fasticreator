@@ -57,7 +57,8 @@ pub(crate) struct Collector {
     listener: Option<PinListener>,
 }
 
-pub(crate) type PinListener = Box<dyn Fn(Pinned) + Send>;
+/// Закреплённый фрагмент и вопрос «жив ли ещё такой»: по нему слушатель забывает своё о прежних.
+pub(crate) type PinListener = Box<dyn Fn(Pinned, &dyn Fn(FragmentId) -> bool) + Send>;
 
 /// Глава, которую ещё собирают для диска.
 struct Outbox {
@@ -111,7 +112,8 @@ impl Collector {
 
     fn tell(&self, fragment: FragmentId, fired: Fired) {
         if let Some(listener) = &self.listener {
-            listener(Pinned { fragment, fired });
+            let holds = &self.shelf.holds;
+            listener(Pinned { fragment, fired }, &|id| holds.has(id));
         }
     }
 

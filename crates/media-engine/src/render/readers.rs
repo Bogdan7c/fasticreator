@@ -240,6 +240,10 @@ impl FrameRenderer {
             journal::on_processor(frame, clip);
         }
         let serial = decoded.serial;
+        #[cfg(any(test, feature = "test-support"))]
+        if crate::faults::forgets_pictures() {
+            open.pictures.clear();
+        }
         if let Some(kept) = open.pictures.iter_mut().find(|kept| kept.serial == serial) {
             // Начало следующего кадра могло стать известно только теперь.
             kept.until = decoded.until;

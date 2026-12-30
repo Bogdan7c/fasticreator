@@ -11,21 +11,25 @@
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
 //! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
+//! | `chains` | Путь от просьбы до показа |
+//! | `reports` | Отчёт о происшествии: состав и запись |
 //! | `captures` | Глубокий захват: снять кадры изнутри и отдать снятое |
 //!
 //! **Путь просмотра сюда не заходит.** Окно рисует своим проигрывателем и своим рисовальщиком, без просьб и очередей. Порт
 //! заводит второго, и делят они только видеокарту.
 mod captures;
+mod chains;
 pub mod diagnostics;
 pub mod exports;
 mod frames;
 pub mod input;
 mod journal;
 mod montages;
+mod reports;
 mod sounds;
 mod studio;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod workshop;
 
 pub use frames::SharedFrame;
@@ -149,9 +153,8 @@ impl Resources for MediaResources {
         match wanted.resource {
             own if captures::right_of(own).is_some() => captures::prepare(&self.witness()?, wanted),
             frames::FRAME => {
-                let captures = self.known().as_ref().map(Witness::captures);
-                let captures = captures.unwrap_or_default();
-                let (bytes, order) = frames::order(wanted, &self.limits, captures)?;
+                let witness = self.known().clone().unwrap_or_default();
+                let (bytes, order) = frames::order(wanted, &self.limits, witness)?;
                 Ok(Prepared::new(bytes, move |stop| {
                     self.frames.make(order, self.workshop.kit()?, stop)
                 }))

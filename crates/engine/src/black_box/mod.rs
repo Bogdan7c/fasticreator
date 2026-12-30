@@ -5,33 +5,48 @@
 //! дальше, а причину показывает [`BlackBox::broken`].
 
 pub mod captures;
+pub mod checking;
 mod desk;
 mod errand;
 mod evidence;
 mod incident;
+mod inputs;
+mod papers;
+mod report;
 mod signals;
 #[cfg(test)]
 mod tests;
 mod witness;
+pub mod words;
 
 pub use captures::{CaptureStatus, CaptureWish, Captures};
 pub use desk::ReportRefusal;
 pub use errand::Errand;
 pub use incident::{Cause, Happening, Incident, IncidentState, Step};
+pub use papers::{CardFacts, SettingFact};
 pub use recorder::{DiskState, FragmentId, Settings, Status};
+pub use report::ReportDraft;
 pub use witness::{JournalQuestion, NoAnswer, ToldIncident, When, Witness, subject_of};
 
 use desk::{Answer, Desk, Job};
-use evidence::{ProgramFacts, Report};
 use incident::Told;
+use kernel::Host;
+use papers::Papers;
 use recorder::{
     Correction, FlightRecorder, Folders, FragmentInfo, FragmentState, PinRefused, Ports, Settled,
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use trace::{JobId, Limits, Recorder, Window};
 
-/// Что вышло из просьбы сохранить отчёт.
-pub type ReportNews = Result<PathBuf, ReportRefusal>;
+/// Что вышло из просьб об отчёте.
+#[derive(Debug)]
+pub enum ReportNews {
+    /// Состав готов: теперь выбирает человек.
+    Prepared(Box<ReportDraft>),
+    Saved(PathBuf),
+    /// Отчёт не собрался или не записался. Во втором случае черновик вернулся: выбирать заново не придётся.
+    Refused(ReportRefusal, Option<Box<ReportDraft>>),
+}
 
 /// Почему чёрный ящик не завёлся.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +68,8 @@ pub struct BlackBox {
     corrections: Vec<Correction>,
     /// Кольца, с которыми заведён журнал: другие появятся только со следующим запуском.
     rings: Limits,
-    facts: ProgramFacts,
+    /// Что лежало перед программой в миг каждой беды.
+    papers: Papers,
 }
 
 struct Live {
@@ -62,7 +78,8 @@ struct Live {
     desk: Desk,
     /// Разобранные происшествия. `None` — разбор заказан или невозможен.
     told: HashMap<FragmentId, Option<Told>>,
-    is_saving: bool,
+    /// Отчёт готовят или пишут.
+    is_busy: bool,
     captures: Captures,
 }
 
@@ -75,7 +92,7 @@ impl BlackBox {
             rings: settings.rings(),
             settings,
             corrections: Vec::new(),
-            facts: ProgramFacts::default(),
+            papers: Papers::default(),
         }
     }
 
@@ -108,24 +125,37 @@ impl BlackBox {
         let started = FlightRecorder::start(journal.clone(), self.settings.clone(), ports)
             .and_then(|(flight, corrections)| {
                 let flight = Arc::new(flight);
-                let desk = Desk::open(flight.clone())?;
+                let desk = Desk::open(flight.clone(), self.papers.clone())?;
                 Ok((flight, desk, corrections))
             });
         match started {
             Ok((flight, desk, corrections)) => {
                 self.corrections = corrections;
                 let settings = flight.settings().captures.clone();
+                let captures = Captures::over(&flight, journal.clone(), settings);
+                self.follow_troubles(&flight, &journal, &captures);
                 self.live = Some(Live {
-                    captures: Captures::over(&flight, journal.clone(), settings),
+                    captures,
                     flight,
                     journal,
                     desk,
                     told: HashMap::new(),
-                    is_saving: false,
+                    is_busy: false,
                 });
             }
             Err(error) => self.fail(Broken::System(error.to_string())),
         }
+    }
+
+    /// О каждом закреплённом происшествии узнают двое: бумаги берут проект его мига, а захват решает, снимать ли.
+    fn follow_troubles(&self, flight: &FlightRecorder, journal: &Recorder, captures: &Captures) {
+        let (papers, captures) = (self.papers.clone(), captures.downgrade());
+        let journal = journal.clone();
+        flight.tell_pinned(move |pinned, is_alive| {
+            let ago = journal.now().since(pinned.fired.at).unwrap_or_default();
+            papers.keep(pinned.fragment, ago, is_alive);
+            captures.upgrade().trouble(pinned);
+        });
     }
 
     fn fail(&mut self, reason: Broken) {
@@ -161,8 +191,18 @@ impl BlackBox {
     }
 
     /// Видеокарта и драйвер для отчётов.
-    pub fn describe_card(&mut self, card: String) {
-        self.facts.card = Some(card);
+    pub fn describe_card(&self, card: &gpu::Gpu) {
+        self.papers.know_card(card.into());
+    }
+
+    /// Настройки, от которых зависит расчёт. Зовут при каждой их перемене: в отчёт попадут те, что были в миг беды.
+    pub fn describe_settings(&self, settings: Vec<SettingFact>) {
+        self.papers.know_settings(settings);
+    }
+
+    /// Чей проект брать в миг беды. Держать сессию чёрный ящик не станет.
+    pub fn watch_project(&self, host: &Host) {
+        self.papers.watch_project(host.weak());
     }
 
     pub fn status(&self) -> Option<Status> {
@@ -216,51 +256,59 @@ impl BlackBox {
     }
 
     /// Закрепляет прошедшие `length` по просьбе человека. Без рекордера — [`PinRefused::RecordingIsOff`].
-    pub fn keep_last(&mut self, length: Duration) -> Result<(), PinRefused> {
-        let Some(live) = &self.live else {
-            return Err(PinRefused::RecordingIsOff);
-        };
-        let window = Window {
+    pub fn keep_last(&self, length: Duration) -> Result<FragmentId, PinRefused> {
+        let live = self.live.as_ref().ok_or(PinRefused::RecordingIsOff)?;
+        live.flight.pin(Window {
             before: length,
             after: Duration::ZERO,
-        };
-        live.flight.pin(window).map(|_| ())
+        })
     }
 
     pub fn forget(&mut self, id: FragmentId) {
         if let Some(live) = &self.live {
             live.flight.release(id);
+            self.papers.forget(id);
         }
     }
 
-    /// Пишет отчёт о происшествии в новую папку `target`; `story` — рассказ о нём для человека. Ответ приходит из
-    /// [`poll`](Self::poll).
-    pub fn save_report(&mut self, id: FragmentId, target: PathBuf, story: String) {
-        let report = Report {
-            facts: self.facts.clone(),
-            story,
-        };
+    /// Собирает черновик отчёта; `story` — рассказ о происшествии для человека. Готовый приходит из [`poll`](Self::poll).
+    pub fn prepare_report(&mut self, id: FragmentId, story: String) {
+        self.ask(Job::Prepare { id, story });
+    }
+
+    /// Пишет выбранное в новую папку `target`. Ответ приходит из [`poll`](Self::poll).
+    pub fn save_report(&mut self, draft: Box<ReportDraft>, target: PathBuf) {
+        self.ask(Job::Save { draft, target });
+    }
+
+    fn ask(&mut self, job: Job) {
         if let Some(live) = &mut self.live {
-            live.is_saving = live.desk.ask(Job::Save { id, target, report });
+            live.is_busy = live.desk.ask(job);
         }
     }
 
-    pub fn is_saving(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| live.is_saving)
+    /// Готовят ли сейчас отчёт или пишут его.
+    pub fn is_busy_with_report(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.is_busy)
     }
 
-    /// Забирает готовое у фонового потока; отдаёт итог записи отчёта, если он пришёл.
+    /// Забирает готовое у фонового потока; отдаёт ответ об отчёте, если он пришёл.
     pub fn poll(&mut self) -> Option<ReportNews> {
         let live = self.live.as_mut()?;
         let mut news = None;
         while let Ok(answer) = live.desk.answers.try_recv() {
-            match answer {
-                Answer::Read(read) => live.told.extend(read),
-                Answer::Saved(saved) => {
-                    live.is_saving = false;
-                    news = Some(saved);
+            let about_report = match answer {
+                Answer::Read(read) => {
+                    live.told.extend(read);
+                    continue;
                 }
-            }
+                Answer::Prepared(Ok(draft)) => ReportNews::Prepared(draft),
+                Answer::Prepared(Err(refusal)) => ReportNews::Refused(refusal, None),
+                Answer::Saved(Ok(path)) => ReportNews::Saved(path),
+                Answer::Saved(Err((refusal, draft))) => ReportNews::Refused(refusal, Some(draft)),
+            };
+            live.is_busy = false;
+            news = Some(about_report);
         }
         news
     }

@@ -2,14 +2,15 @@
 
 use crate::{
     black_box::{
-        Broken, Cause, DiskState, Happening, Incident, IncidentState, ReportNews, ReportRefusal,
-        Status, Step,
+        Broken, Cause, DiskState, Happening, Incident, IncidentState, ReportRefusal, Status, Step,
+        words::{is_personal, piece, sensitivity, why_missing},
     },
     ui::settings::storage::size_text,
 };
-use recorder::PinRefused;
+use recorder::{Item, Missing, PinRefused, Size, Total};
 use std::{
     io,
+    path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -313,17 +314,62 @@ pub(crate) fn pin_refusal(refusal: PinRefused) -> String {
     format!("Nothing was kept: {why}.")
 }
 
-pub(crate) fn report_news(news: &ReportNews) -> String {
-    match news {
-        Ok(path) => format!("Report saved to {}", path.display()),
-        Err(ReportRefusal::TargetIsTaken) => {
-            "The report was not saved: something is already there. Choose a new name.".to_owned()
-        }
-        Err(ReportRefusal::Unavailable) => {
-            "The report was not saved: this moment is no longer kept.".to_owned()
-        }
-        Err(ReportRefusal::Failed(reason)) => format!("The report was not saved: {reason}"),
+pub(crate) fn report_saved(path: &Path) -> String {
+    format!("Report saved to {}", path.display())
+}
+
+pub(crate) fn report_refusal(refusal: &ReportRefusal) -> String {
+    let why = match refusal {
+        ReportRefusal::TargetIsTaken => "something is already there. Choose a new name.".to_owned(),
+        ReportRefusal::Unavailable(_) => "this moment is no longer kept.".to_owned(),
+        ReportRefusal::TooLarge { limit_bytes } => format!(
+            "it is larger than the allowed {}. Leave something out.",
+            size_text(*limit_bytes)
+        ),
+        ReportRefusal::Failed(reason) => reason.clone(),
+    };
+    format!("The report was not saved: {why}")
+}
+
+pub(super) const REPORT_PROMISE: &str = "Nothing is sent anywhere: the report is a folder you give to someone yourself. \
+     Whatever shows your work stays out until you tick it.";
+
+/// Подпись куска. У сведений и записей своей нет: её даёт вид.
+pub(super) fn item_title(item: &Item) -> String {
+    if item.title == item.kind.name() {
+        piece(item.kind).to_owned()
+    } else {
+        item.title.clone()
     }
+}
+
+/// Сколько кусок займёт и что в нём видно.
+pub(super) fn item_note(item: &Item) -> String {
+    let size = match item.size {
+        Size::Exactly(bytes) => size_text(bytes),
+        Size::AtMost(bytes) => format!("up to {}", size_text(bytes)),
+        Size::Unknown => "size not known".to_owned(),
+    };
+    let personal = item.sensitivity.iter().filter(|own| is_personal(**own));
+    let personal: Vec<_> = personal.map(|own| sensitivity(*own)).collect();
+    if personal.is_empty() {
+        return size;
+    }
+    format!("{size} \u{b7} shows {}", personal.join(", "))
+}
+
+pub(super) fn missing(missing: &Missing) -> String {
+    format!("{}: {}", piece(missing.kind), why_missing(missing.why))
+}
+
+pub(super) fn report_size(total: Total, limit_bytes: u64) -> String {
+    let more = if total.unmeasured > 0 {
+        " and something not measured yet"
+    } else {
+        ""
+    };
+    let (size, limit) = (size_text(total.bytes), size_text(limit_bytes));
+    format!("{size}{more}. A report may take up to {limit}.")
 }
 
 pub(crate) fn folder_not_opened(error: &io::Error) -> String {

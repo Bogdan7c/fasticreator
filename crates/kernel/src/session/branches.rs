@@ -6,6 +6,7 @@
 //! Главная ветка есть всегда и потому лежит отдельно: искать её и не найти нельзя.
 use super::{
     bases::Base,
+    past::Recent,
     saving::{Moment, WorkVersion},
     state::{Released, named, told},
 };
@@ -30,6 +31,8 @@ pub(super) struct Branch {
     accepted: BTreeMap<Revision, VariantId>,
     /// Что клиентам сказано о файле. `None` — ещё ничего.
     pub told_unsaved: Option<bool>,
+    /// Документы последних секунд.
+    pub recent: Recent,
 }
 
 impl Branch {
@@ -40,6 +43,7 @@ impl Branch {
         };
         Self {
             in_file: editor.document_in_file().map(|_| first),
+            recent: Recent::new(first.revision, editor.confirmed_document()),
             editor,
             first,
             released: BTreeMap::new(),
@@ -101,8 +105,10 @@ impl Branch {
         self.accepted.get(&revision).copied()
     }
 
-    /// Другой документ в той же ветке: так на место прежнего проекта встаёт новый.
-    pub fn starts_again(&mut self, event: EventNumber) {
+    /// Другой документ в той же ветке: так на место прежнего проекта встаёт новый. Прежние документы отдаёт: под замком их не
+    /// освобождают.
+    #[must_use]
+    pub fn starts_again(&mut self, event: EventNumber) -> Recent {
         self.first = Released {
             revision: self.revision(),
             event,
@@ -111,6 +117,8 @@ impl Branch {
         self.released.clear();
         self.accepted.clear();
         self.told_unsaved = None;
+        let recent = Recent::new(self.first.revision, self.editor.confirmed_document());
+        std::mem::replace(&mut self.recent, recent)
     }
 }
 

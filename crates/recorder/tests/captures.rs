@@ -40,7 +40,7 @@ fn tight() -> (Stand, Receiver<Pinned>) {
     settings.captures.contents.remove(&Sensitivity::Sound);
     let stand = stand(settings);
     let (told, pinned) = mpsc::channel();
-    stand.flight.tell_pinned(move |pinned| {
+    stand.flight.tell_pinned(move |pinned, _| {
         let _ = told.send(pinned);
     });
     (stand, pinned)

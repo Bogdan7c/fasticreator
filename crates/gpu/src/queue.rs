@@ -215,6 +215,12 @@ impl Gpu {
         format!("{} driver {:x}", device.name, device.driver_version)
     }
 
+    /// Драйвер и Vulkan словами: для отчёта, который читает человек.
+    pub fn driver(&self) -> String {
+        let device = &self.inner.device;
+        format!("{}, Vulkan {}", device.driver, device.vulkan)
+    }
+
     /// Рисует процессор, а не видеокарта: зависание здесь никому не мешает.
     pub fn is_software(&self) -> bool {
         self.inner.device.is_software

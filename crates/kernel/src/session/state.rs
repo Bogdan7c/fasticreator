@@ -106,6 +106,8 @@ pub(super) struct World {
     pub number: u64,
     /// Его первая версия.
     pub first: Released,
+    /// Когда его открыли, по ровному счёту ядра.
+    pub opened_at: Duration,
 }
 
 /// Имя вместо проекта у дел самой программы: настройки не принадлежат ни одному.
@@ -272,6 +274,7 @@ impl Inside {
                 project,
                 number: FIRST_WORLD,
                 first,
+                opened_at: Duration::ZERO,
             },
             people: People::default(),
             hands: BTreeMap::new(),
@@ -608,6 +611,9 @@ impl Inside {
         let event = self.hub.publish(News::new(case.cause(), body), now);
         if let Some(branch) = self.branches.get_mut(variant) {
             branch.note(revision, event);
+            let document = branch.editor.confirmed_document();
+            let former = branch.recent.note(revision, document, now.running);
+            self.spent.leave_all(former);
         }
     }
 
@@ -688,7 +694,8 @@ impl Inside {
     /// Открыт другой проект.
     pub fn enter_world(&mut self, project: ProjectId, planted: Planted, now: Now) {
         let event = self.hub.replace_project(&project, now);
-        self.branches.main_mut().starts_again(event);
+        let former = self.branches.main_mut().starts_again(event);
+        self.spent.leave(former);
         let Planted { variants, origin } = planted;
         let former = self.branches.plant(variants, origin, event);
         self.spent.leave_all(former);
@@ -696,6 +703,7 @@ impl Inside {
             project,
             number: self.world.number + 1,
             first: self.branches.main().first,
+            opened_at: now.running,
         };
         self.chosen.clear();
         self.spent.leave(std::mem::take(&mut self.awaited));

@@ -7,6 +7,7 @@
 //! Метки открыты: владелец чёрного ящика по ним решает, что считать бедой. Смысл, уровни и единицы каждой
 //! перечислены в `docs/core/events.md`.
 mod cache;
+mod color;
 mod export;
 mod files;
 mod frames;
@@ -14,6 +15,7 @@ mod part;
 mod sound;
 
 pub(crate) use cache::{Cache, Lookups};
+pub(crate) use color::uploading_table;
 pub(crate) use export::ExportStory;
 pub(crate) use files::{Opening, on_processor};
 pub(crate) use frames::{
@@ -26,6 +28,7 @@ pub(crate) use sound::{
 };
 
 pub use cache::LOOKED;
+pub use color::COLOR_TABLE;
 pub use export::{
     ENCODE, EXPORT_CANCELLED, EXPORT_FAILED, EXPORT_FINISHED, EXPORT_FRAME, EXPORT_SOUND,
     EXPORT_STARTED,

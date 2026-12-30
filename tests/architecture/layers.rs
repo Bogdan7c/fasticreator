@@ -83,6 +83,7 @@ const ENGINE_ORDER: &[&str] = &[
     "cache_care",
     "refusal",
     "helper_channel",
+    "journal",
     "black_box",
     // Что известно об этой видеокарте, эффектах и моделях.
     "recipe_check",

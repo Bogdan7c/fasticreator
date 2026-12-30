@@ -5,6 +5,7 @@ mod diagnostics;
 mod exports;
 mod frames;
 mod prices;
+mod reports;
 mod sounds;
 mod waiting;
 
@@ -480,6 +481,20 @@ fn drawn_film() -> Project {
 fn counting_film() -> Project {
     let video = MediaStreams::only(MediaKind::Video);
     film_of(&media_engine::test_support::counter(), video, 6.0)
+}
+
+/// Сессия, которой хватает подтверждённого проекта: ни карты, ни клиентов.
+pub(crate) fn host_of(opened: Opened) -> Host {
+    let ports = Ports {
+        clock: Arc::new(SystemClock::started_now()),
+        files: Arc::new(DiskFiles),
+        identities: Arc::new(Counted::default()),
+        actions: Arc::new(NothingHere),
+        resources: Arc::new(NothingHere),
+        readings: Arc::new(NothingHere),
+    };
+    let name = SessionId::new("run-1").unwrap();
+    Host::open_session(name, opened, settings(), ports).unwrap()
 }
 
 fn settings() -> Settings {

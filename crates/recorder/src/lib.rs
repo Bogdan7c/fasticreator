@@ -62,6 +62,7 @@
 
 mod block;
 mod captures;
+mod chain;
 mod chapter;
 mod collector;
 mod coverage;
@@ -86,6 +87,7 @@ pub use block::{FORMAT_VERSION, Fault};
 pub use captures::{
     CaptureColor, CaptureLayout, CaptureNote, CapturePoint, CaptureRefused, Captured, Reduction,
 };
+pub use chain::{Arrival, Chain, ChainLink, Kin, Lived};
 pub use disk::{DiskState, DiskStatus};
 pub use entry::{
     Clock, Entry, IdText, Kind, Link, Loss, LossReason, LostBy, LostRecords, Period, ProcessorTime,

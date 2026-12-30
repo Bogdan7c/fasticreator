@@ -1,0 +1,244 @@
+//! Отчёт: проект того мига, ничего личного без галочки, и проверка, которой не нужен редактор.
+use super::*;
+use crate::{
+    black_box::{
+        ReportDraft, ReportRefusal, SettingFact,
+        checking::{check_report, told},
+    },
+    model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, Project, TrackKind},
+        time::{Time, TimeRange},
+    },
+    test_support::{DirectEdits, TempDir},
+};
+use document::{
+    editor::DocumentOrigin,
+    project_file::{Variants, decode},
+};
+use kernel::{Host, Opened};
+use recorder::{Cancel, Choice, FragmentId, FragmentState, Package, PieceKind, Sensitivity};
+use std::{fs, path::Path};
+
+/// Чёрный ящик над настоящей сессией с проектом, где слова человека легко узнать.
+struct Desk {
+    black_box: BlackBox,
+    writer: trace::Writer,
+    host: Host,
+    folder: TempDir,
+}
+
+fn film(folder: &Path) -> Project {
+    let source = folder.join("zebra wedding.mov");
+    fs::write(&source, vec![5_u8; 700_000]).unwrap();
+    let mut project = Project::new(Default::default());
+    let seconds = |value| Time::try_from_secs_f64(value).unwrap();
+    let streams = MediaStreams::only(MediaKind::Video);
+    let spec = MediaSourceSpec::new("zebra wedding", streams, seconds(9.0));
+    project
+        .add_source(spec.with_path(source.to_str().unwrap()))
+        .unwrap();
+    let track = project.add_track(TrackKind::Text, "zebra track");
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let title = ClipSpec::text("zebra title", "zebra says hello", range);
+    project.add_clip(track, title).unwrap();
+    project
+}
+
+fn desk() -> Desk {
+    let folder = TempDir::new("reports");
+    let settings = settings();
+    let journal = Recorder::new(settings.rings()).unwrap();
+    let writer = journal.writer(&WRITER).unwrap();
+    let black_box = BlackBox::on(journal, settings);
+    let opened = Opened {
+        document: film(folder.path()),
+        origin: DocumentOrigin::New,
+        variants: Variants::NONE,
+    };
+    let host = crate::ports::tests::host_of(opened);
+    black_box.watch_project(&host);
+    let own = |name: &str, value: &str, is_private| SettingFact {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        is_private,
+    };
+    black_box.describe_settings(vec![
+        own("matter.seconds", "7.0", false),
+        own("storage.folder", "/home/zebra", true),
+    ]);
+    Desk {
+        black_box,
+        writer,
+        host,
+        folder,
+    }
+}
+
+impl Desk {
+    fn trouble(&self) -> FragmentId {
+        let mut event = self.writer.event(&media_engine::journal::FAILED);
+        event.value(Value::code(6)).send();
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let fragments = self.black_box.status().unwrap().fragments;
+            let ready = fragments
+                .iter()
+                .rfind(|own| own.state == FragmentState::Ready);
+            if let Some(own) = ready {
+                return own.id;
+            }
+            assert!(Instant::now() < deadline, "беду не закрепили");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn draft(&self, incident: FragmentId) -> ReportDraft {
+        self.black_box.witness().prepare_report(incident).unwrap()
+    }
+
+    fn save(&self, draft: &ReportDraft, name: &str) -> std::path::PathBuf {
+        let target = self.folder.path().join(name);
+        draft.save(&target, &Cancel::new()).unwrap();
+        target
+    }
+}
+
+/// Всё, что лежит в папке отчёта, одной строкой.
+fn everything(package: &Path) -> String {
+    let files = fs::read_dir(package).unwrap().flatten();
+    let read = files.map(|file| fs::read(file.path()).unwrap());
+    read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .collect()
+}
+
+fn file_of(package: &Path, kind: PieceKind, title: &str) -> Vec<u8> {
+    let mut read = Package::open(&recorder::Folders, package).unwrap();
+    let files = read.files().iter();
+    let mut files = files.filter(|file| file.kind == kind && file.title.contains(title));
+    let name = files.next().expect("куска нет").name.clone();
+    read.read(&name).unwrap()
+}
+
+#[test]
+fn a_report_holds_the_project_of_that_moment_and_not_a_later_one() {
+    let desk = desk();
+    let then = desk.host.whole_ago(Duration::ZERO);
+    let incident = desk.trouble();
+    // Проект успели сменить, пока человек шёл за отчётом.
+    let other = Opened {
+        document: Project::new(Default::default()),
+        origin: DocumentOrigin::New,
+        variants: Variants::NONE,
+    };
+    desk.host.open(other).unwrap();
+    let mut draft = desk.draft(incident);
+    let own = draft.items().find(|item| item.kind == PieceKind::Document);
+    let own = own.unwrap().id;
+    assert!(draft.choose(own, Choice::Include));
+    let package = desk.save(&draft, "whole");
+    let content = file_of(&package, PieceKind::Document, "");
+    assert_eq!(decode(&content).unwrap(), then.whole.document);
+    let inputs = file_of(&package, PieceKind::Inputs, "");
+    let inputs: serde_json::Value = serde_json::from_slice(&inputs).unwrap();
+    assert_eq!(inputs["is_of_that_moment"], true);
+    assert_eq!(inputs["project_version"], serde_json::json!(then.revision));
+    let file = &inputs["files"][0];
+    assert_eq!(
+        (&file["bytes"], &file["extension"]),
+        (&700_000.into(), &"mov".into())
+    );
+    assert_eq!(file["sha256_of_ends"].as_str().unwrap().len(), 64);
+    assert!(file["changed_since"].is_null(), "файл записали до беды");
+}
+
+/// Ни имени, ни пути, ни текста, пока человек не поставил галочку сам.
+#[test]
+fn nothing_personal_goes_out_by_itself() {
+    let desk = desk();
+    let incident = desk.trouble();
+    let mut draft = desk.draft(incident);
+    let package = desk.save(&draft, "plain");
+    let told = everything(&package);
+    assert!(!told.contains("zebra"), "{told}");
+    assert!(
+        told.contains("matter.seconds"),
+        "открытые настройки на месте"
+    );
+    for kind in [
+        PieceKind::Outline,
+        PieceKind::Records,
+        PieceKind::Build,
+        PieceKind::Tools,
+    ] {
+        assert!(
+            draft
+                .items()
+                .any(|item| item.kind == kind && item.is_included),
+            "{kind:?}"
+        );
+    }
+    // Скрытое названо видом содержимого, но не подписью.
+    let checked = check_report(&package).unwrap();
+    assert!(checked.is_good());
+    let hidden = checked.check.hidden.iter();
+    let hidden: Vec<_> = hidden
+        .flat_map(|own| own.sensitivity.iter().copied())
+        .collect();
+    assert!(hidden.contains(&Sensitivity::FilePaths) && hidden.contains(&Sensitivity::ProjectText));
+    // Галочка стоит — и кусок поехал.
+    let ids: Vec<_> = draft.items().map(|item| item.id).collect();
+    ids.iter()
+        .for_each(|id| assert!(draft.choose(*id, Choice::Include)));
+    let package = desk.save(&draft, "all");
+    assert!(everything(&package).contains("zebra says hello"));
+    draft.leave_out_the_personal();
+    let package = desk.save(&draft, "again");
+    assert!(!everything(&package).contains("zebra"));
+}
+
+#[test]
+fn the_text_says_what_the_report_cannot_tell() {
+    let desk = desk();
+    let draft = desk.draft(desk.trouble());
+    let package = desk.save(&draft, "plain");
+    let text = file_of(&package, PieceKind::Log, "");
+    let text = String::from_utf8(text).unwrap();
+    for words in [
+        "Draw exactly the same picture again (not here: project",
+        "What was on the screen (not here: picture)",
+        "Repeat a race between threads",
+        env!("CARGO_PKG_VERSION"),
+    ] {
+        assert!(text.contains(words), "нет «{words}» в:\n{text}");
+    }
+    let refused = draft.save(&package, &Cancel::new()).unwrap_err();
+    assert_eq!(refused, ReportRefusal::TargetIsTaken);
+}
+
+#[test]
+fn a_damaged_or_unreadable_report_is_told_from_a_good_one() {
+    let desk = desk();
+    let draft = desk.draft(desk.trouble());
+    let package = desk.save(&draft, "plain");
+    let good = check_report(&package).unwrap();
+    assert!(good.is_good());
+    assert!(told(&good).contains("What this report cannot tell:"));
+    let outline = good
+        .files
+        .iter()
+        .find(|file| file.kind == PieceKind::Outline);
+    let path = package.join(&outline.unwrap().name);
+    let mut content = fs::read(&path).unwrap();
+    content[10] ^= 1;
+    fs::write(&path, &content).unwrap();
+    let damaged = check_report(&package).unwrap();
+    assert!(!damaged.is_good());
+    assert!(told(&damaged).contains("The report is damaged."));
+    // Пропавшие входные файлы — не порча, но о них сказано.
+    fs::remove_file(desk.folder.path().join("zebra wedding.mov")).unwrap();
+    let package = desk.save(&desk.draft(desk.trouble()), "without files");
+    let checked = check_report(&package).unwrap();
+    assert!(checked.is_good());
+    assert!(told(&checked).contains("Source files: links and fingerprints: it could not be read"));
+}

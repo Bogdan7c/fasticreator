@@ -13,6 +13,7 @@
 //! | [`actions`] | Действия вне документа и ресурсы на время |
 //! | [`variants`] | Ветки: завести, сравнить, принять работу, отменить чужую |
 //! | [`saving`] | Запись в файл: все ветки одним снимком |
+//! | [`past`] | Проект, каким он был недавно |
 //! | [`disputes`] | Спор словами клиента |
 //! | [`wire`] | Вход чужого клиента: подключение и разбор просьбы |
 //! | [`sent`] | Присланная правка, отмена, жест и действие |
@@ -37,6 +38,7 @@ mod host;
 mod lock;
 mod package;
 mod paging;
+mod past;
 mod ports;
 mod reads;
 mod saving;
@@ -53,6 +55,7 @@ pub use actions::{Piece, own_actions};
 pub use files::AllowedFile;
 pub use host::{Host, Learned, MayLose, NoEdits, Opened, Parting, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};
+pub use past::Past;
 pub use ports::{
     Acted, Actions, Asked, LentBytes, NothingHere, Ports, Prepared, Reading, ReadingAsked,
     Readings, Resources, Supply, Wanted,

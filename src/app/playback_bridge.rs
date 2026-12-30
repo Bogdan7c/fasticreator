@@ -9,6 +9,7 @@ use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
     shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
 };
+use crate::engine::journal::{self as engine_journal, WhyRebuilt};
 use crate::ui::inspector::LivePreview;
 use crate::workspace::SmoothSettings;
 use crate::{
@@ -116,6 +117,8 @@ struct Loaded {
     looks: Vec<WantedLook>,
     detail: Detail,
     version: SeenVersion,
+    /// Версия документа, которую при этом показывали.
+    revision: DocumentRevision,
     offline: HashSet<MediaId>,
     permits: EffectPermits,
     /// Сколько накидок было готово.
@@ -144,6 +147,26 @@ impl Loaded {
     /// На экране сам документ, а не правка под мышью и не проба.
     const fn is_document(&self) -> bool {
         self.preview.is_none() && self.trial.is_none()
+    }
+
+    /// Из-за чего этот монтаж устарел: для журнала, одной причиной — самой сильной.
+    fn is_outdated_by(
+        &self,
+        preview: Option<&LivePreview>,
+        (version, revision): (SeenVersion, DocumentRevision),
+        (looks, detail): (&[WantedLook], Detail),
+    ) -> WhyRebuilt {
+        if self.preview.as_ref() != preview {
+            WhyRebuilt::UnderHand
+        } else if self.revision != revision {
+            WhyRebuilt::Edited
+        } else if self.version != version {
+            WhyRebuilt::Answered
+        } else if self.looks != looks || self.detail != detail {
+            WhyRebuilt::Viewed
+        } else {
+            WhyRebuilt::Shelved
+        }
     }
 
     /// Место документа, которое звучит на месте `at` проигрывателя.
@@ -459,7 +482,13 @@ impl PlaybackBridge {
             return None;
         }
         let is_outdated = self.builder.is_outdated(&self.shelves);
+        let why = self.loaded.as_ref().map_or(WhyRebuilt::Opened, |loaded| {
+            loaded.is_outdated_by(preview, (version, revision), (&looks, detail))
+        });
         let device = self.device.as_mut()?;
+        let version_shown = RevisionId::new(revision.value());
+        let plan_trace = PlanTrace::fresh().caused_by(version_shown);
+        let rebuilding = engine_journal::rebuilding(why, plan_trace, version_shown);
         let trial = self.trial.clone();
         let (stored, seen) = trial.as_ref().map_or((stored, seen), |trial| {
             (trial.rehearsal().document(), trial.seen())
@@ -490,6 +519,7 @@ impl PlaybackBridge {
         self.trials.want(unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
             version,
+            revision,
             offline: offline.clone(),
             permits: self.trials.permits().clone(),
             veils: self.veils.ready_count(),
@@ -525,11 +555,13 @@ impl PlaybackBridge {
                     && old.plan.has_same_playback_as(&plan)
             });
         if same && !sound.has_news() && !is_outdated {
+            rebuilding.is_the_same();
             return Some(told);
         }
         // Новый файл мог ничего не изменить: тогда и проигрывателю сообщать нечего.
         let retuned = sound.consider(&plan);
         if same && !retuned && !is_outdated {
+            rebuilding.is_the_same();
             return Some(told);
         }
         let settings = plan.settings();
@@ -572,7 +604,7 @@ impl PlaybackBridge {
             timeline,
             views: views.collect(),
         }
-        .planned(PlanTrace::fresh().caused_by(RevisionId::new(revision.value())));
+        .planned(plan_trace);
         self.shown_at = None;
         self.reported.clear();
         if let Some(previous) = previous {
@@ -596,6 +628,7 @@ impl PlaybackBridge {
             device.open(programme, output);
             device.set_muted(!player.monitor_audio);
         }
+        rebuilding.is_handed_over();
         self.observe(player);
         Some(told)
     }

@@ -309,6 +309,7 @@ impl UiState {
     pub fn notify(&mut self, text: impl Into<String>) {
         // Заменяем прошлое сообщение актуальным результатом последнего действия.
         self.last_notice = Some(text.into());
+        super::journal::noticed();
         self.notice_detail = None;
         self.notice_since = None;
     }

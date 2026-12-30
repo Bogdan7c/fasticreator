@@ -129,13 +129,21 @@ impl Captures {
             flight: Arc::downgrade(flight),
             journal,
         });
-        let told = Arc::downgrade(&shared);
-        flight.tell_pinned(move |pinned| {
-            if let Some(shared) = told.upgrade() {
-                shared.trouble(pinned);
-            }
-        });
         Self(Some(shared))
+    }
+
+    /// Рекордер закрепил фрагмент. Зовут посреди его прохода: спрашивать его здесь нельзя.
+    pub(super) fn trouble(&self, pinned: Pinned) {
+        let shared = self.0.as_ref();
+        let shared = shared.filter(|own| locked(&own.desk).answers(pinned.fired));
+        if let Some(shared) = shared {
+            shared.begin(pinned.fragment, pinned.fired.at, &CaptureWish::default());
+        }
+    }
+
+    /// Рукоятка для того, кого держит сам рекордер: держать его в ответ она не станет.
+    pub(super) fn downgrade(&self) -> WeakCaptures {
+        WeakCaptures(self.0.as_ref().map(Arc::downgrade))
     }
 
     pub(super) fn apply(&self, settings: &Settings) {
@@ -219,14 +227,16 @@ impl Captures {
     }
 }
 
-impl Shared {
-    /// Рекордер закрепил фрагмент. Зовут посреди его прохода: спрашивать его здесь нельзя.
-    fn trouble(self: &Arc<Self>, pinned: Pinned) {
-        if locked(&self.desk).answers(pinned.fired) {
-            self.begin(pinned.fragment, pinned.fired.at, &CaptureWish::default());
-        }
-    }
+pub(super) struct WeakCaptures(Option<Weak<Shared>>);
 
+impl WeakCaptures {
+    /// Захвата уже нет — рукоятка, которая ничего не снимает.
+    pub fn upgrade(&self) -> Captures {
+        Captures(self.0.as_ref().and_then(Weak::upgrade))
+    }
+}
+
+impl Shared {
     fn begin(self: &Arc<Self>, fragment: FragmentId, fired: Moment, wish: &CaptureWish) {
         let now = self.journal.now();
         locked(&self.desk).begin(fragment, fired, now, wish);

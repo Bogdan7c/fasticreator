@@ -288,6 +288,7 @@ impl FrameRenderer {
             (&mut self.texts.pictures_seen, Cache::Title),
             (&mut self.masks.pictures_seen, Cache::Mask),
             (&mut self.stacks.pictures_seen, Cache::ReadyFrame),
+            (&mut self.luts.tables_seen, Cache::ColorTable),
         ] {
             lookups.tell(cache, self.trace);
         }

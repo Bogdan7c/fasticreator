@@ -65,6 +65,13 @@ impl Found {
     }
 }
 
+/// Все 32 байта шестнадцатеричными цифрами: таким отпечаток сравнивают с посчитанным чужой программой.
+impl fmt::Display for FilePrint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
 impl fmt::Debug for FilePrint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [first, second, third, fourth, ..] = self.0;

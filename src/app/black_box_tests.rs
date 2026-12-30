@@ -2,6 +2,7 @@
 //! обратно, а показанный кадр находит правку, из-за которой нарисован.
 
 mod captures;
+mod reports;
 
 use super::{
     EditorApp, black_box_desk::recorder_settings, editing_tests::Window, picker::FilePicker,
@@ -147,6 +148,13 @@ fn flip(window: &mut Window, label: &str) {
     let switch = window.harness.get_by_role_and_label(Role::CheckBox, label);
     switch.click();
     window.settle();
+}
+
+/// Нажимает кнопку, до которой страницу надо прокрутить.
+fn press(window: &mut Window, label: &str) {
+    window.harness.get_by_label(label).scroll_to_me();
+    window.settle();
+    window.click(label);
 }
 
 #[test]
@@ -334,6 +342,10 @@ fn a_saved_report_reads_back_and_never_overwrites() {
     bench.late_frame(6);
     bench.wait_for_words("eading the video file took long");
     bench.window.click("Save report…");
+    bench.wait_for_words("What goes into the report");
+    // Пока человек не назвал места, на диске нет ничего.
+    assert!(!target.exists());
+    press(&mut bench.window, "Choose where to save…");
     bench.wait("отчёт записан", |window| {
         let notice = window.app().state.last_notice.clone();
         notice.is_some_and(|notice| notice.starts_with("Report saved to"))
@@ -371,9 +383,17 @@ fn a_saved_report_reads_back_and_never_overwrites() {
     assert!(!text.contains("talk"), "{text}");
 
     bench.window.click("Save report…");
+    bench.wait_for_words("What goes into the report");
+    press(&mut bench.window, "Choose where to save…");
     bench.wait("отказ перезаписать", |window| {
         let notice = window.app().state.last_notice.clone();
         notice.is_some_and(|notice| notice.contains("something is already there"))
+    });
+    // Выбранное не пропало: осталось назвать другое место.
+    assert!(shows(&mut bench.window, "What goes into the report"));
+    press(&mut bench.window, "Cancel");
+    bench.wait("состав закрыт", |window| {
+        !shows(window, "What goes into the report")
     });
 }
 
@@ -586,6 +606,12 @@ fn the_frame_on_screen_leads_back_to_the_edit_that_drew_it() {
         .iter()
         .any(|entry| entry.name() == "card.present.sent" && entry.is_about(frame));
     assert!(is_presented, "показ кадра в окне не записан");
+    // Та же дорога одним вопросом: от правки до очереди показа.
+    let shown = ["card.present.passed", "card.present.accepted"];
+    let most = NonZeroUsize::new(1000).unwrap();
+    let chain = story.chain(revision.into(), &shown, most);
+    let arrived = chain.arrivals.iter().find(|own| own.id.0 == frame.into());
+    assert!(arrived.expect("кадр не дошёл до показа").after_ns > 0);
 }
 
 #[test]

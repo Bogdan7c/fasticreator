@@ -4,6 +4,7 @@
 use super::{
     Session, Shared,
     lock::{Lock, LockCost},
+    past::Past,
     ports::Ports,
     reads::Frozen,
     saving::WorkVersion,
@@ -311,6 +312,12 @@ impl Host {
             inside.check_world(about.0)?;
             inside.frozen(variant)
         })
+    }
+
+    /// Весь проект, каким он был `ago` назад, если это было несколько секунд назад, а не раньше. Документы не копируются: снимок
+    /// стоит нескольких указателей на ветку. Ветка, которую с тех пор завели, входит первой своей версией, а закрытой в нём нет.
+    pub fn whole_ago(&self, ago: Duration) -> Past {
+        self.0.within(|inside, now| inside.whole_ago(ago, now))
     }
 
     /// Лежит ли проект в файле таким, какой он сейчас.

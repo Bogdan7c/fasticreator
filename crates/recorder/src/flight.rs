@@ -231,8 +231,11 @@ impl FlightRecorder {
     }
 
     /// Кому сказать о каждом закреплённом фрагменте. Зовут его посреди прохода рекордера: спрашивать рекордер и ждать там
-    /// нельзя, только передать записку своему потоку.
-    pub fn tell_pinned(&self, listener: impl Fn(Pinned) + Send + 'static) {
+    /// нельзя, только передать записку своему потоку. Второе слово отвечает, жив ли ещё фрагмент с таким номером.
+    pub fn tell_pinned(
+        &self,
+        listener: impl Fn(Pinned, &dyn Fn(FragmentId) -> bool) + Send + 'static,
+    ) {
         locked(&self.shared.collector).tell_pinned(Box::new(listener));
     }
 

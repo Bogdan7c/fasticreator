@@ -4,7 +4,9 @@
 //! происшествия открывает право `read_telemetry`, сами записи — `read_deep`.
 use super::{
     captures::{self, CAPTURES},
+    chains::{self, CHAIN},
     input,
+    reports::{self, CONTENTS},
     workshop::Workshop,
 };
 use crate::{
@@ -14,10 +16,12 @@ use crate::{
     model::project::Place,
 };
 use kernel::{Acted, Actions, Asked, Frozen, Reading, ReadingAsked, Readings, reasons};
+use operations::Access;
 use protocol::{
-    ActsOn, Capability, CapabilityKind, HistoryEffect, Page, Refusal, RefusalCode, Right, Value,
+    ActsOn, Capability, CapabilityKind, ClientId, HistoryEffect, OperationId, Page, Refusal,
+    RefusalCode, Right, Value,
 };
-use recorder::Scope;
+use recorder::{Period, Scope};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -26,7 +30,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
-use trace::{Id, Level, Subsystem};
+use trace::{Id, Level, Moment, Subsystem};
 
 const STATUS: &str = "diagnostics.status";
 const INCIDENTS: &str = "diagnostics.incidents";
@@ -68,13 +72,53 @@ struct JournalInput {
     incident: Option<u64>,
     /// О ком записи: «frame:5», «plan:7», «job:3». Не назван — обо всём.
     about: Option<String>,
+    /// Вместо номера — своя операция тем именем, под которым вы её прислали.
+    operation: Option<String>,
     relation: Relation,
+    /// Только записи этой ветки проекта: о её версиях и обо всём, что из них выросло.
+    branch: Option<u64>,
+    /// Только этот промежуток, наносекундами на часах журнала: на них стоят времена всех ответов.
+    from_ns: Option<i64>,
+    to_ns: Option<i64>,
     /// Подсистемы: «card», «playback», «physics». Пусто — любые.
     subsystems: Vec<String>,
     /// Имена меток: «playback.frame.late». Пусто — любые.
     names: Vec<String>,
     /// До какой подробности ответ обязан быть полным: «events», «telemetry», «frame_snapshot», «trace».
     depth: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChainInput {
+    /// С кого начать: «operation:77», «revision:12», «frame:5», «job:3».
+    #[serde(default)]
+    about: Option<String>,
+    /// Вместо номера — своя операция тем именем, под которым вы её прислали.
+    #[serde(default)]
+    operation: Option<String>,
+    #[serde(default)]
+    seconds: Option<NonZeroU32>,
+    #[serde(default)]
+    incident: Option<u64>,
+}
+
+/// О ком спрашивают: номером из журнала или именем своей операции.
+fn asked_about(
+    client: ClientId,
+    about: Option<&String>,
+    operation: Option<&String>,
+) -> Result<Option<Id>, Refusal> {
+    match (about, operation) {
+        // Двое сразу: о ком из них спросили, гадать не станем.
+        (Some(_), Some(_)) => Err(malformed("operation")),
+        (Some(about), None) => subject(about).map(Some),
+        (None, Some(key)) => {
+            let key = OperationId::new(key).map_err(|_| malformed("operation"))?;
+            Ok(Some(kernel::operation_number(client, &key).into()))
+        }
+        (None, None) => Ok(None),
+    }
 }
 
 /// Кем названный приходится записям.
@@ -203,13 +247,36 @@ impl Diagnostics {
         }))
     }
 
-    fn journal(&self, input: &JournalInput, page: Option<&Page>) -> Result<Reading, Refusal> {
-        let scope = match (&input.about, input.relation) {
+    /// Путь от просьбы до показа.
+    fn chain(&self, client: ClientId, input: &ChainInput) -> Result<Value, Refusal> {
+        let about = asked_about(client, input.about.as_ref(), input.operation.as_ref())?;
+        let about = about.ok_or_else(|| malformed("about"))?;
+        let when = self.when(input.seconds, input.incident)?;
+        let story = self.witness()?.story(when).map_err(told)?;
+        chains::told(&story, about, self.limits.most_rows)
+    }
+
+    fn journal(
+        &self,
+        client: ClientId,
+        input: &JournalInput,
+        page: Option<&Page>,
+    ) -> Result<Reading, Refusal> {
+        let about = asked_about(client, input.about.as_ref(), input.operation.as_ref())?;
+        let scope = match (about, input.relation) {
             (None, _) => Scope::Everything,
-            (Some(about), Relation::Itself) => Scope::About(subject(about)?),
-            (Some(about), Relation::Origins) => Scope::OriginsOf(subject(about)?),
-            (Some(about), Relation::Consequences) => Scope::ConsequencesOf(subject(about)?),
+            (Some(about), Relation::Itself) => Scope::About(about),
+            (Some(about), Relation::Origins) => Scope::OriginsOf(about),
+            (Some(about), Relation::Consequences) => Scope::ConsequencesOf(about),
         };
+        let edge = |own: Option<i64>, open| own.map_or(open, Moment::from_nanoseconds);
+        let during = Period {
+            from: edge(input.from_ns, Period::ALWAYS.from),
+            to: edge(input.to_ns, Period::ALWAYS.to),
+        };
+        if during.from > during.to {
+            return Err(malformed("to_ns"));
+        }
         let subsystems = input.subsystems.iter().map(|name| {
             Subsystem::named(name).ok_or_else(|| {
                 unknown_name("subsystems", Subsystem::ALL.iter().map(|own| own.name()))
@@ -223,6 +290,8 @@ impl Diagnostics {
         let question = JournalQuestion {
             when: self.when(input.seconds, input.incident)?,
             scope,
+            branch: input.branch,
+            during,
             subsystems: subsystems.collect::<Result<_, _>>()?,
             names: input.names.clone(),
             depth,
@@ -354,10 +423,22 @@ impl Readings for Diagnostics {
                 input::schema_of::<ExplainInput>(),
             ),
             deep(
+                CHAIN,
+                "Путь от жеста или просьбы до показа: звенья по времени, связи между ними с разветвлениями, через сколько что \
+                 дошло до конца и на сколько могут врать часы.",
+                input::schema_of::<ChainInput>(),
+            ),
+            deep(
                 CAPTURES,
                 "Что снято ради происшествия: точка, клип, момент, размеры, вид чисел, цвет и что ужато. Байты — ресурс, \
                  названный у каждого снимка.",
                 captures::list_input(),
+            ),
+            deep(
+                CONTENTS,
+                "Что вошло бы в отчёт о происшествии: куски с размерами и видом содержимого, чего нет и почему, чего по нему \
+                 не сказать. Пишет его diagnostics.save_report.",
+                reports::contents_input(),
             ),
         ]
     }
@@ -381,21 +462,23 @@ impl Readings for Diagnostics {
             STATUS => bare().and_then(|_| self.status()).map(whole),
             INCIDENTS => bare().and_then(|_| self.incidents(page)),
             REPORT => self.report(&input::read(input)?).map(whole),
-            JOURNAL => self.journal(&input::read(input)?, page),
+            JOURNAL => self.journal(asked.client, &input::read(input)?, page),
+            CHAIN => self.chain(asked.client, &input::read(input)?).map(whole),
             EXPLAIN => self.explain(&input::read(input)?).map(whole),
             MEMORY => bare().and_then(|_| self.memory()).map(whole),
             CACHE => bare().map(|_| whole(cache())),
             PHYSICS => bare().and_then(|_| Self::physics(&asked.frozen)).map(whole),
             CAPTURES => captures::listed(&self.witness()?, input),
+            CONTENTS => reports::contents(&self.witness()?, input),
             other => Err(Refusal::new(RefusalCode::UnknownOperation).with("got", other)),
         }
     }
 }
 
-/// Действие у этого порта одно: захват.
+/// Действий у этого порта два: снять кадры изнутри и записать отчёт.
 impl Actions for Diagnostics {
     fn list(&self) -> Vec<Capability> {
-        vec![captures::action()]
+        vec![captures::action(), reports::action()]
     }
 
     fn ready(&self, _: &str) -> Result<(), Refusal> {
@@ -405,13 +488,24 @@ impl Actions for Diagnostics {
         Err(told(NoAnswer::IsOff))
     }
 
-    /// Снимают то, что показывают, какой бы проект ни был открыт.
+    /// Снимают то, что показывают, а рассказывают о том, что было: какой проект открыт сейчас, не важно.
     fn is_about_project(&self, _: &str, _: &Value) -> bool {
         false
     }
 
-    fn perform(&self, _: &Asked, _: &str, input: &Value) -> Result<Acted, Refusal> {
-        captures::perform(&self.witness()?, input)
+    fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
+        match action {
+            reports::SAVE => reports::access(input),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
+        let witness = self.witness()?;
+        match action {
+            reports::SAVE => reports::save(&witness, asked, input),
+            _ => captures::perform(&witness, input),
+        }
     }
 }
 
@@ -419,7 +513,7 @@ fn described(id: &str, summary: &str, input: Value, right: Right) -> Capability 
     let of_black_box = id.starts_with("diagnostics.");
     let refusals: &[&str] = match id {
         MEMORY => &[reasons::CARD_NOT_OPENED],
-        REPORT | JOURNAL | EXPLAIN | CAPTURES => &[
+        REPORT | JOURNAL | EXPLAIN | CHAIN | CAPTURES | CONTENTS => &[
             reasons::RECORDING_OFF,
             reasons::INCIDENT_GONE,
             reasons::INCIDENT_STILL_RECORDING,

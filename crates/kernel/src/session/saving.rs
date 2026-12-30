@@ -4,7 +4,7 @@
 //! Начинает и заканчивает запись главная ветка, по её метке запись и узнают. Что из записанного с тех пор стало другим, каждая
 //! ветка решает сама.
 use super::{
-    branches::{Branches, Grown},
+    branches::{Branch, Branches, Grown},
     host::{Host, name_of},
     state::{Inside, Released, Writing},
 };
@@ -85,13 +85,18 @@ pub enum AutosaveStart {
 impl Branches {
     /// Ветки, какими они ложатся в файл.
     fn saved(&self) -> Variants {
+        self.saved_as(|branch| branch.editor.confirmed_document().clone())
+    }
+
+    /// То же, но какой документ у ветки, решает `document_of`.
+    pub(super) fn saved_as(&self, mut document_of: impl FnMut(&Branch) -> Project) -> Variants {
         let list = self.each_grown().map(|(variant, grown)| SavedVariant {
             id: variant.0,
             name: grown.name.clone(),
             parent: grown.parent.0,
             made_by: grown.made_by.as_ref().map(|own| own.as_str().to_owned()),
             base: grown.base.document().clone(),
-            document: grown.branch.editor.confirmed_document().clone(),
+            document: document_of(&grown.branch),
         });
         Variants {
             shown: self.shown().0,

@@ -200,6 +200,11 @@ impl Draft {
         })
     }
 
+    /// Больше пакет не бывает: такого и писать не начнут.
+    pub fn limit_bytes(&self) -> u64 {
+        self.limit_bytes
+    }
+
     /// Чего в пакете не будет и почему. Скрытое по выбору человека сюда не входит.
     pub fn missing(&self) -> &[Missing] {
         &self.missing

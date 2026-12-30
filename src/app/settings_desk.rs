@@ -19,7 +19,7 @@ use crate::{
     },
     workspace::{
         KeyPanelView, SettingsKeeper, UiScale, WorkspaceAction, WorkspaceSettings,
-        storage::corner_in,
+        facts_for_report, storage::corner_in,
     },
 };
 use property::Id;
@@ -220,6 +220,7 @@ impl EditorApp {
         self.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         self.follow_path_settings();
         self.follow_motion_settings();
+        self.black_box.describe_settings(facts_for_report(&now));
         let Some(before) = before else {
             return;
         };

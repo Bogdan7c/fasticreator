@@ -252,7 +252,7 @@ impl Inside {
             touched,
             from_variant: Some(from),
         };
-        record::applied(case.link.client(), &case.operation, revision);
+        record::applied(case.link.client(), &case.operation, (into, revision));
         let receipt = self.announce(case, (into, revision), composed, Some(body), now);
         if let Some(branch) = self.branches.get_mut(into) {
             branch.note_accepted(revision, from);

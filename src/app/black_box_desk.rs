@@ -3,8 +3,8 @@
 
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
-    black_box::{BlackBox, FragmentId, Settings},
-    ui::settings::diagnostics::{DiagnosticsAction, DiagnosticsView, words},
+    black_box::{BlackBox, FragmentId, ReportDraft, ReportNews, Settings},
+    ui::settings::diagnostics::{DiagnosticsAction, DiagnosticsView, ReportView, words},
     workspace::{BlackBoxSettings, WorkspaceStore, usual_diagnostics_folder},
 };
 use std::{
@@ -38,6 +38,29 @@ pub(super) fn recorder_settings(settings: &BlackBoxSettings) -> Settings {
     settings.recorder(usual_diagnostics_folder())
 }
 
+/// Отчёт, которым занят человек. Он один: пока выбирают состав второго, первый некому досмотреть.
+#[derive(Debug, Default)]
+pub(super) enum ReportDesk {
+    #[default]
+    Empty,
+    /// Состав собирают в фоне.
+    Preparing(FragmentId),
+    /// Человек ставит и снимает галочки.
+    Choosing(Box<ReportDraft>),
+    Saving(FragmentId),
+}
+
+impl ReportDesk {
+    fn view(&self) -> ReportView {
+        match self {
+            Self::Empty => ReportView::None,
+            Self::Preparing(incident) => ReportView::Preparing(*incident),
+            Self::Choosing(draft) => ReportView::Choosing(Box::new((&**draft).into())),
+            Self::Saving(incident) => ReportView::Saving(*incident),
+        }
+    }
+}
+
 impl EditorApp {
     /// Забирает готовое у чёрного ящика: итог записи отчёта виден и после закрытия настроек.
     pub(super) fn follow_black_box(&mut self, context: &egui::Context) {
@@ -46,11 +69,31 @@ impl EditorApp {
             self.change_settings(|own| own.black_box.disk.folder = Some(folder));
         }
         if let Some(news) = self.black_box.poll() {
-            self.state.notify(words::report_news(&news));
+            self.hear_about_report(news);
         }
-        if self.black_box.is_saving() {
+        if self.black_box.is_busy_with_report() {
             context.request_repaint_after(self.config.background.diagnostics_interval);
         }
+    }
+
+    fn hear_about_report(&mut self, news: ReportNews) {
+        self.report = match news {
+            // Пока отчёт собирали, от него могли отказаться.
+            ReportNews::Prepared(draft) => match self.report {
+                ReportDesk::Preparing(incident) if incident == draft.incident() => {
+                    ReportDesk::Choosing(draft)
+                }
+                _ => ReportDesk::Empty,
+            },
+            ReportNews::Saved(path) => {
+                self.state.notify(words::report_saved(&path));
+                ReportDesk::Empty
+            }
+            ReportNews::Refused(refusal, draft) => {
+                self.state.notify(words::report_refusal(&refusal));
+                draft.map_or(ReportDesk::Empty, ReportDesk::Choosing)
+            }
+        };
     }
 
     /// Всё, что показывает страница. Рассказы разбираются в фоне: здесь только то, что уже готово.
@@ -66,7 +109,7 @@ impl EditorApp {
             broken: self.black_box.broken().cloned(),
             status,
             incidents,
-            is_saving: self.black_box.is_saving(),
+            report: self.report.view(),
             waits_for_restart: self.black_box.waits_for_restart(),
             was_corrected: !self.black_box.corrections().is_empty(),
             folder: recorder_settings(&self.workspace.settings().black_box)
@@ -84,7 +127,14 @@ impl EditorApp {
                 }
             }
             DiagnosticsAction::Forget(id) => self.black_box.forget(id),
-            DiagnosticsAction::SaveReport(id) => self.ask_where_to_save_report(id),
+            DiagnosticsAction::PrepareReport(id) => self.prepare_report(id),
+            DiagnosticsAction::ChoosePiece(item, choice) => {
+                if let ReportDesk::Choosing(draft) = &mut self.report {
+                    draft.choose(item, choice);
+                }
+            }
+            DiagnosticsAction::ChooseReportPlace => self.ask_where_to_save_report(),
+            DiagnosticsAction::DropReport => self.report = ReportDesk::Empty,
             DiagnosticsAction::ChooseFolder => self.ask_for_file(FilePurpose::DiagnosticsFolder),
             DiagnosticsAction::ShowFolder(folder) => {
                 if let Err(error) = (self.folder_opener)(&folder, Box::new(|| {})) {
@@ -94,8 +144,8 @@ impl EditorApp {
         }
     }
 
-    /// Отчёт уходит вместе с рассказом теми же словами, что и строка страницы.
-    pub(super) fn save_diagnostics_report(&mut self, id: FragmentId, target: &Path) {
+    /// Собирает состав отчёта. Рассказ в нём — теми же словами, что и строка страницы.
+    fn prepare_report(&mut self, id: FragmentId) {
         let status = self.black_box.status();
         let incidents = status.map(|status| self.black_box.incidents(&status));
         let incident = incidents
@@ -104,8 +154,20 @@ impl EditorApp {
             .find(|incident| incident.id == id);
         // Происшествия уже нет — не будет и отчёта, об этом скажет ответ.
         let story = incident.map(|incident| words::report_story(&incident, SystemTime::now()));
-        self.black_box
-            .save_report(id, target.to_owned(), story.unwrap_or_default());
+        self.black_box.prepare_report(id, story.unwrap_or_default());
+        self.report = ReportDesk::Preparing(id);
+    }
+
+    /// Место названо, состав выбран: отчёт пишут ровно таким.
+    pub(super) fn save_diagnostics_report(&mut self, target: &Path) {
+        self.report = match std::mem::take(&mut self.report) {
+            ReportDesk::Choosing(draft) => {
+                let incident = draft.incident();
+                self.black_box.save_report(draft, target.to_owned());
+                ReportDesk::Saving(incident)
+            }
+            other => other,
+        };
     }
 
     pub(super) fn choose_diagnostics_folder(&mut self, chosen: &Path) {
@@ -118,10 +180,10 @@ impl EditorApp {
         self.picked_diagnostics_folder = Some(folder);
     }
 
-    fn ask_where_to_save_report(&mut self, id: FragmentId) {
+    fn ask_where_to_save_report(&mut self) {
         let beside_project = self.save.location().and_then(Path::parent);
         let name = PathBuf::from(REPORT_NAME);
         let suggested = beside_project.map_or(name.clone(), |folder| folder.join(name));
-        self.ask_for_file(FilePurpose::SaveReport { id, suggested });
+        self.ask_for_file(FilePurpose::SaveReport { suggested });
     }
 }

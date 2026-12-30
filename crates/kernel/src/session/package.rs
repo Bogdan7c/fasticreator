@@ -86,6 +86,7 @@ impl Case {
         fingerprint: Fingerprint,
         based_on: Since,
     ) -> Self {
+        record::received(link.client(), operation);
         Self {
             link,
             operation: operation.clone(),
@@ -99,6 +100,7 @@ impl Case {
 
     /// Просьба без ключа: повторить её нечем.
     pub fn unnamed(link: Link, operation: OperationId) -> Self {
+        record::received(link.client(), &operation);
         Self {
             link,
             operation,
@@ -396,7 +398,7 @@ impl Inside {
             from_variant: None,
         });
         if body.is_some() {
-            record::applied(case.link.client(), &case.operation, revision);
+            record::applied(case.link.client(), &case.operation, (variant, revision));
         }
         let receipt = self.announce(case, (variant, revision), composed, body, now);
         self.no_longer_waits(case.link.client(), &case.operation);

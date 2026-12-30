@@ -21,6 +21,7 @@ pub mod auto_layout;
 pub mod black_box;
 mod black_box_file;
 mod charts;
+mod facts;
 mod history;
 mod home;
 pub mod limits;
@@ -60,6 +61,7 @@ pub use crate::preferences::{
 };
 pub use asked::as_asked;
 pub use black_box::{BlackBoxSettings, Detail, usual_folder as usual_diagnostics_folder};
+pub use facts::facts_for_report;
 pub use home::{SettingsHome, SettingsKeeper};
 pub use limits::{PanelPlan, PanelRequest, PanelVisibility};
 pub use memory::{KeyPanelView, PanelId, WindowMemory};

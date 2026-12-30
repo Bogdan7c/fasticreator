@@ -1,6 +1,9 @@
 //! Страница «Diagnostics»: что редактор помнит о себе и что за это время пошло не так.
 
+mod report;
 pub(crate) mod words;
+
+pub use report::ReportView;
 
 use super::{
     SettingsAction, SettingsView,
@@ -20,6 +23,7 @@ use crate::{
     workspace::{BlackBoxSettings, Detail, WorkspaceAction},
 };
 use egui::{Align, Layout, Margin, Sense, Ui, Vec2};
+use recorder::{Choice, ItemId};
 use std::{path::PathBuf, time::Duration};
 
 const SEGMENTS_WIDTH: f32 = 350.0;
@@ -32,7 +36,7 @@ pub struct DiagnosticsView {
     pub broken: Option<Broken>,
     pub status: Option<Status>,
     pub incidents: Vec<Incident>,
-    pub is_saving: bool,
+    pub report: ReportView,
     pub waits_for_restart: bool,
     pub was_corrected: bool,
     /// Куда пишется или писалось бы на диск.
@@ -43,7 +47,12 @@ pub struct DiagnosticsView {
 pub enum DiagnosticsAction {
     KeepLast,
     Forget(FragmentId),
-    SaveReport(FragmentId),
+    /// Собрать состав отчёта: на диск это ничего не пишет.
+    PrepareReport(FragmentId),
+    ChoosePiece(ItemId, Choice),
+    /// Состав выбран: осталось назвать место.
+    ChooseReportPlace,
+    DropReport,
     ChooseFolder,
     ShowFolder(PathBuf),
 }
@@ -233,7 +242,10 @@ fn trouble_list(
     for incident in &view.incidents {
         // Кнопки одинаковы у всех строк: без номера строки egui спутал бы их.
         ui.push_id(incident.id.0, |ui| {
-            card(ui, config, incident, view.is_saving, asked);
+            card(ui, config, incident, &view.report, asked);
+            if view.report.is_about(incident.id) {
+                report::show(ui, config, &view.report, asked);
+            }
         });
         ui.add_space(4.0);
     }
@@ -273,7 +285,7 @@ fn card(
     ui: &mut Ui,
     config: &AppConfig,
     incident: &Incident,
-    is_saving: bool,
+    report: &ReportView,
     asked: &mut Vec<DiagnosticsAction>,
 ) {
     let theme = &config.theme;
@@ -289,7 +301,7 @@ fn card(
             line.painter()
                 .circle_filled(dot.center(), DOT / 2.0, theme.accent);
             line.with_layout(Layout::right_to_left(Align::Center), |end| {
-                card_buttons(end, config, incident, is_saving, asked);
+                card_buttons(end, config, incident, report, asked);
                 // Всё оставшееся место — словам: они переносятся, а не уезжают под кнопки.
                 end.with_layout(Layout::top_down(Align::Min), |text| {
                     text.colored_label(theme.text_primary, words::title(incident.happening));
@@ -304,7 +316,7 @@ fn card_buttons(
     ui: &mut Ui,
     config: &AppConfig,
     incident: &Incident,
-    is_saving: bool,
+    report: &ReportView,
     asked: &mut Vec<DiagnosticsAction>,
 ) {
     let look = ButtonLook::Raised;
@@ -313,14 +325,17 @@ fn card_buttons(
         asked.push(DiagnosticsAction::Forget(incident.id));
     }
     let availability = match incident.state {
-        _ if is_saving => Availability::disabled("A report is being saved"),
+        _ if report.is_busy() => Availability::disabled("Another report is being made"),
+        _ if report.is_about(incident.id) => {
+            Availability::disabled("Choose below what goes into it")
+        }
         IncidentState::Ready => Availability::enabled(),
         IncidentState::StillRecording => Availability::disabled("Still recording"),
         IncidentState::OnDiskOnly => Availability::disabled("Turn on remembering to make reports"),
     };
     let look = ButtonLook::Raised;
     if labelled_button(ui, None, "Save report…", look, availability, config).clicked() {
-        asked.push(DiagnosticsAction::SaveReport(incident.id));
+        asked.push(DiagnosticsAction::PrepareReport(incident.id));
     }
 }
 

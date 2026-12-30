@@ -150,6 +150,7 @@ fn the_table_uses_only_known_words() {
     let ids = [
         "operation",
         "revision",
+        "variant",
         "plan",
         "frame",
         "job",

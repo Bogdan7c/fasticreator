@@ -1,4 +1,5 @@
 //! Признаки беды по-настоящему закрепляют время вокруг себя.
+mod reports;
 
 use super::{BlackBox, signals};
 use recorder::{Reading, Settings, TriggerKind};

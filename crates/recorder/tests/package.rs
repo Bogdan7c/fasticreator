@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    CARD_LOST, DETAIL, FAILED, FakeStorages, Stand, all_on_one_page, files_of, quiet, stand, steps,
+    DETAIL, FAILED, FakeStorages, Stand, all_on_one_page, files_of, quiet, stand, steps,
     write_steps,
 };
 use recorder::{

@@ -1053,6 +1053,7 @@ impl FrameRenderer {
         clip: &VisualClip,
         ground: &effects::Ground,
     ) -> Result<()> {
+        self.luts.frame = self.trace;
         let mut tools = effects::Tools {
             passes: &mut self.passes,
             luts: &mut self.luts,
