@@ -24,40 +24,86 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // Импортируем системное время: им отмечается момент, когда файл действительно заменён.
 use std::time::SystemTime;
 
-/// Самое длинное имя файла в байтах: столько берут ext4, btrfs и APFS, а у NTFS это 255 знаков UTF-16, которых в имени не
-/// больше, чем байт. Не настройка: это предел самой системы.
+/// Самое длинное имя файла по мерке системы ([`NameMeasure`]): столько берут ext4, btrfs, APFS и NTFS. Не настройка: это
+/// предел самой системы.
 pub const LONGEST_NAME: usize = 255;
 
 /// Сколько знаков отпечатка стоит в укороченном имени.
 const PRINT_BYTES: usize = 4;
 
-/// Имя не длиннее `most` байт. Пока влезает, оно ровно прежнее: по нему находят замки и записки, оставленные раньше. Не
-/// влезает — режется по границе знака, а в конце встаёт отпечаток всего имени, чтобы два длинных имени с общим началом не
-/// стали одним.
+/// Чем система меряет длину имени. Мерить не тем нельзя: имя, которое здесь помещается, прежняя сборка заперла целиком, и
+/// укороченное дало бы тому же проекту второй замок.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameMeasure {
+    /// Байты: ext4, btrfs, APFS.
+    Bytes,
+    /// Знаки UTF-16: NTFS.
+    Utf16,
+}
+
+impl NameMeasure {
+    /// Мерка системы, на которой работаем.
+    pub const HERE: Self = if cfg!(windows) {
+        Self::Utf16
+    } else {
+        Self::Bytes
+    };
+
+    /// Сколько места имя занимает по этой мерке.
+    pub fn of(self, name: &OsStr) -> usize {
+        match self {
+            Self::Bytes => name.len(),
+            // Непарная половина знака в имени Windows и знак, которым её заменяют, занимают поровну — по одному.
+            Self::Utf16 => name.to_string_lossy().encode_utf16().count(),
+        }
+    }
+
+    fn of_sign(self, sign: char) -> usize {
+        match self {
+            Self::Bytes => sign.len_utf8(),
+            Self::Utf16 => sign.len_utf16(),
+        }
+    }
+}
+
+/// Имя не длиннее `most` по мерке этой системы. Пока влезает, оно ровно прежнее: по нему находят замки и записки,
+/// оставленные раньше. Не влезает — режется по границе знака, а в конце встаёт отпечаток всего имени, чтобы два длинных
+/// имени с общим началом не стали одним.
 pub fn fit_name(name: &OsStr, most: usize) -> Cow<'_, OsStr> {
-    if name.len() <= most {
+    fit_name_by(NameMeasure::HERE, name, most)
+}
+
+fn fit_name_by(measure: NameMeasure, name: &OsStr, most: usize) -> Cow<'_, OsStr> {
+    if measure.of(name) <= most {
         return Cow::Borrowed(name);
     }
     let mut print = String::from("~");
     for byte in &Sha256::digest(name.as_encoded_bytes())[..PRINT_BYTES] {
         print.push_str(&format!("{byte:02x}"));
     }
-    let text = name.to_string_lossy();
-    let mut end = most.saturating_sub(print.len()).min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
+    // Отпечаток из латиницы: по любой мерке он занимает столько, сколько в нём знаков.
+    let mut room = most.saturating_sub(print.len());
+    let mut kept = String::new();
+    for sign in name.to_string_lossy().chars() {
+        let Some(left) = room.checked_sub(measure.of_sign(sign)) else {
+            break;
+        };
+        room = left;
+        kept.push(sign);
     }
-    Cow::Owned(format!("{}{print}", &text[..end]).into())
+    Cow::Owned(format!("{kept}{print}").into())
 }
 
 /// Имя соседнего файла: `before`, имя, `after`. Сосед длиннее самого файла, и без укорачивания у файла с самым длинным именем
-/// не было бы ни черновика записи, ни замка.
+/// не было бы ни черновика записи, ни замка. `before` и `after` — из латиницы.
 pub fn sibling_name(name: &OsStr, before: &str, after: &str) -> OsString {
+    sibling_name_by(NameMeasure::HERE, name, before, after)
+}
+
+fn sibling_name_by(measure: NameMeasure, name: &OsStr, before: &str, after: &str) -> OsString {
     let mut sibling = OsString::from(before);
-    sibling.push(fit_name(
-        name,
-        LONGEST_NAME.saturating_sub(before.len() + after.len()),
-    ));
+    let room = LONGEST_NAME.saturating_sub(before.len() + after.len());
+    sibling.push(fit_name_by(measure, name, room));
     sibling.push(after);
     sibling
 }
@@ -287,6 +333,40 @@ mod tests {
     }
 
     /// Файл с самым длинным именем записывается и заменяется.
+    /// 123 «Д» с расширением — 255 байт и 132 знака UTF-16. Где меряют знаками, замок такого имени помещается целиком: прежняя
+    /// сборка заперла именно его, и новая обязана запирать тем же.
+    #[test]
+    fn a_name_is_cut_only_where_the_system_could_not_take_it() {
+        let name = format!("{}.fcreator", "Д".repeat(123));
+        let lock = |measure| sibling_name_by(measure, OsStr::new(&name), ".", ".lock");
+        assert_eq!(
+            lock(NameMeasure::Utf16),
+            OsString::from(format!(".{name}.lock"))
+        );
+        let cut = lock(NameMeasure::Bytes);
+        assert_ne!(cut, OsString::from(format!(".{name}.lock")));
+        assert!(NameMeasure::Bytes.of(&cut) <= LONGEST_NAME);
+    }
+
+    /// Не влезающее и по знакам режется по своей мерке и по границе знака, даже если знак занимает два.
+    #[test]
+    fn a_cut_name_fits_by_the_measure_that_cut_it() {
+        for measure in [NameMeasure::Bytes, NameMeasure::Utf16] {
+            for sign in ["Д", "🎬", "x"] {
+                let [one, other] = ["one", "other"].map(|end| {
+                    let name = format!("{}{end}", sign.repeat(260));
+                    sibling_name_by(measure, OsStr::new(&name), ".", ".lock")
+                });
+                assert_ne!(one, other, "{measure:?} {sign}");
+                let length = measure.of(&one);
+                assert!(length <= LONGEST_NAME, "{measure:?} {sign}: {length}");
+                // Режут не больше нужного: на лишний знак места уже не осталось.
+                assert!(length > LONGEST_NAME - 4, "{measure:?} {sign}: {length}");
+                assert!(one.to_str().is_some(), "разрезан знак");
+            }
+        }
+    }
+
     #[test]
     fn the_longest_name_is_replaced() {
         let directory = TempDir::new("atomic-long");
