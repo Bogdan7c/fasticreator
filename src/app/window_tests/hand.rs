@@ -97,6 +97,8 @@ fn a_take_goes_on() {
         take.map(|take| take.length)
     };
     let before = length(&mut desk).expect("дубль не начался");
+    // Ответа ждут сколько угодно кадров, а доиграть за это время показ не должен: дубль кончился бы сам.
+    desk.app().fake_playback().state().rate = 0.01;
     is_refused(&mut desk, WindowBusy::MotionRecording);
     let after = length(&mut desk).expect("дубль оборвали");
     assert!(after > before);
