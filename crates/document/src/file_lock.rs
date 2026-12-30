@@ -6,7 +6,7 @@
 //!
 //! Уходя, хозяин соседний файл убирает. Остаётся он только после падения и ничего не значит: следующий хозяин займёт его и уберёт
 //! за собой. Права у него те же, что у самого файла: кому можно открыть проект, тому можно увидеть и то, что он занят.
-use crate::file_look;
+use crate::{atomic_file, file_look};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, ErrorKind},
@@ -111,10 +111,8 @@ impl Drop for FileLock {
 
 /// Имя соседнего файла. Начинается с точки: в папке проекта его не видно.
 fn beside(path: &Path) -> PathBuf {
-    let mut name = std::ffi::OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(".lock");
-    path.with_file_name(name)
+    let name = path.file_name().unwrap_or_default();
+    path.with_file_name(atomic_file::sibling_name(name, ".", ".lock"))
 }
 
 /// Кто завёл соседний файл и что нам с ним можно.

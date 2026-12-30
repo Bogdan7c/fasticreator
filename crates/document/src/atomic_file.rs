@@ -8,6 +8,11 @@
 //! Поэтому причины отказа остаются простыми (`io::Error`), а свой язык ошибок
 //! («документ не собирается», «версия не поддерживается») живёт у владельца формата.
 
+// Импортируем отпечаток: им различаются укороченные имена.
+use sha2::{Digest as _, Sha256};
+// Импортируем имя файла, которое не обязано быть текстом.
+use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
 // Импортируем работу с файлами: создание временного файла и его переименование.
 use std::fs::{self, Metadata, OpenOptions};
 // Импортируем запись байтов: содержимое пишется целиком и сбрасывается на диск.
@@ -18,6 +23,44 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 // Импортируем системное время: им отмечается момент, когда файл действительно заменён.
 use std::time::SystemTime;
+
+/// Самое длинное имя файла в байтах: столько берут ext4, btrfs и APFS, а у NTFS это 255 знаков UTF-16, которых в имени не
+/// больше, чем байт. Не настройка: это предел самой системы.
+pub const LONGEST_NAME: usize = 255;
+
+/// Сколько знаков отпечатка стоит в укороченном имени.
+const PRINT_BYTES: usize = 4;
+
+/// Имя не длиннее `most` байт. Пока влезает, оно ровно прежнее: по нему находят замки и записки, оставленные раньше. Не
+/// влезает — режется по границе знака, а в конце встаёт отпечаток всего имени, чтобы два длинных имени с общим началом не
+/// стали одним.
+pub fn fit_name(name: &OsStr, most: usize) -> Cow<'_, OsStr> {
+    if name.len() <= most {
+        return Cow::Borrowed(name);
+    }
+    let mut print = String::from("~");
+    for byte in &Sha256::digest(name.as_encoded_bytes())[..PRINT_BYTES] {
+        print.push_str(&format!("{byte:02x}"));
+    }
+    let text = name.to_string_lossy();
+    let mut end = most.saturating_sub(print.len()).min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Cow::Owned(format!("{}{print}", &text[..end]).into())
+}
+
+/// Имя соседнего файла: `before`, имя, `after`. Сосед длиннее самого файла, и без укорачивания у файла с самым длинным именем
+/// не было бы ни черновика записи, ни замка.
+pub fn sibling_name(name: &OsStr, before: &str, after: &str) -> OsString {
+    let mut sibling = OsString::from(before);
+    sibling.push(fit_name(
+        name,
+        LONGEST_NAME.saturating_sub(before.len() + after.len()),
+    ));
+    sibling.push(after);
+    sibling
+}
 
 /// Почему файл прежний.
 #[derive(Debug)]
@@ -162,10 +205,10 @@ fn temporary_path(path: &Path) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     // Берём очередной номер для этого процесса.
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
+    // Номер процесса и счётчик: два процесса не столкнутся на одном имени.
+    let ending = format!(".{}.{}.tmp", std::process::id(), nonce);
     // Начинаем с имени целевого файла: временный файл видно рядом с целевым.
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    // Добавляем номер процесса и счётчик: два процесса не столкнутся на одном имени.
-    name.push(format!(".{}.{}.tmp", std::process::id(), nonce));
+    let name = sibling_name(path.file_name().unwrap_or_default(), "", &ending);
     // Меняем только имя файла: каталог остаётся тем же.
     path.with_file_name(name)
 }
@@ -222,6 +265,36 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         // Целевого файла не появилось.
         assert!(!path.exists());
+    }
+
+    /// Соседнее имя влезает в предел системы, пока влезает само; короткое не меняется вовсе, а два длинных с общим началом
+    /// получают разных соседей и режутся по границе знака.
+    #[test]
+    fn a_sibling_of_the_longest_name_still_fits() {
+        let short = sibling_name(OsStr::new("Фильм.fcreator"), ".", ".lock");
+        assert_eq!(short, ".Фильм.fcreator.lock");
+        let start = "Д".repeat(120);
+        let [one, other] = ["1", "2"].map(|end| {
+            let name = format!("{start}{end}.fcreator");
+            sibling_name(OsStr::new(&name), ".", ".lock")
+        });
+        assert_ne!(one, other);
+        for sibling in [one, other] {
+            assert!(sibling.len() <= LONGEST_NAME, "{}", sibling.len());
+            let text = sibling.to_str().expect("режут по границе знака");
+            assert!(text.starts_with(".Д") && text.ends_with(".lock"), "{text}");
+        }
+    }
+
+    /// Файл с самым длинным именем записывается и заменяется.
+    #[test]
+    fn the_longest_name_is_replaced() {
+        let directory = TempDir::new("atomic-long");
+        let path = directory.path().join("x".repeat(LONGEST_NAME));
+        replace(&path, b"first").unwrap();
+        replace(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     /// Новый файл занимает только свободное место, а от неудачи следов не остаётся.

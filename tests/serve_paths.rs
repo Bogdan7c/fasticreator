@@ -160,6 +160,58 @@ fn look_alike_names_are_two_files_only_where_the_system_says_so() {
     }
 }
 
+/// Самое длинное имя, какое берёт файловая система: 255 байт. Соседние имена — черновик записи, замок, записка копии — ещё
+/// длиннее, и без укорачивания проект не записывался бы вовсе, а открытый дважды не был бы заперт. Здесь он сохраняется,
+/// не даёт второму редактору писать поверх, а когда записать в него нельзя, копия с запиской ложится в личную папку.
+#[test]
+fn the_longest_name_is_saved_and_a_copy_of_it_is_kept() {
+    let machine = Machine::new("serve-long");
+    let folder = machine.0.file("папка");
+    fs::create_dir(&folder).unwrap();
+    let helper = helper(&machine, &folder);
+    // 123 буквы по два байта и «.fcreator» — ровно 255 байт.
+    let long = folder.join(format!("{}.fcreator", "Д".repeat(123)));
+    assert_eq!(long.file_name().unwrap().len(), 255);
+    let service = machine.serve(None);
+    let client = service.connect(&helper).unwrap();
+    mark(&client, "1s").unwrap();
+    save_as(&client, &long).unwrap();
+    mark(&client, "2s").unwrap();
+    client.act("project.save", json!({})).unwrap();
+    assert_eq!(markers_in(&long), 2);
+    assert!(service.stop().status.success());
+
+    let service = machine.serve(Some(&long));
+    let client = service.connect(&helper).unwrap();
+    let second_home = Machine::new("serve-long-second");
+    let other = second_home.connector(&["--level", "edit"]);
+    let second = second_home.serve(Some(&long));
+    let late = second.connect(&other).unwrap();
+    mark(&late, "4s").unwrap();
+    assert_eq!(
+        reason(late.act("project.save", json!({}))),
+        "file.open_elsewhere",
+        "длинное имя тоже запирается"
+    );
+    stop_unsaved(second);
+    mark(&client, "3s").unwrap();
+    // Чужая программа переписала файл: своё в него не положить, и работа уходит в копию.
+    fs::write(&long, "чужая работа").unwrap();
+    assert_eq!(
+        reason(client.act("project.save", json!({}))),
+        "file.changed_outside"
+    );
+    let said = stop_unsaved(service);
+    assert_eq!(fs::read(&long).unwrap(), "чужая работа".as_bytes());
+    let copies = copies_of(&machine);
+    assert_eq!(copies.len(), 1, "{said}");
+    assert_eq!(markers_in(&copies[0]), 3);
+    // Записка лежит рядом под полным именем копии: по ней следующий запуск расскажет о копии человеку.
+    let name = copies[0].file_name().unwrap().to_str().unwrap();
+    let note = copies[0].with_file_name(format!(".{name}.note"));
+    assert!(note.exists(), "{said}");
+}
+
 /// Проект, открытый по ссылке, пишется в сам файл, и ссылка остаётся ссылкой. Ссылка из разрешённой папки наружу прав не даёт
 /// ни на запись, ни на чтение.
 #[test]

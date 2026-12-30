@@ -563,12 +563,11 @@ fn a_copy_told_of_after_it_became_the_file_is_still_the_file() {
 fn a_copy_that_was_not_written_leaves_no_blank() {
     let desk = Desk::of_service();
     desk.mark(1.0);
-    // Черновик рядом с таким именем уже не завести: ему не хватит длины.
-    let name = format!("{}.fcreator", "a".repeat(244));
+    let name = "work.fcreator";
     for (inside, is_left) in [("", false), ("their work", true)] {
-        let path = desk.file(&name);
+        let path = desk.file(name);
         std::fs::write(&path, inside).unwrap();
-        let work = Work::of(&desk.host, &desk.home);
+        let work = Work::of(&desk.host, &desk.home).that_cannot_be_written();
         KeptCopy::put(path.clone(), &work).unwrap_err();
         assert_eq!(path.exists(), is_left, "{inside:?}");
     }

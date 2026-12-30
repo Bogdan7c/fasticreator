@@ -4,13 +4,17 @@
 //! лучше, чем ничего, но перезагрузки не переживёт, и сбережённой такая работа не считается. Не вышло нигде — остаётся записка
 //! `.имя.lost` о том, что пропало: следующий запуск её покажет.
 use super::{
-    copies::{KeptCopy, NOTE, NotKept, Work},
+    copies::{BESIDE_ROOM, KeptCopy, NOTE, NotKept, Work},
     in_time::within,
 };
 use crate::{personal_home::Home, project_file::FILE_EXTENSION};
-use document::file_lock::{FileLock, NoLock};
+use document::{
+    atomic_file::{LONGEST_NAME, fit_name, sibling_name},
+    file_lock::{FileLock, NoLock},
+};
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::OsStr,
     fs::{self, OpenOptions},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -71,11 +75,7 @@ impl Place {
         if work.is_outdated() {
             return Err(NotKept::Outdated);
         }
-        let name = match self.kind {
-            Kind::BesideProject => format!("{} (unsaved copy)", work.name()),
-            Kind::Own | Kind::Temporary => work.name().to_owned(),
-        };
-        let copy = KeptCopy::put(self.free_place(&name, work)?, work)?;
+        let copy = KeptCopy::put(self.free_place(work.name(), work)?, work)?;
         if work.is_outdated() {
             copy.withdraw();
             return Err(NotKept::Outdated);
@@ -92,11 +92,19 @@ impl Place {
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, self.rights(work));
         #[cfg(not(unix))]
         let _ = work;
+        // Пометка «несохранённая копия» и номер остаются целыми: режется только имя проекта.
+        let marker = match self.kind {
+            Kind::BesideProject => " (unsaved copy)",
+            Kind::Own | Kind::Temporary => "",
+        };
         for number in 1_u32.. {
-            let name = match number {
-                1 => format!("{name}.{FILE_EXTENSION}"),
-                number => format!("{name} {number}.{FILE_EXTENSION}"),
+            let ending = match number {
+                1 => format!("{marker}.{FILE_EXTENSION}"),
+                number => format!("{marker} {number}.{FILE_EXTENSION}"),
             };
+            let room = LONGEST_NAME - BESIDE_ROOM - ending.len();
+            let mut name = fit_name(OsStr::new(name), room).into_owned();
+            name.push(ending);
             let place = self.folder.join(name);
             match options.open(&place) {
                 Ok(_) => return Ok(place),
@@ -390,7 +398,8 @@ impl SafePlaces {
     pub fn note_lost(&self, lost: &Lost) -> Option<PathBuf> {
         let bytes = serde_json::to_vec(lost).ok()?;
         // Два окна могут потерять одно и то же имя в один миг.
-        let name = format!(".{}.{}{LOST}", lost.project, std::process::id());
+        let ending = format!(".{}{LOST}", std::process::id());
+        let name = sibling_name(OsStr::new(&lost.project), ".", &ending);
         self.known().find_map(|place| {
             place.prepare().ok()?;
             let note = place.folder.join(&name);
