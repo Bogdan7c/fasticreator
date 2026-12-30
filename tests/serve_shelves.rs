@@ -216,7 +216,7 @@ fn a_preset_from_the_shelf_reaches_the_picture() {
     let machine = Machine::new("shelves-picture");
     let film = machine.film_with_a_tone();
     let helper = machine.connector(KEEPER);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let [giver, taker] = [(); 2].map(|()| service.connect(&helper).unwrap());
     let shapes = json!({ "kind": "shape" });
     let page = taker.pages("clip.list", shapes, main_montage()).next();

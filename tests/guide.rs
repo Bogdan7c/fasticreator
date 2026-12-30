@@ -92,7 +92,7 @@ fn the_conversation_about_a_frame_is_true() {
     let helper = machine.connector(&["--level", "edit"]);
     let dialogs = dialogs("dialog with a card");
     assert_eq!(dialogs.len(), 1);
-    let service = machine.serve_on_a_card(&machine.film_with_a_tone());
+    let service = machine.serve_on_a_card(Some(&machine.film_with_a_tone()));
     repeat(dialogs, &service, &helper);
 }
 

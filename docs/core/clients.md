@@ -12,6 +12,7 @@
 | Все сообщения, причины отказа и действия ядра | [`protocol.json`](protocol.json) |
 | Готовая библиотека для Rust | крейт `client`, пример [`minimal.rs`](../../crates/client/examples/minimal.rs) |
 | Кадр в файл, секунда звука и вывод видео с ходом | пример [`media.rs`](../../crates/client/examples/media.rs) |
+| Весь круг чужой программой: открыть, прочитать, поправить, услышать, увидеть кадр, вывести отрезок | пример [`tour.rs`](../../crates/client/examples/tour.rs); его запускает `tests/serve_sdk.rs` против `--serve` |
 | Страница для браузера | [`web/index.html`](../../crates/client/examples/web/index.html), её отдаёт пример `web_bench` |
 
 Язык ещё не заморожен (версия 0.4): до первой большой версии он может меняться и в младшем числе.
