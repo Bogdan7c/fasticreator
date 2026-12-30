@@ -285,6 +285,7 @@ fn a_wish_about_the_place_he_left_is_not_done() {
     for (action, input) in [
         ("window.point_at", json!({ "at": first })),
         ("window.point_at", json!({ "at": "place" })),
+        ("window.point_at", json!({ "at": "nothing" })),
         ("player.seek", json!({ "at": "1s" })),
         ("player.play", json!({ "from": "1s", "until": "2s" })),
         ("player.play", json!({})),

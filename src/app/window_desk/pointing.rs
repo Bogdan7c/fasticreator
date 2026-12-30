@@ -51,13 +51,13 @@ impl EditorApp {
         // Отключить коннектор могли, пока просьба ждала.
         let gone = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_ADMITTED);
         let by_whom = connector.ok_or_else(gone)?;
-        if point.at == PointTarget::Nothing {
-            self.state.pointing.stop_pointing(&by_whom.id);
-            return Ok(());
-        }
         if point.place.is_none() {
             // Номера вещей в другой ветке те же, а вещи другие: просили не о том, что открыто теперь.
             self.check_place(by)?;
+        }
+        if point.at == PointTarget::Nothing {
+            self.state.pointing.stop_pointing(&by_whom.id);
+            return Ok(());
         }
         let why = why_told(point.why.as_deref())?;
         let ground = self.ground_at(point.place.as_ref().unwrap_or(&by.place))?;
