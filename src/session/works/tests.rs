@@ -115,8 +115,41 @@ impl craft::Craft for Stumbling {
     }
 }
 
-/// Служба, которой нужна видеокарта: берётся за дело, когда та свободна.
-struct Drawing;
+/// Служба, которая не слышит веления остановиться, пока её не отпустят.
+struct Deaf {
+    gate: Gate,
+}
+
+impl craft::Craft for Deaf {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "sound.ignore",
+            summary: "Не останавливается.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        self.gate.pass();
+        Ok(craft::Made::Told(Default::default()))
+    }
+}
+
+/// Служба, которой нужна видеокарта: берётся за дело, когда та свободна, и рисует, пока её держат у ворот.
+struct Drawing {
+    gate: Gate,
+}
 
 /// Столько рука должна быть спокойна, прежде чем [`Drawing`] начнёт.
 const CALM: Duration = Duration::from_millis(1);
@@ -142,16 +175,15 @@ impl craft::Craft for Drawing {
     }
 
     fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
-        if !underway.wait_until_free(CALM) {
-            // Остановленной работе ответ не важен: кончится она отменой.
-            return Ok(craft::Made::Told(Default::default()));
+        if underway.wait_until_free(CALM) {
+            self.gate.pass();
         }
+        // Остановленной работе ответ не важен: кончится она отменой.
         Ok(craft::Made::Told(Default::default()))
     }
 }
 
 /// Служба, заказ которой составляют долго: стоит у ворот раньше, чем получит номер работы.
-#[derive(Default)]
 struct Pondering {
     gate: Gate,
 }
@@ -195,6 +227,10 @@ struct Bench {
     track: TrackId,
     /// Ворота, у которых стоит заказ [`Pondering`].
     thinks: Gate,
+    /// Ворота, у которых стоит работа [`Drawing`].
+    draws: Gate,
+    /// Ворота, у которых стоит работа [`Deaf`].
+    ignores: Gate,
     asked: std::cell::Cell<u32>,
 }
 
@@ -218,8 +254,13 @@ impl Bench {
         let mut services = all();
         services.push(Arc::new(Of(Listening)));
         services.push(Arc::new(Of(Stumbling::default())));
-        services.push(Arc::new(Of(Drawing)));
-        let thinks = Gate::default();
+        let (thinks, draws, ignores) = (Gate::default(), Gate::default(), Gate::default());
+        services.push(Arc::new(Of(Drawing {
+            gate: draws.clone(),
+        })));
+        services.push(Arc::new(Of(Deaf {
+            gate: ignores.clone(),
+        })));
         services.push(Arc::new(Of(Pondering {
             gate: thinks.clone(),
         })));
@@ -244,6 +285,8 @@ impl Bench {
             media,
             track,
             thinks,
+            draws,
+            ignores,
             asked: Default::default(),
         }
     }
@@ -418,14 +461,86 @@ fn a_dead_disk_does_not_hold_the_row() {
     assert_eq!(bench.job(stuck).state, JobState::Cancelled);
     let after = bench.host.revision();
     disk.wakes("dead.wav");
+    // Очнувшийся поток ушёл: на его месте уже другой, а работ этого рода по-прежнему идёт по одной.
+    bench.thinks.open();
+    let endless = bench.orders(bench.owner, "sound.ponder", json!({}));
+    bench.wait(endless, "начала", is_running);
     let last = bench.relink(fake::voice().to_str().unwrap());
     let last = bench.orders(bench.owner, relink::RELINK, last);
+    std::thread::sleep(Duration::from_millis(100));
+    let state = bench.job(last).state;
+    assert!(matches!(state, JobState::Queued { .. }), "{state:?}");
+    session.cancel_job(bench.owner, endless).unwrap();
     assert!(matches!(bench.ended(last), JobState::Done { .. }));
-    assert_eq!(
-        bench.host.revision(),
-        after,
-        "та же замена ничего не меняет"
+    let now = bench.host.revision();
+    assert_eq!(now, after, "та же замена ничего не меняет");
+}
+
+/// Отмена прерывает и чтение, которое идёт, но медленно: терпение ряда здесь ни при чём, файл бросает сам разбор.
+#[cfg(unix)]
+#[test]
+fn a_slow_file_is_dropped_by_its_reader() {
+    let slow = media_engine::test_support::SlowFile::new("relink");
+    let limits = ClientSettings {
+        stuck_seconds: 3_600,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |tools| {
+        tools.examine = examine_files(Time::ZERO);
+    });
+    let relinking = bench.relink(slow.path().to_str().unwrap());
+    let relinking = bench.orders(bench.owner, relink::RELINK, relinking);
+    bench.wait(relinking, "начала", is_running);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, relinking).unwrap();
+    assert_eq!(bench.ended(relinking), JobState::Cancelled);
+}
+
+/// Заменить можно лишь одного. Зависли двое разного рода, и второго заменять некем — пока первый не отзовётся и не освободит место. На выходе
+/// зависших не ждут вовсе.
+#[cfg(unix)]
+#[test]
+fn a_freed_place_goes_to_those_who_lack_hands() {
+    let disk = DeadDisk::new("freed-place", &["dead.wav"]);
+    let limits = ClientSettings {
+        stuck_seconds: 1,
+        stuck_replaced: 1,
+        ..ClientSettings::default()
+    };
+    let mut bench = Bench::within(limits, |_| ());
+    let session = bench.host.session();
+    let hang = |action: &str, input| {
+        let stuck = bench.orders(bench.owner, action, input);
+        bench.wait(stuck, "начала", is_running);
+        session.cancel_job(bench.owner, stuck).unwrap();
+        assert_eq!(bench.ended(stuck), JobState::Cancelled);
+    };
+    hang(relink::RELINK, bench.relink(&disk.file("dead.wav")));
+    hang("sound.ignore", json!({}));
+    let deadline = Instant::now() + PATIENCE;
+    let listens = || bench.acts(bench.owner, "sound.listen", json!({}));
+    while let Ok(told) = listens() {
+        let job = JobId(told["job"].as_u64().unwrap());
+        session.cancel_job(bench.owner, job).unwrap();
+        assert!(Instant::now() < deadline, "отказа так и нет");
+    }
+    assert_eq!(reason(&listens().unwrap_err()), reasons::EXECUTORS_STUCK);
+    disk.wakes("dead.wav");
+    let listening = loop {
+        if let Ok(told) = listens() {
+            break JobId(told["job"].as_u64().unwrap());
+        }
+        assert!(Instant::now() < deadline, "место досталось не им");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    bench.wait(listening, "начала", is_running);
+    let began = Instant::now();
+    bench.engine.close();
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "зависшего не ждут"
     );
+    bench.ignores.open();
 }
 
 /// Новых потоков заводят не без конца. Все зависли — заказ получает отказ, а не место в очереди, которой никто не занимается; очнулся хоть
@@ -576,6 +691,10 @@ fn a_heavy_work_sleeps_until_the_card_is_free() {
     let is_paused = |state: &JobState| *state == JobState::Paused;
     bench.wait(drawing, "паузы", is_paused);
     attention.watch(still());
+    bench.draws.wait_for_work();
+    let state = bench.job(drawing).state;
+    assert!(is_running(&state), "пауза кончилась: {state:?}");
+    bench.draws.open();
     assert!(matches!(bench.ended(drawing), JobState::Done { .. }));
 
     attention.watch(attention::Sight {

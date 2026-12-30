@@ -10,9 +10,13 @@ use crate::{
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
+    io::Write as _,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub const CANVAS: PixelSize = PixelSize {
@@ -35,6 +39,64 @@ pub fn own_gpu() -> gpu::Gpu {
     };
     gpu::Gpu::headless(validation)
         .expect("для тестов движка нужны видеокарта и vulkan-validation-layers")
+}
+
+/// Файл, который диск отдаёт по капле: труба, а в неё по байту в миллисекунду пишут ролик по кругу. Конца у него нет, и начала FFmpeg ищет в нём,
+/// пока не остановят.
+#[cfg(unix)]
+pub struct SlowFile {
+    folder: PathBuf,
+    is_over: Arc<AtomicBool>,
+    writer: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(unix)]
+impl SlowFile {
+    pub fn new(name: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("fcut-slow-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("slow.ts");
+        let made = Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        let is_over = Arc::<AtomicBool>::default();
+        let should_leave = Arc::clone(&is_over);
+        let film = std::fs::read(quadrants()).unwrap();
+        // Открытая и на чтение, труба не ждёт читателя и без него не рвётся.
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path);
+        let mut pipe = pipe.unwrap();
+        let writer = std::thread::spawn(move || {
+            for byte in film.iter().cycle() {
+                if should_leave.load(Ordering::Relaxed)
+                    || pipe.write_all(std::slice::from_ref(byte)).is_err()
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        Self {
+            folder,
+            is_over,
+            writer: Some(writer),
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.folder.join("slow.ts")
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SlowFile {
+    /// Писавший ушёл — читающий, если он ещё ждёт, видит конец файла.
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Relaxed);
+        drop(self.writer.take().map(std::thread::JoinHandle::join));
+        drop(std::fs::remove_dir_all(&self.folder));
+    }
 }
 
 /// Создаёт файл командой `ffmpeg`. Готовый файл лежит в `target` и служит следующим

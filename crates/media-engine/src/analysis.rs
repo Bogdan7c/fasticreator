@@ -357,42 +357,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_probe_of_a_slow_file_can_be_dropped() {
-        use std::{
-            io::Write as _,
-            sync::Arc,
-            time::{Duration, Instant},
-        };
-        let folder = std::env::temp_dir().join(format!("fcut-slow-probe-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let pipe = folder.join("slow.ts");
-        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
-        assert!(made.unwrap().success());
-        let film = std::fs::read(quadrants()).unwrap();
-        // Пишут не дольше этого: без отмены проверка упадёт, а не зависнет.
-        let patience = Duration::from_secs(20);
+        use std::time::{Duration, Instant};
+        let slow = SlowFile::new("probe");
         let began = Instant::now();
-        let is_dropped = Arc::new(AtomicBool::new(false));
-        std::thread::scope(|threads| {
-            threads.spawn(|| {
-                let mut slow = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
-                while began.elapsed() < patience {
-                    // Ролик по кругу: конца у такого файла нет, и искать его начало FFmpeg будет долго.
-                    let at = usize::try_from(began.elapsed().as_millis()).unwrap() % film.len();
-                    if slow.write_all(&film[at..=at]).is_err() {
-                        return;
-                    }
-                    if began.elapsed() > Duration::from_millis(100) {
-                        is_dropped.store(true, Ordering::Relaxed);
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-            });
-            let heard = Arc::clone(&is_dropped);
-            let probed = probe_until(&pipe, move || heard.load(Ordering::Relaxed));
-            assert_eq!(probed, Err(EngineError::Cancelled));
-        });
-        assert!(began.elapsed() < patience / 2);
-        std::fs::remove_dir_all(&folder).unwrap();
+        let ripe = Duration::from_millis(100);
+        let probed = probe_until(&slow.path(), move || began.elapsed() > ripe);
+        assert_eq!(probed, Err(EngineError::Cancelled));
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

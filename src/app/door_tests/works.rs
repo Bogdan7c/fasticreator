@@ -4,7 +4,7 @@ use crate::{
     editor::DocumentOrigin,
     model::sound_care::LoudnessTarget,
     session::works::fake::{spoken_film, spoken_film_from, voice},
-    state::track_tool::NetworkView,
+    state::{player::TransportAction, track_tool::NetworkView},
     ui::file_menu::FileMenuChoice,
 };
 use client::protocol::{Job, JobState, Refusal};
@@ -360,6 +360,29 @@ fn the_window_names_what_a_refusal_is_about() {
     assert_eq!(told("clip", format!("clip:{clip}")), "No sound in voice");
     let gone = told("clip", "clip:987".to_owned());
     assert_eq!(gone, "The engine could not do this: no sound.");
+}
+
+/// Окно свернули посреди показа: кадров оно больше не рисует, а звук идёт, и тяжёлому фону по-прежнему нельзя. Показ кончился — можно, хотя
+/// само окно об этом так и не сказало.
+#[test]
+fn a_show_in_a_minimized_window_still_holds_the_card() {
+    let mut bench = with_a_voice();
+    let app = bench.window.app();
+    app.apply_transport_action(TransportAction::TogglePlayback);
+    bench.window.settle();
+    let app = bench.window.app();
+    assert!(app.playback.is_running());
+    let attention = app.engine_ports.attention().clone();
+    let player = app.fake_playback().clone();
+    // Дольше словам молчащего окна не верят.
+    std::thread::sleep(Duration::from_millis(2_100));
+    assert!(attention.eyes_wait(), "его слышно");
+    player.state().muted = true;
+    assert!(!attention.eyes_wait(), "и не видно, и не слышно");
+    player.state().muted = false;
+    assert!(attention.eyes_wait());
+    player.advance_to(1_000.0);
+    assert!(!attention.eyes_wait(), "доиграл");
 }
 
 /// Окно закрывают посреди скачивания и расчёта: ждать их незачем, а потоков после окна не остаётся.
