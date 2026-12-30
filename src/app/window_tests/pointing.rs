@@ -1,6 +1,7 @@
 //! Программа указывает, а выбирает человек: ни одна его клавиша от чужой просьбы не меняется.
 use super::*;
 use crate::{
+    app::{note_tests, pin_tests},
     editor::{CompoundEdit, CopiesEdit, DocumentOrigin, ParticlesEdit, PinEdit},
     library::CardKey,
     model::{
@@ -427,6 +428,47 @@ fn delete_after_show_is_about_the_shown() {
     let document = desk.app().document();
     assert!(document.clip(owner).unwrap().masks().masks().is_empty());
     assert!(document.media_source(source).is_some(), "стёрт материал");
+}
+
+/// На показанном клипе были выбраны нота или булавка. Показали клип целиком, и Delete — о нём, а не о них.
+#[test]
+fn delete_after_show_is_not_about_the_former_part() {
+    let mut window = note_tests::window_with("Bell");
+    let at = note_tests::place(&window, 2.1, 0);
+    // Первый щелчок ставит ноту, второй её выбирает.
+    for _ in 0..2 {
+        window.click_at(at, egui::PointerButton::Primary, Modifiers::NONE);
+    }
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
+    let sound = window.app().state.selection().clips()[0];
+    let (pinned, shape) = pin_tests::with_a_chosen_pin();
+    for (window, own) in [(window, sound), (pinned, shape)] {
+        let mut desk = Desk::around(window);
+        desk.point(json!({ "object": clip(own) }), "too loud");
+        desk.window().click("Show");
+        assert_eq!(desk.state().chosen.clips, [clip(own)]);
+        assert_eq!(desk.state().open.pin, None);
+        desk.window().press(Modifiers::NONE, Key::Delete);
+        assert!(desk.app().document().clip(own).is_none(), "стёрта часть");
+    }
+}
+
+/// Показали таблицу: булавка, выбранная на кадре раньше, под её Delete не попадает.
+#[test]
+fn delete_over_a_shown_table_is_not_about_the_pin() {
+    let (window, shape) = pin_tests::with_a_chosen_pin();
+    let mut desk = Desk::around(window);
+    let table = places::people(&mut desk);
+    let pins = pin_tests::places(desk.window(), shape);
+    desk.app().state.pin_tool.choose(Some(pins[0].number));
+    desk.point(json!({ "object": table }), "a name is missing");
+    desk.window().click("Show");
+    desk.window().press(Modifiers::NONE, Key::Delete);
+    assert_eq!(
+        pin_tests::places(desk.window(), shape),
+        pins,
+        "стёрта булавка"
+    );
 }
 
 /// До кнопки дошли клавишей Tab: это не набор, и Enter её нажимает.

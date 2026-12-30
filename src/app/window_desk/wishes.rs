@@ -54,7 +54,7 @@ impl EditorApp {
     }
 
     /// Там ли человек, где его видела программа: время отсчитывают от начала открытого монтажа.
-    fn check_place(&self, by: &Asker) -> Result<(), Refusal> {
+    pub(super) fn check_place(&self, by: &Asker) -> Result<(), Refusal> {
         let here = place_name(self.controller.place(), self.controller.variant());
         if here == by.place {
             return Ok(());

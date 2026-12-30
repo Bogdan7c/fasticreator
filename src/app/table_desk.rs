@@ -235,6 +235,7 @@ impl EditorApp {
     pub(super) fn open_table(&mut self, table: TableId) {
         self.state.tables.open(table);
         self.state.activate_input_zone(EditorInputZone::Timeline);
+        self.state.leave_parts();
         self.tables.wants_panel = true;
     }
 

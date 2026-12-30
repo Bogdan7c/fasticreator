@@ -29,7 +29,7 @@ fn folded(desk: &mut Desk) -> ClipId {
     desk.app().state.selection().clips()[0]
 }
 
-fn people(desk: &mut Desk) -> ObjectId {
+pub(super) fn people(desk: &mut Desk) -> ObjectId {
     let sheet = sheets::read_cells("Name\nOne").unwrap().sheet;
     let table = desk.app().add_table(TableSpec {
         name: "People".to_owned(),
@@ -279,9 +279,12 @@ fn a_lost_place_is_refused_with_the_reason() {
 #[test]
 fn a_wish_about_the_place_he_left_is_not_done() {
     let mut desk = Desk::new();
+    let first = json!({ "object": clip(desk.video(0)) });
     let graphic = folded(&mut desk);
     desk.window().seek(6.0);
     for (action, input) in [
+        ("window.point_at", json!({ "at": first })),
+        ("window.point_at", json!({ "at": "place" })),
         ("player.seek", json!({ "at": "1s" })),
         ("player.play", json!({ "from": "1s", "until": "2s" })),
         ("player.play", json!({})),
@@ -301,9 +304,21 @@ fn a_wish_about_the_place_he_left_is_not_done() {
             (state.player.at.as_str(), state.player.is_playing),
             ("2s", false)
         );
+        assert!(desk.app().state.pointing.is_empty(), "{action}");
         desk.app().open_sequence(SequenceId::Root);
         desk.window().settle();
     }
+    // Место названо: подсветка ждёт там, где бы человек теперь ни был.
+    let named = json!({ "place": Place::root(VariantId::MAIN), "at": first });
+    let act = |client: Client| client.act("window.point_at", named);
+    let leave = |desk: &mut Desk| {
+        desk.app().open_compound_clip(graphic);
+    };
+    desk.queued(act, leave).unwrap();
+    assert_eq!(desk.app().state.pointing.waiting(), 0);
+    assert!(desk.is_shown("Show"));
+    desk.app().open_sequence(SequenceId::Root);
+    desk.window().settle();
     // Остановить просят то, что звучит: где человек теперь, не важно.
     desk.queued(
         |client| client.pause(),

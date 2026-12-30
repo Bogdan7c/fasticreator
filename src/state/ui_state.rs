@@ -224,6 +224,16 @@ impl UiState {
         self.input_zone = zone;
         // Щелчок по таймлайну или библиотеке: Delete снова относится к ним.
         self.mask_tool.release_delete();
+        // В таймлайне ноты выбирают сами дорожки, а в библиотеке их нет.
+        if zone == EditorInputZone::Library {
+            self.leave_parts();
+        }
+    }
+
+    /// Выбрали что-то целиком: нота и булавка внутри прежнего больше не цель Delete. Инструмент булавок остаётся открытым.
+    pub fn leave_parts(&mut self) {
+        self.timeline.notes.clear_selection();
+        self.pin_tool.choose(None);
     }
 
     /// Нажали в плеере: сочетания остаются за таймлайном, но Delete — за показанной маской.
@@ -362,6 +372,7 @@ impl UiState {
     // Выделить клип по устойчивому идентификатору документа: одиночное выделение.
     pub fn select_clip(&mut self, clip_id: ClipId) {
         self.activate_input_zone(EditorInputZone::Timeline);
+        self.leave_parts();
         // Одиночное выделение заменяет прежний набор и делает клип главным.
         self.selection.select_only(clip_id);
     }
@@ -436,6 +447,7 @@ impl UiState {
     // Заменить или дополнить выделение набором клипов: так работает рамка выделения.
     pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
         self.activate_input_zone(EditorInputZone::Timeline);
+        self.leave_parts();
         // Режим добавления приходит от модификатора клавиатуры.
         self.selection.set_all(clips, additive);
     }

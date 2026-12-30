@@ -55,6 +55,10 @@ impl EditorApp {
             self.state.pointing.stop_pointing(&by_whom.id);
             return Ok(());
         }
+        if point.place.is_none() {
+            // Номера вещей в другой ветке те же, а вещи другие: просили не о том, что открыто теперь.
+            self.check_place(by)?;
+        }
         let why = why_told(point.why.as_deref())?;
         let ground = self.ground_at(point.place.as_ref().unwrap_or(&by.place))?;
         let what = self.pointed(&ground, &point.at)?;

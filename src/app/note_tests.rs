@@ -468,6 +468,26 @@ fn quick_clicks_land_on_their_own_rows() {
     }
 }
 
+/// Ноты выбраны, а щёлкнули по карточке библиотеки: Delete — о ней, и ноты целы.
+#[test]
+fn a_click_on_a_card_takes_delete_from_the_notes() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 2.1, 0);
+    for _ in 0..2 {
+        window.click_at(at, PRIMARY, NONE);
+    }
+    let before = score(&window);
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
+    window.app().state.library.select_tab(LibraryTab::Media);
+    window.settle();
+    let cards = window.harness.get_all_by_label_contains("talk.mp4");
+    let cards = cards.map(|node| node.rect().center());
+    let card = cards.min_by(|one, two| one.y.total_cmp(&two.y)).unwrap();
+    window.click_at(card, PRIMARY, NONE);
+    window.press(NONE, Key::Delete);
+    assert_eq!(score(&window), before);
+}
+
 /// Ноты выбраны, а сетки больше не видно: ушли в другой монтаж или спрятали таймлайн. Клавиши к невидимым нотам не относятся.
 #[test]
 fn notes_out_of_sight_are_not_edited() {
