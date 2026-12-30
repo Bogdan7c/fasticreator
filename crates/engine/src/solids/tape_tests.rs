@@ -21,8 +21,13 @@ use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::{gpu, own_gpu},
 };
-use std::sync::Arc;
-use trace::Phase;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// Дольше мир не досчитывают, даже когда рядом идут сотни проверок на программной видеокарте.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Лента не помещается, и далёкие секунды выброшены. Кадр и окно всё равно получают то же самое, в каком порядке бы их ни
 /// смотрели.
@@ -167,17 +172,27 @@ fn physics_tells_what_it_counted_and_what_it_had_to_count_again() {
     for at in [5.5, 0.5, 5.5] {
         stage.look(load, at);
     }
-    // Числа соседних миров в том же журнале другие: свой узнают по длине.
-    let steps = stage_of(&plan.bodies().unwrap()).unwrap();
-    let steps = steps.course().progress().steps().len() as i64;
+    // Числа соседних миров в том же журнале другие: свой узнают по длине. Последний кусок показали раньше, чем мир досчитали до
+    // конца, поэтому итога ждут.
+    let ends_of_own = || {
+        let steps = stage_of(&plan.bodies().unwrap()).unwrap();
+        let steps = steps.course().progress().steps().len() as i64;
+        let records = heard::records(since);
+        let ends = records.iter().filter(|record| record.is(&COUNTED));
+        // У мира, который соседняя проверка бросила, итога нет вовсе.
+        let finished = ends.filter(|record| record.value("steps").is_some());
+        let own = finished.filter(|record| heard::whole(record, "steps") == steps);
+        own.map(|record| heard::whole(record, "result")).collect()
+    };
+    let deadline = Instant::now() + PATIENCE;
+    let mut ends: Vec<i64> = ends_of_own();
+    while !ends.contains(&(WorldIs::Counted as i64)) {
+        assert!(Instant::now() < deadline, "{ends:?}");
+        std::thread::sleep(Duration::from_millis(20));
+        ends = ends_of_own();
+    }
     let records = heard::records(since);
     let named = |label| records.iter().filter(move |record| record.is(label));
-    let counted = named(&COUNTED).filter(|record| record.phase == Phase::End);
-    // У мира, который соседняя проверка бросила, итога нет вовсе.
-    let finished = counted.filter(|record| record.value("steps").is_some());
-    let own = finished.filter(|record| heard::whole(record, "steps") == steps);
-    let ends: Vec<i64> = own.map(|record| heard::whole(record, "result")).collect();
-    assert!(ends.contains(&(WorldIs::Counted as i64)), "{ends:?}");
     assert!(named(&BROUGHT_BACK).count() > 0, "кусок вернули молча");
 
     let (_, asked) = heard::while_doing(|| stage.plan());

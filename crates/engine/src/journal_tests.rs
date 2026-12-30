@@ -1,11 +1,18 @@
 //! Что о себе записал один поток. Соседние проверки пишут в тот же журнал процесса, поэтому свои записи узнают по роли потока.
-use std::{num::NonZeroUsize, time::Duration};
+use std::{
+    num::NonZeroUsize,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 use trace::{Label, Level, Limits, Record, Recorder, Subsystem};
 
 static LISTENED: Label = Label::thread(Subsystem::Tools, "test.listened");
 
-/// Записи этого потока за время `work`.
+/// Записи этого потока за время `work`. Роль у всех проверок одна, поэтому слушают они по очереди: иначе соседка, которая делает то
+/// же самое, выдала бы свои записи за чужие.
 pub fn while_doing<Done>(work: impl FnOnce() -> Done) -> (Done, Vec<Record>) {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let journal = journal();
     trace::name_thread(&LISTENED);
     let since = journal.now();
