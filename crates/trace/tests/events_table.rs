@@ -28,8 +28,11 @@ fn sources() -> Vec<PathBuf> {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if path.is_dir() && name != "tests" {
-                walk(&path, found);
+            if path.is_dir() {
+                // `tests` и `black_box_tests` — одни проверки.
+                if !name.ends_with("tests") {
+                    walk(&path, found);
+                }
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 found.push(path);
             }

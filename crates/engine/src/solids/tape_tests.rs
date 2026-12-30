@@ -173,7 +173,9 @@ fn physics_tells_what_it_counted_and_what_it_had_to_count_again() {
     let records = heard::records(since);
     let named = |label| records.iter().filter(move |record| record.is(label));
     let counted = named(&COUNTED).filter(|record| record.phase == Phase::End);
-    let own = counted.filter(|record| heard::whole(record, "steps") == steps);
+    // У мира, который соседняя проверка бросила, итога нет вовсе.
+    let finished = counted.filter(|record| record.value("steps").is_some());
+    let own = finished.filter(|record| heard::whole(record, "steps") == steps);
     let ends: Vec<i64> = own.map(|record| heard::whole(record, "result")).collect();
     assert!(ends.contains(&(WorldIs::Counted as i64)), "{ends:?}");
     assert!(named(&BROUGHT_BACK).count() > 0, "кусок вернули молча");
