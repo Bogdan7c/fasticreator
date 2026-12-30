@@ -15,8 +15,8 @@ use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 // Импортируем работу с файлами: создание временного файла и его переименование.
 use std::fs::{self, Metadata, OpenOptions};
-// Импортируем запись байтов: содержимое пишется целиком и сбрасывается на диск.
-use std::io::Write;
+// Импортируем запись байтов (содержимое пишется целиком и сбрасывается на диск) и отказы системы.
+use std::io::{self, Write};
 // Импортируем пути: модуль работает с путями, а не со строками.
 use std::path::{Path, PathBuf};
 // Импортируем счётчик: он различает временные файлы внутри одного процесса.
@@ -24,88 +24,73 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // Импортируем системное время: им отмечается момент, когда файл действительно заменён.
 use std::time::SystemTime;
 
-/// Самое длинное имя файла по мерке системы ([`NameMeasure`]): столько берут ext4, btrfs, APFS и NTFS. Не настройка: это
-/// предел самой системы.
+/// До скольких байт режут имя, которое диск не взял целиком. Не настройка: столько берут ext4, btrfs и APFS, а NTFS и exFAT —
+/// столько же знаков, то есть заведомо не меньше.
 pub const LONGEST_NAME: usize = 255;
 
 /// Сколько знаков отпечатка стоит в укороченном имени.
 const PRINT_BYTES: usize = 4;
 
-/// Чем система меряет длину имени. Мерить не тем нельзя: имя, которое здесь помещается, прежняя сборка заперла целиком, и
-/// укороченное дало бы тому же проекту второй замок.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NameMeasure {
-    /// Байты: ext4, btrfs, APFS.
-    Bytes,
-    /// Знаки UTF-16: NTFS.
-    Utf16,
-}
-
-impl NameMeasure {
-    /// Мерка системы, на которой работаем.
-    pub const HERE: Self = if cfg!(windows) {
-        Self::Utf16
-    } else {
-        Self::Bytes
-    };
-
-    /// Сколько места имя занимает по этой мерке.
-    pub fn of(self, name: &OsStr) -> usize {
-        match self {
-            Self::Bytes => name.len(),
-            // Непарная половина знака в имени Windows и знак, которым её заменяют, занимают поровну — по одному.
-            Self::Utf16 => name.to_string_lossy().encode_utf16().count(),
-        }
-    }
-
-    fn of_sign(self, sign: char) -> usize {
-        match self {
-            Self::Bytes => sign.len_utf8(),
-            Self::Utf16 => sign.len_utf16(),
-        }
-    }
-}
-
-/// Имя не длиннее `most` по мерке этой системы. Пока влезает, оно ровно прежнее: по нему находят замки и записки,
-/// оставленные раньше. Не влезает — режется по границе знака, а в конце встаёт отпечаток всего имени, чтобы два длинных
-/// имени с общим началом не стали одним.
+/// Имя не длиннее `most` байт. Пока влезает, оно ровно прежнее: по нему находят замки и записки, оставленные раньше. Не
+/// влезает — режется по границе знака, а в конце встаёт отпечаток всего имени, чтобы два длинных имени с общим началом не
+/// стали одним. Правило на всех системах одно.
 pub fn fit_name(name: &OsStr, most: usize) -> Cow<'_, OsStr> {
-    fit_name_by(NameMeasure::HERE, name, most)
-}
-
-fn fit_name_by(measure: NameMeasure, name: &OsStr, most: usize) -> Cow<'_, OsStr> {
-    if measure.of(name) <= most {
+    if name.len() <= most {
         return Cow::Borrowed(name);
     }
     let mut print = String::from("~");
     for byte in &Sha256::digest(name.as_encoded_bytes())[..PRINT_BYTES] {
         print.push_str(&format!("{byte:02x}"));
     }
-    // Отпечаток из латиницы: по любой мерке он занимает столько, сколько в нём знаков.
-    let mut room = most.saturating_sub(print.len());
+    let room = most.saturating_sub(print.len());
     let mut kept = String::new();
     for sign in name.to_string_lossy().chars() {
-        let Some(left) = room.checked_sub(measure.of_sign(sign)) else {
+        if kept.len() + sign.len_utf8() > room {
             break;
-        };
-        room = left;
+        }
         kept.push(sign);
     }
     Cow::Owned(format!("{kept}{print}").into())
 }
 
-/// Имя соседнего файла: `before`, имя, `after`. Сосед длиннее самого файла, и без укорачивания у файла с самым длинным именем
-/// не было бы ни черновика записи, ни замка. `before` и `after` — из латиницы.
+/// Имя соседнего файла, укороченное до предела: `before`, имя, `after`. `before` и `after` — из латиницы.
 pub fn sibling_name(name: &OsStr, before: &str, after: &str) -> OsString {
-    sibling_name_by(NameMeasure::HERE, name, before, after)
-}
-
-fn sibling_name_by(measure: NameMeasure, name: &OsStr, before: &str, after: &str) -> OsString {
-    let mut sibling = OsString::from(before);
     let room = LONGEST_NAME.saturating_sub(before.len() + after.len());
-    sibling.push(fit_name_by(measure, name, room));
+    let mut sibling = OsString::from(before);
+    sibling.push(fit_name(name, room));
     sibling.push(after);
     sibling
+}
+
+/// Делает что-то с соседом файла `name`: сначала под полным именем `before`, имя, `after`, а под укороченным — только когда
+/// полное не приняла сама система. Сосед длиннее самого файла, и без этого у файла с самым длинным именем не было бы ни
+/// черновика записи, ни замка. Заранее не угадывают: NTFS, exFAT и сетевая папка считают знаки, а не байты, и по системе, на
+/// которой идёт программа, этого не узнать. Имя, которое диск берёт целиком, берут все сборки — и запирают один замок.
+pub fn with_sibling<T>(
+    name: &OsStr,
+    before: &str,
+    after: &str,
+    mut attempt: impl FnMut(&OsStr) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut whole = OsString::from(before);
+    whole.push(name);
+    whole.push(after);
+    let short = sibling_name(name, before, after);
+    match attempt(&whole) {
+        Err(error) if short != whole && refuses_length(&error) => attempt(&short),
+        done => done,
+    }
+}
+
+/// Отказала ли система из-за длины имени. Только этот отказ — повод укоротить.
+fn refuses_length(error: &io::Error) -> bool {
+    // NTFS на слишком длинную часть пути отвечает `ERROR_INVALID_NAME`, на слишком длинный путь — `ERROR_FILENAME_EXCED_RANGE`.
+    // Вид `InvalidFilename` у `std` здесь шире: в него попадает и `ERROR_BAD_PATHNAME`.
+    #[cfg(windows)]
+    return matches!(error.raw_os_error(), Some(123 | 206));
+    // Здесь этот вид — ровно `ENAMETOOLONG`.
+    #[cfg(not(windows))]
+    return error.kind() == io::ErrorKind::InvalidFilename;
 }
 
 /// Почему файл прежний.
@@ -186,14 +171,8 @@ fn put<Why>(
 ) -> Result<SystemTime, ReplaceError<Why>> {
     // Временный файл лежит рядом с целевым:
     // замена в одном каталоге не пересекает границу файловых систем и потому атомарна.
-    let temporary = temporary_path(path);
-    // Пишем байты во временный файл: прежнее содержимое в это время не тронуто.
-    if let Err(error) = write_temporary(&temporary, bytes, look) {
-        // Убираем следы неудачной записи.
-        discard_temporary(&temporary);
-        // Сообщаем причину отказа вызывающему коду.
-        return Err(ReplaceError::Disk(error));
-    }
+    // Пишем байты в него: прежнее содержимое в это время не тронуто.
+    let temporary = write_draft(path, bytes, look).map_err(ReplaceError::Disk)?;
     if let Err(why) = may_replace() {
         discard_temporary(&temporary);
         return Err(ReplaceError::Refused(why));
@@ -245,18 +224,23 @@ fn discard_temporary(temporary: &Path) {
     let _ = fs::remove_file(temporary);
 }
 
-// Собираем имя временного файла рядом с целевым.
-fn temporary_path(path: &Path) -> PathBuf {
+// Заводит временный файл рядом с целевым, пишет в него и говорит, где он лежит. После неудачи следов не остаётся.
+fn write_draft(path: &Path, bytes: &[u8], look: Option<&Metadata>) -> io::Result<PathBuf> {
     // Счётчик различает временные файлы внутри одного процесса.
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    // Берём очередной номер для этого процесса.
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
     // Номер процесса и счётчик: два процесса не столкнутся на одном имени.
     let ending = format!(".{}.{}.tmp", std::process::id(), nonce);
-    // Начинаем с имени целевого файла: временный файл видно рядом с целевым.
-    let name = sibling_name(path.file_name().unwrap_or_default(), "", &ending);
-    // Меняем только имя файла: каталог остаётся тем же.
-    path.with_file_name(name)
+    // Начинаем с имени целевого файла: временный файл видно рядом с ним.
+    let name = path.file_name().unwrap_or_default();
+    with_sibling(name, "", &ending, |name| {
+        let temporary = path.with_file_name(name);
+        let written = write_temporary(&temporary, bytes, look);
+        if written.is_err() {
+            discard_temporary(&temporary);
+        }
+        written.map(|()| temporary)
+    })
 }
 
 // Тесты безопасной замены: файл заменяется целиком, а временных файлов не остаётся.
@@ -313,57 +297,84 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// Соседнее имя влезает в предел системы, пока влезает само; короткое не меняется вовсе, а два длинных с общим началом
-    /// получают разных соседей и режутся по границе знака.
-    #[test]
-    fn a_sibling_of_the_longest_name_still_fits() {
-        let short = sibling_name(OsStr::new("Фильм.fcreator"), ".", ".lock");
-        assert_eq!(short, ".Фильм.fcreator.lock");
-        let start = "Д".repeat(120);
-        let [one, other] = ["1", "2"].map(|end| {
-            let name = format!("{start}{end}.fcreator");
-            sibling_name(OsStr::new(&name), ".", ".lock")
+    /// Что спросили у подставного диска, который берёт имя не длиннее `most` по мерке `length`. Отказывает он так же, как
+    /// настоящая система.
+    fn asked_of_a_disk(name: &str, length: fn(&OsStr) -> usize, most: usize) -> Vec<OsString> {
+        let mut asked = Vec::new();
+        let _ = with_sibling(OsStr::new(name), ".", ".lock", |sibling| {
+            asked.push(sibling.to_owned());
+            match length(sibling) <= most {
+                true => Ok(()),
+                false => Err(refusal_of_the_system()),
+            }
         });
-        assert_ne!(one, other);
-        for sibling in [one, other] {
-            let length = NameMeasure::HERE.of(&sibling);
-            assert!(length <= LONGEST_NAME, "{length}");
-            let text = sibling.to_str().expect("режут по границе знака");
-            assert!(text.starts_with(".Д") && text.ends_with(".lock"), "{text}");
+        asked
+    }
+
+    /// Отказ, которым настоящая система отвечает на слишком длинное имя.
+    fn refusal_of_the_system() -> io::Error {
+        let directory = TempDir::new("atomic-refusal");
+        fs::File::create(directory.path().join("x".repeat(1000))).unwrap_err()
+    }
+
+    fn utf16(name: &OsStr) -> usize {
+        name.to_string_lossy().encode_utf16().count()
+    }
+
+    /// 123 «Д» с расширением — 255 байт и 132 знака UTF-16. Диск, который считает знаками (NTFS, exFAT, сетевая папка), берёт
+    /// замок такого имени целиком, где бы программа ни шла: прежняя сборка заперла именно его. Считающий байты отказывает, и
+    /// только тогда имя режут.
+    #[test]
+    fn a_name_is_cut_only_after_the_system_refused_it() {
+        let name = format!("{}.fcreator", "Д".repeat(123));
+        let whole = OsString::from(format!(".{name}.lock"));
+        assert_eq!(
+            asked_of_a_disk(&name, utf16, 255),
+            std::slice::from_ref(&whole)
+        );
+        let asked = asked_of_a_disk(&name, OsStr::len, 255);
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(asked[0], whole);
+        assert!(asked[1].len() <= LONGEST_NAME && asked[1] != whole);
+    }
+
+    /// Всякий другой отказ — не про длину: второго имени не заводят, а причина доходит как есть.
+    #[test]
+    fn another_refusal_does_not_cut_a_name() {
+        let name = "x".repeat(LONGEST_NAME);
+        for kind in [
+            io::ErrorKind::AlreadyExists,
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::NotFound,
+            io::ErrorKind::InvalidInput,
+            io::ErrorKind::StorageFull,
+        ] {
+            let mut asked = 0;
+            let told = with_sibling(OsStr::new(&name), ".", ".lock", |_| {
+                asked += 1;
+                Err::<(), _>(io::Error::from(kind))
+            });
+            assert_eq!((told.unwrap_err().kind(), asked), (kind, 1));
         }
     }
 
-    /// 123 «Д» с расширением — 255 байт и 132 знака UTF-16. Где меряют знаками, замок такого имени помещается целиком: прежняя
-    /// сборка заперла именно его, и новая обязана запирать тем же.
+    /// Не влезающее режут по границе знака и по байтам, даже если знак занимает несколько; два длинных имени с общим началом
+    /// получают разных соседей, а короткое имя не меняется вовсе.
     #[test]
-    fn a_name_is_cut_only_where_the_system_could_not_take_it() {
-        let name = format!("{}.fcreator", "Д".repeat(123));
-        let lock = |measure| sibling_name_by(measure, OsStr::new(&name), ".", ".lock");
-        assert_eq!(
-            lock(NameMeasure::Utf16),
-            OsString::from(format!(".{name}.lock"))
-        );
-        let cut = lock(NameMeasure::Bytes);
-        assert_ne!(cut, OsString::from(format!(".{name}.lock")));
-        assert!(NameMeasure::Bytes.of(&cut) <= LONGEST_NAME);
-    }
-
-    /// Не влезающее и по знакам режется по своей мерке и по границе знака, даже если знак занимает два.
-    #[test]
-    fn a_cut_name_fits_by_the_measure_that_cut_it() {
-        for measure in [NameMeasure::Bytes, NameMeasure::Utf16] {
-            for sign in ["Д", "🎬", "x"] {
-                let [one, other] = ["one", "other"].map(|end| {
-                    let name = format!("{}{end}", sign.repeat(260));
-                    sibling_name_by(measure, OsStr::new(&name), ".", ".lock")
-                });
-                assert_ne!(one, other, "{measure:?} {sign}");
-                let length = measure.of(&one);
-                assert!(length <= LONGEST_NAME, "{measure:?} {sign}: {length}");
-                // Режут не больше нужного: на лишний знак места уже не осталось.
-                assert!(length > LONGEST_NAME - 4, "{measure:?} {sign}: {length}");
-                assert!(one.to_str().is_some(), "разрезан знак");
-            }
+    fn a_cut_name_fits_and_stays_itself() {
+        let short = sibling_name(OsStr::new("Фильм.fcreator"), ".", ".lock");
+        assert_eq!(short, ".Фильм.fcreator.lock");
+        for sign in ["Д", "🎬", "x"] {
+            let [one, other] = ["one", "other"].map(|end| {
+                let name = format!("{}{end}", sign.repeat(260));
+                sibling_name(OsStr::new(&name), ".", ".lock")
+            });
+            assert_ne!(one, other, "{sign}");
+            let length = one.len();
+            assert!(length <= LONGEST_NAME, "{sign}: {length}");
+            // Режут не больше нужного: на лишний знак места уже не осталось.
+            assert!(length > LONGEST_NAME - 4, "{sign}: {length}");
+            assert!(one.to_str().is_some(), "разрезан знак");
         }
     }
 

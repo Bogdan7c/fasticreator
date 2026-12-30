@@ -39,10 +39,14 @@ pub enum NoLock {
 impl FileLock {
     /// Запирает файл `path`. Сам файл не трогает, и его может ещё не быть. Никого не ждёт.
     pub fn take(path: &Path) -> Result<Self, NoLock> {
-        let beside = beside(path);
+        at_sibling(path, |beside| Self::take_at(&beside, path))
+    }
+
+    /// То же под названным именем соседнего файла.
+    fn take_at(beside: &Path, path: &Path) -> Result<Self, NoLock> {
         let mut refused = None;
         for _ in 0..TRIES {
-            let (file, whose) = match open(&beside, path) {
+            let (file, whose) = match open(beside, path) {
                 Ok(Some(opened)) => opened,
                 Ok(None) => continue,
                 Err(why) if may_pass(&why) => {
@@ -56,7 +60,7 @@ impl FileLock {
             let tried = file.try_lock();
             let lock = Self {
                 file: Some(file),
-                path: beside.clone(),
+                path: beside.to_owned(),
             };
             match tried {
                 // Прежний хозяин мог убрать файл между тем, как мы его открыли и заперли: такой замок никого не удержит.
@@ -109,10 +113,21 @@ impl Drop for FileLock {
     }
 }
 
-/// Имя соседнего файла. Начинается с точки: в папке проекта его не видно.
-fn beside(path: &Path) -> PathBuf {
+/// Запирает соседний файл `.имя.lock` — начинается с точки, и в папке проекта его не видно. Укороченное имя идёт в дело,
+/// только когда полное не приняла сама система: раз полный замок открылся, занят он или нет, другого не заводят.
+fn at_sibling<T>(
+    path: &Path,
+    mut lock_at: impl FnMut(PathBuf) -> Result<T, NoLock>,
+) -> Result<T, NoLock> {
     let name = path.file_name().unwrap_or_default();
-    path.with_file_name(atomic_file::sibling_name(name, ".", ".lock"))
+    let told = atomic_file::with_sibling(name, ".", ".lock", |name| {
+        match lock_at(path.with_file_name(name)) {
+            // Только отказ самой системы и может оказаться отказом из-за длины.
+            Err(NoLock::Unavailable(error)) => Err(error),
+            told => Ok(told),
+        }
+    });
+    told.unwrap_or_else(|error| Err(NoLock::Unavailable(error)))
 }
 
 /// Кто завёл соседний файл и что нам с ним можно.
@@ -209,6 +224,38 @@ mod tests {
 
     fn is_taken(path: &Path) -> bool {
         matches!(FileLock::take(path), Err(NoLock::Taken))
+    }
+
+    /// Где лежит замок файла с обычным именем.
+    fn beside(path: &Path) -> PathBuf {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        path.with_file_name(format!(".{name}.lock"))
+    }
+
+    /// Подставной диск берёт полное имя замка, хотя оно длиннее 255 байт: так считает NTFS и под Linux. Замок занят — значит
+    /// занят, и укороченного рядом не заводят.
+    #[test]
+    fn a_busy_whole_lock_is_not_walked_around() {
+        let name = format!("{}.fcreator", "Д".repeat(123));
+        let mut asked = Vec::new();
+        let taken: Result<(), _> = at_sibling(Path::new(&name), |lock| {
+            asked.push(lock);
+            Err(NoLock::Taken)
+        });
+        assert!(matches!(taken, Err(NoLock::Taken)), "{taken:?}");
+        assert_eq!(asked, [PathBuf::from(format!(".{name}.lock"))]);
+    }
+
+    /// Настоящий диск не берёт полного замка файла с самым длинным именем: запирают укороченным, и двоих всё равно не бывает.
+    #[test]
+    fn the_longest_name_is_locked() {
+        let folder = TempDir::new("file-lock-long");
+        let film = folder.path().join("x".repeat(atomic_file::LONGEST_NAME));
+        let lock = FileLock::take(&film).unwrap();
+        assert!(is_taken(&film));
+        assert_eq!(folder.entries().len(), 1);
+        drop(lock);
+        assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     }
 
     #[test]
