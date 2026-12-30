@@ -115,3 +115,71 @@ fn done_means_the_model_is_here() {
     assert!(matches!(bench.ended(ready), JobState::Done { .. }));
     assert!(bench.models.started().is_empty());
 }
+
+/// Модель скачана и как раз встаёт на место. Отменить это поздно, а второй заказ той же ждёт и второй раз за ней не ходит. Узнают о ней раньше, чем
+/// работа скажет «готово».
+#[test]
+fn a_model_on_its_way_is_not_fetched_again() {
+    let bench = Bench::new();
+    let gate = Gate::default();
+    bench.models.before_publishing({
+        let gate = gate.clone();
+        move || gate.pass()
+    });
+    let input = json!({ "models": [HOLDER] });
+    let first = bench.orders(bench.owner, models::FETCH, input.clone());
+    bench.models.finish(HOLDER, Ok(()));
+    gate.wait_for_work();
+    let session = bench.host.session();
+    let refused = session.cancel_job(bench.owner, first).unwrap_err();
+    assert_eq!(reason(&refused), reasons::JOB_PUBLISHING);
+    let second = bench.orders(bench.owner, models::FETCH, input);
+    bench.wait(second, "второй взялся", is_running);
+    let known = bench.engine.known_models().clone();
+    let model = known.catalogue().tracking[0].clone();
+    assert_eq!(model.id, HOLDER);
+    assert_ne!(known.presence(&model), Presence::Ready);
+    gate.open();
+    assert!(matches!(bench.ended(first), JobState::Done { .. }));
+    assert_eq!(known.presence(&model), Presence::Ready);
+    assert!(matches!(bench.ended(second), JobState::Done { .. }));
+    assert_eq!(bench.models.started(), [HOLDER]);
+}
+
+/// Скачали всё, но передумали раньше, чем модель встала на место: её как не было, а в другой раз её только сверят.
+#[test]
+fn a_model_nobody_waits_for_stays_unnamed() {
+    let bench = Bench::new();
+    let published = Arc::<AtomicBool>::default();
+    bench.models.before_publishing({
+        let published = Arc::clone(&published);
+        move || published.store(true, Ordering::SeqCst)
+    });
+    let input = json!({ "models": [HOLDER] });
+    let job = bench.orders(bench.owner, models::FETCH, input);
+    bench.models.wait_for(HOLDER);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, job).unwrap();
+    assert_eq!(bench.ended(job), JobState::Cancelled);
+    bench.quiet(models::FETCH);
+    assert!(!published.load(Ordering::SeqCst));
+    assert!(!bench.models.is_fetched(HOLDER));
+}
+
+/// О том, что узнали на диске, окно будят, а о том, что и так знало, — нет.
+#[test]
+fn the_window_hears_only_news_about_models() {
+    let bench = Bench::new();
+    let mut ear = bench.host.ear_for_tick();
+    let known = bench.engine.known_models();
+    known.tells(ear.waker());
+    while ear.has_news() {}
+    let version = known.version();
+    bench.engine.look_at_models();
+    assert_eq!(known.version(), version);
+    assert!(!ear.has_news());
+    bench.models.put(EDGE, Presence::Ready);
+    known.ask_to_look();
+    assert!(ear.wait_for_news(PATIENCE), "о модели не сказали");
+    assert_ne!(known.version(), version);
+}

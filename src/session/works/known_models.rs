@@ -9,7 +9,10 @@ use model_store::{Catalogue, Model, Presence, StoreError};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::Builder,
     time::Duration,
 };
@@ -38,7 +41,6 @@ struct Seen {
     /// Сколько раз просили посмотреть и сколько раз посмотрели.
     asked: u64,
     looked: u64,
-    is_over: bool,
 }
 
 impl KnownModels {
@@ -156,21 +158,29 @@ impl ModelShelf {
 }
 
 /// Поток, который смотрит на диск, когда просят. Зависнет вместе с диском — остальные останутся при том, что знали.
-pub(super) struct Lookout(KnownModels);
+///
+/// Конец у каждого потока свой: память о моделях переживает того, кто её пополнял.
+pub(super) struct Lookout {
+    known: KnownModels,
+    is_over: Arc<AtomicBool>,
+}
 
 impl Lookout {
     /// Встаёт и смотрит в первый раз. Обычно к возвращению отсюда всё уже известно.
     pub fn start(shelf: &ModelShelf) -> Self {
-        let own = Self(shelf.known.clone());
-        own.0.ask_to_look();
-        let shelf = shelf.clone();
+        let own = Self {
+            known: shelf.known.clone(),
+            is_over: Arc::default(),
+        };
+        own.known.ask_to_look();
+        let (shelf, is_over) = (shelf.clone(), Arc::clone(&own.is_over));
         let thread = Builder::new().name("works-models".to_owned());
-        if let Err(error) = thread.spawn(move || watch(&shelf)) {
+        if let Err(error) = thread.spawn(move || watch(&shelf, &is_over)) {
             eprintln!("Узнать, какие модели скачаны, некому: {error}");
             return own;
         }
-        let seen = own.0.seen();
-        let moved = &own.0.0.moved;
+        let seen = own.known.seen();
+        let moved = &own.known.0.moved;
         let waited = moved.wait_timeout_while(seen, FIRST_LOOK, |seen| seen.looked == 0);
         drop(waited.unwrap_or_else(PoisonError::into_inner));
         own
@@ -180,20 +190,24 @@ impl Lookout {
 impl Drop for Lookout {
     /// Ждать его незачем: он мог зависнуть, а терять ему нечего.
     fn drop(&mut self) {
-        self.0.seen().is_over = true;
-        self.0.0.moved.notify_all();
+        // Под замком памяти: иначе поток успел бы заснуть между своей проверкой и звонком.
+        let seen = self.known.seen();
+        self.is_over.store(true, Ordering::Relaxed);
+        drop(seen);
+        self.known.0.moved.notify_all();
     }
 }
 
-fn watch(shelf: &ModelShelf) {
+fn watch(shelf: &ModelShelf, is_over: &AtomicBool) {
     let known = &shelf.known;
     loop {
         let asked = {
             let seen = known.seen();
-            let is_idle = |seen: &mut Seen| seen.asked == seen.looked && !seen.is_over;
+            let is_idle =
+                |seen: &mut Seen| seen.asked == seen.looked && !is_over.load(Ordering::Relaxed);
             let seen = known.0.moved.wait_while(seen, is_idle);
             let seen = seen.unwrap_or_else(PoisonError::into_inner);
-            if seen.is_over {
+            if is_over.load(Ordering::Relaxed) {
                 return;
             }
             seen.asked

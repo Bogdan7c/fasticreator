@@ -111,12 +111,12 @@ fn a_result_handed_in_again_does_not_hold_the_row() {
     // Следующую работу взяли — значит, прежнюю уже отложили.
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(listening, "отложили", is_running);
-    session.cancel_job(bench.owner, listening).unwrap();
-    assert_eq!(bench.ended(listening), JobState::Cancelled);
     assert!(is_running(&bench.job(lingering).state));
+    // Диск виснет, пока единственный поток занят следующей: сдавать отложенное он ещё не начал.
     bench.is_dead.store(true, Ordering::SeqCst);
-    bench.host.accept_edits(NoEdits::Parting);
+    session.cancel_job(bench.owner, listening).unwrap();
     bench.lingers.wait_for_work();
+    bench.host.accept_edits(NoEdits::Parting);
     let found = bench.relink(fake::voice().to_str().unwrap());
     let found = bench.orders(bench.owner, relink::RELINK, found);
     assert!(matches!(bench.ended(found), JobState::Done { .. }));

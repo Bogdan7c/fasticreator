@@ -1,8 +1,7 @@
 //! Работы: заказ, исполнение, отмена, итог.
 use super::Hub;
 use crate::{
-    accounts::Accounts,
-    clients::{Client, Clients, Link},
+    clients::{Client, Link},
     events::{Cause, News},
     jobs::{
         Customer, Expected, Inputs, JobOrder, JobRun, NotPublished, Outcome, Report, Settled,
@@ -169,7 +168,14 @@ impl Hub {
         let id = run.id();
         let had_result = matches!(outcome, Outcome::Done(_));
         let (clients, accounts) = (&self.clients, &self.accounts);
-        let permitted = |permit: &Permit| is_honoured(clients, accounts, permit, now);
+        let permitted = |permit: &Permit| match clients.get(permit.client) {
+            Some(client) => {
+                let rights = &accounts.of(&client.standing).rights;
+                rights.honours(permit, now.unix_seconds)
+            }
+            // Заказчика отключили насовсем, и его работы уже остановлены.
+            None => Err(Refusal::new(RefusalCode::Forbidden)),
+        };
         let settled = self
             .jobs
             .finish(run, outcome, current, permitted, now.running);
@@ -188,11 +194,9 @@ impl Hub {
         now: Now,
     ) -> Result<(), NotPublished> {
         let now = self.advance(now);
+        // Право могло кончиться и само, по сроку: такую работу останавливают здесь.
         self.settle_up();
-        let (clients, accounts) = (&self.clients, &self.accounts);
-        let permitted = |permit: &Permit| is_honoured(clients, accounts, permit, now);
-        self.jobs
-            .begin_publishing(run, current, permitted, now.running)
+        self.jobs.begin_publishing(run, current, now.running)
     }
 
     pub(crate) fn end_publishing(&mut self, run: &JobRun, now: Now) {
@@ -299,22 +303,5 @@ impl Hub {
             record::job_changed(&told.job, event);
         }
         self.jobs.forget_finished(self.limits.jobs.finished_kept);
-    }
-}
-
-/// Действует ли ещё право, по которому работу заказали.
-fn is_honoured(
-    clients: &Clients,
-    accounts: &Accounts,
-    permit: &Permit,
-    now: Now,
-) -> Result<(), Refusal> {
-    match clients.get(permit.client) {
-        Some(client) => {
-            let rights = &accounts.of(&client.standing).rights;
-            rights.honours(permit, now.unix_seconds)
-        }
-        // Заказчика отключили насовсем, и его работы уже остановлены.
-        None => Err(Refusal::new(RefusalCode::Forbidden)),
     }
 }

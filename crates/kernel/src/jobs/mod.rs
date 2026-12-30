@@ -376,18 +376,16 @@ impl Jobs {
         }
     }
 
-    /// Готовое пора ставить на место. С этого мига работу не отменить, поэтому сверяют всё, что сверили бы в конце. Отказ — чем она кончится.
+    /// Готовое пора ставить на место. С этого мига работу не отменить, поэтому входы сверяют сейчас, а не в конце. Право отдельно не спрашивают:
+    /// отобрали его — остановлена и работа. Отказ — чем она кончится.
     pub fn begin_publishing(
         &mut self,
         run: &JobRun,
         current: Inputs<'_>,
-        permitted: impl FnOnce(&Permit) -> Result<(), Refusal>,
         now: Duration,
     ) -> Result<(), NotPublished> {
         let entry = self.entry_of(run).filter(|entry| entry.is_open());
         let entry = entry.ok_or(NotPublished::Stopped)?;
-        let permitted = entry.permit.as_ref().map_or(Ok(()), permitted);
-        permitted.map_err(NotPublished::Refused)?;
         if !current.are_still(&entry.order.versions) {
             return Err(NotPublished::Outdated);
         }
@@ -801,7 +799,7 @@ pub enum NotPublished {
     Stopped,
     /// Вход стал другим: сделано не то, что теперь нужно.
     Outdated,
-    /// Отобрали право, по которому её заказали.
+    /// Не вышло: диск не записал, документ не стоял на месте или упала сама служба.
     Refused(Refusal),
 }
 
