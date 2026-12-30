@@ -78,16 +78,20 @@ fn a_model_is_fetched_only_with_the_right_and_the_license_is_told_first() {
     let bytes = told["bytes"].as_u64().unwrap();
     assert_eq!(ordered.told["bytes"], bytes);
     let models = bench.models.clone();
-    models.bring(HOLDER, bytes / 2);
     let mut is_half_seen = false;
     let job = client.wait_for_job(ordered.job, |job| {
-        if let JobState::Running {
+        let JobState::Running {
             progress: Some(share),
         } = job.state
-            && (share - 0.5).abs() < 0.01
-        {
+        else {
+            return;
+        };
+        if (share - 0.5).abs() < 0.01 {
             is_half_seen = true;
             models.finish(HOLDER, Ok(()));
+        } else {
+            // Сразу за прежним словом: о такой доле ядро сперва промолчит, а больше скачивание ничего не скажет.
+            models.bring(HOLDER, bytes / 2);
         }
     });
     assert!(is_half_seen);

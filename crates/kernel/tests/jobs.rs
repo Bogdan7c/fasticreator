@@ -524,6 +524,20 @@ fn progress_is_told_now_and_then() {
     }
     let heard = hear(&mut hub, owner, at(3));
     assert_eq!(heard.events.len(), 2, "раз в секунду, а не сто раз");
+    // Исполнитель замолчал, и последнее его слово ещё не сказано: за ним придёт сторож.
+    let due = Duration::from_millis(3_040);
+    assert_eq!(hub.next_deadline(), Some(due));
+    hub.tick(Now {
+        running: due,
+        ..at(0)
+    });
+    let heard = hear(&mut hub, owner, at(4));
+    let [EventBody::Job { job, .. }] = bodies(&heard)[..] else {
+        panic!("о последней доле не сказали: {heard:?}");
+    };
+    let progress = Some(0.99);
+    assert_eq!(job.state, JobState::Running { progress });
+    assert_eq!(hub.next_deadline(), None, "второй раз о том же не говорят");
     // Снимок знает последнее слово исполнителя.
     let progress = Some(0.99);
     assert_eq!(state(&mut hub, owner, id), JobState::Running { progress });

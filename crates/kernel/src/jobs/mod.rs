@@ -537,11 +537,11 @@ impl Jobs {
         // На паузе и при остановке доля уже ни о чём не говорит.
         if matches!(entry.stage, Stage::Running { .. })
             && entry.shift(Stage::Running { progress }, now).is_ok()
-            && now >= entry.told_at.saturating_add(limits.progress_every)
         {
-            entry.told_at = now;
-            let told = entry.view(entry.state(), now);
-            self.changes.push(told);
+            let tell_at = entry.told_at.saturating_add(limits.progress_every);
+            entry.tell_at = Some(tell_at);
+            let word = entry.word_due(now);
+            self.changes.extend(word);
         }
         if most.is_some_and(|most| report.memory_bytes > most) {
             let refusal = over_limit(reasons::JOB_MEMORY_LIMIT, most);
@@ -736,7 +736,7 @@ impl Jobs {
         self.settle(id, state, now);
     }
 
-    /// Останавливает просрочивших и закрывает брошенные.
+    /// Останавливает просрочивших, закрывает брошенные и говорит о доле тех, о ком промолчали.
     pub fn check_on_executors(&mut self, now: Duration) {
         let mut overdue = Vec::new();
         let mut lost = Vec::new();
@@ -751,6 +751,9 @@ impl Jobs {
                 overdue.push((entry.id, entry.order.limits.run_ms));
             }
         }
+        let words = self.active.values_mut();
+        self.changes
+            .extend(words.filter_map(|entry| entry.word_due(now)));
         for (id, state) in lost {
             self.settle(id, state, now);
         }
@@ -770,13 +773,14 @@ impl Jobs {
         self.loads.remove(&client);
     }
 
-    /// Пропавшего исполнителя ждать нечего: его работу пора закрыть сейчас же.
+    /// Когда прийти в следующий раз: вышло время работы или пора сказать о её доле. Пропавшего исполнителя ждать нечего: его работу пора закрыть
+    /// сейчас же.
     pub fn next_deadline(&self, now: Duration) -> Option<Duration> {
         let deadlines = self.active.values().filter_map(|entry| {
             if entry.signal.is_lost() {
                 Some(now)
             } else {
-                entry.deadline(now)
+                entry.deadline(now).into_iter().chain(entry.tell_at).min()
             }
         });
         deadlines.min()

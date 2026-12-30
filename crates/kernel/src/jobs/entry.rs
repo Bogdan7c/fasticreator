@@ -23,6 +23,8 @@ pub(super) struct Entry {
     pub memory_bytes: u64,
     /// Когда о доле рассказывали в последний раз.
     pub told_at: Duration,
+    /// Когда рассказать о доле, о которой промолчали: говорить было рано. Новых вестей от исполнителя может и не быть.
+    pub tell_at: Option<Duration>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +84,7 @@ impl Entry {
             running_since: None,
             memory_bytes: 0,
             told_at: Duration::ZERO,
+            tell_at: None,
         }
     }
 
@@ -111,6 +114,8 @@ impl Entry {
             self.signal.turn_publishing();
         }
         self.stage = next;
+        // О новом этапе расскажут и так, а прежняя доля уже ни о чём не говорит.
+        self.tell_at = None;
         Ok(())
     }
 
@@ -143,6 +148,14 @@ impl Entry {
         let is_counted = matches!(self.stage, Stage::Running { .. });
         let left = self.time_limit()?.saturating_sub(self.ran_by(now));
         is_counted.then(|| now.saturating_add(left))
+    }
+
+    /// Слово о доле, если его пора сказать.
+    pub fn word_due(&mut self, now: Duration) -> Option<JobView> {
+        self.tell_at.filter(|at| *at <= now)?;
+        self.tell_at = None;
+        self.told_at = now;
+        Some(self.view(self.state(), now))
     }
 
     pub fn state(&self) -> JobState {
