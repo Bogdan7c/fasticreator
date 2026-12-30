@@ -50,6 +50,11 @@ impl ExportUiState {
         self.open
     }
 
+    /// Что введено в форму, словами языка чужих программ. `None` — форма закрыта.
+    pub fn told(&self) -> Option<protocol::window::ExportForm> {
+        self.open.then(|| self.draft.told())
+    }
+
     /// Выводит набор видео вместо одного.
     pub fn take_rows(&mut self, rows: Vec<RowFile>) {
         self.draft.take_rows(rows);

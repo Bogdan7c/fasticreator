@@ -7,7 +7,7 @@ use crate::{
     time::Clock,
 };
 use document::model::{identity::IdentitySource, project::Place};
-use operations::Access;
+use operations::{Access, Content};
 use protocol::{
     Capability, ClientId, Delivery, OperationId, Page, Refusal, RefusalCode, Right, Value,
     VariantId,
@@ -104,6 +104,13 @@ pub trait Actions: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Почему здесь нет действия, которое у редактора вообще бывает. В списке его нет, но «окна у этой программы нет» и «такого
+    /// имени не бывает» — разные ответы. `None` — имя незнакомо.
+    fn why_absent(&self, action: &str) -> Option<Refusal> {
+        let _ = action;
+        None
+    }
+
     /// Права уже проверены. Под одним ключом действие зовут один раз. Файлы открывают по настоящим путям: [`Asked::real`].
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal>;
 }
@@ -184,6 +191,8 @@ pub struct ReadingAsked<'a> {
     /// Кто просит. Часть ответа бывает закрыта от одних и открыта другим: о ней спрашивают у [`Host::lets`](super::Host::lets).
     pub client: ClientId,
     pub query: &'a str,
+    /// Открыты ли этому клиенту тексты и названия. Скрытое ответ называет скрытым, а не отдаёт.
+    pub content: Content,
     pub input: &'a Value,
     pub page: Option<&'a Page>,
     /// Документ на тот миг, когда проверили права. Ответ, которому он нужен, берут отсюда: версия в ответе — его.
@@ -207,6 +216,12 @@ pub trait Readings: Send + Sync {
     fn ready(&self, query: &str) -> Result<(), Refusal> {
         let _ = query;
         Ok(())
+    }
+
+    /// Почему здесь нет чтения, которое у редактора вообще бывает: то же, что у действий.
+    fn why_absent(&self, query: &str) -> Option<Refusal> {
+        let _ = query;
+        None
     }
 
     /// Права уже проверены.

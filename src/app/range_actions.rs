@@ -5,7 +5,7 @@ use crate::editor::EditorCommand;
 use crate::model::ids::TrackId;
 use crate::model::project::GapPolicy;
 use crate::model::time::TimeRange;
-use crate::state::player::TransportAction;
+use crate::state::player::{PlayOrder, TransportAction};
 use crate::ui::editor_request::RangeEdit;
 use crate::workspace::FrameChoice;
 
@@ -26,11 +26,11 @@ impl EditorApp {
         match edit {
             RangeEdit::SetStart => {
                 self.state.timeline.range.set_start(playhead);
-                self.focus_range();
+                self.state.focus_range();
             }
             RangeEdit::SetEnd => {
                 self.state.timeline.range.set_end(playhead);
-                self.focus_range();
+                self.state.focus_range();
             }
             RangeEdit::AroundClip => self.range_around_clip(),
             RangeEdit::Clear => self.state.timeline.range.clear(),
@@ -43,7 +43,7 @@ impl EditorApp {
                 self.apply_transport_action(match edit {
                     RangeEdit::GoToStart => TransportAction::Seek(range.start()),
                     RangeEdit::GoToEnd => TransportAction::Seek(range.end()),
-                    _ => TransportAction::PlayRange(range),
+                    _ => TransportAction::Play(PlayOrder::over(range)),
                 });
             }
         }
@@ -79,17 +79,10 @@ impl EditorApp {
             });
         match covered {
             Some(range) => {
-                self.state.timeline.range.set(range);
-                self.focus_range();
+                self.state.select_range(range);
             }
             None => self.state.notify(NO_CLIP_FOR_RANGE),
         }
-    }
-
-    /// Delete относится к тому, что выделено последним: клипы и маркер уступают отрезку.
-    fn focus_range(&mut self) {
-        self.state.clear_selection();
-        self.state.marker.clear();
     }
 
     /// Вырезает отрезок со всех дорожек, кроме `spared`. Отвечает, получилось ли.

@@ -21,6 +21,7 @@ pub use ready_frames::{PictureSources, ReadyFrames, Stills};
 pub use session::PlaybackPhase;
 #[cfg(any(test, feature = "test-support"))]
 pub use sound::stand;
+pub use soundtrack::is_audible;
 
 use crate::{
     audio::SoundLevels,

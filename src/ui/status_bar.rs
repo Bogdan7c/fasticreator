@@ -1,33 +1,37 @@
 //! Тонкая служебная полоса внизу окна: параметры проекта и последний отклик команды.
 
-use egui::{Align, CursorIcon, Label, Layout, RichText, Sense, Ui};
+use egui::{Align, CursorIcon, Id, Label, Layout, RichText, Sense, Ui, UiBuilder};
 
+use super::program_notes;
 use crate::config::AppConfig;
 use crate::model::project::Project;
-use crate::state::{UiState, proxies::ProxyProgress};
+use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress};
 
 const TEXT_SIZE: f32 = 11.0;
 /// Подписи стоят на одной линии с содержимым панелей над ними.
 const SIDE_INSET: f32 = 18.0;
 const GROUP_GAP: f32 = 16.0;
 
-/// Куда ведёт щелчок по полосе.
+/// О чём просит человек.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusBarRequest {
-    /// По размеру кадра: человек хочет его сменить.
+pub enum StatusWish {
+    /// Щёлкнули по размеру кадра: его хотят сменить.
     ProjectSettings,
-    /// По знаку глубокой записи: где её убавить.
+    /// Щёлкнули по знаку глубокой записи: где её убавить.
     Diagnostics,
+    /// Ответ на подпись чужой программы.
+    Note(NoteWish),
 }
 
-/// Рисует полосу и отвечает, куда по ней щёлкнули.
+/// Рисует полосу. `waits_for` — что человеку закончить, прежде чем смотреть, на что указала программа.
 pub fn show(
     ui: &mut Ui,
     state: &UiState,
     config: &AppConfig,
     project: &Project,
-) -> Option<StatusBarRequest> {
-    let mut asked = None;
+    waits_for: Option<&'static str>,
+) -> Option<StatusWish> {
+    let mut wish = None;
     let quiet = |text: String| {
         RichText::new(text)
             .size(TEXT_SIZE)
@@ -39,7 +43,7 @@ pub fn show(
         let format = Label::new(quiet(project.settings().label())).sense(Sense::click());
         let format = row.add(format).on_hover_cursor(CursorIcon::PointingHand);
         if format.on_hover_text("Project settings").clicked() {
-            asked = Some(StatusBarRequest::ProjectSettings);
+            wish = Some(StatusWish::ProjectSettings);
         }
         row.label(quiet(format!("Tracks: {}", project.tracks().len())));
         row.label(quiet(format!("Clips: {}", project.clip_count())));
@@ -66,19 +70,35 @@ pub fn show(
             let about =
                 "The editor records every frame in detail. This makes it slower. Click to change";
             if sign.on_hover_text(about).clicked() {
-                asked = Some(StatusBarRequest::Diagnostics);
+                wish = Some(StatusWish::Diagnostics);
             }
         }
-        row.with_layout(Layout::right_to_left(Align::Center), |right| {
+        // Имя у этой части своё: слева надписи приходят и гаснут, и от их числа кнопка меняла бы имя, теряя начатый щелчок. А с новой
+        // подсветкой имя обязано смениться: щелчок, начатый на прежней, к ней не относится.
+        let note = state.pointing.shown().map(|note| note.number);
+        let right_to_left = Layout::right_to_left(Align::Center);
+        let right = UiBuilder::new()
+            .id(Id::new(("status_bar_right", note)))
+            .layout(right_to_left);
+        row.scope_builder(right, |right| {
             right.add_space(SIDE_INSET);
             right.label(quiet("Fasticreator 0.1".to_owned()));
+            let mut room = right.available_size();
+            if state.last_notice.is_some() {
+                // Сообщению тоже нужно место: длинная подпись его не вытесняет.
+                room.x *= config.layout.pointing.beside_notice;
+            }
+            let answered = right.allocate_ui_with_layout(room, right_to_left, |note| {
+                program_notes::show(note, &state.pointing, waits_for, config)
+            });
+            wish = answered.inner.map(StatusWish::Note).or(wish);
             // Сообщению — всё, что осталось между соседями.
             right.with_layout(Layout::left_to_right(Align::Center), |rest| {
                 notice(rest, state, config);
             });
         });
     });
-    asked
+    wish
 }
 
 /// Сообщение живёт несколько секунд и должно быть заметно, пока оно есть. Длинное обрезано, а целиком — в подсказке, вместе с

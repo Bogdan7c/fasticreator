@@ -11,7 +11,7 @@ use crate::{
     model::time::{Time, TimeRange},
     state::{
         originals::{OriginalsCheck, OriginalsWork},
-        player::TransportAction,
+        player::{PlayOrder, TransportAction},
         ready_strip::{Readiness, ReadyStrip},
     },
 };
@@ -252,7 +252,7 @@ impl EditorApp {
         if starts || repeats {
             check.plays_when_ready = false;
             let range = check.range;
-            self.apply_transport_action(TransportAction::PlayRange(range));
+            self.apply_transport_action(TransportAction::Play(PlayOrder::over(range)));
         }
     }
 
@@ -265,7 +265,8 @@ impl EditorApp {
         check.plays_when_ready &= super::playback_bridge::changes_view_only(action);
         let playhead = self.state.player.playhead();
         let is_inside = check.range.start() <= playhead && playhead < check.range.end();
-        if action == TransportAction::TogglePlayback && is_inside && self.playback.is_running() {
+        let is_open_ended = matches!(action, TransportAction::Play(order) if order.until.is_none());
+        if is_open_ended && is_inside && self.playback.is_running() {
             self.playback.stop_at(to_media_time(check.range.end()));
         }
     }

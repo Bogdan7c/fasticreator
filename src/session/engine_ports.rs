@@ -163,6 +163,10 @@ impl Actions for AllActions {
         self.owner_of(action)?.access(action, input)
     }
 
+    fn why_absent(&self, action: &str) -> Option<Refusal> {
+        self.0.iter().find_map(|owner| owner.why_absent(action))
+    }
+
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
         self.owner_of(action)?.perform(asked, action, input)
     }
@@ -191,6 +195,10 @@ impl Readings for AllReadings {
 
     fn ready(&self, query: &str) -> Result<(), Refusal> {
         self.owner_of(query)?.ready(query)
+    }
+
+    fn why_absent(&self, query: &str) -> Option<Refusal> {
+        self.0.iter().find_map(|owner| owner.why_absent(query))
     }
 
     fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {

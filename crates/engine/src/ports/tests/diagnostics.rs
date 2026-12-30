@@ -149,6 +149,7 @@ fn physics_is_told_of_the_version_the_rights_were_checked_for() {
     let told = bench.diagnostics.read(&ReadingAsked {
         client: ClientId(1),
         query: "engine.physics",
+        content: operations::Content::Shown,
         input: &json!({}),
         page: None,
         frozen,

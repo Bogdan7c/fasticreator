@@ -7,8 +7,8 @@
 //! недоступный контрол молчит для мыши и клавиатуры без отдельных проверок в каждой панели.
 
 use egui::{
-    Color32, Frame, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Color32, Context, Frame, Id, Margin, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, WidgetType,
 };
 
 use crate::config::AppConfig;
@@ -407,6 +407,15 @@ pub(super) fn slider_grip(
 /// Сторона крестика, очищающего поиск.
 const SEARCH_CLEAR_SIZE: f32 = 20.0;
 
+/// Под этим именем лежит строка поиска, в которой курсор.
+const SEARCH_IN_FOCUS: &str = "search-in-focus";
+
+/// Стоит ли курсор в строке поиска: набранное в ней не пропадает, куда бы ни щёлкнули.
+pub fn is_searching(context: &Context) -> bool {
+    let known = context.data(|data| data.get_temp::<Id>(Id::new(SEARCH_IN_FOCUS)));
+    known.is_some() && context.memory(|memory| memory.focused()) == known
+}
+
 /// Строка поиска, у которой не спрашивают отклик.
 pub fn search_field(
     ui: &mut Ui,
@@ -463,6 +472,10 @@ pub fn search_box(
                     .desired_width(field.width()),
             )
         });
+        if response.inner.has_focus() {
+            let search = response.inner.id;
+            row.data_mut(|data| data.insert_temp(Id::new(SEARCH_IN_FOCUS), search));
+        }
         // Escape egui разбирает сам и до отрисовки снимает фокус с поля.
         let escaped =
             response.inner.lost_focus() && row.input(|input| input.key_pressed(egui::Key::Escape));

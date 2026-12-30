@@ -44,16 +44,21 @@ use std::{
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-struct Bench {
+pub(super) struct Bench {
     folder: TempDir,
-    window: Window,
+    pub(super) window: Window,
 }
 
 impl Bench {
     fn new() -> Self {
+        Self::around(Window::new())
+    }
+
+    /// Дверь открывается в уже готовом окне.
+    pub(super) fn around(window: Window) -> Self {
         let mut bench = Self {
             folder: TempDir::new("door-window"),
-            window: Window::new(),
+            window,
         };
         let settings = DoorSettings {
             local: true,
@@ -82,34 +87,33 @@ impl Bench {
     }
 
     /// Чужая программа, которой можно править и трогать файлы одной папки.
-    fn helper(&mut self) -> Client {
+    pub(super) fn helper(&mut self) -> Client {
         self.helper_with([]).0
     }
 
     /// Та же программа, но с этими правами сверх обычных, и имя её коннектора.
-    fn helper_with(&mut self, more: impl IntoIterator<Item = Right>) -> (Client, ConnectorId) {
-        let app = self.window.app();
-        let name = "Helper".to_owned();
-        let profile = Profile::LocalProgram;
-        let added = app.door.carry_out(DoorAction::Add { name, profile });
-        let Ok(DoorAnswer::Secret { connector, secret }) = added else {
-            panic!("коннектор не заведён: {added:?}");
-        };
+    pub(super) fn helper_with(
+        &mut self,
+        more: impl IntoIterator<Item = Right>,
+    ) -> (Client, ConnectorId) {
         let access = Access {
             folders: vec![self.folder.path().display().to_string()],
             ..Access::usual(Level::Edit)
         };
-        let app = self.window.app();
-        app.door
-            .carry_out(DoorAction::SetGrants {
-                connector: connector.clone(),
-                grants: access.grants_with(more),
-            })
-            .unwrap();
-        let GateView::Open(path) = app.door_view().local else {
-            panic!("дверь закрыта: {:?}", app.door_view().local);
-        };
-        let entrance = Entrance::knock(connector.as_str(), secret.reveal()).unwrap();
+        let (connector, secret) = self.connector("Helper", access.grants_with(more));
+        let client = self.enter(&connector, &secret);
+        (client, ConnectorId::new(connector).unwrap())
+    }
+
+    /// Программа с этим именем и этими правами.
+    pub(super) fn guest(&mut self, name: &str, grants: Vec<Grant>) -> Client {
+        let (connector, secret) = self.connector(name, grants);
+        self.enter(&connector, &secret)
+    }
+
+    /// Программа входит через уже заведённый коннектор.
+    pub(super) fn enter(&mut self, connector: &str, secret: &str) -> Client {
+        let entrance = Entrance::knock(connector, secret).unwrap();
         let settings = Settings {
             answer_within: PATIENCE,
             reconnect_for: PATIENCE,
@@ -117,15 +121,50 @@ impl Bench {
             retry_for: Duration::ZERO,
             ..Settings::named("Helper").unwrap()
         };
-        let client = Client::connect(Local::at(path), entrance, settings);
-        (client.unwrap(), connector)
+        Client::connect(Local::at(self.address()), entrance, settings).unwrap()
+    }
+
+    /// Заводит коннектор с этими правами. Отдаёт его имя у двери и секрет.
+    pub(super) fn connector(&mut self, name: &str, grants: Vec<Grant>) -> (String, String) {
+        let app = self.window.app();
+        let name = name.to_owned();
+        let profile = Profile::LocalProgram;
+        let added = app.door.carry_out(DoorAction::Add { name, profile });
+        let Ok(DoorAnswer::Secret { connector, secret }) = added else {
+            panic!("коннектор не заведён: {added:?}");
+        };
+        app.door
+            .carry_out(DoorAction::SetGrants {
+                connector: connector.clone(),
+                grants,
+            })
+            .unwrap();
+        (connector.as_str().to_owned(), secret.reveal().to_owned())
+    }
+
+    /// Где живое окно ждёт программ этого компьютера.
+    pub(super) fn address(&mut self) -> String {
+        match self.window.app().door_view().local {
+            GateView::Open(path) => path,
+            closed => panic!("дверь закрыта: {closed:?}"),
+        }
     }
 
     /// Просьба снаружи, пока окно живёт своей жизнью и рисует кадр за кадром.
-    fn act(&mut self, client: &Client, action: &str, input: Value) -> Result<Value, Error> {
+    pub(super) fn act(
+        &mut self,
+        client: &Client,
+        action: &str,
+        input: Value,
+    ) -> Result<Value, Error> {
+        self.while_it_lives(|| client.act(action, input))
+    }
+
+    /// Что бы программа ни просила, окно тем временем живёт своей жизнью и рисует кадр за кадром.
+    pub(super) fn while_it_lives<T: Send>(&mut self, ask: impl FnOnce() -> T + Send) -> T {
         let window = &mut self.window;
         std::thread::scope(|scope| {
-            let asking = scope.spawn(|| client.act(action, input));
+            let asking = scope.spawn(ask);
             let until = Instant::now() + PATIENCE;
             while !asking.is_finished() {
                 assert!(Instant::now() < until, "просьба так и не исполнилась");
@@ -139,11 +178,21 @@ impl Bench {
     /// Программа просит поставить метку и ждёт, а человек, увидев плашку, нажимает на ней `answer`.
     fn asks(&mut self, client: &Client, at: &str, answer: &str) -> Result<Receipt, Error> {
         const CARD: &str = "Helper wants to change the project";
+        self.answers(CARD, answer, || mark(client, at))
+    }
+
+    /// Программа просит о чём-то и ждёт, а человек, увидев плашку `card`, нажимает на ней `answer`.
+    pub(super) fn answers<T: Send>(
+        &mut self,
+        card: &str,
+        answer: &str,
+        ask: impl FnOnce() -> T + Send,
+    ) -> T {
         let window = &mut self.window;
         let answered = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| mark(client, at));
+            let asking = scope.spawn(ask);
             let until = Instant::now() + PATIENCE;
-            while window.harness.query_by_label(CARD).is_none() {
+            while window.harness.query_by_label(card).is_none() {
                 assert!(Instant::now() < until, "плашки так и нет");
                 window.harness.step();
                 std::thread::sleep(Duration::from_millis(1));
@@ -151,7 +200,12 @@ impl Bench {
             // Первый кадр плашка примеряется к месту: нажимают, когда она встала.
             window.settle();
             press(window, answer);
-            assert!(window.harness.query_by_label(CARD).is_none());
+            assert!(window.harness.query_by_label(card).is_none());
+            while !asking.is_finished() {
+                assert!(Instant::now() < until, "ответа так и нет");
+                window.harness.step();
+                std::thread::sleep(Duration::from_millis(1));
+            }
             asking.join().unwrap()
         });
         self.window.settle();
@@ -634,7 +688,9 @@ fn every_action_has_words_for_the_person() {
         .iter()
         .filter(|own| matches!(own.kind, CapabilityKind::Action | CapabilityKind::Job));
     let ids: Vec<_> = deeds.map(|own| own.id.as_str()).collect();
-    assert!(ids.contains(&"settings.set") && ids.contains(&"export.video"));
+    for known in ["settings.set", "export.video", "player.play"] {
+        assert!(ids.contains(&known), "нет действия {known}");
+    }
     for id in ids {
         assert!(words::acted(id, None).is_some(), "нет слов для {id}");
         // О полке говорят, что на ней лежит: у каждой это свои слова.

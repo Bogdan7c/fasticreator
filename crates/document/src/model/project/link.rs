@@ -52,16 +52,19 @@ impl Project {
         if let [only] = selected {
             return self.clip(*only);
         }
-        let mut pictures = selected
-            .iter()
-            .filter_map(|id| self.clip(*id))
-            .filter(|clip| clip.accepts_effects_on(EffectTarget::Picture));
+        // Выделяют и тысячи клипов, а спрашивают каждый кадр: искать каждый по всему монтажу было бы долго.
+        let selected: HashSet<_> = selected.iter().copied().collect();
+        let clips = self.tracks().iter().flat_map(Track::clips);
+        let mut pictures = clips.filter(|clip| {
+            selected.contains(&clip.id()) && clip.accepts_effects_on(EffectTarget::Picture)
+        });
         let picture = pictures.next()?;
-        let partners = self.linked_partners(picture.id());
-        let is_pair = selected
-            .iter()
-            .all(|id| *id == picture.id() || partners.contains(id));
-        (pictures.next().is_none() && is_pair).then_some(picture)
+        if pictures.next().is_some() {
+            return None;
+        }
+        let partners = self.linked_partners(picture.id()).into_iter();
+        let partners = partners.filter(|clip| selected.contains(clip)).count();
+        (selected.len() == partners + 1).then_some(picture)
     }
 
     /// Связь соединяет клипы разных дорожек: картинку и её звук. Клип, который положили на дорожку своей пары, из связи

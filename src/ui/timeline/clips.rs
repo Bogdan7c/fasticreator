@@ -60,7 +60,8 @@ use crate::state::timeline::TimelineTool;
 use super::keyframes;
 use super::volume_line::{self, VolumeLineView};
 use super::{
-    blade, clip_menu, fade_handles, fall_marks, fine_trim, groups, speed_line, variant_marks,
+    blade, clip_menu, fade_handles, fall_marks, fine_trim, groups, pointing_marks, speed_line,
+    variant_marks,
 };
 use crate::ui::timeline::TimelineAction;
 use crate::ui::timeline::clip_body::{ClipBody, ClipVisuals};
@@ -230,8 +231,15 @@ pub fn show_clips(
         if track.locked() {
             draw_lock_hatch(&painter, rect, &ctx.config.theme);
         }
+        let mut edge = rect;
         if let Some(mark) = state.variants.mark_of(clip.id()) {
             variant_marks::paint(&painter, rect, mark, ctx.config);
+            // Указанное обводят вокруг отметки: обе рамки одного цвета и друг на друге слились бы.
+            edge = variant_marks::around(rect, ctx.config);
+        }
+        if let Some((name, key)) = state.pointing.at_clip(clip.id()) {
+            let key = key.map(|key| ctx.frame.screen_x(ctx.view, clip.key_on_timeline(key.at)));
+            pointing_marks::around_clip(&painter, edge, name, key, ctx.config);
         }
         // Полосы захвата видны там, где пользователь может взяться за край.
         draw_edge_handles(&painter, rect, &response, ctx.config);

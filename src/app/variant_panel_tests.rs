@@ -37,7 +37,7 @@ const UNTOUCHED: f32 = 100.0;
 const PEEKED: f64 = 0.4_f32 as f64;
 
 /// Ждёт, пока поток сравнит всё, что изменилось, и окно это покажет.
-fn wait(window: &mut Window) {
+pub(super) fn wait(window: &mut Window) {
     let until = Instant::now() + PATIENCE;
     let mut still = 0;
     // Первый спокойный кадр мог только что попросить о новом сравнении.
@@ -90,18 +90,18 @@ fn primary(pos: egui::Pos2, pressed: bool) -> egui::Event {
     }
 }
 
-fn is_shown(window: &Window, words: &str) -> bool {
+pub(super) fn is_shown(window: &Window, words: &str) -> bool {
     let mut nodes = window.harness.query_all_by_label_contains(words);
     nodes.next().is_some()
 }
 
-fn is_ticked(window: &Window, label: &str) -> bool {
+pub(super) fn is_ticked(window: &Window, label: &str) -> bool {
     let node = window.harness.get_by_role_and_label(Role::CheckBox, label);
     let toggled = node.accesskit_node().toggled();
     toggled == Some(egui::accesskit::Toggled::True)
 }
 
-fn tick(window: &mut Window, label: &str) {
+pub(super) fn tick(window: &mut Window, label: &str) {
     let node = window.harness.get_by_role_and_label(Role::CheckBox, label);
     node.click();
     wait(window);
@@ -126,7 +126,7 @@ fn make(window: &mut Window, name: &str) -> VariantId {
     shown(window)
 }
 
-fn open_menu(window: &mut Window) {
+pub(super) fn open_menu(window: &mut Window) {
     let node = window.harness.get_by_label_contains("Variant: ");
     node.click();
     window.settle();
@@ -141,7 +141,7 @@ fn open_changes(window: &mut Window, name: &str) {
 }
 
 /// Ветка «Bright»: в ней клип наполовину прозрачен и повёрнут. На экране снова главная, панель открыта.
-fn compared() -> (Window, ClipId, VariantId) {
+pub(super) fn compared() -> (Window, ClipId, VariantId) {
     let mut window = Window::new();
     let clip = window.video(0);
     let made = make(&mut window, "Bright");

@@ -28,7 +28,7 @@ const METER_FRAMES: usize = 1024;
 const RATE_DENOMINATOR: i64 = 1000;
 
 /// Слышен ли монтаж на этой скорости.
-pub(super) fn is_audible(rate: f64) -> bool {
+pub fn is_audible(rate: f64) -> bool {
     rate != 0.0 && rate.abs() <= FASTEST_AUDIBLE
 }
 

@@ -32,6 +32,8 @@ pub mod timeline;
 // Подмодуль состояния плеера.
 pub mod levels;
 pub mod player;
+/// На что указывают человеку чужие программы.
+pub mod pointing;
 // Подмодуль editor-overlay: режим crop и абсолютные стартовые значения canvas-жеста.
 pub mod canvas;
 /// Цвет под указателем, каким его видит инструмент.

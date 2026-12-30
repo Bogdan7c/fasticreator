@@ -78,9 +78,13 @@ impl EditorApp {
     /// в пустоту или на чужой клип: такой ключ выделенным не считается.
     pub(super) fn selected_keyframes(&self) -> Vec<KeyframeSelection> {
         let desk = &self.state.timeline.keys;
+        // Чей это ряд, выясняют по всему выделению: без ключей спрашивать незачем.
+        if !desk.is_open() || desk.selected().is_empty() {
+            return Vec::new();
+        }
         let document = self.controller.document();
         let clip = document.sole_subject(self.state.selection().clips());
-        let Some(clip) = clip.filter(|_| desk.is_open()) else {
+        let Some(clip) = clip else {
             return Vec::new();
         };
         let is_there = |key: &&KeyframeSelection| {

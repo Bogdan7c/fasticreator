@@ -8,7 +8,7 @@ use super::EditorApp;
 use super::file_dialogs::FilePurpose;
 use super::panel_chrome::PanelMargins;
 use crate::editor::EditorAction;
-use crate::state::player::TransportAction;
+use crate::state::player::{PlayOrder, TransportAction};
 use crate::ui::inspector::{self, InspectorOutcome, PivotRequest};
 use crate::ui::variants::panel;
 use crate::widgets::chrome::panel_surface_frame;
@@ -160,6 +160,6 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         app.apply_transport_action(TransportAction::Seek(at));
     }
     if let Some(range) = outcome.play {
-        app.apply_transport_action(TransportAction::PlayRange(range));
+        app.apply_transport_action(TransportAction::Play(PlayOrder::over(range)));
     }
 }

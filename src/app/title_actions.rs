@@ -134,4 +134,4 @@ pub(super) fn missing_fonts(document: &Project) -> Vec<String> {
 mod tests;
 #[cfg(test)]
 #[path = "title_typing_tests.rs"]
-mod typing_tests;
+pub(super) mod typing_tests;

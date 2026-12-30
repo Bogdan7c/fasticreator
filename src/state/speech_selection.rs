@@ -97,7 +97,7 @@ pub struct Correctable<'a> {
 }
 
 impl<'a> SelectedWords<'a> {
-    fn find(lines: &'a [TranscriptLine], span: WordSpan) -> Option<Self> {
+    pub fn find(lines: &'a [TranscriptLine], span: WordSpan) -> Option<Self> {
         let place = |key: WordKey| {
             let mut lines = lines.iter().enumerate();
             lines.find_map(|(row, line)| {
@@ -135,6 +135,33 @@ impl<'a> SelectedWords<'a> {
         let range = self.first..=self.last;
         let words = self.placed();
         words.filter_map(move |(place, word)| range.contains(&place).then_some(word))
+    }
+
+    /// Где всё это звучит: от начала первого до конца последнего. Вырезанное слово стоит на шве и длины не имеет.
+    pub fn heard(&self) -> Option<(Time, Time)> {
+        let from = self.iter().map(|word| word.start).min()?;
+        let to = self.iter().map(|word| word.end).max()?;
+        Some((from, to))
+    }
+
+    /// Эти слова текстом, фраза за фразой.
+    pub fn text(&self) -> String {
+        let rows = self.first.0..=self.last.0;
+        let phrases = rows.filter_map(|row| {
+            let line = &self.lines[row];
+            let from = if row == self.first.0 { self.first.1 } else { 0 };
+            let last = line.words.len().checked_sub(1)?;
+            let to = if row == self.last.0 {
+                self.last.1
+            } else {
+                last
+            };
+            let (first, last) = (line.words.get(from)?, line.words.get(to)?);
+            line.text
+                .get(first.text.start..last.text.end)
+                .map(str::trim)
+        });
+        phrases.collect::<Vec<_>>().join(" ")
     }
 
     /// Есть ли что вырезать.

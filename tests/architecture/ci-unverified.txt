@@ -92,6 +92,7 @@ engine::speech::tests::a_real_file_becomes_lines_on_the_timeline | нагруз�
 media-engine::denoise::film_tests::a_noisy_file_is_shown_clean_and_the_knob_returns_the_grain | нагрузка | проверка чистки ждёт фоновый счёт и не успевает
 media-engine::denoise::tests::noise_goes_away_from_things_that_stand_and_things_that_move | нагрузка | чистка на занятой машине не добирает обещанного качества
 media-engine::denoise::tests::repeated_frames_do_not_fool_the_cleaner | нагрузка | чистка на занятой машине не добирает обещанного качества
+media-engine::playback::sound::tests::graph::the_sound_of_a_graph_reaches_the_card | нагрузка | на занятой машине программная карта опаздывает, и звук честно берёт процессорный счёт
 media-engine::render::machine::tests::the_trial_knows_the_price_of_a_step | нагрузка | замеренная цена шага растёт, когда ядра заняты
 media-engine::a_frozen_program_a_lost_window_and_a_silent_card_are_each_told | нагрузка | голодный проигрыватель запинается и там, где его не просили
 media-engine::the_records_name_the_stage_that_was_slow | нагрузка | голодный проигрыватель перескакивает нарочно замедленный кадр

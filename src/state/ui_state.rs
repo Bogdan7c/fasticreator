@@ -20,14 +20,16 @@ use super::{prepared::PreparedView, steadiness::SteadyView};
 use crate::curve_shelf::CurveShelf;
 use crate::effect_library::EffectLibrary;
 use crate::effect_presets::EffectPresets;
-use crate::model::time::Time;
+use crate::model::time::{Time, TimeRange};
 use crate::state::color_eye::ColorEye;
 use crate::state::color_hand::ColorHand;
 use crate::state::compare::CompareView;
 use crate::state::draw_tool::DrawTool;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice};
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::state::key_desk::KeyframeSelection;
 use crate::state::motion_sound::MotionSound;
+use crate::state::pointing::PointingBoard;
 use crate::state::recording::RecordingDesk;
 use crate::state::track_tool::TrackTool;
 use crate::title_styles::TitleStyles;
@@ -38,21 +40,20 @@ use super::selection::ClipSelection;
 use super::marker::MarkerState;
 // Импортируем точное время документа.
 // Импортируем устойчивый идентификатор клипа.
-use crate::model::ids::{ClipId, EffectId};
+use crate::model::ids::{ClipId, EffectId, MarkerId};
 
 /// Сколько секунд видно сообщение внизу окна. Дольше оно вводит в заблуждение: старая ошибка
 /// читается как свежая.
 const NOTICE_SECONDS: f64 = 12.0;
 
 /// К чему относится Delete: к монтажу или к материалу. Решает место последнего щелчка,
-/// остальные клавиши работают одинаково по всему окну.
+/// остальные клавиши работают одинаково по всему окну. Таблица, открытая вместо таймлайна, — тот же
+/// низ окна: материал в библиотеке после щелчка по ней уже ни при чём.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EditorInputZone {
     #[default]
     Timeline,
     Library,
-    /// Таблица на месте таймлайна.
-    Table,
 }
 
 // Корневое состояние интерфейса.
@@ -176,6 +177,8 @@ pub struct UiState {
     added_effect: Option<EffectId>,
     // Последняя зона, в которой пользователь работал с документом указателем.
     input_zone: EditorInputZone,
+    /// На что указали и что открыли чужие программы. Выбранного человеком это не касается.
+    pub pointing: PointingBoard,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
     shortcuts_open: bool,
 }
@@ -223,6 +226,16 @@ impl UiState {
         self.input_zone = zone;
         // Щелчок по таймлайну или библиотеке: Delete снова относится к ним.
         self.mask_tool.release_delete();
+        // В таймлайне ноты выбирают сами дорожки, а в библиотеке их нет.
+        if zone == EditorInputZone::Library {
+            self.leave_parts();
+        }
+    }
+
+    /// Выбрали что-то целиком: нота и булавка внутри прежнего больше не цель Delete. Инструмент булавок остаётся открытым.
+    pub fn leave_parts(&mut self) {
+        self.timeline.notes.clear_selection();
+        self.pin_tool.choose(None);
     }
 
     /// Нажали в плеере: сочетания остаются за таймлайном, но Delete — за показанной маской.
@@ -246,6 +259,111 @@ impl UiState {
         self.shortcuts_open
     }
 
+    /// Открыли другой проект: всё, что было выбрано, открыто и начато в прежнем, кончается вместе с ним. Номера объектов у
+    /// проектов совпадают, и забытое здесь указывало бы на чужой клип.
+    ///
+    /// Поля перечислены все до одного: новое не соберётся, пока о нём не решат, проекту оно принадлежит или человеку.
+    pub fn forget_project(&mut self) {
+        let Self {
+            library,
+            timeline,
+            player,
+            canvas,
+            variants,
+            tables,
+            rows,
+            mask_tool,
+            pin_tool,
+            zones,
+            ripple,
+            particles,
+            physics,
+            color_hand,
+            draw_tool,
+            track_tool,
+            title_tool,
+            caption_length,
+            selection,
+            marker,
+            aim,
+            effect_choice,
+            recording,
+            speech_selection,
+            scopes,
+            compare,
+            voice,
+            added_effect,
+            input_zone,
+            pointing,
+            // Полки человека и его настройки: проекту они не принадлежат.
+            title_styles: _,
+            effects: _,
+            effect_presets: _,
+            curves: _,
+            motion_length: _,
+            count_length: _,
+            settings: _,
+            // Окна поверх редактора и сообщение внизу: о проекте в них ничего не выбирают.
+            effect_source: _,
+            shortcuts_open: _,
+            last_notice: _,
+            notice_detail: _,
+            notice_since: _,
+            // Ответы служб и имя файла: хозяин каждого заменяет его сам, как только посмотрит на новый документ.
+            project_name: _,
+            cutouts: _,
+            balance_progress: _,
+            voice_cleaning: _,
+            steady: _,
+            steady_edges: _,
+            enhance: _,
+            kept_physics: _,
+            smooth_frames: _,
+            originals: _,
+            proxies: _,
+            dropped_frames: _,
+            ready_strip: _,
+            effect_notes: _,
+            effect_tiles: _,
+            drawing_problems: _,
+            motion_sound: _,
+            transcript: _,
+            // Знак глубокой записи: пишет редактор, а не проект.
+            is_recording_deeply: _,
+        } = self;
+        library.clear_card();
+        timeline.forget_project();
+        player.forget_project();
+        canvas.reset();
+        *variants = Default::default();
+        *tables = Default::default();
+        *rows = Default::default();
+        mask_tool.close();
+        pin_tool.close();
+        *zones = Default::default();
+        ripple.release();
+        *particles = Default::default();
+        *physics = Default::default();
+        color_hand.put_away();
+        draw_tool.put_away();
+        *track_tool = Default::default();
+        *title_tool = Default::default();
+        *caption_length = None;
+        selection.clear();
+        *marker = Default::default();
+        *aim = Default::default();
+        *effect_choice = Default::default();
+        recording.forget_project();
+        speech_selection.clear();
+        scopes.adjusting = None;
+        *compare = Default::default();
+        *voice = None;
+        *added_effect = None;
+        // Таблица прежнего проекта закрыта: клавиши снова у таймлайна.
+        *input_zone = EditorInputZone::default();
+        *pointing = Default::default();
+    }
+
     // Создать состояние и задать имя проекта данным заголовком.
     pub fn with_project_name(project_name: String) -> Self {
         // Собираем обычное состояние со всеми корректными значениями зон.
@@ -258,6 +376,7 @@ impl UiState {
     // Выделить клип по устойчивому идентификатору документа: одиночное выделение.
     pub fn select_clip(&mut self, clip_id: ClipId) {
         self.activate_input_zone(EditorInputZone::Timeline);
+        self.leave_parts();
         // Одиночное выделение заменяет прежний набор и делает клип главным.
         self.selection.select_only(clip_id);
     }
@@ -266,6 +385,39 @@ impl UiState {
         self.activate_input_zone(EditorInputZone::Timeline);
         self.selection.select_transition(transition);
     }
+    /// Выделить маркер: клипы при этом выделенными быть перестают, иначе Delete удалял бы их.
+    pub fn select_marker(&mut self, marker: MarkerId) {
+        self.marker.select(marker);
+        self.selection.clear();
+    }
+
+    /// Выделить ключи одного клипа: его ряды раскрываются, иначе выделенного не было бы видно.
+    pub fn select_keys(&mut self, clip: ClipId, keys: Vec<KeyframeSelection>) {
+        self.select_clip(clip);
+        self.timeline.keys.open();
+        self.timeline.keys.select_all(keys);
+    }
+
+    /// Выделить отрезок времени. Delete относится к тому, что выделено последним: клипы и маркер ему уступают.
+    pub fn select_range(&mut self, range: TimeRange) {
+        self.timeline.range.set(range);
+        self.focus_range();
+    }
+
+    /// Отрезок ставят по краям или тянут рукой: клипы и маркер уже уступили ему Delete.
+    pub fn focus_range(&mut self) {
+        self.selection.clear();
+        self.marker.clear();
+    }
+
+    /// Не выделено ничего.
+    pub fn select_nothing(&mut self) {
+        self.selection.clear();
+        self.marker.clear();
+        self.timeline.keys.clear_selection();
+        self.speech_selection.clear();
+    }
+
     /// Забыть выделенный переход, если его больше нет в документе.
     pub fn retain_transition(&mut self, keep: impl Fn(crate::model::ids::TransitionId) -> bool) {
         self.selection.retain_transition(keep);
@@ -299,6 +451,7 @@ impl UiState {
     // Заменить или дополнить выделение набором клипов: так работает рамка выделения.
     pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
         self.activate_input_zone(EditorInputZone::Timeline);
+        self.leave_parts();
         // Режим добавления приходит от модификатора клавиатуры.
         self.selection.set_all(clips, additive);
     }

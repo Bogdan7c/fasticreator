@@ -70,6 +70,11 @@ impl Default for DoorSettings {
 }
 
 impl DoorSettings {
+    /// Открыт ли хоть один канал по желанию человека.
+    pub const fn lets_someone_in(&self) -> bool {
+        self.local || self.web
+    }
+
     pub fn allow_for(&self) -> Duration {
         Duration::from_secs(u64::from(self.allow_minutes.clamp(1, 24 * 60)) * 60)
     }
