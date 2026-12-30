@@ -189,6 +189,71 @@ fn unread_news_of_a_former_kernel_never_reach_the_new_one() {
     assert_eq!(saved.load(Ordering::SeqCst), 1);
 }
 
+/// Действие не о проекте: личная заметка программы. Что она видела, ядро тут не спрашивает.
+const NOTE: &str = "note.keep";
+
+/// Запись проекта и заметка: сколько раз исполнили каждое.
+struct SavesAndNotes {
+    saves: Saves,
+    noted: Arc<AtomicUsize>,
+}
+
+impl Actions for SavesAndNotes {
+    fn list(&self) -> Vec<Capability> {
+        let mut list = self.saves.list();
+        list.push(Capability {
+            id: NOTE.to_owned(),
+            summary: "Запоминает заметку.".to_owned(),
+            ..list[0].clone()
+        });
+        list
+    }
+
+    fn is_about_project(&self, action: &str, _: &Value) -> bool {
+        action != NOTE
+    }
+
+    fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
+        if action != NOTE {
+            return self.saves.perform(asked, action, input);
+        }
+        self.noted.fetch_add(1, Ordering::SeqCst);
+        Ok(Acted::Done(Value::Null))
+    }
+}
+
+/// Редактор запустили с другим проектом, и программа его ещё не читала. Дела с проектом она не делает, а то, что не о нём,
+/// идёт как шло: что о проекте, а что нет, решает ядро, а не библиотека.
+#[test]
+fn after_a_restart_what_is_not_about_the_project_still_goes_through() {
+    let former = editing_table(Arc::new(Saves(Arc::default())));
+    open_another(&former.host);
+    let (saved, noted) = (Arc::new(AtomicUsize::new(0)), Arc::default());
+    let actions = SavesAndNotes {
+        saves: Saves(Arc::clone(&saved)),
+        noted: Arc::clone(&noted),
+    };
+    let next = editing_table(Arc::new(actions));
+    let (former_web, next_web) = (former.open_web(), next.open_web());
+    let address = Arc::new(Mutex::new(former_web.address()));
+    let dialled = Arc::clone(&address);
+    let dial = move || Web::at(*dialled.lock().unwrap()).dial();
+    let helper = Client::connect(dial, entrance("helper"), settings("helper")).unwrap();
+    let former_run = helper.welcome().session;
+    *address.lock().unwrap() = next_web.address();
+    former.door.end_all();
+    wait("связь с новым ядром", || {
+        helper.welcome().session != former_run
+    });
+
+    helper.act(NOTE, json!({})).unwrap();
+    let refused = helper.act(SAVE, json!({})).unwrap_err();
+
+    assert_eq!(refused.reason(), Some("project.replaced"));
+    assert_eq!(noted.load(Ordering::SeqCst), 1);
+    assert_eq!(saved.load(Ordering::SeqCst), 0);
+}
+
 /// Действие, на которое ядро пока отвечает «занято»: считает, сколько раз его просили.
 struct AlwaysBusy(Arc<AtomicUsize>);
 
@@ -203,10 +268,11 @@ impl Actions for AlwaysBusy {
     }
 }
 
-/// Стол, за которым `helper` может ещё и править.
+/// Стол, за которым `helper` может ещё и править. Счёт событий начат не с нуля, как у настоящей программы.
 fn editing_table(actions: Arc<dyn Actions>) -> Bench {
     let mut bench = Bench::with(Setting {
         actions,
+        events_from: EventNumber(1_000),
         ..Setting::default()
     });
     let rights = [Right::ReadProject, Right::EditDirectly, Right::SaveProject];

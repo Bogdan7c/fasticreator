@@ -80,7 +80,7 @@ impl Link {
             }
             // Связь и запуск ядра за ней взяты одним взглядом: в другой запуск это дело уже не уйдёт, что бы ни увидели тем
             // временем соседние потоки.
-            if !basis.is_good_for(&asker.session) {
+            if !basis.is_good_for(&asker.session) && !claim_nothing_seen(message) {
                 let refusal = Refusal::new(RefusalCode::Conflict);
                 return Err(refusal.because(PROJECT_REPLACED).into());
             }
@@ -381,6 +381,19 @@ pub(crate) fn request(request: Request) -> ClientMessage {
 
 /// Так отказ называет ядро, когда просьба была о прежнем проекте.
 const PROJECT_REPLACED: &str = "project.replaced";
+
+/// Основание этому ядру не годится. Действие всё же посылают, назвав увиденным ноль: о проекте ли оно, знает только ядро, и
+/// проектное с нулём оно не исполнит. Остальное с основанием — о проекте всегда. `false` — посылать нельзя.
+fn claim_nothing_seen(message: &mut ClientMessage) -> bool {
+    let ClientMessage::Request { request, .. } = message else {
+        return false;
+    };
+    let Request::Act(action) = &mut **request else {
+        return false;
+    };
+    action.seen = Some(EventNumber(0));
+    true
+}
 
 /// Можно ли прислать ещё раз то, что уже посылали. `is_remembered` — ядро помнит и нас, и ответ.
 fn may_repeat(message: &ClientMessage, is_remembered: bool) -> Result<(), Error> {
