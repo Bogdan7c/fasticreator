@@ -10,6 +10,7 @@ pub mod falling;
 pub mod folder;
 pub mod mirror;
 pub mod program;
+pub mod sight;
 
 use kernel::*;
 use protocol::*;

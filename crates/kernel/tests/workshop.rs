@@ -1,5 +1,5 @@
-//! Мастерская: человек режет дорожку, один помощник красит, другой собирает три варианта в трёх ветках, третий смотрит. Все
-//! сразу, каждый в своём потоке. Потом варианты сравнивают, лучший принимают, а намеренный спор и обрыв связи посреди
+//! Мастерская: человек режет дорожку, один помощник красит, другой собирает три варианта в трёх ветках, третий читает кадры и
+//! телеметрию. Все сразу, каждый в своём потоке. Потом варианты сравнивают, лучший принимают, а намеренный спор и обрыв связи посреди
 //! подтверждения ничего не портят.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
@@ -7,8 +7,9 @@ mod common;
 use common::{
     allow,
     branch::{everything_of, object, only, property},
-    desk::{Client, Desk, MAIN, clips, command, fade, settings, turn},
+    desk::{Client, Desk, MAIN, clips, command, fade, film, settings, turn},
     folder::Folder,
+    sight::{Glimpse, Sight, frame_of, telemetry},
 };
 use document::{
     editor::{DocumentOrigin, SaveTarget},
@@ -17,7 +18,13 @@ use document::{
 use kernel::*;
 use protocol::*;
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 const STEPS: u32 = 12;
 
@@ -47,11 +54,27 @@ fn until_done(client: &Client, variant: VariantId, key: &str, commands: &[Comman
     }
 }
 
-/// Прочитанное сходится само с собой: ветки не показывают чужого, а каждая версия читается целиком.
-fn watch(client: &Client, is_over: &AtomicBool) -> u32 {
-    let mut looks = 0;
+/// Что видел тот, кто только смотрит.
+#[derive(Default)]
+struct Watched {
+    /// Кадры и числа главной.
+    main: Vec<Glimpse>,
+    telemetry: Vec<Glimpse>,
+    branch_frames: usize,
+}
+
+/// Читает кадры, числа и ветки, пока идёт чужая работа, и ещё раз после неё. Прочитанное сходится само с собой: ветки не
+/// показывают чужого, версии идут вперёд. `seen` — самая новая версия главной, чей кадр он уже видел. В ветках только
+/// поворачивают, поэтому их кадр — `start`, что бы ни делали с главной.
+fn watch(client: &Client, start: Glimpse, is_over: &AtomicBool, seen: &AtomicU64) -> Watched {
+    let mut watched = Watched::default();
     let mut last = std::collections::BTreeMap::new();
-    while !is_over.load(Ordering::Relaxed) || looks == 0 {
+    loop {
+        let is_last = is_over.load(Ordering::SeqCst);
+        let frame = frame_of(client, MAIN);
+        watched.main.push(frame);
+        seen.fetch_max(frame.revision.0, Ordering::SeqCst);
+        watched.telemetry.push(telemetry(client));
         for variant in client.list() {
             let page = client
                 .read_in(variant.id, "project.get", json!({}))
@@ -63,16 +86,40 @@ fn watch(client: &Client, is_over: &AtomicBool) -> u32 {
                 client
                     .read_in(variant.id, "variant.compare", json!({}))
                     .unwrap();
+                let own = frame_of(client, variant.id);
+                assert!(own.revision >= variant.revision, "{own:?}");
+                assert_eq!((own.pieces, own.opacity), (start.pieces, start.opacity));
+                watched.branch_frames += 1;
             }
         }
-        looks += 1;
+        if is_last {
+            return watched;
+        }
     }
-    looks
+}
+
+/// Каждый снимок обязан показывать ровно документ своей версии: разрезы и покраски, вышедшие не позже неё, и ничего новее.
+fn assert_consistent(glimpses: &[Glimpse], start: u32, cuts: &[Revision], paints: &[Revision]) {
+    for glimpse in glimpses {
+        let by_then = |made: &[Revision]| made.iter().filter(|at| **at <= glimpse.revision).count();
+        assert_eq!(glimpse.pieces, start + by_then(cuts) as u32, "{glimpse:?}");
+        let painted = match by_then(paints) {
+            0 => 100.0,
+            step => step as f32,
+        };
+        assert_eq!(glimpse.opacity, painted, "{glimpse:?}");
+    }
 }
 
 #[test]
 fn four_hands_and_three_versions_of_a_film() {
-    let desk = Desk::new();
+    let [cut, painted, _] = [0, 1, 2].map(|at| clips(&film())[at].clone());
+    let sight = Arc::new(Sight { cut, painted });
+    let desk = Desk::on(film(), settings(), |own| Ports {
+        resources: sight.clone(),
+        readings: sight,
+        ..own
+    });
     let window = desk.owner();
     let edits = [
         Right::ReadProject,
@@ -89,45 +136,76 @@ fn four_hands_and_three_versions_of_a_film() {
             allow(Right::EditOwnVariant),
         ],
     );
-    let watcher = desk.join("watcher", vec![allow(Right::ReadProject)]);
+    let seeing = [Right::ReadProject, Right::ReadFrames, Right::ReadTelemetry];
+    let watcher = desk.join("watcher", seeing.map(allow).to_vec());
     let clips = clips(&desk.document());
+    let start = frame_of(&watcher, MAIN);
     let versions = ["calm", "bright", "wild"].map(|name| builder.branch(name));
 
-    let is_over = AtomicBool::new(false);
-    let looks = std::thread::scope(|threads| {
-        let watching = threads.spawn(|| watch(&watcher, &is_over));
-        let mut hands = Vec::new();
-        hands.push(threads.spawn(|| {
+    let (is_over, seen) = (AtomicBool::new(false), AtomicU64::new(0));
+    let (cuts, paints, watched) = std::thread::scope(|threads| {
+        let watching = threads.spawn(|| watch(&watcher, start, &is_over, &seen));
+        let cutting = threads.spawn(|| {
+            let mut cuts = Vec::new();
             for step in 1..=STEPS {
                 let key = format!("cut {step}");
                 let at = f64::from(step) * 0.1;
-                until_done(&window, MAIN, &key, &[split(&clips[0], 1.4 - at)]);
+                let receipt = until_done(&window, MAIN, &key, &[split(&clips[0], 1.4 - at)]);
+                cuts.push(receipt.revision);
+                if step == STEPS / 2 {
+                    // Дальше режут не раньше, чем смотрящий увидел эту версию: так он точно читает посреди работы.
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    while seen.load(Ordering::SeqCst) < receipt.revision.0 {
+                        assert!(Instant::now() < deadline, "смотрящий не успевает");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
             }
-        }));
-        hands.push(threads.spawn(|| {
+            cuts
+        });
+        let painting = threads.spawn(|| {
+            let mut paints = Vec::new();
             for step in 1..=STEPS {
                 let key = format!("paint {step}");
-                until_done(&painter, MAIN, &key, &[fade(&clips[1], f64::from(step))]);
+                let fade = [fade(&clips[1], f64::from(step))];
+                paints.push(until_done(&painter, MAIN, &key, &fade).revision);
             }
             until_done(&painter, MAIN, "blur", &[colour(&clips[1], 4.0)]);
-        }));
-        for (number, variant) in versions.into_iter().enumerate() {
-            let (builder, clips) = (&builder, &clips);
-            hands.push(threads.spawn(move || {
-                for step in 1..=STEPS {
-                    let key = format!("build {number}/{step}");
-                    let angle = f64::from(step) + 100.0 * number as f64;
-                    until_done(builder, variant, &key, &[turn(&clips[2], angle)]);
-                }
-            }));
-        }
-        for hand in hands {
+            paints
+        });
+        let building: Vec<_> = versions
+            .into_iter()
+            .enumerate()
+            .map(|(number, variant)| {
+                let (builder, clips) = (&builder, &clips);
+                threads.spawn(move || {
+                    for step in 1..=STEPS {
+                        let key = format!("build {number}/{step}");
+                        let angle = f64::from(step) + 100.0 * number as f64;
+                        until_done(builder, variant, &key, &[turn(&clips[2], angle)]);
+                    }
+                })
+            })
+            .collect();
+        let cuts = cutting.join().unwrap();
+        let paints = painting.join().unwrap();
+        for hand in building {
             hand.join().unwrap();
         }
-        is_over.store(true, Ordering::Relaxed);
-        watching.join().unwrap()
+        is_over.store(true, Ordering::SeqCst);
+        (cuts, paints, watching.join().unwrap())
     });
-    assert!(looks > 0);
+    // Кадры и числа читались посреди работы, и каждый снимок согласован со своей версией.
+    assert!(watched.branch_frames > 0);
+    let is_between = |glimpse: &Glimpse| {
+        glimpse.revision > start.revision && glimpse.revision < *cuts.last().unwrap()
+    };
+    assert!(watched.main.iter().any(is_between), "{:?}", watched.main);
+    assert_consistent(&watched.main, start.pieces, &cuts, &paints);
+    assert_consistent(&watched.telemetry, start.pieces, &cuts, &paints);
+    let last = watched.main.last().unwrap();
+    assert_eq!(last.opacity, STEPS as f32);
+    assert_eq!(last.pieces, start.pieces + STEPS);
 
     // Каждый сделал своё и не задел соседа.
     assert_eq!(window.opacity(&clips[1]), f64::from(STEPS));
