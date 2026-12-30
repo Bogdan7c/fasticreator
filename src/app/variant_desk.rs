@@ -372,6 +372,8 @@ impl EditorApp {
         self.state.timeline.keys.clear_selection();
         self.state.timeline.notes.clear_selection();
         self.state.marker.cancel_interaction();
+        // Номера вещей в ветках общие, а сами вещи разные: выбранное там здесь может оказаться другим.
+        self.state.forget_choice();
         self.preview = None;
         self.resync_selection();
         self.resync_marker();
@@ -496,7 +498,7 @@ impl EditorApp {
             self.state.select_clip(clip);
         }
         if let Some(marker) = spot.marker {
-            self.state.marker.select(marker);
+            self.state.select_marker(marker);
         }
         self.apply_transport_action(TransportAction::Seek(spot.at));
     }

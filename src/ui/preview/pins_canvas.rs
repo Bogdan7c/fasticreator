@@ -46,7 +46,7 @@ pub(super) fn show(
     let button = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
     let is_accent = true;
     if overlay_button(ui, button, "Done", "Finish pins", is_accent, config).clicked() {
-        state.pin_tool.close();
+        state.leave_pins();
         return Some(Vec::new());
     }
     let response = ui.interact(
@@ -115,7 +115,7 @@ impl Desk<'_> {
             && let Some(pin) = self.pin_under(pointer)
         {
             let offset = self.shown.on_frame(pin.place).minus(self.on_frame(pointer));
-            state.pin_tool.hold(PinGrip {
+            state.hold_pin(PinGrip {
                 pin: pin.number,
                 clip: self.clip.clone(),
                 offset,
@@ -138,7 +138,7 @@ impl Desk<'_> {
             && let Some(pointer) = response.interact_pointer_pos()
         {
             match self.pin_under(pointer) {
-                Some(pin) => state.pin_tool.choose(Some(pin.number)),
+                Some(pin) => state.choose_pin(self.clip.id(), Some(pin.number)),
                 None => {
                     let place = self.shown.untouched(self.on_frame(pointer));
                     let edit = PinEdit::Add {

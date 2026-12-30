@@ -161,7 +161,7 @@ impl EditorApp {
             return true;
         }
         if let DocumentChange::DrawingAdded { compound } = *done.change() {
-            self.state.library.select_card(CardKey::Compound(compound));
+            self.state.offer_card(CardKey::Compound(compound));
         }
         self.state.library.tab = LibraryTab::Graphics;
         self.state.notify(notices::drawing_added(

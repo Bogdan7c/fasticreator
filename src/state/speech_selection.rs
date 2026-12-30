@@ -46,7 +46,7 @@ impl SpeechSelection {
         self.span
     }
 
-    pub const fn select(&mut self, span: WordSpan) {
+    pub(super) const fn select(&mut self, span: WordSpan) {
         self.span = Some(span);
         self.is_correcting = false;
     }

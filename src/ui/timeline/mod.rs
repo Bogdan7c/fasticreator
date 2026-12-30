@@ -195,10 +195,7 @@ pub fn show(
     } = inputs;
     // Действия кадра: панель собирает их, а применяет слой приложения.
     let mut actions: Vec<TimelineAction> = Vec::new();
-    // Указатель на таймлайне выбирает document-зону для последующих shortcut-ов. Само
-    // состояние не хранит текстовый фокус: он остаётся единственным владельцем TextEdit/egui.
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
-        state.activate_input_zone(crate::state::EditorInputZone::Timeline);
         state.title_tool.finish_writing();
     }
     // Жест документа закрылся без участия панели: свои стартовые значения нужно забыть.
@@ -251,7 +248,7 @@ pub fn show(
             notes: notes::area_height(state, config, document),
         },
     );
-    // Щелчок по дорожкам или линейке — уже не про ключ: следующий Delete удалит клип, а не его.
+    // Щелчок по дорожкам или линейке снимает выбор ключей и нот.
     if ui.rect_contains_pointer(sections.body) && ui.input(|input| input.pointer.any_pressed()) {
         state.timeline.keys.clear_selection();
         state.timeline.notes.clear_selection();

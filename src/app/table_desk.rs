@@ -12,7 +12,7 @@ use crate::{
         project::{CellEdit, TableEdit},
         table::{TableFile, TableSpec},
     },
-    state::{EditorInputZone, table_view::CellPlace},
+    state::table_view::CellPlace,
     ui::{
         notices,
         tables::{self, TableAction, TableHealth},
@@ -213,7 +213,7 @@ impl EditorApp {
     pub(super) fn add_table(&mut self, spec: TableSpec) -> Option<TableId> {
         let is_followed = spec.file.as_ref().is_some_and(|file| file.is_followed);
         let table = self.add_table_in(self.controller.variant(), spec)?;
-        self.state.library.select_card(CardKey::Table(table));
+        self.state.choose_card(CardKey::Table(table));
         self.open_table(table);
         self.state.notify(if is_followed {
             notices::TABLE_FOLLOWS_FILE
@@ -233,16 +233,13 @@ impl EditorApp {
     }
 
     pub(super) fn open_table(&mut self, table: TableId) {
-        self.state.tables.open(table);
-        self.state.activate_input_zone(EditorInputZone::Timeline);
-        self.state.leave_parts();
+        self.state.open_table(table);
         self.tables.wants_panel = true;
     }
 
     /// На место таблицы возвращается монтаж, и клавиши снова его.
     pub(super) fn close_table(&mut self) {
-        self.state.tables.close();
-        self.state.activate_input_zone(EditorInputZone::Timeline);
+        self.state.leave_table();
     }
 
     /// Файл изменился: меняются все таблицы, которые за ним идут.
@@ -294,8 +291,7 @@ impl EditorApp {
         };
         if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed())
         {
-            // Щёлкнули по таблице: Delete больше не о карточке библиотеки.
-            self.state.activate_input_zone(EditorInputZone::Timeline);
+            self.state.choose_table_cells();
         }
         let oddities = self.tables.oddities.get(&(variant, table.id()));
         let health = TableHealth {

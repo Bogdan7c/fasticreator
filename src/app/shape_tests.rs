@@ -496,6 +496,44 @@ fn a_path_is_bent_by_whiskers_and_stretched_by_its_frame() {
     assert_eq!(shape(&window, clip).style().scale_x(), 100.0);
 }
 
+/// Точка пути, по которой щёлкнули, и есть выбранное: Delete убирает её, а не всю фигуру. Без двух точек пути нет, и
+/// последние две не стираются.
+#[test]
+fn delete_takes_the_clicked_point_and_not_the_shape() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [
+        (-200.0, -100.0),
+        (0.0, 100.0),
+        (200.0, -100.0),
+        (300.0, 50.0),
+    ];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let count = |window: &Window| {
+        let path = shape(window, clip).shape().unwrap().path().unwrap();
+        path.points().len()
+    };
+    window.click_at(places[1], PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(count(&window), 3);
+    // Место убранной точки заняла следующая, но её не выбирали.
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(count(&window), 3);
+    window.click_at(places[3], PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(count(&window), 2);
+    window.click_at(places[0], PRIMARY, Modifiers::NONE);
+    window.app().state.last_notice = None;
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!((count(&window), shapes(&window).len()), (2, 1));
+    assert!(window.app().state.last_notice.is_some(), "промолчали");
+}
+
 /// Двойной щелчок по линии ставит на неё точку, а сам путь остаётся на месте.
 #[test]
 fn a_new_point_leaves_the_path_where_it_was() {

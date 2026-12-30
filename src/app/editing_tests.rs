@@ -13,7 +13,6 @@ use crate::model::project::{
 };
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::shelves::ShelvesHome;
-use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
 use crate::test_support::DirectEdits;
@@ -73,7 +72,6 @@ impl Window {
             .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
             .unwrap();
         app.replace_document(document, DocumentOrigin::New);
-        app.state.activate_input_zone(EditorInputZone::Timeline);
         // Настоящее окно читает настройки кадра при запуске.
         app.follow_path_settings();
         let harness = Harness::builder()
@@ -460,11 +458,7 @@ fn library_material_is_placed_by_keys_and_the_playhead_follows() {
         "отказ без причины"
     );
 
-    window
-        .app()
-        .state
-        .library
-        .select_card(CardKey::Source(media));
+    window.app().state.choose_card(CardKey::Source(media));
     window.press(Modifiers::NONE, Key::E);
     window.assert_pairs(&[(0.0, 8.0), (8.0, 28.0)]);
     assert_eq!(window.app().state.player.playhead(), seconds(28.0));

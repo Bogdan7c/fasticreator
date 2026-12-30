@@ -154,7 +154,6 @@ pub fn show(
     inputs: LibraryInputs<'_>,
 ) -> LibraryFrame {
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
-        state.activate_input_zone(crate::state::EditorInputZone::Library);
         state.title_tool.finish_writing();
     }
     // Намерения кадра: панель собирает их, а применяет приложение.
@@ -449,7 +448,7 @@ fn library_body(
                         }
                         if card.clicked() || card.secondary_clicked() {
                             // Выделение живёт в состоянии библиотеки, а не в документе.
-                            state.library.select_card(*key);
+                            state.choose_card(*key);
                         }
                     }
                 });

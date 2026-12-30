@@ -80,7 +80,7 @@ pub(super) fn show(
     let controls = placement.controls;
     let button = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
     if overlay_button(ui, button, label, name, !is_new, config).clicked() {
-        state.mask_tool.close();
+        state.leave_mask();
         return Some(Vec::new());
     }
     let mut stage = Stage {
@@ -116,12 +116,20 @@ pub(super) fn show(
                         frame: viewport.frame(),
                         visible: placement.stage,
                     };
-                    let tool = &mut state.mask_tool;
-                    let actions =
-                        color_mask_canvas::follow(ui, &stage.response, area, tool, &edited, config);
+                    let actions = color_mask_canvas::follow(
+                        ui,
+                        &stage.response,
+                        area,
+                        state,
+                        &edited,
+                        config,
+                    );
                     stage.actions.extend(actions);
                 }
                 Some(mask) if mask.shape() == MaskShape::Object => {
+                    if stage.pressed(ui) {
+                        state.return_to_mask();
+                    }
                     let (response, area) = (&stage.response, stage.area);
                     let tool = &mut state.mask_tool;
                     let brush = stage.brush();
@@ -274,7 +282,7 @@ impl Stage<'_> {
                 MaskGrip::Point(side + 1)
             }
         };
-        state.mask_tool.begin(MaskGesture {
+        state.hold_mask(MaskGesture {
             mask: id,
             grip,
             start_pointer: figure.pointer_on_plane(pointer),
@@ -380,7 +388,7 @@ impl Stage<'_> {
         let plane = MaskPlane::new(anchor, &clip.shown_style_at(moment.at(), &self.sights));
         let viewport = self.view_of(anchor, clip, moment);
         let screen = |place| to_screen(viewport, plane, place);
-        let Some(draft) = state.mask_tool.draft_mut() else {
+        let Some(draft) = state.mask_tool.draft() else {
             return;
         };
         let pointer = self.response.interact_pointer_pos();
@@ -395,8 +403,11 @@ impl Stage<'_> {
                 state.mask_tool.close();
                 return;
             }
-            draft.place(from_screen(viewport, plane, pointer));
+            state.place_contour_point(from_screen(viewport, plane, pointer));
         }
+        let Some(draft) = state.mask_tool.draft_mut() else {
+            return;
+        };
         if draft.is_bending() {
             if ui.input(|input| input.pointer.primary_down()) {
                 let last = draft.points().last().map(|point| screen(point.position));

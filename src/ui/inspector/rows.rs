@@ -134,6 +134,8 @@ pub(super) struct Edits {
     /// Куда поставить курсор.
     pub(super) seek: Option<Time>,
     pub(super) mask: Option<MaskRequest>,
+    /// Нажали на настройки открытой маски.
+    pub(super) touches_mask: bool,
     pub(super) title: Option<TitleRequest>,
     pub(super) hand: Option<HandRequest>,
     pub(super) pivot: Option<PivotRequest>,

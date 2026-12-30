@@ -28,7 +28,7 @@ pub struct ZoneDesk {
 }
 
 impl ZoneDesk {
-    pub fn choose(&mut self, clip: ClipId, zone: ZoneNumber) {
+    pub(super) fn choose(&mut self, clip: ClipId, zone: ZoneNumber) {
         self.chosen = Some((clip, zone));
     }
 
@@ -41,7 +41,7 @@ impl ZoneDesk {
         chosen.filter(is_known).or_else(|| copies.zones().next())
     }
 
-    pub fn hold(&mut self, grip: ZoneGrip) {
+    pub(super) fn hold(&mut self, grip: ZoneGrip) {
         self.choose(grip.clip.id(), grip.zone);
         self.grip = Some(grip);
     }

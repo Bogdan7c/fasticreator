@@ -84,11 +84,11 @@ impl NoteDesk {
         self.selected.contains(&note)
     }
 
-    pub fn select(&mut self, notes: Vec<NoteId>) {
+    pub(super) fn select(&mut self, notes: Vec<NoteId>) {
         self.selected = notes;
     }
 
-    pub fn toggle_selected(&mut self, note: NoteId) {
+    pub(super) fn toggle_selected(&mut self, note: NoteId) {
         match self.selected.iter().position(|one| *one == note) {
             Some(index) => {
                 self.selected.remove(index);

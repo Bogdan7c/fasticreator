@@ -173,11 +173,10 @@ fn show_waits_for_what_the_person_began() {
     let first = desk.video(0);
     let crop = |desk: &mut Desk| desk.window().press(Modifiers::SHIFT, Key::C);
     let draw = |desk: &mut Desk| {
-        let tool = &mut desk.app().state.mask_tool;
-        tool.draw(first, MaskOwner::Clip);
-        let draft = tool.draft_mut().unwrap();
-        draft.place(MaskVector::new(10.0, 10.0));
-        draft.place(MaskVector::new(30.0, 10.0));
+        let state = &mut desk.app().state;
+        state.draw_mask(first, MaskOwner::Clip);
+        state.place_contour_point(MaskVector::new(10.0, 10.0));
+        state.place_contour_point(MaskVector::new(30.0, 10.0));
         desk.window().settle();
     };
     desk.done("window.point_at", json!({ "place": main, "at": "place" }));

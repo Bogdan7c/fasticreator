@@ -1,7 +1,6 @@
 //! Ввод после egui-winit проверяется на настоящем UI, а не только translator helpers.
 use super::tests::{pointer_events, raw_input, run_frame_output, text_center};
 use super::*;
-use crate::state::EditorInputZone;
 use egui::{Context, Event, ImeEvent, Key, Modifiers, OutputCommand};
 
 fn frame(
@@ -32,7 +31,6 @@ fn native_semantic_copy_paste_reaches_timeline_once_and_draws_the_new_clip() {
     let clip = app.document().tracks()[2].clips()[0].id();
     let before = app.document().clip_count();
     app.state.select_clip(clip);
-    app.state.activate_input_zone(EditorInputZone::Timeline);
     frame(&context, &mut app, Vec::new(), 0.0);
     let output = frame(&context, &mut app, vec![key(Key::C), Event::Copy], 0.1);
     let copied: Vec<_> = output

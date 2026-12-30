@@ -140,6 +140,11 @@ mod start;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod chart_desk;
 mod creative_actions;
+mod delete_desk;
+#[cfg(test)]
+mod delete_tests;
+#[cfg(test)]
+mod last_choice_tests;
 // Подмодуль app-owned preview pipeline: snapshot документа, transport и gate свежих кадров.
 mod aim_desk;
 mod aim_effect;
@@ -1910,7 +1915,7 @@ impl EditorApp {
                         if let DocumentChange::MediaSourceAdded { media } = outcome.change() {
                             // Карточка нового источника сразу выбрана: удалить или перетащить
                             // её можно без лишнего клика.
-                            self.state.library.select_card(CardKey::Source(*media));
+                            self.state.offer_card(CardKey::Source(*media));
                         }
                         // Обновляем признак сохранности и служебную полосу.
                         self.follow_change(outcome.change());
@@ -2127,6 +2132,10 @@ impl EditorApp {
         // Очередь принимает файлы: повторный выбор того же файла вторую строку не создаёт.
         self.imports
             .enqueue(paths.iter(), |path| known.contains(path), &mut added);
+        // Ввоз начал человек: дальше Delete — о новом файле, а не о том, что выбрали до него.
+        if let Some(newest) = added.last() {
+            self.state.choose_card(CardKey::Import(*newest));
+        }
         // О принятых файлах сообщаем словами: иначе выбор выглядел бы потерянным.
         if !added.is_empty() {
             // Подпись называет число принятых файлов.
@@ -2271,9 +2280,6 @@ impl EditorApp {
             self.follow_hand_keys(ui);
             return;
         }
-        if self.state.mask_tool.is_held() {
-            self.ignore_delete_under_the_hand(ui);
-        }
         // Enter принимает обрезку, как кнопка Apply.
         if self.state.canvas.crop_subject().is_some()
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter))
@@ -2325,6 +2331,7 @@ impl EditorApp {
             let mut alive = document.transitions().iter();
             alive.any(|existing| existing.id() == transition)
         });
+        self.resync_choice();
     }
 
     // Снимаем выбор с маркера, которого больше нет в документе.
@@ -2368,14 +2375,14 @@ impl EditorApp {
                 self.state.set_selection(clips, false);
             }
             // Новая маска сразу открыта: её ручки уже в просмотре.
-            DocumentChange::MaskAdded { mask, .. } => self.state.mask_tool.edit(*mask),
-            DocumentChange::PinAdded { pin, .. } => self.state.pin_tool.choose(Some(*pin)),
-            DocumentChange::ZoneAdded { clip, zone } => self.state.zones.choose(*clip, *zone),
+            DocumentChange::MaskAdded { mask, .. } => self.state.edit_mask(*mask),
+            DocumentChange::PinAdded { clip, pin } => self.state.choose_pin(*clip, Some(*pin)),
+            DocumentChange::ZoneAdded { clip, zone } => self.state.choose_zone(*clip, *zone),
             DocumentChange::ForceAdded { clip, force } => {
-                self.state.particles.choose(*clip, *force);
+                self.state.choose_force(*clip, *force);
             }
             // Найденный предмет сразу виден на кадре вместе с путём.
-            DocumentChange::ObjectTracked { object } => self.state.track_tool.open(*object),
+            DocumentChange::ObjectTracked { object } => self.state.show_tracked(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
             DocumentChange::FormatAdded { format } => self.wear_format(Some(*format)),
             DocumentChange::LookAdded { look } => self.wear_look(Some(*look)),
@@ -2385,7 +2392,7 @@ impl EditorApp {
                 self.state.retain_selection(|clip| !clips.contains(&clip));
             }
             // Новый маркер сразу выбирается: кнопки удаления и переименования готовы к работе.
-            DocumentChange::MarkerAdded { marker } => self.state.marker.select(*marker),
+            DocumentChange::MarkerAdded { marker } => self.state.choose_new_marker(*marker),
             // Удалённый маркер не должен остаться выбранным: поле имени тоже закрывается.
             DocumentChange::MarkerDeleted { marker } if self.state.marker.is_selected(*marker) => {
                 self.state.marker.retain(|_| false);

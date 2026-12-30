@@ -26,7 +26,7 @@ impl TableView {
         self.open
     }
 
-    pub fn open(&mut self, table: TableId) {
+    pub(super) fn open(&mut self, table: TableId) {
         if self.open != Some(table) {
             *self = Self {
                 open: Some(table),

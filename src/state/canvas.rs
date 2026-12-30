@@ -172,8 +172,12 @@ impl CanvasState {
         chosen.map(|(_, index)| index)
     }
 
-    pub const fn choose_knot(&mut self, clip: ClipId, index: usize) {
+    pub(super) const fn choose_knot(&mut self, clip: ClipId, index: usize) {
         self.chosen_knot = Some((clip, index));
+    }
+
+    pub(super) const fn forget_knot(&mut self) {
+        self.chosen_knot = None;
     }
 
     pub const fn shape_grip(&self) -> Option<&ShapeGrip> {

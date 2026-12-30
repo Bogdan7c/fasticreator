@@ -1,11 +1,10 @@
-//! Клавиши рисования фигур: Enter кончает путь пера, Backspace убирает его точку, Escape кладёт
-//! инструмент.
+//! Клавиши рисования фигур: Enter кончает путь пера, Escape кладёт инструмент.
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
 use egui::{Key, Modifiers};
 
 impl EditorApp {
-    /// Вызывается раньше сочетаний редактора: Backspace во время рисования убирает точку, а не клип.
+    /// Вызывается раньше сочетаний редактора.
     pub(super) fn follow_draw_keys(&mut self, ui: &egui::Ui) {
         if self.state.draw_tool.kind().is_none() {
             return;
@@ -16,9 +15,6 @@ impl EditorApp {
         }
         let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
         let has_points = self.state.draw_tool.pen().is_some();
-        if has_points && (pressed(Key::Backspace) || pressed(Key::Delete)) {
-            self.state.draw_tool.undo_point();
-        }
         // Поставленные точки Escape не выбрасывает: линия из них уже видна.
         let is_done = has_points && pressed(Key::Enter);
         if is_done || pressed(Key::Escape) {

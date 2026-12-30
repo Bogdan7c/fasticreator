@@ -78,6 +78,7 @@ mod selection_view;
 mod speed_presets;
 mod tracks;
 
+pub(crate) use applies_to::effect_removal;
 pub use effect_list::EffectListRequest;
 pub use effect_presets::PresetRequest;
 pub use live_preview::{LivePreview, OtherVariant, PreviewPlace};
@@ -100,6 +101,8 @@ pub struct InspectorOutcome {
     /// Куда поставить курсор: к соседнему ключу.
     pub seek: Option<Time>,
     pub mask: Option<MaskRequest>,
+    /// Нажали на настройки открытой маски: дальше Delete относится к ней.
+    pub touches_mask: bool,
     pub title: Option<TitleRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub effect: Option<(EffectSubject, EffectAction)>,

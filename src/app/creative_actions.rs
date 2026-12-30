@@ -390,7 +390,7 @@ impl EditorApp {
     pub(super) fn follow_effect_list(&mut self, request: EffectListRequest) {
         match request {
             EffectListRequest::Choose { clip, effect } => {
-                self.state.effect_choice.choose(clip, effect);
+                self.state.choose_effect(clip, effect);
             }
             EffectListRequest::AddCorrection { clip, add } => {
                 self.open_added(add, clip);

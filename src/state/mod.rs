@@ -9,6 +9,7 @@ use crate::model::settings::FrameRate;
 // Подмодуль корневого UI-состояния приложения.
 pub mod connections;
 pub mod key_desk;
+pub mod last_choice;
 pub mod motion_sound;
 pub mod note_desk;
 pub mod recording;
@@ -17,7 +18,7 @@ pub mod row_maker;
 pub(crate) mod typed_number;
 pub mod ui_state;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
-pub use ui_state::{EditorInputZone, UiState};
+pub use ui_state::UiState;
 /// Пояснения к эффектам.
 pub mod effect_choice;
 pub mod effect_note;

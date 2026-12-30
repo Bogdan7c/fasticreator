@@ -213,10 +213,6 @@ fn keys_do_not_edit_the_montage_under_a_table() {
             .click_at(place, egui::PointerButton::Primary, Modifiers::NONE);
         studio.window.app().state.library.clear_card();
         studio.window.app().state.select_clip(clip);
-        if place == library {
-            let state = &mut studio.window.app().state;
-            state.activate_input_zone(crate::state::EditorInputZone::Library);
-        }
         // Мышь над ячейками и мимо них: скопированы клипы, и таблице они не подходят.
         for mouse in [cell, tab.center()] {
             studio.window.harness.hover_at(mouse);
@@ -251,7 +247,7 @@ fn keys_do_not_edit_the_montage_under_a_table() {
         }
         studio.window.press(Modifiers::NONE, Key::K);
         let range = TimeRange::assume(seconds(1.0), seconds(7.0));
-        studio.window.app().state.timeline.range.set(range);
+        studio.window.app().state.select_range(range);
         for (key, at) in [(Key::O, range.end()), (Key::I, range.start())] {
             studio.window.press(Modifiers::SHIFT, key);
             let playhead = studio.window.app().state.player.playhead();
@@ -271,8 +267,7 @@ fn keys_do_not_edit_the_montage_under_a_table() {
     let choose = |studio: &mut Studio| {
         let state = &mut studio.window.app().state;
         let card = crate::library::CardKey::Table(table);
-        state.library.select_card(card);
-        state.activate_input_zone(crate::state::EditorInputZone::Library);
+        state.choose_card(card);
     };
     choose(&mut studio);
     studio

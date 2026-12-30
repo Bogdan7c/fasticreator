@@ -486,8 +486,8 @@ pub(super) fn show(
             pointer,
         )
     {
-        // Рука взяла сам клип: дальше Delete относится к нему, а не к точке пути.
-        state.timeline.keys.clear_selection();
+        // Рука взяла сам клип, а не точку его пути.
+        state.return_to_clips();
         let gesture = CanvasGesture {
             clip: target.clip.id(),
             operation,

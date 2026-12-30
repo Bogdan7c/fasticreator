@@ -496,7 +496,7 @@ fn the_mask_in_hand_goes_first() {
     };
     assert_eq!(Some(first(&mut window)), hint_of(&known[1]));
     let mask = window.app().document().clip(clip).unwrap().masks().masks()[0].id();
-    window.app().state.mask_tool.edit(mask);
+    window.app().state.edit_mask(mask);
     window.settle();
     assert_eq!(Some(first(&mut window)), hint_of(&known[0]));
 }

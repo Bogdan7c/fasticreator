@@ -19,7 +19,7 @@ pub enum ChosenEffect {
 pub struct EffectChoice(HashMap<ClipId, ChosenEffect>);
 
 impl EffectChoice {
-    pub fn choose(&mut self, clip: ClipId, effect: ChosenEffect) {
+    pub(super) fn choose(&mut self, clip: ClipId, effect: ChosenEffect) {
         self.0.insert(clip, effect);
     }
 

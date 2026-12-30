@@ -160,13 +160,13 @@ fn handle(
         });
     }
     if response.clicked() {
-        state.zones.choose(stage.clip.id(), zone.number);
+        state.choose_zone(stage.clip.id(), zone.number);
     }
     if response.drag_started_by(PointerButton::Primary)
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
     {
         let shown = stage.clip.shown_style_at(stage.at, stage.sights);
-        state.zones.hold(ZoneGrip {
+        state.hold_zone(ZoneGrip {
             clip: stage.clip.clone(),
             zone: zone.number,
             hold,

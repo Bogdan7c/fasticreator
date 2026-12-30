@@ -42,9 +42,8 @@ fn window_over(mut window: Window) -> (Window, ClipId) {
     let app = window.app();
     app.replace_document(project, DocumentOrigin::New);
     app.state.select_clip(clip);
-    let desk = &mut app.state.timeline.keys;
-    desk.toggle();
-    desk.view = KeyView::Curves;
+    app.state.toggle_key_panel();
+    app.state.timeline.keys.view = KeyView::Curves;
     window.settle();
     (window, clip)
 }

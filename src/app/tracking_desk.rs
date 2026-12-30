@@ -172,7 +172,7 @@ impl EditorApp {
     pub(super) fn follow_track_request(&mut self, request: TrackRequest) {
         match request {
             TrackRequest::Draw(subject) => self.start_box(subject),
-            TrackRequest::Open(object) => self.state.track_tool.open(object),
+            TrackRequest::Open(object) => self.state.choose_tracked(object),
             TrackRequest::Fix(object) => self.fix_box_of(object),
             TrackRequest::Fit(object) => {
                 self.fit_surface_of(object);
@@ -180,7 +180,7 @@ impl EditorApp {
             TrackRequest::Lay(clip, laying) => self.lay_on_surface(clip, laying),
             TrackRequest::NextTrouble(object) => self.go_to_next_trouble(object),
             TrackRequest::Repair(way) => self.repair_track(way),
-            TrackRequest::Close => self.state.track_tool.close_object(),
+            TrackRequest::Close => self.state.leave_tracked(),
             TrackRequest::Cancel(number) => {
                 self.tracking.forget(number);
                 let searches = &mut self.state.track_tool.searches;
@@ -195,7 +195,7 @@ impl EditorApp {
     fn fit_surface_of(&mut self, object: ObjectId) {
         self.clear_frame_for_tracking();
         self.tracking_network.look_at_disk();
-        self.state.track_tool.fit(object);
+        self.state.fit_tracked(object);
         let document = self.controller.document();
         let known = document.tracked_objects().get(object);
         let Some(known) = known.filter(|known| known.surface().is_empty()) else {

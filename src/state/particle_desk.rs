@@ -48,7 +48,7 @@ pub struct Silhouettes {
 }
 
 impl ParticleDesk {
-    pub fn choose(&mut self, clip: ClipId, force: ForceNumber) {
+    pub(super) fn choose(&mut self, clip: ClipId, force: ForceNumber) {
         self.chosen = Some((clip, force));
     }
 
@@ -63,7 +63,7 @@ impl ParticleDesk {
             .or_else(|| simulation.forces().next())
     }
 
-    pub fn hold(&mut self, grip: ParticleGrip) {
+    pub(super) fn hold(&mut self, grip: ParticleGrip) {
         if let ParticleHold::Force(force) | ParticleHold::ForceEdge(force) = grip.hold {
             self.choose(grip.clip.id(), force);
         }

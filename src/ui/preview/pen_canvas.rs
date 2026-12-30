@@ -80,7 +80,7 @@ pub(super) fn show(
         let pointer = ui.input(|input| input.pointer.latest_pos());
         let is_near = pointer.is_some_and(|at| at.distance(center) <= HANDLE_SIZE * 0.5);
         if is_pressed && is_near {
-            state.canvas.choose_knot(stage.clip.id(), index);
+            state.choose_knot(stage.clip.id(), index);
         }
         if show_handle(ui, stage, Spot::exact(center), hold, state, &mut actions) {
             drag(ui, stage, state, &mut actions);

@@ -216,9 +216,9 @@ fn delete_stays_with_the_mask_while_the_player_and_the_inspector_are_used() {
         },
         |window| window.click("Next frame"),
         |window| {
-            // Занялись таймлайном, а потом вернулись к ручкам маски.
-            let zone = crate::state::EditorInputZone::Timeline;
-            window.app().state.activate_input_zone(zone);
+            // Занялись клипом, а потом вернулись к ручкам маски.
+            let clip = window.app().state.selection().clips()[0];
+            window.app().state.select_clip(clip);
             let switch = window
                 .harness
                 .get_by_role_and_label(Role::CheckBox, "Invert");

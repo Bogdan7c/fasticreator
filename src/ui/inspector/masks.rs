@@ -250,6 +250,7 @@ fn show_masks(
         let shown = ui.push_id(("mask", mask.id().value()), |ui| {
             mask_header(ui, config, clip, mask, is_open, availability, edits);
             if is_open {
+                let top = ui.next_widget_position().y;
                 mask_settings(ui, config, selection, stack, mask, availability, edits);
                 mask_follow(
                     ui,
@@ -299,6 +300,9 @@ fn show_masks(
                     availability,
                     edits,
                 );
+                let settings = ui.min_rect().with_min_y(top);
+                let is_pressed = ui.input(|input| input.pointer.any_pressed());
+                edits.touches_mask |= is_pressed && ui.rect_contains_pointer(settings);
                 ui.add_space(6.0);
             }
         });

@@ -252,7 +252,7 @@ fn ground(
             parameter: active,
             at: key.at,
         });
-        state.timeline.keys.select_all(chosen.collect());
+        state.choose_keys(chosen.collect());
     }
     response
 }

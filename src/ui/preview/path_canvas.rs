@@ -457,11 +457,11 @@ fn shown_whisker(point: &PathPoint, neighbour: &PathPoint, side: Whisker) -> Mas
 }
 
 fn select(stage: &Stage<'_>, state: &mut UiState, at: Time) {
-    state.timeline.keys.select(KeyframeSelection {
+    state.choose_keys(vec![KeyframeSelection {
         clip: stage.clip.id(),
         parameter: KeyframeParameter::Position,
         at,
-    });
+    }]);
 }
 
 fn held(stage: &Stage<'_>, state: &UiState, hold: PathHold) -> Option<PathGrip> {

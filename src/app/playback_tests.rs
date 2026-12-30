@@ -119,8 +119,6 @@ fn repeated_shuttle_doubles_and_the_other_side_starts_over() {
 #[test]
 fn letter_keys_drive_the_shuttle_and_the_player_names_the_speed() {
     let (mut app, context) = demo_app();
-    app.state
-        .activate_input_zone(crate::state::EditorInputZone::Timeline);
     // Клавишу отпускают: удержание — это одно нажатие, а не разгон.
     let tap = |key| {
         [true, false].map(|pressed| egui::Event::Key {
@@ -144,8 +142,6 @@ fn letter_keys_drive_the_shuttle_and_the_player_names_the_speed() {
 #[test]
 fn playback_started_at_the_very_end_begins_from_the_start() {
     let (mut app, context) = demo_app();
-    app.state
-        .activate_input_zone(crate::state::EditorInputZone::Timeline);
     let press = |key| egui::Event::Key {
         key,
         physical_key: None,

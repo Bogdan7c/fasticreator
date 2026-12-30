@@ -354,13 +354,13 @@ fn handle(
         });
     }
     if let (true, ParticleHold::Force(force)) = (response.clicked(), hold) {
-        state.particles.choose(stage.clip.id(), force);
+        state.choose_force(stage.clip.id(), force);
     }
     if response.drag_started_by(PointerButton::Primary)
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
     {
         let shown = stage.clip.shown_style_at(stage.at, stage.sights);
-        state.particles.hold(ParticleGrip {
+        state.hold_particles(ParticleGrip {
             clip: stage.clip.clone(),
             hold,
             offset: shown.on_frame(place).minus(under(stage, pressed)),

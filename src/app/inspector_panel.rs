@@ -57,11 +57,6 @@ pub(super) fn show(app: &mut EditorApp, ui: &mut Ui, place: Option<Rect>) {
     let outcome = place.map_or_else(InspectorOutcome::default, |place| {
         let mut content = ui.new_child(UiBuilder::new().id_salt("inspector").max_rect(place));
         content.shrink_clip_rect(place);
-        let pressed = content.input(|input| input.pointer.any_pressed());
-        if pressed && content.rect_contains_pointer(place) {
-            // Крутят ручки открытой маски: Delete снова относится к ней.
-            app.state.mask_tool.claim_delete();
-        }
         inspector::show(
             &mut content,
             &app.state,
@@ -110,6 +105,9 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
     if let Some(request) = outcome.recording {
         app.follow_record_request(request);
     }
+    if outcome.touches_mask {
+        app.state.return_to_mask();
+    }
     if let Some(request) = outcome.mask {
         app.follow_mask_request(request);
     }
@@ -122,10 +120,10 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         None => {}
     }
     if let Some((clip, zone)) = outcome.zone {
-        app.state.zones.choose(clip, zone);
+        app.state.choose_zone(clip, zone);
     }
     if let Some((clip, force)) = outcome.force {
-        app.state.particles.choose(clip, force);
+        app.state.choose_force(clip, force);
     }
     if let Some(clip) = outcome.particle_file {
         app.ask_for_file(FilePurpose::ParticlePicture(clip));
