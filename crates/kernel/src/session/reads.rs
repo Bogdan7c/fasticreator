@@ -208,7 +208,7 @@ impl Inside {
         link: Link,
         (reading, variant): (&Capability, VariantId),
         now: Now,
-    ) -> Result<(Frozen, EventNumber), Refusal> {
+    ) -> Result<(Frozen, EventNumber, Content), Refusal> {
         let need = |right| match reading.acts_on {
             ActsOn::OneVariant => Need::new(right).in_variant(variant),
             ActsOn::Whole => Need::new(right),
@@ -216,11 +216,17 @@ impl Inside {
         for right in &reading.rights {
             let _permit = self.hub.authorize(link, &need(*right), now)?;
         }
+        let is_shown = self.hub.is_open(link, &need(Right::ReadContent), now)?;
+        let content = if is_shown {
+            Content::Shown
+        } else {
+            Content::Hidden
+        };
         let variant = match reading.acts_on {
             ActsOn::OneVariant => variant,
             ActsOn::Whole => VariantId::MAIN,
         };
-        Ok((self.frozen(variant)?, self.hub.last_event()))
+        Ok((self.frozen(variant)?, self.hub.last_event(), content))
     }
 
     fn situation(&mut self, link: Link, now: Now) -> Result<Situation, Refusal> {
@@ -336,6 +342,9 @@ impl Session {
         if let Some(reading) = own.find(|own| own.id == read.query) {
             return self.read_from_program(link, read, reading);
         }
+        if let Some(refusal) = shielded(|| self.0.ports.readings.why_absent(&read.query))? {
+            return Err(refusal.with("query", read.query.as_str()));
+        }
         let paging = Paging::<3>::of(read.page.as_ref())?;
         // Продолжают ту же версию, что и начали, даже если клиент её не назвал.
         let begun = paging.about.map(|[revision, ..]| Revision(revision));
@@ -387,13 +396,14 @@ impl Session {
                 .because(reasons::ONLY_ROOT)
                 .in_field("place"));
         }
-        let (frozen, event) = self
+        let (frozen, event, content) = self
             .within(|inside, now| inside.admit_reading(link, (reading, read.place.variant), now))?;
         let revision = frozen.revision;
         let port = &self.0.ports.readings;
         let asked = ReadingAsked {
             client: link.client(),
             query: &read.query,
+            content,
             input: &read.input,
             page: read.page.as_ref(),
             frozen,
@@ -489,9 +499,12 @@ impl Session {
                     asked_of_program(|| ports.readings.ready(&name))
                 }
                 Some(_) => Availability::Ready,
-                None => Availability::Refused(
-                    Refusal::new(RefusalCode::UnknownOperation).with("got", name.as_str()),
-                ),
+                None => Availability::Refused(shielded(|| {
+                    let absent = ports.actions.why_absent(&name);
+                    let absent = absent.or_else(|| ports.readings.why_absent(&name));
+                    let unknown = Refusal::new(RefusalCode::UnknownOperation);
+                    absent.unwrap_or(unknown).with("got", name.as_str())
+                })?),
             };
             said.insert(name, availability);
         }

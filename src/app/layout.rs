@@ -11,7 +11,11 @@
 use egui::{Panel, Ui};
 
 // Импортируем панели окна: каждая рисует свою зону.
-use crate::ui::{left_library, preview, scopes, status_bar, timeline, top_bar, window_frame};
+use crate::ui::{
+    left_library, preview, scopes,
+    status_bar::{self, StatusWish},
+    timeline, top_bar, window_frame,
+};
 // Импортируем помощники рамок панелей.
 use crate::widgets::chrome::{panel_frame, panel_frame_with_margin, panel_surface_frame};
 // Импортируем имена панелей (они же ключи их состояния в egui) и измерение размера по оси.
@@ -100,8 +104,12 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
         .show_separator_line(false)
         .show(ui, |ui| {
             // Статус читает документ: у панели нет права менять его.
-            if status_bar::show(ui, &app.state, &app.config, app.controller.document()) {
-                app.open_project_settings();
+            let document = app.controller.document();
+            let waits_for = app.show_waits_for(ui.ctx());
+            match status_bar::show(ui, &app.state, &app.config, document, waits_for) {
+                Some(StatusWish::ProjectSettings) => app.open_project_settings(),
+                Some(StatusWish::Note(wish)) => app.follow_note_wish(wish),
+                None => {}
             }
         });
     // Инспектор занимает место раньше таймлайна, поэтому стоит во всю высоту окна.

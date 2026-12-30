@@ -81,6 +81,10 @@ impl KeyDesk {
         self.is_open = !self.is_open;
     }
 
+    pub const fn open(&mut self) {
+        self.is_open = true;
+    }
+
     pub const fn is_open(&self) -> bool {
         self.is_open
     }
@@ -122,6 +126,17 @@ impl KeyDesk {
 
     pub fn clear_selection(&mut self) {
         self.selected.clear();
+    }
+
+    /// Ключи и ручки были у клипа прежнего проекта. Раскрыта ли панель и что она показывает, решил человек.
+    pub fn forget_project(&mut self) {
+        *self = Self {
+            is_open: self.is_open,
+            view: self.view,
+            curve: self.curve,
+            curves_height: self.curves_height,
+            ..Self::default()
+        };
     }
 
     /// Берёт ключ в руку. Выделенный едет вместе с остальными выделенными, чужой — один.

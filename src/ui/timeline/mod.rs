@@ -45,6 +45,7 @@ mod scrollbar;
 // Маленькое поле имени маркера: переименование и удаление у его линии.
 mod marker_editor;
 mod path_bar;
+mod pointing_marks;
 // Приём переноса материала из библиотеки: предпросмотр и команда вставки.
 mod drop_creative;
 mod effect_layer;
@@ -348,6 +349,9 @@ pub fn show(
         range_band::paint(ui, frame, view, range, config);
     }
     let ruler_outcome = ruler::show(ui, frame, view, document, state, modes, config);
+    for (span, name) in state.pointing.spans() {
+        pointing_marks::over_span(ui, (frame, view), span, name, config);
+    }
     ready_strip::show(ui, frame, view, &state.ready_strip, config);
     // Намерения маркеров уходят тем же маршрутом, что и команды монтажа.
     actions.extend(ruler_outcome.actions);

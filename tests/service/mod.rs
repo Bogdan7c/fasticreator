@@ -2,6 +2,8 @@
 //!
 //! Настройки и коннекторы человека проверки не видят и не трогают.
 #![allow(dead_code)]
+#[cfg(unix)]
+pub mod dialogs;
 
 use client::{
     Client, Entrance, Error, Local, Settings,

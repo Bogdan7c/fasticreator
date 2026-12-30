@@ -39,6 +39,8 @@ pub struct NoteDesk {
     pub rolled: f32,
     /// Клип, чьи ноты показаны. У другого — своё место прокрутки и свой выбор.
     clip: Option<ClipId>,
+    /// Нарисована ли сама сетка: свёрнутая и та, которой не хватило высоты, — нет. Решает тот, кто рисует.
+    pub is_drawn: bool,
     selected: Vec<NoteId>,
     pub hand: Option<NoteHand>,
     /// Угол рамки, которой выбирают ноты. Документ она не трогает.
@@ -65,10 +67,13 @@ impl NoteDesk {
         self.unseen.take()
     }
 
-    /// Инструмент больше не выбран: выбранный снова покажет себя заново.
+    /// Сетки на экране больше нет: инструмент не выбран, открыли другой монтаж или проект. Выбранное в ней кончается вместе с ней, а
+    /// как её показывать, решил человек.
     pub fn close(&mut self) {
-        self.clip = None;
-        self.unseen = None;
+        *self = Self {
+            choices: self.choices,
+            ..Self::default()
+        };
     }
 
     pub fn selected(&self) -> &[NoteId] {

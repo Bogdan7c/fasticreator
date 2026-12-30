@@ -4,7 +4,7 @@
 правках и отменять свои. Говорят они с тем же ядром, что и окно редактора, и по тем же правилам.
 
 Этот файл — для тех, кто пишет такую программу. Разговоры ниже настоящие: проверка `tests/guide.rs` повторяет их слово в слово
-против настоящей службы. Многоточие `"…"` в ответе значит «здесь будет ваше».
+против настоящей службы, а разговор с окном — против живого окна. Многоточие `"…"` в ответе значит «здесь будет ваше».
 
 | Что нужно | Где лежит |
 | --- | --- |
@@ -75,8 +75,8 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
-← {"type":"welcome","version":{"major":0,"minor":5},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+← {"type":"welcome","version":{"major":0,"minor":6},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
 ```
 
 `session` и `client` запомните: с ними программа вернётся на своё место после обрыва. В `limits` — наибольший размер сообщения, сколько просьб
@@ -97,7 +97,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
 ← {"type":"welcome","client":3}
 → {"type":"request","id":1,"do":"situation"}
 ← {"type":"situation","id":1,"situation":{"project":"…","variant":1,"revision":1,"event":4,"file":"never_saved","can_undo":false,"can_redo":false}}
@@ -142,7 +142,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
 ← {"type":"welcome","client":4}
 → {"type":"request","id":1,"do":"act","operation":"copy-1","seen":9,"action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
 ← {"type":"refused","id":1,"refusal":{"code":"forbidden","reason":"right.not_granted","missing_right":"write_files"}}
@@ -180,7 +180,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper","resume":{"session":"…","client":4}}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper","resume":{"session":"…","client":4}}
 ← {"type":"welcome","client":4}
 ```
 
@@ -196,7 +196,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
 ← {"type":"welcome","client":5}
 → {"type":"request","id":1,"do":"act","operation":"cut-1","seen":9,"action":"variant.make","input":{"name":"Tighter cut"}}
 ← {"type":"done","id":1,"output":{"id":2,"name":"Tighter cut","made_by":"…","parent":1,"revision":4,"is_yours":true}}
@@ -266,6 +266,58 @@ macOS отвечает «connection refused» и живому редактору
 У `settings.*` и `shelf.*` его не нужно: настройки и полки не часть проекта. Пришлёте — на него не посмотрят. Нужен он, только когда вещь берут из
 монтажа, полем `from`.
 
+### Окно и показ
+
+Что в окне открыто, выбрано и играет, читают через `window.state`: нужно право `read_project`, а слова речи и имя файла вывода видны с
+`read_content`. Просят окно по праву `control_playback`; из ступеней оно есть у `edit`.
+
+**Окном управляет человек.** Программа не выбирает, не выделяет отрезка, не открывает инструментов и не уводит в другое место: клавиши человека
+всегда о том, что открыл и выбрал он сам. Она указывает, а он нажимает `Show`. Прямо просят только пустить, остановить и встать на время.
+
+| Действие | Вход | Что делает |
+| --- | --- | --- |
+| `window.point_at` | `at`: `{"object": …}`, `{"key": {"clip", "knob", "at"}}`, `{"words": {"from", "to"}}`, `{"span": {"from", "to"}}`, `"place"` или `"nothing"`; `why`, `place`, `version` — по желанию | Подсвечивает это на таймлайне и подписывает внизу окна: кто показывает, на что и зачем. По `Show` окно само переходит туда, выбирает указанное и открывает его |
+| `player.play` | `from`, `until`, `rate`, `version` — всё по желанию | Пускает. Уже играет, а условий нет — ничего не меняет |
+| `player.pause` | — | Останавливает на месте |
+| `player.seek` | `at`; `version` — по желанию | Ставит плейхед и останавливает |
+
+```json dialog with a window
+→ {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+← {"type":"welcome","client":"…"}
+→ {"type":"request","id":1,"do":"read","query":"window.state","place":{"variant":1}}
+← {"type":"page","id":1,"page":{"revision":"…","event":"…","items":{"version":"…","place":{"variant":1},"player":{"at":"0s","is_playing":false,"rate":1.0,"sound":"heard","is_without_gaps":false},"chosen":{},"open":{},"tools":{"on_clips":"select","links_clips":true,"closes_gaps":true}}}}
+→ {"type":"request","id":2,"do":"act","operation":"look-1","seen":"…","action":"window.point_at","input":{"at":{"object":"clip:3"},"why":"the light drops here"}}
+← {"type":"done","id":2}
+→ {"type":"request","id":3,"do":"act","operation":"look-2","seen":"…","action":"player.play","input":{"from":"1s","until":"3s"}}
+← {"type":"done","id":3}
+→ {"type":"request","id":4,"do":"act","operation":"look-3","seen":"…","action":"player.seek","input":{"at":"60s"}}
+← {"type":"refused","id":4,"refusal":{"code":"out_of_range","reason":"value.out_of_range","field":"at","details":{"least":"0s","most":"8s"}}}
+```
+
+- **Место** в `read` называют корнем любой ветки: окно открыто на своей, и она названа в ответе. В `seen` стоит `event` из последнего ответа или события.
+- **Подсветка** у коннектора одна: новая снимает прежнюю, `"nothing"` гасит. Она переживает ваш уход: сценарий может показать и закончить. Гаснет она,
+  когда человек нажал `Show` или закрыл подпись, предмет пропал, проект сменился или коннектору закрыли вход. `why` — одна строка до 200 знаков.
+  Указать можно на клип, переход, маркер, ключ, слова, отрезок, а внутри клипа — на правку, маску, булавку, зону, силу и предмет слежения. Предмет в
+  другом монтаже или другой ветке называют вместе с `place`: туда человека приведёт `Show`. Пока человек обрезает, пишет или рисует контур, `Show`
+  погашен, а подсветка его ждёт.
+- **Другое место** тоже советуют: `{"place": {"variant": 2}, "at": "place"}` — ветку, монтаж, вид или формат, а `{"object": "table:1"}` — таблицу.
+  Подпись скажет «My helper suggests looking at variant “Warm”». Пришёл человек туда сам — подпись гаснет.
+- **Рука важнее.** Человек ведёт клип, обрезает, пишет, отвечает на вопрос, записывает голос или движение, слушает монтаж без пауз — на всё, кроме `window.point_at`, ответ
+  `window.busy`, и в `doing` сказано, чем он занят. Не сделано ничего, просьбу можно повторить. Чем занят человек, видно и в снимке: поле `busy`.
+- **Время — о том месте, которое вы видели.** Пока `player.play`, `player.seek` или `window.point_at` без `place` шли, человек открыл другую ветку, монтаж, вид или формат — ответ
+  `window.moved`, а в `place` сказано, где он теперь: время там другое. Назовите `version` — номер снимка, на который смотрели, и окно сверится с
+  ним; без него сверяют с местом на миг просьбы. Указание с `place` ни с чем не сверяют.
+- **Отказы**, кроме обычных: `window.other_montage` и `window.other_variant` — объект есть, но не здесь, а `place` в подробностях годится как есть;
+  `window.cannot_point` — на такое не указать; `player.no_device`, `player.not_loaded`, `player.nothing_to_play`; `speech.not_heard` — речь
+  слушает человек, программа этого не начинает.
+- **Следить** удобнее подпиской на тему `playback`. Событие `window_changed` называет номер снимка, изменившиеся части (`place`, `player`, `range`,
+  `chosen`, `open`, `tools`, `export`, `busy`), место плейхеда и того, кто это сделал. Частые перемены сложены в одну новость. Не успели прочитать —
+  в `told` будет число выброшенных: перечитайте снимок целиком.
+- Пока показ идёт, `at` в снимке считают на миг чтения. Кадра окно ради этого не рисует, поэтому читать можно и часто.
+
+В библиотеке `client` это `window`, `point_at`, `point`, `play`, `pause`, `seek`.
+
 ### Кадр и звук
 
 Кадр (`project.frame`, право `read_frames`) и участок звука (`project.sound`, право `read_sound`) берут в аренду: в приветствии назовите способ
@@ -274,7 +326,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with a card
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper","deliveries":["raw"]}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper","deliveries":["raw"]}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1s","within":{"width":320,"height":320}},"place":{"variant":1}}
 ← {"type":"lease","id":1,"lease":{"id":1,"revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
@@ -319,7 +371,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with the settings
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"read","query":"settings.get","input":{"names":["noise.strength","interface.theme"]},"place":{"variant":1}}
 ← {"type":"page","id":1,"page":{"items":{"version":1,"values":{"noise.strength":100,"interface.theme":"dark"}}}}
@@ -359,7 +411,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with the shelves
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":5},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"act","operation":"shelf-1","action":"shelf.put","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","content":{"radius":37.5}}}
 ← {"type":"done","id":1,"output":{"version":2,"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","changed":true}}
@@ -437,7 +489,8 @@ allow_minutes = 60     # на сколько разрешает средняя �
 `sound_seconds = 60` (длина звука), `piece_kilobytes = 1024` (кусок байтов), `engine_rest_seconds = 20` (когда без просьб закрыть файлы),
 `engine_waiting = 16` (просьб в очереди), `lease_megabytes = 512` и `all_leases_megabytes = 1024` (память отданного одному и всем),
 `story_rows = 100`, `story_rows_most = 1000` и `story_seconds = 10` (страница и время журнала), `exports_kept = 50` (законченных видео в памяти),
-`silent_export_seconds = 900` (сколько служба ждёт видео, которое молчит).
+`silent_export_seconds = 900` (сколько служба ждёт видео, которое молчит), `window_milliseconds = 100` и `playhead_milliseconds = 250` (как часто
+рассказывать о переменах окна и о самом ходе показа).
 
 Коннектор, заведённый в другой программе или из терминала, действует сразу: прежде чем отказать, дверь перечитывает список.
 
@@ -453,6 +506,16 @@ SIGTERM, SIGHUP, Ctrl+C и закрытый stdin (с `--stdin`) заканчи�
 и туда — во временную папку системы. Если та лежит в памяти, работа доживёт только до перезагрузки: служба говорит об этом и выходит с ошибкой. О копии спросит окно редактора при следующем запуске. Перестали доходить сами сигналы — служба сохраняет проект
 и выходит с причиной. Согласия спросить не у кого, поэтому ступень `suggest` здесь получает «нет», а вывод видео разрешают заранее, ключом
 `--export` у коннектора или у программы за stdin.
+
+Окна у службы нет: `window.state` и действий с окном и показом в её списке нет, а на прямую просьбу она отвечает причиной.
+
+```json dialog
+→ {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
+→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+← {"type":"welcome","client":"…"}
+→ {"type":"request","id":1,"do":"act","operation":"play-1","seen":9,"action":"player.play"}
+← {"type":"refused","id":1,"refusal":{"code":"unavailable","reason":"window.absent"}}
+```
 
 Видеокарту служба открывает по первой просьбе о кадре, звуке или видео. Нет её — всё остальное работает, а на эту просьбу придёт `card.not_opened`.
 Кеш у службы и окна общий, но устойчивых путей, копий без шума и масок сама она впрок не считает: чего нет, названо в `lacking`.

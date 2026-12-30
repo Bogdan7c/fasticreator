@@ -13,6 +13,7 @@ Human-readable: `docs/core/clients.md`. Contracts: `docs/core/contracts.md`.
 - `src/serve/`: `--serve [project] [--stdin]`, `--connectors`. `following.rs`: the running service obeys changed settings (autosave, black box, channels).
 - Rights to settings are in no level: `Access.settings` (`SettingsAccess`), two switches on the Connections page or `--read-settings`, `--change-settings`. Settings for outside programs: `mem:settings`. The same for personal shelves and own effect code: `Access.shelves`, `Access.own_effects`, `--change-shelves`, `--own-effects` (`mem:shelves`).
 - Window: `src/ui/connections/` (page and question card), `src/app/door_desk.rs`, `src/state/connections.rs`.
+- The state of the window and wishes about it: `mem:window-door`.
 
 ## Invariants
 - Both channels are off by default. A secret is shown once and never logged; `Debug` hides the secret and its print.

@@ -2,14 +2,15 @@
 use super::*;
 use crate::effect_trial::{EffectTrials, fake::FakeJudge};
 use crate::engine::{
-    shelves::Shelves, veil_making::fake::FakeVeilMaking, voice_cleaning::fake::FakeVoiceCleaning,
+    fake::FakePlayback, shelves::Shelves, veil_making::fake::FakeVeilMaking,
+    voice_cleaning::fake::FakeVoiceCleaning,
 };
 use crate::test_support::DirectEdits;
 use crate::{
     app::tests::{raw_input, run_frame},
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
-    engine::playback::EnginePlayback,
+    engine::playback::{EnginePlayback, PlaybackDevice},
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed},
@@ -44,6 +45,58 @@ fn play_moves_the_playhead_and_pause_keeps_it() {
     run_frame(&context, &mut app, Vec::new(), 2.0);
     assert!(!app.state.player.is_playing());
     assert_eq!(app.state.player.playhead(), seconds(1.0));
+}
+
+/// Пустить дважды — не то же, что нажать пробел дважды: играющее играет дальше, без новой подготовки, а стоящее стоит.
+#[test]
+fn to_play_and_to_pause_are_harmless_to_repeat() {
+    let (mut app, context) = demo_app();
+    let play = Action::Play(PlayOrder::FROM_HERE);
+    app.apply_transport_action(play);
+    run_frame(&context, &mut app, Vec::new(), 1.0);
+    app.apply_transport_action(play);
+    run_frame(&context, &mut app, Vec::new(), 2.0);
+    assert_eq!(app.state.player.playhead(), seconds(2.0));
+    let (plays, seeks) = {
+        let player = app.fake_playback().state();
+        (player.plays, player.seeks)
+    };
+    assert_eq!((plays, seeks), (1, 0), "показ пустили заново");
+    for _ in 0..2 {
+        app.apply_transport_action(Action::Pause);
+        run_frame(&context, &mut app, Vec::new(), 3.0);
+        assert!(!app.state.player.is_playing());
+        assert_eq!(app.state.player.playhead(), seconds(2.0));
+    }
+    // Пауза ничего не помнит: пустили снова — играет до конца монтажа, а не до прежнего места.
+    app.apply_transport_action(play);
+    run_frame(&context, &mut app, Vec::new(), 4.0);
+    assert!(app.state.player.is_playing());
+}
+
+/// Названное место, скорость и остановка действуют вместе, в обе стороны.
+#[test]
+fn playback_runs_from_a_place_to_a_place_at_a_speed() {
+    let (mut app, context) = demo_app();
+    let order = |from, until, rate| {
+        Action::Play(PlayOrder {
+            from: Some(seconds(from)),
+            until: Some(seconds(until)),
+            rate: PlayRate::new(rate),
+        })
+    };
+    app.apply_transport_action(order(1.0, 3.0, 2.0));
+    run_frame(&context, &mut app, Vec::new(), 0.5);
+    assert_eq!(app.state.player.playhead(), seconds(2.0));
+    run_frame(&context, &mut app, Vec::new(), 5.0);
+    assert_eq!(app.state.player.playhead(), seconds(3.0));
+    assert!(!app.state.player.is_playing());
+    app.apply_transport_action(order(3.0, 1.0, -1.0));
+    run_frame(&context, &mut app, Vec::new(), 6.0);
+    assert_eq!(app.state.player.playhead(), seconds(2.0));
+    run_frame(&context, &mut app, Vec::new(), 9.0);
+    assert_eq!(app.state.player.playhead(), seconds(1.0));
+    assert!(!app.state.player.is_playing());
 }
 
 #[test]
@@ -249,9 +302,13 @@ struct RealPlayback {
 impl RealPlayback {
     fn new(project: Project) -> Self {
         let device = EnginePlayback::new(gpu(), Arc::new(|| {})).unwrap();
+        Self::on(Box::new(device), project)
+    }
+
+    fn on(device: Box<dyn PlaybackDevice>, project: Project) -> Self {
         let mut playback = Self {
             bridge: PlaybackBridge::new(
-                Box::new(device),
+                device,
                 Box::new(FakeVoiceCleaning::default()),
                 Box::new(FakeVeilMaking::default()),
                 Box::new(crate::engine::cutout_making::fake::FakeCutoutMaking::default()),
@@ -317,6 +374,20 @@ fn project_with(path: &std::path::Path, streams: MediaStreams, length: f64) -> P
         .insert_media(clip, MediaPlace::NewTrack(NewTrackPlace::Bottom))
         .unwrap();
     project
+}
+
+/// Переключатель понимает сам мост, кто бы его ни звал: стоящее пускает, играющее останавливает. Видеокарта для этого не нужна.
+#[test]
+fn the_bridge_itself_understands_the_toggle() {
+    let device = FakePlayback::default();
+    let video = MediaStreams::only(MediaKind::Video);
+    let path = std::path::Path::new("/nonexistent.mp4");
+    let mut playback = RealPlayback::on(Box::new(device.clone()), project_with(path, video, 6.0));
+    for (is_playing, plays) in [(true, 1), (false, 1), (true, 2)] {
+        playback.transport(Action::TogglePlayback);
+        assert_eq!(playback.player.is_playing(), is_playing, "{plays}");
+        assert_eq!(device.state().plays, plays);
+    }
 }
 
 #[test]

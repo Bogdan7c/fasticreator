@@ -20,6 +20,8 @@ pub mod timeline;
 /// Ветки проекта: меню, сравнение, приём работы.
 pub mod variants;
 // Тонкая служебная полоса статуса в самом низу окна.
+/// Подписи о том, на что указали и что открыли чужие программы.
+pub mod program_notes;
 pub mod status_bar;
 // Меню файла проекта в шапке окна: New, Open, Save, Save As и autosave.
 pub mod file_menu;

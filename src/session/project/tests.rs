@@ -843,8 +843,11 @@ fn the_window_answers_the_one_who_asked() {
         let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
         wakes.recv_timeout(PATIENCE).unwrap();
         let errand = errands.take().unwrap();
-        assert_eq!(errand.parting, desk.host.parting_with_all());
-        assert!(matches!(errand.next, Next::New(_)));
+        let Wish::Project { next, parting } = &errand.wish else {
+            panic!("просили о проекте, а не об окне");
+        };
+        assert_eq!(*parting, desk.host.parting_with_all());
+        assert!(matches!(next, Next::New(_)));
         let refusal = Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
         errand.answer.give(Err(refusal.clone()));
         assert_eq!(asking.join().unwrap(), Err(refusal));

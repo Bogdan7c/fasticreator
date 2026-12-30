@@ -32,7 +32,7 @@ mod tests;
 
 pub use copies::{KeptCopy, NotKept, Work};
 pub use described::Unsaved;
-pub use errands::{Errand, Errands};
+pub use errands::{Asker, Errand, Errands, Wish};
 pub use file::ProjectFile;
 pub use home::{Destination, Look, Next, NotBegun, ProjectHome};
 pub use in_time::{LOOKS_EVERY, in_time, within};

@@ -32,7 +32,9 @@ impl Level {
             Self::NoAccess => "Can connect, but sees nothing.",
             Self::Watch => "Sees the project. Changes nothing.",
             Self::Suggest => "Asks you before every change.",
-            Self::Edit => "Changes and saves the project by itself.",
+            Self::Edit => {
+                "Changes and saves the project, points at things and plays it in the window."
+            }
         }
     }
 }

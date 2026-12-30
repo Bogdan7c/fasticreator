@@ -43,11 +43,20 @@ impl EditorApp {
             KeyboardOwner::Dialog
         } else if context.egui_wants_keyboard_input() {
             KeyboardOwner::TextField
-        } else if self.state.input_zone() == EditorInputZone::Table {
-            KeyboardOwner::Table
-        } else {
+        } else if self.state.tables.open_table().is_none() {
             KeyboardOwner::Editor
+        } else if self.has_library_choice() {
+            KeyboardOwner::Shelf
+        } else {
+            KeyboardOwner::Table
         }
+    }
+
+    /// Есть ли в библиотеке то, к чему относится Delete: карточка, материал или слова расшифровки.
+    fn has_library_choice(&self) -> bool {
+        self.selected_speech().is_some()
+            || self.selected_table_to_delete().is_some()
+            || self.library_selection_to_delete().is_some()
     }
 
     /// Команда файла во время набора: поле отпускает фокус и отдаёт набранное в этом кадре,
@@ -73,7 +82,7 @@ impl EditorApp {
         }
         let owner = self.keyboard_owner(context);
         match owner {
-            KeyboardOwner::Editor | KeyboardOwner::Table => {}
+            KeyboardOwner::Editor | KeyboardOwner::Table | KeyboardOwner::Shelf => {}
             KeyboardOwner::TextField => {
                 let actions = collect_shortcuts(context, owner);
                 self.finish_typing_before(actions, context);

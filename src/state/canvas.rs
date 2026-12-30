@@ -260,6 +260,8 @@ impl CanvasState {
     pub fn reset(&mut self) {
         self.finish_crop_mode();
         self.release_path();
+        self.release_shape();
+        self.chosen_knot = None;
         self.pivot_subject = None;
     }
 }

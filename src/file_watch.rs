@@ -18,35 +18,42 @@ const MOST_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Что прочитали или почему не вышло. Слова — для человека.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FileNews<T> {
+pub(crate) struct FileNews<T, Asked> {
     pub(crate) path: PathBuf,
-    pub(crate) wanted: Wanted,
+    pub(crate) wanted: Wanted<Asked>,
     pub(crate) content: Result<T, String>,
 }
 
 /// Зачем файл читали.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Wanted {
-    /// Его ввозят.
-    Import,
+pub(crate) enum Wanted<Asked> {
+    /// Его просили прочитать. Чего от него ждут, помнит просивший: пока файл читали, на экране могло стать другое.
+    Import(Asked),
     /// Он уже в проекте, и за ним следят.
     Watched,
 }
 
-enum Order {
-    Import(PathBuf),
+enum Order<Asked> {
+    Import(PathBuf, Asked),
     /// Файлы, за которыми следить с этого мига.
     Watch(Vec<PathBuf>),
+    /// Открыли другой проект: всё известное о файлах забыто, и дальше новости относятся к этой очереди.
+    Forget(ProjectTurn),
 }
 
-pub(crate) struct FileWatch<T> {
-    orders: Sender<Order>,
-    news: Receiver<FileNews<T>>,
+/// Который по счёту проект открыт. Файл читают в другом потоке, и прочитанное могло прийти уже после смены проекта.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ProjectTurn(u64);
+
+pub(crate) struct FileWatch<T, Asked> {
+    orders: Sender<Order<Asked>>,
+    news: Receiver<(ProjectTurn, FileNews<T, Asked>)>,
     /// За чем поток следит сейчас.
     watched: Vec<PathBuf>,
+    turn: ProjectTurn,
 }
 
-impl<T: Send + 'static> FileWatch<T> {
+impl<T: Send + 'static, Asked: Send + 'static> FileWatch<T, Asked> {
     /// `every` — как часто смотреть, не изменился ли файл; `read` превращает содержимое файла в то, что нужно
     /// проекту, или говорит, что с ним не так; `wake` будит окно.
     pub(crate) fn start(
@@ -61,7 +68,8 @@ impl<T: Send + 'static> FileWatch<T> {
             .name(name.to_owned())
             .spawn(move || {
                 let mut watched = Watched::default();
-                let read = |path: PathBuf, wanted: Wanted| {
+                let mut turn = ProjectTurn::default();
+                let read = |path: PathBuf, wanted: Wanted<Asked>| {
                     let content = read_whole(&path);
                     let content = content.and_then(|content| read(&path, &content));
                     FileNews {
@@ -72,16 +80,21 @@ impl<T: Send + 'static> FileWatch<T> {
                 };
                 loop {
                     let fresh = match inbox.recv_timeout(every) {
-                        Ok(Order::Import(path)) => vec![read(path, Wanted::Import)],
+                        Ok(Order::Import(path, asked)) => vec![read(path, Wanted::Import(asked))],
                         Ok(Order::Watch(paths)) => {
                             watched.keep(paths);
                             watched.look(&read)
+                        }
+                        Ok(Order::Forget(next)) => {
+                            turn = next;
+                            watched = Watched::default();
+                            Vec::new()
                         }
                         Err(RecvTimeoutError::Timeout) => watched.look(&read),
                         Err(RecvTimeoutError::Disconnected) => return,
                     };
                     for news in fresh {
-                        if outbox.send(news).is_err() {
+                        if outbox.send((turn, news)).is_err() {
                             return;
                         }
                         wake();
@@ -92,12 +105,22 @@ impl<T: Send + 'static> FileWatch<T> {
             orders,
             news,
             watched: Vec::new(),
+            turn: ProjectTurn::default(),
         })
     }
 
+    /// Открыли другой проект. Файлы, о которых просили прежний, к нему не относятся, даже если их ещё читают, а файл, за которым
+    /// следят оба, читается заново.
+    pub(crate) fn forget_project(&mut self) {
+        self.turn = ProjectTurn(self.turn.0 + 1);
+        self.watched.clear();
+        // Поток погиб — новостей не будет и так; о самой беде скажет следующая просьба прочитать файл.
+        let _ = self.orders.send(Order::Forget(self.turn));
+    }
+
     /// `false` — поток погиб, и читать некому.
-    pub(crate) fn import(&self, path: PathBuf) -> bool {
-        self.orders.send(Order::Import(path)).is_ok()
+    pub(crate) fn import(&self, path: PathBuf, asked: Asked) -> bool {
+        self.orders.send(Order::Import(path, asked)).is_ok()
     }
 
     /// Следит ровно за этими файлами. Каждый новый читается сразу: пока проект был закрыт, он мог
@@ -110,8 +133,10 @@ impl<T: Send + 'static> FileWatch<T> {
         }
     }
 
-    pub(crate) fn news(&self) -> Option<FileNews<T>> {
-        self.news.try_recv().ok()
+    pub(crate) fn news(&self) -> Option<FileNews<T, Asked>> {
+        let mut fresh = self.news.try_iter();
+        let own = fresh.find(|(turn, _)| *turn == self.turn);
+        own.map(|(_, news)| news)
     }
 }
 
@@ -165,7 +190,10 @@ impl Watched {
 
     /// Читает всё, что изменилось с прошлого раза и перестало меняться. Программы пишут файл не мигом, и половина
     /// таблицы выглядела бы как исчезнувшие строки.
-    fn look<T>(&mut self, read: &impl Fn(PathBuf, Wanted) -> FileNews<T>) -> Vec<FileNews<T>> {
+    fn look<T, Asked>(
+        &mut self,
+        read: &impl Fn(PathBuf, Wanted<Asked>) -> FileNews<T, Asked>,
+    ) -> Vec<FileNews<T, Asked>> {
         let mut fresh = Vec::new();
         for (path, known) in &mut self.0 {
             let now = stamp_of(path);
@@ -200,7 +228,7 @@ mod tests {
     use crate::test_support::TempDir;
 
     fn look(watched: &mut Watched) -> Vec<Result<String, String>> {
-        let read = |path: PathBuf, wanted| FileNews {
+        let read = |path: PathBuf, wanted: Wanted<()>| FileNews {
             content: read_whole(&path).map(|bytes| String::from_utf8(bytes).unwrap()),
             path,
             wanted,

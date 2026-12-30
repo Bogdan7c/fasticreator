@@ -303,6 +303,9 @@ impl Session {
             return self.cancel_by_action(case, action);
         }
         let Some(capability) = capability else {
+            if let Some(refusal) = shielded(|| self.0.ports.actions.why_absent(id))? {
+                return Err(refusal.with("action", id).into());
+            }
             // Программе без действий назвать нечего вовсе, и это не ошибка в имени.
             let refusal = if known.is_empty() {
                 not_available(reasons::ACTION_NOT_AVAILABLE)

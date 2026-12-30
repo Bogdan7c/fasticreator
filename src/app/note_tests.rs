@@ -1,13 +1,15 @@
 //! Инструмент и ноты руками: плитка становится клипом, сетка под ним принимает ноты, а правка любой из них — один шаг отмены.
 use super::editing_tests::{PRIMARY, Window, seconds};
 use crate::{
+    editor::{CompoundEdit, EditorCommand},
     library::{AudioShelf, LibraryTab},
     model::{
         ids::NoteId,
         pattern::Note,
-        project::{Clip, TrackKind},
+        project::{Clip, LinkPolicy, TrackKind},
     },
-    workspace::NoteGrid,
+    ui::settings::SettingsAction,
+    workspace::{NoteGrid, PanelId, WorkspaceAction},
 };
 use egui::{Key, Modifiers, Pos2, Rect};
 use egui_kittest::kittest::Queryable as _;
@@ -16,7 +18,7 @@ use sound::{Anchor, Beat};
 const NONE: Modifiers = Modifiers::NONE;
 
 /// Окно с одним видео, под которое щелчком по плитке поставили колокольчик.
-fn window_with(instrument: &str) -> Window {
+pub(in crate::app) fn window_with(instrument: &str) -> Window {
     let mut window = Window::new();
     let library = &mut window.app().state.library;
     library.select_tab(LibraryTab::Audio);
@@ -45,7 +47,7 @@ fn notes(window: &Window) -> Vec<(NoteId, Note)> {
 }
 
 /// Ноты числами: начало и конец в четвертях, высота.
-fn score(window: &Window) -> Vec<(f64, f64, f32)> {
+pub(in crate::app) fn score(window: &Window) -> Vec<(f64, f64, f32)> {
     let quarters = |anchor| match anchor {
         Anchor::Beat(beat) => beat.places() as f64 / Beat::new(1, 0, 1).places() as f64,
         Anchor::Time(at) => panic!("нота не на сетке: {at:?}"),
@@ -61,7 +63,7 @@ fn grid(window: &Window) -> Rect {
 }
 
 /// Середина строки `row` снизу в этой четверти такта от начала клипа.
-fn place(window: &Window, quarter: f64, row: usize) -> Pos2 {
+pub(in crate::app) fn place(window: &Window, quarter: f64, row: usize) -> Pos2 {
     let grid = grid(window);
     let clip = instrument_clip(window);
     let at = clip.start().as_secs_f64() + quarter * 0.5;
@@ -320,7 +322,7 @@ fn the_inspector_changes_the_sound_and_keeps_the_notes() {
 #[test]
 fn an_instrument_answers_hits_and_goes_back_to_its_notes() {
     use crate::{
-        editor::{EditorCommand, PhysicsEdit},
+        editor::PhysicsEdit,
         model::physics::{Physics, PhysicsRole},
     };
     let mut window = window_with("Bell");
@@ -464,4 +466,98 @@ fn quick_clicks_land_on_their_own_rows() {
             .collect();
         assert_eq!(placed, wanted, "событий за кадр: {at_once}");
     }
+}
+
+/// Ноты выбраны, а щёлкнули по карточке библиотеки: Delete — о ней, и ноты целы.
+#[test]
+fn a_click_on_a_card_takes_delete_from_the_notes() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 2.1, 0);
+    for _ in 0..2 {
+        window.click_at(at, PRIMARY, NONE);
+    }
+    let before = score(&window);
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
+    window.app().state.library.select_tab(LibraryTab::Media);
+    window.settle();
+    let cards = window.harness.get_all_by_label_contains("talk.mp4");
+    let cards = cards.map(|node| node.rect().center());
+    let card = cards.min_by(|one, two| one.y.total_cmp(&two.y)).unwrap();
+    window.click_at(card, PRIMARY, NONE);
+    window.press(NONE, Key::Delete);
+    assert_eq!(score(&window), before);
+}
+
+/// Ноты выбраны, а сетки больше не видно: ушли в другой монтаж или спрятали таймлайн. Клавиши к невидимым нотам не относятся.
+#[test]
+fn notes_out_of_sight_are_not_edited() {
+    let mut window = window_with("Bell");
+    let at = place(&window, 2.1, 0);
+    // Первый щелчок ставит ноту, второй её выбирает.
+    for _ in 0..2 {
+        window.click_at(at, PRIMARY, NONE);
+    }
+    let before = score(&window);
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
+    let context = window.harness.ctx.clone();
+    let toggle = |window: &mut Window| {
+        let panel = WorkspaceAction::TogglePanel(PanelId::Timeline);
+        let app = window.app();
+        app.apply_setting(SettingsAction::Workspace(panel), &context);
+        window.settle();
+    };
+    let fold = |window: &mut Window| {
+        let choices = &mut window.app().state.timeline.notes.choices;
+        choices.open = !choices.open;
+        window.settle();
+    };
+    let check = |window: &mut Window, way: &str, hide_or_show: &dyn Fn(&mut Window)| {
+        hide_or_show(window);
+        for key in [Key::ArrowUp, Key::ArrowRight] {
+            window.press(NONE, key);
+        }
+        assert_eq!(score(window), before, "{way}");
+        hide_or_show(window);
+    };
+    check(&mut window, "спрятанный таймлайн", &toggle);
+    check(&mut window, "свёрнутая сетка", &fold);
+    let wide = std::cell::Cell::new(true);
+    let squeeze = |window: &mut Window| {
+        wide.set(!wide.get());
+        let height = if wide.get() { 780.0 } else { 420.0 };
+        window.harness.set_size(egui::Vec2::new(1360.0, height));
+        window.settle();
+        let grid = window.harness.query_by_label("Draw notes here");
+        assert_eq!(grid.is_some(), wide.get(), "{height}");
+    };
+    check(&mut window, "сетке не хватило места", &squeeze);
+
+    let video = window.video(0);
+    window
+        .app()
+        .apply_command(EditorCommand::Compound(CompoundEdit::Fold {
+            clips: vec![video],
+            links: LinkPolicy::IgnoreLinks,
+            center: None,
+        }));
+    let graphic = window.app().state.selection().clips()[0];
+    let clip = instrument_clip(&window).id();
+    window.app().state.select_clip(clip);
+    window.settle();
+    window.click_at(at, PRIMARY, NONE);
+    assert_eq!(window.app().state.timeline.notes.selected().len(), 1);
+    let revision = window.app().controller.revision();
+    // Клавишу жмут в следующем же кадре: сетка ещё не успела закрыться сама.
+    window.app().open_compound_clip(graphic);
+    window.harness.event(egui::Event::Key {
+        key: Key::ArrowUp,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: NONE,
+    });
+    window.settle();
+    window.press(Modifiers::CTRL, Key::D);
+    window.press(NONE, Key::Delete);
+    assert_eq!(window.app().controller.revision(), revision);
 }

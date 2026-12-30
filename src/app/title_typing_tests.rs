@@ -68,7 +68,7 @@ fn is_writing(app: &EditorApp) -> bool {
 }
 
 /// Окно, в котором уже печатают; выделен весь текст.
-fn typing_in(letters: &str) -> (Window, ClipId) {
+pub(in crate::app) fn typing_in(letters: &str) -> (Window, ClipId) {
     let (mut window, clip) = window(letters);
     let middle = frame_middle(&window);
     double_tap(&mut window, middle);

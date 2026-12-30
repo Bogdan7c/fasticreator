@@ -17,7 +17,7 @@ pub struct Version {
     pub minor: u16,
 }
 
-pub const VERSION: Version = Version { major: 0, minor: 5 };
+pub const VERSION: Version = Version { major: 0, minor: 6 };
 
 impl Version {
     /// Поймут ли друг друга две стороны. До первой заморозки язык меняется и в младшем числе.
