@@ -12,6 +12,7 @@
 //! ```
 use super::{
     Session,
+    endings::InputsNow,
     files::access_of_all,
     lock::shielded,
     package::{moves_on, report_by_snapshots},
@@ -22,7 +23,7 @@ use crate::{
     events::Cause,
     jobs::{Expected, JobRun, Outcome, PROJECT_INPUT, Settled},
     reasons, record,
-    rights::{Need, Permit},
+    rights::Permit,
     time::Now,
 };
 use document::{
@@ -35,13 +36,12 @@ use document::{
         project::{Place, Project},
     },
 };
-use operations::{Unborn, label_of};
+use operations::{Access, Unborn, label_of};
 use protocol::{
-    EventBody, InputVersions, OperationId, Refusal, RefusalCode, Revision, Right, Touched, Value,
-    VariantId,
+    EventBody, OperationId, Refusal, RefusalCode, Revision, Right, Touched, Value, VariantId,
 };
 use serde_json::Map;
-use std::cell::RefCell;
+use std::{cell::RefCell, path::Path};
 
 /// Что делать с готовым итогом, пока заказчик ведёт что-то рукой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,10 +79,10 @@ pub struct JobEdit<'a> {
     /// Монтаж, вид и формат, где команды исполняют.
     pub place: Place,
     pub while_in_hand: WhileInHand,
-    /// Что ответить заказчику вместе с итогом. Версию, которая вышла, `revision`, ядро допишет само.
-    pub told: Map<String, Value>,
+    /// Что ответить заказчику вместе с итогом. Рассказывают о документе, каким он выйдет. Версию, `revision`, ядро допишет само.
+    pub told: &'a dyn Fn(&Project) -> Map<String, Value>,
     /// Нынешние версии всего, что служба назвала входами. Разошлись с заказанными — считали не о том.
-    pub inputs: &'a dyn Fn(&Project, &Knowledge) -> InputVersions,
+    pub inputs: &'a InputsNow<'a>,
     /// Собирает пакет. Зовут не один раз, поэтому собирать его надо по документу, который лежит в пакете.
     pub commands: &'a dyn Fn(&mut Batch) -> Result<(), NotMade>,
 }
@@ -374,9 +374,10 @@ impl Session {
             expected, variant, ..
         } = &begun.admitted;
         if let Some(permit) = &expected.permit {
-            self.check_permitted(permit, *variant, &all)?;
+            check_permitted(permit, *variant, &all)?;
         }
         let report = report_by_snapshots(stand.current(), ready.document(), *variant);
+        let told = shielded(|| (edit.told)(ready.document()))?;
         let operation = match &expected.operation {
             Some(operation) => operation.clone(),
             None => self.name_an_operation()?,
@@ -386,36 +387,42 @@ impl Session {
             label: label_of(&all),
             touched: report.touched,
             operation,
-            told: edit.told.clone(),
+            told,
         })
     }
+}
 
-    /// Хватает ли прав, по которым работу заказали, на команды, которые она принесла. Спрашивать владельца сейчас уже поздно: чего
-    /// служба не назвала при заказе, того она и не сделает, кто бы её ни просил.
-    fn check_permitted(
-        &self,
-        permit: &Permit,
-        variant: VariantId,
-        commands: &[EditorCommand],
-    ) -> Result<(), Refusal> {
-        let lacking = |need: &Need| {
-            let refusal = Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_GRANTED);
-            Refusal {
-                missing_right: Some(need.right),
-                ..refusal
-            }
+/// Хватает ли прав, на которых держится работа, на команды, которые она принесла. Спрашивать владельца сейчас уже поздно: чего служба не назвала
+/// раньше, того она и не сделает, кто бы её ни просил.
+///
+/// Диска здесь нет. Настоящий путь узнали, когда до файла дошли ([`Host::enter_file`](super::Host::enter_file)), и право выдали на него: назвать в
+/// правке можно только его, буква в букву.
+fn check_permitted(
+    permit: &Permit,
+    variant: VariantId,
+    commands: &[EditorCommand],
+) -> Result<(), Refusal> {
+    let lacking = |right: Right| {
+        let refusal = Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_GRANTED);
+        Refusal {
+            missing_right: Some(right),
+            ..refusal
+        }
+    };
+    let held = permit.needs().into_iter().find(|need| {
+        matches!(need.right, Right::EditDirectly | Right::EditOwnVariant)
+            && need.variant == Some(variant)
+    });
+    let held = held.ok_or_else(|| lacking(Right::EditDirectly))?;
+    let site = Site::held(variant, held.right);
+    for Access { right, path } in access_of_all(&operations::record(commands)) {
+        let is_held = match &path {
+            Some(path) => permit.is_for_file(right, Path::new(path)),
+            None => permit.is_for(&site.need(right)),
         };
-        let held = permit.needs().into_iter().find(|need| {
-            matches!(need.right, Right::EditDirectly | Right::EditOwnVariant)
-                && need.variant == Some(variant)
-        });
-        let direct = Need::new(Right::EditDirectly).in_variant(variant);
-        let held = held.ok_or_else(|| lacking(&direct))?;
-        let site = Site::held(variant, held.right);
-        let demands = self.demands_of_edit(site, access_of_all(&operations::record(commands)))?;
-        demands.check_real()?;
-        let mut needs = demands.needs.iter();
-        let missing = needs.find(|need| !permit.is_for(need));
-        missing.map_or(Ok(()), |need| Err(lacking(need)))
+        if !is_held {
+            return Err(lacking(right));
+        }
     }
+    Ok(())
 }

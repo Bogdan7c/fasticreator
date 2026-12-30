@@ -6,16 +6,18 @@ use super::{
     lock::shielded,
     package::{Case, Halt},
     ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
-    reads::address,
+    reads::{Frozen, address},
+    saving::WorkVersion,
+    sent::refusal_in,
     state::{Ground, Inside},
 };
 use crate::{
     clients::Link,
     detail::ToldRefusal,
     events::News,
-    jobs::{JobOrder, ResultIs},
+    jobs::{JobOrder, PROJECT_INPUT, StopFlag},
     leases::Reserved,
-    operations::Kept,
+    operations::{Fingerprint, Kept},
     reasons, record,
     rights::{Need, Permit},
     time::Now,
@@ -23,7 +25,7 @@ use crate::{
 use operations::Access;
 use protocol::{
     Action, ActsOn, Bytes, Capability, CapabilityKind, Decision, EditMode, EventBody, EventNumber,
-    HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode, ResourceId, Value,
+    HistoryEffect, JobId, Lease, Place, Refusal, RefusalCode, Request, ResourceId, Right, Value,
 };
 use serde_json::json;
 use std::{any::Any, convert::Infallible, sync::Arc};
@@ -82,18 +84,19 @@ struct Admission {
 /// Чем действие кончилось. Составлено снаружи: ответ бывает велик.
 enum Ended {
     Done(Arc<Value>, Kept),
-    Ordered(Box<crate::jobs::JobOrder>),
+    /// Заказ и знак, с которым работа родится.
+    Ordered(Box<JobOrder>, StopFlag),
     Refused(ToldRefusal, Kept),
 }
 
 impl Ended {
-    fn of(acted: Result<Acted, Refusal>) -> Self {
+    fn of(acted: Result<Acted, Refusal>, stop: StopFlag) -> Self {
         match acted {
             Ok(Acted::Done(output)) => {
                 let output = Arc::new(output);
                 Self::Done(Arc::clone(&output), Kept::done(output))
             }
-            Ok(Acted::Ordered(order)) => Self::Ordered(order),
+            Ok(Acted::Ordered(order)) => Self::Ordered(order, stop),
             Err(refusal) => Self::refused(refusal),
         }
     }
@@ -149,16 +152,17 @@ impl Inside {
         let Admission { permits, world } = admission;
         let needs = permits.iter().flat_map(Permit::needs).collect();
         let (ended, job) = match ended {
-            Ended::Ordered(mut order) => {
+            Ended::Ordered(mut order, stop) => {
                 order.operation = Some(case.operation.clone());
                 // Заказывали для того проекта, при котором действие начали, а сейчас мог открыться другой.
                 name_inputs(&mut order, world);
                 // Отказали — поручение освобождают уже вне замка: внутри бывает целый проект.
                 self.spent.leave(order.errand.clone());
                 let mut answer = std::mem::take(&mut order.answer);
-                let ordered = self
-                    .check_input_of(&order, world)
-                    .and_then(|()| self.hub.order_permitted_job(link, permits, *order, now));
+                let ordered = self.check_input_of(&order, world).and_then(|()| {
+                    let ordered = (*order, stop);
+                    self.hub.order_permitted_job(link, permits, ordered, now)
+                });
                 match ordered {
                     Ok(job) => {
                         answer.insert("job".to_owned(), json!(job.0));
@@ -188,7 +192,7 @@ impl Inside {
                 self.hub.publish_refusal(case.cause(), told, now);
                 (Err(Halt::Told(refusal)), kept)
             }
-            Ended::Ordered(_) => return Err(Halt::Told(super::typed::unexpected())),
+            Ended::Ordered(..) => return Err(Halt::Told(super::typed::unexpected())),
         };
         // Действие могло открыть другой проект: ответ о нём помнит уже он.
         if let Some(memo) = self.memo_of(case) {
@@ -197,15 +201,16 @@ impl Inside {
         done
     }
 
-    /// Пока действие шло, ветку, для которой заказали работу, могли убрать: остановить такую было бы уже некому.
+    /// Пока действие шло, могли открыть другой проект или убрать ветку, для которой заказали работу. Считать такую было бы зря, а остановить уже
+    /// некому.
     fn check_input_of(&self, order: &JobOrder, world: u64) -> Result<(), Refusal> {
-        let is_for_project = order.result == ResultIs::ForItsProject;
-        match order.input {
-            Some(input) if is_for_project && self.world.number == world => {
-                self.branch(input.variant).map(drop)
-            }
-            _ => Ok(()),
+        if !order.versions.contains_key(PROJECT_INPUT) {
+            return Ok(());
         }
+        self.check_world(world)?;
+        order
+            .input
+            .map_or(Ok(()), |input| self.branch(input.variant).map(drop))
     }
 
     /// Почему ресурса больше не ждут. `None` — ждут, и причина отказа своя.
@@ -255,7 +260,73 @@ impl Inside {
     }
 }
 
+/// Действие, о котором решено всё, что решают в миг просьбы: чьё оно, где, для какой версии. Осталось то, что бывает небыстрым.
+pub(super) struct Begun {
+    ground: Ground,
+    project: ProjectTurn,
+    work: WorkVersion,
+    capability: Capability,
+    frozen: Option<Frozen>,
+    /// Держится ли просьба за этот проект.
+    is_about_project: bool,
+}
+
+/// Просьба своего кода к службе: принята, но ещё не составлена. Составляют её вне потока, которому нельзя ждать.
+pub struct Placing {
+    session: Session,
+    case: Case,
+    action: Action,
+    begun: Begun,
+    stop: StopFlag,
+}
+
+impl Placing {
+    /// Составляет заказ. Ответ — номер работы. Просьбу отозвали раньше — такой она и родится: отменённой.
+    pub fn place(self) -> Result<JobId, Refusal> {
+        let Self {
+            session,
+            case,
+            action,
+            begun,
+            stop,
+        } = self;
+        let done = session.fulfil(&case, &action, begun, stop);
+        let output = session.concluded(&case, done).map_err(refusal_in)?;
+        let job = output.get("job").and_then(Value::as_u64);
+        job.map(JobId).ok_or_else(|| {
+            // Действие оказалось не работой: просить о нём этим путём незачем.
+            Refusal::new(RefusalCode::NotAllowedHere).because(reasons::ACTION_NOT_AVAILABLE)
+        })
+    }
+}
+
 impl Session {
+    /// Начинает заказывать работу от своего кода. Здесь решают только то, что решают мгновенно, и ждать этого можно в кадре окна: версии
+    /// входов — те, что сейчас. `stop` — знак, по которому заказ отзывают: [`recall_order`](Self::recall_order).
+    pub fn begin_order(
+        &self,
+        link: Link,
+        action: Action,
+        stop: StopFlag,
+    ) -> Result<Placing, Refusal> {
+        let fingerprint = Fingerprint::of(&Request::Act(action.clone()))?;
+        let (case, seen) = self.case_of(link, &action, fingerprint)?;
+        let begun = self.begin(&case, &action, seen);
+        let begun = self.concluded(&case, begun).map_err(refusal_in)?;
+        Ok(Placing {
+            session: self.clone(),
+            case,
+            action,
+            begun,
+            stop,
+        })
+    }
+
+    /// Заказчик передумал, и неважно, успела ли из просьбы выйти работа.
+    pub fn recall_order(&self, link: Link, stop: &StopFlag) -> Result<(), Refusal> {
+        self.within(|inside, now| inside.hub.recall_order(link, stop, now))
+    }
+
     /// `seen` — что клиент видел последним. `None` — до проекта этому действию дела нет.
     pub(super) fn act(
         &self,
@@ -267,6 +338,21 @@ impl Session {
         if super::variants::is_own_action(id) {
             return self.act_on_variants(case, action);
         }
+        if id == CANCEL_JOB {
+            return self.cancel_by_action(case, action, seen);
+        }
+        let begun = self.begin(case, action, seen)?;
+        self.fulfil(case, action, begun, StopFlag::default())
+    }
+
+    /// Всё, что решают в миг просьбы. Ничего небыстрого здесь нет: ни диска, ни расчёта.
+    fn begin(
+        &self,
+        case: &Case,
+        action: &Action,
+        seen: Option<EventNumber>,
+    ) -> Result<Begun, Halted> {
+        let id = action.action.as_str();
         let known = self.actions();
         let capability = known.iter().find(|own| own.id == id);
         let rights = capability.map(|own| own.rights.as_slice());
@@ -283,7 +369,8 @@ impl Session {
             }
             _ => None,
         };
-        let (ground, project, work) = self.within(|inside, now| {
+        let is_job = capability.is_some_and(|own| own.kind == CapabilityKind::Job);
+        let (ground, project, work, frozen) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
                 ActsOn::OneVariant => {
@@ -298,13 +385,14 @@ impl Session {
             if let Some(seen) = seen {
                 inside.check_event(seen)?;
             }
+            let frozen = match ground {
+                Ground::One(site) if is_job => Some(inside.frozen(site.variant)?),
+                _ => None,
+            };
             let project = ProjectTurn(inside.world.number);
-            Ok::<_, Halted>((ground, project, inside.branches.work_version()))
+            Ok::<_, Halted>((ground, project, inside.branches.work_version(), frozen))
         })?;
-        if id == CANCEL_JOB {
-            return self.cancel_by_action(case, action);
-        }
-        let Some(capability) = capability else {
+        let Some(capability) = capability.cloned() else {
             if let Some(refusal) = shielded(|| self.0.ports.actions.why_absent(id))? {
                 return Err(refusal.with("action", id).into());
             }
@@ -316,18 +404,48 @@ impl Session {
             };
             return Err(refusal.with("action", id).into());
         };
+        shielded(|| self.0.ports.actions.ready(id))??;
+        Ok(Begun {
+            ground,
+            project,
+            work,
+            capability,
+            frozen,
+            is_about_project: seen.is_some(),
+        })
+    }
+
+    /// Раскрывает файлы, сверяет права и делает. `stop` — знак, с которым родится работа, если действие ею окажется.
+    fn fulfil(
+        &self,
+        case: &Case,
+        action: &Action,
+        begun: Begun,
+        stop: StopFlag,
+    ) -> Result<Arc<Value>, Halted> {
+        let Begun {
+            ground,
+            project,
+            work,
+            capability,
+            frozen,
+            is_about_project,
+        } = begun;
+        let id = action.action.as_str();
         let port = &self.0.ports.actions;
-        shielded(|| port.ready(id))??;
         let more = shielded(|| port.access(id, &action.input))??;
         let rights = capability.rights.iter();
         let mut demands =
             self.demands_of(ground, rights.map(|right| Access::from(*right)).chain(more))?;
-        // Право на файл без имени файла ничего не разрешает: названо и оно, и сам файл — хватит второго.
+        // Право на файл без имени файла ничего не разрешает: названо и оно, и сам файл — хватит второго. А назовёт файл сама работа — тогда
+        // и сверят.
         let named: Vec<_> = demands.files.iter().map(|file| file.right).collect();
-        demands
-            .needs
-            .retain(|need| need.path.is_some() || !named.contains(&need.right));
-        let about = seen.map(|_| project);
+        let is_later = shielded(|| port.names_files_later(id))?;
+        demands.needs.retain(|need| {
+            let is_for_file = matches!(need.right, Right::ReadFiles | Right::WriteFiles);
+            need.path.is_some() || !(named.contains(&need.right) || is_later && is_for_file)
+        });
+        let about = is_about_project.then_some(project);
         let admission =
             self.within(|inside, now| inside.begin_action(case, &demands, about, now))?;
         let asked = Asked {
@@ -336,6 +454,7 @@ impl Session {
             client: case.link.client(),
             operation: case.operation.clone(),
             variant: ground.variant(),
+            frozen,
             files: demands.files,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));
@@ -343,17 +462,28 @@ impl Session {
         let acted = acted.unwrap_or_else(|_| {
             Err(Refusal::new(RefusalCode::OutcomeUnknown).because(reasons::ACTION_CRASHED))
         });
-        let ended = Ended::of(acted);
+        let ended = Ended::of(acted, stop);
         self.within(|inside, now| inside.end_action(case, action, (admission, ended), now))
     }
 
-    fn cancel_by_action(&self, case: &Case, action: &Action) -> Result<Arc<Value>, Halted> {
+    fn cancel_by_action(
+        &self,
+        case: &Case,
+        action: &Action,
+        seen: Option<EventNumber>,
+    ) -> Result<Arc<Value>, Halted> {
+        self.within(|inside, now| {
+            inside.look_at_the_whole(case, [], now)?;
+            seen.map_or(Ok(()), |seen| inside.check_event(seen))
+                .map_err(Halted::from)
+        })?;
         let job = action.input.get("job").and_then(Value::as_u64);
         let job = job.ok_or_else(|| Refusal::new(RefusalCode::Malformed).in_field("job"))?;
         self.within(|inside, now| {
             let admission = inside.begin_action(case, &Demands::default(), None, now)?;
             let cancelled = inside.hub.cancel_job(case.link, JobId(job), now);
-            let ended = Ended::of(cancelled.map(|()| Acted::Done(Value::Null)));
+            let done = cancelled.map(|()| Acted::Done(Value::Null));
+            let ended = Ended::of(done, StopFlag::default());
             inside.end_action(case, action, (admission, ended), now)
         })
     }

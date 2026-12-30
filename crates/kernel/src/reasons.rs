@@ -141,6 +141,7 @@ operations::reasons! {
     MEDIA_OTHER_KIND = "media.other_kind", "Картинка и видео друг друга не заменяют.";
     MEDIA_FILE_MISSING = "media.file_missing", "Такого файла на диске нет.";
     MEDIA_FILE_UNREADABLE = "media.file_unreadable", "Файл не прочитался. Подробности видит владелец.";
+    MEDIA_FILE_CHANGED = "media.file_changed", "Файл изменился, пока его читали: проверено было уже не то. Попробуйте ещё раз.";
     MODEL_UNKNOWN = "model.unknown", "Такой модели в каталоге нет или не названо ни одной. Имена перечисляет models.list.";
     MODEL_NETWORK = "model.network", "Скачивание остановилось: сеть или сервер не отвечают. Продолжится оно с того же места.";
     MODEL_DAMAGED = "model.damaged", "Скачанное не сошлось с суммой и удалено. Скачать надо заново.";
@@ -211,6 +212,7 @@ operations::reasons! {
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";
     JOB_FORGOTTEN = "job.forgotten", "Работа была, но её итог уже забыт.";
     JOB_NOT_CANCELLABLE = "job.not_cancellable", "Такую работу не отменить.";
+    JOB_PUBLISHING = "job.publishing", "Работа уже ставит готовое на место, и отменить её поздно. Это мгновения.";
     JOB_IS_OVER = "job.is_over", "Работа уже закончена.";
     JOB_NOT_READY = "job.not_ready", "Работа ещё ждёт других.";
     JOB_WRONG_STATE = "job.wrong_state", "Из этого состояния работу так не перевести.";

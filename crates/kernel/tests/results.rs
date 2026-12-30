@@ -123,7 +123,7 @@ fn finish_with(
         &JobEdit {
             place: Address::MAIN,
             while_in_hand,
-            told: Map::from_iter([("share".to_owned(), json!(0.4))]),
+            told: &|_| Map::from_iter([("share".to_owned(), json!(0.4))]),
             inputs: &|document: &Project, _: &Knowledge| opacity_of(document, clip),
             commands,
         },
@@ -523,7 +523,7 @@ fn answers_between_the_two_locks_are_an_input_too() {
             &JobEdit {
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::Waits,
-                told: Map::new(),
+                told: &|_| Map::new(),
                 inputs: &inputs,
                 commands: &|batch: &mut Batch| Ok(batch.take(dimmed(clip)).map(drop)?),
             },

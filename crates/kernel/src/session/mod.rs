@@ -18,6 +18,7 @@
 //! | [`sent`] | Присланная правка, отмена, жест и действие |
 //! | [`waiting`] | Просьбы, которым не хватило ответов служб |
 //! | [`results`] | Итог работы, который становится правкой |
+//! | [`endings`] | Концы работ, которые документа не правят: ответ, выученное, готовый файл |
 //! | [`typed`] | Вход своего кода, без перевода в текст |
 //! | [`host`] | Рукоятка самой программы: проект, файлы, службы, сторож |
 //! | [`ports`] | Что сессия просит у программы |
@@ -30,6 +31,7 @@ mod branches;
 mod chores;
 mod commits;
 mod disputes;
+mod endings;
 mod files;
 mod gestures;
 mod hands;
@@ -51,7 +53,9 @@ mod variants;
 mod waiting;
 mod wire;
 
+pub use actions::Placing;
 pub use actions::{Piece, own_actions};
+pub use endings::{InputsNow, JobEnd};
 pub use files::AllowedFile;
 pub use host::{Host, Learned, MayLose, NoEdits, Opened, Parting, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};

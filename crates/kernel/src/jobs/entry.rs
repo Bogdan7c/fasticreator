@@ -32,6 +32,10 @@ pub(super) enum Stage {
         progress: Option<f32>,
     },
     Paused,
+    /// Ставит готовое на место, и остановить её на этом уже нельзя.
+    Publishing {
+        progress: Option<f32>,
+    },
     /// Чем она кончится, когда исполнитель подтвердит остановку.
     Stopping {
         then: JobState,
@@ -45,8 +49,11 @@ impl Stage {
             (self, next),
             (Self::Queued, Self::Running { .. })
                 | (Self::Running { .. }, Self::Running { .. } | Self::Paused)
-                | (Self::Paused, Self::Running { .. })
-                | (Self::Running { .. } | Self::Paused, Self::Stopping { .. })
+                | (Self::Paused | Self::Publishing { .. }, Self::Running { .. })
+                | (
+                    Self::Running { .. } | Self::Paused,
+                    Self::Stopping { .. } | Self::Publishing { .. }
+                )
         )
     }
 }
@@ -57,20 +64,20 @@ pub(super) struct WrongStep;
 impl Entry {
     pub fn new(
         id: JobId,
-        order: JobOrder,
+        (order, signal): (JobOrder, Arc<Signal>),
         customer: Option<Customer>,
         permit: Option<Permit>,
         waits_for: BTreeSet<JobId>,
     ) -> Self {
         Self {
             id,
+            signal,
             order,
             customer,
             permit,
             stage: Stage::Queued,
             waits_for,
             passed_over: 0,
-            signal: Arc::default(),
             ran: Duration::ZERO,
             running_since: None,
             memory_bytes: 0,
@@ -92,13 +99,24 @@ impl Entry {
                 self.ran = self.ran_by(now);
                 self.running_since = None;
             }
-            Stage::Running { .. } => self.running_since = self.running_since.or(Some(now)),
+            Stage::Running { .. } | Stage::Publishing { .. } => {
+                self.running_since = self.running_since.or(Some(now));
+            }
             // Пока остановка не подтверждена, время идёт: место всё ещё занято.
             Stage::Stopping { .. } => self.signal.stop(),
             Stage::Queued => {}
         }
+        let is_publishing = |stage: &Stage| matches!(stage, Stage::Publishing { .. });
+        if is_publishing(&self.stage) != is_publishing(&next) {
+            self.signal.turn_publishing();
+        }
         self.stage = next;
         Ok(())
+    }
+
+    /// Ещё не остановлена и не ставит готовое на место: её итог можно принять, а её саму — отменить.
+    pub fn is_open(&self) -> bool {
+        matches!(self.stage, Stage::Running { .. } | Stage::Paused)
     }
 
     pub fn is_ready(&self) -> bool {
@@ -131,7 +149,7 @@ impl Entry {
         match &self.stage {
             // Порядок зависит от того, какой исполнитель придёт первым, поэтому места в очереди не обещаем.
             Stage::Queued => JobState::Queued { ahead: None },
-            Stage::Running { progress } => JobState::Running {
+            Stage::Running { progress } | Stage::Publishing { progress } => JobState::Running {
                 progress: *progress,
             },
             Stage::Paused => JobState::Paused,
@@ -150,7 +168,7 @@ impl Entry {
             versions: order.versions.clone(),
             after: order.after.clone(),
             priority: order.priority,
-            can_cancel: order.can_cancel,
+            can_cancel: order.can_cancel && !matches!(self.stage, Stage::Publishing { .. }),
             outlives_client: order.when_client_leaves == WhenClientLeaves::Finish,
             limits: order.limits,
             cost: JobCost {

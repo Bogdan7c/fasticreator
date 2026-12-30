@@ -4,7 +4,7 @@ use crate::bell::Bell;
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// То, о чём реестр и исполнитель договариваются без замка.
@@ -13,6 +13,8 @@ pub(super) struct Signal {
     stop: AtomicBool,
     /// Исполнитель исчез, не сказав, чем кончилось: упал или вышел раньше срока.
     lost: AtomicBool,
+    /// Сколько раз работа начинала и кончала ставить готовое на место. Нечётное — ставит прямо сейчас.
+    publishing: AtomicU64,
 }
 
 impl Signal {
@@ -27,16 +29,35 @@ impl Signal {
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
     }
+
+    /// Начала или кончила ставить готовое на место.
+    pub fn turn_publishing(&self) {
+        self.publishing.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 /// Велено ли остановиться. Копии можно раздать потокам одной работы.
-#[derive(Clone, Debug)]
-pub struct StopFlag(Arc<Signal>);
+///
+/// Заводит его и заказчик, раньше, чем у работы появится номер: [`Session::begin_order`](crate::Session::begin_order). Передумать тогда можно в
+/// любой миг, и «сначала закажу, потом отменю» не бывает: [`Session::recall_order`](crate::Session::recall_order).
+#[derive(Clone, Debug, Default)]
+pub struct StopFlag(pub(super) Arc<Signal>);
 
 impl StopFlag {
     /// Одно чтение атомика: спрашивать можно на каждом шаге.
     pub fn is_raised(&self) -> bool {
         self.0.is_stopped()
+    }
+
+    /// Просьбу отозвали раньше, чем из неё вышла работа.
+    pub(crate) fn raise(&self) {
+        self.0.stop();
+    }
+
+    /// Которое по счёту готовое работа ставит на место прямо сейчас. Смотрителю: зависнуть можно и здесь.
+    pub fn publishing(&self) -> Option<u64> {
+        let turns = self.0.publishing.load(Ordering::Acquire);
+        (turns % 2 == 1).then_some(turns)
     }
 
     /// Тот же флаг для расчёта, который о работах ничего не знает и смотрит на атомик.

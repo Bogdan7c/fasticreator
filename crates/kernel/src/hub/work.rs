@@ -1,14 +1,18 @@
 //! Работы: заказ, исполнение, отмена, итог.
 use super::Hub;
 use crate::{
-    clients::Link,
+    accounts::Accounts,
+    clients::{Client, Clients, Link},
     events::{Cause, News},
-    jobs::{Customer, Expected, Inputs, JobOrder, JobRun, Outcome, Report, Settled},
-    record,
+    jobs::{
+        Customer, Expected, Inputs, JobOrder, JobRun, NotPublished, Outcome, Report, Settled,
+        StopFlag,
+    },
+    reasons, record,
     rights::{Need, Permit},
     time::Now,
 };
-use protocol::{EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+use protocol::{ClientId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
 
 impl Hub {
     /// Клиент заказывает работу. Она держится на праве `need`: отзовут его — остановится и она.
@@ -38,7 +42,7 @@ impl Hub {
         };
         let permit = self.authorize(link, &need, now)?;
         let id = self.jobs.add(
-            order,
+            (order, StopFlag::default()),
             Some(customer),
             Some(permit),
             waits_for,
@@ -54,7 +58,7 @@ impl Hub {
         &mut self,
         link: Link,
         permits: Vec<Permit>,
-        order: JobOrder,
+        (order, stop): (JobOrder, StopFlag),
         now: Now,
     ) -> Result<JobId, Refusal> {
         self.confirm_all(&permits, now)?;
@@ -70,7 +74,10 @@ impl Hub {
         let waits_for = self.jobs.unfinished(&order.after)?;
         let permit = Permit::of_all(permits);
         let now = self.now.running;
-        let id = self.jobs.add(order, Some(customer), permit, waits_for, now);
+        let ordered = (order, stop);
+        let id = self
+            .jobs
+            .add(ordered, Some(customer), permit, waits_for, now);
         self.settle_up();
         Ok(id)
     }
@@ -80,7 +87,8 @@ impl Hub {
         let now = self.advance(now);
         self.jobs.admits(&order, None, &self.limits.jobs)?;
         let waits_for = self.jobs.unfinished(&order.after)?;
-        let id = self.jobs.add(order, None, None, waits_for, now.running);
+        let ordered = (order, StopFlag::default());
+        let id = self.jobs.add(ordered, None, None, waits_for, now.running);
         self.settle_up();
         Ok(id)
     }
@@ -150,7 +158,7 @@ impl Hub {
         self.settle_job(run, outcome, Inputs::Gone, now)
     }
 
-    fn settle_job(
+    pub(crate) fn settle_job(
         &mut self,
         run: JobRun,
         outcome: Outcome,
@@ -161,14 +169,7 @@ impl Hub {
         let id = run.id();
         let had_result = matches!(outcome, Outcome::Done(_));
         let (clients, accounts) = (&self.clients, &self.accounts);
-        let permitted = |permit: &Permit| match clients.get(permit.client) {
-            Some(client) => {
-                let rights = &accounts.of(&client.standing).rights;
-                rights.honours(permit, now.unix_seconds)
-            }
-            // Заказчика отключили насовсем, и его работы уже остановлены.
-            None => Err(Refusal::new(RefusalCode::Forbidden)),
-        };
+        let permitted = |permit: &Permit| is_honoured(clients, accounts, permit, now);
         let settled = self
             .jobs
             .finish(run, outcome, current, permitted, now.running);
@@ -177,6 +178,64 @@ impl Hub {
         }
         self.settle_up();
         settled
+    }
+
+    /// Готовое этой работы пора ставить на место: [`Jobs::begin_publishing`](crate::jobs::Jobs::begin_publishing).
+    pub(crate) fn begin_publishing(
+        &mut self,
+        run: &JobRun,
+        current: Inputs<'_>,
+        now: Now,
+    ) -> Result<(), NotPublished> {
+        let now = self.advance(now);
+        self.settle_up();
+        let (clients, accounts) = (&self.clients, &self.accounts);
+        let permitted = |permit: &Permit| is_honoured(clients, accounts, permit, now);
+        self.jobs
+            .begin_publishing(run, current, permitted, now.running)
+    }
+
+    pub(crate) fn end_publishing(&mut self, run: &JobRun, now: Now) {
+        let now = self.advance(now);
+        self.jobs.end_publishing(run, now.running);
+    }
+
+    /// Нынешнее подключение клиента: права спрашивают у него.
+    pub(crate) fn link_of(&self, client: ClientId) -> Result<Link, Refusal> {
+        let link = self.clients.get(client).map(Client::link);
+        link.ok_or_else(|| Refusal::new(RefusalCode::Forbidden).because(reasons::CONNECTION_CLOSED))
+    }
+
+    /// Работа держится теперь и на этих правах: отзовут любое — остановится и она.
+    pub(crate) fn add_permits(&mut self, run: &JobRun, permits: Vec<Permit>) {
+        self.jobs.add_permits(run, permits);
+    }
+
+    /// Заказчик передумал. Работа с этим знаком уже есть — её отменяют, как любую; ещё нет — она такой и родится. Третьего не бывает:
+    /// регистрируют её под этим же замком.
+    pub(crate) fn recall_order(
+        &mut self,
+        link: Link,
+        stop: &StopFlag,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        if let Some(job) = self.jobs.signed(stop) {
+            return self.cancel_job(link, job, now);
+        }
+        stop.raise();
+        Ok(())
+    }
+
+    /// Делать работы этих видов сейчас некому: стоящие в очереди кончаются этим отказом, и новым отвечают им же.
+    pub(crate) fn turn_away_jobs(&mut self, kinds: &[&str], why: &Refusal, now: Now) {
+        let now = self.advance(now);
+        self.jobs.turn_away(kinds, why, now.running);
+        self.settle_up();
+    }
+
+    /// Исполнители этих видов вернулись.
+    pub(crate) fn take_jobs_again(&mut self, kinds: &[&str]) {
+        self.jobs.take_again(kinds);
     }
 
     /// Ждут ли ещё результата этой работы. Отобрали право, по которому её заказали, или вышел его срок — уже нет: такую останавливают
@@ -240,5 +299,22 @@ impl Hub {
             record::job_changed(&told.job, event);
         }
         self.jobs.forget_finished(self.limits.jobs.finished_kept);
+    }
+}
+
+/// Действует ли ещё право, по которому работу заказали.
+fn is_honoured(
+    clients: &Clients,
+    accounts: &Accounts,
+    permit: &Permit,
+    now: Now,
+) -> Result<(), Refusal> {
+    match clients.get(permit.client) {
+        Some(client) => {
+            let rights = &accounts.of(&client.standing).rights;
+            rights.honours(permit, now.unix_seconds)
+        }
+        // Заказчика отключили насовсем, и его работы уже остановлены.
+        None => Err(Refusal::new(RefusalCode::Forbidden)),
     }
 }

@@ -264,9 +264,9 @@ fn an_action_underway_is_not_started_again() {
     assert_eq!(studio.done.lock().unwrap().len(), 1);
 }
 
-/// Действие считало заказ для одного проекта, а пока считало, открыли другой. Работа для прежнего в новый ничего не принесёт.
+/// Действие считало заказ для одного проекта, а пока считало, открыли другой. В очередь такой заказ не встаёт: считать его было бы зря.
 #[test]
-fn a_job_ordered_for_the_former_project_is_outdated() {
+fn a_job_ordered_for_the_former_project_is_refused() {
     let desk = Desk::acting(Arc::new(Orders));
     let ann = desk.editor("ann");
     std::thread::scope(|threads| {
@@ -278,14 +278,15 @@ fn a_job_ordered_for_the_former_project_is_outdated() {
         let stopped = desk.clock.wait_until_stopped();
         desk.host.open(opened(film())).unwrap();
         drop(stopped);
-        running.join().unwrap().unwrap();
+        let refusal = running.join().unwrap().unwrap_err();
+        assert_eq!(refusal.reason.as_deref(), Some(reasons::PROJECT_REPLACED));
     });
+    assert!(desk.host.start_next_job(&[PROBE]).is_none());
     let current = InputVersions::from([("media".to_owned(), 1)]);
     let finish = || {
         let run = desk.host.start_next_job(&[PROBE]).unwrap();
         desk.host.finish_job(run, Outcome::Done(None), &current)
     };
-    assert_eq!(finish(), Settled::Outdated);
     let seen = ann.situation().event;
     ann.act_seeing(seen, "now", ORDER, order(Priority::Interactive, &[]))
         .unwrap();

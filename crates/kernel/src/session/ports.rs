@@ -29,7 +29,7 @@ pub struct Ports {
 }
 
 /// Кто просит, под каким ключом и до каких файлов его пустили.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Asked {
     pub client: ClientId,
     pub operation: OperationId,
@@ -40,6 +40,9 @@ pub struct Asked {
     /// Ветка, в которой проверены права: названная входом или та, которую показывает клиент. О другой действие знать не должно.
     /// У действия над всем проектом ([`ActsOn::Whole`]) это главная.
     pub variant: VariantId,
+    /// Эта ветка в миг просьбы: для неё работу и заказали. Пока просьбу составляли, документ мог уйти вперёд, но это уже перемена входа, а не
+    /// новое начало. Есть только у просьбы о работе с одной веткой.
+    pub frozen: Option<Frozen>,
     pub files: Vec<AllowedFile>,
 }
 
@@ -102,6 +105,13 @@ pub trait Actions: Send + Sync {
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let (_, _) = (action, input);
         Ok(Vec::new())
+    }
+
+    /// Назовёт ли файлы сама работа, когда до них дойдёт: [`Host::enter_file`](super::Host::enter_file). Тогда при заказе диска не касаются, а
+    /// право на файлы вообще сверяют и без пути.
+    fn names_files_later(&self, action: &str) -> bool {
+        let _ = action;
+        false
     }
 
     /// Почему здесь нет действия, которое у редактора вообще бывает. В списке его нет, но «окна у этой программы нет» и «такого
