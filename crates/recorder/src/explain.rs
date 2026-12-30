@@ -41,7 +41,7 @@ pub struct Explanation<'a> {
     pub lived: Option<Period>,
     /// По убыванию своего времени.
     pub delays: Vec<Delay<'a>>,
-    /// События без длительности среди причин: промах кеша, ошибка, команда.
+    /// События без длительности и показания счётчиков среди причин: промах кеша, ошибка, команда.
     pub points: Vec<&'a Entry>,
     /// Начались, а конца не видно: либо ещё идут, либо конец потерян.
     pub unfinished: Vec<&'a Entry>,
@@ -151,7 +151,8 @@ impl Story {
                     let stretch = self.open(&mut stretches, opening);
                     stretch.end = Some(entry);
                 }
-                Phase::Instant if !entry.is_about(about) => points.push(entry),
+                // Показание счётчика — тоже улика: промах кеша движок пишет именно так.
+                Phase::Instant | Phase::Counter if !entry.is_about(about) => points.push(entry),
                 Phase::Instant | Phase::Counter => {}
             }
         }

@@ -309,7 +309,12 @@ impl FlightRecorder {
             Err(TryLockError::Poisoned(collector)) => collector
                 .into_inner()
                 .status(&shared.requests, &shared.captures),
-            Err(TryLockError::WouldBlock) => locked(&shared.published).clone(),
+            Err(TryLockError::WouldBlock) => {
+                let mut status = locked(&shared.published).clone();
+                // Захваченное кладут и посреди прохода, а замок у него свой: занятое им место известно точно всегда.
+                status.memory.captured_bytes = shared.captures.bytes();
+                status
+            }
         }
     }
 
