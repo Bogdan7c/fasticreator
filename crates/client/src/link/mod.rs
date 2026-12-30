@@ -150,9 +150,13 @@ impl Link {
     }
 
     /// Последнее событие, о котором клиент знает. Подписан он всегда, поэтому ноль бывает только у ядра без событий.
-    pub fn told_up_to(&self) -> EventNumber {
-        let told = self.shared.state().listening.told_up_to();
-        told.unwrap_or(EventNumber(0))
+    pub fn seen(&self) -> EventNumber {
+        let seen = self.shared.state().listening.seen();
+        seen.unwrap_or(EventNumber(0))
+    }
+
+    pub fn has_opened(&self, event: EventNumber) {
+        self.shared.state().listening.has_opened(event);
     }
 
     pub fn close(&self) {

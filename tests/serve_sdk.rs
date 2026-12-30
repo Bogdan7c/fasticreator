@@ -108,6 +108,29 @@ fn shape_opacity(client: &client::Client) -> f64 {
     found["look"]["opacity"].as_f64().unwrap()
 }
 
+/// Программа открыла проект и тут же действует. Открыла его она сама, поэтому «открыт другой проект» ей не отвечают, даже
+/// когда рассказ о смене проекта ещё не дошёл.
+#[test]
+fn an_action_right_after_opening_is_not_refused() {
+    let machine = Machine::new("serve-sdk-open");
+    let film = machine.film();
+    let other = machine.0.file("other.fcreator");
+    std::fs::copy(&film, &other).unwrap();
+    let allowed = machine.0.path().to_str().unwrap().to_owned();
+    let helper = machine.connector(&["--level", "edit", "--folder", &allowed]);
+    let service = machine.serve(None);
+    let client = service.connect(&helper).unwrap();
+    for turn in 0..40 {
+        let next = if turn % 2 == 0 { &film } else { &other };
+        let input = json!({ "path": next, "unsaved": "discard" });
+        client.act("project.open", input).unwrap();
+        let saved = client.act("project.save", json!({}));
+        saved.unwrap_or_else(|error| panic!("после открытия номер {turn}: {error}"));
+    }
+    drop(client);
+    assert!(service.stop().status.success());
+}
+
 /// Без права на папку чужая программа проект не откроет и ничего в нём не поменяет: решает редактор, а не она.
 #[test]
 fn an_outside_program_is_refused_a_project_outside_its_folders() {

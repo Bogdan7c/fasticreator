@@ -3,19 +3,31 @@ use crate::{Client, Error};
 use protocol::{Action, Job, JobId, Refusal, RefusalCode, Request, ServerMessage, Value};
 use serde_json::json;
 
+/// Действия, после которых открыт другой проект. Имена — из списка возможностей редактора.
+const REPLACING: [&str; 2] = ["project.open", "project.new"];
+
 impl Client {
     /// Делает что-то вне документа: сохраняет, открывает, выводит. Завелась долгая работа — в ответе её номер, `job`.
     pub fn act(&self, action: &str, input: Value) -> Result<Value, Error> {
         let action = Action {
             operation: self.new_operation()?,
-            seen: Some(self.link.told_up_to()),
+            seen: Some(self.link.seen()),
             action: action.to_owned(),
             input,
         };
-        match self.ask(Request::Act(action))? {
-            ServerMessage::Done { output, .. } => Ok(output),
-            _ => Err(Error::Unexpected),
+        let replaces_project = REPLACING.contains(&action.action.as_str());
+        let output = match self.ask(Request::Act(action))? {
+            ServerMessage::Done { output, .. } => output,
+            _ => return Err(Error::Unexpected),
+        };
+        // Проект сменён этой самой просьбой, и следующее действие относится уже к новому.
+        if replaces_project {
+            // Дело сделано, и неудача чтения его не отменяет: тогда, как и без этого, ждут рассказа о смене.
+            if let Ok(now) = self.situation() {
+                self.link.has_opened(now.event);
+            }
         }
+        Ok(output)
     }
 
     pub fn cancel_job(&self, job: JobId) -> Result<(), Error> {

@@ -41,6 +41,9 @@ pub(super) struct Listening {
     own: BTreeSet<Topic>,
     /// `None` — подписки ещё не было, или ядро теперь другое.
     told_up_to: Option<EventNumber>,
+    /// Событие на тот миг, когда программа сама открыла проект: о смене она знает из ответа на свою просьбу, а рассказ о ней
+    /// идёт своим порядком и может отстать.
+    opened_at: Option<EventNumber>,
     /// Рассказанное программе после `told_up_to`. Новая подписка начинает с него же, и часть событий приходит второй раз.
     heard: BTreeSet<EventNumber>,
     /// Подписка меняется: её повторы ещё впереди.
@@ -51,6 +54,17 @@ impl Listening {
     /// До какого события рассказано всё; с него же продолжают подписку.
     pub fn told_up_to(&self) -> Option<EventNumber> {
         self.told_up_to
+    }
+
+    /// Что программа видела последним: это называют в действии вне документа, и по этому ядро отказывает тому, кто посылал
+    /// его до смены проекта.
+    pub fn seen(&self) -> Option<EventNumber> {
+        self.told_up_to.max(self.opened_at)
+    }
+
+    /// Подписку это не двигает: события до `event` программа всё равно услышит.
+    pub fn has_opened(&mut self, event: EventNumber) {
+        self.opened_at = self.opened_at.max(Some(event));
     }
 
     pub fn wants(&self, topic: Topic) -> bool {
@@ -110,6 +124,7 @@ impl Listening {
     /// Другое ядро: счёт событий у него свой.
     pub fn start_over(&mut self) {
         self.told_up_to = None;
+        self.opened_at = None;
         self.heard.clear();
         for start in self.wanted.values_mut() {
             *start = None;
